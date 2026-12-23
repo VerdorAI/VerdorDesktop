@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ChevronRight } from 'lucide-react';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { RIGHT_SIDE_MODULES, useUiStore, type RightSideModuleId } from '@/stores/ui.store';
 import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
@@ -47,6 +48,7 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
   paneIdx,
   className,
 }) => {
+  const { t } = useAppTranslation('rightSide');
   const openModuleInPane = useUiStore((s) => s.openModuleInPane);
   const openPluginInPane = useUiStore((s) => s.openPluginInPane);
   const rightSidePluginSlots = useUiStore((s) => s.rightSidePluginSlots);
@@ -66,9 +68,9 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
     >
       <div className="w-full max-w-[316px] space-y-3.5">
         <div className="space-y-1 text-center">
-          <div className="text-[14px] font-semibold text-foreground">打开协作模块</div>
+          <div className="text-[14px] font-semibold text-foreground">{t('shell.openModuleTitle')}</div>
           <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-            选择任一工具在右侧展开，可按需同时开启多项
+            {t('shell.openModuleSubtitle')}
           </p>
         </div>
 
@@ -82,10 +84,10 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
                   : 'muted';
             const badgeLabel =
               mod.policy === 'sheet-on-select'
-                ? '可展详情'
+                ? t('shell.policySheetOnSelect')
                 : mod.policy === 'sheet-optional'
-                  ? '可选大屏'
-                  : '紧凑常驻';
+                  ? t('shell.policySheetOptional')
+                  : t('shell.policyLockedCompact');
             return (
               <button
                 key={mod.id}
@@ -105,11 +107,11 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
                   </span>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
-                      <span>{mod.label}</span>
+                      <span>{t(`modules.${mod.id}`)}</span>
                       <StatusMicroBadge tone={badgeTone}>{badgeLabel}</StatusMicroBadge>
                     </div>
                     <div className="truncate text-[11px] text-muted-foreground">
-                      {mod.description}
+                      {t(`moduleDescriptions.${mod.id}`)}
                     </div>
                   </div>
                 </div>
@@ -125,7 +127,9 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
 
         {registeredPlugins.length > 0 ? (
           <div data-slot="right-launchpad-extensions" className="space-y-2 pt-1">
-            <div className="px-1 text-[11px] font-medium text-muted-foreground">扩展模块</div>
+            <div className="px-1 text-[11px] font-medium text-muted-foreground">
+              {t('shell.extensionModules')}
+            </div>
             <div className="space-y-2">
               {registeredPlugins.map((slot) => {
                 const isSheetCapable =
@@ -148,13 +152,16 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
-                          <span>{slot.title}</span>
+                          <span className="truncate">{slot.title}</span>
                           <StatusMicroBadge tone={isSheetCapable ? 'primary' : 'muted'}>
-                            {isSheetCapable ? '可展详情' : '紧凑常驻'}
+                            {isSheetCapable
+                              ? t('shell.policySheetOnSelect')
+                              : t('shell.policyLockedCompact')}
                           </StatusMicroBadge>
                         </div>
                         <div className="truncate text-[11px] text-muted-foreground">
-                          {slot.description || `插件扩展 · ${slot.pluginId}`}
+                          {slot.description ||
+                            t('shell.pluginFallbackDesc', { pluginId: slot.pluginId })}
                         </div>
                       </div>
                     </div>

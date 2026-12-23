@@ -39,6 +39,8 @@ import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { formatContextBadgeText } from '@/features/composer/providerCatalog';
 import { invalidateModelMetadataCatalog } from '@/features/composer/useModelMetadataCatalog';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
@@ -46,13 +48,16 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import {
   buildEngineModelRowId,
-  formatModelContextMatchSource,
   invalidateModelRegistryOverview,
   useModelRegistryOverview,
 } from '../hooks/useModelRegistryOverview';
 import { InlineContextWindowEditor } from './InlineContextWindowEditor';
 import { ModelCatalogMatchPopover } from './ModelCatalogMatchPopover';
-import { isConfigRpcUnimplemented } from './modelProviderUtils';
+import {
+  formatLocalizedModelContextMatchSource,
+  isConfigRpcUnimplemented,
+  type SettingsTranslateFn,
+} from './modelProviderUtils';
 import { SettingsCheckbox, SettingsGroupCard, SettingsRow } from './SettingRow';
 import { SettingsSelect } from './SettingsSelect';
 
@@ -141,19 +146,6 @@ export interface ThirdPartyClaudeSlotsDraft {
   readonly customModelOptionName: string;
 }
 
-const CODEX_WIRE_API_OPTIONS = [
-  { value: 'responses', label: 'Responses 接口（推荐）' },
-  { value: 'chat', label: '对话补全接口（Chat）' },
-] as const;
-
-const CODEX_MODEL_EFFORT_OPTIONS = [
-  { value: '', label: '跟随默认力度' },
-  { value: 'low', label: '轻度' },
-  { value: 'medium', label: '均衡' },
-  { value: 'high', label: '深度' },
-  { value: 'xhigh', label: '极限' },
-] as const;
-
 function makeDraftKey(prefix: string, idx: number, seed: string): string {
   return `${prefix}-${idx}-${seed || 'item'}`;
 }
@@ -208,7 +200,16 @@ export function deriveObservedEngineModels(
   nativeModels: readonly Pick<ThirdPartyModelDraft, 'modelId'>[],
   unregistered: readonly UnregisteredModelEntry__Output[],
   registered: readonly ModelCatalogBinding__Output[],
+  t?: SettingsTranslateFn,
 ): readonly ObservedEngineModelItem[] {
+  const registeredSourceLabel = t
+    ? t('components.engineThirdParty.registeredBindingSourceLabel')
+    : String(
+        rendererI18n.t('components.engineThirdParty.registeredBindingSourceLabel', {
+          ns: 'settings',
+          lng: getActiveRendererLocale(),
+        }),
+      );
   const normScope = normalizeScopeId(scopeProviderId);
   const normAcct = normalizeBindingAccount(selectedAccountId);
   const nativeSet = new Set(
@@ -289,7 +290,7 @@ export function deriveObservedEngineModels(
       cachedDisplayName: (b.cachedDisplayName || b.resolvedPreview?.name || '').trim(),
       bindingId: b.bindingId || '',
       recommended: [],
-      sourceLabels: ['已登记映射'],
+      sourceLabels: [registeredSourceLabel],
     });
   }
 
@@ -369,10 +370,29 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
   focusModelId = null,
   onMutated,
 }) => {
+  const { t } = useAppTranslation('settings');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const nodeKey = activeNodeId || endpointAddress || 'default';
   const pushToast = useUiStore((s) => s.pushToast);
+
+  const codexWireApiOptions = React.useMemo(
+    () => [
+      { value: 'responses', label: t('components.engineThirdParty.codexWireApiResponses') },
+      { value: 'chat', label: t('components.engineThirdParty.codexWireApiChat') },
+    ],
+    [t],
+  );
+  const codexModelEffortOptions = React.useMemo(
+    () => [
+      { value: '', label: t('components.engineThirdParty.effortDefault') },
+      { value: 'low', label: t('components.engineThirdParty.effortLow') },
+      { value: 'medium', label: t('components.engineThirdParty.effortMedium') },
+      { value: 'high', label: t('components.engineThirdParty.effortHigh') },
+      { value: 'xhigh', label: t('components.engineThirdParty.effortXhigh') },
+    ],
+    [t],
+  );
   const normProviderId = providerId.trim().toLowerCase() === 'claude_code'
     ? 'claude-code'
     : providerId.trim().toLowerCase();
@@ -519,7 +539,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
     ) => {
       const client = getVerdorClient();
       if (typeof client.getHarnessThirdPartyModels !== 'function') {
-        setLoadError('当前后台服务版本暂不支持读取第三方模型配置，请先升级后台服务。');
+        setLoadError(t('components.engineThirdParty.errorReadUnsupported'));
         return;
       }
       const gen = ++reqGenRef.current;
@@ -549,7 +569,9 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
         ) {
           return;
         }
-        setLoadError(presentError(err, '读取第三方模型配置失败').message);
+        setLoadError(
+          presentError(err, t('components.engineThirdParty.errorReadContext')).message,
+        );
       } finally {
         if (
           mountedRef.current &&
@@ -560,7 +582,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
         }
       }
     },
-    [applyConfigToDraft, normProviderId],
+    [applyConfigToDraft, normProviderId, t],
   );
 
   React.useEffect(() => {
@@ -653,7 +675,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
     if (!trimmed) return;
     const dup = models.some((m) => m.modelId.toLowerCase() === trimmed.toLowerCase());
     if (dup) {
-      pushToast(`模型「${trimmed}」已在列表中`);
+      pushToast(t('components.engineThirdParty.toastModelExists', { modelId: trimmed }));
       return;
     }
     const targetProvider = isCodex
@@ -688,6 +710,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
     newModelProviderId,
     providers,
     pushToast,
+    t,
   ]);
 
   const handleRemoveModel = React.useCallback(
@@ -716,13 +739,13 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
   const handleSave = React.useCallback(async () => {
     const client = getVerdorClient();
     if (typeof client.saveHarnessThirdPartyModels !== 'function') {
-      pushToast('当前守护进程版本暂不支持保存第三方模型配置', 'error');
+      pushToast(t('components.engineThirdParty.errorSaveUnsupported'), 'error');
       return;
     }
     if (isCodex) {
       for (const p of providers) {
         if (!p.id.trim()) {
-          pushToast('请为每个第三方服务商填写标识名称（仅支持字母、数字、下划线和连字符）', 'error');
+          pushToast(t('components.engineThirdParty.errorProviderIdRequired'), 'error');
           return;
         }
       }
@@ -736,7 +759,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             providers[0] ?? {
               key: 'claude-anthropic',
               id: 'anthropic',
-              displayName: 'Anthropic 兼容接口',
+              displayName: t('components.engineThirdParty.claudeCompatProviderName'),
               baseUrl: '',
               envKey: authTokenEnvKey,
               wireApi: '',
@@ -798,11 +821,11 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
       }
       invalidateModelMetadataCatalog(expectedNodeKey);
       invalidateModelRegistryOverview(expectedNodeKey);
-      pushToast(`已同步写入 ${displayName} 配置文件并刷新模型列表`);
+      pushToast(t('components.engineThirdParty.toastSaved', { name: displayName }));
       onMutated();
     } catch (err) {
       if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
-      const msg = presentError(err, '保存第三方模型配置失败').message;
+      const msg = presentError(err, t('components.engineThirdParty.errorSaveContext')).message;
       setLoadError(msg);
       pushToast(msg, 'error');
     } finally {
@@ -825,6 +848,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
     providers,
     pushToast,
     selectedAccountId,
+    t,
   ]);
 
   const observedModels = React.useMemo(
@@ -835,8 +859,9 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
         models,
         unregisteredByProvider.get(normProviderId) ?? [],
         overview?.registered ?? [],
+        t,
       ),
-    [models, normProviderId, overview?.registered, selectedAccountId, unregisteredByProvider],
+    [models, normProviderId, overview?.registered, selectedAccountId, t, unregisteredByProvider],
   );
 
   const recommendedByModel = React.useMemo(() => {
@@ -923,7 +948,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
     ) => {
       const client = getVerdorClient();
       if (typeof client?.upsertModelCatalogBinding !== 'function') {
-        pushToast('当前后台服务版本暂不支持保存模型映射，请先升级后台服务', 'error');
+        pushToast(t('components.engineThirdParty.errorSaveBindingUnsupported'), 'error');
         return;
       }
       const expectedNodeKey = activeNodeKeyRef.current;
@@ -969,20 +994,24 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             },
           });
           if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
-          const hint =
-            '已关联标准模型；请点击保存并同步以清除 config.toml 中的旧手动上限，避免遮蔽映射';
+          const hint = t('components.engineThirdParty.codexShadowHint');
           setCodexShadowHint(hint);
           pushToast(hint);
         } else {
-          pushToast(`已将「${modelId}」映射至 ${candidate.displayName || candidate.modelId}`);
+          pushToast(
+            t('components.engineThirdParty.toastMapped', {
+              modelId,
+              target: candidate.displayName || candidate.modelId,
+            }),
+          );
           await fetchConfig(selectedAccountId);
         }
         onMutated();
       } catch (err) {
         if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
         const msg = isConfigRpcUnimplemented(err)
-          ? '当前后台服务版本暂不支持保存模型映射，请先升级后台服务'
-          : presentError(err, '保存模型映射失败').message;
+          ? t('components.engineThirdParty.errorSaveBindingUnsupported')
+          : presentError(err, t('components.engineThirdParty.errorSaveBindingContext')).message;
         pushToast(msg, 'error');
       } finally {
         if (mountedRef.current && bindingActionSeqRef.current === seq) {
@@ -998,6 +1027,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
       overview?.registered,
       pushToast,
       selectedAccountId,
+      t,
     ],
   );
 
@@ -1044,7 +1074,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
     async (modelId: string, modelDisplayName: string, tokens: number) => {
       const client = getVerdorClient();
       if (typeof client?.upsertModelCatalogBinding !== 'function') {
-        pushToast('当前后台服务版本暂不支持保存上下文上限，请先升级后台服务', 'error');
+        pushToast(t('components.engineThirdParty.errorSaveContextUnsupported'), 'error');
         return;
       }
       const expectedNodeKey = activeNodeKeyRef.current;
@@ -1076,14 +1106,19 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
         invalidateModelMetadataCatalog(expectedNodeKey);
         invalidateModelRegistryOverview(expectedNodeKey);
         setEditingContextRowKey(null);
-        pushToast(`已保存「${modelId}」的上下文上限（${formatContextBadgeText(tokens)}）`);
+        pushToast(
+          t('components.engineThirdParty.toastContextSaved', {
+            modelId,
+            context: formatContextBadgeText(tokens),
+          }),
+        );
         await fetchConfig(selectedAccountId);
         onMutated();
       } catch (err) {
         if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
         const msg = isConfigRpcUnimplemented(err)
-          ? '当前后台服务版本暂不支持保存上下文上限，请先升级后台服务'
-          : presentError(err, '保存上下文上限失败').message;
+          ? t('components.engineThirdParty.errorSaveContextUnsupported')
+          : presentError(err, t('components.engineThirdParty.errorSaveContextContext')).message;
         pushToast(msg, 'error');
       } finally {
         if (mountedRef.current && bindingActionSeqRef.current === seq) {
@@ -1098,6 +1133,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
       overview?.registered,
       pushToast,
       selectedAccountId,
+      t,
     ],
   );
 
@@ -1110,12 +1146,12 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
         modelId,
       );
       if (!existing?.bindingId) {
-        pushToast('当前模型暂无可清除的幽篁映射记录');
+        pushToast(t('components.engineThirdParty.toastNoBindingToClear'));
         return;
       }
       const client = getVerdorClient();
       if (typeof client?.deleteModelCatalogBinding !== 'function') {
-        pushToast('当前后台服务版本暂不支持清除模型映射，请先升级后台服务', 'error');
+        pushToast(t('components.engineThirdParty.errorClearBindingUnsupported'), 'error');
         return;
       }
       const expectedNodeKey = activeNodeKeyRef.current;
@@ -1133,14 +1169,14 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
         invalidateModelMetadataCatalog(expectedNodeKey);
         invalidateModelRegistryOverview(expectedNodeKey);
         setEditingContextRowKey(null);
-        pushToast(`已清除「${modelId}」的模型映射，恢复自动识别`);
+        pushToast(t('components.engineThirdParty.toastBindingCleared', { modelId }));
         await fetchConfig(selectedAccountId);
         onMutated();
       } catch (err) {
         if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
         const msg = isConfigRpcUnimplemented(err)
-          ? '当前后台服务版本暂不支持清除模型映射，请先升级后台服务'
-          : presentError(err, '清除模型映射失败').message;
+          ? t('components.engineThirdParty.errorClearBindingUnsupported')
+          : presentError(err, t('components.engineThirdParty.errorClearBindingContext')).message;
         pushToast(msg, 'error');
       } finally {
         if (mountedRef.current && bindingActionSeqRef.current === seq) {
@@ -1155,6 +1191,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
       overview?.registered,
       pushToast,
       selectedAccountId,
+      t,
     ],
   );
 
@@ -1166,19 +1203,33 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
     const aid = normalizeAccountId(a.accountId);
     return {
       value: aid,
-      label: a.label || (aid === DEFAULT_HARNESS_ACCOUNT_ID ? '本机默认账号' : aid),
+      label:
+        a.label ||
+        (aid === DEFAULT_HARNESS_ACCOUNT_ID
+          ? t('components.engineThirdParty.hostDefaultAccountLabel')
+          : aid),
     };
   });
   const isHostDefaultAccount = selectedAccountId === DEFAULT_HARNESS_ACCOUNT_ID;
   const isReadOnly = Boolean(loadedConfig?.readOnly);
 
   const codexProviderSelectOptions = [
-    { value: '', label: activeProviderId ? `默认服务商（${activeProviderId}）` : '跟随默认服务商' },
+    {
+      value: '',
+      label: activeProviderId
+        ? t('components.engineThirdParty.defaultProviderWithId', { id: activeProviderId })
+        : t('components.engineThirdParty.followDefaultProvider'),
+    },
     ...providers
       .filter((p) => p.id.trim().length > 0)
       .map((p) => ({
         value: p.id.trim(),
-        label: p.displayName.trim() ? `${p.displayName.trim()}（${p.id.trim()}）` : p.id.trim(),
+        label: p.displayName.trim()
+          ? t('components.engineThirdParty.providerOptionWithId', {
+              name: p.displayName.trim(),
+              id: p.id.trim(),
+            })
+          : p.id.trim(),
       })),
   ];
 
@@ -1186,7 +1237,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
   const claudeProvider: ThirdPartyProviderDraft = providers[0] ?? {
     key: 'claude-anthropic',
     id: 'anthropic',
-    displayName: 'Anthropic 兼容接口',
+    displayName: t('components.engineThirdParty.claudeCompatProviderName'),
     baseUrl: '',
     envKey: authTokenEnvKey,
     wireApi: '',
@@ -1229,9 +1280,9 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
     const canClearBinding = Boolean(existingBinding?.bindingId);
     const sourceText = hasUnsavedCodexCtxDraft
       ? m.contextWindow > 0
-        ? '手动设定 · 待保存至 config.toml'
-        : '待保存至 config.toml 以清除旧手动上限'
-      : formatModelContextMatchSource(m.matchSource, m.cachedDisplayName);
+        ? t('components.engineThirdParty.codexDraftManualPending')
+        : t('components.engineThirdParty.codexDraftClearPending')
+      : formatLocalizedModelContextMatchSource(m.matchSource, m.cachedDisplayName, t);
     const initialCandidates = recommendedByModel.get(m.modelId.trim().toLowerCase()) ?? [];
 
     return (
@@ -1253,7 +1304,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
               {isDef ? (
                 <span className="inline-flex items-center gap-0.5 rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
                   <Check className="size-2.5" strokeWidth={2} />
-                  <span>首选</span>
+                  <span>{t('components.engineThirdParty.preferredBadge')}</span>
                 </span>
               ) : null}
               {isCodex && m.providerId ? (
@@ -1263,7 +1314,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
               ) : null}
               {isCodex && m.reasoningEffort ? (
                 <span className="rounded-md bg-muted/45 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                  力度：{m.reasoningEffort}
+                  {t('components.engineThirdParty.effortBadge', { effort: m.reasoningEffort })}
                 </span>
               ) : null}
               {effectiveCtx > 0 ? (
@@ -1278,7 +1329,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                   data-slot={`${normProviderId}-model-context-badge-${m.modelId}`}
                   className="rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
                 >
-                  未识别上限
+                  {t('components.engineThirdParty.unmatchedContextBadge')}
                 </span>
               )}
             </div>
@@ -1286,7 +1337,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
               data-slot={`${normProviderId}-model-context-source-${m.modelId}`}
               className="text-[11px] text-muted-foreground"
             >
-              {effectiveCtx > 0 ? sourceText : '可从右侧选择标准模型映射或手动填写上下文上限'}
+              {effectiveCtx > 0 ? sourceText : t('components.engineThirdParty.nativeContextMissingHint')}
             </div>
           </div>
 
@@ -1320,7 +1371,11 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                   data-slot={`${normProviderId}-model-match-btn-${m.modelId}`}
                 >
                   <Link2 className="size-3" strokeWidth={1.75} />
-                  <span>{m.catalogRef ? '改选映射' : '选择映射'}</span>
+                  <span>
+                    {m.catalogRef
+                      ? t('components.engineThirdParty.changeMapping')
+                      : t('components.engineThirdParty.selectMapping')}
+                  </span>
                 </Button>
               }
             />
@@ -1336,7 +1391,11 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
               }
             >
               <Pencil className="size-3" strokeWidth={1.75} />
-              <span>{effectiveCtx > 0 ? '调整上限' : '填写上限'}</span>
+              <span>
+                {effectiveCtx > 0
+                  ? t('components.engineThirdParty.editContextLimit')
+                  : t('components.engineThirdParty.fillContextLimit')}
+              </span>
             </Button>
             {!isDef ? (
               <Button
@@ -1347,14 +1406,14 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                 disabled={saving || isReadOnly}
                 onClick={() => handleSetDefaultModel(m)}
               >
-                设为首选
+                {t('components.engineThirdParty.setPreferredButton')}
               </Button>
             ) : null}
             <Button
               type="button"
               size="icon-sm"
               variant="ghost"
-              title="移除此模型"
+              title={t('components.engineThirdParty.removeModelTitle')}
               disabled={saving || isReadOnly}
               onClick={() => handleRemoveModel(m.key)}
             >
@@ -1367,8 +1426,8 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
           isCodex ? (
             <InlineContextWindowEditor
               initialContextWindow={m.contextWindow > 0 ? m.contextWindow : effectiveCtx}
-              saveModeHint="随「保存并同步」原位写回 Codex 的 config.toml，不改动其他配置"
-              confirmLabel="应用到草稿"
+              saveModeHint={t('components.engineThirdParty.codexContextSaveHint')}
+              confirmLabel={t('components.engineThirdParty.applyToDraft')}
               canClear={m.contextWindow > 0}
               saving={saving}
               onConfirm={(tokens) => handleSaveCodexNativeContextDraft(m.key, tokens)}
@@ -1380,8 +1439,8 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
           ) : (
             <InlineContextWindowEditor
               initialContextWindow={effectiveCtx}
-              saveModeHint="仅保存至幽篁配置并即时生效，不修改本机 Claude 配置文件"
-              confirmLabel="保存"
+              saveModeHint={t('components.engineThirdParty.claudeContextSaveHint')}
+              confirmLabel={t('components.engineThirdParty.save')}
               canClear={canClearBinding}
               saving={isBusy}
               onConfirm={(tokens) =>
@@ -1404,7 +1463,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
         className="space-y-2 pt-1"
       >
         <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-          <span>近期会话使用</span>
+          <span>{t('components.engineThirdParty.observedSectionTitle')}</span>
           <span className="font-mono text-[11px] text-muted-foreground tabular">
             · {observedModels.length}
           </span>
@@ -1422,9 +1481,10 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
               highlightedModelId.trim().toLowerCase() === item.modelId.trim().toLowerCase();
             const hasEffectiveCtx = item.effectiveContextWindow > 0;
             const canClearBinding = Boolean(item.bindingId);
-            const sourceText = formatModelContextMatchSource(
+            const sourceText = formatLocalizedModelContextMatchSource(
               item.matchSource,
               item.cachedDisplayName,
+              t,
             );
 
             return (
@@ -1455,12 +1515,16 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                           data-slot={`${normProviderId}-observed-context-badge-${item.modelId}`}
                           className="rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
                         >
-                          未识别上限
+                          {t('components.engineThirdParty.unmatchedContextBadge')}
                         </span>
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                      <span>{hasEffectiveCtx ? sourceText : '可从右侧选择映射或填写上限'}</span>
+                      <span>
+                        {hasEffectiveCtx
+                          ? sourceText
+                          : t('components.engineThirdParty.observedContextMissingHint')}
+                      </span>
                       {item.sourceLabels.length > 0 ? (
                         <>
                           <span aria-hidden="true">·</span>
@@ -1495,7 +1559,11 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                           data-slot={`${normProviderId}-observed-match-btn-${item.modelId}`}
                         >
                           <Link2 className="size-3" strokeWidth={1.75} />
-                          <span>{item.catalogRef ? '改选映射' : '选择映射'}</span>
+                          <span>
+                            {item.catalogRef
+                              ? t('components.engineThirdParty.changeMapping')
+                              : t('components.engineThirdParty.selectMapping')}
+                          </span>
                         </Button>
                       }
                     />
@@ -1513,7 +1581,11 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                       }
                     >
                       <Pencil className="size-3" strokeWidth={1.75} />
-                      <span>{hasEffectiveCtx ? '调整上限' : '填写上限'}</span>
+                      <span>
+                        {hasEffectiveCtx
+                          ? t('components.engineThirdParty.editContextLimit')
+                          : t('components.engineThirdParty.fillContextLimit')}
+                      </span>
                     </Button>
                   </div>
                 </div>
@@ -1521,8 +1593,8 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                 {isEditingCtx ? (
                   <InlineContextWindowEditor
                     initialContextWindow={item.effectiveContextWindow}
-                    saveModeHint="仅保存至幽篁配置并即时生效，不改动引擎原生配置文件"
-                    confirmLabel="保存"
+                    saveModeHint={t('components.engineThirdParty.observedContextSaveHint')}
+                    confirmLabel={t('components.engineThirdParty.save')}
                     canClear={canClearBinding}
                     saving={isBusy}
                     onConfirm={(tokens) =>
@@ -1543,18 +1615,18 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
   return (
     <div ref={sectionRootRef}>
       <SettingsGroupCard
-      title="第三方模型与接口配置"
+      title={t('components.engineThirdParty.title')}
       description={
         isCodex
-          ? '默认自动读取并双向同步 Codex 原生配置中的第三方服务商与模型；在托管隔离模式下也会自动生效。'
-          : '默认自动读取并双向同步 Claude Code 原生配置中的第三方接口地址、可选模型与默认映射；在托管隔离模式下自动生效。'
+          ? t('components.engineThirdParty.descCodex')
+          : t('components.engineThirdParty.descClaude')
       }
       dataSlot={`engine-third-party-models-${normProviderId}`}
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
           {accountOptions.length > 1 ? (
             <SettingsSelect
-              ariaLabel="选择查看配置的账号"
+              ariaLabel={t('components.engineThirdParty.selectAccountAria')}
               value={selectedAccountId}
               disabled={loading || saving}
               options={accountOptions}
@@ -1574,7 +1646,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             }}
           >
             <RefreshCw className={cn('size-3.5', loading && 'spin-slow')} strokeWidth={1.75} />
-            <span>重新读取</span>
+            <span>{t('components.engineThirdParty.reloadButton')}</span>
           </Button>
           <Button
             type="button"
@@ -1585,7 +1657,11 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             onClick={() => void handleSave()}
           >
             <Save className="size-3.5" strokeWidth={1.75} />
-            <span>{saving ? '同步中…' : '保存并同步'}</span>
+            <span>
+              {saving
+                ? t('components.engineThirdParty.syncingButton')
+                : t('components.engineThirdParty.saveAndSyncButton')}
+            </span>
           </Button>
         </div>
       }
@@ -1599,16 +1675,21 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
           <div className="flex min-w-0 items-center gap-2">
             <FileCode2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
             <span className="shrink-0">
-              {isHostDefaultAccount ? '双向同步本机配置：' : '独立账号隔离配置：'}
+              {isHostDefaultAccount
+                ? t('components.engineThirdParty.metaSyncHostLabel')
+                : t('components.engineThirdParty.metaSyncIsolatedLabel')}
             </span>
             <span className="truncate font-mono text-foreground/90 select-text">
-              {loadedConfig?.configPath || (loading ? '读取中…' : '尚未解析路径')}
+              {loadedConfig?.configPath ||
+                (loading
+                  ? t('components.engineThirdParty.loadingPath')
+                  : t('components.engineThirdParty.unresolvedPath'))}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {loadedConfig && !loadedConfig.configExists ? (
               <span className="rounded-md border border-border bg-background/70 px-1.5 py-0.5 text-[10.5px]">
-                尚无文件 · 保存后创建
+                {t('components.engineThirdParty.noFileYetBadge')}
               </span>
             ) : null}
             {dirty ? (
@@ -1616,7 +1697,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                 data-slot="engine-third-party-dirty-badge"
                 className="rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
               >
-                有未保存修改
+                {t('components.engineThirdParty.unsavedChangesBadge')}
               </span>
             ) : null}
           </div>
@@ -1662,7 +1743,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
                   <Server className="size-3.5 text-primary" strokeWidth={1.75} />
-                  <span>第三方模型服务商</span>
+                  <span>{t('components.engineThirdParty.codexProvidersTitle')}</span>
                   <span className="font-mono text-[11px] text-muted-foreground tabular">
                     · {providers.length}
                   </span>
@@ -1676,13 +1757,13 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                   onClick={handleAddCodexProvider}
                 >
                   <Plus className="size-3.5" strokeWidth={1.75} />
-                  <span>添加服务商</span>
+                  <span>{t('components.engineThirdParty.addProviderButton')}</span>
                 </Button>
               </div>
 
               {providers.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border/80 bg-card/40 px-4 py-3 text-[12px] text-muted-foreground">
-                  尚未配置第三方服务商；点击右上角「添加服务商」或直接在你的 Codex 配置文件中新增后点击「重新读取」。
+                  {t('components.engineThirdParty.codexProvidersEmpty')}
                 </div>
               ) : (
                 <div
@@ -1714,7 +1795,9 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="truncate text-[13px] font-medium text-foreground">
-                                  {p.displayName || p.id || '未命名服务商'}
+                                  {p.displayName ||
+                                    p.id ||
+                                    t('components.engineThirdParty.unnamedProvider')}
                                 </span>
                                 {p.displayName && p.id ? (
                                   <span className="font-mono text-[11px] text-muted-foreground">
@@ -1723,19 +1806,26 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                                 ) : null}
                                 {isActive ? (
                                   <span className="rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                                    当前默认
+                                    {t('components.engineThirdParty.currentDefaultBadge')}
                                   </span>
                                 ) : null}
                                 {p.hasInlineToken && !p.clearInlineToken ? (
                                   <span className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] text-muted-foreground">
                                     <KeyRound className="size-2.5" strokeWidth={1.75} />
-                                    <span>{p.inlineTokenHint || '已配令牌'}</span>
+                                    <span>
+                                      {p.inlineTokenHint ||
+                                        t('components.engineThirdParty.tokenConfiguredBadge')}
+                                    </span>
                                   </span>
                                 ) : null}
                               </div>
                               <div className="truncate font-mono text-[11px] text-muted-foreground">
-                                {p.baseUrl || '未填写接口地址'}
-                                {p.envKey ? ` · 环境变量 ${p.envKey}` : ''}
+                                {p.baseUrl || t('components.engineThirdParty.noBaseUrl')}
+                                {p.envKey
+                                  ? t('components.engineThirdParty.envKeySuffix', {
+                                      envKey: p.envKey,
+                                    })
+                                  : ''}
                               </div>
                             </div>
                           </button>
@@ -1754,14 +1844,14 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                                 }}
                               >
                                 <Star className="size-3" strokeWidth={1.75} />
-                                <span>设为默认</span>
+                                <span>{t('components.engineThirdParty.setDefaultButton')}</span>
                               </Button>
                             ) : null}
                             <Button
                               type="button"
                               size="icon-sm"
                               variant="ghost"
-                              title="移除此服务商"
+                              title={t('components.engineThirdParty.removeProviderTitle')}
                               disabled={saving || isReadOnly}
                               onClick={() => handleRemoveProvider(p.key)}
                             >
@@ -1774,20 +1864,20 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                           <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-border/60 pt-3 sm:grid-cols-2">
                             <div className="space-y-1">
                               <label className="block text-[11.5px] font-medium text-foreground">
-                                服务商标识
+                                {t('components.engineThirdParty.providerIdLabel')}
                               </label>
                               <input
                                 type="text"
                                 value={p.id}
                                 disabled={saving || isReadOnly}
                                 onChange={(e) => handleUpdateProvider(p.key, { id: e.target.value })}
-                                placeholder="例如：deepseek、my_relay"
+                                placeholder={t('components.engineThirdParty.providerIdPlaceholder')}
                                 className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                               />
                             </div>
                             <div className="space-y-1">
                               <label className="block text-[11.5px] font-medium text-foreground">
-                                显示名称（可选）
+                                {t('components.engineThirdParty.providerDisplayNameLabel')}
                               </label>
                               <input
                                 type="text"
@@ -1796,13 +1886,15 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                                 onChange={(e) =>
                                   handleUpdateProvider(p.key, { displayName: e.target.value })
                                 }
-                                placeholder="例如：DeepSeek 中转"
+                                placeholder={t(
+                                  'components.engineThirdParty.providerDisplayNamePlaceholder',
+                                )}
                                 className="h-8 w-full rounded-lg border border-input bg-background px-2.5 text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                               />
                             </div>
                             <div className="space-y-1 sm:col-span-2">
                               <label className="block text-[11.5px] font-medium text-foreground">
-                                接口地址
+                                {t('components.engineThirdParty.baseUrlLabel')}
                               </label>
                               <input
                                 type="text"
@@ -1817,7 +1909,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                             </div>
                             <div className="space-y-1">
                               <label className="block text-[11.5px] font-medium text-foreground">
-                                密钥环境变量名
+                                {t('components.engineThirdParty.envKeyLabel')}
                               </label>
                               <input
                                 type="text"
@@ -1826,19 +1918,19 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                                 onChange={(e) =>
                                   handleUpdateProvider(p.key, { envKey: e.target.value })
                                 }
-                                placeholder="例如：DEEPSEEK_API_KEY"
+                                placeholder={t('components.engineThirdParty.envKeyPlaceholder')}
                                 className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                               />
                             </div>
                             <div className="space-y-1">
                               <label className="block text-[11.5px] font-medium text-foreground">
-                                协议格式
+                                {t('components.engineThirdParty.wireApiLabel')}
                               </label>
                               <SettingsSelect
-                                ariaLabel="选择 Codex 服务商协议格式"
+                                ariaLabel={t('components.engineThirdParty.wireApiAria')}
                                 value={p.wireApi || 'responses'}
                                 disabled={saving || isReadOnly}
-                                options={CODEX_WIRE_API_OPTIONS}
+                                options={codexWireApiOptions}
                                 align="start"
                                 className="h-8 w-full justify-between"
                                 onValueChange={(val) =>
@@ -1849,7 +1941,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                             <div className="space-y-1 sm:col-span-2">
                               <div className="flex items-center justify-between gap-2">
                                 <label className="text-[11.5px] font-medium text-foreground">
-                                  直填访问令牌（可选，仅单向写入）
+                                  {t('components.engineThirdParty.inlineTokenLabel')}
                                 </label>
                                 {p.hasInlineToken && !p.clearInlineToken ? (
                                   <button
@@ -1863,7 +1955,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                                     }
                                     className="text-[11px] text-destructive hover:underline cursor-pointer"
                                   >
-                                    清除已保存令牌
+                                    {t('components.engineThirdParty.clearSavedToken')}
                                   </button>
                                 ) : null}
                               </div>
@@ -1879,8 +1971,12 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                                 }
                                 placeholder={
                                   p.hasInlineToken && !p.clearInlineToken
-                                    ? `已配置（${p.inlineTokenHint || '已保护'}），留空保持不变`
-                                    : '如已通过环境变量提供密钥，此处留空即可'
+                                    ? t('components.engineThirdParty.tokenSavedPlaceholder', {
+                                        hint:
+                                          p.inlineTokenHint ||
+                                          t('components.engineThirdParty.protectedFallback'),
+                                      })
+                                    : t('components.engineThirdParty.codexTokenPlaceholder')
                                 }
                                 className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                               />
@@ -1889,10 +1985,10 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                               <label className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/25 px-3 py-2 cursor-pointer">
                                 <div className="min-w-0">
                                   <div className="text-[12px] font-medium text-foreground">
-                                    跳过官方账号登录校验（第三方中转推荐开启）
+                                    {t('components.engineThirdParty.skipOpenaiAuthTitle')}
                                   </div>
                                   <div className="text-[11px] text-muted-foreground">
-                                    开启后直接使用第三方服务商接口与密钥，不再要求登录官方 OpenAI 账号。
+                                    {t('components.engineThirdParty.skipOpenaiAuthDesc')}
                                   </div>
                                 </div>
                                 <SettingsCheckbox
@@ -1920,7 +2016,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             <div className="space-y-2">
               <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
                 <Sparkles className="size-3.5 text-primary" strokeWidth={1.75} />
-                <span>自定义模型列表</span>
+                <span>{t('components.engineThirdParty.customModelsTitle')}</span>
                 <span className="font-mono text-[11px] text-muted-foreground tabular">
                   · {models.length}
                 </span>
@@ -1947,13 +2043,13 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                       handleAddModel();
                     }
                   }}
-                  placeholder="输入第三方模型名称（如 deepseek-chat、gpt-4.1）"
+                  placeholder={t('components.engineThirdParty.codexNewModelPlaceholder')}
                   data-slot="codex-new-model-input"
                   className="h-8 min-w-[200px] flex-1 rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                 />
                 {providers.length > 0 ? (
                   <SettingsSelect
-                    ariaLabel="选择模型所属服务商"
+                    ariaLabel={t('components.engineThirdParty.selectModelProviderAria')}
                     value={newModelProviderId}
                     disabled={saving || isReadOnly}
                     options={codexProviderSelectOptions}
@@ -1961,10 +2057,10 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                   />
                 ) : null}
                 <SettingsSelect
-                  ariaLabel="选择模型默认推理力度"
+                  ariaLabel={t('components.engineThirdParty.selectModelEffortAria')}
                   value={newModelEffort}
                   disabled={saving || isReadOnly}
-                  options={CODEX_MODEL_EFFORT_OPTIONS}
+                  options={codexModelEffortOptions}
                   onValueChange={setNewModelEffort}
                 />
                 <Button
@@ -1976,7 +2072,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                   onClick={handleAddModel}
                 >
                   <Plus className="size-3.5" strokeWidth={1.75} />
-                  <span>添加模型</span>
+                  <span>{t('components.engineThirdParty.addModelButton')}</span>
                 </Button>
               </div>
 
@@ -1991,8 +2087,8 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             {/* 1. 第三方接口与凭据 */}
             <div className="space-y-0.5 rounded-xl border border-border/80 bg-card/60 px-3.5 py-1">
               <SettingsRow
-                title="自定义接口地址"
-                description="对接第三方 Anthropic 兼容网关时填写，留空使用官方默认地址。"
+                title={t('components.engineThirdParty.claudeBaseUrlTitle')}
+                description={t('components.engineThirdParty.claudeBaseUrlDesc')}
                 vertical
               >
                 <input
@@ -2007,23 +2103,29 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
               </SettingsRow>
 
               <SettingsRow
-                title="访问凭据方式"
-                description="选择写入配置文件的鉴权字段；密钥仅单向保存，界面不会回显明文。"
+                title={t('components.engineThirdParty.claudeAuthModeTitle')}
+                description={t('components.engineThirdParty.claudeAuthModeDesc')}
                 vertical
               >
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <SegmentedControl
                       role="radiogroup"
-                      ariaLabel="选择 Claude Code 凭据字段类型"
+                      ariaLabel={t('components.engineThirdParty.claudeAuthModeAria')}
                       value={authTokenEnvKey}
                       onChange={(val) => {
                         setAuthTokenEnvKey(val);
                         setDirty(true);
                       }}
                       options={[
-                        { value: 'ANTHROPIC_AUTH_TOKEN', label: '认证令牌（Auth Token）' },
-                        { value: 'ANTHROPIC_API_KEY', label: 'API 密钥（API Key）' },
+                        {
+                          value: 'ANTHROPIC_AUTH_TOKEN',
+                          label: t('components.engineThirdParty.claudeAuthTokenOption'),
+                        },
+                        {
+                          value: 'ANTHROPIC_API_KEY',
+                          label: t('components.engineThirdParty.claudeApiKeyOption'),
+                        },
                       ]}
                     />
                     {claudeProvider.hasInlineToken && !claudeProvider.clearInlineToken ? (
@@ -2035,7 +2137,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                         }
                         className="text-[11.5px] text-destructive hover:underline cursor-pointer"
                       >
-                        清除已保存凭据
+                        {t('components.engineThirdParty.clearSavedCredential')}
                       </button>
                     ) : null}
                   </div>
@@ -2051,8 +2153,12 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                     }
                     placeholder={
                       claudeProvider.hasInlineToken && !claudeProvider.clearInlineToken
-                        ? `已配置（${claudeProvider.inlineTokenHint || '已保护'}），留空保持不变`
-                        : '填写第三方网关密钥或留空使用本机登录态'
+                        ? t('components.engineThirdParty.tokenSavedPlaceholder', {
+                            hint:
+                              claudeProvider.inlineTokenHint ||
+                              t('components.engineThirdParty.protectedFallback'),
+                          })
+                        : t('components.engineThirdParty.claudeTokenPlaceholder')
                     }
                     data-slot="claude-token-input"
                     className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
@@ -2065,7 +2171,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             <div className="space-y-2">
               <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
                 <Sparkles className="size-3.5 text-primary" strokeWidth={1.75} />
-                <span>自定义模型列表</span>
+                <span>{t('components.engineThirdParty.customModelsTitle')}</span>
                 <span className="font-mono text-[11px] text-muted-foreground tabular">
                   · {models.length}
                 </span>
@@ -2092,7 +2198,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                       handleAddModel();
                     }
                   }}
-                  placeholder="输入自定义模型名称（如 deepseek-chat、glm-4.7、claude-sonnet-4-5）"
+                  placeholder={t('components.engineThirdParty.claudeNewModelPlaceholder')}
                   data-slot="claude-new-model-input"
                   className="h-8 min-w-[220px] flex-1 rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                 />
@@ -2105,7 +2211,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                   onClick={handleAddModel}
                 >
                   <Plus className="size-3.5" strokeWidth={1.75} />
-                  <span>添加模型</span>
+                  <span>{t('components.engineThirdParty.addModelButton')}</span>
                 </Button>
               </div>
 
@@ -2121,7 +2227,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                 onClick={() => setClaudeSlotsOpen((prev) => !prev)}
                 className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
               >
-                <span>内置系列别名映射（Sonnet / Opus / Haiku）</span>
+                <span>{t('components.engineThirdParty.claudeSlotsToggle')}</span>
                 <ChevronDown
                   className={cn(
                     'size-3.5 transition-transform duration-150',
@@ -2138,7 +2244,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                 >
                   <div className="space-y-1">
                     <label className="text-[11.5px] font-medium text-foreground">
-                      Sonnet 默认映射模型
+                      {t('components.engineThirdParty.claudeSlotSonnet')}
                     </label>
                     <input
                       type="text"
@@ -2148,13 +2254,13 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                         setClaudeSlots((p) => ({ ...p, sonnetModel: e.target.value }));
                         setDirty(true);
                       }}
-                      placeholder="留空沿用默认"
+                      placeholder={t('components.engineThirdParty.leaveEmptyDefaultPlaceholder')}
                       className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                     />
                   </div>
                   <div className="space-y-1">
                     <label className="text-[11.5px] font-medium text-foreground">
-                      Opus 默认映射模型
+                      {t('components.engineThirdParty.claudeSlotOpus')}
                     </label>
                     <input
                       type="text"
@@ -2164,13 +2270,13 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                         setClaudeSlots((p) => ({ ...p, opusModel: e.target.value }));
                         setDirty(true);
                       }}
-                      placeholder="留空沿用默认"
+                      placeholder={t('components.engineThirdParty.leaveEmptyDefaultPlaceholder')}
                       className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                     />
                   </div>
                   <div className="space-y-1">
                     <label className="text-[11.5px] font-medium text-foreground">
-                      Haiku 默认映射模型
+                      {t('components.engineThirdParty.claudeSlotHaiku')}
                     </label>
                     <input
                       type="text"
@@ -2180,13 +2286,13 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                         setClaudeSlots((p) => ({ ...p, haikuModel: e.target.value }));
                         setDirty(true);
                       }}
-                      placeholder="留空沿用默认"
+                      placeholder={t('components.engineThirdParty.leaveEmptyDefaultPlaceholder')}
                       className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                     />
                   </div>
                   <div className="space-y-1">
                     <label className="text-[11.5px] font-medium text-foreground">
-                      轻量快速模型映射
+                      {t('components.engineThirdParty.claudeSlotSmallFast')}
                     </label>
                     <input
                       type="text"
@@ -2196,7 +2302,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                         setClaudeSlots((p) => ({ ...p, smallFastModel: e.target.value }));
                         setDirty(true);
                       }}
-                      placeholder="留空沿用默认"
+                      placeholder={t('components.engineThirdParty.leaveEmptyDefaultPlaceholder')}
                       className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                     />
                   </div>

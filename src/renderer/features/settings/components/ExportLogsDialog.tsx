@@ -33,6 +33,7 @@ import {
 } from '@/components/ui/dialog';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isMacPlatform } from '@/lib/keybindings';
 import { presentError } from '@/lib/presentError';
 import { getRendererLogSnapshot } from '@/lib/rendererLogBuffer';
@@ -53,21 +54,23 @@ export interface ExportLogsDialogProps {
 }
 
 type ExportDialogStage = 'config' | 'exporting' | 'success' | 'error';
+type ExportProgressPhase = 'collecting' | 'collectingAll' | 'sanitizing';
 
-const TIME_RANGE_OPTIONS: ReadonlyArray<{
+const TIME_RANGE_META: ReadonlyArray<{
   readonly value: DiagnosticTimeRange;
-  readonly label: string;
+  readonly labelKey: string;
   readonly dataSlot: string;
 }> = Object.freeze([
-  { value: '1h', label: '最近 1 小时', dataSlot: 'export-logs-range-1h' },
-  { value: '24h', label: '最近 24 小时', dataSlot: 'export-logs-range-24h' },
-  { value: 'all', label: '全部保留', dataSlot: 'export-logs-range-all' },
+  { value: '1h', labelKey: 'components.exportLogs.timeRanges.1h', dataSlot: 'export-logs-range-1h' },
+  { value: '24h', labelKey: 'components.exportLogs.timeRanges.24h', dataSlot: 'export-logs-range-24h' },
+  { value: 'all', labelKey: 'components.exportLogs.timeRanges.all', dataSlot: 'export-logs-range-all' },
 ]);
 
 /**
  * `[Renderer]` 诊断日志脱敏导出轻量选项弹层。
  */
 export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className }) => {
+  const { t } = useAppTranslation('settings');
   const open = useUiStore((s) => s.exportLogsModalOpen);
   const setOpen = useUiStore((s) => s.setExportLogsModalOpen);
   const theme = useUiStore((s) => s.theme);
@@ -85,13 +88,13 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
   const isRemoteConnection = isConnected && !isLocalConnection;
 
   const deviceDisplayName = React.useMemo(() => {
-    if (!isConnected) return '本机';
-    if (isLocalConnection) return '本机';
+    if (!isConnected) return t('components.exportLogs.localDevice');
+    if (isLocalConnection) return t('components.exportLogs.localDevice');
     const host = connection.handshake?.hostname?.trim();
     if (host) return host;
     const label = connection.transportLabel?.trim();
-    return label || '远端设备';
-  }, [connection.handshake?.hostname, connection.transportLabel, isConnected, isLocalConnection]);
+    return label || t('components.exportLogs.remoteDevice');
+  }, [connection.handshake?.hostname, connection.transportLabel, isConnected, isLocalConnection, t]);
 
   // Web 未连接时不展示置灰死胡同项（spec/0007 条款 7）
   const showServiceOption = isElectron || isConnected;
@@ -104,7 +107,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
   const [includePluginLogs, setIncludePluginLogs] = React.useState(true);
   const [timeRange, setTimeRange] = React.useState<DiagnosticTimeRange>('24h');
   const [maskHomeDir, setMaskHomeDir] = React.useState(true);
-  const [progressText, setProgressText] = React.useState('正在收集运行日志…');
+  const [progressPhase, setProgressPhase] = React.useState<ExportProgressPhase>('collecting');
   const [result, setResult] = React.useState<ExportDiagnosticLogsResult | null>(null);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
   const [errorDetail, setErrorDetail] = React.useState<string | null>(null);
@@ -134,22 +137,24 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
     includeDiagnostics ||
     effectiveIncludePlugins;
 
-  const revealButtonLabel = isMacPlatform() ? '在访达中显示' : '在文件管理器中显示';
+  const revealButtonLabel = isMacPlatform()
+    ? t('components.exportLogs.revealInFinder')
+    : t('components.exportLogs.revealInFileManager');
 
   const handleOpenLogsDir = React.useCallback(async () => {
     if (!canOpenLocalLogsDir) return;
     try {
       const diagnosticsBridge = getVerdorClient().diagnostics;
       if (!diagnosticsBridge) {
-        pushToast('当前版本暂不支持直接打开日志目录', 'warning');
+        pushToast(t('components.exportLogs.toastOpenDirUnsupported'), 'warning');
         return;
       }
       await diagnosticsBridge.openLogsDir();
     } catch (err) {
-      const presented = presentError(err, '打开日志目录');
-      pushToast(presented.message || '暂时无法打开日志目录', 'error');
+      const presented = presentError(err, t('components.exportLogs.actionOpenDir'));
+      pushToast(presented.message || t('components.exportLogs.toastOpenDirFailed'), 'error');
     }
-  }, [canOpenLocalLogsDir, pushToast]);
+  }, [canOpenLocalLogsDir, pushToast, t]);
 
   const handleRevealLastExport = React.useCallback(async () => {
     if (!canOpenLocalLogsDir) return;
@@ -158,10 +163,10 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
       if (!diagnosticsBridge) return;
       await diagnosticsBridge.revealLastExport();
     } catch (err) {
-      const presented = presentError(err, '定位日志文件');
-      pushToast(presented.message || '暂时无法定位导出的日志文件', 'error');
+      const presented = presentError(err, t('components.exportLogs.actionRevealFile'));
+      pushToast(presented.message || t('components.exportLogs.toastRevealFailed'), 'error');
     }
-  }, [canOpenLocalLogsDir, pushToast]);
+  }, [canOpenLocalLogsDir, pushToast, t]);
 
   const handleExport = React.useCallback(async () => {
     if (exportingRef.current || !hasAnySelection) {
@@ -170,7 +175,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
     const client = getVerdorClient();
     const diagnosticsBridge = client.diagnostics;
     if (!diagnosticsBridge) {
-      setErrorMessage('当前版本暂不支持导出诊断日志');
+      setErrorMessage(t('components.exportLogs.errorUnsupported'));
       setErrorDetail('diagnostics bridge unavailable');
       setStage('error');
       return;
@@ -181,15 +186,13 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
     setErrorMessage(null);
     setErrorDetail(null);
     setStage('exporting');
-    setProgressText(
-      effectiveIncludeService ? '正在收集应用与服务日志…' : '正在脱敏并生成压缩包…',
-    );
+    setProgressPhase(effectiveIncludeService ? 'collectingAll' : 'sanitizing');
 
     const stageTimer =
       typeof window !== 'undefined'
         ? window.setTimeout(() => {
             if (gen === exportGenRef.current) {
-              setProgressText('正在脱敏并生成压缩包…');
+              setProgressPhase('sanitizing');
             }
           }, 420)
         : null;
@@ -220,17 +223,17 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
       setStage('success');
       pushToast(
         res.partial
-          ? '已导出可用日志（部分服务日志暂不可获取）'
+          ? t('components.exportLogs.toastPartialSuccess')
           : isElectron
-            ? '诊断日志包已保存'
-            : '已开始下载诊断日志包',
+            ? t('components.exportLogs.toastSaved')
+            : t('components.exportLogs.toastDownloadStarted'),
       );
     } catch (err) {
       if (gen !== exportGenRef.current) {
         return;
       }
-      const presented = presentError(err, '导出诊断日志');
-      setErrorMessage(presented.message || '请检查保存位置的写入权限后重试');
+      const presented = presentError(err, t('components.exportLogs.actionExport'));
+      setErrorMessage(presented.message || t('components.exportLogs.errorCheckPermissions'));
       setErrorDetail(presented.detail ?? extractSafeErrorCode(err));
       setStage('error');
     } finally {
@@ -251,19 +254,22 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
     maskHomeDir,
     motionMode,
     pushToast,
+    t,
     theme,
     timeRange,
   ]);
 
   const serviceDescription = isConnected
-    ? `当前设备（${deviceDisplayName}）的后台服务记录`
-    : '本机上次运行的后台服务记录（含启动错误记录）';
+    ? t('components.exportLogs.scopeServiceDescConnected', { device: deviceDisplayName })
+    : t('components.exportLogs.scopeServiceDescOffline');
 
   const serviceBadge = isRemoteConnection
-    ? { label: '远端设备', tone: 'lapis' as const }
+    ? { label: t('components.exportLogs.badgeRemoteDevice'), tone: 'lapis' as const }
     : !isConnected && isElectron
-      ? { label: '本机离线日志', tone: 'amber' as const }
+      ? { label: t('components.exportLogs.badgeOfflineLogs'), tone: 'amber' as const }
       : null;
+
+  const progressText = t(`components.exportLogs.progress.${progressPhase}`);
 
   return (
     <Dialog
@@ -277,7 +283,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
     >
       <DialogContent
         data-slot="export-logs-dialog"
-        aria-label="导出诊断日志"
+        aria-label={t('components.exportLogs.title')}
         onEscapeKeyDown={(event) => {
           event.preventDefault();
           if (stage !== 'exporting') {
@@ -291,10 +297,10 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
       >
         <DialogHeader className="pr-8">
           <DialogTitle className="text-[16px] font-semibold tracking-[-0.015em]">
-            导出诊断日志
+            {t('components.exportLogs.title')}
           </DialogTitle>
           <DialogDescription className="text-[12.5px] leading-relaxed">
-            自动隐藏密钥、令牌与登录凭据，不包含对话内容与项目代码
+            {t('components.exportLogs.description')}
           </DialogDescription>
         </DialogHeader>
 
@@ -302,7 +308,9 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
         {stage === 'config' ? (
           <div data-slot="export-logs-stage-config" className="flex flex-col gap-5">
             <div className="space-y-2">
-              <div className="text-[12px] font-medium text-muted-foreground">导出范围</div>
+              <div className="text-[12px] font-medium text-muted-foreground">
+                {t('components.exportLogs.scopeLabel')}
+              </div>
               <div className="-mx-2 flex flex-col gap-0.5">
                 <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 tx-fast hover:bg-accent/45">
                   <SettingsCheckbox
@@ -313,12 +321,12 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block text-[13px] font-medium text-foreground">
-                      应用运行日志
+                      {t('components.exportLogs.scopeAppTitle')}
                     </span>
                     <span className="mt-0.5 block text-[12px] leading-snug text-muted-foreground">
                       {isElectron
-                        ? '桌面端运行记录与界面近期错误'
-                        : '网页端界面近期错误记录'}
+                        ? t('components.exportLogs.scopeAppDescElectron')
+                        : t('components.exportLogs.scopeAppDescWeb')}
                     </span>
                   </span>
                 </label>
@@ -333,7 +341,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                     />
                     <span className="min-w-0 flex-1">
                       <span className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-foreground">
-                        <span>服务运行日志</span>
+                        <span>{t('components.exportLogs.scopeServiceTitle')}</span>
                         {serviceBadge ? (
                           <StatusMicroBadge tone={serviceBadge.tone}>
                             {serviceBadge.label}
@@ -356,10 +364,10 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block text-[13px] font-medium text-foreground">
-                      环境与连接自检
+                      {t('components.exportLogs.scopeDiagnosticsTitle')}
                     </span>
                     <span className="mt-0.5 block text-[12px] leading-snug text-muted-foreground">
-                      应用版本、连接状态与健康巡检摘要
+                      {t('components.exportLogs.scopeDiagnosticsDesc')}
                     </span>
                   </span>
                 </label>
@@ -374,10 +382,10 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                     />
                     <span className="min-w-0 flex-1">
                       <span className="block text-[13px] font-medium text-foreground">
-                        扩展运行日志
+                        {t('components.exportLogs.scopePluginsTitle')}
                       </span>
                       <span className="mt-0.5 block text-[12px] leading-snug text-muted-foreground">
-                        已安装扩展上报的近期运行记录
+                        {t('components.exportLogs.scopePluginsDesc')}
                       </span>
                     </span>
                   </label>
@@ -386,15 +394,17 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-[13px] font-medium text-foreground">时间范围</span>
+              <span className="text-[13px] font-medium text-foreground">
+                {t('components.exportLogs.timeRangeLabel')}
+              </span>
               <SegmentedControl
                 role="radiogroup"
-                ariaLabel="日志时间范围"
+                ariaLabel={t('components.exportLogs.timeRangeAria')}
                 value={timeRange}
                 onChange={setTimeRange}
-                options={TIME_RANGE_OPTIONS.map((opt) => ({
+                options={TIME_RANGE_META.map((opt) => ({
                   value: opt.value,
-                  label: opt.label,
+                  label: t(opt.labelKey),
                   dataSlot: opt.dataSlot,
                 }))}
               />
@@ -404,16 +414,16 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
               <div className="flex items-center justify-between gap-3.5">
                 <div className="min-w-0 flex-1">
                   <div className="text-[13px] font-medium text-foreground">
-                    隐藏路径中的用户名
+                    {t('components.exportLogs.maskHomeTitle')}
                   </div>
                   <div className="mt-0.5 text-[12px] text-muted-foreground">
-                    将本机用户目录路径替换为 ~，适合公开发布反馈
+                    {t('components.exportLogs.maskHomeDesc')}
                   </div>
                 </div>
                 <SettingsSwitch
                   checked={maskHomeDir}
                   onCheckedChange={setMaskHomeDir}
-                  ariaLabel="隐藏路径中的用户名"
+                  ariaLabel={t('components.exportLogs.maskHomeTitle')}
                   dataSlot="export-logs-mask-home-switch"
                 />
               </div>
@@ -430,7 +440,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                   className="-ml-2 h-8 gap-1.5 px-2.5 text-[12.5px] text-muted-foreground hover:text-foreground"
                 >
                   <FolderOpen className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  <span>打开日志目录</span>
+                  <span>{t('components.exportLogs.openLogsDir')}</span>
                 </Button>
               ) : (
                 <span />
@@ -445,7 +455,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                   onClick={() => setOpen(false)}
                   className="h-8 px-3 text-[12.5px]"
                 >
-                  取消
+                  {t('components.exportLogs.cancel')}
                 </Button>
                 <Button
                   type="button"
@@ -456,7 +466,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                   className="h-8 gap-1.5 px-3.5 text-[12.5px]"
                 >
                   <Download className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  <span>导出日志包</span>
+                  <span>{t('components.exportLogs.exportButton')}</span>
                 </Button>
               </div>
             </div>
@@ -476,13 +486,13 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                 <span>{progressText}</span>
               </div>
               <p className="text-[12px] leading-relaxed text-muted-foreground">
-                正在按选定范围筛选近期记录并自动清理敏感凭据，完成后将立即保存压缩包。
+                {t('components.exportLogs.exportingHint')}
               </p>
             </div>
             <div className="flex justify-end">
               <Button type="button" size="sm" disabled className="h-8 gap-1.5 px-3.5 text-[12.5px]">
                 <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} aria-hidden="true" />
-                <span>正在打包…</span>
+                <span>{t('components.exportLogs.packingButton')}</span>
               </Button>
             </div>
           </div>
@@ -508,14 +518,16 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
               </div>
               <div className="min-w-0 flex-1">
                 <div className="text-[14px] font-semibold text-foreground">
-                  {result.partial ? '已导出可用日志' : '日志包已保存'}
+                  {result.partial
+                    ? t('components.exportLogs.successTitlePartial')
+                    : t('components.exportLogs.successTitleFull')}
                 </div>
                 <div className="mt-0.5 text-[12px] text-muted-foreground">
                   {result.partial
-                    ? '部分服务日志暂不可获取，已保存其余脱敏日志与诊断摘要'
+                    ? t('components.exportLogs.successDescPartial')
                     : isElectron
-                      ? '已自动完成敏感信息脱敏，可直接附送支持人员排查'
-                      : '已开始浏览器下载，所有敏感凭据均已自动脱敏'}
+                      ? t('components.exportLogs.successDescElectron')
+                      : t('components.exportLogs.successDescWeb')}
                 </div>
               </div>
             </div>
@@ -525,7 +537,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                 data-slot="export-logs-partial-note"
                 className="border-l-2 border-amber/70 py-1 pl-3 text-[12px] leading-relaxed text-foreground"
               >
-                已自动跳过当前不可访问的服务来源，其余本机运行记录与诊断摘要均已完整打包。
+                {t('components.exportLogs.partialNote')}
               </div>
             ) : null}
 
@@ -541,21 +553,29 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
 
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="rounded-lg bg-background/80 px-2.5 py-2">
-                  <div className="text-[11px] text-muted-foreground">压缩包体积</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {t('components.exportLogs.statArchiveSize')}
+                  </div>
                   <div className="mt-0.5 font-mono text-[13.5px] font-semibold tabular text-foreground">
                     {formatByteSize(result.archiveBytes ?? 0)}
                   </div>
                 </div>
                 <div className="rounded-lg bg-background/80 px-2.5 py-2">
-                  <div className="text-[11px] text-muted-foreground">收录文件</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {t('components.exportLogs.statFileCount')}
+                  </div>
                   <div className="mt-0.5 font-mono text-[13.5px] font-semibold tabular text-foreground">
-                    {result.fileCount ?? 0} 份
+                    {t('components.exportLogs.statFileCountValue', { count: result.fileCount ?? 0 })}
                   </div>
                 </div>
                 <div className="rounded-lg bg-background/80 px-2.5 py-2">
-                  <div className="text-[11px] text-muted-foreground">自动脱敏</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {t('components.exportLogs.statRedactions')}
+                  </div>
                   <div className="mt-0.5 font-mono text-[13.5px] font-semibold tabular text-foreground">
-                    {result.totalRedactionCount ?? 0} 处
+                    {t('components.exportLogs.statRedactionsValue', {
+                      count: result.totalRedactionCount ?? 0,
+                    })}
                   </div>
                 </div>
               </div>
@@ -563,7 +583,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
               {result.manifestPreviewJson ? (
                 <details className="text-[12px] text-muted-foreground">
                   <summary className="cursor-pointer select-none hover:text-foreground">
-                    查看包内清单预览
+                    {t('components.exportLogs.manifestPreview')}
                   </summary>
                   <pre className="mt-2 max-h-40 select-text overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-background/90 p-2.5 font-mono text-[11px] text-foreground">
                     {result.manifestPreviewJson}
@@ -581,7 +601,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                 onClick={() => setStage('config')}
                 className="-ml-2 h-8 px-2.5 text-[12.5px] text-muted-foreground hover:text-foreground"
               >
-                重新导出
+                {t('components.exportLogs.exportAgain')}
               </Button>
               <div className="flex items-center gap-2">
                 {canOpenLocalLogsDir ? (
@@ -604,7 +624,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                   onClick={() => setOpen(false)}
                   className="h-8 px-3.5 text-[12.5px]"
                 >
-                  完成
+                  {t('components.exportLogs.done')}
                 </Button>
               </div>
             </div>
@@ -620,10 +640,10 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
               </div>
               <div className="min-w-0 flex-1">
                 <div className="text-[14px] font-semibold text-foreground">
-                  暂时无法导出日志包
+                  {t('components.exportLogs.errorTitle')}
                 </div>
                 <div className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">
-                  {errorMessage || '请更换保存位置或检查写入权限后重试'}
+                  {errorMessage || t('components.exportLogs.errorFallback')}
                 </div>
               </div>
             </div>
@@ -631,7 +651,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
             {errorDetail ? (
               <details className="text-[12px] text-muted-foreground">
                 <summary className="cursor-pointer select-none hover:text-foreground">
-                  查看详情
+                  {t('components.exportLogs.viewDetails')}
                 </summary>
                 <pre className="mt-2 max-h-28 select-text overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-background/90 p-2.5 font-mono text-[11px] text-foreground">
                   {errorDetail}
@@ -648,7 +668,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                 onClick={() => setStage('config')}
                 className="-ml-2 h-8 px-2.5 text-[12.5px]"
               >
-                返回调整
+                {t('components.exportLogs.backToConfig')}
               </Button>
               <Button
                 type="button"
@@ -657,7 +677,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                 onClick={() => void handleExport()}
                 className="h-8 px-3.5 text-[12.5px]"
               >
-                重试导出
+                {t('components.exportLogs.retryExport')}
               </Button>
             </div>
           </div>

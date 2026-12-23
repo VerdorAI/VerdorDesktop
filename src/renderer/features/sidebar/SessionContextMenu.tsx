@@ -14,6 +14,7 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from '@tanstack/react-router';
 import { useArchiveActions } from '@/features/archive/ArchiveProvider';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useArchiveStore } from '@/stores/archive.store';
 import { formatKeybindingHint } from '@/lib/keybindings';
 import { Archive, CheckCheck, Loader2, Pencil, Pin, Tag, Trash2 } from 'lucide-react';
@@ -139,6 +140,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
   isUnread: propIsUnread,
   onMarkRead,
 }) => {
+  const { t } = useAppTranslation('nav');
   const navigate = useNavigate();
   const menuRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -287,7 +289,11 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
       .catch(() => {
         // 旧版服务端不支持持久化置顶时，本机偏好已生效，静默忽略
       });
-    pushToast(nextPinned ? '已置顶对话' : '已取消置顶对话');
+    pushToast(
+      nextPinned
+        ? t('sidebar.contextMenu.toastPinned')
+        : t('sidebar.contextMenu.toastUnpinned'),
+    );
     onClose();
   };
 
@@ -309,7 +315,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
             // 旧版服务端不支持远端已读位点同步时，本机持久化已生效，静默忽略
           });
       }
-      pushToast('已标记为已读');
+      pushToast(t('sidebar.contextMenu.toastMarkedRead'));
     }
     onClose();
   };
@@ -369,11 +375,15 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
         }
         onNavigateDone?.();
       }
-      pushToast(shouldCleanup ? '已删除对话并清理关联的独立工作目录' : '已删除对话');
+      pushToast(
+        shouldCleanup
+          ? t('sidebar.contextMenu.toastDeletedWithWorktree')
+          : t('sidebar.contextMenu.toastDeleted'),
+      );
       setDeleteTarget(null);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      pushToast(`删除对话失败：${reason}`, 'error');
+      pushToast(t('sidebar.contextMenu.toastDeleteFailed', { reason }), 'error');
     } finally {
       setDeleting(false);
     }
@@ -387,7 +397,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
         : undefined) ||
       localSessionAliases[deleteTarget.sessionId]?.trim() ||
       deleteTarget.title?.trim() ||
-      '新对话'
+      t('sidebar.projectTree.newChatFallback')
     : '';
 
   const menuNode =
@@ -395,7 +405,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
       <div
         ref={menuRef}
         role="menu"
-        aria-label="对话操作菜单"
+        aria-label={t('sidebar.contextMenu.ariaLabel')}
         data-slot="session-context-menu"
         className={
           insideModal
@@ -413,7 +423,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
         >
           <Pencil className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-          <span>编辑对话…</span>
+          <span>{t('sidebar.contextMenu.editSession')}</span>
         </button>
 
         <button
@@ -424,7 +434,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
         >
           <Tag className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-          <span>管理与新建标签…</span>
+          <span>{t('sidebar.contextMenu.manageTags')}</span>
         </button>
 
         <div className="my-1 h-px bg-border" role="separator" />
@@ -442,7 +452,9 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
             }
             strokeWidth={1.75}
           />
-          <span>{isActivePinned ? '取消置顶' : '置顶对话'}</span>
+          <span>
+            {isActivePinned ? t('sidebar.contextMenu.unpin') : t('sidebar.contextMenu.pin')}
+          </span>
         </button>
 
         {isActiveUnread ? (
@@ -454,7 +466,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
           >
             <CheckCheck className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-            <span>标记为已读</span>
+            <span>{t('sidebar.contextMenu.markRead')}</span>
           </button>
         ) : null}
 
@@ -464,19 +476,25 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
             role="menuitem"
             data-slot="session-menu-archive"
             disabled={!supported || isActiveArchiving}
-            title={!supported ? '当前设备暂不支持归档' : isActiveArchiving ? '正在归档该对话…' : undefined}
+            title={
+              !supported
+                ? t('sidebar.contextMenu.archiveUnsupported')
+                : isActiveArchiving
+                  ? t('sidebar.contextMenu.archivingSession')
+                  : undefined
+            }
             className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast hover:bg-accent disabled:cursor-wait disabled:opacity-50"
             onClick={() => { onClose(); void archive([activeSession]); }}
           >
             {isActiveArchiving ? (
               <>
                 <Loader2 className="size-3.5 animate-spin text-primary" strokeWidth={1.75} />
-                <span>归档中…</span>
+                <span>{t('sidebar.contextMenu.archiving')}</span>
               </>
             ) : (
               <>
                 <Archive className="size-3.5" strokeWidth={1.75} />
-                <span>归档对话</span>
+                <span>{t('sidebar.contextMenu.archiveSession')}</span>
                 <kbd className="ml-auto text-[10px] text-muted-foreground">{formatKeybindingHint(shortcut || 'mod+shift+a')}</kbd>
               </>
             )}
@@ -492,7 +510,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-destructive tx-fast cursor-pointer hover:bg-destructive/10"
         >
           <Trash2 className="size-3.5" strokeWidth={1.75} />
-          <span>删除对话…</span>
+          <span>{t('sidebar.contextMenu.deleteSession')}</span>
         </button>
       </div>
     ) : null;
@@ -512,9 +530,9 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
       >
         <DialogContent className="z-[var(--z-modal)] max-w-md">
           <DialogHeader>
-            <DialogTitle>删除对话</DialogTitle>
+            <DialogTitle>{t('sidebar.contextMenu.deleteDialogTitle')}</DialogTitle>
             <DialogDescription>
-              确定删除「{deleteDisplayName}」吗？该操作不可撤销，对话记录将被永久移除。
+              {t('sidebar.contextMenu.deleteDialogDesc', { name: deleteDisplayName })}
             </DialogDescription>
           </DialogHeader>
 
@@ -528,7 +546,9 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
                 className="mt-0.5 accent-[var(--primary)]"
               />
               <span className="min-w-0 space-y-0.5">
-                <span className="block font-medium">同时清理关联的独立工作目录</span>
+                <span className="block font-medium">
+                  {t('sidebar.contextMenu.cleanupWorktreeLabel')}
+                </span>
                 {deleteTarget?.worktreePath ? (
                   <span className="block truncate font-mono text-[11px] text-muted-foreground">
                     {deleteTarget.worktreeBranch
@@ -548,7 +568,9 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
               disabled={deleting && !allowDismissWhileDeleting}
               onClick={() => setDeleteTarget(null)}
             >
-              {deleting && allowDismissWhileDeleting ? '后台删除并关闭' : '取消'}
+              {deleting && allowDismissWhileDeleting
+                ? t('sidebar.contextMenu.deleteInBackgroundAndClose')
+                : t('sidebar.contextMenu.cancel')}
             </Button>
             <Button
               type="button"
@@ -557,7 +579,9 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
               disabled={deleting}
               onClick={() => void handleConfirmDelete()}
             >
-              {deleting ? '删除中…' : '永久删除'}
+              {deleting
+                ? t('sidebar.contextMenu.deleting')
+                : t('sidebar.contextMenu.deletePermanently')}
             </Button>
           </DialogFooter>
         </DialogContent>

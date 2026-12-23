@@ -12,6 +12,7 @@ import type {
   HarnessInfo__Output,
   HarnessKind,
 } from '@shared/types/index';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import type {
   HarnessCapabilitySummary,
   HarnessComparisonMatrix,
@@ -38,59 +39,22 @@ export type {
 // 内部能力元数据与默认值辅助
 // ==============================
 
-// 全部 11 项 Harness 特性的中文展示标题与一句话语义描述映射表。
-const FEATURE_META: Readonly<
-  Record<HarnessFeatureKey, { label: string; description: string }>
-> = Object.freeze({
-  checkpointUndo: {
-    label: '/undo 检查点',
-    description: '支持会话级文件系统快照回滚与重做',
-  },
-  worktreeIsolation: {
-    label: '独立工作目录',
-    description: '允许在隔离工作目录中独立运行会话变更，不干扰主分支',
-  },
-  steer: {
-    label: 'Steer 实时插队',
-    description: '在当前轮次执行中途向 Agent 注入纠偏指令',
-  },
-  followUp: {
-    label: 'FollowUp 追问排队',
-    description: '在当前轮次运行期间提前排队下一条追问消息',
-  },
-  toolApproval: {
-    label: '工具权限审批',
-    description: '敏感工具调用前挂起确认，任一设备处理后自动同步',
-  },
-  approvalRewrite: {
-    label: '审批参数改写',
-    description: '批准工具执行时允许修改输入参数再放行',
-  },
-  sessionResume: {
-    label: '断线恢复会话',
-    description: '支持重启或断连后恢复外部 Harness 会话上下文',
-  },
-  streaming: {
-    label: '增量流式输出',
-    description: '支持逐块流式文本与思考过程推送',
-  },
-  coreModelCatalog: {
-    label: '核心模型目录',
-    description: '复用 VerdorDaemon 统一模型配置与脱敏目录',
-  },
-  slashCommands: {
-    label: 'Slash 斜杠命令',
-    description: '支持 /slash 命令列表与会话内联执行',
-  },
-  multimodal: {
-    label: '多模态附件',
-    description: '支持图像等非纯文本上下文输入',
-  },
-  sessionFork: {
-    label: '对话分叉',
-    description: '支持从任意历史发言位置分叉出平行新对话',
-  },
-});
+function tCap(key: string, options?: Record<string, unknown>): string {
+  return String(
+    rendererI18n.t(`harnessCapabilities.${key}`, {
+      ns: 'common',
+      lng: getActiveRendererLocale(),
+      ...(options ?? {}),
+    }),
+  );
+}
+
+function getFeatureMeta(feature: HarnessFeatureKey): { label: string; description: string } {
+  return {
+    label: tCap(`features.${feature}.label`),
+    description: tCap(`features.${feature}.description`),
+  };
+}
 
 // 对比矩阵与摘要汇总使用的固定特性遍历顺序。
 const ORDERED_FEATURES: readonly HarnessFeatureKey[] = Object.freeze([
@@ -109,11 +73,11 @@ const ORDERED_FEATURES: readonly HarnessFeatureKey[] = Object.freeze([
 ]);
 
 function resolveDisplayName(harness?: HarnessInfo__Output | null): string {
-  if (!harness) return '当前 Harness';
+  if (!harness) return tCap('currentHarness');
   if (harness.displayName) return harness.displayName;
   switch (harness.kind) {
     case 'HARNESS_KIND_BAMBOO':
-      return 'Bamboo (幽篁原生)';
+      return tCap('bambooNativeName');
     case 'HARNESS_KIND_CLAUDE_CODE':
       return 'Claude Code';
     case 'HARNESS_KIND_CODEX':
@@ -125,7 +89,7 @@ function resolveDisplayName(harness?: HarnessInfo__Output | null): string {
     case 'HARNESS_KIND_ANTIGRAVITY':
       return 'Antigravity';
     default:
-      return harness.id || '未知 Harness';
+      return harness.id || tCap('unknownHarness');
   }
 }
 
@@ -226,7 +190,7 @@ export function evaluateHarnessFeature(
   harnessOrCaps: HarnessInfo__Output | HarnessCapabilities__Output | null | undefined,
   feature: HarnessFeatureKey,
 ): HarnessFeatureEvaluation {
-  const meta = FEATURE_META[feature];
+  const meta = getFeatureMeta(feature);
   const isHarnessInfo =
     harnessOrCaps !== null &&
     harnessOrCaps !== undefined &&
@@ -238,8 +202,8 @@ export function evaluateHarnessFeature(
 
   if (harness && !available) {
     const why = harness.unavailableReason
-      ? `${displayName} 当前不可用：${harness.unavailableReason}`
-      : `${displayName} 未在当前节点就绪，功能已置灰`;
+      ? tCap('unavailableWithReason', { name: displayName, reason: harness.unavailableReason })
+      : tCap('unavailableDefault', { name: displayName });
     return {
       feature,
       label: meta.label,
@@ -255,6 +219,7 @@ export function evaluateHarnessFeature(
       defaultCapabilitiesForKind(undefined));
 
   const kind = harness?.kind;
+  const degradedReason = () => tCap(`features.${feature}.degraded`, { name: displayName });
 
   switch (feature) {
     case 'checkpointUndo':
@@ -265,7 +230,7 @@ export function evaluateHarnessFeature(
             label: meta.label,
             supported: false,
             badge: 'degraded',
-            reason: `${displayName} 不支持会话级 /undo 检查点回滚，检查点面板已置灰`,
+            reason: degradedReason(),
           };
 
     case 'worktreeIsolation': {
@@ -282,7 +247,7 @@ export function evaluateHarnessFeature(
         label: meta.label,
         supported: false,
         badge: 'degraded',
-        reason: `${displayName} 暂不支持独立工作目录会话恢复，将直接在当前工作目录运行`,
+        reason: degradedReason(),
       };
     }
 
@@ -294,7 +259,7 @@ export function evaluateHarnessFeature(
             label: meta.label,
             supported: false,
             badge: 'degraded',
-            reason: `${displayName} 不支持运行中 Steer 插队纠偏，请等待当前轮次完成或先中断`,
+            reason: degradedReason(),
           };
 
     case 'followUp':
@@ -305,7 +270,7 @@ export function evaluateHarnessFeature(
             label: meta.label,
             supported: false,
             badge: 'degraded',
-            reason: `${displayName} 不支持 FollowUp 追问排队，将在当前轮次结束后方可提交下一轮`,
+            reason: degradedReason(),
           };
 
     case 'toolApproval':
@@ -316,7 +281,7 @@ export function evaluateHarnessFeature(
             label: meta.label,
             supported: false,
             badge: 'degraded',
-            reason: `${displayName} 不支持细粒度跨端工具审批拦截，权限由其自身策略接管`,
+            reason: degradedReason(),
           };
 
     case 'approvalRewrite':
@@ -327,7 +292,7 @@ export function evaluateHarnessFeature(
             label: meta.label,
             supported: false,
             badge: 'degraded',
-            reason: `${displayName} 不支持审批时改写工具入参，仅支持直接允许或拒绝`,
+            reason: degradedReason(),
           };
 
     case 'sessionResume':
@@ -338,7 +303,7 @@ export function evaluateHarnessFeature(
             label: meta.label,
             supported: false,
             badge: 'degraded',
-            reason: `${displayName} 不支持跨重启恢复外部会话上下文，断连后需新建会话`,
+            reason: degradedReason(),
           };
 
     case 'streaming':
@@ -349,7 +314,7 @@ export function evaluateHarnessFeature(
             label: meta.label,
             supported: false,
             badge: 'degraded',
-            reason: `${displayName} 不支持增量流式输出，将在整轮完成后一次性返回结果`,
+            reason: degradedReason(),
           };
 
     case 'coreModelCatalog':
@@ -360,7 +325,7 @@ export function evaluateHarnessFeature(
             label: meta.label,
             supported: false,
             badge: 'degraded',
-            reason: `${displayName} 使用自有模型配置，不受 VerdorDaemon 核心模型目录切换影响`,
+            reason: degradedReason(),
           };
 
     case 'slashCommands': {
@@ -377,7 +342,7 @@ export function evaluateHarnessFeature(
             label: meta.label,
             supported: false,
             badge: 'degraded',
-            reason: `${displayName} 未声明内置 Slash 命令协议，命令补全仅提供基础会话指令`,
+            reason: degradedReason(),
           };
     }
 
@@ -396,7 +361,7 @@ export function evaluateHarnessFeature(
             label: meta.label,
             supported: false,
             badge: 'degraded',
-            reason: `${displayName} 当前仅支持纯文本与代码引用，不支持多模态图像附件`,
+            reason: degradedReason(),
           };
     }
 
@@ -408,7 +373,7 @@ export function evaluateHarnessFeature(
             label: meta.label,
             supported: false,
             badge: 'degraded',
-            reason: `${displayName} 暂不支持从历史发言位置原生分叉对话`,
+            reason: degradedReason(),
           };
   }
 }
@@ -465,21 +430,24 @@ export function buildHarnessComparisonMatrix(
     summary: evaluateHarnessCapabilities(h),
   }));
 
-  const rows: HarnessComparisonRow[] = ORDERED_FEATURES.map((feature) => ({
-    feature,
-    label: FEATURE_META[feature].label,
-    description: FEATURE_META[feature].description,
-    cells: evaluated.map(({ raw, summary }) => {
-      const cell = summary.features[feature];
-      return {
-        harnessId: raw.id || String(raw.kind),
-        displayName: summary.displayName,
-        supported: cell.supported,
-        badge: cell.badge,
-        reason: cell.reason,
-      };
-    }),
-  }));
+  const rows: HarnessComparisonRow[] = ORDERED_FEATURES.map((feature) => {
+    const meta = getFeatureMeta(feature);
+    return {
+      feature,
+      label: meta.label,
+      description: meta.description,
+      cells: evaluated.map(({ raw, summary }) => {
+        const cell = summary.features[feature];
+        return {
+          harnessId: raw.id || String(raw.kind),
+          displayName: summary.displayName,
+          supported: cell.supported,
+          badge: cell.badge,
+          reason: cell.reason,
+        };
+      }),
+    };
+  });
 
   return {
     harnesses: evaluated.map(({ raw, summary }) => ({

@@ -24,6 +24,7 @@ import { HarnessBrandIcon } from '@/components/icons/HarnessBrandIcons';
 import { DockedRimRow } from '@/components/ui/docked-rim';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import type { ApprovalResolvedBannerItem } from '@/entities/timeline/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -110,6 +111,7 @@ export function ApprovalItem({
   onCollapseAsk,
   onDecide,
 }: ApprovalItemProps) {
+  const { t, locale } = useAppTranslation('chat');
   const [cmdExpanded, setCmdExpanded] = React.useState(false);
   const [structuredValue, setStructuredValue] = React.useState(() => approval.prefill || '');
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -129,13 +131,13 @@ export function ApprovalItem({
   );
   const mountApproval = React.useMemo(
     () => parseProjectMountApproval(approval, registeredRepos, currentMounts),
-    [approval, currentMounts, registeredRepos],
+    [approval, currentMounts, locale, registeredRepos],
   );
   const askQuestionMeta = React.useMemo(
     () => parseAskUserQuestionApproval(approval),
     [approval],
   );
-  const preview = React.useMemo(() => extractApprovalPreview(approval), [approval]);
+  const preview = React.useMemo(() => extractApprovalPreview(approval), [approval, locale]);
 
   const originSessionId = (approval.originSessionId || '').trim();
   const subagentId = (approval.subagentId || '').trim();
@@ -218,13 +220,13 @@ export function ApprovalItem({
     return syncProjectIds.map((pid) => {
       const shortId = pid.slice(0, 8);
       if (subProjectId && pid === subProjectId) {
-        return `子会话 (${shortId})`;
+        return t('approval.item.subSessionScope', { shortId });
       }
       if (parentProjectId && pid === parentProjectId) {
-        return `父会话 (${shortId})`;
+        return t('approval.item.parentSessionScope', { shortId });
       }
       if (expandsParentScope && !parentProjectId && hasMatchedSub && syncProjectIds.length === 2) {
-        return `父会话 (${shortId})`;
+        return t('approval.item.parentSessionScope', { shortId });
       }
       const projectTitle = projectsById[pid]?.displayName?.trim();
       return projectTitle ? `${projectTitle} (${shortId})` : shortId;
@@ -236,6 +238,7 @@ export function ApprovalItem({
     parentSession?.projectId,
     projectsById,
     syncProjectIds,
+    t,
   ]);
 
   const commandPreviewText = !mountApproval && !askQuestionMeta ? preview.commandOrTarget.trim() : '';
@@ -247,25 +250,26 @@ export function ApprovalItem({
 
   const computerUseApproval = isComputerUseApproval(approval.toolName);
   const fallbackActionTitle = computerUseApproval
-    ? '申请操作选定应用窗口'
+    ? t('approval.item.actionComputerUse')
     : /bash|exec|shell|command|terminal/i.test(approval.toolName || '')
-      ? '申请执行终端命令'
+      ? t('approval.item.actionTerminal')
       : /write|edit|patch|create|delete|rm/i.test(approval.toolName || '')
-        ? '申请修改文件'
-        : '申请执行操作';
+        ? t('approval.item.actionFileEdit')
+        : t('approval.item.actionGeneric');
   const headerTitle = expandsParentScope
     ? mountApproval
-      ? '协作任务申请开启新项目'
-      : '协作任务越界权限申请'
+      ? t('approval.item.expandsMountTitle')
+      : t('approval.item.expandsScopeTitle')
     : mountApproval
       ? mountApproval.actionTitle
       : askQuestionMeta
-        ? '等待回答问题'
+        ? t('approval.item.waitingQuestionTitle')
         : fallbackActionTitle;
   const headerTarget = mountApproval
     ? mountApproval.repoDisplayName
     : askQuestionMeta
-      ? askQuestionMeta.questions[0]?.header || `共 ${askQuestionMeta.questions.length} 个问题`
+      ? askQuestionMeta.questions[0]?.header ||
+        t('approval.item.questionCountFallback', { count: askQuestionMeta.questions.length })
       : preview.commandOrTarget;
 
   const interactionKind = (approval.interactionKind || '').trim().toLowerCase();
@@ -309,7 +313,7 @@ export function ApprovalItem({
         const ack = await onDecide(approval, decision, options);
         // BUG 0107：直接消费确定态响应，避免断流时按钮永久灰死。
         if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
-          setErrorMsg(ack.message || '审批请求被拒绝，请重新核对');
+          setErrorMsg(ack.message || t('approval.item.rejectedDefault'));
           setSubmittingDecision(null);
           return;
         }
@@ -332,7 +336,7 @@ export function ApprovalItem({
         setSubmittingDecision(null);
       }
     },
-    [approval, clearSubmitUnlockTimer, onDecide, submittingDecision],
+    [approval, clearSubmitUnlockTimer, onDecide, submittingDecision, t],
   );
 
   const handleSubmitQuestion = React.useCallback(
@@ -347,9 +351,9 @@ export function ApprovalItem({
 
   const handleCancelQuestion = React.useCallback(async () => {
     await handleAction('APPROVAL_DECISION_KIND_DENY', {
-      reason: '用户跳过回答问题',
+      reason: t('approval.item.skipQuestionReason'),
     });
-  }, [handleAction]);
+  }, [handleAction, t]);
 
   // 已完成 150ms 面板淡出收敛时，直接就地渲染单行已裁决节点。
   if (converging?.phase === 'converged') {
@@ -493,7 +497,9 @@ export function ApprovalItem({
                           <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
                             <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                             <span className="max-w-[120px] truncate">
-                              {item.createBranch ? `新建 ${item.createBranch}` : branchTag}
+                              {item.createBranch
+                                ? t('approval.item.createBranchTag', { branch: item.createBranch })
+                                : branchTag}
                             </span>
                           </span>
                         ) : null}
@@ -511,7 +517,7 @@ export function ApprovalItem({
                 })}
                 {overflowMountItemsCount > 0 ? (
                   <li className="text-[11px] text-muted-foreground">
-                    另有 {overflowMountItemsCount} 个项目未展开
+                    {t('approval.item.overflowMountItems', { count: overflowMountItemsCount })}
                   </li>
                 ) : null}
               </ul>
@@ -529,11 +535,13 @@ export function ApprovalItem({
             ) : null}
             {mountApproval.skippedExistingCount > 0 ? (
               <p className="text-[11px] text-muted-foreground">
-                另有 {mountApproval.skippedExistingCount} 个已关联项目将自动跳过。
+                {t('approval.item.skippedExistingMounts', {
+                  count: mountApproval.skippedExistingCount,
+                })}
               </p>
             ) : null}
             <p className="text-[12px] leading-relaxed text-muted-foreground">
-              {mountApproval.reason || 'AI 申请调整当前对话关联的项目文件夹，确认后将立即生效。'}
+              {mountApproval.reason || t('approval.item.defaultMountReason')}
             </p>
           </>
         ) : (
@@ -548,12 +556,15 @@ export function ApprovalItem({
                 </span>
                 <span>{headerTitle}</span>
                 <StatusMicroBadge tone="amber">
-                  {expandsParentScope ? '越界权限' : '待审批'}
+                  {expandsParentScope
+                    ? t('approval.item.scopeOverflowBadge')
+                    : t('approval.item.pendingBadge')}
                 </StatusMicroBadge>
               </div>
             ) : null}
             <p className={cn(isRim ? 'text-[12px]' : 'text-[12.5px]', 'leading-relaxed text-muted-foreground')}>
-              {approval.reason || `允许「${approval.toolName}」执行此操作？`}
+              {approval.reason ||
+                t('approval.item.defaultToolReason', { toolName: approval.toolName })}
             </p>
             {commandPreviewText ? (
               <div className={cn('overflow-hidden', !isRim && 'rounded-lg border border-border bg-muted/40')}>
@@ -576,8 +587,10 @@ export function ApprovalItem({
                   >
                     <span>
                       {cmdExpanded
-                        ? '收起指令'
-                        : `展开完整指令${commandLines.length > 1 ? `（共 ${commandLines.length} 行）` : ''}`}
+                        ? t('approval.item.collapseCommand')
+                        : commandLines.length > 1
+                          ? t('approval.item.expandCommandMulti', { count: commandLines.length })
+                          : t('approval.item.expandCommandSingle')}
                     </span>
                     {cmdExpanded ? (
                       <ChevronUp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -594,7 +607,7 @@ export function ApprovalItem({
 
       {errorMsg ? (
         <p className="mt-2 text-[12px] text-destructive" role="alert">
-          <ErrorMessage error={errorMsg} action="提交审批失败" />
+          <ErrorMessage error={errorMsg} action={t('approval.item.submitErrorAction')} />
         </p>
       ) : null}
 
@@ -626,7 +639,7 @@ export function ApprovalItem({
               className="h-8 px-3.5 text-[13px]"
             >
               <X className="size-3.5" strokeWidth={1.75} />
-              <span>取消</span>
+              <span>{t('approval.item.cancel')}</span>
             </AsyncActionButton>
           </div>
         </div>
@@ -636,7 +649,7 @@ export function ApprovalItem({
             type="text"
             data-slot="approval-prompt-input"
             value={structuredValue}
-            placeholder={promptPlaceholder || '请输入内容…'}
+            placeholder={promptPlaceholder || t('approval.item.inputPlaceholder')}
             onChange={(e) => setStructuredValue(e.target.value)}
             className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
           />
@@ -654,7 +667,7 @@ export function ApprovalItem({
               className="h-8 px-3.5 text-[13px]"
             >
               <Check className="size-3.5" strokeWidth={1.75} />
-              <span>确认提交</span>
+              <span>{t('approval.item.confirmSubmit')}</span>
             </AsyncActionButton>
             <AsyncActionButton
               size="sm"
@@ -665,7 +678,7 @@ export function ApprovalItem({
               className="h-8 px-3.5 text-[13px]"
             >
               <X className="size-3.5" strokeWidth={1.75} />
-              <span>取消</span>
+              <span>{t('approval.item.cancel')}</span>
             </AsyncActionButton>
           </div>
         </div>
@@ -675,7 +688,7 @@ export function ApprovalItem({
             rows={4}
             data-slot="approval-prompt-editor"
             value={structuredValue}
-            placeholder={promptPlaceholder || '请输入详细内容…'}
+            placeholder={promptPlaceholder || t('approval.item.editorPlaceholder')}
             onChange={(e) => setStructuredValue(e.target.value)}
             className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-[12.5px] leading-[1.55] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
           />
@@ -693,7 +706,7 @@ export function ApprovalItem({
               className="h-8 px-3.5 text-[13px]"
             >
               <Check className="size-3.5" strokeWidth={1.75} />
-              <span>确认提交</span>
+              <span>{t('approval.item.confirmSubmit')}</span>
             </AsyncActionButton>
             <AsyncActionButton
               size="sm"
@@ -704,7 +717,7 @@ export function ApprovalItem({
               className="h-8 px-3.5 text-[13px]"
             >
               <X className="size-3.5" strokeWidth={1.75} />
-              <span>取消</span>
+              <span>{t('approval.item.cancel')}</span>
             </AsyncActionButton>
           </div>
         </div>
@@ -721,12 +734,12 @@ export function ApprovalItem({
             <Check className="size-3.5" strokeWidth={1.75} />
             <span>
               {expandsParentScope
-                ? '允许（父子同开）'
+                ? t('approval.item.allowParentAndSub')
                 : mountApproval
-                  ? '允许挂载变更'
+                  ? t('approval.item.allowMountChange')
                   : isStructuredConfirm
-                    ? '确认'
-                    : '允许执行'}
+                    ? t('approval.item.confirm')
+                    : t('approval.item.allowRun')}
             </span>
             {isPrimaryShortcutTarget ? (
               <ShortcutBadge
@@ -745,7 +758,7 @@ export function ApprovalItem({
             className={cn(isRim ? 'h-7 px-3 text-[12px]' : 'h-8 px-3.5 text-[13px]')}
           >
             <X className="size-3.5" strokeWidth={1.75} />
-            <span>{isStructuredConfirm ? '取消' : '拒绝'}</span>
+            <span>{isStructuredConfirm ? t('approval.item.cancel') : t('approval.item.deny')}</span>
             {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
           </AsyncActionButton>
 
@@ -761,7 +774,9 @@ export function ApprovalItem({
                 isRim ? 'h-7 text-[11.5px]' : 'h-8 text-[12.5px]',
               )}
             >
-              {isSubSessionApproval ? '本协作任务始终允许' : '本会话始终允许'}
+              {isSubSessionApproval
+                ? t('approval.item.alwaysAllowSubSession')
+                : t('approval.item.alwaysAllowSession')}
             </AsyncActionButton>
           ) : null}
         </div>
@@ -776,7 +791,7 @@ export function ApprovalItem({
       className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground tabular"
     >
       <Layers className="size-3" strokeWidth={1.75} aria-hidden="true" />
-      另有 {queuedCount} 项待审批
+      {t('approval.item.morePending', { count: queuedCount })}
     </span>
   ) : null;
 
@@ -834,7 +849,11 @@ export function ApprovalItem({
                 ) : (
                   <GitBranch className="size-3 shrink-0 text-amber" strokeWidth={1.75} />
                 )}
-                <span>协作任务：{originSessionLabel || '协作任务'}</span>
+                <span>
+                  {t('approval.item.collabTaskLabel', {
+                    label: originSessionLabel || t('approval.item.collabTaskFallback'),
+                  })}
+                </span>
                 {originModelId ? (
                   <span className="font-mono text-[10.5px] font-normal text-muted-foreground">
                     · {originModelId}
@@ -847,13 +866,17 @@ export function ApprovalItem({
                 className="inline-flex items-center gap-1 rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-medium text-foreground"
               >
                 <Bot className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
-                <span>来自子代理：{subagentLabel || '子代理'}</span>
+                <span>
+                  {t('approval.item.fromSubagentLabel', {
+                    label: subagentLabel || t('approval.item.subagentFallback'),
+                  })}
+                </span>
               </span>
             ) : null}
             {expandsParentScope ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber/15 px-1.5 py-0.5 text-[10.5px] font-medium text-amber">
                 <Layers className="size-3 shrink-0" strokeWidth={1.75} />
-                <span>父子联动扩权</span>
+                <span>{t('approval.item.parentChildExpandBadge')}</span>
               </span>
             ) : null}
             {isSubSessionApproval || isExternalSubagentApproval ? (
@@ -863,7 +886,7 @@ export function ApprovalItem({
             ) : null}
             <span className="truncate font-medium text-foreground">{headerTitle}</span>
             {!isSubSessionApproval && !isExternalSubagentApproval && !mountApproval && !askQuestionMeta ? (
-              <StatusMicroBadge tone="amber">待审批</StatusMicroBadge>
+              <StatusMicroBadge tone="amber">{t('approval.item.pendingBadge')}</StatusMicroBadge>
             ) : null}
           </div>
 
@@ -876,7 +899,7 @@ export function ApprovalItem({
                 onClick={() => useSessionStore.getState().focusExternalSubagent(subagentId)}
                 className="cursor-pointer rounded-sm px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/10"
               >
-                查看过程
+                {t('approval.item.inspectProcess')}
               </button>
             ) : null}
           </div>
@@ -897,7 +920,9 @@ export function ApprovalItem({
               data-slot="approval-decision-context"
               className="mb-2 rounded-md border border-border/75 bg-muted/45 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-foreground/90 select-text"
             >
-              <span className="font-medium text-muted-foreground">当前进展：</span>
+              <span className="font-medium text-muted-foreground">
+                {t('approval.item.currentProgressLabel')}
+              </span>
               <span>{decisionContext}</span>
             </div>
           ) : null}
@@ -907,12 +932,15 @@ export function ApprovalItem({
               className="mb-2 rounded-md border border-amber/35 bg-amber/10 px-2.5 py-1.5 text-[11.5px] leading-relaxed"
             >
               <p className="font-medium text-foreground">
-                批准后将同时为主对话与该协作任务开启此项目
-                {mountApproval?.repoDisplayName ? `（${mountApproval.repoDisplayName}）` : ''}
+                {mountApproval?.repoDisplayName
+                  ? t('approval.item.parentSyncNoticeWithRepo', {
+                      repo: mountApproval.repoDisplayName,
+                    })
+                  : t('approval.item.parentSyncNotice')}
               </p>
               {syncScopeLabels.length > 0 ? (
                 <p className="font-mono text-[10.5px] text-muted-foreground">
-                  同步范围：{syncScopeLabels.join(' + ')}
+                  {t('approval.item.syncScopePrefix', { scopes: syncScopeLabels.join(' + ') })}
                 </p>
               ) : null}
             </div>
@@ -978,7 +1006,11 @@ export function ApprovalItem({
               ) : (
                 <GitBranch className="size-3 shrink-0" strokeWidth={1.75} />
               )}
-              <span>协作任务：{originSessionLabel || '协作任务'}</span>
+              <span>
+                {t('approval.item.collabTaskLabel', {
+                  label: originSessionLabel || t('approval.item.collabTaskFallback'),
+                })}
+              </span>
               {originModelId ? (
                 <span className="font-mono text-[10.5px] font-normal text-muted-foreground">
                   · {originModelId}
@@ -988,7 +1020,7 @@ export function ApprovalItem({
             {expandsParentScope ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber/15 px-2 py-0.5 text-[11px] font-medium text-amber">
                 <Layers className="size-3 shrink-0" strokeWidth={1.75} />
-                <span>联动开启项目</span>
+                <span>{t('approval.item.syncOpenProjectBadge')}</span>
               </span>
             ) : null}
           </div>
@@ -997,19 +1029,24 @@ export function ApprovalItem({
               data-slot="approval-decision-context"
               className="mt-1.5 text-[11.5px] leading-relaxed text-foreground/90 select-text"
             >
-              <span className="font-medium text-muted-foreground">当前进展：</span>
+              <span className="font-medium text-muted-foreground">
+                {t('approval.item.currentProgressLabel')}
+              </span>
               <span>{decisionContext}</span>
             </p>
           ) : null}
           {expandsParentScope ? (
             <div data-slot="approval-parent-sync-notice" className="mt-1.5 space-y-1">
               <p className="font-medium text-foreground">
-                批准后将同时为主对话与该协作任务开启此项目
-                {mountApproval?.repoDisplayName ? `（${mountApproval.repoDisplayName}）` : ''}
+                {mountApproval?.repoDisplayName
+                  ? t('approval.item.parentSyncNoticeWithRepo', {
+                      repo: mountApproval.repoDisplayName,
+                    })
+                  : t('approval.item.parentSyncNotice')}
               </p>
               {syncScopeLabels.length > 0 ? (
                 <p className="font-mono text-[11px] text-muted-foreground">
-                  同步范围：{syncScopeLabels.join(' + ')}
+                  {t('approval.item.syncScopePrefix', { scopes: syncScopeLabels.join(' + ') })}
                 </p>
               ) : null}
             </div>
@@ -1025,7 +1062,11 @@ export function ApprovalItem({
             className="inline-flex items-center gap-1 rounded-full bg-background/85 px-2 py-0.5 text-[11px] font-medium text-foreground"
           >
             <Bot className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
-            <span>来自子代理：{subagentLabel || '子代理'}</span>
+            <span>
+              {t('approval.item.fromSubagentLabel', {
+                label: subagentLabel || t('approval.item.subagentFallback'),
+              })}
+            </span>
           </span>
           <button
             type="button"
@@ -1033,7 +1074,7 @@ export function ApprovalItem({
             onClick={() => useSessionStore.getState().focusExternalSubagent(subagentId)}
             className="shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/10"
           >
-            查看过程
+            {t('approval.item.inspectProcess')}
           </button>
         </div>
       ) : null}

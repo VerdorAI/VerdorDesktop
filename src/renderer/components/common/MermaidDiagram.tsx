@@ -12,6 +12,8 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { renderAsync, type RenderOptions, type RenderResult } from 'pele/lazy';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { CodeBlock } from './CodeBlock';
@@ -50,7 +52,7 @@ export async function renderMermaidWithPele(
 ): Promise<RenderResult> {
   const source = code.trim();
   if (!source) {
-    throw new Error('Mermaid 图表内容为空');
+    throw new Error(rendererI18n.t('common:mermaid.emptyError', { lng: getActiveRendererLocale() }));
   }
   const result = await renderAsync(source, {
     responsive: true,
@@ -125,6 +127,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
   isStreamingIncomplete = false,
   className,
 }: MermaidDiagramProps) {
+  const { t } = useAppTranslation('common');
   const instanceId = React.useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [rendered, setRendered] = React.useState<RenderResult | null>(null);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
@@ -318,10 +321,12 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
           {isStreamingIncomplete ? (
             <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-primary">
               <span aria-hidden="true" className="size-1.5 rounded-full bg-primary dot-running" />
-              <span>绘制中…</span>
+              <span>{t('mermaid.drawing')}</span>
             </span>
           ) : errorMessage && rendered ? (
-            <span className="truncate text-[11px] text-muted-foreground">（等待语法闭合…）</span>
+            <span className="truncate text-[11px] text-muted-foreground">
+              {t('mermaid.waitingSyntaxClose')}
+            </span>
           ) : null}
         </div>
 
@@ -339,7 +344,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
                 )}
                 aria-pressed={viewMode === 'diagram'}
               >
-                图表
+                {t('mermaid.diagramTab')}
               </button>
               <span className="text-border" aria-hidden="true">/</span>
               <button
@@ -353,7 +358,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
                 )}
                 aria-pressed={viewMode === 'source'}
               >
-                源码
+                {t('mermaid.sourceTab')}
               </button>
             </div>
           ) : null}
@@ -363,8 +368,8 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
               type="button"
               onClick={() => handleFullscreenChange(true)}
               className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-muted/70 hover:text-foreground"
-              aria-label="全屏查看图表"
-              title="全屏查看"
+              aria-label={t('mermaid.fullscreenAria')}
+              title={t('mermaid.fullscreenTitle')}
             >
               <Maximize2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -375,8 +380,8 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
               type="button"
               onClick={handleExportSvg}
               className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-muted/70 hover:text-foreground"
-              aria-label="导出 SVG"
-              title="导出 SVG"
+              aria-label={t('mermaid.exportSvg')}
+              title={t('mermaid.exportSvg')}
             >
               <Download className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -386,8 +391,8 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
             type="button"
             onClick={() => void handleCopy()}
             className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-muted/70 hover:text-foreground"
-            aria-label="复制 Mermaid 源码"
-            title={copied ? '已复制' : '复制源码'}
+            aria-label={t('mermaid.copySourceAria')}
+            title={copied ? t('actions.copied') : t('mermaid.copySourceTitle')}
           >
             {copied ? (
               <Check className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
@@ -402,7 +407,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
         <div className="pt-8">
           {!isStreamingIncomplete && errorMessage && !rendered ? (
             <p className="mx-3.5 mb-2 rounded-md bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">
-              Mermaid 图表暂无法解析，已回退展示源码：{errorMessage}
+              {t('mermaid.parseFallback', { message: errorMessage })}
             </p>
           ) : null}
           <CodeBlock
@@ -426,10 +431,12 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
           className="flex items-center gap-2.5 px-4 pt-9 pb-6 text-[12px] text-muted-foreground"
         >
           <span aria-hidden="true" className="size-2 rounded-full bg-primary/70 dot-running" />
-          <span>正在绘制图表…</span>
+          <span>{t('mermaid.drawingDiagram')}</span>
         </div>
       ) : (
-        <div className="px-4 pt-9 pb-5 text-[12px] text-muted-foreground">正在离线渲染图表…</div>
+        <div className="px-4 pt-9 pb-5 text-[12px] text-muted-foreground">
+          {t('mermaid.renderingOffline')}
+        </div>
       )}
 
       {rendered ? (
@@ -448,7 +455,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
                     aria-hidden="true"
                   />
                   <Dialog.Title className="truncate text-[13px] font-medium text-foreground">
-                    Mermaid 图表预览
+                    {t('mermaid.previewTitle')}
                   </Dialog.Title>
                   <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">
                     {diagramTypeLabel}
@@ -461,8 +468,8 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
                     onClick={handleZoomOut}
                     disabled={scale <= ZOOM_MIN}
                     className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-                    aria-label="缩小图表"
-                    title="缩小"
+                    aria-label={t('mermaid.zoomOutAria')}
+                    title={t('mermaid.zoomOut')}
                   >
                     <ZoomOut className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                   </button>
@@ -479,8 +486,8 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
                     onClick={handleZoomIn}
                     disabled={scale >= ZOOM_MAX}
                     className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-                    aria-label="放大图表"
-                    title="放大"
+                    aria-label={t('mermaid.zoomInAria')}
+                    title={t('mermaid.zoomIn')}
                   >
                     <ZoomIn className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                   </button>
@@ -489,8 +496,8 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
                     type="button"
                     onClick={handleZoomReset}
                     className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                    aria-label="重置视图"
-                    title="重置缩放与位置"
+                    aria-label={t('mermaid.resetViewAria')}
+                    title={t('mermaid.resetViewTitle')}
                   >
                     <RotateCcw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                   </button>
@@ -500,17 +507,17 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
                       type="button"
                       onClick={handleExportSvg}
                       className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                      aria-label="导出 SVG"
-                      title="导出 SVG"
+                      aria-label={t('mermaid.exportSvg')}
+                      title={t('mermaid.exportSvg')}
                     >
                       <Download className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      <span>导出 SVG</span>
+                      <span>{t('mermaid.exportSvg')}</span>
                     </button>
                   ) : null}
 
                   <Dialog.Close
                     className="ml-1 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                    aria-label="关闭全屏预览"
+                    aria-label={t('mermaid.closeFullscreenAria')}
                   >
                     <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
                   </Dialog.Close>
@@ -556,7 +563,9 @@ const UNSAFE_EVENT_ATTR_RE = /\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi;
 function assertSafeSvgMarkup(rawSvg: string): string {
   const trimmed = rawSvg.trim();
   if (!trimmed.startsWith('<svg')) {
-    throw new Error('Pele 返回了非法的 SVG 片段');
+    throw new Error(
+      rendererI18n.t('common:mermaid.invalidSvgError', { lng: getActiveRendererLocale() }),
+    );
   }
   return trimmed.replace(UNSAFE_SVG_TAG_RE, '').replace(UNSAFE_EVENT_ATTR_RE, '');
 }

@@ -9,6 +9,7 @@
  * 4. 审阅正文后追加的用户自然语言附加指令（分离至 `extraPrompt` 继续走标准 Markdown 渲染）。
  */
 
+import { tChat } from '@/entities/timeline/index';
 import { normalizeReviewPath } from '@/stores/workspace/helpers';
 
 // ==============================
@@ -93,7 +94,9 @@ export function formatReviewAnchorBadge(item: ParsedReviewCommentItem): string {
     if (item.startLine && item.startLine > 0) {
       const endLine = item.endLine && item.endLine >= item.startLine ? item.endLine : item.startLine;
       const linePart =
-        endLine === item.startLine ? `约 L${item.startLine}` : `约 L${item.startLine}–L${endLine}`;
+        endLine === item.startLine
+          ? tChat('review.approxLine', { line: item.startLine })
+          : tChat('review.approxLineRange', { start: item.startLine, end: endLine });
       return `${blockPart} · ${linePart}`;
     }
     return blockPart;
@@ -101,7 +104,7 @@ export function formatReviewAnchorBadge(item: ParsedReviewCommentItem): string {
   const startLine = Math.max(1, item.startLine ?? 1);
   const endLine = item.endLine && item.endLine >= startLine ? item.endLine : startLine;
   const linePart = endLine === startLine ? `L${startLine}` : `L${startLine}–L${endLine}`;
-  return item.side === 'deletions' ? `${linePart} · 旧版` : linePart;
+  return item.side === 'deletions' ? `${linePart} · ${tChat('review.oldVersion')}` : linePart;
 }
 
 /**

@@ -49,6 +49,8 @@ import {
   resolveManualRefreshCooldownMs,
   selectRepresentativeQuotaSummary,
 } from '@/features/usage/usageHelpers';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { formatNumberIntl } from '@/lib/formatIntl';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform';
@@ -345,6 +347,7 @@ function resolveEffectiveProviderId(
 }
 
 function resolveEngineSettingsNavigation(
+  t: (key: string, options?: Record<string, unknown>) => string,
   effectiveProviderId: string,
   modelId: string,
   harnessDisplayName?: string,
@@ -355,7 +358,7 @@ function resolveEngineSettingsNavigation(
 } {
   if (!effectiveProviderId || effectiveProviderId === 'bamboo') {
     return {
-      label: '前往模型与服务商设置',
+      label: t('contextStrip.navBambooSettings'),
       section: 'models',
       focusRowId: 'settings-row-model-providers',
     };
@@ -369,7 +372,7 @@ function resolveEngineSettingsNavigation(
           ? 'Pi'
           : (harnessDisplayName ?? '').trim() || effectiveProviderId;
   return {
-    label: `前往 ${displayName} 设置`,
+    label: t('contextStrip.navEngineSettings', { name: displayName }),
     section: 'agents',
     focusRowId: buildEngineModelRowId(effectiveProviderId, modelId) || null,
   };
@@ -397,6 +400,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   compactDisabled = false,
   className,
 }) => {
+  const { t, locale } = useAppTranslation('composer');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const connection = useConnectionStore((s) => s.connection);
   const sessionSummary = useSessionStore((s) => s.view.session);
@@ -459,13 +463,19 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     const found = enabledEngineAccounts.find(
       (a) => normalizeAccountId(a.accountId) === effectiveAccountId,
     );
-    return found?.label || (effectiveAccountId === 'default' ? '本机默认账号' : effectiveAccountId);
+    return (
+      found?.label ||
+      (effectiveAccountId === 'default'
+        ? t('contextStrip.defaultAccountLabel')
+        : effectiveAccountId)
+    );
   }, [
     effectiveAccountId,
     enabledEngineAccounts,
     propAccountLabel,
     sessionSummary?.accountId,
     sessionSummary?.accountLabel,
+    t,
   ]);
 
   const configModelOptionValue = React.useMemo(() => {
@@ -533,7 +543,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
           null;
         return {
           accountId: aid,
-          label: acct.label || (aid === 'default' ? '本机默认账号' : aid),
+          label: acct.label || (aid === 'default' ? t('contextStrip.defaultAccountLabel') : aid),
           authState: acct.authState,
           scopeKey: key,
           remainingPercent: computeTightest(snap),
@@ -548,6 +558,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     nowMs,
     refreshingIds,
     snapshotsByProvider,
+    t,
     usageOverview?.providers,
   ]);
 
@@ -876,11 +887,12 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const engineSettingsNavigation = React.useMemo(
     () =>
       resolveEngineSettingsNavigation(
+        t,
         effectiveProviderId,
         bindingModelId,
         currentHarness?.displayName,
       ),
-    [bindingModelId, currentHarness?.displayName, effectiveProviderId],
+    [bindingModelId, currentHarness?.displayName, effectiveProviderId, t],
   );
 
   const handleBindCatalogCandidate = React.useCallback(
@@ -888,7 +900,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       if (!bindingModelId) return;
       const client = getVerdorClient();
       if (typeof client?.upsertModelCatalogBinding !== 'function') {
-        setBindingError('当前服务版本暂不支持绑定模型规格');
+        setBindingError(t('contextStrip.bindUnsupported'));
         return;
       }
       const expectedNode = activeNodeKeyRef.current;
@@ -909,13 +921,16 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         useUiStore
           .getState()
           .pushToast(
-            `已将「${bindingModelId}」映射为「${candidate.displayName || candidate.modelId}」`,
+            t('contextStrip.bindSuccess', {
+              modelId: bindingModelId,
+              targetName: candidate.displayName || candidate.modelId,
+            }),
             'info',
           );
       } catch (err) {
         if (!mountedRef.current || activeNodeKeyRef.current !== expectedNode) return;
         if (isConfigRpcUnimplemented(err)) {
-          setBindingError('当前服务版本暂不支持绑定模型规格');
+          setBindingError(t('contextStrip.bindUnsupported'));
         } else {
           setBindingError(presentError(err).message);
         }
@@ -925,7 +940,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         }
       }
     },
-    [bindingAccountId, bindingModelId, bindingScopeProviderId, nodeKey],
+    [bindingAccountId, bindingModelId, bindingScopeProviderId, nodeKey, t],
   );
 
   const handleSaveManualContextWindow = React.useCallback(
@@ -933,7 +948,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       if (!bindingModelId) return;
       const client = getVerdorClient();
       if (typeof client?.upsertModelCatalogBinding !== 'function') {
-        setBindingError('当前服务版本暂不支持保存上下文上限');
+        setBindingError(t('contextStrip.manualWindowUnsupported'));
         return;
       }
       const expectedNode = activeNodeKeyRef.current;
@@ -954,13 +969,16 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         useUiStore
           .getState()
           .pushToast(
-            `已为「${bindingModelId}」设置上下文上限 ${formatContextBadgeText(tokens)}`,
+            t('contextStrip.manualWindowSuccess', {
+              modelId: bindingModelId,
+              limit: formatContextBadgeText(tokens),
+            }),
             'info',
           );
       } catch (err) {
         if (!mountedRef.current || activeNodeKeyRef.current !== expectedNode) return;
         if (isConfigRpcUnimplemented(err)) {
-          setBindingError('当前服务版本暂不支持保存上下文上限');
+          setBindingError(t('contextStrip.manualWindowUnsupported'));
         } else {
           setBindingError(presentError(err).message);
         }
@@ -970,7 +988,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         }
       }
     },
-    [bindingAccountId, bindingModelId, bindingScopeProviderId, nodeKey],
+    [bindingAccountId, bindingModelId, bindingScopeProviderId, nodeKey, t],
   );
 
   const handleOpenEngineSettings = React.useCallback(() => {
@@ -1039,7 +1057,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
           className="inline-flex h-6 items-center gap-1.5 px-2 text-[11.5px] text-muted-foreground"
         >
           <RefreshCw className="size-3 spin-slow" strokeWidth={1.75} aria-hidden="true" />
-          <span>正在查询额度</span>
+          <span>{t('contextStrip.loadingQuota')}</span>
         </span>
       );
     }
@@ -1059,7 +1077,10 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     switch (quotaSummary.kind) {
       case 'window': {
         planPrefix = quotaSummary.planLabel;
-        primaryText = `${quotaSummary.windowLabel}剩余 ${quotaSummary.remainingText}`;
+        primaryText = t('contextStrip.windowRemaining', {
+          window: quotaSummary.windowLabel,
+          remaining: quotaSummary.remainingText,
+        });
         barFillWidth =
           quotaSummary.remainingPercent <= 0
             ? 0
@@ -1183,7 +1204,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
           >
             <Popover.Popup
               role="dialog"
-              aria-label={`${displayName} 订阅剩余额度`}
+              aria-label={t('contextStrip.quotaDialogAriaLabel', { name: displayName })}
               data-slot="context-strip-quota-popover"
               className="composer-baseui-popup popover-glass w-[min(360px,calc(100vw-24px))] max-h-[min(420px,calc(100svh-120px))] overflow-y-auto rounded-xl border border-[var(--popover-border)] p-3 text-[12px] text-popover-foreground outline-none select-none"
             >
@@ -1204,7 +1225,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                 <button
                   type="button"
                   data-slot="context-strip-quota-close"
-                  aria-label="关闭额度详情"
+                  aria-label={t('contextStrip.closeQuotaAriaLabel')}
                   onClick={() => setQuotaOpen(false)}
                   className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                 >
@@ -1219,8 +1240,8 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                   className="mt-2 rounded-lg bg-muted/55 px-2.5 py-1.5 text-[11.5px] leading-snug text-muted-foreground"
                 >
                   {providerSnapshot?.windowsComplete === null
-                    ? '当前服务端版本未提供模型级完整标识，请核对下方各窗口余量。'
-                    : '尚未确认当前模型所属额度组，以下按模型组分别展示。'}
+                    ? t('contextStrip.groupNoteLegacy')
+                    : t('contextStrip.groupNoteUnconfirmed')}
                 </p>
               ) : null}
 
@@ -1236,8 +1257,8 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                     ? buildRateLimitNotice(providerSnapshot.cooldownUntilUnixMs, nowMs)
                     : providerSnapshot.windowsComplete === false &&
                         providerSnapshot.fetchStatus === 'ok'
-                      ? '部分额度窗口暂不可用，以下仅展示已核实窗口。'
-                      : '待更新 · 以下为上次同步的读数'}
+                      ? t('contextStrip.partialWindowsNote')
+                      : t('contextStrip.staleNote')}
                 </p>
               ) : null}
 
@@ -1280,7 +1301,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                                 )}
                               >
                                 {statusText && !staleRow ? `${statusText} · ` : ''}
-                                剩余 {remText}
+                                {t('contextStrip.windowRemainingRow', { remaining: remText })}
                               </span>
                             </div>
                             <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -1308,12 +1329,12 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                 >
                   {providerSnapshot?.statusMessage ||
                     (quotaSummary.kind === 'pay_as_you_go'
-                      ? '当前使用 API 密钥按量计费，无订阅配额窗口。'
+                      ? t('contextStrip.emptyPayAsYouGo')
                       : quotaSummary.kind === 'local_only'
-                        ? '仅统计本地消耗，无上游订阅配额窗口。'
+                        ? t('contextStrip.emptyLocalOnly')
                         : quotaSummary.kind === 'auth_expired'
-                          ? '登录状态已失效，请重新登录后查看额度。'
-                          : '暂无法获取当前助手的订阅额度。')}
+                          ? t('contextStrip.emptyAuthExpired')
+                          : t('contextStrip.emptyUnavailable'))}
                 </p>
               )}
 
@@ -1355,15 +1376,17 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                         className="flex w-full items-center justify-between gap-2 rounded-lg border border-primary/35 bg-primary/10 px-2.5 py-2 text-left text-[11.5px] font-medium text-primary tx-fast hover:bg-primary/15 cursor-pointer"
                       >
                         <span className="truncate">
-                          切换到「{bestSwitchCandidate.label}」继续对话（剩余{' '}
-                          {bestSwitchCandidate.remainingPercent}%）
+                          {t('contextStrip.switchAccountCta', {
+                            label: bestSwitchCandidate.label,
+                            percent: bestSwitchCandidate.remainingPercent,
+                          })}
                         </span>
                         <ArrowRight className="size-3.5 shrink-0" strokeWidth={1.8} />
                       </button>
                     ) : null}
 
                     <div className="text-[11px] font-medium text-muted-foreground">
-                      其他账号余量（缓存）
+                      {t('contextStrip.otherAccountsHeader')}
                     </div>
                     <div className="space-y-1">
                       {otherCachedAccounts.map((other) => (
@@ -1389,15 +1412,19 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                               )}
                             >
                               {other.remainingPercent !== null
-                                ? `剩余 ${other.remainingPercent}%`
-                                : '未同步'}
+                                ? t('contextStrip.otherRemaining', {
+                                    percent: other.remainingPercent,
+                                  })
+                                : t('contextStrip.otherUnsynced')}
                             </span>
                             <button
                               type="button"
                               title={
                                 other.cooldownRemainingMs > 0
-                                  ? `冷却中，${formatCooldownRemaining(other.cooldownRemainingMs)}后可再次刷新`
-                                  : `刷新「${other.label}」额度`
+                                  ? t('contextStrip.cooldownTitle', {
+                                      remaining: formatCooldownRemaining(other.cooldownRemainingMs),
+                                    })
+                                  : t('contextStrip.refreshAccountTitle', { label: other.label })
                               }
                               disabled={other.refreshing || other.cooldownRemainingMs > 0}
                               onClick={() =>
@@ -1422,7 +1449,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                                 }}
                                 className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-primary tx-fast hover:bg-primary/10 cursor-pointer"
                               >
-                                切换
+                                {t('contextStrip.switchAction')}
                               </button>
                             ) : null}
                           </div>
@@ -1438,7 +1465,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                 <span role="status" className="truncate text-muted-foreground tabular">
                   {providerSnapshot?.fetchedAtUnixMs
                     ? formatFreshness(providerSnapshot.fetchedAtUnixMs, nowMs)
-                    : '暂未同步'}
+                    : t('contextStrip.notSyncedYet')}
                 </span>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {providerSnapshot?.supportKind !== 'pay_as_you_go' &&
@@ -1449,7 +1476,9 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                       disabled={isRefreshingProvider || isCoolingDown}
                       onClick={handleManualRefreshQuota}
                       title={
-                        isCoolingDown ? `冷却中，约 ${fullCooldownText}后可再次刷新` : '刷新当前助手额度'
+                        isCoolingDown
+                          ? t('contextStrip.cooldownRefreshTitle', { remaining: fullCooldownText })
+                          : t('contextStrip.refreshCurrentTitle')
                       }
                       className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
                     >
@@ -1457,7 +1486,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                         className={cn('size-3', isRefreshingProvider && 'spin-slow')}
                         strokeWidth={1.8}
                       />
-                      <span>{isCoolingDown ? compactCooldownText : '刷新'}</span>
+                      <span>{isCoolingDown ? compactCooldownText : t('contextStrip.refreshAction')}</span>
                     </button>
                   ) : null}
                   {activeNodeId ? (
@@ -1467,7 +1496,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                       onClick={handleOpenUsageForProvider}
                       className="inline-flex h-6 items-center rounded-md px-1.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:underline"
                     >
-                      查看全部用量
+                      {t('contextStrip.viewAllUsage')}
                     </button>
                   ) : null}
                 </div>
@@ -1482,13 +1511,21 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const ctxTitle = effectiveContextUsage
     ? isCtxUnmatched
       ? effectiveContextUsage.usedTokens > 0
-        ? `已用 ${formatCompactTokenCount(effectiveContextUsage.usedTokens)} · 未识别上限，点击选择匹配模型`
-        : '未识别上限 · 点击选择匹配模型'
-      : `上下文 ${ctxPct}% · ${formatCompactTokenCount(effectiveContextUsage.usedTokens)} / ${formatCompactTokenCount(effectiveContextUsage.maxTokens)}${
-          (effectiveContextUsage.thoughtTokens ?? 0) > 0
-            ? ` · 思考 ${formatCompactTokenCount(effectiveContextUsage.thoughtTokens ?? 0)}`
-            : ''
-        }`
+        ? t('contextStrip.ctxTitleUnmatchedUsed', {
+            used: formatCompactTokenCount(effectiveContextUsage.usedTokens),
+          })
+        : t('contextStrip.ctxTitleUnmatched')
+      : t('contextStrip.ctxTitleMatched', {
+          percent: ctxPct,
+          used: formatCompactTokenCount(effectiveContextUsage.usedTokens),
+          max: formatCompactTokenCount(effectiveContextUsage.maxTokens),
+          thoughtSuffix:
+            (effectiveContextUsage.thoughtTokens ?? 0) > 0
+              ? t('contextStrip.ctxTitleThoughtSuffix', {
+                  thought: formatCompactTokenCount(effectiveContextUsage.thoughtTokens ?? 0),
+                })
+              : '',
+        })
     : '';
 
   return (
@@ -1532,7 +1569,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                     data-slot="context-strip-window-unmatched"
                     className="font-sans text-[11px] text-[var(--verdor-amber)]"
                   >
-                    未识别上限
+                    {t('contextStrip.unmatchedBadge')}
                   </span>
                 )
               ) : (
@@ -1587,13 +1624,13 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                 >
                   <div className="flex items-baseline justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
-                      <span className="font-medium">上下文窗口</span>
+                      <span className="font-medium">{t('contextStrip.windowHeader')}</span>
                       {effectiveContextUsage.compacted ? (
                         <span
                           data-slot="context-strip-compacted-badge"
                           className="shrink-0 text-[11px] font-medium text-primary"
                         >
-                          · 已压缩
+                          {t('contextStrip.compactedBadge')}
                         </span>
                       ) : null}
                     </div>
@@ -1602,7 +1639,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                         data-slot="context-strip-unmatched-badge"
                         className="shrink-0 rounded-md bg-[var(--verdor-amber)]/14 px-1.5 py-0.5 text-[11px] font-medium text-[var(--verdor-amber)]"
                       >
-                        未识别上限
+                        {t('contextStrip.unmatchedBadge')}
                       </span>
                     ) : (
                       <span
@@ -1620,7 +1657,9 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                     <div className="mt-2 space-y-1.5">
                       <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular">
                         <span data-slot="context-strip-unmatched-used">
-                          已用 {effectiveContextUsage.usedTokens.toLocaleString()} Token
+                          {t('contextStrip.unmatchedUsed', {
+                            used: formatNumberIntl(effectiveContextUsage.usedTokens, { locale }),
+                          })}
                         </span>
                         {typeof effectiveContextUsage.costUsd === 'number' &&
                         effectiveContextUsage.costUsd > 0 ? (
@@ -1633,7 +1672,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                         data-slot="context-strip-unmatched-guide"
                         className="rounded-lg bg-muted/45 px-2.5 py-1.5 text-[11.5px] leading-snug text-muted-foreground"
                       >
-                        未识别到当前模型的上下文长度，选择匹配的标准模型或手动填写上限后立即生效。
+                        {t('contextStrip.unmatchedGuide')}
                       </p>
                     </div>
                   ) : (
@@ -1649,8 +1688,8 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                       </div>
                       <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular">
                         <span>
-                          {effectiveContextUsage.usedTokens.toLocaleString()} /{' '}
-                          {effectiveContextUsage.maxTokens.toLocaleString()}
+                          {formatNumberIntl(effectiveContextUsage.usedTokens, { locale })} /{' '}
+                          {formatNumberIntl(effectiveContextUsage.maxTokens, { locale })}
                         </span>
                         {typeof effectiveContextUsage.costUsd === 'number' &&
                         effectiveContextUsage.costUsd > 0 ? (
@@ -1668,17 +1707,19 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                       metaParts.push(effectiveContextUsage.modelDisplayName);
                     }
                     if (resolvedModelMeta) {
-                      if (resolvedModelMeta.reasoning) metaParts.push('深度推理');
+                      if (resolvedModelMeta.reasoning) metaParts.push(t('contextStrip.capReasoning'));
                       if (
                         resolvedModelMeta.inputModalities.some((m) => m.toLowerCase() === 'image')
                       ) {
-                        metaParts.push('视觉');
+                        metaParts.push(t('contextStrip.capVision'));
                       }
-                      if (resolvedModelMeta.attachment) metaParts.push('附件');
-                      if (resolvedModelMeta.toolCall) metaParts.push('工具');
+                      if (resolvedModelMeta.attachment) metaParts.push(t('contextStrip.capAttachment'));
+                      if (resolvedModelMeta.toolCall) metaParts.push(t('contextStrip.capTool'));
                       if ((resolvedModelMeta.maxOutputTokens ?? 0) > 0) {
                         metaParts.push(
-                          `${formatContextBadgeText(resolvedModelMeta.maxOutputTokens)} 输出`,
+                          t('contextStrip.maxOutputSuffix', {
+                            limit: formatContextBadgeText(resolvedModelMeta.maxOutputTokens),
+                          }),
                         );
                       }
                     }
@@ -1703,19 +1744,25 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                       className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg bg-muted/45 px-3 py-2.5 tabular"
                     >
                       <div>
-                        <div className="text-[10.5px] text-muted-foreground">输入</div>
+                        <div className="text-[10.5px] text-muted-foreground">
+                          {t('contextStrip.breakdownInput')}
+                        </div>
                         <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
-                          {(effectiveContextUsage.inputTokens ?? 0).toLocaleString()}
+                          {formatNumberIntl(effectiveContextUsage.inputTokens ?? 0, { locale })}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10.5px] text-muted-foreground">输出</div>
+                        <div className="text-[10.5px] text-muted-foreground">
+                          {t('contextStrip.breakdownOutput')}
+                        </div>
                         <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
-                          {(effectiveContextUsage.outputTokens ?? 0).toLocaleString()}
+                          {formatNumberIntl(effectiveContextUsage.outputTokens ?? 0, { locale })}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10.5px] text-muted-foreground">思考</div>
+                        <div className="text-[10.5px] text-muted-foreground">
+                          {t('contextStrip.breakdownThought')}
+                        </div>
                         <div
                           data-slot="context-strip-thought-tokens"
                           className={cn(
@@ -1725,13 +1772,15 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                               : 'text-foreground',
                           )}
                         >
-                          {(effectiveContextUsage.thoughtTokens ?? 0).toLocaleString()}
+                          {formatNumberIntl(effectiveContextUsage.thoughtTokens ?? 0, { locale })}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10.5px] text-muted-foreground">缓存命中</div>
+                        <div className="text-[10.5px] text-muted-foreground">
+                          {t('contextStrip.breakdownCacheRead')}
+                        </div>
                         <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
-                          {(effectiveContextUsage.cacheReadTokens ?? 0).toLocaleString()}
+                          {formatNumberIntl(effectiveContextUsage.cacheReadTokens ?? 0, { locale })}
                         </div>
                       </div>
                     </div>
@@ -1752,8 +1801,8 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                       {manualFillOpen && bindingModelId ? (
                         <InlineContextWindowEditor
                           initialContextWindow={0}
-                          saveModeHint="保存后当前对话立即按新上限计算"
-                          confirmLabel="保存上限"
+                          saveModeHint={t('contextStrip.manualSaveModeHint')}
+                          confirmLabel={t('contextStrip.manualConfirmLabel')}
                           saving={savingBinding}
                           onConfirm={handleSaveManualContextWindow}
                           onCancel={() => setManualFillOpen(false)}
@@ -1778,7 +1827,11 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                               disabled={savingBinding}
                               className="flex h-7.5 w-full items-center justify-between gap-2 rounded-lg bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:bg-primary/90 disabled:opacity-50"
                             >
-                              <span>{savingBinding ? '正在保存…' : '选择匹配模型'}</span>
+                              <span>
+                                {savingBinding
+                                  ? t('contextStrip.saving')
+                                  : t('contextStrip.selectMatchingModel')}
+                              </span>
                               <Sparkles className="size-3.5 shrink-0" strokeWidth={1.8} />
                             </button>
                           }
@@ -1813,7 +1866,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                           </span>
                         }
                       >
-                        压缩对话上下文
+                        {t('contextStrip.compactContext')}
                       </PopoverActionRow>
                     </div>
                   ) : null}

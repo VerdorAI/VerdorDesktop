@@ -2,6 +2,7 @@ import * as React from 'react';
 import { AppWindow, Pencil } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { notifyBrowserInternalCookiesChanged } from '@/app/Providers';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -30,6 +31,7 @@ function isHost(value: string): boolean {
 }
 
 export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | null }) {
+  const { t } = useAppTranslation('settings');
   const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
   const setWebPreviewEnabled = useUiStore((s) => s.setWebPreviewEnabled);
   const pushToast = useUiStore((s) => s.pushToast);
@@ -121,7 +123,9 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
       if (generation !== requestGenRef.current) return;
       setAllowInternalCookies(prev);
       pushToast(
-        `更新内置浏览器 Cookie 授权失败：${error instanceof Error ? error.message : String(error)}`,
+        t('sections.browser.toasts.cookiesFailed', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
         'error',
       );
     } finally {
@@ -145,7 +149,12 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
     } catch (error) {
       if (generation !== requestGenRef.current) return;
       setBrowserUseEnabled(prev);
-      pushToast(`更新内置浏览器控制开关失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+      pushToast(
+        t('sections.browser.toasts.browserUseFailed', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+        'error',
+      );
     } finally {
       if (generation === requestGenRef.current) setBrowserSaving(false);
     }
@@ -165,7 +174,12 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
     } catch (error) {
       if (generation !== requestGenRef.current) return;
       setEnableFullCdpAccess(prev);
-      pushToast(`更新高级调试开关失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+      pushToast(
+        t('sections.browser.toasts.fullCdpFailed', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+        'error',
+      );
     } finally {
       if (generation === requestGenRef.current) setBrowserSaving(false);
     }
@@ -196,11 +210,16 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
       setSummary(updated);
       setAllowedDomainsText((updated.browserUseAllowedDomains?.hosts ?? domains).join(', '));
       closeEditor();
-      pushToast('已保存受信任的主机', 'info');
+      pushToast(t('sections.browser.toasts.domainsSaved'), 'info');
     } catch (error) {
       if (generation !== requestGenRef.current) return;
       setAllowedDomainsText(confirmedHosts);
-      pushToast(`保存信任域名失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+      pushToast(
+        t('sections.browser.toasts.domainsSaveFailed', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+        'error',
+      );
     } finally {
       if (generation === requestGenRef.current) setBrowserSaving(false);
     }
@@ -235,12 +254,17 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
         >
           <AppWindow className="mx-0.5 hidden size-9 shrink-0 text-foreground/85 md:block" strokeWidth={1.6} aria-hidden />
           <div className="min-w-0 flex-1">
-            <h2 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">允许智能体控制内置浏览器</h2>
+            <h2 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
+              {t('sections.browser.heroTitle')}
+            </h2>
             <p className="mt-1 text-[13px] leading-5 text-muted-foreground">
-              {!isConnected ? '连接设备后即可管理浏览器权限。'
-                : summaryLoading ? '正在读取浏览器权限…'
-                : !canConfigureBrowserUse ? '当前设备暂不支持浏览器控制。'
-                : '点击页面即可接管当前标签页。'}
+              {!isConnected
+                ? t('sections.browser.heroNotConnected')
+                : summaryLoading
+                  ? t('sections.browser.heroLoading')
+                  : !canConfigureBrowserUse
+                    ? t('sections.browser.heroUnsupported')
+                    : t('sections.browser.heroHint')}
             </p>
           </div>
           <SettingsSwitch
@@ -250,7 +274,7 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
               setEditing(false);
               void handleToggleBrowserUse(checked);
             }}
-            ariaLabel="允许智能体控制内置浏览器"
+            ariaLabel={t('sections.browser.heroAriaLabel')}
             dataSlot="settings-browser-use-enabled-switch"
           />
         </div>
@@ -258,17 +282,21 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
       {canEmbedNativeBrowser && (accessEnabled || accessTarget) && (
         <>
           <SettingsSectionDivider />
-          <SettingsGroupCard title="网站访问" dataSlot="settings-browser-use-domains">
+          <SettingsGroupCard title={t('sections.browser.websiteAccessTitle')} dataSlot="settings-browser-use-domains">
           <SettingsRow
             rowId="settings-row-browser-use-domains"
             focused={focusRowId === 'settings-row-browser-use-domains'}
-            title="受信任的主机"
-            description={accessEnabled ? '访问列表以外的网站时，会先征求你的同意。' : '请先开启浏览器控制。'}
+            title={t('sections.browser.trustedHostsTitle')}
+            description={
+              accessEnabled
+                ? t('sections.browser.trustedHostsDescriptionEnabled')
+                : t('sections.browser.trustedHostsDescriptionDisabled')
+            }
           >
             <button
               ref={editButtonRef}
               type="button"
-              aria-label="编辑受信任的主机"
+              aria-label={t('sections.browser.editTrustedHostsAriaLabel')}
               aria-expanded={editing}
               disabled={!accessEnabled || browserSaving}
               onClick={() => {
@@ -278,7 +306,9 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
               }}
               className="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-md border border-transparent px-2 py-1.5 text-muted-foreground tx-fast hover:border-border/70 hover:bg-accent/60 hover:text-foreground disabled:opacity-50"
             >
-              <span className="max-w-[min(19vw,240px)] truncate font-mono text-xs">{confirmedHosts || '无'}</span>
+              <span className="max-w-[min(19vw,240px)] truncate font-mono text-xs">
+                {confirmedHosts || t('sections.browser.trustedHostsEmpty')}
+              </span>
               <Pencil className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
             </button>
           </SettingsRow>
@@ -299,9 +329,9 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
             >
               <input
                 autoFocus
-                aria-label="主机列表"
+                aria-label={t('sections.browser.hostsListAriaLabel')}
                 aria-invalid={invalidHost}
-                placeholder="用逗号分隔多个主机"
+                placeholder={t('sections.browser.hostsListPlaceholder')}
                 value={allowedDomainsText}
                 onChange={(event) => {
                   setAllowedDomainsText(event.target.value);
@@ -316,7 +346,7 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
                 className="h-8 cursor-pointer rounded-md border border-input bg-background/80 px-2.5 text-[12.5px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
                 onClick={closeEditor}
               >
-                取消
+                {t('sections.browser.cancel')}
               </button>
               <button
                 type="submit"
@@ -324,22 +354,30 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
                 className="h-8 cursor-pointer rounded-md bg-primary px-3 text-[12.5px] font-medium text-primary-foreground tx-fast hover:opacity-90 disabled:opacity-50"
                 data-slot="settings-browser-use-domains-save"
               >
-                保存
+                {t('sections.browser.save')}
               </button>
-              {invalidHost && <p role="alert" className="w-full text-[12px] text-destructive">请只填写主机名或 IP 地址。</p>}
+              {invalidHost && (
+                <p role="alert" className="w-full text-[12px] text-destructive">
+                  {t('sections.browser.invalidHostError')}
+                </p>
+              )}
             </form>
           )}
           <SettingsRow
-            title="高级调试"
+            title={t('sections.browser.advancedDebugTitle')}
             rowId="settings-row-browser-debug"
             focused={focusRowId === 'settings-row-browser-debug'}
-            description={accessEnabled ? '每次检查页面布局和样式前，都需要你确认。' : '请先开启浏览器控制。'}
+            description={
+              accessEnabled
+                ? t('sections.browser.advancedDebugDescriptionEnabled')
+                : t('sections.browser.advancedDebugDescriptionDisabled')
+            }
           >
             <SettingsSwitch
               checked={enableFullCdpAccess}
               disabled={!accessEnabled || browserSaving}
               onCheckedChange={(checked) => void handleToggleFullCdpAccess(checked)}
-              ariaLabel="高级调试"
+              ariaLabel={t('sections.browser.advancedDebugAriaLabel')}
               dataSlot="settings-browser-use-full-cdp-switch"
             />
           </SettingsRow>
@@ -347,18 +385,18 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
         </>
       )}
       {canEmbedNativeBrowser && <SettingsSectionDivider />}
-      <SettingsGroupCard title="链接预览" dataSlot="settings-browser-preview-card">
+      <SettingsGroupCard title={t('sections.browser.linkPreviewTitle')} dataSlot="settings-browser-preview-card">
         <SettingsRow
           rowId="settings-row-web-preview"
           focused={focusRowId === 'settings-row-web-preview'}
           dataSlot="settings-web-preview"
-          title="自动预览公网链接"
-          description="在本机显示对话中链接的网页摘要。"
+          title={t('sections.browser.autoPreviewTitle')}
+          description={t('sections.browser.autoPreviewDescription')}
         >
           <SettingsSwitch
             checked={webPreviewEnabled}
             onCheckedChange={setWebPreviewEnabled}
-            ariaLabel="公网链接自动预览"
+            ariaLabel={t('sections.browser.autoPreviewAriaLabel')}
             dataSlot="settings-web-preview-switch"
           />
         </SettingsRow>
@@ -373,21 +411,21 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="text-[13.5px] font-medium leading-5 text-foreground">
-                允许使用内置浏览器 Cookie
+                {t('sections.browser.internalCookiesTitle')}
               </div>
               <div className="mt-0.5 text-[12.5px] leading-5 text-muted-foreground">
                 {!isConnected || !browserSupported
-                  ? '当前设备服务暂不支持此项，连接新版服务后即可开启'
+                  ? t('sections.browser.internalCookiesUnsupported')
                   : !webPreviewEnabled
-                    ? '需先开启上方「公网链接自动预览」后生效；跨站跳转自动清除凭据'
-                    : '仅在同一网站内使用登录状态，跨站跳转时移除凭据。'}
+                    ? t('sections.browser.internalCookiesRequiresPreview')
+                    : t('sections.browser.internalCookiesDescription')}
               </div>
             </div>
             <SettingsSwitch
               checked={allowInternalCookies}
               disabled={!isConnected || !browserSupported || !webPreviewEnabled || browserSaving}
               onCheckedChange={(checked) => void handleToggleInternalCookies(checked)}
-              ariaLabel="允许使用内置浏览器 Cookie"
+              ariaLabel={t('sections.browser.internalCookiesAriaLabel')}
               dataSlot="settings-browser-internal-cookies-switch"
             />
           </div>

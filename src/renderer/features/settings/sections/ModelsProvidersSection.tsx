@@ -20,6 +20,7 @@ import type {
 import { Button } from '@/components/ui';
 import { AiBrandIcon } from '@/components/icons';
 import { rememberDraftModelPreference } from '@/features/composer/providerCatalog';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -51,6 +52,7 @@ export interface ModelsProvidersSectionProps {
  * `[Renderer]` 设置大卡片「模型与服务商」独立分区。
  */
 export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ focusRowId }) => {
+  const { t } = useAppTranslation('settings');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const nodeKey = activeNodeId || endpointAddress || 'default';
@@ -140,6 +142,15 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
     [readyProviders],
   );
 
+  const thinkingOptions = React.useMemo(
+    () =>
+      BAMBOO_THINKING_OPTIONS.map((opt) => ({
+        ...opt,
+        label: t(`sections.models.thinking.${opt.value}`),
+      })),
+    [t],
+  );
+
   const hasReadyProvider = readyProviders.length > 0;
   const currentCompositeModel =
     summary?.defaultProvider && summary?.defaultModel
@@ -166,17 +177,20 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
           rememberProvider: false,
         });
         handleConfigMutated(updated);
-        pushToast(`已将默认主力模型切换为 ${defaultModel}`);
+        pushToast(t('sections.models.toasts.defaultModelSaved', { model: defaultModel }));
       } catch (err) {
         if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
-        pushToast(err instanceof Error ? err.message : '保存默认模型失败', 'error');
+        pushToast(
+          err instanceof Error ? err.message : t('sections.models.toasts.defaultModelFailed'),
+          'error',
+        );
       } finally {
         if (summaryGenRef.current === gen && activeNodeKeyRef.current === expectedNodeKey) {
           setSavingDefaults(false);
         }
       }
     },
-    [handleConfigMutated, pushToast, savingDefaults],
+    [handleConfigMutated, pushToast, savingDefaults, t],
   );
 
   const handleChangeThinkingLevel = React.useCallback(
@@ -191,29 +205,32 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
         });
         if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
         handleConfigMutated(updated);
-        pushToast('已更新默认思考深度');
+        pushToast(t('sections.models.toasts.thinkingLevelSaved'));
       } catch (err) {
         if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
-        pushToast(err instanceof Error ? err.message : '保存思考深度失败', 'error');
+        pushToast(
+          err instanceof Error ? err.message : t('sections.models.toasts.thinkingLevelFailed'),
+          'error',
+        );
       } finally {
         if (summaryGenRef.current === gen && activeNodeKeyRef.current === expectedNodeKey) {
           setSavingDefaults(false);
         }
       }
     },
-    [handleConfigMutated, pushToast, savingDefaults, thinkingLevel],
+    [handleConfigMutated, pushToast, savingDefaults, t, thinkingLevel],
   );
 
   return (
     <div
       data-slot="settings-section-models"
-      aria-label="模型与服务商"
+      aria-label={t('sections.models.ariaLabel')}
       className="flex flex-col gap-6"
     >
       {/* 卡片一：默认主力模型与思考深度 */}
       <SettingsGroupCard
-        title="默认对话模型"
-        description="新建对话与内置助手默认使用的主力模型与思考强度"
+        title={t('sections.models.defaultModelCardTitle')}
+        description={t('sections.models.defaultModelCardDescription')}
         rowId="settings-row-default-model"
         focused={focusRowId === 'settings-row-default-model'}
         dataSlot="settings-default-model-card"
@@ -225,18 +242,18 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
                 htmlFor="settings-default-model-select"
                 className="text-[12px] font-medium text-muted-foreground"
               >
-                主力默认模型
+                {t('sections.models.primaryModelLabel')}
               </label>
               <SettingsSelect
                 id="settings-default-model-select"
-                ariaLabel="主力默认模型"
+                ariaLabel={t('sections.models.primaryModelLabel')}
                 dataSlot="settings-default-model-select"
                 value={currentCompositeModel}
                 disabled={summaryLoading || savingDefaults}
-                placeholder="请选择主力模型…"
+                placeholder={t('sections.models.primaryModelPlaceholder')}
                 groups={modelGroups}
                 align="start"
-                searchPlaceholder="搜索服务商或模型…"
+                searchPlaceholder={t('sections.models.primaryModelSearchPlaceholder')}
                 onValueChange={(next) => void handleChangeDefaultModel(next)}
                 className="h-9 w-full"
                 contentClassName="w-[300px]"
@@ -245,13 +262,13 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
 
             <div className="flex flex-col gap-1.5">
               <span className="text-[12px] font-medium text-muted-foreground">
-                默认思考深度
+                {t('sections.models.thinkingLevelLabel')}
               </span>
               <SettingsSegmentedControl
                 value={thinkingLevel}
-                options={BAMBOO_THINKING_OPTIONS}
+                options={thinkingOptions}
                 onChange={(next) => void handleChangeThinkingLevel(next)}
-                ariaLabel="默认思考深度"
+                ariaLabel={t('sections.models.thinkingLevelLabel')}
                 className="grid h-9 w-full grid-cols-4 items-center p-1"
               />
             </div>
@@ -267,10 +284,10 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
               </span>
               <div className="min-w-0">
                 <div className="text-[13.5px] font-medium text-foreground">
-                  尚未配置可用的模型服务商
+                  {t('sections.models.noProviderTitle')}
                 </div>
                 <div className="mt-0.5 text-[12px] text-muted-foreground">
-                  在下方添加至少一个服务商与密钥后，即可在此指定默认主力模型与思考深度。
+                  {t('sections.models.noProviderDescription')}
                 </div>
               </div>
             </div>
@@ -282,7 +299,7 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
               onClick={() => setOpenCreateSignal((n) => n + 1)}
             >
               <Plus className="size-3.5" strokeWidth={1.75} />
-              <span>添加服务商</span>
+              <span>{t('sections.models.addProviderButton')}</span>
             </Button>
           </div>
         )}
@@ -312,9 +329,7 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
         className="flex items-center gap-2 rounded-lg border border-border/80 bg-secondary/45 px-3.5 py-2.5 text-[12px] text-muted-foreground"
       >
         <Lock className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
-        <span>
-          所有 API 密钥仅在当前设备上安全落盘保存，界面仅以脱敏状态展示且永不回显明文。
-        </span>
+        <span>{t('sections.models.securityNote')}</span>
       </div>
     </div>
   );

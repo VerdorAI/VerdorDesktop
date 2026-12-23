@@ -1,6 +1,7 @@
 import type { NoticeFrame__Output } from '@shared/types/index';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -43,6 +44,7 @@ export function RepoRenameProposal({ sessionId }: { sessionId: string }) {
 }
 
 function RenameConfirmation({ proposal, dismiss }: { proposal: Proposal; dismiss: () => void }) {
+  const { t } = useAppTranslation('chat');
   const [name, setName] = useState(proposal.suggestedName);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -67,19 +69,19 @@ function RenameConfirmation({ proposal, dismiss }: { proposal: Proposal; dismiss
     }
     dismiss();
     void useProjectStore.getState().loadRegisteredRepos();
-    useUiStore.getState().pushToast('项目名称已更新');
+    useUiStore.getState().pushToast(t('repoRename.updatedToast'));
   };
 
   return (
     <div data-slot="repo-rename-proposal" className="mx-4 my-2 flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3 text-sm">
       <label className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-        <span className="break-all">将项目「{proposal.currentName}」改名为</span>
+        <span className="break-all">{t('repoRename.prompt', { name: proposal.currentName })}</span>
         <input className="min-w-0 flex-1 select-text rounded-md border bg-background px-2 py-1" value={name}
           onChange={(event) => setName(event.target.value)} disabled={saving || failed} />
       </label>
-      <Button size="sm" variant="ghost" disabled={saving} onClick={dismiss}>取消</Button>
-      <Button size="sm" disabled={!canApply || saving || failed} onClick={() => void apply()}>应用名称</Button>
-      {failed ? <span role="alert" className="w-full text-destructive">无法确认改名结果，请在项目库核对后重新提出建议。</span> : null}
+      <Button size="sm" variant="ghost" disabled={saving} onClick={dismiss}>{t('repoRename.cancel')}</Button>
+      <Button size="sm" disabled={!canApply || saving || failed} onClick={() => void apply()}>{t('repoRename.apply')}</Button>
+      {failed ? <span role="alert" className="w-full text-destructive">{t('repoRename.failed')}</span> : null}
     </div>
   );
 }

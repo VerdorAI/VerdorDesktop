@@ -7,6 +7,7 @@ import { FolderGit2, MessageSquare } from 'lucide-react';
 import type { ModelUsageRowDto, ProjectUsageRowDto } from '@shared/types/index';
 import { AiBrandIcon } from '@/components/icons';
 import { getVerdorChartColor } from '@/components/ui/chart';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
   buildTokenComposition,
@@ -39,6 +40,7 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
   selectedProviderId,
   onSelectProvider,
 }) => {
+  const { t } = useAppTranslation('market');
   const visibleModels = React.useMemo(() => topModels.slice(0, 8), [topModels]);
   const visibleProjects = React.useMemo(() => topProjects.slice(0, 8), [topProjects]);
 
@@ -70,15 +72,15 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
         className="flex flex-col gap-3 rounded-xl border border-border/75 bg-card p-4.5 shadow-2xs"
       >
         <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-[13.5px] font-medium text-foreground">按智能体与模型</h3>
+          <h3 className="text-[13.5px] font-medium text-foreground">{t('usage.rankings.modelsTitle')}</h3>
           {visibleModels.length > 0 ? (
-            <span className="text-[11px] text-muted-foreground">点击查看助手详情</span>
+            <span className="text-[11px] text-muted-foreground">{t('usage.rankings.modelsHint')}</span>
           ) : null}
         </div>
 
         {visibleModels.length === 0 ? (
           <div className="flex h-[144px] items-center justify-center rounded-lg bg-secondary/40 text-[12px] text-muted-foreground">
-            所选时间范围内暂无模型消耗记录
+            {t('usage.rankings.modelsEmpty')}
           </div>
         ) : (
           <div className="space-y-1">
@@ -117,10 +119,13 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
                       />
                       <div className="min-w-0">
                         <div className="truncate font-mono text-[12px] font-medium text-foreground">
-                          {row.modelId || '未命名模型'}
+                          {row.modelId || t('usage.rankings.unnamedModel')}
                         </div>
                         <div className="truncate text-[11px] text-muted-foreground tabular">
-                          {row.providerDisplayName || row.providerId} · {row.turnCount} 轮
+                          {t('usage.rankings.providerTurns', {
+                            provider: row.providerDisplayName || row.providerId,
+                            count: row.turnCount,
+                          })}
                         </div>
                       </div>
                     </div>
@@ -170,15 +175,15 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
         className="flex flex-col gap-3 rounded-xl border border-border/75 bg-card p-4.5 shadow-2xs"
       >
         <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-[13.5px] font-medium text-foreground">按项目分布</h3>
+          <h3 className="text-[13.5px] font-medium text-foreground">{t('usage.rankings.projectsTitle')}</h3>
           {visibleProjects.length > 0 ? (
-            <span className="text-[11px] text-muted-foreground">含自由对话统计</span>
+            <span className="text-[11px] text-muted-foreground">{t('usage.rankings.projectsHint')}</span>
           ) : null}
         </div>
 
         {visibleProjects.length === 0 ? (
           <div className="flex h-[144px] items-center justify-center rounded-lg bg-secondary/40 text-[12px] text-muted-foreground">
-            所选时间范围内暂无项目消耗记录
+            {t('usage.rankings.projectsEmpty')}
           </div>
         ) : (
           <>
@@ -210,7 +215,9 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
             <div className="space-y-1">
               {visibleProjects.map((row, idx) => {
                 const isFreeChat = !row.projectId.trim();
-                const label = isFreeChat ? '自由对话' : row.displayName.trim() || '自由对话';
+                const label = isFreeChat
+                  ? t('usage.rankings.freeChat')
+                  : row.displayName.trim() || t('usage.rankings.freeChat');
                 const tokens = sumUsageTokens(row.usage);
                 const barPct =
                   maxProjectTokens > 0
@@ -247,7 +254,10 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
                             {label}
                           </div>
                           <div className="truncate text-[11px] text-muted-foreground tabular">
-                            {row.sessionCount} 个对话 · {row.turnCount} 轮
+                            {t('usage.rankings.projectSessionsTurns', {
+                              sessions: row.sessionCount,
+                              turns: row.turnCount,
+                            })}
                           </div>
                         </div>
                       </div>

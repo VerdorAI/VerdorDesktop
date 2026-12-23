@@ -14,6 +14,8 @@ import type {
   ToolCallTimelineItem,
 } from '@/entities/timeline/index';
 import { ApprovalResolvedBanner } from '@/features/approval/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import {
   CHOREO_STAGGER_MAX_SPAN_SEC,
   clearInlineMotionFilter,
@@ -132,15 +134,23 @@ function buildToolGroupSummary(
     }
   }
 
+  const tGroup = (key: string, options?: Record<string, unknown>) =>
+    String(
+      rendererI18n.t(key, {
+        ns: 'chat',
+        lng: getActiveRendererLocale(),
+        ...(options ?? {}),
+      }),
+    );
   const parts: string[] = [];
-  if (thinking > 0) parts.push(thinking > 1 ? `思考 ${thinking}` : '思考');
-  if (read > 0) parts.push(read > 1 ? `读取 ${read}` : '读取');
-  if (search > 0) parts.push(search > 1 ? `检索 ${search}` : '检索');
-  if (edit > 0) parts.push(edit > 1 ? `编辑 ${edit}` : '编辑');
-  if (exec > 0) parts.push(exec > 1 ? `命令 ${exec}` : '命令');
-  if (subagent > 0) parts.push(subagent > 1 ? `子代理 ${subagent}` : '子代理');
-  if (subsession > 0) parts.push(subsession > 1 ? `子会话 ${subsession}` : '子会话');
-  if (other > 0) parts.push(other > 1 ? `调用 ${other}` : '调用');
+  if (thinking > 0) parts.push(thinking > 1 ? tGroup('activity.groupSummary.thinkingCount', { count: thinking }) : tGroup('activity.groupSummary.thinking'));
+  if (read > 0) parts.push(read > 1 ? tGroup('activity.groupSummary.readCount', { count: read }) : tGroup('activity.groupSummary.read'));
+  if (search > 0) parts.push(search > 1 ? tGroup('activity.groupSummary.searchCount', { count: search }) : tGroup('activity.groupSummary.search'));
+  if (edit > 0) parts.push(edit > 1 ? tGroup('activity.groupSummary.editCount', { count: edit }) : tGroup('activity.groupSummary.edit'));
+  if (exec > 0) parts.push(exec > 1 ? tGroup('activity.groupSummary.execCount', { count: exec }) : tGroup('activity.groupSummary.exec'));
+  if (subagent > 0) parts.push(subagent > 1 ? tGroup('activity.groupSummary.subagentCount', { count: subagent }) : tGroup('activity.groupSummary.subagent'));
+  if (subsession > 0) parts.push(subsession > 1 ? tGroup('activity.groupSummary.subsessionCount', { count: subsession }) : tGroup('activity.groupSummary.subsession'));
+  if (other > 0) parts.push(other > 1 ? tGroup('activity.groupSummary.otherCount', { count: other }) : tGroup('activity.groupSummary.other'));
   return parts.join(' · ');
 }
 
@@ -268,6 +278,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   onOpenDiff,
   className,
 }: ActivityTimelineProps) {
+  const { t, locale } = useAppTranslation('chat');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
@@ -314,7 +325,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   const shouldGroupRoutine = !controlled;
   const segments = React.useMemo(
     () => (shouldGroupRoutine ? partitionActivityTimelineNodes(nodes) : []),
-    [nodes, shouldGroupRoutine],
+    [nodes, shouldGroupRoutine, locale],
   );
   const toggle = (button: HTMLElement, scope: HTMLElement, key: string, endId?: string) => {
     const opening = groups.has(key);
@@ -456,8 +467,8 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
             singleGroup ? undefined : segment.nodes.at(-1)?.id);
         }}
         showTrailingConnector={hasTrailingAfterSegment}
-        title="过程步骤"
-        countLabel={`${segment.nodes.length} 项`}
+        title={t('timeline.processSteps')}
+        countLabel={t('timeline.itemCount', { count: segment.nodes.length })}
         summary={segment.summary}
         collapsedMeta={
           hasGroupDiff ? (
@@ -478,7 +489,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   return (
     <div
       role="list"
-      aria-label="执行时间轴"
+      aria-label={t('timeline.executionTimelineAriaLabel')}
       data-slot="activity-timeline"
       className={cn('flex flex-col', className)}
     >

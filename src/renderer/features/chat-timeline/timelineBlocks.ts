@@ -201,6 +201,8 @@ export type TimelineRenderBlock =
       readonly turnId: string;
       readonly turn: TimelineTurn;
       readonly errorMessage: string;
+      readonly errorReason?: string;
+      readonly errorMetadata?: Readonly<Record<string, string>>;
       readonly undelivered: boolean;
       readonly interrupted?: boolean;
     }
@@ -1209,7 +1211,10 @@ export function flattenTurnToBlocks(
 
     // system_notice：若本轮已有过程/中间回复且属于中断或错误收尾，挂入左轨以无色/朱砂实心点干净收尾
     const isAbortedOrTerminalInChain =
-      turn.status === 'aborted' || seg.item.isError || seg.item.text.includes('轮次已中断');
+      turn.status === 'aborted' ||
+      seg.item.isError ||
+      seg.item.noticeCode === 'turn_aborted' ||
+      /轮次已中断|Turn interrupted/i.test(seg.item.text);
     rawBlocks.push({
       kind: 'system_notice',
       key: `sys:${turn.turnId}:${seg.item.id}`,
@@ -1239,6 +1244,8 @@ export function flattenTurnToBlocks(
         turnId: turn.turnId,
         turn,
         errorMessage: turn.errorMessage?.trim() ?? '',
+        ...(turn.errorReason ? { errorReason: turn.errorReason } : {}),
+        ...(turn.errorMetadata ? { errorMetadata: turn.errorMetadata } : {}),
         undelivered: isUndeliveredFailedTurn(turn),
       });
     } else if (turn.status === 'aborted') {
@@ -1299,7 +1306,11 @@ function extractUnexpectedAbortErrorMessage(turn: TimelineTurn): string | null {
         candidate = text;
         break;
       }
-      const match = /^轮次已中断\s*[（(]([^）)]+)[）)]/.exec(text);
+      if (item.noticeCode === 'turn_aborted' && item.noticeParams?.reason?.trim()) {
+        candidate = item.noticeParams.reason.trim();
+        break;
+      }
+      const match = /^(?:轮次已中断|Turn interrupted)\s*[（(]([^）)]+)[）)]/.exec(text);
       if (match?.[1]?.trim()) {
         candidate = match[1].trim();
         break;

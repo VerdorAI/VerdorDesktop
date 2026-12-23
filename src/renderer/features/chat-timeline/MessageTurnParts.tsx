@@ -45,6 +45,7 @@ import {
   parseAskUserQuestionReplyMessage,
   type ParsedAskQuestionReply,
 } from '@/features/approval/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { resolveEffectiveMotionMode, SPRING_VELVET_CARD } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
@@ -110,6 +111,7 @@ function formatUserAttachmentSize(bytes: number): string {
 const UserMessageAttachments: React.FC<{ readonly attachments: readonly TimelineAttachment[] }> = ({
   attachments,
 }) => {
+  const { t } = useAppTranslation('chat');
   if (attachments.length === 0) return null;
   return (
     <div data-slot="user-message-attachments" className="flex flex-wrap items-center gap-2 select-none">
@@ -140,7 +142,14 @@ const UserMessageAttachments: React.FC<{ readonly attachments: readonly Timeline
             <div className="min-w-0 leading-tight">
               <div className="max-w-[180px] truncate font-medium text-foreground">{att.name}</div>
               <div className="font-mono text-[10px] text-muted-foreground">
-                {[att.kind === 'ATTACHMENT_KIND_FILE_LINK' ? '本地路径' : isImage ? '图片' : '文件', sizeLabel]
+                {[
+                  att.kind === 'ATTACHMENT_KIND_FILE_LINK'
+                    ? t('message.attachmentLocalPath')
+                    : isImage
+                      ? t('message.attachmentImage')
+                      : t('message.attachmentFile'),
+                  sizeLabel,
+                ]
                   .filter(Boolean)
                   .join(' · ')}
               </div>
@@ -155,8 +164,8 @@ const UserMessageAttachments: React.FC<{ readonly attachments: readonly Timeline
               data-slot="user-message-attachment"
               data-open-file="true"
               data-attachment-kind={att.kind}
-              title={`在右侧预览 ${localPath}`}
-              aria-label={`在右侧预览 ${localPath}`}
+              title={t('message.previewFileTitle', { path: localPath })}
+              aria-label={t('message.previewFileTitle', { path: localPath })}
               onClick={() => useWorkspaceStore.getState().openRightSideForFile(localPath, 0)}
               className="flex max-w-full cursor-pointer items-center gap-2 rounded-md border border-border/75 bg-background/65 py-1.5 pr-2.5 pl-1.5 text-left text-[11.5px] tx-fast hover:border-border hover:bg-accent/65"
             >
@@ -184,6 +193,7 @@ export const UserMessageContent: React.FC<{
   readonly attachments?: readonly TimelineAttachment[];
   readonly mentions?: readonly string[];
 }> = ({ text, attachments, mentions }) => {
+  const { t } = useAppTranslation('chat');
   const [expanded, setExpanded] = React.useState(false);
   const parsed = React.useMemo(() => parseContextDeltaPrefix(text), [text]);
   const bodyText = parsed ? parsed.body : text;
@@ -222,7 +232,9 @@ export const UserMessageContent: React.FC<{
           className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/70 bg-background/55 px-2.5 py-1 text-left text-[11.5px] leading-tight text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-foreground"
         >
           <Layers className="size-3 shrink-0 opacity-75" strokeWidth={1.75} aria-hidden="true" />
-          <span className="truncate tabular">已随本轮同步 {parsed.count} 项上下文变更</span>
+          <span className="truncate tabular">
+            {t('message.contextDeltaSynced', { count: parsed.count })}
+          </span>
           <ChevronRight
             className={cn(
               'size-3 shrink-0 opacity-75 transition-transform duration-150 ease-[var(--ease-standard)]',
@@ -258,6 +270,7 @@ export const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyRecei
   readonly contextDelta?: ParsedContextDeltaPrefix | null;
   readonly railMode?: 'legacy' | 'semantic';
 }) {
+  const { t } = useAppTranslation('chat');
   const [collapsed, setCollapsed] = React.useState(false);
   const canToggle = reply.items.length > 2;
   const isSemanticRail = railMode === 'semantic';
@@ -272,16 +285,16 @@ export const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyRecei
             aria-hidden="true"
           />
         ) : null}
-        <span className="font-medium text-foreground/90">已确认问答</span>
+        <span className="font-medium text-foreground/90">{t('message.askConfirmed')}</span>
         <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border/80 bg-muted/65 px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular">
-          共 {reply.items.length} 项
+          {t('message.askCount', { count: reply.items.length })}
         </span>
         {contextDelta ? (
           <span
             className="truncate text-[11px] text-muted-foreground/80"
             title={contextDelta.summary}
           >
-            · 上下文变更 {contextDelta.count} 项
+            {t('message.askContextDelta', { count: contextDelta.count })}
           </span>
         ) : null}
         {canToggle ? (
@@ -291,7 +304,7 @@ export const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyRecei
             onClick={() => setCollapsed((prev) => !prev)}
             className="ml-auto inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
-            <span>{collapsed ? '展开回答' : '收起'}</span>
+            <span>{collapsed ? t('message.askExpand') : t('message.askCollapse')}</span>
           </button>
         ) : null}
       </div>
@@ -375,6 +388,7 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
   readonly onRollbackToTurn?: (turn: TimelineTurn, mode?: RollbackMode) => void;
   readonly onOpenCheckpoints?: () => void;
 }) {
+  const { t } = useAppTranslation('chat');
   const [rollbackMenuOpen, setRollbackMenuOpen] = React.useState(false);
   const checkpointEval = React.useMemo(
     () => evaluateHarnessFeature(capabilities ?? null, 'checkpointUndo'),
@@ -431,14 +445,14 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
               <button
                 type="button"
                 data-slot="user-turn-rollback-btn"
-                title="回退对话或还原工作区文件至此轮"
+                title={t('rollback.buttonTitle')}
                 className={cn(
                   'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-opacity duration-150 select-none group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground cursor-pointer',
                   rollbackMenuOpen ? 'bg-accent text-foreground opacity-100' : 'opacity-0',
                 )}
               >
                 <RotateCcw className="size-3" strokeWidth={1.75} />
-                <span>回退至此</span>
+                <span>{t('rollback.button')}</span>
               </button>
             </PopoverTrigger>
             <PopoverContent
@@ -454,7 +468,9 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
                 >
                   <div className="flex min-w-0 items-center gap-1.5">
                     <span className="truncate font-medium text-foreground">
-                      {filesChanged > 0 ? `影响 ${filesChanged} 个文件` : '工作区无文件变动'}
+                      {filesChanged > 0
+                        ? t('rollback.impactFiles', { count: filesChanged })
+                        : t('rollback.noFileChanges')}
                     </span>
                     {filesChanged > 0 ? (
                       <span className="shrink-0 font-mono text-[10.5px] tabular">
@@ -472,13 +488,13 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
                       className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/10 cursor-pointer"
                     >
                       <Eye className="size-3" strokeWidth={1.75} />
-                      <span>预览变更</span>
+                      <span>{t('rollback.previewDiff')}</span>
                     </button>
                   ) : null}
                 </div>
               ) : null}
 
-              <div role="menu" aria-label="回退方式" className="flex flex-col gap-0.5">
+              <div role="menu" aria-label={t('rollback.menuAria')} className="flex flex-col gap-0.5">
                 <button
                   type="button"
                   role="menuitem"
@@ -489,9 +505,9 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
                 >
                   <RotateCcw className="mt-0.5 size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
                   <div className="min-w-0 flex-1">
-                    <div className="text-[12.5px] font-medium text-foreground">回退对话与文件</div>
+                    <div className="text-[12.5px] font-medium text-foreground">{t('rollback.modeBoth')}</div>
                     <div className="text-[11px] leading-snug text-muted-foreground">
-                      撤回此轮起对话并还原修改的文件
+                      {t('rollback.modeBothDesc')}
                     </div>
                   </div>
                 </button>
@@ -509,9 +525,9 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
                     strokeWidth={1.75}
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="text-[12.5px] font-medium text-foreground">仅回退对话</div>
+                    <div className="text-[12.5px] font-medium text-foreground">{t('rollback.modeChat')}</div>
                     <div className="text-[11px] leading-snug text-muted-foreground">
-                      重编辑此轮发言，保留当前磁盘文件
+                      {t('rollback.modeChatDesc')}
                     </div>
                   </div>
                 </button>
@@ -529,9 +545,9 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
                     strokeWidth={1.75}
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="text-[12.5px] font-medium text-foreground">仅还原文件</div>
+                    <div className="text-[12.5px] font-medium text-foreground">{t('rollback.modeFiles')}</div>
                     <div className="text-[11px] leading-snug text-muted-foreground">
-                      还原文件至本轮前，保留全部对话记录
+                      {t('rollback.modeFilesDesc')}
                     </div>
                   </div>
                 </button>
@@ -544,11 +560,11 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
             type="button"
             data-slot="user-turn-fork-btn"
             onClick={() => onForkFromTurn?.(turn, forkCandidateText)}
-            title="从该条用户消息分叉开启新对话"
+            title={t('fork.buttonTitle')}
             className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground opacity-0 transition-opacity duration-150 select-none group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground cursor-pointer"
           >
             <GitFork className="size-3" strokeWidth={1.75} />
-            <span>从此处分叉新对话</span>
+            <span>{t('fork.button')}</span>
           </button>
         ) : null}
       </div>
@@ -580,6 +596,7 @@ export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
   readonly item: MessageTimelineItem;
   readonly subKind: 'steer' | 'follow_up';
 }) {
+  const { t } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const bubbleRef = React.useRef<HTMLDivElement | null>(null);
   const askReply = parseAskUserQuestionReplyMessage(item.text);
@@ -599,12 +616,12 @@ export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
         {isSteer ? (
           <>
             <Zap className="size-3" strokeWidth={1.75} />
-            <span>Steer 插队</span>
+            <span>{t('message.steerLabel')}</span>
           </>
         ) : (
           <>
             <CornerDownRight className="size-3" strokeWidth={1.75} />
-            <span>FollowUp 追问</span>
+            <span>{t('message.followUpLabel')}</span>
           </>
         )}
       </div>
@@ -667,6 +684,7 @@ export const TurnFooterActions = React.memo(function TurnFooterActions({
   readonly canRollbackFiles?: boolean;
   readonly onOpenCheckpoints?: () => void;
 }) {
+  const { t } = useAppTranslation('chat');
   const [copied, setCopied] = React.useState(false);
   const checkpointEval = React.useMemo(
     () => evaluateHarnessFeature(capabilities ?? null, 'checkpointUndo'),
@@ -701,14 +719,14 @@ export const TurnFooterActions = React.memo(function TurnFooterActions({
       <button
         type="button"
         onClick={() => void handleCopyReply()}
-        title={copied ? '已复制回复' : '复制回复'}
-        aria-label="复制回复"
+        title={copied ? t('timeline.copiedReply') : t('timeline.copyReply')}
+        aria-label={t('timeline.copyReply')}
         className="flex h-7 items-center gap-1 rounded-md px-1.5 text-[12px] tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
       >
         {copied ? (
           <>
             <Check className="size-3.5 text-primary" strokeWidth={1.75} />
-            <span className="text-primary">已复制</span>
+            <span className="text-primary">{t('timeline.copied')}</span>
           </>
         ) : (
           <Copy className="size-3.5" strokeWidth={1.75} />
@@ -721,8 +739,8 @@ export const TurnFooterActions = React.memo(function TurnFooterActions({
         disabled={!checkpointEval.supported && !canRollbackFiles}
         title={
           checkpointEval.supported || canRollbackFiles
-            ? '在右侧预览本轮检查点与文件变更'
-            : '当前对话暂无文件检查点'
+            ? t('timeline.checkpointTooltip')
+            : t('timeline.checkpointUnavailable')
         }
         className={cn(
           'flex h-7 items-center gap-1 rounded-md px-2 text-[12px] tx-fast select-none',
@@ -732,7 +750,7 @@ export const TurnFooterActions = React.memo(function TurnFooterActions({
         )}
       >
         <History className="size-3.5" strokeWidth={1.75} />
-        <span>检查点</span>
+        <span>{t('timeline.checkpoint')}</span>
       </button>
     </div>
   );

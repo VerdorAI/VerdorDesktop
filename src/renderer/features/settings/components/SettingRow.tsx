@@ -15,6 +15,7 @@ import {
   type SettingsSectionDividerProps,
 } from '@/components/ui/setting-row';
 import { EASE_OUT_EXPO, REDUCED_FADE_MAX_MS, TRANSITION_INSTANT } from '@/lib/motion';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { useSettingsInnerEscape } from '../SettingsModal';
@@ -134,6 +135,7 @@ export const SettingsNumberStepper: React.FC<SettingsNumberStepperProps> = ({
   incrementDataSlot,
   className,
 }) => {
+  const { t } = useAppTranslation('settings');
   const [draft, setDraft] = React.useState<string | null>(null);
 
   const discard = React.useCallback(() => {
@@ -188,7 +190,7 @@ export const SettingsNumberStepper: React.FC<SettingsNumberStepperProps> = ({
     >
       <button
         type="button"
-        aria-label={`减小${ariaLabel}`}
+        aria-label={t('components.settingRow.decreaseAria', { label: ariaLabel })}
         data-slot={decrementDataSlot}
         disabled={!canDecrement}
         onMouseDown={(event) => event.preventDefault()}
@@ -233,7 +235,7 @@ export const SettingsNumberStepper: React.FC<SettingsNumberStepperProps> = ({
       </div>
       <button
         type="button"
-        aria-label={`增大${ariaLabel}`}
+        aria-label={t('components.settingRow.increaseAria', { label: ariaLabel })}
         data-slot={incrementDataSlot}
         disabled={!canIncrement}
         onMouseDown={(event) => event.preventDefault()}

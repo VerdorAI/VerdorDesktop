@@ -35,6 +35,7 @@ import {
   shouldEnterInlineEditOnBodyClick,
 } from '@/components/ui/inline-review-comment-editor';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import type { PendingReviewComment, RevealMarkdownBlockRequest } from '@/stores/workspace.store';
 import {
@@ -161,6 +162,7 @@ export function MarkdownWysiwygEditor({
   onRevealHandled,
   className,
 }: MarkdownWysiwygEditorProps) {
+  const { t } = useAppTranslation('rightSide');
   const blockDoc = React.useMemo(() => parseMarkdownToBlocks(value), [value]);
   const baseDir = React.useMemo(() => computeBaseDir(filePath), [filePath]);
 
@@ -397,14 +399,19 @@ export function MarkdownWysiwygEditor({
           baseDoc = parseMarkdownToBlocks(committed);
         }
       }
-      const { markdown, insertedBlockIndex } = insertBlockAfterInDoc(baseDoc, afterBlockIndex, '新段落');
+      const defaultParagraph = t('markdownEditor.newParagraph');
+      const { markdown, insertedBlockIndex } = insertBlockAfterInDoc(
+        baseDoc,
+        afterBlockIndex,
+        defaultParagraph,
+      );
       valueRef.current = markdown;
       onChangeRef.current(markdown);
       setEditingBlockIndex(insertedBlockIndex);
       setEditingListItemIndex(null);
-      setEditingRaw('新段落');
+      setEditingRaw(defaultParagraph);
     },
-    [buildCommittedMarkdown],
+    [buildCommittedMarkdown, t],
   );
 
   const handleFrontmatterChange = React.useCallback((nextFm: ParsedEditorFrontmatter) => {
@@ -689,7 +696,7 @@ export function MarkdownWysiwygEditor({
               className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:bg-accent"
             >
               <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
-              <span>评论</span>
+              <span>{t('markdownEditor.comment')}</span>
             </button>
           </div>
         ) : null}
@@ -725,7 +732,7 @@ export function MarkdownWysiwygEditor({
             <div className="mb-2 flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
               <div className="flex items-center gap-1.5">
                 <MessageSquareQuote className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-                <span className="font-semibold text-foreground">审阅批注</span>
+                <span className="font-semibold text-foreground">{t('markdownEditor.reviewComments')}</span>
                 <StatusMicroBadge tone="lapis" className="font-mono tabular">
                   §{openCommentsBlock}
                 </StatusMicroBadge>
@@ -737,11 +744,11 @@ export function MarkdownWysiwygEditor({
                   className="inline-flex h-5 items-center gap-0.5 rounded px-1.5 text-[11px] text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:bg-accent"
                 >
                   <Plus className="size-3" strokeWidth={1.75} />
-                  <span>补充</span>
+                  <span>{t('markdownEditor.addMore')}</span>
                 </button>
                 <button
                   type="button"
-                  aria-label="收起批注"
+                  aria-label={t('markdownEditor.collapseCommentsAria')}
                   onClick={() => setOpenCommentsBlock(null)}
                   className="inline-flex size-5 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                 >
@@ -767,7 +774,7 @@ export function MarkdownWysiwygEditor({
                         <StatusMicroBadge tone="lapis" className="font-mono tabular">
                           {rangeLabel}
                         </StatusMicroBadge>
-                        <StatusMicroBadge tone="primary">待发送</StatusMicroBadge>
+                        <StatusMicroBadge tone="primary">{t('markdownEditor.pendingSend')}</StatusMicroBadge>
                       </div>
                       {!isEditing ? (
                         <div className="flex items-center gap-1">
@@ -775,20 +782,20 @@ export function MarkdownWysiwygEditor({
                             <button
                               type="button"
                               data-slot="review-comment-edit-btn"
-                              aria-label="编辑批注"
+                              aria-label={t('markdownEditor.editCommentAria')}
                               onClick={() => setEditingCommentId(item.id)}
                               className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                             >
-                              编辑
+                              {t('markdownEditor.edit')}
                             </button>
                           ) : null}
                           <button
                             type="button"
-                            aria-label="删除批注"
+                            aria-label={t('markdownEditor.deleteCommentAria')}
                             onClick={() => onRemoveComment(item.id)}
                             className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
                           >
-                            移除
+                            {t('markdownEditor.remove')}
                           </button>
                         </div>
                       ) : null}
@@ -814,7 +821,7 @@ export function MarkdownWysiwygEditor({
                       />
                     ) : (
                       <p
-                        title={onUpdateComment ? '点击编辑批注' : undefined}
+                        title={onUpdateComment ? t('markdownEditor.clickToEditComment') : undefined}
                         onClick={() => {
                           if (onUpdateComment && shouldEnterInlineEditOnBodyClick()) {
                             setEditingCommentId(item.id);
@@ -846,14 +853,14 @@ export function MarkdownWysiwygEditor({
               data-slot="markdown-empty-canvas"
               className="flex min-h-[160px] flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border/80 bg-muted/20 p-6 text-center select-none"
             >
-              <p className="text-xs text-muted-foreground">当前文档为空</p>
+              <p className="text-xs text-muted-foreground">{t('markdownEditor.emptyDocument')}</p>
               <button
                 type="button"
                 onClick={() => handleInsertBlockAfter(0)}
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
               >
                 <Plus className="size-3.5" strokeWidth={1.75} />
-                <span>开始写作</span>
+                <span>{t('markdownEditor.startWriting')}</span>
               </button>
             </div>
           ) : (
@@ -903,33 +910,33 @@ export function MarkdownWysiwygEditor({
                     <span className="mx-0.5 h-3 w-px bg-border" aria-hidden="true" />
                     <button
                       type="button"
-                      title="为当前段落添加批注"
+                      title={t('markdownEditor.commentCurrentParagraphTitle')}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => handleRequestGutterComment(block.blockIndex, false)}
                       className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                     >
                       <MessageSquarePlus className="size-3" strokeWidth={1.75} />
-                      <span>评论</span>
+                      <span>{t('markdownEditor.comment')}</span>
                     </button>
                     <button
                       type="button"
-                      title="在当前块下方插入新段落"
+                      title={t('markdownEditor.insertParagraphBelowTitle')}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => handleInsertBlockAfter(block.blockIndex)}
                       className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                     >
                       <Plus className="size-3" strokeWidth={1.75} />
-                      <span>插入</span>
+                      <span>{t('markdownEditor.insert')}</span>
                     </button>
                     <button
                       type="button"
-                      title="完成并恢复排版预览（Esc）"
+                      title={t('markdownEditor.donePreviewTitle')}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => commitEditingBlock(true)}
                       className="inline-flex h-5 items-center gap-1 rounded bg-primary/12 px-1.5 font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
                     >
                       <Check className="size-3" strokeWidth={2} />
-                      <span>完成</span>
+                      <span>{t('markdownEditor.done')}</span>
                     </button>
                   </div>
 
@@ -964,7 +971,10 @@ export function MarkdownWysiwygEditor({
                     <textarea
                       ref={textareaRef}
                       data-slot="markdown-block-source-editor"
-                      aria-label={`编辑第 ${block.blockIndex} 段（${BLOCK_KIND_LABELS[liveVisual.kind]}）`}
+                      aria-label={t('markdownEditor.editBlockAria', {
+                        index: block.blockIndex,
+                        kind: BLOCK_KIND_LABELS[liveVisual.kind],
+                      })}
                       value={editingRaw}
                       spellCheck={false}
                       rows={1}
@@ -1172,7 +1182,10 @@ export function MarkdownWysiwygEditor({
                           <button
                             type="button"
                             data-slot="markdown-block-comment-pill"
-                            title={`查看第 ${block.blockIndex} 段的 ${blockCommentCount} 条待发批注`}
+                            title={t('markdownEditor.viewBlockCommentsTitle', {
+                              index: block.blockIndex,
+                              count: blockCommentCount,
+                            })}
                             onClick={(e) => {
                               e.stopPropagation();
                               handleFocusBlockComment(block.blockIndex);
@@ -1187,8 +1200,10 @@ export function MarkdownWysiwygEditor({
                         <button
                           type="button"
                           data-slot="markdown-block-add-comment"
-                          aria-label={`为第 ${block.blockIndex} 段添加评论`}
-                          title="为此段添加评论（Shift + 点击可连续选段）"
+                          aria-label={t('markdownEditor.addBlockCommentAria', {
+                            index: block.blockIndex,
+                          })}
+                          title={t('markdownEditor.addBlockCommentTitle')}
                           onClick={(e) => {
                             e.stopPropagation();
                             handleRequestGutterComment(block.blockIndex, e.shiftKey);
@@ -1204,8 +1219,13 @@ export function MarkdownWysiwygEditor({
                         <button
                           type="button"
                           data-slot="markdown-block-edit-trigger"
-                          aria-label={`编辑第 ${block.blockIndex} 段`}
-                          title={`点击编辑第 ${block.blockIndex} 段（${BLOCK_KIND_LABELS[block.kind]}）`}
+                          aria-label={t('markdownEditor.editBlockShortAria', {
+                            index: block.blockIndex,
+                          })}
+                          title={t('markdownEditor.clickEditBlockTitle', {
+                            index: block.blockIndex,
+                            kind: BLOCK_KIND_LABELS[block.kind],
+                          })}
                           onClick={(e) => {
                             e.stopPropagation();
                             enterBlockEdit(block);

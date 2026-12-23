@@ -32,6 +32,7 @@ import {
 import type { MarketListingSummaryDto } from '@shared/types/index';
 import { EmptyState } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
   buildMarketItemKey,
@@ -69,11 +70,7 @@ export interface MarketDiscoverViewProps {
   readonly onOpenAddSource?: () => void;
 }
 
-const VERDOR_CATEGORY_PILLS = [
-  { id: 'plugins', label: '原生插件' },
-  { id: 'all', label: '全部扩展' },
-  { id: 'mcp_skills', label: 'MCP 与技能' },
-] as const;
+const VERDOR_CATEGORY_PILL_IDS = ['plugins', 'all', 'mcp_skills'] as const;
 
 interface GroupedListings {
   readonly key: string;
@@ -84,10 +81,11 @@ interface GroupedListings {
 
 function groupAgentListingsByMarketplace(
   items: readonly MarketListingSummaryDto[],
+  defaultMarketplaceLabel: string,
 ): GroupedListings[] {
   const map = new Map<string, { title: string; ecosystem: string; items: MarketListingSummaryDto[] }>();
   for (const item of items) {
-    const mkt = (item.marketplaceName || item.sourceId || '插件市场').trim();
+    const mkt = (item.marketplaceName || item.sourceId || defaultMarketplaceLabel).trim();
     const groupKey = `${item.sourceId}::${mkt}`;
     let bucket = map.get(groupKey);
     if (!bucket) {
@@ -122,6 +120,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
   onOpenSources,
   onOpenAddSource,
 }) => {
+  const { t } = useAppTranslation('market');
   const pushToast = useUiStore((s) => s.pushToast);
 
   const sources = useMarketStore((s) => s.sources);
@@ -191,17 +190,17 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
       if (outcome.ok) {
         const displayName =
           outcome.result?.plugin.displayName || item.displayName || item.listingId;
-        pushToast(`已安装完整插件「${displayName}」`);
+        pushToast(t('market.discover.quickInstallSuccess', { name: displayName }));
         return;
       }
       if (outcome.needsConfiguration) {
-        pushToast('该插件包含权限确认或环境变量配置，请在右侧详情完成安装', 'warning');
+        pushToast(t('market.discover.quickInstallNeedsConfig'), 'warning');
         onSelectListing(item);
         return;
       }
-      pushToast(outcome.error || '安装失败，请打开详情重试', 'error');
+      pushToast(outcome.error || t('market.discover.quickInstallFailed'), 'error');
     },
-    [onSelectListing, pushToast, quickInstallItem, workspaceRoot],
+    [onSelectListing, pushToast, quickInstallItem, t, workspaceRoot],
   );
 
   const relevantSources = React.useMemo(
@@ -223,9 +222,10 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
     });
   }, [isAgentMarket, items]);
 
+  const defaultMarketplaceLabel = t('market.discover.defaultMarketplace');
   const agentGroups = React.useMemo(
-    () => (isAgentMarket ? groupAgentListingsByMarketplace(visibleItems) : []),
-    [isAgentMarket, visibleItems],
+    () => (isAgentMarket ? groupAgentListingsByMarketplace(visibleItems, defaultMarketplaceLabel) : []),
+    [defaultMarketplaceLabel, isAgentMarket, visibleItems],
   );
 
   const selectedKey =
@@ -300,7 +300,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
             </span>
             {isOfficial ? (
               <ShieldCheck
-                aria-label="官方认证"
+                aria-label={t('market.discover.officialVerified')}
                 className="size-3.5 shrink-0 text-primary"
                 strokeWidth={2}
               />
@@ -313,7 +313,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
           </div>
 
           <p className="line-clamp-2 text-[12px] leading-[1.5] text-muted-foreground">
-            {item.summary || '点击查看该完整插件的详细介绍与包含能力。'}
+            {item.summary || t('market.discover.defaultSummary')}
           </p>
 
           <div
@@ -322,7 +322,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
           >
             <span>{metaLine}</span>
             {!item.compatOk && !item.yanked ? (
-              <span className="font-medium text-[var(--verdor-amber)]">· 版本受限</span>
+              <span className="font-medium text-[var(--verdor-amber)]">{t('market.discover.versionRestricted')}</span>
             ) : null}
           </div>
         </div>
@@ -335,12 +335,12 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
         >
           {item.yanked ? (
             <span className="inline-flex h-7 items-center rounded-md border border-destructive/30 bg-destructive/10 px-2 text-[11px] font-medium text-destructive">
-              已撤回
+              {t('market.discover.yanked')}
             </span>
           ) : item.installed && !item.updateAvailable ? (
             <span className="inline-flex h-7 items-center gap-1 rounded-md bg-secondary/80 px-2.5 text-[11.5px] font-medium text-muted-foreground">
               <Check className="size-3 text-primary" strokeWidth={2} />
-              <span>已安装</span>
+              <span>{t('market.discover.installed')}</span>
             </span>
           ) : item.updateAvailable ? (
             <Button
@@ -352,7 +352,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
               className="h-7 px-2.5 text-[12px]"
             >
               <ArrowUpCircle className="size-3.5 text-primary" strokeWidth={1.75} />
-              <span>升级</span>
+              <span>{t('market.discover.upgrade')}</span>
             </Button>
           ) : canQuickInstall ? (
             <Button
@@ -369,7 +369,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
               ) : (
                 <Plus className="size-3.5" strokeWidth={1.75} />
               )}
-              <span>{isQuickInstalling ? '安装中' : '安装'}</span>
+              <span>{isQuickInstalling ? t('market.discover.installing') : t('market.discover.install')}</span>
             </Button>
           ) : (
             <Button
@@ -381,7 +381,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
               className="h-7 px-2.5 text-[12px]"
             >
               <Download className="size-3.5" strokeWidth={1.75} />
-              <span>安装</span>
+              <span>{t('market.discover.install')}</span>
             </Button>
           )}
         </div>
@@ -397,12 +397,12 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
       >
         <EmptyState
           icon={<Store className="size-5 text-primary" strokeWidth={1.75} />}
-          title="当前设备服务暂不支持在线市场目录"
-          description="升级设备服务后即可浏览并安装 Verdor 与 Claude / Codex 市场插件；你仍可管理已安装扩展或直接导入。"
+          title={t('market.discover.unimplementedTitle')}
+          description={t('market.discover.unimplementedDescription')}
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               <Button type="button" size="sm" onClick={onGoInstalled}>
-                查看已安装
+                {t('market.discover.viewInstalled')}
               </Button>
               <Button
                 type="button"
@@ -411,7 +411,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
                 onClick={() => onOpenAddWizard({ track: 'verdor_plugin' })}
               >
                 <Download className="size-3.5" strokeWidth={1.75} />
-                <span>添加 / 导入</span>
+                <span>{t('market.canvas.addFull')}</span>
               </Button>
             </div>
           }
@@ -426,12 +426,12 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">
           <h1 className="text-[20px] font-semibold tracking-tight text-foreground">
-            {isAgentMarket ? 'Claude / Codex 插件' : 'Verdor 插件'}
+            {isAgentMarket ? t('market.discover.agentTitle') : t('market.discover.verdorTitle')}
           </h1>
           <p className="text-[12.5px] text-muted-foreground">
             {isAgentMarket
-              ? '按完整插件浏览并安装 Claude Code 与 Codex 市场扩展，自动保留原包内技能、命令、MCP 与钩子。'
-              : '发现并安装幽篁原生工作台扩展、沙箱能力与官方推荐工具。'}
+              ? t('market.discover.agentSubtitle')
+              : t('market.discover.verdorSubtitle')}
           </p>
         </div>
 
@@ -444,12 +444,16 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
             onClick={() => (onOpenAddSource ? onOpenAddSource() : onOpenSources())}
           >
             <Plus className="size-3.5" strokeWidth={1.75} />
-            <span>{isAgentMarket ? '添加市场源' : '订阅私有源'}</span>
+            <span>
+              {isAgentMarket
+                ? t('market.discover.addSourceAgent')
+                : t('market.discover.subscribePrivateSource')}
+            </span>
           </Button>
           <button
             type="button"
-            aria-label="刷新市场目录"
-            title="刷新市场目录"
+            aria-label={t('market.discover.refreshCatalog')}
+            title={t('market.discover.refreshCatalog')}
             data-slot="market-discover-refresh-btn"
             onClick={() => {
               void loadSources(true);
@@ -486,17 +490,17 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
             }}
             placeholder={
               isAgentMarket
-                ? '搜索 Claude / Codex 插件名称、简介或市场名…'
-                : '搜索 Verdor 插件、工具服务或作者…'
+                ? t('market.discover.searchPlaceholderAgent')
+                : t('market.discover.searchPlaceholderVerdor')
             }
-            aria-label="搜索市场插件"
+            aria-label={t('market.discover.searchAria')}
             data-slot="market-discover-search"
             className="h-9.5 w-full rounded-lg border border-border/85 bg-card pr-8 pl-9.5 text-[13px] text-foreground placeholder:text-muted-foreground/75 select-text tx-fast focus:border-primary/70 focus:outline-none"
           />
           {queryDraft ? (
             <button
               type="button"
-              aria-label="清空搜索词"
+              aria-label={t('market.discover.clearSearch')}
               onClick={() => {
                 setQueryDraft('');
                 handleFilterChange({ query: '' });
@@ -510,7 +514,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
 
         {/* 轻量横向胶囊筛选（Agent 市场按市场源，Verdor 市场按分类） */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="市场筛选">
+          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t('market.discover.filterAria')}>
             {isAgentMarket ? (
               relevantSources.length > 0 ? (
                 <>
@@ -527,7 +531,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
                         : 'border-border/80 bg-card text-muted-foreground hover:border-border hover:text-foreground',
                     )}
                   >
-                    <span>全部市场</span>
+                    <span>{t('market.discover.allMarkets')}</span>
                   </button>
                   {relevantSources.map((src) => {
                     const active = filters.sourceId === src.id;
@@ -565,17 +569,17 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
                 </>
               ) : null
             ) : (
-              VERDOR_CATEGORY_PILLS.map((pill) => {
+              VERDOR_CATEGORY_PILL_IDS.map((pillId) => {
                 const currentSec = filters.section || 'plugins';
-                const active = currentSec === pill.id;
+                const active = currentSec === pillId;
                 return (
                   <button
-                    key={pill.id}
+                    key={pillId}
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    data-slot={`market-verdor-pill-${pill.id}`}
-                    onClick={() => handleFilterChange({ section: pill.id, kind: '' })}
+                    data-slot={`market-verdor-pill-${pillId}`}
+                    onClick={() => handleFilterChange({ section: pillId, kind: '' })}
                     className={cn(
                       'inline-flex h-7 items-center rounded-full border px-3 text-[12px] tx-fast cursor-pointer',
                       active
@@ -583,7 +587,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
                         : 'border-border/80 bg-card text-muted-foreground hover:border-border hover:text-foreground',
                     )}
                   >
-                    {pill.label}
+                    {t(`market.discover.verdorPills.${pillId}`)}
                   </button>
                 );
               })
@@ -597,11 +601,13 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
                 onClick={handleClearFilters}
                 className="text-primary tx-fast cursor-pointer hover:underline"
               >
-                清除筛选
+                {t('market.discover.clearFilters')}
               </button>
             ) : null}
             <span className="tabular font-mono">
-              {searchLoading ? '同步中…' : `${visibleItems.length} 个插件`}
+              {searchLoading
+                ? t('market.discover.syncing')
+                : t('market.discover.pluginCount', { count: visibleItems.length })}
             </span>
           </div>
         </div>
@@ -619,10 +625,10 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
             strokeWidth={1.75}
           />
           <div className="min-w-0 flex-1 space-y-1">
-            <div className="font-medium">部分市场源暂时无法访问，已展示其余可用源的结果</div>
+            <div className="font-medium">{t('market.discover.partialOfflineTitle')}</div>
             <details className="text-[11.5px] text-muted-foreground">
               <summary className="cursor-pointer select-none hover:text-foreground">
-                查看提示（{searchWarnings.length} 条）
+                {t('market.discover.viewWarnings', { count: searchWarnings.length })}
               </summary>
               <ul className="mt-1 list-disc space-y-0.5 pl-4 select-text">
                 {searchWarnings.map((w, idx) => (
@@ -644,7 +650,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
           className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 px-4 py-3 text-[12.5px] text-foreground"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-destructive">暂时无法加载市场目录</span>
+            <span className="font-medium text-destructive">{t('market.discover.loadErrorTitle')}</span>
             <Button
               type="button"
               variant="outline"
@@ -652,11 +658,11 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
               onClick={() => void searchCatalog({ section: filters.section || defaultSection })}
             >
               <RefreshCw className="size-3.5" strokeWidth={1.75} />
-              <span>重试</span>
+              <span>{t('market.discover.retry')}</span>
             </Button>
           </div>
           <details className="text-[11.5px] text-muted-foreground">
-            <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
+            <summary className="cursor-pointer select-none hover:text-foreground">{t('market.discover.viewDetails')}</summary>
             <pre className="mt-1.5 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] select-text">
               {presentError(searchError).message}
             </pre>
@@ -668,7 +674,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
       {searchLoading && visibleItems.length === 0 ? (
         <div className="flex items-center justify-center gap-2 py-16 text-[13px] text-muted-foreground">
           <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
-          <span>正在加载插件目录…</span>
+          <span>{t('market.discover.loadingCatalog')}</span>
         </div>
       ) : visibleItems.length === 0 ? (
         <div className="py-12">
@@ -683,23 +689,23 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
             }
             title={
               hasActiveFilter
-                ? '未找到匹配的插件'
+                ? t('market.discover.emptyFilteredTitle')
                 : isAgentMarket
-                  ? '尚未订阅任何 Claude / Codex 插件市场'
-                  : '当前 Verdor 市场源暂无可展示插件'
+                  ? t('market.discover.emptyAgentTitle')
+                  : t('market.discover.emptyVerdorTitle')
             }
             description={
               hasActiveFilter
-                ? '试试更换关键词或清除筛选条件。'
+                ? t('market.discover.emptyFilteredDesc')
                 : isAgentMarket
-                  ? '你可以直接添加 GitHub 仓库（如 owner/repo）、marketplace.json 链接或本地市场目录，整包安装完整插件。'
-                  : '请确认官方市场源已启用且网络畅通，或添加团队私有 Verdor 插件市场源。'
+                  ? t('market.discover.emptyAgentDesc')
+                  : t('market.discover.emptyVerdorDesc')
             }
             action={
               <div className="flex flex-wrap items-center justify-center gap-2">
                 {hasActiveFilter ? (
                   <Button type="button" variant="outline" size="sm" onClick={handleClearFilters}>
-                    清除筛选
+                    {t('market.discover.clearFilters')}
                   </Button>
                 ) : (
                   <>
@@ -709,7 +715,11 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
                       onClick={() => (onOpenAddSource ? onOpenAddSource() : onOpenSources())}
                     >
                       <Plus className="size-3.5" strokeWidth={1.75} />
-                      <span>{isAgentMarket ? '添加 Claude / Codex 市场源' : '管理市场源'}</span>
+                      <span>
+                        {isAgentMarket
+                          ? t('market.discover.addAgentSource')
+                          : t('market.discover.manageSources')}
+                      </span>
                     </Button>
                     <Button
                       type="button"
@@ -719,7 +729,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
                         onOpenAddWizard({ track: 'verdor_plugin', pluginSubTab: 'scan' })
                       }
                     >
-                      从本机 / Git 直接导入
+                      {t('market.discover.importLocalOrGit')}
                     </Button>
                   </>
                 )}

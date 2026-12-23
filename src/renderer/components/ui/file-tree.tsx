@@ -9,6 +9,7 @@ import { FileTypeColorIcon, FolderTypeColorIcon } from '@/components/icons';
 import { shouldSuppressLabelDragClick } from '@/components/label-drag';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { FileGitStatusBadge } from '@/features/right-side/files/FileGitStatusBadge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { EASE_OUT_EXPO, resolveEffectiveMotionMode } from '@/lib/motion';
 import { useUiStore } from '@/stores/ui.store';
 import { cn } from '@/lib/utils';
@@ -300,6 +301,8 @@ export function FileTree({
   onEntryContextMenu,
   draggingEntryPath,
 }: FileTreeProps) {
+  const { t } = useAppTranslation('common');
+  const workspaceFilesAria = t('ui.fileTree.workspaceFilesAria');
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const lastRevealedKeyRef = React.useRef<string | null>(null);
   const openedDuringClickRef = React.useRef(false);
@@ -973,7 +976,7 @@ export function FileTree({
       className="min-h-0 flex-1 overflow-auto"
     >
       {(() => {
-        const containerProps = tree.getContainerProps('工作区文件');
+        const containerProps = tree.getContainerProps(workspaceFilesAria);
         const rawContainerRef = (containerProps as { ref?: React.Ref<HTMLDivElement> }).ref;
         return (
           <div

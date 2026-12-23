@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/dialog';
 import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type { TimelineContinuationMarker, TimelineTurn } from '@/entities/timeline/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import type { RollbackMode, TurnCheckpointSummary__Output } from '@shared/types/index';
 import {
   useDeferredMount,
@@ -155,6 +156,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   sendSuggestedPromptDisabled = false,
   className,
 }: ChatTimelineProps) {
+  const { t } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const corridorWidthAnim = useCorridorWidthAnimation();
   const firstMessage = useSessionStore((s) =>
@@ -193,6 +195,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const dismissLastError = useSessionStore((s) => s.dismissLastError);
   const selectSession = useSessionStore((s) => s.selectSession);
   const lastError = useSessionStore((s) => s.view.lastError);
+  const lastErrorReason = useSessionStore((s) => s.view.lastErrorReason);
+  const lastErrorMetadata = useSessionStore((s) => s.view.lastErrorMetadata);
   const capabilities = useSessionStore((s) => s.view.capabilities);
   // 收窄对 view.session 的订阅粒度，仅选取时间轴真实消费的低频元数据字段（BUG 0087）。
   const sessionMeta = useSessionStore(
@@ -322,7 +326,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         if (isStale()) return;
         const points = resp.points ?? [];
         if (points.length === 0) {
-          pushToast('当前会话暂无可分叉节点', 'error');
+          pushToast(t('fork.noPoints'), 'error');
           return;
         }
         const matched =
@@ -330,7 +334,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           points.find((p) => normalize(p.text) === normalizedTarget) ??
           (points.length === 1 ? points[0] : undefined);
         if (!matched) {
-          pushToast('未能匹配对应的可分叉对话节点', 'error');
+          pushToast(t('fork.notMatched'), 'error');
           return;
         }
         await useSessionStore.getState().forkFromSession({
@@ -338,14 +342,14 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           entryId: matched.entryId,
         });
         if (isStale()) return;
-        pushToast('已分叉创建新对话');
+        pushToast(t('fork.success'));
       } catch (err) {
         if (!isStale()) {
-          pushToast(err instanceof Error ? err.message : '分叉对话失败', 'error');
+          pushToast(err instanceof Error ? err.message : t('fork.failed'), 'error');
         }
       }
     },
-    [hasActiveTurn, pushToast],
+    [hasActiveTurn, pushToast, t],
   );
 
   const effectiveCaps = archived ? null : capabilities ?? sessionMeta.harnessCapabilities ?? null;
@@ -425,26 +429,26 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         const count = Math.max(1, res.rolledBackTurns || 1);
         const filesCount = res.restoredFilesCount ?? 0;
         if (resolvedMode === 'ROLLBACK_MODE_FILES_ONLY') {
-          pushToast(`已还原 ${filesCount} 个工作区文件，对话记录保持不变`);
+          pushToast(t('rollback.toastFilesOnly', { files: filesCount }));
         } else if (resolvedMode === 'ROLLBACK_MODE_CONVERSATION_AND_FILES') {
-          pushToast(`已回退 ${count} 轮对话并还原 ${filesCount} 个文件，可随时恢复`);
+          pushToast(t('rollback.toastBoth', { turns: count, files: filesCount }));
         } else {
-          pushToast(`已回退 ${count} 轮对话，可在下方修改后重发或随时恢复`);
+          pushToast(t('rollback.toastChatOnly', { turns: count }));
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (
           !force &&
           resolvedMode !== 'ROLLBACK_MODE_CONVERSATION_ONLY' &&
-          (msg.includes('external edits') || msg.includes('外部手动修改'))
+          (msg.includes('external edits') || /外部手动修改/.test(msg))
         ) {
           setPendingDriftConfirm({ turn, mode: resolvedMode });
           return;
         }
-        pushToast(err instanceof Error ? err.message : '回退操作失败', 'error');
+        pushToast(err instanceof Error ? err.message : t('rollback.toastFailed'), 'error');
       }
     },
-    [canRollbackFilesSession, canRollbackSession, hasActiveTurn, pushToast],
+    [canRollbackFilesSession, canRollbackSession, hasActiveTurn, pushToast, t],
   );
 
   const handleRollbackToTurn = React.useCallback(
@@ -1354,7 +1358,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       <button
         type="button"
         onClick={dismissStreamGapNotice}
-        aria-label="关闭同步提示"
+        aria-label={t('timeline.dismissSyncNotice')}
         className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
       >
         <X className="size-3.5" strokeWidth={1.75} />
@@ -1388,9 +1392,11 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const bottomErrorCard = lastError ? (
     <TimelineErrorCard
       dataSlot="timeline-error-notice"
-      title={isDisconnectLikeError ? '对话连接已中断' : '对话更新异常'}
-      errorAction={isDisconnectLikeError ? '连接或同步失败' : '对话更新失败'}
+      title={isDisconnectLikeError ? t('errors.disconnectTitle') : t('errors.updateErrorTitle')}
+      errorAction={isDisconnectLikeError ? t('errors.disconnectAction') : t('errors.updateErrorAction')}
       errorMessage={lastError}
+      errorReason={lastErrorReason}
+      errorMetadata={lastErrorMetadata}
       tone="destructive"
       icon={isDisconnectLikeError ? 'disconnect' : 'error'}
       onResync={activeSessionId ? handleResyncAfterError : undefined}
@@ -1404,7 +1410,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           ? () => onRetryFailedTurn(lastCommittedTurn)
           : undefined
       }
-      retryDirectLabel="直接重试上一条"
+      retryDirectLabel={t('errors.retryLastDirect')}
       retryDirectDisabled={sendSuggestedPromptDisabled}
       onDismiss={dismissLastError}
       className="mt-4 mb-1"
@@ -1431,15 +1437,15 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         {loadingOlderMessages ? (
           <>
             <Loader2 className="size-3 spin-slow" strokeWidth={1.75} />
-            <span>正在加载更早历史…</span>
+            <span>{t('timeline.loadingOlder')}</span>
           </>
         ) : olderMessagesError ? (
           <>
             <RefreshCw className="size-3" strokeWidth={1.75} />
-            <span>更早历史加载失败，点击重试</span>
+            <span>{t('timeline.loadOlderFailed')}</span>
           </>
         ) : (
-          <span>加载更早历史</span>
+          <span>{t('timeline.loadOlder')}</span>
         )}
       </button>
     </div>
@@ -1672,7 +1678,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
                   type="button"
                   tabIndex={atBottom || scrollLocked ? -1 : 0}
                   onClick={handleScrollToBottomButtonClick}
-                  aria-label="回到底部"
+                  aria-label={t('timeline.scrollToBottom')}
                   data-slot="scroll-to-bottom-btn"
                   className={cn(
                     'inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12.5px] font-medium text-foreground shadow-sm tx-fast hover:bg-accent',
@@ -1682,7 +1688,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
                   )}
                 >
                   <ArrowDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-                  <span>回到底部</span>
+                  <span>{t('timeline.scrollToBottom')}</span>
                 </button>
               </div>
             </CorridorColumn>
@@ -1700,10 +1706,11 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       >
         <DialogContent data-slot="rollback-external-drift-dialog" className="max-w-[440px]">
           <DialogHeader>
-            <DialogTitle>确认覆盖对话后的手动修改？</DialogTitle>
+            <DialogTitle>{t('rollback.driftTitle')}</DialogTitle>
             <DialogDescription>
-              检测到本轮对话结束后有工作区文件被手动修改。继续还原会将文件恢复至所选检查点；当前磁盘修改会自动暂存，稍后可随时点击「恢复回退」或输入{' '}
-              <span className="font-mono text-foreground">/redo</span> 找回。
+              {t('rollback.driftDescPrefix')}{' '}
+              <span className="font-mono text-foreground">/redo</span>{' '}
+              {t('rollback.driftDescSuffix')}
             </DialogDescription>
           </DialogHeader>
           {externalDriftFiles.length > 0 ? (
@@ -1715,13 +1722,13 @@ export const ChatTimeline = React.memo(function ChatTimeline({
               ))}
               {externalDriftFiles.length > 8 ? (
                 <div className="pt-0.5 text-muted-foreground">
-                  …等共 {externalDriftFiles.length} 个文件
+                  {t('rollback.driftMoreFiles', { count: externalDriftFiles.length })}
                 </div>
               ) : null}
             </div>
           ) : null}
           <DialogFooter>
-            <DialogClose render={<Button variant="ghost" size="sm" />}>取消</DialogClose>
+            <DialogClose render={<Button variant="ghost" size="sm" />}>{t('rollback.cancel')}</DialogClose>
             <Button
               variant="default"
               size="sm"
@@ -1729,7 +1736,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
               disabled={confirmingForceRollback}
               onClick={() => void handleConfirmForceRollback()}
             >
-              {confirmingForceRollback ? '还原中…' : '确认还原'}
+              {confirmingForceRollback ? t('rollback.restoring') : t('rollback.confirmRestore')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1784,6 +1791,7 @@ function hasScrollableAncestorWithUpwardRoom(
 
 // 当会话既无已提交轮次又无进行中轮次与待审批请求时展示的居中空状态提示。
 const EmptySessionPlaceholder = React.memo(function EmptySessionPlaceholder() {
+  const { t } = useAppTranslation('chat');
   const hasActiveTurn = useSessionStore((s) => Boolean(s.activeTurn));
   const hasPendingApprovals = useSessionStore((s) => s.view.pendingApprovals.length > 0);
   const sessionTitle = useSessionStore((s) => s.view.session?.title ?? '');
@@ -1794,11 +1802,14 @@ const EmptySessionPlaceholder = React.memo(function EmptySessionPlaceholder() {
     <div className="flex flex-col items-center justify-center py-16 text-center">
       <VerdorBrandIcon size={34} className="mb-3" />
       <h2 className="font-serif text-[24px] font-medium tracking-[-0.01em] text-foreground">
-        {sessionTitle || '新会话已就绪'}
+        {sessionTitle || t('timeline.emptyTitle')}
       </h2>
       <p className="mt-1.5 max-w-md text-[13.5px] leading-relaxed text-muted-foreground">
-        在下方输入任务指令，使用 <span className="font-mono text-foreground">@</span> 引用文件或{' '}
-        <span className="font-mono text-foreground">/</span> 调用会话命令。
+        {t('timeline.emptyDescPrefix')}{' '}
+        <span className="font-mono text-foreground">@</span>{' '}
+        {t('timeline.emptyDescMiddle')}{' '}
+        <span className="font-mono text-foreground">/</span>{' '}
+        {t('timeline.emptyDescSuffix')}
       </p>
     </div>
   );

@@ -43,6 +43,8 @@ import {
 } from '@/components/ui/local-file-actions-menu';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { insertFileReferenceIntoActiveComposer } from '@/features/composer/composerFileRef';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   getRevealInFileManagerLabel,
   openLocalFileWithFeedback,
@@ -146,13 +148,14 @@ export interface FileTreeErrorResolution {
 }
 
 function summarizeTreeErrorReason(message: string): string {
+  const lng = getActiveRendererLocale();
   if (/permission[_ ]?denied|EACCES|EPERM|access denied|无权限|没有.*权限|权限不足|拒绝访问/i.test(message)) {
-    return '当前没有读取权限';
+    return rendererI18n.t('rightSide:files.tree.noPermission', { lng });
   }
   if (isNotFoundError(message)) {
-    return '未找到文件夹';
+    return rendererI18n.t('rightSide:files.tree.folderNotFound', { lng });
   }
-  return '暂时无法读取';
+  return rendererI18n.t('rightSide:files.tree.unreadable', { lng });
 }
 
 /**
@@ -213,6 +216,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   isMobileViewport = false,
   className,
 }) => {
+  const { t } = useAppTranslation(['rightSide', 'common']);
   const session = useSessionStore((state) => state.view.session);
   const projectsById = useProjectStore((state) => state.projectsById);
   const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
@@ -792,7 +796,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       isExternal: options?.isExternal,
     });
     if (inserted) {
-      ui().pushToast(`已引用 ${getFileBasename(filePath)}`);
+      ui().pushToast(t('files.tree.quotedToast', { name: getFileBasename(filePath) }));
     }
   };
 
@@ -869,9 +873,9 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
         ws().openRightSideForFile(picked.trim(), paneIdx);
       }
     } catch {
-      ui().pushToast('打开本地文件选择器失败，请重试', 'error');
+      ui().pushToast(t('files.tree.pickerFailedToast'), 'error');
     }
-  }, [paneIdx, ui, ws]);
+  }, [paneIdx, t, ui, ws]);
 
   const hasDroppedFiles = (event: React.DragEvent): boolean =>
     Array.from(event.dataTransfer?.types ?? []).includes('Files') ||
@@ -905,7 +909,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       }
     }
     if (opened === 0) {
-      ui().pushToast('当前浏览器环境暂不支持直接读取拖拽文件的本机路径', 'info');
+      ui().pushToast(t('files.tree.dropPathUnsupported'), 'info');
     }
   };
 
@@ -930,8 +934,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       <button
         type="button"
         className={cn(action, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
-        title={`引用 ${displayPath}`}
-        aria-label={`引用 ${displayPath}`}
+        title={t('files.tree.quotePath', { path: displayPath })}
+        aria-label={t('files.tree.quotePath', { path: displayPath })}
         onPointerDown={(event) => {
           event.stopPropagation();
         }}
@@ -1099,7 +1103,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       items.push({
         kind: 'item',
         id: 'open-preview',
-        label: '在右侧预览打开',
+        label: t('files.tree.openInRightPreview'),
         dataSlot: 'file-tree-ctx-open-preview',
         icon: <PanelRightOpen className="size-3.5" strokeWidth={1.75} />,
         onSelect: () => openFileInRoot(targetRoot, relPath, 'auto', false, true),
@@ -1110,7 +1114,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       items.push({
         kind: 'item',
         id: 'toggle-folder',
-        label: isCurrentlyExpanded ? '收起目录' : '展开目录',
+        label: isCurrentlyExpanded ? t('files.tree.collapseFolder') : t('files.tree.expandFolder'),
         dataSlot: 'file-tree-ctx-toggle-folder',
         icon: <ChevronRight className="size-3.5" strokeWidth={1.75} />,
         onSelect: () => {
@@ -1131,7 +1135,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
         items.push({
           kind: 'item',
           id: 'open-default-app',
-          label: '使用系统默认应用打开',
+          label: t('files.tree.openWithDefaultApp'),
           dataSlot: 'file-tree-ctx-open-default',
           icon: <ExternalLink className="size-3.5" strokeWidth={1.75} />,
           onSelect: () => {
@@ -1156,7 +1160,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       tailItems.push({
         kind: 'item',
         id: 'quote-in-chat',
-        label: '引用到对话',
+        label: t('files.tree.quoteToChat'),
         dataSlot: 'file-tree-ctx-quote',
         icon: <AtSign className="size-3.5" strokeWidth={1.75} />,
         onSelect: () => quote(relPath, mountLabel),
@@ -1166,15 +1170,15 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       tailItems.push({
         kind: 'item',
         id: 'copy-rel-path',
-        label: '复制相对路径',
+        label: t('files.tree.copyRelativePath'),
         dataSlot: 'file-tree-ctx-copy-rel',
         icon: <Copy className="size-3.5" strokeWidth={1.75} />,
         onSelect: () => {
           void navigator.clipboard
             ?.writeText(displayRelPath)
             .then(
-              () => ui().pushToast('已复制路径'),
-              () => ui().pushToast('复制路径失败', 'error'),
+              () => ui().pushToast(t('files.tree.copiedPath')),
+              () => ui().pushToast(t('files.tree.copyPathFailed'), 'error'),
             );
         },
       });
@@ -1183,15 +1187,15 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       tailItems.push({
         kind: 'item',
         id: 'copy-full-path',
-        label: '复制完整路径',
+        label: t('files.tree.copyFullPath'),
         dataSlot: 'file-tree-ctx-copy-full',
         icon: <Link2 className="size-3.5" strokeWidth={1.75} />,
         onSelect: () => {
           void navigator.clipboard
             ?.writeText(physicalPath)
             .then(
-              () => ui().pushToast('已复制完整路径'),
-              () => ui().pushToast('复制路径失败', 'error'),
+              () => ui().pushToast(t('files.tree.copiedFullPath')),
+              () => ui().pushToast(t('files.tree.copyPathFailed'), 'error'),
             );
         },
       });
@@ -1417,14 +1421,14 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
           <div data-slot="right-files-sheet-empty" className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
             {isOverlaySheet ? (
               <div className="flex h-10 shrink-0 items-center justify-end border-b border-border px-2">
-                <button type="button" className={action} title="收起预览" aria-label="收起预览"
+                <button type="button" className={action} title={t('files.tree.collapsePreview')} aria-label={t('files.tree.collapsePreview')}
                   onClick={() => ui().collapsePaneSheet(paneIdx)}>
                   <ChevronsRight className="size-4" />
                 </button>
               </div>
             ) : null}
             <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground">
-              在右侧选择文件即可查看内容
+              {t('files.tree.selectFileHint')}
             </div>
           </div>
         )
@@ -1457,8 +1461,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
             title={isMultiMount ? mountItems.map((m) => m.root).join('\n') : root}
           >
             {isMultiMount
-              ? `工作区项目 · ${mountItems.length}`
-              : activeMount?.mountAlias || getFileBasename(root) || '未关联项目'}
+              ? t('files.tree.workspaceProjectsCount', { count: mountItems.length })
+              : activeMount?.mountAlias || getFileBasename(root) || t('files.tree.unmountedProject')}
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
             {canPickLocalFile ? (
@@ -1466,8 +1470,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                 type="button"
                 data-slot="files-open-external-btn"
                 className={action}
-                title="打开外部文件"
-                aria-label="打开外部文件"
+                title={t('files.tree.openExternalFile')}
+                aria-label={t('files.tree.openExternalFile')}
                 onClick={() => void handlePickExternalFile()}
               >
                 <FilePlus2 className="size-3.5" strokeWidth={1.75} />
@@ -1477,8 +1481,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
               type="button"
               data-slot="files-refresh-btn"
               className={action}
-              title="刷新文件列表"
-              aria-label="刷新文件列表"
+              title={t('files.tree.refreshFileList')}
+              aria-label={t('files.tree.refreshFileList')}
               disabled={!hasWorkspace || refreshing}
               onClick={refreshFiles}
             >
@@ -1487,8 +1491,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
             <button
               type="button"
               className={action}
-              title="折叠全部"
-              aria-label="折叠全部"
+              title={t('files.tree.collapseAll')}
+              aria-label={t('files.tree.collapseAll')}
               disabled={!hasWorkspace || !hasAnyExpanded}
               onClick={handleCollapseAll}
             >
@@ -1499,8 +1503,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                 type="button"
                 data-slot="files-tree-collapse-btn"
                 className={action}
-                title="收起文件树"
-                aria-label="收起文件树"
+                title={t('files.tree.collapseFileTree')}
+                aria-label={t('files.tree.collapseFileTree')}
                 onClick={handleCollapseFilesTree}
               >
                 <PanelRightClose className="size-3.5" strokeWidth={1.75} />
@@ -1510,7 +1514,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
         </div>
         {!hasWorkspace ? (
           <UnmountedWorkspaceEmptyState
-            moduleLabel="工作区文件树与源码预览"
+            moduleLabel={t('files.tree.emptyModuleLabel')}
             onOpenExternalFile={canPickLocalFile ? () => void handlePickExternalFile() : undefined}
             externalTabsSlot={
               externalTabs.length > 0 ? (
@@ -1519,7 +1523,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                   className="mt-2 w-full max-w-[260px] space-y-1 text-left"
                 >
                   <div className="px-1 text-[11px] font-medium text-muted-foreground">
-                    已打开外部文件
+                    {t('files.tree.openedExternalFiles')}
                   </div>
                   {externalTabs.map((tab) => (
                     <button
@@ -1541,8 +1545,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
           <>
             <div className="px-2 pb-2">
               <SearchFilterInput
-                aria-label="搜索工作区文件"
-                placeholder="搜索文件或目录…"
+                aria-label={t('files.tree.searchAria')}
+                placeholder={t('files.tree.searchPlaceholder')}
                 value={pane.fsFilter}
                 debounceMs={160}
                 onChange={(value) => {
@@ -1560,7 +1564,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
             </div>
             {unsupported && (
               <p className="px-3 pb-2 text-xs text-muted-foreground">
-                当前 Daemon 仅支持路径补全。升级后可展开目录并预览文件。
+                {t('files.tree.daemonFallbackNotice')}
               </p>
             )}
             {isSearchTreeMode ? (
@@ -1577,10 +1581,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                   />
                 )}
                 {searching && !foundEntries.length && (
-                  <p className="p-3 text-xs text-muted-foreground">正在搜索文件与目录…</p>
+                  <p className="p-3 text-xs text-muted-foreground">{t('files.tree.searchingFilesAndDirs')}</p>
                 )}
                 {!searching && searchError === null && !foundEntries.length && (
-                  <p className="p-3 text-xs text-muted-foreground">未找到匹配的文件或目录</p>
+                  <p className="p-3 text-xs text-muted-foreground">{t('files.tree.noMatchingFilesOrDirs')}</p>
                 )}
                 {searchTreeModel && foundEntries.length > 0 ? (
                   <FileTree
@@ -1693,8 +1697,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                             type="button"
                             data-slot="right-files-search-locate-btn"
                             className={action}
-                            title="定位到原目录树"
-                            aria-label={`定位 ${displayPath}`}
+                            title={t('files.tree.revealInOriginTree')}
+                            aria-label={t('files.tree.revealPath', { path: displayPath })}
                             onPointerDown={(event) => {
                               event.stopPropagation();
                             }}
@@ -1714,8 +1718,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                           <button
                             type="button"
                             className={action}
-                            title={`引用 ${displayPath}`}
-                            aria-label={`引用 ${displayPath}`}
+                            title={t('files.tree.quotePath', { path: displayPath })}
+                            aria-label={t('files.tree.quotePath', { path: displayPath })}
                             onPointerDown={(event) => {
                               event.stopPropagation();
                             }}
@@ -1756,10 +1760,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                   />
                 )}
                 {searching && !foundEntries.length && (
-                  <p className="p-3 text-xs text-muted-foreground">正在搜索文件…</p>
+                  <p className="p-3 text-xs text-muted-foreground">{t('files.tree.searchingFiles')}</p>
                 )}
                 {!searching && searchError === null && !foundEntries.length && (
-                  <p className="p-3 text-xs text-muted-foreground">未找到匹配文件</p>
+                  <p className="p-3 text-xs text-muted-foreground">{t('files.tree.noMatchingFiles')}</p>
                 )}
                 {renderedFoundEntries.map((item) => {
                   const isRowSelected =
@@ -1831,8 +1835,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                         <button
                           type="button"
                           className={action}
-                          title="定位到目录树"
-                          aria-label={`定位 ${displayPath}`}
+                          title={t('files.tree.revealInTree')}
+                          aria-label={t('files.tree.revealPath', { path: displayPath })}
                           onPointerDown={(event) => {
                             event.stopPropagation();
                           }}
@@ -1853,8 +1857,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                           <button
                             type="button"
                             className={action}
-                            title={`引用 ${displayPath}`}
-                            aria-label={`引用 ${displayPath}`}
+                            title={t('files.tree.quotePath', { path: displayPath })}
+                            aria-label={t('files.tree.quotePath', { path: displayPath })}
                             onPointerDown={(event) => {
                               event.stopPropagation();
                             }}
@@ -1935,7 +1939,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                             <span className="flex min-w-0 items-center gap-1.5 truncate">
                               <AlertTriangle className="size-3 shrink-0 text-amber" strokeWidth={1.75} aria-hidden="true" />
                               <span className="truncate" title={displayDir}>
-                                无法读取「{displayDir}」：{summarizeTreeErrorReason(item.message)}
+                                {t('files.tree.dirReadError', {
+                                  dir: displayDir,
+                                  reason: summarizeTreeErrorReason(item.message),
+                                })}
                               </span>
                             </span>
                             <span className="flex shrink-0 items-center gap-1">
@@ -1945,11 +1952,11 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                                 className="inline-flex cursor-pointer items-center gap-0.5 rounded px-1 py-0.5 text-[10.5px] font-medium text-foreground/85 tx-fast hover:bg-accent"
                               >
                                 <RotateCw className="size-2.5" aria-hidden="true" />
-                                重试
+                                {t('common:actions.retry')}
                               </button>
                               <button
                                 type="button"
-                                aria-label="忽略此目录提示"
+                                aria-label={t('files.tree.dismissDirErrorAria')}
                                 onClick={() => dismissTreeErrorKey(item.key)}
                                 className="inline-flex cursor-pointer items-center rounded p-0.5 text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
                               >
@@ -1962,7 +1969,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                     </div>
                   )}
                   {!hasBlockingTreeError && !isMultiMount && singleDirectories['']?.length === 0 && (
-                    <p className="p-3 text-xs text-muted-foreground">工作区没有文件</p>
+                    <p className="p-3 text-xs text-muted-foreground">{t('files.tree.emptyWorkspace')}</p>
                   )}
                   {!hasBlockingTreeError ? (
                     <FileTree
@@ -2063,7 +2070,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                             <button
                               type="button"
                               data-slot="mount-root-load-error-retry"
-                              title={`${m.label}：${summarizeTreeErrorReason(mountRootErr)}，点击重试`}
+                              title={t('files.tree.mountErrorRetryTitle', {
+                                label: m.label,
+                                reason: summarizeTreeErrorReason(mountRootErr),
+                              })}
                               onClick={(event) => {
                                 event.stopPropagation();
                                 retryTreeKey(m.root, '');

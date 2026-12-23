@@ -24,6 +24,8 @@ import {
   PopoverSectionLabel,
 } from '@/components/ui/headless-popover';
 import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { getVerdorClient } from '@/platform/runtime';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -114,6 +116,16 @@ export function isSessionSkillsUnimplemented(error: unknown): boolean {
   );
 }
 
+function tSessionSkills(key: string, options?: Record<string, unknown>): string {
+  return String(
+    rendererI18n.t(`sessionSkills.${key}`, {
+      ns: 'composer',
+      lng: getActiveRendererLocale(),
+      ...(options ?? {}),
+    }),
+  );
+}
+
 /**
  * 解析 Skill 的来源作用域徽标样式（`project` 项目 / `user|global` 全局 / `plugin` 插件）。
  */
@@ -122,27 +134,27 @@ export function resolveSkillScopeMeta(scope?: string): SkillScopeBadgeMeta {
   if (normalized === 'project' || normalized === 'workspace' || normalized === 'repo') {
     return {
       key: 'project',
-      label: '项目',
+      label: tSessionSkills('scopeProject'),
       className: 'bg-primary/10 text-primary',
     };
   }
   if (normalized === 'plugin') {
     return {
       key: 'plugin',
-      label: '插件',
+      label: tSessionSkills('scopePlugin'),
       className: 'bg-amber/12 text-amber',
     };
   }
   if (normalized === 'user' || normalized === 'global') {
     return {
       key: 'user',
-      label: '全局',
+      label: tSessionSkills('scopeGlobal'),
       className: 'bg-muted text-muted-foreground',
     };
   }
   return {
     key: 'other',
-    label: normalized || '全局',
+    label: normalized || tSessionSkills('scopeGlobal'),
     className: 'bg-muted text-muted-foreground',
   };
 }
@@ -208,6 +220,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
   className,
 }) => {
   // 1. 严格遵守 incidents/0004 红线：所有 Store 订阅与 React Hook 必须无条件声明在任何早期 return 之前。
+  const { t } = useAppTranslation('composer');
   const isDraftMode = mode === 'draft';
   const storeSession = useSessionStore((s) => s.view.session);
   const storeActiveSessionId = useSessionStore((s) => s.activeSessionId);
@@ -478,7 +491,11 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
         }
         const activeSkills = normalizeSkillList(res?.activeSkills);
         setSkills((current) => applyActiveSkillsSnapshot(current, activeSkills));
-        pushToast(nextEnabled ? `已启用 Skill「${target.name}」` : `已停用 Skill「${target.name}」`);
+        pushToast(
+          nextEnabled
+            ? t('sessionSkills.enabledToast', { name: target.name })
+            : t('sessionSkills.disabledToast', { name: target.name }),
+        );
       } catch (err) {
         if (
           !mountedRef.current ||
@@ -506,7 +523,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
         }
       }
     },
-    [effectiveSessionId, isDraftMode, pushToast, readOnlyLegacy, skills, toggleDraftSkill],
+    [effectiveSessionId, isDraftMode, pushToast, readOnlyLegacy, skills, t, toggleDraftSkill],
   );
 
   const effectiveSkills = React.useMemo(() => {
@@ -533,13 +550,21 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
 
   const triggerTitle = React.useMemo(() => {
     if (isDraftMode) {
-      return `新对话预选技能（已选 ${enabledCount} / ${effectiveSkills.length}）`;
+      return t('sessionSkills.triggerTitleDraft', {
+        enabled: enabledCount,
+        total: effectiveSkills.length,
+      });
     }
     if (readOnlyLegacy) {
-      return `会话技能（只读模式，共 ${effectiveSkills.length} 项）`;
+      return t('sessionSkills.triggerTitleReadonly', {
+        total: effectiveSkills.length,
+      });
     }
-    return `会话技能（已启用 ${enabledCount} / ${effectiveSkills.length}）`;
-  }, [effectiveSkills.length, enabledCount, isDraftMode, readOnlyLegacy]);
+    return t('sessionSkills.triggerTitleActive', {
+      enabled: enabledCount,
+      total: effectiveSkills.length,
+    });
+  }, [effectiveSkills.length, enabledCount, isDraftMode, readOnlyLegacy, t]);
 
   // 2. 所有 Hook 均已声明完毕，会话模式下无活跃会话时安全返回 null。
   if (!isDraftMode && !effectiveSessionId) {
@@ -611,7 +636,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
             <div
               ref={popupRef}
               role="dialog"
-              aria-label="会话动态技能"
+              aria-label={t('sessionSkills.dialogAria')}
               data-slot="session-skills-dialog"
               style={portalStyle}
               className={cn(
@@ -625,9 +650,9 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                 <PopoverSearchRow
                   value={skillQuery}
                   onChange={setSkillQuery}
-                  placeholder="筛选技能…"
-                  ariaLabel="筛选会话技能"
-                  clearAriaLabel="清空技能筛选"
+                  placeholder={t('sessionSkills.filterPlaceholder')}
+                  ariaLabel={t('sessionSkills.filterAria')}
+                  clearAriaLabel={t('sessionSkills.clearFilterAria')}
                   trailingSlot={
                     <>
                       <span
@@ -642,8 +667,8 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                         type="button"
                         disabled={loading || busySkillName !== null}
                         onClick={() => void loadSkills(false)}
-                        aria-label="刷新技能列表"
-                        title="刷新技能列表"
+                        aria-label={t('sessionSkills.refreshAria')}
+                        title={t('sessionSkills.refreshAria')}
                         className="flex size-5.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
                       >
                         <RefreshCw
@@ -658,7 +683,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                 <PopoverSectionLabel
                   title={
                     <span className="inline-flex items-center gap-1.5">
-                      <span>技能</span>
+                      <span>{t('sessionSkills.sectionTitle')}</span>
                       {skills.length > 0 ? (
                         <span
                           className={cn(
@@ -678,8 +703,8 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                     type="button"
                     disabled={loading || busySkillName !== null}
                     onClick={() => void loadSkills(false)}
-                    aria-label="刷新技能列表"
-                    title="刷新技能列表"
+                    aria-label={t('sessionSkills.refreshAria')}
+                    title={t('sessionSkills.refreshAria')}
                     className="flex size-5.5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
                   >
                     <RefreshCw
@@ -699,7 +724,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                       data-slot="session-skills-readonly-banner"
                       className="rounded-lg bg-amber/10 px-2.5 py-2 text-[11.5px] leading-relaxed text-foreground"
                     >
-                      当前服务版本暂不支持实时切换技能，仅可查看。
+                      {t('sessionSkills.readonlyBanner')}
                     </div>
                   ) : null}
 
@@ -720,17 +745,17 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                 {loading && skills.length === 0 ? (
                   <div className="flex items-center justify-center gap-2 py-6 text-[12px] text-muted-foreground">
                     <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
-                    <span>正在加载技能…</span>
+                    <span>{t('sessionSkills.loading')}</span>
                   </div>
                 ) : skills.length === 0 ? (
                   <PopoverEmptyState
                     dataSlot="session-skills-empty"
-                    title="暂无可用技能"
-                    description="可在项目目录或「设置 → 插件、MCP 与指令」中启用。"
+                    title={t('sessionSkills.emptyTitle')}
+                    description={t('sessionSkills.emptyDescription')}
                   />
                 ) : filteredSkills.length === 0 ? (
                   <div className="py-5 text-center text-[11.5px] text-muted-foreground">
-                    未找到匹配「{skillQuery.trim()}」的技能
+                    {t('sessionSkills.noMatchQuery', { query: skillQuery.trim() })}
                   </div>
                 ) : (
                   <div
@@ -776,7 +801,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                               {skill.hasReferences ? (
                                 <span
                                   data-slot="skill-references-badge"
-                                  title="包含附属参考资料，可按需读取"
+                                  title={t('sessionSkills.hasReferencesTitle')}
                                   className="inline-flex shrink-0 items-center text-muted-foreground/75"
                                 >
                                   <BookOpen className="size-3" strokeWidth={1.75} />
@@ -806,7 +831,11 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                               type="button"
                               role="switch"
                               aria-checked={skill.enabled}
-                              aria-label={`${skill.enabled ? '停用' : '启用'}技能 ${skill.name}`}
+                              aria-label={
+                                skill.enabled
+                                  ? t('sessionSkills.toggleDisableAria', { name: skill.name })
+                                  : t('sessionSkills.toggleEnableAria', { name: skill.name })
+                              }
                               data-slot="session-skill-toggle"
                               data-skill-name={skill.name}
                               disabled={busySkillName !== null}

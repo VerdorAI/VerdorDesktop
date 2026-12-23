@@ -29,6 +29,8 @@ import type {
 import { Button } from '@/components/ui/button';
 import { formatContextBadgeText } from '@/features/composer/providerCatalog';
 import { invalidateModelMetadataCatalog } from '@/features/composer/useModelMetadataCatalog';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
@@ -36,13 +38,16 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import {
   buildEngineModelRowId,
-  formatModelContextMatchSource,
   invalidateModelRegistryOverview,
   useModelRegistryOverview,
 } from '../hooks/useModelRegistryOverview';
 import { InlineContextWindowEditor } from './InlineContextWindowEditor';
 import { ModelCatalogMatchPopover } from './ModelCatalogMatchPopover';
-import { isConfigRpcUnimplemented } from './modelProviderUtils';
+import {
+  formatLocalizedModelContextMatchSource,
+  isConfigRpcUnimplemented,
+  type SettingsTranslateFn,
+} from './modelProviderUtils';
 import { SettingsGroupCard } from './SettingRow';
 
 // ==============================
@@ -140,10 +145,19 @@ export function mergePiModelsWithOverview(
   config: HarnessThirdPartyModelsConfig__Output | null,
   unregisteredPi: readonly UnregisteredModelEntry__Output[],
   registeredBindings: readonly ModelCatalogBinding__Output[],
+  t?: SettingsTranslateFn,
 ): {
   readonly nativeItems: readonly PiModelContextItem[];
   readonly observedItems: readonly PiModelContextItem[];
 } {
+  const registeredSourceLabel = t
+    ? t('components.piModels.registeredBindingSourceLabel')
+    : String(
+        rendererI18n.t('components.piModels.registeredBindingSourceLabel', {
+          ns: 'settings',
+          lng: getActiveRendererLocale(),
+        }),
+      );
   const recByModel = new Map<string, readonly ModelCatalogCandidate__Output[]>();
   for (const u of unregisteredPi) {
     const key = (u.modelId || '').trim().toLowerCase();
@@ -302,7 +316,7 @@ export function mergePiModelsWithOverview(
       cachedDisplayName: (b.cachedDisplayName || b.resolvedPreview?.name || '').trim(),
       bindingId: b.bindingId || '',
       recommended: [],
-      sourceLabels: ['已登记映射'],
+      sourceLabels: [registeredSourceLabel],
       origin: 'observed',
     });
   }
@@ -321,6 +335,7 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
   focusModelId = null,
   onMutated,
 }) => {
+  const { t } = useAppTranslation('settings');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const nodeKey = activeNodeId || endpointAddress || 'default';
@@ -388,14 +403,14 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
         setUnsupported(true);
         setLoadedConfig(null);
       } else {
-        setLoadError(presentError(err, '扫描本机 Pi 模型配置失败').message);
+        setLoadError(presentError(err, t('components.piModels.errorScanContext')).message);
       }
     } finally {
       if (mountedRef.current && reqGenRef.current === gen && activeNodeKeyRef.current === expectedNodeKey) {
         setLoading(false);
       }
     }
-  }, []);
+  }, [t]);
 
   React.useEffect(() => {
     activeNodeKeyRef.current = nodeKey;
@@ -415,8 +430,9 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
         loadedConfig,
         unregisteredByProvider.get('pi') ?? [],
         overview?.registered ?? [],
+        t,
       ),
-    [loadedConfig, overview?.registered, unregisteredByProvider],
+    [loadedConfig, overview?.registered, t, unregisteredByProvider],
   );
 
   // 深链聚焦滚动与 2 秒柔和高亮
@@ -472,7 +488,7 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
     async (item: PiModelContextItem, candidate: ModelCatalogCandidate__Output) => {
       const client = getVerdorClient();
       if (typeof client?.upsertModelCatalogBinding !== 'function') {
-        pushToast('当前服务版本暂不支持保存模型映射，请先升级后台服务', 'error');
+        pushToast(t('components.piModels.errorSaveBindingUnsupported'), 'error');
         return;
       }
       const expectedNodeKey = activeNodeKeyRef.current;
@@ -494,14 +510,19 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
         invalidateModelMetadataCatalog(expectedNodeKey);
         invalidateModelRegistryOverview(expectedNodeKey);
         setEditingRowKey(null);
-        pushToast(`已将「${item.modelId}」映射至 ${candidate.displayName || candidate.modelId}`);
+        pushToast(
+          t('components.piModels.toastMapped', {
+            modelId: item.modelId,
+            target: candidate.displayName || candidate.modelId,
+          }),
+        );
         await fetchPiConfig();
         onMutated();
       } catch (err) {
         if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
         const msg = isConfigRpcUnimplemented(err)
-          ? '当前服务版本暂不支持保存模型映射，请先升级后台服务'
-          : presentError(err, '保存模型映射失败').message;
+          ? t('components.piModels.errorSaveBindingUnsupported')
+          : presentError(err, t('components.piModels.errorSaveBindingContext')).message;
         pushToast(msg, 'error');
       } finally {
         if (mountedRef.current && actionSeqRef.current === seq) {
@@ -509,14 +530,14 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
         }
       }
     },
-    [fetchPiConfig, onMutated, pushToast],
+    [fetchPiConfig, onMutated, pushToast, t],
   );
 
   const handleSaveManualContext = React.useCallback(
     async (item: PiModelContextItem, tokens: number) => {
       const client = getVerdorClient();
       if (typeof client?.upsertModelCatalogBinding !== 'function') {
-        pushToast('当前服务版本暂不支持保存上下文上限，请先升级后台服务', 'error');
+        pushToast(t('components.piModels.errorSaveContextUnsupported'), 'error');
         return;
       }
       const expectedNodeKey = activeNodeKeyRef.current;
@@ -538,14 +559,19 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
         invalidateModelMetadataCatalog(expectedNodeKey);
         invalidateModelRegistryOverview(expectedNodeKey);
         setEditingRowKey(null);
-        pushToast(`已保存「${item.modelId}」的上下文上限（${formatContextBadgeText(tokens)}）`);
+        pushToast(
+          t('components.piModels.toastContextSaved', {
+            modelId: item.modelId,
+            context: formatContextBadgeText(tokens),
+          }),
+        );
         await fetchPiConfig();
         onMutated();
       } catch (err) {
         if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
         const msg = isConfigRpcUnimplemented(err)
-          ? '当前服务版本暂不支持保存上下文上限，请先升级后台服务'
-          : presentError(err, '保存上下文上限失败').message;
+          ? t('components.piModels.errorSaveContextUnsupported')
+          : presentError(err, t('components.piModels.errorSaveContextContext')).message;
         pushToast(msg, 'error');
       } finally {
         if (mountedRef.current && actionSeqRef.current === seq) {
@@ -553,18 +579,18 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
         }
       }
     },
-    [fetchPiConfig, onMutated, pushToast],
+    [fetchPiConfig, onMutated, pushToast, t],
   );
 
   const handleClearBinding = React.useCallback(
     async (item: PiModelContextItem) => {
       if (!item.bindingId) {
-        pushToast('当前模型暂无可清除的幽篁映射记录');
+        pushToast(t('components.piModels.toastNoBindingToClear'));
         return;
       }
       const client = getVerdorClient();
       if (typeof client?.deleteModelCatalogBinding !== 'function') {
-        pushToast('当前服务版本暂不支持清除模型映射，请先升级后台服务', 'error');
+        pushToast(t('components.piModels.errorClearBindingUnsupported'), 'error');
         return;
       }
       const expectedNodeKey = activeNodeKeyRef.current;
@@ -578,14 +604,14 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
         invalidateModelMetadataCatalog(expectedNodeKey);
         invalidateModelRegistryOverview(expectedNodeKey);
         setEditingRowKey(null);
-        pushToast(`已清除「${item.modelId}」的幽篁映射，恢复默认识别`);
+        pushToast(t('components.piModels.toastBindingCleared', { modelId: item.modelId }));
         await fetchPiConfig();
         onMutated();
       } catch (err) {
         if (!mountedRef.current || activeNodeKeyRef.current !== expectedNodeKey) return;
         const msg = isConfigRpcUnimplemented(err)
-          ? '当前服务版本暂不支持清除模型映射，请先升级后台服务'
-          : presentError(err, '清除模型映射失败').message;
+          ? t('components.piModels.errorClearBindingUnsupported')
+          : presentError(err, t('components.piModels.errorClearBindingContext')).message;
         pushToast(msg, 'error');
       } finally {
         if (mountedRef.current && actionSeqRef.current === seq) {
@@ -593,7 +619,7 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
         }
       }
     },
-    [fetchPiConfig, onMutated, pushToast],
+    [fetchPiConfig, onMutated, pushToast, t],
   );
 
   const renderModelRow = (item: PiModelContextItem) => {
@@ -603,7 +629,11 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
       highlightedModelId !== null &&
       highlightedModelId.trim().toLowerCase() === item.modelId.trim().toLowerCase();
     const hasEffectiveCtx = item.effectiveContextWindow > 0;
-    const sourceText = formatModelContextMatchSource(item.matchSource, item.cachedDisplayName);
+    const sourceText = formatLocalizedModelContextMatchSource(
+      item.matchSource,
+      item.cachedDisplayName,
+      t,
+    );
     const canClear = Boolean(item.bindingId);
 
     return (
@@ -639,12 +669,14 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
                   data-slot={`pi-model-context-badge-${item.modelId}`}
                   className="rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
                 >
-                  未识别上限
+                  {t('components.piModels.unmatchedContextBadge')}
                 </span>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-              <span>{hasEffectiveCtx ? sourceText : '可从右侧选择标准模型映射或填写上下文上限'}</span>
+              <span>
+                {hasEffectiveCtx ? sourceText : t('components.piModels.contextMissingHint')}
+              </span>
               {item.sourceLabels.length > 0 ? (
                 <>
                   <span aria-hidden="true">·</span>
@@ -675,7 +707,11 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
                   className="h-7 px-2 text-[11.5px]"
                 >
                   <Link2 className="size-3" strokeWidth={1.75} />
-                  <span>{item.catalogRef ? '改选映射' : '选择映射'}</span>
+                  <span>
+                    {item.catalogRef
+                      ? t('components.piModels.changeMapping')
+                      : t('components.piModels.selectMapping')}
+                  </span>
                 </Button>
               }
             />
@@ -689,7 +725,11 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
               onClick={() => setEditingRowKey((cur) => (cur === item.key ? null : item.key))}
             >
               <Pencil className="size-3" strokeWidth={1.75} />
-              <span>{hasEffectiveCtx ? '调整上限' : '填写上限'}</span>
+              <span>
+                {hasEffectiveCtx
+                  ? t('components.piModels.editContextLimit')
+                  : t('components.piModels.fillContextLimit')}
+              </span>
             </Button>
           </div>
         </div>
@@ -697,8 +737,8 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
         {isEditing ? (
           <InlineContextWindowEditor
             initialContextWindow={item.effectiveContextWindow}
-            saveModeHint="仅保存至幽篁配置并即时生效，绝不修改本机 Pi 配置文件"
-            confirmLabel="保存"
+            saveModeHint={t('components.piModels.contextSaveHint')}
+            confirmLabel={t('components.piModels.save')}
             canClear={canClear}
             saving={isBusy}
             onConfirm={(tokens) => handleSaveManualContext(item, tokens)}
@@ -713,8 +753,8 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
   return (
     <div ref={sectionRootRef}>
       <SettingsGroupCard
-        title="本机模型与上下文映射"
-        description="只读扫描本机 Pi 模型配置与近期会话使用到的自定义模型，可在幽篁内原地关联标准清单或补充上下文上限。"
+        title={t('components.piModels.title')}
+        description={t('components.piModels.description')}
         dataSlot="pi-models-context-section"
         headerRight={
           <Button
@@ -729,7 +769,7 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
             }}
           >
             <RefreshCw className={cn('size-3.5', loading && 'spin-slow')} strokeWidth={1.75} />
-            <span>重新扫描</span>
+            <span>{t('components.piModels.rescanButton')}</span>
           </Button>
         }
       >
@@ -741,13 +781,16 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
           >
             <div className="flex min-w-0 items-center gap-2">
               <FileCode2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-              <span className="shrink-0">只读来源：</span>
+              <span className="shrink-0">{t('components.piModels.readOnlySourceLabel')}</span>
               <span className="truncate font-mono text-foreground/90 select-text">
-                {loadedConfig?.configPath || (loading ? '扫描中…' : '~/.pi/agent/ 下的本机配置')}
+                {loadedConfig?.configPath ||
+                  (loading
+                    ? t('components.piModels.scanningPath')
+                    : t('components.piModels.defaultConfigPath'))}
               </span>
             </div>
             <span className="shrink-0 rounded-md border border-border/80 bg-background/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-              只读 · 幽篁绝不修改本机 Pi 配置文件
+              {t('components.piModels.readOnlyProtectionBadge')}
             </span>
           </div>
 
@@ -756,7 +799,7 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
               data-slot="pi-models-unsupported"
               className="rounded-xl border border-border/80 bg-muted/30 px-3.5 py-2.5 text-[12px] text-muted-foreground"
             >
-              当前服务版本暂不支持扫描本机 Pi 模型配置，升级后台服务后即可在此查看并配置上下文映射。
+              {t('components.piModels.unsupportedNotice')}
             </div>
           ) : null}
 
@@ -786,7 +829,7 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
             <div className="space-y-2">
               <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
                 <Sparkles className="size-3.5 text-primary" strokeWidth={1.75} />
-                <span>本机已声明模型</span>
+                <span>{t('components.piModels.nativeSectionTitle')}</span>
                 <span className="font-mono text-[11px] text-muted-foreground tabular">
                   · {nativeItems.length}
                 </span>
@@ -805,10 +848,10 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
                   className="rounded-xl border border-dashed border-border/80 bg-card/40 px-4 py-3 text-[12px] text-muted-foreground"
                 >
                   {loading
-                    ? '正在扫描本机 Pi 模型配置…'
+                    ? t('components.piModels.emptyScanning')
                     : loadedConfig && !loadedConfig.configExists
-                      ? '未检测到本机 Pi 自定义模型配置文件；新增本机配置后可点击右上角「重新扫描」。'
-                      : '本机 Pi 配置文件中尚未声明自定义模型。'}
+                      ? t('components.piModels.emptyNoFile')
+                      : t('components.piModels.emptyNoModels')}
                 </div>
               )}
             </div>
@@ -818,7 +861,7 @@ export const PiModelsContextSection: React.FC<PiModelsContextSectionProps> = ({
           {observedItems.length > 0 ? (
             <div data-slot="pi-observed-models-section" className="space-y-2">
               <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-                <span>近期会话使用</span>
+                <span>{t('components.piModels.observedSectionTitle')}</span>
                 <span className="font-mono text-[11px] text-muted-foreground tabular">
                   · {observedItems.length}
                 </span>

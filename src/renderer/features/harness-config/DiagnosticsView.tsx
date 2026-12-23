@@ -7,6 +7,7 @@ import type {
 } from '@shared/types/index';
 import { AsyncActionButton, EmptyState, KeyValueTable, type KeyValueRow } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -35,6 +36,7 @@ export interface DiagnosticsViewProps {
  *   模型或鉴权明文密钥；在受限宿主的非安全上下文中剪贴板写入失败将被静默忽略。
  */
 export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) => {
+  const { t } = useAppTranslation('diagnostics');
   const connection = useConnectionStore((s) => s.connection);
   const theme = useUiStore((s) => s.theme);
   const motionMode = useUiStore((s) => s.motionMode);
@@ -117,52 +119,52 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
       },
       {
         key: 'daemon-version',
-        label: '内核版本 / 协议',
+        label: t('view.rows.daemonVersionLabel'),
         value: hs
           ? `${hs.daemonVersion || 'dev'} · protocol v${hs.protocolVersion}`
-          : '未握手',
+          : t('view.rows.notHandshaked'),
       },
       {
         key: 'runtime-env',
-        label: '前端运行态',
+        label: t('view.rows.runtimeEnvLabel'),
         value: capabilities.runtime,
       },
       {
         key: 'daemon-dir',
-        label: 'Daemon 数据与日志目录',
+        label: t('view.rows.daemonDirLabel'),
         value: diagnostics?.daemonDir || '—',
         copyValue: diagnostics?.daemonDir || undefined,
       },
       {
         key: 'socket-path',
-        label: '监听 Socket 路径',
+        label: t('view.rows.socketPathLabel'),
         value: diagnostics?.socketPath || connection.endpointAddress || '—',
         copyValue: diagnostics?.socketPath || connection.endpointAddress || undefined,
       },
       {
         key: 'db-path',
-        label: '数据库路径',
+        label: t('view.rows.dbPathLabel'),
         value: diagnostics?.databasePath
-          ? `${diagnostics.databasePath} (${diagnostics.databaseOk ? '正常' : '异常'})`
+          ? `${diagnostics.databasePath} (${diagnostics.databaseOk ? t('view.rows.dbOk') : t('view.rows.dbError')})`
           : '—',
         copyValue: diagnostics?.databasePath || undefined,
       },
       {
         key: 'cert-sha',
-        label: 'Direct TLS 证书指纹',
-        value: identity?.directCertSha256 || '未启用',
+        label: t('view.rows.certShaLabel'),
+        value: identity?.directCertSha256 || t('view.rows.notEnabled'),
         copyValue: identity?.directCertSha256 || undefined,
       },
     ];
-  }, [capabilities.runtime, connection, diagnostics, identity]);
+  }, [capabilities.runtime, connection, diagnostics, identity, t]);
 
   return (
     <div data-slot="diagnostics-view" className={cn('space-y-4', className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-[14px] font-medium text-foreground">节点状态与诊断报告</h3>
+          <h3 className="text-[14px] font-medium text-foreground">{t('view.title')}</h3>
           <p className="text-[12.5px] text-muted-foreground">
-            包含节点 Epoch、版本、数据路径与健康巡检，不含任何模型明文凭据。
+            {t('view.description')}
           </p>
         </div>
 
@@ -177,7 +179,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
             }}
           >
             <Download className="size-3.5" strokeWidth={1.75} />
-            导出日志包
+            {t('view.exportLogs')}
           </Button>
           <Button
             variant="outline"
@@ -190,24 +192,24 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
             ) : (
               <Copy className="size-3.5" strokeWidth={1.75} />
             )}
-            {copied ? '已复制诊断信息' : '复制诊断信息'}
+            {copied ? t('view.copiedDiagnostics') : t('view.copyDiagnostics')}
           </Button>
           <AsyncActionButton
             variant="outline"
             size="sm"
             loading={loading}
-            loadingText="巡检中…"
+            loadingText={t('view.refreshing')}
             onClick={loadDiagnostics}
           >
             <RefreshCw className="size-3.5" strokeWidth={1.75} />
-            刷新
+            {t('view.refresh')}
           </AsyncActionButton>
         </div>
       </div>
 
       {error ? (
         <div className="rounded-lg border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-[12.5px] text-destructive">
-          获取诊断信息失败：{presentError(error).message}
+          {t('view.fetchFailed', { message: presentError(error).message })}
         </div>
       ) : null}
 
@@ -216,7 +218,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
       {diagnostics && diagnostics.checks.length > 0 ? (
         <div className="space-y-2">
           <div className="text-[12.5px] font-medium text-muted-foreground">
-            健康检查项（<span className="font-mono tabular">{diagnostics.checks.length}</span>）
+            {t('view.healthChecksHeading')}<span className="font-mono tabular">{diagnostics.checks.length}</span>{t('view.healthChecksClosing')}
           </div>
           <div className="divide-y divide-border rounded-lg border border-border bg-card">
             {diagnostics.checks.map((check) => {
@@ -262,8 +264,8 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
         <EmptyState
           compact
           bordered
-          title="未获取到节点巡检结果"
-          description="连接至 VerdorDaemon 后即可运行完整诊断巡检。"
+          title={t('view.emptyTitle')}
+          description={t('view.emptyDescription')}
         />
       ) : null}
     </div>

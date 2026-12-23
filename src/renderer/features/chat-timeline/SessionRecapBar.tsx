@@ -27,7 +27,8 @@ import {
 } from 'lucide-react';
 import type { SessionRecapTagChange__Output } from '@shared/types/index';
 import { resolveTagColorOption } from '@/features/sidebar/tagRegistry';
-import { formatRelativeTime } from '@/lib/format';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { formatRelativeTimeIntl } from '@/lib/formatIntl';
 import { resolveVelvetTransition, SPRING_VELVET_CARD } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -199,6 +200,7 @@ const TagChangeStrip: React.FC<TagChangeStripProps> = ({
   standalone,
   onUndo,
 }) => {
+  const { t } = useAppTranslation('chat');
   return (
     <div
       data-slot="session-recap-tag-changes"
@@ -211,7 +213,7 @@ const TagChangeStrip: React.FC<TagChangeStripProps> = ({
       )}
     >
       <Tags className="size-3.5 shrink-0 text-muted-foreground/85" strokeWidth={1.75} aria-hidden="true" />
-      <span className="shrink-0">会话标签已同步</span>
+      <span className="shrink-0">{t('recap.tagsSynced')}</span>
       {changes.map((ch, idx) => {
         const isRemove = (ch.action ?? '').trim().toLowerCase() === 'remove';
         const colorOpt = resolveTagColorOption(ch.colorToken);
@@ -243,7 +245,7 @@ const TagChangeStrip: React.FC<TagChangeStripProps> = ({
         ) : (
           <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
         )}
-        <span>{undoing ? '正在撤回…' : '撤回此次标签变更'}</span>
+        <span>{undoing ? t('recap.undoingTags') : t('recap.undoTags')}</span>
       </button>
     </div>
   );
@@ -264,6 +266,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
   defaultExpanded = true,
   className,
 }) => {
+  const { t, locale } = useAppTranslation('chat');
   const nodeKey = useConnectionStore(recapNodeKey);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isTurnRunning = useSessionStore((s) =>
@@ -400,7 +403,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
     showRecapContent && doneItems.length > 0
       ? doneItems[0]!
       : showGenerating
-        ? '正在整理对话回顾…'
+        ? t('recap.preparing')
         : '';
 
   const generatedUnixMs = Number(recap?.generatedUnixMs ?? 0);
@@ -445,12 +448,12 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
       });
       if (!mountedRef.current) return;
       setUndoneTagKey(currentRecapKey || '__undone__');
-      useUiStore.getState().pushToast('已撤回本次标签变更');
+      useUiStore.getState().pushToast(t('recap.undoTagsSuccess'));
     } catch (err) {
       if (!mountedRef.current) return;
       useUiStore
         .getState()
-        .pushToast(err instanceof Error ? err.message : '撤回标签变更失败，请重试', 'error');
+        .pushToast(err instanceof Error ? err.message : t('recap.undoTagsFailed'), 'error');
     } finally {
       if (mountedRef.current) {
         setUndoingTags(false);
@@ -513,7 +516,9 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
                 />
               )}
 
-              <span className="shrink-0 text-[12px] font-medium text-foreground">对话回顾</span>
+              <span className="shrink-0 text-[12px] font-medium text-foreground">
+                {t('recap.title')}
+              </span>
 
               {!showRecapContent || doneItems.length === 0 || !expanded ? (
                 previewText ? (
@@ -526,14 +531,16 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
                 ) : null
               ) : (
                 <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-                  {recap?.partial ? <span className="shrink-0">最近几轮</span> : null}
+                  {recap?.partial ? <span className="shrink-0">{t('recap.recentTurns')}</span> : null}
                   {generatedDate ? (
                     <time
                       dateTime={generatedDate.toISOString()}
                       className="truncate tabular-nums"
                     >
                       {recap?.partial ? '· ' : ''}
-                      {formatRelativeTime(generatedUnixMs)} 更新
+                      {t('recap.updatedAt', {
+                        time: formatRelativeTimeIntl(generatedUnixMs, { locale }),
+                      })}
                     </time>
                   ) : null}
                 </div>
@@ -544,7 +551,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
                   data-slot="session-recap-inline-status"
                   className="shrink-0 rounded-sm bg-primary/12 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
                 >
-                  正在更新…
+                  {t('recap.updating')}
                 </span>
               ) : null}
             </div>
@@ -555,7 +562,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
                   <button
                     type="button"
                     data-slot="session-recap-refresh-btn"
-                    aria-label="刷新对话回顾"
+                    aria-label={t('recap.refreshAria')}
                     disabled={showGenerating || model.clearing}
                     onClick={handleRefreshNow}
                     className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
@@ -565,19 +572,19 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
                       strokeWidth={1.75}
                       aria-hidden="true"
                     />
-                    <span>刷新</span>
+                    <span>{t('recap.refresh')}</span>
                   </button>
 
                   <button
                     type="button"
                     data-slot="session-recap-clear-btn"
-                    aria-label="清除对话回顾"
+                    aria-label={t('recap.clearAria')}
                     disabled={model.clearing}
                     onClick={() => void model.clear()}
                     className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Trash2 className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                    <span>{model.clearing ? '清除中…' : '清除'}</span>
+                    <span>{model.clearing ? t('recap.clearing') : t('recap.clear')}</span>
                   </button>
 
                   <button
@@ -587,7 +594,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
                     onClick={handleToggleExpand}
                     className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
                   >
-                    <span>{expanded ? '收起' : '展开'}</span>
+                    <span>{expanded ? t('recap.collapse') : t('recap.expand')}</span>
                     <ChevronDown
                       className={cn(
                         'size-3.5 transition-transform duration-150 ease-out',
@@ -644,7 +651,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
 
                   {model.failed ? (
                     <p role="alert" className="text-[11.5px] text-destructive">
-                      未能清除回顾，请重试。
+                      {t('recap.clearFailed')}
                     </p>
                   ) : null}
                 </div>
@@ -669,7 +676,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
         <div
           data-slot="session-next-actions"
           role="group"
-          aria-label="下一步推荐"
+          aria-label={t('recap.nextActionsAria')}
           className="flex flex-wrap items-center gap-2"
         >
           {nextActions.map((action, idx) => {

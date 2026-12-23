@@ -24,12 +24,14 @@ import {
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { AsyncActionButton, EmptyState } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatLocalFileActionError, useCanOpenLocalFiles } from '@/lib/localFileActions';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { SettingsGroupCard, SettingsSectionDivider } from '../components/SettingRow';
+import type { SettingsTranslator } from '../searchIndex';
 
 // ==============================
 // 导出属性契约与组件实现
@@ -63,18 +65,18 @@ function isUnimplementedError(error: unknown): boolean {
   );
 }
 
-function formatInstructionSourceLabel(source: string | undefined): string {
+function formatInstructionSourceLabel(source: string | undefined, t: SettingsTranslator): string {
   switch (source) {
     case 'INSTRUCTION_SOURCE_VERDOR':
-      return '幽篁全局指令';
+      return t('sections.instructions.sourceVerdor');
     case 'INSTRUCTION_SOURCE_AGENTS':
       return 'AGENTS.md';
     case 'INSTRUCTION_SOURCE_CLAUDE':
       return 'CLAUDE.md';
     case 'INSTRUCTION_SOURCE_NONE':
-      return '未配置全局指令';
+      return t('sections.instructions.sourceNone');
     default:
-      return '默认规则来源';
+      return t('sections.instructions.sourceDefault');
   }
 }
 
@@ -92,6 +94,7 @@ function formatByteSize(raw: string | number | undefined): string {
 export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps> = ({
   focusRowId,
 }) => {
+  const { t } = useAppTranslation('settings');
   const navigate = useNavigate();
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
@@ -138,7 +141,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
         setGlobalInstruction(summary?.globalInstruction ?? null);
         void refreshConfigSummary().catch(() => {});
         if (notifyOnSuccess) {
-          pushToast('已重新加载全局指令摘要');
+          pushToast(t('sections.instructions.toasts.reloaded'));
         }
       } catch (err) {
         if (instructionGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) {
@@ -158,7 +161,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
         }
       }
     },
-    [pushToast, refreshConfigSummary],
+    [pushToast, refreshConfigSummary, t],
   );
 
   React.useEffect(() => {
@@ -187,13 +190,13 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
       try {
         await navigator.clipboard.writeText(targetPath);
         setCopiedPath(true);
-        pushToast('已复制全局指令路径，可在系统编辑器中打开编辑');
+        pushToast(t('sections.instructions.toasts.copied'));
         window.setTimeout(() => setCopiedPath(false), 1800);
       } catch {
-        pushToast('未能自动复制路径，请手动选中下方路径文本', 'warning');
+        pushToast(t('sections.instructions.toasts.copyFailed'), 'warning');
       }
     }
-  }, [canOpenLocalFiles, globalInstruction?.path, pushToast]);
+  }, [canOpenLocalFiles, globalInstruction?.path, pushToast, t]);
 
   const handleOpenMarketInstalled = React.useCallback(() => {
     closeSettingsModal();
@@ -233,10 +236,10 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
         title={
           <span className="inline-flex items-center gap-2">
             <FileText className="size-4 text-primary" strokeWidth={1.75} />
-            <span>全局指令</span>
+            <span>{t('sections.instructions.title')}</span>
           </span>
         }
-        description="查看当前设备生效的 AGENTS.md、CLAUDE.md 或幽篁全局协作规则来源路径与内容摘要。"
+        description={t('sections.instructions.description')}
         headerRight={
           <div className="flex items-center gap-1.5">
             {globalInstruction?.path ? (
@@ -250,17 +253,17 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
                 {canOpenSystemPath ? (
                   <>
                     <ExternalLink className="size-3.5" strokeWidth={1.75} />
-                    <span>在系统编辑器打开</span>
+                    <span>{t('sections.instructions.openInEditor')}</span>
                   </>
                 ) : copiedPath ? (
                   <>
                     <Check className="size-3.5 text-primary" strokeWidth={1.75} />
-                    <span>已复制路径</span>
+                    <span>{t('sections.instructions.copiedPath')}</span>
                   </>
                 ) : (
                   <>
                     <Copy className="size-3.5" strokeWidth={1.75} />
-                    <span>复制路径</span>
+                    <span>{t('sections.instructions.copyPath')}</span>
                   </>
                 )}
               </Button>
@@ -269,12 +272,12 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
               variant="outline"
               size="sm"
               loading={instructionLoading}
-              loadingText="加载中…"
+              loadingText={t('sections.instructions.loadingBtn')}
               data-slot="settings-global-instruction-reload-btn"
               onClick={() => loadGlobalInstruction(true)}
             >
               <RefreshCw className="size-3.5" strokeWidth={1.75} />
-              <span>重新加载</span>
+              <span>{t('sections.instructions.reload')}</span>
             </AsyncActionButton>
           </div>
         }
@@ -286,7 +289,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
               className="flex items-start gap-2 rounded-lg border border-amber/35 bg-amber/10 px-3 py-2.5 text-[12.5px] text-foreground"
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.75} />
-              <span>当前连接的设备服务版本暂不支持全局指令摘要查询。</span>
+              <span>{t('sections.instructions.unsupported')}</span>
             </div>
           ) : instructionError ? (
             <div
@@ -294,19 +297,21 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
               className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[12.5px] text-foreground"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-destructive">暂时无法读取全局指令信息</span>
+                <span className="font-medium text-destructive">
+                  {t('sections.instructions.errorTitle')}
+                </span>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => void loadGlobalInstruction(false)}
                 >
-                  重试
+                  {t('sections.instructions.retry')}
                 </Button>
               </div>
               <details className="text-[11.5px] text-muted-foreground">
                 <summary className="cursor-pointer select-none hover:text-foreground">
-                  查看详情
+                  {t('sections.instructions.viewDetails')}
                 </summary>
                 <pre className="mt-1.5 max-h-20 select-text overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
                   <ErrorMessage error={instructionError} />
@@ -316,7 +321,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
           ) : instructionLoading && !globalInstruction ? (
             <div className="flex items-center gap-2 py-4 text-[12.5px] text-muted-foreground">
               <Loader2 className="size-4 spin-slow" strokeWidth={1.75} />
-              <span>正在读取全局指令摘要…</span>
+              <span>{t('sections.instructions.loading')}</span>
             </div>
           ) : !globalInstruction ||
             globalInstruction.source === 'INSTRUCTION_SOURCE_NONE' ||
@@ -324,8 +329,8 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
             <EmptyState
               compact
               bordered
-              title="尚未配置全局指令文件"
-              description="在设备配置目录中创建全局指令规则文件（如 AGENTS.md 或 CLAUDE.md）后，点击右上角「重新加载」即可生效。"
+              title={t('sections.instructions.emptyTitle')}
+              description={t('sections.instructions.emptyDescription')}
             />
           ) : (
             <div
@@ -334,7 +339,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[13px] font-medium text-foreground">
-                  {formatInstructionSourceLabel(globalInstruction.source)}
+                  {formatInstructionSourceLabel(globalInstruction.source, t)}
                 </span>
                 <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] tabular text-muted-foreground">
                   {formatByteSize(globalInstruction.byteSize)}
@@ -360,15 +365,17 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
                 {globalInstruction.sha256 ? (
                   <span className="font-mono">
-                    摘要指纹：{globalInstruction.sha256.slice(0, 12)}…
+                    {t('sections.instructions.fingerprint', {
+                      hash: globalInstruction.sha256.slice(0, 12),
+                    })}
                   </span>
                 ) : (
-                  <span>已加载最新规则文件</span>
+                  <span>{t('sections.instructions.loadedLatest')}</span>
                 )}
                 <span className={cn(!canOpenSystemPath && 'text-muted-foreground')}>
                   {capabilities.runtime === 'electron' && !canOpenSystemPath
-                    ? '复制路径后在系统编辑器中修改并点击「重新加载」'
-                    : '修改规则文件后点击「重新加载」立即同步'}
+                    ? t('sections.instructions.copyHint')
+                    : t('sections.instructions.editHint')}
                 </span>
               </div>
             </div>
@@ -392,10 +399,10 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
           </span>
           <div className="min-w-0">
             <div className="truncate text-[13px] font-medium text-foreground">
-              插件、MCP 服务与托管技能已迁至「市场」
+              {t('sections.instructions.marketBridgeTitle')}
             </div>
             <div className="truncate text-[12px] text-muted-foreground">
-              可在市场中一站式发现安装新扩展，并管理当前设备已安装的插件与工具服务
+              {t('sections.instructions.marketBridgeDescription')}
             </div>
           </div>
         </div>
@@ -407,7 +414,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
           onClick={handleOpenMarketInstalled}
           className="shrink-0"
         >
-          <span>前往市场</span>
+          <span>{t('sections.instructions.openMarketButton')}</span>
           <ArrowRight className="size-3.5" strokeWidth={1.75} />
         </Button>
       </div>

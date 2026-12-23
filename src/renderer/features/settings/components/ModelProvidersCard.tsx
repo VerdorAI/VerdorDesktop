@@ -37,6 +37,7 @@ import {
   DialogTitle,
 } from '@/components/ui';
 import { ModelSummaryView } from '@/features/harness-config';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
 import { ProviderEditorPanel } from './ProviderEditorPanel';
@@ -83,13 +84,6 @@ type EditorState =
   | { readonly open: true; readonly mode: 'create'; readonly presetId: string | null }
   | { readonly open: true; readonly mode: 'edit'; readonly provider: ModelProviderSummary__Output };
 
-const EMPTY_QUICK_PRESETS = [
-  { presetId: 'openai', label: 'OpenAI' },
-  { presetId: 'anthropic', label: 'Anthropic' },
-  { presetId: 'google', label: 'Google Gemini' },
-  { presetId: 'custom_openai', label: '自定义接口' },
-] as const;
-
 // ==============================
 // 导出模型服务商与密钥管理卡组件
 // ==============================
@@ -104,7 +98,18 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
   onRetryLoad,
   onConfigMutated,
 }) => {
+  const { t } = useAppTranslation('settings');
   const pushToast = useUiStore((s) => s.pushToast);
+
+  const emptyQuickPresets = React.useMemo(
+    () => [
+      { presetId: 'openai', label: 'OpenAI' },
+      { presetId: 'anthropic', label: 'Anthropic' },
+      { presetId: 'google', label: 'Google Gemini' },
+      { presetId: 'custom_openai', label: t('components.modelProviders.customEndpointPreset') },
+    ],
+    [t],
+  );
 
   const [editorState, setEditorState] = React.useState<EditorState>({ open: false });
   const [probeStates, setProbeStates] = React.useState<Record<string, ProviderProbeState>>({});
@@ -212,7 +217,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
           [providerId]: {
             status: 'error',
             latencyMs: elapsedMs,
-            message: res.message || '连接验证未通过',
+            message: res.message || t('components.modelProviders.probeFailedFallback'),
           },
         }));
         return;
@@ -253,7 +258,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
         });
       }
     }
-  }, []);
+  }, [t]);
 
   const handleConfirmDelete = React.useCallback(async () => {
     if (!deleteTarget) return;
@@ -283,12 +288,11 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
           : prev,
       );
 
-      const clearedHint =
-        res.clearedDefaultChatModel || res.clearedCapabilityModel
-          ? '，请重新选择默认模型'
-          : '';
+      const name = target.displayName || target.providerId;
       pushToast(
-        `已删除服务商「${target.displayName || target.providerId}」${clearedHint}`,
+        res.clearedDefaultChatModel || res.clearedCapabilityModel
+          ? t('components.modelProviders.toastDeletedWithDefaultHint', { name })
+          : t('components.modelProviders.toastDeleted', { name }),
         'info',
       );
       onConfigMutated();
@@ -305,7 +309,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
         setDeleting(false);
       }
     }
-  }, [deleteTarget, onConfigMutated, pushToast]);
+  }, [deleteTarget, onConfigMutated, pushToast, t]);
 
   const isTargetReferencedAsDefault = React.useMemo(() => {
     if (!deleteTarget || !summary) return false;
@@ -335,8 +339,8 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
         rowId="settings-row-model-providers"
         focused={focused}
         dataSlot="settings-model-providers-card"
-        title="模型服务商与密钥"
-        description="密钥仅安全保存在当前设备服务中，客户端不保留明文。"
+        title={t('components.modelProviders.title')}
+        description={t('components.modelProviders.description')}
         headerRight={
           <Button
             size="sm"
@@ -344,7 +348,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
             onClick={() => openCreateEditor('openai')}
           >
             <Plus className="size-3.5" strokeWidth={1.75} />
-            <span>添加服务商</span>
+            <span>{t('components.modelProviders.addProvider')}</span>
           </Button>
         }
       >
@@ -373,13 +377,17 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
             className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/8 p-4 text-[12.5px] text-foreground"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-destructive">暂时无法获取模型服务商列表</span>
+              <span className="font-medium text-destructive">
+                {t('components.modelProviders.loadErrorTitle')}
+              </span>
               <Button variant="outline" size="sm" onClick={onRetryLoad}>
-                重试
+                {t('components.modelProviders.retry')}
               </Button>
             </div>
             <details className="text-[11.5px] text-muted-foreground">
-              <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
+              <summary className="cursor-pointer select-none hover:text-foreground">
+                {t('components.modelProviders.viewDetails')}
+              </summary>
               <pre className="mt-1.5 max-h-24 select-text overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
                 {presentError(loadError).message}
               </pre>
@@ -425,19 +433,19 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
               <KeyRound className="size-4" strokeWidth={1.75} />
             </span>
             <div className="mt-3 text-[13.5px] font-medium text-foreground">
-              尚未添加模型服务商
+              {t('components.modelProviders.emptyTitle')}
             </div>
             <div className="mt-1 text-[12px] text-muted-foreground">
-              选择一个主流服务商或自定义兼容接口，快速接入可用模型。
+              {t('components.modelProviders.emptyDesc')}
             </div>
             <div className="mt-4">
               <Button size="sm" onClick={() => openCreateEditor('openai')}>
                 <Plus className="size-3.5" strokeWidth={1.75} />
-                <span>添加服务商</span>
+                <span>{t('components.modelProviders.addProvider')}</span>
               </Button>
             </div>
             <div className="mt-3.5 flex flex-wrap items-center justify-center gap-1.5">
-              {EMPTY_QUICK_PRESETS.map((preset) => (
+              {emptyQuickPresets.map((preset) => (
                 <button
                   key={preset.presetId}
                   type="button"
@@ -466,9 +474,9 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
           >
             {providers.map((provider) => {
               const displayName = provider.displayName || provider.providerId;
-              const protocolLabel = formatApiProtocolLabel(provider.api);
-              const domainLabel = extractEndpointDomain(provider.baseUrl);
-              const authStatus = formatAuthStatusPresentation(provider);
+              const protocolLabel = formatApiProtocolLabel(provider.api, t);
+              const domainLabel = extractEndpointDomain(provider.baseUrl, t);
+              const authStatus = formatAuthStatusPresentation(provider, t);
               const probe = probeStates[provider.providerId] ?? { status: 'idle' };
 
               return (
@@ -510,7 +518,11 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
                             {authStatus.label}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span className="tabular">已选 {provider.models.length} 个模型</span>
+                          <span className="tabular">
+                            {t('components.modelProviders.selectedModelsCount', {
+                              count: provider.models.length,
+                            })}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -523,7 +535,9 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
                         >
                           <CheckCircle2 className="size-3.5" strokeWidth={1.75} />
                           <span className="font-mono tabular">
-                            连通正常 · {probe.latencyMs ?? 0}ms
+                            {t('components.modelProviders.probeOkWithLatency', {
+                              latencyMs: probe.latencyMs ?? 0,
+                            })}
                           </span>
                         </span>
                       ) : probe.status === 'error' ? (
@@ -532,7 +546,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
                           className="mr-1 inline-flex items-center gap-1 text-[11.5px] text-destructive"
                         >
                           <AlertTriangle className="size-3.5" strokeWidth={1.75} />
-                          <span>连接失败</span>
+                          <span>{t('components.modelProviders.probeFailed')}</span>
                         </span>
                       ) : null}
 
@@ -540,12 +554,12 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
                         variant="outline"
                         size="sm"
                         loading={probe.status === 'testing'}
-                        loadingText="测试中…"
+                        loadingText={t('components.modelProviders.testing')}
                         data-slot="provider-test-btn"
                         onClick={() => handleTestProvider(provider.providerId)}
                       >
                         <RefreshCw className="size-3" strokeWidth={1.75} />
-                        <span>测试连接</span>
+                        <span>{t('components.modelProviders.testConnection')}</span>
                       </AsyncActionButton>
 
                       <Button
@@ -555,7 +569,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
                         onClick={() => openEditEditor(provider)}
                       >
                         <Pencil className="size-3.5" strokeWidth={1.75} />
-                        <span>编辑</span>
+                        <span>{t('components.modelProviders.edit')}</span>
                       </Button>
 
                       <Button
@@ -568,7 +582,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
                         }}
                       >
                         <Trash2 className="size-3.5 text-destructive" strokeWidth={1.75} />
-                        <span>删除</span>
+                        <span>{t('components.modelProviders.delete')}</span>
                       </Button>
                     </div>
                   </div>
@@ -576,7 +590,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
                   {probe.status === 'error' && probe.message ? (
                     <details className="pl-7 text-[11.5px] text-muted-foreground">
                       <summary className="cursor-pointer select-none hover:text-foreground">
-                        查看详情
+                        {t('components.modelProviders.viewDetails')}
                       </summary>
                       <pre className="mt-1.5 max-h-20 select-text overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
                         {presentError(probe.message).message}
@@ -602,9 +616,11 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
       >
         <DialogContent data-slot="delete-provider-dialog">
           <DialogHeader>
-            <DialogTitle>删除服务商？</DialogTitle>
+            <DialogTitle>{t('components.modelProviders.deleteDialogTitle')}</DialogTitle>
             <DialogDescription>
-              将同时清除「{deleteTarget?.displayName || deleteTarget?.providerId}」已保存的密钥与模型列表。
+              {t('components.modelProviders.deleteDialogDesc', {
+                name: deleteTarget?.displayName || deleteTarget?.providerId,
+              })}
             </DialogDescription>
           </DialogHeader>
 
@@ -615,7 +631,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
               className="flex items-start gap-2 rounded-lg border border-amber/35 bg-amber/10 px-3 py-2.5 text-[12.5px] text-foreground"
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.75} />
-              <span>该服务商正用于默认模型，删除后需重新选择。</span>
+              <span>{t('components.modelProviders.deleteDefaultWarning')}</span>
             </div>
           ) : null}
 
@@ -630,16 +646,18 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
 
           <DialogFooter>
             <DialogClose render={<Button variant="ghost" disabled={deleting && !allowDismissWhileDeleting} />}>
-              {deleting && allowDismissWhileDeleting ? '后台删除并关闭' : '取消'}
+              {deleting && allowDismissWhileDeleting
+                ? t('components.modelProviders.deleteInBackgroundClose')
+                : t('components.modelProviders.cancel')}
             </DialogClose>
             <AsyncActionButton
               variant="destructive"
               loading={deleting}
-              loadingText="删除中…"
+              loadingText={t('components.modelProviders.deleting')}
               data-slot="confirm-delete-provider-btn"
               onClick={handleConfirmDelete}
             >
-              删除服务商
+              {t('components.modelProviders.confirmDelete')}
             </AsyncActionButton>
           </DialogFooter>
         </DialogContent>

@@ -10,6 +10,7 @@ import * as React from 'react';
 import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import { Check, Code2, Copy, Eye } from 'lucide-react';
 import { MermaidDiagram } from '@/components/common/MermaidDiagram';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -32,6 +33,7 @@ const COMMON_LANGUAGES = [
 ] as const;
 
 export function CodeFenceView({ node, updateAttributes, editor, getPos }: NodeViewProps) {
+  const { t } = useAppTranslation('rightSide');
   const language = typeof node.attrs.language === 'string' ? node.attrs.language : '';
   const isMermaid = language.trim().toLowerCase() === 'mermaid';
   const codeWrap = useUiStore((s) => s.codeWrap);
@@ -92,7 +94,7 @@ export function CodeFenceView({ node, updateAttributes, editor, getPos }: NodeVi
       >
         <div className="flex items-center gap-2">
           <select
-            aria-label="代码语言"
+            aria-label={t('markdownEditor.codeFence.languageAria')}
             value={language}
             onChange={(e) => updateAttributes({ language: e.target.value || null })}
             className="rounded bg-transparent px-1 py-0.5 font-mono text-[11px] text-foreground/85 outline-none cursor-pointer hover:bg-accent/70"
@@ -102,7 +104,7 @@ export function CodeFenceView({ node, updateAttributes, editor, getPos }: NodeVi
             ) : null}
             {COMMON_LANGUAGES.map((lang) => (
               <option key={lang || 'plain'} value={lang}>
-                {lang || '纯文本'}
+                {lang || t('markdownEditor.codeFence.plainText')}
               </option>
             ))}
           </select>
@@ -123,18 +125,26 @@ export function CodeFenceView({ node, updateAttributes, editor, getPos }: NodeVi
               className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
               {editingMermaid ? <Eye className="size-3" /> : <Code2 className="size-3" />}
-              <span>{editingMermaid ? '查看图表' : '编辑图表'}</span>
+              <span>
+                {editingMermaid
+                  ? t('markdownEditor.codeFence.viewDiagram')
+                  : t('markdownEditor.codeFence.editDiagram')}
+              </span>
             </button>
           ) : null}
 
           <button
             type="button"
             onClick={() => void handleCopy()}
-            aria-label="复制代码"
+            aria-label={t('markdownEditor.codeFence.copyCodeAria')}
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
             {copied ? <Check className="size-3 text-primary" /> : <Copy className="size-3" />}
-            <span>{copied ? '已复制' : '复制'}</span>
+            <span>
+              {copied
+                ? t('markdownEditor.codeFence.copied')
+                : t('markdownEditor.codeFence.copy')}
+            </span>
           </button>
         </div>
       </div>

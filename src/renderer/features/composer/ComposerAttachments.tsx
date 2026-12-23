@@ -17,6 +17,7 @@ import {
   shouldEnterInlineEditOnBodyClick,
 } from '@/components/ui/inline-review-comment-editor';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
   buildReviewQuoteUpdate,
@@ -101,6 +102,7 @@ export function ComposerAttachments({
   onUpdateQuote,
   onRemoveQuote,
 }: ComposerAttachmentsProps) {
+  const { t } = useAppTranslation('composer');
   const visibleQuotes = quotes.filter((quote) => (quote.kind as string) !== 'file');
   if (externalFiles.length === 0 && visibleQuotes.length === 0) {
     return null;
@@ -114,7 +116,10 @@ export function ComposerAttachments({
           <PopoverTrigger
             type="button"
             data-slot="composer-attachment-stack"
-            aria-label={`查看 ${externalFiles.length} 个附件${hasUnsupported ? '，当前模型不支持图片' : ''}`}
+            aria-label={t('attachments.viewStackAriaLabel', {
+              count: externalFiles.length,
+              unsupportedSuffix: hasUnsupported ? t('attachments.viewStackUnsupportedSuffix') : '',
+            })}
             className="relative flex h-12 shrink-0 cursor-pointer items-center rounded-lg focus-visible:ring-2 focus-visible:ring-ring"
           >
             {externalFiles.slice(-3).map((file) => (
@@ -135,7 +140,7 @@ export function ComposerAttachments({
               </span>
             ) : null}
           </PopoverTrigger>
-          <PopoverContent side="top" align="end" aria-label="附件" className="max-h-[min(50vh,320px)] max-w-[calc(100vw-2rem)] space-y-1 overflow-y-auto">
+          <PopoverContent side="top" align="end" aria-label={t('attachments.popoverAriaLabel')} className="max-h-[min(50vh,320px)] max-w-[calc(100vw-2rem)] space-y-1 overflow-y-auto">
             {externalFiles.map((att) => (
               <AttachmentRow
                 key={att.id}
@@ -163,9 +168,16 @@ function AttachmentRow({ att, imageUnsupported, onRemoveExternalFile }: {
   imageUnsupported: boolean;
   onRemoveExternalFile?: ComposerAttachmentsProps['onRemoveExternalFile'];
 }) {
-  const fileType = att.isWorkspaceFile ? '项目内引用' : att.kind === 'file' && att.localPath ? '本地路径' : att.metaLabel;
+  const { t } = useAppTranslation('composer');
+  const fileType = att.isWorkspaceFile
+    ? t('attachments.typeWorkspaceRef')
+    : att.kind === 'file' && att.localPath
+      ? t('attachments.typeLocalPath')
+      : att.metaLabel;
   const description = imageUnsupported
-    ? att.localPath ? '当前模型不支持图片，将发送路径' : '当前模型不支持图片'
+    ? att.localPath
+      ? t('attachments.imageUnsupportedWithPath')
+      : t('attachments.imageUnsupported')
     : [fileType, att.sizeLabel].filter(Boolean).join(' · ');
 
   return (
@@ -185,7 +197,7 @@ function AttachmentRow({ att, imageUnsupported, onRemoveExternalFile }: {
         <button
           type="button"
           onClick={() => onRemoveExternalFile(att.id)}
-          aria-label={`移除外部附件 ${att.name}`}
+          aria-label={t('attachments.removeExternalAriaLabel', { name: att.name })}
           className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
         >
           <X className="size-3.5" strokeWidth={1.75} />
@@ -212,6 +224,7 @@ function QuoteTray({
   onUpdateQuote,
   onRemoveQuote,
 }: Pick<ComposerAttachmentsProps, 'quotes' | 'onUpdateQuote' | 'onRemoveQuote'>) {
+  const { t } = useAppTranslation('composer');
   const [expandedIds, setExpandedIds] = React.useState<ReadonlySet<string>>(() => new Set());
   const [editingReviewKey, setEditingReviewKey] = React.useState<string | null>(null);
   const toggleExpanded = React.useCallback((id: string) => {
@@ -273,14 +286,14 @@ function QuoteTray({
                   ) : (
                     <ChevronRight className="size-3" aria-hidden="true" />
                   )}
-                  <span>{expanded ? '收起' : '查看与编辑'}</span>
+                  <span>{expanded ? t('attachments.collapse') : t('attachments.viewAndEdit')}</span>
                 </button>
                 {onRemoveQuote ? (
                   <button
                     type="button"
                     onClick={() => onRemoveQuote(quote.id)}
-                    aria-label={`移除引用 ${quote.label}`}
-                    title="移除全部审阅意见"
+                    aria-label={t('attachments.removeQuoteAriaLabel', { label: quote.label })}
+                    title={t('attachments.removeAllReviewCommentsTitle')}
                     className="ml-auto flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                   >
                     <X className="size-3" strokeWidth={1.75} />
@@ -316,8 +329,8 @@ function QuoteTray({
                                 <button
                                   type="button"
                                   data-slot="review-comment-edit-btn"
-                                  aria-label="编辑批注"
-                                  title="编辑批注"
+                                  aria-label={t('attachments.editCommentAriaLabel')}
+                                  title={t('attachments.editCommentAriaLabel')}
                                   onClick={() => setEditingReviewKey(rowKey)}
                                   className="rounded p-0.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                                 >
@@ -327,8 +340,8 @@ function QuoteTray({
                               {onRemoveQuote || onUpdateQuote ? (
                                 <button
                                   type="button"
-                                  aria-label="移除该条批注"
-                                  title="移除该条批注"
+                                  aria-label={t('attachments.removeCommentAriaLabel')}
+                                  title={t('attachments.removeCommentAriaLabel')}
                                   onClick={() => handleRemoveReviewItem(item.id)}
                                   className="rounded p-0.5 text-muted-foreground tx-fast cursor-pointer hover:text-destructive"
                                 >
@@ -354,7 +367,7 @@ function QuoteTray({
                           />
                         ) : (
                           <p
-                            title={onUpdateQuote ? '点击编辑批注' : undefined}
+                            title={onUpdateQuote ? t('attachments.clickToEditCommentTitle') : undefined}
                             onClick={() => {
                               if (onUpdateQuote && shouldEnterInlineEditOnBodyClick()) {
                                 setEditingReviewKey(rowKey);
@@ -407,10 +420,10 @@ function QuoteTray({
                   {quote.title || quote.label}
                 </span>
                 {quote.status === 'resolving' ? (
-                  <span className="text-[10.5px] text-muted-foreground">正在获取预览…</span>
+                  <span className="text-[10.5px] text-muted-foreground">{t('attachments.resolvingPreview')}</span>
                 ) : quote.status === 'failed' ? (
                   <span className="text-[10.5px] text-destructive">
-                    {quote.errorMessage || '解析失败'}
+                    {quote.errorMessage || t('attachments.resolveFailed')}
                   </span>
                 ) : previewText ? (
                   <button
@@ -423,15 +436,15 @@ function QuoteTray({
                     ) : (
                       <ChevronRight className="size-3" aria-hidden="true" />
                     )}
-                    <span>{expanded ? '收起预览' : '查看预览'}</span>
+                    <span>{expanded ? t('attachments.collapsePreview') : t('attachments.viewPreview')}</span>
                   </button>
                 ) : null}
                 {onRemoveQuote ? (
                   <button
                     type="button"
                     onClick={() => onRemoveQuote(quote.id)}
-                    aria-label={`移除扩展引用 ${quote.label}`}
-                    title="移除扩展引用"
+                    aria-label={t('attachments.removePluginMentionAriaLabel', { label: quote.label })}
+                    title={t('attachments.removePluginMentionTitle')}
                     className="ml-auto flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                   >
                     <X className="size-3" strokeWidth={1.75} />
@@ -476,8 +489,8 @@ function QuoteTray({
               <button
                 type="button"
                 onClick={() => onRemoveQuote(quote.id)}
-                aria-label={`移除引用 ${quote.label}`}
-                title="移除引用"
+                aria-label={t('attachments.removeQuoteAriaLabel', { label: quote.label })}
+                title={t('attachments.removeQuoteTitle')}
                 className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
               >
                 <X className="size-3" strokeWidth={1.75} />

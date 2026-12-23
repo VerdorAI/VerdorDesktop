@@ -35,6 +35,7 @@ import {
   type RemoteNodeFormValues,
 } from '@/features/connection/remoteNodeConfig';
 import { RemoteNodeForms } from '@/features/connection/RemoteNodeForms';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform';
 import { supportsTransport } from '@/platform/capabilities';
@@ -77,6 +78,7 @@ const EMPTY_REMOTE_FORM_VALUES: RemoteNodeFormValues = {
 export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> = ({
   focusRowId,
 }) => {
+  const { t } = useAppTranslation('settings');
   const connection = useConnectionStore((s) => s.connection);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const nodes = useConnectionStore((s) => s.nodes);
@@ -227,7 +229,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
   const localComputerName =
     (isLocalActive ? connection.handshake?.hostname : undefined) ||
     probeResult?.handshake?.hostname ||
-    '本机电脑';
+    t('sections.devices.localComputerDefaultName');
 
   const totalComputerCount =
     (canUseLocalRuntime ? 1 : 0) + directProfiles.length + extraRemoteNodes.length;
@@ -310,7 +312,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
       const next = await connect(targetConfig);
       if (actionGenRef.current !== gen) return;
       if (next.status === 'connected' && !next.error) {
-        pushToast('已切换至本机电脑');
+        pushToast(t('sections.devices.toasts.switchedToLocal'));
       } else if (next.error) {
         setRemoteActionError(next.error);
       }
@@ -330,6 +332,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
     connectingLocal,
     localLaunchMode,
     pushToast,
+    t,
   ]);
 
   const handleBootstrapDownload = React.useCallback(() => {
@@ -416,7 +419,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
           });
           if (actionGenRef.current !== gen) return;
           if (next.status === 'connected' && !next.error) {
-            pushToast(`已切换至远端设备「${profile.name}」`);
+            pushToast(t('sections.devices.toasts.switchedToRemote', { name: profile.name }));
           } else if (next.error) {
             setRemoteActionError(next.error);
           }
@@ -428,7 +431,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
       }
       loadProfileIntoForm(profile);
     },
-    [capabilities, connect, loadProfileIntoForm, pushToast],
+    [capabilities, connect, loadProfileIntoForm, pushToast, t],
   );
 
   const handleSaveOnly = React.useCallback(async () => {
@@ -444,12 +447,12 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
       if (actionGenRef.current !== gen) return;
       resetRemoteForm();
       setAddFormOpen(false);
-      pushToast(`已保存远端设备「${built.profilePayload.name}」`);
+      pushToast(t('sections.devices.toasts.profileSaved', { name: built.profilePayload.name }));
     } catch (err) {
       if (actionGenRef.current !== gen) return;
       setFormError(err instanceof Error ? err.message : String(err));
     }
-  }, [formValues, pushToast, resetRemoteForm, saveProfile, transport]);
+  }, [formValues, pushToast, resetRemoteForm, saveProfile, t, transport]);
 
   const handleConnectSubmit = React.useCallback(async () => {
     setFormError(null);
@@ -467,7 +470,9 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
       if (next.status === 'connected' && !next.error) {
         resetRemoteForm();
         setAddFormOpen(false);
-        pushToast(`已连接至远端设备「${built.profilePayload.name}」`);
+        pushToast(
+          t('sections.devices.toasts.connectedToRemote', { name: built.profilePayload.name }),
+        );
       } else if (next.error) {
         setFormError(next.error);
       }
@@ -475,7 +480,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
       if (actionGenRef.current !== gen) return;
       setFormError(err instanceof Error ? err.message : String(err));
     }
-  }, [connect, formValues, pushToast, resetRemoteForm, saveProfile, transport]);
+  }, [connect, formValues, pushToast, resetRemoteForm, saveProfile, t, transport]);
 
   const handleDeleteProfile = React.useCallback(
     async (profileId: string) => {
@@ -484,13 +489,13 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
       try {
         await deleteProfile(profileId);
         if (actionGenRef.current !== gen) return;
-        pushToast('已删除远端设备配置');
+        pushToast(t('sections.devices.toasts.profileDeleted'));
       } catch (err) {
         if (actionGenRef.current !== gen) return;
         setRemoteActionError(err instanceof Error ? err.message : String(err));
       }
     },
-    [deleteProfile, pushToast],
+    [deleteProfile, pushToast, t],
   );
 
   const handleRefreshHubStatus = React.useCallback(async () => {
@@ -506,7 +511,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
       if (storeErr) {
         setRemoteActionError(storeErr);
       } else {
-        pushToast('已刷新设备与 VerdorHub 账号状态');
+        pushToast(t('sections.devices.toasts.hubRefreshed'));
       }
     } catch (err) {
       if (actionGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
@@ -516,7 +521,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
         setRefreshingHub(false);
       }
     }
-  }, [hydrateConnectionState, pushToast]);
+  }, [hydrateConnectionState, pushToast, t]);
 
   return (
     <div data-slot="settings-section-devices" className="flex flex-col gap-6">
@@ -530,9 +535,9 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
         )}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h2 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
-              执行设备
+              {t('sections.devices.title')}
             </h2>
             <StatusMicroBadge
               tone={connectedComputerCount > 0 ? 'primary' : 'muted'}
@@ -540,8 +545,11 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
               className="tabular"
             >
               {connectedComputerCount > 0
-                ? `已连接 ${connectedComputerCount} 台 · 共 ${totalComputerCount} 台电脑`
-                : `共 ${totalComputerCount} 台电脑`}
+                ? t('sections.devices.summaryConnected', {
+                    connected: connectedComputerCount,
+                    total: totalComputerCount,
+                  })
+                : t('sections.devices.summaryTotal', { total: totalComputerCount })}
             </StatusMicroBadge>
           </div>
 
@@ -558,10 +566,14 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
                 setAddFormOpen(true);
               }
             }}
-            className="h-7 gap-1.5 px-2.5 text-[12px]"
+            className="h-7 shrink-0 gap-1.5 px-2.5 text-[12px]"
           >
             <Plus className="size-3.5" strokeWidth={1.75} />
-            <span>{addFormOpen ? '收起添加' : '添加远端设备'}</span>
+            <span>
+              {addFormOpen
+                ? t('sections.devices.collapseAddForm')
+                : t('sections.devices.addRemoteDevice')}
+            </span>
           </Button>
         </div>
 
@@ -613,28 +625,30 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
                   </div>
                   <div className="mt-0.5 truncate text-[12.5px] leading-5 text-muted-foreground">
                     {isLocalActive
-                      ? '本机电脑 · 当前活跃'
+                      ? t('sections.devices.localStatusActive')
                       : connection.status === 'connecting'
-                        ? '本机电脑 · 正在连接…'
-                        : '本机电脑 · 未连接'}
+                        ? t('sections.devices.localStatusConnecting')
+                        : t('sections.devices.localStatusDisconnected')}
                   </div>
                 </div>
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
                 {isLocalActive ? (
-                  <StatusMicroBadge tone="primary">当前使用</StatusMicroBadge>
+                  <StatusMicroBadge tone="primary">
+                    {t('sections.devices.currentUseBadge')}
+                  </StatusMicroBadge>
                 ) : (
                   <AsyncActionButton
                     variant="outline"
                     size="sm"
                     data-slot="settings-connect-local-btn"
                     loading={connectingLocal}
-                    loadingText="连接中…"
+                    loadingText={t('sections.devices.connecting')}
                     onClick={handleConnectLocal}
                     className="h-7 px-2.5 text-[12px]"
                   >
-                    切回本机
+                    {t('sections.devices.switchToLocal')}
                   </AsyncActionButton>
                 )}
               </div>
@@ -686,7 +700,9 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
                 </div>
 
                 {isActiveNode ? (
-                  <StatusMicroBadge tone="primary">当前使用</StatusMicroBadge>
+                  <StatusMicroBadge tone="primary">
+                    {t('sections.devices.currentUseBadge')}
+                  </StatusMicroBadge>
                 ) : null}
               </div>
             );
@@ -698,6 +714,9 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
             const isConnectedHere =
               connection.status === 'connected' &&
               connection.endpointAddress === (profile.address || profile.sshTarget);
+            const transportLabel = t(`sections.devices.transports.${profile.transport}`, {
+              defaultValue: TRANSPORT_LABEL[profile.transport],
+            });
 
             return (
               <div
@@ -727,7 +746,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
                       </span>
                       <StatusIndicator status={isConnectedHere ? 'connected' : 'idle'} />
                       <span className="font-mono text-[11px] text-muted-foreground">
-                        {TRANSPORT_LABEL[profile.transport]}
+                        {transportLabel}
                       </span>
                     </div>
                     <div className="mt-0.5 truncate font-mono text-[12px] leading-5 text-muted-foreground">
@@ -738,7 +757,9 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
 
                 <div className="flex shrink-0 items-center gap-1.5">
                   {isConnectedHere ? (
-                    <StatusMicroBadge tone="primary">当前使用</StatusMicroBadge>
+                    <StatusMicroBadge tone="primary">
+                      {t('sections.devices.currentUseBadge')}
+                    </StatusMicroBadge>
                   ) : (
                     <AsyncActionButton
                       variant="outline"
@@ -747,18 +768,18 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
                       title={
                         supported
                           ? profile.transport === 'ssh_tunnel'
-                            ? '立即建立 SSH 隧道连接'
-                            : '载入并填写访问令牌连接'
-                          : '网页端暂不支持该连接方式'
+                            ? t('sections.devices.connectSshTitle')
+                            : t('sections.devices.loadTokenConnectTitle')
+                          : t('sections.devices.webUnsupportedTitle')
                       }
                       onClick={() => handleQuickConnectProfile(profile)}
                       className="h-7 px-2.5 text-[12px]"
                     >
                       {supported
                         ? profile.transport === 'ssh_tunnel'
-                          ? '连接'
-                          : '载入连接'
-                        : '仅桌面端'}
+                          ? t('sections.devices.connectButton')
+                          : t('sections.devices.loadAndConnectButton')
+                        : t('sections.devices.desktopOnlyButton')}
                     </AsyncActionButton>
                   )}
                   <Button
@@ -766,8 +787,8 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
                     variant="ghost"
                     size="icon-sm"
                     onClick={() => void handleDeleteProfile(profile.id)}
-                    aria-label={`删除配置 ${profile.name}`}
-                    title="删除配置"
+                    aria-label={t('sections.devices.deleteProfileAriaLabel', { name: profile.name })}
+                    title={t('sections.devices.deleteProfileTitle')}
                     className="text-muted-foreground hover:text-destructive"
                   >
                     <Trash2 className="size-3.5" strokeWidth={1.75} />
@@ -780,7 +801,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
           {/* 纯网页端且尚未配置任何电脑时的极简空态提示 */}
           {totalComputerCount === 0 && !addFormOpen ? (
             <div className="flex items-center justify-between gap-3 py-3 text-[13px] text-muted-foreground">
-              <span>当前尚未连接任何电脑，点击右上角添加远端设备或通过下方 VerdorHub 接入。</span>
+              <span>{t('sections.devices.emptyHint')}</span>
             </div>
           ) : null}
         </div>
@@ -791,10 +812,10 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
             data-slot="settings-remote-action-error"
             className="space-y-1.5 border-l-2 border-destructive/60 py-1.5 pl-3.5 text-[12.5px] text-foreground"
           >
-            <div className="font-medium text-destructive">设备连接操作未完成</div>
+            <div className="font-medium text-destructive">{t('sections.devices.actionErrorTitle')}</div>
             <details className="text-[11.5px] text-muted-foreground">
               <summary className="cursor-pointer select-none hover:text-foreground">
-                查看详情
+                {t('sections.devices.viewDetails')}
               </summary>
               <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
                 <ErrorMessage error={remoteActionError} />
@@ -812,7 +833,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
             title={
               <span className="inline-flex items-center gap-2">
                 <Globe className="size-4 text-primary" strokeWidth={1.75} />
-                <span>新增远端设备</span>
+                <span>{t('sections.devices.addFormCardTitle')}</span>
               </span>
             }
           >
@@ -865,19 +886,19 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
             variant="outline"
             size="sm"
             loading={refreshingHub}
-            loadingText="刷新中…"
+            loadingText={t('sections.devices.refreshing')}
             data-slot="settings-refresh-hub-btn"
             onClick={handleRefreshHubStatus}
           >
             <RefreshCw className="size-3.5" strokeWidth={1.75} />
-            <span>刷新</span>
+            <span>{t('sections.devices.refresh')}</span>
           </AsyncActionButton>
         }
       >
         <div className="pt-1">
           <HubAccountCard
             refreshSignal={hubRefreshSignal}
-            onConnected={() => pushToast('已通过 VerdorHub 连接远端设备')}
+            onConnected={() => pushToast(t('sections.devices.toasts.connectedViaHub'))}
           />
         </div>
       </SettingsGroupCard>

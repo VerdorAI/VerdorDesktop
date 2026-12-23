@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BrowserTabControlAction } from '@shared/types/browser';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useDeferredMount, useSafeDeferredValue } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import {
@@ -52,8 +53,8 @@ const recoveryButton =
 const toolbarIconButton =
   'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed';
 
-function formatCompactHost(rawUrl: string): string {
-  if (!rawUrl) return '等待输入网址';
+function formatCompactHost(rawUrl: string, waitingLabel: string): string {
+  if (!rawUrl) return waitingLabel;
   try {
     const parsed = new URL(rawUrl);
     const suffix = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '';
@@ -81,6 +82,7 @@ export const RightSideBrowserTab: React.FC<{
   visible = true,
   inlineDetail = false,
 }) => {
+  const { t } = useAppTranslation(['rightSide', 'common']);
   const paneKey = paneIdx === 0 ? 'pane-0' : 'pane-1';
   const paneRecord = useBrowserStore((s) => s.byPane[paneKey]);
   const detectedLocalUrls = useBrowserStore((s) => s.detectedLocalUrls);
@@ -192,7 +194,7 @@ export const RightSideBrowserTab: React.FC<{
   function runNative(operation: () => Promise<void>) {
     void operation().catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
-      useUiStore.getState().pushToast(`浏览器操作失败：${message}`, 'error');
+      useUiStore.getState().pushToast(t('browser.operationFailed', { message }), 'error');
     });
   }
 
@@ -268,7 +270,7 @@ export const RightSideBrowserTab: React.FC<{
       navState?.lastError,
     );
     useWorkspaceStore.getState().enqueueComposerQuote(quote);
-    useUiStore.getState().pushToast('已将页面问题引用至输入舱', 'info');
+    useUiStore.getState().pushToast(t('browser.quotedIssuesToast'), 'info');
   }
 
   function requestTabControlAction(
@@ -277,11 +279,11 @@ export const RightSideBrowserTab: React.FC<{
   ) {
     if (action === 'handoff') {
       if (!bridge?.setTabControlState) {
-        useUiStore.getState().pushToast('当前运行环境暂不支持智能体控制内置浏览器', 'warning');
+        useUiStore.getState().pushToast(t('browser.handoffUnsupported'), 'warning');
         return;
       }
       if (!activeSessionId) {
-        useUiStore.getState().pushToast('请先进入一个对话会话，再将标签页交给智能体', 'warning');
+        useUiStore.getState().pushToast(t('browser.handoffNeedsSession'), 'warning');
         return;
       }
       setPendingHandoffSurfaceKey(surfaceKey);
@@ -296,11 +298,11 @@ export const RightSideBrowserTab: React.FC<{
     action: BrowserTabControlAction,
   ) {
     if (!bridge?.setTabControlState) {
-      useUiStore.getState().pushToast('当前运行环境暂不支持智能体控制内置浏览器', 'warning');
+      useUiStore.getState().pushToast(t('browser.handoffUnsupported'), 'warning');
       return;
     }
     if (action === 'handoff' && !activeSessionId) {
-      useUiStore.getState().pushToast('请先进入一个对话会话，再将标签页交给智能体', 'warning');
+      useUiStore.getState().pushToast(t('browser.handoffNeedsSession'), 'warning');
       return;
     }
     void bridge
@@ -308,20 +310,18 @@ export const RightSideBrowserTab: React.FC<{
       .then((event) => {
         useBrowserStore.getState().applyControlStateEvent(event);
         if (action === 'handoff') {
-          useUiStore
-            .getState()
-            .pushToast('已将当前标签页交给智能体，包含当前登录态；随时点击页面可立即接管', 'info');
+          useUiStore.getState().pushToast(t('browser.handoffSuccessToast'), 'info');
         }
       })
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
-        useUiStore.getState().pushToast(`切换控制状态失败：${message}`, 'error');
+        useUiStore.getState().pushToast(t('browser.controlStateFailed', { message }), 'error');
       });
   }
 
   function handleToggleAnnotation() {
     if (!bridge?.setAnnotationMode) {
-      useUiStore.getState().pushToast('元素圈选标注仅支持桌面端内置浏览器', 'warning');
+      useUiStore.getState().pushToast(t('browser.annotationDesktopOnly'), 'warning');
       return;
     }
     const nextEnabled = !isAnnotatingCurrent;
@@ -329,7 +329,7 @@ export const RightSideBrowserTab: React.FC<{
     void bridge.setAnnotationMode(activeSurfaceKey, nextEnabled).catch((error: unknown) => {
       useBrowserStore.getState().setAnnotatingSurface(null);
       const message = error instanceof Error ? error.message : String(error);
-      useUiStore.getState().pushToast(`元素圈选失败：${message}`, 'error');
+      useUiStore.getState().pushToast(t('browser.annotationFailed', { message }), 'error');
     });
   }
 
@@ -338,7 +338,7 @@ export const RightSideBrowserTab: React.FC<{
     if (!activePendingAnnotation) return;
     const note = annotationNote.trim();
     const shortLabel = activePendingAnnotation.accessibleName
-      ? `${activePendingAnnotation.role ?? '元素'} · ${activePendingAnnotation.accessibleName}`
+      ? `${activePendingAnnotation.role ?? t('browser.defaultElementRole')} · ${activePendingAnnotation.accessibleName}`
       : activePendingAnnotation.selector;
     useWorkspaceStore.getState().enqueueComposerQuote({
       kind: 'browser_annotation',
@@ -359,7 +359,7 @@ export const RightSideBrowserTab: React.FC<{
     });
     setAnnotationNote('');
     useBrowserStore.getState().setPendingAnnotation(null);
-    useUiStore.getState().pushToast('已将页面元素标注加入输入舱', 'info');
+    useUiStore.getState().pushToast(t('browser.annotationQuotedToast'), 'info');
   }
 
   return (
@@ -376,7 +376,7 @@ export const RightSideBrowserTab: React.FC<{
       {/* 左侧全高网页视口：折叠态以 hidden 保持 DOM 与所有保活 iframe 挂载，绝不销毁刷新 */}
       <section
         data-slot="right-browser-sheet"
-        aria-label="浏览器网页视图"
+        aria-label={t('browser.viewportAria')}
         className={cn(
           showBrowserView
             ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background/40'
@@ -394,8 +394,8 @@ export const RightSideBrowserTab: React.FC<{
         >
           <button
             type="button"
-            aria-label="后退"
-            title="后退"
+            aria-label={t('browser.back')}
+            title={t('browser.back')}
             disabled={!bridge || !navState?.canGoBack}
             onClick={() => bridge && runNative(() => bridge.goBack(activeSurfaceKey))}
             className={toolbarIconButton}
@@ -404,8 +404,8 @@ export const RightSideBrowserTab: React.FC<{
           </button>
           <button
             type="button"
-            aria-label="前进"
-            title="前进"
+            aria-label={t('browser.forward')}
+            title={t('browser.forward')}
             disabled={!bridge || !navState?.canGoForward}
             onClick={() => bridge && runNative(() => bridge.goForward(activeSurfaceKey))}
             className={toolbarIconButton}
@@ -414,8 +414,8 @@ export const RightSideBrowserTab: React.FC<{
           </button>
           <button
             type="button"
-            aria-label="刷新页面"
-            title="刷新页面"
+            aria-label={t('browser.reload')}
+            title={t('browser.reload')}
             disabled={!url}
             onClick={reloadCurrent}
             className={toolbarIconButton}
@@ -432,16 +432,16 @@ export const RightSideBrowserTab: React.FC<{
             type="text"
             value={inputValue}
             onChange={(event) => useBrowserStore.getState().setInputValue(paneKey, event.target.value)}
-            placeholder="输入网页地址（如 https://... 或 http://localhost:5173）"
-            aria-label="浏览器地址"
+            placeholder={t('browser.urlPlaceholder')}
+            aria-label={t('browser.urlAria')}
             data-slot="right-browser-url-input"
             className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background/80 px-2.5 font-mono text-[11.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-ring focus:outline-none"
           />
 
           <button
             type="button"
-            aria-label={preset === 'fill' ? '切换至手机视口（390px）' : '切换至自适应宽度'}
-            title={preset === 'fill' ? '切换至手机视口（390px）' : '切换至自适应宽度'}
+            aria-label={preset === 'fill' ? t('browser.switchToMobile') : t('browser.switchToFill')}
+            title={preset === 'fill' ? t('browser.switchToMobile') : t('browser.switchToFill')}
             data-slot="right-browser-preset-toggle"
             onClick={() =>
               useBrowserStore
@@ -464,8 +464,8 @@ export const RightSideBrowserTab: React.FC<{
             <>
               <button
                 type="button"
-                aria-label={isAnnotatingCurrent ? '退出元素圈选标注' : '圈选页面元素添加标注'}
-                title={isAnnotatingCurrent ? '退出元素圈选标注' : '圈选页面元素添加标注'}
+                aria-label={isAnnotatingCurrent ? t('browser.exitAnnotate') : t('browser.startAnnotate')}
+                title={isAnnotatingCurrent ? t('browser.exitAnnotate') : t('browser.startAnnotate')}
                 disabled={!url}
                 data-slot="right-browser-annotate-toggle"
                 onClick={handleToggleAnnotation}
@@ -481,13 +481,13 @@ export const RightSideBrowserTab: React.FC<{
                 type="button"
                 aria-label={
                   activeTab?.controlState && activeTab.controlState !== 'idle'
-                    ? '收回智能体控制权'
-                    : '将当前标签页交给智能体'
+                    ? t('browser.reclaimControl')
+                    : t('browser.handoffTab')
                 }
                 title={
                   activeTab?.controlState && activeTab.controlState !== 'idle'
-                    ? '收回智能体控制权'
-                    : '将当前标签页交给智能体（包含当前登录态）'
+                    ? t('browser.reclaimControl')
+                    : t('browser.handoffTabWithLogin')
                 }
                 disabled={!url}
                 data-slot="right-browser-handoff-toggle"
@@ -511,8 +511,8 @@ export const RightSideBrowserTab: React.FC<{
 
               <button
                 type="button"
-                aria-label="打开开发者工具"
-                title="打开开发者工具"
+                aria-label={t('browser.openDevTools')}
+                title={t('browser.openDevTools')}
                 disabled={!url}
                 data-slot="right-browser-devtools"
                 onClick={() => runNative(() => bridge.openDevTools(activeSurfaceKey))}
@@ -525,8 +525,8 @@ export const RightSideBrowserTab: React.FC<{
 
           <button
             type="button"
-            aria-label="在外部浏览器打开"
-            title="在外部浏览器打开"
+            aria-label={t('browser.openExternal')}
+            title={t('browser.openExternal')}
             disabled={!url && !inputValue.trim()}
             data-slot="right-browser-open-external"
             onClick={openExternalCurrent}
@@ -538,8 +538,8 @@ export const RightSideBrowserTab: React.FC<{
           {issueCount > 0 ? (
             <button
               type="button"
-              aria-label={`引用页面报错到对话（${issueCount}）`}
-              title="引用页面报错到对话"
+              aria-label={t('browser.quoteErrorsAria', { count: issueCount })}
+              title={t('browser.quoteErrorsTitle')}
               data-slot="right-browser-quote-errors"
               onClick={quoteErrors}
               className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-destructive/12 px-1.5 text-[11px] font-medium text-destructive tx-fast cursor-pointer hover:bg-destructive/20"
@@ -552,8 +552,8 @@ export const RightSideBrowserTab: React.FC<{
           {isOverlaySheet ? (
             <button
               type="button"
-              aria-label="收起网页回到标签列表"
-              title="收起网页回到标签列表（保留页面状态）"
+              aria-label={t('browser.collapseToTabsAria')}
+              title={t('browser.collapseToTabsTitle')}
               data-slot="right-browser-collapse-sheet"
               onClick={handleCollapseSheet}
               className={toolbarIconButton}
@@ -581,9 +581,9 @@ export const RightSideBrowserTab: React.FC<{
                   <Globe className="size-5" strokeWidth={1.6} aria-hidden="true" />
                 </div>
                 <div className="space-y-1">
-                  <div className="text-[13px] font-medium text-foreground">输入地址开始浏览</div>
+                  <div className="text-[13px] font-medium text-foreground">{t('browser.emptyTitle')}</div>
                   <div className="text-[11.5px] leading-relaxed text-muted-foreground">
-                    支持本地开发服务与公网网页预览，折叠后仍会保留当前页面与滚动位置。
+                    {t('browser.emptyDesc')}
                   </div>
                 </div>
                 <div className="flex flex-wrap justify-center gap-1.5">
@@ -594,7 +594,7 @@ export const RightSideBrowserTab: React.FC<{
                       onClick={() => submitUrl(candidate)}
                       className={recoveryButton}
                     >
-                      {formatCompactHost(candidate)}
+                      {formatCompactHost(candidate, t('browser.waitingForUrl'))}
                     </button>
                   ))}
                 </div>
@@ -609,24 +609,24 @@ export const RightSideBrowserTab: React.FC<{
               >
                 <ShieldAlert className="size-6 text-destructive" strokeWidth={1.6} aria-hidden="true" />
                 <div className="space-y-1">
-                  <div className="text-[13px] font-medium text-foreground">目标页面暂时无法加载</div>
+                  <div className="text-[13px] font-medium text-foreground">{t('browser.loadFailedTitle')}</div>
                   <div className="break-all font-mono text-[11px] text-muted-foreground">
                     {navState.lastError}
                   </div>
                 </div>
                 <div className="flex flex-wrap justify-center gap-2">
                   <button type="button" onClick={reloadCurrent} className={recoveryButton}>
-                    重试加载
+                    {t('browser.retryLoad')}
                   </button>
                   <button
                     type="button"
                     onClick={() => useUiStore.getState().openModuleInPane(paneIdx, 'terminal')}
                     className={recoveryButton}
                   >
-                    查看终端
+                    {t('browser.viewTerminal')}
                   </button>
                   <button type="button" onClick={openExternalCurrent} className={recoveryButton}>
-                    在外部浏览器打开
+                    {t('browser.openExternal')}
                   </button>
                 </div>
               </div>
@@ -641,7 +641,7 @@ export const RightSideBrowserTab: React.FC<{
                 <img
                   data-slot="browser-frozen-snapshot"
                   src={snapshotDataUrl ?? undefined}
-                  alt="浏览器页面静帧快照"
+                  alt={t('browser.frozenSnapshotAlt')}
                   style={
                     viewport
                       ? { width: viewport.width, height: viewport.height }
@@ -661,7 +661,7 @@ export const RightSideBrowserTab: React.FC<{
             {showExpandingLoading ? (
               <SheetContentLoading
                 variant="browser"
-                label="正在准备页面…"
+                label={t('loading.browser')}
                 className="h-full w-full"
               />
             ) : null}
@@ -741,8 +741,8 @@ export const RightSideBrowserTab: React.FC<{
               type="text"
               value={annotationNote}
               onChange={(event) => setAnnotationNote(event.target.value)}
-              placeholder="补充修改说明（可选），回车引用到输入舱…"
-              aria-label="元素修改说明"
+              placeholder={t('browser.annotationNotePlaceholder')}
+              aria-label={t('browser.annotationNoteAria')}
               className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background/85 px-2 text-[11.5px] text-foreground placeholder:text-muted-foreground/75 focus:border-ring focus:outline-none select-text"
             />
             <button
@@ -751,11 +751,11 @@ export const RightSideBrowserTab: React.FC<{
               className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
             >
               <Send className="size-3" strokeWidth={1.8} aria-hidden="true" />
-              <span>引用</span>
+              <span>{t('browser.quoteAction')}</span>
             </button>
             <button
               type="button"
-              aria-label="取消元素标注"
+              aria-label={t('browser.cancelAnnotationAria')}
               onClick={() => {
                 setAnnotationNote('');
                 useBrowserStore.getState().setPendingAnnotation(null);
@@ -771,12 +771,12 @@ export const RightSideBrowserTab: React.FC<{
         {pendingHandoffSurfaceKey ? (
           <div
             role="alertdialog"
-            aria-label="确认将标签页交给智能体"
+            aria-label={t('browser.handoffConfirmAria')}
             data-slot="right-browser-handoff-confirm"
             className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-amber/35 bg-amber-soft px-3 py-2 text-[11.5px] text-foreground"
           >
             <span className="min-w-0 flex-1 leading-snug">
-              该页面可能包含当前登录状态。移交给智能体后，随时点击或输入页面即可无缝接管。
+              {t('browser.handoffConfirmBody')}
             </span>
             <div className="flex shrink-0 items-center gap-1.5">
               <button
@@ -785,7 +785,7 @@ export const RightSideBrowserTab: React.FC<{
                 onClick={() => setPendingHandoffSurfaceKey(null)}
                 className={recoveryButton}
               >
-                取消
+                {t('common:actions.cancel')}
               </button>
               <button
                 type="button"
@@ -797,7 +797,7 @@ export const RightSideBrowserTab: React.FC<{
                 }}
                 className="inline-flex h-6 items-center rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
               >
-                确认移交
+                {t('browser.confirmHandoff')}
               </button>
             </div>
           </div>
@@ -816,7 +816,7 @@ export const RightSideBrowserTab: React.FC<{
       {/* 右侧锚定列：浏览器标签页列表（窄态占满全宽；展开或宽屏内嵌态缩为右侧 260px 列表便于秒切） */}
       <aside
         data-slot="right-browser-list"
-        aria-label="浏览器标签页列表"
+        aria-label={t('browser.tabListAria')}
         className={cn(
           'flex min-h-0 flex-col overflow-hidden bg-card/50',
           showBrowserView ? 'w-[260px] shrink-0 border-l border-border' : 'min-w-0 flex-1',
@@ -825,7 +825,9 @@ export const RightSideBrowserTab: React.FC<{
         <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/80 px-3">
           <div className="flex min-w-0 items-center gap-1.5">
             <Globe className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate text-[12px] font-medium text-foreground">已打开网页</span>
+            <span className="truncate text-[12px] font-medium text-foreground">
+              {t('browser.openPagesHeading')}
+            </span>
             {sessionScopedTabs.length > 0 ? (
               <span className="rounded-full bg-muted px-1.5 py-0.2 text-[10px] font-medium text-muted-foreground">
                 {sessionScopedTabs.length}
@@ -836,12 +838,12 @@ export const RightSideBrowserTab: React.FC<{
             type="button"
             data-slot="right-browser-new-tab"
             onClick={handleCreateBlankTab}
-            aria-label="新建标签页"
-            title="新建标签页"
+            aria-label={t('browser.newTabBtn')}
+            title={t('browser.newTabBtn')}
             className="inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-background/70 px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
           >
             <Plus className="size-3" strokeWidth={1.9} aria-hidden="true" />
-            <span>新建</span>
+            <span>{t('common:actions.create')}</span>
           </button>
         </div>
 
@@ -855,9 +857,11 @@ export const RightSideBrowserTab: React.FC<{
                 <Globe className="size-4" strokeWidth={1.75} aria-hidden="true" />
               </div>
               <div className="space-y-1">
-                <div className="text-[12.5px] font-medium text-foreground">暂无打开的网页</div>
+                <div className="text-[12.5px] font-medium text-foreground">
+                  {t('browser.noOpenPagesTitle')}
+                </div>
                 <div className="text-[11px] leading-relaxed text-muted-foreground">
-                  点击对话中的网页链接或新建标签页即可展开浏览，合上后仍会保留页面状态。
+                  {t('browser.noOpenPagesDesc')}
                 </div>
               </div>
               <button
@@ -865,14 +869,18 @@ export const RightSideBrowserTab: React.FC<{
                 onClick={handleCreateBlankTab}
                 className={recoveryButton}
               >
-                新建标签页
+                {t('browser.newTabBtn')}
               </button>
             </div>
           ) : (
             <div className="space-y-3">
               {[
-                { key: 'controlled', heading: '本会话受控', items: controlledTabs },
-                { key: 'manual', heading: controlledTabs.length > 0 ? '手动浏览' : '', items: manualTabs },
+                { key: 'controlled', heading: t('browser.groupControlled'), items: controlledTabs },
+                {
+                  key: 'manual',
+                  heading: controlledTabs.length > 0 ? t('browser.groupManual') : '',
+                  items: manualTabs,
+                },
               ]
                 .filter((group) => group.items.length > 0)
                 .map((group) => (
@@ -889,8 +897,8 @@ export const RightSideBrowserTab: React.FC<{
                           (tab.navState?.recentConsoleErrors.length ?? 0) +
                           Number(Boolean(tab.navState?.lastError));
                         const tabLoading = Boolean(tab.navState?.isLoading);
-                        const displayTitle = tab.navState?.title || tab.title || '新标签页';
-                        const displaySub = formatCompactHost(tab.url);
+                        const displayTitle = tab.navState?.title || tab.title || t('browser.newTab');
+                        const displaySub = formatCompactHost(tab.url, t('browser.waitingForUrl'));
                         const tabControlled = Boolean(tab.controlState && tab.controlState !== 'idle');
 
                         return (
@@ -943,7 +951,7 @@ export const RightSideBrowserTab: React.FC<{
                                 </span>
                                 {tabIssues > 0 ? (
                                   <span
-                                    title={`页面有 ${tabIssues} 条告警或错误`}
+                                    title={t('browser.tabIssuesTitle', { count: tabIssues })}
                                     className="shrink-0 rounded-full bg-destructive/15 px-1.5 text-[10px] font-medium text-destructive"
                                   >
                                     {tabIssues}
@@ -964,15 +972,15 @@ export const RightSideBrowserTab: React.FC<{
                                   className="mt-1 inline-flex items-center gap-1 rounded border border-border/80 bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tx-fast cursor-pointer hover:border-primary/40 hover:text-primary"
                                 >
                                   <Bot className="size-2.5" strokeWidth={1.8} aria-hidden="true" />
-                                  <span>交给智能体</span>
+                                  <span>{t('browser.handOffShort')}</span>
                                 </button>
                               ) : null}
                             </div>
 
                             <button
                               type="button"
-                              aria-label={`关闭标签页 ${displayTitle}`}
-                              title="关闭标签页"
+                              aria-label={t('browser.closeTabAria', { title: displayTitle })}
+                              title={t('browser.closeTabTitle')}
                               data-slot="right-browser-close-tab"
                               onClick={(event) => handleCloseTab(event, tab.id)}
                               className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-65 tx-fast cursor-pointer hover:bg-accent hover:text-foreground group-hover:opacity-100"
@@ -991,7 +999,7 @@ export const RightSideBrowserTab: React.FC<{
           {/* 快捷开发服务入口 */}
           <div className="mt-4 space-y-1.5 border-t border-border/60 pt-3">
             <div className="px-1 text-[10.5px] font-medium text-muted-foreground">
-              常用本地预览
+              {t('browser.commonLocalPreviews')}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {quickUrls.map((candidate) => (
@@ -1001,7 +1009,7 @@ export const RightSideBrowserTab: React.FC<{
                   onClick={() => handleOpenQuickUrl(candidate)}
                   className={recoveryButton}
                 >
-                  {formatCompactHost(candidate)}
+                  {formatCompactHost(candidate, t('browser.waitingForUrl'))}
                 </button>
               ))}
             </div>

@@ -17,8 +17,10 @@ import type {
 } from '@shared/types/browser';
 import { Button } from '@/components/ui/button';
 import { DockedRimRow } from '@/components/ui/docked-rim';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import type { BrowserPaneRecord, BrowserTabRecord } from '@/stores/browser.store';
+import { tComposer } from './composerI18n';
 
 // ==============================
 // 导出属性契约与受控标签提取辅助
@@ -66,9 +68,11 @@ const CONTROL_STATE_PRIORITY: Readonly<Record<Exclude<BrowserControlState, 'idle
   paused_by_human: 1,
 };
 
-function extractDisplayLabel(title: string, url?: string): string {
+const DEFAULT_NEW_TAB_TITLE_RE = /^(?:新标签页|new tab)$/i;
+
+function extractDisplayLabel(title: string, url: string | undefined, fallbackPage: string): string {
   const trimmedTitle = title.trim();
-  if (trimmedTitle && trimmedTitle !== '新标签页') {
+  if (trimmedTitle && !DEFAULT_NEW_TAB_TITLE_RE.test(trimmedTitle)) {
     return trimmedTitle;
   }
   const trimmedUrl = (url ?? '').trim();
@@ -82,7 +86,7 @@ function extractDisplayLabel(title: string, url?: string): string {
       // 忽略非标准地址格式，回退兜底文案
     }
   }
-  return '当前网页';
+  return fallbackPage;
 }
 
 /**
@@ -162,7 +166,7 @@ export function selectActiveBrowserRimTarget(
     paneKey: null,
     surfaceKey: null,
     controlState: fallbackState,
-    title: '内置浏览器',
+    title: tComposer('browserRim.fallbackBrowser'),
     controlledCount,
   };
 }
@@ -180,22 +184,26 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
   onFocusTab,
   onAction,
 }) => {
+  const { t } = useAppTranslation('composer');
   const isAgent = target.controlState === 'agent_controlled';
   const isHuman = target.controlState === 'paused_by_human';
   const isDevTools = target.controlState === 'paused_by_devtools';
 
-  const pageLabel = extractDisplayLabel(target.title, target.url);
-  const extraSuffix = target.controlledCount > 1 ? ` 等 ${target.controlledCount} 个网页` : '';
+  const pageLabel = extractDisplayLabel(target.title, target.url, t('browserRim.fallbackPage'));
+  const extraSuffix =
+    target.controlledCount > 1
+      ? t('browserRim.extraCountSuffix', { count: target.controlledCount })
+      : '';
 
   const statusText = isAgent
     ? target.handedOffFromUser
-      ? `正在占用内置浏览器（已移交）·「${pageLabel}」${extraSuffix}`
-      : `正在占用内置浏览器 ·「${pageLabel}」${extraSuffix}`
+      ? t('browserRim.statusAgentHandedOff', { page: pageLabel, extra: extraSuffix })
+      : t('browserRim.statusAgent', { page: pageLabel, extra: extraSuffix })
     : isHuman
-      ? `已接管内置浏览器 ·「${pageLabel}」${extraSuffix}`
+      ? t('browserRim.statusHuman', { page: pageLabel, extra: extraSuffix })
       : target.devtoolsOpened
-        ? `开发者工具已打开，已暂停占用 ·「${pageLabel}」${extraSuffix}`
-        : `开发者工具已关闭，可恢复控制 ·「${pageLabel}」${extraSuffix}`;
+        ? t('browserRim.statusDevtoolsOpen', { page: pageLabel, extra: extraSuffix })
+        : t('browserRim.statusDevtoolsClosed', { page: pageLabel, extra: extraSuffix });
 
   const canControl = Boolean(target.surfaceKey && onAction);
   const surfaceKey = target.surfaceKey;
@@ -243,7 +251,7 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
             onClick={() => onFocusTab(target.paneKey!, target.tabId)}
           >
             <Eye className="size-3" strokeWidth={1.8} aria-hidden="true" />
-            <span>查看</span>
+            <span>{t('browserRim.actionView')}</span>
           </Button>
         ) : null}
 
@@ -258,7 +266,7 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
             onClick={() => void onAction!(surfaceKey, 'pause')}
           >
             <Hand className="size-3" strokeWidth={1.8} aria-hidden="true" />
-            <span>接管</span>
+            <span>{t('browserRim.actionTakeover')}</span>
           </Button>
         ) : null}
 
@@ -273,7 +281,7 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
             onClick={() => void onAction!(surfaceKey, 'resume')}
           >
             <Play className="size-3" strokeWidth={1.8} aria-hidden="true" />
-            <span>继续</span>
+            <span>{t('browserRim.actionContinue')}</span>
           </Button>
         ) : null}
 
@@ -288,7 +296,7 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
             onClick={() => void onAction!(surfaceKey, 'resume')}
           >
             <Play className="size-3" strokeWidth={1.8} aria-hidden="true" />
-            <span>恢复</span>
+            <span>{t('browserRim.actionResume')}</span>
           </Button>
         ) : null}
 
@@ -303,7 +311,7 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
             onClick={() => void onAction!(surfaceKey, 'reclaim')}
           >
             <RotateCcw className="size-3" strokeWidth={1.8} aria-hidden="true" />
-            <span>收回</span>
+            <span>{t('browserRim.actionReclaim')}</span>
           </Button>
         ) : null}
       </div>

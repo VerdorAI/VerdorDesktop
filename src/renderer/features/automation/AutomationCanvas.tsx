@@ -42,6 +42,7 @@ import {
 } from '@/components/ui/dialog';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SettingsSwitch } from '@/features/settings/components/SettingRow';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { SPRING_VELVET_CARD, resolveVelvetTransition } from '@/lib/motion';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
@@ -63,14 +64,6 @@ import { WebhookSecretModal } from './WebhookSecretModal';
 type DetailTab = 'config' | 'runs';
 
 const NARROW_SIDEBAR_BREAKPOINT = 1024;
-
-const DETAIL_TAB_OPTIONS: ReadonlyArray<{
-  readonly value: DetailTab;
-  readonly label: string;
-}> = [
-  { value: 'config', label: '配置详情' },
-  { value: 'runs', label: '运行记录' },
-];
 
 function TriggerIcon({
   kind,
@@ -95,6 +88,7 @@ function TriggerIcon({
  * `[Renderer]` `/nodes/$nodeId/automations` 路由挂载的「自动化」双栏画布。
  */
 export const AutomationCanvas: React.FC = () => {
+  const { t } = useAppTranslation('market');
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -279,7 +273,9 @@ export const AutomationCanvas: React.FC = () => {
       setEditingSchedule(null);
       selectSchedule(schedule.scheduleId);
       updateRouteSearch({ schedule: schedule.scheduleId, create: false });
-      pushToast(editingSchedule ? '已保存自动化计划修改' : '已创建自动化计划');
+      pushToast(
+        editingSchedule ? t('automation.canvas.toastUpdated') : t('automation.canvas.toastCreated'),
+      );
       if (webhookSecret) {
         setSecretModal({
           open: true,
@@ -290,19 +286,26 @@ export const AutomationCanvas: React.FC = () => {
         });
       }
     },
-    [editingSchedule, pushToast, selectSchedule, updateRouteSearch],
+    [editingSchedule, pushToast, selectSchedule, t, updateRouteSearch],
   );
 
   const handleToggleEnabled = React.useCallback(
     async (schedule: AutomationScheduleDto) => {
       try {
         const updated = await toggleEnabled(schedule, !schedule.enabled);
-        pushToast(updated.enabled ? `已启用「${updated.title}」` : `已暂停「${updated.title}」`);
+        pushToast(
+          updated.enabled
+            ? t('automation.canvas.toastEnabled', { title: updated.title })
+            : t('automation.canvas.toastPaused', { title: updated.title }),
+        );
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '切换计划状态失败', 'warning');
+        pushToast(
+          err instanceof Error ? err.message : t('automation.canvas.toastToggleFailed'),
+          'warning',
+        );
       }
     },
-    [pushToast, toggleEnabled],
+    [pushToast, t, toggleEnabled],
   );
 
   const handleRunNow = React.useCallback(
@@ -311,12 +314,19 @@ export const AutomationCanvas: React.FC = () => {
         const res = await runNow(schedule);
         setDetailTab('runs');
         updateRouteSearch({ schedule: schedule.scheduleId, tab: 'runs' });
-        pushToast(res.deduplicated ? '该触发请求已提交，正在处理中' : `已触发「${schedule.title}」`);
+        pushToast(
+          res.deduplicated
+            ? t('automation.canvas.toastDeduplicated')
+            : t('automation.canvas.toastTriggered', { title: schedule.title }),
+        );
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '立即运行失败', 'warning');
+        pushToast(
+          err instanceof Error ? err.message : t('automation.canvas.toastRunFailed'),
+          'warning',
+        );
       }
     },
-    [pushToast, runNow, updateRouteSearch],
+    [pushToast, runNow, t, updateRouteSearch],
   );
 
   const handleConfirmDelete = React.useCallback(async () => {
@@ -325,11 +335,14 @@ export const AutomationCanvas: React.FC = () => {
     try {
       await deleteAutomation(target);
       setDeleteTarget(null);
-      pushToast(`已删除计划「${target.title}」`);
+      pushToast(t('automation.canvas.toastDeleted', { title: target.title }));
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '删除计划失败', 'warning');
+      pushToast(
+        err instanceof Error ? err.message : t('automation.canvas.toastDeleteFailed'),
+        'warning',
+      );
     }
-  }, [deleteAutomation, deleteTarget, pushToast]);
+  }, [deleteAutomation, deleteTarget, pushToast, t]);
 
   const handleRotateSecret = React.useCallback(
     async (schedule: AutomationScheduleDto) => {
@@ -343,10 +356,13 @@ export const AutomationCanvas: React.FC = () => {
           isRotation: true,
         });
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '轮换密钥失败', 'warning');
+        pushToast(
+          err instanceof Error ? err.message : t('automation.canvas.toastRotateFailed'),
+          'warning',
+        );
       }
     },
-    [pushToast, rotateWebhookSecret],
+    [pushToast, rotateWebhookSecret, t],
   );
 
   const handleOpenSession = React.useCallback(
@@ -402,14 +418,26 @@ export const AutomationCanvas: React.FC = () => {
   }, [selectedSchedule?.targetSessionId, sessions]);
 
   const resolvedEngineLabel = React.useMemo(() => {
-    if (!selectedSchedule?.harnessKind && !selectedSchedule?.providerId) return '跟随节点默认';
+    if (!selectedSchedule?.harnessKind && !selectedSchedule?.providerId) {
+      return t('automation.canvas.defaultEngine');
+    }
     const match = harnesses.find(
       (h) =>
         (selectedSchedule.providerId && h.id === selectedSchedule.providerId) ||
         h.kind === selectedSchedule.harnessKind,
     );
     return match?.displayName || selectedSchedule.providerId || selectedSchedule.harnessKind;
-  }, [harnesses, selectedSchedule?.harnessKind, selectedSchedule?.providerId]);
+  }, [harnesses, selectedSchedule?.harnessKind, selectedSchedule?.providerId, t]);
+
+  const detailTabOptions = React.useMemo<
+    ReadonlyArray<{ readonly value: DetailTab; readonly label: string }>
+  >(
+    () => [
+      { value: 'config', label: t('automation.canvas.tabs.config') },
+      { value: 'runs', label: t('automation.canvas.tabs.runs') },
+    ],
+    [t],
+  );
 
   const cardTransition = resolveVelvetTransition(resolvedMotionMode, SPRING_VELVET_CARD);
 
@@ -436,8 +464,8 @@ export const AutomationCanvas: React.FC = () => {
             <button
               type="button"
               onClick={toggleSidebar}
-              aria-label="展开侧边栏"
-              title="展开侧边栏"
+              aria-label={t('automation.canvas.expandSidebar')}
+              title={t('automation.canvas.expandSidebar')}
               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
               className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
@@ -446,7 +474,7 @@ export const AutomationCanvas: React.FC = () => {
           ) : null}
 
           <h1 className="shrink-0 whitespace-nowrap text-[15px] font-medium text-foreground">
-            自动化
+            {t('automation.canvas.title')}
           </h1>
 
           {!unsupportedByOldDaemon ? (
@@ -463,21 +491,28 @@ export const AutomationCanvas: React.FC = () => {
                   )}
                 />
                 <span className={automationEnabled ? 'text-foreground/80' : 'text-amber'}>
-                  {automationEnabled ? '自动执行已开启' : '自动执行已暂停'}
+                  {automationEnabled
+                    ? t('automation.canvas.globalEnabled')
+                    : t('automation.canvas.globalPaused')}
                 </span>
               </span>
               <span aria-hidden="true" className="text-muted-foreground/45">
                 ·
               </span>
               <span className="shrink-0 font-mono text-[11.5px] tabular-nums">
-                运行中 {activeRunCount}/{maxConcurrentRuns}
+                {t('automation.canvas.activeRuns', {
+                  active: activeRunCount,
+                  max: maxConcurrentRuns,
+                })}
               </span>
               {webhookEnabled ? (
                 <>
                   <span aria-hidden="true" className="hidden text-muted-foreground/45 lg:inline">
                     ·
                   </span>
-                  <span className="hidden shrink-0 lg:inline">外部回调已启用</span>
+                  <span className="hidden shrink-0 lg:inline">
+                    {t('automation.canvas.webhookEnabled')}
+                  </span>
                 </>
               ) : null}
             </div>
@@ -490,8 +525,8 @@ export const AutomationCanvas: React.FC = () => {
         >
           <ContextualDeviceScopePill
             compact={isMobileViewport}
-            popoverTitle="当前管理自动化的设备"
-            switchToastPrefix="已切换自动化目标设备至"
+            popoverTitle={t('automation.canvas.devicePopoverTitle')}
+            switchToastPrefix={t('automation.canvas.deviceSwitchToastPrefix')}
           />
 
           <Button
@@ -500,8 +535,8 @@ export const AutomationCanvas: React.FC = () => {
             size="sm"
             data-slot="automation-refresh-btn"
             disabled={loading}
-            aria-label="刷新自动化计划"
-            title="刷新自动化计划"
+            aria-label={t('automation.canvas.refreshAria')}
+            title={t('automation.canvas.refreshAria')}
             onClick={() => void loadAutomations()}
             className="size-8 px-0 text-muted-foreground hover:text-foreground"
           >
@@ -521,7 +556,7 @@ export const AutomationCanvas: React.FC = () => {
             onClick={handleOpenCreate}
           >
             <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
-            <span>新建计划</span>
+            <span>{t('automation.canvas.createBtn')}</span>
           </Button>
 
           <WindowControls size="topbar" withDivider />
@@ -541,9 +576,11 @@ export const AutomationCanvas: React.FC = () => {
               aria-hidden="true"
             />
             <span className="text-muted-foreground">
-              当前为随应用启停模式，自动化任务可正常运行，但
-              <strong className="font-medium text-foreground">请保持桌面端处于开启状态</strong>
-              ；关闭桌面端后定时与触发监听将暂停。
+              {t('automation.canvas.ephemeralLead')}
+              <strong className="font-medium text-foreground">
+                {t('automation.canvas.ephemeralEmphasis')}
+              </strong>
+              {t('automation.canvas.ephemeralTail')}
             </span>
           </div>
           <Button
@@ -553,7 +590,7 @@ export const AutomationCanvas: React.FC = () => {
             className="h-6 px-2 text-[11.5px] text-foreground hover:bg-warning/15"
             onClick={() => openSettingsModal('devices')}
           >
-            切换为后台服务
+            {t('automation.canvas.switchToDaemon')}
           </Button>
         </div>
       ) : null}
@@ -572,10 +609,10 @@ export const AutomationCanvas: React.FC = () => {
               <ArrowUpCircle className="size-5" strokeWidth={1.75} />
             </span>
             <h2 className="mt-3 text-[15px] font-medium text-foreground">
-              当前连接的后台服务暂不支持自动化功能，请升级后台服务后使用
+              {t('automation.canvas.unsupportedTitle')}
             </h2>
             <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted-foreground">
-              自动化计划由后台服务持久调度与可靠记录。升级当前连接的后台服务或切换至新版设备后，即可创建与管理定时、分支及外部回调计划。
+              {t('automation.canvas.unsupportedDesc')}
             </p>
             <div className="mt-4">
               <Button
@@ -584,7 +621,7 @@ export const AutomationCanvas: React.FC = () => {
                 size="sm"
                 onClick={() => openSettingsModal('devices')}
               >
-                查看设备与版本
+                {t('automation.canvas.checkDevices')}
               </Button>
             </div>
           </section>
@@ -621,7 +658,7 @@ export const AutomationCanvas: React.FC = () => {
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2.5">
                           <h2 className="truncate text-[20px] font-medium tracking-[-0.02em] text-foreground">
-                            {selectedSchedule.title || '未命名计划'}
+                            {selectedSchedule.title || t('automation.canvas.untitledSchedule')}
                           </h2>
                           <span
                             className={cn(
@@ -640,7 +677,11 @@ export const AutomationCanvas: React.FC = () => {
                                   : 'bg-muted-foreground/50',
                               )}
                             />
-                            <span>{selectedSchedule.enabled ? '已启用' : '已暂停'}</span>
+                            <span>
+                              {selectedSchedule.enabled
+                                ? t('automation.canvas.statusEnabled')
+                                : t('automation.canvas.statusPaused')}
+                            </span>
                           </span>
                         </div>
 
@@ -661,7 +702,11 @@ export const AutomationCanvas: React.FC = () => {
                           <SettingsSwitch
                             checked={selectedSchedule.enabled}
                             disabled={mutating}
-                            ariaLabel={selectedSchedule.enabled ? '暂停此计划' : '启用此计划'}
+                            ariaLabel={
+                              selectedSchedule.enabled
+                                ? t('automation.canvas.pauseScheduleAria')
+                                : t('automation.canvas.enableScheduleAria')
+                            }
                             dataSlot="automation-toggle-btn"
                             onCheckedChange={() => void handleToggleEnabled(selectedSchedule)}
                           />
@@ -676,7 +721,7 @@ export const AutomationCanvas: React.FC = () => {
                           onClick={() => void handleRunNow(selectedSchedule)}
                         >
                           <Play className="size-3.5" strokeWidth={1.75} />
-                          <span>立即运行</span>
+                          <span>{t('automation.canvas.runNow')}</span>
                         </Button>
 
                         <Button
@@ -688,7 +733,7 @@ export const AutomationCanvas: React.FC = () => {
                           onClick={() => handleOpenEdit(selectedSchedule)}
                         >
                           <Pencil className="size-3.5" strokeWidth={1.75} />
-                          <span>编辑</span>
+                          <span>{t('automation.canvas.edit')}</span>
                         </Button>
 
                         <Button
@@ -697,8 +742,8 @@ export const AutomationCanvas: React.FC = () => {
                           size="sm"
                           data-slot="automation-delete-btn"
                           disabled={mutating}
-                          aria-label="删除计划"
-                          title="删除计划"
+                          aria-label={t('automation.canvas.deleteAria')}
+                          title={t('automation.canvas.deleteAria')}
                           onClick={() => setDeleteTarget(selectedSchedule)}
                           className="size-8 px-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                         >
@@ -709,11 +754,11 @@ export const AutomationCanvas: React.FC = () => {
 
                     <SegmentedControl
                       role="tablist"
-                      ariaLabel="切换配置详情与运行记录"
+                      ariaLabel={t('automation.canvas.detailTabsAria')}
                       dataSlot="automation-detail-tabs"
                       value={detailTab}
                       onChange={handleChangeTab}
-                      options={DETAIL_TAB_OPTIONS}
+                      options={detailTabOptions}
                     />
                   </header>
 
@@ -722,18 +767,24 @@ export const AutomationCanvas: React.FC = () => {
                     <div className="space-y-7">
                       {/* 1. 任务指令作为内容主角置于首位：素笺单层无框柔底 */}
                       <section className="space-y-2">
-                        <h3 className="text-[12px] font-medium text-muted-foreground">任务指令</h3>
+                        <h3 className="text-[12px] font-medium text-muted-foreground">
+                          {t('automation.canvas.instructionSection')}
+                        </h3>
                         <pre className="whitespace-pre-wrap break-words rounded-xl bg-muted/35 px-4 py-3.5 font-sans text-[13.5px] leading-[1.7] text-foreground select-text">
-                          {selectedSchedule.instructionText || '（未填写指令）'}
+                          {selectedSchedule.instructionText || t('automation.canvas.instructionEmpty')}
                         </pre>
                       </section>
 
                       {/* 2. 触发配置：纯净无边框双列键值流 */}
                       <section className="space-y-3">
-                        <h3 className="text-[12px] font-medium text-muted-foreground">触发配置</h3>
+                        <h3 className="text-[12px] font-medium text-muted-foreground">
+                          {t('automation.canvas.triggerSection')}
+                        </h3>
                         <div className="grid grid-cols-1 gap-x-8 gap-y-4 text-[13px] sm:grid-cols-2">
                           <div className="space-y-1">
-                            <div className="text-[11.5px] text-muted-foreground">触发方式</div>
+                            <div className="text-[11.5px] text-muted-foreground">
+                              {t('automation.canvas.triggerKindLabel')}
+                            </div>
                             <div className="text-foreground">
                               {TRIGGER_KIND_LABEL[selectedSchedule.triggerKind]}
                             </div>
@@ -742,14 +793,17 @@ export const AutomationCanvas: React.FC = () => {
                           {selectedSchedule.triggerKind === 'time' ? (
                             <>
                               <div className="space-y-1">
-                                <div className="text-[11.5px] text-muted-foreground">执行时区</div>
+                                <div className="text-[11.5px] text-muted-foreground">
+                                  {t('automation.canvas.timezoneLabel')}
+                                </div>
                                 <div className="text-foreground">
-                                  {selectedSchedule.timeRule?.timezone || '系统默认时区'}
+                                  {selectedSchedule.timeRule?.timezone ||
+                                    t('automation.canvas.timezoneDefault')}
                                 </div>
                               </div>
                               <div className="space-y-1.5 sm:col-span-2">
                                 <div className="text-[11.5px] text-muted-foreground">
-                                  即将运行时间
+                                  {t('automation.canvas.upcomingLabel')}
                                 </div>
                                 {selectedSchedule.upcomingUnixMs.length > 0 ? (
                                   <div className="flex flex-wrap gap-2">
@@ -767,7 +821,9 @@ export const AutomationCanvas: React.FC = () => {
                                   </div>
                                 ) : (
                                   <div className="text-[12.5px] text-muted-foreground">
-                                    {selectedSchedule.enabled ? '暂无待触发时间' : '计划已暂停'}
+                                    {selectedSchedule.enabled
+                                      ? t('automation.canvas.noUpcoming')
+                                      : t('automation.canvas.schedulePausedHint')}
                                   </div>
                                 )}
                               </div>
@@ -777,15 +833,20 @@ export const AutomationCanvas: React.FC = () => {
                           {selectedSchedule.triggerKind === 'git' ? (
                             <>
                               <div className="space-y-1">
-                                <div className="text-[11.5px] text-muted-foreground">监听仓库</div>
+                                <div className="text-[11.5px] text-muted-foreground">
+                                  {t('automation.canvas.repoLabel')}
+                                </div>
                                 <div className="text-foreground select-text">
-                                  {resolvedRepoLabel || '未指定'}
+                                  {resolvedRepoLabel || t('automation.canvas.unspecified')}
                                 </div>
                               </div>
                               <div className="space-y-1">
-                                <div className="text-[11.5px] text-muted-foreground">监听分支</div>
+                                <div className="text-[11.5px] text-muted-foreground">
+                                  {t('automation.canvas.branchLabel')}
+                                </div>
                                 <div className="font-mono text-foreground select-text">
-                                  {selectedSchedule.gitTrigger?.branch || '未指定'}
+                                  {selectedSchedule.gitTrigger?.branch ||
+                                    t('automation.canvas.unspecified')}
                                 </div>
                               </div>
                             </>
@@ -796,11 +857,16 @@ export const AutomationCanvas: React.FC = () => {
                               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/35 px-3.5 py-2.5">
                                 <div className="min-w-0">
                                   <div className="text-[11.5px] text-muted-foreground">
-                                    回调端点路径
-                                    {webhookListenAddr ? `（监听地址：${webhookListenAddr}）` : ''}
+                                    {t('automation.canvas.endpointPathLabel')}
+                                    {webhookListenAddr
+                                      ? t('automation.canvas.listenAddrSuffix', {
+                                          addr: webhookListenAddr,
+                                        })
+                                      : ''}
                                   </div>
                                   <code className="mt-0.5 block break-all font-mono text-[12px] text-foreground select-text">
-                                    {selectedSchedule.webhookTrigger?.endpointPath || '未生成'}
+                                    {selectedSchedule.webhookTrigger?.endpointPath ||
+                                      t('automation.canvas.notGenerated')}
                                   </code>
                                 </div>
                                 {selectedSchedule.webhookTrigger?.endpointPath ? (
@@ -819,7 +885,11 @@ export const AutomationCanvas: React.FC = () => {
                                     ) : (
                                       <Copy className="size-3.5" strokeWidth={1.75} />
                                     )}
-                                    <span>{copiedEndpoint ? '已复制' : '复制路径'}</span>
+                                    <span>
+                                      {copiedEndpoint
+                                        ? t('automation.canvas.copied')
+                                        : t('automation.canvas.copyPath')}
+                                    </span>
                                   </Button>
                                 ) : null}
                               </div>
@@ -827,12 +897,14 @@ export const AutomationCanvas: React.FC = () => {
                               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/35 px-3.5 py-2.5">
                                 <div>
                                   <div className="text-[11.5px] text-muted-foreground">
-                                    密钥状态（仅展示尾号，明文永不二次回显）
+                                    {t('automation.canvas.secretStatusLabel')}
                                   </div>
                                   <div className="mt-0.5 text-[12.5px] text-foreground">
                                     {selectedSchedule.webhookTrigger?.secretConfigured
-                                      ? `已签发 · 尾号 ****${selectedSchedule.webhookTrigger.secretHint}`
-                                      : '尚未配置密钥'}
+                                      ? t('automation.canvas.secretConfigured', {
+                                          hint: selectedSchedule.webhookTrigger.secretHint,
+                                        })
+                                      : t('automation.canvas.secretUnconfigured')}
                                   </div>
                                 </div>
                                 <Button
@@ -844,7 +916,7 @@ export const AutomationCanvas: React.FC = () => {
                                   onClick={() => void handleRotateSecret(selectedSchedule)}
                                 >
                                   <KeyRound className="size-3.5" strokeWidth={1.75} />
-                                  <span>轮换密钥</span>
+                                  <span>{t('automation.canvas.rotateSecret')}</span>
                                 </Button>
                               </div>
                             </div>
@@ -855,24 +927,28 @@ export const AutomationCanvas: React.FC = () => {
                       {/* 3. 对话与执行配置：纯净无边框双列键值流 */}
                       <section className="space-y-3">
                         <h3 className="text-[12px] font-medium text-muted-foreground">
-                          对话与执行配置
+                          {t('automation.canvas.executionSection')}
                         </h3>
                         <div className="grid grid-cols-1 gap-x-8 gap-y-4 text-[13px] sm:grid-cols-2">
                           <div className="space-y-1">
-                            <div className="text-[11.5px] text-muted-foreground">对话方式</div>
+                            <div className="text-[11.5px] text-muted-foreground">
+                              {t('automation.canvas.sessionModeLabel')}
+                            </div>
                             <div className="text-foreground">
                               {selectedSchedule.sessionMode === 'existing_session'
-                                ? '追加到已有对话（对话忙碌时自动跳过）'
-                                : '每次新建独立对话'}
+                                ? t('automation.canvas.sessionModeExisting')
+                                : t('automation.canvas.sessionModeNew')}
                             </div>
                           </div>
 
                           {selectedSchedule.sessionMode === 'existing_session' ? (
                             <div className="space-y-1">
-                              <div className="text-[11.5px] text-muted-foreground">目标对话</div>
+                              <div className="text-[11.5px] text-muted-foreground">
+                                {t('automation.canvas.targetSessionLabel')}
+                              </div>
                               <div className="flex items-center gap-2">
                                 <span className="truncate text-foreground">
-                                  {resolvedSessionTitle || '未指定'}
+                                  {resolvedSessionTitle || t('automation.canvas.unspecified')}
                                 </span>
                                 {selectedSchedule.targetSessionId ? (
                                   <button
@@ -882,7 +958,7 @@ export const AutomationCanvas: React.FC = () => {
                                     }
                                     className="shrink-0 text-[12px] text-primary hover:underline cursor-pointer"
                                   >
-                                    前往
+                                    {t('automation.canvas.goToSession')}
                                   </button>
                                 ) : null}
                               </div>
@@ -890,18 +966,21 @@ export const AutomationCanvas: React.FC = () => {
                           ) : null}
 
                           <div className="space-y-1">
-                            <div className="text-[11.5px] text-muted-foreground">工作目录</div>
+                            <div className="text-[11.5px] text-muted-foreground">
+                              {t('automation.canvas.workspaceLabel')}
+                            </div>
                             <div
                               title={selectedSchedule.workspaceRoot || undefined}
                               className="truncate text-foreground select-text"
                             >
-                              {selectedSchedule.workspaceRoot || '跟随节点默认'}
+                              {selectedSchedule.workspaceRoot ||
+                                t('automation.canvas.defaultEngine')}
                             </div>
                           </div>
 
                           <div className="space-y-1">
                             <div className="text-[11.5px] text-muted-foreground">
-                              执行引擎与模型
+                              {t('automation.canvas.engineAndModelLabel')}
                             </div>
                             <div className="text-foreground">
                               {resolvedEngineLabel}
@@ -910,16 +989,22 @@ export const AutomationCanvas: React.FC = () => {
                           </div>
 
                           <div className="space-y-1">
-                            <div className="text-[11.5px] text-muted-foreground">失败重试次数</div>
+                            <div className="text-[11.5px] text-muted-foreground">
+                              {t('automation.canvas.retriesLabel')}
+                            </div>
                             <div className="text-foreground">
                               {selectedSchedule.maxRetries > 0
-                                ? `最多重试 ${selectedSchedule.maxRetries} 次`
-                                : '不自动重试'}
+                                ? t('automation.canvas.retriesCount', {
+                                    count: selectedSchedule.maxRetries,
+                                  })
+                                : t('automation.canvas.retriesNone')}
                             </div>
                           </div>
 
                           <div className="space-y-1">
-                            <div className="text-[11.5px] text-muted-foreground">最近更新</div>
+                            <div className="text-[11.5px] text-muted-foreground">
+                              {t('automation.canvas.updatedAtLabel')}
+                            </div>
                             <div className="font-mono text-[12.5px] tabular-nums text-foreground">
                               {formatAutomationTimestamp(selectedSchedule.updatedUnixMs)}
                             </div>
@@ -954,15 +1039,15 @@ export const AutomationCanvas: React.FC = () => {
                   aria-hidden="true"
                 />
                 <h2 className="mt-3 text-[15px] font-medium text-foreground">
-                  选择或新建一条自动化计划
+                  {t('automation.canvas.emptyTitle')}
                 </h2>
                 <p className="mt-1 max-w-sm text-[12.5px] leading-relaxed text-muted-foreground">
-                  您可以按固定周期、定时规则、代码分支推送或外部回调触发助手自动完成日常巡检与协作任务。
+                  {t('automation.canvas.emptyDesc')}
                 </p>
                 <div className="mt-4">
                   <Button type="button" variant="default" size="sm" onClick={handleOpenCreate}>
                     <Plus className="size-3.5" strokeWidth={2} />
-                    <span>新建计划</span>
+                    <span>{t('automation.canvas.createBtn')}</span>
                   </Button>
                 </div>
               </div>
@@ -1001,14 +1086,18 @@ export const AutomationCanvas: React.FC = () => {
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(next) => !next && setDeleteTarget(null)}>
         <DialogContent className="max-w-sm gap-4 p-6 select-none">
           <div className="space-y-1.5 pr-6">
-            <DialogTitle className="text-[15.5px] font-medium">确认删除自动化计划</DialogTitle>
+            <DialogTitle className="text-[15.5px] font-medium">
+              {t('automation.canvas.deleteDialogTitle')}
+            </DialogTitle>
             <DialogDescription className="text-[12.5px] leading-relaxed text-muted-foreground">
-              删除「{deleteTarget?.title || '未命名计划'}」后，该计划将不再触发执行。已有对话内容不受影响。
+              {t('automation.canvas.deleteDialogDesc', {
+                title: deleteTarget?.title || t('automation.canvas.untitledSchedule'),
+              })}
             </DialogDescription>
           </div>
           <div className="flex items-center justify-end gap-2 pt-1">
             <Button type="button" variant="ghost" size="sm" onClick={() => setDeleteTarget(null)}>
-              取消
+              {t('automation.canvas.cancel')}
             </Button>
             <Button
               type="button"
@@ -1017,7 +1106,7 @@ export const AutomationCanvas: React.FC = () => {
               disabled={mutating}
               onClick={() => void handleConfirmDelete()}
             >
-              确认删除
+              {t('automation.canvas.confirmDelete')}
             </Button>
           </div>
         </DialogContent>

@@ -28,6 +28,7 @@ import {
   PopoverSectionLabel,
 } from '@/components/ui/headless-popover';
 import { formatContextBadgeText } from '@/features/composer/providerCatalog';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform';
 import { useUiStore } from '@/stores/ui.store';
@@ -84,6 +85,7 @@ export const ModelCatalogMatchPopover: React.FC<ModelCatalogMatchPopoverProps> =
   onRequestManualFill,
   onClearBinding,
 }) => {
+  const { t } = useAppTranslation('settings');
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [recommended, setRecommended] = React.useState<readonly ModelCatalogCandidate__Output[]>(
@@ -243,12 +245,12 @@ export const ModelCatalogMatchPopover: React.FC<ModelCatalogMatchPopoverProps> =
             </span>
             {candidate.reasoning ? (
               <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                推理
+                {t('components.modelCatalog.badgeReasoning')}
               </span>
             ) : null}
             {candidate.attachment ? (
               <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                视觉
+                {t('components.modelCatalog.badgeVision')}
               </span>
             ) : null}
           </div>
@@ -291,12 +293,18 @@ export const ModelCatalogMatchPopover: React.FC<ModelCatalogMatchPopoverProps> =
             value={query}
             onChange={setQuery}
             onKeyDown={handleSearchKeyDown}
-            placeholder="搜索标准模型或厂商…"
-            ariaLabel="搜索标准模型清单"
+            placeholder={t('components.modelCatalog.searchPlaceholder')}
+            ariaLabel={t('components.modelCatalog.searchAria')}
             inputDataSlot="model-catalog-search-input"
             trailingSlot={
               <span className="font-mono text-[10.5px] text-muted-foreground tabular">
-                {loading ? '检索中…' : unsupported ? '待升级' : !catalogReady ? '离线' : `${flatList.length}`}
+                {loading
+                  ? t('components.modelCatalog.statusSearching')
+                  : unsupported
+                    ? t('components.modelCatalog.statusUpgrade')
+                    : !catalogReady
+                      ? t('components.modelCatalog.statusOffline')
+                      : `${flatList.length}`}
               </span>
             }
           />
@@ -304,18 +312,18 @@ export const ModelCatalogMatchPopover: React.FC<ModelCatalogMatchPopoverProps> =
           <div className="max-h-[268px] space-y-0.5 overflow-y-auto pr-0.5">
             {unsupported ? (
               <PopoverEmptyState
-                title="当前服务版本暂不支持目录选配"
-                description="请升级后台服务，或直接手动填写该模型的上下文长度。"
+                title={t('components.modelCatalog.unsupportedTitle')}
+                description={t('components.modelCatalog.unsupportedDesc')}
               />
             ) : !catalogReady && flatList.length === 0 && !loading ? (
               <PopoverEmptyState
-                title="标准模型清单暂未就绪"
-                description="当前处于离线或尚未缓存标准目录，可直接手动填写该模型的上下文长度。"
+                title={t('components.modelCatalog.notReadyTitle')}
+                description={t('components.modelCatalog.notReadyDesc')}
               />
             ) : flatList.length === 0 && !loading ? (
               <PopoverEmptyState
-                title="未找到匹配的标准模型"
-                description="可缩短关键词重试，或直接手动填写上下文长度。"
+                title={t('components.modelCatalog.emptyTitle')}
+                description={t('components.modelCatalog.emptyDesc')}
               />
             ) : (
               <>
@@ -325,7 +333,7 @@ export const ModelCatalogMatchPopover: React.FC<ModelCatalogMatchPopoverProps> =
                       title={
                         <span className="inline-flex items-center gap-1">
                           <Sparkles className="size-3 text-primary" strokeWidth={1.8} />
-                          <span>推荐匹配</span>
+                          <span>{t('components.modelCatalog.recommendedSection')}</span>
                         </span>
                       }
                       trailing={<span className="truncate font-mono">{modelId}</span>}
@@ -336,7 +344,10 @@ export const ModelCatalogMatchPopover: React.FC<ModelCatalogMatchPopoverProps> =
 
                 {visibleRest.length > 0 ? (
                   <>
-                    <PopoverSectionLabel title="全部模型清单" trailing="回车确认" />
+                    <PopoverSectionLabel
+                      title={t('components.modelCatalog.allSection')}
+                      trailing={t('components.modelCatalog.pressEnter')}
+                    />
                     {visibleRest.map((c, idx) =>
                       renderCandidateRow(c, visibleRecommended.length + idx),
                     )}
@@ -352,13 +363,17 @@ export const ModelCatalogMatchPopover: React.FC<ModelCatalogMatchPopoverProps> =
                 <PopoverActionRow
                   data-slot="model-catalog-manual-fill-action"
                   icon={<Pencil className="size-3.5" strokeWidth={1.8} />}
-                  trailing={<span className="text-[11px] text-muted-foreground">快捷档位</span>}
+                  trailing={
+                    <span className="text-[11px] text-muted-foreground">
+                      {t('components.modelCatalog.manualFillHint')}
+                    </span>
+                  }
                   onClick={() => {
                     setOpen(false);
                     onRequestManualFill();
                   }}
                 >
-                  手动填写上下文长度
+                  {t('components.modelCatalog.manualFill')}
                 </PopoverActionRow>
               ) : null}
               {canClear && onClearBinding ? (
@@ -371,7 +386,7 @@ export const ModelCatalogMatchPopover: React.FC<ModelCatalogMatchPopoverProps> =
                     void onClearBinding();
                   }}
                 >
-                  清除关联，恢复自动识别
+                  {t('components.modelCatalog.clearBinding')}
                 </PopoverActionRow>
               ) : null}
             </div>

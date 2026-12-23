@@ -13,6 +13,7 @@ import {
   ControlStatusPill,
   type ControlStatusPillAction,
 } from '@/components/ui/ControlStatusPill';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 
 // ==============================
 // 导出 120 秒交还提醒横幅属性与组件
@@ -50,6 +51,7 @@ export const ComputerHandbackBanner: React.FC<ComputerHandbackBannerProps> = ({
   onConfirmHandback,
   onDismissHandback,
 }) => {
+  const { t } = useAppTranslation('composer');
   const [nowMs, setNowMs] = React.useState(() => Date.now());
 
   React.useEffect(() => {
@@ -65,13 +67,21 @@ export const ComputerHandbackBanner: React.FC<ComputerHandbackBannerProps> = ({
   const remainingSeconds = computeRemainingSeconds(hint, nowMs);
   const targetName = hint.windowTitle ? `${hint.appName} · ${hint.windowTitle}` : hint.appName;
   const statusText = hint.settling
-    ? `正在收尾上一步操作，暂不可交还 ·「${targetName}」· 剩余 ${remainingSeconds}/${HANDBACK_TOTAL_WINDOW_SECONDS} 秒`
-    : `已由你操作「${targetName}」· 完成后可交还并重新读取（剩余 ${remainingSeconds}/${HANDBACK_TOTAL_WINDOW_SECONDS} 秒）`;
+    ? t('computerRim.statusSettling', {
+        target: targetName,
+        remaining: remainingSeconds,
+        total: HANDBACK_TOTAL_WINDOW_SECONDS,
+      })
+    : t('computerRim.statusReady', {
+        target: targetName,
+        remaining: remainingSeconds,
+        total: HANDBACK_TOTAL_WINDOW_SECONDS,
+      });
 
   const actions: ControlStatusPillAction[] = [
     {
       id: 'confirm-handback',
-      label: '交还并重新读取',
+      label: t('computerRim.actionConfirmHandback'),
       icon: <Play className="size-3" strokeWidth={1.8} aria-hidden="true" />,
       variant: 'primary',
       disabled: hint.settling || submitting,
@@ -80,7 +90,7 @@ export const ComputerHandbackBanner: React.FC<ComputerHandbackBannerProps> = ({
     },
     {
       id: 'dismiss-handback',
-      label: '结束',
+      label: t('computerRim.actionDismiss'),
       icon: <X className="size-3" strokeWidth={1.8} aria-hidden="true" />,
       variant: 'default',
       disabled: submitting,

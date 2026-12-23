@@ -509,5 +509,5 @@ function waitForAnimationFrames(count: number): Promise<void> {
 }
 
 function reportBridgeError(error: unknown): void {
-  console.warn('浏览器预览视图同步失败', error);
+  console.warn('Failed to sync browser preview surface', error);
 }

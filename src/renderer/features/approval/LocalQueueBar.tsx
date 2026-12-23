@@ -24,6 +24,8 @@ import {
   type LocalQueueItem,
 } from './sessionQueue';
 import { DockedRim, QueueStackLayers } from '@/components/ui/docked-rim';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -126,17 +128,27 @@ export interface UseSessionLocalQueueResult {
 // 导出暂停文案格式化与跨会话落盘对账辅助
 // ==============================
 
+function tLocalQueue(key: string, options?: Record<string, unknown>): string {
+  return String(
+    rendererI18n.t(`approval.localQueue.${key}`, {
+      ns: 'chat',
+      lng: getActiveRendererLocale(),
+      ...(options ?? {}),
+    }),
+  );
+}
+
 /**
- * 将 {@link LocalQueuePausedReason} 映射为面向用户的中文安全提示文案。
+ * 将 {@link LocalQueuePausedReason} 映射为面向用户的安全提示文案。
  */
 export function formatLocalQueuePausedLabel(reason: LocalQueuePausedReason): string {
   switch (reason) {
     case 'restored_after_reload':
-      return '已暂停 · 点击恢复发送（上次会话恢复）';
+      return tLocalQueue('pausedRestored');
     case 'approval':
-      return '已暂停 · 待处理阻塞审批或问询';
+      return tLocalQueue('pausedApproval');
     case 'error':
-      return '已暂停 · 上轮执行中止或异常，请确认后恢复';
+      return tLocalQueue('pausedError');
   }
 }
 
@@ -577,6 +589,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
   bare = false,
   className,
 }: LocalQueueBarProps) {
+  const { t } = useAppTranslation('chat');
   const [expanded, setExpanded] = React.useState(defaultExpanded);
 
   React.useEffect(() => {
@@ -604,20 +617,20 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
           data-slot="local-queue-editing-badge"
           className="mr-1.5 rounded bg-primary/14 px-1 py-0.5 text-[10.5px] font-medium text-primary"
         >
-          编辑中
+          {t('approval.localQueue.editingBadge')}
         </span>
       ) : item.sending ? (
-        <span>发送中 · </span>
+        <span>{t('approval.localQueue.sendingPrefix')}</span>
       ) : item.insertNext ? (
         <span className="mr-1.5 rounded bg-primary/10 px-1 py-0.5 text-[10.5px] text-primary">
-          优先待发
+          {t('approval.localQueue.priorityBadge')}
         </span>
       ) : null}
       {item.attachments?.length ? (
-        <span title={item.attachments.map((file) => file.name).join('、')}>
+        <span title={item.attachments.map((file) => file.name).join(t('archive.listSeparator'))}>
           {item.attachments.every((file) => file.kind === 'ATTACHMENT_KIND_IMAGE')
-            ? `${item.attachments.length} 张图片`
-            : `${item.attachments.length} 个附件`} · {item.attachments[0].name} · 仅本窗口保留 · {' '}
+            ? t('approval.localQueue.imagesCount', { count: item.attachments.length })
+            : t('approval.localQueue.filesCount', { count: item.attachments.length })} · {item.attachments[0].name} · {t('approval.localQueue.windowOnlyNote')} · {' '}
         </span>
       ) : null}
       <span>{item.plainText || item.markup}</span>
@@ -633,8 +646,8 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
         <button
           type="button"
           data-slot="local-queue-cancel-edit"
-          aria-label={`取消编辑第 ${idx + 1} 条`}
-          title="取消编辑"
+          aria-label={t('approval.localQueue.cancelEditAria', { num: idx + 1 })}
+          title={t('approval.localQueue.cancelEditTitle')}
           onClick={() => onCancelEditItem?.(item.id)}
           className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
         >
@@ -647,8 +660,16 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
               type="button"
               disabled={sendNowDisabled}
               data-slot="local-queue-send-now"
-              aria-label={isTurnRunning ? `停止当前任务并发送第 ${idx + 1} 条` : `立即发送第 ${idx + 1} 条`}
-              title={isTurnRunning ? '停止当前任务并发送' : '立即发送'}
+              aria-label={
+                isTurnRunning
+                  ? t('approval.localQueue.stopAndSendAria', { num: idx + 1 })
+                  : t('approval.localQueue.sendNowAria', { num: idx + 1 })
+              }
+              title={
+                isTurnRunning
+                  ? t('approval.localQueue.stopAndSendTitle')
+                  : t('approval.localQueue.sendNowTitle')
+              }
               onClick={() => onSendNowItem(item.id)}
               className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-primary/14 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
             >
@@ -660,8 +681,8 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
             <button
               type="button"
               data-slot="local-queue-move-up"
-              aria-label={`上移第 ${idx + 1} 条`}
-              title="上移优先级"
+              aria-label={t('approval.localQueue.moveUpAria', { num: idx + 1 })}
+              title={t('approval.localQueue.moveUpTitle')}
               onClick={() => onMoveUpItem(item.id)}
               className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
@@ -673,8 +694,8 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
             <button
               type="button"
               data-slot="local-queue-edit"
-              aria-label={`编辑第 ${idx + 1} 条`}
-              title="回到输入框编辑（保留排队）"
+              aria-label={t('approval.localQueue.editAria', { num: idx + 1 })}
+              title={t('approval.localQueue.editTitle')}
               onClick={() => onEditItem(item)}
               className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
@@ -688,8 +709,8 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
         type="button"
         disabled={item.sending}
         data-slot="local-queue-remove"
-        aria-label={`撤回第 ${idx + 1} 条`}
-        title="撤回至输入框（取消排队）"
+        aria-label={t('approval.localQueue.removeAria', { num: idx + 1 })}
+        title={t('approval.localQueue.removeTitle')}
         onClick={() => onRemoveItem(item.id)}
         className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-40"
       >
@@ -723,7 +744,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
           <span className="truncate">
             {pausedReason
               ? formatLocalQueuePausedLabel(pausedReason)
-              : `本机待发暂存队列 · ${items.length} 条`}
+              : t('approval.localQueue.statusCount', { count: items.length })}
           </span>
         </span>
 
@@ -732,8 +753,8 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
             <button
               type="button"
               data-slot="local-queue-collapse-sheet"
-              aria-label="收起待发队列以查看对话"
-              title="收起队列"
+              aria-label={t('approval.localQueue.collapseSheetAria')}
+              title={t('approval.localQueue.collapseSheetTitle')}
               onClick={onCollapse}
               className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
             >
@@ -749,8 +770,8 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
             <button
               type="button"
               data-slot="local-queue-resume"
-              aria-label="恢复发送"
-              title="恢复发送"
+              aria-label={t('approval.localQueue.resumeTitle')}
+              title={t('approval.localQueue.resumeTitle')}
               onClick={onResume}
               className="flex size-6 cursor-pointer items-center justify-center rounded-md text-primary tx-fast hover:bg-primary/14"
             >
@@ -762,8 +783,8 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
             <button
               type="button"
               data-slot="local-queue-clear"
-              aria-label="清空本机待发队列"
-              title="清空本机待发队列"
+              aria-label={t('approval.localQueue.clearAllTitle')}
+              title={t('approval.localQueue.clearAllTitle')}
               onClick={onClearAll}
               className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-destructive/10 hover:text-destructive"
             >
@@ -776,8 +797,16 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
               type="button"
               data-slot={isStacked ? 'local-queue-expand' : 'local-queue-collapse'}
               aria-expanded={!isStacked}
-              aria-label={isStacked ? `展开全部 ${items.length} 条待发队列` : '收起待发队列为叠层'}
-              title={isStacked ? '展开全部队列' : '收起为叠层'}
+              aria-label={
+                isStacked
+                  ? t('approval.localQueue.expandAllAria', { count: items.length })
+                  : t('approval.localQueue.collapseStackAria')
+              }
+              title={
+                isStacked
+                  ? t('approval.localQueue.expandAllTitle')
+                  : t('approval.localQueue.collapseStackTitle')
+              }
               onClick={() => setExpanded((prev) => !prev)}
               className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
@@ -800,8 +829,8 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
             tabIndex={0}
             data-slot="local-queue-stack-toggle"
             aria-expanded={false}
-            aria-label={`展开待发队列（共 ${items.length} 条）`}
-            title={`点击展开全部 ${items.length} 条待发消息`}
+            aria-label={t('approval.localQueue.stackToggleAria', { count: items.length })}
+            title={t('approval.localQueue.stackToggleTitle', { count: items.length })}
             onClick={() => setExpanded(true)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' || event.key === ' ') {
@@ -859,12 +888,14 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
     </>
   );
 
+  const queueRegionAria = t('approval.localQueue.regionAria');
+
   if (variant === 'rim') {
     if (bare) {
       return (
         <div
           role="region"
-          aria-label="本机待发暂存队列"
+          aria-label={queueRegionAria}
           data-slot="local-queue-bar"
           data-stacked={isStacked ? 'true' : 'false'}
           data-paused={isPaused ? 'true' : 'false'}
@@ -878,7 +909,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
     return (
       <DockedRim
         role="region"
-        aria-label="本机待发暂存队列"
+        aria-label={queueRegionAria}
         data-slot="local-queue-bar"
         data-stacked={isStacked ? 'true' : 'false'}
         data-paused={isPaused ? 'true' : 'false'}
@@ -894,7 +925,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
   return (
     <div
       role="region"
-      aria-label="本机待发暂存队列"
+      aria-label={queueRegionAria}
       data-slot="local-queue-bar"
       data-stacked={isStacked ? 'true' : 'false'}
       data-paused={isPaused ? 'true' : 'false'}

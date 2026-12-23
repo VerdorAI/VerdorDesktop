@@ -17,6 +17,7 @@ import {
   PopoverSectionLabel,
 } from '@/components/ui/headless-popover';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { useSettingsInnerEscape } from '../SettingsModal';
@@ -100,17 +101,20 @@ export const SettingsSelect: React.FC<SettingsSelectProps> = ({
   options,
   groups,
   emptyOption,
-  placeholder = '请选择…',
+  placeholder,
   ariaLabel,
   id,
   disabled = false,
   align = 'end',
   searchable,
-  searchPlaceholder = '搜索选项…',
+  searchPlaceholder,
   dataSlot,
   className,
   contentClassName,
 }) => {
+  const { t } = useAppTranslation('settings');
+  const resolvedPlaceholder = placeholder ?? t('components.select.placeholder');
+  const resolvedSearchPlaceholder = searchPlaceholder ?? t('components.select.searchPlaceholder');
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [activeIndex, setActiveIndex] = React.useState(-1);
@@ -380,7 +384,7 @@ export const SettingsSelect: React.FC<SettingsSelectProps> = ({
             <span className="flex shrink-0 items-center">{selectedOption.icon}</span>
           ) : null}
           <span className={cn('truncate text-left', !selectedOption && 'text-muted-foreground font-normal')}>
-            {selectedOption ? selectedOption.label : placeholder}
+            {selectedOption ? selectedOption.label : resolvedPlaceholder}
           </span>
         </span>
         <ChevronDown
@@ -407,8 +411,8 @@ export const SettingsSelect: React.FC<SettingsSelectProps> = ({
           <PopoverSearchRow
             value={query}
             onChange={setQuery}
-            placeholder={searchPlaceholder}
-            ariaLabel={`筛选${ariaLabel}`}
+            placeholder={resolvedSearchPlaceholder}
+            ariaLabel={t('components.select.filterAria', { label: ariaLabel })}
             inputRef={searchInputRef}
             onKeyDown={handleListKeyDown}
             className="mb-1"
@@ -422,7 +426,10 @@ export const SettingsSelect: React.FC<SettingsSelectProps> = ({
           className="max-h-[280px] space-y-0.5 overflow-y-auto"
         >
           {navigableOptions.length === 0 ? (
-            <PopoverEmptyState title="没有匹配选项" description="换个关键词试试" />
+            <PopoverEmptyState
+              title={t('components.select.emptyTitle')}
+              description={t('components.select.emptyDescription')}
+            />
           ) : (
             <>
               {filteredEmptyOption ? renderOptionRow(filteredEmptyOption) : null}

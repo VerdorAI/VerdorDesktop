@@ -23,6 +23,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { REMOTE_INPUT_CLASS } from './remoteNodeConfig';
 
@@ -81,6 +82,7 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
   onConfirmConnect,
   onDismiss,
 }) => {
+  const { t } = useAppTranslation('nav');
   const [nodeLabel, setNodeLabel] = React.useState('');
 
   React.useEffect(() => {
@@ -105,19 +107,19 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
     event.kind === 'hub_pair'
       ? {
           icon: <KeyRound className="size-4 text-primary" strokeWidth={1.75} />,
-          title: '接入 VerdorHub 节点',
-          description: '是否将本机接入以下 VerdorHub 服务？请先核对服务地址是否可信。',
+          title: t('connection.deepLink.hubPairTitle'),
+          description: t('connection.deepLink.hubPairDesc'),
         }
       : event.kind === 'hub_login'
         ? {
             icon: <ExternalLink className="size-4 text-primary" strokeWidth={1.75} />,
-            title: '前往 VerdorHub 登录',
-            description: '外部链接请求登录以下 VerdorHub 服务，请确认服务地址后再继续。',
+            title: t('connection.deepLink.hubLoginTitle'),
+            description: t('connection.deepLink.hubLoginDesc'),
           }
         : {
             icon: <Globe className="size-4 text-primary" strokeWidth={1.75} />,
-            title: '连接远端设备',
-            description: '外部链接请求填入以下远端设备信息，确认后将前往设备页供您核对并连接。',
+            title: t('connection.deepLink.connectTitle'),
+            description: t('connection.deepLink.connectDesc'),
           };
 
   return (
@@ -147,7 +149,9 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
             <>
               <div className="space-y-2.5 rounded-xl border border-border bg-muted/45 p-3.5 text-[12.5px]">
                 <div className="space-y-1">
-                  <div className="text-[11.5px] text-muted-foreground">目标服务地址</div>
+                  <div className="text-[11.5px] text-muted-foreground">
+                    {t('connection.deepLink.targetServiceUrl')}
+                  </div>
                   <code
                     data-slot="deep-link-hub-url"
                     className="block select-text break-all rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[12px] text-foreground"
@@ -156,7 +160,9 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
                   </code>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                  <span className="text-[11.5px] text-muted-foreground">一次性配对码前缀</span>
+                  <span className="text-[11.5px] text-muted-foreground">
+                    {t('connection.deepLink.oneTimeCodePrefix')}
+                  </span>
                   <code
                     data-slot="deep-link-code-prefix"
                     className="select-text rounded-md border border-border bg-background px-2 py-0.5 font-mono text-[11.5px] text-foreground"
@@ -171,7 +177,7 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
                   htmlFor="deep-link-node-label"
                   className="text-[12px] text-muted-foreground"
                 >
-                  本机节点名称（可选）
+                  {t('connection.deepLink.localNodeNameLabel')}
                 </label>
                 <input
                   id="deep-link-node-label"
@@ -180,7 +186,7 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
                   value={nodeLabel}
                   disabled={submitting || pairConsumed}
                   onChange={(e) => setNodeLabel(e.target.value)}
-                  placeholder="留空则默认使用当前设备主机名"
+                  placeholder={t('connection.deepLink.localNodeNamePlaceholder')}
                   className={cn(REMOTE_INPUT_CLASS, 'select-text')}
                 />
               </div>
@@ -191,15 +197,15 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
                   className="flex items-start gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2.5 text-[12px] leading-relaxed text-muted-foreground"
                 >
                   <AlertTriangle className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.75} />
-                  <span>
-                    当前未检测到运行中的本机后台服务。若仅需在本机远程控制其他设备，可选择下方「改用账号登录」。
-                  </span>
+                  <span>{t('connection.deepLink.noLocalDaemonHint')}</span>
                 </div>
               ) : null}
             </>
           ) : event.kind === 'hub_login' ? (
             <div className="space-y-2 rounded-xl border border-border bg-muted/45 p-3.5 text-[12.5px]">
-              <div className="text-[11.5px] text-muted-foreground">目标 VerdorHub 地址</div>
+              <div className="text-[11.5px] text-muted-foreground">
+                {t('connection.deepLink.targetHubUrl')}
+              </div>
               <code
                 data-slot="deep-link-hub-url"
                 className="block select-text break-all rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[12px] text-foreground"
@@ -207,26 +213,34 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
                 {event.hubUrl}
               </code>
               <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                确认后将前往「设备与连接」页面并为您预填该服务地址，随后由您手动发起账号登录。
+                {t('connection.deepLink.hubLoginNote')}
               </p>
             </div>
           ) : (
             <div className="space-y-2.5 rounded-xl border border-border bg-muted/45 p-3.5 text-[12.5px]">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11.5px] text-muted-foreground">连接方式</span>
+                <span className="text-[11.5px] text-muted-foreground">
+                  {t('connection.deepLink.connectionMode')}
+                </span>
                 <span className="font-medium text-foreground">
-                  {event.mode === 'hub' ? 'VerdorHub 接入' : '远端直连'}
+                  {event.mode === 'hub'
+                    ? t('connection.deepLink.modeHub')
+                    : t('connection.deepLink.modeDirect')}
                 </span>
               </div>
               {event.label ? (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11.5px] text-muted-foreground">设备备注</span>
+                  <span className="text-[11.5px] text-muted-foreground">
+                    {t('connection.deepLink.deviceNote')}
+                  </span>
                   <span className="truncate font-medium text-foreground">{event.label}</span>
                 </div>
               ) : null}
               {event.endpoint ? (
                 <div className="space-y-1">
-                  <div className="text-[11.5px] text-muted-foreground">目标地址</div>
+                  <div className="text-[11.5px] text-muted-foreground">
+                    {t('connection.deepLink.targetAddress')}
+                  </div>
                   <code
                     data-slot="deep-link-connect-endpoint"
                     className="block select-text break-all rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[12px] text-foreground"
@@ -239,7 +253,7 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
                 <div className="space-y-1">
                   <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
                     <ShieldCheck className="size-3.5 text-primary" strokeWidth={1.75} />
-                    <span>附带证书指纹（仅预填，需您核对后连接）</span>
+                    <span>{t('connection.deepLink.attachedFingerprint')}</span>
                   </div>
                   <code
                     data-slot="deep-link-connect-fingerprint"
@@ -272,7 +286,7 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
             disabled={submitting}
             onClick={() => onDismiss(event.requestId)}
           >
-            {pairConsumed ? '关闭' : '取消'}
+            {pairConsumed ? t('connection.deepLink.close') : t('connection.deepLink.cancel')}
           </Button>
 
           {event.kind === 'hub_pair' ? (
@@ -286,7 +300,7 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
                   disabled={submitting}
                   onClick={() => onSwitchHubPairToLogin(event.requestId, event.hubUrl)}
                 >
-                  改用账号登录
+                  {t('connection.deepLink.switchToAccountLogin')}
                 </Button>
               ) : null}
               {!pairConsumed ? (
@@ -295,12 +309,12 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
                   size="sm"
                   data-slot="deep-link-confirm-btn"
                   loading={submitting}
-                  loadingText="正在接入…"
+                  loadingText={t('connection.deepLink.connecting')}
                   onClick={() =>
                     onConfirmHubPair(event.requestId, nodeLabel.trim() || undefined)
                   }
                 >
-                  确认接入
+                  {t('connection.deepLink.confirmPair')}
                 </AsyncActionButton>
               ) : null}
             </>
@@ -312,7 +326,7 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
               data-slot="deep-link-confirm-btn"
               onClick={() => onConfirmHubLogin(event.requestId, event.hubUrl)}
             >
-              前往登录
+              {t('connection.deepLink.goToLogin')}
             </Button>
           ) : (
             <Button
@@ -322,7 +336,7 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
               data-slot="deep-link-confirm-btn"
               onClick={() => onConfirmConnect(event)}
             >
-              前往核对连接
+              {t('connection.deepLink.goToVerifyAndConnect')}
             </Button>
           )}
         </DialogFooter>

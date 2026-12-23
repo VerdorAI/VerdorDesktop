@@ -9,6 +9,7 @@
 import * as React from 'react';
 import type { Editor } from '@tiptap/core';
 import { Bold, Code, Heading2, Italic, Link2, MessageSquarePlus } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 export interface SelectionToolbarCoords {
@@ -30,6 +31,7 @@ export function SelectionBubbleToolbar({
   onComment,
   onDismiss,
 }: SelectionBubbleToolbarProps) {
+  const { t } = useAppTranslation('rightSide');
   const [linkMode, setLinkMode] = React.useState(false);
   const [linkUrl, setLinkUrl] = React.useState('');
 
@@ -65,7 +67,7 @@ export function SelectionBubbleToolbar({
     <div
       data-slot="markdown-selection-toolbar"
       role="toolbar"
-      aria-label="文本格式与评论"
+      aria-label={t('markdownEditor.selectionToolbarAria')}
       style={{ top: Math.max(8, coords.top - 42), left: Math.max(8, coords.left) }}
       onMouseDown={(e) => {
         if (!linkMode) e.preventDefault();
@@ -91,21 +93,21 @@ export function SelectionBubbleToolbar({
                 setLinkMode(false);
               }
             }}
-            placeholder="输入链接地址 https://…"
+            placeholder={t('markdownEditor.linkUrlPlaceholder')}
             className="h-6 w-48 rounded border border-border bg-background px-2 text-xs text-foreground outline-none select-text focus:border-primary"
           />
           <button
             type="submit"
             className="h-6 rounded bg-primary px-2 text-[11px] font-medium text-primary-foreground cursor-pointer hover:opacity-90"
           >
-            确定
+            {t('markdownEditor.confirm')}
           </button>
         </form>
       ) : (
         <>
           <button
             type="button"
-            title="切换标题"
+            title={t('markdownEditor.toggleHeadingTitle')}
             className={btnCls(editor.isActive('heading'))}
             onClick={() => {
               if (editor.isActive('heading', { level: 2 })) {
@@ -118,42 +120,42 @@ export function SelectionBubbleToolbar({
             }}
           >
             <Heading2 className="size-3.5" strokeWidth={1.75} />
-            <span>标题</span>
+            <span>{t('markdownEditor.heading')}</span>
           </button>
 
           <button
             type="button"
-            title="加粗"
+            title={t('markdownEditor.bold')}
             className={btnCls(editor.isActive('bold'))}
             onClick={() => editor.chain().focus().toggleBold().run()}
           >
             <Bold className="size-3.5" strokeWidth={1.75} />
-            <span>加粗</span>
+            <span>{t('markdownEditor.bold')}</span>
           </button>
 
           <button
             type="button"
-            title="斜体"
+            title={t('markdownEditor.italic')}
             className={btnCls(editor.isActive('italic'))}
             onClick={() => editor.chain().focus().toggleItalic().run()}
           >
             <Italic className="size-3.5" strokeWidth={1.75} />
-            <span>斜体</span>
+            <span>{t('markdownEditor.italic')}</span>
           </button>
 
           <button
             type="button"
-            title="行内代码"
+            title={t('markdownEditor.inlineCode')}
             className={btnCls(editor.isActive('code'))}
             onClick={() => editor.chain().focus().toggleCode().run()}
           >
             <Code className="size-3.5" strokeWidth={1.75} />
-            <span>行内代码</span>
+            <span>{t('markdownEditor.inlineCode')}</span>
           </button>
 
           <button
             type="button"
-            title="链接"
+            title={t('markdownEditor.link')}
             className={btnCls(editor.isActive('link'))}
             onClick={() => {
               const currentHref = String(editor.getAttributes('link')?.href ?? '');
@@ -162,7 +164,7 @@ export function SelectionBubbleToolbar({
             }}
           >
             <Link2 className="size-3.5" strokeWidth={1.75} />
-            <span>链接</span>
+            <span>{t('markdownEditor.link')}</span>
           </button>
 
           <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
@@ -170,7 +172,7 @@ export function SelectionBubbleToolbar({
           <button
             type="button"
             data-slot="markdown-selection-comment-btn"
-            title="对所选内容添加审阅评论"
+            title={t('markdownEditor.commentSelectionTitle')}
             className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:bg-[var(--verdor-lapis)]/12"
             onClick={() => {
               onComment(coords.selectedText);
@@ -178,7 +180,7 @@ export function SelectionBubbleToolbar({
             }}
           >
             <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
-            <span>评论</span>
+            <span>{t('markdownEditor.comment')}</span>
           </button>
         </>
       )}

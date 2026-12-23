@@ -3,6 +3,7 @@ import { ArrowLeft, MoreHorizontal, Sparkles } from 'lucide-react';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
 import { DockedRim } from '@/components/ui/docked-rim';
 import { CorridorColumn } from '@/app/layout/CorridorMotion';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { SubSessionApprovalRedirectRimContent } from './ComposerRimContents';
 
@@ -46,6 +47,7 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
   onTakeover,
   className,
 }) => {
+  const { t } = useAppTranslation('chat');
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [submittingMode, setSubmittingMode] = React.useState<'pause' | 'interrupt' | null>(null);
@@ -73,17 +75,17 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
         setConfirmOpen(false);
         setMenuOpen(false);
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : '临时介入失败，请稍后重试');
+        setErrorMsg(err instanceof Error ? err.message : t('subsession.takeoverFailed'));
       } finally {
         setSubmittingMode(null);
       }
     },
-    [onTakeover, submittingMode],
+    [onTakeover, submittingMode, t],
   );
 
   const statusText = isTurnRunning
-    ? '由主对话自动推进中'
-    : '本阶段已完成，等待主对话汇总';
+    ? t('subsession.managedRunning')
+    : t('subsession.managedWaiting');
 
   return (
     <div
@@ -112,12 +114,12 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
         {confirmOpen ? (
           <div
             role="region"
-            aria-label="临时介入确认"
+            aria-label={t('subsession.takeoverConfirmAria')}
             data-slot="subsession-takeover-confirm"
             className="rounded-xl border border-amber/35 bg-card/98 px-3.5 py-3 text-[12px] shadow-xs"
           >
             <p className="leading-relaxed text-foreground">
-              介入期间将暂停主对话自动跟进；如需调整整体方向，建议返回主对话说明。
+              {t('subsession.takeoverConfirmDesc')}
             </p>
             {errorMsg ? (
               <p className="mt-1.5 text-[11.5px] text-destructive" role="alert">
@@ -133,7 +135,7 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
                   className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast hover:bg-primary/90"
                 >
                   <ArrowLeft className="size-3.5" strokeWidth={1.8} />
-                  <span>返回主对话</span>
+                  <span>{t('subsession.returnToMain')}</span>
                 </button>
               ) : null}
               <AsyncActionButton
@@ -145,7 +147,7 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
                 onClick={() => handleConfirmTakeover(false)}
                 className="h-7 px-2.5 text-[11.5px]"
               >
-                {isTurnRunning ? '暂停跟进并介入' : '确认临时介入'}
+                {isTurnRunning ? t('subsession.pauseAndTakeover') : t('subsession.confirmTakeover')}
               </AsyncActionButton>
               {isTurnRunning ? (
                 <AsyncActionButton
@@ -157,7 +159,7 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
                   onClick={() => handleConfirmTakeover(true)}
                   className="h-7 border-amber/40 px-2.5 text-[11.5px] text-amber hover:bg-amber/10"
                 >
-                  中断当前回复并介入
+                  {t('subsession.interruptAndTakeover')}
                 </AsyncActionButton>
               ) : null}
               <button
@@ -170,7 +172,7 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
                 }}
                 className="ml-auto inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:opacity-55"
               >
-                取消
+                {t('subsession.cancel')}
               </button>
             </div>
           </div>
@@ -208,7 +210,7 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
                 className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground tx-fast hover:bg-primary/90"
               >
                 <ArrowLeft className="size-3.5" strokeWidth={1.85} />
-                <span>返回主对话</span>
+                <span>{t('subsession.returnToMain')}</span>
               </button>
             ) : null}
 
@@ -216,7 +218,7 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
               <button
                 type="button"
                 data-slot="subsession-more-menu-btn"
-                aria-label="更多操作"
+                aria-label={t('subsession.moreActionsAria')}
                 aria-expanded={menuOpen}
                 onClick={() => setMenuOpen((prev) => !prev)}
                 className="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-transparent text-muted-foreground tx-fast hover:border-border hover:bg-accent/60 hover:text-foreground"
@@ -240,7 +242,7 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
                     }}
                     className="flex w-full cursor-pointer items-center rounded-md px-2.5 py-1.5 text-left text-[12px] text-foreground tx-fast hover:bg-accent"
                   >
-                    临时介入…
+                    {t('subsession.takeoverMenuItem')}
                   </button>
                 </div>
               ) : null}

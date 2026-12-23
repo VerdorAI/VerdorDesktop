@@ -3,6 +3,12 @@ import type {
   RemoteNodeProfile,
   RemoteTransportKind,
 } from '@shared/types/index';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+
+function translateNav(key: string): string {
+  const result = rendererI18n.t(key, { ns: 'nav', lng: getActiveRendererLocale() });
+  return typeof result === 'string' ? result : String(result);
+}
 
 // ==============================
 // 导出传输类型、常量与表单构建辅助
@@ -17,10 +23,18 @@ export type DirectRemoteTab = 'connect_https' | 'direct_tcp' | 'ssh_tunnel';
  * @internal
  */
 export const TRANSPORT_LABEL: Record<RemoteTransportKind, string> = {
-  connect_https: 'HTTPS 直连',    // 标准 HTTPS 协议，浏览器与桌面端通用
-  direct_tcp: 'TLS 直连',         // 强制 SHA-256 证书指纹校验的直连 TLS 通道
-  ssh_tunnel: 'SSH 连接',         // 基于本机 SSH 进程转发远端连接（仅桌面端）
-  hub_zk_relay: '中继加密连接',   // 经由 VerdorHub 盲转发的端到端加密中继
+  get connect_https() {
+    return translateNav('connection.transport.connect_https');
+  },
+  get direct_tcp() {
+    return translateNav('connection.transport.direct_tcp');
+  },
+  get ssh_tunnel() {
+    return translateNav('connection.transport.ssh_tunnel');
+  },
+  get hub_zk_relay() {
+    return translateNav('connection.transport.hub_zk_relay');
+  },
 };
 
 /**
@@ -135,13 +149,13 @@ export function buildRemoteConnectionConfig(
     if (!baseUrl) {
       return {
         ok: false,
-        error: '请填写 HTTPS 服务器地址（例如 https://server.example.com:7443）',
+        error: translateNav('connection.remote.validation.httpsAddressRequired'),
       };
     }
     if (!token) {
       return {
         ok: false,
-        error: '请填写访问 Token（仅当前会话有效，不会保存在本地）',
+        error: translateNav('connection.remote.validation.tokenRequiredMemoryOnly'),
       };
     }
     return {
@@ -169,11 +183,15 @@ export function buildRemoteConnectionConfig(
     const addr = address.trim();
     const sha = certSha256.trim();
     const token = bearerToken.trim();
-    if (!addr) return { ok: false, error: '请填写 TLS 直连地址（host:port）' };
-    if (!sha) {
-      return { ok: false, error: '请填写服务端 TLS 证书 SHA-256 指纹' };
+    if (!addr) {
+      return { ok: false, error: translateNav('connection.remote.validation.tlsAddressRequired') };
     }
-    if (!token) return { ok: false, error: '请填写访问 Token' };
+    if (!sha) {
+      return { ok: false, error: translateNav('connection.remote.validation.certSha256Required') };
+    }
+    if (!token) {
+      return { ok: false, error: translateNav('connection.remote.validation.tokenRequired') };
+    }
     return {
       ok: true,
       config: {
@@ -202,11 +220,15 @@ export function buildRemoteConnectionConfig(
   // ssh_tunnel 传输协议校验与载荷构建
   const target = sshTarget.trim();
   const sock = remoteSocketPath.trim();
-  if (!target) return { ok: false, error: '请填写 SSH 目标（例如 dev@my-server）' };
-  if (!sock) return { ok: false, error: '请填写远端服务套接字路径' };
+  if (!target) {
+    return { ok: false, error: translateNav('connection.remote.validation.sshTargetRequired') };
+  }
+  if (!sock) {
+    return { ok: false, error: translateNav('connection.remote.validation.remoteSocketRequired') };
+  }
   const parsedPort = sshPort.trim() ? Number.parseInt(sshPort.trim(), 10) : undefined;
   if (sshPort.trim() && (!parsedPort || parsedPort <= 0 || parsedPort > 65535)) {
-    return { ok: false, error: 'SSH 端口必须是 1–65535 之间的有效整数' };
+    return { ok: false, error: translateNav('connection.remote.validation.sshPortRange') };
   }
   return {
     ok: true,
@@ -258,7 +280,10 @@ export function buildProfileOnlyPayload(
   // 当仅存储连接地址与指纹档案时，允许未填瞬态 Bearer Token。
   if (transport !== 'ssh_tunnel' && values.address.trim()) {
     if (transport === 'direct_tcp' && !values.certSha256.trim()) {
-      return { ok: false, error: 'TLS 直连配置必须包含 SHA-256 证书指纹' };
+      return {
+        ok: false,
+        error: translateNav('connection.remote.validation.tlsProfileShaRequired'),
+      };
     }
     return {
       ok: true,
@@ -273,5 +298,5 @@ export function buildProfileOnlyPayload(
     };
   }
 
-  return { ok: false, error: built.error || '请检查表单输入' };
+  return { ok: false, error: built.error || translateNav('connection.remote.validation.checkForm') };
 }

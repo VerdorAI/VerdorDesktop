@@ -9,11 +9,12 @@
 import * as React from 'react';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import katex from 'katex';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
-function renderKatexHtml(latex: string, displayMode: boolean): string {
+function renderKatexHtml(latex: string, displayMode: boolean, fallbackLabel: string): string {
   try {
-    return katex.renderToString(latex || '\\text{公式}', {
+    return katex.renderToString(latex || `\\text{${fallbackLabel}}`, {
       displayMode,
       throwOnError: false,
       strict: false,
@@ -24,6 +25,7 @@ function renderKatexHtml(latex: string, displayMode: boolean): string {
 }
 
 export function MathBlockView({ node, updateAttributes, selected }: NodeViewProps) {
+  const { t } = useAppTranslation('rightSide');
   const latex = typeof node.attrs.latex === 'string' ? node.attrs.latex : '';
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(latex);
@@ -32,7 +34,11 @@ export function MathBlockView({ node, updateAttributes, selected }: NodeViewProp
     setDraft(latex);
   }, [latex]);
 
-  const html = React.useMemo(() => renderKatexHtml(draft, true), [draft]);
+  const fallbackLabel = t('markdownEditor.math.emptyFallback');
+  const html = React.useMemo(
+    () => renderKatexHtml(draft, true, fallbackLabel),
+    [draft, fallbackLabel],
+  );
 
   const commit = React.useCallback(() => {
     setEditing(false);
@@ -65,7 +71,7 @@ export function MathBlockView({ node, updateAttributes, selected }: NodeViewProp
                 commit();
               }
             }}
-            placeholder="输入 LaTeX 公式…"
+            placeholder={t('markdownEditor.math.placeholder')}
             className="w-full resize-none rounded-md border border-border bg-background px-2.5 py-2 font-mono text-[length:var(--code-font-size)] text-foreground outline-none select-text focus:border-primary"
           />
           <div
@@ -85,7 +91,7 @@ export function MathBlockView({ node, updateAttributes, selected }: NodeViewProp
               setEditing(true);
             }
           }}
-          title="点击编辑公式"
+          title={t('markdownEditor.math.clickToEditBlock')}
           className="cursor-pointer overflow-x-auto text-center select-none"
           dangerouslySetInnerHTML={{ __html: html }}
         />
@@ -95,6 +101,7 @@ export function MathBlockView({ node, updateAttributes, selected }: NodeViewProp
 }
 
 export function InlineMathView({ node, updateAttributes, selected }: NodeViewProps) {
+  const { t } = useAppTranslation('rightSide');
   const latex = typeof node.attrs.latex === 'string' ? node.attrs.latex : '';
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(latex);
@@ -103,7 +110,11 @@ export function InlineMathView({ node, updateAttributes, selected }: NodeViewPro
     setDraft(latex);
   }, [latex]);
 
-  const html = React.useMemo(() => renderKatexHtml(draft, false), [draft]);
+  const fallbackLabel = t('markdownEditor.math.emptyFallback');
+  const html = React.useMemo(
+    () => renderKatexHtml(draft, false, fallbackLabel),
+    [draft, fallbackLabel],
+  );
 
   const commit = React.useCallback(() => {
     setEditing(false);
@@ -142,7 +153,7 @@ export function InlineMathView({ node, updateAttributes, selected }: NodeViewPro
               setEditing(true);
             }
           }}
-          title="点击编辑行内公式"
+          title={t('markdownEditor.math.clickToEditInline')}
           className={cn(
             'cursor-pointer rounded px-0.5 hover:bg-muted/60',
             selected && 'bg-primary/15',

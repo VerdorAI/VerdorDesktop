@@ -12,6 +12,8 @@
  */
 
 import * as React from 'react';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import {
@@ -101,28 +103,37 @@ function normalizeTagSuggestionAction(rawAction?: string | null): 'add' | 'remov
   return null;
 }
 
-function formatSessionAssistError(error: unknown, kind: 'title' | 'tag'): string {
+function formatSessionAssistError(
+  error: unknown,
+  kind: 'title' | 'tag',
+  t: (key: string) => string,
+): string {
   if (isMetadataRpcUnimplemented(error)) {
     return kind === 'title'
-      ? '当前服务版本暂不支持重新生成标题，请更新后重试'
-      : '当前服务版本暂不支持智能建议标签，请更新后重试';
+      ? t('sidebar.editModal.assistError.titleUnimplemented')
+      : t('sidebar.editModal.assistError.tagUnimplemented');
   }
   const raw = error instanceof Error ? error.message : String(error ?? '');
   if (/no visible conversation turns/i.test(raw)) {
     return kind === 'title'
-      ? '当前对话尚无可见消息，发送消息后可生成标题'
-      : '当前对话尚无可见消息，发送消息后可建议标签';
+      ? t('sidebar.editModal.assistError.titleNoTurns')
+      : t('sidebar.editModal.assistError.tagNoTurns');
   }
   if (/capability is disabled|not ready|capability unavailable/i.test(raw)) {
     return kind === 'title'
-      ? '未启用自动生成标题或高阶能力模型尚未就绪，请在设置中检查'
-      : '未启用智能标签建议或高阶能力模型尚未就绪，请在设置中检查';
+      ? t('sidebar.editModal.assistError.titleCapabilityOff')
+      : t('sidebar.editModal.assistError.tagCapabilityOff');
   }
   const presented = presentError(error).message;
-  if (presented && presented !== '暂时无法完成操作，请稍后重试') {
+  const genericFallback = String(
+    rendererI18n.t('errors:fallbacks.generic', { lng: getActiveRendererLocale() }),
+  );
+  if (presented && presented !== genericFallback) {
     return presented;
   }
-  return kind === 'title' ? '未能获取标题建议，请稍后重试' : '未能获取标签建议，请稍后重试';
+  return kind === 'title'
+    ? t('sidebar.editModal.assistError.titleGeneric')
+    : t('sidebar.editModal.assistError.tagGeneric');
 }
 
 function tagSuggestionKey(suggestion: SessionTagSuggestion__Output, index: number): string {
@@ -146,6 +157,7 @@ interface MergedTagOption {
  * `[Renderer]` 「编辑对话」受控居中弹窗组件（直接订阅 `useUiStore.editSessionModalId`）。
  */
 export function EditSessionModal(): React.JSX.Element | null {
+  const { t } = useAppTranslation('nav');
   const editSessionModalId = useUiStore((s) => s.editSessionModalId);
   const focusCreateTag = useUiStore((s) => s.editSessionModalFocusCreateTag);
   const closeEditSessionModal = useUiStore((s) => s.closeEditSessionModal);
@@ -408,20 +420,20 @@ export function EditSessionModal(): React.JSX.Element | null {
       if (titleGenReqRef.current !== reqId) return;
       const suggested = (res?.suggestedTitle ?? '').trim();
       if (!suggested) {
-        setTitleGenError('未能生成有效标题，请稍后重试或手动填写');
+        setTitleGenError(t('sidebar.editModal.titleGenEmpty'));
         return;
       }
       setTitleDraft(suggested.slice(0, MAX_TITLE_LENGTH));
-      setTitleGenHint('已填入建议标题，核对后点击「保存更改」生效');
+      setTitleGenHint(t('sidebar.editModal.titleGenHint'));
     } catch (err) {
       if (titleGenReqRef.current !== reqId) return;
-      setTitleGenError(formatSessionAssistError(err, 'title'));
+      setTitleGenError(formatSessionAssistError(err, 'title', t));
     } finally {
       if (titleGenReqRef.current === reqId) {
         setGeneratingTitle(false);
       }
     }
-  }, [canRegenerateTitle, generatingTitle, saving, targetSession]);
+  }, [canRegenerateTitle, generatingTitle, saving, t, targetSession]);
 
   const resolveMatchedTag = React.useCallback(
     (suggestion: SessionTagSuggestion__Output): MergedTagOption | null => {
@@ -441,7 +453,7 @@ export function EditSessionModal(): React.JSX.Element | null {
     if (!targetSession || !canSuggestTags || suggestingTags || saving) return;
     if (mergedTags.length === 0) {
       setTagSuggestions([]);
-      setTagSuggestError('当前还没有已有标签，请先点击「新建标签」手动创建后再使用智能建议');
+      setTagSuggestError(t('sidebar.editModal.noExistingTagsForSuggest'));
       return;
     }
     const client = getVerdorClient();
@@ -466,17 +478,17 @@ export function EditSessionModal(): React.JSX.Element | null {
         : [];
       setTagSuggestions(items);
       if (items.length === 0) {
-        setTagSuggestError('暂未在已有标签中匹配到合适的添加或移除建议，可手动勾选调整');
+        setTagSuggestError(t('sidebar.editModal.noTagSuggestionMatched'));
       }
     } catch (err) {
       if (tagSuggestReqRef.current !== reqId) return;
-      setTagSuggestError(formatSessionAssistError(err, 'tag'));
+      setTagSuggestError(formatSessionAssistError(err, 'tag', t));
     } finally {
       if (tagSuggestReqRef.current === reqId) {
         setSuggestingTags(false);
       }
     }
-  }, [canSuggestTags, mergedTags.length, resolveMatchedTag, saving, suggestingTags, targetSession]);
+  }, [canSuggestTags, mergedTags.length, resolveMatchedTag, saving, suggestingTags, t, targetSession]);
 
   const handleApplyTagSuggestion = React.useCallback(
     (suggestion: SessionTagSuggestion__Output, index: number) => {
@@ -503,12 +515,12 @@ export function EditSessionModal(): React.JSX.Element | null {
   const handleCreateTag = React.useCallback(async () => {
     const trimmed = newTagName.trim();
     if (!trimmed) {
-      setCreateTagError('请输入标签名称');
+      setCreateTagError(t('sidebar.editModal.tagNameRequired'));
       createTagInputRef.current?.focus();
       return;
     }
     if (trimmed.length > MAX_TAG_NAME_LENGTH) {
-      setCreateTagError(`标签名称最多 ${MAX_TAG_NAME_LENGTH} 个字符`);
+      setCreateTagError(t('sidebar.editModal.tagNameTooLong', { max: MAX_TAG_NAME_LENGTH }));
       return;
     }
 
@@ -527,21 +539,21 @@ export function EditSessionModal(): React.JSX.Element | null {
       setNewTagIcon('tag');
       setNewTagColor('neutral');
       setCreateTagOpen(false);
-      pushToast(`已创建并应用标签「${created.name || trimmed}」`);
+      pushToast(t('sidebar.editModal.toastTagCreated', { name: created.name || trimmed }));
     } catch (err) {
       if (isMetadataRpcUnimplemented(err)) {
-        const tip = '当前服务端版本暂不支持新建标签，请更新后重试';
+        const tip = t('sidebar.editModal.tagCreateUnsupported');
         setCreateTagError(tip);
         pushToast(tip, 'warning');
       } else {
         const reason = err instanceof Error ? err.message : String(err);
-        setCreateTagError(`创建标签失败：${reason}`);
-        pushToast(`创建标签失败：${reason}`, 'error');
+        setCreateTagError(t('sidebar.editModal.tagCreateFailed', { reason }));
+        pushToast(t('sidebar.editModal.tagCreateFailed', { reason }), 'error');
       }
     } finally {
       setCreatingTag(false);
     }
-  }, [newTagColor, newTagIcon, newTagName, pushToast]);
+  }, [newTagColor, newTagIcon, newTagName, pushToast, t]);
 
   const handleSave = React.useCallback(
     async (event: React.FormEvent) => {
@@ -565,19 +577,19 @@ export function EditSessionModal(): React.JSX.Element | null {
           setLocalSessionAlias(targetSession.sessionId, '');
         }
         useProjectStore.getState().syncActiveSessionFocus({ refreshGit: false });
-        pushToast('已保存对话更改');
+        pushToast(t('sidebar.editModal.toastSaved'));
         closeEditSessionModal();
       } catch (err) {
         if (isMetadataRpcUnimplemented(err)) {
           if (trimmedTitle) {
             setLocalSessionAlias(targetSession.sessionId, trimmedTitle);
           }
-          pushToast('当前服务端版本暂不支持同步项目与标签，已在本机保存对话名称', 'warning');
+          pushToast(t('sidebar.editModal.saveMetadataUnsupported'), 'warning');
           closeEditSessionModal();
         } else {
           const reason = err instanceof Error ? err.message : String(err);
-          setSaveError(`保存失败：${reason}`);
-          pushToast(`保存对话更改失败：${reason}`, 'error');
+          setSaveError(t('sidebar.editModal.saveFailed', { reason }));
+          pushToast(t('sidebar.editModal.toastSaveFailed', { reason }), 'error');
         }
       } finally {
         setSaving(false);
@@ -591,6 +603,7 @@ export function EditSessionModal(): React.JSX.Element | null {
       selectedRepoIds,
       selectedTagIds,
       setLocalSessionAlias,
+      t,
       targetSession,
       titleDraft,
     ],
@@ -621,14 +634,14 @@ export function EditSessionModal(): React.JSX.Element | null {
               <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
                 <div className="min-w-0">
                   <DialogPrimitive.Title className="text-[15.5px] font-semibold tracking-[-0.01em] text-foreground">
-                    编辑对话
+                    {t('sidebar.editModal.title')}
                   </DialogPrimitive.Title>
                   <DialogPrimitive.Description className="mt-0.5 text-[12px] text-muted-foreground">
-                    修改对话名称、多选关联项目或管理自定义标签，变更会在下一轮自动同步。
+                    {t('sidebar.editModal.description')}
                   </DialogPrimitive.Description>
                 </div>
                 <DialogPrimitive.Close
-                  aria-label="关闭编辑对话弹窗"
+                  aria-label={t('sidebar.editModal.closeAria')}
                   data-slot="edit-session-modal-close"
                   disabled={saving}
                   className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-50"
@@ -647,7 +660,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                         htmlFor="verdor-edit-session-title"
                         className="block text-[12.5px] font-medium text-foreground"
                       >
-                        对话名称
+                        {t('sidebar.editModal.sessionNameLabel')}
                       </label>
                       {canRegenerateTitle ? (
                         <button
@@ -662,7 +675,11 @@ export function EditSessionModal(): React.JSX.Element | null {
                           ) : (
                             <Sparkles className="size-3" strokeWidth={1.75} aria-hidden="true" />
                           )}
-                          <span>{generatingTitle ? '生成中…' : '生成标题'}</span>
+                          <span>
+                            {generatingTitle
+                              ? t('sidebar.editModal.generatingTitle')
+                              : t('sidebar.editModal.generateTitle')}
+                          </span>
                         </button>
                       ) : null}
                     </div>
@@ -676,7 +693,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                         if (titleGenHint) setTitleGenHint(null);
                         if (titleGenError) setTitleGenError(null);
                       }}
-                      placeholder="输入对话名称…"
+                      placeholder={t('sidebar.editModal.titlePlaceholder')}
                       maxLength={MAX_TITLE_LENGTH}
                       disabled={saving || generatingTitle}
                       className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none disabled:opacity-60"
@@ -704,10 +721,14 @@ export function EditSessionModal(): React.JSX.Element | null {
                   <section className="space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-[12.5px] font-medium text-foreground">
-                        关联项目（可多选）
+                        {t('sidebar.editModal.linkedProjectsLabel')}
                       </span>
                       <span className="text-[11.5px] text-muted-foreground tabular">
-                        {selectedRepoIds.length > 0 ? `已选 ${selectedRepoIds.length} 项` : '未关联'}
+                        {selectedRepoIds.length > 0
+                          ? t('sidebar.editModal.selectedRepoCount', {
+                              count: selectedRepoIds.length,
+                            })
+                          : t('sidebar.editModal.unlinked')}
                       </span>
                     </div>
 
@@ -776,7 +797,9 @@ export function EditSessionModal(): React.JSX.Element | null {
                     ) : (
                       <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/35 px-3 py-2.5 text-[12px] text-muted-foreground">
                         <span>
-                          {loadingRepos ? '正在加载项目库…' : '项目库暂无已登记项目，可前往项目板块添加。'}
+                          {loadingRepos
+                            ? t('sidebar.editModal.loadingRepos')
+                            : t('sidebar.editModal.noReposHint')}
                         </span>
                         {!loadingRepos ? (
                           <button
@@ -787,7 +810,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                             }}
                             className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
                           >
-                            管理项目库
+                            {t('sidebar.editModal.manageProjectLibrary')}
                           </button>
                         ) : null}
                       </div>
@@ -799,7 +822,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                         className="flex items-center gap-1.5 rounded-md border border-border/80 bg-muted/40 px-3 py-2 text-[11.5px] text-muted-foreground"
                       >
                         <MessageSquare className="size-3.5 shrink-0 opacity-80" strokeWidth={1.75} />
-                        <span>未选项目 · 将作为自由对话运行</span>
+                        <span>{t('sidebar.editModal.freeChatHint')}</span>
                       </div>
                     ) : null}
                   </section>
@@ -808,10 +831,14 @@ export function EditSessionModal(): React.JSX.Element | null {
                   <section className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[12.5px] font-medium text-foreground">会话标签</span>
+                        <span className="text-[12.5px] font-medium text-foreground">
+                          {t('sidebar.editModal.sessionTagsLabel')}
+                        </span>
                         {selectedTagIds.length > 0 ? (
                           <span className="text-[11px] text-muted-foreground tabular">
-                            已选 {selectedTagIds.length}
+                            {t('sidebar.editModal.selectedTagCount', {
+                              count: selectedTagIds.length,
+                            })}
                           </span>
                         ) : null}
                       </div>
@@ -829,7 +856,11 @@ export function EditSessionModal(): React.JSX.Element | null {
                             ) : (
                               <Sparkles className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                             )}
-                            <span>{suggestingTags ? '分析中…' : '智能建议标签'}</span>
+                            <span>
+                              {suggestingTags
+                                ? t('sidebar.editModal.analyzingTags')
+                                : t('sidebar.editModal.suggestTags')}
+                            </span>
                           </button>
                         ) : null}
                         <button
@@ -842,7 +873,11 @@ export function EditSessionModal(): React.JSX.Element | null {
                           className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
                         >
                           <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                          <span>{createTagOpen ? '收起新建' : '新建标签'}</span>
+                          <span>
+                            {createTagOpen
+                              ? t('sidebar.editModal.collapseCreateTag')
+                              : t('sidebar.editModal.newTag')}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -856,14 +891,14 @@ export function EditSessionModal(): React.JSX.Element | null {
                         <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                           <span className="inline-flex items-center gap-1">
                             <Sparkles className="size-3 text-primary" strokeWidth={1.75} aria-hidden="true" />
-                            <span>点击标签即可应用</span>
+                            <span>{t('sidebar.editModal.clickTagToApply')}</span>
                           </span>
                           <button
                             type="button"
                             onClick={() => setTagSuggestions([])}
                             className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                           >
-                            收起
+                            {t('sidebar.editModal.collapse')}
                           </button>
                         </div>
                         <div className="space-y-1.5">
@@ -879,11 +914,11 @@ export function EditSessionModal(): React.JSX.Element | null {
                             const reason = (suggestion.reason ?? '').trim();
                             const actionLabel = isRemove
                               ? alreadySelected
-                                ? '移除'
-                                : '已移除'
+                                ? t('sidebar.editModal.actionRemove')
+                                : t('sidebar.editModal.actionRemoved')
                               : alreadySelected
-                                ? '已选'
-                                : '添加';
+                                ? t('sidebar.editModal.actionSelected')
+                                : t('sidebar.editModal.actionAdd');
 
                             return (
                               <button
@@ -916,7 +951,9 @@ export function EditSessionModal(): React.JSX.Element | null {
                                           : 'bg-muted text-muted-foreground',
                                       )}
                                     >
-                                      {isRemove ? '建议移除' : '建议添加'}
+                                      {isRemove
+                                        ? t('sidebar.editModal.suggestRemove')
+                                        : t('sidebar.editModal.suggestAdd')}
                                     </span>
                                   </div>
                                   {reason ? (
@@ -960,8 +997,10 @@ export function EditSessionModal(): React.JSX.Element | null {
                           const isAi = Boolean(tag.aiBinding);
                           const aiTitle = isAi
                             ? tag.aiBinding?.reason?.trim()
-                              ? `AI 标注：${tag.aiBinding.reason.trim()}`
-                              : '由 AI 自动标注'
+                              ? t('sidebar.editModal.aiTagWithReason', {
+                                  reason: tag.aiBinding.reason.trim(),
+                                })
+                              : t('sidebar.editModal.aiTagAuto')
                             : tag.name;
 
                           return (
@@ -990,7 +1029,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                                   data-slot="edit-session-tag-ai-badge"
                                   className="rounded bg-background/80 px-1 py-px text-[9.5px] font-normal text-muted-foreground"
                                 >
-                                  AI 标注
+                                  {t('sidebar.editModal.aiTagBadge')}
                                 </span>
                               ) : null}
                               {selected ? (
@@ -1003,8 +1042,8 @@ export function EditSessionModal(): React.JSX.Element | null {
                     ) : (
                       <div className="rounded-lg border border-border/80 bg-muted/30 px-3 py-2 text-[12px] text-muted-foreground">
                         {loadingTagDefinitions
-                          ? '正在加载标签库…'
-                          : '暂无可用标签，点击右上角「+ 新建标签」即可快速创建。'}
+                          ? t('sidebar.editModal.loadingTags')
+                          : t('sidebar.editModal.noTagsHint')}
                       </div>
                     )}
 
@@ -1018,7 +1057,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                         <div className="flex items-center justify-between gap-2">
                           <span className="flex items-center gap-1.5 text-[12px] font-medium text-foreground">
                             <TagIcon className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-                            <span>新建自定义标签</span>
+                            <span>{t('sidebar.editModal.createCustomTagTitle')}</span>
                           </span>
                           {/* 实时预览胶囊 */}
                           <span
@@ -1029,7 +1068,9 @@ export function EditSessionModal(): React.JSX.Element | null {
                             )}
                           >
                             <PreviewIcon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                            <span className="truncate">{newTagName.trim() || '标签预览'}</span>
+                            <span className="truncate">
+                              {newTagName.trim() || t('sidebar.editModal.tagPreviewFallback')}
+                            </span>
                           </span>
                         </div>
 
@@ -1049,7 +1090,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                               void handleCreateTag();
                             }
                           }}
-                          placeholder="输入标签名称（1–16 字）…"
+                          placeholder={t('sidebar.editModal.tagNamePlaceholder')}
                           maxLength={MAX_TAG_NAME_LENGTH}
                           disabled={creatingTag}
                           className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
@@ -1057,7 +1098,9 @@ export function EditSessionModal(): React.JSX.Element | null {
 
                         {/* 12 枚精选图标网格 */}
                         <div className="space-y-1">
-                          <span className="text-[11px] text-muted-foreground">选择图标</span>
+                          <span className="text-[11px] text-muted-foreground">
+                            {t('sidebar.editModal.chooseIcon')}
+                          </span>
                           <div className="grid grid-cols-6 gap-1.5">
                             {TAG_ICON_OPTIONS.map((opt) => {
                               const OptIcon = opt.icon;
@@ -1067,7 +1110,9 @@ export function EditSessionModal(): React.JSX.Element | null {
                                   key={opt.id}
                                   type="button"
                                   title={opt.label}
-                                  aria-label={`选择图标：${opt.label}`}
+                                  aria-label={t('sidebar.editModal.chooseIconAria', {
+                                    label: opt.label,
+                                  })}
                                   aria-pressed={active}
                                   onClick={() => setNewTagIcon(opt.id)}
                                   className={cn(
@@ -1087,7 +1132,9 @@ export function EditSessionModal(): React.JSX.Element | null {
                         {/* 6 档纸墨语义色圆点 */}
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <span className="text-[11px] text-muted-foreground">语义色</span>
+                            <span className="text-[11px] text-muted-foreground">
+                              {t('sidebar.editModal.semanticColor')}
+                            </span>
                             <div className="flex items-center gap-1.5">
                               {TAG_COLOR_OPTIONS.map((colorOpt) => {
                                 const active = newTagColor === colorOpt.id;
@@ -1096,7 +1143,9 @@ export function EditSessionModal(): React.JSX.Element | null {
                                     key={colorOpt.id}
                                     type="button"
                                     title={colorOpt.label}
-                                    aria-label={`选择颜色：${colorOpt.label}`}
+                                    aria-label={t('sidebar.editModal.chooseColorAria', {
+                                      label: colorOpt.label,
+                                    })}
                                     aria-pressed={active}
                                     onClick={() => setNewTagColor(colorOpt.id)}
                                     className={cn(
@@ -1132,7 +1181,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                               }}
                               className="h-7 px-2 text-[11.5px]"
                             >
-                              取消
+                              {t('sidebar.editModal.cancel')}
                             </Button>
                             <Button
                               type="button"
@@ -1142,7 +1191,9 @@ export function EditSessionModal(): React.JSX.Element | null {
                               onClick={() => void handleCreateTag()}
                               className="h-7 px-2.5 text-[11.5px]"
                             >
-                              {creatingTag ? '创建中…' : '创建并应用'}
+                              {creatingTag
+                                ? t('sidebar.editModal.creating')
+                                : t('sidebar.editModal.createAndApply')}
                             </Button>
                           </div>
                         </div>
@@ -1173,7 +1224,9 @@ export function EditSessionModal(): React.JSX.Element | null {
                     disabled={saving && !allowDismissWhileSaving}
                     onClick={closeEditSessionModal}
                   >
-                    {saving && allowDismissWhileSaving ? '后台保存并关闭' : '取消'}
+                    {saving && allowDismissWhileSaving
+                      ? t('sidebar.editModal.saveInBackgroundAndClose')
+                      : t('sidebar.editModal.cancel')}
                   </Button>
                   <Button
                     type="submit"
@@ -1181,7 +1234,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                     data-slot="edit-session-save-button"
                     disabled={saving}
                   >
-                    {saving ? '保存中…' : '保存更改'}
+                    {saving ? t('sidebar.editModal.saving') : t('sidebar.editModal.saveChanges')}
                   </Button>
                 </footer>
               </form>

@@ -18,6 +18,7 @@ import type {
   UpsertMcpServerInput,
 } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { isAgentMarketSource, parseMcpServersJsonSnippet } from './marketHelpers';
 
@@ -43,6 +44,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
   onSubmit,
   onCancel,
 }) => {
+  const { t } = useAppTranslation('market');
   const isEdit = Boolean(existing);
   const [name, setName] = React.useState(existing?.name ?? '');
   const [transport, setTransport] = React.useState<'stdio' | 'http' | 'sse' | 'streamable_http'>(
@@ -93,9 +95,12 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
     );
     const extraHint =
       parsed.entries.length > 1
-        ? `（检测到 ${parsed.entries.length} 个条目，已填入首个「${first.name}」）`
+        ? t('market.forms.mcp.jsonExtraEntries', { count: parsed.entries.length, name: first.name })
         : '';
-    setJsonFeedback({ ok: true, text: `已解析并填充「${first.name}」配置${extraHint}` });
+    setJsonFeedback({
+      ok: true,
+      text: t('market.forms.mcp.jsonApplied', { name: first.name, extra: extraHint }),
+    });
     setError(null);
   };
 
@@ -108,15 +113,15 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
     event.preventDefault();
     const trimmedName = name.trim();
     if (!trimmedName) {
-      setError('请输入 MCP 服务名称');
+      setError(t('market.forms.mcp.errNameRequired'));
       return;
     }
     if (isStdio && !command.trim()) {
-      setError('本机命令模式需要填写启动命令');
+      setError(t('market.forms.mcp.errCommandRequired'));
       return;
     }
     if (!isStdio && !/^https?:\/\//i.test(url.trim())) {
-      setError('远程连接地址需要以 http:// 或 https:// 开头');
+      setError(t('market.forms.mcp.errUrlRequired'));
       return;
     }
 
@@ -147,7 +152,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
         enabled,
       });
     } catch (err) {
-      setError(presentError(err, '保存服务失败').message);
+      setError(presentError(err, t('market.forms.mcp.errSaveFailed')).message);
     } finally {
       setSubmitting(false);
     }
@@ -168,7 +173,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-foreground">
               <ClipboardPaste className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-              <span>粘贴 JSON 配置快速填充</span>
+              <span>{t('market.forms.mcp.pasteJsonTitle')}</span>
             </span>
             <button
               type="button"
@@ -176,7 +181,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
               onClick={() => setJsonOpen((v) => !v)}
               className="text-[11.5px] font-medium text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:underline"
             >
-              {jsonOpen ? '收起' : '展开粘贴'}
+              {jsonOpen ? t('market.forms.mcp.collapse') : t('market.forms.mcp.expandPaste')}
             </button>
           </div>
           {jsonOpen ? (
@@ -186,7 +191,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
                 data-slot="market-mcp-json-textarea"
                 value={jsonText}
                 onChange={(e) => setJsonText(e.target.value)}
-                placeholder={'粘贴标准 mcpServers 配置片段，如：\n{"mcpServers":{"github":{"command":"npx","args":["-y","@modelcontextprotocol/server-github"]}}}'}
+                placeholder={t('market.forms.mcp.jsonPlaceholder')}
                 className="w-full rounded-md border border-border bg-background p-2 font-mono text-[11.5px] text-foreground placeholder:text-muted-foreground/70 select-text focus:border-[var(--verdor-lapis)] focus:outline-none"
               />
               <div className="flex items-center justify-between gap-2">
@@ -202,7 +207,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
                   </span>
                 ) : (
                   <span className="text-[11px] text-muted-foreground">
-                    自动识别启动命令、参数、远程地址与环境变量
+                    {t('market.forms.mcp.jsonHint')}
                   </span>
                 )}
                 <Button
@@ -212,7 +217,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
                   data-slot="market-mcp-json-parse-btn"
                   onClick={handleApplyJsonSnippet}
                 >
-                  解析填充
+                  {t('market.forms.mcp.parseAndFill')}
                 </Button>
               </div>
             </div>
@@ -222,7 +227,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
 
       <div className="space-y-1.5">
         <label className="block font-medium text-foreground" htmlFor="market-mcp-name">
-          服务标识名称
+          {t('market.forms.mcp.nameLabel')}
         </label>
         <input
           id="market-mcp-name"
@@ -230,20 +235,20 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
           value={name}
           disabled={isEdit}
           onChange={(e) => setName(e.target.value)}
-          placeholder="例如：github 或 company-docs"
+          placeholder={t('market.forms.mcp.namePlaceholder')}
           className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 select-text focus:border-primary/70 focus:outline-none disabled:opacity-60"
         />
       </div>
 
       <div className="space-y-1.5">
-        <span className="block font-medium text-foreground">连接方式</span>
+        <span className="block font-medium text-foreground">{t('market.forms.mcp.transportLabel')}</span>
         <div className="grid grid-cols-2 gap-1.5">
           {(
             [
-              { id: 'stdio', label: '本机命令运行' },
-              { id: 'streamable_http', label: '远程流式 HTTP' },
-              { id: 'http', label: '远程 HTTP' },
-              { id: 'sse', label: '远程事件流' },
+              { id: 'stdio', label: t('market.forms.mcp.transportStdio') },
+              { id: 'streamable_http', label: t('market.forms.mcp.transportStreamableHttp') },
+              { id: 'http', label: t('market.forms.mcp.transportHttp') },
+              { id: 'sse', label: t('market.forms.mcp.transportSse') },
             ] as const
           ).map((opt) => (
             <button
@@ -267,21 +272,21 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
         <>
           <div className="space-y-1.5">
             <label className="block font-medium text-foreground" htmlFor="market-mcp-command">
-              启动命令
+              {t('market.forms.mcp.commandLabel')}
             </label>
             <input
               id="market-mcp-command"
               type="text"
               value={command}
               onChange={(e) => setCommand(e.target.value)}
-              placeholder="例如：npx、uvx 或绝对可执行路径"
+              placeholder={t('market.forms.mcp.commandPlaceholder')}
               className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/70 select-text focus:border-primary/70 focus:outline-none"
             />
           </div>
 
           <div className="space-y-1.5">
             <label className="block font-medium text-foreground" htmlFor="market-mcp-args">
-              启动参数（每行一个，可选）
+              {t('market.forms.mcp.argsLabel')}
             </label>
             <textarea
               id="market-mcp-args"
@@ -296,7 +301,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
       ) : (
         <div className="space-y-1.5">
           <label className="block font-medium text-foreground" htmlFor="market-mcp-url">
-            服务端点地址
+            {t('market.forms.mcp.urlLabel')}
           </label>
           <input
             id="market-mcp-url"
@@ -313,7 +318,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <span className="font-medium text-foreground">
-            {isStdio ? '环境变量（安全写入，不回显旧值）' : '自定义请求头（安全写入，不回显旧值）'}
+            {isStdio ? t('market.forms.mcp.envLabel') : t('market.forms.mcp.headersLabel')}
           </span>
           <button
             type="button"
@@ -321,7 +326,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
             className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
           >
             <Plus className="size-3" strokeWidth={1.75} />
-            <span>添加项</span>
+            <span>{t('market.forms.mcp.addRow')}</span>
           </button>
         </div>
 
@@ -330,7 +335,11 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
             <input
               type="text"
               value={row.key}
-              placeholder={isStdio ? '变量名（如 API_KEY）' : '头名称（如 Authorization）'}
+              placeholder={
+                isStdio
+                  ? t('market.forms.mcp.envKeyPlaceholder')
+                  : t('market.forms.mcp.headerKeyPlaceholder')
+              }
               onChange={(e) => {
                 const val = e.target.value;
                 (isStdio ? setEnvRows : setHeaderRows)((prev) =>
@@ -342,7 +351,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
             <input
               type="password"
               value={row.value}
-              placeholder="输入新值"
+              placeholder={t('market.forms.mcp.valuePlaceholder')}
               onChange={(e) => {
                 const val = e.target.value;
                 (isStdio ? setEnvRows : setHeaderRows)((prev) =>
@@ -353,7 +362,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
             />
             <button
               type="button"
-              aria-label="移除该行"
+              aria-label={t('market.forms.mcp.removeRowAria')}
               onClick={() =>
                 (isStdio ? setEnvRows : setHeaderRows)((prev) =>
                   prev.filter((r) => r.id !== row.id),
@@ -374,7 +383,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
           onChange={(e) => setEnabled(e.target.checked)}
           className="size-3.5 accent-[var(--primary)]"
         />
-        <span>保存后立即启用该 MCP 服务</span>
+        <span>{t('market.forms.mcp.enableImmediately')}</span>
       </label>
 
       {error ? (
@@ -388,11 +397,11 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
 
       <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
         <Button type="button" variant="outline" size="sm" onClick={onCancel}>
-          取消
+          {t('market.forms.mcp.cancel')}
         </Button>
         <Button type="submit" size="sm" disabled={submitting} data-slot="market-mcp-form-submit">
           {submitting ? <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} /> : null}
-          <span>{isEdit ? '保存修改' : '添加服务'}</span>
+          <span>{isEdit ? t('market.forms.mcp.saveChanges') : t('market.forms.mcp.addServer')}</span>
         </Button>
       </div>
     </form>
@@ -415,6 +424,7 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
   onSubmit,
   onCancel,
 }) => {
+  const { t } = useAppTranslation('market');
   const isEdit = Boolean(existing);
   const initialIsAgent = existing ? isAgentMarketSource(existing) : true;
   const [marketType, setMarketType] = React.useState<'agent' | 'verdor'>(
@@ -464,25 +474,25 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
         .slice(0, 48);
 
     if (!derivedId || !/^[a-z0-9][a-z0-9._-]{0,47}$/i.test(derivedId)) {
-      setError('源标识仅支持字母、数字与短横线（1–48 位）');
+      setError(t('market.forms.source.errIdInvalid'));
       return;
     }
     if (!trimmedName) {
-      setError('请输入市场源显示名称');
+      setError(t('market.forms.source.errNameRequired'));
       return;
     }
     if (kind === 'agent_marketplace_local') {
       if (!trimmedUrl.startsWith('/') && !/^[a-zA-Z]:[\\/]/.test(trimmedUrl)) {
-        setError('本地市场目录需要填写绝对路径');
+        setError(t('market.forms.source.errLocalPath'));
         return;
       }
     } else if (kind === 'agent_marketplace_git') {
       if (!trimmedUrl || trimmedUrl.startsWith('-')) {
-        setError('请输入 Git 仓库地址（支持 https://、git@ 或 owner/repo 简写）');
+        setError(t('market.forms.source.errGitRepo'));
         return;
       }
     } else if (!/^https?:\/\//i.test(trimmedUrl)) {
-      setError('市场源地址需要以 https:// 或 http:// 开头');
+      setError(t('market.forms.source.errHttpUrl'));
       return;
     }
 
@@ -500,7 +510,7 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
         ...(clearAuth ? { clearAuth: true } : {}),
       });
     } catch (err) {
-      setError(presentError(err, '保存市场源失败').message);
+      setError(presentError(err, t('market.forms.source.errSaveFailed')).message);
     } finally {
       setSubmitting(false);
     }
@@ -516,7 +526,7 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
     >
       {/* 第一步：选择归属应用市场（Claude / Codex 市场 vs Verdor 市场） */}
       <div className="space-y-1.5">
-        <span className="block font-medium text-foreground">所属插件市场</span>
+        <span className="block font-medium text-foreground">{t('market.forms.source.belongsToLabel')}</span>
         <div className="grid grid-cols-2 gap-2" data-slot="market-source-scope-selector">
           <button
             type="button"
@@ -531,9 +541,9 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
                 : 'border-border bg-background text-muted-foreground hover:text-foreground',
             )}
           >
-            <span className="text-[12px] font-medium text-foreground">Claude / Codex 市场</span>
+            <span className="text-[12px] font-medium text-foreground">{t('market.forms.source.agentTitle')}</span>
             <span className="text-[11px] text-muted-foreground">
-              订阅 marketplace.json 插件库
+              {t('market.forms.source.agentDesc')}
             </span>
           </button>
 
@@ -550,9 +560,9 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
                 : 'border-border bg-background text-muted-foreground hover:text-foreground',
             )}
           >
-            <span className="text-[12px] font-medium text-foreground">Verdor 插件市场</span>
+            <span className="text-[12px] font-medium text-foreground">{t('market.forms.source.verdorTitle')}</span>
             <span className="text-[11px] text-muted-foreground">
-              幽篁原生扩展目录或私有源
+              {t('market.forms.source.verdorDesc')}
             </span>
           </button>
         </div>
@@ -560,21 +570,25 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
 
       <div className="space-y-1.5">
         <label className="block font-medium text-foreground" htmlFor="market-source-name">
-          市场源名称
+          {t('market.forms.source.nameLabel')}
         </label>
         <input
           id="market-source-name"
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder={marketType === 'agent' ? '例如：ai-marketplace 或团队插件库' : '例如：公司内部 Verdor 市场'}
+          placeholder={
+            marketType === 'agent'
+              ? t('market.forms.source.namePlaceholderAgent')
+              : t('market.forms.source.namePlaceholderVerdor')
+          }
           className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 select-text focus:border-primary/70 focus:outline-none"
         />
       </div>
 
       <div className="space-y-1.5">
         <label className="block font-medium text-foreground" htmlFor="market-source-id">
-          唯一标识 ID
+          {t('market.forms.source.idLabel')}
         </label>
         <input
           id="market-source-id"
@@ -582,20 +596,24 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
           value={id}
           disabled={isEdit}
           onChange={(e) => setId(e.target.value)}
-          placeholder={marketType === 'agent' ? '例如：ai-marketplace' : '例如：acme-corp'}
+          placeholder={
+            marketType === 'agent'
+              ? t('market.forms.source.idPlaceholderAgent')
+              : t('market.forms.source.idPlaceholderVerdor')
+          }
           className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/70 select-text focus:border-primary/70 focus:outline-none disabled:opacity-60"
         />
       </div>
 
       <div className="space-y-1.5">
-        <span className="block font-medium text-foreground">接入方式</span>
+        <span className="block font-medium text-foreground">{t('market.forms.source.kindLabel')}</span>
         {marketType === 'agent' ? (
           <div className="grid grid-cols-3 gap-1.5">
             {(
               [
-                { id: 'agent_marketplace_git', label: 'Git 仓库' },
-                { id: 'agent_marketplace_url', label: '清单链接' },
-                { id: 'agent_marketplace_local', label: '本地目录' },
+                { id: 'agent_marketplace_git', label: t('market.forms.source.kindGit') },
+                { id: 'agent_marketplace_url', label: t('market.forms.source.kindUrl') },
+                { id: 'agent_marketplace_local', label: t('market.forms.source.kindLocal') },
               ] as const
             ).map((opt) => (
               <button
@@ -618,8 +636,8 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
           <div className="grid grid-cols-2 gap-1.5">
             {(
               [
-                { id: 'http_api', label: '标准目录服务' },
-                { id: 'static_index', label: '静态索引文件' },
+                { id: 'http_api', label: t('market.forms.source.kindHttpApi') },
+                { id: 'static_index', label: t('market.forms.source.kindStaticIndex') },
               ] as const
             ).map((opt) => (
               <button
@@ -644,10 +662,10 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
       <div className="space-y-1.5">
         <label className="block font-medium text-foreground" htmlFor="market-source-url">
           {kind === 'agent_marketplace_local'
-            ? '本地市场目录路径'
+            ? t('market.forms.source.urlLabelLocal')
             : kind === 'agent_marketplace_git'
-              ? 'Git 仓库地址（支持 owner/repo）'
-              : '地址'}
+              ? t('market.forms.source.urlLabelGit')
+              : t('market.forms.source.urlLabelDefault')}
         </label>
         <input
           id="market-source-url"
@@ -657,7 +675,7 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
           onChange={(e) => setUrl(e.target.value)}
           placeholder={
             kind === 'agent_marketplace_git'
-              ? '例如：xiaolfeng/ai-marketplace 或 https://github.com/org/plugins.git'
+              ? t('market.forms.source.urlPlaceholderGit')
               : kind === 'agent_marketplace_url'
                 ? 'https://example.com/api/v1/plugins/marketplace.json'
                 : kind === 'agent_marketplace_local'
@@ -673,7 +691,7 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
       {showAuthField ? (
         <div className="space-y-1.5">
           <label className="block font-medium text-foreground" htmlFor="market-source-token">
-            访问令牌（可选，仅私有源需要，安全写入不回显）
+            {t('market.forms.source.tokenLabel')}
           </label>
           <input
             id="market-source-token"
@@ -683,7 +701,11 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
               setAuthToken(e.target.value);
               if (e.target.value) setClearAuth(false);
             }}
-            placeholder={existing?.authConfigured ? '已配置令牌，留空则保持不变' : '留空表示公开源'}
+            placeholder={
+              existing?.authConfigured
+                ? t('market.forms.source.tokenPlaceholderConfigured')
+                : t('market.forms.source.tokenPlaceholderPublic')
+            }
             className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/70 select-text focus:border-primary/70 focus:outline-none"
           />
           {existing?.authConfigured ? (
@@ -697,7 +719,7 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
                 }}
                 className="size-3.5 accent-[var(--primary)]"
               />
-              <span>清除已保存的访问令牌</span>
+              <span>{t('market.forms.source.clearToken')}</span>
             </label>
           ) : null}
         </div>
@@ -710,7 +732,7 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
           onChange={(e) => setEnabled(e.target.checked)}
           className="size-3.5 accent-[var(--primary)]"
         />
-        <span>启用此市场源</span>
+        <span>{t('market.forms.source.enableSource')}</span>
       </label>
 
       {error ? (
@@ -724,11 +746,11 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
 
       <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
         <Button type="button" variant="outline" size="sm" onClick={onCancel}>
-          取消
+          {t('market.forms.source.cancel')}
         </Button>
         <Button type="submit" size="sm" disabled={submitting} data-slot="market-source-form-submit">
           {submitting ? <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} /> : null}
-          <span>{isEdit ? '保存更改' : '添加市场源'}</span>
+          <span>{isEdit ? t('market.forms.source.saveChanges') : t('market.forms.source.addSource')}</span>
         </Button>
       </div>
     </form>

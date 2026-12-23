@@ -10,6 +10,7 @@
 
 import * as React from 'react';
 import { MessageSquarePlus } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import type { TopLevelBlockMeta } from './serializer';
 
@@ -42,6 +43,7 @@ export function ParagraphGutter({
   onFocusComment,
   className,
 }: ParagraphGutterProps) {
+  const { t } = useAppTranslation('rightSide');
   const wide = blocks.length >= 1000;
   const posByBlock = React.useMemo(() => {
     const map = new Map<number, GutterRowPosition>();
@@ -52,7 +54,7 @@ export function ParagraphGutter({
   return (
     <div
       data-slot="markdown-paragraph-gutter"
-      aria-label="段落编号轨道"
+      aria-label={t('markdownEditor.paragraphGutterAria')}
       className={cn(
         'relative shrink-0 select-none',
         wide ? 'w-[52px]' : 'w-[44px]',
@@ -73,10 +75,16 @@ export function ParagraphGutter({
         const lineHint =
           block.approxStartLine > 0
             ? block.approxStartLine === block.approxEndLine
-              ? ` · 约第 ${block.approxStartLine} 行`
-              : ` · 约第 ${block.approxStartLine}–${block.approxEndLine} 行`
+              ? t('markdownEditor.approxSingleLine', { line: block.approxStartLine })
+              : t('markdownEditor.approxLineRange', {
+                  start: block.approxStartLine,
+                  end: block.approxEndLine,
+                })
             : '';
-        const tooltip = `第 ${block.blockIndex} 段 · 添加评论${lineHint}`;
+        const tooltip = t('markdownEditor.gutterBlockTooltip', {
+          index: block.blockIndex,
+          lineHint,
+        });
 
         return (
           <div
@@ -95,7 +103,10 @@ export function ParagraphGutter({
               <button
                 type="button"
                 data-slot="markdown-gutter-count"
-                title={`第 ${block.blockIndex} 段有 ${count} 条待发批注 · 点击定位`}
+                title={t('markdownEditor.gutterBlockCommentsTitle', {
+                  index: block.blockIndex,
+                  count,
+                })}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onFocusComment(block.blockIndex)}
                 className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--verdor-lapis)]/16 px-1 font-mono text-[10px] font-semibold text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:bg-[var(--verdor-lapis)]/25"
@@ -107,7 +118,7 @@ export function ParagraphGutter({
             <button
               type="button"
               data-slot="markdown-gutter-add-comment"
-              aria-label={`为第 ${block.blockIndex} 段添加评论`}
+              aria-label={t('markdownEditor.addBlockCommentAria', { index: block.blockIndex })}
               title={tooltip}
               onMouseDown={(e) => e.preventDefault()}
               onClick={(e) => onRequestComment(block.blockIndex, e.shiftKey)}

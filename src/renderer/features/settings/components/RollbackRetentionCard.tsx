@@ -9,7 +9,13 @@
  */
 
 import * as React from 'react';
-import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
+import {
+  ERROR_REASONS,
+  type GetConfigSummaryResponse__Output,
+} from '@shared/types/index';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
@@ -53,14 +59,26 @@ export const RollbackRetentionCard: React.FC<RollbackRetentionCardProps> = ({
   focused = false,
   onConfigMutated,
 }) => {
+  const { t, i18n } = useAppTranslation(['settings', 'errors']);
   const pushToast = useUiStore((s) => s.pushToast);
   const serverValue = clampLimit(summary?.maxRollbackCheckpoints ?? 20);
 
   const [draftValue, setDraftValue] = React.useState<number>(serverValue);
   const [inputText, setInputText] = React.useState<string>(String(serverValue));
   const [saving, setSaving] = React.useState(false);
+  const [saveError, setSaveError] = React.useState<unknown>(null);
   const saveGenRef = React.useRef(0);
   const nodeKeyRef = React.useRef(nodeKey);
+
+  const presentedSaveError = React.useMemo(
+    () => (saveError ? presentError(saveError) : null),
+    [i18n.language, saveError],
+  );
+  const limitFieldError =
+    presentedSaveError?.fieldErrors?.max_rollback_checkpoints ??
+    (presentedSaveError?.reason === ERROR_REASONS.CONFIG_ROLLBACK_LIMIT_OUT_OF_RANGE
+      ? presentedSaveError.message
+      : null);
 
   React.useEffect(() => {
     nodeKeyRef.current = nodeKey;
@@ -84,6 +102,7 @@ export const RollbackRetentionCard: React.FC<RollbackRetentionCardProps> = ({
       const myGen = ++saveGenRef.current;
       const expectedNode = nodeKeyRef.current;
       setSaving(true);
+      setSaveError(null);
       try {
         const nextSummary = await getVerdorClient().updateSettings({
           maxRollbackCheckpoints: clamped,
@@ -94,14 +113,15 @@ export const RollbackRetentionCard: React.FC<RollbackRetentionCardProps> = ({
         onConfigMutated?.(nextSummary);
         pushToast(
           clamped === 0
-            ? '已关闭外部智能体的回退记录备份'
-            : `已将单个对话最多保留回退轮数设为 ${clamped} 轮`,
+            ? t('components.retention.rollback.toastDisabled')
+            : t('components.retention.rollback.toastUpdated', { count: clamped }),
         );
       } catch (err) {
         if (saveGenRef.current === myGen && nodeKeyRef.current === expectedNode) {
           setDraftValue(serverValue);
           setInputText(String(serverValue));
-          pushToast(err instanceof Error ? err.message : '保存回退保留轮数失败', 'error');
+          setSaveError(err);
+          pushToast(presentError(err).message, 'error');
         }
       } finally {
         if (saveGenRef.current === myGen && nodeKeyRef.current === expectedNode) {
@@ -109,7 +129,7 @@ export const RollbackRetentionCard: React.FC<RollbackRetentionCardProps> = ({
         }
       }
     },
-    [onConfigMutated, pushToast, saving, serverValue],
+    [onConfigMutated, pushToast, saving, serverValue, t],
   );
 
   const handleNumberBlur = () => {
@@ -123,8 +143,8 @@ export const RollbackRetentionCard: React.FC<RollbackRetentionCardProps> = ({
 
   return (
     <SettingsGroupCard
-      title="对话回退记录上限"
-      description="控制单个对话最多保留多少轮可无损回退的上下文节点（上限 50 轮）。设为 0 可关闭外部智能体的回合前备份，进一步节省本地磁盘空间。"
+      title={t('components.retention.rollback.title')}
+      description={t('components.retention.rollback.description')}
       headerRight={
         <div className="flex shrink-0 items-center gap-1.5">
           <input
@@ -133,11 +153,13 @@ export const RollbackRetentionCard: React.FC<RollbackRetentionCardProps> = ({
             max={MAX_ROLLBACK_CHECKPOINTS_LIMIT}
             step={1}
             disabled={loading || saving}
-            aria-label="对话回退保留轮数上限"
+            aria-label={t('components.retention.rollback.inputAria')}
+            aria-invalid={Boolean(limitFieldError) || undefined}
             data-slot="rollback-checkpoints-input"
             value={inputText}
             onChange={(e) => {
               setInputText(e.target.value);
+              if (saveError) setSaveError(null);
               const parsed = Number.parseInt(e.target.value.trim(), 10);
               if (!Number.isNaN(parsed)) {
                 setDraftValue(clampLimit(parsed));
@@ -149,9 +171,16 @@ export const RollbackRetentionCard: React.FC<RollbackRetentionCardProps> = ({
                 e.currentTarget.blur();
               }
             }}
-            className="h-8 w-[64px] rounded-md border border-input bg-background px-2 text-right font-mono text-[12.5px] text-foreground tabular select-text tx-fast focus:border-primary/70 focus:outline-none disabled:opacity-55"
+            className={cn(
+              'h-8 w-[64px] rounded-md border bg-background px-2 text-right font-mono text-[12.5px] text-foreground tabular select-text tx-fast focus:outline-none disabled:opacity-55',
+              limitFieldError
+                ? 'border-destructive focus:border-destructive'
+                : 'border-input focus:border-primary/70',
+            )}
           />
-          <span className="text-[12.5px] text-muted-foreground">轮</span>
+          <span className="text-[12.5px] text-muted-foreground">
+            {t('components.retention.rollback.unit')}
+          </span>
         </div>
       }
       rowId="settings-row-rollback-retention"
@@ -168,7 +197,7 @@ export const RollbackRetentionCard: React.FC<RollbackRetentionCardProps> = ({
               max={MAX_ROLLBACK_CHECKPOINTS_LIMIT}
               step={1}
               disabled={loading || saving}
-              aria-label="滑动调节回退记录上限"
+              aria-label={t('components.retention.rollback.sliderAria')}
               data-slot="rollback-checkpoints-slider"
               value={draftValue}
               onChange={(e) => {
@@ -204,12 +233,23 @@ export const RollbackRetentionCard: React.FC<RollbackRetentionCardProps> = ({
                       : 'border-border bg-background/80 text-muted-foreground hover:bg-accent hover:text-foreground',
                   )}
                 >
-                  {preset === 0 ? '关闭 (0)' : `${preset} 轮`}
+                  {preset === 0
+                    ? t('components.retention.rollback.presetOff')
+                    : t('components.retention.rollback.presetCount', { count: preset })}
                 </button>
               );
             })}
           </div>
         </div>
+        {saveError ? (
+          <p
+            role="alert"
+            data-slot="rollback-retention-error"
+            className="mt-2 text-[11.5px] text-destructive"
+          >
+            <ErrorMessage error={saveError} />
+          </p>
+        ) : null}
       </div>
     </SettingsGroupCard>
   );

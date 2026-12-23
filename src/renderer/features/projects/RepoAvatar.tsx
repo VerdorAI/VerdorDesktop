@@ -10,6 +10,7 @@
 import * as React from 'react';
 import { Folder, FolderGit2, GitBranch } from 'lucide-react';
 import type { RegisteredRepo__Output } from '@shared/types/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -41,6 +42,7 @@ const GitHubMiniMark: React.FC = () => (
  * `[Renderer]` 统一展示项目图标与 `.git` / GitHub 平台角标。
  */
 export const RepoAvatar: React.FC<RepoAvatarProps> = ({ repo, size = 'sm', className }) => {
+  const { t } = useAppTranslation('projects');
   const [imgFailed, setImgFailed] = React.useState(false);
 
   React.useEffect(() => {
@@ -57,10 +59,10 @@ export const RepoAvatar: React.FC<RepoAvatarProps> = ({ repo, size = 'sm', class
   const cornerClass = size === 'lg' ? '-right-1 -bottom-1 size-[18px]' : '-right-1 -bottom-1 size-4';
 
   const title = isGitHub
-    ? `GitHub · ${gitMeta?.remoteOwner || repo.displayName}`
+    ? t('avatar.githubTitle', { name: gitMeta?.remoteOwner || repo.displayName })
     : isGitRepo
-      ? '本地 Git 仓库'
-      : '本地文件夹';
+      ? t('common.localGitRepo')
+      : t('common.localFolder');
 
   return (
     <div

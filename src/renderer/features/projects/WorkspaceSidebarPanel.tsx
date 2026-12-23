@@ -27,7 +27,9 @@ import { ResizeHandle } from '@/components/ui/resize-handle';
 import { StatusSpine } from '@/components/ui/status-badge';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { NodeSwitcher } from '@/features/sidebar';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatRelativeTime } from '@/lib/format';
+import { formatRelativeTimeIntl } from '@/lib/formatIntl';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -81,6 +83,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
   onOverlayLockChange,
   className,
 }) => {
+  const { t, locale } = useAppTranslation('projects');
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -280,10 +283,10 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
           description: payload.description,
         });
       }
-      pushToast(`已创建工作区「${saved.name}」`);
+      pushToast(t('canvas.createdWsToast', { name: saved.name }));
       handleSelectWorkspace(saved.workspaceId);
     },
-    [handleSelectWorkspace, nodeKey, pushToast, saveWorkspacePreset, setLocalWorkspaceMeta],
+    [handleSelectWorkspace, nodeKey, pushToast, saveWorkspacePreset, setLocalWorkspaceMeta, t],
   );
 
   const handleOpenNodes = React.useCallback(() => {
@@ -305,16 +308,17 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
   }, [activeNodeId, navigate, onNavigateDone]);
 
   const renderGroup = (
+    groupKey: string,
     label: string,
     items: readonly WorkspacePreset__Output[],
     isDraftGroup = false,
   ) => {
     if (items.length === 0) return null;
     return (
-      <div key={label} className="space-y-0.5">
-        <div className="flex items-center justify-between px-2 pt-3 pb-1 text-[11px] font-medium text-muted-foreground first:pt-1.5">
-          <span>{label}</span>
-          <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] opacity-80">
+      <div key={groupKey} className="space-y-0.5">
+        <div className="flex items-center justify-between gap-2 px-2 pt-3 pb-1 text-[11px] font-medium text-muted-foreground first:pt-1.5">
+          <span className="min-w-0 truncate">{label}</span>
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] opacity-80">
             {isDraftGroup ? (
               <span
                 aria-hidden="true"
@@ -343,13 +347,19 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
           ).length;
 
           const metaParts = [
-            ws.repoIds.length > 0 ? `${ws.repoIds.length} 个项目` : '未关联项目',
+            ws.repoIds.length > 0
+              ? t('common.projectCount', { count: ws.repoIds.length })
+              : t('common.unlinkedProjects'),
           ];
-          if (runningCnt > 0) metaParts.push(`${runningCnt} 进行中`);
-          else if (attnCnt > 0) metaParts.push(`${attnCnt} 待处理`);
+          if (runningCnt > 0) metaParts.push(t('common.runningCount', { count: runningCnt }));
+          else if (attnCnt > 0) metaParts.push(t('common.attentionCount', { count: attnCnt }));
 
           const updatedMs =
             Number.parseInt(String(ws.updatedUnixMs || ws.createdUnixMs || '0'), 10) || 0;
+          const relativeTime =
+            locale === 'zh-CN'
+              ? formatRelativeTime(updatedMs)
+              : formatRelativeTimeIntl(updatedMs, { locale }) || t('common.justNow');
           const isSelected = ws.workspaceId === activeWsId;
 
           return (
@@ -377,7 +387,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
                   {ws.name}
                 </span>
                 <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
-                  {formatRelativeTime(updatedMs)}
+                  {relativeTime}
                 </span>
               </div>
               <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -406,7 +416,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
       data-integrated={integrated ? 'true' : 'false'}
       data-in-drawer={inDrawer ? 'true' : 'false'}
       data-peek={isPeek ? 'true' : 'false'}
-      aria-label="虚拟工作区列表"
+      aria-label={t('sidebar.listAria')}
       style={!inDrawer && !integrated ? { width: sidebarWidth } : undefined}
       className={cn(
         'contain-panel flex flex-col overflow-hidden bg-sidebar text-sidebar-foreground select-none',
@@ -463,8 +473,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
             data-slot="workspace-new-btn"
             onClick={() => setCreateOpen(true)}
             className="flex size-7 cursor-pointer items-center justify-center rounded-md text-foreground/80 tx-fast hover:bg-sidebar-accent hover:text-foreground"
-            aria-label="新建工作区"
-            title="新建工作区"
+            aria-label={t('canvas.newWorkspaceBtn')}
+            title={t('canvas.newWorkspaceBtn')}
           >
             <Plus className="size-4" strokeWidth={1.75} />
           </button>
@@ -474,8 +484,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
               type="button"
               onClick={() => onPinSidebar?.()}
               className="flex size-7 cursor-pointer items-center justify-center rounded-md text-primary tx-fast hover:bg-sidebar-accent"
-              aria-label="固定侧栏"
-              title="固定侧栏"
+              aria-label={t('sidebar.pinSidebar')}
+              title={t('sidebar.pinSidebar')}
             >
               <PanelLeftOpen className="size-4" strokeWidth={1.75} />
             </button>
@@ -484,8 +494,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
               type="button"
               onClick={onCollapse ?? toggleSidebar}
               className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
-              aria-label="折叠侧边栏"
-              title="折叠侧边栏 (⌘\)"
+              aria-label={t('common.collapseSidebar')}
+              title={t('common.collapseSidebarTitle', { shortcut: '⌘\\' })}
             >
               <PanelLeftClose className="size-4" strokeWidth={1.75} />
             </button>
@@ -510,8 +520,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
                 setQuery('');
               }
             }}
-            placeholder="搜索工作区或项目…"
-            aria-label="搜索工作区或项目"
+            placeholder={t('popover.searchWorkspacesOrProjectsPlaceholder')}
+            aria-label={t('popover.searchWorkspacesOrProjectsAria')}
             className={cn(
               'h-8 w-full select-text border border-sidebar-border pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none',
               integrated ? 'rounded-lg bg-transparent' : 'rounded-md bg-background',
@@ -521,8 +531,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
             type="button"
             onClick={() => setCommandPaletteOpen(true)}
             className="absolute right-2.5 cursor-pointer font-mono text-[10.5px] font-medium text-muted-foreground/80 tx-fast hover:text-foreground"
-            title={`打开全局命令面板 (${commandPaletteHint})`}
-            aria-label="打开全局命令面板"
+            title={t('sidebar.openCommandPaletteTitle', { shortcut: commandPaletteHint })}
+            aria-label={t('sidebar.openCommandPaletteAria')}
           >
             {commandPaletteHint}
           </button>
@@ -545,7 +555,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
         >
           <span className="flex min-w-0 items-center gap-2">
             <Folder className="size-[15px] shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate">全部项目</span>
+            <span className="truncate">{t('library.allProjects')}</span>
           </span>
           <span
             data-slot="projects-sidebar-library-count"
@@ -560,7 +570,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
       {/* 3. 中部唯一滚动区：虚拟工作区三段分组 */}
       <div className={cn('min-h-0 flex-1 overflow-y-auto no-scrollbar py-1', integrated ? 'pl-1 pr-2' : 'px-2')}>
         {loadingPresets && workspacePresets.length === 0 ? (
-          <div className="px-2.5 py-6 text-[12px] text-muted-foreground">正在载入工作区…</div>
+          <div className="px-2.5 py-6 text-[12px] text-muted-foreground">{t('sidebar.loading')}</div>
         ) : hasAnyMatches ? (
           <div
             ref={listHoverPlate.containerRef}
@@ -572,18 +582,18 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
               aria-hidden="true"
               className="pointer-events-none absolute top-0 left-0 rounded-lg bg-sidebar-accent/70 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
             />
-            {renderGroup('已置顶', grouped.pinned)}
-            {renderGroup('全部工作区', grouped.active)}
-            {renderGroup('草稿', grouped.drafts, true)}
+            {renderGroup('pinned', t('sidebar.groupPinned'), grouped.pinned)}
+            {renderGroup('active', t('sidebar.groupActive'), grouped.active)}
+            {renderGroup('drafts', t('sidebar.groupDrafts'), grouped.drafts, true)}
           </div>
         ) : query.trim() ? (
           <div className="px-2.5 py-6 text-[12px] text-muted-foreground">
-            未匹配到「{query.trim()}」
+            {t('sidebar.noMatch', { query: query.trim() })}
           </div>
         ) : (
           <div className="space-y-2.5 px-2.5 py-6 text-center">
             <p className="text-[12px] leading-relaxed text-muted-foreground">
-              还没有虚拟工作区，创建一个开始统筹多个项目。
+              {t('sidebar.emptyHint')}
             </p>
             <Button
               type="button"
@@ -591,7 +601,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
               size="sm"
               onClick={() => setCreateOpen(true)}
             >
-              新建工作区
+              {t('canvas.newWorkspaceBtn')}
             </Button>
           </div>
         )}
@@ -616,8 +626,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
                 type="button"
                 onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
                 className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
-                aria-label="切换明暗主题"
-                title="切换明暗主题"
+                aria-label={t('sidebar.toggleTheme')}
+                title={t('sidebar.toggleTheme')}
               >
                 {resolvedTheme === 'dark' ? (
                   <Sun className="size-[15px]" strokeWidth={1.75} />
@@ -634,8 +644,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
                     ? 'bg-sidebar-accent text-foreground'
                     : 'text-muted-foreground',
                 )}
-                aria-label="偏好与系统设置"
-                title="偏好与系统设置"
+                aria-label={t('sidebar.openSettings')}
+                title={t('sidebar.openSettings')}
               >
                 <Settings className="size-[15px]" strokeWidth={1.75} />
               </button>
@@ -648,8 +658,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
         <ResizeHandle
           orientation="vertical"
           data-sidebar-resize="true"
-          aria-label="拖拽调整侧边栏宽度"
-          title="拖拽调整侧边栏宽度"
+          aria-label={t('sidebar.resizeAria')}
+          title={t('sidebar.resizeAria')}
           onMouseDown={handleStartResize}
           className="absolute top-[52px] right-0 bottom-3 z-[var(--z-local-float)] w-[6px] justify-end pr-[1px]"
         />

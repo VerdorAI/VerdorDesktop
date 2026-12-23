@@ -25,12 +25,16 @@ import {
   type SemanticRailMeta,
 } from '@/components/ui/semantic-timeline-rail';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
-import type {
-  TimelineContinuationMarker,
-  TimelineTurn,
-  ToolCallTimelineItem,
+import {
+  resolveLocalizedVerbLabel,
+  tChat,
+  type TimelineContinuationMarker,
+  type TimelineTurn,
+  type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
 import { ApprovalResolvedBanner } from '@/features/approval/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { resolveSystemNoticeMessage } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { resolveEffectiveMotionMode, SPRING_VELVET_CARD } from '@/lib/motion';
 import { useUiStore } from '@/stores/ui.store';
@@ -55,6 +59,35 @@ import {
   classifyActivityNodeRail,
   type TimelineRenderBlock,
 } from './timelineBlocks';
+
+function SystemNoticeText({
+  code,
+  params,
+  fallbackMessage,
+  rawText,
+}: {
+  readonly code?: string;
+  readonly params?: Readonly<Record<string, string>>;
+  readonly fallbackMessage?: string;
+  readonly rawText: string;
+}) {
+  const { t, i18n } = useAppTranslation(['chat', 'errors', 'notifications']);
+  const displayText = React.useMemo(() => {
+    if (code === 'turn_aborted') {
+      return params?.reason
+        ? t('errors.turnInterruptedWithReason', { reason: params.reason })
+        : t('errors.turnInterrupted');
+    }
+    if (!code) return rawText;
+    const resolved = resolveSystemNoticeMessage({
+      code,
+      params,
+      fallbackMessage: fallbackMessage ?? rawText,
+    });
+    return resolved || rawText;
+  }, [code, fallbackMessage, i18n.language, params, rawText, t]);
+  return <span>{displayText}</span>;
+}
 
 // ==============================
 // 导出单块渲染属性契约
@@ -143,7 +176,7 @@ function computeSegmentAggregateMeta(nodes: readonly ActivityTimelineNode[], hid
         tools.push(node);
         if (tools.length > 3) tools.shift();
         if (node.status === 'completed' && !node.isError) {
-          const label = node.activity.verbLabel.done;
+          const label = resolveLocalizedVerbLabel(node.activity.verb, node.activity.verbLabel).done;
           counts.set(label, (counts.get(label) ?? 0) + 1);
         }
       }
@@ -160,19 +193,19 @@ function computeSegmentAggregateMeta(nodes: readonly ActivityTimelineNode[], hid
   if (latest) {
     latestTickerKey = `${latest.id}:${latest.kind === 'tool_call' ? latest.status : 't'}`;
     if (latest.kind === 'thinking') {
-      latestTickerText = '正在推理与规划下一步…';
+      latestTickerText = tChat('timeline.latestThinkingTicker');
     } else if (latest.kind === 'tool_call') {
-      const verb =
-        latest.status === 'running'
-          ? latest.activity.verbLabel.active
-          : latest.activity.verbLabel.done;
+      const localized = resolveLocalizedVerbLabel(latest.activity.verb, latest.activity.verbLabel);
+      const verb = latest.status === 'running' ? localized.active : localized.done;
       const target = latest.activity.target || latest.toolName;
       latestTickerText = target ? `${verb} ${target}` : verb;
     } else {
-      latestTickerText = '已记录审批结果';
+      latestTickerText = tChat('timeline.latestApprovalTicker');
     }
   }
-  const summary = Array.from(counts, ([label, count]) => `${label} ${count} 次`).join(' · ');
+  const summary = Array.from(counts, ([label, count]) =>
+    tChat('timeline.stepSummaryCount', { label, count }),
+  ).join(' · ');
   return { added, removed, latestTickerKey, latestTickerText, tools, summary };
 }
 
@@ -312,6 +345,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
     insideRecentConveyor = false,
     markTurnAnchor = false,
   }) {
+    const { t } = useAppTranslation('chat');
     const animateLive = Boolean(isActiveTurn && !isHydrated);
 
     const wrapTurnAnchor = (content: React.ReactNode, spacingClass?: string) => (
@@ -343,7 +377,10 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
               data-slot="requested-model"
               className="select-text break-all text-xs text-muted-foreground"
             >
-              请求模型：{block.turn.requestedModel.modelProvider} · {block.turn.requestedModel.modelId}
+              {t('timeline.requestedModel', {
+                provider: block.turn.requestedModel.modelProvider,
+                model: block.turn.requestedModel.modelId,
+              })}
             </div>
           ) : null}
           <UserMessageBlock
@@ -439,17 +476,19 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
       const hasInlineHidden = Boolean(inlineHiddenNodes && inlineHiddenNodes.length > 0);
       const primaryTitle = isRecentMode
         ? segExpanded
-          ? '过程步骤'
-          : `展开更早的 ${projection.hidden} 条`
-        : '过程步骤';
-      const countLabel = isRecentMode ? `共 ${projection.total} 项` : `共 ${projection.total} 条`;
+          ? t('timeline.processSteps')
+          : t('timeline.expandEarlier', { count: projection.hidden })
+        : t('timeline.processSteps');
+      const countLabel = isRecentMode
+        ? t('timeline.totalItems', { count: projection.total })
+        : t('timeline.totalSteps', { count: projection.total });
       const actionHint = isRecentMode
         ? segExpanded
-          ? `只显示最近 ${recentCount} 条`
-          : '查看全部'
+          ? t('timeline.showRecentOnly', { count: recentCount })
+          : t('timeline.viewAll')
         : segExpanded
-          ? '收起过程步骤'
-          : '展开';
+          ? t('timeline.collapseProcessSteps')
+          : t('timeline.expand');
 
       const showFoldedTools = isRecentMode && !segExpanded;
       const agg = computeSegmentAggregateMeta(allNodes, showFoldedTools ? projection.hidden : 0);
@@ -503,12 +542,12 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
             {projection.running ? (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
                 <span aria-hidden="true" className="size-1.5 rounded-full bg-primary dot-running" />
-                执行中
+                {t('timeline.inProgress')}
               </span>
             ) : null}
             {projection.failures > 0 ? (
               <span className="inline-flex shrink-0 items-center rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive">
-                有 {projection.failures} 条失败
+                {t('timeline.failureCount', { count: projection.failures })}
               </span>
             ) : null}
           </span>
@@ -650,8 +689,8 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
               onToggle={(event) => {
                 onToggleToolGroup?.(block.turnId, group.id, event.currentTarget);
               }}
-              title="过程步骤"
-              countBadge={`${group.nodes.length} 项`}
+              title={t('timeline.processSteps')}
+              countBadge={t('timeline.itemCount', { count: group.nodes.length })}
               summarySlot={group.summary}
               isLive={group.hasRunning && collapsed}
               neckToTone={block.neckToTone}
@@ -670,7 +709,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
                     />
                   ) : null}
                   <span className="text-[11px] text-muted-foreground/75">
-                    {collapsed ? '展开' : '收起'}
+                    {collapsed ? t('timeline.expand') : t('timeline.collapse')}
                   </span>
                 </>
               }
@@ -753,13 +792,13 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         >
           <span className="flex min-w-0 items-center gap-1.5">
             <ChevronRight className="size-3.5 shrink-0 rotate-90 text-muted-foreground" strokeWidth={1.75} />
-            <span className="shrink-0 font-medium text-foreground/90">过程步骤</span>
+            <span className="shrink-0 font-medium text-foreground/90">{t('timeline.processSteps')}</span>
             <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-muted px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular">
-              {group.nodes.length} 项
+              {t('timeline.itemCount', { count: group.nodes.length })}
             </span>
             <span className="truncate text-[12px] text-muted-foreground/85">{group.summary}</span>
           </span>
-          <span className="shrink-0 text-[11px] text-muted-foreground/75">收起</span>
+          <span className="shrink-0 text-[11px] text-muted-foreground/75">{t('timeline.collapse')}</span>
         </button>
       );
 
@@ -847,7 +886,9 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           <div className="flex items-center gap-1.5 font-mono text-[12px] font-medium text-foreground">
             <Terminal className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
             <span>/{normalizedSlashCmd || 'command'}</span>
-            {block.item.isError ? <span className="text-destructive">执行失败</span> : null}
+            {block.item.isError ? (
+              <span className="text-destructive">{t('timeline.slashFailed')}</span>
+            ) : null}
           </div>
           {block.item.text ? (
             <pre
@@ -876,7 +917,12 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           {block.item.isError ? (
             <AlertCircle className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
           ) : null}
-          <span>{block.item.text}</span>
+          <SystemNoticeText
+            code={block.item.noticeCode}
+            params={block.item.noticeParams}
+            fallbackMessage={block.item.noticeFallbackMessage}
+            rawText={block.item.text}
+          />
         </div>
       );
 
@@ -899,10 +945,10 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         (item) => item.kind === 'user' && item.text.trim().length > 0,
       );
       const cardTitle = block.undelivered
-        ? '消息未能送达，未进入本次对话'
+        ? t('errors.turnFailed.undelivered')
         : block.interrupted
-          ? '本轮回复意外中断'
-          : '本轮处理未能完成';
+          ? t('errors.turnFailed.interrupted')
+          : t('errors.turnFailed.failed');
       return wrapTurnAnchor(
         <TimelineErrorCard
           dataSlot="turn-failed-notice"
@@ -910,6 +956,8 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
           undelivered={block.undelivered}
           title={cardTitle}
           errorMessage={block.errorMessage}
+          errorReason={block.errorReason}
+          errorMetadata={block.errorMetadata}
           tone={block.interrupted ? 'amber' : 'destructive'}
           icon={block.interrupted ? 'warning' : 'error'}
           onRetryDirect={

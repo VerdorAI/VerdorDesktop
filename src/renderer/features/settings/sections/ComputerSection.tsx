@@ -13,6 +13,7 @@
 import * as React from 'react';
 import { Monitor } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform';
 import { useComputerStore } from '@/stores/computer.store';
@@ -39,6 +40,7 @@ export interface ComputerSectionProps {
  * `[Renderer]` 设置页面「电脑操作」独立一级分区。
  */
 export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) => {
+  const { t } = useAppTranslation('settings');
   const pushToast = useUiStore((s) => s.pushToast);
 
   const connectionStatus = useConnectionStore((s) => s.connection.status);
@@ -134,7 +136,9 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
       if (generation !== requestGenRef.current) return;
       setComputerUseEnabled(prev);
       pushToast(
-        `更新电脑操作开关失败：${error instanceof Error ? error.message : String(error)}`,
+        t('sections.computer.toasts.toggleFailed', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
         'error',
       );
     } finally {
@@ -157,7 +161,9 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
       if (generation !== requestGenRef.current) return;
       setComputerUseImagesEnabled(prev);
       pushToast(
-        `更新窗口画面确认开关失败：${error instanceof Error ? error.message : String(error)}`,
+        t('sections.computer.toasts.imagesToggleFailed', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
         'error',
       );
     } finally {
@@ -185,7 +191,9 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
       if (generation !== requestGenRef.current) return;
       setComputerAllowedApps(prev);
       pushToast(
-        `撤销软件授权失败：${error instanceof Error ? error.message : String(error)}`,
+        t('sections.computer.toasts.revokeAppFailed', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
         'error',
       );
     } finally {
@@ -212,7 +220,9 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
       if (generation !== requestGenRef.current) return;
       setComputerAllowedApps(prev);
       pushToast(
-        `清空已授权软件失败：${error instanceof Error ? error.message : String(error)}`,
+        t('sections.computer.toasts.clearAppsFailed', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
         'error',
       );
     } finally {
@@ -223,7 +233,10 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
   const handleOpenComputerPermissions = async (kind: 'accessibility' | 'screen_recording') => {
     const res = await useComputerStore.getState().openSystemPermissionSettings(kind);
     if (!res.ok) {
-      pushToast(res.errorMessage || '未能打开系统权限设置，请手动在系统设置中开启授权', 'warning');
+      pushToast(
+        res.errorMessage || t('sections.computer.toasts.openPermissionsFallback'),
+        'warning',
+      );
     }
   };
 
@@ -246,19 +259,19 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
     showDetailSections && (missingAccessibilityPermission || missingScreenRecordingPermission);
 
   const heroDescription = !canUseComputerControl
-    ? '网页端暂不支持本机电脑操作，请使用幽篁桌面端连接本机后开启。'
+    ? t('sections.computer.heroWebUnsupported')
     : !isConnected
-      ? '连接本机设备后即可管理电脑操作权限。'
+      ? t('sections.computer.heroDisconnected')
       : !isLocalTransport
-        ? '当前连接的是远端设备，电脑操作仅支持在桌面端本机连接时开启。'
+        ? t('sections.computer.heroRemoteUnsupported')
         : summaryLoading
-          ? '正在读取电脑操作权限…'
-          : '每个软件仅首次操作时请求你的授权，之后免重复确认并随时可撤销。';
+          ? t('sections.computer.heroLoading')
+          : t('sections.computer.heroHint');
 
   return (
     <div
       data-slot="settings-computer-section"
-      aria-label="电脑操作"
+      aria-label={t('sections.computer.ariaLabel')}
       className="flex flex-col gap-6"
     >
       {/* 顶部大图标 Hero 主开关（与「浏览器」分区视觉镜像对等） */}
@@ -277,7 +290,7 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
         />
         <div className="min-w-0 flex-1">
           <h2 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
-            允许智能体操作此电脑
+            {t('sections.computer.heroTitle')}
           </h2>
           <p className="mt-1 text-[13px] leading-5 text-muted-foreground">{heroDescription}</p>
         </div>
@@ -285,7 +298,7 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
           checked={accessEnabled}
           disabled={!canConfigureComputerUse || summaryLoading || computerSaving}
           onCheckedChange={(checked) => void handleToggleComputerUse(checked)}
-          ariaLabel="允许智能体操作此电脑"
+          ariaLabel={t('sections.computer.heroAriaLabel')}
           dataSlot="settings-computer-use-enabled-switch"
         />
       </div>
@@ -298,8 +311,8 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
         >
           <div className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-foreground">
             {missingAccessibilityPermission
-              ? '尚未获得系统辅助操作权限，请先在系统设置中授权后再让智能体操作桌面软件。'
-              : '尚未获得系统屏幕录制权限，暂时无法在观察时附带单帧窗口画面。'}
+              ? t('sections.computer.missingAccessibility')
+              : t('sections.computer.missingScreenRecording')}
           </div>
           {canOpenNativePermissionSettings ? (
             <button
@@ -312,7 +325,7 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
               }
               className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
             >
-              打开系统设置
+              {t('sections.computer.openSystemSettings')}
             </button>
           ) : null}
         </div>
@@ -323,23 +336,26 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
           <SettingsSectionDivider />
 
           {/* 章节 1：感知与安全 */}
-          <SettingsGroupCard title="感知与安全" dataSlot="settings-computer-use-perception-card">
+          <SettingsGroupCard
+            title={t('sections.computer.perceptionTitle')}
+            dataSlot="settings-computer-use-perception-card"
+          >
             <SettingsRow
               rowId="settings-row-computer-use-images"
               focused={focusRowId === 'settings-row-computer-use-images'}
               dataSlot="settings-computer-use-images-row"
-              title="允许观察时附带窗口画面"
+              title={t('sections.computer.imagesTitle')}
               description={
                 accessEnabled
-                  ? '开启后，智能体在读取已授权应用窗口时可获取该单窗画面以辅助理解界面。'
-                  : '请先开启上方电脑操作权限。'
+                  ? t('sections.computer.imagesDescriptionEnabled')
+                  : t('sections.computer.imagesDescriptionDisabled')
               }
             >
               <SettingsSwitch
                 checked={computerUseImagesEnabled}
                 disabled={!accessEnabled || summaryLoading || computerSaving}
                 onCheckedChange={(checked) => void handleToggleComputerUseImages(checked)}
-                ariaLabel="允许观察时附带窗口画面"
+                ariaLabel={t('sections.computer.imagesAriaLabel')}
                 dataSlot="settings-computer-use-images-switch"
               />
             </SettingsRow>
@@ -354,7 +370,7 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
             dataSlot="settings-computer-use-allowed-apps"
             title={
               <span className="inline-flex items-center gap-2">
-                <span>已授权软件</span>
+                <span>{t('sections.computer.allowedAppsTitle')}</span>
                 {computerAllowedApps.length > 0 ? (
                   <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground tabular">
                     {computerAllowedApps.length}
@@ -362,7 +378,7 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
                 ) : null}
               </span>
             }
-            description="以下软件已通过首次确认，智能体后续可直接读取与操作；撤销后将立即停止当前控制，下次访问时重新请求授权。"
+            description={t('sections.computer.allowedAppsDescription')}
             headerRight={
               computerAllowedApps.length > 1 ? (
                 <button
@@ -372,7 +388,7 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
                   onClick={() => void handleClearComputerAllowedApps()}
                   className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
                 >
-                  全部撤销
+                  {t('sections.computer.revokeAll')}
                 </button>
               ) : null
             }
@@ -382,7 +398,7 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
                 data-slot="settings-computer-use-allowed-apps-empty"
                 className="py-2 text-[13px] leading-5 text-muted-foreground"
               >
-                暂未授权任何软件。当智能体首次需要操作某个桌面软件时，会在对话输入区上方或悬浮控制条中提示你确认。
+                {t('sections.computer.allowedAppsEmpty')}
               </p>
             ) : (
               <ul className="flex flex-col">
@@ -403,7 +419,7 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
                       onClick={() => void handleRevokeComputerAllowedApp(appId)}
                       className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
                     >
-                      撤销
+                      {t('sections.computer.revoke')}
                     </button>
                   </li>
                 ))}

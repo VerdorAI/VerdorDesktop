@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Check, ChevronDown, ChevronUp, Copy, WrapText } from "lucide-react";
 import { FileTypeColorIcon } from "@/components/icons/FileTypeColorIcons";
+import { useAppTranslation } from "@/i18n/useAppTranslation";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui.store";
 import type { LineAnnotation, SelectedLineRange } from "./diffTypes";
@@ -176,6 +177,7 @@ export function CodeBlock({
   extraLineAnnotations,
   renderExtraAnnotation,
 }: CodeBlockProps) {
+  const { t } = useAppTranslation("common");
   const globalCodeWrap = useUiStore((s) => s.codeWrap);
   const [localWrap, setLocalWrap] = React.useState<boolean | null>(null);
   const effectiveWrap = wrapLines ?? localWrap ?? globalCodeWrap;
@@ -490,8 +492,10 @@ export function CodeBlock({
                               commitSelection(null);
                             }}
                           >
-                            引用 L{selectedBounds.start}–L{selectedBounds.end}{" "}
-                            到对话
+                            {t("codeBlock.quoteLinesToChat", {
+                              start: selectedBounds.start,
+                              end: selectedBounds.end,
+                            })}
                           </button>
                         );
                       })()}
@@ -569,7 +573,7 @@ export function CodeBlock({
               </span>
             ) : null}
             <span className="shrink-0 font-mono text-muted-foreground/65 tabular">
-              · {lines.length} 行
+              · {t("codeBlock.lineCount", { count: lines.length })}
             </span>
             {isStreamingIncomplete ? (
               <span
@@ -580,7 +584,7 @@ export function CodeBlock({
                   aria-hidden="true"
                   className="size-1.5 rounded-full bg-primary dot-running"
                 />
-                <span>生成中…</span>
+                <span>{t("codeBlock.generating")}</span>
               </span>
             ) : null}
           </div>
@@ -599,15 +603,15 @@ export function CodeBlock({
                     : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                 )}
               >
-                <span>{expanded ? "收起" : "展开全部"}</span>
+                <span>{expanded ? t("actions.collapse") : t("actions.expandAll")}</span>
               </button>
             ) : null}
 
             <button
               type="button"
               onClick={handleToggleWrap}
-              aria-label={effectiveWrap ? "取消自动换行" : "开启自动换行"}
-              title={effectiveWrap ? "取消自动换行" : "开启自动换行"}
+              aria-label={effectiveWrap ? t("codeBlock.disableWrap") : t("codeBlock.enableWrap")}
+              title={effectiveWrap ? t("codeBlock.disableWrap") : t("codeBlock.enableWrap")}
               aria-pressed={effectiveWrap}
               className={cn(
                 "inline-flex items-center gap-1 rounded px-1.5 text-[11px] tx-fast cursor-pointer hover:bg-muted/60",
@@ -622,7 +626,7 @@ export function CodeBlock({
                 strokeWidth={1.75}
                 aria-hidden="true"
               />
-              <span className="hidden sm:inline">自动换行</span>
+              <span className="hidden sm:inline">{t("codeBlock.wrapLines")}</span>
             </button>
 
             <button
@@ -632,7 +636,7 @@ export function CodeBlock({
                 "inline-flex items-center gap-1 rounded px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-muted/60 hover:text-foreground",
                 actionBtnHeight,
               )}
-              aria-label="复制代码"
+              aria-label={t("codeBlock.copyCode")}
             >
               {copied ? (
                 <>
@@ -641,7 +645,7 @@ export function CodeBlock({
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
-                  <span className="text-primary">已复制</span>
+                  <span className="text-primary">{t("actions.copied")}</span>
                 </>
               ) : (
                 <>
@@ -650,7 +654,7 @@ export function CodeBlock({
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
-                  <span>复制</span>
+                  <span>{t("actions.copy")}</span>
                 </>
               )}
             </button>
@@ -708,7 +712,7 @@ export function CodeBlock({
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
-                <span>收起代码（恢复滚动）</span>
+                <span>{t("codeBlock.collapseRestoreScroll")}</span>
               </>
             ) : (
               <>
@@ -718,7 +722,7 @@ export function CodeBlock({
                   aria-hidden="true"
                 />
                 <span className="tabular">
-                  展开全部（共 {lines.length} 行）
+                  {t("codeBlock.expandAllLines", { count: lines.length })}
                 </span>
               </>
             )}
@@ -745,7 +749,7 @@ export function CodeBlock({
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
-                <span>收起长代码块</span>
+                <span>{t("codeBlock.collapseLongBlock")}</span>
               </>
             ) : (
               <>
@@ -755,7 +759,10 @@ export function CodeBlock({
                   aria-hidden="true"
                 />
                 <span className="tabular">
-                  展开剩余 {hiddenLineCount} 行（共 {lines.length} 行）
+                  {t("codeBlock.expandRemainingLines", {
+                    hidden: hiddenLineCount,
+                    total: lines.length,
+                  })}
                 </span>
               </>
             )}

@@ -12,6 +12,7 @@
 
 import type { SendSessionCommandInput } from '@shared/types/index';
 import { markPendingGenieMessage } from '@/components/ui/magic-send-genie';
+import { tChat } from '@/entities/timeline/index';
 import {
   CHOREO_BOARD_FULL_EXPAND_WAIT_MS,
   CHOREO_BOARD_FULL_EXPAND_WAIT_REDUCED_MS,
@@ -102,8 +103,9 @@ export function scheduleInitialTurnAfterBoardExpand(options: InitialTurnHandoffO
         submitTurn: options.submitTurn,
       })
       .catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err ?? '发送消息失败');
-        useUiStore.getState().pushToast(msg || '发送消息失败', 'error');
+        const fallback = tChat('errors.sendFailed');
+        const msg = err instanceof Error ? err.message : String(err ?? fallback);
+        useUiStore.getState().pushToast(msg || fallback, 'error');
       });
   };
 

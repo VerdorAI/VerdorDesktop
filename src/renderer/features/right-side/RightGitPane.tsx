@@ -35,6 +35,8 @@ import {
   useSafeDeferredValue,
 } from '@/lib/asyncRender';
 import { presentError } from '@/lib/presentError';
+import { getActiveRendererLocale } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -160,8 +162,8 @@ export interface RightGitPaneProps {
 
 const HISTORY_SPLIT_SENTINEL = 'commit:history';
 const action = 'rounded px-1.5 py-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40';
-const tabs: readonly [GitSubView, string][] = [['changes', '变更'], ['history', '历史'], ['checkpoints', '检查']];
-const filters: readonly [GitDiffFilter, string][] = [['all', '全部'], ['staged', '已暂存'], ['unstaged', '未暂存']];
+const tabIds: readonly GitSubView[] = ['changes', 'history', 'checkpoints'];
+const filterIds: readonly GitDiffFilter[] = ['all', 'staged', 'unstaged'];
 
 /** 单行细粒度订阅自身 Diff 统计，消除整表订阅 `fileDiffCache` 导致的 N 次全量重渲染。 */
 const GitRowDiffBadge = React.memo(function GitRowDiffBadge({
@@ -173,6 +175,7 @@ const GitRowDiffBadge = React.memo(function GitRowDiffBadge({
   file: EnrichedGitFile;
   onOpenDiff: () => void;
 }) {
+  const { t } = useAppTranslation('rightSide');
   const key = fileDiffKey(root, file.path, file.staged);
   const diff = useWorkspaceStore((state) => state.fileDiffCache[key]);
   if (diff?.isBinary || (!diff && file.isBinary)) return null;
@@ -183,7 +186,7 @@ const GitRowDiffBadge = React.memo(function GitRowDiffBadge({
       added={diff?.additions ?? file.added ?? 0}
       removed={diff?.deletions ?? file.removed ?? 0}
       hideZero
-      title={`点击查看 ${file.path} 完整 Diff`}
+      title={t('git.pane.viewFullDiffTitle', { path: file.path })}
       onClick={onOpenDiff}
     />
   );
@@ -241,6 +244,15 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   isMobileViewport = false,
   className,
 }) => {
+  const { t } = useAppTranslation(['rightSide', 'common']);
+  const tabs = React.useMemo<readonly [GitSubView, string][]>(
+    () => tabIds.map((id) => [id, t(`git.tabs.${id}`)]),
+    [t],
+  );
+  const filters = React.useMemo<readonly [GitDiffFilter, string][]>(
+    () => filterIds.map((id) => [id, t(`git.filters.${id}`)]),
+    [t],
+  );
   const gitTarget = useWorkspaceStore((state) => state.gitTargetRoot);
   const subView = useWorkspaceStore((state) => state.gitSubView);
   const filter = useWorkspaceStore((state) => state.diffFilter);
@@ -860,7 +872,11 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     const canUndo = !unstage && unique.every((path) => repoChanges.every((item) => item.path !== path || !item.staged && !isGitConflict(item.status)));
     void run(async () => {
       await ws().stageFiles(targetRoot, unique, unstage);
-      const text = undo ? '已撤销暂存' : unstage ? '已移出暂存' : '已暂存';
+      const text = undo
+        ? t('git.pane.undoStaged')
+        : unstage
+          ? t('git.pane.unstaged')
+          : t('git.pane.staged');
       setFeedback({ text, undo: canUndo && !undo ? () => stageInRoot(targetRoot, unique, true, true) : undefined });
       endSelection();
     });
@@ -876,7 +892,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     setConfirmDiscard(null);
     void run(async () => {
       await ws().discardFiles(targetRoot, [file.path]);
-      ui().pushToast(`已回滚 ${getFileBasename(file.path)}`);
+      ui().pushToast(t('git.pane.discardedToast', { name: getFileBasename(file.path) }));
     });
   };
 
@@ -889,7 +905,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     void run(async () => {
       const result = await ws().commitChanges(root, message, amend);
       setMessage(''); setAmend(false); setCommitOpen(false);
-      ui().pushToast(`已提交 ${result.commitHash.slice(0, 8)}`);
+      ui().pushToast(t('git.pane.committedToast', { hash: result.commitHash.slice(0, 8) }));
     });
   };
 
@@ -902,7 +918,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       workspaceRoot: root,
       projectId: session?.projectId ?? '',
       mountId: activeMount?.mountId ?? '',
-      locale: 'zh-CN',
+      locale: getActiveRendererLocale(),
     };
     setSuggestingCommit(true);
 
@@ -939,26 +955,26 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           return;
         }
         if (!res || !res.ok) {
-          ui().pushToast(res?.errorMessage || '未能生成提交说明草稿', 'warning');
+          ui().pushToast(res?.errorMessage || t('git.pane.suggestFailed'), 'warning');
           return;
         }
         const draft = [(res.subject ?? '').trim(), (res.body ?? '').trim()]
           .filter(Boolean)
           .join('\n\n');
         if (!draft) {
-          ui().pushToast('未能生成有效的提交说明草稿', 'warning');
+          ui().pushToast(t('git.pane.suggestInvalid'), 'warning');
           return;
         }
         if (messageEditRevRef.current !== expectedEditRev) {
-          ui().pushToast('您已手动编辑提交说明，已保留当前输入内容', 'info');
+          ui().pushToast(t('git.pane.manualEditKept'), 'info');
           return;
         }
         setMessage(draft);
         const label = res.providerLabel?.trim();
         ui().pushToast(
           label
-            ? `已生成提交说明草稿（${label}），请核对后手动提交`
-            : '已生成提交说明草稿，请核对后手动提交',
+            ? t('git.pane.suggestSuccessWithLabel', { label })
+            : t('git.pane.suggestSuccess'),
         );
       })
       .catch((err) => {
@@ -966,10 +982,10 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           return;
         }
         if (isCommitSuggestRpcUnimplemented(err)) {
-          ui().pushToast('当前服务版本暂不支持内置提交说明建议，请更新后重试', 'warning');
+          ui().pushToast(t('git.pane.suggestUnsupported'), 'warning');
           return;
         }
-        ui().pushToast(presentError(err, '生成提交说明草稿失败').message, 'error');
+        ui().pushToast(presentError(err, t('git.pane.suggestErrorAction')).message, 'error');
       })
       .finally(() => {
         if (commitSuggestGenRef.current === gen) {
@@ -1029,10 +1045,15 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   );
 
   const branchLabel = !root
-    ? '未关联项目'
+    ? t('git.pane.unmounted')
     : isMultiMount
-      ? `Git 仓库 · ${mountRepos.length}`
-      : gitStatus?.branch || (gitStatus?.isGitRepo === false ? '非 Git 仓库' : loading ? '正在读取分支…' : '未加载分支');
+      ? t('git.pane.reposCount', { count: mountRepos.length })
+      : gitStatus?.branch ||
+        (gitStatus?.isGitRepo === false
+          ? t('git.pane.nonGitRepo')
+          : loading
+            ? t('git.pane.loadingBranch')
+            : t('git.pane.branchNotLoaded'));
   const branchTitle = isMultiMount ? mountRepos.map((m) => m.root).join('\n') : root;
 
   return (
@@ -1071,7 +1092,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             subView,
             tabs,
             onChangeSubView: changeTab,
-            worktreeLabel: gitTarget ? `独立工作目录 · ${getFileBasename(gitTarget)}` : null,
+            worktreeLabel: gitTarget ? t('git.pane.worktreeLabel', { name: getFileBasename(gitTarget) }) : null,
             onExitWorktree: gitTarget
               ? () => {
                   setInfoCardOpen(false);
@@ -1114,8 +1135,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
               type="button"
               className={action}
               disabled={!root || loading}
-              aria-label="刷新变更状态"
-              title="刷新变更状态"
+              aria-label={t('git.pane.refreshStatus')}
+              title={t('git.pane.refreshStatus')}
               onClick={() => {
                 if (isMultiMount) {
                   for (const m of mountRepos) {
@@ -1131,18 +1152,22 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           )}
         </div>
         {!root ? (
-          <UnmountedWorkspaceEmptyState moduleLabel="代码变更与分支提交" />
+          <UnmountedWorkspaceEmptyState moduleLabel={t('git.pane.emptyModuleLabel')} />
         ) : (
           <>
         {gitTarget && <div className="flex items-center gap-1 px-2 pb-1 text-xs text-muted-foreground select-none">
-          <span className="flex-1 truncate" title={gitTarget}>独立工作目录 · {getFileBasename(gitTarget)}</span>
-          <button type="button" className={action} onClick={() => { ui().collapsePaneSheet(paneIdx); ws().setGitTargetRoot(null); }}>返回主仓</button>
+          <span className="flex-1 truncate" title={gitTarget}>
+            {t('git.pane.worktreeLabel', { name: getFileBasename(gitTarget) })}
+          </span>
+          <button type="button" className={action} onClick={() => { ui().collapsePaneSheet(paneIdx); ws().setGitTargetRoot(null); }}>
+            {t('git.pane.backToMainRepo')}
+          </button>
         </div>}
-        <nav aria-label="变更子视图" className="mx-2 my-1.5 shrink-0">
+        <nav aria-label={t('git.pane.subViewAria')} className="mx-2 my-1.5 shrink-0">
           <SegmentedControl
             role="group"
             layout="grid"
-            ariaLabel="变更子视图"
+            ariaLabel={t('git.pane.subViewAria')}
             value={subView}
             onChange={changeTab}
             className="grid-cols-3 gap-0.5 bg-muted/60 text-xs"
@@ -1153,7 +1178,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             }))}
           />
         </nav>
-        {subView === 'changes' && gitError && <p role="alert" className="px-2 py-1 text-xs text-destructive"><ErrorMessage error={gitError} action="读取 Git 状态失败" /></p>}
+        {subView === 'changes' && gitError && <p role="alert" className="px-2 py-1 text-xs text-destructive"><ErrorMessage error={gitError} action={t('git.pane.loadStatusFailed')} /></p>}
         {subView === 'history' && (
           <GitHistoryView
             mode="compact"
@@ -1181,20 +1206,26 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                 aria-pressed={filter === id} onClick={() => { endSelection(); ws().setDiffFilter(id); }}>{label}</button>)}
               {!isMultiMount ? (
                 <button type="button" className={cn(action, 'ml-auto', multi && 'bg-accent text-foreground')}
-                  aria-pressed={multi} onClick={() => { if (multi) endSelection(); else setMulti(true); }}>多选</button>
+                  aria-pressed={multi} onClick={() => { if (multi) endSelection(); else setMulti(true); }}>
+                  {t('git.pane.multiSelect')}
+                </button>
               ) : null}
             </div>
             {!isMultiMount && multi && writable && <div className="flex items-center gap-1 bg-muted/45 px-2 text-xs">
-              <span className="mr-auto">已选 {selected.size} 项</span>
+              <span className="mr-auto">{t('git.pane.selectedCount', { count: selected.size })}</span>
               <button type="button" className={action} disabled={busy || !visible.some((file) => selected.has(gitFileId(file)) && gitGroup(file) === 'unstaged')}
-                onClick={() => stage(visible.filter((file) => selected.has(gitFileId(file)) && gitGroup(file) === 'unstaged').map((file) => file.path), false)}>暂存</button>
+                onClick={() => stage(visible.filter((file) => selected.has(gitFileId(file)) && gitGroup(file) === 'unstaged').map((file) => file.path), false)}>
+                {t('git.pane.stage')}
+              </button>
               <button type="button" className={action} disabled={busy || !visible.some((file) => selected.has(gitFileId(file)) && file.staged)}
-                onClick={() => stage(visible.filter((file) => selected.has(gitFileId(file)) && file.staged).map((file) => file.path), true)}>移出暂存</button>
+                onClick={() => stage(visible.filter((file) => selected.has(gitFileId(file)) && file.staged).map((file) => file.path), true)}>
+                {t('git.pane.unstage')}
+              </button>
             </div>}
             {feedback && <div role="status" className="flex items-center gap-2 px-2 py-1 text-xs text-primary">
               <span className="mr-auto">{feedback.text}</span>
-              {feedback.undo && <button className={action} type="button" disabled={busy} onClick={feedback.undo}>撤销</button>}
-              <button type="button" className={action} aria-label="关闭提示" onClick={() => setFeedback(null)}>
+              {feedback.undo && <button className={action} type="button" disabled={busy} onClick={feedback.undo}>{t('git.pane.undo')}</button>}
+              <button type="button" className={action} aria-label={t('git.pane.dismissTipAria')} onClick={() => setFeedback(null)}>
                 <X className="size-3" strokeWidth={1.75} />
               </button>
             </div>}
@@ -1205,7 +1236,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
               }}
               onMouseLeave={gitHoverPlate.hide}
               className="relative min-h-0 flex-1 overflow-auto"
-              aria-label="Git 变更文件列表"
+              aria-label={t('git.pane.fileListAria')}
             >
               <div
                 ref={gitHoverPlate.plateRef}
@@ -1288,8 +1319,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                               <button
                                 type="button"
                                 className={action}
-                                aria-label={`刷新 ${m.label} 变更`}
-                                title={`刷新 ${m.label} 变更`}
+                                aria-label={t('git.pane.refreshRepoChanges', { label: m.label })}
+                                title={t('git.pane.refreshRepoChanges', { label: m.label })}
                                 onClick={() => ws().invalidateDirectories(m.root, [], true)}
                               >
                                 <RefreshCw className="size-3" strokeWidth={1.75} />
@@ -1300,12 +1331,12 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                         {!isCollapsed && (
                           <div className="pl-2">
                             {mStatus?.isGitRepo === false ? (
-                              <p className="px-3 py-1.5 text-[11px] text-muted-foreground">非 Git 仓库</p>
+                              <p className="px-3 py-1.5 text-[11px] text-muted-foreground">{t('git.pane.nonGitRepo')}</p>
                             ) : !mStatus ? (
-                              <p className="px-3 py-1.5 text-[11px] text-muted-foreground">正在读取变更…</p>
+                              <p className="px-3 py-1.5 text-[11px] text-muted-foreground">{t('git.empty.loading')}</p>
                             ) : !mVisible.length ? (
                               <p className="px-3 py-1.5 text-[11px] text-muted-foreground">
-                                {mAllFiles.length > 0 ? '当前筛选下无变更' : '工作区干净'}
+                                {mAllFiles.length > 0 ? t('git.pane.noChangesUnderFilter') : t('git.pane.workingTreeClean')}
                               </p>
                             ) : (
                               gitGroups.map(({ id, title }) => {
@@ -1329,7 +1360,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                               className={cn(action, 'whitespace-nowrap')}
                                               onClick={() => stageInRoot(m.root, group.map((file) => file.path), id === 'staged')}
                                             >
-                                              {id === 'staged' ? '全部移出' : '全部暂存'}
+                                              {id === 'staged' ? t('git.pane.unstageAll') : t('git.pane.stageAll')}
                                             </button>
                                           </div>
                                         </div>
@@ -1404,8 +1435,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                                   type="button"
                                                   disabled={busy}
                                                   className={action}
-                                                  aria-label={file.staged ? '移出暂存' : '暂存'}
-                                                  title={file.staged ? '移出暂存' : '暂存'}
+                                                  aria-label={file.staged ? t('git.pane.unstage') : t('git.pane.stage')}
+                                                  title={file.staged ? t('git.pane.unstage') : t('git.pane.stage')}
                                                   onClick={() => stageInRoot(m.root, [file.path], file.staged)}
                                                 >
                                                   {file.staged ? <Minus className="size-3" /> : <Plus className="size-3" />}
@@ -1415,11 +1446,11 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                                     type="button"
                                                     disabled={busy}
                                                     className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
-                                                    title={confirmDiscard === discardKey ? '再次点击确认丢弃未提交改动' : '回滚工作区改动'}
-                                                    aria-label={confirmDiscard === discardKey ? '确认回滚' : '回滚工作区改动'}
+                                                    title={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
+                                                    aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')}
                                                     onClick={() => discardInRoot(m.root, file)}
                                                   >
-                                                    {confirmDiscard === discardKey ? '确认' : <RotateCcw className="size-3" />}
+                                                    {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
                                                   </button>
                                                 )}
                                               </div>
@@ -1490,7 +1521,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                   className={cn(action, 'whitespace-nowrap')}
                                   onClick={() => stage(group.map((file) => file.path), id === 'staged')}
                                 >
-                                  {id === 'staged' ? '全部移出' : '全部暂存'}
+                                  {id === 'staged' ? t('git.pane.unstageAll') : t('git.pane.stageAll')}
                                 </button>
                               </div>
                             </div>
@@ -1532,7 +1563,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                               }}
                             >
                               {fileComments.length > 0 && <button type="button" className="rounded bg-review/15 px-1 text-review"
-                                title="跳到文件批注" onClick={() => jumpReview(fileComments[0])}>{fileComments.length}</button>}
+                                title={t('git.pane.jumpToFileComment')} onClick={() => jumpReview(fileComments[0])}>{fileComments.length}</button>}
                               <GitRowDiffBadge root={root} file={file} onOpenDiff={() => jump(file)} />
                               {writable && !conflict && (
                                 <div
@@ -1552,15 +1583,15 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                         : 'translate-x-1.5 group-hover:translate-x-0 group-focus-within:translate-x-0',
                                     )}
                                   >
-                                    <button type="button" disabled={busy} className={action} aria-label={file.staged ? '移出暂存' : '暂存'}
-                                      title={file.staged ? '移出暂存' : '暂存'} onClick={() => stage([file.path], file.staged)}>
+                                    <button type="button" disabled={busy} className={action} aria-label={file.staged ? t('git.pane.unstage') : t('git.pane.stage')}
+                                      title={file.staged ? t('git.pane.unstage') : t('git.pane.stage')} onClick={() => stage([file.path], file.staged)}>
                                       {file.staged ? <Minus className="size-3" /> : <Plus className="size-3" />}
                                     </button>
                                     {!file.staged && <button type="button" disabled={busy}
                                       className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
-                                      title={confirmDiscard === discardKey ? '再次点击确认丢弃未提交改动' : '回滚工作区改动'}
-                                      aria-label={confirmDiscard === discardKey ? '确认回滚' : '回滚工作区改动'} onClick={() => discard(file)}>
-                                      {confirmDiscard === discardKey ? '确认' : <RotateCcw className="size-3" />}
+                                      title={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
+                                      aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')} onClick={() => discard(file)}>
+                                      {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
                                     </button>}
                                   </div>
                                 </div>
@@ -1578,22 +1609,24 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             {gitStatus?.isGitRepo && gitStatus.ahead > 0 && (
               <section
                 data-slot="git-unpushed-section"
-                aria-label="待推送提交"
+                aria-label={t('git.pane.unpushedCommits')}
                 className="shrink-0 border-t border-border bg-muted/30 px-2.5 py-2 text-xs select-none"
               >
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
-                    <span>待推送提交</span>
+                    <span>{t('git.pane.unpushedCommits')}</span>
                     <StatusMicroBadge tone="primary" className="font-mono tabular">
                       ↑ {gitStatus.ahead}
                     </StatusMicroBadge>
                   </span>
                   {gitStatus.behind > 0 ? (
                     <StatusMicroBadge tone="amber" className="font-mono tabular">
-                      落后 ↓ {gitStatus.behind}
+                      {t('git.pane.behindCount', { count: gitStatus.behind })}
                     </StatusMicroBadge>
                   ) : (
-                    <span className="text-[10.5px] text-muted-foreground">未推送至远端</span>
+                    <span className="text-[10.5px] text-muted-foreground">
+                      {t('git.pane.notPushedRemote')}
+                    </span>
                   )}
                 </div>
                 {unpushedCommits.length > 0 ? (
@@ -1614,7 +1647,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                           <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground tabular">
                             <span className="font-mono text-foreground/75">{commit.hash}</span>
                             {commit.filesChanged !== undefined ? (
-                              <span>{commit.filesChanged} 文件</span>
+                              <span>{t('git.pane.filesChanged', { count: commit.filesChanged })}</span>
                             ) : null}
                             {commit.insertions !== undefined || commit.deletions !== undefined ? (
                               <span className="font-mono">
@@ -1631,8 +1664,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                 {gitStatus.ahead > unpushedCommits.length ? (
                   <p className="mt-1 px-1.5 text-[11px] text-muted-foreground tabular">
                     {unpushedCommits.length > 0
-                      ? `另有 ${gitStatus.ahead - unpushedCommits.length} 笔本地提交待推送至远端`
-                      : `当前分支领先远端 ${gitStatus.ahead} 笔提交，尚未推送`}
+                      ? t('git.pane.moreUnpushed', { count: gitStatus.ahead - unpushedCommits.length })
+                      : t('git.pane.aheadUnpushed', { count: gitStatus.ahead })}
                   </p>
                 ) : null}
               </section>
@@ -1648,11 +1681,11 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             <button type="button" className="w-full py-1 text-left font-medium cursor-pointer" aria-expanded={commitOpen}
               onClick={() => setCommitOpen(!commitOpen)}>
               {isMultiMount && activeMount?.mountAlias
-                ? `提交 ${activeMount.mountAlias} 已暂存变更 · ${stagedCount}`
-                : `提交已暂存变更 · ${stagedCount}`}
+                ? t('git.pane.commitStagedMount', { alias: activeMount.mountAlias, count: stagedCount })
+                : t('git.pane.commitStaged', { count: stagedCount })}
             </button>
             {commitOpen && <>
-              <textarea aria-label="提交说明" placeholder="提交说明…" className="w-full resize-y rounded border border-border bg-background p-2"
+              <textarea aria-label={t('git.pane.commitMessageAria')} placeholder={t('git.pane.commitMessagePlaceholder')} className="w-full resize-y rounded border border-border bg-background p-2"
                 value={message} onChange={(event) => { messageEditRevRef.current += 1; setMessage(event.target.value); }} rows={3} />
               <div className="mt-1 flex items-center justify-between gap-2">
                 <label className="flex items-center gap-1"><input type="checkbox" checked={amend} onChange={(event) => setAmend(event.target.checked)} />Amend</label>
@@ -1662,16 +1695,16 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                       type="button"
                       data-slot="git-suggest-commit-btn"
                       disabled={busy || suggestingCommit || !stagedCount}
-                      title={!stagedCount ? '请先暂存变更后再生成提交草稿' : '基于已暂存变更生成提交说明草稿'}
+                      title={!stagedCount ? t('git.pane.stageFirstToSuggest') : t('git.pane.suggestFromStaged')}
                       onClick={suggestCommitDraft}
                       className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-1 text-foreground cursor-pointer hover:bg-accent disabled:opacity-40"
                     >
                       <Sparkles className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                      <span>{suggestingCommit ? '生成中…' : '生成草稿'}</span>
+                      <span>{suggestingCommit ? t('git.pane.generatingDraft') : t('git.pane.generateDraft')}</span>
                     </button>
                   ) : null}
                   <button type="submit" className="rounded bg-primary px-2 py-1 text-primary-foreground disabled:opacity-40"
-                    disabled={busy || !message.trim() || (!stagedCount && !amend)}>提交</button>
+                    disabled={busy || !message.trim() || (!stagedCount && !amend)}>{t('git.pane.commitBtn')}</button>
                 </div>
               </div>
             </>}

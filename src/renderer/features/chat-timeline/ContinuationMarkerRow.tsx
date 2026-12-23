@@ -10,7 +10,8 @@
 
 import * as React from 'react';
 import { ArrowUpLeft, ChevronDown, ChevronRight, Paperclip } from 'lucide-react';
-import type { TimelineContinuationMarker } from '@/entities/timeline/index';
+import { tChat, type TimelineContinuationMarker } from '@/entities/timeline/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -59,14 +60,14 @@ export function resolveContinuationChannelLabel(
       .map((part) => part[0].toUpperCase() + part.slice(1))
       .join(' ');
   }
-  return '原渠道';
+  return tChat('continuation.defaultChannel');
 }
 
 function formatMarkerModelLabel(modelProvider?: string, modelId?: string): string {
   const cleanModel = (modelId ?? '').trim();
   if (cleanModel) return cleanModel;
   const cleanProvider = (modelProvider ?? '').trim();
-  return cleanProvider || '默认模型';
+  return cleanProvider || tChat('continuation.defaultModel');
 }
 
 function formatMarkerDateTime(rawUnixMs: string | number): string {
@@ -114,6 +115,7 @@ export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
   defaultExpanded = false,
   className,
 }: ContinuationMarkerRowProps) {
+  const { t } = useAppTranslation('chat');
   const [expanded, setExpanded] = React.useState(defaultExpanded);
 
   const isContextReset =
@@ -148,21 +150,53 @@ export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
     (marker.sourceAccountId || 'default').trim().toLowerCase() !==
       (marker.targetAccountId || 'default').trim().toLowerCase();
   const srcAccountDisplay =
-    marker.sourceAccountLabel || (marker.sourceAccountId === 'default' || !marker.sourceAccountId ? '本机默认账号' : marker.sourceAccountId);
+    marker.sourceAccountLabel ||
+    (marker.sourceAccountId === 'default' || !marker.sourceAccountId
+      ? t('continuation.localDefaultAccount')
+      : marker.sourceAccountId);
   const dstAccountDisplay =
-    marker.targetAccountLabel || (marker.targetAccountId === 'default' || !marker.targetAccountId ? '本机默认账号' : marker.targetAccountId);
+    marker.targetAccountLabel ||
+    (marker.targetAccountId === 'default' || !marker.targetAccountId
+      ? t('continuation.localDefaultAccount')
+      : marker.targetAccountId);
 
   const headline = isContextReset
     ? isSummary
-      ? `已更换模型 · ${sourceModel} → ${targetModel} · 摘要接续 · 截至第 ${turnCount} 轮`
-      : `已更换模型 · ${sourceModel} → ${targetModel} · 全文接续 · ${turnCount} 轮`
+      ? t('continuation.headlines.contextResetSummary', {
+          sourceModel,
+          targetModel,
+          turns: turnCount,
+        })
+      : t('continuation.headlines.contextResetFull', {
+          sourceModel,
+          targetModel,
+          turns: turnCount,
+        })
     : isSameProviderAccountSwitch
       ? isSummary
-        ? `已切换账号 · ${resolvedTargetChannel}（${srcAccountDisplay} → ${dstAccountDisplay}） · 摘要接续 · 截至第 ${turnCount} 轮`
-        : `已切换账号 · ${resolvedTargetChannel}（${srcAccountDisplay} → ${dstAccountDisplay}） · 全文接续 · ${turnCount} 轮`
+        ? t('continuation.headlines.accountSwitchSummary', {
+            channel: resolvedTargetChannel,
+            sourceAccount: srcAccountDisplay,
+            targetAccount: dstAccountDisplay,
+            turns: turnCount,
+          })
+        : t('continuation.headlines.accountSwitchFull', {
+            channel: resolvedTargetChannel,
+            sourceAccount: srcAccountDisplay,
+            targetAccount: dstAccountDisplay,
+            turns: turnCount,
+          })
       : isSummary
-        ? `已切换渠道 · ${resolvedSourceChannel} → ${resolvedTargetChannel} · 摘要接续 · 截至第 ${turnCount} 轮`
-        : `已切换渠道 · ${resolvedSourceChannel} → ${resolvedTargetChannel} · 全文接续 · ${turnCount} 轮`;
+        ? t('continuation.headlines.channelSwitchSummary', {
+            sourceChannel: resolvedSourceChannel,
+            targetChannel: resolvedTargetChannel,
+            turns: turnCount,
+          })
+        : t('continuation.headlines.channelSwitchFull', {
+            sourceChannel: resolvedSourceChannel,
+            targetChannel: resolvedTargetChannel,
+            turns: turnCount,
+          });
 
   const hasIncludedAttachments = marker.includedAttachmentNames.length > 0;
   const hasOmittedAttachments = marker.omittedAttachmentNames.length > 0;
@@ -190,7 +224,7 @@ export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
             {headline}
           </span>
           <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-primary">
-            <span>{expanded ? '收起详情' : '查看详情'}</span>
+            <span>{expanded ? t('continuation.collapseDetails') : t('continuation.viewDetails')}</span>
             {expanded ? (
               <ChevronDown className="size-3" strokeWidth={1.9} aria-hidden="true" />
             ) : (
@@ -209,14 +243,14 @@ export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
         >
           <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-[11.5px] sm:grid-cols-2">
             <div className="flex items-baseline gap-2">
-              <dt className="shrink-0 text-muted-foreground">切换前后</dt>
+              <dt className="shrink-0 text-muted-foreground">{t('continuation.beforeAfter')}</dt>
               <dd className="min-w-0 truncate text-foreground">
                 {resolvedSourceChannel} · {sourceModel} → {resolvedTargetChannel} · {targetModel}
               </dd>
             </div>
             {marker.targetRecipientLabel ? (
               <div className="flex items-baseline gap-2">
-                <dt className="shrink-0 text-muted-foreground">目标接收方</dt>
+                <dt className="shrink-0 text-muted-foreground">{t('continuation.targetRecipient')}</dt>
                 <dd data-slot="continuation-marker-recipient" className="min-w-0 truncate text-foreground">
                   {marker.targetRecipientLabel}
                 </dd>
@@ -224,16 +258,18 @@ export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
             ) : null}
             {formattedTime ? (
               <div className="flex items-baseline gap-2">
-                <dt className="shrink-0 text-muted-foreground">切换时间</dt>
+                <dt className="shrink-0 text-muted-foreground">{t('continuation.switchTime')}</dt>
                 <dd data-slot="continuation-marker-time" className="font-mono text-muted-foreground tabular">
                   {formattedTime}
                 </dd>
               </div>
             ) : null}
             <div className="flex items-baseline gap-2">
-              <dt className="shrink-0 text-muted-foreground">历史范围</dt>
+              <dt className="shrink-0 text-muted-foreground">{t('continuation.historyScope')}</dt>
               <dd className="text-foreground">
-                {isSummary ? `截至第 ${turnCount} 轮` : `共 ${turnCount} 轮对话`}
+                {isSummary
+                  ? t('continuation.scopeSummary', { turns: turnCount })
+                  : t('continuation.scopeFull', { turns: turnCount })}
               </dd>
             </div>
           </dl>
@@ -245,20 +281,24 @@ export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
           >
             <div className="flex items-center gap-1.5 font-medium text-foreground">
               <Paperclip className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              <span>历史附件</span>
+              <span>{t('continuation.historyAttachments')}</span>
             </div>
             {hasIncludedAttachments ? (
               <div className="text-foreground/90">
-                已携带：{marker.includedAttachmentNames.join('、')}
+                {t('continuation.includedAttachments', {
+                  list: marker.includedAttachmentNames.join(t('continuation.listSeparator')),
+                })}
               </div>
             ) : null}
             {hasOmittedAttachments ? (
               <div className="text-muted-foreground">
-                未携带：{marker.omittedAttachmentNames.join('、')}
+                {t('continuation.omittedAttachments', {
+                  list: marker.omittedAttachmentNames.join(t('continuation.listSeparator')),
+                })}
               </div>
             ) : null}
             {!hasIncludedAttachments && !hasOmittedAttachments ? (
-              <div className="text-muted-foreground">无历史附件</div>
+              <div className="text-muted-foreground">{t('continuation.noHistoryAttachments')}</div>
             ) : null}
           </div>
 
@@ -268,15 +308,17 @@ export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
               data-slot="continuation-marker-summary"
               className="mt-2.5 space-y-1 rounded-lg border border-border/70 bg-background/60 p-2.5"
             >
-              <div className="text-[11px] font-medium text-muted-foreground">已发送的确认摘要</div>
+              <div className="text-[11px] font-medium text-muted-foreground">
+                {t('continuation.sentSummaryTitle')}
+              </div>
               <p className="select-text whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground">
-                {marker.confirmedSummaryText || '（无摘要正文）'}
+                {marker.confirmedSummaryText || t('continuation.noSummaryBody')}
               </p>
             </div>
           ) : (
             <div className="mt-2.5 flex items-center justify-between gap-2">
               <span className="text-[11.5px] text-muted-foreground">
-                以上历史正文已在上方对话记录中保留，此处不重复粘贴。
+                {t('continuation.fullHistoryKeptHint')}
               </span>
               {onJumpToSource ? (
                 <button
@@ -286,7 +328,7 @@ export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
                   className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-primary/10 px-2.5 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/18"
                 >
                   <ArrowUpLeft className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
-                  <span>回看历史原文</span>
+                  <span>{t('continuation.jumpToSource')}</span>
                 </button>
               ) : null}
             </div>

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
   applyRecommendedSelections,
@@ -101,6 +102,7 @@ export function AskUserQuestionCard({
   onCollapse,
   className,
 }: AskUserQuestionCardProps) {
+  const { t } = useAppTranslation('chat');
   const totalQuestions = parsed.questions.length;
   const reviewStep = totalQuestions;
 
@@ -411,12 +413,15 @@ export function AskUserQuestionCard({
             <MessageCircleQuestion className="size-3.5" strokeWidth={1.75} />
           </span>
           <span className="text-[12.5px] font-semibold text-foreground">
-            需要您的确认
+            {t('approval.ask.title')}
           </span>
           <StatusMicroBadge tone="muted" className="tabular">
             {isReviewStep
-              ? '总览确认'
-              : `第 ${activeStep + 1} / ${totalQuestions} 题`}
+              ? t('approval.ask.reviewBadge')
+              : t('approval.ask.stepProgress', {
+                  current: activeStep + 1,
+                  total: totalQuestions,
+                })}
           </StatusMicroBadge>
         </div>
 
@@ -435,7 +440,7 @@ export function AskUserQuestionCard({
               )}
             >
               <Sparkles className="size-3" strokeWidth={1.75} aria-hidden="true" />
-              <span>一键选推荐</span>
+              <span>{t('approval.ask.applyRecommended')}</span>
             </button>
           ) : null}
 
@@ -444,10 +449,10 @@ export function AskUserQuestionCard({
               type="button"
               onClick={onCollapse}
               data-slot="ask-question-collapse"
-              aria-label="暂时收起问答面板以查看对话"
+              aria-label={t('approval.ask.collapseAria')}
               className="inline-flex cursor-pointer items-center gap-0.5 rounded-md border border-border/70 bg-background/55 px-2 py-0.5 text-[11px] font-medium text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
             >
-              <span>收起</span>
+              <span>{t('approval.ask.collapse')}</span>
               <ChevronDown className="size-3" strokeWidth={1.9} aria-hidden="true" />
             </button>
           ) : null}
@@ -456,7 +461,7 @@ export function AskUserQuestionCard({
 
       {/* 固定步骤导航条：逐题进度胶囊 + 末页总览 */}
       <nav
-        aria-label="问答步骤导航"
+        aria-label={t('approval.ask.stepperAria')}
         data-slot="ask-question-stepper"
         className={cn('flex shrink-0 flex-wrap items-center gap-1', isRim ? 'mb-2' : 'mb-2.5')}
       >
@@ -465,7 +470,7 @@ export function AskUserQuestionCard({
           const isCurrent = !isReviewStep && activeStep === qIdx;
           const pillLabel = question.header
             ? `${qIdx + 1} · ${question.header}`
-            : `第 ${qIdx + 1} 题`;
+            : t('approval.ask.questionNumber', { num: qIdx + 1 });
           return (
             <button
               key={question.id}
@@ -510,7 +515,7 @@ export function AskUserQuestionCard({
             isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
           )}
         >
-          <span>总览</span>
+          <span>{t('approval.ask.reviewTab')}</span>
         </button>
       </nav>
 
@@ -524,8 +529,8 @@ export function AskUserQuestionCard({
         <section data-slot="ask-question-review" className="space-y-2">
           <p className="text-[12.5px] text-muted-foreground">
             {allAnswered
-              ? '请核对以下选择，确认无误后按 Enter 提交；点击任意条目可返回修改。'
-              : `尚有 ${totalQuestions - answeredCount} 题未选择，请点击待选条目补全后再提交。`}
+              ? t('approval.ask.reviewAllAnswered')
+              : t('approval.ask.reviewRemaining', { count: totalQuestions - answeredCount })}
           </p>
 
           <div className="space-y-1.5">
@@ -568,11 +573,11 @@ export function AskUserQuestionCard({
                         answer ? 'text-foreground' : 'text-amber',
                       )}
                     >
-                      {answer || '待选择（点击补选）'}
+                      {answer || t('approval.ask.unansweredPlaceholder')}
                     </span>
                   </span>
                   <span className="shrink-0 self-center text-[11px] text-muted-foreground">
-                    修改
+                    {t('approval.ask.edit')}
                   </span>
                 </button>
               );
@@ -594,13 +599,15 @@ export function AskUserQuestionCard({
             ) : null}
 
             <span className="rounded border border-border/75 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-              {currentQuestion.multiSelect ? '多选' : '单选'}
+              {currentQuestion.multiSelect
+                ? t('approval.ask.multiSelect')
+                : t('approval.ask.singleSelect')}
             </span>
 
             <span className="text-[11px] text-muted-foreground">
               {currentQuestion.multiSelect
-                ? '可选择多项，完成后按 Enter 继续'
-                : '点击选项后自动进入下一步'}
+                ? t('approval.ask.multiSelectHint')
+                : t('approval.ask.singleSelectHint')}
             </span>
           </div>
 
@@ -659,7 +666,7 @@ export function AskUserQuestionCard({
                       <span className="font-medium text-foreground">{option.label}</span>
                       {option.recommended ? (
                         <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
-                          推荐
+                          {t('approval.ask.recommended')}
                         </span>
                       ) : null}
                     </span>
@@ -720,7 +727,9 @@ export function AskUserQuestionCard({
                     )
                   ) : null}
                 </span>
-                <span className="font-medium text-foreground">其他（自定义回答）</span>
+                <span className="font-medium text-foreground">
+                  {t('approval.ask.customOptionLabel')}
+                </span>
               </button>
 
               {currentDraft.customEnabled ? (
@@ -729,7 +738,7 @@ export function AskUserQuestionCard({
                   type="text"
                   value={currentDraft.customText}
                   disabled={isLocked}
-                  placeholder="请输入您的补充说明，按 Enter 继续…"
+                  placeholder={t('approval.ask.customPlaceholder')}
                   data-slot="ask-question-custom-input"
                   onChange={(e) =>
                     handleCustomTextChange(
@@ -757,7 +766,7 @@ export function AskUserQuestionCard({
 
       {displayedError ? (
         <p className="mt-2.5 shrink-0 text-[12px] text-destructive" role="alert">
-          <ErrorMessage error={displayedError} action="提交回答失败" />
+          <ErrorMessage error={displayedError} action={t('approval.ask.submitErrorAction')} />
         </p>
       ) : null}
 
@@ -782,7 +791,7 @@ export function AskUserQuestionCard({
               )}
             >
               <ChevronLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>上一题</span>
+              <span>{t('approval.ask.prevQuestion')}</span>
             </button>
           ) : null}
 
@@ -795,7 +804,7 @@ export function AskUserQuestionCard({
               className="h-8 px-3 text-[12.5px]"
             >
               <X className="size-3.5" strokeWidth={1.75} />
-              <span>跳过问题</span>
+              <span>{t('approval.ask.skipQuestion')}</span>
             </AsyncActionButton>
           ) : null}
         </div>
@@ -812,7 +821,11 @@ export function AskUserQuestionCard({
               className="h-8 gap-1.5 px-3.5 text-[13px]"
             >
               <Check className="size-3.5" strokeWidth={1.75} />
-              <span>{mode === 'approval' ? '提交选择' : '提交回答'}</span>
+              <span>
+                {mode === 'approval'
+                  ? t('approval.ask.submitSelection')
+                  : t('approval.ask.submitAnswer')}
+              </span>
               <span className="inline-flex items-center gap-0.5 rounded bg-primary-foreground/15 px-1 py-0.5 font-mono text-[10px]">
                 <CornerDownLeft className="size-2.5" strokeWidth={2} aria-hidden="true" />
               </span>
@@ -830,7 +843,11 @@ export function AskUserQuestionCard({
                   : 'cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90',
               )}
             >
-              <span>{activeStep === totalQuestions - 1 ? '查看总览' : '下一题'}</span>
+              <span>
+                {activeStep === totalQuestions - 1
+                  ? t('approval.ask.viewReview')
+                  : t('approval.ask.nextQuestion')}
+              </span>
               <ChevronRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               <span className="inline-flex items-center rounded bg-current/15 px-1 py-0.5 font-mono text-[10px]">
                 <CornerDownLeft className="size-2.5" strokeWidth={2} aria-hidden="true" />

@@ -9,6 +9,7 @@
 
 import * as React from 'react';
 import { Check } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import type { BoardPlacement, ThemeMode } from '@/stores/ui.store';
 
@@ -24,73 +25,78 @@ export interface ThemePickerGridProps {
   readonly onChange: (next: ThemeMode) => void;
 }
 
-const THEME_CARDS: ReadonlyArray<{
+const THEME_CARD_META: ReadonlyArray<{
   readonly value: ThemeMode;
-  readonly label: string;
+  readonly labelKey: string;
   readonly dataSlot: string;
 }> = Object.freeze([
-  { value: 'light', label: '日和浅色', dataSlot: 'settings-theme-light' },
-  { value: 'dark', label: '墨竹暗色', dataSlot: 'settings-theme-dark' },
-  { value: 'system', label: '跟随系统', dataSlot: 'settings-theme-system' },
+  { value: 'light', labelKey: 'components.visualPickers.theme.light', dataSlot: 'settings-theme-light' },
+  { value: 'dark', labelKey: 'components.visualPickers.theme.dark', dataSlot: 'settings-theme-dark' },
+  { value: 'system', labelKey: 'components.visualPickers.theme.system', dataSlot: 'settings-theme-system' },
 ]);
 
 /**
  * `[Renderer]` 三张微缩界面主题可视化选择卡（无外层套娃框，直接铺于页面底面）。
  */
-export const ThemePickerGrid: React.FC<ThemePickerGridProps> = ({ value, onChange }) => (
-  <div
-    role="group"
-    aria-label="界面主题"
-    data-slot="settings-theme-picker-grid"
-    className="grid grid-cols-3 gap-3 sm:gap-4"
-  >
-    {THEME_CARDS.map((card) => {
-      const active = value === card.value;
-      return (
-        <button
-          key={card.value}
-          type="button"
-          data-slot={card.dataSlot}
-          aria-pressed={active}
-          onClick={() => onChange(card.value)}
-          className="group relative flex min-w-0 cursor-pointer flex-col items-center rounded-lg"
-        >
-          <div className={cn(
-            'relative mb-2 h-16 w-full overflow-hidden rounded-lg ring-1 ring-border sm:h-24',
-            active ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : 'group-hover:ring-foreground/30',
-          )}>
-            {card.value === 'light' ? (
-              <MiniDesktopThemeCanvas tone="light" />
-            ) : card.value === 'dark' ? (
-              <MiniDesktopThemeCanvas tone="dark" />
-            ) : (
-              <div className="relative h-full w-full">
-                {/* 左上半日和浅色 */}
-                <div className="absolute inset-0">
-                  <MiniDesktopThemeCanvas tone="light" />
+export const ThemePickerGrid: React.FC<ThemePickerGridProps> = ({ value, onChange }) => {
+  const { t } = useAppTranslation('settings');
+  return (
+    <div
+      role="group"
+      aria-label={t('components.visualPickers.themeAria')}
+      data-slot="settings-theme-picker-grid"
+      className="grid grid-cols-3 gap-3 sm:gap-4"
+    >
+      {THEME_CARD_META.map((card) => {
+        const active = value === card.value;
+        return (
+          <button
+            key={card.value}
+            type="button"
+            data-slot={card.dataSlot}
+            aria-pressed={active}
+            onClick={() => onChange(card.value)}
+            className="group relative flex min-w-0 cursor-pointer flex-col items-center rounded-lg"
+          >
+            <div className={cn(
+              'relative mb-2 h-16 w-full overflow-hidden rounded-lg ring-1 ring-border sm:h-24',
+              active ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : 'group-hover:ring-foreground/30',
+            )}>
+              {card.value === 'light' ? (
+                <MiniDesktopThemeCanvas tone="light" />
+              ) : card.value === 'dark' ? (
+                <MiniDesktopThemeCanvas tone="dark" />
+              ) : (
+                <div className="relative h-full w-full">
+                  {/* 左上半日和浅色 */}
+                  <div className="absolute inset-0">
+                    <MiniDesktopThemeCanvas tone="light" />
+                  </div>
+                  {/* 右下半斜切墨竹暗色（1:1 复刻设计稿对角分割） */}
+                  <div
+                    className="absolute inset-0"
+                    style={{ clipPath: 'polygon(100% 0, 100% 100%, 28% 100%, 62% 0)' }}
+                  >
+                    <MiniDesktopThemeCanvas tone="dark" />
+                  </div>
                 </div>
-                {/* 右下半斜切墨竹暗色（1:1 复刻设计稿对角分割） */}
-                <div
-                  className="absolute inset-0"
-                  style={{ clipPath: 'polygon(100% 0, 100% 100%, 28% 100%, 62% 0)' }}
-                >
-                  <MiniDesktopThemeCanvas tone="dark" />
-                </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
 
-          <span className="text-[13px] text-foreground">{card.label}</span>
-          {active && (
-            <span aria-hidden="true" className="absolute top-1.5 right-1.5 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground">
-              <Check className="size-2.5" strokeWidth={2.75} />
+            <span className="max-w-full truncate text-center text-[13px] text-foreground">
+              {t(card.labelKey)}
             </span>
-          )}
-        </button>
-      );
-    })}
-  </div>
-);
+            {active && (
+              <span aria-hidden="true" className="absolute top-1.5 right-1.5 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                <Check className="size-2.5" strokeWidth={2.75} />
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
 ThemePickerGrid.displayName = 'ThemePickerGrid';
 
 // ==============================
@@ -118,6 +124,7 @@ export const BoardPlacementPickerGrid: React.FC<BoardPlacementPickerGridProps> =
   floatingOverlayHeightPct,
   floatingBoardWidthPx,
 }) => {
+  const { t } = useAppTranslation('settings');
   const previewHeightPct = Math.round(
     Math.min(84, Math.max(48, 42 + ((floatingOverlayHeightPct - 20) / 65) * 40)),
   );
@@ -128,7 +135,7 @@ export const BoardPlacementPickerGrid: React.FC<BoardPlacementPickerGridProps> =
   return (
     <div
       role="group"
-      aria-label="实况看板形态"
+      aria-label={t('components.visualPickers.boardAria')}
       data-slot="settings-board-picker-grid"
       className="grid grid-cols-1 gap-3 sm:grid-cols-2"
     >
@@ -161,9 +168,9 @@ export const BoardPlacementPickerGrid: React.FC<BoardPlacementPickerGridProps> =
           </div>
         </div>
 
-        <div className="flex items-center justify-between px-0.5">
-          <span className="text-[13.5px] font-medium tracking-[-0.01em] text-foreground">
-            内部看板（停靠右侧）
+        <div className="flex min-w-0 items-center justify-between gap-2 px-0.5">
+          <span className="truncate text-[13.5px] font-medium tracking-[-0.01em] text-foreground">
+            {t('components.visualPickers.board.embedded')}
           </span>
           {value === 'embedded' ? (
             <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
@@ -211,9 +218,9 @@ export const BoardPlacementPickerGrid: React.FC<BoardPlacementPickerGridProps> =
           </div>
         </div>
 
-        <div className="flex items-center justify-between px-0.5">
-          <span className="text-[13.5px] font-medium tracking-[-0.01em] text-foreground">
-            悬浮看板（对话区悬浮）
+        <div className="flex min-w-0 items-center justify-between gap-2 px-0.5">
+          <span className="truncate text-[13.5px] font-medium tracking-[-0.01em] text-foreground">
+            {t('components.visualPickers.board.floating')}
           </span>
           {value === 'floating' ? (
             <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />

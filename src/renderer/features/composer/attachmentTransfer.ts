@@ -1,6 +1,7 @@
 import type { TurnAttachmentInput } from '@shared/types/index';
 import { tryNormalizeWorkspaceRelativePath, type ComposerQuote } from '@/stores/workspace.store';
 import type { ExternalAttachmentItem } from './ComposerAttachments';
+import { tComposer } from './composerI18n';
 
 /** 将浏览器圈选标注自带的局部元素裁切图（Data URL）转为标准多模态图像附件载荷（仅当模型支持图像输入时附加）。 */
 export function buildBrowserAnnotationAttachments(
@@ -145,14 +146,14 @@ export async function prepareExternalAttachmentsForSubmit({
             localPath,
             sizeBytes,
           });
-          warnings.push(`当前引擎不支持多模态图片，已将「${att.name}」改为本地路径链接发送`);
+          warnings.push(tComposer('attachmentTransfer.downgradeImageToPath', { name: att.name }));
           continue;
         }
         return {
           mentions,
           attachments,
           warnings,
-          error: `当前引擎暂不支持多模态图片输入，请移除「${att.name}」或切换支持图片的引擎后再发送`,
+          error: tComposer('attachmentTransfer.imageNotSupported', { name: att.name }),
         };
       }
 
@@ -171,7 +172,7 @@ export async function prepareExternalAttachmentsForSubmit({
           mentions,
           attachments,
           warnings,
-          error: `无法读取图片「${att.name}」的内容，请重新粘贴或添加`,
+          error: tComposer('attachmentTransfer.imageUnreadable', { name: att.name }),
         };
       }
 
@@ -180,7 +181,10 @@ export async function prepareExternalAttachmentsForSubmit({
           mentions,
           attachments,
           warnings,
-          error: `图片「${att.name}」体积超过 ${MAX_INLINE_IMAGE_BYTES / (1024 * 1024)} MB 上限，请压缩后再发送`,
+          error: tComposer('attachmentTransfer.imageTooLarge', {
+            name: att.name,
+            maxMb: MAX_INLINE_IMAGE_BYTES / (1024 * 1024),
+          }),
         };
       }
 
@@ -191,7 +195,9 @@ export async function prepareExternalAttachmentsForSubmit({
           mentions,
           attachments,
           warnings,
-          error: `本轮附带图片总大小超过 ${MAX_TOTAL_INLINE_ATTACHMENT_BYTES / (1024 * 1024)} MB 上限，请分批发送`,
+          error: tComposer('attachmentTransfer.imagesTotalTooLarge', {
+            maxMb: MAX_TOTAL_INLINE_ATTACHMENT_BYTES / (1024 * 1024),
+          }),
         };
       }
 
@@ -226,7 +232,7 @@ export async function prepareExternalAttachmentsForSubmit({
         mentions,
         attachments,
         warnings,
-        error: `压缩包「${att.name}」不支持通过远程/网页端直接上传正文，请在桌面端连接本机运行时以路径链接引用，或解压后选择具体文件`,
+        error: tComposer('attachmentTransfer.archiveRemoteUnsupported', { name: att.name }),
       };
     }
 
@@ -235,7 +241,7 @@ export async function prepareExternalAttachmentsForSubmit({
         mentions,
         attachments,
         warnings,
-        error: `远程环境下无法访问外部文件「${att.name}」的本地路径，请重新选择受支持的轻量文档`,
+        error: tComposer('attachmentTransfer.remoteFileUnreadable', { name: att.name }),
       };
     }
 
@@ -244,7 +250,10 @@ export async function prepareExternalAttachmentsForSubmit({
         mentions,
         attachments,
         warnings,
-        error: `外部文件「${att.name}」在当前远程/网页模式下不支持直接上传（仅支持 ${MAX_INLINE_DOC_BYTES / (1024 * 1024)} MB 以内的 PDF 或文本文档）`,
+        error: tComposer('attachmentTransfer.remoteFileUnsupported', {
+          name: att.name,
+          maxMb: MAX_INLINE_DOC_BYTES / (1024 * 1024),
+        }),
       };
     }
 
@@ -255,7 +264,9 @@ export async function prepareExternalAttachmentsForSubmit({
         mentions,
         attachments,
         warnings,
-        error: `本轮附件总大小超过 ${MAX_TOTAL_INLINE_ATTACHMENT_BYTES / (1024 * 1024)} MB 上限，请减少附件数量后重试`,
+        error: tComposer('attachmentTransfer.attachmentsTotalTooLarge', {
+          maxMb: MAX_TOTAL_INLINE_ATTACHMENT_BYTES / (1024 * 1024),
+        }),
       };
     }
 
@@ -285,10 +296,11 @@ async function readFileBytes(file: File): Promise<Uint8Array> {
       if (reader.result instanceof ArrayBuffer) {
         resolve(new Uint8Array(reader.result));
       } else {
-        reject(new Error('读取附件内容失败'));
+        reject(new Error(tComposer('attachmentTransfer.readContentFailed')));
       }
     };
-    reader.onerror = () => reject(reader.error ?? new Error('读取附件内容失败'));
+    reader.onerror = () =>
+      reject(reader.error ?? new Error(tComposer('attachmentTransfer.readContentFailed')));
     reader.readAsArrayBuffer(file);
   });
 }

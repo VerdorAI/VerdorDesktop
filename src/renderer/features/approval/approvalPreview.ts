@@ -3,6 +3,17 @@ import type {
   ProjectMount__Output,
   RegisteredRepo__Output,
 } from '@shared/types/index';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+
+function tPreview(key: string, options?: Record<string, unknown>): string {
+  return String(
+    rendererI18n.t(`approval.preview.${key}`, {
+      ns: 'chat',
+      lng: getActiveRendererLocale(),
+      ...(options ?? {}),
+    }),
+  );
+}
 
 // ==============================
 // 导出类型与参数预览辅助
@@ -91,7 +102,7 @@ const KNOWN_MOUNT_ACTIONS = new Set<ProjectMountApprovalMeta['action']>([
 // 绝不向用户直接暴露内部 `p/<hash>` 投影路径。
 function sanitizeProjectionPath(raw: string): string {
   if (!raw) return '';
-  return raw.replace(VIRTUAL_PROJECTION_PATTERN, '[虚拟项目空间]');
+  return raw.replace(VIRTUAL_PROJECTION_PATTERN, tPreview('virtualProjectSpace'));
 }
 
 function parseMountApprovalItems(
@@ -116,7 +127,9 @@ function parseMountApprovalItems(
       String(rec.display_name ?? rec.displayName ?? rec.mount_alias ?? rec.mountAlias ?? '').trim() ||
       matchedRepo?.displayName ||
       matchedMount?.mountAlias ||
-      (effectiveRepoId ? `项目 ${effectiveRepoId.slice(0, 8)}` : mountId || '目标项目');
+      (effectiveRepoId
+        ? tPreview('projectShort', { id: effectiveRepoId.slice(0, 8) })
+        : mountId || tPreview('targetProject'));
     const originRootPath = sanitizeProjectionPath(
       String(rec.origin_root_path ?? rec.originRootPath ?? '').trim() ||
         matchedRepo?.originRootPath ||
@@ -211,30 +224,39 @@ export function parseProjectMountApproval(
     String(rec.display_name ?? rec.displayName ?? rec.mount_alias ?? rec.mountAlias ?? '').trim() ||
     matchedRepo?.displayName ||
     matchedMount?.mountAlias ||
-    (effectiveRepoId ? `项目 ${effectiveRepoId.slice(0, 8)}` : mountId || '目标项目');
+    (effectiveRepoId
+      ? tPreview('projectShort', { id: effectiveRepoId.slice(0, 8) })
+      : mountId || tPreview('targetProject'));
 
   let repoDisplayName = singleDisplayName;
   if (action === 'attach_workspace') {
     repoDisplayName = workspaceName
-      ? `${workspaceName}${items.length > 0 ? `（${items.length} 项）` : ''}`
+      ? items.length > 0
+        ? tPreview('workspaceWithCount', { name: workspaceName, count: items.length })
+        : workspaceName
       : items.length > 0
-        ? `虚拟工作区（${items.length} 项）`
-        : '虚拟工作区';
+        ? tPreview('virtualWorkspaceWithCount', { count: items.length })
+        : tPreview('virtualWorkspace');
   } else if (action === 'detach_workspace') {
     if (clearAll) {
-      repoDisplayName = items.length > 0 ? `全部 ${items.length} 个已关联项目` : '全部已关联项目';
+      repoDisplayName =
+        items.length > 0
+          ? tPreview('allLinkedWithCount', { count: items.length })
+          : tPreview('allLinked');
     } else {
       repoDisplayName = workspaceName
-        ? `${workspaceName}${items.length > 0 ? `（${items.length} 项）` : ''}`
+        ? items.length > 0
+          ? tPreview('workspaceWithCount', { name: workspaceName, count: items.length })
+          : workspaceName
         : items.length > 0
-          ? `虚拟工作区（${items.length} 项）`
-          : '虚拟工作区';
+          ? tPreview('virtualWorkspaceWithCount', { count: items.length })
+          : tPreview('virtualWorkspace');
     }
   } else if ((action === 'batch_attach' || action === 'batch_detach') && items.length > 0) {
     repoDisplayName =
       items.length === 1
         ? items[0]!.displayName
-        : `${items[0]!.displayName} 等 ${items.length} 项`;
+        : tPreview('batchItemsSummary', { first: items[0]!.displayName, count: items.length });
   }
 
   const originRootPath =
@@ -248,45 +270,49 @@ export function parseProjectMountApproval(
             '',
         );
 
-  let actionTitle = 'AI 申请变更项目挂载';
+  let actionTitle = tPreview('actionChangeMount');
   if (action === 'attach') {
     actionTitle = createBranch
-      ? 'AI 申请新建分支工作目录并挂载'
+      ? tPreview('actionAttachNewBranch')
       : targetWorktreePath
-        ? 'AI 申请挂载独立工作目录'
-        : 'AI 申请挂载项目';
+        ? tPreview('actionAttachWorktree')
+        : tPreview('actionAttachProject');
   } else if (action === 'batch_attach') {
     actionTitle = hasItemCreateBranch || createBranch
-      ? 'AI 申请批量创建分支目录并挂载'
-      : 'AI 申请批量挂载项目';
+      ? tPreview('actionBatchAttachNewBranch')
+      : tPreview('actionBatchAttach');
   } else if (action === 'attach_workspace') {
     actionTitle = createBranch
-      ? 'AI 申请按工作区并行新建分支目录'
-      : 'AI 申请挂载虚拟工作区';
+      ? tPreview('actionAttachWorkspaceNewBranch')
+      : tPreview('actionAttachWorkspace');
   } else if (action === 'switch_worktree') {
-    actionTitle = 'AI 申请切换独立工作目录';
+    actionTitle = tPreview('actionSwitchWorktree');
   } else if (action === 'detach') {
-    actionTitle = 'AI 申请移出挂载';
+    actionTitle = tPreview('actionDetach');
   } else if (action === 'batch_detach') {
-    actionTitle = 'AI 申请批量移出挂载';
+    actionTitle = tPreview('actionBatchDetach');
   } else if (action === 'detach_workspace') {
-    actionTitle = clearAll ? 'AI 申请清空全部项目挂载' : 'AI 申请移出虚拟工作区';
+    actionTitle = clearAll ? tPreview('actionClearAll') : tPreview('actionDetachWorkspace');
   }
 
   let worktreeDetail = '';
   if (action === 'switch_worktree') {
     if (resetToOrigin) {
-      worktreeDetail = '回切至主仓目录';
+      worktreeDetail = tPreview('detailResetToOrigin');
     } else if (createBranch) {
-      worktreeDetail = `新建分支独立工作目录：${createBranch}`;
+      worktreeDetail = tPreview('detailSwitchNewBranch', { branch: createBranch });
     } else if (targetWorktreePath) {
-      worktreeDetail = `切换至独立工作目录：${sanitizeProjectionPath(targetWorktreePath)}`;
+      worktreeDetail = tPreview('detailSwitchWorktree', {
+        path: sanitizeProjectionPath(targetWorktreePath),
+      });
     }
   } else if (action === 'attach' || action === 'attach_workspace') {
     if (createBranch) {
-      worktreeDetail = `并列新建分支目录：${createBranch}`;
+      worktreeDetail = tPreview('detailParallelNewBranch', { branch: createBranch });
     } else if (targetWorktreePath) {
-      worktreeDetail = `并列挂载独立目录：${sanitizeProjectionPath(targetWorktreePath)}`;
+      worktreeDetail = tPreview('detailParallelWorktree', {
+        path: sanitizeProjectionPath(targetWorktreePath),
+      });
     }
   }
 
@@ -347,7 +373,7 @@ export function parseProjectMountApproval(
 export function extractApprovalPreview(approval: PendingApproval__Output): ApprovalPreview {
   const raw = (approval.inputJson || '').trim();
   if (!raw) {
-    return { commandOrTarget: approval.toolName || '敏感操作', prettyInput: null };
+    return { commandOrTarget: approval.toolName || tPreview('sensitiveAction'), prettyInput: null };
   }
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -364,7 +390,10 @@ export function extractApprovalPreview(approval: PendingApproval__Output): Appro
         '';
       const pretty = sanitizeProjectionPath(JSON.stringify(rec, null, 2));
       return {
-        commandOrTarget: sanitizeProjectionPath(direct.trim()) || approval.toolName || '敏感操作',
+        commandOrTarget:
+          sanitizeProjectionPath(direct.trim()) ||
+          approval.toolName ||
+          tPreview('sensitiveAction'),
         prettyInput: pretty.length <= 600 ? pretty : `${pretty.slice(0, 600)}\n…`,
       };
     }

@@ -6,6 +6,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { DiagnosticsView } from './DiagnosticsView';
@@ -33,6 +34,7 @@ export interface DiagnosticsModalProps {
  * - 内部直接拦截 `Escape` 键并仅关闭当前弹窗，避免穿透误关下层 Sheet 或 Drawer。
  */
 export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({ className }) => {
+  const { t } = useAppTranslation('diagnostics');
   const open = useUiStore((s) => s.diagnosticsModalOpen);
   const setOpen = useUiStore((s) => s.setDiagnosticsModalOpen);
 
@@ -40,7 +42,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({ className })
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
         data-slot="diagnostics-modal"
-        aria-label="系统诊断与排障详情"
+        aria-label={t('modal.title')}
         onEscapeKeyDown={(event) => {
           // 单层 Escape 关闭：仅收起诊断弹窗，不穿透至外层 WorkbenchShell 关闭下层 Sheet/Drawer。
           event.preventDefault();
@@ -52,9 +54,9 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({ className })
         )}
       >
         <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12">
-          <DialogTitle>系统诊断与排障详情</DialogTitle>
+          <DialogTitle>{t('modal.title')}</DialogTitle>
           <DialogDescription>
-            供排查连接或运行异常使用，可一键复制给支持人员
+            {t('modal.description')}
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">

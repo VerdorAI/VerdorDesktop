@@ -7,6 +7,7 @@
  */
 
 import * as React from 'react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { FolderOpen, Globe, Loader2, RefreshCw } from 'lucide-react';
 import { clampPercentInt } from '@shared/contracts/apis/updater';
@@ -45,6 +46,7 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
   onSkipToRemote,
   className,
 }) => {
+  const { t } = useAppTranslation('nav');
   const peakRef = React.useRef<{ key: string; value: number }>({ key: '', value: 0 });
   const isPreparing =
     bootstrap.status === 'checking' ||
@@ -72,17 +74,19 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
     return null;
   }
 
-  const versionTag = bootstrap.targetVersion ? `（v${bootstrap.targetVersion}）` : '';
+  const versionTag = bootstrap.targetVersion
+    ? t('connection.bootstrap.versionTag', { version: bootstrap.targetVersion })
+    : '';
   const statusHeadline =
     bootstrap.status === 'checking'
-      ? '正在查询适配当前系统的本地运行服务…'
+      ? t('connection.bootstrap.checking')
       : bootstrap.status === 'verifying'
-        ? `正在校验本地运行服务${versionTag}完整性…`
+        ? t('connection.bootstrap.verifying', { versionTag })
         : bootstrap.status === 'downloading'
-          ? `正在准备本地运行服务${versionTag}…`
+          ? t('connection.bootstrap.downloading', { versionTag })
           : isError
-            ? '未能自动准备本地运行服务'
-            : '尚未准备本地运行服务';
+            ? t('connection.bootstrap.errorHeadline')
+            : t('connection.bootstrap.missingHeadline');
 
   return (
     <div
@@ -128,7 +132,7 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
             />
           </div>
           <p className="text-[11.5px] text-muted-foreground">
-            首次启动会自动下载并校验官方签名程序，完成后即可直接进入工作台。
+            {t('connection.bootstrap.preparingNote')}
           </p>
         </div>
       ) : null}
@@ -136,9 +140,7 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
       {isError || isMissing ? (
         <div className="space-y-2.5">
           <p className="text-[12px] leading-relaxed text-muted-foreground">
-            {isError
-              ? '当前网络可能受限或无法访问官方下载服务。你可以重试下载、手动选择本地已有服务程序，或先连接远端设备。'
-              : '系统未在本机检测到可用的运行服务程序，可立即自动下载，或手动选择已有程序。'}
+            {isError ? t('connection.bootstrap.errorDesc') : t('connection.bootstrap.missingDesc')}
           </p>
 
           <div
@@ -153,7 +155,11 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
               className="h-7 gap-1.5 px-2.5 text-[12px]"
             >
               <RefreshCw className="size-3.5" strokeWidth={1.75} />
-              <span>{isError ? '重试下载' : '自动下载服务'}</span>
+              <span>
+                {isError
+                  ? t('connection.bootstrap.retryDownload')
+                  : t('connection.bootstrap.autoDownload')}
+              </span>
             </Button>
 
             <Button
@@ -165,7 +171,7 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
               className="h-7 gap-1.5 px-2.5 text-[12px]"
             >
               <FolderOpen className="size-3.5" strokeWidth={1.75} />
-              <span>选择本地已有服务程序</span>
+              <span>{t('connection.bootstrap.selectLocalBinary')}</span>
             </Button>
 
             {onSkipToRemote ? (
@@ -178,7 +184,7 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
                 className="h-7 gap-1.5 px-2.5 text-[12px] text-muted-foreground hover:text-foreground"
               >
                 <Globe className="size-3.5" strokeWidth={1.75} />
-                <span>跳过，先连接远端设备</span>
+                <span>{t('connection.bootstrap.skipToRemote')}</span>
               </Button>
             ) : null}
           </div>
@@ -194,7 +200,9 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
 
           {bootstrap.error ? (
             <details className="text-[11.5px] text-muted-foreground">
-              <summary className="cursor-pointer hover:text-foreground">查看详情</summary>
+              <summary className="cursor-pointer hover:text-foreground">
+                {t('connection.bootstrap.viewDetails')}
+              </summary>
               <pre className="mt-1.5 max-h-24 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] text-muted-foreground">
                 {presentError(bootstrap.error).message}
               </pre>

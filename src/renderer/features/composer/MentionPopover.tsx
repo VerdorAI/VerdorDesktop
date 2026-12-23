@@ -10,6 +10,7 @@ import {
   renderAnchoredPortal,
   useAnchoredPortalPosition,
 } from '@/components/ui/anchored-portal';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
@@ -201,6 +202,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
     },
     ref,
   ) {
+    const { t } = useAppTranslation('composer');
     const completeMention = useWorkspaceStore((s) => s.completeMention);
     const directoryCache = useWorkspaceStore((s) => (open ? s.directoryCache : EMPTY_DIRECTORY_CACHE));
     const sessions = useSessionStore((s) => s.sessions);
@@ -293,7 +295,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
             }
             setRpcResultsByRoot(nextMap);
             if (nextMap.size === 0 && firstError !== null) {
-              setErrorText(presentError(firstError, '加载文件候选失败').message);
+              setErrorText(presentError(firstError, t('mention.loadFailed')).message);
             } else {
               setErrorText(null);
             }
@@ -365,13 +367,13 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
           group: 'session',
           targetKey: `session:${sess.sessionId}`,
           sessionId: sess.sessionId,
-          label: `对话 · ${sess.title || sess.sessionId.slice(0, 12)}`,
-          subtitle: sess.workspaceRoot || '历史对话',
+          label: t('mention.sessionLabel', { title: sess.title || sess.sessionId.slice(0, 12) }),
+          subtitle: sess.workspaceRoot || t('mention.sessionFallbackSubtitle'),
         });
       }
 
       return items;
-    }, [currentSessionId, fileCandidates, isMultiTarget, query, sessions]);
+    }, [currentSessionId, fileCandidates, isMultiTarget, query, sessions, t]);
 
     React.useEffect(() => {
       setActiveIndex(0);
@@ -453,7 +455,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
           <div
             ref={popupRef}
             role="listbox"
-            aria-label="文件与对话 (@)"
+            aria-label={t('mention.ariaLabel')}
             data-slot="mention-popover"
             style={portalStyle}
             className={cn(
@@ -465,10 +467,10 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
         <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
           <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-foreground">
             <AtSign className="size-3.5 shrink-0 text-lapis" strokeWidth={1.85} />
-            文件与对话
+            {t('mention.headerTitle')}
             {!isMultiTarget ? <MountLabel alias={mountAlias} /> : null}
             <span className="truncate">
-              {query ? ` · "${query}"` : ' · 插入光标位置'}
+              {query ? t('mention.querySuffix', { query }) : t('mention.insertAtCaretSuffix')}
             </span>
           </span>
           {loading ? (
@@ -484,8 +486,8 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
           ) : mergedItems.length === 0 && !loading ? (
             <div className="px-2.5 py-3 text-[12px] text-muted-foreground">
               {effectiveTargets.length > 0
-                ? '未找到匹配的工作区文件或历史对话'
-                : '关联项目文件夹后可引用工作区文件'}
+                ? t('mention.emptyMatched')
+                : t('mention.emptyNeedProject')}
             </div>
           ) : (
             mergedItems.map((item, idx) => {
@@ -543,12 +545,12 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
                   </div>
                   <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                     {item.group === 'session'
-                      ? '对话'
+                      ? t('mention.badgeSession')
                       : item.isDir
-                        ? '目录'
+                        ? t('mention.badgeDir')
                         : item.isImage
-                          ? '图片'
-                          : '文件'}
+                          ? t('mention.badgeImage')
+                          : t('mention.badgeFile')}
                   </span>
                 </button>
               );
@@ -557,8 +559,8 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
         </div>
 
         <div className="flex items-center justify-between border-t border-border/80 px-2.5 pt-1.5 pb-0.5 text-[10.5px] text-muted-foreground">
-          <span>↑↓ 选择 · Enter / Tab 插入光标后</span>
-          <span>Esc 关闭</span>
+          <span>{t('mention.footerNav')}</span>
+          <span>{t('mention.footerClose')}</span>
         </div>
       </div>,
         )}

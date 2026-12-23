@@ -16,6 +16,7 @@ import type {
   NotificationLiveActivityItem,
   NotificationNavigateEvent,
 } from '@shared/types/notifications';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -51,6 +52,10 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
     }
   }
 
+  const lng = getActiveRendererLocale();
+  const t = (key: string, options?: Record<string, unknown>) =>
+    String(rendererI18n.t(key, { ns: 'nav', lng, ...(options ?? {}) }));
+
   // 1. 优先采集带待审批或待回答（ask_question）的会话，确保灵动岛展开列表首位即可直达待处理项
   const includedSessionIds = new Set<string>();
   for (const s of sess.sessions) {
@@ -64,8 +69,11 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
       items.push({
         id: `approval-session:${s.sessionId}`,
         kind: 'approval_pending',
-        title: s.title || '待确认操作',
-        subtitle: pendingCount > 1 ? `${pendingCount} 项操作等待确认` : '等待你的确认',
+        title: s.title || t('app.notifications.pendingApprovalTitle'),
+        subtitle:
+          pendingCount > 1
+            ? t('app.notifications.pendingApprovalCount', { count: pendingCount })
+            : t('app.notifications.waitingYourConfirmation'),
         sessionId: s.sessionId,
         approvalId: firstApprovalId,
       });
@@ -74,8 +82,8 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
       items.push({
         id: `decision-session:${s.sessionId}`,
         kind: 'approval_pending',
-        title: s.title || '等待回复',
-        subtitle: '等待你的回答',
+        title: s.title || t('app.notifications.waitingReplyTitle'),
+        subtitle: t('app.notifications.waitingYourAnswer'),
         sessionId: s.sessionId,
       });
     }
@@ -90,24 +98,26 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
       items.push({
         id: `session:${s.sessionId}`,
         kind: 'session_running',
-        title: s.title || '进行中的对话',
-        subtitle: s.modelId ? `${s.modelId} · 正在回复` : '正在回复',
+        title: s.title || t('app.notifications.runningSessionTitle'),
+        subtitle: s.modelId
+          ? t('app.notifications.modelReplying', { model: s.modelId })
+          : t('app.notifications.replying'),
         sessionId: s.sessionId,
       });
     }
   }
 
   // 3. 采集运行中的后台任务（按需补充至最多 5 条）
-  for (const t of term.tasks) {
+  for (const task of term.tasks) {
     if (items.length >= 5) break;
-    const status = String(t.status ?? '');
+    const status = String(task.status ?? '');
     if (status === 'TASK_STATUS_RUNNING' || status === '1') {
       items.push({
-        id: `task:${t.taskId}`,
+        id: `task:${task.taskId}`,
         kind: 'background_task',
-        title: t.title || '后台命令',
-        subtitle: '正在后台运行',
-        sessionId: t.sessionId || undefined,
+        title: task.title || t('app.notifications.backgroundTaskTitle'),
+        subtitle: t('app.notifications.runningInBackground'),
+        sessionId: task.sessionId || undefined,
       });
     }
   }
@@ -187,6 +197,7 @@ export const NotificationsCoordinator: React.FC<NotificationsCoordinatorProps> =
     const unsubSess = useSessionStore.subscribe(scheduleReport);
     const unsubTerm = useTerminalStore.subscribe(scheduleReport);
     const unsubRouter = router.subscribe('onResolved', scheduleReport);
+    rendererI18n.on('languageChanged', scheduleReport);
 
     return () => {
       unsubNavigate();
@@ -194,6 +205,7 @@ export const NotificationsCoordinator: React.FC<NotificationsCoordinatorProps> =
       unsubSess();
       unsubTerm();
       unsubRouter();
+      rendererI18n.off('languageChanged', scheduleReport);
       if (timer !== null) {
         clearTimeout(timer);
         timer = null;

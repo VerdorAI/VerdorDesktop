@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Globe, Plus } from 'lucide-react';
 import type { RemoteNodeProfile } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { supportsTransport, type PlatformCapabilities } from '@/platform/capabilities';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -48,6 +49,7 @@ export const RemoteNodeCard: React.FC<RemoteNodeCardProps> = ({
   onConnected,
   className,
 }) => {
+  const { t } = useAppTranslation('nav');
   const profiles = useConnectionStore((s) => s.profiles);
   const connection = useConnectionStore((s) => s.connection);
   const connect = useConnectionStore((s) => s.connect);
@@ -224,13 +226,15 @@ export const RemoteNodeCard: React.FC<RemoteNodeCardProps> = ({
             <div className="flex items-center gap-2">
               <Globe className="size-4 text-muted-foreground" strokeWidth={1.75} />
               <span className="text-[14px] font-medium text-foreground">
-                手动连接远端设备（HTTPS / TLS 直连{capabilities.canUseSshTunnel ? ' / SSH' : ''}）
+                {capabilities.canUseSshTunnel
+                  ? t('connection.remote.cardTitleWithSsh')
+                  : t('connection.remote.cardTitleNoSsh')}
               </span>
             </div>
             <p className="text-[12.5px] text-muted-foreground">
               {capabilities.runtime === 'web'
-                ? '网页端支持通过 HTTPS 地址直连远端设备。'
-                : '支持 HTTPS 地址、带 TLS 证书指纹校验的直连及 SSH 连接。'}
+                ? t('connection.remote.descWeb')
+                : t('connection.remote.descDesktop')}
             </p>
           </div>
 
@@ -247,7 +251,7 @@ export const RemoteNodeCard: React.FC<RemoteNodeCardProps> = ({
             }}
           >
             <Plus className="size-3.5" strokeWidth={1.75} />
-            {formOpen ? '收起表单' : '新建远端配置'}
+            {formOpen ? t('connection.remote.collapseForm') : t('connection.remote.newConfig')}
           </Button>
         </div>
 

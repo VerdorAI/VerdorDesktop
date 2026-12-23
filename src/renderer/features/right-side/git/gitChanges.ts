@@ -1,4 +1,5 @@
 import type { GitDiffFilter } from '@/stores/workspace.store';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import type { EnrichedGitFile } from '../rightPaneUtils';
 import { isGitConflict } from '@/stores/workspace/helpers';
 
@@ -6,11 +7,22 @@ export { isGitConflict };
 
 export type GitGroup = 'conflicts' | 'staged' | 'unstaged';
 
-export const gitGroups = [
-  { id: 'conflicts', title: '合并冲突' },
-  { id: 'staged', title: '已暂存变更' },
-  { id: 'unstaged', title: '未暂存与未跟踪' },
-] as const;
+function createGitGroup(id: GitGroup) {
+  return {
+    id,
+    get title() {
+      return rendererI18n.t(`rightSide:git.groups.${id}`, {
+        lng: getActiveRendererLocale(),
+      });
+    },
+  };
+}
+
+export const gitGroups: readonly { readonly id: GitGroup; readonly title: string }[] = [
+  createGitGroup('conflicts'),
+  createGitGroup('staged'),
+  createGitGroup('unstaged'),
+];
 
 export const gitGroup = (file: EnrichedGitFile): GitGroup =>
   isGitConflict(file.status) ? 'conflicts' : file.staged ? 'staged' : 'unstaged';

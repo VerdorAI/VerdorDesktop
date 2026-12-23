@@ -2,6 +2,7 @@ import { Trash2 } from 'lucide-react';
 import type { ConnectionState, RemoteNodeProfile } from '@shared/types/index';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { supportsTransport, type PlatformCapabilities } from '@/platform/capabilities';
 import { TRANSPORT_LABEL } from './remoteNodeConfig';
@@ -46,6 +47,7 @@ export function SavedProfilesSection({
   onQuickConnect,
   onDelete,
 }: SavedProfilesSectionProps) {
+  const { t } = useAppTranslation('nav');
   if (profiles.length === 0) return null;
 
   return (
@@ -87,24 +89,24 @@ export function SavedProfilesSection({
                 title={
                   supported
                     ? profile.transport === 'ssh_tunnel'
-                      ? '立即建立 SSH 隧道连接'
-                      : '载入并填写 Bearer Token 连接'
-                    : '网页端暂不支持该连接方式'
+                      ? t('connection.savedProfiles.sshConnectTitle')
+                      : t('connection.savedProfiles.loadTokenTitle')
+                    : t('connection.savedProfiles.webUnsupportedTitle')
                 }
                 onClick={() => onQuickConnect(profile)}
               >
                 {supported
                   ? profile.transport === 'ssh_tunnel'
-                    ? '连接'
-                    : '载入连接'
-                  : '仅桌面端'}
+                    ? t('connection.savedProfiles.connect')
+                    : t('connection.savedProfiles.loadAndConnect')
+                  : t('connection.savedProfiles.desktopOnly')}
               </AsyncActionButton>
               <Button
                 variant="ghost"
                 size="icon-sm"
                 onClick={() => onDelete(profile.id)}
-                aria-label={`删除配置 ${profile.name}`}
-                title="删除配置"
+                aria-label={t('connection.savedProfiles.deleteAria', { name: profile.name })}
+                title={t('connection.savedProfiles.deleteTitle')}
               >
                 <Trash2 className="size-3.5" strokeWidth={1.75} />
               </Button>

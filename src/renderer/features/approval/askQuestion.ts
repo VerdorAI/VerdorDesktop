@@ -11,6 +11,17 @@
 
 import type { PendingApproval__Output } from '@shared/types/index';
 import type { TimelineTurn, ToolCallTimelineItem } from '@/entities/timeline/index';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+
+function tAsk(key: string, options?: Record<string, unknown>): string {
+  return String(
+    rendererI18n.t(`approval.ask.${key}`, {
+      ns: 'chat',
+      lng: getActiveRendererLocale(),
+      ...(options ?? {}),
+    }),
+  );
+}
 
 // ==============================
 // 导出类型定义
@@ -447,12 +458,19 @@ export function buildAskUserQuestionSubmission(
   const answers: Record<string, string> = {};
   const lines: string[] = [];
 
+  const lineSep = tAsk('replyLineSep');
+  const summarySep = tAsk('summarySep');
+
   parsed.questions.forEach((question, idx) => {
     const answer = resolveSingleQuestionAnswer(question, drafts[question.id]);
     if (!answer) return;
     answers[question.question] = answer;
     const title = question.header || question.question;
-    lines.push(parsed.questions.length > 1 ? `${idx + 1}. ${title}：${answer}` : `${title}：${answer}`);
+    lines.push(
+      parsed.questions.length > 1
+        ? `${idx + 1}. ${title}${lineSep}${answer}`
+        : `${title}${lineSep}${answer}`,
+    );
   });
 
   const baseRecord = parseJsonRecord(rawInputJson) ?? {};
@@ -461,15 +479,17 @@ export function buildAskUserQuestionSubmission(
     answers,
   });
 
-  const replyPrompt = ['【问答确认】', ...lines].join('\n');
+  const replyPrompt = [tAsk('replyHeader'), ...lines].join('\n');
 
-  const rawSummary = lines.join('；');
+  const rawSummary = lines.join(summarySep);
   const summaryText =
     rawSummary.length > 220 ? `${rawSummary.slice(0, 217)}…` : rawSummary;
 
   return {
     answers,
-    summaryText: summaryText ? `已回答：${summaryText}` : '已完成问答确认',
+    summaryText: summaryText
+      ? tAsk('answeredPrefix', { summary: summaryText })
+      : tAsk('answeredFallback'),
     replyPrompt,
     updatedInputJson,
   };
@@ -479,7 +499,7 @@ export function buildAskUserQuestionSubmission(
 // 导出冗余文本清洗与回执解析辅助
 // ==============================
 
-const ASK_REPLY_HEADER_RE = /^(?:【问答确认】|以下是我的选择[：:])\s*$/;
+const ASK_REPLY_HEADER_RE = /^(?:【问答确认】|\[Q&A Confirmation\]|以下是我的选择[：:])\s*$/;
 const ASK_REPLY_SINGLE_LEGACY_RE = /^关于「(.+?)」[，,]?\s*我的选择是[：:]\s*([\s\S]+)$/;
 const ASK_REPLY_NUMBERED_LINE_RE = /^(?:\d+[.、)）]\s*|[-*•]\s*)(.+)$/;
 

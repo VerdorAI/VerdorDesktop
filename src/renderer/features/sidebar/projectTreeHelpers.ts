@@ -14,6 +14,7 @@ import {
   hasPendingAskQuestionDecision,
   isAskUserQuestionToolName,
 } from '@/features/approval/index';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { extractProjectName } from '@/lib/format';
 import { resolveSessionMounts } from '@/stores/project.store';
 import type { ProjectSessionGroup } from '@/stores/session.store';
@@ -128,6 +129,15 @@ interface SessionIndicatorVisualMeta {
   readonly label: string;
 }
 
+function translateNav(key: string, options?: Record<string, unknown>): string {
+  const result = rendererI18n.t(key, {
+    ns: 'nav',
+    lng: getActiveRendererLocale(),
+    ...(options ?? {}),
+  });
+  return typeof result === 'string' ? result : String(result);
+}
+
 /**
  * 侧边栏状态圆点与左侧书脊色描述符映射表（优先级：`approval_needed > running > failed > unread`）。
  *
@@ -139,34 +149,36 @@ export const SESSION_INDICATOR_META: Readonly<
   approval_needed: {
     className: 'size-1.5 shrink-0 rounded-full bg-[var(--verdor-amber)]',
     spineClassName: 'bg-[var(--verdor-amber)]',
-    label: '待审批 / 待决策',
+    get label() {
+      return translateNav('sidebar.projectTree.indicators.approval_needed');
+    },
   },
   running: {
     className: 'size-1.5 shrink-0 rounded-full bg-primary dot-running',
     spineClassName: 'bg-primary verdor-spine-running',
-    label: '进行中',
+    get label() {
+      return translateNav('sidebar.projectTree.indicators.running');
+    },
   },
   failed: {
     className: 'size-1.5 shrink-0 rounded-full bg-destructive',
     spineClassName: 'bg-destructive',
-    label: '已失败',
+    get label() {
+      return translateNav('sidebar.projectTree.indicators.failed');
+    },
   },
   unread: {
     className: 'size-1.5 shrink-0 rounded-full bg-[var(--verdor-lapis)]',
     spineClassName: 'bg-[var(--verdor-lapis)]',
-    label: '已完成待查看',
+    get label() {
+      return translateNav('sidebar.projectTree.indicators.unread');
+    },
   },
 };
 
-const STATUS_SECTION_LABELS: Readonly<Record<SidebarStatusGroup, string>> = {
-  attention: '需处理',
-  running: '进行中',
-  completed_unread: '已完成待查看',
-  pinned: '已置顶',
-  today: '今天',
-  week: '近 7 天',
-  earlier: '更早',
-};
+function getStatusSectionLabel(id: SidebarStatusGroup): string {
+  return translateNav(`sidebar.projectTree.sections.${id}`);
+}
 
 const ATTENTION_PRIORITY: Readonly<Record<SidebarSessionIndicator, number>> = {
   approval_needed: 0,
@@ -227,18 +239,18 @@ export function resolveSessionTimeBucket(
   return 'earlier';
 }
 
-/** 将会话时间戳格式化为紧凑中文相对时间。 */
+/** 将会话时间戳格式化为紧凑相对时间。 */
 export function formatRelativeSessionTime(tsMs: number, nowMs: number = Date.now()): string {
-  if (!tsMs || tsMs <= 0) return '刚刚';
+  if (!tsMs || tsMs <= 0) return translateNav('sidebar.projectTree.time.justNow');
   const diffMs = Math.max(0, nowMs - tsMs);
   const diffMin = Math.floor(diffMs / 60_000);
-  if (diffMin < 1) return '刚刚';
-  if (diffMin < 60) return `${diffMin}m`;
+  if (diffMin < 1) return translateNav('sidebar.projectTree.time.justNow');
+  if (diffMin < 60) return translateNav('sidebar.projectTree.time.minutes', { count: diffMin });
   const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours}小时前`;
+  if (diffHours < 24) return translateNav('sidebar.projectTree.time.hoursAgo', { count: diffHours });
   const diffDays = Math.floor(diffHours / 24);
-  if (diffDays === 1) return '昨天';
-  if (diffDays < 30) return `${diffDays}天前`;
+  if (diffDays === 1) return translateNav('sidebar.projectTree.time.yesterday');
+  if (diffDays < 30) return translateNav('sidebar.projectTree.time.daysAgo', { count: diffDays });
   const date = new Date(tsMs);
   return `${date.getMonth() + 1}/${date.getDate()}`;
 }
@@ -248,7 +260,7 @@ export function formatCompactModelLabel(modelId?: string | null, provider?: stri
   const raw = (modelId ?? '').trim();
   if (!raw) {
     const p = (provider ?? '').trim();
-    return p ? p.slice(0, 14) : '默认模型';
+    return p ? p.slice(0, 14) : translateNav('sidebar.projectTree.defaultModel');
   }
   const tail = raw.includes('/') ? (raw.split('/').pop() ?? raw) : raw;
   const lower = tail.toLowerCase();
@@ -293,7 +305,7 @@ export function formatAgentDisplayLabel(
     const byIdName = byId?.displayName?.trim();
     if (byIdName) return byIdName;
     if (pid.startsWith('custom:')) {
-      return pid.slice('custom:'.length) || '自定义助手';
+      return pid.slice('custom:'.length) || translateNav('sidebar.projectTree.customAgent');
     }
     return pid;
   }
@@ -320,7 +332,7 @@ export function formatAgentDisplayLabel(
     case '6':
       return 'Codex';
     default:
-      return '智能体';
+      return translateNav('sidebar.projectTree.agentFallback');
   }
 }
 
@@ -431,7 +443,7 @@ export function resolveSessionDisplayTitle(
   if (alias) return alias;
   const title = session.title?.trim();
   if (title) return title;
-  return '新对话';
+  return translateNav('sidebar.projectTree.newChatFallback');
 }
 
 /**
@@ -706,7 +718,7 @@ export function buildSidebarStatusSections(
     if (buckets[id].length > 0) {
       sections.push({
         id,
-        label: STATUS_SECTION_LABELS[id],
+        label: getStatusSectionLabel(id),
         items: buckets[id],
       });
     }

@@ -4,6 +4,7 @@
 
 import React, { useEffect } from 'react';
 import { LazyMotion, MotionConfig, domMax } from 'motion/react';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { resolveMotionConfigReduced } from '@/lib/motion';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useBrowserStore } from '@/stores/browser.store';
@@ -125,6 +126,17 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
   // 全局屏蔽整套系统自带的浏览器原生 hover / title Tooltip（含 Shadow DOM、禁用控件与 SVG <title>）。
   useEffect(() => installGlobalNativeTooltipSuppressor(document), []);
   useEffect(() => installRendererLogCapture(), []);
+
+  // 监听界面语言热切换，清空插件 SDUI 视图缓存并在已连接状态下重载插件描述与斜杠命令。
+  const localeChangeSeq = useUiStore((s) => s.localeChangeSeq);
+  useEffect(() => {
+    if (localeChangeSeq === 0) return;
+    usePluginStore.getState().invalidateViewsForLocaleChange?.();
+    if (useConnectionStore.getState().connection.status === 'connected') {
+      const activeWsRoot = useWorkspaceStore.getState().workspaceRoot;
+      void usePluginStore.getState().refreshPlugins(activeWsRoot);
+    }
+  }, [localeChangeSeq]);
 
   // Electron 桌面端采用原生 WebContentsView（60/120fps 硬件加速），
   // 仅当用户在设置中显式开启「允许使用内置浏览器 Cookie」时，将 persist:verdor-preview Cookie
@@ -541,7 +553,15 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         if (action === 'archived' || action === 'unarchived' ||
             archive.items.some((item) => item.sessionId === sessionId)) {
           void archive.load().catch(() => {
-            useUiStore.getState().pushToast('归档列表刷新失败，请重新加载', 'warning');
+            useUiStore.getState().pushToast(
+              String(
+                rendererI18n.t('app.archiveRefreshFailed', {
+                  ns: 'nav',
+                  lng: getActiveRendererLocale(),
+                }),
+              ),
+              'warning',
+            );
           });
         }
       }

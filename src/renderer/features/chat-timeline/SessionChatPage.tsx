@@ -20,7 +20,8 @@ import {
   type TurnAttachmentInput,
 } from '@shared/types/index';
 import { resolveAcpRunningMode } from '@/entities/harness/capabilities';
-import type { TimelineTurn, TimelineTurnStatus } from '@/entities/timeline/index';
+import { tChat, type TimelineTurn, type TimelineTurnStatus } from '@/entities/timeline/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   ApprovalDock,
   AskUserQuestionCard,
@@ -227,11 +228,13 @@ function deriveElicitationRequestFromApproval(
   const elicitationId = (approval.elicitationId || approval.approvalId).trim();
   const originTitle = (approval.originTitle || '').trim();
   const providerLabel = originTitle
-    ? `协作任务：${originTitle}`
+    ? tChat('sessionPage.collabTaskPrefix', { title: originTitle })
     : (approval.subagentTitle || '').trim() || undefined;
   const descriptionParts = [
     (approval.decisionContext || '').trim()
-      ? `当前进展：${(approval.decisionContext || '').trim()}`
+      ? tChat('sessionPage.currentProgressPrefix', {
+          context: (approval.decisionContext || '').trim(),
+        })
       : '',
     (approval.reason || '').trim(),
   ].filter(Boolean);
@@ -242,7 +245,9 @@ function deriveElicitationRequestFromApproval(
       kind: 'url',
       elicitationId,
       providerName: providerLabel,
-      title: originTitle ? `${originTitle} 需要外部确认` : '需要确认外部链接',
+      title: originTitle
+        ? tChat('sessionPage.needsExternalConfirmWithOrigin', { origin: originTitle })
+        : tChat('sessionPage.needsExternalConfirm'),
       description,
       url: (approval.elicitationUrl || '').trim(),
     };
@@ -299,7 +304,9 @@ function deriveElicitationRequestFromApproval(
     kind: 'form',
     elicitationId,
     providerName: providerLabel,
-    title: originTitle ? `${originTitle} 需要补充信息` : '需要补充信息',
+    title: originTitle
+      ? tChat('sessionPage.needsInfoWithOrigin', { origin: originTitle })
+      : tChat('sessionPage.needsInfo'),
     description,
     fields:
       parsedFields.length > 0
@@ -307,9 +314,9 @@ function deriveElicitationRequestFromApproval(
         : [
             {
               name: 'response',
-              title: '补充说明',
+              title: tChat('sessionPage.additionalNotes'),
               type: 'string',
-              placeholder: approval.placeholder || '请输入内容…',
+              placeholder: approval.placeholder || tChat('sessionPage.inputPlaceholder'),
               defaultValue: approval.prefill || '',
               required: true,
             },
@@ -331,7 +338,7 @@ function resolveSessionProviderDisplayName(
       .map((s) => s[0].toUpperCase() + s.slice(1).toLowerCase())
       .join(' ');
   }
-  return '当前 Provider';
+  return tChat('sessionPage.currentProviderFallback');
 }
 
 /**
@@ -364,6 +371,7 @@ export function SessionChatPage({
   embeddedInWorkspace = false,
   className,
 }: SessionChatPageProps) {
+  const { t } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const activeSubagentId = useSessionStore((s) => s.activeSubagentId);
   const focusExternalSubagent = useSessionStore((s) => s.focusExternalSubagent);
@@ -734,7 +742,7 @@ export function SessionChatPage({
       try {
         const ack = await sendCommand(queuedTurn(item, extractMentionsFromMarkup));
         if (ack.status === 'COMMAND_ACK_STATUS_REJECTED') {
-          throw new Error(ack.message || '消息未发送，请重试');
+          throw new Error(ack.message || t('sessionPage.messageNotSent'));
         }
         return true;
       } catch (err) {
@@ -753,7 +761,7 @@ export function SessionChatPage({
               queuedItemId: item.id,
             });
           }
-          pushToast(msg || '续发本机队列消息失败', 'error');
+          pushToast(msg || t('sessionPage.dispatchQueueFailed'), 'error');
         }
         return false;
       }
@@ -785,7 +793,7 @@ export function SessionChatPage({
       return true;
     } catch (err) {
       if (activeSessionIdRef.current === targetSessionId) {
-        pushToast(err instanceof Error ? err.message : '中断当前轮次失败', 'error');
+        pushToast(err instanceof Error ? err.message : t('sessionPage.interruptFailed'), 'error');
       }
       return false;
     }
@@ -946,7 +954,7 @@ export function SessionChatPage({
       restoredFiles.length > 0 ? [...currentDraft.files, ...restoredFiles] : undefined;
     syncDraftToComposer(next, mergedFiles);
     focusComposerEditor();
-    pushToast('已追加到输入框，未发送');
+    pushToast(t('sessionPage.appendedToComposer'));
   };
 
   const extractRecoverableTurnPrompt = React.useCallback((turn: TimelineTurn): string => {
@@ -986,21 +994,21 @@ export function SessionChatPage({
         await resumeRemoteQueue(targetSessionId);
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
-        pushToast('已恢复等待队列');
+        pushToast(t('sessionPage.queueResumed'));
         return;
       }
       if (action === 'pause') {
         await pauseRemoteQueue(targetSessionId);
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
-        pushToast('已暂停等待队列');
+        pushToast(t('sessionPage.queuePaused'));
         return;
       }
       if (action === 'promote') {
         await promoteRemoteDelivery(targetSessionId, id);
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
-        pushToast('已置顶，本轮正常结束后优先发送');
+        pushToast(t('sessionPage.queuePromoted'));
         return;
       }
       if (action === 'insert_now') {
@@ -1011,14 +1019,14 @@ export function SessionChatPage({
         await dispatchRemoteDeliveryNow(targetSessionId, id);
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
-        pushToast('已请求立即发送');
+        pushToast(t('sessionPage.dispatchRequested'));
         return;
       }
       if (action === 'delete') {
         await withdrawDelivery(targetSessionId, id);
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
-        pushToast('已删除待发消息');
+        pushToast(t('sessionPage.queuedDeleted'));
         return;
       }
       let recoveredAttachments: readonly TurnAttachmentInput[] | undefined;
@@ -1040,17 +1048,17 @@ export function SessionChatPage({
       }
       if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
           remoteQueueClearGenRef.current !== myGen) return;
-      if (action === 'acknowledge') pushToast('已确认，不会重新发送');
+      if (action === 'acknowledge') pushToast(t('sessionPage.acknowledgedNoResend'));
       else if (savedDraftMarkup || text || recoveredAttachments?.length) {
         appendRecovered(savedDraftMarkup || text, recoveredAttachments);
-      } else pushToast('没有可取回的消息，请核对发送状态');
+      } else pushToast(t('sessionPage.noRecoverableMessage'));
     } catch (err) {
       if (
         mountedRef.current &&
         activeSessionIdRef.current === targetSessionId &&
         remoteQueueClearGenRef.current === myGen
       ) {
-        pushToast(err instanceof Error ? err.message : '消息操作失败', 'error');
+        pushToast(err instanceof Error ? err.message : t('sessionPage.messageActionFailed'), 'error');
       }
     } finally {
       if (mountedRef.current && remoteQueueClearGenRef.current === myGen) {
@@ -1163,7 +1171,7 @@ export function SessionChatPage({
         resumeGenRef.current === myGen
       ) {
         setLocalAuthPrompt(null);
-        pushToast('已完成授权并续发消息');
+        pushToast(t('sessionPage.authResumed'));
       }
     } catch (err) {
       if (
@@ -1171,7 +1179,7 @@ export function SessionChatPage({
         activeSessionIdRef.current === targetSessionId &&
         resumeGenRef.current === myGen
       ) {
-        pushToast(err instanceof Error ? err.message : '授权续发失败，草稿已保留', 'error');
+        pushToast(err instanceof Error ? err.message : t('sessionPage.authResumeFailed'), 'error');
       }
     } finally {
       if (mountedRef.current && resumeGenRef.current === myGen) {
@@ -1276,7 +1284,7 @@ export function SessionChatPage({
           (h) => h.id === providerId || h.displayName?.toLowerCase() === providerId.toLowerCase(),
         );
         setLocalAuthPrompt({
-          providerName: matched?.displayName || providerId || '协作引擎',
+          providerName: matched?.displayName || providerId || t('sessionPage.collabEngineFallback'),
           reason: item.text,
         });
         return;
@@ -1300,9 +1308,9 @@ export function SessionChatPage({
             : {}),
           reason:
             payload.decision === 'decline'
-              ? '用户拒绝问询请求'
+              ? t('sessionPage.elicitationDeclined')
               : payload.decision === 'cancel'
-                ? '用户取消问询'
+                ? t('sessionPage.elicitationCancelled')
                 : undefined,
         });
         return;
@@ -1313,21 +1321,24 @@ export function SessionChatPage({
       }
       pushToast(
         payload.decision === 'accept'
-          ? '已提交问询响应'
+          ? t('sessionPage.elicitationSubmitted')
           : payload.decision === 'decline'
-            ? '已拒绝问询请求'
-            : '已取消问询',
+            ? t('sessionPage.elicitationDeclinedToast')
+            : t('sessionPage.elicitationCancelledToast'),
       );
     },
-    [derivedElicitationPairs, onRespondElicitation, pushToast, resolveApproval],
+    [derivedElicitationPairs, onRespondElicitation, pushToast, resolveApproval, t],
   );
 
   const parentSessionId = (sessionSummary?.parentSessionId || '').trim();
   const spawnedBySessionId = (sessionSummary?.spawnedBySessionId || '').trim();
   const spawnedBySessionTitle = React.useMemo(() => {
     if (!spawnedBySessionId) return '';
-    return sessions.find((s) => s.sessionId === spawnedBySessionId)?.title?.trim() || '原对话';
-  }, [sessions, spawnedBySessionId]);
+    return (
+      sessions.find((s) => s.sessionId === spawnedBySessionId)?.title?.trim() ||
+      t('sessionPage.originSessionFallback')
+    );
+  }, [sessions, spawnedBySessionId, t]);
 
   const effectiveControlMode = resolveEffectiveSessionControlMode(sessionSummary);
   const isAiManagedMode =
@@ -1441,17 +1452,17 @@ export function SessionChatPage({
       )
       .map((child) => ({
         sessionId: child.sessionId,
-        title: child.title?.trim() || '协作任务',
+        title: child.title?.trim() || t('subsession.defaultTaskTitle'),
       }));
-  }, [isViewingSubSession, subSessionsForCurrent]);
+  }, [isViewingSubSession, subSessionsForCurrent, t]);
 
   const handleTakeoverCurrent = React.useCallback(
     async (interruptActiveTurn: boolean) => {
       if (!effectiveSessionId) return;
       await takeoverSession(effectiveSessionId, { interruptActiveTurn });
-      pushToast('已临时介入当前协作任务');
+      pushToast(t('sessionPage.takeoverSuccess'));
     },
-    [effectiveSessionId, pushToast, takeoverSession],
+    [effectiveSessionId, pushToast, t, takeoverSession],
   );
 
   const handleReleaseCurrent = React.useCallback(
@@ -1460,20 +1471,20 @@ export function SessionChatPage({
       await releaseSessionControl(effectiveSessionId, {
         interruptIfRunning: options.interruptIfRunning,
       });
-      pushToast('已交还主对话自动推进');
+      pushToast(t('sessionPage.releasedSuccess'));
       if (options.returnToMain && parentSessionId) {
         await selectSession(parentSessionId);
       }
     },
-    [effectiveSessionId, parentSessionId, pushToast, releaseSessionControl, selectSession],
+    [effectiveSessionId, parentSessionId, pushToast, releaseSessionControl, selectSession, t],
   );
 
   const handleRemoteReleaseChild = React.useCallback(
     async (childSessionId: string) => {
       await releaseSessionControl(childSessionId, { interruptIfRunning: false });
-      pushToast('已恢复主对话自动推进');
+      pushToast(t('sessionPage.remoteReleasedSuccess'));
     },
-    [pushToast, releaseSessionControl],
+    [pushToast, releaseSessionControl, t],
   );
 
   // 单焦点审批原则 + 顶沿融合托盘（DockedRim）：
@@ -1530,7 +1541,7 @@ export function SessionChatPage({
       if (!pendingTurnQuestion) return;
       const targetSessionId = activeSessionIdRef.current || effectiveSessionId;
       if (!targetSessionId) {
-        throw new Error('当前未选中会话，无法提交回答');
+        throw new Error(t('sessionPage.noSessionSelected'));
       }
       const toolCallId = pendingTurnQuestion.tool.toolCallId;
       const replyKey = `${targetSessionId}\0${toolCallId}\0${submission.replyPrompt}`;
@@ -1614,7 +1625,7 @@ export function SessionChatPage({
       }
       if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
         questionReplyCmdIdRef.current = null;
-        throw new Error(ack.message || '提交问答回复被拒绝，请重试');
+        throw new Error(ack.message || t('sessionPage.questionReplyRejected'));
       }
       questionReplyCmdIdRef.current = null;
       setSubmittedQuestionIds((prev) => (prev.includes(toolCallId) ? prev : [...prev, toolCallId]));
@@ -1657,17 +1668,26 @@ export function SessionChatPage({
       const files = draft.attachments;
       if (!files?.length) continue;
       const allImages = files.every((file) => file.kind === 'ATTACHMENT_KIND_IMAGE');
-      map.set(id, allImages ? `${files.length} 张图片` : `${files.length} 个附件`);
+      map.set(
+        id,
+        allImages
+          ? t('sessionPage.attachmentImages', { count: files.length })
+          : t('sessionPage.attachmentFiles', { count: files.length }),
+      );
     }
     return map;
-  }, [deliveryDrafts]);
+  }, [deliveryDrafts, t]);
 
   const recoverable = Array.from(deliveryDrafts ?? []).filter(([, draft]) => draft.state);
   const hasPendingRemote = remoteSteering.length > 0 || remoteFollowUp.length > 0;
   const canRetrieve = hasPendingRemote || (!remoteQueue?.issuesComplete && remoteQueue?.paused);
   const deliveryLabel: Record<string, string> = {
-    pending: '已受理，等待发送', dispatching: '投递中', accepted: '已投递',
-    rejected: '未发送', unknown: '投递结果未知，请核对后再发送', cleared: '已清空',
+    pending: t('sessionPage.delivery.pending'),
+    dispatching: t('sessionPage.delivery.dispatching'),
+    accepted: t('sessionPage.delivery.accepted'),
+    rejected: t('sessionPage.delivery.rejected'),
+    unknown: t('sessionPage.delivery.unknown'),
+    cleared: t('sessionPage.delivery.cleared'),
   };
   const statusLabel = deliveryLabel[remoteQueue?.deliveryState ?? ''];
   const hasRemoteQueue = canRetrieve || recoverable.length > 0 ||
@@ -1777,19 +1797,19 @@ export function SessionChatPage({
       const filesCount = res.restoredFilesCount ?? 0;
       const toastMsg =
         res.redoneMode === 'ROLLBACK_MODE_FILES_ONLY'
-          ? `已恢复回退前的 ${filesCount} 个工作区文件`
+          ? t('rollback.redoToastFilesOnly', { files: filesCount })
           : res.redoneMode === 'ROLLBACK_MODE_CONVERSATION_AND_FILES'
-            ? `已恢复 ${count} 轮对话与 ${filesCount} 个工作区文件`
-            : `已恢复最近回退的 ${count} 轮对话`;
+            ? t('rollback.redoToastBoth', { turns: count, files: filesCount })
+            : t('rollback.redoToastChatOnly', { turns: count });
       useUiStore.getState().pushToast(toastMsg);
     } catch (err) {
       useUiStore
         .getState()
-        .pushToast(err instanceof Error ? err.message : '恢复回退内容失败', 'error');
+        .pushToast(err instanceof Error ? err.message : t('rollback.redoToastFailed'), 'error');
     } finally {
       setRedoingRollback(false);
     }
-  }, [effectiveSessionId, redoSessionAction, redoingRollback]);
+  }, [effectiveSessionId, redoSessionAction, redoingRollback, t]);
 
   const { maxWidthStyle: stageMaxWidthStyle } = useChatStageWidth({
     columnBoardReservePxOverride: floatingBoardColumnReservePx,
@@ -1823,9 +1843,9 @@ export function SessionChatPage({
           >
             <div className="flex min-w-0 items-center gap-2">
               <RotateCw className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-              <span className="truncate font-medium">存在可恢复的回退</span>
+              <span className="truncate font-medium">{t('rollback.redoAvailable')}</span>
               <span className="font-mono text-[11px] text-muted-foreground tabular">
-                可恢复 {sessionRedoCount} 步
+                {t('rollback.redoSteps', { count: sessionRedoCount })}
               </span>
             </div>
             <button
@@ -1835,7 +1855,7 @@ export function SessionChatPage({
               onClick={() => void handleRedoRollback()}
               className="rounded-md bg-primary/10 px-2.5 py-1 text-[11.5px] font-medium text-primary tx-fast select-none hover:bg-primary/18 disabled:opacity-55 cursor-pointer"
             >
-              {redoingRollback ? '恢复中…' : '恢复回退'}
+              {redoingRollback ? t('rollback.redoRestoring') : t('rollback.redoAction')}
             </button>
           </div>
         ) : null}
@@ -1881,13 +1901,13 @@ export function SessionChatPage({
         dataSlot: 'queued-messages-rim-dock',
         collapsed: isQueueCollapsed,
         collapsedDataSlot: 'queued-messages-collapsed-bar',
-        collapsedAriaLabel: '已收起的待发队列',
+        collapsedAriaLabel: t('sessionPage.collapsedQueueAria'),
         collapsedContent: (
           <QueueCollapsedRimContent
             totalCount={totalQueueCount}
             paused={isQueuePaused}
             recoverableCount={recoverable.length}
-            statusLabel={hasRemoteQueue ? statusLabel : '本机待发暂存队列'}
+            statusLabel={hasRemoteQueue ? statusLabel : t('sessionPage.localQueueLabel')}
             onExpand={() => setCollapsedQueueSessionKey('')}
           />
         ),
@@ -2018,7 +2038,7 @@ export function SessionChatPage({
           },
           collapsed: isAskCollapsed,
           collapsedDataSlot: 'ask-question-collapsed-bar',
-          collapsedAriaLabel: '已收起的待确认问答',
+          collapsedAriaLabel: t('sessionPage.collapsedAskAria'),
           collapsedContent: askCollapsedContent,
           content: (
             <ApprovalDock
@@ -2039,7 +2059,7 @@ export function SessionChatPage({
           dataSlot: 'ask-question-rim-dock',
           collapsed: isAskCollapsed,
           collapsedDataSlot: 'ask-question-collapsed-bar',
-          collapsedAriaLabel: '已收起的待确认问答',
+          collapsedAriaLabel: t('sessionPage.collapsedAskAria'),
           collapsedContent: askCollapsedContent,
           content: (
             <AskUserQuestionCard
@@ -2116,61 +2136,128 @@ export function SessionChatPage({
       const contentPayload = { prompt, mentions: [] as string[] };
 
       try {
+        // 0ms 立即乐观上屏推荐问题/重试提示，实际发往 Daemon 与最终收敛全部在后台异步完成。
         markPendingGenieMessage(targetSessionId, prompt);
-        let ack;
-        try {
-          ack = await sendCommand({
-            sessionId: targetSessionId,
-            clientCmdId,
-            deliverTurn: {
-              content: contentPayload,
-              intent: 'DELIVERY_INTENT_AUTO',
-            },
-          });
-        } catch (deliverErr) {
-          const msg = deliverErr instanceof Error ? deliverErr.message : String(deliverErr ?? '');
-          if (!/\bunimplemented\b|command payload is required|unknown field.*deliver_?turn/i.test(msg)) {
-            throw deliverErr;
-          }
-          // 兼容旧版未实现 deliverTurn 的守护进程：复用同一 clientCmdId 回退 submitTurn。
-          ack = await sendCommand({
-            sessionId: targetSessionId,
-            clientCmdId,
-            submitTurn: contentPayload,
-          });
-        }
+        useSessionStore.getState().recordOptimisticUserTurn({
+          sessionId: targetSessionId,
+          clientCmdId,
+          prompt,
+          mentions: [],
+        });
 
-        if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
-          consumePendingGenieMessage(targetSessionId, prompt);
-          pushToast(ack.message || '发送失败，请重试', 'error');
-          return false;
-        }
-        const queuedDisposition =
-          ack?.disposition === 'DELIVERY_DISPOSITION_QUEUED' ||
-          ack?.disposition === 'DELIVERY_DISPOSITION_STEERING' ||
-          ack?.disposition === 'DELIVERY_DISPOSITION_WAITING_BOUNDARY' ||
-          ack?.disposition === 'DELIVERY_DISPOSITION_WAITING_APPROVAL' ||
-          ack?.disposition === 'DELIVERY_DISPOSITION_INTERRUPTING';
-        if (queuedDisposition) {
-          consumePendingGenieMessage(targetSessionId, prompt);
-        } else if (ack?.turnId) {
-          useSessionStore.getState().recordOptimisticUserTurn({
-            sessionId: targetSessionId,
-            turnId: ack.turnId,
-            clientCmdId,
-            prompt,
-            mentions: [],
-          });
-        }
+        const isQueuedDisposition = (disposition?: string | null): boolean =>
+          disposition === 'DELIVERY_DISPOSITION_QUEUED' ||
+          disposition === 'DELIVERY_DISPOSITION_STEERING' ||
+          disposition === 'DELIVERY_DISPOSITION_WAITING_BOUNDARY' ||
+          disposition === 'DELIVERY_DISPOSITION_WAITING_APPROVAL' ||
+          disposition === 'DELIVERY_DISPOSITION_INTERRUPTING';
+
+        void (async () => {
+          try {
+            let ack;
+            try {
+              ack = await sendCommand({
+                sessionId: targetSessionId,
+                clientCmdId,
+                deliverTurn: {
+                  content: contentPayload,
+                  intent: 'DELIVERY_INTENT_AUTO',
+                },
+              });
+            } catch (deliverErr) {
+              const msg = deliverErr instanceof Error ? deliverErr.message : String(deliverErr ?? '');
+              if (
+                !/\bunimplemented\b|command payload is required|unknown field.*deliver_?turn/i.test(
+                  msg,
+                )
+              ) {
+                throw deliverErr;
+              }
+              // 兼容旧版未实现 deliverTurn 的守护进程：复用同一 clientCmdId 回退 submitTurn。
+              ack = await sendCommand({
+                sessionId: targetSessionId,
+                clientCmdId,
+                submitTurn: contentPayload,
+              });
+            }
+
+            if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+              consumePendingGenieMessage(targetSessionId, prompt);
+              useSessionStore
+                .getState()
+                .rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
+              pushToast(ack.message || t('errors.sendRetry'), 'error');
+              return;
+            }
+            if (isQueuedDisposition(ack?.disposition)) {
+              consumePendingGenieMessage(targetSessionId, prompt);
+              useSessionStore
+                .getState()
+                .rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
+              return;
+            }
+            if (ack?.turnId) {
+              useSessionStore.getState().recordOptimisticUserTurn({
+                sessionId: targetSessionId,
+                turnId: ack.turnId,
+                clientCmdId,
+                prompt,
+                mentions: [],
+              });
+            }
+          } catch (err) {
+            const reconciled = await useSessionStore
+              .getState()
+              .getCommandResult(targetSessionId, clientCmdId)
+              .catch(() => null);
+            const reconciledPersistedTurn = Boolean(
+              reconciled?.found &&
+                (reconciled.turnId?.trim() || (reconciled.seq && reconciled.seq !== '0')),
+            );
+            if (
+              reconciled?.found &&
+              reconciled.operationState !== 'COMMAND_OPERATION_STATE_REJECTED' &&
+              (reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED' ||
+                reconciledPersistedTurn)
+            ) {
+              if (reconciled.operationState === 'COMMAND_OPERATION_STATE_FAILED') {
+                useSessionStore
+                  .getState()
+                  .rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
+                pushToast(reconciled.message || t('errors.messageSavedStartFailed'), 'error');
+                return;
+              }
+              if (isQueuedDisposition(reconciled.disposition)) {
+                consumePendingGenieMessage(targetSessionId, prompt);
+                useSessionStore
+                  .getState()
+                  .rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
+                return;
+              }
+              if (reconciled.turnId) {
+                useSessionStore.getState().recordOptimisticUserTurn({
+                  sessionId: targetSessionId,
+                  turnId: reconciled.turnId,
+                  clientCmdId,
+                  prompt,
+                  mentions: [],
+                });
+              }
+              return;
+            }
+
+            consumePendingGenieMessage(targetSessionId, prompt);
+            useSessionStore
+              .getState()
+              .rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
+            if (isAuthRequiredError(err)) {
+              handleAuthRequired(err, prompt);
+              return;
+            }
+            pushToast(err instanceof Error ? err.message : t('errors.sendRetry'), 'error');
+          }
+        })();
         return true;
-      } catch (err) {
-        consumePendingGenieMessage(targetSessionId, prompt);
-        if (isAuthRequiredError(err)) {
-          handleAuthRequired(err, prompt);
-          return false;
-        }
-        pushToast(err instanceof Error ? err.message : '发送失败，请重试', 'error');
-        return false;
       } finally {
         sendingSuggestedPromptRef.current = false;
       }
@@ -2221,7 +2308,7 @@ export function SessionChatPage({
                 onClick={() => void selectSession(spawnedBySessionId)}
                 className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/85 px-2.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast hover:border-primary/35 hover:text-foreground"
               >
-                <span>来自「{spawnedBySessionTitle}」</span>
+                <span>{t('sessionPage.spawnedFrom', { title: spawnedBySessionTitle })}</span>
                 <ArrowUpRight className="size-3" strokeWidth={1.75} aria-hidden="true" />
               </button>
             </div>
@@ -2275,9 +2362,9 @@ export function SessionChatPage({
               }
               placeholder={
                 editingQueueItem
-                  ? '正在修改待发队列中的消息，按 Enter 保存回原排队位…'
+                  ? t('sessionPage.editingQueuePlaceholder')
                   : isUserTakenOverMode
-                    ? '输入补充说明以微调当前子任务…'
+                    ? t('sessionPage.takeoverPlaceholder')
                     : composerProps?.placeholder
               }
               draftKey={draftKey}

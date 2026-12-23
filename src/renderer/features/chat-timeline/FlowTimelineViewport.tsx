@@ -14,6 +14,7 @@
 
 import * as React from 'react';
 import { CorridorColumn, useCorridorWidthAnimation } from '@/app/layout/CorridorMotion';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isBrowserAsyncRenderRuntime, useProgressiveTailStart } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import {
@@ -143,8 +144,10 @@ export function FlowTimelineViewport<T>({
   columnClassName,
   columnStyle,
   dataPlanPadded,
-  ariaLabel = '对话时间轴',
+  ariaLabel,
 }: FlowTimelineViewportProps<T>): React.ReactElement {
+  const { t } = useAppTranslation('chat');
+  const resolvedAriaLabel = ariaLabel ?? t('timeline.ariaLabel');
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const listHostRef = React.useRef<HTMLDivElement | null>(null);
   const corridorWidthAnim = useCorridorWidthAnimation();
@@ -649,7 +652,7 @@ export function FlowTimelineViewport<T>({
     <div
       ref={scrollRef}
       role="log"
-      aria-label={ariaLabel}
+      aria-label={resolvedAriaLabel}
       data-slot="flow-timeline-viewport"
       data-timeline-scroll=""
       data-virtualized={isVirtualized ? 'true' : 'false'}

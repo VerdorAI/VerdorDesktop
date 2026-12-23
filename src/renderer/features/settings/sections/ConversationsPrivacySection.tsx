@@ -12,6 +12,7 @@
 import * as React from 'react';
 import { Archive, ArrowRight } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { getVerdorClient } from '@/platform';
 import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -25,13 +26,6 @@ import {
   SettingsSegmentedControl,
 } from '../components/SettingRow';
 import { SettingsSelect, type SettingsSelectOption } from '../components/SettingsSelect';
-
-const AUTO_ARCHIVE_OPTIONS: readonly SettingsSelectOption[] = Object.freeze([
-  { value: '0', label: '关闭' },
-  { value: '7', label: '闲置 7 天' },
-  { value: '14', label: '闲置 14 天' },
-  { value: '30', label: '闲置 30 天' },
-]);
 
 // ==============================
 // 导出属性契约与对话隐私分区组件
@@ -49,6 +43,7 @@ export interface ConversationsPrivacySectionProps {
 export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionProps> = ({
   focusRowId,
 }) => {
+  const { t } = useAppTranslation('settings');
   const runningSendMode = useUiStore((s) => s.runningSendMode);
   const setRunningSendMode = useUiStore((s) => s.setRunningSendMode);
   const closeSettingsModal = useUiStore((s) => s.closeSettingsModal);
@@ -101,6 +96,16 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     };
   }, [fetchSummary, nodeKey]);
 
+  const autoArchiveOptions = React.useMemo<readonly SettingsSelectOption[]>(
+    () => [
+      { value: '0', label: t('sections.conversations.autoArchiveOptions.off') },
+      { value: '7', label: t('sections.conversations.autoArchiveOptions.days7') },
+      { value: '14', label: t('sections.conversations.autoArchiveOptions.days14') },
+      { value: '30', label: t('sections.conversations.autoArchiveOptions.days30') },
+    ],
+    [t],
+  );
+
   const canConfigureArchive =
     isConnected && summary?.archiveSupported && activeNodeKeyRef.current === nodeKey;
 
@@ -114,7 +119,10 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
       if (generation === requestGenRef.current) setSummary(updated);
     } catch (error) {
       if (generation === requestGenRef.current) {
-        pushToast(`更新自动归档失败：${String(error)}`, 'error');
+        pushToast(
+          t('sections.conversations.toasts.autoArchiveFailed', { error: String(error) }),
+          'error',
+        );
       }
     } finally {
       if (generation === requestGenRef.current) setArchiveSaving(false);
@@ -129,19 +137,24 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     void useArchiveStore
       .getState()
       .load()
-      .catch((error) => pushToast(`刷新归档失败：${String(error)}`, 'error'));
+      .catch((error) =>
+        pushToast(
+          t('sections.conversations.toasts.refreshArchiveFailed', { error: String(error) }),
+          'error',
+        ),
+      );
   };
 
   return (
     <div
       data-slot="settings-section-conversations"
-      aria-label="对话与隐私"
+      aria-label={t('sections.conversations.ariaLabel')}
       className="flex flex-col gap-6"
     >
       {/* 章节 1：运行中消息发送方式（本机生效，仅保留唯一选择，BUG 0138） */}
       <SettingsGroupCard
-        title="对话交互"
-        description="决定助手正在回复时再次发送消息的默认处理方式，无需在输入框临时切换"
+        title={t('sections.conversations.interactionTitle')}
+        description={t('sections.conversations.interactionDescription')}
         rowId="settings-row-running-send-mode"
         focused={focusRowId === 'settings-row-running-send-mode'}
         dataSlot="settings-conversations-interaction-card"
@@ -149,32 +162,32 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
         <SettingsRow
           title={
             <span className="inline-flex items-center gap-1.5">
-              <span>运行中发送方式</span>
+              <span>{t('sections.conversations.runningSendModeTitle')}</span>
               <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
-                本机生效
+                {t('sections.conversations.localOnlyBadge')}
               </span>
             </span>
           }
           description={
             runningSendMode === 'steer'
-              ? '默认按 Enter 直接向当前轮补充要求，不中断任务；按 ⌘/Ctrl + Enter 仅本次改为本轮结束后排队发送。'
-              : '默认按 Enter 排队等待本轮结束；按 ⌘/Ctrl + Enter 仅本次改为向当前轮补充要求，不中断任务。'
+              ? t('sections.conversations.runningSendModeSteerDesc')
+              : t('sections.conversations.runningSendModeFollowUpDesc')
           }
           dataSlot="settings-running-send-mode-row"
         >
           <SettingsSegmentedControl
-            ariaLabel="运行中发送方式"
+            ariaLabel={t('sections.conversations.runningSendModeAriaLabel')}
             value={runningSendMode}
             onChange={setRunningSendMode}
             options={[
               {
                 value: 'steer',
-                label: '插入发送',
+                label: t('sections.conversations.steerOption'),
                 dataSlot: 'settings-running-send-mode-steer',
               },
               {
                 value: 'follow_up',
-                label: '排队发送',
+                label: t('sections.conversations.followUpOption'),
                 dataSlot: 'settings-running-send-mode-follow-up',
               },
             ]}
@@ -198,8 +211,8 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
 
       {/* 章节 3：对话归档与历史 */}
       <SettingsGroupCard
-        title="对话历史与归档"
-        description="整理长期未活跃的对话记录，保持左侧会话列表清爽有序"
+        title={t('sections.conversations.archiveSectionTitle')}
+        description={t('sections.conversations.archiveSectionDescription')}
         rowId="settings-row-archive-management"
         focused={focusRowId === 'settings-row-archive-management'}
         dataSlot="settings-conversations-archive-card"
@@ -207,26 +220,26 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
         <SettingsRow
           rowId="settings-row-archiving"
           focused={focusRowId === 'settings-row-archiving'}
-          title="闲置对话自动归档"
+          title={t('sections.conversations.autoArchiveTitle')}
           description={
             canConfigureArchive
-              ? '跳过已置顶、运行中、待处理或有未读回复的对话'
+              ? t('sections.conversations.autoArchiveDescEnabled')
               : !isConnected
-                ? '连接设备后可设置'
+                ? t('sections.conversations.autoArchiveDescDisconnected')
                 : summaryLoading
-                  ? '正在读取设备设置'
+                  ? t('sections.conversations.autoArchiveDescLoading')
                   : !summary
-                    ? '读取设备设置失败'
-                    : '当前设备服务暂不支持自动归档，请更新服务'
+                    ? t('sections.conversations.autoArchiveDescLoadError')
+                    : t('sections.conversations.autoArchiveDescUnsupported')
           }
         >
           <SettingsSelect
-            ariaLabel="闲置对话自动归档"
+            ariaLabel={t('sections.conversations.autoArchiveAriaLabel')}
             dataSlot="settings-auto-archive-status"
             disabled={!canConfigureArchive || archiveSaving}
             value={canConfigureArchive ? String(summary?.autoArchiveIdleDays ?? 0) : ''}
-            placeholder="暂不可用"
-            options={AUTO_ARCHIVE_OPTIONS}
+            placeholder={t('sections.conversations.autoArchivePlaceholder')}
+            options={autoArchiveOptions}
             onValueChange={(next) => void handleAutoArchive(Number(next))}
           />
         </SettingsRow>
@@ -235,15 +248,15 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
           title={
             <span className="inline-flex items-center gap-2">
               <Archive className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-              <span>已归档对话清单</span>
+              <span>{t('sections.conversations.archivedListTitle')}</span>
             </span>
           }
           description={
             !isConnected
-              ? '请先连接设备'
+              ? t('sections.conversations.archivedListDescDisconnected')
               : archiveSupported
-                ? '查看并恢复当前设备已归档的历史对话'
-                : '当前设备归档箱不可用，请检查连接或更新服务'
+                ? t('sections.conversations.archivedListDescSupported')
+                : t('sections.conversations.archivedListDescUnsupported')
           }
         >
           <button
@@ -251,9 +264,9 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
             data-slot="settings-open-archived-btn"
             disabled={!isConnected || !archiveSupported}
             onClick={handleViewArchivedConversations}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-background/80 px-2.5 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/55 disabled:pointer-events-none disabled:opacity-50"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-input bg-background/80 px-2.5 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/55 disabled:pointer-events-none disabled:opacity-50"
           >
-            <span>查看已归档对话</span>
+            <span>{t('sections.conversations.viewArchivedButton')}</span>
             <ArrowRight
               className="size-3.5 text-muted-foreground"
               strokeWidth={1.75}

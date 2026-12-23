@@ -9,9 +9,11 @@
 
 import * as React from 'react';
 import { AlertTriangle, Check, FolderOpen, FolderPlus, Loader2 } from 'lucide-react';
-import type {
-  RegisteredRepo__Output,
-  WorkspacePreset__Output,
+import {
+  ERROR_REASONS,
+  extractStructuredErrorInfo,
+  type RegisteredRepo__Output,
+  type WorkspacePreset__Output,
 } from '@shared/types/index';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { Button } from '@/components/ui/button';
@@ -24,7 +26,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { TagChipsInput } from '@/components/ui/tag-chips-input';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isProviderReady } from '@/lib/modelProviderUtils';
+import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -102,6 +106,7 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
       (supportedCaps.length === 0 || supportedCaps.includes('project_description')),
   );
 
+  const { t, i18n } = useAppTranslation(['projects', 'errors']);
   const [originRootPath, setOriginRootPath] = React.useState('');
   const [displayName, setDisplayName] = React.useState('');
   const [description, setDescription] = React.useState('');
@@ -109,7 +114,39 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
   const [generateDescription, setGenerateDescription] = React.useState(true);
   const [joinWorkspaceIds, setJoinWorkspaceIds] = React.useState<Set<string>>(() => new Set());
   const [submitting, setSubmitting] = React.useState(false);
-  const [formError, setFormError] = React.useState<string | null>(null);
+  const [formError, setFormError] = React.useState<unknown>(null);
+
+  const presentedError = React.useMemo(
+    () => (formError ? presentError(formError) : null),
+    [formError, i18n.language],
+  );
+  const pathFieldError = React.useMemo(() => {
+    const fieldErr =
+      presentedError?.fieldErrors?.origin_root_path ?? presentedError?.fieldErrors?.path;
+    if (fieldErr) return fieldErr;
+    const r = presentedError?.reason;
+    if (
+      r === ERROR_REASONS.PROJECT_PATH_CONTAINS_VERDOR_ROOT ||
+      r === ERROR_REASONS.PROJECT_PATH_INSIDE_VERDOR_ROOT ||
+      r === ERROR_REASONS.PROJECT_PATH_NOT_FOUND ||
+      r === ERROR_REASONS.PROJECT_PATH_NOT_DIRECTORY ||
+      r === ERROR_REASONS.PROJECT_PATH_SYMLINK_FORBIDDEN ||
+      r === ERROR_REASONS.PROJECT_PATH_IMMUTABLE ||
+      r === ERROR_REASONS.PROJECT_NOT_GIT_REPO ||
+      r === ERROR_REASONS.PROJECT_REPO_ALREADY_EXISTS
+    ) {
+      return presentedError?.message ?? null;
+    }
+    return null;
+  }, [presentedError]);
+  const nameFieldError = React.useMemo(() => {
+    const fieldErr = presentedError?.fieldErrors?.display_name;
+    if (fieldErr) return fieldErr;
+    if (presentedError?.reason === ERROR_REASONS.PROJECT_DISPLAY_NAME_REQUIRED) {
+      return presentedError.message;
+    }
+    return null;
+  }, [presentedError]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -137,7 +174,7 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
         }
       }
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : String(err));
+      setFormError(err);
     }
   };
 
@@ -195,21 +232,29 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
       if (failedNames.length > 0) {
         void loadWorkspacePresets();
         pushToast(
-          `已添加「${created.displayName}」，但加入以下工作区失败（请重试）：${failedNames.join('、')}`,
+          t('libraryModals.addedJoinPartialFailToast', {
+            name: created.displayName,
+            workspaces: failedNames.join(t('common.listSeparator')),
+          }),
           'warning',
         );
       } else if (joinedNames.length > 0) {
-        pushToast(`已添加「${created.displayName}」并加入：${joinedNames.join('、')}`);
+        pushToast(
+          t('libraryModals.addedAndJoinedToast', {
+            name: created.displayName,
+            workspaces: joinedNames.join(t('common.listSeparator')),
+          }),
+        );
       } else if (created.descriptionPending) {
-        pushToast(`已添加「${created.displayName}」，正在生成简介`);
+        pushToast(t('libraryModals.addedGeneratingDescToast', { name: created.displayName }));
       } else {
-        pushToast(`已添加项目「${created.displayName}」`);
+        pushToast(t('libraryModals.addedProjectToast', { name: created.displayName }));
       }
 
       onCreated?.(created);
       onOpenChange(false);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : String(err));
+      setFormError(err);
     } finally {
       setSubmitting(false);
     }
@@ -220,24 +265,24 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
       <DialogContent className="max-h-[calc(100vh-2rem)] max-w-[520px] overflow-y-auto">
         <form onSubmit={(e) => void handleSubmit(e)} className="min-w-0 space-y-4">
           <DialogHeader className="pr-8">
-            <DialogTitle>添加项目文件夹</DialogTitle>
+            <DialogTitle>{t('libraryModals.addTitle')}</DialogTitle>
             <DialogDescription>
-              登记后物理路径将锁定不可修改；系统会自动识别 .git 并在命中 GitHub 时拉取项目图标。
+              {t('libraryModals.addDesc')}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3">
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
                   htmlFor="verdor-add-repo-path"
                   className="text-[12px] font-medium text-foreground"
                 >
-                  物理目录绝对路径
+                  {t('libraryModals.pathLabel')}
                 </label>
                 {!capabilities.canSelectLocalDir ? (
                   <span className="text-[11px] text-muted-foreground">
-                    网页端请直接输入目标设备上的文件夹绝对路径
+                    {t('libraryModals.webPathHint')}
                   </span>
                 ) : null}
               </div>
@@ -247,13 +292,21 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
                   type="text"
                   autoFocus
                   value={originRootPath}
+                  aria-invalid={Boolean(pathFieldError) || undefined}
+                  aria-describedby={pathFieldError ? 'verdor-add-repo-path-error' : undefined}
+                  data-field-error={pathFieldError ? 'origin_root_path' : undefined}
                   onChange={(e) => {
                     setOriginRootPath(e.target.value);
                     if (formError) setFormError(null);
                   }}
                   placeholder="/Users/you/Projects/MyRepo"
                   disabled={submitting}
-                  className="flex h-9 min-w-0 flex-1 select-text rounded-lg border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus-visible:outline-none"
+                  className={cn(
+                    'flex h-9 min-w-0 flex-1 select-text rounded-lg border bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus-visible:outline-none',
+                    pathFieldError
+                      ? 'border-destructive focus:border-destructive'
+                      : 'border-input focus:border-primary',
+                  )}
                 />
                 {capabilities.canSelectLocalDir ? (
                   <Button
@@ -262,12 +315,22 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
                     size="sm"
                     disabled={submitting}
                     onClick={() => void handlePickDirectory()}
+                    className="shrink-0"
                   >
                     <FolderOpen className="size-3.5" strokeWidth={1.75} />
-                    <span>选择目录</span>
+                    <span>{t('libraryModals.chooseDir')}</span>
                   </Button>
                 ) : null}
               </div>
+              {pathFieldError ? (
+                <p
+                  id="verdor-add-repo-path-error"
+                  data-slot="field-error-origin_root_path"
+                  className="text-[11.5px] text-destructive"
+                >
+                  {pathFieldError}
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-1.5">
@@ -275,18 +338,38 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
                 htmlFor="verdor-add-repo-name"
                 className="text-[12px] font-medium text-foreground"
               >
-                显示名称（可选）
+                {t('libraryModals.nameLabel')}
               </label>
               <input
                 id="verdor-add-repo-name"
                 type="text"
                 maxLength={48}
                 value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="留空默认取末段目录名"
+                aria-invalid={Boolean(nameFieldError) || undefined}
+                aria-describedby={nameFieldError ? 'verdor-add-repo-name-error' : undefined}
+                data-field-error={nameFieldError ? 'display_name' : undefined}
+                onChange={(e) => {
+                  setDisplayName(e.target.value);
+                  if (formError) setFormError(null);
+                }}
+                placeholder={t('libraryModals.namePlaceholder')}
                 disabled={submitting}
-                className="flex h-9 w-full select-text rounded-lg border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus-visible:outline-none"
+                className={cn(
+                  'flex h-9 w-full select-text rounded-lg border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus-visible:outline-none',
+                  nameFieldError
+                    ? 'border-destructive focus:border-destructive'
+                    : 'border-input focus:border-primary',
+                )}
               />
+              {nameFieldError ? (
+                <p
+                  id="verdor-add-repo-name-error"
+                  data-slot="field-error-display_name"
+                  className="text-[11.5px] text-destructive"
+                >
+                  {nameFieldError}
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-1.5">
@@ -294,7 +377,7 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
                 htmlFor="verdor-add-repo-tags"
                 className="text-[12px] font-medium text-foreground"
               >
-                标签（可选，输入后按 Enter 直接添加）
+                {t('libraryModals.tagsLabel')}
               </label>
               <TagChipsInput
                 inputId="verdor-add-repo-tags"
@@ -310,14 +393,14 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
                 htmlFor="verdor-add-repo-desc"
                 className="text-[12px] font-medium text-foreground"
               >
-                简介（可选）
+                {t('libraryModals.descLabel')}
               </label>
               <input
                 id="verdor-add-repo-desc"
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="例如：核心后端服务与接口层（也可在详情页一键生成）"
+                placeholder={t('libraryModals.descPlaceholder')}
                 disabled={submitting}
                 className="flex h-9 w-full select-text rounded-lg border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus-visible:outline-none"
               />
@@ -339,12 +422,12 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
                         <Check className="size-3" strokeWidth={2.5} />
                       </span>
                     </span>
-                    <span>登记后自动生成描述</span>
+                    <span>{t('libraryModals.autoGenerateDesc')}</span>
                   </label>
                   <p>
                     {description.trim()
-                      ? '已填写简介，不会自动生成。'
-                      : `将把项目名称、标签和 README 开头发送给 ${modelLabel}，可能产生费用。`}
+                      ? t('libraryModals.descAlreadyFilledHint')
+                      : t('libraryModals.autoGenerateCostHint', { model: modelLabel })}
                   </p>
                 </div>
               ) : null}
@@ -353,7 +436,7 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
             {workspaces.length > 0 ? (
               <div className="space-y-1.5">
                 <span className="block text-[12px] font-medium text-foreground">
-                  同时加入虚拟工作区（可选）
+                  {t('libraryModals.joinWorkspacesLabel')}
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {workspaces.map((ws) => {
@@ -385,10 +468,11 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
               <div
                 role="alert"
                 data-slot="add-project-error"
+                data-error-reason={presentedError?.reason}
                 className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
               >
                 <AlertTriangle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
-                <ErrorMessage error={formError} action="添加项目失败" />
+                <ErrorMessage error={formError} />
               </div>
             ) : null}
           </div>
@@ -400,16 +484,17 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
               size="sm"
               disabled={submitting}
               onClick={() => onOpenChange(false)}
+              className="shrink-0"
             >
-              取消
+              {t('common.cancel')}
             </Button>
-            <Button type="submit" size="sm" disabled={!originRootPath.trim() || submitting}>
+            <Button type="submit" size="sm" disabled={!originRootPath.trim() || submitting} className="shrink-0">
               {submitting ? (
                 <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} />
               ) : (
                 <FolderPlus className="size-3.5" strokeWidth={1.75} />
               )}
-              <span>{submitting ? '校验并添加中…' : '添加至项目库'}</span>
+              <span>{submitting ? t('libraryModals.submittingAdd') : t('libraryModals.submitAdd')}</span>
             </Button>
           </DialogFooter>
         </form>
@@ -432,24 +517,39 @@ export const RemoveProjectDialog: React.FC<RemoveProjectDialogProps> = ({
   onOpenChange,
   onRemoved,
 }) => {
+  const { t, i18n } = useAppTranslation(['projects', 'errors']);
   const unregisterRepo = useProjectStore((s) => s.unregisterRepo);
   const pushToast = useUiStore((s) => s.pushToast);
   const [removing, setRemoving] = React.useState(false);
+  const [removeError, setRemoveError] = React.useState<unknown>(null);
+
+  React.useEffect(() => {
+    setRemoveError(null);
+    setRemoving(false);
+  }, [repo?.repoId]);
+
+  const presentedRemoveError = React.useMemo(
+    () => (removeError ? presentError(removeError) : null),
+    [i18n.language, removeError],
+  );
+  const inUseCount = React.useMemo(() => {
+    if (presentedRemoveError?.reason !== ERROR_REASONS.PROJECT_REPO_IN_USE) return null;
+    return extractStructuredErrorInfo(removeError)?.metadata?.project_count?.trim() || '1';
+  }, [presentedRemoveError?.reason, removeError]);
 
   const handleConfirm = async () => {
     if (!repo || removing) return;
     const target = repo;
     setRemoving(true);
+    setRemoveError(null);
     try {
       await unregisterRepo(target.repoId);
       onOpenChange(false);
       onRemoved?.(target.repoId);
-      pushToast(`已从项目库移出「${target.displayName}」`);
+      pushToast(t('libraryModals.removedToast', { name: target.displayName }));
     } catch (err) {
-      pushToast(
-        `移出项目失败：${err instanceof Error ? err.message : String(err)}`,
-        'error',
-      );
+      setRemoveError(err);
+      pushToast(presentError(err).message, 'error');
     } finally {
       setRemoving(false);
     }
@@ -463,16 +563,38 @@ export const RemoveProjectDialog: React.FC<RemoveProjectDialogProps> = ({
       }}
     >
       <DialogContent className="max-w-[440px]">
-        <DialogHeader>
-          <DialogTitle>移出「{repo?.displayName}」？</DialogTitle>
+        <DialogHeader className="pr-8">
+          <DialogTitle className="break-words">{t('libraryModals.removeTitle', { name: repo?.displayName ?? '' })}</DialogTitle>
           <DialogDescription>
             {affectedWorkspaces.length > 0
-              ? `仅从项目库移出，不会删除本机文件夹；同时以下虚拟工作区将不再包含此项目：${affectedWorkspaces
-                  .map((w) => w.name)
-                  .join('、')}。`
-              : '仅从项目库移出，不会删除本机文件夹；如需更换目录路径，移出后可按新位置重新添加。'}
+              ? t('libraryModals.removeAffectedDesc', {
+                  workspaces: affectedWorkspaces.map((w) => w.name).join(t('common.listSeparator')),
+                })
+              : t('libraryModals.removeSafeDesc')}
           </DialogDescription>
         </DialogHeader>
+
+        {removeError ? (
+          <div
+            role="alert"
+            data-slot="remove-project-error"
+            data-error-reason={presentedRemoveError?.reason}
+            className="space-y-1.5 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
+              <ErrorMessage error={removeError} />
+            </div>
+            {inUseCount ? (
+              <p
+                data-slot="project-repo-in-use-hint"
+                className="pl-5.5 text-[11.5px] text-muted-foreground"
+              >
+                {t('errors:actions.repoInUseGuidance', { project_count: inUseCount })}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
 
         <DialogFooter>
           <Button
@@ -481,8 +603,9 @@ export const RemoveProjectDialog: React.FC<RemoveProjectDialogProps> = ({
             size="sm"
             disabled={removing}
             onClick={() => onOpenChange(false)}
+            className="shrink-0"
           >
-            取消
+            {t('common.cancel')}
           </Button>
           <Button
             type="button"
@@ -490,8 +613,9 @@ export const RemoveProjectDialog: React.FC<RemoveProjectDialogProps> = ({
             size="sm"
             disabled={removing}
             onClick={() => void handleConfirm()}
+            className="shrink-0"
           >
-            {removing ? '移出中…' : '移出项目库'}
+            {removing ? t('libraryModals.removing') : t('detail.removeFromLibraryBtn')}
           </Button>
         </DialogFooter>
       </DialogContent>

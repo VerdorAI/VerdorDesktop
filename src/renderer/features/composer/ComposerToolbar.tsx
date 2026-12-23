@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/headless-popover';
 import { PromptInputAction } from '@/components/ui/prompt-input';
 import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import type { PluginMentionItem, RunningSubmitMode } from './composerTriggers';
@@ -186,6 +187,7 @@ export function ComposerToolbar({
   submitDisabled,
   onSubmit,
 }: ComposerToolbarProps) {
+  const { t } = useAppTranslation('composer');
   const [plusOpen, setPlusOpen] = React.useState(false);
   const [plusView, setPlusView] = React.useState<PlusMenuView>('root');
   const [slashQuery, setSlashQuery] = React.useState('');
@@ -225,16 +227,16 @@ export function ComposerToolbar({
   const supportsImage = activeProvider.capabilities.supportsMultimodalImage;
 
   const sendTooltip = hasPendingContinuation
-    ? '切换渠道并发送 (Enter)'
+    ? t('toolbar.sendContinueTooltip')
     : isTurnRunning
       ? runningMode === 'steer'
         ? isLocalQueueMode
-          ? '本轮结束后优先发送 (Enter)'
+          ? t('toolbar.sendLocalSteerTooltip')
           : steerSupported
-            ? '插入当前轮 (Enter · ⌘/Ctrl+Enter 改为排队)'
-            : '提交插入请求由服务端校验 (Enter · ⌘/Ctrl+Enter 改为排队)'
-        : '排队等待本轮结束后发送 (Enter · ⌘/Ctrl+Enter 改为插入)'
-      : '发送消息 (Enter)';
+            ? t('toolbar.sendSteerTooltip')
+            : t('toolbar.sendSteerServerCheckTooltip')
+        : t('toolbar.sendFollowUpTooltip')
+      : t('toolbar.sendDefaultTooltip');
 
   // 对话运行中且无法发送排队内容（如输入框为空）时，在原发送按钮槽位原地切换为停止按钮，避免并排出现两个按钮。
   // 注（design/0019 §5.6 / design/0054 / BUG 0045）：严禁在输入栏渲染「插入 / 排队」模式切换控件，统一由设置页控制。
@@ -257,8 +259,8 @@ export function ComposerToolbar({
             type="button"
             disabled={isDisconnected || isSubmitting}
             data-slot="composer-plus-trigger"
-            aria-label="添加文件、引用或指令"
-            title="添加图片或文件、引用文件与对话 (@)、扩展引用 (#) 或使用指令 (/)"
+            aria-label={t('toolbar.plusAriaLabel')}
+            title={t('toolbar.plusTitle')}
             className={cn(
               'flex size-7 items-center justify-center rounded-md border border-border/80 bg-muted/40 text-foreground/85 tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45',
               plusOpen && 'border-primary/45 bg-accent text-foreground',
@@ -307,12 +309,12 @@ export function ComposerToolbar({
                       <Paperclip className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
                       <span className="min-w-0">
                         <span className="block font-medium text-foreground">
-                          添加图片或文件
+                          {t('toolbar.addFilesTitle')}
                         </span>
                         <span className="block truncate text-[11px] text-muted-foreground">
                           {supportsImage
-                            ? '附加到当前消息'
-                            : '当前智能体仅支持非图片文件'}
+                            ? t('toolbar.addFilesSubtitleSupported')
+                            : t('toolbar.addFilesSubtitleNoImage')}
                         </span>
                       </span>
                     </button>
@@ -334,10 +336,10 @@ export function ComposerToolbar({
                         <AtSign className="size-4 shrink-0 text-lapis" strokeWidth={1.75} />
                         <span className="min-w-0">
                           <span className="block font-medium text-foreground">
-                            文件与对话 (@)
+                            {t('toolbar.mentionTitle')}
                           </span>
                           <span className="block truncate text-[11px] text-muted-foreground">
-                            引用项目文件或历史对话，插入光标位置
+                            {t('toolbar.mentionSubtitle')}
                           </span>
                         </span>
                       </span>
@@ -362,9 +364,9 @@ export function ComposerToolbar({
                       <span className="flex min-w-0 items-center gap-2.5">
                         <Hash className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
                         <span className="min-w-0">
-                          <span className="block font-medium text-foreground">扩展引用 (#)</span>
+                          <span className="block font-medium text-foreground">{t('toolbar.hashTitle')}</span>
                           <span className="block truncate text-[11px] text-muted-foreground">
-                            引用已启用扩展提供的内容
+                            {t('toolbar.hashSubtitle')}
                           </span>
                         </span>
                       </span>
@@ -393,10 +395,10 @@ export function ComposerToolbar({
                         />
                         <span className="min-w-0">
                           <span className="block font-medium text-foreground">
-                            指令与技能 (/)
+                            {t('toolbar.slashTitle')}
                           </span>
                           <span className="block truncate text-[11px] text-muted-foreground">
-                            使用快捷指令与工作流技能
+                            {t('toolbar.slashSubtitle')}
                           </span>
                         </span>
                       </span>
@@ -421,7 +423,7 @@ export function ComposerToolbar({
                             className="size-3.5 text-muted-foreground"
                             strokeWidth={1.85}
                           />
-                          <span>文件与对话</span>
+                          <span>{t('toolbar.mentionSubTitle')}</span>
                         </button>
                       }
                       trailing={
@@ -445,7 +447,7 @@ export function ComposerToolbar({
                             {candidate.label || candidate.path}
                           </span>
                           <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                            {candidate.kind === 'session' ? '对话' : '文件'}
+                            {candidate.kind === 'session' ? t('toolbar.kindSession') : t('toolbar.kindFile')}
                           </span>
                         </button>
                       ))}
@@ -458,7 +460,7 @@ export function ComposerToolbar({
                       className="text-muted-foreground"
                       trailing={<span className="font-mono text-[11px]">@</span>}
                     >
-                      在输入框键入 @ 检索全部文件
+                      {t('toolbar.typeAtSearchAll')}
                     </PopoverActionRow>
                   </div>
                 ) : null}
@@ -477,7 +479,7 @@ export function ComposerToolbar({
                             className="size-3.5 text-muted-foreground"
                             strokeWidth={1.85}
                           />
-                          <span>扩展引用</span>
+                          <span>{t('toolbar.hashSubTitle')}</span>
                         </button>
                       }
                       trailing={
@@ -523,9 +525,9 @@ export function ComposerToolbar({
                       <PopoverSearchRow
                         value={slashQuery}
                         onChange={setSlashQuery}
-                        placeholder="筛选指令或技能…"
-                        ariaLabel="筛选指令与技能"
-                        clearAriaLabel="清空指令筛选"
+                        placeholder={t('toolbar.slashSearchPlaceholder')}
+                        ariaLabel={t('toolbar.slashSearchAriaLabel')}
+                        clearAriaLabel={t('toolbar.slashSearchClearAriaLabel')}
                         leadingSlot={
                           <button
                             type="button"
@@ -533,7 +535,7 @@ export function ComposerToolbar({
                               setPlusView('root');
                               setSlashQuery('');
                             }}
-                            aria-label="返回上一级菜单"
+                            aria-label={t('toolbar.backToParentMenu')}
                             className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
                           >
                             <ArrowLeft className="size-3.5" strokeWidth={1.85} />
@@ -555,14 +557,14 @@ export function ComposerToolbar({
                               setPlusView('root');
                               setSlashQuery('');
                             }}
-                            aria-label="返回上一级菜单"
+                            aria-label={t('toolbar.backToParentMenu')}
                             className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/70"
                           >
                             <ArrowLeft
                               className="size-3.5 text-muted-foreground"
                               strokeWidth={1.85}
                             />
-                            <span>指令与技能</span>
+                            <span>{t('toolbar.slashSubTitle')}</span>
                           </button>
                         }
                         trailing={
@@ -579,10 +581,10 @@ export function ComposerToolbar({
                         commands={filteredSlashCommands}
                         emptyTitle={
                           slashQuery.trim()
-                            ? `未找到匹配「${slashQuery.trim()}」的指令或技能`
-                            : '暂无可用指令或技能'
+                            ? t('toolbar.slashEmptyQuery', { query: slashQuery.trim() })
+                            : t('toolbar.slashEmptyDefault')
                         }
-                        emptyDescription="试试输入 compact 或在输入框直接键入 / 查看全部。"
+                        emptyDescription={t('toolbar.slashEmptyHint')}
                         onSelect={(cmd) => {
                           handlePlusOpenChange(false);
                           onQuickSelectSlashCommand?.(cmd);
@@ -599,7 +601,7 @@ export function ComposerToolbar({
                       className="text-muted-foreground"
                       trailing={<span className="font-mono text-[11px]">/</span>}
                     >
-                      在输入框键入 / 实时补全
+                      {t('toolbar.typeSlashAutocomplete')}
                     </PopoverActionRow>
                   </div>
                 ) : null}
@@ -648,12 +650,12 @@ export function ComposerToolbar({
         />
 
         {showInterruptInPlace ? (
-          <PromptInputAction tooltip="中断当前轮次 (Esc)">
+          <PromptInputAction tooltip={t('toolbar.interruptTooltip')}>
             <button
               type="button"
               onClick={onInterrupt}
               disabled={interrupting || isDisconnected}
-              aria-label="中断当前轮次"
+              aria-label={t('toolbar.interruptAriaLabel')}
               data-slot="composer-interrupt-btn"
               className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-secondary text-foreground tx-fast cursor-pointer hover:bg-destructive/15 hover:text-destructive active:scale-95 disabled:pointer-events-none disabled:opacity-50"
             >
@@ -666,7 +668,7 @@ export function ComposerToolbar({
               type="button"
               onClick={onSubmit}
               disabled={submitDisabled && !hasPendingContinuation}
-              aria-label={hasPendingContinuation ? '切换渠道并发送' : '发送'}
+              aria-label={hasPendingContinuation ? t('toolbar.sendContinueAriaLabel') : t('input.send')}
               data-slot="composer-send-btn"
               data-continuation-intercept={hasPendingContinuation ? 'true' : undefined}
               className={cn(

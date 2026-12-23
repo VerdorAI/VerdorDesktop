@@ -12,6 +12,7 @@
 import * as React from 'react';
 import { Undo2 } from 'lucide-react';
 import { DockedRim, DockedRimRow } from '@/components/ui/docked-rim';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -60,11 +61,12 @@ export const PendingFirstTurnDock: React.FC<PendingFirstTurnDockProps> = ({
   bare = false,
   className,
 }) => {
+  const { t } = useAppTranslation('chat');
   const resolvedStatusText =
     statusText ??
     (dispatching
-      ? '环境已就绪 · 正在发出首条消息…'
-      : '待发送 · 等待会话准备就绪后自动发出');
+      ? t('approval.pendingFirstTurn.dispatching')
+      : t('approval.pendingFirstTurn.waiting'));
 
   const innerContent = (
     <>
@@ -89,7 +91,7 @@ export const PendingFirstTurnDock: React.FC<PendingFirstTurnDockProps> = ({
             className="inline-flex shrink-0 items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
             <Undo2 className="size-3" strokeWidth={1.75} aria-hidden="true" />
-            <span>取消并退回编辑</span>
+            <span>{t('approval.pendingFirstTurn.cancelAndRestore')}</span>
           </button>
         ) : null}
       </DockedRimRow>

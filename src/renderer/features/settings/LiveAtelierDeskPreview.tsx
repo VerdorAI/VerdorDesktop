@@ -8,6 +8,7 @@
 
 import * as React from 'react';
 import { Globe, Link2, Play, RotateCw } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { findFontPreset } from '@/lib/fonts';
 import { cn } from '@/lib/utils';
 import { useProjectStore } from '@/stores/project.store';
@@ -29,10 +30,6 @@ export interface LiveAtelierDeskPreviewProps {
   /** 可选附加外容器类名。 */
   readonly className?: string;
 }
-
-/** 预览正文示例段落，涵盖中英文混排与链接语境。 */
-const SAMPLE_PROSE_TEXT =
-  '幽篁工作台会自动保持对话现场与排版设置实时同步，长文阅读从容舒展，中英文混排 Reading & Writing 2026 清晰利落，设计细则详见 ';
 
 /** 预览代码块固定示例，包含典型编程连字运算符 `=>`、`!==`、`>=`、`===`、`->`。 */
 const SAMPLE_CODE_LINES = [
@@ -59,6 +56,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
   onInspectRow,
   className,
 }) => {
+  const { t } = useAppTranslation('settings');
   const markdownScale = useUiStore((s) => s.markdownScale);
   const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
   const fontPreferences = useUiStore((s) => s.fontPreferences);
@@ -66,9 +64,10 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
 
   const registeredRepoCount = useProjectStore((s) => s.registeredRepos.length);
+  const sampleProseText = t('preview.sampleProse');
 
   // 受控柔和流式回放状态
-  const [visibleChars, setVisibleChars] = React.useState<number>(SAMPLE_PROSE_TEXT.length);
+  const [visibleChars, setVisibleChars] = React.useState<number>(sampleProseText.length);
   const [isReplaying, setIsReplaying] = React.useState(false);
   const timerRef = React.useRef<number | null>(null);
 
@@ -80,20 +79,20 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
     }
   }, []);
 
-  // 组件卸载时自动清理定时器并恢复完整展示
+  // 组件卸载或切换语言时自动清理定时器并恢复完整展示
   React.useEffect(() => {
     clearReplayTimer();
     setIsReplaying(false);
-    setVisibleChars(SAMPLE_PROSE_TEXT.length);
+    setVisibleChars(sampleProseText.length);
     return clearReplayTimer;
-  }, [clearReplayTimer]);
+  }, [clearReplayTimer, sampleProseText]);
 
   const handleReplay = () => {
     clearReplayTimer();
 
     if (resolvedMotionMode === 'off') {
       setIsReplaying(false);
-      setVisibleChars(SAMPLE_PROSE_TEXT.length);
+      setVisibleChars(sampleProseText.length);
       return;
     }
 
@@ -105,9 +104,9 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
     let cursor = 0;
 
     timerRef.current = window.setInterval(() => {
-      cursor = Math.min(SAMPLE_PROSE_TEXT.length, cursor + stepChars);
+      cursor = Math.min(sampleProseText.length, cursor + stepChars);
       setVisibleChars(cursor);
-      if (cursor >= SAMPLE_PROSE_TEXT.length) {
+      if (cursor >= sampleProseText.length) {
         clearReplayTimer();
         setIsReplaying(false);
       }
@@ -116,14 +115,23 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
 
   const summaryMeta = React.useMemo(() => {
     const codeFontLabel = formatCodeFontShortName(fontPreferences.code);
-    const ligatureLabel = fontPreferences.codeLigatures ? '连字开' : '连字关';
-    return `界面 ${resolvedFonts.uiFontSizePx}px · 阅读 ${resolvedFonts.proseFontSizePx}px · 代码 ${resolvedFonts.codeFontSizePx}px · ${codeFontLabel} · ${ligatureLabel}`;
+    const ligatureLabel = fontPreferences.codeLigatures
+      ? t('preview.ligaturesOn')
+      : t('preview.ligaturesOff');
+    return t('preview.summaryMeta', {
+      uiSize: resolvedFonts.uiFontSizePx,
+      proseSize: resolvedFonts.proseFontSizePx,
+      codeSize: resolvedFonts.codeFontSizePx,
+      codeFont: codeFontLabel,
+      ligatures: ligatureLabel,
+    });
   }, [
     fontPreferences.code,
     fontPreferences.codeLigatures,
     resolvedFonts.uiFontSizePx,
     resolvedFonts.proseFontSizePx,
     resolvedFonts.codeFontSizePx,
+    t,
   ]);
 
   const proseTypography = React.useMemo(
@@ -136,12 +144,12 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
   );
   const miniUiFontSizePx = Math.max(10, resolvedFonts.uiFontSizePx - 1.5);
 
-  const revealedText = SAMPLE_PROSE_TEXT.slice(0, visibleChars);
-  const showTrailingLink = visibleChars >= SAMPLE_PROSE_TEXT.length;
+  const revealedText = sampleProseText.slice(0, visibleChars);
+  const showTrailingLink = visibleChars >= sampleProseText.length;
 
   return (
     <section
-      aria-label="活态微缩幽篁书案实时预览"
+      aria-label={t('preview.ariaLabel')}
       data-slot="live-atelier-desk-preview"
       data-host={host}
       className={cn(
@@ -157,7 +165,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full bg-primary" />
           <span className="shrink-0 text-[12px] font-semibold text-foreground">
-            活态微缩幽篁书案
+            {t('preview.title')}
           </span>
           <span
             data-slot="atelier-meta-summary"
@@ -174,7 +182,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
               data-slot="atelier-inspect-hint"
               className="hidden rounded-sm border border-border/80 bg-card px-1.5 py-0.5 text-[10.5px] text-muted-foreground sm:inline-flex"
             >
-              点击区域定位设置
+              {t('preview.inspectHint')}
             </span>
           ) : null}
           <button
@@ -191,7 +199,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
             ) : (
               <Play className="size-3" strokeWidth={1.75} aria-hidden="true" />
             )}
-            <span>柔和流式回放</span>
+            <span>{t('preview.replayButton')}</span>
           </button>
         </div>
       </div>
@@ -207,7 +215,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
         <div
           role={onInspectRow ? 'button' : undefined}
           tabIndex={onInspectRow ? 0 : undefined}
-          aria-label={onInspectRow ? '点击定位软件界面字号设置' : undefined}
+          aria-label={onInspectRow ? t('preview.regionUiAriaLabel') : undefined}
           aria-hidden={onInspectRow ? undefined : true}
           data-slot="atelier-region-ui"
           data-ui-font-size={resolvedFonts.uiFontSizePx}
@@ -229,12 +237,14 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
           )}
           style={{ fontFamily: 'var(--font-ui)', fontSize: `${miniUiFontSizePx}px` }}
         >
-          <div className="px-1.5 pb-1 text-[0.9em] font-medium text-muted-foreground">工作台</div>
+          <div className="px-1.5 pb-1 text-[0.9em] font-medium text-muted-foreground">
+            {t('preview.sidebar.workbench')}
+          </div>
           <div className="truncate rounded-md bg-primary/14 px-2 py-1 font-medium text-foreground">
-            当前对话
+            {t('preview.sidebar.activeChat')}
           </div>
           <div className="flex items-center justify-between gap-1 rounded-md px-2 py-1 text-muted-foreground">
-            <span className="truncate">项目库</span>
+            <span className="truncate">{t('preview.sidebar.projectLibrary')}</span>
             <span
               data-slot="atelier-project-count"
               className="tabular shrink-0 text-[0.9em] text-muted-foreground/85"
@@ -243,10 +253,10 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
             </span>
           </div>
           <div className="truncate rounded-md px-2 py-1 text-muted-foreground">
-            智能体与模型
+            {t('preview.sidebar.agentsModels')}
           </div>
           <div className="truncate rounded-md px-2 py-1 text-muted-foreground">
-            全局指令
+            {t('preview.sidebar.globalInstructions')}
           </div>
         </div>
 
@@ -256,7 +266,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
           <div
             role={onInspectRow ? 'button' : undefined}
             tabIndex={onInspectRow ? 0 : undefined}
-            aria-label={onInspectRow ? '点击定位阅读字号设置' : undefined}
+            aria-label={onInspectRow ? t('preview.regionProseAriaLabel') : undefined}
             data-slot="atelier-prose-preview"
             data-md-scale={markdownScale}
             data-prose-font-size={resolvedFonts.proseFontSizePx}
@@ -286,7 +296,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
               className="mb-1 font-semibold text-foreground"
               style={{ fontSize: proseTypography.headingSize }}
             >
-              幽篁清影 · 书案排版联动
+              {t('preview.sampleHeading')}
             </div>
 
             <p className="m-0 text-foreground/95">
@@ -312,7 +322,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
                 style={{ fontFamily: 'var(--font-ui)' }}
               >
                 <Globe className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span className="truncate font-medium">verdor.dev · 幽篁工作台设计指南</span>
+                <span className="truncate font-medium">{t('preview.linkPreviewTitle')}</span>
               </div>
             ) : (
               <div
@@ -321,7 +331,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
                 style={{ fontFamily: 'var(--font-ui)' }}
               >
                 <Link2 className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span className="truncate">verdor.dev（已关闭自动抓取摘要）</span>
+                <span className="truncate">{t('preview.linkPreviewDisabled')}</span>
               </div>
             )}
           </div>
@@ -330,7 +340,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
           <div
             role={onInspectRow ? 'button' : undefined}
             tabIndex={onInspectRow ? 0 : undefined}
-            aria-label={onInspectRow ? '点击定位代码字体设置' : undefined}
+            aria-label={onInspectRow ? t('preview.regionCodeAriaLabel') : undefined}
             data-slot="atelier-code-preview"
             onClick={onInspectRow ? () => onInspectRow('settings-row-font-code') : undefined}
             onKeyDown={
@@ -368,7 +378,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
         <div
           role={onInspectRow ? 'button' : undefined}
           tabIndex={onInspectRow ? 0 : undefined}
-          aria-label={onInspectRow ? '点击定位代码字体与字号设置' : undefined}
+          aria-label={onInspectRow ? t('preview.regionGitAriaLabel') : undefined}
           aria-hidden={onInspectRow ? undefined : true}
           data-slot="atelier-region-git"
           onClick={onInspectRow ? () => onInspectRow('settings-row-font-code') : undefined}
@@ -392,7 +402,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
             className="flex items-center justify-between px-1 pb-1 text-[11px] font-medium text-muted-foreground"
             style={{ fontFamily: 'var(--font-ui)' }}
           >
-            <span>Git 变更</span>
+            <span className="truncate">{t('preview.gitChanges')}</span>
             <span className="tabular">{SAMPLE_GIT_FILES.length}</span>
           </div>
 

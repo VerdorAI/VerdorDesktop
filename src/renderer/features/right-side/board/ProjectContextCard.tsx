@@ -4,6 +4,7 @@ import type * as React from 'react';
 import { ChevronDown, Copy, Folder, Layers, ShieldAlert } from 'lucide-react';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import type { LiveOverviewSnapshot } from '@/entities/live-overview';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { GitStatusCard } from './GitStatusCard';
@@ -48,29 +49,34 @@ export function ProjectContextCard({
   onFloatingWidthPointerUp,
   onFloatingWidthPointerCancel,
 }: ProjectContextCardProps) {
+  const { t, locale } = useAppTranslation('rightSide');
   const approvals = useSessionStore((state) => state.view.pendingApprovals);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const scope = useBoardRepositories();
-  const role = scope.repos.length > 1 ? `${scope.repos.length} 个项目` : project.workspaceRoleLabel;
+  const role =
+    scope.repos.length > 1
+      ? t('board.project.projectsCount', { count: scope.repos.length })
+      : project.workspaceRoleLabel;
   const host = [project.nodeLabel, role].filter(Boolean).join(' · ');
   const { contextPercent, effectiveCwd } = project;
   const filled = Math.round((contextPercent ?? 0) * 32 / 100);
   const tone = (contextPercent ?? 0) >= 90 ? 'text-destructive' : (contextPercent ?? 0) >= 75 ? 'text-amber' : 'text-primary';
+  const rulesSep = locale === 'zh-CN' ? '、' : ', ';
   const details = [
-    ['项目规则', project.instructionFiles.join('、')],
-    ['运行引擎', project.harnessLabel],
-    ['当前模型', project.modelLabel],
-    ['上下文用量', project.tokensLabel],
-    ['估算费用', project.costLabel],
+    [t('board.project.detailRules'), project.instructionFiles.join(rulesSep)],
+    [t('board.project.detailEngine'), project.harnessLabel],
+    [t('board.project.detailModel'), project.modelLabel],
+    [t('board.project.detailContextUsage'), project.tokensLabel],
+    [t('board.project.detailEstimatedCost'), project.costLabel],
   ].filter(([, value]) => value);
 
   async function copyPath() {
     if (!effectiveCwd) return;
     try {
       await navigator.clipboard.writeText(effectiveCwd);
-      useUiStore.getState().pushToast('已复制工作目录');
+      useUiStore.getState().pushToast(t('board.project.copiedWorkdir'));
     } catch {
-      useUiStore.getState().pushToast('复制失败，请选中路径手动复制');
+      useUiStore.getState().pushToast(t('board.project.copyWorkdirFailed'));
     }
   }
 
@@ -92,8 +98,8 @@ export function ProjectContextCard({
             orientation="vertical"
             active={draggingWidth}
             data-slot="floating-board-width-handle-left"
-            aria-label="左右拖拽调节悬浮看板宽度"
-            title="左右拖拽调节悬浮看板宽度（双击复位 356px）"
+            aria-label={t('board.project.resizeWidthAria')}
+            title={t('board.project.resizeWidthTitle')}
             onPointerDown={(event) => onFloatingWidthPointerDown?.('left', event)}
             onPointerMove={onFloatingWidthPointerMove}
             onPointerUp={onFloatingWidthPointerUp}
@@ -126,13 +132,13 @@ export function ProjectContextCard({
         </div>
         <div className="relative mt-3 -mb-0.5">
           <button type="button" aria-expanded={detailsOpen} onClick={() => setDetailsOpen(!detailsOpen)} className="-mx-1.5 flex h-[29px] w-[calc(100%+0.75rem)] cursor-pointer items-center gap-2.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary">
-            上下文
-            <span role="meter" aria-label="上下文占比" aria-valuenow={contextPercent ?? undefined} aria-valuemin={0} aria-valuemax={100} className={`flex h-2.5 flex-1 items-center gap-[3px] ${tone}`}>
+            {t('board.project.contextLabel')}
+            <span role="meter" aria-label={t('board.project.contextMeterAria')} aria-valuenow={contextPercent ?? undefined} aria-valuemin={0} aria-valuemax={100} className={`flex h-2.5 flex-1 items-center gap-[3px] ${tone}`}>
               {Array.from({ length: 32 }, (_, i) => (
                 <span key={i} className={`flex-1 rounded-[1px] ${i < filled ? 'h-2.5 bg-current' : 'h-2 bg-muted-foreground/25'}`} />
               ))}
             </span>
-            {contextPercent === null ? '待同步' : <code className={tone}>{contextPercent}%</code>}
+            {contextPercent === null ? t('board.project.pendingSync') : <code className={tone}>{contextPercent}%</code>}
             <ChevronDown aria-hidden="true" className={`size-3.5 transition-transform duration-150 ease-out ${detailsOpen ? 'rotate-180' : ''}`} />
           </button>
           <VelvetCollapse open={detailsOpen} lazyMount>
@@ -148,8 +154,8 @@ export function ProjectContextCard({
           {effectiveCwd ? (
             <button
               type="button"
-              title={`复制工作目录：${effectiveCwd}`}
-              aria-label="复制工作目录"
+              title={t('board.project.copyWorkdirTitle', { path: effectiveCwd })}
+              aria-label={t('board.project.copyWorkdirAria')}
               onClick={copyPath}
               className="mt-[11px] flex w-full items-center gap-2 rounded-md bg-muted/50 px-1.5 py-[5px] font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
             >
@@ -175,9 +181,13 @@ export function ProjectContextCard({
             >
               <span className="flex min-w-0 items-center gap-1.5">
                 <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate font-medium">待审批 · {approval.toolName}</span>
+                <span className="truncate font-medium">
+                  {t('board.project.pendingApproval', { tool: approval.toolName })}
+                </span>
               </span>
-              <span className="shrink-0 rounded-md bg-primary px-2 py-0.5 text-[10.5px] font-medium text-primary-foreground">去处理</span>
+              <span className="shrink-0 rounded-md bg-primary px-2 py-0.5 text-[10.5px] font-medium text-primary-foreground">
+                {t('board.project.handleApproval')}
+              </span>
             </button>
           ))}
         </div>

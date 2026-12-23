@@ -13,6 +13,7 @@ import {
   shouldRenderCustomWindowControls,
 } from '@/components/layout/WindowControls';
 import { isMacPlatform } from '@/lib/keybindings';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { detectRuntime } from '@/platform/runtime';
 import { useBrowserStore } from '@/stores/browser.store';
@@ -123,6 +124,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   showWindowControls = false,
   headerTitleRef,
 }) => {
+  const { t } = useAppTranslation(['rightSide', 'common']);
   const rightSidePluginSlots = useUiStore((s) => s.rightSidePluginSlots);
   const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
   const setRightOpen = useUiStore((s) => s.setRightOpen);
@@ -249,13 +251,13 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     : '';
   const splitItem = splitSheetItemPath(pane.selectedItemPath);
   const sheetFileName = isBrowserTabActive
-    ? browserActiveTab?.navState?.title || browserActiveTab?.title || browserActiveTab?.url || '新标签页'
+    ? browserActiveTab?.navState?.title || browserActiveTab?.title || browserActiveTab?.url || t('browser.newTab')
     : isTerminalTabActive
-      ? activeTerminalTask?.title || activeTerminalTask?.command || '终端'
+      ? activeTerminalTask?.title || activeTerminalTask?.command || t('modules.terminal')
       : isCommitSelected
         ? commitShortHash
-          ? `提交 ${commitShortHash}`
-          : '提交详情'
+          ? t('shell.commitTitle', { hash: commitShortHash })
+          : t('shell.commitDetailFallback')
         : splitItem.fileName;
   const sheetDirPath = isBrowserTabActive
     ? browserActiveTab?.url && browserActiveTab.url !== sheetFileName
@@ -268,13 +270,15 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
       : isCommitSelected
         ? ''
         : activeFileTab?.isExternal
-          ? splitItem.dirPath ? `外部只读 · ${splitItem.dirPath}` : '外部只读'
+          ? splitItem.dirPath
+            ? t('shell.externalReadOnlyWithDir', { dir: splitItem.dirPath })
+            : t('shell.externalReadOnly')
           : splitItem.dirPath;
   const sheetTitleFallback = activePluginSlot
     ? activePluginSlot.title
     : pane.activeTab
-      ? getRightSideModuleMeta(pane.activeTab).label
-      : '详情';
+      ? t(`modules.${pane.activeTab}`, { defaultValue: getRightSideModuleMeta(pane.activeTab).label })
+      : t('shell.detailFallback');
   const isOverlaySheet = pane.sheetOpen && !inlineDetail;
   const allowPluginDetail = Boolean(
     activePluginSlot &&
@@ -291,10 +295,10 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     !isMobileViewport &&
     !showDesktopFilesTabsBar &&
     !isHistorySplitActive &&
+    !activePluginSlot &&
     (isOverlaySheet ||
       (inlineDetail &&
-        (allowPluginDetail ||
-          (effectiveActiveTab === 'git' && Boolean(pane.selectedItemPath)) ||
+        ((effectiveActiveTab === 'git' && Boolean(pane.selectedItemPath)) ||
           (effectiveActiveTab === 'browser' && Boolean(browserActiveTab)))));
   const activeLabelDrag = useActiveLabelDrag();
   const hasCustomWindowControls = showWindowControls && shouldRenderCustomWindowControls();
@@ -323,12 +327,12 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             type="button"
             data-mobile-sheet-back="true"
             onClick={() => collapsePaneSheet(paneIdx)}
-            aria-label="返回列表"
-            title="返回列表"
+            aria-label={t('shell.backToList')}
+            title={t('shell.backToList')}
             className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
           >
             <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
-            <span>返回列表</span>
+            <span>{t('shell.backToList')}</span>
           </button>
 
           <div
@@ -350,8 +354,8 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             type="button"
             data-mobile-sheet-close="true"
             onClick={() => setRightOpen(false)}
-            aria-label="关闭回对话"
-            title="关闭回对话"
+            aria-label={t('shell.closeBackToChat')}
+            title={t('shell.closeBackToChat')}
             className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
             <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
@@ -376,11 +380,12 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
           <div
             role="tablist"
             data-pane-tablist={paneIdx}
-            aria-label={`右侧面板 ${paneIdx + 1} 标签栏`}
+            aria-label={t('shell.paneTablistAria', { index: paneIdx + 1 })}
             className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
           >
             {pane.openTabs.map((tabId, tabIdx) => {
               const meta = getRightSideModuleMeta(tabId);
+              const tabLabel = t(`modules.${tabId}`, { defaultValue: meta.label });
               const isActive = effectiveActiveTab === tabId;
               const isDraggingThis =
                 activeDrag?.fromPaneIdx === paneIdx && activeDrag.tabId === tabId;
@@ -432,7 +437,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                       moduleId={tabId}
                       className={cn('size-3.5 shrink-0', isActive ? 'text-primary' : '')}
                     />
-                    <span className="whitespace-nowrap">{meta.label}</span>
+                    <span className="whitespace-nowrap">{tabLabel}</span>
                   </button>
                   <button
                     type="button"
@@ -441,8 +446,8 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                       e.stopPropagation();
                       closeTabInPane(paneIdx, tabId);
                     }}
-                    aria-label={`关闭 ${meta.label}`}
-                    title={`关闭 ${meta.label}`}
+                    aria-label={t('shell.closeTab', { label: tabLabel })}
+                    title={t('shell.closeTab', { label: tabLabel })}
                     className="ml-0.5 flex size-4 items-center justify-center rounded text-muted-foreground/80 tx-fast cursor-pointer hover:bg-background/80 hover:text-foreground"
                   >
                     <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
@@ -522,8 +527,8 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                       e.stopPropagation();
                       closePluginTabInPane(paneIdx, pluginTabId);
                     }}
-                    aria-label={`关闭 ${slot.title}`}
-                    title={`关闭 ${slot.title}`}
+                    aria-label={t('shell.closeTab', { label: slot.title })}
+                    title={t('shell.closeTab', { label: slot.title })}
                     className="ml-0.5 flex size-4 items-center justify-center rounded text-muted-foreground/80 tx-fast cursor-pointer hover:bg-background/80 hover:text-foreground"
                   >
                     <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
@@ -559,8 +564,8 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               <button
                 type="button"
                 onClick={() => collapsePaneSheet(paneIdx)}
-                aria-label="收起详情"
-                title="收起详情"
+                aria-label={t('shell.collapseDetail')}
+                title={t('shell.collapseDetail')}
                 className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
               >
                 <ChevronsRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
@@ -572,8 +577,8 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                 type="button"
                 data-right-close="true"
                 onClick={() => setRightOpen(false)}
-                aria-label="关闭右侧面板"
-                title="关闭右侧面板 (⌘.)"
+                aria-label={t('shell.closeRightPanel')}
+                title={t('shell.closeRightPanelShortcut')}
                 className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
               >
                 <PanelRightClose className="size-4" strokeWidth={1.75} aria-hidden="true" />
@@ -585,8 +590,8 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                 type="button"
                 data-mobile-right-close="true"
                 onClick={() => setRightOpen(false)}
-                aria-label="关闭回对话"
-                title="关闭回对话"
+                aria-label={t('shell.closeBackToChat')}
+                title={t('shell.closeBackToChat')}
                 className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
               >
                 <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
@@ -606,7 +611,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             data-sheet-header-title={paneIdx}
             data-slot="files-open-tabs-bar"
             role="tablist"
-            aria-label="已打开文件标签"
+            aria-label={t('shell.openFileTabsAria')}
             className="no-scrollbar flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-border/70 bg-muted/25 px-2 text-[11.5px]"
           >
             {(() => {
@@ -660,7 +665,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   data-external={fileTab.isExternal ? 'true' : undefined}
                   data-pinned={fileTab.pinned ? 'true' : 'false'}
                   data-label-dragging-source={isDraggingFileTab ? 'true' : undefined}
-                  title={`${fileTab.path}${fileTab.isExternal ? '（外部只读）' : ''}${fileTab.pinned ? '（已固定）' : '（预览，双击固定）'}`}
+                  title={`${fileTab.path}${fileTab.isExternal ? t('shell.externalReadOnlySuffix') : ''}${fileTab.pinned ? t('shell.pinnedSuffix') : t('shell.previewDoubleClickPinSuffix')}`}
                   onMouseDown={(e) => {
                     if (e.button === 1) {
                       e.preventDefault();
@@ -730,8 +735,8 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     {isTabDirty ? (
                       <span
                         data-slot="files-open-tab-dirty-dot"
-                        aria-label={isTabConflict ? '存在冲突未解决' : '有未保存更改'}
-                        title={isTabConflict ? '存在冲突未解决' : '有未保存更改'}
+                        aria-label={isTabConflict ? t('shell.unresolvedConflictHint') : t('shell.unsavedChangesHint')}
+                        title={isTabConflict ? t('shell.unresolvedConflictHint') : t('shell.unsavedChangesHint')}
                         className={cn(
                           'size-1.5 shrink-0 rounded-full',
                           isTabConflict ? 'bg-amber' : 'bg-primary',
@@ -743,7 +748,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                         data-slot="files-open-tab-external-badge"
                         className="shrink-0 rounded bg-accent px-1 py-px text-[9.5px] font-medium text-muted-foreground"
                       >
-                        外部
+                        {t('shell.externalTag')}
                       </span>
                     ) : null}
                     {hasDuplicateName && duplicateLabel ? (
@@ -761,8 +766,8 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                         activeRoot: activeFilesRoot,
                       });
                     }}
-                    aria-label={`关闭 ${fileName || fileTab.path}`}
-                    title={`关闭 ${fileName || fileTab.path}`}
+                    aria-label={t('shell.closeTab', { label: fileName || fileTab.path })}
+                    title={t('shell.closeTab', { label: fileName || fileTab.path })}
                     className="ml-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/80 tx-fast cursor-pointer hover:bg-background/80 hover:text-foreground"
                   >
                     <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
@@ -810,10 +815,10 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             >
               <div className="space-y-1">
                 <Dialog.Title className="text-sm font-semibold text-foreground">
-                  是否保存对文件的更改？
+                  {t('shell.unsavedCloseTitle')}
                 </Dialog.Title>
                 <Dialog.Description className="break-all font-mono text-xs text-muted-foreground">
-                  {unsavedClosePrompt.path} 仍有未保存的修改。
+                  {t('shell.unsavedCloseDescription', { path: unsavedClosePrompt.path })}
                 </Dialog.Description>
               </div>
               <div className="flex items-center justify-end gap-2 pt-1">
@@ -823,7 +828,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   onClick={() => resolveUnsavedClosePrompt('cancel')}
                   className="h-8 rounded-md px-3 text-xs text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                 >
-                  取消
+                  {t('common:actions.cancel')}
                 </button>
                 <button
                   type="button"
@@ -831,7 +836,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   onClick={() => resolveUnsavedClosePrompt('discard')}
                   className="h-8 rounded-md border border-border bg-secondary px-3 text-xs font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
                 >
-                  放弃修改
+                  {t('shell.discardChanges')}
                 </button>
                 <button
                   type="button"
@@ -839,7 +844,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   onClick={() => resolveUnsavedClosePrompt('save')}
                   className="h-8 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
                 >
-                  保存
+                  {t('common:actions.save')}
                 </button>
               </div>
             </Dialog.Popup>

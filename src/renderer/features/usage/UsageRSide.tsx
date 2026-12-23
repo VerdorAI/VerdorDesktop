@@ -32,6 +32,8 @@ import {
   type ProviderMiniTrendPoint,
 } from '@/components/ui/chart';
 import { SheetContentLoading } from '@/features/right-side/SheetContentLoading';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useDeferredMount } from '@/lib/asyncRender';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
 import {
@@ -108,14 +110,23 @@ function formatWindowRawDetail(
 ): string | null {
   if (!Number.isFinite(limitValue) || limitValue <= 0) return null;
   const u = unit.trim().toLowerCase();
+  const lng = getActiveRendererLocale();
   if (u === 'usd') {
     return `$${usedValue.toFixed(2)} / $${limitValue.toFixed(2)}`;
   }
   if (u === 'requests') {
-    return `${Math.round(usedValue)} / ${Math.round(limitValue)} 次请求`;
+    return rendererI18n.t('market:usage.rside.rawRequests', {
+      lng,
+      used: Math.round(usedValue),
+      limit: Math.round(limitValue),
+    });
   }
   if (u === 'credits') {
-    return `${usedValue.toFixed(1)} / ${limitValue.toFixed(1)} 积分`;
+    return rendererI18n.t('market:usage.rside.rawCredits', {
+      lng,
+      used: usedValue.toFixed(1),
+      limit: limitValue.toFixed(1),
+    });
   }
   if (u === 'percent' || !u) {
     return null;
@@ -145,6 +156,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
   onOpenSession,
   onManageAuth,
 }) => {
+  const { t } = useAppTranslation('market');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
@@ -270,7 +282,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
           <button
             type="button"
             data-slot="usage-rside-close-btn"
-            aria-label="关闭助手用量详情"
+            aria-label={t('usage.rside.closeAria')}
             onClick={onClose}
             className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
           >
@@ -286,13 +298,19 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
         className="contain-panel min-h-0 flex-1 space-y-5.5 overflow-y-auto px-4.5 pt-1 pb-5"
       >
         {!bodyReady ? (
-          <SheetContentLoading variant="document" label="正在准备用量详情…" className="px-0 py-10" />
+          <SheetContentLoading
+            variant="document"
+            label={t('usage.rside.preparingDetail')}
+            className="px-0 py-10"
+          />
         ) : (
           <>
         {/* 区块 1：账号与全部实时额度窗口 */}
         <section data-slot="usage-rside-quota-section" className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[11.5px] font-medium text-muted-foreground">订阅剩余额度窗口</h3>
+            <h3 className="text-[11.5px] font-medium text-muted-foreground">
+              {t('usage.rside.windowsSectionTitle')}
+            </h3>
             {snapshot?.fetchedAtUnixMs ? (
               <span className="text-[11px] text-muted-foreground tabular">
                 {formatFreshness(snapshot.fetchedAtUnixMs, nowMs)}
@@ -337,10 +355,10 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                 <div className="min-w-0 flex-1 space-y-2">
                   <p className="leading-snug">
                     {isAuthExpired
-                      ? '登录状态已失效，请重新登录后查看额度'
+                      ? t('usage.rside.authExpiredNotice')
                       : isRateLimited
                         ? buildRateLimitNotice(snapshot.cooldownUntilUnixMs, nowMs)
-                        : snapshot.statusMessage || '暂时无法获取最新实时额度，已保留上次同步记录'}
+                        : snapshot.statusMessage || t('usage.rside.unavailableFallback')}
                   </p>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -353,7 +371,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                         onClick={onManageAuth}
                         className="h-7 px-2.5 text-[11.5px]"
                       >
-                        前往登录
+                        {t('usage.rside.goToLogin')}
                       </Button>
                     ) : (
                       <Button
@@ -366,10 +384,10 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                         className="h-7 px-2.5 text-[11.5px]"
                       >
                         {refreshing
-                          ? '刷新中…'
+                          ? t('usage.rside.refreshing')
                           : isCoolingDown
-                            ? `${cooldownLabel}后可重试`
-                            : '重试'}
+                            ? t('usage.rside.retryAfterCooldown', { time: cooldownLabel })
+                            : t('usage.rside.retry')}
                       </Button>
                     )}
                   </div>
@@ -380,10 +398,10 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                       className="pt-0.5 text-[11px] text-muted-foreground"
                     >
                       <summary className="cursor-pointer font-medium hover:text-foreground">
-                        技术详情
+                        {t('usage.rside.technicalDetails')}
                       </summary>
                       <div className="mt-1.5 rounded-sm bg-card/85 px-2 py-1.5 font-mono text-[11px] text-foreground select-text">
-                        诊断码：{snapshot.diagnosticCode}
+                        {t('usage.rside.diagnosticCode', { code: snapshot.diagnosticCode })}
                       </div>
                     </details>
                   ) : null}
@@ -400,7 +418,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                   data-slot="usage-rside-partial-hint"
                   className="rounded-md bg-secondary/55 px-2.5 py-1.5 text-[11.5px] text-muted-foreground"
                 >
-                  部分额度暂不可用，以下仅展示已核实窗口。
+                  {t('usage.rside.partialWindowsHint')}
                 </div>
               ) : null}
 
@@ -478,7 +496,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                               severity.textClass,
                             )}
                           >
-                            剩余 {formatRemainingPercent(used)}
+                            {t('usage.rside.remainingPrefix', { pct: formatRemainingPercent(used) })}
                           </span>
                         </div>
 
@@ -501,7 +519,10 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
 
                         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground tabular">
                           <span>
-                            已用 {formatUsagePercent(used)} · {resetCountdown}
+                            {t('usage.rside.usedAndReset', {
+                              used: formatUsagePercent(used),
+                              reset: resetCountdown,
+                            })}
                           </span>
                           <span className="shrink-0 font-mono select-text">
                             {rawDetail || resetAbs || ''}
@@ -518,9 +539,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
               data-slot="usage-rside-local-only-hint"
               className="rounded-lg bg-secondary/40 px-3.5 py-2.5 text-[12px] text-muted-foreground"
             >
-              {isPayg
-                ? '该助手按量计费，无周期限额'
-                : '暂未开放实时额度，仅统计本地消耗'}
+              {isPayg ? t('usage.rside.paygHint') : t('usage.rside.localOnlyHint')}
             </div>
           ) : null}
 
@@ -531,43 +550,47 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
               className="rounded-lg bg-secondary/40 px-3.5 py-2.5 text-[12px]"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-foreground">套餐外用量与余额</span>
+                <span className="font-medium text-foreground">{t('usage.rside.extraUsageTitle')}</span>
                 <span className="text-[11px] text-muted-foreground">
-                  {snapshot.extraUsage.enabled ? '已开启' : '未开启'}
+                  {snapshot.extraUsage.enabled
+                    ? t('usage.rside.extraEnabled')
+                    : t('usage.rside.extraDisabled')}
                 </span>
               </div>
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground tabular">
                 {snapshot.extraUsage.limitAmount > 0 ? (
                   <span className="font-mono select-text">
-                    已用{' '}
-                    {formatCurrencyAmount(
-                      snapshot.extraUsage.usedAmount,
-                      snapshot.extraUsage.currency,
-                    )}{' '}
-                    /{' '}
-                    {formatCurrencyAmount(
-                      snapshot.extraUsage.limitAmount,
-                      snapshot.extraUsage.currency,
-                    )}
+                    {t('usage.rside.extraUsedOfLimit', {
+                      used: formatCurrencyAmount(
+                        snapshot.extraUsage.usedAmount,
+                        snapshot.extraUsage.currency,
+                      ),
+                      limit: formatCurrencyAmount(
+                        snapshot.extraUsage.limitAmount,
+                        snapshot.extraUsage.currency,
+                      ),
+                    })}
                   </span>
                 ) : snapshot.extraUsage.usedAmount > 0 ? (
                   <span className="font-mono select-text">
-                    已用{' '}
-                    {formatCurrencyAmount(
-                      snapshot.extraUsage.usedAmount,
-                      snapshot.extraUsage.currency,
-                    )}
+                    {t('usage.rside.extraUsedOnly', {
+                      used: formatCurrencyAmount(
+                        snapshot.extraUsage.usedAmount,
+                        snapshot.extraUsage.currency,
+                      ),
+                    })}
                   </span>
                 ) : (
-                  <span>暂无超额消费</span>
+                  <span>{t('usage.rside.extraNone')}</span>
                 )}
                 {snapshot.extraUsage.remainingCredits > 0 ? (
                   <span className="font-mono text-foreground select-text">
-                    可用余额{' '}
-                    {formatCurrencyAmount(
-                      snapshot.extraUsage.remainingCredits,
-                      snapshot.extraUsage.currency,
-                    )}
+                    {t('usage.rside.extraRemainingCredits', {
+                      amount: formatCurrencyAmount(
+                        snapshot.extraUsage.remainingCredits,
+                        snapshot.extraUsage.currency,
+                      ),
+                    })}
                   </span>
                 ) : null}
               </div>
@@ -580,12 +603,15 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
           <section data-slot="usage-rside-trend-section" className="space-y-2.5">
             <div className="flex items-baseline justify-between gap-2">
               <h3 className="text-[11.5px] font-medium text-muted-foreground">
-                {displayName} 趋势（{formatUsageRangeLabel(activeRange)}）
+                {t('usage.rside.trendTitle', {
+                  name: displayName,
+                  range: formatUsageRangeLabel(activeRange),
+                })}
               </h3>
               <span className="font-mono text-[11px] text-foreground tabular">
                 {formatUsageTokens(providerTrendTotal)}
                 <span className="ml-1.5 text-muted-foreground">
-                  峰值 {formatUsageTokens(providerTrendPeak)}
+                  {t('usage.rside.trendPeak', { value: formatUsageTokens(providerTrendPeak) })}
                 </span>
               </span>
             </div>
@@ -605,7 +631,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
         <section data-slot="usage-rside-models-section" className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-[11.5px] font-medium text-muted-foreground">
-              模型消耗明细（{formatUsageRangeLabel(activeRange)}）
+              {t('usage.rside.modelsSectionTitle', { range: formatUsageRangeLabel(activeRange) })}
             </h3>
             {loading ? (
               <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" />
@@ -614,11 +640,11 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
 
           {error ? (
             <div className="rounded-lg bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
-              未能载入该助手明细，请稍后重试
+              {t('usage.rside.detailError')}
             </div>
           ) : models.length === 0 ? (
             <div className="rounded-lg bg-secondary/40 px-3 py-3 text-center text-[12px] text-muted-foreground">
-              {loading ? '正在载入模型明细…' : '所选时间范围内暂无本地模型消耗'}
+              {loading ? t('usage.rside.loadingModels') : t('usage.rside.emptyModels')}
             </div>
           ) : (
             <div className="space-y-2">
@@ -634,7 +660,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                   >
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="truncate font-mono text-[12px] font-medium text-foreground select-text">
-                        {row.modelId || '未命名模型'}
+                        {row.modelId || t('usage.rside.unnamedModel')}
                       </span>
                       <span className="shrink-0 font-mono text-[12px] font-medium text-foreground tabular select-text">
                         {formatUsageTokens(total)}
@@ -661,11 +687,11 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                     ) : null}
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] text-muted-foreground tabular">
-                      <span>输入 {formatUsageTokens(row.usage.inputTokens)}</span>
-                      <span>输出 {formatUsageTokens(row.usage.outputTokens)}</span>
-                      <span>缓存读取 {formatUsageTokens(row.usage.cacheReadTokens)}</span>
+                      <span>{t('usage.rside.inputTokens', { value: formatUsageTokens(row.usage.inputTokens) })}</span>
+                      <span>{t('usage.rside.outputTokens', { value: formatUsageTokens(row.usage.outputTokens) })}</span>
+                      <span>{t('usage.rside.cacheReadTokens', { value: formatUsageTokens(row.usage.cacheReadTokens) })}</span>
                       {row.usage.thoughtTokens > 0 ? (
-                        <span>思考 {formatUsageTokens(row.usage.thoughtTokens)}</span>
+                        <span>{t('usage.rside.thoughtTokens', { value: formatUsageTokens(row.usage.thoughtTokens) })}</span>
                       ) : null}
                     </div>
                   </div>
@@ -679,16 +705,16 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
         <section data-slot="usage-rside-sessions-section" className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-[11.5px] font-medium text-muted-foreground">
-              近期高消耗对话（前 5）
+              {t('usage.rside.sessionsSectionTitle')}
             </h3>
             {topSessions.length > 0 ? (
-              <span className="text-[10.5px] text-muted-foreground">点击直达</span>
+              <span className="text-[10.5px] text-muted-foreground">{t('usage.rside.clickToOpen')}</span>
             ) : null}
           </div>
 
           {topSessions.length === 0 ? (
             <div className="rounded-lg bg-secondary/40 px-3 py-3 text-center text-[12px] text-muted-foreground">
-              {loading ? '正在载入高消耗对话…' : '所选时间范围内暂无对话记录'}
+              {loading ? t('usage.rside.loadingSessions') : t('usage.rside.emptySessions')}
             </div>
           ) : (
             <div className="space-y-0.5">
@@ -705,7 +731,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1 text-[12.5px] font-medium text-foreground">
-                        <span className="truncate">{sess.title || '未命名对话'}</span>
+                        <span className="truncate">{sess.title || t('usage.rside.untitledSession')}</span>
                         <ArrowUpRight
                           className="size-3 shrink-0 text-muted-foreground opacity-65 group-hover:text-primary"
                           strokeWidth={1.75}
@@ -714,7 +740,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground">
                         <span className="rounded-sm bg-secondary/80 px-1.5 py-0.5 text-secondary-foreground">
-                          {sess.projectName || '自由对话'}
+                          {sess.projectName || t('usage.rside.freeChat')}
                         </span>
                         {sess.modelId ? (
                           <span className="truncate font-mono">{sess.modelId}</span>
@@ -752,10 +778,10 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
           onClick={() => onRefreshProvider(providerId)}
           title={
             !isLivePlan
-              ? '该助手暂不提供实时订阅额度刷新'
+              ? t('usage.rside.refreshDisabledTitle')
               : isCoolingDown
-                ? `冷却中，${cooldownLabel}后可再次刷新`
-                : '刷新此助手额度'
+                ? t('usage.rside.refreshCooldownTitle', { time: cooldownLabel })
+                : t('usage.rside.refreshProvider')
           }
         >
           <RefreshCw
@@ -765,10 +791,10 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
           />
           <span>
             {refreshing
-              ? '刷新中…'
+              ? t('usage.rside.refreshing')
               : isCoolingDown
-                ? `${cooldownLabel}后可刷新`
-                : '刷新此助手额度'}
+                ? t('usage.rside.refreshAfterCooldown', { time: cooldownLabel })
+                : t('usage.rside.refreshProvider')}
           </span>
         </Button>
 
@@ -780,7 +806,7 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
           onClick={onManageAuth}
         >
           <Settings className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          <span>管理登录与配置</span>
+          <span>{t('usage.rside.manageAuth')}</span>
         </Button>
       </footer>
     </div>

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { ChevronRight, Folder, Plus } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -66,67 +67,70 @@ export const ProjectGroupHeader: React.FC<ProjectGroupHeaderProps> = ({
   hasGroupRunning,
   onToggleExpand,
   onNewSession,
-}) => (
-  <div
-    className={cn(
-      'group flex h-8 items-center justify-between rounded-md px-2 text-[13px] font-medium tx-fast hover:bg-sidebar-accent/70 hover:text-foreground',
-      hasActiveChild ? 'text-foreground' : 'text-sidebar-foreground',
-    )}
-  >
-    <button
-      type="button"
-      onClick={onToggleExpand}
-      aria-expanded={expanded}
-      className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+}) => {
+  const { t } = useAppTranslation('nav');
+  return (
+    <div
+      className={cn(
+        'group flex h-8 items-center justify-between rounded-md px-2 text-[13px] font-medium tx-fast hover:bg-sidebar-accent/70 hover:text-foreground',
+        hasActiveChild ? 'text-foreground' : 'text-sidebar-foreground',
+      )}
     >
-      <ChevronRight
-        className={cn(
-          'size-3.5 shrink-0 text-muted-foreground tx-fast',
-          expanded && 'rotate-90',
-        )}
-        strokeWidth={1.75}
-      />
-      <Folder className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-      <span className="truncate" title={workspaceRoot || projectName}>
-        {projectName}
-      </span>
-    </button>
-
-    <div className="flex shrink-0 items-center gap-1">
-      {!expanded && hasGroupApproval ? (
-        <span
-          className="size-1.5 rounded-full bg-amber"
-          title="该项目下存在待审批对话"
-          aria-label="该项目下存在待审批对话"
-        />
-      ) : !expanded && hasGroupRunning ? (
-        <span
-          className="size-1.5 rounded-full bg-primary dot-running"
-          title="该项目下存在运行中对话"
-          aria-label="该项目下存在运行中对话"
-        />
-      ) : null}
-
-      <span
-        className="px-1 font-mono text-[11.5px] text-muted-foreground tabular"
-        title={`该项目下已开 ${sessionCount} 个对话`}
-      >
-        {sessionCount}
-      </span>
-
       <button
         type="button"
-        onClick={(event) => {
-          event.stopPropagation();
-          onNewSession();
-        }}
-        className="flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
-        title={`在 ${projectName} 中新建对话`}
-        aria-label={`在 ${projectName} 中新建对话`}
+        onClick={onToggleExpand}
+        aria-expanded={expanded}
+        className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
       >
-        <Plus className="size-3.5" strokeWidth={1.75} />
+        <ChevronRight
+          className={cn(
+            'size-3.5 shrink-0 text-muted-foreground tx-fast',
+            expanded && 'rotate-90',
+          )}
+          strokeWidth={1.75}
+        />
+        <Folder className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+        <span className="truncate" title={workspaceRoot || projectName}>
+          {projectName}
+        </span>
       </button>
+
+      <div className="flex shrink-0 items-center gap-1">
+        {!expanded && hasGroupApproval ? (
+          <span
+            className="size-1.5 rounded-full bg-amber"
+            title={t('sidebar.projectGroup.hasApproval')}
+            aria-label={t('sidebar.projectGroup.hasApproval')}
+          />
+        ) : !expanded && hasGroupRunning ? (
+          <span
+            className="size-1.5 rounded-full bg-primary dot-running"
+            title={t('sidebar.projectGroup.hasRunning')}
+            aria-label={t('sidebar.projectGroup.hasRunning')}
+          />
+        ) : null}
+
+        <span
+          className="px-1 font-mono text-[11.5px] text-muted-foreground tabular"
+          title={t('sidebar.projectGroup.sessionCount', { count: sessionCount })}
+        >
+          {sessionCount}
+        </span>
+
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onNewSession();
+          }}
+          className="flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+          title={t('sidebar.projectGroup.newSessionInProject', { name: projectName })}
+          aria-label={t('sidebar.projectGroup.newSessionInProject', { name: projectName })}
+        >
+          <Plus className="size-3.5" strokeWidth={1.75} />
+        </button>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 ProjectGroupHeader.displayName = 'ProjectGroupHeader';

@@ -24,11 +24,14 @@ import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import {
   ACTIVITY_VERB_LABELS,
+  resolveLocalizedVerbLabel,
+  tChat,
   type ActivityVerbKind,
   type ExternalSubagentState,
   type MessageTimelineItem,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   LinkHoverCard,
   classifyLinkTarget,
@@ -77,7 +80,7 @@ const COMPACT_TOOL_NAME_RE = /(?:^|[_.:-])(compact|compress_context|context_comp
 export function isCompactToolCall(tool: ToolCallTimelineItem): boolean {
   if (COMPACT_TOOL_NAME_RE.test(tool.toolName || '')) return true;
   const doneLabel = tool.activity.verbLabel?.done ?? '';
-  return doneLabel.includes('压缩上下文');
+  return /压缩上下文|context compacted/i.test(doneLabel);
 }
 
 /**
@@ -350,6 +353,7 @@ export const TimelineStep = React.memo(function TimelineStep({
   expandedDetails,
   className,
 }: TimelineStepProps) {
+  const { t } = useAppTranslation('chat');
   const isSemanticRail = railMode === 'semantic';
   const [expanded, toggleDetails] = useDetailToggle(expandedDetails, step.item.id, 'details');
   const StepRoot = enterDelayMs === null ? 'div' : AnimatedStepRoot;
@@ -621,7 +625,7 @@ export const TimelineStep = React.memo(function TimelineStep({
               />
             ) : null}
             <BlurSwapText
-              text={isRunning ? '压缩上下文中' : '已压缩上下文'}
+              text={isRunning ? t('activity.compact.active') : t('activity.compact.done')}
               className={cn(
                 'shrink-0 font-medium',
                 isRunning ? 'verdor-step-text-shimmer' : 'text-foreground/85',
@@ -656,10 +660,10 @@ export const TimelineStep = React.memo(function TimelineStep({
       extSub?.title?.trim() ||
       subMeta?.role?.trim() ||
       subMeta?.agentType?.trim() ||
-      (isSubSession ? '子会话' : '子代理');
+      (isSubSession ? t('activity.step.subsessionLabel') : t('activity.step.subagentLabel'));
     const typeTag = isSubSession
       ? subMeta?.isolatedWorktree
-        ? '隔离工作树'
+        ? t('activity.step.isolatedWorktree')
         : ''
       : subMeta?.agentType &&
           subMeta.agentType.trim().toLowerCase() !== roleTitle.trim().toLowerCase()
@@ -667,7 +671,8 @@ export const TimelineStep = React.memo(function TimelineStep({
         : '';
     const promptFull = (subMeta?.prompt || extSub?.description || '').trim();
     const promptSummary = compactOneLineText(promptFull, 64);
-    const subVerbText = isRunning ? tool.activity.verbLabel.active : tool.activity.verbLabel.done;
+    const localizedSubVerb = resolveLocalizedVerbLabel(verb, tool.activity.verbLabel);
+    const subVerbText = isRunning ? localizedSubVerb.active : localizedSubVerb.done;
     const durationText = !isRunning ? formatDurationMs(tool.durationMs) : '';
     const childEntityId = (
       extSub?.subagentId ||
@@ -768,14 +773,14 @@ export const TimelineStep = React.memo(function TimelineStep({
             ) : null}
 
             {tool.isError ? (
-              <span className="shrink-0 text-[12px] text-destructive">失败</span>
+              <span className="shrink-0 text-[12px] text-destructive">{t('activity.step.failed')}</span>
             ) : isAborted ? (
               <span data-slot="step-aborted-tag" className="shrink-0 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
-                已中断
+                {t('activity.step.aborted')}
               </span>
             ) : childCompleted && !isRunning ? (
               <span data-slot="subsession-completed" className="shrink-0 text-xs text-primary">
-                已完成
+                {t('activity.step.completed')}
               </span>
             ) : null}
             {waitingApprovalTag}
@@ -795,7 +800,8 @@ export const TimelineStep = React.memo(function TimelineStep({
     );
   }
 
-  const verbText = isRunning ? tool.activity.verbLabel.active : tool.activity.verbLabel.done;
+  const localizedVerb = resolveLocalizedVerbLabel(verb, tool.activity.verbLabel);
+  const verbText = isRunning ? localizedVerb.active : localizedVerb.done;
   const isReadOrEdit = verb === 'read' || verb === 'edit';
   const showsPath = isReadOrEdit || (verb !== 'exec' && tool.activity.target === tool.activity.filePath);
   // BUG 0141: read/edit 保留完整相对路径，交由 CSS 左侧省略按真实像素宽度动态适配，宽屏显示完整路径、窄屏保留文件名尾部。
@@ -924,14 +930,14 @@ export const TimelineStep = React.memo(function TimelineStep({
                   data-slot="step-error-tag"
                   className="shrink-0 whitespace-nowrap text-[12px] text-destructive"
                 >
-                  失败
+                  {t('activity.step.failed')}
                 </span>
               ) : isAborted ? (
                 <span
                   data-slot="step-aborted-tag"
                   className="shrink-0 whitespace-nowrap rounded bg-muted px-1.5 text-[11px] text-muted-foreground"
                 >
-                  已中断
+                  {t('activity.step.aborted')}
                 </span>
               ) : null}
               {waitingApprovalTag}
@@ -985,8 +991,16 @@ export const TimelineStep = React.memo(function TimelineStep({
                     data-open-diff={verb === 'edit' ? 'true' : undefined}
                     data-open-file={verb === 'read' ? 'true' : undefined}
                     onClick={handleOpenRightSideFileOrDiff}
-                    title={verb === 'edit' ? `在右侧查看 ${rawFilePath} 变更` : `在右侧预览 ${rawFilePath}`}
-                    aria-label={verb === 'edit' ? `在右侧查看 ${rawFilePath} 变更` : `在右侧预览 ${rawFilePath}`}
+                    title={
+                      verb === 'edit'
+                        ? t('activity.step.viewDiff', { path: rawFilePath })
+                        : t('activity.step.previewFile', { path: rawFilePath })
+                    }
+                    aria-label={
+                      verb === 'edit'
+                        ? t('activity.step.viewDiff', { path: rawFilePath })
+                        : t('activity.step.previewFile', { path: rawFilePath })
+                    }
                     className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity tx-fast cursor-pointer group-hover:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100"
                   >
                     {verb === 'edit' ? (
@@ -1099,10 +1113,10 @@ export const TimelineStep = React.memo(function TimelineStep({
               </span>
             ) : null}
             {tool.isError ? (
-              <span className="shrink-0 text-[12px] text-destructive">失败</span>
+              <span className="shrink-0 text-[12px] text-destructive">{t('activity.step.failed')}</span>
             ) : isAborted ? (
               <span data-slot="step-aborted-tag" className="shrink-0 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
-                已中断
+                {t('activity.step.aborted')}
               </span>
             ) : null}
             {hasDetails ? (
@@ -1283,21 +1297,23 @@ function formatInputPreview(inputJson: string): string {
 }
 
 export function ApprovalGrantedTag() {
+  const { t } = useAppTranslation('chat');
   return (
     <span data-slot="approval-granted" className="shrink-0 rounded bg-primary/10 px-1.5 text-[11px] text-primary">
-      已授权
+      {t('activity.step.approvalGranted')}
     </span>
   );
 }
 
 /** 待输入舱顶沿 `DockedRim` 审批的对应工具行只读状态微标（`design/0052`：Timeline 不放交互按钮）。 */
 export function ApprovalWaitingTag() {
+  const { t } = useAppTranslation('chat');
   return (
     <span
       data-slot="approval-waiting"
       className="shrink-0 rounded bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium text-amber"
     >
-      等待确认
+      {t('activity.step.approvalWaiting')}
     </span>
   );
 }
@@ -1306,10 +1322,11 @@ function estimateThinkingDurationLabel(text: string): string {
   const len = text.trim().length;
   if (len === 0) return '';
   const approxSec = Math.max(0.4, Math.min(28, len / 180));
-  return `${approxSec.toFixed(1)} 秒`;
+  return tChat('activity.step.approxSeconds', { seconds: approxSec.toFixed(1) });
 }
 
 function OpenTerminalAction({ tool }: { tool: ToolCallTimelineItem }) {
+  const { t } = useAppTranslation('chat');
   const { canonicalRoot, sessionId } = useTerminalTasks();
   const references = React.useMemo(
     () => new Set([tool.toolCallId, ...tool.inputJson.split(/[^\w-]+/), ...tool.output.split(/[^\w-]+/)]),
@@ -1335,8 +1352,8 @@ function OpenTerminalAction({ tool }: { tool: ToolCallTimelineItem }) {
   return (
     <button
       type="button"
-      aria-label="在右侧查看终端"
-      title="在右侧查看终端"
+      aria-label={t('activity.step.openTerminal')}
+      title={t('activity.step.openTerminal')}
       onClick={() => {
         if (taskId) useTerminalStore.getState().setActiveTask(taskId);
         useUiStore.getState().openModuleInPane(0, 'terminal');

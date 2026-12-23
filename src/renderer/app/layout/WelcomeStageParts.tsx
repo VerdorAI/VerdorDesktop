@@ -17,27 +17,44 @@ import {
   buildProviderCatalog,
   ProviderSelectorPopover,
 } from '@/features/composer/index';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 
 // ==============================
 // 内部文案与具名 Provider 名称推导辅助
 // ==============================
 
 /**
- * 按本地时钟时段生成中文问候语标题。
+ * 按本地时钟时段生成问候语标题。
  *
  * @internal
  */
-export function resolveTimeGreeting(name?: string): string {
+export function resolveTimeGreeting(
+  name?: string,
+  t?: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  const translate =
+    t ??
+    ((key: string, options?: Record<string, unknown>) =>
+      String(
+        rendererI18n.t(key, {
+          ns: 'nav',
+          lng: getActiveRendererLocale(),
+          ...(options ?? {}),
+        }),
+      ));
   const hour = new Date().getHours();
   const prefix =
     hour >= 5 && hour < 12
-      ? '早安'
+      ? translate('app.welcome.greeting.morning')
       : hour >= 12 && hour < 18
-        ? '午安'
+        ? translate('app.welcome.greeting.afternoon')
         : hour >= 18 && hour < 22
-          ? '傍晚好'
-          : '夜深了';
-  return name ? `${prefix}，${name}` : `${prefix}，欢迎回到幽篁`;
+          ? translate('app.welcome.greeting.evening')
+          : translate('app.welcome.greeting.night');
+  return name
+    ? translate('app.welcome.greeting.withName', { prefix, name })
+    : translate('app.welcome.greeting.default', { prefix });
 }
 
 /**
@@ -136,33 +153,36 @@ export const ManualWorkspacePathDialog: React.FC<ManualWorkspacePathDialogProps>
   manualPath,
   onManualPathChange,
   onSubmit,
-}) => (
-  <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent className="max-w-md">
-      <DialogHeader>
-        <DialogTitle>指定项目工作区目录</DialogTitle>
-        <DialogDescription>
-          输入目标节点上仓库的绝对路径，用于绑定本次新对话的上下文。
-        </DialogDescription>
-      </DialogHeader>
-      <form onSubmit={onSubmit} className="space-y-4">
-        <input
-          type="text"
-          value={manualPath}
-          onChange={(e) => onManualPathChange(e.target.value)}
-          placeholder="/Users/name/Projects/VerdorDesktop"
-          autoFocus
-          className="flex h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-none"
-        />
-        <DialogFooter>
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-            取消
-          </Button>
-          <Button type="submit" size="sm" disabled={!manualPath.trim()}>
-            确认目录
-          </Button>
-        </DialogFooter>
-      </form>
-    </DialogContent>
-  </Dialog>
-);
+}) => {
+  const { t } = useAppTranslation('nav');
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t('app.welcome.manualPath.title')}</DialogTitle>
+          <DialogDescription>
+            {t('app.welcome.manualPath.description')}
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={onSubmit} className="space-y-4">
+          <input
+            type="text"
+            value={manualPath}
+            onChange={(e) => onManualPathChange(e.target.value)}
+            placeholder="/Users/name/Projects/VerdorDesktop"
+            autoFocus
+            className="flex h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-none"
+          />
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              {t('app.welcome.manualPath.cancel')}
+            </Button>
+            <Button type="submit" size="sm" disabled={!manualPath.trim()}>
+              {t('app.welcome.manualPath.confirm')}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+};

@@ -24,8 +24,10 @@ import type {
   LinkedServiceUpdateInfo,
 } from '@shared/contracts/desktop-api';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { ReleaseNotesDialog } from './ReleaseNotesDialog';
+import type { SettingsTranslateFn } from './modelProviderUtils';
 
 // ==============================
 // 导出属性契约与组件实现
@@ -55,6 +57,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
   compact = false,
   className,
 }) => {
+  const { t } = useAppTranslation('settings');
   const [copiedKey, setCopiedKey] = React.useState<'cmd' | 'err' | null>(null);
   const [dismissedBusyPrompt, setDismissedBusyPrompt] = React.useState(false);
   const [notesOpen, setNotesOpen] = React.useState(false);
@@ -108,7 +111,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
   }
 
   const busyCount = Math.max(1, (service.activeTurnCount || 0) + (service.runningTaskCount || 0));
-  const manualGuide = resolveManualUpgradeGuide(service);
+  const manualGuide = resolveManualUpgradeGuide(service, t);
 
   const handleCopyText = (text: string, key: 'cmd' | 'err') => {
     if (typeof navigator === 'undefined' || !navigator.clipboard) {
@@ -125,12 +128,15 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
 
   const progressStageText =
     service.status === 'downloading'
-      ? `正在下载服务更新 v${service.latestVersion}（${displayProgress}%）`
+      ? t('components.updatePanel.progressDownloading', {
+          version: service.latestVersion,
+          percent: displayProgress,
+        })
       : service.status === 'verifying'
-        ? `正在校验服务更新包 v${service.latestVersion}…`
+        ? t('components.updatePanel.progressVerifying', { version: service.latestVersion })
         : service.status === 'staging'
-          ? `正在替换本地服务程序 v${service.latestVersion}…`
-          : `服务正在重启以应用 v${service.latestVersion}，等待自动重连…`;
+          ? t('components.updatePanel.progressStaging', { version: service.latestVersion })
+          : t('components.updatePanel.progressRestarting', { version: service.latestVersion });
 
   return (
     <div
@@ -144,7 +150,9 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-foreground">已连设备服务</span>
+            <span className="font-medium text-foreground">
+              {t('components.updatePanel.title')}
+            </span>
             <span
               data-slot="linked-service-current-version"
               className="rounded-sm bg-card px-1.5 py-0.5 font-mono text-[11px] tabular text-foreground"
@@ -156,17 +164,24 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
                 data-slot="linked-service-update-badge"
                 className="rounded-sm bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary"
               >
-                发现新版本 v{service.latestVersion}
-                {service.mandatory ? ' · 建议尽快升级' : ''}
+                {service.mandatory
+                  ? t('components.updatePanel.newVersionMandatory', {
+                      version: service.latestVersion,
+                    })
+                  : t('components.updatePanel.newVersion', { version: service.latestVersion })}
               </span>
             ) : service.status === 'up-to-date' ? (
-              <span className="text-[11.5px] text-muted-foreground">已是最新版本</span>
+              <span className="text-[11.5px] text-muted-foreground">
+                {t('components.updatePanel.upToDate')}
+              </span>
             ) : null}
           </div>
 
           {service.os || service.arch ? (
             <div className="text-[11.5px] text-muted-foreground">
-              目标运行环境：{[service.os, service.arch].filter(Boolean).join(' / ')}
+              {t('components.updatePanel.targetEnv', {
+                env: [service.os, service.arch].filter(Boolean).join(' / '),
+              })}
             </div>
           ) : null}
         </div>
@@ -183,8 +198,8 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
               <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
               <span>
                 {service.updateStrategy === 'desktop_managed_ephemeral'
-                  ? '更新服务'
-                  : '更新并重启服务'}
+                  ? t('components.updatePanel.updateService')
+                  : t('components.updatePanel.updateAndRestartService')}
               </span>
             </Button>
           ) : null}
@@ -203,7 +218,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
                 className={checking ? 'size-3 animate-spin' : 'size-3'}
                 strokeWidth={1.75}
               />
-              <span>重新检查</span>
+              <span>{t('components.updatePanel.recheck')}</span>
             </Button>
           ) : null}
         </div>
@@ -230,7 +245,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
       {service.status === 'blocked_busy' && !dismissedBusyPrompt ? (
         <div
           role="alertdialog"
-          aria-label="确认立即更新服务"
+          aria-label={t('components.updatePanel.busyConfirmAria')}
           data-slot="linked-service-busy-confirm"
           className="space-y-2.5 rounded-lg border border-primary/35 bg-card px-3.5 py-3 text-[12.5px]"
         >
@@ -241,10 +256,10 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
             />
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="font-medium text-foreground">
-                当前有 {busyCount} 项任务正在运行，确认立即更新并重启吗？
+                {t('components.updatePanel.busyConfirmTitle', { count: busyCount })}
               </div>
               <div className="text-[12px] text-muted-foreground">
-                立即更新会重启当前设备服务并中断进行中的对话或终端任务，也可以等待任务结束后再更新。
+                {t('components.updatePanel.busyConfirmDesc')}
               </div>
             </div>
           </div>
@@ -257,7 +272,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
               onClick={() => setDismissedBusyPrompt(true)}
               className="h-7 px-2.5 text-[12px]"
             >
-              稍后再说
+              {t('components.updatePanel.busyLater')}
             </Button>
             <Button
               type="button"
@@ -266,7 +281,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
               onClick={() => void updater?.updateLinkedService({ forceWhenBusy: true })}
               className="h-7 px-2.5 text-[12px]"
             >
-              仍然立即更新
+              {t('components.updatePanel.busyForceNow')}
             </Button>
           </div>
         </div>
@@ -283,20 +298,22 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
               className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
             >
               <FileText className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>查看新版本更新说明</span>
+              <span>{t('components.updatePanel.viewReleaseNotes')}</span>
             </button>
           </div>
           <ReleaseNotesDialog
             open={notesOpen}
             onOpenChange={setNotesOpen}
-            title="已连设备服务更新说明"
+            title={t('components.updatePanel.releaseNotesTitle')}
             currentVersion={service.currentVersion}
             latestVersion={service.latestVersion}
             releaseNotes={service.releaseNotes}
             releaseUrl={service.releaseUrl}
             subtitle={
               service.os || service.arch
-                ? `目标运行环境：${[service.os, service.arch].filter(Boolean).join(' / ')}`
+                ? t('components.updatePanel.targetEnv', {
+                    env: [service.os, service.arch].filter(Boolean).join(' / '),
+                  })
                 : undefined
             }
             primaryAction={
@@ -313,8 +330,8 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
                   <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
                   <span>
                     {service.updateStrategy === 'desktop_managed_ephemeral'
-                      ? '更新服务'
-                      : '更新并重启服务'}
+                      ? t('components.updatePanel.updateService')
+                      : t('components.updatePanel.updateAndRestartService')}
                   </span>
                 </Button>
               ) : undefined
@@ -347,12 +364,12 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
                 {copiedKey === 'cmd' ? (
                   <>
                     <Check className="size-3 text-primary" strokeWidth={1.75} />
-                    <span>已复制</span>
+                    <span>{t('components.updatePanel.copied')}</span>
                   </>
                 ) : (
                   <>
                     <Copy className="size-3" strokeWidth={1.75} />
-                    <span>复制命令</span>
+                    <span>{t('components.updatePanel.copyCommand')}</span>
                   </>
                 )}
               </button>
@@ -380,7 +397,9 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
           className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[12px]"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-destructive">设备服务更新检查或升级未完成</span>
+            <span className="font-medium text-destructive">
+              {t('components.updatePanel.errorTitle')}
+            </span>
             {updater ? (
               <Button
                 type="button"
@@ -389,13 +408,15 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
                 onClick={() => void updater.checkForUpdates()}
                 className="h-7 px-2.5 text-[11.5px]"
               >
-                重试检查
+                {t('components.updatePanel.retryCheck')}
               </Button>
             ) : null}
           </div>
           {service.error ? (
             <details className="text-[11.5px] text-muted-foreground">
-              <summary className="cursor-pointer hover:text-foreground">查看详情</summary>
+              <summary className="cursor-pointer hover:text-foreground">
+                {t('components.updatePanel.viewDetails')}
+              </summary>
               <div className="mt-1.5 space-y-1.5 rounded-md border border-border bg-background/80 p-2">
                 <pre className="max-h-24 select-all overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
                   {presentError(service.error).message}
@@ -408,12 +429,12 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
                   {copiedKey === 'err' ? (
                     <>
                       <Check className="size-3 text-primary" strokeWidth={1.75} />
-                      <span>已复制详情</span>
+                      <span>{t('components.updatePanel.copiedDetails')}</span>
                     </>
                   ) : (
                     <>
                       <Copy className="size-3" strokeWidth={1.75} />
-                      <span>复制详情</span>
+                      <span>{t('components.updatePanel.copyDetails')}</span>
                     </>
                   )}
                 </button>
@@ -438,53 +459,55 @@ interface ManualUpgradeGuide {
   readonly l3Detail: string;
 }
 
-function resolveManualUpgradeGuide(service: LinkedServiceUpdateInfo): ManualUpgradeGuide {
+function resolveManualUpgradeGuide(
+  service: LinkedServiceUpdateInfo,
+  t: SettingsTranslateFn,
+): ManualUpgradeGuide {
   if (service.installKind === 'container') {
     return {
-      summary: '当前设备运行在容器环境中，请拉取最新镜像并重新创建容器以完成升级。',
+      summary: t('components.updatePanel.guides.containerSummary'),
       command: 'docker compose pull && docker compose up -d',
-      l3Summary: '查看环境说明',
-      l3Detail: '容器镜像内的运行文件为只读层，推荐通过拉取新版本镜像并滚动重建完成更新。',
+      l3Summary: t('components.updatePanel.guides.envInfoSummary'),
+      l3Detail: t('components.updatePanel.guides.containerDetail'),
     };
   }
   if (service.installKind === 'package_managed') {
     const isDarwin = service.os.trim().toLowerCase() === 'darwin';
     return {
       summary: isDarwin
-        ? '当前设备服务由系统包管理器托管，请在对应主机使用 Homebrew 执行升级。'
-        : '当前设备服务由系统包管理器托管，请在对应主机使用原安装方式或系统包管理工具执行升级，不支持直接覆盖程序文件。',
+        ? t('components.updatePanel.guides.pkgDarwinSummary')
+        : t('components.updatePanel.guides.pkgOtherSummary'),
       command: isDarwin ? 'brew upgrade verdor' : '',
-      l3Summary: '查看环境说明',
-      l3Detail: `当前安装形态受包管理器只读约束（原因：${service.blockedReason || 'package_manager_managed'}），不支持原地覆盖二进制。`,
+      l3Summary: t('components.updatePanel.guides.envInfoSummary'),
+      l3Detail: t('components.updatePanel.guides.pkgDetail', {
+        reason: service.blockedReason || 'package_manager_managed',
+      }),
     };
   }
   if (!service.isExternalNode && service.updateStrategy === 'external_guide') {
     return {
-      summary:
-        '当前本机服务正从自定义路径启动，为避免误覆盖默认托管目录，请手动更新该自定义路径下的服务程序。',
+      summary: t('components.updatePanel.guides.customLocalSummary'),
       command: '',
-      l3Summary: service.blockedReason ? '查看受限原因' : '',
+      l3Summary: service.blockedReason ? t('components.updatePanel.guides.blockedReasonSummary') : '',
       l3Detail: service.blockedReason
-        ? `当前本地服务未使用默认托管路径启动（${service.blockedReason}），桌面端不会自动覆盖默认目录中的程序。`
+        ? t('components.updatePanel.guides.customLocalDetail', { reason: service.blockedReason })
         : '',
     };
   }
   if (service.isExternalNode && !service.remoteUpdateAllowed) {
     return {
-      summary:
-        '出于安全保护，该远端设备默认关闭了远程一键更新。请在目标主机终端运行以下命令完成升级：',
+      summary: t('components.updatePanel.guides.remoteDisabledSummary'),
       command: 'verdor update --restart',
-      l3Summary: '如何在目标主机开启远程更新？',
-      l3Detail:
-        '在目标主机的 ~/.verdor/daemon/settings.json 中设置 "update": { "allow_remote_update": true } 并重启服务，即可在桌面端或网页端直接触发安全更新。',
+      l3Summary: t('components.updatePanel.guides.remoteEnableSummary'),
+      l3Detail: t('components.updatePanel.guides.remoteEnableDetail'),
     };
   }
   return {
-    summary: '请在目标主机运行以下命令以升级并平滑重启服务：',
+    summary: t('components.updatePanel.guides.defaultSummary'),
     command: 'verdor update --restart',
-    l3Summary: service.blockedReason ? '查看受限原因' : '',
+    l3Summary: service.blockedReason ? t('components.updatePanel.guides.blockedReasonSummary') : '',
     l3Detail: service.blockedReason
-      ? `宿主机报告当前运行目录不可直接写入（${service.blockedReason}），请使用具备对应权限的账户在宿主机完成替换。`
+      ? t('components.updatePanel.guides.defaultDetail', { reason: service.blockedReason })
       : '',
   };
 }

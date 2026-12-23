@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Search } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import type { SduiNodeProps } from './sduiStyles';
 
@@ -34,6 +35,7 @@ export const SduiTableNode: React.FC<SduiTableNodeProps> = ({
   state,
   onAction,
 }) => {
+  const { t } = useAppTranslation('market');
   const [sortCol, setSortCol] = React.useState<string>('');
   const [sortAsc, setSortAsc] = React.useState<boolean>(true);
   const [filterText, setFilterText] = React.useState<string>('');
@@ -77,11 +79,13 @@ export const SduiTableNode: React.FC<SduiTableNodeProps> = ({
             type="search"
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
-            placeholder="本地过滤表格…"
+            placeholder={t('plugins.sdui.tableFilterPlaceholder')}
             className="h-7 w-full rounded-md border border-input bg-background pl-7 pr-2 text-[12px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
           />
         </div>
-        <span className="font-mono text-[11px] text-muted-foreground">{filteredRows.length} 行</span>
+        <span className="font-mono text-[11px] text-muted-foreground">
+          {t('plugins.sdui.tableRowsCount', { count: filteredRows.length })}
+        </span>
       </div>
       <div className="overflow-x-auto rounded-lg border border-border">
         <table className="w-full border-collapse text-left text-[12px]">
@@ -153,7 +157,7 @@ export const SduiTableNode: React.FC<SduiTableNodeProps> = ({
           }
           className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground cursor-pointer hover:border-primary/50 hover:text-primary"
         >
-          加载更多
+          {t('plugins.sdui.loadMore')}
         </button>
       ) : null}
     </div>

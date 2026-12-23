@@ -33,6 +33,7 @@ import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { PluginTrustCard } from '@/features/plugins';
 import { SettingsSwitch } from '@/features/settings/components/SettingRow';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
   useMarketStore,
@@ -81,6 +82,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
   onOpenAddWizard,
   workspaceRoot,
 }) => {
+  const { t } = useAppTranslation('market');
   const pushToast = useUiStore((s) => s.pushToast);
 
   const plugins = usePluginStore((s) => s.plugins);
@@ -231,18 +233,18 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
         });
         pushToast(
           nextEnabled
-            ? `已启用「${plugin.displayName || plugin.pluginId}」`
-            : `已停用「${plugin.displayName || plugin.pluginId}」`,
+            ? t('market.installed.toastPluginEnabled', { name: plugin.displayName || plugin.pluginId })
+            : t('market.installed.toastPluginDisabled', { name: plugin.displayName || plugin.pluginId }),
         );
         void loadMcpServers();
         void loadSkills(workspaceRoot);
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '切换插件状态失败', 'error');
+        pushToast(err instanceof Error ? err.message : t('market.installed.toastPluginToggleFailed'), 'error');
       } finally {
         setTogglingPluginId(null);
       }
     },
-    [loadMcpServers, loadSkills, pushToast, setPluginTrust, togglingPluginId, workspaceRoot],
+    [loadMcpServers, loadSkills, pushToast, setPluginTrust, t, togglingPluginId, workspaceRoot],
   );
 
   const handleToggleMcp = React.useCallback(
@@ -252,40 +254,42 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
       try {
         await setMcpServerEnabled(server.name, nextEnabled);
         pushToast(
-          nextEnabled ? `已启用 MCP 服务「${server.name}」` : `已停用 MCP 服务「${server.name}」`,
+          nextEnabled
+            ? t('market.installed.toastMcpEnabled', { name: server.name })
+            : t('market.installed.toastMcpDisabled', { name: server.name }),
         );
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '切换 MCP 服务状态失败', 'error');
+        pushToast(err instanceof Error ? err.message : t('market.installed.toastMcpToggleFailed'), 'error');
       } finally {
         setTogglingMcpName(null);
       }
     },
-    [pushToast, setMcpServerEnabled, togglingMcpName],
+    [pushToast, setMcpServerEnabled, t, togglingMcpName],
   );
 
   const handleReconnectMcp = React.useCallback(
     async (serverName: string) => {
       try {
         await reconnectMcpServer(serverName);
-        pushToast(`已重新探测 MCP 服务「${serverName}」`);
+        pushToast(t('market.installed.toastMcpReconnected', { name: serverName }));
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '重连 MCP 服务失败', 'error');
+        pushToast(err instanceof Error ? err.message : t('market.installed.toastMcpReconnectFailed'), 'error');
       }
     },
-    [pushToast, reconnectMcpServer],
+    [pushToast, reconnectMcpServer, t],
   );
 
   const handleUpdateAll = React.useCallback(async () => {
     const res = await updateAllInstalled(workspaceRoot);
     const parts: string[] = [];
-    if (res.succeeded > 0) parts.push(`已更新 ${res.succeeded} 项`);
-    if (res.needsConfig > 0) parts.push(`${res.needsConfig} 项需在详情中手动确认`);
-    if (res.failed > 0) parts.push(`${res.failed} 项更新失败`);
+    if (res.succeeded > 0) parts.push(t('market.installed.updateAllSucceeded', { count: res.succeeded }));
+    if (res.needsConfig > 0) parts.push(t('market.installed.updateAllNeedsConfig', { count: res.needsConfig }));
+    if (res.failed > 0) parts.push(t('market.installed.updateAllFailed', { count: res.failed }));
     pushToast(
-      parts.length > 0 ? parts.join('，') : '当前暂无可自动更新的扩展',
+      parts.length > 0 ? parts.join('，') : t('market.installed.updateAllNone'),
       res.failed > 0 ? 'warning' : 'info',
     );
-  }, [pushToast, updateAllInstalled, workspaceRoot]);
+  }, [pushToast, t, updateAllInstalled, workspaceRoot]);
 
   const handleRefreshAll = React.useCallback(async () => {
     await Promise.allSettled([
@@ -303,24 +307,24 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
   }> = [
     {
       id: 'all',
-      label: '全部',
+      label: t('market.installed.tabs.all'),
       count: totalInstalledCount,
       alertDot: untrustedPlugins.length > 0,
     },
     {
       id: 'plugins',
-      label: 'Verdor 插件',
+      label: t('market.installed.tabs.plugins'),
       count: totalVerdorCount,
       alertDot: untrustedPlugins.some((p) => !isAgentBundlePlugin(p)),
     },
     {
       id: 'agent_plugins',
-      label: 'Claude / Codex 插件',
+      label: t('market.installed.tabs.agent_plugins'),
       count: totalAgentPluginCount,
       alertDot: untrustedPlugins.some((p) => isAgentBundlePlugin(p)),
     },
-    { id: 'mcp', label: 'MCP 服务', count: mcpServers.length },
-    { id: 'skills', label: '独立技能', count: totalStandaloneSkillCount },
+    { id: 'mcp', label: t('market.installed.tabs.mcp'), count: mcpServers.length },
+    { id: 'skills', label: t('market.installed.tabs.skills'), count: totalStandaloneSkillCount },
   ];
 
   const showVerdorPlugins = activeTab === 'all' || activeTab === 'plugins';
@@ -336,7 +340,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
     const ecoLabel = plugin.origin
       ? formatEcosystemDisplayName(plugin.origin.ecosystem)
       : isAgent
-        ? 'Agent 插件'
+        ? t('market.installed.agentPluginFallback')
         : formatRuntimeKindLabel(plugin.runtimeKind);
     const mktName =
       plugin.origin?.marketplaceName || plugin.marketOrigin?.sourceId || '';
@@ -381,17 +385,17 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               </span>
               {mktName ? (
                 <span className="text-[11px] text-muted-foreground/85">
-                  来自 {mktName}
+                  {t('market.installed.fromMarket', { name: mktName })}
                 </span>
               ) : null}
               {updateInfo?.yanked ? (
                 <span className="rounded-sm border border-destructive/35 bg-destructive/10 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive">
-                  安全撤回
+                  {t('market.installed.securityYanked')}
                 </span>
               ) : updateInfo?.updateAvailable ? (
                 <span className="inline-flex items-center gap-1 rounded-sm border border-primary/35 bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
                   <ArrowUpCircle className="size-3" strokeWidth={1.75} />
-                  <span>新版本 v{updateInfo.latestVersion}</span>
+                  <span>{t('market.installed.newVersion', { version: updateInfo.latestVersion })}</span>
                 </span>
               ) : null}
             </div>
@@ -400,7 +404,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             ) : null}
             {bundleSummary ? (
               <div className="text-[11px] text-muted-foreground/85">
-                内含：{bundleSummary}
+                {t('market.installed.includesSummary', { summary: bundleSummary })}
               </div>
             ) : null}
           </div>
@@ -413,7 +417,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
           <SettingsSwitch
             checked={plugin.enabled}
             disabled={togglingPluginId === plugin.pluginId}
-            ariaLabel={`启停插件 ${plugin.displayName || plugin.pluginId}`}
+            ariaLabel={t('market.installed.togglePluginAria', { name: plugin.displayName || plugin.pluginId })}
             onCheckedChange={(checked) => void handleTogglePlugin(plugin, checked)}
           />
         </div>
@@ -428,7 +432,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
         <SegmentedControl
           role="tablist"
           tone="bordered"
-          ariaLabel="已安装扩展分类"
+          ariaLabel={t('market.installed.subtabsAria')}
           dataSlot="market-installed-subtabs"
           value={activeTab}
           onChange={onChangeTab}
@@ -445,7 +449,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                 </span>
                 {tab.alertDot ? (
                   <span
-                    aria-label="存在待确认信任插件"
+                    aria-label={t('market.installed.untrustedDotAria')}
                     className="size-1.5 shrink-0 rounded-full bg-[var(--verdor-amber)]"
                   />
                 ) : null}
@@ -459,34 +463,34 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             <AsyncActionButton
               size="sm"
               loading={batchUpdating}
-              loadingText="正在更新…"
+              loadingText={t('market.installed.updatingAll')}
               data-slot="market-update-all-btn"
               onClick={handleUpdateAll}
             >
               <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
-              <span>全部更新 ({updatableCount})</span>
+              <span>{t('market.installed.updateAll', { count: updatableCount })}</span>
             </AsyncActionButton>
           ) : null}
           <AsyncActionButton
             variant="outline"
             size="sm"
             loading={updatesChecking}
-            loadingText="检查中…"
+            loadingText={t('market.installed.checkingUpdates')}
             data-slot="market-check-updates-btn"
             onClick={() => checkUpdates()}
           >
             <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
-            <span>检查更新</span>
+            <span>{t('market.installed.checkUpdates')}</span>
           </AsyncActionButton>
           <AsyncActionButton
             variant="outline"
             size="sm"
             loading={anyLoading}
-            loadingText="刷新中…"
+            loadingText={t('market.installed.refreshing')}
             onClick={handleRefreshAll}
           >
             <RefreshCw className="size-3.5" strokeWidth={1.75} />
-            <span>刷新</span>
+            <span>{t('market.installed.refresh')}</span>
           </AsyncActionButton>
         </div>
       </div>
@@ -503,15 +507,15 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             type="text"
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
-            placeholder="筛选已安装的插件、MCP 服务或技能…"
-            aria-label="筛选已安装扩展"
+            placeholder={t('market.installed.filterPlaceholder')}
+            aria-label={t('market.installed.filterAria')}
             data-slot="market-installed-search"
             className="h-9 w-full rounded-lg border border-border/85 bg-card pr-8 pl-8.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/75 select-text tx-fast focus:border-primary/70 focus:outline-none"
           />
           {filterText ? (
             <button
               type="button"
-              aria-label="清空筛选"
+              aria-label={t('market.installed.clearFilter')}
               onClick={() => setFilterText('')}
               className="absolute top-1/2 right-2 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
@@ -534,10 +538,10 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                 strokeWidth={1.75}
               />
               <span className="font-semibold text-foreground">
-                有 {untrustedPlugins.length} 个扩展等待信任确认
+                {t('market.installed.untrustedBannerTitle', { count: untrustedPlugins.length })}
               </span>
               <span className="truncate text-[11.5px] text-muted-foreground">
-                未经确认的扩展不会自动运行
+                {t('market.installed.untrustedBannerDesc')}
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -548,7 +552,11 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                 data-slot="market-untrusted-review-btn"
                 onClick={() => setTrustExpanded((v) => !v)}
               >
-                <span>{trustExpanded ? '收起审批' : '立即审核'}</span>
+                <span>
+                  {trustExpanded
+                    ? t('market.installed.collapseReview')
+                    : t('market.installed.reviewNow')}
+                </span>
                 {trustExpanded ? (
                   <ChevronUp className="size-3.5" strokeWidth={1.75} />
                 ) : (
@@ -578,7 +586,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             <div className="flex items-center justify-between px-0.5">
               <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
                 <Boxes className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-                <span>Claude / Codex 插件</span>
+                <span>{t('market.installed.tabs.agent_plugins')}</span>
                 <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
                   {agentPlugins.length}
                 </span>
@@ -589,7 +597,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                 className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:underline"
               >
                 <Plus className="size-3" strokeWidth={1.75} />
-                <span>导入完整插件</span>
+                <span>{t('market.installed.importBundlePlugin')}</span>
               </button>
             </div>
           ) : null}
@@ -599,8 +607,12 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               <EmptyState
                 bordered
                 icon={<Boxes className="size-5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />}
-                title={normalizedQuery ? '未找到匹配的 Claude / Codex 插件' : '尚未安装任何 Claude / Codex 插件'}
-                description="可前往顶部「Claude / Codex」市场按整包安装完整插件，或从本机缓存与 Git 仓库导入。"
+                title={
+                  normalizedQuery
+                    ? t('market.installed.emptyAgentFiltered')
+                    : t('market.installed.emptyAgent')
+                }
+                description={t('market.installed.emptyAgentDesc')}
                 action={
                   <Button
                     type="button"
@@ -609,7 +621,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                     onClick={() => onOpenAddWizard({ track: 'verdor_plugin', pluginSubTab: 'scan' })}
                   >
                     <Download className="size-3.5" strokeWidth={1.75} />
-                    <span>导入 Claude / Codex 插件</span>
+                    <span>{t('market.installed.importAgentPlugin')}</span>
                   </Button>
                 }
               />
@@ -629,7 +641,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             <div className="flex items-center justify-between px-0.5">
               <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
                 <Puzzle className="size-3.5 text-primary" strokeWidth={1.75} />
-                <span>Verdor 插件</span>
+                <span>{t('market.installed.tabs.plugins')}</span>
                 <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
                   {verdorPlugins.length}
                 </span>
@@ -640,7 +652,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                 className="inline-flex items-center gap-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:underline"
               >
                 <Plus className="size-3" strokeWidth={1.75} />
-                <span>导入插件</span>
+                <span>{t('market.installed.importPlugin')}</span>
               </button>
             </div>
           ) : null}
@@ -654,22 +666,26 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                 className="mt-0.5 size-4 shrink-0 text-[var(--verdor-amber)]"
                 strokeWidth={1.75}
               />
-              <span>当前连接的设备服务版本暂不支持插件治理，升级后即可管理插件与信任审批。</span>
+              <span>{t('market.installed.pluginsUnimplemented')}</span>
             </div>
           ) : !pluginsEnabled ? (
             <div
               role="status"
               className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-[12.5px] text-muted-foreground"
             >
-              当前设备已关闭插件加载功能，如需使用请在设备配置中启用插件宿主。
+              {t('market.installed.pluginsDisabledHost')}
             </div>
           ) : verdorPlugins.length === 0 ? (
             activeTab === 'plugins' ? (
               <EmptyState
                 bordered
                 icon={<Puzzle className="size-5 text-primary" strokeWidth={1.75} />}
-                title={normalizedQuery ? '未找到匹配的 Verdor 插件' : '尚未安装任何 Verdor 插件'}
-                description="可在顶部「Verdor 插件」市场浏览安装，或从本地/Git 导入。"
+                title={
+                  normalizedQuery
+                    ? t('market.installed.emptyVerdorFiltered')
+                    : t('market.installed.emptyVerdor')
+                }
+                description={t('market.installed.emptyVerdorDesc')}
               />
             ) : null
           ) : (
@@ -687,7 +703,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             <div className="flex items-center justify-between px-0.5">
               <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
                 <Plug className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-                <span>MCP 服务</span>
+                <span>{t('market.installed.tabs.mcp')}</span>
                 <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
                   {filteredMcpServers.length}
                 </span>
@@ -698,7 +714,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                 className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:underline"
               >
                 <Plus className="size-3" strokeWidth={1.75} />
-                <span>接入 MCP</span>
+                <span>{t('market.installed.connectMcp')}</span>
               </button>
             </div>
           ) : null}
@@ -708,8 +724,8 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               <EmptyState
                 bordered
                 icon={<Plug className="size-5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />}
-                title="当前设备服务暂不支持 MCP 服务管理"
-                description="升级设备服务后即可查看实时连接状态、管理自定义服务与重载工具清单。"
+                title={t('market.installed.mcpUnsupportedTitle')}
+                description={t('market.installed.mcpUnsupportedDesc')}
               />
             ) : null
           ) : mcpError ? (
@@ -718,24 +734,28 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 px-4 py-3 text-[12.5px] text-foreground"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-destructive">暂时无法获取 MCP 服务列表</span>
+                <span className="font-medium text-destructive">{t('market.installed.mcpLoadError')}</span>
                 <Button type="button" variant="outline" size="sm" onClick={() => void loadMcpServers()}>
-                  重试
+                  {t('market.discover.retry')}
                 </Button>
               </div>
             </div>
           ) : mcpLoading && mcpServers.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-10 text-[13px] text-muted-foreground">
               <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
-              <span>正在检查 MCP 服务状态…</span>
+              <span>{t('market.installed.mcpLoading')}</span>
             </div>
           ) : filteredMcpServers.length === 0 ? (
             activeTab === 'mcp' ? (
               <EmptyState
                 bordered
                 icon={<Plug className="size-5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />}
-                title={normalizedQuery ? '未找到匹配的 MCP 服务' : '尚未接入任何 MCP 工具服务'}
-                description="可粘贴标准 mcpServers JSON 一键填充接入。"
+                title={
+                  normalizedQuery
+                    ? t('market.installed.emptyMcpFiltered')
+                    : t('market.installed.emptyMcp')
+                }
+                description={t('market.installed.emptyMcpDesc')}
                 action={
                   <Button
                     type="button"
@@ -744,7 +764,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                     onClick={() => onOpenAddWizard({ track: 'agent_capability', agentSubTab: 'mcp' })}
                   >
                     <Plus className="size-3.5" strokeWidth={1.75} />
-                    <span>接入 MCP 服务</span>
+                    <span>{t('market.installed.connectMcpBtn')}</span>
                   </Button>
                 }
               />
@@ -787,7 +807,9 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                         </span>
                         {isPluginManaged ? (
                           <span className="text-[11px] text-primary">
-                            随插件「{server.sourcePluginId || '扩展'}」托管
+                            {t('market.installed.managedByPlugin', {
+                              name: server.sourcePluginId || t('market.installed.extensionFallback'),
+                            })}
                           </span>
                         ) : null}
                       </div>
@@ -795,7 +817,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                       <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-muted-foreground">
                         <span className="inline-flex items-center gap-1 tabular">
                           <Wrench className="size-3" strokeWidth={1.75} />
-                          <span>{server.toolCount} 个可用工具</span>
+                          <span>{t('market.installed.availableToolsCount', { count: server.toolCount })}</span>
                         </span>
                         {server.lastError ? (
                           <span className="truncate text-destructive">
@@ -821,14 +843,18 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                           className={cn('size-3.5', isReconnecting && 'animate-spin')}
                           strokeWidth={1.75}
                         />
-                        <span>{isReconnecting ? '重连中' : '重连'}</span>
+                        <span>
+                          {isReconnecting
+                            ? t('market.installed.reconnecting')
+                            : t('market.installed.reconnect')}
+                        </span>
                       </Button>
 
                       {!isPluginManaged ? (
                         <SettingsSwitch
                           checked={server.enabled}
                           disabled={togglingMcpName === server.name}
-                          ariaLabel={`启停 MCP 服务 ${server.name}`}
+                          ariaLabel={t('market.installed.toggleMcpAria', { name: server.name })}
                           onCheckedChange={(checked) => void handleToggleMcp(server, checked)}
                         />
                       ) : null}
@@ -848,7 +874,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             <div className="flex items-center justify-between px-0.5">
               <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
                 <BookOpen className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-                <span>独立技能</span>
+                <span>{t('market.installed.tabs.skills')}</span>
                 <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
                   {standaloneSkills.length}
                 </span>
@@ -859,7 +885,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                 className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:underline"
               >
                 <Plus className="size-3" strokeWidth={1.75} />
-                <span>导入独立技能</span>
+                <span>{t('market.installed.importStandaloneSkill')}</span>
               </button>
             </div>
           ) : null}
@@ -870,29 +896,33 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 px-4 py-3 text-[12.5px] text-foreground"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-destructive">暂时无法读取技能清单</span>
+                <span className="font-medium text-destructive">{t('market.installed.skillsLoadError')}</span>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => void loadSkills(workspaceRoot)}
                 >
-                  重试
+                  {t('market.discover.retry')}
                 </Button>
               </div>
             </div>
           ) : skillsLoading && skills.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-10 text-[13px] text-muted-foreground">
               <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
-              <span>正在扫描托管技能…</span>
+              <span>{t('market.installed.skillsLoading')}</span>
             </div>
           ) : standaloneSkills.length === 0 && bundledPluginSkills.length === 0 ? (
             activeTab === 'skills' ? (
               <EmptyState
                 bordered
                 icon={<BookOpen className="size-5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />}
-                title={normalizedQuery ? '未找到匹配的独立技能' : '当前尚未配置独立技能'}
-                description="独立技能存放于全局或工作区目录；若你需要整套技能与命令，推荐直接从「Claude / Codex」市场安装完整插件。"
+                title={
+                  normalizedQuery
+                    ? t('market.installed.emptySkillsFiltered')
+                    : t('market.installed.emptySkills')
+                }
+                description={t('market.installed.emptySkillsDesc')}
                 action={
                   <Button
                     type="button"
@@ -902,7 +932,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                     }
                   >
                     <Plus className="size-3.5" strokeWidth={1.75} />
-                    <span>导入独立技能</span>
+                    <span>{t('market.installed.importStandaloneSkill')}</span>
                   </Button>
                 }
               />
@@ -913,7 +943,9 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                 <div key={group.id} className="space-y-2">
                   <div className="flex items-center justify-between px-0.5 text-[11.5px] font-medium text-muted-foreground">
                     <span>{group.label}</span>
-                    <span className="tabular font-mono text-[11px]">{group.items.length} 项</span>
+                    <span className="tabular font-mono text-[11px]">
+                      {t('market.installed.itemCount', { count: group.items.length })}
+                    </span>
                   </div>
                   <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
                     {group.items.map((skill: SkillInfo__Output) => {
@@ -947,7 +979,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                                 strokeWidth={1.75}
                               />
                               <span className="truncate text-[13.5px] font-medium text-foreground">
-                                {skill.name || '未命名技能'}
+                                {skill.name || t('market.installed.unnamedSkill')}
                               </span>
                               <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
                                 {formatSkillScopeLabel(skill)}
@@ -978,10 +1010,16 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                     className="flex w-full items-center justify-between gap-2 text-left text-[12px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
                   >
                     <span>
-                      另有 <strong className="font-semibold text-foreground">{bundledPluginSkills.length}</strong> 项技能由已安装完整插件自带托管（点开对应插件即可统一管理）
+                      {t('market.installed.bundledSkillsLead')}{' '}
+                      <strong className="font-semibold text-foreground">{bundledPluginSkills.length}</strong>{' '}
+                      {t('market.installed.bundledSkillsTail')}
                     </span>
                     <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-primary">
-                      <span>{pluginSkillsExpanded ? '收起' : '展开查看'}</span>
+                      <span>
+                        {pluginSkillsExpanded
+                          ? t('market.installed.collapse')
+                          : t('market.installed.expandToView')}
+                      </span>
                       {pluginSkillsExpanded ? (
                         <ChevronUp className="size-3.5" strokeWidth={1.75} />
                       ) : (
@@ -1032,7 +1070,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                                 onSelect({ kind: 'plugin', pluginId: skill.sourcePluginId })
                               }
                             >
-                              查看所属插件
+                              {t('market.installed.viewOwnerPlugin')}
                             </Button>
                           ) : null}
                         </div>
@@ -1054,12 +1092,12 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
         <EmptyState
           bordered
           icon={<Puzzle className="size-5 text-primary" strokeWidth={1.75} />}
-          title="当前设备尚未安装任何插件或扩展"
-          description="可前往「Verdor 插件」或「Claude / Codex」市场整包安装插件，或点击下方直接导入。"
+          title={t('market.installed.emptyAllTitle')}
+          description={t('market.installed.emptyAllDesc')}
           action={
             <Button type="button" size="sm" onClick={() => onOpenAddWizard()}>
               <Plus className="size-3.5" strokeWidth={1.75} />
-              <span>添加 / 导入扩展</span>
+              <span>{t('market.installed.addOrImportExtension')}</span>
             </Button>
           }
         />

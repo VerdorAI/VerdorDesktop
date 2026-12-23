@@ -19,6 +19,7 @@ import type {
 } from '@shared/types/computer';
 import { Button } from '@/components/ui/button';
 import { DockedRimBody, DockedRimRow } from '@/components/ui/docked-rim';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -105,6 +106,7 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
   onConfirmHandback,
   onDismissHandback,
 }) => {
+  const { t } = useAppTranslation('composer');
   const [nowMs, setNowMs] = React.useState(() => Date.now());
 
   React.useEffect(() => {
@@ -126,19 +128,21 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
       : pendingConfirm.appName;
     const previewUrl = resolveSafePreviewImageUrl(pendingConfirm.previewImageDataUrl);
     const confirmHeading = isAppAuth
-      ? '首次授权操作软件'
+      ? t('computerRim.confirmHeadingAppAuth')
       : pendingConfirm.actionKind === 'send_image'
-        ? '确认发送窗口画面'
-        : '确认窗口操作';
+        ? t('computerRim.confirmHeadingSendImage')
+        : t('computerRim.confirmHeadingAction');
     const detailLine = isAppAuth
-      ? pendingConfirm.actionLabel || '允许幽篁首次读取并操作此软件'
+      ? pendingConfirm.actionLabel || t('computerRim.appAuthDefaultDetail')
       : [pendingConfirm.controlLabel, pendingConfirm.actionLabel]
           .filter(Boolean)
           .join(' · ');
     const footerHint = isAppAuth
-      ? '授权后将记住此软件，后续免重复确认，随时可在设置中撤销'
-      : '每次操作均需本机确认，仅本次生效';
-    const approveButtonLabel = isAppAuth ? '允许此软件' : '仅这一次';
+      ? t('computerRim.footerHintAppAuth')
+      : t('computerRim.footerHintOnce');
+    const approveButtonLabel = isAppAuth
+      ? t('computerRim.approveAppAuth')
+      : t('computerRim.approveOnce');
 
     return (
       <div
@@ -170,7 +174,7 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
                   onClick={() => void onTakeover(pendingConfirm.leaseId)}
                 >
                   <Hand className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                  <span>接管</span>
+                  <span>{t('computerRim.actionTakeover')}</span>
                 </Button>
                 <Button
                   type="button"
@@ -182,7 +186,7 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
                   onClick={() => void onStop(pendingConfirm.leaseId)}
                 >
                   <Square className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                  <span>停止</span>
+                  <span>{t('computerRim.actionStop')}</span>
                 </Button>
               </div>
             ) : null}
@@ -205,7 +209,7 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
             <img
               data-slot="computer-confirm-preview"
               src={previewUrl}
-              alt="待发送的单帧窗口画面预览"
+              alt={t('computerRim.previewAlt')}
               className="max-h-[140px] w-full rounded-md border border-border/70 bg-muted/50 object-contain"
             />
           ) : null}
@@ -224,7 +228,7 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
               onClick={() => void onRespondConfirmation(pendingConfirm.confirmId, 'deny')}
             >
               <X className="size-3" strokeWidth={1.8} aria-hidden="true" />
-              <span>拒绝</span>
+              <span>{t('computerRim.actionDeny')}</span>
             </Button>
             <Button
               type="button"
@@ -252,10 +256,10 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
       ? `${activeLease.appName} · ${activeLease.windowTitle}`
       : activeLease.appName;
     const statusText = isAwaitingElevation
-      ? 'Windows 正在请求管理员权限，请在本机确认或取消后继续'
+      ? t('computerRim.statusAwaitingElevation')
       : isUnknown
-      ? `状态待核对 · 请先查看「${targetName}」`
-      : `正在操作「${targetName}」· 切走焦点不暂停，双击窗口可接管`;
+      ? t('computerRim.statusUnknown', { target: targetName })
+      : t('computerRim.statusActive', { target: targetName });
 
     return (
       <DockedRimRow
@@ -294,7 +298,7 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
               onClick={() => void onTakeover(activeLease.leaseId)}
             >
               <Hand className="size-3" strokeWidth={1.8} aria-hidden="true" />
-              <span>接管</span>
+              <span>{t('computerRim.actionTakeover')}</span>
             </Button>
           ) : null}
           <Button
@@ -307,7 +311,7 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
             onClick={() => void onStop(activeLease.leaseId)}
           >
             <Square className="size-3" strokeWidth={1.8} aria-hidden="true" />
-            <span>停止</span>
+            <span>{t('computerRim.actionStop')}</span>
           </Button>
         </div>
       </DockedRimRow>
@@ -321,8 +325,16 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
       ? `${handbackHint.appName} · ${handbackHint.windowTitle}`
       : handbackHint.appName;
     const statusText = handbackHint.settling
-      ? `正在收尾上一步操作，暂不可交还 ·「${targetName}」· 剩余 ${remainingSeconds}/${HANDBACK_TOTAL_WINDOW_SECONDS} 秒`
-      : `已由你操作「${targetName}」· 完成后可交还并重新读取（剩余 ${remainingSeconds}/${HANDBACK_TOTAL_WINDOW_SECONDS} 秒）`;
+      ? t('computerRim.statusSettling', {
+          target: targetName,
+          remaining: remainingSeconds,
+          total: HANDBACK_TOTAL_WINDOW_SECONDS,
+        })
+      : t('computerRim.statusReady', {
+          target: targetName,
+          remaining: remainingSeconds,
+          total: HANDBACK_TOTAL_WINDOW_SECONDS,
+        });
 
     return (
       <DockedRimRow
@@ -347,7 +359,7 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
             onClick={() => void onConfirmHandback(handbackHint.leaseId)}
           >
             <Play className="size-3" strokeWidth={1.8} aria-hidden="true" />
-            <span>交还并重新读取</span>
+            <span>{t('computerRim.actionConfirmHandback')}</span>
           </Button>
           <Button
             type="button"
@@ -359,7 +371,7 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
             onClick={() => void onDismissHandback(handbackHint.leaseId)}
           >
             <X className="size-3" strokeWidth={1.8} aria-hidden="true" />
-            <span>结束</span>
+            <span>{t('computerRim.actionDismiss')}</span>
           </Button>
         </div>
       </DockedRimRow>

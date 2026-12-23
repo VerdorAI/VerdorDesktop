@@ -10,6 +10,7 @@
 
 import * as React from 'react';
 import { m } from 'motion/react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { EASE_OUT_EXPO, REDUCED_FADE_MAX_MS, TRANSITION_INSTANT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore, type MotionMode } from '@/stores/ui.store';
@@ -30,6 +31,7 @@ export interface MotionMicroDemoProps {
  * `[Renderer]` 动效档位行内物理演示滑轨。
  */
 export const MotionMicroDemo: React.FC<MotionMicroDemoProps> = ({ motionMode, className }) => {
+  const { t } = useAppTranslation('settings');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const [atEnd, setAtEnd] = React.useState(false);
   const [fadeNonce, setFadeNonce] = React.useState(0);
@@ -51,10 +53,10 @@ export const MotionMicroDemo: React.FC<MotionMicroDemoProps> = ({ motionMode, cl
 
   const curveLabel =
     resolvedMotionMode === 'off'
-      ? '即时直切 · 无过渡'
+      ? t('components.microDemo.motion.instant')
       : resolvedMotionMode === 'reduced'
-        ? '精简柔淡'
-        : '标准弹性';
+        ? t('components.microDemo.motion.reduced')
+        : t('components.microDemo.motion.full');
 
   const pillMotion =
     resolvedMotionMode === 'off'
@@ -109,7 +111,7 @@ export const MotionMicroDemo: React.FC<MotionMicroDemoProps> = ({ motionMode, cl
         onClick={handleReplay}
         className="inline-flex h-7 shrink-0 items-center rounded-md border border-border/80 bg-background/80 px-2.5 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-accent/70"
       >
-        试演一次
+        {t('components.microDemo.motion.replay')}
       </button>
     </div>
   );

@@ -5,6 +5,7 @@ import {
   shouldEnterInlineEditOnBodyClick,
 } from '@/components/ui/inline-review-comment-editor';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import type { PendingReviewComment } from '@/stores/workspace.store';
 
@@ -71,6 +72,7 @@ export function SourceReviewDraftDialog({
   onClose,
   className,
 }: SourceReviewDraftDialogProps) {
+  const { t } = useAppTranslation(['rightSide', 'common']);
   const [text, setText] = React.useState(initialComment);
   const [emptyError, setEmptyError] = React.useState(false);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
@@ -142,12 +144,12 @@ export function SourceReviewDraftDialog({
           htmlFor={textareaId}
           className="truncate font-mono text-[length:var(--code-font-size)] font-medium"
         >
-          {isEditMode ? '编辑审阅批注 · ' : ''}
+          {isEditMode ? t('files.reviewDraft.editPrefix') : ''}
           {getBasename(filePath)} · {lineLabel}
         </label>
         <button
           type="button"
-          aria-label="关闭评论"
+          aria-label={t('files.reviewDraft.closeCommentAria')}
           onClick={onClose}
           className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
         >
@@ -171,8 +173,8 @@ export function SourceReviewDraftDialog({
             }}
             placeholder={
               isEditMode
-                ? '修改审阅批注…（⌘/Ctrl + Enter 保存修改）'
-                : '写下审阅意见…（⌘/Ctrl + Enter 加入待发批注）'
+                ? t('files.reviewDraft.editPlaceholder')
+                : t('files.reviewDraft.createPlaceholder')
             }
             className={cn(
               'w-full resize-none rounded-md border bg-background p-2 text-xs text-foreground outline-none select-text',
@@ -185,7 +187,7 @@ export function SourceReviewDraftDialog({
               data-slot="review-comment-empty-error"
               className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-destructive"
             >
-              <span>批注内容不能为空，可继续修改或直接移除</span>
+              <span>{t('common:ui.reviewEditor.emptyError')}</span>
               {onRemoveComment ? (
                 <button
                   type="button"
@@ -193,7 +195,7 @@ export function SourceReviewDraftDialog({
                   onClick={onRemoveComment}
                   className="rounded px-1.5 py-0.5 font-medium text-destructive tx-fast cursor-pointer hover:bg-destructive/10"
                 >
-                  移除此批注
+                  {t('common:ui.reviewEditor.removeThis')}
                 </button>
               ) : null}
             </div>
@@ -201,7 +203,7 @@ export function SourceReviewDraftDialog({
         </>
       ) : (
         <p className="rounded-md border border-border/70 bg-muted/40 px-2.5 py-2 text-[11.5px] text-muted-foreground">
-          外部只读文件支持将所选代码直接引用到对话中讨论。
+          {t('files.reviewDraft.externalReadOnlyNotice')}
         </p>
       )}
 
@@ -214,7 +216,7 @@ export function SourceReviewDraftDialog({
             className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-secondary px-2 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
           >
             <Quote className="size-3" />
-            <span>引用到对话</span>
+            <span>{t('files.reviewDraft.quoteToChat')}</span>
           </button>
         ) : (
           <button
@@ -222,7 +224,7 @@ export function SourceReviewDraftDialog({
             onClick={onClose}
             className="h-7 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
-            取消
+            {t('common:actions.cancel')}
           </button>
         )}
         {canAddPendingReview ? (
@@ -232,7 +234,7 @@ export function SourceReviewDraftDialog({
             disabled={!isEditMode && !text.trim()}
             className="h-7 rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {isEditMode ? '保存修改' : '加入待发批注'}
+            {isEditMode ? t('files.reviewDraft.saveEdit') : t('files.reviewDraft.addPendingReview')}
           </button>
         ) : null}
       </div>
@@ -250,6 +252,7 @@ export function SourceInlineCommentCard({
   onRemove,
   className,
 }: SourceInlineCommentCardProps) {
+  const { t } = useAppTranslation(['rightSide', 'common']);
   const [editing, setEditing] = React.useState(false);
   const lineLabel =
     comment.startLine === comment.endLine
@@ -280,11 +283,13 @@ export function SourceInlineCommentCard({
             className="inline-flex min-w-0 items-center gap-1.5 text-left cursor-pointer"
             onClick={() => onJump?.(comment)}
           >
-            <span className="text-[11.5px] font-semibold text-foreground">审阅批注</span>
+            <span className="text-[11.5px] font-semibold text-foreground">
+              {t('files.reviewDraft.cardTitle')}
+            </span>
             <StatusMicroBadge tone="lapis" className="font-mono tabular">
               {lineLabel}
             </StatusMicroBadge>
-            <StatusMicroBadge tone="primary">待发送</StatusMicroBadge>
+            <StatusMicroBadge tone="primary">{t('files.reviewDraft.pendingBadge')}</StatusMicroBadge>
           </button>
           {!editing ? (
             <div className="flex items-center gap-1">
@@ -292,20 +297,20 @@ export function SourceInlineCommentCard({
                 <button
                   type="button"
                   data-slot="review-comment-edit-btn"
-                  aria-label="编辑批注"
+                  aria-label={t('files.reviewDraft.editAria')}
                   className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                   onClick={() => setEditing(true)}
                 >
-                  编辑
+                  {t('common:actions.edit')}
                 </button>
               ) : null}
               <button
                 type="button"
-                aria-label="删除批注"
+                aria-label={t('files.reviewDraft.deleteAria')}
                 className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
                 onClick={() => onRemove(comment.id)}
               >
-                移除
+                {t('common:actions.remove')}
               </button>
             </div>
           ) : null}
@@ -326,7 +331,7 @@ export function SourceInlineCommentCard({
           />
         ) : (
           <p
-            title={onUpdate ? '点击编辑批注' : undefined}
+            title={onUpdate ? t('files.reviewDraft.clickToEditTitle') : undefined}
             onClick={() => {
               if (onUpdate && shouldEnterInlineEditOnBodyClick()) {
                 setEditing(true);

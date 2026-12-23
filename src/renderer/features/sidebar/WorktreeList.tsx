@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { GitBranch } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { extractProjectName } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -45,6 +46,7 @@ export const WorktreeList: React.FC<WorktreeListProps> = ({
   maxItems = 4,
   className,
 }) => {
+  const { t } = useAppTranslation('nav');
   const worktrees = useWorkspaceStore((s) => s.worktrees);
 
   if (worktrees.length === 0) {
@@ -55,7 +57,11 @@ export const WorktreeList: React.FC<WorktreeListProps> = ({
   const remaining = worktrees.length - visible.length;
 
   return (
-    <div className={cn('space-y-0.5', className)} role="list" aria-label="独立工作目录列表">
+    <div
+      className={cn('space-y-0.5', className)}
+      role="list"
+      aria-label={t('sidebar.worktree.listAria')}
+    >
       {visible.map((wt) => {
         const label = wt.branch || extractProjectName(wt.path);
         return (
@@ -64,7 +70,7 @@ export const WorktreeList: React.FC<WorktreeListProps> = ({
             type="button"
             role="listitem"
             onClick={() => onSelectWorktree?.(wt.path)}
-            title={`${wt.path}${wt.dirty ? ' · 有未提交改动' : ' · 洁净'}`}
+            title={`${wt.path}${wt.dirty ? t('sidebar.worktree.dirtySuffix') : t('sidebar.worktree.cleanSuffix')}`}
             className="flex h-7 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-[12.5px] text-sidebar-foreground tx-fast cursor-pointer hover:bg-sidebar-accent/70 hover:text-foreground"
           >
             <span className="flex min-w-0 items-center gap-1.5">
@@ -73,13 +79,15 @@ export const WorktreeList: React.FC<WorktreeListProps> = ({
             </span>
             <span className="flex shrink-0 items-center gap-1.5">
               {wt.isMain ? (
-                <span className="text-[11px] text-muted-foreground">主目录</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {t('sidebar.worktree.mainDir')}
+                </span>
               ) : null}
               {wt.dirty ? (
                 <span
                   className="size-1.5 rounded-full bg-amber"
-                  title="存在未提交改动"
-                  aria-label="存在未提交改动"
+                  title={t('sidebar.worktree.hasUncommittedChanges')}
+                  aria-label={t('sidebar.worktree.hasUncommittedChanges')}
                 />
               ) : null}
             </span>
@@ -88,7 +96,7 @@ export const WorktreeList: React.FC<WorktreeListProps> = ({
       })}
       {remaining > 0 ? (
         <div className="px-2 py-0.5 text-[11px] text-muted-foreground tabular">
-          还有 {remaining} 个独立工作目录…
+          {t('sidebar.worktree.moreCount', { count: remaining })}
         </div>
       ) : null}
     </div>

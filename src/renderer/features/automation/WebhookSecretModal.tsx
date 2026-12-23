@@ -14,6 +14,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 
 export interface WebhookSecretModalProps {
   readonly open: boolean;
@@ -35,6 +36,7 @@ export const WebhookSecretModal: React.FC<WebhookSecretModalProps> = ({
   isRotation = false,
   onClose,
 }) => {
+  const { t } = useAppTranslation('market');
   const [copiedSecret, setCopiedSecret] = React.useState(false);
   const [copiedPath, setCopiedPath] = React.useState(false);
 
@@ -70,10 +72,16 @@ export const WebhookSecretModal: React.FC<WebhookSecretModalProps> = ({
         <div className="space-y-1.5 pr-7">
           <DialogTitle className="flex items-center gap-2 text-[15.5px] font-medium">
             <KeyRound className="size-4 text-primary" strokeWidth={1.75} aria-hidden="true" />
-            <span>{isRotation ? '外部回调新密钥已生成' : '外部回调密钥已生成'}</span>
+            <span>
+              {isRotation
+                ? t('automation.webhookModal.titleRotated')
+                : t('automation.webhookModal.titleCreated')}
+            </span>
           </DialogTitle>
           <DialogDescription className="text-[12.5px] leading-relaxed text-muted-foreground">
-            计划「{scheduleTitle || '未命名计划'}」的外部回调密钥仅在此展示一次，关闭窗口后将无法再次查看明文。
+            {t('automation.webhookModal.description', {
+              title: scheduleTitle || t('automation.webhookModal.untitledSchedule'),
+            })}
           </DialogDescription>
         </div>
 
@@ -84,13 +92,13 @@ export const WebhookSecretModal: React.FC<WebhookSecretModalProps> = ({
               strokeWidth={1.75}
               aria-hidden="true"
             />
-            <span>
-              请立即妥善保存此密钥。如果遗失，可随时在计划详情页点击「轮换密钥」重新签发。
-            </span>
+            <span>{t('automation.webhookModal.warning')}</span>
           </div>
 
           <div className="space-y-1.5">
-            <div className="text-[12px] font-medium text-muted-foreground">一次性回调密钥</div>
+            <div className="text-[12px] font-medium text-muted-foreground">
+              {t('automation.webhookModal.secretLabel')}
+            </div>
             <div className="flex items-center gap-2 rounded-xl bg-muted/45 px-3 py-2">
               <code
                 data-slot="automation-webhook-secret-value"
@@ -111,14 +119,20 @@ export const WebhookSecretModal: React.FC<WebhookSecretModalProps> = ({
                 ) : (
                   <Copy className="size-3.5" strokeWidth={1.75} />
                 )}
-                <span>{copiedSecret ? '已复制' : '复制'}</span>
+                <span>
+                  {copiedSecret
+                    ? t('automation.webhookModal.copied')
+                    : t('automation.webhookModal.copy')}
+                </span>
               </Button>
             </div>
           </div>
 
           {endpointPath ? (
             <div className="space-y-1.5">
-              <div className="text-[12px] font-medium text-muted-foreground">回调端点路径</div>
+              <div className="text-[12px] font-medium text-muted-foreground">
+                {t('automation.webhookModal.endpointLabel')}
+              </div>
               <div className="flex items-center gap-2 rounded-xl bg-muted/45 px-3 py-2">
                 <code className="min-w-0 flex-1 break-all font-mono text-[12px] text-foreground select-text">
                   {endpointPath}
@@ -135,7 +149,11 @@ export const WebhookSecretModal: React.FC<WebhookSecretModalProps> = ({
                   ) : (
                     <Copy className="size-3.5" strokeWidth={1.75} />
                   )}
-                  <span>{copiedPath ? '已复制' : '复制'}</span>
+                  <span>
+                    {copiedPath
+                      ? t('automation.webhookModal.copied')
+                      : t('automation.webhookModal.copy')}
+                  </span>
                 </Button>
               </div>
             </div>
@@ -150,7 +168,7 @@ export const WebhookSecretModal: React.FC<WebhookSecretModalProps> = ({
             data-slot="automation-secret-done-btn"
             onClick={onClose}
           >
-            我已保存并关闭
+            {t('automation.webhookModal.doneBtn')}
           </Button>
         </div>
       </DialogContent>

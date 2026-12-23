@@ -16,6 +16,7 @@ import { ChevronUp, FolderOpen, Plus, Search, X } from 'lucide-react';
 import { AnimatePresence, animate, m } from 'motion/react';
 import type { RegisteredRepo__Output, WorkspacePreset__Output } from '@shared/types/index';
 import { SessionSkillsPopover } from '@/components/layout/SessionSkillsPopover';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { extractProjectName } from '@/lib/format';
 import {
   EASE_MICRO,
@@ -232,6 +233,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
   onOpenProjectSettings,
   className,
 }) => {
+  const { t } = useAppTranslation('projects');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
@@ -449,12 +451,12 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
       if (isReadOnly) return;
       const missingCount = context.missingCountByWorkspaceId[preset.workspaceId] ?? 0;
       if (missingCount > 0) {
-        pushToast(`「${preset.name}」中有 ${missingCount} 个项目已移出，请前往修复`, 'warning');
+        pushToast(t('welcome.wsMissingToast', { name: preset.name, count: missingCount }), 'warning');
         handleOpenSettings('settings-row-projects-workspaces');
         return;
       }
       if (preset.repoIds.length === 0) {
-        pushToast(`「${preset.name}」尚未添加项目，可先前往配置`);
+        pushToast(t('welcome.wsEmptyToast', { name: preset.name }));
         handleOpenSettings('settings-row-projects-workspaces');
         return;
       }
@@ -465,7 +467,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
       );
       setDraftRepoIds(nextRepoIds);
     },
-    [context.missingCountByWorkspaceId, draftRepoIds, handleOpenSettings, isReadOnly, pushToast, setDraftRepoIds, validPresets],
+    [context.missingCountByWorkspaceId, draftRepoIds, handleOpenSettings, isReadOnly, pushToast, setDraftRepoIds, t, validPresets],
   );
 
   const handleClearSelection = React.useCallback(() => {
@@ -487,20 +489,20 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
       if (created.repoId && !useProjectStore.getState().draftRepoIds.includes(created.repoId)) {
         toggleDraftRepoId(created.repoId);
       }
-      pushToast(`已添加并关联「${created.displayName}」`);
+      pushToast(t('welcome.addedAndLinkedToast', { name: created.displayName }));
     } catch (err) {
-      pushToast(presentError(err).message || '添加项目失败，请在项目库中手动登记', 'warning');
+      pushToast(presentError(err).message || t('welcome.addFailedToast'), 'warning');
     } finally {
       setAddingRepo(false);
     }
-  }, [addingRepo, capabilities.canSelectLocalDir, handleOpenSettings, isReadOnly, pushToast, registerRepo, toggleDraftRepoId]);
+  }, [addingRepo, capabilities.canSelectLocalDir, handleOpenSettings, isReadOnly, pushToast, registerRepo, t, toggleDraftRepoId]);
 
   const skillsNode = (
     <div className={cn(isReadOnly && 'pointer-events-none opacity-55')}>
       <SessionSkillsPopover
         mode="draft"
         align="end"
-        triggerLabel="技能"
+        triggerLabel={t('welcome.skills')}
         triggerVariant="ghost"
       />
     </div>
@@ -513,7 +515,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
       <section
         data-slot="welcome-project-card"
         data-mode="legacy"
-        aria-label="选择项目文件夹"
+        aria-label={t('welcome.legacyAria')}
         className={cn(
           'flex min-h-[42px] w-full items-center justify-between gap-3 rounded-xl border border-border/55 bg-muted/25 px-4 py-2 select-none',
           disabled && 'opacity-70',
@@ -523,7 +525,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
         <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
           <FolderOpen className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
           <span className="truncate text-foreground">
-            {folderName ? `工作区：${folderName}` : '未选择项目文件夹'}
+            {folderName ? t('welcome.legacySelected', { name: folderName }) : t('welcome.legacyUnselected')}
           </span>
           {onChooseLegacyWorkspace ? (
             <button
@@ -532,7 +534,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
               onClick={onChooseLegacyWorkspace}
               className="shrink-0 rounded-md px-2 py-0.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
             >
-              {folderName ? '更换' : '选择'}
+              {folderName ? t('welcome.legacyChange') : t('welcome.legacyChoose')}
             </button>
           ) : null}
         </div>
@@ -547,7 +549,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
       <section
         data-slot="welcome-project-card"
         data-mode="empty-library"
-        aria-label="添加本地项目"
+        aria-label={t('welcome.emptyAria')}
         className={cn(
           'flex min-h-[44px] w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-border/55 bg-muted/25 px-4 py-2.5 select-none',
           isReadOnly && 'opacity-70',
@@ -555,7 +557,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
         )}
       >
         <div className="flex min-w-0 items-center gap-2.5 text-[12.5px] text-muted-foreground">
-          <span className="truncate">添加本地项目文件夹，或直接在下方开始对话</span>
+          <span className="truncate">{t('welcome.emptyHint')}</span>
           <button
             type="button"
             disabled={isReadOnly || addingRepo}
@@ -564,7 +566,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
             className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/80 disabled:pointer-events-none disabled:opacity-45"
           >
             <Plus className="size-3.5" strokeWidth={1.85} />
-            <span>添加项目</span>
+            <span>{t('library.addProject')}</span>
           </button>
         </div>
         {skillsNode}
@@ -595,7 +597,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
     <section
       data-slot="welcome-project-card"
       data-collapsed={collapsed ? 'true' : 'false'}
-      aria-label="工作区与项目快速选择"
+      aria-label={t('welcome.cardAria')}
       className={cn(
         '@container/welcome-card w-full overflow-hidden rounded-xl border border-border/55 bg-muted/25 select-none',
         isReadOnly && (collapsed ? 'opacity-70' : 'opacity-75'),
@@ -632,7 +634,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                       data-slot="welcome-collapsed-kicker"
                       className="inline-flex h-[26px] shrink-0 items-center text-[10.5px] leading-none tracking-[0.05em] text-muted-foreground/75"
                     >
-                      工作区
+                      {t('common.workspace')}
                     </span>
                     {workspacePresets.map((preset) => {
                       const isIncluded = context.includedWorkspaceIds.has(preset.workspaceId);
@@ -685,8 +687,8 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                 ) : (
                   <span className="inline-flex h-[26px] items-center truncate text-[12px] leading-none text-muted-foreground">
                     {draftRepoIds.length > 0
-                      ? `已选 ${draftRepoIds.length} 个项目`
-                      : '未关联项目 · 可直接提问'}
+                      ? t('welcome.selectedProjectsCount', { count: draftRepoIds.length })
+                      : t('welcome.unlinkedHint')}
                   </span>
                 )}
               </div>
@@ -694,17 +696,17 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
               <div className="flex shrink-0 items-center gap-1.5">
                 {draftRepoIds.length > 0 ? (
                   <>
-                    <span className="inline-flex h-[26px] items-center font-mono text-[11px] leading-none text-muted-foreground tabular">
-                      {draftRepoIds.length} 项
+                    <span className="inline-flex h-[26px] shrink-0 items-center whitespace-nowrap font-mono text-[11px] leading-none text-muted-foreground tabular">
+                      {t('welcome.itemCount', { count: draftRepoIds.length })}
                     </span>
                     <button
                       type="button"
                       disabled={isReadOnly}
                       data-slot="welcome-project-clear"
                       onClick={handleClearSelection}
-                      className="inline-flex h-[26px] items-center rounded-md px-1 text-[11.5px] leading-none text-muted-foreground/80 tx-fast cursor-pointer hover:text-foreground disabled:pointer-events-none"
+                      className="inline-flex h-[26px] shrink-0 items-center whitespace-nowrap rounded-md px-1 text-[11.5px] leading-none text-muted-foreground/80 tx-fast cursor-pointer hover:text-foreground disabled:pointer-events-none"
                     >
-                      清空
+                      {t('common.clear')}
                     </button>
                   </>
                 ) : null}
@@ -712,8 +714,8 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                   type="button"
                   disabled={isReadOnly}
                   onClick={handleOpenSearch}
-                  aria-label="展开并筛选项目"
-                  title="展开并筛选项目"
+                  aria-label={t('welcome.expandAndFilterAria')}
+                  title={t('welcome.expandAndFilterAria')}
                   className="flex size-[26px] items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:pointer-events-none"
                 >
                   <Search className="size-3.5" strokeWidth={1.8} />
@@ -723,8 +725,8 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                   type="button"
                   data-slot="welcome-project-collapse-toggle"
                   aria-expanded="false"
-                  aria-label="展开工作区与项目双栏"
-                  title="展开工作区与项目双栏"
+                  aria-label={t('welcome.expandCardAria')}
+                  title={t('welcome.expandCardAria')}
                   onClick={handleToggleCollapse}
                   className="flex size-[26px] items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
                 >
@@ -767,13 +769,13 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
             >
               {showWorkspaceRail ? (
                 <aside
-                  aria-label="虚拟工作区"
+                  aria-label={t('common.workspaces')}
                   data-slot="welcome-workspace-rail"
                   onMouseLeave={() => setHoveredWsId(null)}
                   className="flex min-w-0 shrink-0 flex-col gap-1.5 bg-muted/35 px-[7px] py-3 @[560px]/welcome-card:w-[168px] @[560px]/welcome-card:pr-2 @[560px]/welcome-card:pl-[7px]"
                 >
                   <div className="flex h-[26px] items-center px-[9px] text-[10.5px] tracking-[0.05em] text-muted-foreground/75">
-                    工作区
+                    {t('common.workspace')}
                   </div>
                   <div
                     data-slot="welcome-workspace-list"
@@ -788,14 +790,31 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                         .map((id) => repoById.get(id)?.displayName)
                         .filter(Boolean)
                         .join(' · ');
+                      const membersSuffix = memberNames
+                        ? t('welcome.wsTooltipMembersSuffix', { names: memberNames })
+                        : '';
                       const tooltip =
                         missingCount > 0
-                          ? `${preset.name}：有 ${missingCount} 个项目已移出，点击前往修复`
+                          ? t('welcome.wsTooltipMissing', { name: preset.name, count: missingCount })
                           : isIncluded
-                            ? `${preset.name}（已全选 ${preset.repoIds.length} 项）${memberNames ? `：${memberNames}` : ''}\n点击取消该组项目；支持多选组合多个工作区`
+                            ? t('welcome.wsTooltipIncluded', {
+                                name: preset.name,
+                                total: preset.repoIds.length,
+                                members: membersSuffix,
+                              })
                             : isPartial
-                              ? `${preset.name}（已含 ${matchedCount}/${preset.repoIds.length} 项）${memberNames ? `：${memberNames}` : ''}\n点击补齐剩余 ${preset.repoIds.length - matchedCount} 个项目（支持多选）`
-                              : `${preset.name}（${preset.repoIds.length} 项）${memberNames ? `：${memberNames}` : ''}\n点击加入该组项目（支持多选组合）`;
+                              ? t('welcome.wsTooltipPartial', {
+                                  name: preset.name,
+                                  matched: matchedCount,
+                                  total: preset.repoIds.length,
+                                  members: membersSuffix,
+                                  remaining: preset.repoIds.length - matchedCount,
+                                })
+                              : t('welcome.wsTooltipIdle', {
+                                  name: preset.name,
+                                  total: preset.repoIds.length,
+                                  members: membersSuffix,
+                                });
 
                       return (
                         <button
@@ -868,14 +887,14 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                               setSearchOpen(false);
                             }
                           }}
-                          placeholder="筛选项目…"
-                          aria-label="筛选项目"
+                          placeholder={t('welcome.filterProjectsPlaceholder')}
+                          aria-label={t('welcome.filterProjectsAria')}
                           className="min-w-0 flex-1 bg-transparent text-[11.5px] text-foreground outline-none placeholder:text-muted-foreground/70"
                         />
                         {searchQuery ? (
                           <button
                             type="button"
-                            aria-label="清空筛选"
+                            aria-label={t('welcome.clearFilterAria')}
                             onClick={() => setSearchQuery('')}
                             className="flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
                           >
@@ -886,20 +905,20 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                     ) : (
                       <>
                         <span className="shrink-0 text-[10.5px] tracking-[0.05em] text-muted-foreground/75">
-                          项目
+                          {t('common.project')}
                         </span>
                         {draftRepoIds.length > 0 ? (
                           <>
                             <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground tabular">
                               <span className="whitespace-nowrap">
-                                已选 <strong className="font-medium text-foreground">{draftRepoIds.length}</strong>
+                                {t('welcome.selectedPrefix')}<strong className="font-medium text-foreground">{draftRepoIds.length}</strong>
                               </span>
                               {extraCount > 0 ? (
                                 <span
                                   data-slot="welcome-extra-count"
                                   className="whitespace-nowrap font-mono text-[10.5px] text-lapis"
                                 >
-                                  含 {extraCount} 额外
+                                  {t('welcome.extraCount', { count: extraCount })}
                                 </span>
                               ) : null}
                             </span>
@@ -910,12 +929,12 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                               onClick={handleClearSelection}
                               className="shrink-0 rounded-md px-1 py-0.5 text-[11.5px] text-muted-foreground/80 tx-fast cursor-pointer hover:text-foreground disabled:pointer-events-none"
                             >
-                              清空
+                              {t('common.clear')}
                             </button>
                           </>
                         ) : (
                           <span className="truncate text-[11px] text-muted-foreground/80">
-                            点选或直接提问
+                            {t('welcome.pickOrAsk')}
                           </span>
                         )}
                       </>
@@ -927,8 +946,8 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                       type="button"
                       disabled={isReadOnly}
                       onClick={handleOpenSearch}
-                      aria-label="筛选项目"
-                      title="筛选项目"
+                      aria-label={t('welcome.filterProjectsAria')}
+                      title={t('welcome.filterProjectsAria')}
                       className={cn(
                         'flex size-[26px] items-center justify-center rounded-md tx-fast cursor-pointer disabled:pointer-events-none',
                         searchOpen
@@ -943,8 +962,8 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                       type="button"
                       data-slot="welcome-project-collapse-toggle"
                       aria-expanded="true"
-                      aria-label="收起为单行书签条"
-                      title="收起为单行书签条"
+                      aria-label={t('welcome.collapseCardAria')}
+                      title={t('welcome.collapseCardAria')}
                       onClick={handleToggleCollapse}
                       className="flex size-[26px] items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
                     >
@@ -967,7 +986,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
 
                 {searchQuery.trim() && filteredRepos.length === 0 ? (
                   <div className="py-3 text-[12px] text-muted-foreground">
-                    未找到匹配「{searchQuery.trim()}」的项目
+                    {t('welcome.noMatchingProjects', { query: searchQuery.trim() })}
                   </div>
                 ) : (
                   <div
@@ -981,9 +1000,9 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                       const shortPath = formatShortDisplayPath(repo.originRootPath);
                       const roleHint = selected
                         ? isExtra
-                          ? '额外添加 · 点击移除'
-                          : '工作区成员 · 点击移除'
-                        : '点击加入';
+                          ? t('welcome.roleHintExtra')
+                          : t('welcome.roleHintMember')
+                        : t('welcome.roleHintIdle');
 
                       return (
                         <button
@@ -1033,12 +1052,12 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                         type="button"
                         disabled={isReadOnly || addingRepo}
                         data-slot="welcome-add-repo-btn"
-                        title="登记新的本地项目文件夹"
+                        title={t('welcome.addRepoTitle')}
                         onClick={() => void handleAddProject()}
                         className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-[12px] text-muted-foreground/80 tx-fast cursor-pointer hover:bg-accent/55 hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
                       >
                         <Plus className="-ml-0.5 size-3.5 shrink-0" strokeWidth={1.8} />
-                        <span className="min-w-0 flex-1 truncate">{addingRepo ? '正在打开…' : '添加项目'}</span>
+                        <span className="min-w-0 flex-1 truncate">{addingRepo ? t('welcome.opening') : t('library.addProject')}</span>
                       </button>
                     ) : null}
                   </div>

@@ -10,6 +10,7 @@
  */
 
 import * as React from 'react';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { isGitConflict } from '@/stores/workspace/helpers';
 
@@ -32,44 +33,31 @@ export interface FileGitStatusMeta {
   readonly interactiveClassName: string;
 }
 
+function createFileGitStatusMeta(
+  code: FileGitStatusCode,
+  badgeClassName: string,
+  interactiveClassName: string,
+): FileGitStatusMeta {
+  return {
+    code,
+    get label() {
+      return rendererI18n.t(`rightSide:files.status.${code}`, {
+        lng: getActiveRendererLocale(),
+      });
+    },
+    badgeClassName,
+    interactiveClassName,
+  };
+}
+
 /** 六类文件系统 Git 状态的语义 Token 视觉配置表（严格无外框描边、零硬编码 Hex）。 */
 export const FILE_GIT_STATUS_META: Readonly<Record<FileGitStatusCode, FileGitStatusMeta>> = {
-  M: {
-    code: 'M',
-    label: '已修改',
-    badgeClassName: 'bg-amber/14 text-amber',
-    interactiveClassName: 'hover:bg-amber/24',
-  },
-  A: {
-    code: 'A',
-    label: '已新增',
-    badgeClassName: 'bg-primary/14 text-primary',
-    interactiveClassName: 'hover:bg-primary/24',
-  },
-  U: {
-    code: 'U',
-    label: '已新增',
-    badgeClassName: 'bg-primary/14 text-primary',
-    interactiveClassName: 'hover:bg-primary/24',
-  },
-  D: {
-    code: 'D',
-    label: '已删除',
-    badgeClassName: 'bg-destructive/14 text-destructive',
-    interactiveClassName: 'hover:bg-destructive/24',
-  },
-  R: {
-    code: 'R',
-    label: '已重命名',
-    badgeClassName: 'bg-review/14 text-review',
-    interactiveClassName: 'hover:bg-review/24',
-  },
-  C: {
-    code: 'C',
-    label: '合并冲突',
-    badgeClassName: 'bg-amber/22 text-amber font-semibold',
-    interactiveClassName: 'hover:bg-amber/32',
-  },
+  M: createFileGitStatusMeta('M', 'bg-amber/14 text-amber', 'hover:bg-amber/24'),
+  A: createFileGitStatusMeta('A', 'bg-primary/14 text-primary', 'hover:bg-primary/24'),
+  U: createFileGitStatusMeta('U', 'bg-primary/14 text-primary', 'hover:bg-primary/24'),
+  D: createFileGitStatusMeta('D', 'bg-destructive/14 text-destructive', 'hover:bg-destructive/24'),
+  R: createFileGitStatusMeta('R', 'bg-review/14 text-review', 'hover:bg-review/24'),
+  C: createFileGitStatusMeta('C', 'bg-amber/22 text-amber font-semibold', 'hover:bg-amber/32'),
 };
 
 /**
@@ -138,12 +126,14 @@ export const FileGitStatusBadge: React.FC<FileGitStatusBadgeProps> = ({
   const code = normalizeFileGitStatus(status);
   if (!code) return null;
 
+  const locale = getActiveRendererLocale();
   const meta = FILE_GIT_STATUS_META[code];
+  const label = rendererI18n.t(`rightSide:files.status.${code}`, { lng: locale });
 
   if (onClick) {
-    const title = `查看变更对比（${meta.label}）`;
+    const title = rendererI18n.t('rightSide:files.status.viewDiffTitle', { lng: locale, label });
     const ariaLabel = filePath
-      ? `查看 ${filePath} 变更对比（${meta.label}）`
+      ? rendererI18n.t('rightSide:files.status.viewDiffAria', { lng: locale, path: filePath, label })
       : title;
     return (
       <button

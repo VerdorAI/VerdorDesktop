@@ -19,6 +19,7 @@ import {
   shouldEnterInlineEditOnBodyClick,
 } from '@/components/ui/inline-review-comment-editor';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import type { PendingReviewComment } from '@/stores/workspace.store';
 import { ReviewDraftPopover, type ParagraphReviewDraftTarget } from './ReviewDraftPopover';
@@ -60,6 +61,7 @@ export function ReadonlyParagraphGutter({
   highlightBlock = null,
   highlightQuoteText = null,
 }: ReadonlyParagraphGutterProps) {
+  const { t } = useAppTranslation('rightSide');
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const [draftTarget, setDraftTarget] = React.useState<ParagraphReviewDraftTarget | null>(null);
   const [draftAnchorTop, setDraftAnchorTop] = React.useState<number>(8);
@@ -173,7 +175,7 @@ export function ReadonlyParagraphGutter({
               className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:bg-accent"
             >
               <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
-              <span>评论</span>
+              <span>{t('markdownEditor.comment')}</span>
             </button>
           </div>
         ) : null}
@@ -234,9 +236,9 @@ export function ReadonlyParagraphGutter({
                 <div className="min-w-0 flex-1">
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-semibold text-foreground">审阅批注</span>
+                      <span className="font-semibold text-foreground">{t('markdownEditor.reviewComments')}</span>
                       <StatusMicroBadge tone="lapis" className="font-mono tabular">{label}</StatusMicroBadge>
-                      <StatusMicroBadge tone="primary">待发送</StatusMicroBadge>
+                      <StatusMicroBadge tone="primary">{t('markdownEditor.pendingSend')}</StatusMicroBadge>
                     </div>
                     {!isEditing ? (
                       <div className="flex items-center gap-1">
@@ -244,20 +246,20 @@ export function ReadonlyParagraphGutter({
                           <button
                             type="button"
                             data-slot="review-comment-edit-btn"
-                            aria-label="编辑批注"
+                            aria-label={t('markdownEditor.editCommentAria')}
                             onClick={() => setEditingCommentId(item.id)}
                             className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                           >
-                            编辑
+                            {t('markdownEditor.edit')}
                           </button>
                         ) : null}
                         <button
                           type="button"
-                          aria-label="删除批注"
+                          aria-label={t('markdownEditor.deleteCommentAria')}
                           onClick={() => onRemoveComment(item.id)}
                           className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
                         >
-                          移除
+                          {t('markdownEditor.remove')}
                         </button>
                       </div>
                     ) : null}
@@ -283,7 +285,7 @@ export function ReadonlyParagraphGutter({
                     />
                   ) : (
                     <p
-                      title={onUpdateComment ? '点击编辑批注' : undefined}
+                      title={onUpdateComment ? t('markdownEditor.clickToEditComment') : undefined}
                       onClick={() => {
                         if (onUpdateComment && shouldEnterInlineEditOnBodyClick()) {
                           setEditingCommentId(item.id);

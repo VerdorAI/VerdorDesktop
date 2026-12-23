@@ -1,5 +1,6 @@
 import * as React from "react";
 import { FileTypeColorIcon } from "@/components/icons";
+import { useAppTranslation } from "@/i18n/useAppTranslation";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui.store";
 import {
@@ -86,13 +87,14 @@ export function GitChangesEmptyState({
 }: {
   status: "no-root" | "non-repo" | "loading" | "filtered" | "failed" | "clean";
 }) {
-  const text = {
-    "no-root": "请先选择工作区",
-    "non-repo": "当前目录不是 Git 仓库",
-    loading: "正在读取变更…",
-    filtered: "当前筛选没有匹配文件",
-    failed: "Git 状态不可用",
-    clean: "暂无未提交变更",
-  };
-  return <p className="p-3 text-xs text-muted-foreground">{text[status]}</p>;
+  const { t } = useAppTranslation("rightSide");
+  const keyMap = {
+    "no-root": "git.empty.noRoot",
+    "non-repo": "git.empty.nonRepo",
+    loading: "git.empty.loading",
+    filtered: "git.empty.filtered",
+    failed: "git.empty.failed",
+    clean: "git.empty.clean",
+  } as const;
+  return <p className="p-3 text-xs text-muted-foreground">{t(keyMap[status])}</p>;
 }

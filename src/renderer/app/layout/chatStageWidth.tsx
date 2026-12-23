@@ -12,6 +12,7 @@
 
 import * as React from 'react';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
   MOBILE_BREAKPOINT_PX,
@@ -169,6 +170,7 @@ export const ChatStageResizeHandles: React.FC<ChatStageResizeHandlesProps> = Rea
     desktop: desktopOverride,
     className,
   }) {
+    const { t } = useAppTranslation('nav');
     const detectedDesktop = useDesktopStageResize();
     const desktop = desktopOverride ?? detectedDesktop;
     const {
@@ -296,7 +298,7 @@ export const ChatStageResizeHandles: React.FC<ChatStageResizeHandlesProps> = Rea
         ? { paddingRight: `${columnBoardReservePx + 24}px` }
         : undefined;
 
-    const handleTitle = `左右拖拽调节对话宽度（双击复位默认 ${defaultWidthPx}px）`;
+    const handleTitle = t('app.chatStageWidth.handleTitle', { width: defaultWidthPx });
 
     return (
       <div
@@ -314,7 +316,7 @@ export const ChatStageResizeHandles: React.FC<ChatStageResizeHandlesProps> = Rea
             orientation="vertical"
             active={isDragging && activeEdge === 'left'}
             data-slot="chat-stage-width-handle-left"
-            aria-label="左右拖拽调节对话容器宽度"
+            aria-label={t('app.chatStageWidth.handleAria')}
             aria-valuemin={minWidthPx}
             aria-valuemax={maxWidthPx}
             aria-valuenow={effectiveWidthPx}
@@ -336,7 +338,7 @@ export const ChatStageResizeHandles: React.FC<ChatStageResizeHandlesProps> = Rea
             orientation="vertical"
             active={isDragging && activeEdge === 'right'}
             data-slot="chat-stage-width-handle-right"
-            aria-label="左右拖拽调节对话容器宽度"
+            aria-label={t('app.chatStageWidth.handleAria')}
             aria-valuemin={minWidthPx}
             aria-valuemax={maxWidthPx}
             aria-valuenow={effectiveWidthPx}

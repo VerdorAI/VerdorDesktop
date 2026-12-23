@@ -14,6 +14,7 @@ import {
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { InlineTitleEditor } from '@/components/ui/inline-title-editor';
 import { ProjectMountCapsule } from '@/features/project-library';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { extractProjectName } from '@/lib/format';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
@@ -90,6 +91,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   showWindowControls = true,
   className,
 }) => {
+  const { t } = useAppTranslation('nav');
   const location = useLocation();
   const navigate = useNavigate();
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
@@ -124,24 +126,25 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const parentSessionId = (session?.parentSessionId || '').trim();
   const isSubSession = Boolean(parentSessionId);
 
-  const parentSessionLabel = React.useMemo(() => {
+  const parentSessionTitleRaw = React.useMemo(() => {
     if (!parentSessionId) return '';
     const alias = localSessionAliases[parentSessionId]?.trim();
     if (alias) return alias;
     const parent = sessions.find((s) => s.sessionId === parentSessionId);
-    const title = parent?.title?.trim();
-    return title || '父会话';
+    return parent?.title?.trim() || '';
   }, [localSessionAliases, parentSessionId, sessions]);
+
+  const parentSessionLabel = parentSessionTitleRaw || (parentSessionId ? t('app.titleBar.parentSessionFallback') : '');
 
   const projectLabel = React.useMemo(() => {
     const root = session?.workspaceRoot || draftWorkspaceRoot;
-    return root ? extractProjectName(root) : '幽篁工作区';
-  }, [draftWorkspaceRoot, session?.workspaceRoot]);
+    return root ? extractProjectName(root) : t('app.titleBar.workspaceFallback');
+  }, [draftWorkspaceRoot, session?.workspaceRoot, t]);
 
   const sessionLabel = React.useMemo(() => {
     const alias = session?.sessionId ? localSessionAliases[session.sessionId]?.trim() : '';
-    return alias || session?.title?.trim() || '当前对话';
-  }, [localSessionAliases, session?.sessionId, session?.title]);
+    return alias || session?.title?.trim() || t('app.titleBar.currentSessionFallback');
+  }, [localSessionAliases, session?.sessionId, session?.title, t]);
 
   const canRenameActiveTitle =
     isSessionRoute && canRenameSessionTitle(session, archivingSessionIds);
@@ -232,7 +235,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   }, [isSessionRoute, toggleRight]);
 
   const showRightActions = !isWorkspaceRoute && !isSettingsRoute && !isConnectRoute;
-  const boardLabel = board?.expanded ? '隐藏看板' : '显示看板';
+  const boardLabel = board?.expanded ? t('app.titleBar.hideBoard') : t('app.titleBar.showBoard');
   const rightActionsDisabled = !isSessionRoute;
   const hasCustomWindowControls = showWindowControls && shouldRenderCustomWindowControls();
 
@@ -273,8 +276,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             type="button"
             onClick={onOpenSidebar ?? toggleSidebar}
             className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            aria-label="展开侧边栏"
-            title="展开侧边栏 (⌘\)"
+            aria-label={t('app.titleBar.expandSidebar')}
+            title={t('app.titleBar.expandSidebarWithHint')}
           >
             <PanelLeftOpen className="size-4" strokeWidth={1.75} />
           </button>
@@ -282,11 +285,17 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
         <div className="flex min-w-0 items-center gap-2 overflow-visible">
           {isSettingsRoute ? (
-            <span className="truncate text-[14px] font-medium text-foreground">偏好设置</span>
+            <span className="truncate text-[14px] font-medium text-foreground">
+              {t('app.titleBar.settings')}
+            </span>
           ) : isWorkspaceRoute ? (
-            <span className="truncate text-[14px] font-medium text-foreground">工作区检查器</span>
+            <span className="truncate text-[14px] font-medium text-foreground">
+              {t('app.titleBar.workspaceInspector')}
+            </span>
           ) : isConnectRoute ? (
-            <span className="truncate text-[14px] font-medium text-foreground">节点与连接</span>
+            <span className="truncate text-[14px] font-medium text-foreground">
+              {t('app.titleBar.nodesAndConnections')}
+            </span>
           ) : isSessionRoute ? (
             <>
               {isSubSession ? (
@@ -295,15 +304,15 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   data-slot="return-parent-session-btn"
                   data-parent-session-id={parentSessionId}
                   onClick={handleReturnToParent}
-                  title={`返回父会话：${parentSessionLabel}`}
-                  aria-label={`返回父会话：${parentSessionLabel}`}
+                  title={t('app.titleBar.returnToParentWithTitle', { title: parentSessionLabel })}
+                  aria-label={t('app.titleBar.returnToParentWithTitle', { title: parentSessionLabel })}
                   className="inline-flex h-7 max-w-[210px] shrink-0 items-center gap-1 rounded-full border border-border bg-card/85 px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
                 >
                   <ArrowLeft className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <span className="shrink-0">返回父会话</span>
-                  {parentSessionLabel && parentSessionLabel !== '父会话' ? (
+                  <span className="shrink-0">{t('app.titleBar.returnToParent')}</span>
+                  {parentSessionTitleRaw ? (
                     <span className="truncate font-normal text-muted-foreground">
-                      · {parentSessionLabel}
+                      · {parentSessionTitleRaw}
                     </span>
                   ) : null}
                 </button>
@@ -316,7 +325,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   disabled={savingTitle}
                   autoSize
                   dataSlot="title-bar-session-title-input"
-                  ariaLabel="编辑当前对话标题"
+                  ariaLabel={t('app.titleBar.editActiveTitleAria')}
                   onCommit={handleCommitTitleEdit}
                   onCancel={handleCancelTitleEdit}
                   className="-mx-1.5 min-w-[140px] max-w-[min(420px,100%)] shrink"
@@ -333,8 +342,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                     event.preventDefault();
                     event.stopPropagation();
                   }}
-                  title="点击修改对话标题"
-                  aria-label={`点击修改对话标题：${sessionLabel}`}
+                  title={t('app.titleBar.clickToRenameTitle')}
+                  aria-label={t('app.titleBar.clickToRenameTitleAria', { title: sessionLabel })}
                   className="-mx-1.5 flex min-w-0 max-w-full cursor-text items-center rounded-md px-1.5 py-0.5 text-left tx-fast hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
                   <BlurSwapText
@@ -357,7 +366,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               {session?.projectId ? (
                 <ProjectMountCapsule mode="session" />
               ) : (
-                <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
+                <span className="max-w-[180px] shrink-0 truncate font-mono text-[12px] text-muted-foreground">
                   {projectLabel}
                 </span>
               )}
@@ -369,7 +378,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                 data-slot="title-bar-draft-title"
                 className="truncate text-[14px] font-medium text-foreground tx-fast"
               >
-                {activeBootstrapHeader?.title || '新对话'}
+                {activeBootstrapHeader?.title || t('app.titleBar.newChat')}
               </span>
               {activeBootstrapHeader?.providerName ? (
                 <span
@@ -424,8 +433,12 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                 disabled={rightActionsDisabled}
                 aria-disabled={rightActionsDisabled}
                 onClick={handleOpenFiles}
-                aria-label="打开文件"
-                title={rightActionsDisabled ? '开启对话后可用' : '打开文件'}
+                aria-label={t('app.titleBar.openFile')}
+                title={
+                  rightActionsDisabled
+                    ? t('app.titleBar.availableAfterSession')
+                    : t('app.titleBar.openFile')
+                }
                 className={cn(
                   'flex size-8 items-center justify-center rounded-md text-muted-foreground tx-fast',
                   rightActionsDisabled
@@ -442,13 +455,17 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                 aria-disabled={rightActionsDisabled}
                 onClick={handleToggleRight}
                 aria-pressed={!rightActionsDisabled && rightOpen}
-                aria-label={rightOpen && !rightActionsDisabled ? '收起右侧面板' : '展开右侧面板'}
+                aria-label={
+                  rightOpen && !rightActionsDisabled
+                    ? t('app.titleBar.collapseRightPanel')
+                    : t('app.titleBar.expandRightPanel')
+                }
                 title={
                   rightActionsDisabled
-                    ? '开启对话后可用'
+                    ? t('app.titleBar.availableAfterSession')
                     : rightOpen
-                      ? '收起右侧面板 (⌘.)'
-                      : '展开右侧面板 (⌘.)'
+                      ? t('app.titleBar.collapseRightPanelWithHint')
+                      : t('app.titleBar.expandRightPanelWithHint')
                 }
                 className={cn(
                   'flex size-8 items-center justify-center rounded-md tx-fast',

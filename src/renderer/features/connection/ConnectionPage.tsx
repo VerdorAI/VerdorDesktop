@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { connectionDiagnostic, presentError } from '@/lib/presentError';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, Check, Copy, Info, Unplug } from 'lucide-react';
@@ -59,6 +60,7 @@ interface ConnectionErrorBannerProps {
 
 /** 三段式连接失败反馈：自然语言结果 + 指引提示 + 默认折叠的详情与复制按钮。 */
 function ConnectionErrorBanner({ detail }: ConnectionErrorBannerProps) {
+  const { t } = useAppTranslation('nav');
   const [copyState, setCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle');
 
   const presentation = presentError(detail);
@@ -86,13 +88,17 @@ function ConnectionErrorBanner({ detail }: ConnectionErrorBannerProps) {
       className="space-y-2.5 rounded-lg border border-destructive/35 bg-destructive/8 px-4 py-3 text-[13px] text-foreground"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium text-destructive">无法连接目标设备</span>
+        <span className="font-medium text-destructive">
+          {t('connection.errorBanner.cannotConnectTarget')}
+        </span>
         <span className="text-[12px] text-muted-foreground">
-          {presentation.detail ? presentation.message : '请在下方对应设备卡片中核对配置后重试'}
+          {presentation.detail ? presentation.message : t('connection.errorBanner.checkConfigHint')}
         </span>
       </div>
       <details className="text-[12px] text-muted-foreground">
-        <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
+        <summary className="cursor-pointer select-none hover:text-foreground">
+          {t('connection.errorBanner.viewDetails')}
+        </summary>
         <div className="mt-2 space-y-2 rounded-lg border border-border bg-background/80 p-2.5">
           <pre className="max-h-28 select-all overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
             {diagnostic}
@@ -106,18 +112,18 @@ function ConnectionErrorBanner({ detail }: ConnectionErrorBannerProps) {
               {copyState === 'copied' ? (
                 <>
                   <Check className="size-3 text-primary" strokeWidth={1.75} />
-                  <span>已复制诊断信息</span>
+                  <span>{t('connection.errorBanner.copiedDiagnostics')}</span>
                 </>
               ) : (
                 <>
                   <Copy className="size-3" strokeWidth={1.75} />
-                  <span>复制诊断信息</span>
+                  <span>{t('connection.errorBanner.copyDiagnostics')}</span>
                 </>
               )}
             </button>
             {copyState === 'failed' ? (
               <span className="text-[11px] text-muted-foreground">
-                未能自动复制，请直接选中上方详情手动复制
+                {t('connection.errorBanner.manualCopyHint')}
               </span>
             ) : null}
           </div>
@@ -139,6 +145,7 @@ function ConnectionErrorBanner({ detail }: ConnectionErrorBannerProps) {
  * - 依据 `getPlatformCapabilities` 动态裁剪本机 capability，纯静态 Web 态自动隐藏本机服务入口。
  */
 export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, className }) => {
+  const { t } = useAppTranslation('nav');
   const navigate = useNavigate();
   const connection = useConnectionStore((s) => s.connection);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
@@ -663,7 +670,9 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
         <div className="flex min-w-0 items-center gap-2">
           <VerdorBrandIcon size={18} />
           <span className="truncate text-[13.5px] font-medium text-foreground">
-            {showWelcomeGuide ? '幽篁 · Verdor' : '设备与连接'}
+            {showWelcomeGuide
+              ? t('connection.page.brandTitle')
+              : t('connection.page.devicesAndConnections')}
           </span>
         </div>
 
@@ -672,23 +681,23 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
             <>
               <Button variant="outline" size="sm" onClick={handleReturnToWorkbench}>
                 <ArrowLeft className="size-3.5" strokeWidth={1.75} />
-                返回工作台
+                {t('connection.page.returnWorkbench')}
               </Button>
               <AsyncActionButton
                 variant="ghost"
                 size="sm"
-                loadingText="断开中…"
+                loadingText={t('connection.page.disconnecting')}
                 onClick={async () => {
                   await disconnect();
                 }}
               >
                 <Unplug className="size-3.5" strokeWidth={1.75} />
-                断开
+                {t('connection.page.disconnect')}
               </AsyncActionButton>
             </>
           ) : showWelcomeGuide ? (
             <span className="hidden font-serif text-[12px] tracking-[0.14em] text-muted-foreground sm:inline">
-              纸墨轩 · 日和竹影
+              {t('connection.page.welcomeTagline')}
             </span>
           ) : null}
           <WindowControls size="topbar" withDivider={isConnected || showWelcomeGuide} />
@@ -715,20 +724,20 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
           <section
             id="manual-nodes-section"
             ref={manualNodesRef}
-            aria-label="连接其他设备"
+            aria-label={t('connection.page.connectOtherDevices')}
             className="border-t border-border bg-muted/45 px-6 py-10 sm:px-8"
           >
             <div className="mx-auto w-full max-w-[720px] space-y-4">
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-2 font-serif text-[12px] tracking-[0.12em] text-primary">
                   <span aria-hidden="true" className="h-[1px] w-4 bg-primary/50" />
-                  <span>连接其他设备</span>
+                  <span>{t('connection.page.connectOtherDevices')}</span>
                 </div>
                 <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-foreground">
-                  选择本机服务或连接远端设备
+                  {t('connection.page.chooseLocalOrRemoteHeading')}
                 </h2>
                 <p className="text-[12.5px] leading-relaxed text-muted-foreground">
-                  支持连接本机服务、通过账号使用中继加密连接，或手动配置远端服务器。
+                  {t('connection.page.chooseLocalOrRemoteDesc')}
                 </p>
               </div>
 
@@ -758,11 +767,11 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
               <div className="flex items-center gap-2.5">
                 <VerdorBrandIcon size={24} />
                 <h1 className="text-[20px] font-medium tracking-[-0.015em] text-foreground">
-                  设备与连接
+                  {t('connection.page.devicesAndConnections')}
                 </h1>
               </div>
               <p className="text-[13.5px] text-muted-foreground">
-                选择本机服务或连接远端设备，随时在不同工作环境之间切换。
+                {t('connection.page.headerSubtitle')}
               </p>
             </div>
 
@@ -776,16 +785,20 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
                   <StatusIndicator status="connected" />
                   <div className="min-w-0">
                     <div className="truncate text-[13.5px] font-medium text-foreground">
-                      已连接：{connection.handshake?.hostname || '本机'}
+                      {t('connection.page.connectedPrefix', {
+                        name: connection.handshake?.hostname || t('connection.page.localDefault'),
+                      })}
                     </div>
                     <div className="truncate text-[12px] text-muted-foreground">
                       {connection.transportLabel ||
-                        (connection.mode === 'remote' ? '远端设备' : '本机服务')}
+                        (connection.mode === 'remote'
+                          ? t('connection.page.remoteDevice')
+                          : t('connection.page.localService'))}
                     </div>
                   </div>
                 </div>
                 <Button variant="secondary" size="sm" onClick={handleReturnToWorkbench}>
-                  进入工作台
+                  {t('connection.page.enterWorkbench')}
                 </Button>
               </div>
             ) : null}
@@ -798,7 +811,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
                 className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/60 px-4 py-3 text-[13px] leading-relaxed text-muted-foreground"
               >
                 <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                <span>网页端暂不支持直接启动本机服务，请连接远端设备或使用桌面端应用。</span>
+                <span>{t('connection.page.webRuntimeNotice')}</span>
               </div>
             ) : null}
 

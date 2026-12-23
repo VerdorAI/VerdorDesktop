@@ -3,7 +3,10 @@
  */
 
 import React from 'react';
+import { I18nextProvider } from 'react-i18next';
 import { RouterProvider } from '@tanstack/react-router';
+import { rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { QuitGuardHud } from '@/components/common/QuitGuardHud';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/app/ErrorBoundary';
@@ -41,18 +44,20 @@ import { useUiStore } from '@/stores/ui.store';
  * 首跳同步跳转至对应节点工作台或活跃会话。
  */
 export const App: React.FC = () => (
-  <ErrorBoundary>
-    <TooltipProvider>
-      <Providers>
-        <RootAmbientCanvasProvider>
-          <AppRouterHost />
-        </RootAmbientCanvasProvider>
-        <DeepLinkCoordinator router={appRouter} />
-        <NotificationsCoordinator router={appRouter} />
-        <QuitGuardHud />
-      </Providers>
-    </TooltipProvider>
-  </ErrorBoundary>
+  <I18nextProvider i18n={rendererI18n}>
+    <ErrorBoundary>
+      <TooltipProvider>
+        <Providers>
+          <RootAmbientCanvasProvider>
+            <AppRouterHost />
+          </RootAmbientCanvasProvider>
+          <DeepLinkCoordinator router={appRouter} />
+          <NotificationsCoordinator router={appRouter} />
+          <QuitGuardHud />
+        </Providers>
+      </TooltipProvider>
+    </ErrorBoundary>
+  </I18nextProvider>
 );
 
 export default App;
@@ -63,13 +68,14 @@ export default App;
 
 // 懒加载路由分片下载期间展示的无障碍状态提示占位。
 function RouteSuspenseFallback() {
+  const { t } = useAppTranslation('nav');
   return (
     <div
       role="status"
       aria-live="polite"
       className="flex h-full min-h-[200px] w-full items-center justify-center bg-background text-[13px] text-muted-foreground"
     >
-      正在载入视图…
+      {t('app.routeLoading')}
     </div>
   );
 }

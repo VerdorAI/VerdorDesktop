@@ -28,6 +28,7 @@ import type {
   NotificationRuntimeStatus,
 } from '@shared/types/notifications';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
@@ -49,75 +50,59 @@ export interface NotificationsSectionProps {
   readonly focusRowId?: string | null;
 }
 
-interface CategoryItemMeta {
+interface CategoryRowBlueprint {
   readonly key: NotificationCategoryKey;
   readonly rowId: string;
   readonly dataSlot: string;
-  readonly title: string;
-  readonly description: string;
 }
 
-const NOTIFICATION_CATEGORY_ROWS: readonly CategoryItemMeta[] = Object.freeze([
+const NOTIFICATION_CATEGORY_BLUEPRINTS: readonly CategoryRowBlueprint[] = Object.freeze([
   {
     key: 'approvalPending',
     rowId: 'settings-row-notifications-approval',
     dataSlot: 'settings-notifications-category-approval',
-    title: '需要确认的操作',
-    description: '智能体申请执行操作或需要你补充信息时立即提醒',
   },
   {
     key: 'turnCompleted',
     rowId: 'settings-row-notifications-completed',
     dataSlot: 'settings-notifications-category-completed',
-    title: '对话完成',
-    description: '后台对话生成完整回复后提醒',
   },
   {
     key: 'turnFailed',
     rowId: 'settings-row-notifications-failed',
     dataSlot: 'settings-notifications-category-failed',
-    title: '对话执行出错',
-    description: '对话运行中断或出现异常时提醒',
   },
   {
     key: 'backgroundTask',
     rowId: 'settings-row-notifications-task',
     dataSlot: 'settings-notifications-category-task',
-    title: '后台任务结束',
-    description: '耗时较长的后台命令执行完成或失败时提醒',
   },
   {
     key: 'automation',
     rowId: 'settings-row-notifications-automation',
     dataSlot: 'settings-notifications-category-automation',
-    title: '定时任务结果',
-    description: '自动化计划运行完成或失败时提醒',
   },
   {
     key: 'quotaThreshold',
     rowId: 'settings-row-notifications-quota',
     dataSlot: 'settings-notifications-category-quota',
-    title: '额度接近上限',
-    description: '已登录智能体的剩余额度达到预警阈值时提醒',
   },
   {
     key: 'appUpdate',
     rowId: 'settings-row-notifications-update',
     dataSlot: 'settings-notifications-category-update',
-    title: '应用与服务更新',
-    description: '检测到新版本可用时提醒',
   },
 ]);
 
-function formatMuteUntilClock(unixMs: number): string {
+function formatMuteUntilClock(unixMs: number, locale: string, fallback: string): string {
   try {
-    return new Date(unixMs).toLocaleTimeString('zh-CN', {
+    return new Date(unixMs).toLocaleTimeString(locale, {
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
     });
   } catch {
-    return '稍后';
+    return fallback;
   }
 }
 
@@ -129,6 +114,7 @@ function formatMuteUntilClock(unixMs: number): string {
  * `[Renderer]` 设置大卡片「通知」独立分区。
  */
 export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focusRowId }) => {
+  const { t, locale } = useAppTranslation('settings');
   const notifications = useUiStore((s) => s.notifications);
   const updateNotificationPreferences = useUiStore((s) => s.updateNotificationPreferences);
   const pushToast = useUiStore((s) => s.pushToast);
@@ -227,24 +213,24 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
       if (result.ok) {
         setTestFeedback(
           result.deliveredVia === 'notch'
-            ? '已在屏幕顶部展示灵动岛预览提醒'
-            : '已发送测试通知，请留意系统横幅提示',
+            ? t('sections.notifications.feedback.notchDelivered')
+            : t('sections.notifications.feedback.systemDelivered'),
         );
       } else {
-        const reason = result.reason || '当前未能发送测试通知，请检查系统通知权限';
+        const reason = result.reason || t('sections.notifications.feedback.sendFailedDefault');
         setTestFeedback(reason);
         pushToast(reason, 'warning');
       }
       const nextSnap = await bridge.getStatus().catch(() => null);
       if (nextSnap) setRuntimeStatus(nextSnap);
     } catch {
-      const reason = '未能发送测试通知，请稍后重试';
+      const reason = t('sections.notifications.feedback.sendError');
       setTestFeedback(reason);
       pushToast(reason, 'warning');
     } finally {
       setTesting(false);
     }
-  }, [pushToast, testing]);
+  }, [pushToast, t, testing]);
 
   const handleRequestWebPermission = React.useCallback(async () => {
     const bridge = getVerdorClient().notifications;
@@ -254,12 +240,12 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
       const next = await bridge.requestWebPermission();
       setRuntimeStatus(next);
       if (next.webPermission === 'granted') {
-        pushToast('已开启浏览器通知权限', 'info');
+        pushToast(t('sections.notifications.feedback.webPermissionGranted'), 'info');
       }
     } finally {
       setRequestingWebPerm(false);
     }
-  }, [pushToast, requestingWebPerm]);
+  }, [pushToast, requestingWebPerm, t]);
 
   const handleResumeMute = React.useCallback(async () => {
     const bridge = getVerdorClient().notifications;
@@ -277,14 +263,16 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
   }, []);
 
   const testButtonLabel =
-    isMacDesktop && notifications.macosStyle === 'notch' ? '预览灵动岛提醒' : '发送测试通知';
+    isMacDesktop && notifications.macosStyle === 'notch'
+      ? t('sections.notifications.previewNotchButton')
+      : t('sections.notifications.sendTestButton');
   const failureBannerMessage =
     runtimeStatus.lastSystemFailureReason || runtimeStatus.lastNotchFailureReason;
 
   return (
     <div
       data-slot="settings-notifications-section"
-      aria-label="通知"
+      aria-label={t('sections.notifications.ariaLabel')}
       className="flex flex-col gap-6"
     >
       {/* 临时暂停勿扰提示条 */}
@@ -300,7 +288,13 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
               aria-hidden="true"
             />
             <span>
-              已临时暂停通知提醒至 {formatMuteUntilClock(runtimeStatus.mutedUntilUnixMs)}
+              {t('sections.notifications.mutedBanner', {
+                time: formatMuteUntilClock(
+                  runtimeStatus.mutedUntilUnixMs,
+                  locale,
+                  t('sections.notifications.muteUntilFallback'),
+                ),
+              })}
             </span>
           </div>
           <button
@@ -309,7 +303,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
             onClick={handleResumeMute}
             className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
           >
-            立即恢复
+            {t('sections.notifications.resumeMute')}
           </button>
         </div>
       ) : null}
@@ -328,10 +322,10 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
             />
             <div className="min-w-0 text-[12.5px] leading-5 text-muted-foreground">
               {runtimeStatus.webPermission === 'denied'
-                ? '浏览器已关闭当前站点的通知权限。如需接收后台对话完成或待确认提醒，请在地址栏站点设置中重新允许通知。'
+                ? t('sections.notifications.webPermissionDenied')
                 : runtimeStatus.webPermission === 'unsupported'
-                  ? '当前浏览器环境暂不支持网页系统通知。'
-                  : '授予浏览器通知权限后，切换至其他标签页时也能及时收到对话完成与待确认操作提醒。'}
+                  ? t('sections.notifications.webPermissionUnsupported')
+                  : t('sections.notifications.webPermissionDefault')}
             </div>
           </div>
           {runtimeStatus.webPermission === 'default' ? (
@@ -342,7 +336,9 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
               onClick={handleRequestWebPermission}
               className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {requestingWebPerm ? '等待授权…' : '开启浏览器通知'}
+              {requestingWebPerm
+                ? t('sections.notifications.requestingWebPermission')
+                : t('sections.notifications.enableWebNotifications')}
             </button>
           ) : null}
         </div>
@@ -371,7 +367,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
               onClick={handleOpenOsSettings}
               className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
             >
-              <span>打开系统通知设置</span>
+              <span>{t('sections.notifications.openOsSettings')}</span>
               <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
             </button>
           ) : null}
@@ -380,8 +376,8 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
 
       {/* Section 1：通知总控与即时测试 */}
       <SettingsGroupCard
-        title="通知总控"
-        description="开启后，幽篁会在需要你确认操作或后台任务完成时主动提醒你"
+        title={t('sections.notifications.masterTitle')}
+        description={t('sections.notifications.masterDescription')}
         headerRight={
           <div className="flex items-center gap-2">
             {canOpenOsSettings && !failureBannerMessage ? (
@@ -389,9 +385,9 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
                 type="button"
                 data-slot="settings-notifications-os-settings-link"
                 onClick={handleOpenOsSettings}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-[12px] font-medium text-muted-foreground tx-fast cursor-pointer hover:border-input hover:text-foreground"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-[12px] font-medium text-muted-foreground tx-fast cursor-pointer hover:border-input hover:text-foreground"
               >
-                <span>系统通知设置</span>
+                <span>{t('sections.notifications.osSettingsLink')}</span>
                 <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
               </button>
             ) : null}
@@ -400,10 +396,10 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
               data-slot="settings-notifications-send-test"
               disabled={!notifications.enabled || testing}
               onClick={() => void handleSendTest()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:bg-accent/60 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:bg-accent/60 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Send className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
-              <span>{testing ? '正在发送…' : testButtonLabel}</span>
+              <span>{testing ? t('sections.notifications.sendingTest') : testButtonLabel}</span>
             </button>
           </div>
         }
@@ -413,13 +409,13 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
           rowId="settings-row-notifications-enabled"
           focused={focusRowId === 'settings-row-notifications-enabled'}
           dataSlot="settings-notifications-enabled-row"
-          title="开启通知"
-          description="关闭后不再发送系统通知或顶部提醒，界面内的未读圆点不受影响"
+          title={t('sections.notifications.enableTitle')}
+          description={t('sections.notifications.enableDescription')}
         >
           <SettingsSwitch
             checked={notifications.enabled}
             onCheckedChange={handleToggleEnabled}
-            ariaLabel="开启通知"
+            ariaLabel={t('sections.notifications.enableTitle')}
             dataSlot="settings-notifications-enabled-switch"
           />
         </SettingsRow>
@@ -451,10 +447,10 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
           >
             <div>
               <h2 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
-                提醒方式
+                {t('sections.notifications.styleSectionTitle')}
               </h2>
               <p className="mt-1 text-[12.5px] leading-5 text-muted-foreground">
-                选择在 macOS 通知中心接收提醒，或在屏幕顶部刘海区域以轻盈灵动岛展示
+                {t('sections.notifications.styleSectionDescription')}
               </p>
             </div>
 
@@ -470,14 +466,14 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
                 data-slot="settings-notifications-notch-unavailable-hint"
                 className="text-[12px] leading-5 text-muted-foreground"
               >
-                当前安装包未检测到顶部灵动岛组件，提醒将自动通过系统通知发送。
+                {t('sections.notifications.notchUnavailableHint')}
               </p>
             ) : notifications.macosStyle === 'notch' && !runtimeStatus.hasPhysicalNotch ? (
               <p
                 data-slot="settings-notifications-virtual-notch-hint"
                 className="text-[12px] leading-5 text-muted-foreground"
               >
-                当前显示器无物理刘海，灵动岛将居中吸附在屏幕顶部菜单栏位置，直接展示简洁的运行状态文字。
+                {t('sections.notifications.virtualNotchHint')}
               </p>
             ) : null}
 
@@ -491,8 +487,8 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
                     rowId="settings-row-notifications-notch-live"
                     focused={focusRowId === 'settings-row-notifications-notch-live'}
                     dataSlot="settings-notifications-notch-live-row"
-                    title="在刘海显示后台进行中任务"
-                    description="有智能体或后台任务运行时，在屏幕顶部显示精简状态，鼠标悬停可展开查看"
+                    title={t('sections.notifications.notchLiveTitle')}
+                    description={t('sections.notifications.notchLiveDescription')}
                   >
                     <SettingsSwitch
                       checked={notifications.notch.showLiveActivity}
@@ -502,7 +498,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
                           notch: { showLiveActivity: checked },
                         })
                       }
-                      ariaLabel="在刘海显示后台进行中任务"
+                      ariaLabel={t('sections.notifications.notchLiveTitle')}
                       dataSlot="settings-notifications-notch-live-switch"
                     />
                   </SettingsRow>
@@ -512,8 +508,8 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
                       rowId="settings-row-notifications-notch-avoid-sides"
                       focused={focusRowId === 'settings-row-notifications-notch-avoid-sides'}
                       dataSlot="settings-notifications-notch-avoid-sides-row"
-                      title="不占用菜单栏两侧空间"
-                      description="收起态宽度严格锁定在物理刘海内，从刘海正下方轻垂展示，绝不遮挡右侧托盘图标"
+                      title={t('sections.notifications.notchAvoidSidesTitle')}
+                      description={t('sections.notifications.notchAvoidSidesDescription')}
                     >
                       <SettingsSwitch
                         checked={notifications.notch.avoidMenuBarSides}
@@ -523,7 +519,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
                             notch: { avoidMenuBarSides: checked },
                           })
                         }
-                        ariaLabel="不占用菜单栏两侧空间"
+                        ariaLabel={t('sections.notifications.notchAvoidSidesTitle')}
                         dataSlot="settings-notifications-notch-avoid-sides-switch"
                       />
                     </SettingsRow>
@@ -533,8 +529,8 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
                     rowId="settings-row-notifications-notch-fullscreen"
                     focused={focusRowId === 'settings-row-notifications-notch-fullscreen'}
                     dataSlot="settings-notifications-notch-fullscreen-row"
-                    title="全屏应用时暂停灵动岛"
-                    description="全屏观看视频或演示文稿时自动隐藏顶部灵动岛"
+                    title={t('sections.notifications.notchFullscreenTitle')}
+                    description={t('sections.notifications.notchFullscreenDescription')}
                   >
                     <SettingsSwitch
                       checked={notifications.notch.pauseInFullscreen}
@@ -544,7 +540,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
                           notch: { pauseInFullscreen: checked },
                         })
                       }
-                      ariaLabel="全屏应用时暂停灵动岛"
+                      ariaLabel={t('sections.notifications.notchFullscreenTitle')}
                       dataSlot="settings-notifications-notch-fullscreen-switch"
                     />
                   </SettingsRow>
@@ -553,8 +549,8 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
                     rowId="settings-row-notifications-notch-screenshare"
                     focused={focusRowId === 'settings-row-notifications-notch-screenshare'}
                     dataSlot="settings-notifications-notch-screenshare-row"
-                    title="共享屏幕或录屏时隐藏"
-                    description="在视频会议共享屏幕或录屏时自动隐藏灵动岛内容以保护隐私"
+                    title={t('sections.notifications.notchScreenShareTitle')}
+                    description={t('sections.notifications.notchScreenShareDescription')}
                   >
                     <SettingsSwitch
                       checked={notifications.notch.hideDuringScreenShare}
@@ -564,7 +560,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
                           notch: { hideDuringScreenShare: checked },
                         })
                       }
-                      ariaLabel="共享屏幕或录屏时隐藏"
+                      ariaLabel={t('sections.notifications.notchScreenShareTitle')}
                       dataSlot="settings-notifications-notch-screenshare-switch"
                     />
                   </SettingsRow>
@@ -579,37 +575,41 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
 
       {/* Section 3：提醒内容 */}
       <SettingsGroupCard
-        title="提醒内容"
-        description="按事件类型自由组合需要主动打扰的提醒场景"
+        title={t('sections.notifications.categoriesTitle')}
+        description={t('sections.notifications.categoriesDescription')}
         dataSlot="settings-notifications-categories-card"
         className={cn(!notifications.enabled && 'opacity-55')}
       >
-        {NOTIFICATION_CATEGORY_ROWS.map((item) => (
-          <SettingsRow
-            key={item.key}
-            rowId={item.rowId}
-            focused={focusRowId === item.rowId}
-            dataSlot={item.dataSlot}
-            title={item.title}
-            description={item.description}
-          >
-            <SettingsSwitch
-              checked={notifications.categories[item.key]}
-              disabled={!notifications.enabled}
-              onCheckedChange={(checked) => handleToggleCategory(item.key, checked)}
-              ariaLabel={item.title}
-              dataSlot={`${item.dataSlot}-switch`}
-            />
-          </SettingsRow>
-        ))}
+        {NOTIFICATION_CATEGORY_BLUEPRINTS.map((item) => {
+          const itemTitle = t(`sections.notifications.categories.${item.key}.title`);
+          const itemDescription = t(`sections.notifications.categories.${item.key}.description`);
+          return (
+            <SettingsRow
+              key={item.key}
+              rowId={item.rowId}
+              focused={focusRowId === item.rowId}
+              dataSlot={item.dataSlot}
+              title={itemTitle}
+              description={itemDescription}
+            >
+              <SettingsSwitch
+                checked={notifications.categories[item.key]}
+                disabled={!notifications.enabled}
+                onCheckedChange={(checked) => handleToggleCategory(item.key, checked)}
+                ariaLabel={itemTitle}
+                dataSlot={`${item.dataSlot}-switch`}
+              />
+            </SettingsRow>
+          );
+        })}
       </SettingsGroupCard>
 
       <SettingsSectionDivider />
 
       {/* Section 4：声音与隐私 */}
       <SettingsGroupCard
-        title="声音与隐私"
-        description="控制提示音、消息内容预览以及多对话切换时的提醒静默规则"
+        title={t('sections.notifications.privacyTitle')}
+        description={t('sections.notifications.privacyDescription')}
         dataSlot="settings-notifications-privacy-card"
         className={cn(!notifications.enabled && 'opacity-55')}
       >
@@ -617,8 +617,8 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
           rowId="settings-row-notifications-sound"
           focused={focusRowId === 'settings-row-notifications-sound'}
           dataSlot="settings-notifications-sound-row"
-          title="提醒提示音"
-          description="发送提醒时播放系统默认提示音"
+          title={t('sections.notifications.soundTitle')}
+          description={t('sections.notifications.soundDescription')}
         >
           <SettingsSwitch
             checked={notifications.soundEnabled}
@@ -626,7 +626,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
             onCheckedChange={(checked) =>
               updateNotificationPreferences({ soundEnabled: checked })
             }
-            ariaLabel="提醒提示音"
+            ariaLabel={t('sections.notifications.soundTitle')}
             dataSlot="settings-notifications-sound-switch"
           />
         </SettingsRow>
@@ -635,8 +635,8 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
           rowId="settings-row-notifications-preview"
           focused={focusRowId === 'settings-row-notifications-preview'}
           dataSlot="settings-notifications-preview-row"
-          title="显示消息摘要"
-          description="在未锁屏提醒中展示回复首句或操作摘要；关闭后仅提示有新动态"
+          title={t('sections.notifications.previewTitle')}
+          description={t('sections.notifications.previewDescription')}
         >
           <SettingsSwitch
             checked={notifications.showMessagePreview}
@@ -644,7 +644,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
             onCheckedChange={(checked) =>
               updateNotificationPreferences({ showMessagePreview: checked })
             }
-            ariaLabel="显示消息摘要"
+            ariaLabel={t('sections.notifications.previewTitle')}
             dataSlot="settings-notifications-preview-switch"
           />
         </SettingsRow>
@@ -653,8 +653,8 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
           rowId="settings-row-notifications-lockscreen"
           focused={focusRowId === 'settings-row-notifications-lockscreen'}
           dataSlot="settings-notifications-lockscreen-row"
-          title="锁屏时隐藏消息内容"
-          description="电脑锁屏时自动隐藏对话标题与操作摘要，仅保留「幽篁有新动态」"
+          title={t('sections.notifications.lockscreenTitle')}
+          description={t('sections.notifications.lockscreenDescription')}
         >
           <SettingsSwitch
             checked={notifications.hideContentWhenLocked}
@@ -662,7 +662,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
             onCheckedChange={(checked) =>
               updateNotificationPreferences({ hideContentWhenLocked: checked })
             }
-            ariaLabel="锁屏时隐藏消息内容"
+            ariaLabel={t('sections.notifications.lockscreenTitle')}
             dataSlot="settings-notifications-lockscreen-switch"
           />
         </SettingsRow>
@@ -671,8 +671,8 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
           rowId="settings-row-notifications-other-session"
           focused={focusRowId === 'settings-row-notifications-other-session'}
           dataSlot="settings-notifications-other-session-row"
-          title="查看其他对话时也提醒"
-          description="窗口位于前台但正在浏览其他对话时，仍推送后台对话完成提醒"
+          title={t('sections.notifications.otherSessionTitle')}
+          description={t('sections.notifications.otherSessionDescription')}
         >
           <SettingsSwitch
             checked={notifications.notifyWhenInOtherSession}
@@ -680,7 +680,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
             onCheckedChange={(checked) =>
               updateNotificationPreferences({ notifyWhenInOtherSession: checked })
             }
-            ariaLabel="查看其他对话时也提醒"
+            ariaLabel={t('sections.notifications.otherSessionTitle')}
             dataSlot="settings-notifications-other-session-switch"
           />
         </SettingsRow>
@@ -690,8 +690,8 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
             rowId="settings-row-notifications-badge"
             focused={focusRowId === 'settings-row-notifications-badge'}
             dataSlot="settings-notifications-badge-row"
-            title="应用图标未读标记"
-            description="存在待确认操作时，在桌面应用图标上显示未读角标"
+            title={t('sections.notifications.badgeTitle')}
+            description={t('sections.notifications.badgeDescription')}
           >
             <SettingsSwitch
               checked={notifications.badgeEnabled}
@@ -699,7 +699,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
               onCheckedChange={(checked) =>
                 updateNotificationPreferences({ badgeEnabled: checked })
               }
-              ariaLabel="应用图标未读标记"
+              ariaLabel={t('sections.notifications.badgeTitle')}
               dataSlot="settings-notifications-badge-switch"
             />
           </SettingsRow>
@@ -726,114 +726,121 @@ const MacosStylePickerGrid: React.FC<MacosStylePickerGridProps> = ({
   disabled,
   notchAvailable,
   onChange,
-}) => (
-  <div
-    role="group"
-    aria-label="提醒方式"
-    data-slot="settings-notifications-style-picker"
-    className="grid grid-cols-1 gap-3 sm:grid-cols-2"
-  >
-    {/* 卡片 1：系统通知 */}
-    <button
-      type="button"
-      data-slot="settings-notifications-style-system"
-      aria-pressed={value === 'system'}
-      disabled={disabled}
-      onClick={() => onChange('system')}
-      className={cn(
-        'group relative flex flex-col rounded-lg bg-card/70 p-3 text-left tx-fast cursor-pointer disabled:cursor-not-allowed',
-        value === 'system'
-          ? 'border-[1.5px] border-primary'
-          : 'border border-border/80 hover:border-foreground/30',
-      )}
+}) => {
+  const { t } = useAppTranslation('settings');
+  return (
+    <div
+      role="group"
+      aria-label={t('sections.notifications.stylePickerAriaLabel')}
+      data-slot="settings-notifications-style-picker"
+      className="grid grid-cols-1 gap-3 sm:grid-cols-2"
     >
-      <div className="relative mb-2.5 h-24 w-full overflow-hidden rounded-md border border-border/70 bg-[var(--sidebar)]">
-        {/* 微缩菜单栏 */}
-        <div className="flex h-4 items-center justify-between border-b border-border/50 bg-background/70 px-2">
-          <div className="flex items-center gap-1">
-            <span className="size-1.5 rounded-full bg-muted-foreground/50" />
-            <span className="h-1 w-6 rounded-full bg-muted-foreground/35" />
+      {/* 卡片 1：系统通知 */}
+      <button
+        type="button"
+        data-slot="settings-notifications-style-system"
+        aria-pressed={value === 'system'}
+        disabled={disabled}
+        onClick={() => onChange('system')}
+        className={cn(
+          'group relative flex flex-col rounded-lg bg-card/70 p-3 text-left tx-fast cursor-pointer disabled:cursor-not-allowed',
+          value === 'system'
+            ? 'border-[1.5px] border-primary'
+            : 'border border-border/80 hover:border-foreground/30',
+        )}
+      >
+        <div className="relative mb-2.5 h-24 w-full overflow-hidden rounded-md border border-border/70 bg-[var(--sidebar)]">
+          {/* 微缩菜单栏 */}
+          <div className="flex h-4 items-center justify-between border-b border-border/50 bg-background/70 px-2">
+            <div className="flex items-center gap-1">
+              <span className="size-1.5 rounded-full bg-muted-foreground/50" />
+              <span className="h-1 w-6 rounded-full bg-muted-foreground/35" />
+            </div>
+            <span className="h-1 w-5 rounded-full bg-muted-foreground/35" />
           </div>
-          <span className="h-1 w-5 rounded-full bg-muted-foreground/35" />
-        </div>
-        {/* 右上角系统通知横幅示意 */}
-        <div className="absolute top-6 right-2.5 w-36 rounded-md border border-border bg-card p-2 shadow-xs">
-          <div className="flex items-center gap-1.5">
-            <span className="size-2 shrink-0 rounded-full bg-primary" />
-            <span className="h-1.5 w-16 rounded-full bg-foreground/75" />
+          {/* 右上角系统通知横幅示意 */}
+          <div className="absolute top-6 right-2.5 w-36 rounded-md border border-border bg-card p-2 shadow-xs">
+            <div className="flex items-center gap-1.5">
+              <span className="size-2 shrink-0 rounded-full bg-primary" />
+              <span className="h-1.5 w-16 rounded-full bg-foreground/75" />
+            </div>
+            <div className="mt-1.5 h-1 w-24 rounded-full bg-muted-foreground/40" />
           </div>
-          <div className="mt-1.5 h-1 w-24 rounded-full bg-muted-foreground/40" />
         </div>
-      </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[13.5px] font-medium text-foreground">系统通知</span>
-        {value === 'system' ? (
-          <span
-            aria-hidden="true"
-            className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
-          >
-            <Check className="size-2.5" strokeWidth={2.75} />
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[13.5px] font-medium text-foreground">
+            {t('sections.notifications.styleSystemTitle')}
           </span>
-        ) : null}
-      </div>
-      <span className="mt-0.5 text-[12px] leading-4 text-muted-foreground">
-        使用 macOS 通知中心横幅与角标
-      </span>
-    </button>
-
-    {/* 卡片 2：刘海灵动岛 */}
-    <button
-      type="button"
-      data-slot="settings-notifications-style-notch"
-      aria-pressed={value === 'notch'}
-      disabled={disabled || !notchAvailable}
-      onClick={() => onChange('notch')}
-      className={cn(
-        'group relative flex flex-col rounded-lg bg-card/70 p-3 text-left tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
-        value === 'notch'
-          ? 'border-[1.5px] border-primary'
-          : 'border border-border/80 hover:border-foreground/30',
-      )}
-    >
-      <div className="relative mb-2.5 h-24 w-full overflow-hidden rounded-md border border-border/70 bg-[var(--sidebar)]">
-        {/* 微缩菜单栏 + 顶部齐平刘海灵动岛 */}
-        <div className="flex h-4 items-center justify-between border-b border-border/50 bg-background/70 px-2">
-          <div className="flex items-center gap-1">
-            <span className="size-1.5 rounded-full bg-muted-foreground/50" />
-            <span className="h-1 w-6 rounded-full bg-muted-foreground/35" />
-          </div>
-          <span className="h-1 w-5 rounded-full bg-muted-foreground/35" />
+          {value === 'system' ? (
+            <span
+              aria-hidden="true"
+              className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
+            >
+              <Check className="size-2.5" strokeWidth={2.75} />
+            </span>
+          ) : null}
         </div>
-        {/* 居中顶部灵动岛展开卡片示意 */}
-        <div className="absolute top-0 left-1/2 w-40 -translate-x-1/2 rounded-b-xl border-x border-b border-border/80 bg-foreground px-2.5 pt-2 pb-2 text-background shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="size-1.5 rounded-full bg-primary" />
-            <span className="h-1 w-14 rounded-full bg-background/75" />
-            <span className="h-1 w-3 rounded-full bg-primary/80" />
+        <span className="mt-0.5 text-[12px] leading-4 text-muted-foreground">
+          {t('sections.notifications.styleSystemDescription')}
+        </span>
+      </button>
+
+      {/* 卡片 2：刘海灵动岛 */}
+      <button
+        type="button"
+        data-slot="settings-notifications-style-notch"
+        aria-pressed={value === 'notch'}
+        disabled={disabled || !notchAvailable}
+        onClick={() => onChange('notch')}
+        className={cn(
+          'group relative flex flex-col rounded-lg bg-card/70 p-3 text-left tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
+          value === 'notch'
+            ? 'border-[1.5px] border-primary'
+            : 'border border-border/80 hover:border-foreground/30',
+        )}
+      >
+        <div className="relative mb-2.5 h-24 w-full overflow-hidden rounded-md border border-border/70 bg-[var(--sidebar)]">
+          {/* 微缩菜单栏 + 顶部齐平刘海灵动岛 */}
+          <div className="flex h-4 items-center justify-between border-b border-border/50 bg-background/70 px-2">
+            <div className="flex items-center gap-1">
+              <span className="size-1.5 rounded-full bg-muted-foreground/50" />
+              <span className="h-1 w-6 rounded-full bg-muted-foreground/35" />
+            </div>
+            <span className="h-1 w-5 rounded-full bg-muted-foreground/35" />
           </div>
-          <div className="mt-2 h-1 w-28 rounded-full bg-background/45" />
-          <div className="mt-2 flex justify-end gap-1">
-            <span className="h-2.5 w-8 rounded-sm bg-background/20" />
-            <span className="h-2.5 w-10 rounded-sm bg-primary" />
+          {/* 居中顶部灵动岛展开卡片示意 */}
+          <div className="absolute top-0 left-1/2 w-40 -translate-x-1/2 rounded-b-xl border-x border-b border-border/80 bg-foreground px-2.5 pt-2 pb-2 text-background shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="size-1.5 rounded-full bg-primary" />
+              <span className="h-1 w-14 rounded-full bg-background/75" />
+              <span className="h-1 w-3 rounded-full bg-primary/80" />
+            </div>
+            <div className="mt-2 h-1 w-28 rounded-full bg-background/45" />
+            <div className="mt-2 flex justify-end gap-1">
+              <span className="h-2.5 w-8 rounded-sm bg-background/20" />
+              <span className="h-2.5 w-10 rounded-sm bg-primary" />
+            </div>
           </div>
         </div>
-      </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[13.5px] font-medium text-foreground">刘海灵动岛</span>
-        {value === 'notch' ? (
-          <span
-            aria-hidden="true"
-            className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
-          >
-            <Check className="size-2.5" strokeWidth={2.75} />
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[13.5px] font-medium text-foreground">
+            {t('sections.notifications.styleNotchTitle')}
           </span>
-        ) : null}
-      </div>
-      <span className="mt-0.5 text-[12px] leading-4 text-muted-foreground">
-        贴合屏幕顶部刘海展示，不打断当前窗口焦点
-      </span>
-    </button>
-  </div>
-);
+          {value === 'notch' ? (
+            <span
+              aria-hidden="true"
+              className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
+            >
+              <Check className="size-2.5" strokeWidth={2.75} />
+            </span>
+          ) : null}
+        </div>
+        <span className="mt-0.5 text-[12px] leading-4 text-muted-foreground">
+          {t('sections.notifications.styleNotchDescription')}
+        </span>
+      </button>
+    </div>
+  );
+};

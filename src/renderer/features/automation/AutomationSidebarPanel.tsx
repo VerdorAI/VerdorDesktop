@@ -33,7 +33,8 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StatusSpine } from '@/components/ui/status-badge';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { NodeSwitcher } from '@/features/sidebar';
-import { formatRelativeTime } from '@/lib/format';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { formatRelativeTimeIntl } from '@/lib/formatIntl';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -73,15 +74,12 @@ export interface AutomationSidebarPanelProps {
   readonly className?: string;
 }
 
-const SIDEBAR_FILTER_ITEMS: ReadonlyArray<{
-  readonly value: AutomationTriggerFilter;
-  readonly label: string;
-}> = [
-  { value: 'all', label: '全部' },
-  { value: 'time', label: TRIGGER_KIND_SHORT_LABEL.time },
-  { value: 'manual', label: TRIGGER_KIND_SHORT_LABEL.manual },
-  { value: 'git', label: TRIGGER_KIND_SHORT_LABEL.git },
-  { value: 'webhook', label: TRIGGER_KIND_SHORT_LABEL.webhook },
+const SIDEBAR_FILTER_VALUES: readonly AutomationTriggerFilter[] = [
+  'all',
+  'time',
+  'manual',
+  'git',
+  'webhook',
 ];
 
 function TriggerKindIcon({
@@ -137,6 +135,7 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
   onOverlayLockChange,
   className,
 }) => {
+  const { t, locale } = useAppTranslation('market');
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -310,6 +309,20 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
     [filtered],
   );
 
+  const sidebarFilterItems = React.useMemo<
+    ReadonlyArray<{ readonly value: AutomationTriggerFilter; readonly label: string }>
+  >(
+    () =>
+      SIDEBAR_FILTER_VALUES.map((value) => ({
+        value,
+        label:
+          value === 'all'
+            ? t('automation.sidebar.filterAll')
+            : TRIGGER_KIND_SHORT_LABEL[value],
+      })),
+    [t, locale],
+  );
+
   const renderGroup = (label: string, items: readonly AutomationScheduleDto[]) => {
     if (items.length === 0) return null;
     return (
@@ -353,11 +366,11 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
                   className="size-3.5 shrink-0 text-muted-foreground"
                 />
                 <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
-                  {schedule.title || '未命名计划'}
+                  {schedule.title || t('automation.sidebar.untitledSchedule')}
                 </span>
                 {timeStampMs > 0 ? (
                   <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
-                    {formatRelativeTime(timeStampMs)}
+                    {formatRelativeTimeIntl(timeStampMs, { locale })}
                   </span>
                 ) : null}
               </div>
@@ -384,7 +397,7 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
       data-integrated={integrated ? 'true' : 'false'}
       data-in-drawer={inDrawer ? 'true' : 'false'}
       data-peek={isPeek ? 'true' : 'false'}
-      aria-label="自动化计划列表"
+      aria-label={t('automation.sidebar.asideAria')}
       style={!inDrawer && !integrated ? { width: sidebarWidth } : undefined}
       className={cn(
         'contain-panel flex flex-col overflow-hidden bg-sidebar text-sidebar-foreground select-none',
@@ -438,8 +451,8 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
             disabled={unsupportedByOldDaemon}
             onClick={handleCreateSchedule}
             className="flex size-7 cursor-pointer items-center justify-center rounded-md text-foreground/80 tx-fast hover:bg-sidebar-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-            aria-label="新建自动化计划"
-            title="新建自动化计划"
+            aria-label={t('automation.sidebar.createAria')}
+            title={t('automation.sidebar.createAria')}
           >
             <SquarePen className="size-4" strokeWidth={1.75} />
           </button>
@@ -449,8 +462,8 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
               type="button"
               onClick={() => onPinSidebar?.()}
               className="flex size-7 cursor-pointer items-center justify-center rounded-md text-primary tx-fast hover:bg-sidebar-accent"
-              aria-label="固定侧栏"
-              title="固定侧栏"
+              aria-label={t('automation.sidebar.pinAria')}
+              title={t('automation.sidebar.pinAria')}
             >
               <PanelLeftOpen className="size-4" strokeWidth={1.75} />
             </button>
@@ -459,8 +472,8 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
               type="button"
               onClick={onCollapse ?? toggleSidebar}
               className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
-              aria-label="折叠侧边栏"
-              title="折叠侧边栏 (⌘\)"
+              aria-label={t('automation.sidebar.collapseAria')}
+              title={t('automation.sidebar.collapseTitle')}
             >
               <PanelLeftClose className="size-4" strokeWidth={1.75} />
             </button>
@@ -485,8 +498,8 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
                 setQuery('');
               }
             }}
-            placeholder="搜索自动化计划…"
-            aria-label="搜索自动化计划"
+            placeholder={t('automation.sidebar.searchPlaceholder')}
+            aria-label={t('automation.sidebar.searchAria')}
             className={cn(
               'h-8 w-full select-text border border-sidebar-border pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none',
               integrated ? 'rounded-lg bg-transparent' : 'rounded-md bg-background',
@@ -496,8 +509,8 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
             type="button"
             onClick={() => setCommandPaletteOpen(true)}
             className="absolute right-2.5 cursor-pointer font-mono text-[10.5px] font-medium text-muted-foreground/80 tx-fast hover:text-foreground"
-            title={`打开全局命令面板 (${commandPaletteHint})`}
-            aria-label="打开全局命令面板"
+            title={t('automation.sidebar.commandPaletteTitle', { shortcut: commandPaletteHint })}
+            aria-label={t('automation.sidebar.commandPaletteAria')}
           >
             {commandPaletteHint}
           </button>
@@ -507,11 +520,11 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
           role="tablist"
           layout="grid"
           size="xs"
-          ariaLabel="按触发类型筛选自动化计划"
+          ariaLabel={t('automation.sidebar.filterAria')}
           dataSlot="automation-filter-tabs"
           value={triggerFilter}
           onChange={setTriggerFilter}
-          options={SIDEBAR_FILTER_ITEMS}
+          options={sidebarFilterItems}
           className="w-full grid-cols-5 bg-sidebar-accent/45"
           itemClassName="px-0 text-[11px]"
         />
@@ -521,10 +534,10 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
       <div className="min-h-0 flex-1 overflow-y-auto no-scrollbar px-2 py-1">
         {unsupportedByOldDaemon ? (
           <div className="px-2.5 py-6 text-[12px] leading-relaxed text-muted-foreground">
-            当前连接的服务暂不支持自动化功能。
+            {t('automation.sidebar.unsupported')}
           </div>
         ) : loading && schedules.length === 0 ? (
-          <div className="px-2.5 py-6 text-[12px] text-muted-foreground">正在载入自动化计划…</div>
+          <div className="px-2.5 py-6 text-[12px] text-muted-foreground">{t('automation.sidebar.loading')}</div>
         ) : filtered.length > 0 ? (
           <div
             ref={listHoverPlate.containerRef}
@@ -536,12 +549,14 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
               aria-hidden="true"
               className="pointer-events-none absolute top-0 left-0 rounded-lg bg-sidebar-accent/70 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
             />
-            {renderGroup('已启用', enabledList)}
-            {renderGroup('已暂停', pausedList)}
+            {renderGroup(t('automation.sidebar.groupEnabled'), enabledList)}
+            {renderGroup(t('automation.sidebar.groupPaused'), pausedList)}
           </div>
         ) : query.trim() || triggerFilter !== 'all' ? (
           <div className="px-2.5 py-6 text-[12px] text-muted-foreground">
-            {query.trim() ? `未匹配到「${query.trim()}」` : '当前筛选下暂无自动化计划'}
+            {query.trim()
+              ? t('automation.sidebar.noMatchQuery', { query: query.trim() })
+              : t('automation.sidebar.noMatchFilter')}
           </div>
         ) : (
           <div
@@ -549,7 +564,7 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
             className="space-y-2.5 px-2.5 py-6 text-center"
           >
             <p className="text-[12px] leading-relaxed text-muted-foreground">
-              还没有自动化计划，点击上方按钮或右侧创建首条任务。
+              {t('automation.sidebar.emptyHint')}
             </p>
             <Button
               type="button"
@@ -557,7 +572,7 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
               size="sm"
               onClick={handleCreateSchedule}
             >
-              新建计划
+              {t('automation.sidebar.createBtn')}
             </Button>
           </div>
         )}
@@ -582,8 +597,8 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
                 type="button"
                 onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
                 className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
-                aria-label="切换明暗主题"
-                title="切换明暗主题"
+                aria-label={t('automation.sidebar.toggleThemeAria')}
+                title={t('automation.sidebar.toggleThemeAria')}
               >
                 {resolvedTheme === 'dark' ? (
                   <Sun className="size-[15px]" strokeWidth={1.75} />
@@ -600,8 +615,8 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
                     ? 'bg-sidebar-accent text-foreground'
                     : 'text-muted-foreground',
                 )}
-                aria-label="偏好与系统设置"
-                title="偏好与系统设置"
+                aria-label={t('automation.sidebar.openSettingsAria')}
+                title={t('automation.sidebar.openSettingsAria')}
               >
                 <Settings className="size-[15px]" strokeWidth={1.75} />
               </button>
@@ -614,8 +629,8 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
         <ResizeHandle
           orientation="vertical"
           data-sidebar-resize="true"
-          aria-label="拖拽调整侧边栏宽度"
-          title="拖拽调整侧边栏宽度"
+          aria-label={t('automation.sidebar.resizeAria')}
+          title={t('automation.sidebar.resizeAria')}
           onMouseDown={handleStartResize}
           className="absolute top-[52px] right-0 bottom-3 z-[var(--z-local-float)] w-[6px] justify-end pr-[1px]"
         />

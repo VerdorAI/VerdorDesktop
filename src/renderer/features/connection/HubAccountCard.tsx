@@ -11,6 +11,7 @@
  */
 
 import * as React from 'react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
@@ -67,18 +68,21 @@ interface RelayStatusBadgeMeta {
   readonly variant: 'default' | 'muted' | 'amber';
 }
 
-function getDaemonRelayBadgeMeta(state?: HubDaemonRelayState): RelayStatusBadgeMeta | null {
+function getDaemonRelayBadgeMeta(
+  state: HubDaemonRelayState | undefined,
+  t: (key: string) => string,
+): RelayStatusBadgeMeta | null {
   switch (state) {
     case 'connected':
-      return { label: '已连接', variant: 'default' };
+      return { label: t('connection.hub.relayState.connected'), variant: 'default' };
     case 'connecting':
-      return { label: '连接中', variant: 'muted' };
+      return { label: t('connection.hub.relayState.connecting'), variant: 'muted' };
     case 'disconnected':
-      return { label: '连接断开', variant: 'muted' };
+      return { label: t('connection.hub.relayState.disconnected'), variant: 'muted' };
     case 'revoked':
-      return { label: '令牌已被吊销', variant: 'amber' };
+      return { label: t('connection.hub.relayState.revoked'), variant: 'amber' };
     case 'stopped':
-      return { label: '已停用', variant: 'muted' };
+      return { label: t('connection.hub.relayState.stopped'), variant: 'muted' };
     default:
       return null;
   }
@@ -104,6 +108,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
   refreshSignal = 0,
   className,
 }) => {
+  const { t } = useAppTranslation('nav');
   const connection = useConnectionStore((s) => s.connection);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const probeResult = useConnectionStore((s) => s.probeResult);
@@ -228,7 +233,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
               return {
                 hubUrl: entry.hubUrl,
                 ok: false as const,
-                error: formatHubErrorMessage(err, '暂无法获取设备列表，请稍后重试。'),
+                error: formatHubErrorMessage(err, t('connection.hub.fetchNodesFailed')),
               };
             }
           }),
@@ -280,7 +285,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
         setLoading(false);
       }
     }
-  }, [fetchSessionsList, reprobeLocalIfNeeded]);
+  }, [fetchSessionsList, reprobeLocalIfNeeded, t]);
 
   React.useEffect(() => {
     void loadHubState();
@@ -341,7 +346,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
       return {
         ok: false as const,
         empty: false as const,
-        error: '请填写 Hub 服务地址（例如 https://hub.example.com）',
+        error: t('connection.hub.manualUrlRequired'),
       };
     }
     try {
@@ -351,10 +356,10 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
       return {
         ok: false as const,
         empty: false as const,
-        error: formatHubErrorMessage(err, '配对链接格式无效，请核对后重试。'),
+        error: formatHubErrorMessage(err, t('connection.hub.invalidPairingLink')),
       };
     }
-  }, [manualHubUrl, manualMode, manualPairingKey, pairingLinkInput]);
+  }, [manualHubUrl, manualMode, manualPairingKey, pairingLinkInput, t]);
 
   // 纯控制机 OAuth2 服务地址实时安全校验预览
   const oauthUrlPreview = React.useMemo(() => {
@@ -369,10 +374,10 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
       return {
         ok: false as const,
         empty: false as const,
-        error: formatHubErrorMessage(err, '请输入以 https:// 开头的 Hub 服务地址。'),
+        error: formatHubErrorMessage(err, t('connection.hub.invalidOAuthUrl')),
       };
     }
-  }, [oauthHubUrl]);
+  }, [oauthHubUrl, t]);
 
   const resetFormInputs = () => {
     setPairingLinkInput('');
@@ -434,7 +439,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
       await applySubmittedSessionResult(hub, nextSession, gen);
     } catch (err) {
       if (submitGenRef.current !== gen) return;
-      setActionError(formatHubErrorMessage(err, 'OAuth2 登录未完成或授权失败，请重试。'));
+      setActionError(formatHubErrorMessage(err, t('connection.hub.oauthFailed')));
     } finally {
       if (submitGenRef.current === gen) {
         setOAuthLoggingIn(false);
@@ -449,7 +454,9 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
     const rawInput = manualMode ? manualPairingKey.trim() : pairingLinkInput.trim();
     const fallbackUrl = manualMode ? manualHubUrl.trim() : undefined;
     if (!rawInput) {
-      setActionError(manualMode ? '请输入配对密钥。' : '请粘贴来自 Hub 管理网页的配对链接。');
+      setActionError(
+        manualMode ? t('connection.hub.manualKeyRequired') : t('connection.hub.pairingLinkRequired'),
+      );
       return;
     }
 
@@ -466,7 +473,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
       await applySubmittedSessionResult(hub, nextSession, gen);
     } catch (err) {
       if (submitGenRef.current !== gen) return;
-      setActionError(formatHubErrorMessage(err, '配对接入失败，请确认链接未过期后重试。'));
+      setActionError(formatHubErrorMessage(err, t('connection.hub.pairFailed')));
     } finally {
       if (submitGenRef.current === gen) {
         setPairing(false);
@@ -486,7 +493,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
       }
       await loadHubState();
     } catch (err) {
-      setActionError(formatHubErrorMessage(err, '解除绑定时遇到问题，请重试。'));
+      setActionError(formatHubErrorMessage(err, t('connection.hub.unpairFailed')));
     } finally {
       setUnpairingHubUrl(null);
     }
@@ -521,10 +528,13 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
         return;
       }
       await loadHubState();
-      setActionError(result.error || `暂无法连接到设备「${node.hostname || node.daemonId}」`);
+      setActionError(
+        result.error ||
+          t('connection.hub.connectNodeFailedNamed', { name: node.hostname || node.daemonId }),
+      );
     } catch (err) {
       await loadHubState();
-      setActionError(formatHubErrorMessage(err, '连接远端设备失败，请稍后重试。'));
+      setActionError(formatHubErrorMessage(err, t('connection.hub.connectNodeFailed')));
     } finally {
       setConnectingKey(null);
     }
@@ -556,12 +566,12 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
           deviceName: prev?.deviceName || mismatch.daemonId,
           hubUrl: prev?.hubUrl || targetHubUrl,
         }));
-        setMismatchError('目标设备指纹再次变更，请重新核对。');
+        setMismatchError(t('connection.hub.mismatchChangedAgain'));
         return;
       }
-      setMismatchError(result.error || '更新信任后连接失败，请重试。');
+      setMismatchError(result.error || t('connection.hub.mismatchReconnectFailed'));
     } catch (err) {
-      setMismatchError(formatHubErrorMessage(err, '更新信任并连接失败，请重试。'));
+      setMismatchError(formatHubErrorMessage(err, t('connection.hub.mismatchTrustFailed')));
     } finally {
       setMismatchReconnecting(false);
     }
@@ -570,8 +580,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
   const isHubConnected =
     connection.status === 'connected' &&
     connection.mode === 'remote' &&
-    (connection.transportLabel.toLowerCase().includes('hub') ||
-      connection.transportLabel.includes('中继'));
+    /hub|relay|\u4e2d\u7ee7/i.test(connection.transportLabel);
 
   const pairedCount = React.useMemo(
     () => sessions.filter((item) => !isHubEntryInvalid(item)).length,
@@ -611,10 +620,10 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[12px] font-medium text-foreground">
               {isRebind
-                ? '重新配对替换当前 Hub 服务'
+                ? t('connection.hub.formTitleRebind')
                 : manualMode
-                  ? '手动填写 Hub 地址与节点配对密钥'
-                  : '粘贴节点一次性配对链接'}
+                  ? t('connection.hub.formTitleManual')
+                  : t('connection.hub.formTitleLink')}
             </span>
             <div className="flex items-center gap-3">
               <button
@@ -627,7 +636,11 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                 className="inline-flex items-center gap-1 text-[11.5px] text-primary tx-fast cursor-pointer hover:underline"
               >
                 <KeyRound className="size-3" strokeWidth={1.75} />
-                <span>{manualMode ? '改用粘贴完整配对链接' : '分别填写地址与密钥'}</span>
+                <span>
+                  {manualMode
+                    ? t('connection.hub.toggleUseFullLink')
+                    : t('connection.hub.toggleUseManual')}
+                </span>
               </button>
               {options.onCancel ? (
                 <button
@@ -635,7 +648,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                   onClick={options.onCancel}
                   className="text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
                 >
-                  取消
+                  {t('connection.hub.cancel')}
                 </button>
               ) : null}
             </div>
@@ -644,7 +657,9 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
           {manualMode ? (
             <div className="grid gap-2.5 sm:grid-cols-2">
               <div className="space-y-1">
-                <label className="text-[11.5px] text-muted-foreground">Hub 服务地址</label>
+                <label className="text-[11.5px] text-muted-foreground">
+                  {t('connection.hub.hubUrlLabel')}
+                </label>
                 <input
                   type="url"
                   data-slot="hub-manual-url-input"
@@ -658,7 +673,9 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[11.5px] text-muted-foreground">节点配对密钥</label>
+                <label className="text-[11.5px] text-muted-foreground">
+                  {t('connection.hub.pairingKeyLabel')}
+                </label>
                 <input
                   type="text"
                   data-slot="hub-manual-key-input"
@@ -687,8 +704,8 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                     setPairingLinkInput(e.target.value);
                     setActionError(null);
                   }}
-                  placeholder="粘贴节点配对链接，例如 https://hub.example.com/#vhubn_..."
-                  aria-label="VerdorHub 节点一次性配对链接"
+                  placeholder={t('connection.hub.pairingInputPlaceholder')}
+                  aria-label={t('connection.hub.pairingInputAria')}
                   className={cn(REMOTE_INPUT_CLASS, 'select-text pl-8 font-mono text-[12.5px]')}
                 />
               </div>
@@ -703,7 +720,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
               >
                 <CheckCircle2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
                 <span className="truncate">
-                  已识别服务地址：
+                  {t('connection.hub.recognizedServiceUrl')}
                   <code className="select-text font-mono">{parsedPreview.parsed.hubUrl}</code>
                 </span>
               </div>
@@ -720,8 +737,8 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
               data-slot="hub-client-name-input"
               value={clientName}
               onChange={(e) => setClientName(e.target.value)}
-              placeholder="本机节点名称（可选，如：家里 Mac Studio）"
-              aria-label="本机节点名称"
+              placeholder={t('connection.hub.clientNamePlaceholder')}
+              aria-label={t('connection.hub.clientNameAria')}
               className={cn(REMOTE_INPUT_CLASS, 'select-text flex-1')}
             />
             <AsyncActionButton
@@ -730,11 +747,15 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
               data-slot="hub-pair-submit-btn"
               disabled={!parsedPreview.ok || pairing}
               loading={pairing}
-              loadingText="兑换令牌并接入中…"
+              loadingText={t('connection.hub.pairingLoading')}
               onClick={() => handlePairSubmit(options.replaceHubUrl)}
               className="h-9 shrink-0 px-4"
             >
-              <span>{isRebind ? '确认替换接入' : '接入节点并启用远程'}</span>
+              <span>
+                {isRebind
+                  ? t('connection.hub.confirmRebind')
+                  : t('connection.hub.pairAndEnableRemote')}
+              </span>
             </AsyncActionButton>
           </div>
         </div>
@@ -748,7 +769,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[12px] font-medium text-foreground">
-            {isRebind ? '重新通过 OAuth2 授权替换当前 Hub' : 'OAuth2 账号登录（纯控制端）'}
+            {isRebind ? t('connection.hub.oauthTitleRebind') : t('connection.hub.oauthTitleNew')}
           </span>
           <div className="flex items-center gap-3">
             {hasPersistentLocalDaemon && preferOAuthForm ? (
@@ -761,7 +782,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                 }}
                 className="text-[11.5px] text-primary tx-fast cursor-pointer hover:underline"
               >
-                改用节点配对链接
+                {t('connection.hub.switchToPairLink')}
               </button>
             ) : capabilities.canProbeLocalDaemon ? (
               <button
@@ -775,7 +796,11 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                   className={cn('size-3', probingLocal && 'animate-spin')}
                   strokeWidth={1.75}
                 />
-                <span>{probingLocal ? '正在检测本机服务…' : '重新检测本机服务'}</span>
+                <span>
+                  {probingLocal
+                    ? t('connection.hub.probingLocal')
+                    : t('connection.hub.reprobeLocal')}
+                </span>
               </button>
             ) : null}
             {options.onCancel ? (
@@ -784,7 +809,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                 onClick={options.onCancel}
                 className="text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
               >
-                取消
+                {t('connection.hub.cancel')}
               </button>
             ) : null}
           </div>
@@ -799,8 +824,8 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
               setOAuthHubUrl(e.target.value);
               setActionError(null);
             }}
-            placeholder="填写 Hub 服务地址，例如 https://hub.example.com"
-            aria-label="VerdorHub 服务地址"
+            placeholder={t('connection.hub.oauthUrlPlaceholder')}
+            aria-label={t('connection.hub.oauthUrlAria')}
             className={cn(REMOTE_INPUT_CLASS, 'select-text font-mono text-[12.5px]')}
           />
 
@@ -812,7 +837,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
               >
                 <CheckCircle2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
                 <span className="truncate">
-                  将前往授权中心：
+                  {t('connection.hub.oauthRedirectHint')}
                   <code className="select-text font-mono">{oauthUrlPreview.hubUrl}</code>
                 </span>
               </div>
@@ -829,8 +854,8 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
               data-slot="hub-oauth-device-name-input"
               value={oauthDeviceName}
               onChange={(e) => setOAuthDeviceName(e.target.value)}
-              placeholder="当前控制端备注（可选，如：出差轻薄本）"
-              aria-label="控制端设备备注"
+              placeholder={t('connection.hub.oauthDevicePlaceholder')}
+              aria-label={t('connection.hub.oauthDeviceAria')}
               className={cn(REMOTE_INPUT_CLASS, 'select-text flex-1')}
             />
             <AsyncActionButton
@@ -839,12 +864,14 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
               data-slot="hub-oauth-login-btn"
               disabled={!oauthUrlPreview.ok || oauthLoggingIn}
               loading={oauthLoggingIn}
-              loadingText="等待浏览器授权…"
+              loadingText={t('connection.hub.oauthLoading')}
               onClick={() => handleOAuthLogin(options.replaceHubUrl)}
               className="h-9 shrink-0 px-4"
             >
               <ExternalLink className="size-3.5" strokeWidth={1.75} />
-              <span>{isRebind ? '重新通过 OAuth2 替换' : '通过 OAuth2 登录'}</span>
+              <span>
+                {isRebind ? t('connection.hub.oauthRebindBtn') : t('connection.hub.oauthLoginBtn')}
+              </span>
             </AsyncActionButton>
           </div>
         </div>
@@ -857,10 +884,15 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
     sessions.length === 0
       ? 'VerdorHub'
       : sessions.length > 1
-        ? `VerdorHub · 已接入 ${sessions.length} 个服务`
+        ? t('connection.hub.headerMulti', { count: sessions.length })
         : !isHubEntryInvalid(singleSession!)
-          ? `VerdorHub · ${singleSession!.clientName || singleSession!.profile?.username || '已接入'}`
-          : 'VerdorHub 接入凭据已失效';
+          ? t('connection.hub.headerConnected', {
+              name:
+                singleSession!.clientName ||
+                singleSession!.profile?.username ||
+                t('connection.hub.headerConnectedFallback'),
+            })
+          : t('connection.hub.headerExpired');
 
   return (
     <>
@@ -888,7 +920,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
               <span className="text-[14px] font-medium text-foreground">{headerTitle}</span>
               {sessions.length > 1 ? (
                 <Badge data-slot="hub-card-multi-badge" variant="default">
-                  <span>在线 {totalOnlineNodes} 台设备</span>
+                  <span>{t('connection.hub.onlineDevicesBadge', { count: totalOnlineNodes })}</span>
                 </Badge>
               ) : null}
             </div>
@@ -896,10 +928,10 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
             {sessions.length === 0 ? (
               <p className="text-[12px] leading-relaxed text-muted-foreground">
                 {loading
-                  ? '正在检查 VerdorHub 接入状态…'
+                  ? t('connection.hub.checkingStatus')
                   : hasPersistentLocalDaemon
-                    ? '检测到本机后台服务在线。粘贴 Hub 节点配对链接完成绑定后，本机将持有长期节点令牌，并可直接远程控制名下其他设备，无需重复 OAuth2 登录。'
-                    : '当前为纯控制端模式（未检测到本机后台服务）。请使用 VerdorHub 账号 OAuth2 登录后加密访问您的在线节点。'}
+                    ? t('connection.hub.descWithLocalDaemon')
+                    : t('connection.hub.descControllerOnly')}
               </p>
             ) : null}
           </div>
@@ -920,7 +952,11 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                     className={cn('size-3.5', probingLocal && 'animate-spin')}
                     strokeWidth={1.75}
                   />
-                  <span>{probingLocal ? '检测中…' : '重新检测本机服务'}</span>
+                  <span>
+                    {probingLocal
+                      ? t('connection.hub.probingShort')
+                      : t('connection.hub.reprobeLocal')}
+                  </span>
                 </Button>
               ) : null}
               <Button
@@ -941,18 +977,20 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                 }}
               >
                 <Plus className="size-3.5" strokeWidth={1.75} />
-                <span>{showAddForm ? '收起添加' : '添加 Hub'}</span>
+                <span>
+                  {showAddForm ? t('connection.hub.collapseAdd') : t('connection.hub.addHub')}
+                </span>
               </Button>
               <AsyncActionButton
                 variant="outline"
                 size="sm"
                 data-slot="hub-card-refresh-btn"
                 loading={loading}
-                loadingText="刷新中…"
+                loadingText={t('connection.hub.refreshing')}
                 onClick={loadHubState}
               >
                 <RefreshCw className="size-3.5" strokeWidth={1.75} />
-                <span>刷新</span>
+                <span>{t('connection.hub.refresh')}</span>
               </AsyncActionButton>
             </div>
           ) : null}
@@ -989,7 +1027,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
               const entryInvalid = isHubEntryInvalid(entry);
               const entryNodes = nodesByHub[entry.hubUrl] ?? [];
               const entryOnlineCount = entryNodes.filter((n) => n.online).length;
-              const relayBadge = getDaemonRelayBadgeMeta(entry.daemonRelayState);
+              const relayBadge = getDaemonRelayBadgeMeta(entry.daemonRelayState, t);
               const entryError = hubErrors[entry.hubUrl];
               const isRebindingThis = rebindingHubUrl === entry.hubUrl;
               const isUnpairingThis = unpairingHubUrl === entry.hubUrl;
@@ -1031,13 +1069,15 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                             <ShieldCheck className="size-3" strokeWidth={1.75} />
                             <span>
                               {entry.profile?.username ? `${entry.profile.username} · ` : ''}
-                              {entry.authMode === 'daemon_token' ? '节点配对' : 'OAuth2 授权'}
+                              {entry.authMode === 'daemon_token'
+                                ? t('connection.hub.authModeDaemonToken')
+                                : t('connection.hub.authModeOAuth')}
                             </span>
                           </Badge>
                         ) : (
                           <Badge data-slot="hub-card-expired-badge" variant="amber">
                             <AlertTriangle className="size-3" strokeWidth={1.75} />
-                            <span>连接已失效</span>
+                            <span>{t('connection.hub.connectionExpiredBadge')}</span>
                           </Badge>
                         )}
                         {relayBadge ? (
@@ -1045,7 +1085,11 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                             data-slot="hub-entry-relay-status"
                             variant={relayBadge.variant}
                           >
-                            <span>本机后台：{relayBadge.label}</span>
+                            <span>
+                              {t('connection.hub.localDaemonRelayLabel', {
+                                status: relayBadge.label,
+                              })}
+                            </span>
                           </Badge>
                         ) : null}
                       </div>
@@ -1055,12 +1099,17 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                           <span className="inline-flex items-center gap-1 tabular">
                             <Laptop className="size-3" strokeWidth={1.75} />
                             <span>
-                              在线设备 {entryOnlineCount} / 共 {entryNodes.length} 台
+                              {t('connection.hub.onlineCountSummary', {
+                                online: entryOnlineCount,
+                                total: entryNodes.length,
+                              })}
                             </span>
                           </span>
                           {entry.daemonTokenPrefix ? (
                             <span className="font-mono text-[11px] text-muted-foreground/80">
-                              凭证前缀：{entry.daemonTokenPrefix}
+                              {t('connection.hub.tokenPrefixLabel', {
+                                prefix: entry.daemonTokenPrefix,
+                              })}
                             </span>
                           ) : null}
                         </div>
@@ -1088,7 +1137,11 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                         }}
                       >
                         <RefreshCw className="size-3.5" strokeWidth={1.75} />
-                        <span>{isRebindingThis ? '收起替换' : '重新配对替换'}</span>
+                        <span>
+                          {isRebindingThis
+                            ? t('connection.hub.collapseRebind')
+                            : t('connection.hub.rebind')}
+                        </span>
                       </Button>
 
                       <AsyncActionButton
@@ -1097,13 +1150,13 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                         data-slot={unpairSlot}
                         data-hub-url={entry.hubUrl}
                         loading={isUnpairingThis}
-                        loadingText="解绑中…"
+                        loadingText={t('connection.hub.unpairing')}
                         disabled={Boolean(unpairingHubUrl)}
                         onClick={() => handleUnpair(entry.hubUrl)}
                         className="text-muted-foreground hover:text-destructive"
                       >
                         <Unlink className="size-3.5" strokeWidth={1.75} />
-                        <span>解除绑定</span>
+                        <span>{t('connection.hub.unpair')}</span>
                       </AsyncActionButton>
                     </div>
                   </div>
@@ -1121,11 +1174,10 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                       />
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <div>
-                          {entry.expiredReason ||
-                            '当前节点配对或授权已失效，请重新配对替换或解除绑定。'}
+                          {entry.expiredReason || t('connection.hub.expiredFallbackReason')}
                         </div>
                         <div className="text-[11.5px] text-muted-foreground">
-                          原服务地址：
+                          {t('connection.hub.originalServiceUrl')}
                           <code className="select-text font-mono text-foreground">
                             {entry.hubUrl}
                           </code>
@@ -1166,15 +1218,15 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                           data-slot="hub-entry-daemon-only-hint"
                           className="rounded-lg border border-dashed border-border bg-background/50 px-3.5 py-3.5 text-center text-[12px] leading-relaxed text-muted-foreground"
                         >
-                          本机后台已接入该 Hub，当前桌面端未托管查询凭证；如需查看设备列表，可点击上方“重新配对替换”，或直接“解除绑定”。
+                          {t('connection.hub.daemonOnlyHint')}
                         </div>
                       ) : entryNodes.length === 0 ? (
                         <div className="rounded-lg border border-dashed border-border bg-background/50 px-3.5 py-3.5 text-center text-[12px] text-muted-foreground">
                           {loading
-                            ? '正在读取可用设备…'
+                            ? t('connection.hub.loadingDevices')
                             : entryError
-                              ? '设备目录暂时不可用，您仍可随时重新配对替换、解除绑定或刷新重试。'
-                              : '当前 Hub 账号下暂无已登记设备，请先在目标电脑启动幽篁服务并接入该 Hub。'}
+                              ? t('connection.hub.devicesUnavailable')
+                              : t('connection.hub.noDevicesRegistered')}
                         </div>
                       ) : (
                         entryNodes.map((node) => {
@@ -1202,16 +1254,22 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                                     {node.hostname || node.daemonId}
                                   </span>
                                   <Badge variant={node.online ? 'default' : 'muted'}>
-                                    {node.online ? '在线' : '离线'}
+                                    {node.online
+                                      ? t('connection.hub.online')
+                                      : t('connection.hub.offline')}
                                   </Badge>
-                                  {isCurrent ? <Badge variant="default">当前工作台</Badge> : null}
+                                  {isCurrent ? (
+                                    <Badge variant="default">
+                                      {t('connection.hub.currentWorkbench')}
+                                    </Badge>
+                                  ) : null}
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-muted-foreground">
                                   {node.osArch ? <span>{node.osArch}</span> : null}
                                   {node.pubKeyFingerprint ? (
                                     <span className="inline-flex items-center gap-1">
-                                      <span>指纹</span>
+                                      <span>{t('connection.hub.fingerprint')}</span>
                                       <code
                                         data-slot={`hub-node-fingerprint-${node.daemonId}`}
                                         className="select-text rounded-xs border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] text-foreground"
@@ -1223,18 +1281,22 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                                   {node.trustStatus === 'trusted' ? (
                                     <span className="inline-flex items-center gap-1 text-primary">
                                       <ShieldCheck className="size-3" strokeWidth={1.75} />
-                                      <span>已确认指纹</span>
+                                      <span>{t('connection.hub.fingerprintTrusted')}</span>
                                     </span>
                                   ) : node.trustStatus === 'mismatch' ? (
                                     <span className="inline-flex items-center gap-1 text-destructive">
                                       <ShieldAlert className="size-3" strokeWidth={1.75} />
-                                      <span>指纹已变更</span>
+                                      <span>{t('connection.hub.fingerprintMismatch')}</span>
                                     </span>
                                   ) : (
-                                    <span>首次连接将记录指纹</span>
+                                    <span>{t('connection.hub.fingerprintFirstTime')}</span>
                                   )}
                                   {!node.online && node.lastSeenUnixMs > 0 ? (
-                                    <span>最近在线：{formatHubTimestamp(node.lastSeenUnixMs)}</span>
+                                    <span>
+                                      {t('connection.hub.lastSeen', {
+                                        time: formatHubTimestamp(node.lastSeenUnixMs),
+                                      })}
+                                    </span>
                                   ) : null}
                                 </div>
                               </div>
@@ -1246,10 +1308,14 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                                   data-slot={`hub-node-connect-btn-${node.daemonId}`}
                                   disabled={!node.online || Boolean(connectingKey)}
                                   loading={isConnecting}
-                                  loadingText="连接中…"
+                                  loadingText={t('connection.hub.connecting')}
                                   onClick={() => handleConnectNode(node, entry.hubUrl)}
                                 >
-                                  <span>{isCurrent ? '重新连接' : '连接工作台'}</span>
+                                  <span>
+                                    {isCurrent
+                                      ? t('connection.hub.reconnect')
+                                      : t('connection.hub.connectWorkbench')}
+                                  </span>
                                 </AsyncActionButton>
                               </div>
                             </div>

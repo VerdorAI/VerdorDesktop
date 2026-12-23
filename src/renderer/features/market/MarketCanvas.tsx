@@ -15,6 +15,7 @@ import { Globe, PanelLeftOpen, Plus } from 'lucide-react';
 import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -92,6 +93,7 @@ function resolveInstalledSubTab(raw?: string): MarketInstalledTab {
  * `[Renderer]` `/nodes/$nodeId/market` 路由挂载的「市场」独立画布组件。
  */
 export const MarketCanvas: React.FC = () => {
+  const { t } = useAppTranslation('market');
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -125,12 +127,16 @@ export const MarketCanvas: React.FC = () => {
     tab?: string;
     section?: string;
     item?: string;
+    plugin?: string;
   };
 
   const activeTab: ActiveMarketTab = resolveActiveMarketTab(search.view, search.section);
   const installedTab: MarketInstalledTab = resolveInstalledSubTab(search.tab);
 
   const [selection, setSelection] = React.useState<MarketSelection | null>(() => {
+    if (typeof search.plugin === 'string' && search.plugin.trim().length > 0) {
+      return { kind: 'plugin', pluginId: search.plugin.trim() };
+    }
     if (typeof search.item === 'string' && search.item.includes('/')) {
       const idx = search.item.indexOf('/');
       return {
@@ -164,6 +170,15 @@ export const MarketCanvas: React.FC = () => {
   }, []);
 
   React.useEffect(() => {
+    if (typeof search.plugin === 'string' && search.plugin.trim().length > 0) {
+      const targetPluginId = search.plugin.trim();
+      setSelection((prev) =>
+        prev?.kind === 'plugin' && prev.pluginId === targetPluginId
+          ? prev
+          : { kind: 'plugin', pluginId: targetPluginId },
+      );
+      return;
+    }
     if (typeof search.item === 'string' && search.item.includes('/')) {
       const idx = search.item.indexOf('/');
       const sourceId = search.item.slice(0, idx);
@@ -182,7 +197,7 @@ export const MarketCanvas: React.FC = () => {
           : { kind: 'sources' },
       );
     }
-  }, [search.item, search.view]);
+  }, [search.item, search.plugin, search.view]);
 
   // 节点切换时并行刷新已安装资产、市场源与更新状态
   const nodeKey = activeNodeId || endpointAddress || 'default';
@@ -419,11 +434,11 @@ export const MarketCanvas: React.FC = () => {
     readonly badge?: number;
     readonly dot?: 'amber' | 'primary';
   }> = [
-    { id: 'verdor', label: 'Verdor 插件' },
-    { id: 'agent', label: 'Claude / Codex' },
+    { id: 'verdor', label: t('market.canvas.tabs.verdor') },
+    { id: 'agent', label: t('market.canvas.tabs.agent') },
     {
       id: 'installed',
-      label: '已安装',
+      label: t('market.canvas.tabs.installed'),
       badge: installedTotalCount > 0 ? installedTotalCount : undefined,
       dot: hasUntrustedPlugins ? 'amber' : hasUpdates ? 'primary' : undefined,
     },
@@ -459,8 +474,8 @@ export const MarketCanvas: React.FC = () => {
               <button
                 type="button"
                 onClick={toggleSidebar}
-                aria-label="展开侧边栏"
-                title="展开侧边栏 (⌘\)"
+                aria-label={t('market.canvas.expandSidebar')}
+                title={t('market.canvas.expandSidebarTitle')}
                 className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
               >
                 <PanelLeftOpen className="size-4" strokeWidth={1.75} />
@@ -470,7 +485,7 @@ export const MarketCanvas: React.FC = () => {
             <SegmentedControl
               role="tablist"
               tone="bordered"
-              ariaLabel="市场主视图"
+              ariaLabel={t('market.canvas.primaryTabsAria')}
               dataSlot="market-primary-tabs"
               value={activeTab}
               onChange={handleSelectActiveTab}
@@ -509,8 +524,8 @@ export const MarketCanvas: React.FC = () => {
             {!isCompactTopbar ? (
               <ContextualDeviceScopePill
                 compact={false}
-                popoverTitle="当前安装与管理的设备"
-                switchToastPrefix="已切换市场目标设备至"
+                popoverTitle={t('market.canvas.devicePopoverTitle')}
+                switchToastPrefix={t('market.canvas.deviceSwitchToastPrefix')}
               />
             ) : null}
             {!isMobileViewport ? (
@@ -520,7 +535,7 @@ export const MarketCanvas: React.FC = () => {
                 size="sm"
                 data-slot="market-topbar-action-sources"
                 aria-pressed={isSourcesDrawerActive}
-                title={`管理已订阅的市场源 (${sources.length})`}
+                title={t('market.canvas.sourcesTitle', { count: sources.length })}
                 onClick={handleOpenSourcesDrawer}
                 className={cn(
                   'shrink-0 whitespace-nowrap',
@@ -529,7 +544,11 @@ export const MarketCanvas: React.FC = () => {
                 )}
               >
                 <Globe className="size-3.5" strokeWidth={1.75} />
-                <span>{isCompactTopbar ? `源 (${sources.length})` : `市场源 (${sources.length})`}</span>
+                <span>
+                  {isCompactTopbar
+                    ? t('market.canvas.sourcesShort', { count: sources.length })
+                    : t('market.canvas.sourcesFull', { count: sources.length })}
+                </span>
               </Button>
             ) : null}
             <Button
@@ -540,7 +559,7 @@ export const MarketCanvas: React.FC = () => {
               className="shrink-0 whitespace-nowrap"
             >
               <Plus className="size-3.5" strokeWidth={1.75} />
-              <span>{isCompactTopbar ? '添加' : '添加 / 导入'}</span>
+              <span>{isCompactTopbar ? t('market.canvas.addShort') : t('market.canvas.addFull')}</span>
             </Button>
             {!(selection && !isMobileViewport) ? (
               <WindowControls size="topbar" withDivider />
@@ -665,7 +684,7 @@ export const MarketCanvas: React.FC = () => {
               <ResizeHandle
                 orientation="vertical"
                 active={draggingDetail}
-                aria-label="拖拽调整市场详情面板宽度"
+                aria-label={t('market.canvas.resizeDetailAria')}
                 data-slot="market-rside-resize-handle"
                 onMouseDown={handleStartResizeDetail}
                 className="absolute top-3 bottom-3 left-0 z-[var(--z-local-float)] w-[6px] justify-start pl-[1px]"

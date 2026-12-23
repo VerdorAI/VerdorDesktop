@@ -19,6 +19,14 @@ import {
   QUOTA_MANUAL_REFRESH_COOLDOWN_MS,
   QUOTA_OPEN_AUTO_REFRESH_AGE_MS,
 } from '@/stores/usage.store';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+
+function ut(key: string, options?: Record<string, unknown>): string {
+  return rendererI18n.t(`market:${key}`, {
+    lng: getActiveRendererLocale(),
+    ...options,
+  });
+}
 
 export {
   QUOTA_AUTO_POLL_INTERVAL_MS,
@@ -45,7 +53,7 @@ export interface QuotaSeverityMeta {
 
 /** 消耗节奏微标展示元数据。 */
 export interface QuotaPacingMeta {
-  readonly label: '节奏平稳' | '消耗偏快' | '接近上限' | '已达上限';
+  readonly label: string;
   readonly badgeClass: string;
 }
 
@@ -96,22 +104,20 @@ export type RepresentativeQuotaSummary =
 // 私有窗口键与星期映射表
 // ==============================
 
-const KNOWN_RAW_WINDOW_LABELS: Readonly<Record<string, string>> = {
-  five_hour: '5 小时',
-  '5h': '5 小时',
-  seven_day: '7 天',
-  '7d': '7 天',
-  seven_day_sonnet: 'Sonnet 7 天',
-  seven_day_opus: 'Opus 7 天',
-  monthly_credits: '本月额度',
-  billing_period: '周期额度',
-  monthly_premium: '本月优质请求',
-  premium_interactions: '本月优质请求',
+const KNOWN_RAW_WINDOW_LABEL_KEYS: Readonly<Record<string, string>> = {
+  five_hour: 'usage.helpers.windowLabels.five_hour',
+  '5h': 'usage.helpers.windowLabels.five_hour',
+  seven_day: 'usage.helpers.windowLabels.seven_day',
+  '7d': 'usage.helpers.windowLabels.seven_day',
+  seven_day_sonnet: 'usage.helpers.windowLabels.seven_day_sonnet',
+  seven_day_opus: 'usage.helpers.windowLabels.seven_day_opus',
+  monthly_credits: 'usage.helpers.windowLabels.monthly_credits',
+  billing_period: 'usage.helpers.windowLabels.billing_period',
+  monthly_premium: 'usage.helpers.windowLabels.monthly_premium',
+  premium_interactions: 'usage.helpers.windowLabels.monthly_premium',
 };
 
 const DEFAULT_SNAPSHOT_FRESHNESS_MS = 5 * 60 * 1000;
-
-const WEEKDAY_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
 
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
@@ -246,12 +252,15 @@ export function buildTokenComposition(
   if (total <= 0) return [];
 
   const raw: Array<Omit<TokenCompositionSegment, 'percent'>> = [
-    { key: 'cacheRead', label: '缓存读取', value: cacheRead, colorVar: 'var(--primary)' },
-    { key: 'input', label: '输入', value: input, colorVar: 'var(--verdor-lapis)' },
-    { key: 'output', label: '输出', value: output, colorVar: 'var(--verdor-amber)' },
+    { key: 'cacheRead', label: ut('usage.helpers.composition.cacheRead'), value: cacheRead, colorVar: 'var(--primary)' },
+    { key: 'input', label: ut('usage.helpers.composition.input'), value: input, colorVar: 'var(--verdor-lapis)' },
+    { key: 'output', label: ut('usage.helpers.composition.output'), value: output, colorVar: 'var(--verdor-amber)' },
     {
       key: 'thought',
-      label: metrics.thoughtTokens > 0 ? '思考' : '缓存写入',
+      label:
+        metrics.thoughtTokens > 0
+          ? ut('usage.helpers.composition.thought')
+          : ut('usage.helpers.composition.cacheWrite'),
       value: thoughtAndCacheWrite,
       colorVar: 'var(--verdor-plum)',
     },
@@ -289,11 +298,11 @@ export function formatRemainingPercent(usedPercent: number): string {
 /**
  * 返回独立于色彩的剩余额度状态文案（无告警时返回空字符串）。
  */
-export function getRemainingStatusText(usedPercent: number): '' | '余量低' | '即将用尽' | '该窗口已用尽' {
+export function getRemainingStatusText(usedPercent: number): string {
   const rem = computeRemainingPercent(usedPercent);
-  if (rem <= 0) return '该窗口已用尽';
-  if (rem <= 5) return '即将用尽';
-  if (rem <= 15) return '余量低';
+  if (rem <= 0) return ut('usage.helpers.remainingStatus.exhausted');
+  if (rem <= 5) return ut('usage.helpers.remainingStatus.critical');
+  if (rem <= 15) return ut('usage.helpers.remainingStatus.low');
   return '';
 }
 
@@ -303,17 +312,17 @@ export function getRemainingStatusText(usedPercent: number): '' | '余量低' | 
 export function formatWindowDurationLabel(durationMins?: number): string {
   if (!durationMins || !Number.isFinite(durationMins) || durationMins <= 0) return '';
   const mins = Math.round(durationMins);
-  if (mins === 300) return '5 小时';
-  if (mins === 10080) return '7 天';
-  if (mins >= 27 * 1440 && mins <= 32 * 1440) return '本月';
-  if (mins >= 1440 && mins % 1440 === 0) return `${mins / 1440} 天`;
-  if (mins >= 1440) return `${Math.round(mins / 1440)} 天`;
-  if (mins >= 60 && mins % 60 === 0) return `${mins / 60} 小时`;
-  return `${mins} 分钟`;
+  if (mins === 300) return ut('usage.helpers.duration.fiveHour');
+  if (mins === 10080) return ut('usage.helpers.duration.sevenDay');
+  if (mins >= 27 * 1440 && mins <= 32 * 1440) return ut('usage.helpers.duration.monthly');
+  if (mins >= 1440 && mins % 1440 === 0) return ut('usage.helpers.duration.days', { count: mins / 1440 });
+  if (mins >= 1440) return ut('usage.helpers.duration.days', { count: Math.round(mins / 1440) });
+  if (mins >= 60 && mins % 60 === 0) return ut('usage.helpers.duration.hours', { count: mins / 60 });
+  return ut('usage.helpers.duration.minutes', { count: mins });
 }
 
 /**
- * 将配额窗口映射为自然中文名称（真实 `windowDurationMins` 最高优先，绝不将 `primary` 误标为 5 小时）。
+ * 将配额窗口映射为自然本地化名称（真实 `windowDurationMins` 最高优先，绝不将 `primary` 误标为 5 小时）。
  */
 export function formatQuotaWindowLabel(
   win: Pick<QuotaWindowDto, 'windowId' | 'label' | 'scopeModel'> & {
@@ -326,14 +335,14 @@ export function formatQuotaWindowLabel(
   }
 
   const windowIdKey = win.windowId.trim().toLowerCase();
-  if (windowIdKey && KNOWN_RAW_WINDOW_LABELS[windowIdKey]) {
-    return KNOWN_RAW_WINDOW_LABELS[windowIdKey];
+  if (windowIdKey && KNOWN_RAW_WINDOW_LABEL_KEYS[windowIdKey]) {
+    return ut(KNOWN_RAW_WINDOW_LABEL_KEYS[windowIdKey]);
   }
 
   const labelTrimmed = win.label.trim();
   const labelKey = labelTrimmed.toLowerCase();
-  if (labelKey && KNOWN_RAW_WINDOW_LABELS[labelKey]) {
-    return KNOWN_RAW_WINDOW_LABELS[labelKey];
+  if (labelKey && KNOWN_RAW_WINDOW_LABEL_KEYS[labelKey]) {
+    return ut(KNOWN_RAW_WINDOW_LABEL_KEYS[labelKey]);
   }
 
   // 若服务端已提供可读本地化标题（非纯下划线技术标识符），直接使用
@@ -343,10 +352,10 @@ export function formatQuotaWindowLabel(
 
   const scopeModel = win.scopeModel.trim();
   if (scopeModel) {
-    return `${scopeModel} 额度`;
+    return ut('usage.helpers.windowLabels.modelQuota', { model: scopeModel });
   }
 
-  return '额度窗口';
+  return ut('usage.helpers.windowLabels.default');
 }
 
 /**
@@ -354,7 +363,7 @@ export function formatQuotaWindowLabel(
  */
 export function formatResetDisplay(resetsAtUnixMs: number, nowMs = Date.now()): string {
   const text = formatResetCountdown(resetsAtUnixMs, nowMs);
-  return text || '重置时间未知';
+  return text || ut('usage.helpers.reset.unknown');
 }
 
 /**
@@ -362,10 +371,14 @@ export function formatResetDisplay(resetsAtUnixMs: number, nowMs = Date.now()): 
  */
 export function formatResetAbsoluteTime(resetsAtUnixMs: number): string {
   if (!Number.isFinite(resetsAtUnixMs) || resetsAtUnixMs <= 0) {
-    return '重置时间未知';
+    return ut('usage.helpers.reset.unknown');
   }
   const d = new Date(resetsAtUnixMs);
-  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return ut('usage.helpers.reset.absoluteDate', {
+    month: d.getMonth() + 1,
+    day: d.getDate(),
+    time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}`,
+  });
 }
 
 /**
@@ -410,16 +423,16 @@ export function selectRepresentativeQuotaSummary(params: {
   if (!snapshot) return { kind: 'none' };
 
   if (snapshot.supportKind === 'pay_as_you_go') {
-    return { kind: 'pay_as_you_go', label: '按量计费' };
+    return { kind: 'pay_as_you_go', label: ut('usage.helpers.representative.payg') };
   }
   if (snapshot.supportKind === 'local_only') {
-    return { kind: 'local_only', label: '仅统计本地消耗' };
+    return { kind: 'local_only', label: ut('usage.helpers.representative.localOnly') };
   }
   if (snapshot.fetchStatus === 'auth_expired') {
-    return { kind: 'auth_expired', label: '请重新登录' };
+    return { kind: 'auth_expired', label: ut('usage.helpers.representative.authExpired') };
   }
   if (snapshot.fetchStatus === 'unavailable' && snapshot.windows.length === 0) {
-    return { kind: 'unavailable', label: '暂无法获取' };
+    return { kind: 'unavailable', label: ut('usage.helpers.representative.unavailable') };
   }
 
   const planLabel = snapshot.planLabel.trim();
@@ -430,13 +443,13 @@ export function selectRepresentativeQuotaSummary(params: {
 
   if (snapshot.windows.length === 0) {
     return isStaleStatus
-      ? { kind: 'stale', label: '待更新', planLabel }
-      : { kind: 'unavailable', label: '暂无法获取' };
+      ? { kind: 'stale', label: ut('usage.helpers.representative.stale'), planLabel }
+      : { kind: 'unavailable', label: ut('usage.helpers.representative.unavailable') };
   }
 
   // 旧版 Daemon 未提供 windowsComplete 时不擅自下模型级单一余量结论，提示点击查看额度。
   if (snapshot.windowsComplete === null) {
-    return { kind: 'inspect_groups', label: '查看额度', planLabel };
+    return { kind: 'inspect_groups', label: ut('usage.helpers.representative.inspectGroups'), planLabel };
   }
 
   const normModel = (modelId ?? '').trim().toLowerCase();
@@ -479,26 +492,26 @@ export function selectRepresentativeQuotaSummary(params: {
 
   // 存在模型分组且当前模型未命中任何分组时，绝不按无依据子串猜组，回落「查看额度」。
   if (groupedWindows.length > 0 && matchedGrouped.length === 0 && publicWindows.length === 0) {
-    return { kind: 'inspect_groups', label: '查看额度', planLabel };
+    return { kind: 'inspect_groups', label: ut('usage.helpers.representative.inspectGroups'), planLabel };
   }
   if (groupedWindows.length > 0 && matchedGrouped.length === 0 && normModel) {
     // 仅有无模型映射的分组且存在公共窗口时，若分组无归属说明仍不贸然以其他组替代；仅当无未归属分组或无模型限制时取公共窗口。
     const hasUnmappedGroups = groupedWindows.some((w) => w.applicableModelIds.length === 0);
     if (hasUnmappedGroups) {
-      return { kind: 'inspect_groups', label: '查看额度', planLabel };
+      return { kind: 'inspect_groups', label: ut('usage.helpers.representative.inspectGroups'), planLabel };
     }
   }
 
   const applicable = [...publicWindows, ...matchedGrouped];
   if (applicable.length === 0) {
-    return { kind: 'inspect_groups', label: '查看额度', planLabel };
+    return { kind: 'inspect_groups', label: ut('usage.helpers.representative.inspectGroups'), planLabel };
   }
 
   const hasPassedReset = applicable.some((w) => w.resetsAtUnixMs > 0 && w.resetsAtUnixMs <= nowMs);
 
   // 只要用户未点刷新且未跨过已知重置点，即使缓存超过默认 TTL 或处于 stale/rate_limited 仍稳态展示缓存余量（浮卡标明同步时间）。
   if (snapshot.windowsComplete === false || hasPassedReset) {
-    return { kind: 'stale', label: '待更新', planLabel };
+    return { kind: 'stale', label: ut('usage.helpers.representative.stale'), planLabel };
   }
 
   const sorted = [...applicable].sort((a, b) => {
@@ -532,42 +545,50 @@ export function selectRepresentativeQuotaSummary(params: {
 export function formatResetCountdown(resetsAtUnixMs: number, nowMs = Date.now()): string {
   if (!Number.isFinite(resetsAtUnixMs) || resetsAtUnixMs <= 0) return '';
   const diffMs = resetsAtUnixMs - nowMs;
-  if (diffMs <= 0) return '即将重置';
+  if (diffMs <= 0) return ut('usage.helpers.reset.soon');
 
   const totalMins = Math.ceil(diffMs / 60_000);
   if (totalMins < 60) {
-    return `${totalMins} 分钟后重置`;
+    return ut('usage.helpers.reset.minutes', { count: totalMins });
   }
 
   if (totalMins < 24 * 60) {
     const hours = Math.floor(totalMins / 60);
     const mins = totalMins % 60;
-    return mins > 0 ? `${hours} 小时 ${mins} 分后重置` : `${hours} 小时后重置`;
+    return mins > 0
+      ? ut('usage.helpers.reset.hoursMinutes', { hours, minutes: mins })
+      : ut('usage.helpers.reset.hours', { count: hours });
   }
 
   const target = new Date(resetsAtUnixMs);
   const hhmm = `${pad2(target.getHours())}:${pad2(target.getMinutes())}`;
   if (totalMins < 7 * 24 * 60) {
-    const weekday = WEEKDAY_ZH[target.getDay()] ?? '本周';
-    return `${weekday} ${hhmm} 重置`;
+    const weekday = ut(`usage.helpers.weekdays.${target.getDay()}`) || ut('usage.helpers.reset.thisWeek');
+    return ut('usage.helpers.reset.weekdayAt', { weekday, time: hhmm });
   }
 
-  return `${target.getMonth() + 1} 月 ${target.getDate()} 日 ${hhmm} 重置`;
+  return ut('usage.helpers.reset.dateAt', {
+    month: target.getMonth() + 1,
+    day: target.getDate(),
+    time: hhmm,
+  });
 }
 
 /**
  * 格式化数据新鲜度文案（`刚刚更新` / `更新于 X 分钟前` / `暂未刷新`）。
  */
 export function formatFreshness(fetchedAtUnixMs: number, nowMs = Date.now()): string {
-  if (!Number.isFinite(fetchedAtUnixMs) || fetchedAtUnixMs <= 0) return '暂未刷新';
+  if (!Number.isFinite(fetchedAtUnixMs) || fetchedAtUnixMs <= 0) {
+    return ut('usage.helpers.freshness.never');
+  }
   const diffSec = Math.max(0, Math.floor((nowMs - fetchedAtUnixMs) / 1000));
-  if (diffSec < 60) return '刚刚更新';
+  if (diffSec < 60) return ut('usage.helpers.freshness.justNow');
   const diffMins = Math.floor(diffSec / 60);
-  if (diffMins < 60) return `更新于 ${diffMins} 分钟前`;
+  if (diffMins < 60) return ut('usage.helpers.freshness.minutesAgo', { count: diffMins });
   const diffHours = Math.floor(diffMins / 60);
-  if (diffHours < 24) return `更新于 ${diffHours} 小时前`;
+  if (diffHours < 24) return ut('usage.helpers.freshness.hoursAgo', { count: diffHours });
   const diffDays = Math.floor(diffHours / 24);
-  return `更新于 ${diffDays} 天前`;
+  return ut('usage.helpers.freshness.daysAgo', { count: diffDays });
 }
 
 /**
@@ -603,27 +624,24 @@ export function resolveManualRefreshCooldownMs(
 }
 
 /**
- * 将剩余冷却毫秒数格式化为紧凑或完整中文倒计时（`< 60s` 按秒展示，`>= 60s` 按分钟向上取整）。
+ * 将剩余冷却毫秒数格式化为紧凑或完整倒计时（`< 60s` 按秒展示，`>= 60s` 按分钟向上取整）。
  */
 export function formatCooldownRemaining(remainingMs: number, compact = false): string {
   if (!Number.isFinite(remainingMs) || remainingMs <= 0) return '';
   if (remainingMs < 60_000) {
     const secs = Math.max(1, Math.ceil(remainingMs / 1000));
-    return compact ? `${secs}s` : `${secs} 秒`;
+    return compact ? `${secs}s` : ut('usage.helpers.cooldown.seconds', { count: secs });
   }
   const mins = Math.max(1, Math.ceil(remainingMs / 60_000));
-  return compact ? `${mins}m` : `${mins} 分钟`;
+  return compact ? `${mins}m` : ut('usage.helpers.cooldown.minutes', { count: mins });
 }
 
 /**
- * 构造限流降级自然中文说明（遵循 `design/0056 §三.5`）。
+ * 构造限流降级自然说明（遵循 `design/0056 §三.5`）。
  */
 export function buildRateLimitNotice(cooldownUntilUnixMs: number, nowMs = Date.now()): string {
   const mins = formatCooldownMinutes(cooldownUntilUnixMs, nowMs);
-  if (mins > 0) {
-    return `查询过于频繁，已保留上次记录，将于 ${mins} 分钟后可再次刷新`;
-  }
-  return '查询过于频繁，已保留上次记录，将于 1 分钟后可再次刷新';
+  return ut('usage.helpers.cooldown.rateLimitNotice', { mins: mins > 0 ? mins : 1 });
 }
 
 /**
@@ -665,7 +683,7 @@ export function getQuotaSeverityMeta(usedPercent: number): QuotaSeverityMeta {
 }
 
 /**
- * 根据消耗节奏与已用百分比返回自然中文节奏微标（`节奏平稳` / `消耗偏快` / `接近上限` / `已达上限`）。
+ * 根据消耗节奏与已用百分比返回自然节奏微标（`节奏平稳` / `消耗偏快` / `接近上限` / `已达上限`）。
  */
 export function getQuotaPacingMeta(
   pacing: QuotaPacingStateDto,
@@ -674,47 +692,47 @@ export function getQuotaPacingMeta(
   const pct = clampPercent(usedPercent);
   if (pct >= 100) {
     return {
-      label: '已达上限',
+      label: ut('usage.helpers.pacing.exhausted'),
       badgeClass: 'bg-destructive/12 text-destructive',
     };
   }
   if (pct >= 90 || pacing === 'critical') {
     return {
-      label: '接近上限',
+      label: ut('usage.helpers.pacing.critical'),
       badgeClass: 'bg-destructive/12 text-destructive',
     };
   }
   if (pacing === 'fast') {
     return {
-      label: '消耗偏快',
+      label: ut('usage.helpers.pacing.fast'),
       badgeClass: 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]',
     };
   }
   return {
-    label: '节奏平稳',
+    label: ut('usage.helpers.pacing.steady'),
     badgeClass: 'bg-primary/10 text-primary',
   };
 }
 
 /**
- * 将后端采集来源标识翻译为自然中文说明。
+ * 将后端采集来源标识翻译为自然说明。
  */
 export function formatDataSourceLabel(dataSource: string): string {
   switch (dataSource.trim().toLowerCase()) {
     case 'live_stream':
-      return '实时同步于对话中';
+      return ut('usage.helpers.dataSource.live_stream');
     case 'rpc':
-      return '来自助手实时查询';
+      return ut('usage.helpers.dataSource.rpc');
     case 'cli_usage':
-      return '来自助手命令实时查询';
+      return ut('usage.helpers.dataSource.cli_usage');
     case 'oauth_api':
-      return '来自订阅服务实时查询';
+      return ut('usage.helpers.dataSource.oauth_api');
     case 'cache':
-      return '保留自上次同步记录';
+      return ut('usage.helpers.dataSource.cache');
     case 'local':
-      return '来自本机使用记录';
+      return ut('usage.helpers.dataSource.local');
     default:
-      return '已同步';
+      return ut('usage.helpers.dataSource.default');
   }
 }
 
@@ -724,12 +742,12 @@ export function formatDataSourceLabel(dataSource: string): string {
 export function formatUsageRangeLabel(range: UsageTimeRangeKey): string {
   switch (range) {
     case '30d':
-      return '近 30 天';
+      return ut('usage.helpers.range.30d');
     case 'all':
-      return '全部';
+      return ut('usage.helpers.range.all');
     case '7d':
     default:
-      return '近 7 天';
+      return ut('usage.helpers.range.7d');
   }
 }
 
@@ -753,7 +771,7 @@ export function formatDayKeyFull(dayKey: string): string {
     const month = Number(parts[1]);
     const day = Number(parts[2]);
     if (Number.isFinite(month) && Number.isFinite(day)) {
-      return `${month} 月 ${day} 日`;
+      return ut('usage.helpers.dayFull', { month, day });
     }
   }
   return dayKey;
@@ -765,15 +783,15 @@ export function formatDayKeyFull(dayKey: string): string {
 export function formatSessionUpdatedLabel(updatedUnixMs: number, nowMs = Date.now()): string {
   if (!Number.isFinite(updatedUnixMs) || updatedUnixMs <= 0) return '';
   const diffSec = Math.max(0, Math.floor((nowMs - updatedUnixMs) / 1000));
-  if (diffSec < 60) return '刚刚';
+  if (diffSec < 60) return ut('usage.helpers.sessionUpdated.justNow');
   const diffMins = Math.floor(diffSec / 60);
-  if (diffMins < 60) return `${diffMins} 分钟前`;
+  if (diffMins < 60) return ut('usage.helpers.sessionUpdated.minutesAgo', { count: diffMins });
   const diffHours = Math.floor(diffMins / 60);
-  if (diffHours < 24) return `${diffHours} 小时前`;
+  if (diffHours < 24) return ut('usage.helpers.sessionUpdated.hoursAgo', { count: diffHours });
   const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 7) return `${diffDays} 天前`;
+  if (diffDays < 7) return ut('usage.helpers.sessionUpdated.daysAgo', { count: diffDays });
   const d = new Date(updatedUnixMs);
-  return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  return ut('usage.helpers.sessionUpdated.date', { month: d.getMonth() + 1, day: d.getDate() });
 }
 
 /**

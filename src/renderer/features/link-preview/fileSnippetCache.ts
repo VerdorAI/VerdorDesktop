@@ -2,6 +2,7 @@ import {
   extractFirstLine,
   resolveLanguageMetadata,
 } from '@/components/code-editor/languages/detect';
+import { getFilePreviewKind } from '@/features/right-side/files/filePreview';
 import { getVerdorClient } from '@/platform/runtime';
 import { deriveNodeIdFromConnection, useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -88,6 +89,8 @@ export interface FileSnippetReadParams {
   readonly startLine?: number;
   /** 可选目标结束行号（1 基）。 */
   readonly endLine?: number;
+  /** 是否允许读取白名单位图图片二进制载荷（缺省按文件扩展名自动判定）。 */
+  readonly allowImage?: boolean;
 }
 
 /**
@@ -103,7 +106,7 @@ export type SnippetReadTarget =
 export interface FileSnippetResult {
   /** 实际命中的文件路径。 */
   readonly filePath: string;
-  /** 读取到的文件文本正文。 */
+  /** 读取到的文件文本正文（二进制位图预览时为空串）。 */
   readonly content: string;
   /** 推断或显式声明的编程语言标识（如 `'typescript'`、`'go'`）。 */
   readonly language?: string;
@@ -111,6 +114,14 @@ export interface FileSnippetResult {
   readonly sourceKind: 'workspace_rpc' | 'external_rpc' | 'session_context' | 'custom';
   /** 外部读取时由守护进程展开并解析符号链接后的规范磁盘路径。 */
   readonly resolvedPath?: string;
+  /** 图片预览时的白名单位图原始字节载荷（仅 PNG / JPEG / WebP / GIF / ICO）。 */
+  readonly imageBytes?: Uint8Array;
+  /** 图片预览时的安全 MIME 类型（如 `'image/png'`、`'image/svg+xml'`）。 */
+  readonly imageMime?: string;
+  /** 可选已就绪的安全图片预览地址（用于静态或单测注入）。 */
+  readonly imageDataUrl?: string;
+  /** 原始文件总字节数（用于底栏展示紧凑体积）。 */
+  readonly totalBytes?: number;
 }
 
 /**
@@ -334,7 +345,12 @@ export function classifySnippetReadError(error: unknown): FileSnippetUnavailable
   if (
     code === 7 ||
     grpcCode === 7 ||
-    /\bPERMISSION_DENIED\b|\bEACCES\b|permission denied|无权限|暂无权限/i.test(message)
+    code === 'PERMISSION_DENIED' ||
+    code === 'EACCES' ||
+    code === 'EPERM' ||
+    /\bPERMISSION_DENIED\b|\bEACCES\b|\bEPERM\b|permission denied|access denied|operation not permitted|无权限|暂无权限|没有.*权限|权限不足|拒绝访问/i.test(
+      message,
+    )
   ) {
     return { kind: 'unavailable', reason: 'permission_denied', retryable: false };
   }
@@ -454,7 +470,7 @@ export class FileSnippetCache {
       this.rescheduleEvictionTimer(now);
       return;
     }
-    const bytes = result.content.length * 2;
+    const bytes = (result.imageBytes?.byteLength ?? 0) + result.content.length * 2;
     if (bytes > this.maxBytes) {
       this.rescheduleEvictionTimer(now);
       return;
@@ -794,12 +810,97 @@ function readSnippetFromSessionContext(filePath: string): FileSnippetResult | nu
 // 导出默认数据源注册与引用格式化
 // ==============================
 
+const ALLOWED_HOVER_BITMAP_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+]);
+
+function isAllowedHoverBitmapMime(mime: string | undefined): boolean {
+  return Boolean(mime && ALLOWED_HOVER_BITMAP_MIMES.has(mime.toLowerCase()));
+}
+
+function resolveSnippetResponseOutcome(params: {
+  readonly response: {
+    readonly isBinary: boolean;
+    readonly textContent: string;
+    readonly binaryData?: Uint8Array;
+    readonly detectedMime?: string;
+    readonly truncated?: boolean;
+    readonly totalBytes?: number | string;
+    readonly resolvedPath?: string;
+  };
+  readonly displayFilePath: string;
+  readonly resolvedPath?: string;
+  readonly allowImage: boolean;
+  readonly sourceKind: 'workspace_rpc' | 'external_rpc';
+}): FileSnippetOutcome {
+  const { response, displayFilePath, resolvedPath, allowImage, sourceKind } = params;
+  const parsedTotalBytes =
+    typeof response.totalBytes === 'number'
+      ? response.totalBytes
+      : typeof response.totalBytes === 'string'
+        ? Number.parseInt(response.totalBytes, 10)
+        : undefined;
+  const totalBytes =
+    typeof parsedTotalBytes === 'number' && Number.isFinite(parsedTotalBytes) && parsedTotalBytes > 0
+      ? parsedTotalBytes
+      : undefined;
+
+  if (response.isBinary) {
+    if (allowImage) {
+      const mime = response.detectedMime?.trim().toLowerCase();
+      const bytes = response.binaryData;
+      if (!response.truncated && bytes && bytes.byteLength > 0 && isAllowedHoverBitmapMime(mime)) {
+        return {
+          kind: 'ok',
+          snippet: {
+            filePath: resolvedPath || displayFilePath,
+            ...(resolvedPath ? { resolvedPath } : {}),
+            content: '',
+            imageBytes: bytes,
+            imageMime: mime,
+            totalBytes: totalBytes ?? bytes.byteLength,
+            sourceKind,
+          },
+        };
+      }
+      if (response.truncated && isAllowedHoverBitmapMime(mime)) {
+        return { kind: 'unavailable', reason: 'too_large', retryable: false };
+      }
+    }
+    return { kind: 'unavailable', reason: 'binary', retryable: false };
+  }
+
+  const effectivePath = resolvedPath || displayFilePath;
+  const isSvgMime =
+    response.detectedMime?.trim().toLowerCase() === 'image/svg+xml' ||
+    getFilePreviewKind(effectivePath) === 'svg';
+
+  return {
+    kind: 'ok',
+    snippet: {
+      filePath: effectivePath,
+      ...(resolvedPath ? { resolvedPath } : {}),
+      content: response.textContent,
+      language: inferLanguageFromPath(effectivePath, response.textContent),
+      ...(isSvgMime ? { imageMime: 'image/svg+xml' } : {}),
+      ...(isSvgMime && totalBytes !== undefined ? { totalBytes } : {}),
+      sourceKind,
+    },
+  };
+}
+
 async function readWorkspaceCandidateSnippet(
   client: ReturnType<typeof getVerdorClient>,
   nodeId: string,
   workspaceRoot: string,
   relativePath: string,
   displayFilePath: string,
+  allowImage: boolean,
 ): Promise<FileSnippetOutcome> {
   if (typeof client.readWorkspaceFile !== 'function') {
     return { kind: 'unavailable', reason: 'unimplemented', retryable: false };
@@ -813,20 +914,14 @@ async function readWorkspaceCandidateSnippet(
       workspaceRoot,
       relativePath,
       maxBytes: 262144,
-      allowBinaryImage: false,
+      allowBinaryImage: allowImage,
     });
-    if (response.isBinary) {
-      return { kind: 'unavailable', reason: 'binary', retryable: false };
-    }
-    return {
-      kind: 'ok',
-      snippet: {
-        filePath: displayFilePath,
-        content: response.textContent,
-        language: inferLanguageFromPath(displayFilePath, response.textContent),
-        sourceKind: 'workspace_rpc',
-      },
-    };
+    return resolveSnippetResponseOutcome({
+      response,
+      displayFilePath,
+      allowImage,
+      sourceKind: 'workspace_rpc',
+    });
   } catch (error) {
     if (isReadWorkspaceFileUnimplemented(error)) {
       const nodes = unsupportedSnippetsByClient.get(client) ?? new Map<string, Set<string>>();
@@ -841,15 +936,24 @@ async function readWorkspaceCandidateSnippet(
 }
 
 /**
- * 默认优先直读工作区（含多挂载兄弟仓库回退）或受控外部只读文本，按节点记住旧守护进程的 UNIMPLEMENTED。
+ * 默认优先直读工作区（含多挂载兄弟仓库回退）或受控外部只读文本与安全图片，按节点记住旧守护进程的 UNIMPLEMENTED。
  *
  * @remarks
- * - 确定性不可预览状态（二进制文件、目录）直接返回精准原因，不误回退为无关工具日志；
- * - 旧版未实现或瞬时读取故障时尝试回退至最近成功会话工具记录，仍无命中则返回结构化失败原因供卡片重试。
+ * - 确定性不可预览状态（二进制文件、目录、权限不足、超限）直接返回精准原因，不误回退为无关工具日志；
+ * - 旧版未实现或瞬时读取故障时（非位图图片）尝试回退至最近成功会话工具记录，仍无命中则返回结构化失败原因供卡片重试。
  */
 export const defaultSessionFileSnippetSource: FileSnippetSource = {
-  async readFileSnippetOutcome({ workspaceRoot, filePath, baseDir }): Promise<FileSnippetOutcome> {
+  async readFileSnippetOutcome({
+    workspaceRoot,
+    filePath,
+    baseDir,
+    allowImage: allowImageProp,
+  }): Promise<FileSnippetOutcome> {
     const resolvedTarget = resolveSnippetReadTarget(workspaceRoot, filePath, baseDir);
+    const previewKind = getFilePreviewKind(
+      resolvedTarget?.kind === 'external' ? resolvedTarget.externalPath : filePath,
+    );
+    const allowImage = allowImageProp ?? (previewKind === 'image' || previewKind === 'svg');
     let lastFailure: FileSnippetUnavailable = {
       kind: 'unavailable',
       reason: 'outside_workspace',
@@ -868,6 +972,7 @@ export const defaultSessionFileSnippetSource: FileSnippetSource = {
           resolvedTarget.workspaceRoot,
           resolvedTarget.relativePath,
           filePath,
+          allowImage,
         );
         if (primary.kind === 'ok') {
           return primary;
@@ -902,11 +1007,17 @@ export const defaultSessionFileSnippetSource: FileSnippetSource = {
               mountRoot,
               siblingRel,
               filePath,
+              allowImage,
             );
             if (siblingOutcome.kind === 'ok') {
               return siblingOutcome;
             }
-            if (siblingOutcome.reason === 'binary' || siblingOutcome.reason === 'is_directory') {
+            if (
+              siblingOutcome.reason === 'binary' ||
+              siblingOutcome.reason === 'is_directory' ||
+              siblingOutcome.reason === 'permission_denied' ||
+              siblingOutcome.reason === 'too_large'
+            ) {
               return siblingOutcome;
             }
             if (siblingOutcome.retryable) {
@@ -923,22 +1034,16 @@ export const defaultSessionFileSnippetSource: FileSnippetSource = {
             const response = await client.readExternalFile({
               path: resolvedTarget.externalPath,
               maxBytes: 262144,
-              allowBinaryImage: false,
+              allowBinaryImage: allowImage,
             });
-            if (response.isBinary) {
-              return { kind: 'unavailable', reason: 'binary', retryable: false };
-            }
             const resolvedPath = response.resolvedPath || resolvedTarget.externalPath;
-            return {
-              kind: 'ok',
-              snippet: {
-                filePath: resolvedPath,
-                resolvedPath,
-                content: response.textContent,
-                language: inferLanguageFromPath(resolvedPath, response.textContent),
-                sourceKind: 'external_rpc',
-              },
-            };
+            return resolveSnippetResponseOutcome({
+              response,
+              displayFilePath: resolvedPath,
+              resolvedPath,
+              allowImage,
+              sourceKind: 'external_rpc',
+            });
           } catch (error) {
             if (isReadWorkspaceFileUnimplemented(error)) {
               const nodes = unsupportedExternalByClient.get(client) ?? new Set<string>();
@@ -955,7 +1060,13 @@ export const defaultSessionFileSnippetSource: FileSnippetSource = {
       }
     }
 
-    if (lastFailure.reason === 'binary' || lastFailure.reason === 'is_directory') {
+    if (
+      previewKind === 'image' ||
+      lastFailure.reason === 'binary' ||
+      lastFailure.reason === 'is_directory' ||
+      lastFailure.reason === 'permission_denied' ||
+      lastFailure.reason === 'too_large'
+    ) {
       return lastFailure;
     }
 

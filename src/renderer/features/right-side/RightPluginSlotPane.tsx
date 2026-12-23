@@ -2,6 +2,8 @@ import * as React from 'react';
 import { m } from 'motion/react';
 import { ChevronsRight } from 'lucide-react';
 import { PluginPaneContent } from '@/features/plugins/PluginPaneContent';
+import { buildPluginViewCacheKey } from '@/features/plugins/sdui/viewCache';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useDeferredMount } from '@/lib/asyncRender';
 import {
   cancelElementMotion,
@@ -73,6 +75,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   isMobileViewport,
   inlineDetail = false,
 }) => {
+  const { t } = useAppTranslation('rightSide');
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
   const requestPluginSheetOpen = useUiStore((s) => s.requestPluginSheetOpen);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
@@ -80,8 +83,11 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const hasLivePlugin = usePluginStore((s) =>
     s.plugins.some((p) => p.pluginId === slot.pluginId),
   );
+  const sheetViewId = pane.selectedItemPath || 'main';
+  const sheetCacheKey = buildPluginViewCacheKey(slot.pluginId, sheetViewId, 'sheet');
+  const sheetDocTitle = usePluginStore((s) => s.views[sheetCacheKey]?.document.title ?? '');
   const { contentReady: expandContentReady } = useSheetExpandPhaseContext();
-  const sheetViewKey = `${slot.pluginId}::${pane.selectedItemPath || 'main'}`;
+  const sheetViewKey = `${slot.pluginId}::${sheetViewId}`;
   const sheetViewReady = useDeferredMount(sheetViewKey);
   const contentReady = expandContentReady && sheetViewReady;
 
@@ -129,13 +135,13 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
           className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background"
         >
           {!isMobileViewport ? (
-            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/35 px-3 text-[12px]">
+            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/25 px-3.5 text-[12px]">
               <div className="flex min-w-0 items-center gap-2">
                 <RightPluginIcon icon={slot.icon} className="size-3.5 shrink-0 text-primary" />
-                <span className="truncate font-medium text-foreground">{slot.title}</span>
-                {pane.selectedItemPath ? (
-                  <span className="truncate font-mono text-[11px] text-muted-foreground">
-                    · {pane.selectedItemPath}
+                <span className="shrink-0 font-medium text-foreground">{slot.title}</span>
+                {sheetDocTitle && sheetDocTitle !== slot.title ? (
+                  <span className="truncate text-[11.5px] text-muted-foreground">
+                    · {sheetDocTitle}
                   </span>
                 ) : null}
               </div>
@@ -144,8 +150,8 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                   type="button"
                   onClick={() => collapsePaneSheet(paneIdx)}
                   className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                  title="收起详情"
-                  aria-label="收起详情"
+                  title={t('shell.collapseDetail')}
+                  aria-label={t('shell.collapseDetail')}
                 >
                   <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 </button>
@@ -158,22 +164,26 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
             className="min-h-0 flex-1 overflow-y-auto p-4 text-[12.5px]"
           >
             {!contentReady ? (
-              <SheetContentLoading variant="plugin" label="正在准备扩展视图…" className="p-0" />
+              <SheetContentLoading
+                variant="plugin"
+                label={t('shell.preparingExtensionView')}
+                className="p-0"
+              />
             ) : hasLivePlugin ? (
               <PluginPaneContent
                 pluginId={slot.pluginId}
                 slot="sheet"
-                viewId={pane.selectedItemPath || 'main'}
+                viewId={sheetViewId}
               />
             ) : (
               <div className="space-y-3 rounded-lg border border-border bg-card p-4">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[12px] font-medium text-foreground">
-                    {pane.selectedItemPath || `${slot.title}详情`}
+                  <span className="text-[12.5px] font-medium text-foreground">
+                    {t('shell.pluginDetailTitle', { title: slot.title })}
                   </span>
                 </div>
                 <p className="text-[12px] leading-relaxed text-muted-foreground">
-                  {slot.description || '此区域用于展示扩展详情视图。'}
+                  {slot.description || t('shell.pluginDetailFallback')}
                 </p>
               </div>
             )}
@@ -185,47 +195,69 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
         <div
           data-slot="right-plugin-list"
           className={cn(
-            'flex min-w-0 flex-col space-y-3 overflow-y-auto p-3.5',
-            showSheet ? 'w-[280px] shrink-0 border-l border-border' : 'w-full flex-1',
+            'flex min-w-0 flex-col overflow-y-auto bg-background p-3',
+            showSheet ? 'w-[292px] shrink-0 border-l border-border' : 'w-full flex-1',
           )}
         >
-          <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-border bg-muted/45 px-3 py-2 text-[12px]">
-            <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-              <RightPluginIcon icon={slot.icon} className="size-3.5 shrink-0 text-primary" />
-              <span className="truncate">{slot.title}</span>
-            </span>
-          </div>
-
-          <div
-            data-plugin-view-slot="compact"
-            className="space-y-2.5 rounded-lg border border-dashed border-border bg-background/50 p-3.5 text-[12px]"
-          >
-            {hasLivePlugin ? (
+          {hasLivePlugin ? (
+            <div data-plugin-view-slot="compact" className="min-w-0 flex-1 space-y-2.5 text-[12px]">
               <PluginPaneContent pluginId={slot.pluginId} slot="compact" />
-            ) : (
-              <p className="leading-relaxed text-foreground/90">
-                {slot.description || '已加载扩展面板。'}
-              </p>
-            )}
-            {allowSheet ? (
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                <button
-                  type="button"
-                  data-plugin-open-sheet-trigger={slot.pluginId}
-                  onClick={() =>
-                    requestPluginSheetOpen(
-                      paneIdx,
-                      slot.tabId,
-                      pane.selectedItemPath || `${slot.pluginId}/overview`,
-                    )
-                  }
-                  className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
-                >
-                  {showSheet ? '刷新详情视图' : '展开详情'}
-                </button>
+              {allowSheet && !showSheet ? (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    data-plugin-open-sheet-trigger={slot.pluginId}
+                    onClick={() =>
+                      requestPluginSheetOpen(
+                        paneIdx,
+                        slot.tabId,
+                        pane.selectedItemPath || 'main',
+                      )
+                    }
+                    className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
+                  >
+                    {t('shell.expandDetail')}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-border bg-muted/45 px-3 py-2 text-[12px]">
+                <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+                  <RightPluginIcon icon={slot.icon} className="size-3.5 shrink-0 text-primary" />
+                  <span className="truncate">{slot.title}</span>
+                </span>
               </div>
-            ) : null}
-          </div>
+
+              <div
+                data-plugin-view-slot="compact"
+                className="space-y-2.5 rounded-lg border border-dashed border-border bg-background/50 p-3.5 text-[12px]"
+              >
+                <p className="leading-relaxed text-foreground/90">
+                  {slot.description || t('shell.pluginCompactFallback')}
+                </p>
+                {allowSheet ? (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      data-plugin-open-sheet-trigger={slot.pluginId}
+                      onClick={() =>
+                        requestPluginSheetOpen(
+                          paneIdx,
+                          slot.tabId,
+                          pane.selectedItemPath || 'main',
+                        )
+                      }
+                      className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
+                    >
+                      {showSheet ? t('shell.refreshDetailView') : t('shell.expandDetail')}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          )}
         </div>
       ) : null}
     </div>

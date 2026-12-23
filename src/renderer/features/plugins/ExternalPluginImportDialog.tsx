@@ -34,6 +34,8 @@ import type {
 } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { ModalLayerContext, ModalOcclusionTracker } from '@/components/ui/modal-layer-context';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
@@ -53,31 +55,35 @@ export interface ExternalPluginImportDialogProps {
 
 type ImportTabMode = 'local' | 'source';
 
+function it(key: string): string {
+  return rendererI18n.t(`market:${key}`, { lng: getActiveRendererLocale() });
+}
+
 function formatEcosystemBadge(eco: ExternalPluginEcosystemDto): string {
   if (eco === 'claude_code') return 'Claude Code';
   if (eco === 'codex') return 'Codex';
-  if (eco === 'manifestless') return '极简包';
-  return '外部插件';
+  if (eco === 'manifestless') return it('plugins.externalImport.ecoManifestless');
+  return it('plugins.externalImport.ecoExternal');
 }
 
 function formatInstallStatusLabel(status: string): string {
-  if (status === 'installed_same') return '已导入';
-  if (status === 'installed_update_available') return '有新版';
-  return '未导入';
+  if (status === 'installed_same') return it('plugins.externalImport.statusInstalled');
+  if (status === 'installed_update_available') return it('plugins.externalImport.statusUpdateAvailable');
+  return it('plugins.externalImport.statusNotInstalled');
 }
 
 function formatCompatLabel(status: ImportCompatibilityStatusDto): string {
   switch (status) {
     case 'supported':
-      return '原生支持';
+      return it('plugins.externalImport.compatSupported');
     case 'degraded':
-      return '降级映射';
+      return it('plugins.externalImport.compatDegraded');
     case 'preserved':
-      return '元信息归档';
+      return it('plugins.externalImport.compatPreserved');
     case 'skipped':
-      return '暂不支持';
+      return it('plugins.externalImport.compatSkipped');
     default:
-      return '未知';
+      return it('plugins.externalImport.compatUnknown');
   }
 }
 
@@ -104,6 +110,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
   onOpenChange,
   onInstalled,
 }) => {
+  const { t } = useAppTranslation('market');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const nodeKey = activeNodeId || endpointAddress || 'default';
@@ -189,7 +196,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
     ) => {
       const trimmedLoc = loc.trim();
       if (!trimmedLoc) {
-        setInspectError('请输入本地路径、Git 仓库地址或市场清单链接');
+        setInspectError(t('plugins.externalImport.errLocationRequired'));
         return;
       }
       const gen = ++inspectGenRef.current;
@@ -242,7 +249,11 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
         approveExecution,
         overwriteExisting,
       });
-      pushToast(`已导入插件「${res.plugin.displayName || res.plugin.pluginId}」`);
+      pushToast(
+        t('plugins.externalImport.toastImported', {
+          name: res.plugin.displayName || res.plugin.pluginId,
+        }),
+      );
       onInstalled?.();
       setEnvDraft({});
       setInspection(null);
@@ -294,14 +305,14 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
               <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
                 <div className="min-w-0">
                   <DialogPrimitive.Title className="text-[15.5px] font-semibold tracking-[-0.01em] text-foreground">
-                    导入外部插件
+                    {t('plugins.externalImport.title')}
                   </DialogPrimitive.Title>
                   <DialogPrimitive.Description className="mt-0.5 text-[12px] text-muted-foreground">
-                    识别 Claude Code 与 Codex 插件包中的技能与 MCP 工具服务，并安全转换导入。
+                    {t('plugins.externalImport.description')}
                   </DialogPrimitive.Description>
                 </div>
                 <DialogPrimitive.Close
-                  aria-label="关闭导入外部插件弹窗"
+                  aria-label={t('plugins.externalImport.closeAria')}
                   className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
                 >
                   <X className="size-4" strokeWidth={1.75} />
@@ -321,7 +332,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                         : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
-                    本机已装扫描
+                    {t('plugins.externalImport.tabLocal')}
                   </button>
                   <button
                     type="button"
@@ -333,7 +344,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                         : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
-                    路径 / 仓库 / 市场
+                    {t('plugins.externalImport.tabSource')}
                   </button>
                 </div>
 
@@ -348,7 +359,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                       className={cn('size-3.5', scanning && 'spin-slow')}
                       strokeWidth={1.75}
                     />
-                    <span>重新扫描</span>
+                    <span>{t('plugins.externalImport.rescan')}</span>
                   </Button>
                 ) : null}
               </div>
@@ -360,7 +371,9 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                     role="alert"
                     className="mb-3 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
                   >
-                    探测失败：{presentError(inspectError).message}
+                    {t('plugins.externalImport.inspectFailed', {
+                      message: presentError(inspectError).message,
+                    })}
                   </div>
                 ) : null}
                 {inspection ? (
@@ -374,7 +387,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                           setInstallError(null);
                         }}
                       >
-                        ← 返回选择其他插件
+                        {t('plugins.externalImport.backToList')}
                       </Button>
                       <span className="rounded bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                         {formatEcosystemBadge(inspection.ecosystem)}
@@ -384,7 +397,9 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                     {isMarketplaceList ? (
                       <div className="space-y-2">
                         <div className="text-[13px] font-medium text-foreground">
-                          发现插件市场「{inspection.marketplaceName || inspection.displayName}」，请选择要导入的条目：
+                          {t('plugins.externalImport.marketplaceFound', {
+                            name: inspection.marketplaceName || inspection.displayName,
+                          })}
                         </div>
                         <div className="divide-y divide-border rounded-lg border border-border">
                           {inspection.marketplaceEntries.map((entry) => (
@@ -425,7 +440,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                                   )
                                 }
                               >
-                                预览
+                                {t('plugins.externalImport.preview')}
                               </Button>
                             </div>
                           ))}
@@ -450,7 +465,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                           ) : null}
                           <div className="grid gap-1.5 pt-1">
                             <label className="text-[11.5px] font-medium text-muted-foreground">
-                              安装标识（小写字母、数字与短横线）
+                              {t('plugins.externalImport.pluginIdLabel')}
                             </label>
                             <input
                               type="text"
@@ -464,11 +479,13 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                         {/* 资产兼容性清单 */}
                         <div className="space-y-2">
                           <div className="text-[12.5px] font-medium text-foreground">
-                            兼容转换明细（{inspection.compatibility.length} 项）
+                            {t('plugins.externalImport.compatTitle', {
+                              count: inspection.compatibility.length,
+                            })}
                           </div>
                           {inspection.compatibility.length === 0 ? (
                             <div className="rounded-lg border border-border px-3 py-2 text-[12px] text-muted-foreground">
-                              未在包内发现可转换资产。
+                              {t('plugins.externalImport.compatEmpty')}
                             </div>
                           ) : (
                             <div className="max-h-44 divide-y divide-border overflow-y-auto rounded-lg border border-border">
@@ -504,7 +521,11 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                           <div className="space-y-2">
                             <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
                               <Terminal className="size-3.5 text-primary" strokeWidth={1.75} />
-                              <span>内置 MCP 工具服务（{inspection.mcpServers.length}）</span>
+                              <span>
+                                {t('plugins.externalImport.builtinMcpTitle', {
+                                  count: inspection.mcpServers.length,
+                                })}
+                              </span>
                             </div>
                             <div className="space-y-1.5 rounded-lg border border-border bg-muted/20 p-3 text-[11.5px]">
                               {inspection.mcpServers.map((srv) => (
@@ -530,7 +551,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                           <div className="space-y-2">
                             <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
                               <KeyRound className="size-3.5 text-primary" strokeWidth={1.75} />
-                              <span>环境变量配置（仅保存在本机受保护凭据文件）</span>
+                              <span>{t('plugins.externalImport.envTitle')}</span>
                             </div>
                             <div className="space-y-2 rounded-lg border border-border p-3">
                               {inspection.envRequirements.map((env) => (
@@ -543,7 +564,13 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                                       ) : null}
                                     </span>
                                     <span className="text-muted-foreground">
-                                      {env.isSet ? '已有已保存值（留空沿用）' : env.defaultValue ? `默认: ${env.defaultValue}` : '可选'}
+                                      {env.isSet
+                                        ? t('plugins.externalImport.envSetHint')
+                                        : env.defaultValue
+                                          ? t('plugins.externalImport.envDefault', {
+                                              value: env.defaultValue,
+                                            })
+                                          : t('plugins.externalImport.envOptional')}
                                     </span>
                                   </div>
                                   <input
@@ -551,8 +578,11 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                                     value={envDraft[env.name] ?? ''}
                                     placeholder={
                                       env.isSet
-                                        ? '••••••••（留空保留现有值）'
-                                        : env.defaultValue || `输入 ${env.name}`
+                                        ? t('plugins.externalImport.envPlaceholderSet')
+                                        : env.defaultValue ||
+                                          t('plugins.externalImport.envPlaceholderInput', {
+                                            name: env.name,
+                                          })
                                     }
                                     onChange={(e) =>
                                       setEnvDraft((prev) => ({
@@ -579,10 +609,12 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                             <div className="space-y-0.5">
                               <div className="flex items-center gap-1.5 font-medium text-foreground">
                                 <ShieldAlert className="size-3.5 text-amber" strokeWidth={1.75} />
-                                <span>信任并允许执行该插件声明的本地命令或脚本</span>
+                                <span>{t('plugins.externalImport.approveExecTitle')}</span>
                               </div>
                               <div className="text-[11.5px] text-muted-foreground">
-                                {inspection.approvalSummary}；若暂不勾选，安装后将保持停用待审核状态。
+                                {t('plugins.externalImport.approveExecHint', {
+                                  summary: inspection.approvalSummary,
+                                })}
                               </div>
                             </div>
                           </label>
@@ -593,7 +625,9 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                             role="alert"
                             className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
                           >
-                            安装失败：{presentError(installError).message}
+                            {t('plugins.externalImport.installFailed', {
+                              message: presentError(installError).message,
+                            })}
                           </div>
                         ) : null}
                       </>
@@ -603,7 +637,9 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                   <div className="space-y-3">
                     {scanError ? (
                       <div className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
-                        扫描失败：{presentError(scanError).message}
+                        {t('plugins.externalImport.scanFailed', {
+                          message: presentError(scanError).message,
+                        })}
                       </div>
                     ) : null}
                     {scanWarnings.length > 0 ? (
@@ -615,11 +651,11 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                     {scanning ? (
                       <div className="flex items-center gap-2 py-8 text-[12.5px] text-muted-foreground">
                         <Loader2 className="size-4 spin-slow" strokeWidth={1.75} />
-                        <span>正在扫描本机 Claude Code 与 Codex 插件缓存…</span>
+                        <span>{t('plugins.externalImport.scanning')}</span>
                       </div>
                     ) : candidates.length === 0 ? (
                       <div className="rounded-lg border border-border bg-muted/20 px-4 py-6 text-center text-[12.5px] text-muted-foreground">
-                        未在本机发现已安装的 Claude Code 或 Codex 插件，可切换到「路径 / 仓库 / 市场」手动导入。
+                        {t('plugins.externalImport.emptyLocal')}
                       </div>
                     ) : (
                       <div className="divide-y divide-border rounded-lg border border-border">
@@ -664,7 +700,9 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                                 )
                               }
                             >
-                              {c.installStatus === 'not_installed' ? '预览与导入' : '重新导入'}
+                              {c.installStatus === 'not_installed'
+                                ? t('plugins.externalImport.previewAndImport')
+                                : t('plugins.externalImport.reimport')}
                             </Button>
                           </div>
                         ))}
@@ -674,37 +712,56 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                 ) : (
                   <div className="space-y-3">
                     <div className="grid gap-1.5">
-                      <label className="text-[12px] font-medium text-foreground">来源类型</label>
-                      <select
-                        value={sourceKind}
-                        onChange={(e) => setSourceKind(e.target.value as ExternalPluginSourceKindDto)}
-                        className="h-9 rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground focus:border-primary focus:outline-none"
-                      >
-                        <option value="local_path">本地插件或市场目录</option>
-                        <option value="git_repo">Git 仓库地址</option>
-                        <option value="marketplace_url">插件市场清单链接（marketplace.json）</option>
-                      </select>
+                      <span className="text-[12px] font-medium text-foreground">
+                        {t('plugins.externalImport.sourceKindLabel')}
+                      </span>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'local_path', label: t('plugins.externalImport.sourceKindLocal') },
+                            { id: 'git_repo', label: t('plugins.externalImport.sourceKindGit') },
+                            {
+                              id: 'marketplace_url',
+                              label: t('plugins.externalImport.sourceKindMarket'),
+                            },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setSourceKind(opt.id)}
+                            className={cn(
+                              'h-9 truncate rounded-md border px-2 text-[12px] tx-fast cursor-pointer',
+                              sourceKind === opt.id
+                                ? 'border-primary/50 bg-primary/10 font-medium text-primary'
+                                : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     <div className="grid gap-1.5">
                       <label className="text-[12px] font-medium text-foreground">
-                        路径或地址
+                        {t('plugins.externalImport.locationLabel')}
                       </label>
                       <input
                         type="text"
                         value={locationInput}
-                        placeholder="例如 /path/to/plugin 或 https://github.com/org/repo.git"
+                        placeholder={t('plugins.externalImport.locationPlaceholder')}
                         onChange={(e) => setLocationInput(e.target.value)}
                         className="h-9 rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground focus:border-primary focus:outline-none"
                       />
                     </div>
                     <div className="grid gap-1.5">
                       <label className="text-[12px] font-medium text-foreground">
-                        插件名称（可选，导入市场中的特定子包时填写）
+                        {t('plugins.externalImport.selectorLabel')}
                       </label>
                       <input
                         type="text"
                         value={selectorInput}
-                        placeholder="例如 engineering-design"
+                        placeholder={t('plugins.externalImport.selectorPlaceholder')}
                         onChange={(e) => setSelectorInput(e.target.value)}
                         className="h-9 rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground focus:border-primary focus:outline-none"
                       />
@@ -719,7 +776,11 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                         ) : (
                           <FolderSearch className="size-4" strokeWidth={1.75} />
                         )}
-                        <span>{inspecting ? '正在探测…' : '探测插件结构'}</span>
+                        <span>
+                          {inspecting
+                            ? t('plugins.externalImport.inspecting')
+                            : t('plugins.externalImport.inspectBtn')}
+                        </span>
                       </Button>
                     </div>
                   </div>
@@ -734,7 +795,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                     disabled={installing}
                     onClick={() => onOpenChange(false)}
                   >
-                    取消
+                    {t('plugins.externalImport.cancel')}
                   </Button>
                   <Button
                     disabled={installing || !pluginIdDraft.trim()}
@@ -745,7 +806,11 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                     ) : (
                       <Download className="size-4" strokeWidth={1.75} />
                     )}
-                    <span>{installing ? '正在导入…' : '确认导入'}</span>
+                    <span>
+                      {installing
+                        ? t('plugins.externalImport.importing')
+                        : t('plugins.externalImport.confirmImport')}
+                    </span>
                   </Button>
                 </footer>
               ) : null}

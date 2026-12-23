@@ -26,6 +26,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -286,8 +287,10 @@ export const ChartTooltipContent: React.FC<ChartTooltipContentProps> = ({
   valueFormatter,
   showShare = false,
   showTotal = false,
-  totalLabel = '合计',
+  totalLabel,
 }) => {
+  const { t } = useAppTranslation('common');
+  const resolvedTotalLabel = totalLabel ?? t('ui.chart.total');
   const config = React.useContext(ChartConfigContext);
 
   if (!active || !payload || payload.length === 0) {
@@ -354,7 +357,7 @@ export const ChartTooltipContent: React.FC<ChartTooltipContentProps> = ({
       </div>
       {showTotal && visibleItems.length > 1 ? (
         <div className="mt-2 flex items-center justify-between gap-3 border-t border-border/70 pt-1.5 text-[11.5px] font-medium text-foreground">
-          <span>{totalLabel}</span>
+          <span>{resolvedTotalLabel}</span>
           <span className="font-mono">
             {valueFormatter ? valueFormatter(total, '__total__') : String(total)}
           </span>
@@ -496,6 +499,7 @@ export const ProviderMiniAreaChart: React.FC<ProviderMiniAreaChartProps> = ({
   valueFormatter,
   animate = true,
 }) => {
+  const { t } = useAppTranslation('common');
   const rawId = React.useId();
   const gradId = React.useMemo(
     () => `verdor-rside-area-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`,
@@ -574,7 +578,9 @@ export const ProviderMiniAreaChart: React.FC<ProviderMiniAreaChartProps> = ({
                   }}
                   subtitleFormatter={(lbl) => {
                     const matched = data.find((d) => d.dayLabel === lbl);
-                    return matched && matched.turnCount > 0 ? `${matched.turnCount} 轮` : null;
+                    return matched && matched.turnCount > 0
+                      ? t('ui.chart.turnCount', { count: matched.turnCount })
+                      : null;
                   }}
                   valueFormatter={(val) => valueFormatter(val)}
                 />

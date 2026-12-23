@@ -37,6 +37,7 @@ import {
   type ChartConfig,
 } from '@/components/ui/chart';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
@@ -97,6 +98,8 @@ function buildChartSeries(
   metric: UsageChartMetric,
   providerNameMap: Readonly<Record<string, string>>,
   hiddenSeries: ReadonlySet<string>,
+  fallbackCostLabel: string,
+  fallbackTokensLabel: string,
 ): SeriesSummary {
   const providerTotals = new Map<string, number>();
 
@@ -123,7 +126,7 @@ function buildChartSeries(
   const configMap: Record<string, { readonly label: string; readonly color: string }> = {};
   if (isFallbackTotal) {
     configMap.__total__ = {
-      label: metric === 'cost' ? '估算费用' : '总消耗',
+      label: metric === 'cost' ? fallbackCostLabel : fallbackTokensLabel,
       color: getVerdorChartColor(0),
     };
   } else {
@@ -215,6 +218,7 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
   onSelectDayKey,
   summary,
 }) => {
+  const { t, locale } = useAppTranslation('market');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
@@ -236,10 +240,20 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
     };
   }, []);
 
+  const fallbackCostLabel = t('usage.chart.fallbackCost');
+  const fallbackTokensLabel = t('usage.chart.fallbackTokens');
   const { allKeys, visibleKeys, config, rows, hasAnyValue, averageValue, isFallbackTotal } =
     React.useMemo(
-      () => buildChartSeries(buckets, metric, providerNameMap, hiddenSeries),
-      [buckets, metric, providerNameMap, hiddenSeries],
+      () =>
+        buildChartSeries(
+          buckets,
+          metric,
+          providerNameMap,
+          hiddenSeries,
+          fallbackCostLabel,
+          fallbackTokensLabel,
+        ),
+      [buckets, fallbackCostLabel, fallbackTokensLabel, hiddenSeries, metric, providerNameMap],
     );
 
   // 切换数据/模式时重置悬停丝滑状态，保证首入瞬移不飞出
@@ -273,7 +287,7 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
 
   const compositionSegments = React.useMemo(
     () => buildTokenComposition(activeMetrics),
-    [activeMetrics],
+    [activeMetrics, locale],
   );
   const hoveredCompSegment = React.useMemo(
     () =>
@@ -356,7 +370,7 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
 
   const avgDailyTokens = buckets.length > 0 ? periodTotalTokens / buckets.length : 0;
   const avgLabelText =
-    averageValue > 0 ? `日均 ${formatYAxis(averageValue)}` : '';
+    averageValue > 0 ? t('usage.chart.dailyAvg', { value: formatYAxis(averageValue) }) : '';
 
   return (
     <section
@@ -372,10 +386,12 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
           {/* KPI 1：总消耗 Token + 迷你趋势曲线 */}
           <div className="flex flex-col justify-between gap-1.5 px-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11.5px] font-medium text-muted-foreground">总消耗 Token</span>
+              <span className="text-[11.5px] font-medium text-muted-foreground">
+                {t('usage.chart.kpiTotalTokens')}
+              </span>
               {selectedBucket ? (
                 <span className="rounded-sm bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                  当日切片
+                  {t('usage.chart.daySlice')}
                 </span>
               ) : null}
             </div>
@@ -387,16 +403,29 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
             </div>
             <div className="truncate text-[11px] text-muted-foreground tabular">
               {selectedBucket
-                ? `占周期 ${periodTotalTokens > 0 ? ((activeTotalTokens / periodTotalTokens) * 100).toFixed(1) : '0'}%`
+                ? t('usage.chart.dayShare', {
+                    pct:
+                      periodTotalTokens > 0
+                        ? ((activeTotalTokens / periodTotalTokens) * 100).toFixed(1)
+                        : '0',
+                  })
                 : buckets.length > 1
-                  ? `日均 ${formatUsageTokens(avgDailyTokens)} · 缓存 ${formatUsageTokens(activeCacheTotal)}`
-                  : `输入 ${formatUsageTokens(activeMetrics?.inputTokens ?? 0)} · 输出 ${formatUsageTokens(activeMetrics?.outputTokens ?? 0)}`}
+                  ? t('usage.chart.dailyAvgAndCache', {
+                      avg: formatUsageTokens(avgDailyTokens),
+                      cache: formatUsageTokens(activeCacheTotal),
+                    })
+                  : t('usage.chart.inputAndOutput', {
+                      input: formatUsageTokens(activeMetrics?.inputTokens ?? 0),
+                      output: formatUsageTokens(activeMetrics?.outputTokens ?? 0),
+                    })}
             </div>
           </div>
 
           {/* KPI 2：缓存命中率 + 极简比例微轨 */}
           <div className="relative flex flex-col justify-between gap-1.5 px-4 before:absolute before:top-1 before:bottom-1 before:left-0 before:w-px before:bg-border/70">
-            <div className="text-[11.5px] font-medium text-muted-foreground">缓存命中率</div>
+            <div className="text-[11.5px] font-medium text-muted-foreground">
+              {t('usage.chart.kpiCacheHitRate')}
+            </div>
             <div className="flex items-center justify-between gap-3">
               <span className="font-mono text-[24px] font-semibold leading-none tracking-tight text-foreground tabular select-text">
                 {formatUsagePercent(activeCacheHitRate, 1)}
@@ -412,13 +441,15 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
               </div>
             </div>
             <div className="truncate text-[11px] text-muted-foreground tabular">
-              缓存读取 {formatUsageTokens(activeCacheRead)} Token
+              {t('usage.chart.cacheReadSub', { tokens: formatUsageTokens(activeCacheRead) })}
             </div>
           </div>
 
           {/* KPI 3：估算费用 + 迷你费用曲线 */}
           <div className="relative flex flex-col justify-between gap-1.5 px-4 @[780px]/telemetry:before:absolute @[780px]/telemetry:before:top-1 @[780px]/telemetry:before:bottom-1 @[780px]/telemetry:before:left-0 @[780px]/telemetry:before:w-px @[780px]/telemetry:before:bg-border/70">
-            <div className="text-[11.5px] font-medium text-muted-foreground">估算费用</div>
+            <div className="text-[11.5px] font-medium text-muted-foreground">
+              {t('usage.chart.kpiEstimatedCost')}
+            </div>
             <div className="flex items-end justify-between gap-2">
               <span className="font-mono text-[24px] font-semibold leading-none tracking-tight text-foreground tabular select-text">
                 {formatUsageUsd(activeCostUsd)}
@@ -428,22 +459,27 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
               ) : null}
             </div>
             <div className="truncate text-[11px] text-muted-foreground">
-              按公开单价估算，订阅内不另扣费
+              {t('usage.chart.estimatedCostSub')}
             </div>
           </div>
 
           {/* KPI 4：活跃回合 */}
           <div className="relative flex flex-col justify-between gap-1.5 px-4 before:absolute before:top-1 before:bottom-1 before:left-0 before:w-px before:bg-border/70">
-            <div className="text-[11.5px] font-medium text-muted-foreground">活跃回合</div>
+            <div className="text-[11.5px] font-medium text-muted-foreground">
+              {t('usage.chart.kpiActiveTurns')}
+            </div>
             <div className="flex items-baseline gap-1">
               <span className="font-mono text-[24px] font-semibold leading-none tracking-tight text-foreground tabular select-text">
-                {activeTurns} 轮
+                {t('usage.chart.turnsUnit', { count: activeTurns })}
               </span>
             </div>
             <div className="truncate text-[11px] text-muted-foreground tabular">
               {selectedBucket
-                ? `${formatDayKeyFull(selectedBucket.dayKey)} 累计回合`
-                : `覆盖 ${summary.activeSessions} 个对话 · ${summary.activeProviders} 个助手`}
+                ? t('usage.chart.dayTurnsSub', { day: formatDayKeyFull(selectedBucket.dayKey) })
+                : t('usage.chart.periodCoverageSub', {
+                    sessions: summary.activeSessions,
+                    providers: summary.activeProviders,
+                  })}
             </div>
           </div>
         </div>
@@ -456,11 +492,15 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
           className="mx-5 rounded-lg bg-secondary/40 px-4 py-3"
         >
           <div className="flex items-center justify-between gap-2 text-[11.5px]">
-            <span className="font-medium text-foreground">Token 构成分布</span>
+            <span className="font-medium text-foreground">{t('usage.chart.compositionTitle')}</span>
             <span className="truncate text-[11px] text-muted-foreground tabular">
               {hoveredCompSegment
-                ? `${hoveredCompSegment.label}：${formatUsageTokens(hoveredCompSegment.value)} Token（${hoveredCompSegment.percent.toFixed(1)}%）`
-                : '悬停分段查看精确占比'}
+                ? t('usage.chart.compositionHoverDetail', {
+                    label: hoveredCompSegment.label,
+                    tokens: formatUsageTokens(hoveredCompSegment.value),
+                    pct: hoveredCompSegment.percent.toFixed(1),
+                  })
+                : t('usage.chart.compositionHoverHint')}
             </span>
           </div>
 
@@ -522,7 +562,9 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
       <div className="px-5 pt-5 pb-4.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h3 className="shrink-0 text-[13px] font-medium text-foreground">每日趋势</h3>
+            <h3 className="shrink-0 text-[13px] font-medium text-foreground">
+              {t('usage.chart.dailyTrendTitle')}
+            </h3>
 
             {/* 可点击开关的交互式系列图例芯片 */}
             {!isFallbackTotal && allKeys.length > 0 ? (
@@ -570,11 +612,11 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
                     ? formatUsageUsd(selectedBucket.total.costUsd)
                     : `${formatUsageTokens(sumUsageTokens(selectedBucket.total))} Token`}
                   {' · '}
-                  {selectedBucket.turnCount} 轮
+                  {t('usage.chart.turnsUnit', { count: selectedBucket.turnCount })}
                 </span>
                 <button
                   type="button"
-                  aria-label="取消选中日期"
+                  aria-label={t('usage.chart.clearSelectedDayAria')}
                   onClick={() => onSelectDayKey(null)}
                   className="inline-flex size-3.5 items-center justify-center rounded-full hover:bg-primary/15 cursor-pointer"
                 >
@@ -589,15 +631,15 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
               role="tablist"
               tone="default"
               size="xs"
-              ariaLabel="图表形态切换"
+              ariaLabel={t('usage.chart.modeToggleAria')}
               dataSlot="usage-chart-mode-toggle"
               value={chartMode}
               onChange={setChartMode}
               className="h-7 gap-0.5 rounded-md"
               itemClassName="h-5.5 min-h-0 px-2.5 py-0 text-[11.5px]"
               options={[
-                { value: 'area', label: '面积趋势', dataSlot: 'usage-chart-mode-area' },
-                { value: 'bar', label: '堆叠柱图', dataSlot: 'usage-chart-mode-bar' },
+                { value: 'area', label: t('usage.chart.modeArea'), dataSlot: 'usage-chart-mode-area' },
+                { value: 'bar', label: t('usage.chart.modeBar'), dataSlot: 'usage-chart-mode-bar' },
               ]}
             />
 
@@ -605,15 +647,15 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
               role="tablist"
               tone="default"
               size="xs"
-              ariaLabel="趋势指标切换"
+              ariaLabel={t('usage.chart.metricToggleAria')}
               dataSlot="usage-chart-metric-toggle"
               value={metric}
               onChange={onChangeMetric}
               className="h-7 gap-0.5 rounded-md"
               itemClassName="h-5.5 min-h-0 px-2.5 py-0 text-[11.5px]"
               options={[
-                { value: 'tokens', label: 'Token', dataSlot: 'usage-chart-metric-tokens' },
-                { value: 'cost', label: '费用', dataSlot: 'usage-chart-metric-cost' },
+                { value: 'tokens', label: t('usage.chart.metricTokens'), dataSlot: 'usage-chart-metric-tokens' },
+                { value: 'cost', label: t('usage.chart.metricCost'), dataSlot: 'usage-chart-metric-cost' },
               ]}
             />
           </div>
@@ -625,9 +667,7 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
             data-slot="usage-daily-trend-empty"
             className="mt-4 flex h-[220px] items-center justify-center rounded-lg bg-secondary/40 text-[12.5px] text-muted-foreground"
           >
-            {metric === 'cost'
-              ? '所选时间范围内暂无可估算的每日费用记录'
-              : '所选时间范围内暂无每日消耗记录'}
+            {metric === 'cost' ? t('usage.chart.emptyCost') : t('usage.chart.emptyTokens')}
           </div>
         ) : (
           <ChartContainer config={config} gliding={chartGliding} className="mt-4">
@@ -715,7 +755,9 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
                           }}
                           subtitleFormatter={(label) => {
                             const matched = rows.find((r) => r.dayLabel === label);
-                            return matched && matched.turnCount > 0 ? `${matched.turnCount} 轮` : null;
+                            return matched && matched.turnCount > 0
+                              ? t('usage.chart.turnsUnit', { count: matched.turnCount })
+                              : null;
                           }}
                           valueFormatter={(val) => formatTooltipValue(val)}
                         />
@@ -813,7 +855,9 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({
                           }}
                           subtitleFormatter={(label) => {
                             const matched = rows.find((r) => r.dayLabel === label);
-                            return matched && matched.turnCount > 0 ? `${matched.turnCount} 轮` : null;
+                            return matched && matched.turnCount > 0
+                              ? t('usage.chart.turnsUnit', { count: matched.turnCount })
+                              : null;
                           }}
                           valueFormatter={(val) => formatTooltipValue(val)}
                         />

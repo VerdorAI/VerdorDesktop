@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -46,13 +47,13 @@ const STATUS_DOT_CLASS: Record<StatusKind, string> = {
   idle: 'bg-muted-foreground/50',      // 空闲或未激活
 };
 
-// 无额外 label 文本时自动附着到圆点的中文默认无障碍标签。
-const STATUS_DEFAULT_ARIA: Record<StatusKind, string> = {
-  connected: '已连接',    // 已连接无障碍读屏文本
-  connecting: '连接中',   // 连接中无障碍读屏文本
-  warning: '需要注意',    // 警告状态无障碍读屏文本
-  error: '异常',          // 错误状态无障碍读屏文本
-  idle: '空闲',           // 空闲状态无障碍读屏文本
+// 无额外 label 文本时自动附着到圆点的国际化无障碍键映射。
+const STATUS_DEFAULT_ARIA_KEY: Record<StatusKind, string> = {
+  connected: 'statusIndicator.connected',
+  connecting: 'statusIndicator.connecting',
+  warning: 'statusIndicator.warning',
+  error: 'statusIndicator.error',
+  idle: 'statusIndicator.idle',
 };
 
 // ==============================
@@ -83,6 +84,7 @@ export function StatusIndicator({
   className,
   ...props
 }: StatusIndicatorProps) {
+  const { t } = useAppTranslation('common');
   const showPulse = pulse ?? status === 'connecting';
   const dotSizeClass = size === 'md' ? 'size-2.5' : 'size-2';
 
@@ -94,7 +96,7 @@ export function StatusIndicator({
       {...props}
     >
       <span
-        aria-label={label ? undefined : STATUS_DEFAULT_ARIA[status]}
+        aria-label={label ? undefined : t(STATUS_DEFAULT_ARIA_KEY[status])}
         aria-hidden={label ? 'true' : undefined}
         className="relative inline-flex shrink-0 items-center justify-center"
       >

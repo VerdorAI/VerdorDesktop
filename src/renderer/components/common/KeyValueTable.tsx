@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Check, Copy } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -85,9 +86,11 @@ export interface KeyValueTableProps {
 export function KeyValueTable({
   items,
   dense = false,
-  emptyText = '暂无数据',
+  emptyText,
   className,
 }: KeyValueTableProps) {
+  const { t } = useAppTranslation('common');
+  const resolvedEmptyText = emptyText ?? t('states.noData');
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
 
   const handleCopy = React.useCallback(async (rowKey: string, text: string) => {
@@ -111,7 +114,7 @@ export function KeyValueTable({
           className,
         )}
       >
-        {emptyText}
+        {resolvedEmptyText}
       </div>
     );
   }
@@ -156,8 +159,8 @@ export function KeyValueTable({
                 <button
                   type="button"
                   onClick={() => void handleCopy(rowKey, item.copyValue!)}
-                  aria-label="复制该字段值"
-                  title={isCopied ? '已复制' : '复制'}
+                  aria-label={t('keyValue.copyFieldValue')}
+                  title={isCopied ? t('actions.copied') : t('actions.copy')}
                   className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                 >
                   {isCopied ? (

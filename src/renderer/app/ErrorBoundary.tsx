@@ -3,6 +3,7 @@
  */
 
 import React from 'react';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { recordRendererLog } from '@/lib/rendererLogBuffer';
 import { detectRuntime } from '@/platform/runtime';
 
@@ -47,6 +48,20 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   /** 从异常派生状态使下一次渲染切换至降级错误界面。 */
   static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return { error };
+  }
+
+  private readonly handleLanguageChanged = (): void => {
+    if (this.state.error) {
+      this.forceUpdate();
+    }
+  };
+
+  override componentDidMount(): void {
+    rendererI18n.on('languageChanged', this.handleLanguageChanged);
+  }
+
+  override componentWillUnmount(): void {
+    rendererI18n.off('languageChanged', this.handleLanguageChanged);
   }
 
   /** 记录 React 组件调用栈并通知可选的外部 {@link ErrorBoundaryProps.onError} 回调。 */
@@ -111,15 +126,18 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       });
     }
 
+    const lng = getActiveRendererLocale();
+    const t = (key: string) => String(rendererI18n.t(key, { ns: 'nav', lng }));
+
     return (
       <div
         role="alert"
         className="flex min-h-screen w-full items-center justify-center bg-[var(--background,#141518)] p-6 text-[var(--foreground,#ecece9)]"
       >
         <div className="w-full max-w-lg rounded-lg border border-[var(--border,#2a2d34)] bg-[var(--card,#1b1d21)] p-6 shadow-sm">
-          <div className="mb-2 text-base font-medium">界面渲染发生意外中断</div>
+          <div className="mb-2 text-base font-medium">{t('app.errorBoundary.title')}</div>
           <p className="mb-4 text-sm text-[var(--muted-foreground,#93969e)]">
-            幽篁工作台捕获到未处理的渲染异常。您可以尝试恢复当前视图，或复制脱敏诊断摘要以供排查。
+            {t('app.errorBoundary.description')}
           </p>
           <pre className="mb-4 max-h-40 overflow-auto rounded-lg border border-[var(--border,#2a2d34)] bg-[var(--background,#141518)] p-3 font-mono text-xs text-[var(--destructive,#d46262)]">
             {error.message || 'Unknown rendering error'}
@@ -130,14 +148,16 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               onClick={this.handleReset}
               className="rounded-lg bg-[var(--primary,#4a9976)] px-3.5 py-2 text-xs font-medium text-[var(--primary-foreground,#0c1712)]"
             >
-              重新加载视图
+              {t('app.errorBoundary.reload')}
             </button>
             <button
               type="button"
               onClick={() => void this.handleCopyDiagnostics()}
               className="rounded-lg border border-[var(--border,#2a2d34)] px-3.5 py-2 text-xs font-medium text-[var(--foreground,#ecece9)]"
             >
-              {copied ? '已复制诊断信息' : '复制诊断信息'}
+              {copied
+                ? t('app.errorBoundary.copiedDiagnostics')
+                : t('app.errorBoundary.copyDiagnostics')}
             </button>
           </div>
         </div>

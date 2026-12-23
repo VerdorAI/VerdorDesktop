@@ -3,6 +3,7 @@ import type { ComposerDraft__Output, TurnAttachmentInput } from '@shared/types/i
 import { getVerdorClient } from '@/platform';
 import type { ComposerQuote, PendingReviewComment } from '@/stores/workspace.store';
 import type { ExternalAttachmentItem } from './ComposerAttachments';
+import { tComposer } from './composerI18n';
 
 /**
  * 将字节数格式化为紧凑人类可读体积文本（置于零 UI 依赖模块，供 `composerDraft` 与 `ComposerAttachments` 共用，杜绝循环导入）。
@@ -488,7 +489,7 @@ function deserializeDraftAttachments(
     return {
       id: `draft-att-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
       kind: isImage ? 'image' : 'file',
-      name: att.name || `附件 ${idx + 1}`,
+      name: att.name || tComposer('attachments.fallbackName', { index: idx + 1 }),
       sizeLabel: formatAttachmentBytes(byteLength),
       ...(previewUrl ? { previewUrl } : {}),
       ...(att.localPath ? { localPath: att.localPath } : {}),
@@ -582,7 +583,11 @@ export function useComposerDraft(key: string) {
   return React.useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
-export function updateDraft(key: string, patch: Partial<ComposerDraft>) {
+export function updateDraft(
+  key: string,
+  patch: Partial<ComposerDraft>,
+  options?: { readonly keepPreviewUrls?: boolean },
+) {
   const previous = readDraft(key);
   const next: ComposerDraft = { ...previous, ...patch };
   if (
@@ -600,7 +605,9 @@ export function updateDraft(key: string, patch: Partial<ComposerDraft>) {
     !(next.reviewComments?.length);
   if (!isNowEmpty) drafts.set(key, next);
   else drafts.delete(key);
-  revokeRemovedPreviewUrls(previous.files, next.files);
+  if (options?.keepPreviewUrls !== true) {
+    revokeRemovedPreviewUrls(previous.files, next.files);
+  }
   localMutationVersion.set(key, (localMutationVersion.get(key) ?? 0) + 1);
   notifyAll();
   // 清空草稿立即向数据库删除，常规输入走防抖落盘。
@@ -628,14 +635,66 @@ export function updateDraftSessionPayload(
 }
 
 // 回执可能晚于路由切换、删除或再次编辑。只消费本次实际发送的草稿文字与附件（不误删右侧未发送审阅批注）。
-export function consumeDraft(key: string, submitted: ComposerDraft) {
+export function consumeDraft(
+  key: string,
+  submitted: ComposerDraft,
+  options?: { readonly keepPreviewUrls?: boolean },
+) {
   const current = readDraft(key);
   if (current === submitted) {
-    updateDraft(key, { markup: '', files: [] });
+    updateDraft(key, { markup: '', files: [] }, options);
   } else if (submitted.files.length) {
     const files = current.files.filter((item) => !submitted.files.includes(item));
-    if (files.length !== current.files.length) updateDraft(key, { files });
+    if (files.length !== current.files.length) updateDraft(key, { files }, options);
   }
+}
+
+/**
+ * 释放此前因异步乐观发送而延后保留的附件 `blob:` 预览 URL；仅回收已不在当前草稿中的条目，防止误伤回滚或复用附件。
+ */
+export function releaseDraftFilesPreviewUrls(
+  key: string,
+  files: readonly ExternalAttachmentItem[],
+): void {
+  if (files.length === 0) return;
+  const currentFiles = readDraft(key).files;
+  revokeRemovedPreviewUrls(files, currentFiles);
+}
+
+/**
+ * 当后台异步发送最终失败且确认未落盘时，按原草稿槽位无损恢复文字与外部附件。
+ *
+ * @remarks
+ * 若用户在等待期间已经在该草稿槽位输入了新内容或添加了新附件，绝不覆写用户新输入，
+ * 仅安全释放旧备份中不再使用的预览 URL 并返回 `false`。
+ */
+export function restoreDraftIfEmpty(
+  key: string,
+  backup: {
+    readonly markup: string;
+    readonly files: readonly ExternalAttachmentItem[];
+  },
+): boolean {
+  const current = readDraft(key);
+  if (current.markup.trim().length > 0 || current.files.length > 0) {
+    revokeRemovedPreviewUrls(backup.files, current.files);
+    return false;
+  }
+  if (!backup.markup && backup.files.length === 0) {
+    return false;
+  }
+  globalHydrationCounter += 1;
+  const next: ComposerDraft = {
+    ...current,
+    markup: backup.markup,
+    files: [...backup.files],
+    hydratedVersion: globalHydrationCounter,
+  };
+  drafts.set(key, next);
+  localMutationVersion.set(key, (localMutationVersion.get(key) ?? 0) + 1);
+  notifyAll();
+  schedulePersistDraft(key, false);
+  return true;
 }
 
 function rehydrateLocalDraftPayload(key: string): void {

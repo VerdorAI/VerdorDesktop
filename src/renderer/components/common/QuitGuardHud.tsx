@@ -2,6 +2,7 @@ import * as React from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { Check, Power } from 'lucide-react';
 import type { QuitGuardState } from '@shared/contracts/desktop-api';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   clearInlineMotionFilter,
   EASE_OUT_EXPO,
@@ -137,6 +138,7 @@ function computeLiveRatios(
  * - **桌宠透明窗口豁免**：`#/overlay/pet` 路由下不挂载，避免小尺寸透明浮层出现裁切。
  */
 export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, className }) => {
+  const { t } = useAppTranslation('common');
   const [subscribedState, setSubscribedState] = React.useState<QuitGuardState | null>(null);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
@@ -235,8 +237,8 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
       ? ratios.holdRatio
       : ratios.armedRemainingRatio;
 
-  const titleText = isQuitting ? '正在退出幽篁…' : '再次按下或长按退出幽篁';
-  const subtitleText = isQuitting ? '即将安全关闭' : '长按蓄满或再按一次确认 · Esc 取消';
+  const titleText = isQuitting ? t('quitGuard.quittingTitle') : t('quitGuard.confirmTitle');
+  const subtitleText = isQuitting ? t('quitGuard.quittingSubtitle') : t('quitGuard.confirmSubtitle');
   const modKeyLabel = isMac ? '⌘' : 'Ctrl';
 
   return (

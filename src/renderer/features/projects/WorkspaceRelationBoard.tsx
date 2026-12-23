@@ -13,6 +13,7 @@ import type {
   WorkspacePreset__Output,
 } from '@shared/types/index';
 import { StatusSpine } from '@/components/ui/status-badge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
   buildWorkdirSelectionKey,
@@ -75,10 +76,13 @@ function edgeColorForStatus(status: NodeSessionStatus): string {
   return 'var(--border)';
 }
 
-function statusLabelFor(status: NodeSessionStatus): string {
-  if (status === 'running') return '进行中';
-  if (status === 'attention') return '待处理';
-  if (status === 'unread') return '未读';
+function statusLabelFor(
+  status: NodeSessionStatus,
+  t: (key: string) => string,
+): string {
+  if (status === 'running') return t('common.running');
+  if (status === 'attention') return t('common.attention');
+  if (status === 'unread') return t('common.unread');
   return '';
 }
 
@@ -102,6 +106,7 @@ export const WorkspaceRelationBoard: React.FC<WorkspaceRelationBoardProps> = ({
   onSelectRepo,
   onOpenSession,
 }) => {
+  const { t } = useAppTranslation('projects');
   const stageRef = React.useRef<HTMLDivElement | null>(null);
   const hubRef = React.useRef<HTMLDivElement | null>(null);
   const repoNodeRefs = React.useRef<Record<string, HTMLButtonElement | null>>({});
@@ -233,8 +238,8 @@ export const WorkspaceRelationBoard: React.FC<WorkspaceRelationBoardProps> = ({
                   {repo.displayName}
                 </span>
                 <span className="truncate font-mono text-[11px] text-muted-foreground">
-                  {gitStatus?.branch || '本地目录'}
-                  {changedCount > 0 ? ` · ${changedCount} 改动` : ''}
+                  {gitStatus?.branch || t('common.localDir')}
+                  {changedCount > 0 ? ` · ${t('common.changedCount', { count: changedCount })}` : ''}
                 </span>
               </button>
             );
@@ -252,10 +257,10 @@ export const WorkspaceRelationBoard: React.FC<WorkspaceRelationBoardProps> = ({
               {workspace.name}
             </div>
             <div className="text-[11.5px] leading-relaxed text-muted-foreground">
-              {description || '工作区中心'}
+              {description || t('board.hubFallback')}
             </div>
             <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-              {repos.length} 个项目 · {sessions.length} 条对话
+              {t('board.hubSummary', { repoCount: repos.length, sessionCount: sessions.length })}
             </div>
           </div>
         </div>
@@ -265,7 +270,7 @@ export const WorkspaceRelationBoard: React.FC<WorkspaceRelationBoardProps> = ({
           {visibleSessions.length > 0 ? (
             visibleSessions.map((sess) => {
               const status = resolveNodeStatus(sess, pendingApprovalBySession, sessionReadSeq);
-              const badgeText = statusLabelFor(status);
+              const badgeText = statusLabelFor(status, t);
               const spineTone =
                 status === 'running'
                   ? 'primary'
@@ -292,10 +297,10 @@ export const WorkspaceRelationBoard: React.FC<WorkspaceRelationBoardProps> = ({
                     className="top-2.5 bottom-2.5"
                   />
                   <span className="truncate text-[13px] font-medium text-foreground">
-                    {sess.title || '未命名对话'}
+                    {sess.title || t('common.untitledSession')}
                   </span>
                   <span className="truncate text-[11px] text-muted-foreground">
-                    {sess.modelId || sess.providerId || '对话'}
+                    {sess.modelId || sess.providerId || t('common.chatFallback')}
                     {badgeText ? ` · ${badgeText}` : ''}
                   </span>
                 </button>
@@ -303,7 +308,7 @@ export const WorkspaceRelationBoard: React.FC<WorkspaceRelationBoardProps> = ({
             })
           ) : (
             <div className="rounded-xl border border-dashed border-border/80 bg-card/60 px-4 py-5 text-center text-[11.5px] text-muted-foreground">
-              暂无关联对话
+              {t('overview.noLinkedSessions')}
             </div>
           )}
         </div>

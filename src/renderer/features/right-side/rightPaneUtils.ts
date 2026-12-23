@@ -1,5 +1,6 @@
 import type { GetGitStatusResponse__Output } from '@shared/types/index';
 import type { TimelineItem } from '@/entities/timeline/index';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 
 // ==============================
 // 内部数据模型与状态常量
@@ -70,14 +71,25 @@ export type GitStageFilter = 'all' | 'staged' | 'unstaged';
  *
  * @internal
  */
+function createStatusBadge(key: string, toneClass: string) {
+  return {
+    get label() {
+      return rendererI18n.t(`rightSide:git.status.${key}`, {
+        lng: getActiveRendererLocale(),
+      });
+    },
+    toneClass,
+  };
+}
+
 export const GIT_STATUS_BADGE_MAP: Readonly<
   Record<string, { label: string; toneClass: string }>
 > = {
-  M: { label: '已修改', toneClass: 'text-amber' },            // 内容已更改
-  A: { label: '新增', toneClass: 'text-primary' },            // 新增文件
-  D: { label: '删除', toneClass: 'text-destructive' },        // 已删除文件
-  R: { label: '重命名', toneClass: 'text-muted-foreground' }, // 路径重命名
-  '??': { label: '新增', toneClass: 'text-primary' },          // 工作区新添加文件
+  M: createStatusBadge('M', 'text-amber'),
+  A: createStatusBadge('A', 'text-primary'),
+  D: createStatusBadge('D', 'text-destructive'),
+  R: createStatusBadge('R', 'text-muted-foreground'),
+  '??': createStatusBadge('??', 'text-primary'),
 };
 
 // ==============================

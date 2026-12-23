@@ -8,6 +8,8 @@ import {
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { sessionQueue } from '@/features/approval/sessionQueue';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { registerKeybindings } from '@/lib/keybindings';
 import { presentError } from '@/lib/presentError';
 import { useArchiveStore } from '@/stores/archive.store';
@@ -15,11 +17,23 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 
-const recoveryChoices = [
-  ['ARCHIVE_RECOVERY_MODE_RECREATE_ON_MAIN_WITH_SNAPSHOT', '从最新主分支新建工作树，迁移封存变更'],
-  ['ARCHIVE_RECOVERY_MODE_ATTACH_MAIN_BRANCH_DIRECTLY', '直接挂回主仓，保留补丁但不应用'],
-  ['ARCHIVE_RECOVERY_MODE_RESTORE_EXACT_SNAPSHOT_WORKTREE', '按归档时的提交与变更重建原现场'],
-] as const;
+function tArchive(key: string, options?: Record<string, unknown>): string {
+  return String(
+    rendererI18n.t(`archive.${key}`, {
+      ns: 'chat',
+      lng: getActiveRendererLocale(),
+      ...(options ?? {}),
+    }),
+  );
+}
+
+function getRecoveryChoices(): readonly (readonly [string, string])[] {
+  return [
+    ['ARCHIVE_RECOVERY_MODE_RECREATE_ON_MAIN_WITH_SNAPSHOT', tArchive('recoveryRecreateOnMain')],
+    ['ARCHIVE_RECOVERY_MODE_ATTACH_MAIN_BRANCH_DIRECTLY', tArchive('recoveryAttachMain')],
+    ['ARCHIVE_RECOVERY_MODE_RESTORE_EXACT_SNAPSHOT_WORKTREE', tArchive('recoveryRestoreExact')],
+  ];
+}
 
 type Question = {
   title: string;
@@ -56,6 +70,7 @@ const fail = (error: unknown) => useUiStore.getState().pushToast(presentError(er
 
 /** 工作台持有确认与撤销；切换设备时取消未决选择，禁止向新设备续发旧操作。 */
 export function ArchiveProvider({ children }: React.PropsWithChildren) {
+  const { t } = useAppTranslation('chat');
   const navigate = useNavigate();
   const node = useConnectionStore((s) => s.activeNodeId);
   const endpoint = useConnectionStore((s) => s.activeNodeId ? null : s.connection.endpointAddress);
@@ -112,7 +127,7 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
   React.useEffect(() => {
     if (!supported) return;
     return registerKeybindings([{
-      id: 'workbench.archiveSession', combo: shortcut || 'mod+shift+a', description: '归档当前对话', allowInInput: true,
+      id: 'workbench.archiveSession', combo: shortcut || 'mod+shift+a', description: t('archive.shortcutDesc'), allowInInput: true,
       handler: () => {
         const state = useSessionStore.getState();
         const session = state.sessions.find((s) => s.sessionId === state.activeSessionId);
@@ -121,19 +136,19 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
         }
       },
     }]);
-  }, [actions, shortcut, supported]);
+  }, [actions, shortcut, supported, t]);
 
   return <Context.Provider value={actions}>
     {children}
     {undo && <div role="status" className="fixed bottom-6 left-1/2 z-[var(--z-modal)] flex max-w-[80vw] -translate-x-1/2 items-center gap-3 rounded-xl border border-border bg-popover px-4 py-2 text-sm shadow-lg">
-      <span className="truncate">已归档「{undo.title || '未命名对话'}」</span>
-      <Button variant="ghost" size="sm" onClick={() => void actions.restore(undo)}>撤销</Button>
+      <span className="truncate">{t('archive.archivedToastTitle', { title: undo.title || t('archive.untitled') })}</span>
+      <Button variant="ghost" size="sm" onClick={() => void actions.restore(undo)}>{t('archive.undo')}</Button>
     </div>}
     <Dialog open={!!question} onOpenChange={(open) => { if (!open) answer(); }}>
       <DialogContent className="max-w-md">
         <DialogHeader><DialogTitle>{question?.title}</DialogTitle><DialogDescription>{question?.detail}</DialogDescription></DialogHeader>
         {question?.choices.map(([value, text]) => <Button key={value} variant="outline" onClick={() => answer(value)}>{text}</Button>)}
-        <DialogFooter><Button variant="ghost" onClick={() => answer()}>取消</Button></DialogFooter>
+        <DialogFooter><Button variant="ghost" onClick={() => answer()}>{t('archive.cancel')}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </Context.Provider>;
@@ -183,16 +198,16 @@ export function createArchiveActions(
       const guard = archiveGuard(session);
       if (batch && guard !== 'idle') return 'skipped';
       if (guard === 'queued') {
-        toast('请先处理对话或子对话的待发队列');
+        toast(tArchive('handleQueueFirst'));
         return 'aborted';
       }
 
       inFlightSessions.add(id);
       try {
         const confirm = () => askSerial({
-          title: '中止并归档对话？',
-          detail: `「${session.title || '未命名对话'}」或子对话正在运行或等待审批。将中止运行并取消审批，不会自动重发。`,
-          choices: [['force', '中止并归档']],
+          title: tArchive('confirmAbortTitle'),
+          detail: tArchive('confirmAbortDetail', { title: session.title || tArchive('untitled') }),
+          choices: [['force', tArchive('confirmAbortChoice')]],
         });
         const force = guard === 'confirm';
         if (force && (!(await confirm()) || !current())) return 'aborted';
@@ -256,7 +271,7 @@ export function createArchiveActions(
           else if (res === 'skipped') skipped++;
           else if (res === 'failed') failed++;
         }
-        if (current()) toast(`已归档 ${success} · 跳过置顶 ${pinned} · 需处理 ${skipped} · 失败 ${failed}`);
+        if (current()) toast(tArchive('batchSummary', { success, pinned, skipped, failed }));
       },
       restore: (session, beforeSend) => runSessionTask(session.sessionId, async () => {
         const id = session.sessionId;
@@ -276,8 +291,8 @@ export function createArchiveActions(
         }
         if (missing && current()) {
           const mode = await askSerial({
-            title: beforeSend ? '恢复工作树后发送' : '恢复对话',
-            detail: '原工作树已不存在。请选择接续方式，取消将保留草稿。', choices: recoveryChoices,
+            title: beforeSend ? tArchive('restoreBeforeSendTitle') : tArchive('restoreTitle'),
+            detail: tArchive('restoreMissingDetail'), choices: getRecoveryChoices(),
           });
           if (!mode || !current() || (beforeSend && useSessionStore.getState().activeSessionId !== id)) return false;
           await store.unarchive(id, mode);
@@ -287,12 +302,12 @@ export function createArchiveActions(
         store.setViewing(false);
         const sessions = useSessionStore.getState();
         if (sessions.activeSessionId === id) await sessions.selectSession(id);
-        toast('已恢复对话');
+        toast(tArchive('restoredToast'));
         return true;
       }),
       async reclaim(session) {
         await runSessionTask(session.sessionId, async () => {
-          const ok = await askSerial({ title: '释放工作树空间？', detail: '将移除独立工作树目录，保留对话与归档快照。恢复时需重新选择接续方式。', choices: [['release', '释放工作树空间']] });
+          const ok = await askSerial({ title: tArchive('reclaimTitle'), detail: tArchive('reclaimDetail'), choices: [['release', tArchive('reclaimAction')]] });
           if (!ok || !current()) return false;
           await useArchiveStore.getState().reclaim(session.sessionId);
           return true;

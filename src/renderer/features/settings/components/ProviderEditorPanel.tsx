@@ -39,22 +39,21 @@ import { AiBrandIcon } from '@/components/icons';
 import { Badge, Button } from '@/components/ui';
 import { formatContextBadgeText } from '@/features/composer/providerCatalog';
 import { invalidateModelMetadataCatalog } from '@/features/composer/useModelMetadataCatalog';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
-import {
-  formatModelContextMatchSource,
-  invalidateModelRegistryOverview,
-} from '../hooks/useModelRegistryOverview';
+import { invalidateModelRegistryOverview } from '../hooks/useModelRegistryOverview';
 import { useSettingsInnerEscape } from '../SettingsModal';
 import { InlineContextWindowEditor } from './InlineContextWindowEditor';
 import { ModelCatalogMatchPopover } from './ModelCatalogMatchPopover';
 import { SettingsCheckbox, SettingsSegmentedControl } from './SettingRow';
 import { SettingsSelect } from './SettingsSelect';
 import {
-  PROVIDER_API_PROTOCOL_OPTIONS,
   deriveProviderIdSlug,
   extractEnvVarNameFromHint,
+  formatLocalizedModelContextMatchSource,
+  getProviderApiProtocolOptions,
   isConfigRpcUnimplemented,
   isInsecureRemoteHttpUrl,
   normalizeEnvVarExpression,
@@ -208,8 +207,10 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
   onAuthCleared,
   onUnimplemented,
 }) => {
+  const { t } = useAppTranslation('settings');
   const pushToast = useUiStore((s) => s.pushToast);
   const isEditMode = editingProvider !== null;
+  const apiProtocolOptions = React.useMemo(() => getProviderApiProtocolOptions(t), [t]);
 
   const existingEnvVarName = React.useMemo(
     () => extractEnvVarNameFromHint(editingProvider?.authHint),
@@ -364,14 +365,29 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
 
   const authModeOptions = React.useMemo(() => {
     const base = [
-      { value: 'api_key' as const, label: '输入密钥', dataSlot: 'auth-mode-api-key' },
-      { value: 'env_var' as const, label: '读取设备环境变量', dataSlot: 'auth-mode-env-var' },
+      {
+        value: 'api_key' as const,
+        label: t('components.providerEditor.authModeApiKey'),
+        dataSlot: 'auth-mode-api-key',
+      },
+      {
+        value: 'env_var' as const,
+        label: t('components.providerEditor.authModeEnvVar'),
+        dataSlot: 'auth-mode-env-var',
+      },
     ];
     if (allowNoAuth) {
-      return [...base, { value: 'none' as const, label: '无需密钥', dataSlot: 'auth-mode-none' }];
+      return [
+        ...base,
+        {
+          value: 'none' as const,
+          label: t('components.providerEditor.authModeNone'),
+          dataSlot: 'auth-mode-none',
+        },
+      ];
     }
     return base;
-  }, [allowNoAuth]);
+  }, [allowNoAuth, t]);
 
   const handleSelectPreset = React.useCallback((preset: ProviderPreset__Output) => {
     setSelectedPresetId(preset.presetId);
@@ -608,7 +624,10 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
 
   const handleFetchModels = React.useCallback(async () => {
     if (!baseUrl.trim() && !editingProvider?.providerId) {
-      setFetchFeedback({ tone: 'warning', text: '请先填写接口地址后再获取模型列表。' });
+      setFetchFeedback({
+        tone: 'warning',
+        text: t('components.providerEditor.fetchNeedBaseUrl'),
+      });
       return;
     }
     const epoch = nodeEpochRef.current;
@@ -635,7 +654,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       if (!res.supportsModelListing) {
         setFetchFeedback({
           tone: 'warning',
-          text: res.message || '该接口不支持自动获取模型列表，请手动添加模型 ID',
+          text: res.message || t('components.providerEditor.fetchUnsupported'),
         });
         manualInputRef.current?.focus();
         return;
@@ -644,7 +663,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       if (!res.ok) {
         setFetchFeedback({
           tone: 'error',
-          text: res.message || '获取模型列表失败，请检查密钥与接口地址',
+          text: res.message || t('components.providerEditor.fetchFailed'),
         });
         return;
       }
@@ -654,13 +673,13 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       if (normalized.length === 0) {
         setFetchFeedback({
           tone: 'info',
-          text: '未获取到可用模型，可直接在下方手动添加模型 ID',
+          text: t('components.providerEditor.fetchEmpty'),
         });
         manualInputRef.current?.focus();
       } else {
         setFetchFeedback({
           tone: 'info',
-          text: `已获取 ${normalized.length} 个可用模型，勾选需要启用的模型后保存即可。`,
+          text: t('components.providerEditor.fetchSuccess', { count: normalized.length }),
         });
       }
     } catch (err) {
@@ -678,11 +697,14 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         setFetchingModels(false);
       }
     }
-  }, [api, authMode, baseUrl, editingProvider?.providerId, onUnimplemented, resolveDraftEphemeralKey]);
+  }, [api, authMode, baseUrl, editingProvider?.providerId, onUnimplemented, resolveDraftEphemeralKey, t]);
 
   const handleTestConnection = React.useCallback(async () => {
     if (!baseUrl.trim() && !editingProvider?.providerId) {
-      setProbeResult({ status: 'error', message: '请先填写接口地址后再测试连接' });
+      setProbeResult({
+        status: 'error',
+        message: t('components.providerEditor.probeNeedBaseUrl'),
+      });
       return;
     }
     const epoch = nodeEpochRef.current;
@@ -716,7 +738,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         setProbeResult({
           status: 'error',
           latencyMs,
-          message: res.message || '连接验证未通过，请检查密钥与地址',
+          message: res.message || t('components.providerEditor.probeFailedFallback'),
         });
         return;
       }
@@ -744,7 +766,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         setProbeResult((prev) => (prev.status === 'testing' ? { status: 'idle' } : prev));
       }
     }
-  }, [api, authMode, baseUrl, editingProvider?.providerId, onUnimplemented, resolveDraftEphemeralKey]);
+  }, [api, authMode, baseUrl, editingProvider?.providerId, onUnimplemented, resolveDraftEphemeralKey, t]);
 
   const handleClearSavedAuth = React.useCallback(async () => {
     if (!editingProvider) return;
@@ -765,7 +787,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       setEnvVarDraft('');
       setHasSavedAuth(false);
       setSavedAuthHint('');
-      pushToast('已清除该服务商保存的密钥', 'info');
+      pushToast(t('components.providerEditor.toastAuthCleared'), 'info');
       onAuthCleared?.();
     } catch (err) {
       if (isStale()) return;
@@ -779,17 +801,17 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         setClearingAuth(false);
       }
     }
-  }, [clearSecretState, editingProvider, onAuthCleared, onUnimplemented, pushToast]);
+  }, [clearSecretState, editingProvider, onAuthCleared, onUnimplemented, pushToast, t]);
 
   const handleSubmit = React.useCallback(async () => {
     const trimmedName = displayName.trim();
     const trimmedUrl = baseUrl.trim();
     if (!trimmedName) {
-      setSubmitError('请填写服务商名称');
+      setSubmitError(t('components.providerEditor.errorNeedName'));
       return;
     }
     if (!trimmedUrl) {
-      setSubmitError('请填写接口地址（API Base URL）');
+      setSubmitError(t('components.providerEditor.errorNeedBaseUrl'));
       return;
     }
 
@@ -799,13 +821,13 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       if (trimmedKey) {
         credentialToWrite = trimmedKey;
       } else if (!isEditMode || !hasSavedAuth) {
-        setSubmitError('请输入 API 密钥，或切换为环境变量 / 免密钥模式');
+        setSubmitError(t('components.providerEditor.errorNeedApiKey'));
         return;
       }
     } else if (authMode === 'env_var') {
       const normalizedExpr = normalizeEnvVarExpression(envVarDraft);
       if (envVarDraft.trim() && !normalizedExpr) {
-        setSubmitError('环境变量名仅支持字母、数字与下划线，且不能以数字开头');
+        setSubmitError(t('components.providerEditor.errorInvalidEnvVar'));
         return;
       }
       if (normalizedExpr) {
@@ -815,7 +837,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
           credentialToWrite = normalizedExpr;
         }
       } else if (!isEditMode || !hasSavedAuth) {
-        setSubmitError('请输入设备环境变量名，例如 OPENAI_API_KEY');
+        setSubmitError(t('components.providerEditor.errorNeedEnvVar'));
         return;
       }
     }
@@ -868,7 +890,9 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       invalidateModelRegistryOverview(nodeKey);
 
       pushToast(
-        isEditMode ? `已更新服务商「${trimmedName}」` : `已添加服务商「${trimmedName}」`,
+        isEditMode
+          ? t('components.providerEditor.toastUpdated', { name: trimmedName })
+          : t('components.providerEditor.toastAdded', { name: trimmedName }),
         'info',
       );
       onSaved(providerId);
@@ -904,6 +928,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
     pushToast,
     selectedModels,
     selectedPresetId,
+    t,
   ]);
 
   const showInsecureHttpWarning = isInsecureRemoteHttpUrl(baseUrl);
@@ -915,7 +940,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       className="mb-3 space-y-4 rounded-xl border border-border/70 bg-card/70 p-4"
     >
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <AiBrandIcon
             brand={selectedPresetId || undefined}
             providerId={editingProvider?.providerId || selectedPresetId}
@@ -923,16 +948,20 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
             size={18}
             framed
           />
-          <span className="text-[13.5px] font-medium text-foreground">
-            {isEditMode ? `编辑服务商 · ${editingProvider.displayName || editingProvider.providerId}` : '添加模型服务商'}
+          <span className="truncate text-[13.5px] font-medium text-foreground">
+            {isEditMode
+              ? t('components.providerEditor.editTitle', {
+                  name: editingProvider.displayName || editingProvider.providerId,
+                })
+              : t('components.providerEditor.createTitle')}
           </span>
         </div>
         <button
           type="button"
-          aria-label="收起编辑器"
+          aria-label={t('components.providerEditor.closeAria')}
           data-slot="editor-close-icon-btn"
           onClick={handleCancel}
-          className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
         >
           <X className="size-4" strokeWidth={1.75} />
         </button>
@@ -941,7 +970,9 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       {/* 步骤 1：新建模式预置服务商快选 */}
       {!isEditMode ? (
         <div className="space-y-2">
-          <div className="text-[12px] font-medium text-muted-foreground">选择服务商或自定义接口</div>
+          <div className="text-[12px] font-medium text-muted-foreground">
+            {t('components.providerEditor.choosePresetLabel')}
+          </div>
           <div data-slot="provider-preset-chips" className="flex flex-wrap gap-1.5">
             {presets.map((preset) => {
               const active = preset.presetId === selectedPresetId;
@@ -976,24 +1007,28 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       {/* 字段 1 & 2：名称与接口协议 */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="flex flex-col gap-1.5">
-          <span className="text-[12px] font-medium text-foreground">名称</span>
+          <span className="text-[12px] font-medium text-foreground">
+            {t('components.providerEditor.nameLabel')}
+          </span>
           <input
             type="text"
             data-slot="provider-name-input"
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
-            placeholder="例如 OpenAI、公司内网网关"
+            placeholder={t('components.providerEditor.namePlaceholder')}
             className="h-8.5 w-full select-text rounded-md border border-border bg-card px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
           />
         </label>
 
         <div className="flex flex-col gap-1.5">
-          <span className="text-[12px] font-medium text-foreground">接口协议</span>
+          <span className="text-[12px] font-medium text-foreground">
+            {t('components.providerEditor.protocolLabel')}
+          </span>
           <SettingsSelect
             dataSlot="provider-api-select"
-            ariaLabel="接口协议"
+            ariaLabel={t('components.providerEditor.protocolLabel')}
             value={api}
-            options={PROVIDER_API_PROTOCOL_OPTIONS}
+            options={apiProtocolOptions}
             align="start"
             onValueChange={setApi}
             className="h-8.5 w-full"
@@ -1005,7 +1040,9 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       {/* 字段 3：接口地址 */}
       <div className="space-y-1.5">
         <label className="flex flex-col gap-1.5">
-          <span className="text-[12px] font-medium text-foreground">接口地址（API Base URL）</span>
+          <span className="text-[12px] font-medium text-foreground">
+            {t('components.providerEditor.baseUrlLabel')}
+          </span>
           <input
             type="url"
             data-slot="provider-base-url-input"
@@ -1022,7 +1059,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
             className="flex items-center gap-1.5 rounded-lg border border-amber/35 bg-amber/10 px-2.5 py-1.5 text-[11.5px] text-foreground"
           >
             <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
-            <span>该接口未使用加密连接，密钥在网络传输中存在泄露风险</span>
+            <span>{t('components.providerEditor.insecureHttpWarning')}</span>
           </div>
         ) : null}
       </div>
@@ -1030,7 +1067,9 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       {/* 字段 4：认证方式（Write-Only） */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[12px] font-medium text-foreground">认证方式</span>
+          <span className="text-[12px] font-medium text-foreground">
+            {t('components.providerEditor.authModeLabel')}
+          </span>
           <SettingsSegmentedControl
             value={authMode}
             options={authModeOptions}
@@ -1038,7 +1077,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
               setAuthMode(next);
               setShowSecret(false);
             }}
-            ariaLabel="认证方式"
+            ariaLabel={t('components.providerEditor.authModeLabel')}
           />
         </div>
 
@@ -1057,15 +1096,21 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                   placeholder={
                     isEditMode && hasSavedAuth
                       ? savedAuthHint
-                        ? `已保存（${savedAuthHint}），留空保持不变`
-                        : '已保存，留空保持不变'
-                      : '请输入 API 密钥'
+                        ? t('components.providerEditor.apiKeySavedHintPlaceholder', {
+                            hint: savedAuthHint,
+                          })
+                        : t('components.providerEditor.apiKeySavedPlaceholder')
+                      : t('components.providerEditor.apiKeyPlaceholder')
                   }
                   className="h-8.5 w-full select-text rounded-md border border-border bg-card pr-9 pl-2.5 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
                 />
                 <button
                   type="button"
-                  aria-label={showSecret ? '隐藏密钥' : '显示密钥'}
+                  aria-label={
+                    showSecret
+                      ? t('components.providerEditor.hideSecretAria')
+                      : t('components.providerEditor.showSecretAria')
+                  }
                   data-slot="toggle-secret-visibility-btn"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setShowSecret((prev) => !prev)}
@@ -1083,17 +1128,17 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                   variant="outline"
                   size="sm"
                   loading={clearingAuth}
-                  loadingText="清除中…"
+                  loadingText={t('components.providerEditor.clearingAuth')}
                   data-slot="clear-provider-auth-btn"
                   onClick={handleClearSavedAuth}
                 >
                   <Trash2 className="size-3.5" strokeWidth={1.75} />
-                  <span>清除已存密钥</span>
+                  <span>{t('components.providerEditor.clearSavedAuth')}</span>
                 </AsyncActionButton>
               ) : null}
             </div>
             <div className="text-[11.5px] text-muted-foreground">
-              密钥将加密发送并安全保存在当前设备服务中，提交后自动清空输入框。
+              {t('components.providerEditor.apiKeySecurityNote')}
             </div>
           </div>
         ) : authMode === 'env_var' ? (
@@ -1108,8 +1153,10 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                 onChange={(e) => setEnvVarDraft(e.target.value)}
                 placeholder={
                   activePreset?.suggestedEnvVar
-                    ? `例如 ${activePreset.suggestedEnvVar}`
-                    : '例如 OPENAI_API_KEY'
+                    ? t('components.providerEditor.envVarExamplePlaceholder', {
+                        envVar: activePreset.suggestedEnvVar,
+                      })
+                    : t('components.providerEditor.envVarDefaultPlaceholder')
                 }
                 className="h-8.5 flex-1 select-text rounded-md border border-border bg-card px-2.5 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
               />
@@ -1118,21 +1165,21 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                   variant="outline"
                   size="sm"
                   loading={clearingAuth}
-                  loadingText="清除中…"
+                  loadingText={t('components.providerEditor.clearingAuth')}
                   data-slot="clear-provider-auth-btn"
                   onClick={handleClearSavedAuth}
                 >
-                  <span>清除已存密钥</span>
+                  <span>{t('components.providerEditor.clearSavedAuth')}</span>
                 </AsyncActionButton>
               ) : null}
             </div>
             <div className="text-[11.5px] text-muted-foreground">
-              将从当前运行设备的环境变量中读取，客户端不保存密钥明文。
+              {t('components.providerEditor.envVarSecurityNote')}
             </div>
           </div>
         ) : (
           <div className="rounded-lg border border-border bg-card px-3 py-2 text-[12px] text-muted-foreground">
-            本机服务无需密钥，将直接访问指定接口地址。
+            {t('components.providerEditor.noAuthNote')}
           </div>
         )}
       </div>
@@ -1141,21 +1188,23 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
       <div className="space-y-2.5 rounded-lg border border-border bg-card p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="text-[12.5px] font-medium text-foreground">可用模型</span>
+            <span className="text-[12.5px] font-medium text-foreground">
+              {t('components.providerEditor.availableModelsLabel')}
+            </span>
             <Badge variant="secondary" data-slot="editor-selected-model-count">
-              已选 {selectedModels.length} 个
+              {t('components.providerEditor.selectedCount', { count: selectedModels.length })}
             </Badge>
           </div>
           <AsyncActionButton
             variant="outline"
             size="sm"
             loading={fetchingModels}
-            loadingText="获取中…"
+            loadingText={t('components.providerEditor.fetchingModels')}
             data-slot="fetch-models-btn"
             onClick={handleFetchModels}
           >
             <RefreshCw className="size-3.5" strokeWidth={1.75} />
-            <span>获取模型列表</span>
+            <span>{t('components.providerEditor.fetchModels')}</span>
           </AsyncActionButton>
         </div>
 
@@ -1188,7 +1237,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                 data-slot="model-filter-input"
                 value={modelFilter}
                 onChange={(e) => setModelFilter(e.target.value)}
-                placeholder="筛选模型…"
+                placeholder={t('components.providerEditor.filterModelsPlaceholder')}
                 className="h-8 w-full select-text rounded-md border border-border bg-background pr-2.5 pl-8 text-[12px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
               />
             </div>
@@ -1199,7 +1248,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
             >
               {visibleModelCandidates.length === 0 ? (
                 <div className="px-3 py-4 text-center text-[12px] text-muted-foreground">
-                  未匹配到相关模型
+                  {t('components.providerEditor.noMatchingModels')}
                 </div>
               ) : (
                 visibleModelCandidates.map((model) => {
@@ -1208,8 +1257,12 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                   const ctxBadge = effectiveCtx > 0 ? formatContextBadgeText(effectiveCtx) : '';
                   const sourceText =
                     model.matchSource || effectiveCtx === 0
-                      ? formatModelContextMatchSource(model.matchSource, model.cachedDisplayName)
-                      : '已配置上限';
+                      ? formatLocalizedModelContextMatchSource(
+                          model.matchSource,
+                          model.cachedDisplayName,
+                          t,
+                        )
+                      : t('components.providerEditor.contextConfigured');
                   const hasCustomBindingOrExplicit =
                     Boolean(model.catalogRef) ||
                     model.matchSource === 'explicit' ||
@@ -1241,7 +1294,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                                 <span className="truncate font-mono">{model.id}</span>
                               ) : null}
                               <span data-slot="model-context-source" className="truncate">
-                                {ctxBadge ? sourceText : '可从右侧选择映射或填写上限'}
+                                {ctxBadge ? sourceText : t('components.providerEditor.contextMissingHint')}
                               </span>
                             </div>
                           </div>
@@ -1260,11 +1313,19 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                               data-slot="model-context-unmatched-badge"
                               className="rounded-md bg-[var(--verdor-amber)]/14 px-1.5 py-0.5 text-[11px] font-medium text-[var(--verdor-amber)]"
                             >
-                              未识别上限
+                              {t('components.providerEditor.unmatchedContextBadge')}
                             </span>
                           )}
-                          {model.reasoning ? <Badge variant="default">推理</Badge> : null}
-                          {supportsVision ? <Badge variant="secondary">视觉</Badge> : null}
+                          {model.reasoning ? (
+                            <Badge variant="default">
+                              {t('components.providerEditor.badgeReasoning')}
+                            </Badge>
+                          ) : null}
+                          {supportsVision ? (
+                            <Badge variant="secondary">
+                              {t('components.providerEditor.badgeVision')}
+                            </Badge>
+                          ) : null}
 
                           <ModelCatalogMatchPopover
                             modelId={model.id}
@@ -1283,7 +1344,9 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                                 data-slot={`model-map-btn-${model.id}`}
                                 className="h-6 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
                               >
-                                {model.catalogRef || effectiveCtx > 0 ? '改选映射' : '选择映射'}
+                                {model.catalogRef || effectiveCtx > 0
+                                  ? t('components.providerEditor.changeMapping')
+                                  : t('components.providerEditor.selectMapping')}
                               </button>
                             }
                           />
@@ -1299,8 +1362,8 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                             className="h-6 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                           >
                             {model.matchSource === 'explicit' || model.contextWindow > 0
-                              ? '调整上限'
-                              : '填写上限'}
+                              ? t('components.providerEditor.editContextLimit')
+                              : t('components.providerEditor.fillContextLimit')}
                           </button>
                         </div>
                       </div>
@@ -1308,8 +1371,8 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                       {isEditingContext ? (
                         <InlineContextWindowEditor
                           initialContextWindow={effectiveCtx}
-                          saveModeHint="点击下方「保存服务商」后统一生效"
-                          confirmLabel="应用到草稿"
+                          saveModeHint={t('components.providerEditor.inlineContextSaveHint')}
+                          confirmLabel={t('components.providerEditor.inlineContextConfirm')}
                           canClear={hasCustomBindingOrExplicit}
                           onConfirm={(tokens) => handleApplyManualContextWindow(model.id, tokens)}
                           onCancel={() => setEditingContextModelId(null)}
@@ -1326,7 +1389,9 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
 
         {/* 手动添加模型 */}
         <div className="space-y-1.5 border-t border-border pt-2.5">
-          <div className="text-[11.5px] font-medium text-muted-foreground">手动添加模型</div>
+          <div className="text-[11.5px] font-medium text-muted-foreground">
+            {t('components.providerEditor.manualAddTitle')}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <input
               ref={manualInputRef}
@@ -1340,7 +1405,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                   handleAddManualModel();
                 }
               }}
-              placeholder="输入模型 ID（如 gpt-4o-mini）"
+              placeholder={t('components.providerEditor.manualModelIdPlaceholder')}
               className="h-8 min-w-[180px] flex-1 select-text rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
             />
             <input
@@ -1354,7 +1419,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                   handleAddManualModel();
                 }
               }}
-              placeholder="可选显示名"
+              placeholder={t('components.providerEditor.manualModelNamePlaceholder')}
               className="h-8 w-36 select-text rounded-md border border-border bg-background px-2.5 text-[12px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
             />
             <Button
@@ -1365,7 +1430,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
               onClick={handleAddManualModel}
             >
               <Plus className="size-3.5" strokeWidth={1.75} />
-              <span>添加</span>
+              <span>{t('components.providerEditor.addButton')}</span>
             </Button>
           </div>
         </div>
@@ -1379,7 +1444,11 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
           className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/8 px-3 py-2 text-[12px] text-primary"
         >
           <CheckCircle2 className="size-3.5 shrink-0" strokeWidth={1.75} />
-          <span className="font-mono tabular">连通正常 · {probeResult.latencyMs ?? 0}ms</span>
+          <span className="font-mono tabular">
+            {t('components.providerEditor.probeOkWithLatency', {
+              latencyMs: probeResult.latencyMs ?? 0,
+            })}
+          </span>
         </div>
       ) : probeResult.status === 'error' ? (
         <div
@@ -1389,11 +1458,13 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         >
           <div className="flex items-center gap-1.5 font-medium text-destructive">
             <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
-            <span>连接失败</span>
+            <span>{t('components.providerEditor.probeFailed')}</span>
           </div>
           {probeResult.message ? (
             <details className="text-[11.5px] text-muted-foreground">
-              <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
+              <summary className="cursor-pointer select-none hover:text-foreground">
+                {t('components.providerEditor.viewDetails')}
+              </summary>
               <pre className="mt-1.5 max-h-20 select-text overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-card p-2 font-mono text-[11px]">
                 {presentError(probeResult.message).message}
               </pre>
@@ -1422,7 +1493,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
           variant="outline"
           size="sm"
           loading={probeResult.status === 'testing'}
-          loadingText="测试中…"
+          loadingText={t('components.providerEditor.testing')}
           data-slot="editor-test-connection-btn"
           onClick={handleTestConnection}
         >
@@ -1431,7 +1502,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
           ) : (
             <RefreshCw className="size-3.5" strokeWidth={1.75} />
           )}
-          <span>测试连接</span>
+          <span>{t('components.providerEditor.testConnection')}</span>
         </AsyncActionButton>
 
         <div className="flex items-center gap-2">
@@ -1442,17 +1513,17 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
             disabled={saving}
             onClick={handleCancel}
           >
-            取消
+            {t('components.providerEditor.cancel')}
           </Button>
           <AsyncActionButton
             variant="default"
             size="sm"
             loading={saving}
-            loadingText="保存中…"
+            loadingText={t('components.providerEditor.saving')}
             data-slot="editor-save-btn"
             onClick={handleSubmit}
           >
-            保存服务商
+            {t('components.providerEditor.saveProvider')}
           </AsyncActionButton>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Search, X } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { ShortcutBadge } from './ShortcutBadge';
 
@@ -86,7 +87,7 @@ export const SearchFilterInput = React.forwardRef<HTMLInputElement, SearchFilter
       onDebouncedChange,
       debounceMs = 180,
       shortcutHint,
-      placeholder = '搜索…',
+      placeholder,
       disabled,
       className,
       inputClassName,
@@ -95,6 +96,8 @@ export const SearchFilterInput = React.forwardRef<HTMLInputElement, SearchFilter
     },
     ref,
   ) => {
+    const { t } = useAppTranslation('common');
+    const resolvedPlaceholder = placeholder ?? t('actions.searchPlaceholder');
     const [uncontrolledValue, setUncontrolledValue] = React.useState(defaultValue);
     const isControlled = controlledValue !== undefined;
     const value = isControlled ? controlledValue : uncontrolledValue;
@@ -157,7 +160,7 @@ export const SearchFilterInput = React.forwardRef<HTMLInputElement, SearchFilter
           type="text"
           value={value}
           disabled={disabled}
-          placeholder={placeholder}
+          placeholder={resolvedPlaceholder}
           onChange={(e) => updateValue(e.target.value)}
           onKeyDown={(e) => {
             onKeyDown?.(e);
@@ -176,8 +179,8 @@ export const SearchFilterInput = React.forwardRef<HTMLInputElement, SearchFilter
           <button
             type="button"
             onClick={() => updateValue('', true)}
-            aria-label="清空搜索"
-            title="清空"
+            aria-label={t('actions.clearSearch')}
+            title={t('actions.clear')}
             className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
             <X className="size-3.5" strokeWidth={1.75} />

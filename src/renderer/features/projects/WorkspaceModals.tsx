@@ -6,11 +6,13 @@
  */
 
 import * as React from 'react';
-import { Check, FolderOpen, FolderPlus, Loader2, Search } from 'lucide-react';
-import type {
-  RegisteredRepo__Output,
-  WorkspacePreset__Output,
+import { Check, FolderOpen, FolderPlus, Loader2, RefreshCw, Search } from 'lucide-react';
+import {
+  ERROR_REASONS,
+  type RegisteredRepo__Output,
+  type WorkspacePreset__Output,
 } from '@shared/types/index';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -20,6 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { presentError } from '@/lib/presentError';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
@@ -95,18 +98,30 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
   selectedIds,
   onToggle,
   onRepoRegistered,
-  emptyText = '还没有已授权项目文件夹，可直接点击上方「添加本地项目」原位入库。',
+  emptyText,
 }) => {
   const registerRepo = useProjectStore((s) => s.registerRepo);
   const pushToast = useUiStore((s) => s.pushToast);
   const capabilities = getPlatformCapabilities();
 
+  const { t, i18n } = useAppTranslation(['projects', 'errors']);
+  const effectiveEmptyText = emptyText ?? t('workspaceModals.emptyReposDefault');
   const [query, setQuery] = React.useState('');
   const [inlineAddOpen, setInlineAddOpen] = React.useState(false);
   const [inlinePath, setInlinePath] = React.useState('');
   const [inlineName, setInlineName] = React.useState('');
   const [inlineBusy, setInlineBusy] = React.useState(false);
-  const [inlineError, setInlineError] = React.useState<string | null>(null);
+  const [inlineError, setInlineError] = React.useState<unknown>(null);
+
+  const presentedInlineError = React.useMemo(
+    () => (inlineError ? presentError(inlineError) : null),
+    [i18n.language, inlineError],
+  );
+  const inlinePathFieldError =
+    presentedInlineError?.fieldErrors?.origin_root_path ??
+    presentedInlineError?.fieldErrors?.path ??
+    null;
+  const inlineNameFieldError = presentedInlineError?.fieldErrors?.display_name ?? null;
 
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -132,7 +147,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
         }
       }
     } catch (err) {
-      setInlineError(presentError(err).message || '选择目录失败');
+      setInlineError(err);
     }
   };
 
@@ -150,9 +165,9 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
       setInlineName('');
       setInlineAddOpen(false);
       onRepoRegistered?.(created);
-      pushToast(`已添加「${created.displayName}」至项目库并自动勾选`);
+      pushToast(t('workspaceModals.inlineAddedToast', { name: created.displayName }));
     } catch (err) {
-      setInlineError(presentError(err).message || '添加本地项目失败');
+      setInlineError(err);
     } finally {
       setInlineBusy(false);
     }
@@ -161,8 +176,8 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
   return (
     <div className="min-w-0 space-y-2">
       <div className="flex min-w-0 items-center justify-between gap-2">
-        <span className="font-mono text-[11px] text-muted-foreground">
-          已选 {selectedIds.size} 项
+        <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">
+          {t('workspaceModals.selectedCount', { count: selectedIds.size })}
         </span>
         <button
           type="button"
@@ -174,7 +189,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
           className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[12px] font-medium text-primary tx-fast hover:bg-primary/10"
         >
           <FolderPlus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          <span>{inlineAddOpen ? '收起添加' : '添加本地项目…'}</span>
+          <span>{inlineAddOpen ? t('workspaceModals.collapseInlineAdd') : t('workspaceModals.openInlineAdd')}</span>
         </button>
       </div>
 
@@ -184,20 +199,26 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
           className="min-w-0 space-y-2 rounded-lg border border-primary/40 bg-primary/6 p-3"
         >
           <div className="text-[12px] font-medium text-foreground">
-            原位授权新本地目录并自动勾选
+            {t('workspaceModals.inlineAddHeader')}
           </div>
           <div className="flex items-center gap-1.5">
             <input
               type="text"
               value={inlinePath}
               disabled={inlineBusy}
+              aria-invalid={Boolean(inlinePathFieldError) || undefined}
               onChange={(e) => {
                 setInlinePath(e.target.value);
                 if (inlineError) setInlineError(null);
               }}
               placeholder="/Users/you/Projects/NewRepo"
-              aria-label="新本地项目路径"
-              className="h-8 min-w-0 flex-1 select-text rounded-md border border-input bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/75 tx-fast focus:border-primary focus-visible:outline-none"
+              aria-label={t('workspaceModals.inlinePathAria')}
+              className={cn(
+                'h-8 min-w-0 flex-1 select-text rounded-md border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/75 tx-fast focus-visible:outline-none',
+                inlinePathFieldError
+                  ? 'border-destructive focus:border-destructive'
+                  : 'border-input focus:border-primary',
+              )}
             />
             {capabilities.canSelectLocalDir ? (
               <Button
@@ -209,7 +230,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
                 className="h-8 shrink-0 bg-background px-2.5 text-[12px]"
               >
                 <FolderOpen className="size-3.5" strokeWidth={1.75} />
-                <span>选择目录</span>
+                <span>{t('libraryModals.chooseDir')}</span>
               </Button>
             ) : null}
           </div>
@@ -219,10 +240,19 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
               value={inlineName}
               disabled={inlineBusy}
               maxLength={48}
-              onChange={(e) => setInlineName(e.target.value)}
-              placeholder="显示名称（可选，留空取目录名）"
-              aria-label="新本地项目名称"
-              className="h-8 min-w-0 flex-1 select-text rounded-md border border-input bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/75 tx-fast focus:border-primary focus-visible:outline-none"
+              aria-invalid={Boolean(inlineNameFieldError) || undefined}
+              onChange={(e) => {
+                setInlineName(e.target.value);
+                if (inlineError) setInlineError(null);
+              }}
+              placeholder={t('workspaceModals.inlineNamePlaceholder')}
+              aria-label={t('workspaceModals.inlineNameAria')}
+              className={cn(
+                'h-8 min-w-0 flex-1 select-text rounded-md border bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/75 tx-fast focus-visible:outline-none',
+                inlineNameFieldError
+                  ? 'border-destructive focus:border-destructive'
+                  : 'border-input focus:border-primary',
+              )}
             />
             <Button
               type="button"
@@ -233,12 +263,12 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
               className="h-8 shrink-0 px-3 text-[12px]"
             >
               {inlineBusy ? <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} /> : null}
-              <span>{inlineBusy ? '入库中…' : '入库并勾选'}</span>
+              <span>{inlineBusy ? t('workspaceModals.inlineAdding') : t('workspaceModals.inlineAddConfirm')}</span>
             </Button>
           </div>
           {inlineError ? (
             <p role="alert" className="text-[11.5px] text-destructive">
-              {inlineError}
+              <ErrorMessage error={inlineError} />
             </p>
           ) : null}
         </div>
@@ -246,7 +276,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
 
       {repos.length === 0 ? (
         <div className="rounded-lg border border-border/70 bg-muted/30 px-3.5 py-5 text-center text-[12.5px] text-muted-foreground">
-          {emptyText}
+          {effectiveEmptyText}
         </div>
       ) : (
         <>
@@ -261,8 +291,8 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
                 type="text"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="筛选已登记项目…"
-                aria-label="筛选已登记项目"
+                placeholder={t('workspaceModals.filterReposPlaceholder')}
+                aria-label={t('workspaceModals.filterReposAria')}
                 className="h-8 w-full select-text rounded-md border border-input bg-background pl-8 pr-3 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
               />
             </div>
@@ -271,7 +301,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
           <div className="max-h-[260px] min-w-0 space-y-1.5 overflow-x-hidden overflow-y-auto pr-0.5">
             {filtered.length === 0 ? (
               <div className="py-5 text-center text-[12px] text-muted-foreground">
-                未匹配到相关项目
+                {t('workspaceModals.noMatchedRepos')}
               </div>
             ) : (
               filtered.map((repo) => {
@@ -336,12 +366,24 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
   initialRepoIds,
   onSubmit,
 }) => {
+  const { t, i18n } = useAppTranslation(['projects', 'errors']);
   const [name, setName] = React.useState('');
   const [description, setDescription] = React.useState('');
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
   const [submitting, setSubmitting] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<unknown>(null);
   const wasOpenRef = React.useRef(false);
+
+  const presentedError = React.useMemo(
+    () => (error ? presentError(error) : null),
+    [error, i18n.language],
+  );
+  const nameFieldError =
+    presentedError?.fieldErrors?.name ??
+    (presentedError?.reason === ERROR_REASONS.PRESET_NAME_TAKEN
+      ? presentedError.message
+      : null);
+  const repoIdsFieldError = presentedError?.fieldErrors?.repo_ids ?? null;
 
   // 仅在弹窗从关闭切至打开瞬间初始化草稿，避免打开期间父组件因原位登记重渲染而冲掉用户已勾选项目
   React.useEffect(() => {
@@ -368,7 +410,7 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
     event.preventDefault();
     const trimmedName = name.trim();
     if (!trimmedName) {
-      setError('请输入工作区名称');
+      setError(t('workspaceModals.wsNameRequired'));
       return;
     }
     setSubmitting(true);
@@ -390,9 +432,9 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
     } catch (err) {
       const msg = presentError(err).message;
       if (/repo_ids is required/i.test(msg)) {
-        setError('当前连接的服务版本暂不支持空工作区，请先选择至少 1 个项目');
+        setError(t('common.emptyWorkspaceCreateUnsupported'));
       } else {
-        setError(msg || '创建工作区失败');
+        setError(err);
       }
     } finally {
       setSubmitting(false);
@@ -404,9 +446,9 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
       <DialogContent className="max-h-[calc(100vh-2rem)] max-w-[480px] overflow-y-auto">
         <form onSubmit={(e) => void handleConfirm(e)} className="min-w-0 space-y-4">
           <DialogHeader className="pr-8">
-            <DialogTitle>新建工作区</DialogTitle>
+            <DialogTitle>{t('workspaceModals.createWsTitle')}</DialogTitle>
             <DialogDescription>
-              可先建空草稿工作区，随时在画板内增减项目。
+              {t('workspaceModals.createWsDesc')}
             </DialogDescription>
           </DialogHeader>
 
@@ -416,7 +458,7 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
                 htmlFor="create-ws-name"
                 className="block text-[12px] font-medium text-foreground"
               >
-                名称
+                {t('workspaceModals.nameLabel')}
               </label>
               <input
                 id="create-ws-name"
@@ -424,10 +466,30 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
                 autoFocus
                 maxLength={64}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="例如：桌面端联调"
-                className="h-9 w-full select-text rounded-lg border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
+                aria-invalid={Boolean(nameFieldError) || undefined}
+                aria-describedby={nameFieldError ? 'create-ws-name-error' : undefined}
+                data-field-error={nameFieldError ? 'name' : undefined}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder={t('workspaceModals.createWsNamePlaceholder')}
+                className={cn(
+                  'h-9 w-full select-text rounded-lg border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground tx-fast focus-visible:outline-none',
+                  nameFieldError
+                    ? 'border-destructive focus:border-destructive'
+                    : 'border-input focus:border-primary',
+                )}
               />
+              {nameFieldError ? (
+                <p
+                  id="create-ws-name-error"
+                  data-slot="field-error-name"
+                  className="text-[11.5px] text-destructive"
+                >
+                  {nameFieldError}
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-1.5">
@@ -435,7 +497,7 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
                 htmlFor="create-ws-desc"
                 className="block text-[12px] font-medium text-foreground"
               >
-                备注（可选）
+                {t('workspaceModals.descOptionalLabel')}
               </label>
               <input
                 id="create-ws-desc"
@@ -443,26 +505,48 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
                 maxLength={200}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="一句话说明这个工作区的目标"
+                placeholder={t('workspaceModals.descPlaceholder')}
                 className="h-9 w-full select-text rounded-lg border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
               />
             </div>
 
             <div className="space-y-1.5">
-              <span className="block text-[12px] font-medium text-foreground">关联项目（可选）</span>
-              <RepoMultiSelectList
-                repos={registeredRepos}
-                selectedIds={selectedIds}
-                onToggle={handleToggle}
-                onRepoRegistered={(created) =>
-                  setSelectedIds((prev) => new Set([...prev, created.repoId]))
-                }
-              />
+              <span className="block text-[12px] font-medium text-foreground">{t('workspaceModals.linkedProjectsOptionalLabel')}</span>
+              <div
+                className={cn(
+                  repoIdsFieldError && 'rounded-lg border border-destructive/60 p-2',
+                )}
+              >
+                <RepoMultiSelectList
+                  repos={registeredRepos}
+                  selectedIds={selectedIds}
+                  onToggle={(id) => {
+                    handleToggle(id);
+                    if (error) setError(null);
+                  }}
+                  onRepoRegistered={(created) =>
+                    setSelectedIds((prev) => new Set([...prev, created.repoId]))
+                  }
+                />
+              </div>
+              {repoIdsFieldError ? (
+                <p
+                  data-slot="field-error-repo_ids"
+                  className="text-[11.5px] text-destructive"
+                >
+                  {repoIdsFieldError}
+                </p>
+              ) : null}
             </div>
 
             {error ? (
-              <p role="alert" className="text-[12px] text-destructive">
-                {error}
+              <p
+                role="alert"
+                data-slot="create-workspace-error"
+                data-error-reason={presentedError?.reason}
+                className="text-[12px] text-destructive"
+              >
+                <ErrorMessage error={error} />
               </p>
             ) : null}
           </div>
@@ -474,11 +558,12 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
               size="sm"
               disabled={submitting}
               onClick={() => onOpenChange(false)}
+              className="shrink-0"
             >
-              取消
+              {t('common.cancel')}
             </Button>
-            <Button type="submit" size="sm" disabled={submitting || !name.trim()}>
-              {submitting ? '创建中…' : '创建'}
+            <Button type="submit" size="sm" disabled={submitting || !name.trim()} className="shrink-0">
+              {submitting ? t('common.creating') : t('workspaceModals.createSubmit')}
             </Button>
           </DialogFooter>
         </form>
@@ -498,10 +583,18 @@ export const ManageWorkspaceReposDialog: React.FC<ManageWorkspaceReposDialogProp
   registeredRepos,
   onSubmit,
 }) => {
+  const { t, i18n } = useAppTranslation(['projects', 'errors']);
+  const loadWorkspacePresets = useProjectStore((s) => s.loadWorkspacePresets);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
   const [submitting, setSubmitting] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<unknown>(null);
   const initKeyRef = React.useRef<string | null>(null);
+
+  const presentedError = React.useMemo(
+    () => (error ? presentError(error) : null),
+    [error, i18n.language],
+  );
+  const repoIdsFieldError = presentedError?.fieldErrors?.repo_ids ?? null;
 
   // 仅在弹窗打开或切换目标工作区时初始化勾选集，避免原位登记刷新期间重置未保存勾选
   React.useEffect(() => {
@@ -548,9 +641,9 @@ export const ManageWorkspaceReposDialog: React.FC<ManageWorkspaceReposDialogProp
     } catch (err) {
       const msg = presentError(err).message;
       if (/repo_ids is required/i.test(msg)) {
-        setError('当前连接的服务版本暂不支持空工作区，请保留至少 1 个项目');
+        setError(t('common.emptyWorkspaceUnsupported'));
       } else {
-        setError(msg || '保存项目失败');
+        setError(err);
       }
     } finally {
       setSubmitting(false);
@@ -561,25 +654,58 @@ export const ManageWorkspaceReposDialog: React.FC<ManageWorkspaceReposDialogProp
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100vh-2rem)] max-w-[480px] overflow-y-auto">
         <DialogHeader className="pr-8">
-          <DialogTitle>管理工作区项目</DialogTitle>
+          <DialogTitle>{t('workspaceModals.manageReposTitle')}</DialogTitle>
           <DialogDescription>
-            从已有项目库勾选，或直接原位添加新的本地文件夹入库并加入；增减不会改动本机文件。
+            {t('workspaceModals.manageReposDesc')}
           </DialogDescription>
         </DialogHeader>
 
         <div className="min-w-0 space-y-3 py-1">
-          <RepoMultiSelectList
-            repos={registeredRepos}
-            selectedIds={selectedIds}
-            onToggle={handleToggle}
-            onRepoRegistered={(created) =>
-              setSelectedIds((prev) => new Set([...prev, created.repoId]))
-            }
-          />
-          {error ? (
-            <p role="alert" className="text-[12px] text-destructive">
-              {error}
+          <div className={cn(repoIdsFieldError && 'rounded-lg border border-destructive/60 p-2')}>
+            <RepoMultiSelectList
+              repos={registeredRepos}
+              selectedIds={selectedIds}
+              onToggle={(id) => {
+                handleToggle(id);
+                if (error) setError(null);
+              }}
+              onRepoRegistered={(created) =>
+                setSelectedIds((prev) => new Set([...prev, created.repoId]))
+              }
+            />
+          </div>
+          {repoIdsFieldError ? (
+            <p data-slot="field-error-repo_ids" className="text-[11.5px] text-destructive">
+              {repoIdsFieldError}
             </p>
+          ) : null}
+          {error ? (
+            <div
+              role="alert"
+              data-slot="manage-workspace-repos-error"
+              data-error-reason={presentedError?.reason}
+              className="space-y-1.5 text-[12px] text-destructive"
+            >
+              <ErrorMessage error={error} />
+              {presentedError?.reason === ERROR_REASONS.PRESET_REVISION_MISMATCH ? (
+                <div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-slot="preset-revision-refresh-btn"
+                    onClick={() => {
+                      setError(null);
+                      void loadWorkspacePresets();
+                    }}
+                    className="h-7 text-[11.5px]"
+                  >
+                    <RefreshCw className="size-3" strokeWidth={1.75} />
+                    <span>{t('errors:actions.refreshWorkspaces')}</span>
+                  </Button>
+                </div>
+              ) : null}
+            </div>
           ) : null}
         </div>
 
@@ -590,11 +716,12 @@ export const ManageWorkspaceReposDialog: React.FC<ManageWorkspaceReposDialogProp
             size="sm"
             disabled={submitting}
             onClick={() => onOpenChange(false)}
+            className="shrink-0"
           >
-            取消
+            {t('common.cancel')}
           </Button>
-          <Button type="button" size="sm" disabled={submitting} onClick={() => void handleSave()}>
-            {submitting ? '保存中…' : `保存（${selectedIds.size}）`}
+          <Button type="button" size="sm" disabled={submitting} onClick={() => void handleSave()} className="shrink-0">
+            {submitting ? t('common.saving') : t('workspaceModals.saveWithCount', { count: selectedIds.size })}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -614,11 +741,23 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
   onSave,
   onDelete,
 }) => {
+  const { t, i18n } = useAppTranslation(['projects', 'errors']);
+  const loadWorkspacePresets = useProjectStore((s) => s.loadWorkspacePresets);
   const [name, setName] = React.useState('');
   const [description, setDescription] = React.useState('');
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<unknown>(null);
+
+  const presentedError = React.useMemo(
+    () => (error ? presentError(error) : null),
+    [error, i18n.language],
+  );
+  const nameFieldError =
+    presentedError?.fieldErrors?.name ??
+    (presentedError?.reason === ERROR_REASONS.PRESET_NAME_TAKEN
+      ? presentedError.message
+      : null);
 
   React.useEffect(() => {
     if (open && workspace) {
@@ -634,7 +773,7 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
-      setError('请输入工作区名称');
+      setError(t('workspaceModals.wsNameRequired'));
       return;
     }
     setSubmitting(true);
@@ -643,7 +782,7 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
       await onSave({ name: trimmed, description: description.trim() });
       onOpenChange(false);
     } catch (err) {
-      setError(presentError(err).message || '更新工作区失败');
+      setError(err);
     } finally {
       setSubmitting(false);
     }
@@ -656,7 +795,7 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
       await onDelete();
       onOpenChange(false);
     } catch (err) {
-      setError(presentError(err).message || '删除工作区失败');
+      setError(err);
     } finally {
       setSubmitting(false);
     }
@@ -667,8 +806,8 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
       <DialogContent className="max-h-[calc(100vh-2rem)] max-w-[440px] overflow-y-auto">
         <form onSubmit={(e) => void handleSave(e)} className="min-w-0 space-y-4">
           <DialogHeader className="pr-8">
-            <DialogTitle>编辑工作区</DialogTitle>
-            <DialogDescription>修改名称或备注，不影响既有对话与本机文件夹。</DialogDescription>
+            <DialogTitle>{t('workspaceModals.editWsTitle')}</DialogTitle>
+            <DialogDescription>{t('workspaceModals.editWsDesc')}</DialogDescription>
           </DialogHeader>
 
           <div className="min-w-0 space-y-3">
@@ -677,16 +816,36 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
                 htmlFor="edit-ws-name"
                 className="block text-[12px] font-medium text-foreground"
               >
-                名称
+                {t('workspaceModals.nameLabel')}
               </label>
               <input
                 id="edit-ws-name"
                 type="text"
                 maxLength={64}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="h-9 w-full select-text rounded-lg border border-input bg-background px-3 text-[13px] text-foreground tx-fast focus:border-primary focus-visible:outline-none"
+                aria-invalid={Boolean(nameFieldError) || undefined}
+                aria-describedby={nameFieldError ? 'edit-ws-name-error' : undefined}
+                data-field-error={nameFieldError ? 'name' : undefined}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (error) setError(null);
+                }}
+                className={cn(
+                  'h-9 w-full select-text rounded-lg border bg-background px-3 text-[13px] text-foreground tx-fast focus-visible:outline-none',
+                  nameFieldError
+                    ? 'border-destructive focus:border-destructive'
+                    : 'border-input focus:border-primary',
+                )}
               />
+              {nameFieldError ? (
+                <p
+                  id="edit-ws-name-error"
+                  data-slot="field-error-name"
+                  className="text-[11.5px] text-destructive"
+                >
+                  {nameFieldError}
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-1.5">
@@ -694,7 +853,7 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
                 htmlFor="edit-ws-desc"
                 className="block text-[12px] font-medium text-foreground"
               >
-                备注
+                {t('workspaceModals.descLabel')}
               </label>
               <input
                 id="edit-ws-desc"
@@ -702,7 +861,7 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
                 maxLength={200}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="一句话说明这个工作区的目标"
+                placeholder={t('workspaceModals.descPlaceholder')}
                 className="h-9 w-full select-text rounded-lg border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
               />
             </div>
@@ -710,12 +869,12 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
             {confirmDelete ? (
               <div className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-[12px]">
                 <p className="font-medium text-destructive">
-                  确认删除「{workspace?.name}」？
+                  {t('workspaceModals.deleteConfirmTitle', { name: workspace?.name ?? '' })}
                 </p>
                 <p className="mt-1 text-muted-foreground">
-                  仅移除此工作区组合，本机项目文件夹与历史对话均会完整保留。
+                  {t('workspaceModals.deleteConfirmDesc')}
                 </p>
-                <div className="mt-2.5 flex items-center gap-2">
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
                     variant="destructive"
@@ -723,7 +882,7 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
                     disabled={submitting}
                     onClick={() => void handleDelete()}
                   >
-                    {submitting ? '删除中…' : '确认删除'}
+                    {submitting ? t('workspaceModals.deleting') : t('workspaceModals.confirmDelete')}
                   </Button>
                   <Button
                     type="button"
@@ -732,42 +891,66 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
                     disabled={submitting}
                     onClick={() => setConfirmDelete(false)}
                   >
-                    取消
+                    {t('common.cancel')}
                   </Button>
                 </div>
               </div>
             ) : null}
 
             {error ? (
-              <p role="alert" className="text-[12px] text-destructive">
-                {error}
-              </p>
+              <div
+                role="alert"
+                data-slot="edit-workspace-error"
+                data-error-reason={presentedError?.reason}
+                className="space-y-1.5 text-[12px] text-destructive"
+              >
+                <ErrorMessage error={error} />
+                {presentedError?.reason === ERROR_REASONS.PRESET_REVISION_MISMATCH ? (
+                  <div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-slot="preset-revision-refresh-btn"
+                      onClick={() => {
+                        setError(null);
+                        void loadWorkspacePresets();
+                      }}
+                      className="h-7 text-[11.5px]"
+                    >
+                      <RefreshCw className="size-3" strokeWidth={1.75} />
+                      <span>{t('errors:actions.refreshWorkspaces')}</span>
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
-          <DialogFooter className="sm:justify-between">
+          <DialogFooter className="flex-wrap gap-2 sm:justify-between">
             <Button
               type="button"
               variant="ghost"
               size="sm"
               disabled={submitting || confirmDelete}
               onClick={() => setConfirmDelete(true)}
-              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
-              删除工作区
+              {t('workspaceModals.deleteWsBtn')}
             </Button>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 disabled={submitting}
                 onClick={() => onOpenChange(false)}
+                className="shrink-0"
               >
-                取消
+                {t('common.cancel')}
               </Button>
-              <Button type="submit" size="sm" disabled={submitting || !name.trim()}>
-                {submitting ? '保存中…' : '保存'}
+              <Button type="submit" size="sm" disabled={submitting || !name.trim()} className="shrink-0">
+                {submitting ? t('common.saving') : t('common.save')}
               </Button>
             </div>
           </DialogFooter>
@@ -787,10 +970,27 @@ export const CreateWorkdirDialog: React.FC<CreateWorkdirDialogProps> = ({
   repo,
   onSubmit,
 }) => {
+  const { t, i18n } = useAppTranslation(['projects', 'errors']);
   const [branch, setBranch] = React.useState('');
   const [baseRef, setBaseRef] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<unknown>(null);
+
+  const presentedError = React.useMemo(
+    () => (error ? presentError(error) : null),
+    [error, i18n.language],
+  );
+  const branchFieldError =
+    presentedError?.fieldErrors?.branch ??
+    (presentedError?.reason === ERROR_REASONS.GIT_BRANCH_ALREADY_EXISTS ||
+    presentedError?.reason === ERROR_REASONS.GIT_BRANCH_INVALID_NAME
+      ? presentedError.message
+      : null);
+  const baseRefFieldError =
+    presentedError?.fieldErrors?.base_ref ??
+    (presentedError?.reason === ERROR_REASONS.GIT_BRANCH_NOT_FOUND
+      ? presentedError.message
+      : null);
 
   React.useEffect(() => {
     if (open) {
@@ -805,7 +1005,7 @@ export const CreateWorkdirDialog: React.FC<CreateWorkdirDialogProps> = ({
     event.preventDefault();
     const trimmedBranch = branch.trim();
     if (!trimmedBranch) {
-      setError('请输入新分支名称');
+      setError(t('workspaceModals.branchRequired'));
       return;
     }
     setSubmitting(true);
@@ -817,7 +1017,7 @@ export const CreateWorkdirDialog: React.FC<CreateWorkdirDialogProps> = ({
       });
       onOpenChange(false);
     } catch (err) {
-      setError(presentError(err).message || '新建独立工作目录失败');
+      setError(err);
     } finally {
       setSubmitting(false);
     }
@@ -828,9 +1028,9 @@ export const CreateWorkdirDialog: React.FC<CreateWorkdirDialogProps> = ({
       <DialogContent className="max-h-[calc(100vh-2rem)] max-w-[420px] overflow-y-auto">
         <form onSubmit={(e) => void handleConfirm(e)} className="min-w-0 space-y-4">
           <DialogHeader className="pr-8">
-            <DialogTitle>新建独立工作目录</DialogTitle>
+            <DialogTitle>{t('workspaceModals.createWorkdirTitle')}</DialogTitle>
             <DialogDescription>
-              为「{repo?.displayName}」创建独立分支目录，可与主目录并行开发、免重启切换。
+              {t('workspaceModals.createWorkdirDesc', { name: repo?.displayName ?? '' })}
             </DialogDescription>
           </DialogHeader>
 
@@ -840,17 +1040,37 @@ export const CreateWorkdirDialog: React.FC<CreateWorkdirDialogProps> = ({
                 htmlFor="create-wd-branch"
                 className="block text-[12px] font-medium text-foreground"
               >
-                新分支名称
+                {t('workspaceModals.newBranchLabel')}
               </label>
               <input
                 id="create-wd-branch"
                 type="text"
                 autoFocus
                 value={branch}
-                onChange={(e) => setBranch(e.target.value)}
-                placeholder="例如：feat/workspace-canvas"
-                className="h-9 w-full select-text rounded-lg border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:font-sans placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
+                aria-invalid={Boolean(branchFieldError) || undefined}
+                aria-describedby={branchFieldError ? 'create-wd-branch-error' : undefined}
+                data-field-error={branchFieldError ? 'branch' : undefined}
+                onChange={(e) => {
+                  setBranch(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder={t('workspaceModals.newBranchPlaceholder')}
+                className={cn(
+                  'h-9 w-full select-text rounded-lg border bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:font-sans placeholder:text-muted-foreground tx-fast focus-visible:outline-none',
+                  branchFieldError
+                    ? 'border-destructive focus:border-destructive'
+                    : 'border-input focus:border-primary',
+                )}
               />
+              {branchFieldError ? (
+                <p
+                  id="create-wd-branch-error"
+                  data-slot="field-error-branch"
+                  className="text-[11.5px] text-destructive"
+                >
+                  {branchFieldError}
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-1.5">
@@ -858,21 +1078,46 @@ export const CreateWorkdirDialog: React.FC<CreateWorkdirDialogProps> = ({
                 htmlFor="create-wd-base"
                 className="block text-[12px] font-medium text-foreground"
               >
-                起始分支（可选，留空默认当前分支）
+                {t('workspaceModals.baseBranchLabel')}
               </label>
               <input
                 id="create-wd-base"
                 type="text"
                 value={baseRef}
-                onChange={(e) => setBaseRef(e.target.value)}
-                placeholder="例如：main"
-                className="h-9 w-full select-text rounded-lg border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:font-sans placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
+                aria-invalid={Boolean(baseRefFieldError) || undefined}
+                aria-describedby={baseRefFieldError ? 'create-wd-base-error' : undefined}
+                data-field-error={baseRefFieldError ? 'base_ref' : undefined}
+                onChange={(e) => {
+                  setBaseRef(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder={t('workspaceModals.baseBranchPlaceholder')}
+                className={cn(
+                  'h-9 w-full select-text rounded-lg border bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:font-sans placeholder:text-muted-foreground tx-fast focus-visible:outline-none',
+                  baseRefFieldError
+                    ? 'border-destructive focus:border-destructive'
+                    : 'border-input focus:border-primary',
+                )}
               />
+              {baseRefFieldError ? (
+                <p
+                  id="create-wd-base-error"
+                  data-slot="field-error-base_ref"
+                  className="text-[11.5px] text-destructive"
+                >
+                  {baseRefFieldError}
+                </p>
+              ) : null}
             </div>
 
             {error ? (
-              <p role="alert" className="text-[12px] text-destructive">
-                {error}
+              <p
+                role="alert"
+                data-slot="create-workdir-error"
+                data-error-reason={presentedError?.reason}
+                className="text-[12px] text-destructive"
+              >
+                <ErrorMessage error={error} />
               </p>
             ) : null}
           </div>
@@ -884,11 +1129,12 @@ export const CreateWorkdirDialog: React.FC<CreateWorkdirDialogProps> = ({
               size="sm"
               disabled={submitting}
               onClick={() => onOpenChange(false)}
+              className="shrink-0"
             >
-              取消
+              {t('common.cancel')}
             </Button>
-            <Button type="submit" size="sm" disabled={submitting || !branch.trim()}>
-              {submitting ? '创建中…' : '创建目录'}
+            <Button type="submit" size="sm" disabled={submitting || !branch.trim()} className="shrink-0">
+              {submitting ? t('common.creating') : t('workspaceModals.createWorkdirSubmit')}
             </Button>
           </DialogFooter>
         </form>

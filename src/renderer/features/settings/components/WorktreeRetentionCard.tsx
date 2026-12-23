@@ -2,6 +2,7 @@
 import * as React from 'react';
 import { GitBranch } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -14,34 +15,37 @@ export interface WorktreeRetentionCardProps {
 }
 
 type Policy = 'archivedWorktreeMaxCount' | 'archivedWorktreeTtlDays';
+type WorktreeStatusKey = 'loading' | 'disconnected' | 'unsupported' | 'loadFailed';
 
 export const WorktreeRetentionCard: React.FC<WorktreeRetentionCardProps> = ({
   nodeKey,
   focused = false,
 }) => {
+  const { t } = useAppTranslation('settings');
   const connected = useConnectionStore((s) => s.connection.status === 'connected');
   const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);
   const [saving, setSaving] = React.useState(false);
-  const [status, setStatus] = React.useState('正在读取设备设置');
+  const [statusKey, setStatusKey] = React.useState<WorktreeStatusKey>('loading');
   const generation = React.useRef(0);
 
   React.useEffect(() => {
     const current = ++generation.current;
     setSummary(null);
     setSaving(false);
-    setStatus(connected ? '正在读取设备设置' : '请先连接设备');
+    setStatusKey(connected ? 'loading' : 'disconnected');
     if (connected) {
       void getVerdorClient().getConfigSummary().then((value) => {
         if (current !== generation.current) return;
         setSummary(value);
-        if (!value.archiveSupported) setStatus('当前设备服务暂不支持此项，请更新服务');
+        if (!value.archiveSupported) setStatusKey('unsupported');
       }).catch(() => {
-        if (current === generation.current) setStatus('读取设备设置失败，请检查连接');
+        if (current === generation.current) setStatusKey('loadFailed');
       });
     }
     return () => { ++generation.current; };
   }, [connected, nodeKey]);
 
+  const statusText = t(`components.retention.worktree.status.${statusKey}`);
   const supported = connected && summary?.archiveSupported;
   const save = async (field: Policy, value: number) => {
     if (!supported || saving || value === summary?.[field]) return;
@@ -52,20 +56,26 @@ export const WorktreeRetentionCard: React.FC<WorktreeRetentionCardProps> = ({
       if (current === generation.current) setSummary(updated);
     } catch (error) {
       if (current === generation.current) {
-        useUiStore.getState().pushToast(`更新工作区保留策略失败：${String(error)}`, 'error');
+        useUiStore.getState().pushToast(
+          t('components.retention.worktree.updateFailed', { error: String(error) }),
+          'error',
+        );
       }
     } finally {
       if (current === generation.current) setSaving(false);
     }
   };
 
-  function control(field: Policy, slot: string, label: string, unit: string, options: number[]) {
+  function control(field: Policy, slot: string, label: string, unitKey: 'count' | 'days', options: number[]) {
     const value = summary?.[field] ?? 0;
     const selectOptions = [...new Set([...options, value])]
       .sort((a, b) => a - b)
       .map((n) => ({
         value: String(n),
-        label: n === 0 ? '关闭' : `${n} ${unit}`,
+        label:
+          n === 0
+            ? t('components.retention.worktree.off')
+            : t(`components.retention.worktree.optionWithUnit.${unitKey}`, { count: n }),
       }));
 
     return (
@@ -74,7 +84,7 @@ export const WorktreeRetentionCard: React.FC<WorktreeRetentionCardProps> = ({
         ariaLabel={label}
         disabled={!supported || saving}
         value={supported ? String(value) : ''}
-        placeholder="暂不可用"
+        placeholder={t('components.retention.worktree.unavailable')}
         options={selectOptions}
         onValueChange={(next) => void save(field, Number(next))}
       />
@@ -83,8 +93,8 @@ export const WorktreeRetentionCard: React.FC<WorktreeRetentionCardProps> = ({
 
   return (
     <SettingsGroupCard
-      title="隔离工作区保留策略"
-      description="仅回收符合安全条件的已归档隔离工作区，保留 Git 快照"
+      title={t('components.retention.worktree.title')}
+      description={t('components.retention.worktree.description')}
       rowId="settings-row-worktree-retention"
       focused={focused}
       dataSlot="settings-worktree-retention-card"
@@ -93,18 +103,30 @@ export const WorktreeRetentionCard: React.FC<WorktreeRetentionCardProps> = ({
         title={
           <span className="inline-flex items-center gap-2">
             <GitBranch className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-            <span>已归档隔离工作区上限</span>
+            <span>{t('components.retention.worktree.maxCountTitle')}</span>
           </span>
         }
-        description={supported ? '超出上限时优先回收最早归档的隔离副本' : status}
+        description={supported ? t('components.retention.worktree.maxCountDesc') : statusText}
       >
-        {control('archivedWorktreeMaxCount', 'settings-worktree-max-count', '已归档隔离工作区上限', '个', [0, 5, 10, 15, 20, 30, 50, 100])}
+        {control(
+          'archivedWorktreeMaxCount',
+          'settings-worktree-max-count',
+          t('components.retention.worktree.maxCountTitle'),
+          'count',
+          [0, 5, 10, 15, 20, 30, 50, 100],
+        )}
       </SettingsRow>
       <SettingsRow
-        title="归档副本自动过期天数"
-        description={supported ? '归档满指定天数后自动回收磁盘空间' : status}
+        title={t('components.retention.worktree.ttlDaysTitle')}
+        description={supported ? t('components.retention.worktree.ttlDaysDesc') : statusText}
       >
-        {control('archivedWorktreeTtlDays', 'settings-worktree-ttl-days', '归档副本自动过期天数', '天', [0, 7, 14, 30, 60, 90])}
+        {control(
+          'archivedWorktreeTtlDays',
+          'settings-worktree-ttl-days',
+          t('components.retention.worktree.ttlDaysTitle'),
+          'days',
+          [0, 7, 14, 30, 60, 90],
+        )}
       </SettingsRow>
     </SettingsGroupCard>
   );

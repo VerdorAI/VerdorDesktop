@@ -24,6 +24,7 @@ import {
 } from '@shared/font-sanitize';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { FontFamilyCombobox } from '@/features/harness-config/FontFamilyCombobox';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isDefaultFontPreferences } from '@/lib/fonts';
 import { useUiStore } from '@/stores/ui.store';
 import {
@@ -55,6 +56,7 @@ const INSPECT_PULSE_DURATION_MS = 900;
  * `[Renderer]` 设置大卡片「字体与排版」独立分区。
  */
 export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId }) => {
+  const { t } = useAppTranslation('settings');
   const insideModal = useIsInsideModal();
 
   const fontPreferences = useUiStore((s) => s.fontPreferences);
@@ -153,14 +155,14 @@ export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId
   return (
     <section
       ref={sectionRef}
-      aria-label="字体与排版"
+      aria-label={t('sections.typography.ariaLabel')}
       data-slot="settings-typography-section"
       className="flex flex-col gap-6"
     >
       {/* 顶部独家实时互动书案沙盒 */}
       <div className="flex flex-col gap-3">
         <h2 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
-          实时排版与字形预览
+          {t('sections.typography.previewHeading')}
         </h2>
         <LiveAtelierDeskPreview host="typography" onInspectRow={handleInspectRow} />
       </div>
@@ -169,8 +171,8 @@ export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId
 
       {/* 章节 1：三域字号（软件界面字号 / 阅读字号 / 代码字号统一收拢调节） */}
       <SettingsGroupCard
-        title="字号设置"
-        description="按像素独立微调软件界面、对话阅读正文与代码区域的文字大小，修改后立即生效"
+        title={t('sections.typography.sizesTitle')}
+        description={t('sections.typography.sizesDescription')}
         dataSlot="settings-typography-reading-card"
         headerRight={
           !isSizesDefault ? (
@@ -181,7 +183,7 @@ export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId
               className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
               <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
-              <span>恢复默认字号</span>
+              <span>{t('sections.typography.resetSizesButton')}</span>
             </button>
           ) : null
         }
@@ -190,15 +192,18 @@ export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId
           rowId="settings-row-ui-font-size"
           focused={effectiveFocusedRowId === 'settings-row-ui-font-size'}
           dataSlot="settings-ui-font-size"
-          title="软件界面字号"
-          description={`调整侧栏、标题栏、按钮、菜单与设置界面的文字大小（${UI_FONT_SIZE_MIN}–${UI_FONT_SIZE_MAX} px）`}
+          title={t('sections.typography.uiSizeTitle')}
+          description={t('sections.typography.uiSizeDescription', {
+            min: UI_FONT_SIZE_MIN,
+            max: UI_FONT_SIZE_MAX,
+          })}
         >
           <SettingsNumberStepper
             value={fontPreferences.uiFontSizePx}
             min={UI_FONT_SIZE_MIN}
             max={UI_FONT_SIZE_MAX}
             unit="px"
-            ariaLabel="软件界面字号"
+            ariaLabel={t('sections.typography.uiSizeTitle')}
             inputId="settings-ui-font-size-input"
             dataSlot="settings-ui-font-size-stepper"
             inputDataSlot="settings-ui-font-size-input"
@@ -212,15 +217,18 @@ export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId
           rowId="settings-row-markdown-scale"
           focused={effectiveFocusedRowId === 'settings-row-markdown-scale'}
           dataSlot="settings-markdown-scale"
-          title="阅读字号"
-          description={`调整对话正文与文档阅读区域的基准字号与行高比例（${PROSE_FONT_SIZE_MIN}–${PROSE_FONT_SIZE_MAX} px）`}
+          title={t('sections.typography.proseSizeTitle')}
+          description={t('sections.typography.proseSizeDescription', {
+            min: PROSE_FONT_SIZE_MIN,
+            max: PROSE_FONT_SIZE_MAX,
+          })}
         >
           <SettingsNumberStepper
             value={fontPreferences.proseFontSizePx}
             min={PROSE_FONT_SIZE_MIN}
             max={PROSE_FONT_SIZE_MAX}
             unit="px"
-            ariaLabel="阅读字号"
+            ariaLabel={t('sections.typography.proseSizeTitle')}
             inputId="settings-prose-font-size-input"
             dataSlot="settings-prose-font-size-stepper"
             inputDataSlot="settings-prose-font-size-input"
@@ -234,15 +242,18 @@ export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId
           rowId="settings-row-code-scale"
           focused={effectiveFocusedRowId === 'settings-row-code-scale'}
           dataSlot="settings-font-code-scale"
-          title="代码字号"
-          description={`同步调整代码块、差异对比、终端及右侧文件列表字号（${CODE_FONT_SIZE_MIN}–${CODE_FONT_SIZE_MAX} px）`}
+          title={t('sections.typography.codeSizeTitle')}
+          description={t('sections.typography.codeSizeDescription', {
+            min: CODE_FONT_SIZE_MIN,
+            max: CODE_FONT_SIZE_MAX,
+          })}
         >
           <SettingsNumberStepper
             value={fontPreferences.codeFontSizePx}
             min={CODE_FONT_SIZE_MIN}
             max={CODE_FONT_SIZE_MAX}
             unit="px"
-            ariaLabel="代码字号"
+            ariaLabel={t('sections.typography.codeSizeTitle')}
             inputId="settings-code-font-size-input"
             dataSlot="settings-code-font-size-stepper"
             inputDataSlot="settings-code-font-size-input"
@@ -257,8 +268,8 @@ export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId
 
       {/* 章节 2：三域字体与连字 */}
       <SettingsGroupCard
-        title="三域字体配置"
-        description="分别为软件界面、对话内容与代码区域定制字形，修改后立即生效"
+        title={t('sections.typography.fontsTitle')}
+        description={t('sections.typography.fontsDescription')}
         rowId="settings-row-font-reset"
         focused={effectiveFocusedRowId === 'settings-row-font-reset'}
         dataSlot="settings-fonts-section"
@@ -271,7 +282,7 @@ export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId
               className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
               <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
-              <span>恢复全部默认</span>
+              <span>{t('sections.typography.resetAllButton')}</span>
             </button>
           ) : null
         }
@@ -280,14 +291,14 @@ export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId
           rowId="settings-row-font-ui"
           focused={effectiveFocusedRowId === 'settings-row-font-ui'}
           dataSlot="settings-font-ui"
-          title="软件界面字体"
-          description="应用于侧栏、标题栏、按钮、菜单与设置界面"
+          title={t('sections.typography.uiFontTitle')}
+          description={t('sections.typography.uiFontDescription')}
         >
           <FontFamilyCombobox
             domain="ui"
             value={fontPreferences.ui}
             onChange={(next) => setFontPreference('ui', next)}
-            ariaLabel="选择软件界面字体"
+            ariaLabel={t('sections.typography.uiFontAriaLabel')}
             dataSlot="settings-font-ui"
           />
         </SettingsRow>
@@ -296,14 +307,14 @@ export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId
           rowId="settings-row-font-prose"
           focused={effectiveFocusedRowId === 'settings-row-font-prose'}
           dataSlot="settings-font-prose"
-          title="对话输出内容字体"
-          description="应用于助手回复正文、思考过程、输入框与文档阅读内容"
+          title={t('sections.typography.proseFontTitle')}
+          description={t('sections.typography.proseFontDescription')}
         >
           <FontFamilyCombobox
             domain="prose"
             value={fontPreferences.prose}
             onChange={(next) => setFontPreference('prose', next)}
-            ariaLabel="选择对话输出内容字体"
+            ariaLabel={t('sections.typography.proseFontAriaLabel')}
             dataSlot="settings-font-prose"
           />
         </SettingsRow>
@@ -312,14 +323,14 @@ export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId
           rowId="settings-row-font-code"
           focused={effectiveFocusedRowId === 'settings-row-font-code'}
           dataSlot="settings-font-code"
-          title="代码字体"
-          description="应用于代码块、差异对比、终端，以及右侧 Git 与文件系统中的名称和路径"
+          title={t('sections.typography.codeFontTitle')}
+          description={t('sections.typography.codeFontDescription')}
         >
           <FontFamilyCombobox
             domain="code"
             value={fontPreferences.code}
             onChange={(next) => setFontPreference('code', next)}
-            ariaLabel="选择代码字体"
+            ariaLabel={t('sections.typography.codeFontAriaLabel')}
             dataSlot="settings-font-code"
           />
         </SettingsRow>
@@ -328,13 +339,13 @@ export const TypographySection: React.FC<TypographySectionProps> = ({ focusRowId
           rowId="settings-row-code-ligatures"
           focused={effectiveFocusedRowId === 'settings-row-code-ligatures'}
           dataSlot="settings-font-code-ligatures"
-          title="代码连字"
-          description="将 =>、!==、>= 等编程运算符组合为更易辨识的连字符号（需所选字体支持）"
+          title={t('sections.typography.ligaturesTitle')}
+          description={t('sections.typography.ligaturesDescription')}
         >
           <SettingsSwitch
             checked={fontPreferences.codeLigatures}
             onCheckedChange={setCodeLigatures}
-            ariaLabel="代码连字"
+            ariaLabel={t('sections.typography.ligaturesAriaLabel')}
             dataSlot="settings-font-code-ligatures-switch"
           />
         </SettingsRow>

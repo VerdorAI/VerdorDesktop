@@ -1,6 +1,7 @@
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { CalendarClock, Folders, Gauge, House, LayoutGrid, Moon, Settings, Sun } from 'lucide-react';
 import { useHoverPlate, type HoverPlateHandle } from '@/components/ui/useHoverPlate';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useArchiveStore } from '@/stores/archive.store';
@@ -15,6 +16,7 @@ export interface ActivityBarProps {
 }
 
 export function ActivityBar({ settings }: ActivityBarProps) {
+  const { t } = useAppTranslation('nav');
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const nodeId = useConnectionStore((s) => s.activeNodeId);
@@ -92,15 +94,28 @@ export function ActivityBar({ settings }: ActivityBarProps) {
   }
 
   const navigation = [
-    { id: 'home', label: settings ? '返回工作台' : '首页', Icon: House },
-    { id: 'projects', label: '项目', Icon: Folders },
-    { id: 'automations', label: '自动化', Icon: CalendarClock },
-    { id: 'market', label: '市场', Icon: LayoutGrid, badge: <MarketBadge /> },
-    { id: 'usage', label: '用量', Icon: Gauge, badge: <UsageBadge /> },
+    {
+      id: 'home',
+      label: settings ? t('sidebar.activity.returnWorkbench') : t('sidebar.activity.home'),
+      Icon: House,
+    },
+    { id: 'projects', label: t('sidebar.activity.projects'), Icon: Folders },
+    { id: 'automations', label: t('sidebar.activity.automations'), Icon: CalendarClock },
+    {
+      id: 'market',
+      label: t('sidebar.activity.market'),
+      Icon: LayoutGrid,
+      badge: <MarketBadge />,
+    },
+    { id: 'usage', label: t('sidebar.activity.usage'), Icon: Gauge, badge: <UsageBadge /> },
   ];
   const utilities = [
-    { id: 'theme', label: '切换明暗主题', Icon: dark ? Sun : Moon },
-    { id: 'settings', label: settings ? '关闭设置' : '设置', Icon: Settings },
+    { id: 'theme', label: t('sidebar.activity.toggleTheme'), Icon: dark ? Sun : Moon },
+    {
+      id: 'settings',
+      label: settings ? t('sidebar.activity.closeSettings') : t('sidebar.activity.settings'),
+      Icon: Settings,
+    },
   ];
 
   function renderAction(
@@ -137,7 +152,7 @@ export function ActivityBar({ settings }: ActivityBarProps) {
   return (
     <nav
       data-slot="activity-bar"
-      aria-label="主导航"
+      aria-label={t('sidebar.activity.navLabel')}
       style={{ width: ACTIVITY_BAR_WIDTH }}
       className="flex h-screen shrink-0 flex-col items-center bg-sidebar pb-3 text-muted-foreground select-none"
     >

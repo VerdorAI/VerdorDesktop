@@ -1,7 +1,9 @@
 import * as React from 'react';
-import { ChevronDown, ChevronRight, Copy } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, ChevronsUpDown, Copy } from 'lucide-react';
 import type { PluginSemanticSurface, PluginSemanticTone } from '@shared/types/index';
 import { VerdorMarkdown } from '@/components/markdown';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { evaluateSafeBool, interpolateSafeText } from './safeExpr';
 import { SduiTableNode } from './SduiTableNode';
@@ -33,7 +35,9 @@ import {
  * @returns 对应语义的原生 React 元素；当 `visibleWhen` 求值为 `false` 时返回 `null`
  */
 export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, onAction }) => {
+  const { t } = useAppTranslation('market');
   const [localCollapsed, setLocalCollapsed] = React.useState(false);
+  const [selectOpen, setSelectOpen] = React.useState(false);
 
   if (!evaluateSafeBool(node.visibleWhen, state, true)) {
     return null;
@@ -96,8 +100,11 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
       const stateKey = node.stateKey || `${node.id}_tab`;
       const activeTab = String(state[stateKey] ?? children[0]?.id ?? '');
       return (
-        <div data-sdui-node={node.id} data-sdui-kind="tabs" className={cn('space-y-2', surfaceCls)}>
-          <div role="tablist" className="flex flex-wrap gap-1 border-b border-border pb-1.5">
+        <div data-sdui-node={node.id} data-sdui-kind="tabs" className={cn('space-y-2.5', surfaceCls)}>
+          <div
+            role="tablist"
+            className="flex items-center gap-0.5 rounded-lg border border-border/60 bg-muted/50 p-0.5"
+          >
             {children.map((tab) => {
               const selected = tab.id === activeTab;
               return (
@@ -107,12 +114,21 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                   role="tab"
                   aria-selected={selected}
                   data-sdui-tab={tab.id}
-                  onClick={() => onStateChange(stateKey, tab.id)}
+                  onClick={() => {
+                    onStateChange(stateKey, tab.id);
+                    if (node.actionId) {
+                      onAction({
+                        actionId: node.actionId,
+                        actionKind: node.actionKind || 'call_plugin_action',
+                        payloadJson: JSON.stringify({ value: tab.id, [stateKey]: tab.id }),
+                      });
+                    }
+                  }}
                   className={cn(
-                    'rounded-md px-2.5 py-1 text-[12px] cursor-pointer tx-fast',
+                    'flex-1 truncate rounded-md px-2.5 py-1 text-[11.5px] cursor-pointer tx-fast',
                     selected
-                      ? 'bg-accent font-medium text-foreground'
-                      : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+                      ? 'bg-card font-medium text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
                   {interpolateSafeText(tab.label || tab.id, state)}
@@ -123,7 +139,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
           {children
             .filter((tab) => tab.id === activeTab)
             .map((tab) => (
-              <div key={tab.id} role="tabpanel">
+              <div key={tab.id} role="tabpanel" className="space-y-2">
                 {(tab.children ?? []).map((c, i) => (
                   <SduiNode
                     key={c.id || `${tab.id}-${i}`}
@@ -168,7 +184,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
             className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-[12.5px] font-medium text-foreground cursor-pointer hover:bg-accent/40"
           >
             {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-            <span>{label || '展开/收起'}</span>
+            <span>{label || t('plugins.sdui.toggleCollapse')}</span>
           </button>
           {!collapsed ? <div className="space-y-2 border-t border-border p-3">{renderChildren()}</div> : null}
         </div>
@@ -202,7 +218,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
           data-sdui-node={node.id}
           data-sdui-tone={tone}
           className={cn(
-            'inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[11px] font-medium',
+            'inline-flex w-fit shrink-0 items-center rounded-md border px-2 py-0.5 text-[11px] font-medium leading-4',
             TONE_BADGE_CLASS[tone],
           )}
         >
@@ -210,18 +226,43 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
         </span>
       );
 
-    case 'stat':
-      return (
-        <div data-sdui-node={node.id} className="rounded-lg border border-border bg-card p-3">
-          <div className="text-[11px] text-muted-foreground">{label}</div>
-          <div className={cn('mt-1 font-mono text-[18px] font-semibold', TONE_TEXT_CLASS[tone])}>
+    case 'stat': {
+      const statBody = (
+        <>
+          <div className="truncate text-[11px] text-muted-foreground">{label}</div>
+          <div className={cn('mt-1 font-mono text-[18px] font-semibold leading-none tabular-nums', TONE_TEXT_CLASS[tone])}>
             {text || String(props.value ?? '')}
           </div>
           {typeof props.trend === 'string' && props.trend ? (
-            <div className="mt-0.5 text-[11px] text-muted-foreground">{props.trend}</div>
+            <div className="mt-1 truncate text-[10.5px] text-muted-foreground">{props.trend}</div>
           ) : null}
+        </>
+      );
+      if (node.actionId) {
+        return (
+          <button
+            type="button"
+            data-sdui-node={node.id}
+            disabled={disabled}
+            onClick={() =>
+              onAction({
+                actionId: node.actionId!,
+                actionKind: node.actionKind || 'call_plugin_action',
+                payloadJson: node.actionPayloadJson || '{}',
+              })
+            }
+            className="w-full rounded-lg border border-border/80 bg-card px-3 py-2.5 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/35 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {statBody}
+          </button>
+        );
+      }
+      return (
+        <div data-sdui-node={node.id} className="rounded-lg border border-border/80 bg-card px-3 py-2.5">
+          {statBody}
         </div>
       );
+    }
 
     case 'kv': {
       const entries = Array.isArray(props.items)
@@ -248,36 +289,94 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
         : null;
       const items = stateItems ?? (Array.isArray(props.items) ? (props.items as Array<Record<string, unknown>>) : []);
       const rowKey = typeof props.row_key === 'string' && props.row_key ? props.row_key : 'id';
+      const selectedItemId = String(state.selectedItemId ?? '');
       const nextCursor =
         (typeof state.__cursor === 'string' && state.__cursor) ||
         (typeof props.cursor === 'string' ? props.cursor : '');
       return (
         <div data-sdui-node={node.id} data-sdui-kind="list" className="space-y-1.5">
-          {items.map((item, idx) => (
-            <button
-              key={String(item[rowKey] ?? idx)}
-              type="button"
-              onClick={() => {
-                if (node.actionId) {
-                  onAction({
-                    actionId: node.actionId,
-                    actionKind: node.actionKind || 'call_plugin_action',
-                    payloadJson: JSON.stringify(item),
-                  });
-                }
-              }}
-              className="flex w-full items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-left text-[12px] tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/40"
-            >
-              <span className="truncate font-medium text-foreground">
-                {String(item.title ?? item.label ?? item[rowKey] ?? '')}
-              </span>
-              {item.subtitle || item.status ? (
-                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                  {String(item.subtitle ?? item.status)}
-                </span>
+          {label ? (
+            <div className="flex items-center justify-between px-0.5 text-[11px] font-medium text-muted-foreground">
+              <span>{label}</span>
+              {items.length > 0 ? (
+                <span className="font-mono text-[10.5px] tabular-nums">{items.length}</span>
               ) : null}
-            </button>
-          ))}
+            </div>
+          ) : null}
+          {items.length > 0
+            ? items.map((item, idx) => {
+                const itemId = String(item[rowKey] ?? idx);
+                const isSelected = Boolean(selectedItemId && selectedItemId === itemId);
+                const itemNumber = item.number !== undefined && item.number !== null ? String(item.number) : '';
+                const itemTitle = String(item.title ?? item.label ?? item[rowKey] ?? '');
+                const itemSubtitle = item.subtitle ? String(item.subtitle) : '';
+                const itemBadge = item.badge ? String(item.badge) : item.status ? String(item.status) : '';
+                const rawBadgeTone = String(item.badgeTone ?? 'muted') as PluginSemanticTone;
+                const badgeCls = TONE_BADGE_CLASS[rawBadgeTone] ?? TONE_BADGE_CLASS.muted;
+                const itemLabels = Array.isArray(item.labels)
+                  ? (item.labels as unknown[]).map((l) => String(l)).filter(Boolean).slice(0, 3)
+                  : [];
+                return (
+                  <button
+                    key={itemId}
+                    type="button"
+                    data-sdui-list-item={itemId}
+                    data-selected={isSelected ? 'true' : undefined}
+                    onClick={() => {
+                      if (node.actionId) {
+                        onAction({
+                          actionId: node.actionId,
+                          actionKind: node.actionKind || 'call_plugin_action',
+                          payloadJson: JSON.stringify(item),
+                        });
+                      }
+                    }}
+                    className={cn(
+                      'flex w-full flex-col gap-1 rounded-lg border px-3 py-2.5 text-left tx-fast cursor-pointer',
+                      isSelected
+                        ? 'border-primary/45 bg-primary/6'
+                        : 'border-border/80 bg-card hover:border-primary/35 hover:bg-accent/40',
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 text-[12.5px] font-medium leading-snug text-foreground">
+                        {itemNumber ? (
+                          <span className="mr-1.5 font-mono text-[11.5px] font-normal text-muted-foreground">
+                            #{itemNumber}
+                          </span>
+                        ) : null}
+                        <span className="break-words">{itemTitle}</span>
+                      </div>
+                      {itemBadge ? (
+                        <span
+                          className={cn(
+                            'inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-3.5',
+                            badgeCls,
+                          )}
+                        >
+                          {itemBadge}
+                        </span>
+                      ) : null}
+                    </div>
+                    {itemSubtitle || itemLabels.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                        {itemSubtitle ? <span className="truncate font-mono text-[10.5px]">{itemSubtitle}</span> : null}
+                        {itemLabels.map((lb) => (
+                          <span
+                            key={lb}
+                            className="inline-flex items-center rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground"
+                          >
+                            {lb}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </button>
+                );
+              })
+            : children.length > 0
+              ? renderChildren()
+              : null}
           {nextCursor && node.actionId ? (
             <button
               type="button"
@@ -291,7 +390,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
               }
               className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] text-foreground cursor-pointer hover:text-primary"
             >
-              加载下一页
+              {t('plugins.sdui.loadNextPage')}
             </button>
           ) : null}
         </div>
@@ -315,7 +414,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
               className="inline-flex items-center gap-1 cursor-pointer hover:text-foreground"
             >
               <Copy className="size-3" />
-              <span>引用</span>
+              <span>{t('plugins.sdui.quote')}</span>
             </button>
           </div>
           <pre className="overflow-x-auto p-2.5 font-mono text-[11.5px] text-foreground">{text}</pre>
@@ -343,8 +442,11 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
 
     case 'empty':
       return (
-        <div data-sdui-node={node.id} className="rounded-lg border border-dashed border-border p-4 text-center text-[12px] text-muted-foreground">
-          {text || label || '暂无数据'}
+        <div
+          data-sdui-node={node.id}
+          className="rounded-lg border border-dashed border-border/75 bg-muted/20 px-3.5 py-5 text-center text-[12px] leading-relaxed text-muted-foreground"
+        >
+          {text || label || t('plugins.sdui.noData')}
         </div>
       );
 
@@ -370,7 +472,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                 : 'border-border bg-card text-foreground hover:border-primary/50 hover:text-primary',
           )}
         >
-          {label || text || '执行'}
+          {label || text || t('plugins.sdui.execute')}
         </button>
       );
 
@@ -397,24 +499,81 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
       const stateKey = node.stateKey || node.id;
       const val = String(state[stateKey] ?? '');
       const options = Array.isArray(props.options)
-        ? (props.options as Array<{ value: string; label?: string }>)
+        ? (props.options as Array<{ value: string; label?: string; description?: string }>)
         : [];
+      const placeholder =
+        typeof props.placeholder === 'string' && props.placeholder
+          ? props.placeholder
+          : t('plugins.sdui.selectPlaceholder');
+      const selectedOpt = options.find((opt) => opt.value === val) ?? null;
       return (
-        <label data-sdui-node={node.id} className="block space-y-1">
-          {label ? <span className="text-[11.5px] text-muted-foreground">{label}</span> : null}
-          <select
-            disabled={disabled}
-            value={val}
-            onChange={(e) => onStateChange(stateKey, e.target.value)}
-            className="h-8 w-full rounded-md border border-input bg-background px-2 text-[12px] text-foreground focus:border-primary focus:outline-none"
-          >
-            {options.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label || opt.value}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div data-sdui-node={node.id} data-sdui-kind="select" className="space-y-1">
+          {label ? <span className="block text-[11.5px] text-muted-foreground">{label}</span> : null}
+          <Popover open={selectOpen} onOpenChange={setSelectOpen}>
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  disabled={disabled}
+                  data-sdui-select-trigger={node.id}
+                  className="flex h-8 w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-2.5 text-left text-[12px] text-foreground tx-fast cursor-pointer hover:border-primary/45 focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                />
+              }
+            >
+              <span className="truncate font-medium">
+                {selectedOpt ? selectedOpt.label || selectedOpt.value : placeholder}
+              </span>
+              <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </PopoverTrigger>
+            <PopoverContent
+              align="start"
+              sideOffset={4}
+              className="w-[var(--anchor-width)] min-w-[210px] max-w-[320px] p-1"
+            >
+              <div role="listbox" className="max-h-60 space-y-0.5 overflow-y-auto">
+                {options.map((opt) => {
+                  const active = opt.value === val;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      data-sdui-select-option={opt.value}
+                      onClick={() => {
+                        setSelectOpen(false);
+                        onStateChange(stateKey, opt.value);
+                        if (node.actionId) {
+                          onAction({
+                            actionId: node.actionId,
+                            actionKind: node.actionKind || 'call_plugin_action',
+                            payloadJson: JSON.stringify({ value: opt.value, [stateKey]: opt.value }),
+                          });
+                        }
+                      }}
+                      className={cn(
+                        'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12px] tx-fast cursor-pointer',
+                        active
+                          ? 'bg-accent font-medium text-foreground'
+                          : 'text-foreground/90 hover:bg-accent/60',
+                      )}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{opt.label || opt.value}</span>
+                        {opt.description ? (
+                          <span className="block truncate font-mono text-[10.5px] font-normal text-muted-foreground">
+                            {opt.description}
+                          </span>
+                        ) : null}
+                      </span>
+                      {active ? <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
       );
     }
 

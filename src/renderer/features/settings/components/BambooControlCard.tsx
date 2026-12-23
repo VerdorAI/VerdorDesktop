@@ -13,6 +13,12 @@
 
 import * as React from 'react';
 import {
+  isAiOutputLocalePreference,
+  normalizeAiOutputLocalePreference,
+  type AiOutputLocalePreference,
+} from '@shared/i18n/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import {
   Activity,
   AlertTriangle,
   CheckCircle2,
@@ -47,12 +53,16 @@ import {
   SettingsSegmentedControl,
   SettingsSwitch,
 } from './SettingRow';
-import { SettingsSelect, type SettingsSelectGroup } from './SettingsSelect';
 import {
-  BAMBOO_THINKING_OPTIONS,
+  SettingsSelect,
+  type SettingsSelectGroup,
+  type SettingsSelectOption,
+} from './SettingsSelect';
+import {
   formatPlatformActivityStatusMeta,
   formatPlatformActivityTriggerLabel,
   formatPlatformCapabilityLabel,
+  getBambooThinkingOptions,
   isConfigRpcUnimplemented,
   isProviderReady,
   normalizeBambooThinkingLevel,
@@ -103,6 +113,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
   onOpenAddProvider,
   onConfigMutated,
 }) => {
+  const { t } = useAppTranslation('settings');
   const pushToast = useUiStore((s) => s.pushToast);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
 
@@ -209,6 +220,17 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
 
   const capConfig = summary?.bambooCapabilities ?? null;
   const capEnabled = Boolean(capConfig?.enabled);
+  const capOutputLocale: AiOutputLocalePreference = normalizeAiOutputLocalePreference(
+    capConfig?.outputLocale,
+  );
+  const aiOutputLocaleOptions = React.useMemo<readonly SettingsSelectOption[]>(
+    () => [
+      { value: 'follow_ui', label: t('aiOutputLocale.options.follow_ui') },
+      { value: 'zh-CN', label: t('aiOutputLocale.options.zh-CN') },
+      { value: 'en-US', label: t('aiOutputLocale.options.en-US') },
+    ],
+    [t],
+  );
   const capFeatures = React.useMemo<Record<string, boolean>>(
     () => ({ ...(capConfig?.features ?? {}) }),
     [capConfig],
@@ -233,9 +255,10 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
   }, [capCompositeValue]);
 
   const visibleCapabilityFeatures = React.useMemo(
-    () => resolveSupportedPlatformCapabilityFeatures(summary),
-    [summary],
+    () => resolveSupportedPlatformCapabilityFeatures(summary, t),
+    [summary, t],
   );
+  const thinkingOptions = React.useMemo(() => getBambooThinkingOptions(t), [t]);
   const hasDeclaredPlatformCapabilities = (summary?.supportedPlatformCapabilities?.length ?? 0) > 0;
   const showUnconfiguredFeaturePreview =
     hasDeclaredPlatformCapabilities || summary?.bambooAssistanceSupported === true;
@@ -254,13 +277,13 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
     readonly variant: 'default' | 'amber' | 'muted';
   }>(() => {
     if (!hasReadyProvider) {
-      return { label: '待配置服务商', variant: 'amber' };
+      return { label: t('components.bamboo.statusPendingProvider'), variant: 'amber' };
     }
     if (chatEnabled || capEnabled) {
-      return { label: '已就绪', variant: 'default' };
+      return { label: t('components.bamboo.statusReady'), variant: 'default' };
     }
-    return { label: '已停用', variant: 'muted' };
-  }, [capEnabled, chatEnabled, hasReadyProvider]);
+    return { label: t('components.bamboo.statusDisabled'), variant: 'muted' };
+  }, [capEnabled, chatEnabled, hasReadyProvider, t]);
 
   const buildCurrentCapabilitiesPatch = React.useCallback(
     (patch: Partial<BambooCapabilitiesInput>): BambooCapabilitiesInput => ({
@@ -270,8 +293,17 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
       thinkingLevel:
         patch.thinkingLevel !== undefined ? patch.thinkingLevel : capConfig?.thinkingLevel ?? '',
       features: patch.features !== undefined ? patch.features : { ...capFeatures },
+      outputLocale:
+        patch.outputLocale !== undefined ? patch.outputLocale : capConfig?.outputLocale ?? '',
     }),
-    [capConfig?.modelId, capConfig?.providerId, capConfig?.thinkingLevel, capEnabled, capFeatures],
+    [
+      capConfig?.modelId,
+      capConfig?.outputLocale,
+      capConfig?.providerId,
+      capConfig?.thinkingLevel,
+      capEnabled,
+      capFeatures,
+    ],
   );
 
   const handleToggleChatEnabled = React.useCallback(
@@ -293,7 +325,9 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
         });
         if (isStale()) return;
         pushToast(
-          nextEnabled ? '已启用 Bamboo 对话智能体' : '已停用 Bamboo 对话智能体',
+          nextEnabled
+            ? t('components.bamboo.toastChatEnabled')
+            : t('components.bamboo.toastChatDisabled'),
           'info',
         );
         onConfigMutated();
@@ -310,7 +344,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
         }
       }
     },
-    [onConfigMutated, pushToast],
+    [onConfigMutated, pushToast, t],
   );
 
   const handleSelectChatModel = React.useCallback(
@@ -455,6 +489,14 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
     [capFeatures, commitCapabilitiesPatch],
   );
 
+  const handleSelectOutputLocale = React.useCallback(
+    (nextLocale: string) => {
+      if (!isAiOutputLocalePreference(nextLocale)) return;
+      void commitCapabilitiesPatch({ outputLocale: nextLocale });
+    },
+    [commitCapabilitiesPatch],
+  );
+
   const loadCapabilityActivity = React.useCallback(async () => {
     const epoch = nodeEpochRef.current;
     const token = ++activityGenRef.current;
@@ -483,14 +525,14 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
         setActivityOpen(false);
       } else {
         const presented = presentError(err);
-        setActivityError(presented.message || '未能读取调用记录，请稍后重试');
+        setActivityError(presented.message || t('components.bamboo.activityLoadErrorFallback'));
       }
     } finally {
       if (!isStale()) {
         setLoadingActivity(false);
       }
     }
-  }, []);
+  }, [t]);
 
   const handleToggleActivityOpen = React.useCallback(() => {
     const next = !activityOpen;
@@ -529,11 +571,13 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
         setCapabilityTestResult({
           ok: true,
           latencyMs: safeLatency,
-          message: resp.message || '调用成功',
+          message: resp.message || t('components.bamboo.testSuccess'),
         });
       } else {
         const detailParts = [
-          resp.errorCode ? `原因分类：${resp.errorCode}` : '',
+          resp.errorCode
+            ? t('components.bamboo.testErrorCode', { code: resp.errorCode })
+            : '',
           resp.detail?.trim() ?? '',
         ]
           .filter(Boolean)
@@ -541,7 +585,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
         setCapabilityTestResult({
           ok: false,
           latencyMs: safeLatency,
-          message: resp.message || '模型调用失败，请检查模型配置或稍后重试',
+          message: resp.message || t('components.bamboo.testFailedFallback'),
           detail: detailParts || undefined,
         });
       }
@@ -558,7 +602,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
         setCapabilityTestResult({
           ok: false,
           latencyMs: 0,
-          message: presented.message || '模型测试调用失败，请稍后重试',
+          message: presented.message || t('components.bamboo.testExceptionFallback'),
           detail: presented.detail || undefined,
         });
       }
@@ -567,7 +611,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
         setTestingCapabilityModel(false);
       }
     }
-  }, [activityOpen, capConfig?.modelId, capConfig?.providerId, capModelReady, loadCapabilityActivity]);
+  }, [activityOpen, capConfig?.modelId, capConfig?.providerId, capModelReady, loadCapabilityActivity, t]);
 
   const activityCollapseMotionClass =
     resolvedMotionMode === 'off'
@@ -584,10 +628,10 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
       title={
         <div className="flex items-center gap-2">
           <AiBrandIcon providerId="bamboo" size={16} />
-          <span>Bamboo 内置能力</span>
+          <span>{t('components.bamboo.title')}</span>
         </div>
       }
-      description="配置模型服务商后，可将 Bamboo 用于日常对话，也可作为面向全部主对话的平台内置高阶能力底座。"
+      description={t('components.bamboo.description')}
       headerRight={
         <Badge data-slot="bamboo-readiness-badge" variant={readinessStatus.variant}>
           {readinessStatus.label}
@@ -600,7 +644,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
           data-slot="bamboo-control-unsupported"
           className="rounded-lg border border-border/60 bg-secondary/35 px-4 py-3 text-[12px] text-muted-foreground"
         >
-          当前设备服务版本暂不支持在线修改 Bamboo 配置，升级后即可直接在此管理。
+          {t('components.bamboo.unsupportedNotice')}
         </div>
       ) : null}
 
@@ -612,10 +656,12 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
         >
           <div className="flex items-center gap-1.5 font-medium text-destructive">
             <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
-            <span>保存配置时出现异常，请稍后重试</span>
+            <span>{t('components.bamboo.saveErrorTitle')}</span>
           </div>
           <details className="text-[11.5px] text-muted-foreground">
-            <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
+            <summary className="cursor-pointer select-none hover:text-foreground">
+              {t('components.bamboo.viewDetails')}
+            </summary>
             <pre className="mt-1.5 max-h-20 select-text overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
               <ErrorMessage error={actionError} />
             </pre>
@@ -642,10 +688,10 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
             </span>
             <div className="min-w-0">
               <div className="text-[13px] font-medium text-foreground">
-                尚未配置可用的模型服务商，添加后即可开启。
+                {t('components.bamboo.unconfiguredTitle')}
               </div>
               <div className="mt-0.5 text-[12px] text-muted-foreground">
-                完成任意服务商密钥与模型配置后，即可独立启用 Bamboo 对话与内置高阶能力。
+                {t('components.bamboo.unconfiguredDesc')}
               </div>
             </div>
           </div>
@@ -655,14 +701,14 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
             onClick={onOpenAddProvider}
           >
             <Plus className="size-3.5" strokeWidth={1.75} />
-            <span>添加服务商</span>
+            <span>{t('components.bamboo.addProviderCta')}</span>
           </Button>
           {showUnconfiguredFeaturePreview && visibleCapabilityFeatures.length > 0 && (
             <fieldset
               disabled
               className="w-full space-y-2 border-t border-border/60 pt-3 text-[12px] text-muted-foreground"
             >
-              <legend className="mb-1.5">请先添加服务商并选择高阶能力模型</legend>
+              <legend className="mb-1.5">{t('components.bamboo.unconfiguredLegend')}</legend>
               {visibleCapabilityFeatures.map(({ key, label }) => (
                 <label
                   key={key}
@@ -681,14 +727,14 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
           {/* 角色 A：作为对话智能体使用 */}
           <SettingsRow
             dataSlot="bamboo-chat-role-row"
-            title="作为对话智能体使用"
-            description="在新建对话与智能体切换中直接使用 Bamboo 进行问答与编码协作"
+            title={t('components.bamboo.chatRoleTitle')}
+            description={t('components.bamboo.chatRoleDesc')}
           >
             <SettingsSwitch
               checked={chatEnabled}
               disabled={savingChatToggle}
               onCheckedChange={(next) => void handleToggleChatEnabled(next)}
-              ariaLabel="作为对话智能体使用"
+              ariaLabel={t('components.bamboo.chatRoleTitle')}
               dataSlot="bamboo-chat-enabled-switch"
             />
           </SettingsRow>
@@ -704,22 +750,24 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                 className="flex items-center gap-2 rounded-lg border border-amber/35 bg-amber/10 px-3 py-2 text-[12px] text-foreground"
               >
                 <AlertTriangle className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
-                <span>当前所选模型不可用，请重新选择</span>
+                <span>{t('components.bamboo.modelInvalid')}</span>
               </div>
             ) : null}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-medium text-foreground">对话默认模型</span>
+                <span className="text-[12px] font-medium text-foreground">
+                  {t('components.bamboo.chatDefaultModelLabel')}
+                </span>
                 <SettingsSelect
                   dataSlot="bamboo-chat-model-select"
-                  ariaLabel="对话默认模型"
+                  ariaLabel={t('components.bamboo.chatDefaultModelLabel')}
                   disabled={savingChatDefaults}
                   value={chatModelInvalid ? '' : chatCompositeValue}
-                  placeholder="请选择对话默认模型"
+                  placeholder={t('components.bamboo.chatDefaultModelPlaceholder')}
                   groups={modelGroups}
                   align="start"
-                  searchPlaceholder="搜索服务商或模型…"
+                  searchPlaceholder={t('components.bamboo.chatModelSearchPlaceholder')}
                   onValueChange={(next) => void handleSelectChatModel(next)}
                   className="h-8.5 w-full"
                   contentClassName="w-[300px]"
@@ -727,14 +775,16 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-medium text-foreground">默认思考深度</span>
+                <span className="text-[12px] font-medium text-foreground">
+                  {t('components.bamboo.thinkingLevelLabel')}
+                </span>
                 <div>
                   <SettingsSegmentedControl
                     value={thinkingLevel}
-                    options={BAMBOO_THINKING_OPTIONS}
+                    options={thinkingOptions}
                     disabled={savingThinkingLevel}
                     onChange={(next) => void handleSelectThinkingLevel(next)}
-                    ariaLabel="默认思考深度"
+                    ariaLabel={t('components.bamboo.thinkingLevelLabel')}
                   />
                 </div>
               </div>
@@ -744,8 +794,8 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
           {/* 角色 B：作为平台内置高阶能力 */}
           <SettingsRow
             dataSlot="bamboo-capabilities-role-row"
-            title="作为平台内置高阶能力"
-            description="为所有主对话统一提供自动标题、对话回顾、智能标签、提交说明与项目辅助等后台增强能力"
+            title={t('components.bamboo.capabilitiesRoleTitle')}
+            description={t('components.bamboo.capabilitiesRoleDesc')}
           >
             <SettingsSwitch
               checked={capEnabled}
@@ -753,10 +803,12 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
               onCheckedChange={(next) =>
                 void commitCapabilitiesPatch(
                   { enabled: next },
-                  next ? '已开启平台内置高阶能力' : '已关闭平台内置高阶能力',
+                  next
+                    ? t('components.bamboo.toastCapabilitiesEnabled')
+                    : t('components.bamboo.toastCapabilitiesDisabled'),
                 )
               }
-              ariaLabel="作为平台内置高阶能力"
+              ariaLabel={t('components.bamboo.capabilitiesRoleTitle')}
               dataSlot="bamboo-capabilities-enabled-switch"
             />
           </SettingsRow>
@@ -772,27 +824,29 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                 className="flex items-center gap-2 rounded-lg border border-amber/35 bg-amber/10 px-3 py-2 text-[12px] text-foreground"
               >
                 <AlertTriangle className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
-                <span>当前所选模型不可用，请重新选择</span>
+                <span>{t('components.bamboo.modelInvalid')}</span>
               </div>
             ) : null}
 
             <div className="flex flex-col gap-1.5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <span className="text-[12px] font-medium text-foreground">高阶能力模型</span>
+                <span className="text-[12px] font-medium text-foreground">
+                  {t('components.bamboo.capabilityModelLabel')}
+                </span>
                 <span className="text-[11.5px] text-muted-foreground">
-                  推荐选择响应快、成本低的轻量模型
+                  {t('components.bamboo.capabilityModelHint')}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <SettingsSelect
                   dataSlot="bamboo-capabilities-model-select"
-                  ariaLabel="高阶能力模型"
+                  ariaLabel={t('components.bamboo.capabilityModelLabel')}
                   disabled={savingCapabilities}
                   value={capModelInvalid ? '' : capCompositeValue}
-                  placeholder="请选择轻量模型（全部高阶能力需显式指定）"
+                  placeholder={t('components.bamboo.capabilityModelPlaceholder')}
                   groups={modelGroups}
                   align="start"
-                  searchPlaceholder="搜索轻量模型…"
+                  searchPlaceholder={t('components.bamboo.capabilityModelSearchPlaceholder')}
                   onValueChange={handleSelectCapModel}
                   className="h-8.5 min-w-0 flex-1"
                   contentClassName="w-[320px]"
@@ -812,7 +866,11 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                     ) : (
                       <Zap className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                     )}
-                    <span>{testingCapabilityModel ? '测试中…' : '测试调用'}</span>
+                    <span>
+                      {testingCapabilityModel
+                        ? t('components.bamboo.testingButton')
+                        : t('components.bamboo.testButton')}
+                    </span>
                   </Button>
                 ) : null}
               </div>
@@ -825,7 +883,9 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                 >
                   <CheckCircle2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   <span className="font-mono tabular-nums">
-                    调用成功 · {capabilityTestResult.latencyMs}ms
+                    {t('components.bamboo.testOkWithLatency', {
+                      latencyMs: capabilityTestResult.latencyMs,
+                    })}
                   </span>
                 </div>
               ) : capabilityTestResult ? (
@@ -836,12 +896,16 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                 >
                   <div className="flex items-center gap-1.5 font-medium text-destructive">
                     <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                    <span>调用失败：{capabilityTestResult.message}</span>
+                    <span>
+                      {t('components.bamboo.testFailedWithMessage', {
+                        message: capabilityTestResult.message,
+                      })}
+                    </span>
                   </div>
                   {capabilityTestResult.detail ? (
                     <details className="text-[11.5px] text-muted-foreground">
                       <summary className="cursor-pointer select-none hover:text-foreground">
-                        查看详情
+                        {t('components.bamboo.viewDetails')}
                       </summary>
                       <pre className="mt-1.5 max-h-24 select-text overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
                         {capabilityTestResult.detail}
@@ -852,15 +916,44 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
               ) : null}
             </div>
 
+            <div
+              data-slot="bamboo-capabilities-output-locale-row"
+              data-settings-row-id="settings-row-ai-output-locale"
+              className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-3"
+            >
+              <div className="min-w-0 flex-1 basis-44">
+                <div className="text-[12px] font-medium text-foreground">
+                  {t('aiOutputLocale.title')}
+                </div>
+                <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+                  {t('aiOutputLocale.description')}
+                </p>
+              </div>
+              <SettingsSelect
+                dataSlot="bamboo-capabilities-output-locale-select"
+                ariaLabel={t('aiOutputLocale.title')}
+                disabled={savingCapabilities}
+                value={capOutputLocale}
+                options={aiOutputLocaleOptions}
+                onValueChange={handleSelectOutputLocale}
+                className="h-8.5 min-w-[164px]"
+              />
+            </div>
+
             <div className="space-y-2">
-              <div className="text-[12px] font-medium text-foreground">高阶能力子项</div>
+              <div className="text-[12px] font-medium text-foreground">
+                {t('components.bamboo.capabilityFeaturesLabel')}
+              </div>
               <p
                 data-slot="bamboo-capabilities-disclosure"
                 className="text-[12px] text-muted-foreground"
               >
                 {capModelReady
-                  ? `以下能力将使用 ${capConfig?.providerId} / ${capConfig?.modelId} 为所有主对话提供后台增强，仅发送各能力所需的最小材料，可能产生额外费用。`
-                  : '请先选择可用的高阶能力模型。全部高阶能力均需显式指定轻量模型，不会静默使用对话默认模型。'}
+                  ? t('components.bamboo.capabilityDisclosureReady', {
+                      providerId: capConfig?.providerId,
+                      modelId: capConfig?.modelId,
+                    })
+                  : t('components.bamboo.capabilityDisclosureMissing')}
               </p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {visibleCapabilityFeatures.map((feature) => {
@@ -924,10 +1017,10 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                       strokeWidth={1.75}
                       aria-hidden="true"
                     />
-                    <span>最近后台调用记录</span>
+                    <span>{t('components.bamboo.activityTitle')}</span>
                     {activityStatus ? (
                       <span className="font-mono text-[11px] font-normal text-muted-foreground tabular-nums">
-                        {recentActivities.length} 条
+                        {t('components.bamboo.activityCount', { count: recentActivities.length })}
                       </span>
                     ) : null}
                   </button>
@@ -946,7 +1039,11 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                         strokeWidth={1.75}
                         aria-hidden="true"
                       />
-                      <span>{loadingActivity ? '刷新中…' : '刷新'}</span>
+                      <span>
+                        {loadingActivity
+                          ? t('components.bamboo.activityRefreshing')
+                          : t('components.bamboo.activityRefresh')}
+                      </span>
                     </Button>
                   ) : null}
                 </div>
@@ -975,7 +1072,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                             strokeWidth={1.75}
                             aria-hidden="true"
                           />
-                          <span>正在读取最近调用记录…</span>
+                          <span>{t('components.bamboo.activityLoading')}</span>
                         </div>
                       ) : activityError ? (
                         <div
@@ -991,7 +1088,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                             onClick={() => void loadCapabilityActivity()}
                             className="h-6 px-2 text-[11.5px]"
                           >
-                            重试
+                            {t('components.bamboo.retry')}
                           </Button>
                         </div>
                       ) : recentActivities.length === 0 ? (
@@ -999,12 +1096,12 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                           data-slot="bamboo-capability-activity-empty"
                           className="py-2 text-[12px] text-muted-foreground"
                         >
-                          暂无调用记录
+                          {t('components.bamboo.activityEmpty')}
                         </div>
                       ) : (
                         <ul className="max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
                           {recentActivities.slice(0, 20).map((entry, idx) => {
-                            const statusMeta = formatPlatformActivityStatusMeta(entry.status);
+                            const statusMeta = formatPlatformActivityStatusMeta(entry.status, t);
                             const latencyNum = Number(entry.latencyMs ?? 0);
                             const latencyText =
                               Number.isFinite(latencyNum) && latencyNum > 0
@@ -1034,7 +1131,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                                     <span className="font-medium text-foreground">
-                                      {formatPlatformCapabilityLabel(entry.feature)}
+                                      {formatPlatformCapabilityLabel(entry.feature, t)}
                                     </span>
                                     <Badge
                                       variant={statusMeta.variant}
@@ -1043,7 +1140,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                                       {statusMeta.label}
                                     </Badge>
                                     <span className="text-[11px] text-muted-foreground">
-                                      {formatPlatformActivityTriggerLabel(entry.trigger)}
+                                      {formatPlatformActivityTriggerLabel(entry.trigger, t)}
                                     </span>
                                     {includedFeatures.length > 0 ? (
                                       <span
@@ -1055,7 +1152,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                                             key={subKey}
                                             className="rounded-sm bg-background/80 px-1.5 py-0.5 text-[10px] text-muted-foreground"
                                           >
-                                            {formatPlatformCapabilityLabel(subKey)}
+                                            {formatPlatformCapabilityLabel(subKey, t)}
                                           </span>
                                         ))}
                                       </span>
@@ -1071,13 +1168,15 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                                   ) : null}
                                   {latencyText ? (
                                     <span className="font-mono tabular-nums">
-                                      耗时 {latencyText}
+                                      {t('components.bamboo.activityLatency', { latency: latencyText })}
                                     </span>
                                   ) : null}
                                   {hasTokens ? (
                                     <span className="font-mono tabular-nums">
-                                      输入 {formatTokenCount(inputTokens)} · 输出{' '}
-                                      {formatTokenCount(outputTokens)} Token
+                                      {t('components.bamboo.activityTokens', {
+                                        input: formatTokenCount(inputTokens),
+                                        output: formatTokenCount(outputTokens),
+                                      })}
                                     </span>
                                   ) : null}
                                 </div>

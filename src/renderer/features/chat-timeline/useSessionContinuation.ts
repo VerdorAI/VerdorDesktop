@@ -21,9 +21,10 @@ import {
   type PrepareContinuationResponse__Output,
   type SessionSummary__Output,
 } from '@shared/types/index';
-import type {
-  TimelineContinuationMarker,
-  TimelineContinuationOperation,
+import {
+  tChat,
+  type TimelineContinuationMarker,
+  type TimelineContinuationOperation,
 } from '@/entities/timeline/index';
 import {
   extractMentionsFromMarkup,
@@ -281,7 +282,7 @@ function presentContinuationError(
   rawError: unknown,
   stage: string,
   operationId?: string,
-  targetChannelLabel = '目标渠道',
+  targetChannelLabel = tChat('continuation.targetChannelFallback'),
 ): ContinuationErrorPresentation {
   const opPrefix = operationId?.trim() ? operationId.trim().slice(0, 8) : undefined;
   const rawCode = String(errorCode ?? 'CONTINUATION_ERROR_CODE_UNSPECIFIED').trim();
@@ -305,84 +306,84 @@ function presentContinuationError(
     case 'CONTINUATION_ERROR_CODE_HISTORY_DRIFT':
     case 'CONTINUATION_ERROR_CODE_PREVIEW_EXPIRED':
       return {
-        message: '对话或关联项目已更新，请重新核对后再发送。',
-        actionLabel: '重新核对',
+        message: tChat('continuation.errors.historyDrift'),
+        actionLabel: tChat('continuation.errors.reprepareAction'),
         actionKind: 'reprepare',
         technicalDetail: buildDetail(code),
       };
     case 'CONTINUATION_ERROR_CODE_SUMMARY_UNCONFIGURED':
       return {
-        message: '尚未设置摘要模型',
-        actionLabel: '前往设置',
+        message: tChat('continuation.errors.summaryUnconfigured'),
+        actionLabel: tChat('continuation.errors.openSettingsAction'),
         actionKind: 'open_settings',
         technicalDetail: buildDetail(code),
       };
     case 'CONTINUATION_ERROR_CODE_SUMMARY_DRIFT':
       return {
-        message: '摘要模型设置已变更，请重新确认',
-        actionLabel: '重新核对',
+        message: tChat('continuation.errors.summaryDrift'),
+        actionLabel: tChat('continuation.errors.reprepareAction'),
         actionKind: 'reprepare',
         technicalDetail: buildDetail(code),
       };
     case 'CONTINUATION_ERROR_CODE_SUMMARY_FAILED':
       return {
-        message: '生成摘要失败，请重试或改用全文接续。',
+        message: tChat('continuation.errors.summaryFailed'),
         technicalDetail: buildDetail(code),
       };
     case 'CONTINUATION_ERROR_CODE_BUDGET_EXCEEDED':
       return {
-        message: `全部对话超出${targetChannelLabel}当前上下文上限，请改用摘要接续或新开对话。`,
+        message: tChat('continuation.errors.budgetExceeded', { channel: targetChannelLabel }),
         technicalDetail: buildDetail(code),
       };
     case 'CONTINUATION_ERROR_CODE_SESSION_BUSY':
       return {
-        message: '当前对话仍在处理中，请等待本轮完成后再切换。',
+        message: tChat('continuation.errors.sessionBusy'),
         technicalDetail: buildDetail(code),
       };
     case 'CONTINUATION_ERROR_CODE_QUEUE_NON_EMPTY':
       return {
-        message: '当前还有等待发送的消息，请先完成或清空队列后再切换。',
+        message: tChat('continuation.errors.queueNonEmpty'),
         technicalDetail: buildDetail(code),
       };
     case 'CONTINUATION_ERROR_CODE_CONTROL_MODE_BLOCKED':
       return {
-        message: '当前对话暂不支持直接切换渠道。',
+        message: tChat('continuation.errors.controlModeBlocked'),
         technicalDetail: buildDetail(code),
       };
     case 'CONTINUATION_ERROR_CODE_UNSUPPORTED_DRIVER':
       return {
-        message: `${targetChannelLabel}暂不支持对话内接续，可使用「换用其他智能体新建对话」。`,
+        message: tChat('continuation.errors.unsupportedDriver', { channel: targetChannelLabel }),
         technicalDetail: buildDetail(code),
       };
     case 'CONTINUATION_ERROR_CODE_AUTH_REQUIRED':
       return {
-        message: `${targetChannelLabel}需要先完成登录后再切换。`,
+        message: tChat('continuation.errors.authRequired', { channel: targetChannelLabel }),
         technicalDetail: buildDetail(code),
       };
     case 'CONTINUATION_ERROR_CODE_MODEL_UNAVAILABLE':
       return {
-        message: '所选模型当前不可用，请重新选择模型。',
+        message: tChat('continuation.errors.modelUnavailable'),
         technicalDetail: buildDetail(code),
       };
     case 'CONTINUATION_ERROR_CODE_RECONCILE_PENDING':
       return {
-        message: '存在待核对的切换请求，请先完成核对。',
+        message: tChat('continuation.errors.reconcilePending'),
         technicalDetail: buildDetail(code),
       };
     case 'CONTINUATION_ERROR_CODE_IDEMPOTENCY_CONFLICT':
       return {
-        message: '发送内容已变更，请重新核对后再发送。',
-        actionLabel: '重新核对',
+        message: tChat('continuation.errors.idempotencyConflict'),
+        actionLabel: tChat('continuation.errors.reprepareAction'),
         actionKind: 'reprepare',
         technicalDetail: buildDetail(code),
       };
     default: {
-      const presented = presentError(rawError, '切换渠道失败');
+      const presented = presentError(rawError, tChat('continuation.errors.switchFailed'));
       const safeCode = presented.detail?.split(' · ')[0] || undefined;
       return {
         message: presented.message,
         ...(safeCode?.includes('FAILED_PRECONDITION')
-          ? { actionLabel: '重新核对', actionKind: 'reprepare' as const }
+          ? { actionLabel: tChat('continuation.errors.reprepareAction'), actionKind: 'reprepare' as const }
           : {}),
         technicalDetail: buildDetail(safeCode),
       };
@@ -549,10 +550,7 @@ export function useSessionContinuation({
   const markNodeUnsupported = React.useCallback(() => {
     setUnsupportedNodes((prev) => (prev[nodeKey] ? prev : { ...prev, [nodeKey]: true }));
     resetLocalContinuationState();
-    onPushToast?.(
-      '当前服务版本暂不支持对话内切换渠道，可使用「换用其他智能体新建对话」。',
-      'warning',
-    );
+    onPushToast?.(tChat('continuation.errors.unsupportedNodeToast'), 'warning');
   }, [nodeKey, onPushToast, resetLocalContinuationState]);
 
   const finalizeCommitted = React.useCallback(
@@ -609,7 +607,7 @@ export function useSessionContinuation({
                 activeContinuation.errorMessage,
                 'reconcile_required',
                 activeContinuation.operationId,
-                selectedTarget?.provider.displayName || '目标渠道',
+                selectedTarget?.provider.displayName || tChat('continuation.targetChannelFallback'),
               )
             : null,
         );
@@ -627,10 +625,10 @@ export function useSessionContinuation({
         setErrorState(
           presentContinuationError(
             activeContinuation.errorCode,
-            activeContinuation.errorMessage || '切换渠道未完成，请重试。',
+            activeContinuation.errorMessage || tChat('continuation.errors.switchIncomplete'),
             activeContinuation.phase,
             activeContinuation.operationId,
-            selectedTarget?.provider.displayName || '目标渠道',
+            selectedTarget?.provider.displayName || tChat('continuation.targetChannelFallback'),
           ),
         );
         return;
@@ -1007,7 +1005,7 @@ export function useSessionContinuation({
             setErrorState(
               presentContinuationError(
                 frame.errorCode,
-                frame.errorMessage || '生成摘要失败，请重试。',
+                frame.errorMessage || tChat('continuation.errors.summaryRetry'),
                 'summary',
                 summaryRequestId,
                 selectedTarget?.provider.displayName,
@@ -1023,7 +1021,7 @@ export function useSessionContinuation({
               setErrorState(
                 presentContinuationError(
                   'CONTINUATION_ERROR_CODE_SUMMARY_FAILED',
-                  '摘要结果为空',
+                  tChat('continuation.errors.summaryEmpty'),
                   'summary',
                   summaryRequestId,
                   selectedTarget?.provider.displayName,
@@ -1075,7 +1073,7 @@ export function useSessionContinuation({
             setErrorState(
               presentContinuationError(
                 'CONTINUATION_ERROR_CODE_SUMMARY_FAILED',
-                '摘要结果为空',
+                tChat('continuation.errors.summaryEmpty'),
                 'summary',
                 summaryRequestId,
                 selectedTarget?.provider.displayName,
@@ -1299,7 +1297,7 @@ export function useSessionContinuation({
             setErrorState(
               presentContinuationError(
                 op.errorCode,
-                op.errorMessage || '切换渠道未完成，请重试。',
+                op.errorMessage || tChat('continuation.errors.switchIncomplete'),
                 op.phase,
                 op.operationId || operationId,
                 selectedTarget.provider.displayName,
@@ -1326,7 +1324,7 @@ export function useSessionContinuation({
             setReconcileOpId(opIdForWatch);
             setPhase('reconcile_required');
             setErrorState({
-              message: '渠道切换进度同步超时，请刷新确认远端结果或结束核对后重试。',
+              message: tChat('continuation.errors.commitSyncTimeout'),
               technicalDetail: {
                 operationPrefix: opIdForWatch.slice(0, 8),
                 stage: 'commit_sync_timeout',
@@ -1450,11 +1448,12 @@ export function useSessionContinuation({
             })
             .catch(() => {});
         }
-        onPushToast?.('已退出渠道切换等待，可刷新对话确认最新状态。', 'info');
+        onPushToast?.(tChat('continuation.errors.exitedWaitToast'), 'info');
         return;
       }
       const targetSessionId = activeSessionIdRef.current?.trim();
-      const targetName = selectedTarget?.provider.displayName || '目标渠道';
+      const targetName =
+        selectedTarget?.provider.displayName || tChat('continuation.targetChannelFallback');
       const stalePreviewId = prepareResponse?.previewId;
       const hadSummary =
         info?.hadGeneratedSummary ?? Boolean(generatedSummaryText.trim() || summaryText.trim());
@@ -1472,7 +1471,10 @@ export function useSessionContinuation({
       }
 
       if (hadSummary) {
-        onPushToast?.(`摘要已生成，未向 ${targetName} 发送。`, 'info');
+        onPushToast?.(
+          tChat('continuation.errors.summaryNotSentToast', { channel: targetName }),
+          'info',
+        );
       }
     },
     [
@@ -1505,13 +1507,13 @@ export function useSessionContinuation({
           return;
         }
         resetLocalContinuationState();
-        onPushToast?.('已结束核对，继续保留原渠道。', 'info');
+        onPushToast?.(tChat('continuation.errors.reconcileAbandonedToast'), 'info');
         await onRefreshSession?.(targetSessionId);
       } catch (err) {
         if (!mountedRef.current || activeSessionIdRef.current?.trim() !== targetSessionId) {
           return;
         }
-        const presented = presentError(err, '结束核对失败');
+        const presented = presentError(err, tChat('continuation.errors.abandonReconcileFailed'));
         setErrorState({
           message: presented.message,
           technicalDetail: {
@@ -1565,7 +1567,7 @@ export function useSessionContinuation({
       sessionSummary?.providerId,
       sessionSummary?.harnessKind,
     );
-    const sourceModelLabel = sessionSummary?.modelId || '当前模型';
+    const sourceModelLabel = sessionSummary?.modelId || tChat('continuation.currentModelFallback');
 
     // 1. 优先展示本机已触发的待切换确认面板（含核对态）
     if (selectedTarget) {
@@ -1666,10 +1668,7 @@ export function useSessionContinuation({
             ? () => onViewReconcileTargetHistory(activeReconcileId)
             : activeReconcileId
               ? () => {
-                  onPushToast?.(
-                    '请前往目标智能体客户端或控制台核对最近一条对话记录，确认后再决定是否重发。',
-                    'info',
-                  );
+                  onPushToast?.(tChat('continuation.errors.viewTargetHistoryToast'), 'info');
                 }
               : undefined,
         onAbandonReconcile: activeReconcileId
@@ -1687,14 +1686,18 @@ export function useSessionContinuation({
         activeContinuation.marker?.targetProviderId,
         activeContinuation.marker?.targetHarnessKind,
       );
+      const defaultChannel = tChat('continuation.defaultChannel');
+      const resolvedTargetChannel =
+        targetChannel !== defaultChannel ? targetChannel : tChat('continuation.targetChannelFallback');
       const opId = activeContinuation.operationId;
       return {
         instanceKey: `reconcile-${opId}`,
         phase: 'reconcile_required',
         sourceChannelLabel,
         sourceModelLabel,
-        targetChannelLabel: targetChannel !== '原渠道' ? targetChannel : '目标渠道',
-        targetModelLabel: activeContinuation.marker?.targetModelId || '目标模型',
+        targetChannelLabel: resolvedTargetChannel,
+        targetModelLabel:
+          activeContinuation.marker?.targetModelId || tChat('continuation.targetModelFallback'),
         targetRecipient: activeContinuation.marker?.targetRecipientLabel
           ? { displayLabel: activeContinuation.marker.targetRecipientLabel }
           : null,
@@ -1708,7 +1711,7 @@ export function useSessionContinuation({
                 activeContinuation.errorMessage,
                 'reconcile_required',
                 opId,
-                targetChannel !== '原渠道' ? targetChannel : '目标渠道',
+                resolvedTargetChannel,
               ).message
             : null),
         technicalDetail: errorState?.technicalDetail ?? {
@@ -1723,10 +1726,7 @@ export function useSessionContinuation({
         onViewTargetHistory: onViewReconcileTargetHistory
           ? () => onViewReconcileTargetHistory(opId)
           : () => {
-              onPushToast?.(
-                '请前往目标智能体客户端或控制台核对最近一条对话记录，确认后再决定是否重发。',
-                'info',
-              );
+              onPushToast?.(tChat('continuation.errors.viewTargetHistoryToast'), 'info');
             },
         onAbandonReconcile: () => abandonReconcile(opId),
       };

@@ -17,6 +17,7 @@ import { AlertCircle, Check, ChevronDown } from 'lucide-react';
 import { sanitizeSystemFontFamily } from '@shared/font-sanitize';
 import type { FontPreferenceValue } from '@shared/types/preferences';
 import { PopoverSearchRow } from '@/components/ui/headless-popover';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   checkFontAvailability,
   discoverSystemFonts,
@@ -58,6 +59,7 @@ export function FontFamilyCombobox({
   ariaLabel,
   dataSlot,
 }: FontFamilyComboboxProps) {
+  const { t, locale } = useAppTranslation('common');
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [systemFonts, setSystemFonts] = React.useState<readonly SystemFontEntry[]>(
@@ -161,23 +163,23 @@ export function FontFamilyCombobox({
     if (domain === 'prose') {
       return {
         value: 'inherit-ui',
-        label: '跟随软件界面',
-        hint: '与软件界面字体保持一致',
+        label: t('fonts.followUi'),
+        hint: t('fonts.followUiHint'),
       };
     }
     if (domain === 'code') {
       return {
         value: 'default',
-        label: '内置 JetBrains Mono',
-        hint: '随应用自带，开箱支持清晰代码与编程连字',
+        label: t('fonts.bundledJetBrains'),
+        hint: t('fonts.bundledJetBrainsHint'),
       };
     }
     return {
       value: 'default',
-      label: '系统默认',
-      hint: '优先适配当前系统的清朗界面字体',
+      label: t('fonts.systemDefault'),
+      hint: t('fonts.systemDefaultHint'),
     };
-  }, [domain]);
+  }, [domain, t]);
 
   const showDefaultOption =
     !normalizedQuery ||
@@ -246,8 +248,8 @@ export function FontFamilyCombobox({
   }, [selectedSystemFamily, systemFonts]);
 
   const triggerLabel = React.useMemo(
-    () => formatCurrentFontLabel(domain, value),
-    [domain, value],
+    () => formatCurrentFontLabel(domain, value, t),
+    [domain, locale, t, value],
   );
 
   // 手动输入本机字体校验状态
@@ -274,8 +276,8 @@ export function FontFamilyCombobox({
     !normalizedQuery &&
     !showOtherSystemFonts &&
     primarySystemFonts.length > 0
-      ? '本机等宽字体'
-      : '本机字体';
+      ? t('fonts.systemMonoSection')
+      : t('fonts.systemFontsSection');
 
   const renderSystemFontRow = (entry: SystemFontEntry) => {
     const optionValue = `system:${entry.family}` as FontPreferenceValue;
@@ -305,7 +307,7 @@ export function FontFamilyCombobox({
         <span className="flex shrink-0 items-center gap-1.5">
           {domain === 'code' && entry.isMonospace ? (
             <span className="rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
-              等宽
+              {t('fonts.monoBadge')}
             </span>
           ) : null}
           {isActive ? <Check className="size-3.5 text-primary" strokeWidth={2} /> : null}
@@ -352,9 +354,9 @@ export function FontFamilyCombobox({
               <PopoverSearchRow
                 value={query}
                 onChange={setQuery}
-                placeholder="搜索推荐预设或本机字体…"
-                ariaLabel="搜索字体"
-                clearAriaLabel="清空字体搜索"
+                placeholder={t('fonts.searchPlaceholder')}
+                ariaLabel={t('fonts.searchAria')}
+                clearAriaLabel={t('fonts.clearSearchAria')}
                 inputDataSlot="font-combobox-search"
               />
 
@@ -369,7 +371,7 @@ export function FontFamilyCombobox({
                 {showDefaultOption || filteredPresets.length > 0 ? (
                   <div className="space-y-0.5 pb-1.5">
                     <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-                      推荐预设
+                      {t('fonts.presetsSection')}
                     </div>
 
                     {showDefaultOption ? (
@@ -452,14 +454,14 @@ export function FontFamilyCombobox({
                         onClick={() => void runDiscovery(true)}
                         className="rounded px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10 disabled:opacity-50"
                       >
-                        {loadingFonts ? '读取中…' : '读取本机字体'}
+                        {loadingFonts ? t('fonts.loadingLocalShort') : t('fonts.loadLocalBtn')}
                       </button>
                     ) : null}
                   </div>
 
                   {loadingFonts ? (
                     <div className="px-2.5 py-3 text-[12px] text-muted-foreground">
-                      正在读取本机已安装字体…
+                      {t('fonts.loadingLocal')}
                     </div>
                   ) : displayedSystemFonts.length > 0 ? (
                     <>
@@ -489,26 +491,26 @@ export function FontFamilyCombobox({
                           className="mt-1 w-full rounded-md px-2.5 py-1 text-left text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/55 hover:text-foreground"
                         >
                           {showOtherSystemFonts
-                            ? '收起其余本机字体'
-                            : `显示其余本机字体（${secondarySystemFonts.length}）`}
+                            ? t('fonts.collapseOtherFonts')
+                            : t('fonts.showOtherFonts', { count: secondarySystemFonts.length })}
                         </button>
                       ) : null}
                     </>
                   ) : normalizedQuery ? (
                     <div className="px-2.5 py-2.5 text-[12px] text-muted-foreground">
-                      未找到名称包含「{query.trim()}」的字体
+                      {t('fonts.noMatchQuery', { query: query.trim() })}
                     </div>
                   ) : discoveryState.permissionDenied ? (
                     <div className="px-2.5 py-1.5 text-[11.5px] text-muted-foreground">
-                      未获得浏览器读取本机字体权限，可直接在下方输入已安装字体名称。
+                      {t('fonts.permissionDeniedHint')}
                     </div>
                   ) : !discoveryState.supported ? (
                     <div className="px-2.5 py-1.5 text-[11.5px] text-muted-foreground">
-                      当前浏览器暂不支持自动读取本机字体列表，可直接使用推荐预设或手动输入字体名称。
+                      {t('fonts.unsupportedHint')}
                     </div>
                   ) : !canAutoEnumerate ? (
                     <div className="px-2.5 py-1.5 text-[11.5px] text-muted-foreground">
-                      点击上方「读取本机字体」以列出已安装字体，或在下方直接输入字体名称。
+                      {t('fonts.clickToLoadHint')}
                     </div>
                   ) : null}
                 </div>
@@ -520,7 +522,7 @@ export function FontFamilyCombobox({
                     className="mt-1.5 space-y-1.5 border-t border-border/75 px-2 pt-2 pb-1"
                   >
                     <div className="text-[11px] font-medium text-muted-foreground">
-                      输入本机字体名称
+                      {t('fonts.manualEntryTitle')}
                     </div>
                     <div className="flex items-center gap-1.5">
                       <input
@@ -534,8 +536,8 @@ export function FontFamilyCombobox({
                             setManualInput('');
                           }
                         }}
-                        placeholder="如 PingFang SC、Fira Code"
-                        aria-label="输入本机字体名称"
+                        placeholder={t('fonts.manualEntryPlaceholder')}
+                        aria-label={t('fonts.manualEntryTitle')}
                         data-slot="font-combobox-manual-input"
                         className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-[12px] text-foreground placeholder:text-muted-foreground outline-none focus:border-primary"
                       />
@@ -550,18 +552,18 @@ export function FontFamilyCombobox({
                         }}
                         className="h-7 shrink-0 rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:pointer-events-none disabled:opacity-45"
                       >
-                        应用
+                        {t('fonts.apply')}
                       </button>
                     </div>
                     {trimmedManual ? (
                       <div className="text-[11px]">
                         {!sanitizedManual ? (
-                          <span className="text-destructive">字体名称包含不支持的字符</span>
+                          <span className="text-destructive">{t('fonts.manualInvalidChars')}</span>
                         ) : manualAvailable ? (
-                          <span className="text-primary">本机可用</span>
+                          <span className="text-primary">{t('fonts.manualAvailable')}</span>
                         ) : (
                           <span className="text-muted-foreground">
-                            未检测到该字体（应用后将自动使用备选字体）
+                            {t('fonts.manualFallbackHint')}
                           </span>
                         )}
                       </div>
@@ -580,7 +582,7 @@ export function FontFamilyCombobox({
           className="inline-flex items-center gap-1 text-[11px] text-amber"
         >
           <AlertCircle className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <span>当前设备未找到该字体，已自动使用备选字体</span>
+          <span>{t('fonts.selectedMissingHint')}</span>
         </div>
       ) : null}
     </div>
@@ -697,19 +699,23 @@ function computeOffsetWithinAncestor(element: HTMLElement, ancestor: HTMLElement
   return offset;
 }
 
-function formatCurrentFontLabel(domain: FontDomain, value: FontPreferenceValue): string {
+function formatCurrentFontLabel(
+  domain: FontDomain,
+  value: FontPreferenceValue,
+  t: (key: string) => string,
+): string {
   if (value === 'inherit-ui') {
-    return '跟随软件界面';
+    return t('fonts.followUi');
   }
   if (value === 'default') {
-    return domain === 'code' ? '内置 JetBrains Mono' : '系统默认';
+    return domain === 'code' ? t('fonts.bundledJetBrains') : t('fonts.systemDefault');
   }
   if (value.startsWith('preset:')) {
     const preset = findFontPreset(domain, value.slice('preset:'.length));
-    return preset ? preset.label : '系统默认';
+    return preset ? preset.label : t('fonts.systemDefault');
   }
   if (value.startsWith('system:')) {
     return value.slice('system:'.length);
   }
-  return '系统默认';
+  return t('fonts.systemDefault');
 }

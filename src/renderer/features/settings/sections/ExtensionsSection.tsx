@@ -40,6 +40,7 @@ import { AiBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ExternalPluginImportDialog, PluginTrustCard } from '@/features/plugins';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { formatLocalFileActionError, useCanOpenLocalFiles } from '@/lib/localFileActions';
@@ -48,6 +49,7 @@ import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type ExtensionsSubTabId } from '@/stores/ui.store';
 import { SettingsGroupCard, SettingsSwitch } from '../components/SettingRow';
+import type { SettingsTranslator } from '../searchIndex';
 
 // ==============================
 // 导出属性契约与内部可选桥接类型
@@ -96,61 +98,70 @@ function isUnimplementedError(error: unknown): boolean {
   );
 }
 
-function formatRuntimeKindLabel(runtimeKind: string): string {
+function formatRuntimeKindLabel(runtimeKind: string, t: SettingsTranslator): string {
   switch (runtimeKind) {
     case 'builtin':
-      return '内置';
+      return t('sections.extensions.runtimeKind.builtin');
     case 'go_rpc':
     case 'grpc':
-      return '原生扩展';
+      return t('sections.extensions.runtimeKind.native');
     case 'wasm':
-      return '沙箱组件';
+      return t('sections.extensions.runtimeKind.wasm');
     case 'mcp':
-      return 'MCP 扩展';
+      return t('sections.extensions.runtimeKind.mcp');
     case 'assets':
-      return '静态技能包';
+      return t('sections.extensions.runtimeKind.assets');
     case 'node':
-      return 'Node 扩展';
+      return t('sections.extensions.runtimeKind.node');
     case 'python':
-      return 'Python 扩展';
+      return t('sections.extensions.runtimeKind.python');
     default:
-      return runtimeKind || '扩展组件';
+      return runtimeKind || t('sections.extensions.runtimeKind.fallback');
   }
 }
 
-function formatExternalEcosystemLabel(ecosystem: ExternalPluginEcosystemDto): string | null {
+function formatExternalEcosystemLabel(
+  ecosystem: ExternalPluginEcosystemDto,
+  t: SettingsTranslator,
+): string | null {
   switch (ecosystem) {
     case 'claude_code':
       return 'Claude Code';
     case 'codex':
       return 'Codex';
     case 'manifestless':
-      return '通用导入';
+      return t('sections.extensions.ecosystem.manifestless');
     default:
       return null;
   }
 }
 
-function formatSkillScopeLabel(scope: string): string {
+function formatSkillScopeLabel(scope: string, t: SettingsTranslator): string {
   const normalized = scope.trim().toLowerCase();
-  if (!normalized || normalized === 'global' || normalized === 'user') return '全局托管';
-  if (normalized === 'workspace' || normalized === 'project') return '工作区';
-  if (normalized === 'builtin' || normalized === 'system') return '内置';
+  if (!normalized || normalized === 'global' || normalized === 'user') {
+    return t('sections.extensions.skillScope.global');
+  }
+  if (normalized === 'workspace' || normalized === 'project') {
+    return t('sections.extensions.skillScope.workspace');
+  }
+  if (normalized === 'builtin' || normalized === 'system') {
+    return t('sections.extensions.skillScope.builtin');
+  }
   return scope;
 }
 
-function formatInstructionSourceLabel(source: string | undefined): string {
+function formatInstructionSourceLabel(source: string | undefined, t: SettingsTranslator): string {
   switch (source) {
     case 'INSTRUCTION_SOURCE_VERDOR':
-      return '幽篁全局指令';
+      return t('sections.extensions.instructionSource.verdor');
     case 'INSTRUCTION_SOURCE_AGENTS':
       return 'AGENTS.md';
     case 'INSTRUCTION_SOURCE_CLAUDE':
       return 'CLAUDE.md';
     case 'INSTRUCTION_SOURCE_NONE':
-      return '未配置全局指令';
+      return t('sections.extensions.instructionSource.none');
     default:
-      return '默认规则来源';
+      return t('sections.extensions.instructionSource.default');
   }
 }
 
@@ -174,6 +185,7 @@ function isUntrustedPlugin(plugin: PluginInfoDto): boolean {
  * `[Renderer]` 设置大卡片「插件、MCP 与指令」分组内容面板。
  */
 export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId }) => {
+  const { t } = useAppTranslation('settings');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const activeWorkspaceRoot = useSessionStore(
@@ -357,7 +369,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         }
         setGlobalInstruction(summary?.globalInstruction ?? null);
         if (notifyOnSuccess) {
-          pushToast('已重新加载全局指令摘要');
+          pushToast(t('sections.extensions.instructions.toasts.reloaded'));
         }
       } catch (err) {
         if (instructionGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) {
@@ -377,7 +389,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         }
       }
     },
-    [pushToast],
+    [pushToast, t],
   );
 
   // 节点或工作区变化时各自独立触发刷新，并在清理阶段递增值作废在途回包
@@ -419,8 +431,12 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         if (pluginGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
         pushToast(
           nextEnabled
-            ? `已启用插件「${plugin.displayName || plugin.pluginId}」`
-            : `已停用插件「${plugin.displayName || plugin.pluginId}」`,
+            ? t('sections.extensions.plugins.toasts.enabled', {
+                name: plugin.displayName || plugin.pluginId,
+              })
+            : t('sections.extensions.plugins.toasts.disabled', {
+                name: plugin.displayName || plugin.pluginId,
+              }),
         );
       } catch (err) {
         if (pluginGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
@@ -435,7 +451,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         }
       }
     },
-    [pushToast, setPluginTrust, togglingPluginId],
+    [pushToast, setPluginTrust, t, togglingPluginId],
   );
 
   const handleUpdateImportedPlugin = React.useCallback(
@@ -459,21 +475,31 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         }
         if (checkRes.updated) {
           setPendingUpdateApprovalId(null);
-          pushToast(`已更新插件「${plugin.displayName || plugin.pluginId}」`);
+          pushToast(
+            t('sections.extensions.plugins.toasts.updated', {
+              name: plugin.displayName || plugin.pluginId,
+            }),
+          );
           void loadMcpServers();
           void loadSkills();
           return;
         }
         if (!checkRes.updateAvailable) {
           setPendingUpdateApprovalId(null);
-          pushToast(`插件「${plugin.displayName || plugin.pluginId}」已是最新版本`);
+          pushToast(
+            t('sections.extensions.plugins.toasts.upToDate', {
+              name: plugin.displayName || plugin.pluginId,
+            }),
+          );
           return;
         }
         const missingEnv =
           checkRes.inspection?.envRequirements.filter((item) => item.required && !item.isSet) ?? [];
         if (missingEnv.length > 0) {
-          const missingNames = missingEnv.map((item) => item.name).join('、');
-          setPluginError(`插件更新需要补充环境变量：${missingNames}`);
+          const missingNames = missingEnv
+            .map((item) => item.name)
+            .join(t('sections.extensions.plugins.listSeparator'));
+          setPluginError(t('sections.extensions.plugins.missingEnvError', { names: missingNames }));
           return;
         }
         if (checkRes.inspection?.requiresExecutionApproval && !approveExecution) {
@@ -493,7 +519,11 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         }
         if (applyRes.updated) {
           setPendingUpdateApprovalId(null);
-          pushToast(`已更新插件「${plugin.displayName || plugin.pluginId}」`);
+          pushToast(
+            t('sections.extensions.plugins.toasts.updated', {
+              name: plugin.displayName || plugin.pluginId,
+            }),
+          );
           void loadMcpServers();
           void loadSkills();
         }
@@ -519,6 +549,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
       loadMcpServers,
       loadSkills,
       pushToast,
+      t,
       uninstallingPluginId,
       updateImportedPlugin,
       updatingPluginId,
@@ -542,7 +573,11 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         }
         setConfirmUninstallId(null);
         if (res.removed) {
-          pushToast(`已卸载插件「${plugin.displayName || plugin.pluginId}」`);
+          pushToast(
+            t('sections.extensions.plugins.toasts.uninstalled', {
+              name: plugin.displayName || plugin.pluginId,
+            }),
+          );
           void loadMcpServers();
           void loadSkills();
         }
@@ -568,6 +603,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
       loadMcpServers,
       loadSkills,
       pushToast,
+      t,
       uninstallPlugin,
       uninstallingPluginId,
       updatingPluginId,
@@ -591,11 +627,11 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
           if (mcpGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
           await loadMcpServers();
           if (mcpReconnectGenRef.current !== reconnectGen || activeNodeKeyRef.current !== expectedNodeKey) return;
-          pushToast(`已请求重新连接 MCP 服务「${serverName}」`);
+          pushToast(t('sections.extensions.mcp.toasts.reconnected', { name: serverName }));
         } else {
           await loadMcpServers();
           if (mcpReconnectGenRef.current !== reconnectGen || activeNodeKeyRef.current !== expectedNodeKey) return;
-          pushToast(`已刷新 MCP 服务「${serverName}」状态`);
+          pushToast(t('sections.extensions.mcp.toasts.refreshed', { name: serverName }));
         }
       } catch (err) {
         if (mcpGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
@@ -606,7 +642,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         }
       }
     },
-    [loadMcpServers, pushToast],
+    [loadMcpServers, pushToast, t],
   );
 
   const canOpenLocalFiles = useCanOpenLocalFiles();
@@ -629,13 +665,13 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
       try {
         await navigator.clipboard.writeText(targetPath);
         setCopiedPath(true);
-        pushToast('已复制全局指令路径，可在系统编辑器中打开编辑');
+        pushToast(t('sections.extensions.instructions.toasts.copied'));
         window.setTimeout(() => setCopiedPath(false), 1800);
       } catch {
-        pushToast('未能自动复制路径，请手动选中下方路径文本', 'warning');
+        pushToast(t('sections.extensions.instructions.toasts.copyFailed'), 'warning');
       }
     }
-  }, [canOpenLocalFiles, globalInstruction?.path, pushToast]);
+  }, [canOpenLocalFiles, globalInstruction?.path, pushToast, t]);
 
   const untrustedPlugins = React.useMemo(
     () => plugins.filter((p) => isUntrustedPlugin(p)),
@@ -661,13 +697,13 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
   }> = [
     {
       id: 'plugins',
-      label: '插件',
+      label: t('sections.extensions.tabs.plugins'),
       count: plugins.length,
       alertDot: untrustedPlugins.length > 0,
     },
-    { id: 'mcp', label: 'MCP 服务', count: mcpServers.length },
-    { id: 'skills', label: '托管技能', count: skills.length },
-    { id: 'instructions', label: '全局指令' },
+    { id: 'mcp', label: t('sections.extensions.tabs.mcp'), count: mcpServers.length },
+    { id: 'skills', label: t('sections.extensions.tabs.skills'), count: skills.length },
+    { id: 'instructions', label: t('sections.extensions.tabs.instructions') },
   ];
 
   const instructionPreviewContent = React.useMemo(() => {
@@ -688,7 +724,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
       <SegmentedControl
         role="tablist"
         layout="grid"
-        ariaLabel="扩展与指令分类"
+        ariaLabel={t('sections.extensions.subtabsAriaLabel')}
         dataSlot="settings-extensions-subtabs"
         value={activeTab}
         onChange={setActiveTab}
@@ -707,7 +743,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               ) : null}
               {tab.alertDot ? (
                 <span
-                  aria-label="存在待确认信任插件"
+                  aria-label={t('sections.extensions.untrustedAlertAriaLabel')}
                   className="size-1.5 shrink-0 rounded-full bg-[var(--verdor-amber)]"
                 />
               ) : null}
@@ -725,16 +761,20 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         title={
           <span className="inline-flex items-center gap-2">
             <Puzzle className="size-4 text-primary" strokeWidth={1.75} />
-            <span>插件与权限信任</span>
+            <span>{t('sections.extensions.plugins.title')}</span>
             {untrustedPlugins.length > 0 ? (
               <span className="inline-flex items-center gap-1 rounded-sm border border-amber/40 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium text-amber">
                 <ShieldAlert className="size-3" strokeWidth={1.75} />
-                <span>{untrustedPlugins.length} 项待确认信任</span>
+                <span>
+                  {t('sections.extensions.plugins.untrustedCount', {
+                    count: untrustedPlugins.length,
+                  })}
+                </span>
               </span>
             ) : null}
           </span>
         }
-        description="管理已安装插件的启停状态，并审核工作区随仓插件的权限与哈希指纹。"
+        description={t('sections.extensions.plugins.description')}
         headerRight={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -745,17 +785,17 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               onClick={() => setImportDialogOpen(true)}
             >
               <Download className="size-3.5" strokeWidth={1.75} />
-              <span>导入外部插件</span>
+              <span>{t('sections.extensions.plugins.importButton')}</span>
             </Button>
             <AsyncActionButton
               variant="outline"
               size="sm"
               loading={pluginsLoading}
-              loadingText="刷新中…"
+              loadingText={t('sections.extensions.plugins.refreshing')}
               onClick={loadPlugins}
             >
               <RefreshCw className="size-3.5" strokeWidth={1.75} />
-              <span>刷新</span>
+              <span>{t('sections.extensions.plugins.refresh')}</span>
             </AsyncActionButton>
           </div>
         }
@@ -768,7 +808,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               className="flex items-start gap-2 rounded-lg border border-amber/35 bg-amber/10 px-3 py-2.5 text-[12.5px] text-foreground"
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.75} />
-              <span>当前连接的设备服务版本暂不支持插件治理，升级设备服务后即可管理插件。</span>
+              <span>{t('sections.extensions.plugins.unsupported')}</span>
             </div>
           ) : !pluginsEnabled ? (
             <div
@@ -776,7 +816,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               data-slot="settings-plugins-disabled"
               className="rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-[12.5px] text-muted-foreground"
             >
-              当前设备已关闭插件加载功能，如需使用请在设备配置中启用插件宿主。
+              {t('sections.extensions.plugins.disabled')}
             </div>
           ) : (
             <>
@@ -785,10 +825,12 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                   role="alert"
                   className="space-y-1.5 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[12.5px] text-foreground"
                 >
-                  <div className="font-medium text-destructive">插件状态操作失败</div>
+                  <div className="font-medium text-destructive">
+                    {t('sections.extensions.plugins.errorTitle')}
+                  </div>
                   <details className="text-[11.5px] text-muted-foreground">
                     <summary className="cursor-pointer select-none hover:text-foreground">
-                      查看详情
+                      {t('sections.extensions.plugins.viewDetails')}
                     </summary>
                     <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
                       {presentError(pluginError || pluginStoreError).message}
@@ -800,14 +842,14 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               {pluginsLoading && plugins.length === 0 ? (
                 <div className="flex items-center gap-2 py-4 text-[12.5px] text-muted-foreground">
                   <Loader2 className="size-4 spin-slow" strokeWidth={1.75} />
-                  <span>正在读取已安装插件…</span>
+                  <span>{t('sections.extensions.plugins.loading')}</span>
                 </div>
               ) : plugins.length === 0 ? (
                 <EmptyState
                   compact
                   bordered
-                  title="尚未发现已安装插件"
-                  description="安装全局扩展或在当前工作区放入插件后，可在此统一审核权限与启停。"
+                  title={t('sections.extensions.plugins.emptyTitle')}
+                  description={t('sections.extensions.plugins.emptyDescription')}
                 />
               ) : (
                 <div className="space-y-3">
@@ -836,7 +878,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                           updatingPluginId !== null ||
                           uninstallingPluginId !== null;
                         const originLabel = plugin.origin
-                          ? formatExternalEcosystemLabel(plugin.origin.ecosystem)
+                          ? formatExternalEcosystemLabel(plugin.origin.ecosystem, t)
                           : null;
                         const canManageLifecycle =
                           plugin.source === 'global' && Boolean(plugin.origin);
@@ -858,7 +900,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                                     {plugin.displayName || plugin.pluginId}
                                   </span>
                                   <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                                    {formatRuntimeKindLabel(plugin.runtimeKind)}
+                                    {formatRuntimeKindLabel(plugin.runtimeKind, t)}
                                   </span>
                                   {originLabel ? (
                                     <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
@@ -878,7 +920,9 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                                     >
                                       <ShieldAlert className="size-3" strokeWidth={1.75} />
                                       <span>
-                                        待确认新增权限（{plugin.pendingSensitivePermissions.length}）
+                                        {t('sections.extensions.plugins.pendingPermissions', {
+                                          count: plugin.pendingSensitivePermissions.length,
+                                        })}
                                       </span>
                                     </span>
                                   ) : null}
@@ -891,7 +935,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                                 {plugin.lastError ? (
                                   <details className="text-[11.5px] text-muted-foreground">
                                     <summary className="cursor-pointer select-none text-destructive hover:underline">
-                                      最近运行异常 · 查看详情
+                                      {t('sections.extensions.plugins.lastErrorSummary')}
                                     </summary>
                                     <pre className="mt-1 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-card p-2 font-mono text-[11px] text-muted-foreground">
                                       {presentError(plugin.lastError).message}
@@ -907,13 +951,13 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                                       variant="ghost"
                                       size="sm"
                                       loading={updating}
-                                      loadingText="检查中…"
+                                      loadingText={t('sections.extensions.plugins.checking')}
                                       disabled={rowLocked && !updating}
                                       data-slot={`settings-plugin-update-${plugin.pluginId}`}
                                       onClick={() => handleUpdateImportedPlugin(plugin, false)}
                                     >
                                       <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
-                                      <span>检查更新</span>
+                                      <span>{t('sections.extensions.plugins.checkUpdate')}</span>
                                     </AsyncActionButton>
                                     <Button
                                       type="button"
@@ -929,14 +973,16 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                                       }
                                     >
                                       <Trash2 className="size-3.5" strokeWidth={1.75} />
-                                      <span>卸载</span>
+                                      <span>{t('sections.extensions.plugins.uninstall')}</span>
                                     </Button>
                                   </>
                                 ) : null}
                                 <SettingsSwitch
                                   checked={plugin.enabled}
                                   disabled={rowLocked}
-                                  ariaLabel={`切换插件 ${plugin.displayName || plugin.pluginId} 启用状态`}
+                                  ariaLabel={t('sections.extensions.plugins.toggleAriaLabel', {
+                                    name: plugin.displayName || plugin.pluginId,
+                                  })}
                                   dataSlot={`settings-plugin-switch-${plugin.pluginId}`}
                                   onCheckedChange={(next) =>
                                     void handleToggleTrustedPlugin(plugin, next)
@@ -952,9 +998,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
 
                             {awaitingUpdateApproval ? (
                               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber/35 bg-amber/10 px-3 py-2 text-[12px] text-foreground">
-                                <span>
-                                  检测到新版本，且包含将在本机运行的扩展工具服务，确认授权后继续更新。
-                                </span>
+                                <span>{t('sections.extensions.plugins.updateApprovalNotice')}</span>
                                 <div className="flex items-center gap-1.5">
                                   <Button
                                     type="button"
@@ -963,15 +1007,15 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                                     disabled={updating}
                                     onClick={() => setPendingUpdateApprovalId(null)}
                                   >
-                                    取消
+                                    {t('sections.extensions.plugins.cancel')}
                                   </Button>
                                   <AsyncActionButton
                                     size="sm"
                                     loading={updating}
-                                    loadingText="更新中…"
+                                    loadingText={t('sections.extensions.plugins.updating')}
                                     onClick={() => handleUpdateImportedPlugin(plugin, true)}
                                   >
-                                    确认更新
+                                    {t('sections.extensions.plugins.confirmUpdate')}
                                   </AsyncActionButton>
                                 </div>
                               </div>
@@ -980,7 +1024,9 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                             {awaitingUninstallConfirm ? (
                               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/35 bg-destructive/10 px-3 py-2 text-[12px] text-foreground">
                                 <span>
-                                  确定卸载全局插件「{plugin.displayName || plugin.pluginId}」？原生态目录文件不会被修改。
+                                  {t('sections.extensions.plugins.uninstallConfirmNotice', {
+                                    name: plugin.displayName || plugin.pluginId,
+                                  })}
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                   <Button
@@ -990,17 +1036,17 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                                     disabled={uninstalling}
                                     onClick={() => setConfirmUninstallId(null)}
                                   >
-                                    取消
+                                    {t('sections.extensions.plugins.cancel')}
                                   </Button>
                                   <AsyncActionButton
                                     size="sm"
                                     variant="destructive"
                                     loading={uninstalling}
-                                    loadingText="卸载中…"
+                                    loadingText={t('sections.extensions.plugins.uninstalling')}
                                     data-slot={`settings-plugin-confirm-uninstall-${plugin.pluginId}`}
                                     onClick={() => handleUninstallPlugin(plugin)}
                                   >
-                                    确认卸载
+                                    {t('sections.extensions.plugins.confirmUninstall')}
                                   </AsyncActionButton>
                                 </div>
                               </div>
@@ -1027,21 +1073,21 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         title={
           <span className="inline-flex items-center gap-2">
             <AiBrandIcon brand="mcp" variant="mono" size={16} className="text-primary" />
-            <span>MCP 服务</span>
+            <span>{t('sections.extensions.mcp.title')}</span>
           </span>
         }
-        description="查看当前设备已接入的 MCP 工具服务连通状态与可用工具数量。"
+        description={t('sections.extensions.mcp.description')}
         headerRight={
           !mcpBridgeMissing ? (
             <AsyncActionButton
               variant="outline"
               size="sm"
               loading={mcpLoading}
-              loadingText="刷新中…"
+              loadingText={t('sections.extensions.mcp.refreshing')}
               onClick={loadMcpServers}
             >
               <RefreshCw className="size-3.5" strokeWidth={1.75} />
-              <span>刷新</span>
+              <span>{t('sections.extensions.mcp.refresh')}</span>
             </AsyncActionButton>
           ) : null
         }
@@ -1053,7 +1099,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               data-slot="settings-mcp-bridge-unavailable"
               className="rounded-lg border border-border bg-muted/40 px-3.5 py-3 text-[12.5px] leading-relaxed text-muted-foreground"
             >
-              当前连接尚未开放 MCP 服务列表视图，可通过命令面板或设备终端配置与管理 MCP 工具服务。
+              {t('sections.extensions.mcp.bridgeUnavailable')}
             </div>
           ) : mcpUnsupported ? (
             <div
@@ -1062,7 +1108,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               className="flex items-start gap-2 rounded-lg border border-amber/35 bg-amber/10 px-3 py-2.5 text-[12.5px] text-foreground"
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.75} />
-              <span>当前连接的设备服务版本暂不支持查询 MCP 服务列表，升级后即可查看。</span>
+              <span>{t('sections.extensions.mcp.unsupported')}</span>
             </div>
           ) : mcpError ? (
             <div
@@ -1070,19 +1116,21 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[12.5px] text-foreground"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-destructive">暂时无法获取 MCP 服务状态</span>
+                <span className="font-medium text-destructive">
+                  {t('sections.extensions.mcp.errorTitle')}
+                </span>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => void loadMcpServers()}
                 >
-                  重试
+                  {t('sections.extensions.mcp.retry')}
                 </Button>
               </div>
               <details className="text-[11.5px] text-muted-foreground">
                 <summary className="cursor-pointer select-none hover:text-foreground">
-                  查看详情
+                  {t('sections.extensions.mcp.viewDetails')}
                 </summary>
                 <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
                   {presentError(mcpError).message}
@@ -1092,14 +1140,14 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
           ) : mcpLoading && mcpServers.length === 0 ? (
             <div className="flex items-center gap-2 py-4 text-[12.5px] text-muted-foreground">
               <Loader2 className="size-4 spin-slow" strokeWidth={1.75} />
-              <span>正在检查 MCP 服务连接状态…</span>
+              <span>{t('sections.extensions.mcp.loading')}</span>
             </div>
           ) : mcpServers.length === 0 ? (
             <EmptyState
               compact
               bordered
-              title="尚未配置 MCP 服务"
-              description="在设备配置中接入外部 MCP 工具服务后，将在此展示连通状态与工具计数。"
+              title={t('sections.extensions.mcp.emptyTitle')}
+              description={t('sections.extensions.mcp.emptyDescription')}
             />
           ) : (
             <div className="divide-y divide-border rounded-lg border border-border bg-background/50">
@@ -1127,9 +1175,13 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                           ) : null}
                         </div>
                         <div className="text-[12px] text-muted-foreground">
-                          {isConnected ? '已连接' : '已断开'}
+                          {isConnected
+                            ? t('sections.extensions.mcp.connected')
+                            : t('sections.extensions.mcp.disconnected')}
                           {typeof server.toolCount === 'number'
-                            ? ` · ${server.toolCount} 个可用工具`
+                            ? t('sections.extensions.mcp.toolCountSuffix', {
+                                count: server.toolCount,
+                              })
                             : ''}
                         </div>
                       </div>
@@ -1142,8 +1194,8 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                           loadingText={
                             typeof (getVerdorClient() as OptionalExtensionsClient)
                               .reconnectMcpServer === 'function'
-                              ? '重试中…'
-                              : '刷新中…'
+                              ? t('sections.extensions.mcp.retrying')
+                              : t('sections.extensions.mcp.refreshing')
                           }
                           onClick={() => handleReconnectMcp(server.name)}
                         >
@@ -1151,8 +1203,8 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                           <span>
                             {typeof (getVerdorClient() as OptionalExtensionsClient)
                               .reconnectMcpServer === 'function'
-                              ? '重试连接'
-                              : '刷新状态'}
+                              ? t('sections.extensions.mcp.retryConnect')
+                              : t('sections.extensions.mcp.refreshStatus')}
                           </span>
                         </AsyncActionButton>
                       ) : null}
@@ -1161,7 +1213,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                     {server.lastError ? (
                       <details className="text-[11.5px] text-muted-foreground">
                         <summary className="cursor-pointer select-none hover:text-foreground">
-                          查看最近错误摘要
+                          {t('sections.extensions.mcp.lastErrorSummary')}
                         </summary>
                         <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-card p-2 font-mono text-[11px]">
                           {presentError(server.lastError).message}
@@ -1186,23 +1238,23 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         title={
           <span className="inline-flex items-center gap-2">
             <Sparkles className="size-4 text-primary" strokeWidth={1.75} />
-            <span>托管技能总览</span>
+            <span>{t('sections.extensions.skills.title')}</span>
             <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
-              只读总览
+              {t('sections.extensions.skills.readonlyBadge')}
             </span>
           </span>
         }
-        description="展示当前设备已发现并可按需注入给智能体的技能清单；具体会话内技能启停可在对话输入栏调节。"
+        description={t('sections.extensions.skills.description')}
         headerRight={
           <AsyncActionButton
             variant="outline"
             size="sm"
             loading={skillsLoading}
-            loadingText="刷新中…"
+            loadingText={t('sections.extensions.skills.refreshing')}
             onClick={loadSkills}
           >
             <RefreshCw className="size-3.5" strokeWidth={1.75} />
-            <span>刷新</span>
+            <span>{t('sections.extensions.skills.refresh')}</span>
           </AsyncActionButton>
         }
       >
@@ -1214,7 +1266,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               className="flex items-start gap-2 rounded-lg border border-amber/35 bg-amber/10 px-3 py-2.5 text-[12.5px] text-foreground"
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.75} />
-              <span>当前连接的设备服务版本暂不支持托管技能发现，升级后即可查看。</span>
+              <span>{t('sections.extensions.skills.unsupported')}</span>
             </div>
           ) : skillsError ? (
             <div
@@ -1222,19 +1274,21 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[12.5px] text-foreground"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-destructive">暂时无法读取托管技能列表</span>
+                <span className="font-medium text-destructive">
+                  {t('sections.extensions.skills.errorTitle')}
+                </span>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => void loadSkills()}
                 >
-                  重试
+                  {t('sections.extensions.skills.retry')}
                 </Button>
               </div>
               <details className="text-[11.5px] text-muted-foreground">
                 <summary className="cursor-pointer select-none hover:text-foreground">
-                  查看详情
+                  {t('sections.extensions.skills.viewDetails')}
                 </summary>
                 <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
                   {presentError(skillsError).message}
@@ -1244,14 +1298,14 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
           ) : skillsLoading && skills.length === 0 ? (
             <div className="flex items-center gap-2 py-4 text-[12.5px] text-muted-foreground">
               <Loader2 className="size-4 spin-slow" strokeWidth={1.75} />
-              <span>正在读取可用托管技能…</span>
+              <span>{t('sections.extensions.skills.loading')}</span>
             </div>
           ) : skills.length === 0 ? (
             <EmptyState
               compact
               bordered
-              title="尚未发现托管技能"
-              description="在全局技能目录或当前项目工作区添加技能说明文件后，刷新即可在此查看。"
+              title={t('sections.extensions.skills.emptyTitle')}
+              description={t('sections.extensions.skills.emptyDescription')}
             />
           ) : (
             <div
@@ -1271,11 +1325,11 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                         strokeWidth={1.75}
                       />
                       <span className="truncate text-[13px] font-medium text-foreground">
-                        {skill.name || '未命名技能'}
+                        {skill.name || t('sections.extensions.skills.unnamed')}
                       </span>
                     </div>
                     <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                      {formatSkillScopeLabel(skill.scope)}
+                      {formatSkillScopeLabel(skill.scope, t)}
                     </span>
                   </div>
                   {skill.description ? (
@@ -1308,10 +1362,10 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         title={
           <span className="inline-flex items-center gap-2">
             <FileText className="size-4 text-primary" strokeWidth={1.75} />
-            <span>全局指令</span>
+            <span>{t('sections.extensions.instructions.title')}</span>
           </span>
         }
-        description="查看当前设备生效的全局指令规则文件来源路径与内容摘要。"
+        description={t('sections.extensions.instructions.description')}
         headerRight={
           <div className="flex items-center gap-1.5">
             {globalInstruction?.path ? (
@@ -1325,17 +1379,17 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                 {canOpenSystemPath ? (
                   <>
                     <ExternalLink className="size-3.5" strokeWidth={1.75} />
-                    <span>在系统编辑器打开</span>
+                    <span>{t('sections.extensions.instructions.openInEditor')}</span>
                   </>
                 ) : copiedPath ? (
                   <>
                     <Check className="size-3.5 text-primary" strokeWidth={1.75} />
-                    <span>已复制路径</span>
+                    <span>{t('sections.extensions.instructions.copiedPath')}</span>
                   </>
                 ) : (
                   <>
                     <Copy className="size-3.5" strokeWidth={1.75} />
-                    <span>复制路径</span>
+                    <span>{t('sections.extensions.instructions.copyPath')}</span>
                   </>
                 )}
               </Button>
@@ -1344,12 +1398,12 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               variant="outline"
               size="sm"
               loading={instructionLoading}
-              loadingText="加载中…"
+              loadingText={t('sections.extensions.instructions.loadingBtn')}
               data-slot="settings-global-instruction-reload-btn"
               onClick={() => loadGlobalInstruction(true)}
             >
               <RefreshCw className="size-3.5" strokeWidth={1.75} />
-              <span>重新加载</span>
+              <span>{t('sections.extensions.instructions.reload')}</span>
             </AsyncActionButton>
           </div>
         }
@@ -1361,7 +1415,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               className="flex items-start gap-2 rounded-lg border border-amber/35 bg-amber/10 px-3 py-2.5 text-[12.5px] text-foreground"
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.75} />
-              <span>当前连接的设备服务版本暂不支持全局指令摘要查询。</span>
+              <span>{t('sections.extensions.instructions.unsupported')}</span>
             </div>
           ) : instructionError ? (
             <div
@@ -1369,19 +1423,21 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[12.5px] text-foreground"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-destructive">暂时无法读取全局指令信息</span>
+                <span className="font-medium text-destructive">
+                  {t('sections.extensions.instructions.errorTitle')}
+                </span>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => void loadGlobalInstruction(false)}
                 >
-                  重试
+                  {t('sections.extensions.instructions.retry')}
                 </Button>
               </div>
               <details className="text-[11.5px] text-muted-foreground">
                 <summary className="cursor-pointer select-none hover:text-foreground">
-                  查看详情
+                  {t('sections.extensions.instructions.viewDetails')}
                 </summary>
                 <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
                   {presentError(instructionError).message}
@@ -1391,7 +1447,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
           ) : instructionLoading && !globalInstruction ? (
             <div className="flex items-center gap-2 py-4 text-[12.5px] text-muted-foreground">
               <Loader2 className="size-4 spin-slow" strokeWidth={1.75} />
-              <span>正在读取全局指令摘要…</span>
+              <span>{t('sections.extensions.instructions.loading')}</span>
             </div>
           ) : !globalInstruction ||
             globalInstruction.source === 'INSTRUCTION_SOURCE_NONE' ||
@@ -1399,8 +1455,8 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
             <EmptyState
               compact
               bordered
-              title="尚未配置全局指令文件"
-              description="在设备配置目录中创建全局指令规则文件后，点击右上角「重新加载」即可生效。"
+              title={t('sections.extensions.instructions.emptyTitle')}
+              description={t('sections.extensions.instructions.emptyDescription')}
             />
           ) : (
             <div
@@ -1409,7 +1465,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[13px] font-medium text-foreground">
-                  {formatInstructionSourceLabel(globalInstruction.source)}
+                  {formatInstructionSourceLabel(globalInstruction.source, t)}
                 </span>
                 <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] tabular text-muted-foreground">
                   {formatByteSize(globalInstruction.byteSize)}
@@ -1435,15 +1491,17 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
                 {globalInstruction.sha256 ? (
                   <span className="font-mono">
-                    摘要指纹：{globalInstruction.sha256.slice(0, 12)}…
+                    {t('sections.extensions.instructions.fingerprint', {
+                      hash: globalInstruction.sha256.slice(0, 12),
+                    })}
                   </span>
                 ) : (
-                  <span>已加载最新规则文件</span>
+                  <span>{t('sections.extensions.instructions.loadedLatest')}</span>
                 )}
                 <span className={cn(!canOpenSystemPath && 'text-muted-foreground')}>
                   {capabilities.runtime === 'electron' && !canOpenSystemPath
-                    ? '复制路径后在系统编辑器中修改并点击「重新加载」'
-                    : '修改规则文件后点击「重新加载」立即同步'}
+                    ? t('sections.extensions.instructions.copyHint')
+                    : t('sections.extensions.instructions.editHint')}
                 </span>
               </div>
             </div>

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { clearInlineMotionFilter, createDiffFlipPreset } from '@/lib/motion';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore, type ResolvedMotionMode } from '@/stores/ui.store';
 
@@ -70,6 +71,7 @@ export const DiffFlipStat = React.memo(function DiffFlipStat({
   dataOpenDiff = true,
   className,
 }: DiffFlipStatProps) {
+  const { t } = useAppTranslation('common');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
 
@@ -118,7 +120,9 @@ export const DiffFlipStat = React.memo(function DiffFlipStat({
     !asSpan && 'cursor-pointer hover:bg-accent',
     className,
   );
-  const ariaLabel = ariaLabelProp ?? `新增 ${safeAdded} 行，删除 ${safeRemoved} 行，点击查看差异`;
+  const ariaLabel =
+    ariaLabelProp ??
+    t('diff.flipStatAria', { added: safeAdded, removed: safeRemoved });
   const openDiffAttr = dataOpenDiff ? 'true' : undefined;
 
   if (asSpan) {

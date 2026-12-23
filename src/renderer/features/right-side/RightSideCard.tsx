@@ -2,6 +2,7 @@ import * as React from 'react';
 import { AnimatePresence, animate, m } from 'motion/react';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   EASE_OUT_EXPO,
   REDUCED_FADE_MAX_MS,
@@ -225,6 +226,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   isMobileViewport = false,
   className,
 }) => {
+  const { t } = useAppTranslation('rightSide');
   const pane = useUiStore((s) => s.panes[paneIdx]);
   const siblingPaneSheetOpen = useUiStore((s) => Boolean(s.panes[paneIdx === 0 ? 1 : 0]?.sheetOpen));
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
@@ -713,8 +715,8 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   };
 
   const resizeTitle = isOverlaySheet
-    ? `拖拽调整详情面板宽度（上限 ${sheetMax}px，不挤压主对话区）`
-    : `拖拽调整右侧面板宽度（拉宽至 ${RIGHT_INLINE_DETAIL_MIN_WIDTH}px 以上自动双栏直显，上限 ${maxBaseWidth}px）`;
+    ? t('shell.resizeSheetTitle', { max: sheetMax })
+    : t('shell.resizeBaseTitle', { min: RIGHT_INLINE_DETAIL_MIN_WIDTH, max: maxBaseWidth });
 
   const isMobileFullscreenSheet = isMobileViewport && isOverlaySheet;
   const { dropTarget } = useRightTabDragContext();
@@ -752,16 +754,16 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
             : 'plugin';
   const activeSkeletonLabel =
     effectiveActiveTab === 'git'
-      ? '正在加载变更列表…'
+      ? t('shell.loadingChanges')
       : effectiveActiveTab === 'files'
-        ? '正在加载文件树…'
+        ? t('shell.loadingFileTree')
         : effectiveActiveTab === 'board'
-          ? '正在加载实况看板…'
+          ? t('shell.loadingBoard')
           : effectiveActiveTab === 'terminal'
-            ? '正在准备终端…'
+            ? t('shell.preparingTerminal')
             : effectiveActiveTab === 'browser'
-              ? '正在准备浏览视图…'
-              : '正在准备内容…';
+              ? t('shell.preparingBrowser')
+              : t('shell.preparingContent');
 
   return (
     <aside
@@ -802,7 +804,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           orientation="vertical"
           data-pane-resize="true"
           data-pane-idx={paneIdx}
-          aria-label={isOverlaySheet ? '调整详情面板宽度' : '调整右侧面板宽度'}
+          aria-label={isOverlaySheet ? t('shell.resizeSheetAria') : t('shell.resizeBaseAria')}
           title={resizeTitle}
           onMouseDown={handleResizeMouseDown}
           className="absolute left-0 top-3 bottom-3 z-[var(--z-local-float)] w-[6px] justify-start pl-[1px]"

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { DockedRimRow, QueueStackLayers } from '@/components/ui/docked-rim';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -36,6 +37,7 @@ export interface AskCollapsedRimContentProps {
  */
 export const AskCollapsedRimContent: React.FC<AskCollapsedRimContentProps> = React.memo(
   function AskCollapsedRimContent({ questionCount, onExpand }) {
+    const { t } = useAppTranslation('chat');
     return (
       <DockedRimRow className="py-1.5 text-[11.5px]">
         <div className="flex min-w-0 items-center gap-2">
@@ -45,7 +47,9 @@ export const AskCollapsedRimContent: React.FC<AskCollapsedRimContentProps> = Rea
             aria-hidden="true"
           />
           <span className="truncate font-medium text-foreground">
-            {questionCount > 0 ? `有待确认的问题（共 ${questionCount} 题）` : '有待确认的问题'}
+            {questionCount > 0
+              ? t('rim.askCollapsedWithCount', { count: questionCount })
+              : t('rim.askCollapsed')}
           </span>
         </div>
         <button
@@ -54,7 +58,7 @@ export const AskCollapsedRimContent: React.FC<AskCollapsedRimContentProps> = Rea
           onClick={onExpand}
           className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/20"
         >
-          <span>展开回答</span>
+          <span>{t('rim.askExpand')}</span>
           <ChevronUp className="size-3" strokeWidth={2} aria-hidden="true" />
         </button>
       </DockedRimRow>
@@ -90,8 +94,11 @@ export const QueueCollapsedRimContent: React.FC<QueueCollapsedRimContentProps> =
     statusLabel,
     onExpand,
   }) {
+    const { t } = useAppTranslation('chat');
     const summaryLabel =
-      recoverableCount > 0 ? `${recoverableCount} 条待核对` : statusLabel || '等待发送';
+      recoverableCount > 0
+        ? t('rim.queueRecoverable', { count: recoverableCount })
+        : statusLabel || t('rim.queueWaiting');
     const isAlertTone = paused || recoverableCount > 0;
 
     return (
@@ -100,7 +107,11 @@ export const QueueCollapsedRimContent: React.FC<QueueCollapsedRimContentProps> =
           type="button"
           data-slot="queued-messages-expand-row"
           onClick={onExpand}
-          aria-label={totalCount > 0 ? `展开待发队列（共 ${totalCount} 条）` : '展开待发队列'}
+          aria-label={
+            totalCount > 0
+              ? t('rim.queueExpandAriaWithCount', { count: totalCount })
+              : t('rim.queueExpandAria')
+          }
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left tx-fast hover:text-primary"
         >
           <span
@@ -111,12 +122,12 @@ export const QueueCollapsedRimContent: React.FC<QueueCollapsedRimContentProps> =
             )}
           />
           <span className="truncate font-medium text-foreground">
-            {paused ? '已暂停 · ' : ''}
+            {paused ? t('rim.queuePausedPrefix') : ''}
             {summaryLabel}
           </span>
           {totalCount > 0 ? (
             <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
-              {totalCount} 条
+              {t('rim.queueCount', { count: totalCount })}
             </span>
           ) : null}
         </button>
@@ -124,11 +135,11 @@ export const QueueCollapsedRimContent: React.FC<QueueCollapsedRimContentProps> =
           type="button"
           data-slot="queued-messages-expand-btn"
           onClick={onExpand}
-          aria-label="展开待发队列"
-          title="展开队列"
+          aria-label={t('rim.queueExpandAria')}
+          title={t('rim.queueExpandTitle')}
           className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/18"
         >
-          <span>展开</span>
+          <span>{t('rim.queueExpand')}</span>
           <ChevronUp className="size-3" strokeWidth={2} aria-hidden="true" />
         </button>
       </DockedRimRow>
@@ -158,12 +169,13 @@ export const SubSessionApprovalRedirectRimContent: React.FC<SubSessionApprovalRe
     onReturnToMain,
     buttonDataSlot = 'subsession-goto-main-approval-btn',
   }) {
+    const { t } = useAppTranslation('chat');
     return (
       <DockedRimRow className="py-1.5 text-[11.5px]">
         <div className="flex min-w-0 items-center gap-2">
           <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} aria-hidden="true" />
           <span className="truncate font-medium">
-            当前协作任务有 {count} 项待确认事项已汇聚至主对话，请返回主对话统一处理
+            {t('rim.subsessionApprovalRedirect', { count })}
           </span>
         </div>
         {onReturnToMain ? (
@@ -173,7 +185,7 @@ export const SubSessionApprovalRedirectRimContent: React.FC<SubSessionApprovalRe
             onClick={onReturnToMain}
             className="shrink-0 cursor-pointer rounded-sm bg-amber/15 px-2 py-0.5 text-[11px] font-medium text-amber tx-fast hover:bg-amber/25"
           >
-            前往主对话
+            {t('rim.gotoMain')}
           </button>
         ) : null}
       </DockedRimRow>
@@ -234,18 +246,34 @@ export const RemoteQueueItemActions: React.FC<RemoteQueueItemActionsProps> = Rea
     hasPendingAskQuestion,
     onAction,
   }) {
+    const { t } = useAppTranslation('chat');
     if (!issuesComplete) return null;
     // 运行中的插入消息本就处于等待 Daemon 受理态，仅保留「编辑」与「删除」按钮，不渲染无意义的发送按钮；
     // 排队消息或非运行态则保留发送 / 插入当前轮 / 置顶按钮（dispatch_now 仅用于空闲态，不借用强停活跃轮）。
     const showSendAction = !isTurnRunning || canInsertInTurn;
     const send = !isTurnRunning
-      ? { action: 'dispatch_now', slot: 'dispatch-now-delivery', label: '立即发送', title: '立即发送' } as const
+      ? ({
+          action: 'dispatch_now',
+          slot: 'dispatch-now-delivery',
+          label: t('rim.itemActions.dispatchNow'),
+          title: t('rim.itemActions.dispatchNow'),
+        } as const)
       : supportsInTurnSteer
-        ? { action: 'insert_now', slot: 'insert-now-delivery', label: '插入当前轮', title: '不中断当前任务，在当前步骤完成后插入' } as const
-        : { action: 'promote', slot: 'promote-delivery', label: '本轮结束后优先发送', title: '当前引擎不支持同轮插入，本轮正常结束后优先发送' } as const;
+        ? ({
+            action: 'insert_now',
+            slot: 'insert-now-delivery',
+            label: t('rim.itemActions.insertNow'),
+            title: t('rim.itemActions.insertNowTitle'),
+          } as const)
+        : ({
+            action: 'promote',
+            slot: 'promote-delivery',
+            label: t('rim.itemActions.promote'),
+            title: t('rim.itemActions.promoteTitle'),
+          } as const);
     const sendDisabled = busy || (isTurnRunning && paused) ||
       (send.action === 'insert_now' ? hasPendingAskQuestion : hasBlockingGate);
-    const sendTitle = isTurnRunning && paused ? '请先恢复发送' : send.title;
+    const sendTitle = isTurnRunning && paused ? t('rim.itemActions.resumeFirst') : send.title;
     const SendIcon = send.action === 'promote' ? ArrowUpToLine : SendHorizontal;
 
     return (
@@ -269,8 +297,8 @@ export const RemoteQueueItemActions: React.FC<RemoteQueueItemActionsProps> = Rea
         <button
           type="button"
           data-slot="withdraw-delivery"
-          aria-label="编辑此消息"
-          title="撤回至输入框编辑"
+          aria-label={t('rim.itemActions.editMessage')}
+          title={t('rim.itemActions.withdrawToComposer')}
           disabled={busy}
           onClick={() => onAction('withdraw', deliveryId)}
           className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
@@ -280,8 +308,8 @@ export const RemoteQueueItemActions: React.FC<RemoteQueueItemActionsProps> = Rea
         <button
           type="button"
           data-slot="delete-delivery"
-          aria-label="删除此消息"
-          title={canInsertInTurn ? '删除此排队消息' : '删除此插入消息'}
+          aria-label={t('rim.itemActions.deleteMessage')}
+          title={canInsertInTurn ? t('rim.itemActions.deleteQueued') : t('rim.itemActions.deleteInserted')}
           disabled={busy}
           onClick={() => onAction('delete', deliveryId)}
           className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-40"
@@ -367,6 +395,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
     onCollapse,
     defaultExpanded = false,
   }) {
+    const { t } = useAppTranslation('chat');
     const count = steering.length + followUp.length;
     const [expanded, setExpanded] = React.useState(defaultExpanded);
     React.useEffect(() => {
@@ -377,11 +406,15 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
     const summary = (
       <>
         <span role="status" className="min-w-0 break-words">
-          {paused ? '已暂停 · ' : ''}
-          {recoverable.length ? `${recoverable.length} 条待核对` : statusLabel || '等待发送'}
+          {paused ? t('rim.queuePausedPrefix') : ''}
+          {recoverable.length
+            ? t('rim.queueRecoverable', { count: recoverable.length })
+            : statusLabel || t('rim.queueWaiting')}
           {reason ? `：${reason}` : ''}
         </span>
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">{count} 条</span>
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
+          {t('rim.queueCount', { count })}
+        </span>
       </>
     );
 
@@ -401,9 +434,13 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
           className="flex min-w-0 items-center gap-1.5 rounded-lg bg-background/80 px-2.5 py-1"
         >
           {isSteering ? (
-            <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">插入</span>
+            <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">
+              {t('rim.remoteQueue.steerBadge')}
+            </span>
           ) : (
-            <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">排队</span>
+            <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">
+              {t('rim.remoteQueue.followUpBadge')}
+            </span>
           )}
           <span className="min-w-0 flex-1 truncate text-foreground/85 select-text">
             {attachmentSummary ? (
@@ -415,7 +452,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
             <button
               type="button"
               data-slot="remote-queue-stack-toggle"
-              aria-label={`展开全部 ${count} 条待发消息`}
+              aria-label={t('rim.remoteQueue.expandAllAria', { count })}
               aria-expanded={false}
               onClick={() => setExpanded(true)}
               className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-full bg-accent/80 px-1.5 py-0.5 font-mono text-[10.5px] tabular hover:text-foreground"
@@ -432,7 +469,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
     return (
       <div
         role="region"
-        aria-label="等待发送队列"
+        aria-label={t('rim.remoteQueue.regionAria')}
         data-slot="remote-queue-bar"
         data-stacked={stacked}
         className="space-y-1.5 px-3 py-2"
@@ -443,7 +480,11 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
               type="button"
               data-slot="remote-queue-toggle"
               aria-expanded={expanded}
-              aria-label={expanded ? '收起待发队列' : `展开全部 ${count} 条待发消息`}
+              aria-label={
+                expanded
+                  ? t('rim.remoteQueue.collapseAria')
+                  : t('rim.remoteQueue.expandAllAria', { count })
+              }
               onClick={() => setExpanded((prev) => !prev)}
               className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left font-medium text-foreground tx-fast hover:text-primary"
             >
@@ -462,8 +503,8 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
               <button
                 type="button"
                 data-slot="remote-queue-collapse-btn"
-                aria-label="收起待发队列以查看对话"
-                title="收起队列"
+                aria-label={t('rim.remoteQueue.collapseToViewChat')}
+                title={t('rim.remoteQueue.collapseTitle')}
                 onClick={onCollapse}
                 className="flex size-6 cursor-pointer items-center justify-center rounded-md tx-fast hover:bg-accent hover:text-foreground"
               >
@@ -474,8 +515,8 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
               <button
                 type="button"
                 data-slot="remote-queue-resume-btn"
-                aria-label="恢复发送"
-                title="恢复发送"
+                aria-label={t('rim.remoteQueue.resume')}
+                title={t('rim.remoteQueue.resume')}
                 disabled={busy || hasBlockingGate}
                 onClick={() => onQueueAction('resume', '')}
                 className="flex size-6 cursor-pointer items-center justify-center rounded-md text-primary tx-fast hover:bg-primary/14 disabled:opacity-40"
@@ -486,8 +527,8 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
               <button
                 type="button"
                 data-slot="remote-queue-pause-btn"
-                aria-label="暂停发送"
-                title="暂停发送"
+                aria-label={t('rim.remoteQueue.pause')}
+                title={t('rim.remoteQueue.pause')}
                 disabled={busy}
                 onClick={() => onQueueAction('pause', '')}
                 className="flex size-6 cursor-pointer items-center justify-center rounded-md tx-fast hover:bg-accent hover:text-foreground disabled:opacity-40"
@@ -499,9 +540,9 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
               <button
                 type="button"
                 data-slot="remote-queue-clear-btn"
-                aria-label="全部撤回并编辑"
+                aria-label={t('rim.remoteQueue.retrieveAll')}
                 aria-busy={busy}
-                title={busy ? '处理中…' : '全部撤回并编辑'}
+                title={busy ? t('rim.remoteQueue.processing') : t('rim.remoteQueue.retrieveAll')}
                 disabled={busy}
                 onClick={() => onQueueAction('all', '')}
                 className="flex size-6 cursor-pointer items-center justify-center rounded-md tx-fast hover:bg-primary/14 hover:text-primary disabled:opacity-40"
@@ -518,7 +559,9 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
         <div className="max-h-[min(34vh,280px)] space-y-1 overflow-y-auto overscroll-contain text-[11.5px] text-muted-foreground">
           {recoverable.map((draft) => (
             <div key={draft.id} role="alert" className="whitespace-pre-wrap break-words select-text">
-              {draft.state === 'unknown' ? '结果未知，请勿重复发送' : '未发送'}
+              {draft.state === 'unknown'
+                ? t('rim.remoteQueue.unknownState')
+                : t('rim.remoteQueue.unsentState')}
               {draft.reason ? `（${draft.reason}）` : ''}：{draft.text}
               <div className="flex gap-3 text-primary select-none">
                 <button
@@ -526,7 +569,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
                   disabled={busy}
                   onClick={() => onRecoverDraft(draft.text, draft.attachments)}
                 >
-                  取回到草稿
+                  {t('rim.remoteQueue.recoverToDraft')}
                 </button>
                 {issuesComplete ? (
                   <button
@@ -535,7 +578,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
                     disabled={busy}
                     onClick={() => onQueueAction('acknowledge', draft.id)}
                   >
-                    已核对，不重发
+                    {t('rim.remoteQueue.acknowledgedNoResend')}
                   </button>
                 ) : null}
               </div>

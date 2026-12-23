@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { ExternalLink, KeyRound, Lock, RefreshCw } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -113,6 +114,7 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
   onDismiss,
   className,
 }: AuthGuideCardProps) {
+  const { t } = useAppTranslation('chat');
   const [browserOpened, setBrowserOpened] = React.useState(false);
   const [resuming, setResuming] = React.useState(false);
 
@@ -157,7 +159,7 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
   return (
     <div
       role="region"
-      aria-label={`${providerName} 授权引导`}
+      aria-label={t('approval.authGuide.regionAria', { provider: providerName })}
       data-slot="auth-guide-card"
       data-draft-preserved="true"
       style={{ boxShadow: 'var(--shadow-float-composer)' }}
@@ -176,23 +178,23 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
 
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-foreground">
-            <span>需要完成 {providerName} 账号授权</span>
+            <span>{t('approval.authGuide.title', { provider: providerName })}</span>
             <span
               data-slot="auth-draft-preserved-badge"
               className="rounded-full bg-muted px-2 py-0.5 text-[10.5px] font-normal text-muted-foreground"
             >
-              输入草稿与行内引用已保留
+              {t('approval.authGuide.draftPreservedBadge')}
             </span>
           </div>
           <p className="text-[12px] leading-relaxed text-muted-foreground">
             {reason?.trim()
-              ? `${reason.trim()}。`
+              ? t('approval.authGuide.reasonSuffix', { reason: reason.trim() })
               : ''}
-            将优先打开系统默认浏览器完成 OAuth 回调，授权就绪后可直接续发当前消息。
+            {t('approval.authGuide.description')}
           </p>
           {authHost ? (
             <div className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
-              <span>授权目标域名：</span>
+              <span>{t('approval.authGuide.targetHostLabel')}</span>
               <span
                 data-slot="auth-guide-host"
                 className="rounded border border-amber-soft bg-amber-soft px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber"
@@ -212,7 +214,7 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
           disabled={isWorking}
           className="h-7 rounded-md border border-border px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
         >
-          暂缓
+          {t('approval.authGuide.dismiss')}
         </button>
 
         {onStartInteractiveAuth ? (
@@ -224,7 +226,7 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
             className="inline-flex h-7 items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-2.5 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/16 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <KeyRound className="size-3.5" strokeWidth={1.75} />
-            <span>立即登录认证</span>
+            <span>{t('approval.authGuide.startAuth')}</span>
           </button>
         ) : authUrl && authHost ? (
           <button
@@ -235,7 +237,11 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
             className="inline-flex h-7 items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-2.5 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/16 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <ExternalLink className="size-3.5" strokeWidth={1.75} />
-            <span>{browserOpened ? '重新打开浏览器授权' : '前往系统浏览器授权'}</span>
+            <span>
+              {browserOpened
+                ? t('approval.authGuide.reopenBrowser')
+                : t('approval.authGuide.openBrowser')}
+            </span>
           </button>
         ) : null}
 
@@ -247,7 +253,11 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
           className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
         >
           {isWorking ? <RefreshCw className="size-3.5 spin-slow" strokeWidth={1.75} /> : null}
-          <span>{isWorking ? '正在续发…' : '已完成授权，立即续发'}</span>
+          <span>
+            {isWorking
+              ? t('approval.authGuide.resuming')
+              : t('approval.authGuide.resumeSubmit')}
+          </span>
         </button>
       </div>
     </div>

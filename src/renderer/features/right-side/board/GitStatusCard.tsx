@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight, CircleCheck, GitBranch } from 'lucide-react';
 import type { LiveOverviewSnapshot } from '@/entities/live-overview';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import type { useBoardRepositories } from './useBoardRepositories';
@@ -21,6 +22,7 @@ interface GitStatusCardProps {
 }
 
 export function GitStatusCard({ git, scope, paneIdx }: GitStatusCardProps) {
+  const { t } = useAppTranslation('rightSide');
   const cache = useWorkspaceStore((state) => state.gitStatusByRoot);
   const { repos, focusRoot, unmounted } = scope;
   if (unmounted) return null;
@@ -35,12 +37,19 @@ export function GitStatusCard({ git, scope, paneIdx }: GitStatusCardProps) {
     const ahead = status?.ahead ?? 0;
     const behind = status?.behind ?? 0;
     const dirty = cached ? cached.dirty || cached.changes.length > 0 : Boolean(snapshot?.dirtyCount);
-    const branchLabel = status?.branch || branch || (status ? '分离头指针' : '待同步');
+    const branchLabel =
+      status?.branch ||
+      branch ||
+      (status ? t('board.gitStatus.detachedHead') : t('board.gitStatus.pendingSync'));
     return [{
       root, name, ahead, behind, dirty,
       branch: branchLabel,
       quiet: Boolean(status && !dirty && !ahead && !behind),
-      hint: !status ? '待同步' : dirty ? '查看变更' : '工作树干净',
+      hint: !status
+        ? t('board.gitStatus.pendingSync')
+        : dirty
+          ? t('board.gitStatus.viewChanges')
+          : t('board.gitStatus.clean'),
     }];
   });
   if (!rows.length) return null;
@@ -48,7 +57,7 @@ export function GitStatusCard({ git, scope, paneIdx }: GitStatusCardProps) {
   const quiet = rows.filter((row) => row.quiet);
 
   function renderRow(row: (typeof rows)[number]) {
-    const label = [row.name, row.branch, '打开右侧变更清单'].filter(Boolean).join(' · ');
+    const label = [row.name, row.branch, t('board.gitStatus.openRightChanges')].filter(Boolean).join(' · ');
     return (
       <button
         type="button"
@@ -80,7 +89,9 @@ export function GitStatusCard({ git, scope, paneIdx }: GitStatusCardProps) {
           <details className="group/quiet">
             <summary className="flex h-7 cursor-pointer items-center gap-[7px] rounded-md px-1.5 text-[11.5px] text-muted-foreground hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary">
               <CircleCheck aria-hidden="true" className="size-[13px] text-primary" />
-              {active.length ? '其余 ' : ''}{quiet.length} 个项目无变更
+              {active.length
+                ? t('board.gitStatus.otherCleanCount', { count: quiet.length })
+                : t('board.gitStatus.cleanCount', { count: quiet.length })}
               <ChevronDown aria-hidden="true" className="ml-auto size-3.5 transition-transform duration-150 ease-out group-open/quiet:rotate-180" />
             </summary>
             {quiet.map(renderRow)}

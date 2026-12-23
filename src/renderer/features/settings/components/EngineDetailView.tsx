@@ -55,6 +55,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { openExternalBrowserUrl } from '@/features/approval/AuthGuideCard';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
@@ -80,6 +81,7 @@ import {
 } from './SettingRow';
 import { SettingsSelect } from './SettingsSelect';
 import { supportsUnifiedAcpAuth } from './AcpProviderCard';
+import { formatInstallStageLabel } from './modelProviderUtils';
 
 // ==============================
 // 导出属性契约与纯辅助函数
@@ -102,48 +104,6 @@ export interface EngineDetailViewProps {
   readonly onMutated: () => void;
 }
 
-const ANTIGRAVITY_MODE_OPTIONS = [
-  { value: '', label: '跟随会话默认' },
-  { value: 'chat', label: '常规对话' },
-  { value: 'agent', label: '智能体执行' },
-  { value: 'plan', label: '先规划后执行' },
-] as const;
-
-const ANTIGRAVITY_PROTOCOL_OPTIONS = [
-  { value: '', label: '标准协作协议（推荐）' },
-  { value: 'stream-json', label: '兼容流模式' },
-] as const;
-
-const CODEX_THOUGHT_OPTIONS = [
-  { value: '', label: '跟随会话默认' },
-  { value: 'low', label: '轻度思考（低）' },
-  { value: 'medium', label: '均衡思考（中）' },
-  { value: 'high', label: '深度思考（高）' },
-  { value: 'xhigh', label: '极限推理（极高）' },
-] as const;
-
-const CLAUDE_PERMISSION_OPTIONS = [
-  { value: '', label: '默认（关键操作询问）' },
-  { value: 'plan', label: '仅规划模式' },
-  { value: 'acceptEdits', label: '自动接受文件编辑' },
-  { value: 'bypassPermissions', label: '全自动执行（免审批）' },
-] as const;
-
-const CLAUDE_THOUGHT_OPTIONS = [
-  { value: '', label: '跟随会话默认' },
-  { value: 'low', label: '轻度思考（低）' },
-  { value: 'medium', label: '均衡思考（中）' },
-  { value: 'high', label: '深度思考（高）' },
-  { value: 'max', label: '最大思考深度' },
-] as const;
-
-const PI_APPROVAL_OPTIONS = [
-  { value: '', label: '跟随默认策略' },
-  { value: 'ask', label: '写操作前询问' },
-  { value: 'always', label: '始终确认' },
-  { value: 'never', label: '自动执行' },
-] as const;
-
 function resolveTightestRemainingPercent(snapshot?: ProviderQuotaSnapshotDto | null): number | null {
   if (!snapshot || snapshot.windows.length === 0) return null;
   let maxUsed = -1;
@@ -154,27 +114,6 @@ function resolveTightestRemainingPercent(snapshot?: ProviderQuotaSnapshotDto | n
   }
   if (maxUsed < 0) return null;
   return Math.max(0, Math.min(100, Math.round(100 - maxUsed)));
-}
-
-function formatInstallStageLabel(stage: HarnessInstallStage__Output): string {
-  switch (stage) {
-    case 'HARNESS_INSTALL_STAGE_RESOLVING':
-      return '解析版本信息…';
-    case 'HARNESS_INSTALL_STAGE_DOWNLOADING':
-      return '正在下载安装包…';
-    case 'HARNESS_INSTALL_STAGE_VERIFYING':
-      return '校验完整性…';
-    case 'HARNESS_INSTALL_STAGE_EXTRACTING':
-      return '正在解压文件…';
-    case 'HARNESS_INSTALL_STAGE_INSTALLING_PACKAGES':
-      return '正在安装依赖包…';
-    case 'HARNESS_INSTALL_STAGE_READY':
-      return '安装完成';
-    case 'HARNESS_INSTALL_STAGE_FAILED':
-      return '安装失败';
-    default:
-      return '准备安装…';
-  }
 }
 
 function resolveIsolationMode(entry: HarnessConfigSummary__Output | null): HarnessIsolationMode {
@@ -222,7 +161,63 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
   onEditCustom,
   onMutated,
 }) => {
+  const { t } = useAppTranslation('settings');
   const pushToast = useUiStore((s) => s.pushToast);
+
+  const antigravityModeOptions = React.useMemo(
+    () => [
+      { value: '', label: t('components.engineDetail.options.followSessionDefault') },
+      { value: 'chat', label: t('components.engineDetail.options.antigravityModeChat') },
+      { value: 'agent', label: t('components.engineDetail.options.antigravityModeAgent') },
+      { value: 'plan', label: t('components.engineDetail.options.antigravityModePlan') },
+    ],
+    [t],
+  );
+  const antigravityProtocolOptions = React.useMemo(
+    () => [
+      { value: '', label: t('components.engineDetail.options.antigravityProtocolStandard') },
+      { value: 'stream-json', label: t('components.engineDetail.options.antigravityProtocolCompat') },
+    ],
+    [t],
+  );
+  const codexThoughtOptions = React.useMemo(
+    () => [
+      { value: '', label: t('components.engineDetail.options.followSessionDefault') },
+      { value: 'low', label: t('components.engineDetail.options.thoughtLow') },
+      { value: 'medium', label: t('components.engineDetail.options.thoughtMedium') },
+      { value: 'high', label: t('components.engineDetail.options.thoughtHigh') },
+      { value: 'xhigh', label: t('components.engineDetail.options.thoughtXhigh') },
+    ],
+    [t],
+  );
+  const claudePermissionOptions = React.useMemo(
+    () => [
+      { value: '', label: t('components.engineDetail.options.claudePermDefault') },
+      { value: 'plan', label: t('components.engineDetail.options.claudePermPlan') },
+      { value: 'acceptEdits', label: t('components.engineDetail.options.claudePermAcceptEdits') },
+      { value: 'bypassPermissions', label: t('components.engineDetail.options.claudePermBypass') },
+    ],
+    [t],
+  );
+  const claudeThoughtOptions = React.useMemo(
+    () => [
+      { value: '', label: t('components.engineDetail.options.followSessionDefault') },
+      { value: 'low', label: t('components.engineDetail.options.thoughtLow') },
+      { value: 'medium', label: t('components.engineDetail.options.thoughtMedium') },
+      { value: 'high', label: t('components.engineDetail.options.thoughtHigh') },
+      { value: 'max', label: t('components.engineDetail.options.thoughtMax') },
+    ],
+    [t],
+  );
+  const piApprovalOptions = React.useMemo(
+    () => [
+      { value: '', label: t('components.engineDetail.options.piApprovalDefault') },
+      { value: 'ask', label: t('components.engineDetail.options.piApprovalAsk') },
+      { value: 'always', label: t('components.engineDetail.options.piApprovalAlways') },
+      { value: 'never', label: t('components.engineDetail.options.piApprovalNever') },
+    ],
+    [t],
+  );
   const harnessesProbing = useConnectionStore((s) => s.harnessesProbing);
   const refreshHarnesses = useConnectionStore((s) => s.refreshHarnesses);
 
@@ -375,12 +370,12 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
         }
         onMutated();
       } catch (err) {
-        pushToast(presentError(err, '保存配置失败').message, 'error');
+        pushToast(presentError(err, t('components.engineDetail.errorSaveConfig')).message, 'error');
       } finally {
         setSavingConfig(false);
       }
     },
-    [harness.id, harness.kind, onMutated, pushToast],
+    [harness.id, harness.kind, onMutated, pushToast, t],
   );
 
   const patchOption = React.useCallback(
@@ -407,16 +402,23 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
           providerId: harness.id,
           accountId: account.accountId,
         });
-        pushToast(`已将「${account.label || '本机默认账号'}」设为新对话默认账号`);
+        pushToast(
+          t('components.engineDetail.toastDefaultAccountSet', {
+            label: account.label || t('components.engineDetail.hostDefaultAccountLabel'),
+          }),
+        );
         await fetchAccounts();
         onMutated();
       } catch (err) {
-        pushToast(presentError(err, '切换默认账号失败').message, 'error');
+        pushToast(
+          presentError(err, t('components.engineDetail.errorSwitchDefaultAccount')).message,
+          'error',
+        );
       } finally {
         setAccountBusyId(null);
       }
     },
-    [fetchAccounts, harness.id, onMutated, pushToast],
+    [fetchAccounts, harness.id, onMutated, pushToast, t],
   );
 
   const handleLogoutAccount = React.useCallback(
@@ -430,17 +432,19 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
         });
         pushToast(
           res.message ||
-            `已退出「${account?.label || harness.displayName}」登录状态`,
+            t('components.engineDetail.toastLoggedOut', {
+              label: account?.label || harness.displayName,
+            }),
         );
         await fetchAccounts();
         onMutated();
       } catch (err) {
-        pushToast(presentError(err, '退出登录失败').message, 'error');
+        pushToast(presentError(err, t('components.engineDetail.errorLogout')).message, 'error');
       } finally {
         setAccountBusyId(null);
       }
     },
-    [fetchAccounts, harness.displayName, harness.id, onMutated, pushToast],
+    [fetchAccounts, harness.displayName, harness.id, onMutated, pushToast, t],
   );
 
   const stopInstallStream = React.useCallback(() => {
@@ -470,7 +474,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
       setInstalling(true);
       setInstallStage('HARNESS_INSTALL_STAGE_RESOLVING');
       setInstallProgress(0);
-      setInstallMessage('正在获取版本信息…');
+      setInstallMessage(t('components.engineDetail.installFetchingVersion'));
       setInstallError(null);
 
       const client = getVerdorClient();
@@ -491,24 +495,29 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
           if (frame.errorCode === 'UNVERIFIED_REQUIRED') {
             setInstalling(false);
             setUnverifiedReason(
-              frame.message ||
-                '上游官方分发包未提供 SHA-256 校验摘要，请确认来源可信后再继续安装。',
+              frame.message || t('components.engineDetail.unverifiedDefaultReason'),
             );
             setUnverifiedDialogOpen(true);
           } else if (frame.stage === 'HARNESS_INSTALL_STAGE_READY') {
             setInstallProgress(100);
             setInstalling(false);
-            pushToast(`${harness.displayName} 已安装就绪`);
+            pushToast(t('components.engineDetail.toastInstallReady', { name: harness.displayName }));
             onMutated();
           } else if (frame.stage === 'HARNESS_INSTALL_STAGE_FAILED') {
             setInstalling(false);
-            setInstallError(frame.message || '安装失败，请稍后重试');
+            setInstallError(frame.message || t('components.engineDetail.installFailedFallback'));
           }
         }
         if (envelope.done) {
           setInstalling(false);
           if (envelope.error && envelope.errorCode !== 'CANCELLED') {
-            setInstallError(presentError(envelope.error, '安装失败', envelope.errorCode).message);
+            setInstallError(
+              presentError(
+                envelope.error,
+                t('components.engineDetail.installFailedContext'),
+                envelope.errorCode,
+              ).message,
+            );
           }
           if (installUnsubRef.current) {
             installUnsubRef.current();
@@ -534,21 +543,27 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
         setInstallError(err instanceof Error ? err.message : String(err));
       }
     },
-    [harness.displayName, harness.id, hasUpgrade, onMutated, pushToast, stopInstallStream],
+    [harness.displayName, harness.id, hasUpgrade, onMutated, pushToast, stopInstallStream, t],
   );
 
   const handleUninstallManagedOnly = React.useCallback(async () => {
     setUninstalling(true);
     try {
       const res = await getVerdorClient().uninstallHarness({ providerId: harness.id });
-      pushToast(res.message || `已卸载 ${harness.displayName} 幽篁托管版`);
+      pushToast(
+        res.message ||
+          t('components.engineDetail.toastUninstalledManaged', { name: harness.displayName }),
+      );
       onMutated();
     } catch (err) {
-      pushToast(presentError(err, '卸载托管版失败').message, 'error');
+      pushToast(
+        presentError(err, t('components.engineDetail.errorUninstallManaged')).message,
+        'error',
+      );
     } finally {
       setUninstalling(false);
     }
-  }, [harness.displayName, harness.id, onMutated, pushToast]);
+  }, [harness.displayName, harness.id, onMutated, pushToast, t]);
 
   const effectiveAccounts: readonly HarnessAccountSummary__Output[] = React.useMemo(() => {
     if (liveAccounts.length > 0) return liveAccounts;
@@ -556,7 +571,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
       {
         accountId: DEFAULT_HARNESS_ACCOUNT_ID,
         providerId: harness.id,
-        label: '本机默认账号',
+        label: t('components.engineDetail.hostDefaultAccountLabel'),
         kind: 'HARNESS_ACCOUNT_KIND_HOST_DEFAULT',
         authMode: 'oauth',
         enabled: true,
@@ -572,7 +587,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
         lastUsedUnixMs: '0',
       },
     ];
-  }, [harness.authMethods, harness.authState, harness.id, harness.supportsLogout, liveAccounts]);
+  }, [harness.authMethods, harness.authState, harness.id, harness.supportsLogout, liveAccounts, t]);
 
   const isRefreshingProvider = refreshingIds.includes(providerId);
   const isPiEngine = providerId === 'pi' || harness.kind === 'HARNESS_KIND_PI';
@@ -595,42 +610,48 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
       : harness.installState === 'HARNESS_INSTALL_STATE_ON_DEMAND_ENABLED';
 
   const statusBadgeText = !isEnabled
-    ? '已停用'
+    ? t('components.engineDetail.statusDisabled')
     : isSystemOnly || (isDualSource && harness.installedSource !== 'managed')
-      ? '本机已安装'
+      ? t('components.engineDetail.statusSystemInstalled')
       : isManagedOnly || (isDualSource && harness.installedSource === 'managed')
-        ? '幽篁托管'
+        ? t('components.engineDetail.statusManaged')
         : onDemandEnabled
-          ? '按需启动'
+          ? t('components.engineDetail.statusOnDemand')
           : harness.available
-            ? '已就绪'
-            : '未安装';
+            ? t('components.engineDetail.statusReady')
+            : t('components.engineDetail.statusNotInstalled');
 
   const renderEngineSpecificSettings = () => {
     if (providerId === 'antigravity' || harness.kind === 'HARNESS_KIND_ANTIGRAVITY') {
       return (
         <SettingsGroupCard
-          title="Antigravity 专属设置"
-          description="仅调整引擎自身运行参数；对话选用的具体模型统一跟随桌面端最近选择。"
+          title={t('components.engineDetail.specific.antigravityTitle')}
+          description={t('components.engineDetail.specific.antigravityDesc')}
           dataSlot="engine-specific-settings-antigravity"
         >
           <div className="space-y-0.5">
             <SettingsRow
-              title="默认对话模式"
-              description="新建 Antigravity 对话时的初始交互形态。"
+              title={t('components.engineDetail.specific.antigravityModeTitle')}
+              description={t('components.engineDetail.specific.antigravityModeDesc')}
             >
               <SettingsSelect
-                ariaLabel="选择 Antigravity 默认对话模式"
+                ariaLabel={t('components.engineDetail.specific.antigravityModeAria')}
                 value={currentOptions.mode ?? ''}
                 disabled={savingConfig}
-                options={ANTIGRAVITY_MODE_OPTIONS}
-                onValueChange={(val) => void patchOption('mode', val, '已保存默认对话模式')}
+                options={antigravityModeOptions}
+                onValueChange={(val) =>
+                  void patchOption(
+                    'mode',
+                    val,
+                    t('components.engineDetail.specific.toastModeSaved'),
+                  )
+                }
                 dataSlot="engine-opt-antigravity-mode"
               />
             </SettingsRow>
             <SettingsRow
-              title="额外授权目录"
-              description="允许读写主工作区之外的附加目录路径（多个路径用逗号分隔）。"
+              title={t('components.engineDetail.specific.extraDirsTitle')}
+              description={t('components.engineDetail.specific.antigravityDirsDesc')}
               vertical
             >
               <div className="flex items-center gap-2">
@@ -646,22 +667,34 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   size="sm"
                   variant="outline"
                   disabled={savingConfig}
-                  onClick={() => void patchOption('add_dirs', textDrafts.add_dirs ?? '', '已保存额外授权目录')}
+                  onClick={() =>
+                    void patchOption(
+                      'add_dirs',
+                      textDrafts.add_dirs ?? '',
+                      t('components.engineDetail.specific.toastExtraDirsSaved'),
+                    )
+                  }
                 >
-                  保存
+                  {t('components.engineDetail.save')}
                 </Button>
               </div>
             </SettingsRow>
             <SettingsRow
-              title="通信方式偏好"
-              description="默认使用标准协作协议（支持实时审批与跨账号接续），仅排障时切换兼容模式。"
+              title={t('components.engineDetail.specific.antigravityProtocolTitle')}
+              description={t('components.engineDetail.specific.antigravityProtocolDesc')}
             >
               <SettingsSelect
-                ariaLabel="选择 Antigravity 通信方式偏好"
+                ariaLabel={t('components.engineDetail.specific.antigravityProtocolAria')}
                 value={currentOptions.protocol ?? ''}
                 disabled={savingConfig}
-                options={ANTIGRAVITY_PROTOCOL_OPTIONS}
-                onValueChange={(val) => void patchOption('protocol', val, '已更新通信方式偏好')}
+                options={antigravityProtocolOptions}
+                onValueChange={(val) =>
+                  void patchOption(
+                    'protocol',
+                    val,
+                    t('components.engineDetail.specific.toastProtocolSaved'),
+                  )
+                }
                 dataSlot="engine-opt-antigravity-protocol"
               />
             </SettingsRow>
@@ -673,27 +706,33 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
     if (providerId === 'codex' || harness.kind === 'HARNESS_KIND_CODEX') {
       return (
         <SettingsGroupCard
-          title="Codex 专属设置"
-          description="配置推理力度与启动环境参数；模型选择统一遵循桌面端本地记忆。"
+          title={t('components.engineDetail.specific.codexTitle')}
+          description={t('components.engineDetail.specific.codexDesc')}
           dataSlot="engine-specific-settings-codex"
         >
           <div className="space-y-0.5">
             <SettingsRow
-              title="默认推理力度"
-              description="控制 Codex 任务的默认思考强度。"
+              title={t('components.engineDetail.specific.codexThoughtTitle')}
+              description={t('components.engineDetail.specific.codexThoughtDesc')}
             >
               <SettingsSelect
-                ariaLabel="选择 Codex 默认推理力度"
+                ariaLabel={t('components.engineDetail.specific.codexThoughtAria')}
                 value={currentOptions.thought_level ?? ''}
                 disabled={savingConfig}
-                options={CODEX_THOUGHT_OPTIONS}
-                onValueChange={(val) => void patchOption('thought_level', val, '已保存推理力度')}
+                options={codexThoughtOptions}
+                onValueChange={(val) =>
+                  void patchOption(
+                    'thought_level',
+                    val,
+                    t('components.engineDetail.specific.toastReasoningEffortSaved'),
+                  )
+                }
                 dataSlot="engine-opt-codex-thought"
               />
             </SettingsRow>
             <SettingsRow
-              title="额外授权目录"
-              description="允许 Codex 访问的额外本地目录路径（多个目录用逗号分隔）。"
+              title={t('components.engineDetail.specific.extraDirsTitle')}
+              description={t('components.engineDetail.specific.codexDirsDesc')}
               vertical
             >
               <div className="flex items-center gap-2">
@@ -709,15 +748,21 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   size="sm"
                   variant="outline"
                   disabled={savingConfig}
-                  onClick={() => void patchOption('add_dir', textDrafts.add_dir ?? '', '已保存额外授权目录')}
+                  onClick={() =>
+                    void patchOption(
+                      'add_dir',
+                      textDrafts.add_dir ?? '',
+                      t('components.engineDetail.specific.toastExtraDirsSaved'),
+                    )
+                  }
                 >
-                  保存
+                  {t('components.engineDetail.save')}
                 </Button>
               </div>
             </SettingsRow>
             <SettingsRow
-              title="附加启动参数"
-              description="传递给本机 Codex 进程的额外命令行选项（高级用户按需填写）。"
+              title={t('components.engineDetail.specific.extraArgsTitle')}
+              description={t('components.engineDetail.specific.codexExtraArgsDesc')}
               vertical
             >
               <div className="flex items-center gap-2">
@@ -725,7 +770,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   type="text"
                   value={textDrafts.extra_args ?? ''}
                   onChange={(e) => setTextDrafts((p) => ({ ...p, extra_args: e.target.value }))}
-                  placeholder="留空使用默认启动参数"
+                  placeholder={t('components.engineDetail.specific.extraArgsPlaceholder')}
                   className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2.5 font-mono text-[11.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                 />
                 <Button
@@ -733,9 +778,15 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   size="sm"
                   variant="outline"
                   disabled={savingConfig}
-                  onClick={() => void patchOption('extra_args', textDrafts.extra_args ?? '', '已保存附加启动参数')}
+                  onClick={() =>
+                    void patchOption(
+                      'extra_args',
+                      textDrafts.extra_args ?? '',
+                      t('components.engineDetail.specific.toastExtraArgsSaved'),
+                    )
+                  }
                 >
-                  保存
+                  {t('components.engineDetail.save')}
                 </Button>
               </div>
             </SettingsRow>
@@ -747,42 +798,51 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
     if (providerId === 'claude-code' || providerId === 'claude_code' || harness.kind === 'HARNESS_KIND_CLAUDE_CODE') {
       return (
         <SettingsGroupCard
-          title="Claude Code 专属设置"
-          description="配置默认权限策略与思考深度；模型选择统一遵循桌面端本地记忆。"
+          title={t('components.engineDetail.specific.claudeTitle')}
+          description={t('components.engineDetail.specific.claudeDesc')}
           dataSlot="engine-specific-settings-claude"
         >
           <div className="space-y-0.5">
             <SettingsRow
-              title="默认权限策略"
-              description="控制新建 Claude Code 对话时的文件修改与命令执行审批级别。"
+              title={t('components.engineDetail.specific.claudePermTitle')}
+              description={t('components.engineDetail.specific.claudePermDesc')}
             >
               <SettingsSelect
-                ariaLabel="选择 Claude Code 默认权限策略"
+                ariaLabel={t('components.engineDetail.specific.claudePermAria')}
                 value={configEntry?.defaultPermissionMode ?? ''}
                 disabled={savingConfig}
-                options={CLAUDE_PERMISSION_OPTIONS}
+                options={claudePermissionOptions}
                 onValueChange={(val) =>
-                  void updateConfig({ defaultPermissionMode: val }, '已保存默认权限策略')
+                  void updateConfig(
+                    { defaultPermissionMode: val },
+                    t('components.engineDetail.specific.toastPermissionSaved'),
+                  )
                 }
                 dataSlot="engine-opt-claude-permission"
               />
             </SettingsRow>
             <SettingsRow
-              title="默认思考深度"
-              description="控制新建对话时的默认推理深度。"
+              title={t('components.engineDetail.specific.claudeThoughtTitle')}
+              description={t('components.engineDetail.specific.claudeThoughtDesc')}
             >
               <SettingsSelect
-                ariaLabel="选择 Claude Code 默认思考深度"
+                ariaLabel={t('components.engineDetail.specific.claudeThoughtAria')}
                 value={currentOptions.thought_level ?? ''}
                 disabled={savingConfig}
-                options={CLAUDE_THOUGHT_OPTIONS}
-                onValueChange={(val) => void patchOption('thought_level', val, '已保存思考深度')}
+                options={claudeThoughtOptions}
+                onValueChange={(val) =>
+                  void patchOption(
+                    'thought_level',
+                    val,
+                    t('components.engineDetail.specific.toastThinkingDepthSaved'),
+                  )
+                }
                 dataSlot="engine-opt-claude-thought"
               />
             </SettingsRow>
             <SettingsRow
-              title="额外授权目录"
-              description="主工作区外额外授权访问的目录路径（逗号分隔）。"
+              title={t('components.engineDetail.specific.extraDirsTitle')}
+              description={t('components.engineDetail.specific.claudeDirsDesc')}
               vertical
             >
               <div className="flex items-center gap-2">
@@ -798,15 +858,21 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   size="sm"
                   variant="outline"
                   disabled={savingConfig}
-                  onClick={() => void patchOption('add_dir', textDrafts.add_dir ?? '', '已保存额外授权目录')}
+                  onClick={() =>
+                    void patchOption(
+                      'add_dir',
+                      textDrafts.add_dir ?? '',
+                      t('components.engineDetail.specific.toastExtraDirsSaved'),
+                    )
+                  }
                 >
-                  保存
+                  {t('components.engineDetail.save')}
                 </Button>
               </div>
             </SettingsRow>
             <SettingsRow
-              title="附加启动参数"
-              description="启动 Claude Code 时追加的自定义参数（留空即使用默认）。"
+              title={t('components.engineDetail.specific.extraArgsTitle')}
+              description={t('components.engineDetail.specific.claudeExtraArgsDesc')}
               vertical
             >
               <div className="flex items-center gap-2">
@@ -814,7 +880,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   type="text"
                   value={textDrafts.extra_args ?? ''}
                   onChange={(e) => setTextDrafts((p) => ({ ...p, extra_args: e.target.value }))}
-                  placeholder="留空使用默认启动参数"
+                  placeholder={t('components.engineDetail.specific.extraArgsPlaceholder')}
                   className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2.5 font-mono text-[11.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                 />
                 <Button
@@ -822,9 +888,15 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   size="sm"
                   variant="outline"
                   disabled={savingConfig}
-                  onClick={() => void patchOption('extra_args', textDrafts.extra_args ?? '', '已保存附加启动参数')}
+                  onClick={() =>
+                    void patchOption(
+                      'extra_args',
+                      textDrafts.extra_args ?? '',
+                      t('components.engineDetail.specific.toastExtraArgsSaved'),
+                    )
+                  }
                 >
-                  保存
+                  {t('components.engineDetail.save')}
                 </Button>
               </div>
             </SettingsRow>
@@ -836,27 +908,33 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
     if (providerId === 'pi' || harness.kind === 'HARNESS_KIND_PI') {
       return (
         <SettingsGroupCard
-          title="Pi Coding Agent 专属设置"
-          description="配置扩展白名单、审批策略与会话存放路径；模型选择统一遵循桌面端本地记忆。"
+          title={t('components.engineDetail.specific.piTitle')}
+          description={t('components.engineDetail.specific.piDesc')}
           dataSlot="engine-specific-settings-pi"
         >
           <div className="space-y-0.5">
             <SettingsRow
-              title="默认审批策略"
-              description="控制执行外部工具或写入操作前的默认确认方式。"
+              title={t('components.engineDetail.specific.piApprovalTitle')}
+              description={t('components.engineDetail.specific.piApprovalDesc')}
             >
               <SettingsSelect
-                ariaLabel="选择 Pi 默认审批策略"
+                ariaLabel={t('components.engineDetail.specific.piApprovalAria')}
                 value={currentOptions.approval_policy ?? ''}
                 disabled={savingConfig}
-                options={PI_APPROVAL_OPTIONS}
-                onValueChange={(val) => void patchOption('approval_policy', val, '已保存审批策略')}
+                options={piApprovalOptions}
+                onValueChange={(val) =>
+                  void patchOption(
+                    'approval_policy',
+                    val,
+                    t('components.engineDetail.specific.toastApprovalSaved'),
+                  )
+                }
                 dataSlot="engine-opt-pi-approval"
               />
             </SettingsRow>
             <SettingsRow
-              title="本机扩展白名单"
-              description="在幽篁托管接管模式下允许保留加载的本机 Pi 扩展名称（逗号分隔）。"
+              title={t('components.engineDetail.specific.piExtensionsTitle')}
+              description={t('components.engineDetail.specific.piExtensionsDesc')}
               vertical
             >
               <div className="flex items-center gap-2">
@@ -866,7 +944,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   onChange={(e) =>
                     setTextDrafts((p) => ({ ...p, allow_extensions: e.target.value }))
                   }
-                  placeholder="留空则按隔离模式默认策略执行"
+                  placeholder={t('components.engineDetail.specific.piExtensionsPlaceholder')}
                   className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2.5 font-mono text-[11.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                 />
                 <Button
@@ -875,16 +953,20 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   variant="outline"
                   disabled={savingConfig}
                   onClick={() =>
-                    void patchOption('allow_extensions', textDrafts.allow_extensions ?? '', '已保存扩展白名单')
+                    void patchOption(
+                      'allow_extensions',
+                      textDrafts.allow_extensions ?? '',
+                      t('components.engineDetail.specific.toastExtensionsSaved'),
+                    )
                   }
                 >
-                  保存
+                  {t('components.engineDetail.save')}
                 </Button>
               </div>
             </SettingsRow>
             <SettingsRow
-              title="自定义会话目录"
-              description="可选指定 Pi 会话持久化目录，留空使用默认位置。"
+              title={t('components.engineDetail.specific.piSessionDirTitle')}
+              description={t('components.engineDetail.specific.piSessionDirDesc')}
               vertical
             >
               <div className="flex items-center gap-2">
@@ -892,7 +974,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   type="text"
                   value={textDrafts.session_dir ?? ''}
                   onChange={(e) => setTextDrafts((p) => ({ ...p, session_dir: e.target.value }))}
-                  placeholder="留空使用默认会话目录"
+                  placeholder={t('components.engineDetail.specific.piSessionDirPlaceholder')}
                   className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2.5 font-mono text-[11.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                 />
                 <Button
@@ -901,10 +983,14 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   variant="outline"
                   disabled={savingConfig}
                   onClick={() =>
-                    void patchOption('session_dir', textDrafts.session_dir ?? '', '已保存会话目录')
+                    void patchOption(
+                      'session_dir',
+                      textDrafts.session_dir ?? '',
+                      t('components.engineDetail.specific.toastSessionDirSaved'),
+                    )
                   }
                 >
-                  保存
+                  {t('components.engineDetail.save')}
                 </Button>
               </div>
             </SettingsRow>
@@ -916,15 +1002,17 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
     // 其他精选助手或自定义助手
     return (
       <SettingsGroupCard
-        title="助手运行设置"
-        description="管理启动参数与按需拉起策略；具体模型统一跟随桌面端最近选择。"
+        title={t('components.engineDetail.specific.genericTitle')}
+        description={t('components.engineDetail.specific.genericDesc')}
         dataSlot="engine-specific-settings-generic"
       >
         <div className="space-y-0.5">
           {harness.isCustom && customMeta && onEditCustom ? (
             <SettingsRow
-              title="启动命令与环境变量"
-              description={customMeta.command || '自定义外部助手启动配置'}
+              title={t('components.engineDetail.specific.customLaunchTitle')}
+              description={
+                customMeta.command || t('components.engineDetail.specific.customLaunchFallback')
+              }
             >
               <Button
                 type="button"
@@ -933,15 +1021,19 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                 onClick={() => onEditCustom(customMeta)}
               >
                 <Pencil className="size-3.5" strokeWidth={1.75} />
-                编辑启动配置
+                {t('components.engineDetail.specific.editLaunchConfig')}
               </Button>
             </SettingsRow>
           ) : null}
 
           {!hasSystemBinary && harness.supportsOnDemandLaunch && harness.onDemandRunner ? (
             <SettingsRow
-              title={`允许通过 ${harness.onDemandRunner} 按需拉起`}
-              description={`当本机未安装时，首次对话通过 ${harness.onDemandRunner} 自动拉起运行。`}
+              title={t('components.engineDetail.specific.onDemandTitle', {
+                runner: harness.onDemandRunner,
+              })}
+              description={t('components.engineDetail.specific.onDemandDesc', {
+                runner: harness.onDemandRunner,
+              })}
             >
               <SettingsCheckbox
                 variant="switch"
@@ -952,7 +1044,9 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   void patchOption(
                     'launch_mode',
                     e.target.checked ? harness.onDemandRunner : '',
-                    e.target.checked ? '已开启按需拉起' : '已关闭按需拉起',
+                    e.target.checked
+                      ? t('components.engineDetail.specific.toastOnDemandEnabled')
+                      : t('components.engineDetail.specific.toastOnDemandDisabled'),
                   )
                 }
               />
@@ -961,8 +1055,8 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
 
           {!harness.isCustom ? (
             <SettingsRow
-              title="额外授权目录"
-              description="允许助手访问的附加本地目录路径（逗号分隔，留空仅访问当前项目）。"
+              title={t('components.engineDetail.specific.extraDirsTitle')}
+              description={t('components.engineDetail.specific.genericDirsDesc')}
               vertical
             >
               <div className="flex items-center gap-2">
@@ -978,9 +1072,15 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   size="sm"
                   variant="outline"
                   disabled={savingConfig}
-                  onClick={() => void patchOption('add_dirs', textDrafts.add_dirs ?? '', '已保存额外授权目录')}
+                  onClick={() =>
+                    void patchOption(
+                      'add_dirs',
+                      textDrafts.add_dirs ?? '',
+                      t('components.engineDetail.specific.toastExtraDirsSaved'),
+                    )
+                  }
                 >
-                  保存
+                  {t('components.engineDetail.save')}
                 </Button>
               </div>
             </SettingsRow>
@@ -1005,7 +1105,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
           className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 -ml-2 text-[13px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
         >
           <ArrowLeft className="size-3.5" strokeWidth={1.75} />
-          <span>返回智能体引擎</span>
+          <span>{t('components.engineDetail.backToEngines')}</span>
         </button>
 
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -1041,8 +1141,8 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               </div>
               <p className="mt-1 text-[13px] text-muted-foreground">
                 {isPiEngine
-                  ? '直接读取本机 Pi 模型与配置列表，无需在幽篁内登录；可管理专属运行参数、隔离接管模式与程序路径。'
-                  : '管理该引擎的账号、专属运行参数、隔离接管模式与程序路径。'}
+                  ? t('components.engineDetail.headerDescPi')
+                  : t('components.engineDetail.headerDescDefault')}
               </p>
             </div>
           </div>
@@ -1052,17 +1152,21 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               variant="outline"
               size="sm"
               loading={harnessesProbing}
-              loadingText="探测中…"
+              loadingText={t('components.engineDetail.probing')}
               onClick={async () => {
                 await refreshHarnesses(true);
                 await fetchAccounts();
               }}
             >
               <RefreshCw className="size-3.5" strokeWidth={1.75} />
-              重新探测
+              {t('components.engineDetail.reprobe')}
             </AsyncActionButton>
             <label className="inline-flex items-center gap-2 rounded-lg border border-border/80 bg-card/60 px-2.5 py-1.5 text-[12px] font-medium text-foreground cursor-pointer">
-              <span>{isEnabled ? '已启用' : '已停用'}</span>
+              <span>
+                {isEnabled
+                  ? t('components.engineDetail.enabledLabel')
+                  : t('components.engineDetail.statusDisabled')}
+              </span>
               <SettingsCheckbox
                 variant="switch"
                 data-slot="engine-detail-enable-toggle"
@@ -1071,7 +1175,9 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                 onChange={(e) =>
                   void updateConfig(
                     { enabled: e.target.checked },
-                    e.target.checked ? `已启用 ${harness.displayName}` : `已停用 ${harness.displayName}`,
+                    e.target.checked
+                      ? t('components.engineDetail.toastEnabled', { name: harness.displayName })
+                      : t('components.engineDetail.toastDisabled', { name: harness.displayName }),
                   )
                 }
               />
@@ -1088,10 +1194,10 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
         >
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="text-[13px] font-medium text-foreground">
-              检测到你的电脑已安装本机版 {harness.displayName}
+              {t('components.engineDetail.migrateBannerTitle', { name: harness.displayName })}
             </div>
             <p className="text-[12px] leading-5 text-muted-foreground">
-              当前仍保留一份幽篁托管副本（{harness.managedVersion}）。可一键将引擎参数与多账号列表保留给本机版，并安全清理托管目录。
+              {t('components.engineDetail.migrateBannerDesc', { version: harness.managedVersion })}
             </p>
           </div>
           <Button
@@ -1101,7 +1207,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
             data-slot="engine-detail-migrate-btn"
             onClick={() => setMigrateDialogOpen(true)}
           >
-            迁移配置并移除托管版
+            {t('components.engineDetail.migrateBannerButton')}
           </Button>
         </div>
       ) : null}
@@ -1112,17 +1218,19 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
           <SettingsGroupCard
             title={
               isPiEngine
-                ? '已移除的历史账号记录'
+                ? t('components.engineDetail.accounts.titlePiLegacy')
                 : isMultiAccount
-                  ? `账号与额度 · ${effectiveAccounts.length}`
-                  : '账号与登录'
+                  ? t('components.engineDetail.accounts.titleMulti', {
+                      count: effectiveAccounts.length,
+                    })
+                  : t('components.engineDetail.accounts.titleSingle')
             }
             description={
               isPiEngine
-                ? 'Pi 直接读取本机配置与模型列表，不再使用独立登录账号；以下历史记录可随时移除。'
+                ? t('components.engineDetail.accounts.descPiLegacy')
                 : isMultiAccount
-                  ? '可按需添加多个独立账号；额度批量刷新自动错峰执行，避免触发上游限流。'
-                  : '管理该助手的登录认证状态。'
+                  ? t('components.engineDetail.accounts.descMulti')
+                  : t('components.engineDetail.accounts.descSingle')
             }
             dataSlot="engine-detail-accounts-section"
             headerRight={
@@ -1140,7 +1248,11 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                       className={cn('size-3.5', isRefreshingProvider && 'spin-slow')}
                       strokeWidth={1.75}
                     />
-                    <span>{isRefreshingProvider ? '错峰刷新中…' : '错峰刷新额度'}</span>
+                    <span>
+                      {isRefreshingProvider
+                        ? t('components.engineDetail.accounts.refreshingQuota')
+                        : t('components.engineDetail.accounts.refreshQuota')}
+                    </span>
                   </Button>
                   <Button
                     type="button"
@@ -1149,7 +1261,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                     onClick={() => setAddAccountOpen(true)}
                   >
                     <Plus className="size-3.5" strokeWidth={1.75} />
-                    添加账号
+                    {t('components.engineDetail.accounts.addAccount')}
                   </Button>
                 </div>
               ) : undefined
@@ -1179,19 +1291,22 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate text-[13.5px] font-medium text-foreground">
-                      {account.label || (isHostDefault ? '本机默认账号' : aid)}
+                      {account.label ||
+                        (isHostDefault
+                          ? t('components.engineDetail.hostDefaultAccountLabel')
+                          : aid)}
                     </span>
                     {isMultiAccount && isDefaultAccount ? (
                       <span
                         data-slot="engine-account-default-badge"
                         className="rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
                       >
-                        新对话默认
+                        {t('components.engineDetail.accounts.defaultBadge')}
                       </span>
                     ) : null}
                     {!account.enabled ? (
                       <span className="rounded-md border border-border bg-muted/60 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                        已停用
+                        {t('components.engineDetail.statusDisabled')}
                       </span>
                     ) : null}
                     {!isPiEngine ? (
@@ -1203,7 +1318,11 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                             : 'border-amber/30 bg-amber/10 text-amber',
                         )}
                       >
-                        {isAuth ? '已登录' : account.kind === 'HARNESS_ACCOUNT_KIND_ENV_PROFILE' ? '密钥凭据' : '待登录'}
+                        {isAuth
+                          ? t('components.engineDetail.accounts.authLoggedIn')
+                          : account.kind === 'HARNESS_ACCOUNT_KIND_ENV_PROFILE'
+                            ? t('components.engineDetail.accounts.authEnvProfile')
+                            : t('components.engineDetail.accounts.authPending')}
                       </span>
                     ) : null}
                     {account.planLabel || quotaSnap?.planLabel ? (
@@ -1223,16 +1342,22 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                     ) : (
                       <span>
                         {isHostDefault
-                          ? '沿用本机已有登录态'
+                          ? t('components.engineDetail.accounts.hostDefaultDesc')
                           : account.kind === 'HARNESS_ACCOUNT_KIND_ENV_PROFILE'
-                            ? `已配置 ${account.envKeys.length} 项凭据变量`
-                            : '独立隔离目录'}
+                            ? t('components.engineDetail.accounts.envVarsConfigured', {
+                                count: account.envKeys.length,
+                              })
+                            : t('components.engineDetail.accounts.isolatedDirDesc')}
                       </span>
                     )}
 
                     {remainingPct !== null ? (
                       <span className="inline-flex items-center gap-1.5 tabular">
-                        <span>剩余 {remainingPct}%</span>
+                        <span>
+                          {t('components.engineDetail.accounts.quotaRemaining', {
+                            percent: remainingPct,
+                          })}
+                        </span>
                         <span className="h-1.5 w-14 overflow-hidden rounded-full bg-muted">
                           <span
                             style={{ width: `${remainingPct}%` }}
@@ -1257,7 +1382,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                       type="button"
                       size="icon-sm"
                       variant="ghost"
-                      title="刷新此账号额度"
+                      title={t('components.engineDetail.accounts.refreshAccountQuotaTitle')}
                       disabled={isRefreshingOne || isRefreshingProvider}
                       onClick={() => void refreshQuota(providerId, true, aid)}
                     >
@@ -1281,12 +1406,20 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                       onClick={() =>
                         onOpenAuth(harness, {
                           accountId: aid,
-                          label: account.label || (isHostDefault ? '本机默认账号' : aid),
+                          label:
+                            account.label ||
+                            (isHostDefault
+                              ? t('components.engineDetail.hostDefaultAccountLabel')
+                              : aid),
                         })
                       }
                     >
                       <KeyRound className="size-3" strokeWidth={1.75} />
-                      <span>{isAuth ? '重新授权' : '登录'}</span>
+                      <span>
+                        {isAuth
+                          ? t('components.engineDetail.accounts.reauthButton')
+                          : t('components.engineDetail.accounts.loginButton')}
+                      </span>
                     </Button>
                   ) : null}
 
@@ -1301,7 +1434,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                       onClick={() => void handleSetDefaultAccount(account)}
                     >
                       <Star className="size-3" strokeWidth={1.75} />
-                      <span>设为默认</span>
+                      <span>{t('components.engineDetail.accounts.setDefaultButton')}</span>
                     </Button>
                   ) : null}
 
@@ -1310,7 +1443,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                       type="button"
                       size="icon-sm"
                       variant="ghost"
-                      title="编辑账号"
+                      title={t('components.engineDetail.accounts.editAccountTitle')}
                       disabled={busy}
                       onClick={() => setEditingAccount(account)}
                     >
@@ -1323,7 +1456,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                       type="button"
                       size="icon-sm"
                       variant="ghost"
-                      title="退出登录"
+                      title={t('components.engineDetail.accounts.logoutTitle')}
                       disabled={busy}
                       onClick={() => void handleLogoutAccount(account)}
                     >
@@ -1336,7 +1469,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                       type="button"
                       size="icon-sm"
                       variant="ghost"
-                      title="删除账号"
+                      title={t('components.engineDetail.accounts.deleteAccountTitle')}
                       disabled={busy}
                       data-slot={`engine-account-delete-${aid}`}
                       onClick={() => setDeletingAccount(account)}
@@ -1354,10 +1487,9 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                 data-slot="engine-antigravity-single-account-note"
                 className="mt-2.5 rounded-lg border border-border/75 bg-muted/35 px-3 py-2 text-[12px] leading-relaxed text-muted-foreground"
               >
-                当前系统上的 Google Antigravity 会统一使用本机登录态，暂不支持同时登录多个独立 Google 账号；请使用「本机默认账号」。
                 {effectiveAccounts.length > 1
-                  ? '上方已创建的独立账号可随时移除，不影响本机默认账号。'
-                  : ''}
+                  ? t('components.engineDetail.accounts.antigravitySingleNoteWithExtra')
+                  : t('components.engineDetail.accounts.antigravitySingleNote')}
               </p>
             ) : null}
           </SettingsGroupCard>
@@ -1399,8 +1531,8 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
 
       {/* 分区 3：隔离与接管模式（复刻高阶能力双卡切换器） */}
       <SettingsGroupCard
-        title="配置隔离与接管模式"
-        description="选择是否由幽篁统一注入技能与工具配置，或完全沿用本机原有配置文件。"
+        title={t('components.engineDetail.isolation.title')}
+        description={t('components.engineDetail.isolation.description')}
         dataSlot="engine-detail-isolation-section"
       >
         <div className="space-y-3">
@@ -1412,7 +1544,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               onClick={() =>
                 void updateConfig(
                   { isolationMode: 'verdor_managed' },
-                  '已切换为幽篁托管接管模式',
+                  t('components.engineDetail.isolation.toastManaged'),
                 )
               }
               className={cn(
@@ -1425,14 +1557,14 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               <div className="flex items-center justify-between gap-2 text-[12.5px] font-medium text-foreground">
                 <span className="inline-flex items-center gap-1.5">
                   <ShieldCheck className="size-3.5 text-primary" strokeWidth={1.75} />
-                  <span>Verdor 托管接管（推荐）</span>
+                  <span>{t('components.engineDetail.isolation.managedTitle')}</span>
                 </span>
                 {isolationMode === 'verdor_managed' ? (
                   <Check className="size-3.5 text-primary" strokeWidth={2} />
                 ) : null}
               </div>
               <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                屏蔽外部杂乱的全局技能与 MCP 配置，统一由幽篁下发，同时保留账号登录态与第三方模型配置。
+                {t('components.engineDetail.isolation.managedDesc')}
               </p>
             </button>
 
@@ -1443,7 +1575,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               onClick={() =>
                 void updateConfig(
                   { isolationMode: 'passthrough' },
-                  '已切换为透传原有配置模式',
+                  t('components.engineDetail.isolation.toastPassthrough'),
                 )
               }
               className={cn(
@@ -1456,14 +1588,14 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               <div className="flex items-center justify-between gap-2 text-[12.5px] font-medium text-foreground">
                 <span className="inline-flex items-center gap-1.5">
                   <Shuffle className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-                  <span>透传引擎原有配置</span>
+                  <span>{t('components.engineDetail.isolation.passthroughTitle')}</span>
                 </span>
                 {isolationMode === 'passthrough' ? (
                   <Check className="size-3.5 text-primary" strokeWidth={2} />
                 ) : null}
               </div>
               <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                完全沿用外部引擎在本机已有的个人配置文件与扩展环境，适合保留既有习惯。
+                {t('components.engineDetail.isolation.passthroughDesc')}
               </p>
             </button>
           </div>
@@ -1471,10 +1603,18 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
           {harness.capabilities ? (
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
               <span className="rounded-md border border-border/75 bg-muted/40 px-2 py-0.5">
-                技能隔离：{harness.capabilities.supportsSkillIsolation ? '已支持' : '沿用本机'}
+                {t('components.engineDetail.isolation.skillIsolationBadge', {
+                  status: harness.capabilities.supportsSkillIsolation
+                    ? t('components.engineDetail.isolation.supported')
+                    : t('components.engineDetail.isolation.followHost'),
+                })}
               </span>
               <span className="rounded-md border border-border/75 bg-muted/40 px-2 py-0.5">
-                工具接管：{harness.capabilities.supportsMcpOverride ? '已支持' : '沿用本机'}
+                {t('components.engineDetail.isolation.mcpOverrideBadge', {
+                  status: harness.capabilities.supportsMcpOverride
+                    ? t('components.engineDetail.isolation.supported')
+                    : t('components.engineDetail.isolation.followHost'),
+                })}
               </span>
             </div>
           ) : null}
@@ -1485,11 +1625,11 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
 
       {/* 分区 4：程序来源与路径（严格遵循 4 态矩阵：本机单态零托管噪音） */}
       <SettingsGroupCard
-        title="程序来源与路径"
+        title={t('components.engineDetail.source.title')}
         description={
           isSystemOnly
-            ? '当前直接使用你本机已安装的程序，可按需指定自定义可执行文件路径。'
-            : '管理该引擎的可执行文件来源、自定义路径与手动安装参考。'
+            ? t('components.engineDetail.source.descSystemOnly')
+            : t('components.engineDetail.source.descDefault')
         }
         dataSlot="engine-detail-source-section"
       >
@@ -1502,12 +1642,16 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
             >
               <div className="space-y-0.5">
                 <div className="text-[13px] font-medium text-foreground">
-                  幽篁托管版本 · {harness.managedVersion}
+                  {t('components.engineDetail.source.managedOnlyTitle', {
+                    version: harness.managedVersion,
+                  })}
                 </div>
                 <div className="text-[11.5px] text-muted-foreground">
                   {hasUpgrade
-                    ? `发现新版本 ${latestVersion} 可升级。`
-                    : '如后续在本机自行安装，幽篁将自动优先使用本机版并提供一键迁移。'}
+                    ? t('components.engineDetail.source.managedUpgradeHint', {
+                        version: latestVersion,
+                      })
+                    : t('components.engineDetail.source.managedFallbackHint')}
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -1519,7 +1663,9 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                     onClick={() => void startManagedInstall(false)}
                   >
                     <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
-                    升级至 {latestVersion}
+                    {t('components.engineDetail.source.upgradeToButton', {
+                      version: latestVersion,
+                    })}
                   </Button>
                 ) : null}
                 <Button
@@ -1530,7 +1676,9 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   onClick={() => void handleUninstallManagedOnly()}
                 >
                   <Trash2 className="size-3.5" strokeWidth={1.75} />
-                  {uninstalling ? '卸载中…' : '卸载托管版'}
+                  {uninstalling
+                    ? t('components.engineDetail.source.uninstalling')
+                    : t('components.engineDetail.source.uninstallManaged')}
                 </Button>
               </div>
             </div>
@@ -1543,9 +1691,11 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/60 px-4 py-3"
             >
               <div className="space-y-0.5">
-                <div className="text-[13px] font-medium text-foreground">尚未检测到本机程序</div>
+                <div className="text-[13px] font-medium text-foreground">
+                  {t('components.engineDetail.source.uninstalledTitle')}
+                </div>
                 <div className="text-[11.5px] text-muted-foreground">
-                  推荐按照下方参考命令在本机安装；也可使用托管安装快速体验。
+                  {t('components.engineDetail.source.uninstalledDesc')}
                 </div>
               </div>
               {harness.supportsManagedInstall ? (
@@ -1557,7 +1707,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   onClick={() => void startManagedInstall(false)}
                 >
                   <Download className="size-3.5" strokeWidth={1.75} />
-                  下载幽篁托管版
+                  {t('components.engineDetail.source.downloadManagedButton')}
                 </Button>
               ) : null}
             </div>
@@ -1568,13 +1718,13 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
             <div className="space-y-1.5 rounded-lg border border-primary/25 bg-primary/5 p-3">
               <div className="flex items-center justify-between gap-2 text-[12px]">
                 <span className="truncate font-medium text-foreground">
-                  {installMessage || formatInstallStageLabel(installStage)}
+                  {installMessage || formatInstallStageLabel(installStage, t)}
                 </span>
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[11px] text-primary tabular">{installProgress}%</span>
                   <button
                     type="button"
-                    aria-label="取消安装"
+                    aria-label={t('components.engineDetail.source.cancelInstallAria')}
                     onClick={stopInstallStream}
                     className="text-muted-foreground hover:text-foreground cursor-pointer"
                   >
@@ -1603,8 +1753,8 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
           {/* 自定义程序路径（所有非 custom 引擎均支持覆写） */}
           {!harness.isCustom ? (
             <SettingsRow
-              title="自定义程序路径"
-              description="留空时自动沿系统环境变量查找；填写绝对路径后优先使用你指定的程序。"
+              title={t('components.engineDetail.source.customBinaryTitle')}
+              description={t('components.engineDetail.source.customBinaryDesc')}
               vertical
             >
               <div className="flex items-center gap-2">
@@ -1612,7 +1762,10 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   type="text"
                   value={binaryPathDraft}
                   onChange={(e) => setBinaryPathDraft(e.target.value)}
-                  placeholder={harness.resolvedBinary || '留空自动查找本机程序'}
+                  placeholder={
+                    harness.resolvedBinary ||
+                    t('components.engineDetail.source.customBinaryPlaceholder')
+                  }
                   data-slot="engine-detail-binary-path-input"
                   className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2.5 font-mono text-[11.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                 />
@@ -1625,11 +1778,13 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   onClick={() =>
                     void updateConfig(
                       { binaryPath: binaryPathDraft.trim() },
-                      binaryPathDraft.trim() ? '已保存自定义程序路径' : '已恢复自动查找本机程序',
+                      binaryPathDraft.trim()
+                        ? t('components.engineDetail.source.toastBinarySaved')
+                        : t('components.engineDetail.source.toastBinaryReset'),
                     )
                   }
                 >
-                  保存路径
+                  {t('components.engineDetail.source.savePathButton')}
                 </Button>
               </div>
             </SettingsRow>
@@ -1638,7 +1793,9 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
           {/* 手动安装参考命令（仅未安装本机版或有参考命令且非本机单态时展示，或主页链接） */}
           {!isSystemOnly && harness.installHint ? (
             <div className="space-y-1.5 pt-1">
-              <div className="text-[12px] text-muted-foreground">本机手动安装参考命令：</div>
+              <div className="text-[12px] text-muted-foreground">
+                {t('components.engineDetail.source.manualInstallHint')}
+              </div>
               <code className="block rounded-lg border border-border/75 bg-muted/40 px-3 py-2 font-mono text-[11.5px] text-foreground select-text">
                 {harness.installHint}
               </code>
@@ -1654,7 +1811,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               onClick={() => setTechnicalOpen((prev) => !prev)}
               className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
             >
-              <span>技术详情与诊断信息</span>
+              <span>{t('components.engineDetail.tech.toggleLabel')}</span>
               <ChevronDown
                 className={cn(
                   'size-3.5 transition-transform duration-150',
@@ -1669,24 +1826,24 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                 className="mt-2 space-y-1.5 rounded-lg border border-border/75 bg-muted/30 px-3 py-2.5 text-[11.5px] text-muted-foreground select-text"
               >
                 <div className="flex justify-between gap-4">
-                  <span>当前解析路径</span>
+                  <span>{t('components.engineDetail.tech.resolvedPathLabel')}</span>
                   <span className="truncate font-mono text-foreground">
-                    {harness.resolvedBinary || '未解析'}
+                    {harness.resolvedBinary || t('components.engineDetail.tech.unresolved')}
                   </span>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <span>引擎标识</span>
+                  <span>{t('components.engineDetail.tech.engineIdLabel')}</span>
                   <span className="font-mono text-foreground">{harness.id}</span>
                 </div>
                 {harness.homepageUrl ? (
                   <div className="flex justify-between gap-4">
-                    <span>官方主页</span>
+                    <span>{t('components.engineDetail.tech.homepageLabel')}</span>
                     <button
                       type="button"
                       onClick={() => openExternalBrowserUrl(harness.homepageUrl)}
                       className="inline-flex items-center gap-1 text-primary hover:underline cursor-pointer"
                     >
-                      <span>打开文档</span>
+                      <span>{t('components.engineDetail.tech.openDocs')}</span>
                       <ExternalLink className="size-3" strokeWidth={1.75} />
                     </button>
                   </div>
@@ -1756,11 +1913,11 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <AlertTriangle className="size-4 text-amber" strokeWidth={2} />
-              <span>确认继续安装未附带校验和的包</span>
+              <span>{t('components.engineDetail.unverifiedDialogTitle')}</span>
             </DialogTitle>
             <DialogDescription>
               {unverifiedReason ||
-                `${harness.displayName} 的上游官方分发条目未提供 SHA-256 校验和。若你信任该官方来源，可确认继续安装。`}
+                t('components.engineDetail.unverifiedDialogDesc', { name: harness.displayName })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -1770,7 +1927,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               size="sm"
               onClick={() => setUnverifiedDialogOpen(false)}
             >
-              取消
+              {t('components.engineDetail.cancel')}
             </Button>
             <Button
               type="button"
@@ -1780,7 +1937,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                 void startManagedInstall(true);
               }}
             >
-              我了解风险，继续安装
+              {t('components.engineDetail.unverifiedConfirmButton')}
             </Button>
           </DialogFooter>
         </DialogContent>

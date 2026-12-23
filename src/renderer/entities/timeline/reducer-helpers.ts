@@ -7,15 +7,16 @@
  * 严格保持 `committedTurns` 引用稳定性以配合上层 `React.memo` 渲染优化。
  */
 
-import type {
-  ContextWindowSummary,
-  RepoContext,
-  SessionUsageSummary,
-  SessionViewState,
-  TimelineItem,
-  TimelineTurn,
-  TimelineTurnStatus,
-  ToolCallTimelineItem,
+import {
+  isOptimisticTurnId,
+  type ContextWindowSummary,
+  type RepoContext,
+  type SessionUsageSummary,
+  type SessionViewState,
+  type TimelineItem,
+  type TimelineTurn,
+  type TimelineTurnStatus,
+  type ToolCallTimelineItem,
 } from './types';
 
 // ==============================
@@ -240,6 +241,27 @@ export function ensureActiveTurn(
     return {
       committedTurns: prev.committedTurns,
       activeTurn: prev.activeTurn,
+    };
+  }
+
+  // 若先前活跃回合是尚未绑定真实 turnId 的纯本地乐观占位轮，而当前帧携带了全新的服务端真实 turnId
+  // （例如部分外部引擎先发思考/正文增量或工具事件，尚未收到 ACK 绑定），原位升级该乐观轮 ID，
+  // 绝不把临时乐观轮冻结进 committedTurns 导致用户消息与回复被割裂为两个回合。
+  if (
+    prev.activeTurn &&
+    isOptimisticTurnId(prev.activeTurn.turnId) &&
+    !isOptimisticTurnId(resolvedTurnId) &&
+    prev.activeTurn.items.length > 0 &&
+    prev.activeTurn.items.every((item) => item.kind === 'user' && item.optimistic === true) &&
+    !prev.committedTurns.some((turn) => turn.turnId === resolvedTurnId)
+  ) {
+    return {
+      committedTurns: prev.committedTurns,
+      activeTurn: {
+        ...prev.activeTurn,
+        turnId: resolvedTurnId,
+        items: prev.activeTurn.items.map((item) => ({ ...item, turnId: resolvedTurnId })),
+      },
     };
   }
 

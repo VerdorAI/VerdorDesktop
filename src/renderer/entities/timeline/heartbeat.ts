@@ -10,11 +10,13 @@
  */
 
 import type { HarnessRuntimeState, PendingApproval__Output } from '@shared/types/index';
-import type {
-  ActivityVerbKind,
-  SessionUsageSummary,
-  TimelineTurn,
-  ToolCallTimelineItem,
+import {
+  resolveLocalizedVerbLabel,
+  tChat,
+  type ActivityVerbKind,
+  type SessionUsageSummary,
+  type TimelineTurn,
+  type ToolCallTimelineItem,
 } from './types';
 
 // ==============================
@@ -98,16 +100,16 @@ function deriveToolPhaseAndStage(verb: ActivityVerbKind): {
 } {
   switch (verb) {
     case 'read':
-      return { phase: 'reading', stageLabel: '正在读取' };
+      return { phase: 'reading', stageLabel: tChat('heartbeat.reading') };
     case 'search':
-      return { phase: 'reading', stageLabel: '正在检索' };
+      return { phase: 'reading', stageLabel: tChat('heartbeat.searching') };
     case 'edit':
-      return { phase: 'editing', stageLabel: '正在编辑' };
+      return { phase: 'editing', stageLabel: tChat('heartbeat.editing') };
     case 'approval':
     case 'question':
-      return { phase: 'approval', stageLabel: '等待确认' };
+      return { phase: 'approval', stageLabel: tChat('heartbeat.waitingApproval') };
     case 'thinking':
-      return { phase: 'thinking', stageLabel: '正在思考' };
+      return { phase: 'thinking', stageLabel: tChat('heartbeat.thinking') };
     case 'exec':
     case 'git_commit':
     case 'git_push':
@@ -116,7 +118,7 @@ function deriveToolPhaseAndStage(verb: ActivityVerbKind): {
     case 'subsession':
     case 'tool':
     default:
-      return { phase: 'running', stageLabel: '正在执行' };
+      return { phase: 'running', stageLabel: tChat('heartbeat.running') };
   }
 }
 
@@ -155,8 +157,10 @@ export function deriveLiveActivitySnapshot(
       const first = pendingApprovals[0];
       return {
         phase: 'approval',
-        stageLabel: '等待确认',
-        detail: first?.toolName ? `等待确认 · ${first.toolName}` : '等待你的操作确认',
+        stageLabel: tChat('heartbeat.waitingApproval'),
+        detail: first?.toolName
+          ? tChat('heartbeat.waitingApprovalTarget', { target: first.toolName })
+          : tChat('heartbeat.waitingApprovalDefault'),
         elapsedSec: 0,
         lastFrameAgeSec: 0,
         completedSteps: 0,
@@ -168,8 +172,8 @@ export function deriveLiveActivitySnapshot(
     }
     return {
       phase: 'idle',
-      stageLabel: '已就绪',
-      detail: '可以继续提问或下达下一步指令',
+      stageLabel: tChat('heartbeat.ready'),
+      detail: tChat('heartbeat.readyDetail'),
       elapsedSec: 0,
       lastFrameAgeSec: 0,
       completedSteps: 0,
@@ -220,14 +224,18 @@ export function deriveLiveActivitySnapshot(
   // 1. 人工审批永远具有最高优先级，且绝不误报为停滞
   if (pendingApprovals.length > 0) {
     const first = pendingApprovals[0];
-    const target = first?.reason?.trim() || first?.toolName?.trim() || '待确认操作';
+    const target =
+      first?.reason?.trim() || first?.toolName?.trim() || tChat('heartbeat.pendingOperation');
     return {
       phase: 'approval',
-      stageLabel: '等待确认',
+      stageLabel: tChat('heartbeat.waitingApproval'),
       detail:
         pendingApprovals.length > 1
-          ? `${target} 等 ${pendingApprovals.length} 项待确认`
-          : `等待确认 · ${target}`,
+          ? tChat('heartbeat.waitingApprovalMultiple', {
+              target,
+              count: pendingApprovals.length,
+            })
+          : tChat('heartbeat.waitingApprovalTarget', { target }),
       elapsedSec,
       lastFrameAgeSec,
       completedSteps,
@@ -242,8 +250,8 @@ export function deriveLiveActivitySnapshot(
   if (lastFrameAgeMs >= LIVE_STALL_THRESHOLD_MS) {
     return {
       phase: 'stalled',
-      stageLabel: '响应偏慢',
-      detail: `已 ${lastFrameAgeSec}s 未收到新进展，可继续等待或随时中止`,
+      stageLabel: tChat('heartbeat.stalled'),
+      detail: tChat('heartbeat.stalledDetail', { seconds: lastFrameAgeSec }),
       elapsedSec,
       lastFrameAgeSec,
       completedSteps,
@@ -257,7 +265,11 @@ export function deriveLiveActivitySnapshot(
   // 3. 正在执行具体工具调用（按动词细化 reading / editing / running）
   if (runningTool) {
     const mapped = deriveToolPhaseAndStage(runningTool.activity.verb);
-    const verb = runningTool.activity.verbLabel.active || mapped.stageLabel;
+    const localizedVerb = resolveLocalizedVerbLabel(
+      runningTool.activity.verb,
+      runningTool.activity.verbLabel,
+    );
+    const verb = localizedVerb.active || mapped.stageLabel;
     const target = runningTool.activity.target || runningTool.toolName;
     return {
       phase: mapped.phase,
@@ -281,8 +293,8 @@ export function deriveLiveActivitySnapshot(
   if (isActivelyWriting) {
     return {
       phase: 'writing',
-      stageLabel: '正在生成回复',
-      detail: '正在整理并输出回复内容',
+      stageLabel: tChat('heartbeat.writing'),
+      detail: tChat('heartbeat.writingDetail'),
       elapsedSec,
       lastFrameAgeSec,
       completedSteps,
@@ -305,8 +317,8 @@ export function deriveLiveActivitySnapshot(
   if (isWaitingForAgentWake) {
     return {
       phase: 'thinking',
-      stageLabel: '正在连接智能体',
-      detail: '正在准备对话环境，随后继续处理',
+      stageLabel: tChat('heartbeat.connectingAgent'),
+      detail: tChat('heartbeat.connectingAgentDetail'),
       elapsedSec,
       lastFrameAgeSec,
       completedSteps,
@@ -319,14 +331,19 @@ export function deriveLiveActivitySnapshot(
 
   const latestCompletedTool = toolItems.length > 0 ? toolItems[toolItems.length - 1] : null;
   const detail = hasThinkingItem
-    ? '正在推理与规划下一步方案'
+    ? tChat('heartbeat.planningNext')
     : latestCompletedTool
-      ? `已完成 ${latestCompletedTool.activity.verbLabel.done}，正在汇总结果`
-      : '正在理解上下文并构思方案';
+      ? tChat('heartbeat.completedSummarizing', {
+          verb: resolveLocalizedVerbLabel(
+            latestCompletedTool.activity.verb,
+            latestCompletedTool.activity.verbLabel,
+          ).done,
+        })
+      : tChat('heartbeat.understandingContext');
 
   return {
     phase: 'thinking',
-    stageLabel: '正在思考',
+    stageLabel: tChat('heartbeat.thinking'),
     detail,
     elapsedSec,
     lastFrameAgeSec,

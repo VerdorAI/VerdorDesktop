@@ -18,12 +18,14 @@ import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { TimelineRailLayout } from '@/components/ui/timeline-rail';
 import {
   sanitizeGitCommandOutput,
+  tChat,
   type GitCommitFileEntry,
   type GitEventMetadata,
   type GitProgressStage,
   type GitPushRefKind,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { DiffFlipCounter } from './DiffFlipCounter';
@@ -75,6 +77,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
   expandedDetails,
   className,
 }: GitTimelineItemProps) {
+  const { t } = useAppTranslation('chat');
   const isSemanticRail = railMode === 'semantic';
   const disclosure = { nodeId: item.id, expandedDetails };
   const isRunning = item.status === 'running';
@@ -86,7 +89,11 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
 
   if (gitEvent.kind === 'git_commit') {
     const { commit } = gitEvent;
-    const verbText = item.isError ? '提交失败' : isRunning ? '提交中' : '已提交';
+    const verbText = item.isError
+      ? t('git.commit.failed')
+      : isRunning
+        ? t('git.commit.active')
+        : t('git.commit.done');
     const batchEntries = commit.entries && commit.entries.length > 1 ? commit.entries : null;
     const hasMetaRow = Boolean(
       !batchEntries &&
@@ -144,7 +151,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                     isRunning && !item.isError ? 'verdor-step-text-shimmer-muted' : 'text-foreground/90',
                   )}
                 >
-                  {batchEntries.length} 个项目提交
+                  {t('git.commit.multiProject', { count: batchEntries.length })}
                 </span>
               ) : (
                 <>
@@ -208,7 +215,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                         ) : null}
                         {entry.filesChanged !== undefined ? (
                           <span className="shrink-0 text-[11.5px] text-muted-foreground tabular">
-                            {entry.filesChanged} 个文件
+                            {t('git.commit.filesCount', { count: entry.filesChanged })}
                           </span>
                         ) : null}
                         {entry.insertions !== undefined || entry.deletions !== undefined ? (
@@ -247,7 +254,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                   {commit.repo ? (
                     <span className="inline-flex items-center gap-1">
                       <FolderGit2 className="size-3 shrink-0 text-muted-foreground/80" strokeWidth={1.75} />
-                      <span>仓库</span>
+                      <span>{t('git.commit.repo')}</span>
                       <span className="font-mono font-medium text-foreground">{commit.repo}</span>
                     </span>
                   ) : null}
@@ -259,7 +266,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                   {commit.branch ? (
                     <span className="inline-flex items-center gap-1">
                       <GitBranch className="size-3 shrink-0 text-muted-foreground/80" strokeWidth={1.75} />
-                      <span>分支</span>
+                      <span>{t('git.commit.branch')}</span>
                       <span className="font-mono text-foreground">{commit.branch}</span>
                     </span>
                   ) : null}
@@ -270,7 +277,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                           ·
                         </span>
                       ) : null}
-                      <span className="tabular">{commit.filesChanged} 个文件</span>
+                      <span className="tabular">{t('git.commit.filesCount', { count: commit.filesChanged })}</span>
                     </>
                   ) : null}
                   {commit.insertions !== undefined || commit.deletions !== undefined ? (
@@ -334,7 +341,11 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
 
   if (gitEvent.kind === 'git_push') {
     const { push } = gitEvent;
-    const verbText = item.isError ? '推送失败' : isRunning ? '推送中' : '已推送';
+    const verbText = item.isError
+      ? t('git.push.failed')
+      : isRunning
+        ? t('git.push.active')
+        : t('git.push.done');
     const hasCommits = push.commits.length > 0;
     const pushEntries = push.entries && push.entries.length > 1 ? push.entries : null;
     const distinctRepos = pushEntries
@@ -387,10 +398,10 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                     )}
                   >
                     {pushEntries.every((e) => e.refKind === 'tag')
-                      ? `${pushEntries.length} 个标签`
+                      ? t('git.push.tagsCount', { count: pushEntries.length })
                       : distinctRepos.length > 1
-                        ? `${distinctRepos.length} 个项目`
-                        : `${pushEntries.length} 项更新`}
+                        ? t('git.push.projectsCount', { count: distinctRepos.length })
+                        : t('git.push.updatesCount', { count: pushEntries.length })}
                   </span>
                   {distinctRepos.map((repoName) => (
                     <span
@@ -503,7 +514,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                   </span>
                   {entry.filesChanged !== undefined ? (
                     <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground tabular">
-                      {entry.filesChanged} 个文件
+                      {t('git.commit.filesCount', { count: entry.filesChanged })}
                     </span>
                   ) : null}
                 </div>
@@ -539,7 +550,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
 
   // `git_switch_repo` 仓库切换里程碑节点分支。
   const { switchRepo } = gitEvent;
-  const verbText = isRunning ? '切换仓库中' : '已切换仓库';
+  const verbText = isRunning ? t('git.switchRepo.active') : t('git.switchRepo.done');
   const showArrow = Boolean(switchRepo.fromRepo && switchRepo.fromRepo !== switchRepo.toRepo);
   const switchIcon =
     isRunning && !isSemanticRail ? (
@@ -647,6 +658,7 @@ interface GitDetailProps {
 }
 
 function GitChangedFilesList({ files, nodeId, expandedDetails }: GitDetailProps & { files: readonly GitCommitFileEntry[] }) {
+  const { t } = useAppTranslation('chat');
   const [expanded, toggle] = useDetailToggle(expandedDetails, nodeId, 'files');
   const visible = expanded ? files : files.slice(0, MAX_VISIBLE_CHANGED_FILES);
   const hiddenCount = files.length - MAX_VISIBLE_CHANGED_FILES;
@@ -679,7 +691,7 @@ function GitChangedFilesList({ files, nodeId, expandedDetails }: GitDetailProps 
           className="flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground tabular hover:text-foreground"
         >
           <ChevronRight aria-hidden="true" className={cn('size-3', expanded && 'rotate-90')} />
-          {expanded ? '收起变更文件' : `另有 ${hiddenCount} 个变更文件`}
+          {expanded ? t('git.changedFiles.collapse') : t('git.changedFiles.more', { count: hiddenCount })}
         </button>
       ) : null}
     </div>
@@ -688,6 +700,7 @@ function GitChangedFilesList({ files, nodeId, expandedDetails }: GitDetailProps 
 
 /** 附带的状态检查、提交历史与发布日志不属于本次提交统计，按需展开。 */
 function GitCommitDetails({ output, isError, nodeId, expandedDetails }: GitDetailProps & { output: string; isError: boolean }) {
+  const { t } = useAppTranslation('chat');
   const [expanded, toggle] = useDetailToggle(expandedDetails, nodeId, 'output');
   const summary = React.useMemo(() => {
     let lines = 0;
@@ -701,12 +714,12 @@ function GitCommitDetails({ output, isError, nodeId, expandedDetails }: GitDetai
       else if (line.startsWith('## ')) ahead = /\[ahead (\d+)\]/.exec(line)?.[1] ?? ahead;
     }
     return [
-      ahead && `领先远端 ${ahead} 个提交`,
-      stats && `${stats} 行文件统计`,
-      history && `${history} 条提交记录`,
-      `共 ${lines} 行`,
+      ahead && t('git.details.ahead', { count: ahead }),
+      stats && t('git.details.fileStats', { count: stats }),
+      history && t('git.details.commitHistory', { count: history }),
+      t('git.details.totalLines', { count: lines }),
     ].filter(Boolean).join(' · ');
-  }, [output]);
+  }, [output, t]);
 
   // 命令失败时不折叠错误原因。
   if (isError) return <GitExtraOutputBlock output={output} isError />;
@@ -719,7 +732,9 @@ function GitCommitDetails({ output, isError, nodeId, expandedDetails }: GitDetai
         className="flex max-w-full cursor-pointer items-center gap-1.5 text-[11.5px] text-muted-foreground hover:text-foreground"
       >
         <ChevronRight aria-hidden="true" className={cn('size-3 shrink-0', expanded && 'rotate-90')} />
-        <span className="shrink-0">{expanded ? '收起命令输出' : '查看命令输出'}</span>
+        <span className="shrink-0">
+          {expanded ? t('git.details.collapseOutput') : t('git.details.viewOutput')}
+        </span>
         <span className="truncate tabular">{summary}</span>
       </button>
       {expanded ? (
@@ -756,6 +771,7 @@ function GitTransferProgressCard({
   nodeId,
   expandedDetails,
 }: GitTransferProgressCardProps) {
+  const { t } = useAppTranslation('chat');
   const hasDetails = Boolean(stages.length || transferSummary || output);
   const [expanded, toggle] = useDetailToggle(expandedDetails, nodeId, 'progress');
   const detailsId = React.useId();
@@ -771,12 +787,13 @@ function GitTransferProgressCard({
   const clampedPercent = Math.min(100, Math.max(0, effectivePercent));
   const scaleX = clampedPercent / 100;
 
-  const targetText = remote && branch ? `${remote}/${branch}` : branch || remote || '远端仓库';
+  const targetText =
+    remote && branch ? `${remote}/${branch}` : branch || remote || t('git.push.remoteFallback');
   const statusHeadline = isError
-    ? `推送至 ${targetText} 未完成`
+    ? t('git.push.progressFailed', { target: targetText })
     : isRunning
-      ? `正在推送至 ${targetText}`
-      : `已推送至 ${targetText}`;
+      ? t('git.push.progressActive', { target: targetText })
+      : t('git.push.progressDone', { target: targetText });
 
   return (
     <div
@@ -865,7 +882,7 @@ function GitTransferProgressCard({
                   {stageCompleted ? (
                     <Check className="size-2.5 shrink-0 text-primary" strokeWidth={2.2} />
                   ) : null}
-                  <span>{stage.label}</span>
+                  <span>{t(`git.stages.${stage.key}`, { defaultValue: stage.label })}</span>
                   {stage.total > 0 ? (
                     <span className="font-mono text-[10.5px]">
                       {stageCompleted ? stage.total : `${stage.current}/${stage.total}`}
@@ -905,17 +922,17 @@ function GitExtraOutputBlock({ output, isError, inline = false }: {
 function formatPushLeadLabel(refKind: GitPushRefKind, commitCount: number): string {
   switch (refKind) {
     case 'tag':
-      return '标签';
+      return tChat('git.push.leadTag');
     case 'new_branch':
-      return '新分支至';
+      return tChat('git.push.leadNewBranch');
     case 'deleted':
-      return '删除远端引用';
+      return tChat('git.push.leadDeleted');
     case 'force_update':
-      return `强制更新 ${Math.max(1, commitCount)} 个提交至`;
+      return tChat('git.push.leadForceUpdate', { count: Math.max(1, commitCount) });
     case 'up_to_date':
-      return '已是最新';
+      return tChat('git.push.leadUpToDate');
     default:
-      return `${commitCount} 个提交至`;
+      return tChat('git.push.leadCommits', { count: commitCount });
   }
 }
 
@@ -927,21 +944,22 @@ function formatPushTargetPhrase(
 ): string {
   switch (refKind) {
     case 'tag':
-      return `标签 ${branch} → ${remote}`;
+      return tChat('git.push.phraseTag', { branch, remote });
     case 'new_branch':
-      return `新分支 ${remote}/${branch}`;
+      return tChat('git.push.phraseNewBranch', { remote, branch });
     case 'deleted':
-      return `删除 ${remote}/${branch}`;
+      return tChat('git.push.phraseDeleted', { remote, branch });
     case 'force_update':
-      return `强制更新 ${remote}/${branch}`;
+      return tChat('git.push.phraseForceUpdate', { remote, branch });
     case 'up_to_date':
-      return `${remote}/${branch} 已是最新`;
+      return tChat('git.push.phraseUpToDate', { remote, branch });
     default:
-      return `${Math.max(1, commitCount)} 个提交 → ${remote}/${branch}`;
+      return tChat('git.push.phraseCommits', { count: Math.max(1, commitCount), remote, branch });
   }
 }
 
 function OpenGitButton() {
+  const { t } = useAppTranslation('chat');
   return (
     <button
       type="button"
@@ -949,7 +967,7 @@ function OpenGitButton() {
       onClick={() => useWorkspaceStore.getState().openRightSideForDiff()}
       className="shrink-0 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
     >
-      查看 Git
+      {t('git.viewGit')}
     </button>
   );
 }

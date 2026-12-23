@@ -61,11 +61,18 @@
 
 export {
   ACTIVITY_VERB_LABELS,
+  OPTIMISTIC_TURN_ID_PREFIX,
   createEmptySessionViewState,
+  getActivityVerbLabel,
+  isOptimisticTurnId,
+  makeOptimisticTurnId,
   mergeContinuationMarkers,
   normalizeContinuationMarker,
   normalizeContinuationOperation,
+  resolveLocalizedVerbLabel,
+  tChat,
   toTimelineAttachments,
+  turnAttachmentInputsToTimelineAttachments,
   type TimelineAttachment,
   type ActivityStepMeta,
   type ActivityVerbKind,

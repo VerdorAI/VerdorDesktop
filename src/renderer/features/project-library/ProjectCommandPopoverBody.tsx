@@ -18,6 +18,7 @@ import {
   PopoverSearchRow,
   PopoverSectionLabel,
 } from '@/components/ui/headless-popover';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { projectSelection, workspaceRows } from './workspaceSelection';
 import { WorkspaceCommandRow } from './WorkspaceCommandRow';
@@ -217,6 +218,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
   onOpenProjectSettings,
   onCloseMain,
 }) => {
+  const { t } = useAppTranslation('projects');
   // 锚定到整行容器（覆盖主卡片全宽内缩 8px），确保二级分支卡片无论向右还是碰撞向左翻转都停靠在主卡片外侧 8px，绝不遮挡主卡片
   const rowRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -278,12 +280,12 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
                 data-slot="coexisting-mount-badge"
                 className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-muted-foreground"
               >
-                {row.matchedMount?.isWorktree ? '并列分支' : '主目录'}
+                {row.matchedMount?.isWorktree ? t('popover.coexistingBranch') : t('common.mainDir')}
               </span>
             ) : null}
             {row.isMissing ? (
               <span className="shrink-0 rounded bg-amber/15 px-1.5 py-0.5 text-[10px] font-medium text-amber">
-                目录缺失
+                {t('popover.dirMissing')}
               </span>
             ) : null}
           </span>
@@ -308,7 +310,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
               }}
               className="shrink-0 rounded-md border border-amber/35 bg-amber/12 px-2 py-1 text-[11px] font-medium text-amber tx-fast cursor-pointer hover:bg-amber/20"
             >
-              重新定位
+              {t('popover.relocate')}
             </button>
           ) : null
         ) : (
@@ -330,7 +332,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
               disabled={anyBusy}
               data-slot="project-branch-pill"
               aria-expanded={isExpanded}
-              title="选择分支或独立工作目录"
+              title={t('popover.branchPillTitle')}
               className={cn(
                 'inline-flex shrink-0 items-center gap-1 rounded-sm border px-2 py-0.5 font-mono text-[11px] font-medium tx-fast cursor-pointer disabled:opacity-60',
                 isExpanded
@@ -339,7 +341,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
               )}
             >
               <GitBranch className="size-3 shrink-0" strokeWidth={1.75} />
-              <span className="max-w-[96px] truncate">{row.branchLabel || '主目录'}</span>
+              <span className="max-w-[96px] truncate">{row.branchLabel || t('common.mainDir')}</span>
               <ChevronRight
                 className={cn(
                   'size-3 shrink-0 opacity-75 transition-transform duration-150',
@@ -361,7 +363,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
               >
                 <Popover.Popup
                   data-slot="project-branch-popover"
-                  aria-label={`${row.displayName} 分支与独立工作目录`}
+                  aria-label={t('popover.branchPopoverAria', { name: row.displayName })}
                   className="prokit-sub-popup popover-glass w-[min(272px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none"
                 >
                   <ProjectBranchPopoverCard
@@ -407,6 +409,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
   mountedTargetPaths = [],
   onClose,
 }) => {
+  const { t } = useAppTranslation('projects');
   const [branchQuery, setBranchQuery] = React.useState('');
   const [newBranchName, setNewBranchName] = React.useState('');
 
@@ -428,9 +431,9 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
         <PopoverSearchRow
           value={branchQuery}
           onChange={setBranchQuery}
-          placeholder={`筛选 ${mount.mountAlias} 分支…`}
-          ariaLabel="筛选分支或路径"
-          clearAriaLabel="清空分支筛选"
+          placeholder={t('popover.filterBranchPlaceholder', { alias: mount.mountAlias })}
+          ariaLabel={t('popover.filterBranchAria')}
+          clearAriaLabel={t('popover.clearBranchFilterAria')}
           trailingSlot={
             <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
               {worktrees.length}
@@ -440,10 +443,10 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
       ) : (
         <PopoverSectionLabel
           title={
-            <span className="inline-flex items-center gap-1">
-              <span className="truncate">{mount.mountAlias} · 分支</span>
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <span className="truncate">{t('popover.branchSectionTitle', { alias: mount.mountAlias })}</span>
               {!loading && worktrees.length > 0 ? (
-                <span className="font-mono text-[10.5px] opacity-80 tabular">
+                <span className="shrink-0 font-mono text-[10.5px] opacity-80 tabular">
                   ({worktrees.length})
                 </span>
               ) : null}
@@ -458,9 +461,9 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                   await onSwitchWorktree(mount, { resetToOrigin: true });
                   onClose?.();
                 }}
-                className="text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
+                className="shrink-0 text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
               >
-                切回主目录
+                {t('popover.resetToMain')}
               </button>
             ) : null
           }
@@ -476,9 +479,9 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
               await onSwitchWorktree(mount, { resetToOrigin: true });
               onClose?.();
             }}
-            className="text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
+            className="shrink-0 text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
           >
-            切回主目录
+            {t('popover.resetToMain')}
           </button>
         </div>
       ) : null}
@@ -488,16 +491,16 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-6 text-[12px] text-muted-foreground">
             <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.8} />
-            <span>读取分支与工作目录…</span>
+            <span>{t('popover.loadingWorktrees')}</span>
           </div>
         ) : worktrees.length === 0 ? (
           <PopoverEmptyState
-            title="暂无其他分支工作目录"
-            description="可在下方直接输入分支名新建。"
+            title={t('popover.emptyWorktreesTitle')}
+            description={t('popover.emptyWorktreesDesc')}
           />
         ) : filteredWorktrees.length === 0 ? (
           <div className="py-5 text-center text-[11.5px] text-muted-foreground">
-            未找到匹配「{branchQuery.trim()}」的分支
+            {t('popover.noMatchingBranch', { query: branchQuery.trim() })}
           </div>
         ) : (
           <div className="space-y-0.5">
@@ -545,7 +548,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                         </span>
                         {isOrigin ? (
                           <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-muted-foreground">
-                            主目录
+                            {t('common.mainDir')}
                           </span>
                         ) : null}
                       </div>
@@ -566,14 +569,14 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                       data-slot="branch-already-mounted-badge"
                       className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
                     >
-                      已并列
+                      {t('popover.alreadyParallel')}
                     </span>
                   ) : onAttachWorktree ? (
                     <button
                       type="button"
                       data-slot="branch-parallel-attach-btn"
                       disabled={busy}
-                      title="与当前目录并列挂载，不替换已有目录"
+                      title={t('popover.attachParallelTitle')}
                       onClick={async () => {
                         await onAttachWorktree(mount, {
                           targetWorktreePath: wt.path,
@@ -584,7 +587,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                       className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-sm border border-border/80 bg-card/85 px-1.5 text-[10.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:opacity-50"
                     >
                       <Plus className="size-2.5" strokeWidth={2} />
-                      <span>并列</span>
+                      <span>{t('popover.attachParallel')}</span>
                     </button>
                   ) : null}
                 </div>
@@ -611,8 +614,8 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
             type="text"
             value={newBranchName}
             onChange={(e) => setNewBranchName(e.target.value)}
-            placeholder="新建分支名，如 feat/ui"
-            aria-label="新建分支名"
+            placeholder={t('popover.newBranchPlaceholder')}
+            aria-label={t('popover.newBranchAria')}
             disabled={busy}
             className="h-6 min-w-0 flex-1 select-text bg-transparent font-mono text-[11px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
           />
@@ -621,7 +624,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
               type="button"
               data-slot="branch-parallel-create-btn"
               disabled={busy || !newBranchName.trim()}
-              title="新建分支目录并与现有目录并列挂载"
+              title={t('popover.createParallelTitle')}
               onClick={async () => {
                 const branch = newBranchName.trim();
                 if (!branch || busy) return;
@@ -637,13 +640,13 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
               )}
             >
               <Plus className="size-3" strokeWidth={1.9} />
-              <span>并列</span>
+              <span>{t('popover.attachParallel')}</span>
             </button>
           ) : null}
           <button
             type="submit"
             disabled={busy || !newBranchName.trim()}
-            title="新建分支目录并切换当前挂载"
+            title={t('popover.createSwitchTitle')}
             className={cn(
               'inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-[11px] font-medium tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
               newBranchName.trim()
@@ -656,7 +659,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
             ) : (
               <>
                 <Plus className="size-3" strokeWidth={1.9} />
-                <span>新建</span>
+                <span>{t('common.create')}</span>
               </>
             )}
           </button>
@@ -707,6 +710,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
   onOpenProjectSettings,
   onClose,
 }) => {
+  const { t } = useAppTranslation('projects');
   const [query, setQuery] = React.useState('');
   const [cursor, setCursor] = React.useState(0);
   const [focusedWorkspace, setFocusedWorkspace] = React.useState<string | null>(null);
@@ -789,8 +793,8 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
     [filteredRows],
   );
   const groups = React.useMemo(
-    () => workspaceRows(workspace?.presets ?? [], selection, trimmedQuery, showAll),
-    [workspace?.presets, selection, trimmedQuery, showAll],
+    () => workspaceRows(workspace?.presets ?? [], selection, trimmedQuery, showAll, t),
+    [workspace?.presets, selection, trimmedQuery, showAll, t],
   );
   const orderedRows = [...linkedRows, ...groups, ...libraryRows];
   const anyBusy = Boolean(busyKey || workspace?.busy);
@@ -812,10 +816,10 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
       await workspace.onAddWorkspace(group.preset);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      if (/待核对/.test(reason)) setActionError('加入结果待核对，请检查已关联的项目。');
-      else if (/ABORTED|NOT_FOUND|^(10|5) /.test(reason)) setActionError('工作区已变更，请重新检查项目。');
-      else if (/FAILED_PRECONDITION|^9 /.test(reason)) setActionError('有项目不可用，本次未加入。请检查工作区。');
-      else setActionError(reason || '请刷新后重试。');
+      if (/\u5f85\u6838\u5bf9/.test(reason)) setActionError(t('popover.errorVerifyResult'));
+      else if (/ABORTED|NOT_FOUND|^(10|5) /.test(reason)) setActionError(t('popover.errorWorkspaceChanged'));
+      else if (/FAILED_PRECONDITION|^9 /.test(reason)) setActionError(t('popover.errorProjectUnavailable'));
+      else setActionError(reason || t('popover.errorRetryRefresh'));
     }
   };
 
@@ -930,9 +934,9 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
         onKeyDown={handleSearchKeyDown}
         clearOnEscape={false}
         focusOnClear
-        placeholder={workspace ? '搜索工作区或项目…' : '搜索项目名称、路径或分支…'}
-        ariaLabel={workspace ? '搜索工作区或项目' : '搜索项目文件夹'}
-        clearAriaLabel="清空搜索"
+        placeholder={workspace ? t('popover.searchWorkspacesOrProjectsPlaceholder') : t('popover.searchProjectsPlaceholder')}
+        ariaLabel={workspace ? t('popover.searchWorkspacesOrProjectsAria') : t('popover.searchProjectsAria')}
+        clearAriaLabel={t('popover.clearSearchAria')}
       />
 
       {/* 异常/告警反馈区（仅存在时柔和展开，无全宽横线） */}
@@ -947,7 +951,9 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
               <div className="min-w-0 flex-1 space-y-1">
                 <div>
-                  {missingMounts.map((m) => m.mountAlias).join('、')} 对应的本地文件夹已不存在。
+                  {t('popover.missingMountNotice', {
+                    names: missingMounts.map((m) => m.mountAlias).join(t('common.listSeparator')),
+                  })}
                 </div>
                 {onOpenProjectSettings ? (
                   <button
@@ -958,7 +964,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                     }}
                     className="font-medium text-primary underline-offset-4 hover:underline cursor-pointer"
                   >
-                    前往项目详情查看
+                    {t('popover.viewProjectDetail')}
                   </button>
                 ) : null}
               </div>
@@ -980,7 +986,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                   className="h-7 px-2 text-[11px]"
                   onClick={onCancelForceConflict}
                 >
-                  等待完成
+                  {t('popover.waitFinish')}
                 </Button>
                 <Button
                   type="button"
@@ -990,7 +996,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                   disabled={anyBusy}
                   onClick={() => void onConfirmForceConflict?.()}
                 >
-                  强制执行
+                  {t('popover.forceAction')}
                 </Button>
               </div>
             </div>
@@ -1001,7 +1007,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
               role="alert"
               className="rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11.5px] text-destructive"
             >
-              <ErrorMessage error={errorText} action="更新项目失败" />
+              <ErrorMessage error={errorText} action={t('popover.updateProjectFailed')} />
             </div>
           ) : null}
         </div>
@@ -1010,10 +1016,10 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
       {workspace ? (
         <div className="mt-1 flex items-center justify-between gap-2 px-2 py-0.5 text-[11px] text-muted-foreground">
           {workspace.loading ? (
-            <span role="status">正在读取项目与工作区…</span>
+            <span role="status" className="truncate">{t('popover.loadingProjectsAndWorkspaces')}</span>
           ) : workspaceError ? (
             <div role="alert" className="flex min-w-0 items-center gap-2">
-              <ErrorMessage error={workspaceError} action="更新工作区失败" />
+              <ErrorMessage error={workspaceError} action={t('popover.updateWorkspaceFailed')} />
               <button
                 type="button"
                 className="shrink-0 cursor-pointer text-primary hover:underline"
@@ -1022,7 +1028,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                   workspace.refresh();
                 }}
               >
-                刷新重试
+                {t('popover.refreshRetry')}
               </button>
             </div>
           ) : null}
@@ -1031,7 +1037,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
             className="ml-auto shrink-0 cursor-pointer rounded-sm px-1 py-0.5 hover:bg-accent hover:text-foreground"
             onClick={manage}
           >
-            管理工作区
+            {t('popover.manageWorkspaces')}
           </button>
         </div>
       ) : null}
@@ -1040,12 +1046,14 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
       <div ref={listRef} className="mt-1.5 max-h-[300px] space-y-2.5 overflow-y-auto">
         {allRows.length === 0 && !groups.length && !workspace?.loading && !workspace?.error ? (
           <PopoverEmptyState
-            title="尚未添加项目文件夹"
-            description="可直接开始对话，或点击下方「添加本地文件夹」将代码仓库加入项目库。"
+            title={t('popover.emptyLibraryTitle')}
+            description={t('popover.emptyLibraryDesc')}
           />
         ) : orderedRows.length === 0 ? workspace?.loading || workspace?.error ? null : (
           <div className="py-5 text-center text-[11.5px] text-muted-foreground">
-            未找到匹配「{query.trim()}」的{workspace ? '工作区或项目' : '项目文件夹'}
+            {workspace
+              ? t('popover.noMatchWorkspacesOrProjects', { query: query.trim() })
+              : t('popover.noMatchProjectFolders', { query: query.trim() })}
           </div>
         ) : (
           <>
@@ -1054,7 +1062,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                 <PopoverSectionLabel
                   title={
                     <span>
-                      已关联 <span className="font-mono tabular">({linkedRows.length})</span>
+                      {t('popover.linkedSection')} <span className="font-mono tabular">({linkedRows.length})</span>
                     </span>
                   }
                   trailing={
@@ -1066,9 +1074,9 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                           onCloseWorktree?.();
                           void onClearAll();
                         }}
-                        className="text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
+                        className="shrink-0 text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
                       >
-                        取消全部关联
+                        {t('popover.clearAllLinks')}
                       </button>
                     ) : null
                   }
@@ -1082,15 +1090,15 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
             {groups.length > 0 ? (
               <div className="space-y-0.5" data-slot="workspace-group">
                 <PopoverSectionLabel
-                  title="虚拟工作区"
+                  title={t('common.workspaces')}
                   trailing={
                     !trimmedQuery && workspace && workspace.presets.length > 5 ? (
                       <button
                         type="button"
-                        className="cursor-pointer font-normal text-primary hover:underline"
+                        className="shrink-0 cursor-pointer font-normal text-primary hover:underline"
                         onClick={() => setShowAll(!showAll)}
                       >
-                        {showAll ? '收起' : '查看全部'}
+                        {showAll ? t('popover.collapseList') : t('popover.viewAllList')}
                       </button>
                     ) : null
                   }
@@ -1113,7 +1121,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                 <PopoverSectionLabel
                   title={
                     <span>
-                      项目库 <span className="font-mono tabular">({libraryRows.length})</span>
+                      {t('library.title')} <span className="font-mono tabular">({libraryRows.length})</span>
                     </span>
                   }
                 />
@@ -1139,7 +1147,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
             }}
             icon={<FolderPlus className="size-3.5 text-primary" strokeWidth={1.75} />}
           >
-            添加本地文件夹…
+            {t('popover.addLocalFolder')}
           </PopoverActionRow>
           <button
             type="button"
@@ -1150,7 +1158,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
             }}
             className="shrink-0 rounded-md px-2 py-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
           >
-            管理项目库
+            {t('popover.manageLibrary')}
           </button>
         </div>
       ) : null}

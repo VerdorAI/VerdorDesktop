@@ -16,6 +16,7 @@ import {
   useHoverCardOverlayBridge,
 } from '@/components/ui/OverlayPortalHoverSurface';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -62,6 +63,7 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
   counts,
   children,
 }) => {
+  const { t } = useAppTranslation('nav');
   const [open, setOpen] = React.useState(false);
   const wasOpenRef = React.useRef(false);
   const triggerNodeRef = React.useRef<HTMLSpanElement | null>(null);
@@ -141,8 +143,8 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
       return [
         {
           key: 'unread',
-          label: '已完成待查看',
-          description: '后台已产出新回复，查阅或标为已读后归档',
+          label: t('sidebar.statusLegend.unreadLabel'),
+          description: t('sidebar.statusLegend.unreadDesc'),
           barClassName: 'bg-[var(--verdor-lapis)]',
           count: counts.unread,
         },
@@ -152,8 +154,8 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
       return [
         {
           key: 'running',
-          label: '进行中',
-          description: '智能体正在执行当前回合任务，无需立即介入',
+          label: t('sidebar.statusLegend.runningLabel'),
+          description: t('sidebar.statusLegend.runningDesc'),
           barClassName: 'bg-primary verdor-spine-running',
           count: counts.running,
         },
@@ -162,20 +164,20 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
     return [
       {
         key: 'approval',
-        label: '待审批 / 待决策',
-        description: '存在需要你审批授权或回答选择后才能继续的操作',
+        label: t('sidebar.statusLegend.approvalLabel'),
+        description: t('sidebar.statusLegend.approvalDesc'),
         barClassName: 'bg-[var(--verdor-amber)]',
         count: counts.approval,
       },
       {
         key: 'failed',
-        label: '已失败',
-        description: '上一轮执行出现异常并已停止，需要排查或重试',
+        label: t('sidebar.statusLegend.failedLabel'),
+        description: t('sidebar.statusLegend.failedDesc'),
         barClassName: 'bg-destructive',
         count: counts.failed,
       },
     ];
-  }, [counts.approval, counts.failed, counts.running, counts.unread, scope]);
+  }, [counts.approval, counts.failed, counts.running, counts.unread, scope, t]);
 
   const popupMotionClass =
     resolvedMotionMode === 'full'
@@ -223,12 +225,14 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
             <div className="mb-2.5 flex items-center justify-between">
               <span className="text-[12px] font-semibold text-foreground">
                 {scope === 'unread'
-                  ? '待查看状态说明'
+                  ? t('sidebar.statusLegend.titleUnread')
                   : scope === 'running'
-                    ? '进行中状态说明'
-                    : '需处理状态说明'}
+                    ? t('sidebar.statusLegend.titleRunning')
+                    : t('sidebar.statusLegend.titleAttention')}
               </span>
-              <span className="text-[10.5px] text-muted-foreground">按优先级排列</span>
+              <span className="text-[10.5px] text-muted-foreground">
+                {t('sidebar.statusLegend.sortedByPriority')}
+              </span>
             </div>
 
             <div className="space-y-2">

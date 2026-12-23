@@ -246,7 +246,13 @@ export function hydrateSessionSnapshot(
   // 确保失败/未送达轮次在刷新或切回会话后仍保留 failed 状态与错误说明，不被静默抹平为 completed（BUG 0159）。
   const settledMetaByTurnId = new Map<
     string,
-    { status: TimelineTurn['status']; errorMessage?: string; settledUnixMs?: number }
+    {
+      status: TimelineTurn['status'];
+      errorMessage?: string;
+      errorReason?: string;
+      errorMetadata?: Readonly<Record<string, string>>;
+      settledUnixMs?: number;
+    }
   >();
   if (snapshot.recentEvents && snapshot.recentEvents.length > 0) {
     const orderedSettlements = [...snapshot.recentEvents]
@@ -263,10 +269,17 @@ export function hydrateSessionSnapshot(
               ? 'running'
               : 'completed';
       const errMsg = ev.errorMessage?.trim();
+      const errReason = ev.errorReason?.trim();
+      const errMeta =
+        ev.errorMetadata && Object.keys(ev.errorMetadata).length > 0
+          ? { ...ev.errorMetadata }
+          : undefined;
       const ts = Number(frame.timestampUnixMs) || undefined;
       settledMetaByTurnId.set(frame.turnId, {
         status: mappedStatus,
         ...(mappedStatus === 'failed' && errMsg ? { errorMessage: errMsg } : {}),
+        ...(mappedStatus === 'failed' && errReason ? { errorReason: errReason } : {}),
+        ...(mappedStatus === 'failed' && errMeta ? { errorMetadata: errMeta } : {}),
         ...(ts ? { settledUnixMs: ts } : {}),
       });
     }
@@ -308,11 +321,15 @@ export function hydrateSessionSnapshot(
         resolvedStatus === 'aborted' || resolvedStatus === 'failed' ? resolvedStatus : 'completed';
       const settledItems = settleRunningItemsForTerminalTurn(turn.items, terminalStatus);
       const resolvedErrorMessage = settledMeta?.errorMessage ?? turn.errorMessage;
+      const resolvedErrorReason = settledMeta?.errorReason ?? turn.errorReason;
+      const resolvedErrorMetadata = settledMeta?.errorMetadata ?? turn.errorMetadata;
       const resolvedSettledUnixMs = settledMeta?.settledUnixMs ?? turn.settledUnixMs;
       committedTurns.push(
         settledItems === turn.items &&
           resolvedStatus === turn.status &&
           resolvedErrorMessage === turn.errorMessage &&
+          resolvedErrorReason === turn.errorReason &&
+          resolvedErrorMetadata === turn.errorMetadata &&
           resolvedSettledUnixMs === turn.settledUnixMs
           ? turn
           : {
@@ -320,6 +337,8 @@ export function hydrateSessionSnapshot(
               status: resolvedStatus,
               items: settledItems,
               ...(resolvedErrorMessage ? { errorMessage: resolvedErrorMessage } : {}),
+              ...(resolvedErrorReason ? { errorReason: resolvedErrorReason } : {}),
+              ...(resolvedErrorMetadata ? { errorMetadata: resolvedErrorMetadata } : {}),
               ...(resolvedSettledUnixMs !== undefined ? { settledUnixMs: resolvedSettledUnixMs } : {}),
             },
       );

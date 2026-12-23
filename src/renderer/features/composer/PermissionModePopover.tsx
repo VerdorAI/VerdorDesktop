@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { getActiveRendererLocale } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import {
@@ -51,50 +53,60 @@ export interface PermissionModePopoverProps {
   className?: string;
 }
 
-function formatCompactPermissionLabel(value?: string, label?: string): string {
+function formatCompactPermissionLabel(
+  t: (key: string) => string,
+  value?: string,
+  label?: string,
+): string {
   switch (classifyPermissionTone(value, label)) {
     case 'yolo':
-      return '完全权限';
+      return t('permission.compactYolo');
     case 'auto':
-      return '自动编辑';
+      return t('permission.compactAuto');
     case 'plan':
-      return '仅规划';
+      return t('permission.compactPlan');
     default:
-      return '按需';
+      return t('permission.compactDefault');
   }
 }
 
 const ASCII_ONLY_TEXT_RE = /^[\x20-\x7e]+$/;
 const YOLO_LABEL_TOKEN_RE = /\(yolo\)|（yolo）|\byolo\b/i;
 
-function localizePermissionLabel(value?: string, label?: string): string {
+function localizePermissionLabel(
+  t: (key: string) => string,
+  value?: string,
+  label?: string,
+): string {
   const raw = (label ?? '').trim();
   const normalized = (value ?? '').trim().toLowerCase();
   const rawLower = raw.toLowerCase();
   if (isYoloPermissionModeValue(value) || YOLO_LABEL_TOKEN_RE.test(raw)) {
-    return '完全权限';
+    return t('permission.labelYolo');
   }
-  if (raw && !ASCII_ONLY_TEXT_RE.test(raw)) {
+  const isZh = getActiveRendererLocale().startsWith('zh');
+  if (isZh && raw && !ASCII_ONLY_TEXT_RE.test(raw)) {
     return raw;
   }
-  if (normalized === 'default' || rawLower === 'default') return '默认询问';
+  if (normalized === 'default' || rawLower === 'default') return t('permission.labelDefault');
   if (
     normalized === 'acceptedits' ||
     normalized === 'accept-edits' ||
     normalized === 'accept_edits' ||
     rawLower === 'accept edits'
   ) {
-    return '自动批准编辑';
+    return t('permission.labelAcceptEdits');
   }
-  if (normalized === 'auto' || rawLower === 'auto') return '安全自动执行';
-  if (normalized === 'plan' || rawLower === 'plan') return '仅规划不修改';
-  if (classifyPermissionTone(value, label) === 'yolo') return '完全权限';
-  return raw || value || '按需确认';
+  if (normalized === 'auto' || rawLower === 'auto') return t('permission.labelAuto');
+  if (normalized === 'plan' || rawLower === 'plan') return t('permission.labelPlan');
+  if (classifyPermissionTone(value, label) === 'yolo') return t('permission.labelYolo');
+  return raw || value || t('permission.labelFallback');
 }
 
 function localizePermissionHint(value?: string, label?: string, meta?: string): string | null {
   const rawMeta = (meta ?? '').trim();
-  if (rawMeta && !ASCII_ONLY_TEXT_RE.test(rawMeta)) {
+  const isZh = getActiveRendererLocale().startsWith('zh');
+  if (isZh && rawMeta && !ASCII_ONLY_TEXT_RE.test(rawMeta)) {
     return rawMeta;
   }
   return describePermissionMode(value, label) ?? (rawMeta || null);
@@ -160,6 +172,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
   variant = 'popover',
   className,
 }) => {
+  const { t, locale } = useAppTranslation('composer');
   const [open, setOpen] = React.useState(false);
   const [switching, setSwitching] = React.useState(false);
   const [pendingValue, setPendingValue] = React.useState<string | null>(null);
@@ -200,12 +213,13 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
 
   const modeOpt = React.useMemo(
     () => resolvePermissionModeOption(configOptions),
-    [configOptions],
+    [configOptions, locale],
   );
   const choices = modeOpt.choices ?? [];
   const effectiveValue = pendingValue ?? modeOpt.currentValue;
   const activeChoice = choices.find((c) => c.value === effectiveValue);
   const activeLabel = localizePermissionLabel(
+    t,
     activeChoice?.value ?? effectiveValue,
     activeChoice?.label,
   );
@@ -255,7 +269,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
           ) {
             return;
           }
-          const msg = err instanceof Error ? err.message : '切换执行权限失败';
+          const msg = err instanceof Error ? err.message : t('permission.switchFailed');
           setErrorText(msg);
           useUiStore.getState().pushToast(msg, 'error');
         })
@@ -270,7 +284,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
           }
         });
     },
-    [disabled, effectiveValue, modeOpt.id, onChangeOption, providerId, switching],
+    [disabled, effectiveValue, modeOpt.id, onChangeOption, providerId, switching, t],
   );
 
   if (choices.length === 0) {
@@ -283,7 +297,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
         role="radiogroup"
         tone="bordered"
         size="xs"
-        ariaLabel="执行权限模式"
+        ariaLabel={t('permission.segmentedAriaLabel')}
         dataSlot="composer-permission-segmented"
         value={effectiveValue}
         disabled={disabled}
@@ -303,16 +317,16 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
         activeTextClassName="font-semibold text-foreground"
         options={choices.map((choice) => {
           const selected = effectiveValue === choice.value;
-          const hint = choice.meta || describePermissionMode(choice.value, choice.label);
-          const shortLabel = formatCompactPermissionLabel(choice.value, choice.label);
+          const hint = localizePermissionHint(choice.value, choice.label, choice.meta);
+          const shortLabel = formatCompactPermissionLabel(t, choice.value, choice.label);
           return {
             value: choice.value,
             dataSlot: 'permission-mode-btn',
             dataAttributes: { 'data-mode-value': choice.value },
             title:
               showSpinner && selected
-                ? `正在后台切换为「${shortLabel}」…`
-                : hint ?? localizePermissionLabel(choice.value, choice.label),
+                ? t('permission.switchingTitle', { label: shortLabel })
+                : hint ?? localizePermissionLabel(t, choice.value, choice.label),
             label: (
               <>
                 {showSpinner && selected ? (
@@ -336,11 +350,11 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
         data-permission-mode={effectiveValue || 'default'}
         data-permission-tone={activeTone}
         data-switching={showSpinner ? 'true' : 'false'}
-        aria-label={`执行权限：${activeLabel}`}
+        aria-label={t('permission.triggerAriaLabel', { label: activeLabel })}
         title={
           showSpinner
-            ? `正在后台切换为「${activeLabel}」…`
-            : activeHint ?? `执行权限：${activeLabel}`
+            ? t('permission.switchingTitle', { label: activeLabel })
+            : activeHint ?? t('permission.triggerAriaLabel', { label: activeLabel })
         }
         className={cn(
           'inline-flex h-7 max-w-[148px] items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-[11.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
@@ -379,7 +393,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
             className="composer-baseui-popup popover-glass w-[min(292px,calc(100vw-24px))] rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none"
           >
             <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-              执行权限
+              {t('permission.popoverTitle')}
             </div>
 
             {errorText ? (
@@ -387,15 +401,15 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
                 role="alert"
                 className="mx-1 mb-1 rounded-lg bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive"
               >
-                <ErrorMessage error={errorText} action="切换执行权限失败" />
+                <ErrorMessage error={errorText} action={t('permission.switchFailed')} />
               </div>
             ) : null}
 
-            <div role="radiogroup" aria-label="执行权限模式" className="space-y-0.5">
+            <div role="radiogroup" aria-label={t('permission.modeRadioGroupAriaLabel')} className="space-y-0.5">
               {choices.map((choice) => {
                 const selected = effectiveValue === choice.value;
                 const choiceTone = classifyPermissionTone(choice.value, choice.label);
-                const displayLabel = localizePermissionLabel(choice.value, choice.label);
+                const displayLabel = localizePermissionLabel(t, choice.value, choice.label);
                 const hint = localizePermissionHint(choice.value, choice.label, choice.meta);
                 return (
                   <button

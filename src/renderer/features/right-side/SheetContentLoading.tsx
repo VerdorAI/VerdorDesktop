@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
@@ -38,13 +39,13 @@ export interface SheetContentLoadingProps {
 // 私有静态骨架结构配置
 // ==============================
 
-const DEFAULT_LABELS: Readonly<Record<SheetLoadingVariant, string>> = {
-  code: '正在读取文件…',
-  document: '正在准备文档…',
-  diff: '正在读取差异…',
-  browser: '正在准备页面…',
-  plugin: '正在准备内容…',
-  timeline: '正在加载对话内容…',
+const DEFAULT_LABEL_KEYS: Readonly<Record<SheetLoadingVariant, string>> = {
+  code: 'loading.code',
+  document: 'loading.document',
+  diff: 'loading.diff',
+  browser: 'loading.browser',
+  plugin: 'loading.plugin',
+  timeline: 'loading.timeline',
 };
 
 const CODE_BAR_WIDTHS = ['w-2/5', 'w-4/5', 'w-3/5', 'w-11/12', 'w-1/2', 'w-3/4', 'w-2/3'] as const;
@@ -74,11 +75,12 @@ export const SheetContentLoading: React.FC<SheetContentLoadingProps> = ({
   dataSlot = 'right-sheet-loading',
   className,
 }) => {
+  const { t } = useAppTranslation('rightSide');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const animate = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible) === 'full';
   const pulse = animate ? 'animate-pulse' : undefined;
-  const displayLabel = label ?? DEFAULT_LABELS[variant];
+  const displayLabel = label ?? t(DEFAULT_LABEL_KEYS[variant]);
 
   return (
     <div

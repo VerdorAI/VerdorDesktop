@@ -34,6 +34,9 @@ import {
 import {
   consumeDraft,
   readDraft,
+  releaseDraftFilesPreviewUrls,
+  restoreDraftIfEmpty,
+  sessionDraftKey,
   updateDraft,
   useComposerDraft,
   type ComposerDraft,
@@ -44,6 +47,7 @@ import {
   restoreDraftProvider,
 } from '@/features/composer/providerCatalog';
 import { AcpAuthDialog } from '@/features/settings';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
@@ -104,13 +108,13 @@ function extractSafeAuthUrl(rawText: string | undefined): string | undefined {
   return msg.match(HTTP_URL_REGEX)?.[0];
 }
 
-function sanitizeAuthGuideReason(rawText: string | undefined): string {
+function sanitizeAuthGuideReason(rawText: string | undefined, fallback: string): string {
   const cleaned = sanitizeBootstrapCopyText(rawText)
     .replace(HTTP_URL_REGEX, '')
     .replace(/\s+/g, ' ')
-    .replace(/^[：:，,。\s]+|[：:，,\s]+$/g, '')
+    .replace(/^[\uFF1A:\uFF0C,\u3002\s]+|[\uFF1A:\uFF0C,\s]+$/g, '')
     .trim();
-  return cleaned || '当前智能体凭证未就绪或已过期';
+  return cleaned || fallback;
 }
 
 // ==============================
@@ -129,6 +133,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
   onSessionCreated,
   onOpenChangesTab,
 }) => {
+  const { t } = useAppTranslation('projects');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
@@ -299,7 +304,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
             setAuthGuide({
               providerId: authEv.providerId || frozen.payload.providerId || selectedProviderId,
               providerName: authEv.providerName || frozen.providerName,
-              reason: sanitizeAuthGuideReason(authEv.reason),
+              reason: sanitizeAuthGuideReason(authEv.reason, t('inlineChat.authReasonFallback')),
               authUrl: authEv.authUrl || extractSafeAuthUrl(authEv.reason),
               authMethods: authEv.authMethods ?? [],
             });
@@ -313,12 +318,12 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
               setAuthGuide({
                 providerId: frozen.payload.providerId || selectedProviderId,
                 providerName: frozen.providerName,
-                reason: sanitizeAuthGuideReason(err.message),
+                reason: sanitizeAuthGuideReason(err.message, t('inlineChat.authReasonFallback')),
                 authUrl: extractSafeAuthUrl(err.message),
               });
               return;
             }
-            setError(sanitizeBootstrapCopyText(presentError(err).message) || '发送消息失败');
+            setError(sanitizeBootstrapCopyText(presentError(err).message) || t('inlineChat.sendFailed'));
             setFrozenTurn(null);
           },
           onReady: (created: SessionSummary__Output) => {
@@ -332,18 +337,20 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
                   : `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
               try {
+                // 先登记乐观首轮再水合会话，切入直聊后首帧立刻展示用户消息与心跳状态。
+                useSessionStore.getState().recordOptimisticUserTurn({
+                  sessionId: created.sessionId,
+                  clientCmdId,
+                  prompt: frozen.firstMessage,
+                  mentions: frozen.payload.mentions,
+                  attachments: frozen.payload.attachments,
+                });
+
                 await finalizeCreatedSession(created, frozen.workspaceRoot, frozen.firstMessage);
                 if (activeTokenRef.current !== token) {
-                  void cleanupUnstartedSession(created.sessionId);
-                  return;
-                }
-
-                await applyDraftSkillSelection(
-                  created.sessionId,
-                  frozen.payload.selectedSkillNames,
-                  frozen.payload.availableSkillNames,
-                );
-                if (activeTokenRef.current !== token) {
+                  useSessionStore
+                    .getState()
+                    .rollbackOptimisticUserTurn(created.sessionId, clientCmdId);
                   void cleanupUnstartedSession(created.sessionId);
                   return;
                 }
@@ -360,45 +367,101 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
                   });
                 }
 
-                const ack = await sendCommand({
-                  sessionId: created.sessionId,
-                  clientCmdId,
-                  submitTurn: {
-                    prompt: frozen.payload.prompt,
-                    mentions: [...frozen.payload.mentions],
-                    ...(frozen.payload.attachments && frozen.payload.attachments.length > 0
-                      ? { attachments: [...frozen.payload.attachments] }
-                      : {}),
-                    ...frozen.model,
-                  },
-                });
-                if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
-                  throw new Error(ack.message || '消息发送失败');
-                }
-                const confirmedTurnId = ack?.turnId?.trim() ?? '';
-                if (confirmedTurnId) {
-                  useSessionStore.getState().recordOptimisticUserTurn({
-                    sessionId: created.sessionId,
-                    turnId: confirmedTurnId,
-                    clientCmdId,
-                    prompt: frozen.firstMessage,
-                    mentions: frozen.payload.mentions,
-                  });
-                }
-
-                consumeDraft(draftKey, frozen.draft);
+                const capturedDraftKey = draftKey;
+                const capturedFrozenDraft = frozen.draft;
+                const createdSessionDraftKey = sessionDraftKey(nodeKey, created.sessionId);
+                consumeDraft(capturedDraftKey, capturedFrozenDraft, { keepPreviewUrls: true });
                 setSyncVersion((v) => v + 1);
                 setSubmitting(false);
                 setFrozenTurn(null);
                 settleSubmitOutcome('sent');
                 onSessionCreated(created.sessionId);
+
+                const submitTurnPayload = {
+                  prompt: frozen.payload.prompt,
+                  mentions: [...frozen.payload.mentions],
+                  ...(frozen.payload.attachments && frozen.payload.attachments.length > 0
+                    ? { attachments: [...frozen.payload.attachments] }
+                    : {}),
+                  ...frozen.model,
+                };
+
+                void (async () => {
+                  try {
+                    await applyDraftSkillSelection(
+                      created.sessionId,
+                      frozen.payload.selectedSkillNames,
+                      frozen.payload.availableSkillNames,
+                    );
+                    let confirmedTurnId = '';
+                    try {
+                      const ack = await sendCommand({
+                        sessionId: created.sessionId,
+                        clientCmdId,
+                        submitTurn: submitTurnPayload,
+                      });
+                      if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+                        throw new Error(ack.message || t('inlineChat.sendRejected'));
+                      }
+                      confirmedTurnId = ack?.turnId?.trim() ?? '';
+                    } catch (sendErr) {
+                      const reconciled = await useSessionStore
+                        .getState()
+                        .getCommandResult(created.sessionId, clientCmdId)
+                        .catch(() => null);
+                      const reconciledPersistedTurn = Boolean(
+                        reconciled?.found &&
+                          (reconciled.turnId?.trim() || (reconciled.seq && reconciled.seq !== '0')),
+                      );
+                      const confirmedViaReconcile = Boolean(
+                        reconciled?.found &&
+                          reconciled.operationState !== 'COMMAND_OPERATION_STATE_REJECTED' &&
+                          (reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED' ||
+                            reconciledPersistedTurn),
+                      );
+                      if (!confirmedViaReconcile) {
+                        throw sendErr;
+                      }
+                      confirmedTurnId = reconciled?.turnId?.trim() ?? '';
+                    }
+                    if (confirmedTurnId) {
+                      useSessionStore.getState().recordOptimisticUserTurn({
+                        sessionId: created.sessionId,
+                        turnId: confirmedTurnId,
+                        clientCmdId,
+                        prompt: frozen.firstMessage,
+                        mentions: frozen.payload.mentions,
+                        attachments: frozen.payload.attachments,
+                      });
+                    }
+                    releaseDraftFilesPreviewUrls(capturedDraftKey, capturedFrozenDraft.files);
+                    releaseDraftFilesPreviewUrls(createdSessionDraftKey, capturedFrozenDraft.files);
+                  } catch (sendErr) {
+                    useSessionStore
+                      .getState()
+                      .rollbackOptimisticUserTurn(created.sessionId, clientCmdId);
+                    restoreDraftIfEmpty(createdSessionDraftKey, {
+                      markup: capturedFrozenDraft.markup,
+                      files: capturedFrozenDraft.files,
+                    });
+                    useUiStore
+                      .getState()
+                      .pushToast(
+                        sanitizeBootstrapCopyText(presentError(sendErr).message) || t('inlineChat.sendFailed'),
+                        'error',
+                      );
+                  }
+                })();
               } catch (sendErr) {
                 if (activeTokenRef.current !== token) return;
+                useSessionStore
+                  .getState()
+                  .rollbackOptimisticUserTurn(created.sessionId, clientCmdId);
                 void cleanupUnstartedSession(created.sessionId);
                 setSubmitting(false);
                 settleSubmitOutcome('failed');
                 setError(
-                  sanitizeBootstrapCopyText(presentError(sendErr).message) || '发送消息失败',
+                  sanitizeBootstrapCopyText(presentError(sendErr).message) || t('inlineChat.sendFailed'),
                 );
               }
             })();
@@ -418,6 +481,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
       selectedProviderId,
       sendCommand,
       settleSubmitOutcome,
+      t,
       workspace.workspaceId,
     ],
   );
@@ -435,7 +499,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
           p.providerId.toLowerCase() === (payload.providerId || selectedProviderId).toLowerCase(),
       );
       const titlePreview =
-        trimmedPrompt.length > 24 ? `${trimmedPrompt.slice(0, 24)}…` : trimmedPrompt || '新对话';
+        trimmedPrompt.length > 24 ? `${trimmedPrompt.slice(0, 24)}…` : trimmedPrompt || t('inlineChat.newChatTitle');
       const frozen: FrozenInlineTurn = {
         draft: readDraft(draftKey),
         payload,
@@ -447,7 +511,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
         workspaceRoot: primaryWorkspaceRoot,
         repoIds: [...scopedRepoIds],
         title: titlePreview,
-        providerName: matchedProvider?.displayName || '当前智能体',
+        providerName: matchedProvider?.displayName || t('inlineChat.currentAgentFallback'),
       };
       setFrozenTurn(frozen);
 
@@ -464,6 +528,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
       scopedRepoIds,
       selectedProviderId,
       submitting,
+      t,
     ],
   );
 
@@ -483,12 +548,12 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
     () =>
       repos.length > 0
         ? [
-            '汇总各项目的未提交改动',
-            '检查关联项目与文档是否对齐',
-            '拆解下一步联调任务',
+            t('inlineChat.quickPromptDiff'),
+            t('inlineChat.quickPromptAlign'),
+            t('inlineChat.quickPromptTasks'),
           ]
-        : ['规划这个工作区要包含哪些项目', '起草一份协作清单'],
-    [repos.length],
+        : [t('inlineChat.quickPromptPlan'), t('inlineChat.quickPromptChecklist')],
+    [repos.length, t],
   );
 
   const activeSessionMountCount = React.useMemo(() => {
@@ -498,11 +563,11 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
 
   const headerProjectLabel = sessionId
     ? activeSessionMountCount > 0
-      ? `已带入 ${activeSessionMountCount} 个项目`
-      : '未带入项目'
+      ? t('inlineChat.includedCount', { count: activeSessionMountCount })
+      : t('inlineChat.includedNone')
     : scopedRepos.length > 0
-      ? `已带入 ${scopedRepos.length} 个项目`
-      : '未带入项目';
+      ? t('inlineChat.includedCount', { count: scopedRepos.length })
+      : t('inlineChat.includedNone');
 
   const authTopDock = authGuide ? (
     <AuthGuideCard
@@ -525,7 +590,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
   return (
     <section
       data-slot="workspace-inline-chat-pane"
-      aria-label={activeSessionSummary?.title || '工作区直聊'}
+      aria-label={activeSessionSummary?.title || t('inlineChat.paneAriaFallback')}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
       {/* 子栏：返回 + 标题 + 已带入项目数（严禁任何 RightSide / 看板开关） */}
@@ -541,10 +606,10 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
             className="-ml-1.5 inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[12.5px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
           >
             <ChevronLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            <span>返回</span>
+            <span>{t('inlineChat.back')}</span>
           </button>
           <span className="truncate text-[14.5px] font-medium text-foreground">
-            {sessionId ? activeSessionSummary?.title || '对话' : '新对话'}
+            {sessionId ? activeSessionSummary?.title || t('common.chatFallback') : t('inlineChat.newChatTitle')}
           </span>
         </div>
 
@@ -574,14 +639,14 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
                 <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
                 <span>
                   {workspace.name}
-                  {scopedRepos.length > 0 ? ` · ${scopedRepos.length} 个项目` : ''}
+                  {scopedRepos.length > 0 ? ` · ${t('common.projectCount', { count: scopedRepos.length })}` : ''}
                 </span>
               </div>
               <h2 className="font-serif text-[28px] font-medium leading-snug tracking-[0.015em] text-foreground">
-                今天在这个工作区聊点什么？
+                {t('inlineChat.greeting')}
               </h2>
               <p className="mt-1.5 text-[13.5px] text-muted-foreground">
-                选择要带入的项目后直接开始对话。
+                {t('inlineChat.greetingSubtitle')}
               </p>
             </div>
 
@@ -605,7 +670,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
               submitting={submitting}
               showContextStrip={false}
               autoFocus
-              placeholder="有什么可以帮你？输入 @ 引用文件，/ 使用指令…"
+              placeholder={t('inlineChat.composerPlaceholder')}
               onOpenProjectSettings={() => openProjectsHub({ view: 'library' })}
               onOpenSettings={() => openSettingsModal('agents')}
               className="w-full"
@@ -626,7 +691,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
                 data-slot="workspace-chat-scope-strip"
                 className="flex flex-wrap items-center gap-1.5 px-1 pt-0.5"
               >
-                <span className="mr-1 text-[11.5px] text-muted-foreground">本次带入</span>
+                <span className="mr-1 text-[11.5px] text-muted-foreground">{t('inlineChat.scopeLabel')}</span>
                 {repos.map((repo) => {
                   const checked = scopedRepoIds.includes(repo.repoId);
                   return (

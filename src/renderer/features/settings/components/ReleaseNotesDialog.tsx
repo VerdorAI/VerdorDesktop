@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useSettingsInnerEscape } from '../SettingsModal';
 
 // ==============================
@@ -65,6 +66,7 @@ export const ReleaseNotesDialog: React.FC<ReleaseNotesDialogProps> = ({
   subtitle,
   primaryAction,
 }) => {
+  const { t } = useAppTranslation('settings');
   const handleClose = React.useCallback(() => {
     onOpenChange(false);
   }, [onOpenChange]);
@@ -124,7 +126,7 @@ export const ReleaseNotesDialog: React.FC<ReleaseNotesDialogProps> = ({
             </DialogDescription>
           ) : (
             <DialogDescription className="sr-only">
-              查看当前新版本的更新内容与改进说明
+              {t('components.releaseNotes.srDescription')}
             </DialogDescription>
           )}
         </DialogHeader>
@@ -152,7 +154,7 @@ export const ReleaseNotesDialog: React.FC<ReleaseNotesDialogProps> = ({
                 className="h-7 gap-1.5 px-2 text-[12px] text-muted-foreground hover:text-foreground"
               >
                 <ExternalLink className="size-3.5" strokeWidth={1.75} />
-                <span>在浏览器中查看</span>
+                <span>{t('components.releaseNotes.viewInBrowser')}</span>
               </Button>
             ) : null}
           </div>
@@ -165,7 +167,7 @@ export const ReleaseNotesDialog: React.FC<ReleaseNotesDialogProps> = ({
               onClick={handleClose}
               className="h-7 px-3 text-[12px]"
             >
-              关闭
+              {t('components.releaseNotes.close')}
             </Button>
             {primaryAction}
           </div>

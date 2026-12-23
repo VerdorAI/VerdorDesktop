@@ -9,6 +9,7 @@
  */
 
 import * as React from 'react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -58,6 +59,7 @@ export function InlineReviewCommentEditor({
   compact = false,
   className,
 }: InlineReviewCommentEditorProps) {
+  const { t } = useAppTranslation('common');
   const [draft, setDraft] = React.useState(initialValue);
   const [emptyError, setEmptyError] = React.useState(false);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
@@ -112,7 +114,7 @@ export function InlineReviewCommentEditor({
       <textarea
         ref={textareaRef}
         data-slot="inline-review-comment-textarea"
-        aria-label="编辑审阅批注"
+        aria-label={t('ui.reviewEditor.ariaLabel')}
         rows={compact ? 2 : 3}
         value={draft}
         onChange={(event) => {
@@ -122,7 +124,7 @@ export function InlineReviewCommentEditor({
           }
         }}
         onKeyDown={handleKeyDown}
-        placeholder="输入审阅批注内容…（⌘/Ctrl + Enter 保存）"
+        placeholder={t('ui.reviewEditor.placeholder')}
         className={cn(
           'w-full resize-y rounded-md border bg-background px-2 py-1.5 text-[12px] leading-relaxed text-foreground outline-none select-text',
           emptyError ? 'border-destructive focus:border-destructive' : 'border-border focus:border-review',
@@ -135,7 +137,7 @@ export function InlineReviewCommentEditor({
           data-slot="review-comment-empty-error"
           className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-destructive"
         >
-          <span>批注内容不能为空，可继续修改或直接移除</span>
+          <span>{t('ui.reviewEditor.emptyError')}</span>
           {onRemove ? (
             <button
               type="button"
@@ -143,7 +145,7 @@ export function InlineReviewCommentEditor({
               onClick={onRemove}
               className="rounded px-1.5 py-0.5 font-medium text-destructive tx-fast cursor-pointer hover:bg-destructive/10"
             >
-              移除此批注
+              {t('ui.reviewEditor.removeThis')}
             </button>
           ) : null}
         </div>
@@ -156,7 +158,7 @@ export function InlineReviewCommentEditor({
           onClick={onCancel}
           className="h-6 rounded-md px-2 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
         >
-          取消
+          {t('actions.cancel')}
         </button>
         <button
           type="button"
@@ -164,7 +166,7 @@ export function InlineReviewCommentEditor({
           onClick={handleSave}
           className="h-6 rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
         >
-          保存
+          {t('actions.save')}
         </button>
       </div>
     </div>

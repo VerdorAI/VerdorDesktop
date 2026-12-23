@@ -9,6 +9,7 @@
 
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useSettingsInnerEscape } from '../SettingsModal';
 
@@ -53,13 +54,15 @@ export interface InlineContextWindowEditorProps {
 export const InlineContextWindowEditor: React.FC<InlineContextWindowEditorProps> = ({
   initialContextWindow = 0,
   saveModeHint,
-  confirmLabel = '保存',
+  confirmLabel,
   canClear = false,
   saving = false,
   onConfirm,
   onCancel,
   onClear,
 }) => {
+  const { t } = useAppTranslation('settings');
+  const resolvedConfirmLabel = confirmLabel ?? t('components.contextWindow.defaultConfirm');
   const [draftValue, setDraftValue] = React.useState<string>(() =>
     initialContextWindow > 0 ? String(initialContextWindow) : '131072',
   );
@@ -76,12 +79,17 @@ export const InlineContextWindowEditor: React.FC<InlineContextWindowEditorProps>
 
   const handleSubmit = React.useCallback(() => {
     if (!isValid) {
-      setErrorText(`请输入 ${MIN_CONTEXT_WINDOW} 至 ${MAX_CONTEXT_WINDOW} 之间的整数`);
+      setErrorText(
+        t('components.contextWindow.invalidRange', {
+          min: MIN_CONTEXT_WINDOW,
+          max: MAX_CONTEXT_WINDOW,
+        }),
+      );
       return;
     }
     setErrorText(null);
     void onConfirm(parsedNum);
-  }, [isValid, onConfirm, parsedNum]);
+  }, [isValid, onConfirm, parsedNum, t]);
 
   return (
     <div
@@ -91,7 +99,7 @@ export const InlineContextWindowEditor: React.FC<InlineContextWindowEditorProps>
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         <div className="space-y-1">
           <label className="block text-[11.5px] font-medium text-foreground">
-            上下文长度（Token）
+            {t('components.contextWindow.label')}
           </label>
           <input
             type="number"
@@ -115,7 +123,9 @@ export const InlineContextWindowEditor: React.FC<InlineContextWindowEditorProps>
           />
         </div>
         <div className="space-y-1">
-          <div className="text-[11.5px] font-medium text-foreground">保存说明</div>
+          <div className="text-[11.5px] font-medium text-foreground">
+            {t('components.contextWindow.saveModeLabel')}
+          </div>
           <div className="flex h-8 items-center rounded-lg border border-border/75 bg-background/60 px-2.5 text-[11.5px] text-muted-foreground">
             <span className="truncate">{saveModeHint}</span>
           </div>
@@ -166,7 +176,7 @@ export const InlineContextWindowEditor: React.FC<InlineContextWindowEditorProps>
               className="h-7 px-2 text-[11.5px] text-destructive hover:text-destructive"
               onClick={() => void onClear()}
             >
-              恢复自动
+              {t('components.contextWindow.clearAuto')}
             </Button>
           ) : null}
           <Button
@@ -177,7 +187,7 @@ export const InlineContextWindowEditor: React.FC<InlineContextWindowEditorProps>
             className="h-7 px-2 text-[11.5px]"
             onClick={onCancel}
           >
-            取消
+            {t('components.contextWindow.cancel')}
           </Button>
           <Button
             type="button"
@@ -187,7 +197,7 @@ export const InlineContextWindowEditor: React.FC<InlineContextWindowEditorProps>
             className="h-7 px-2.5 text-[11.5px]"
             onClick={handleSubmit}
           >
-            {confirmLabel}
+            {resolvedConfirmLabel}
           </Button>
         </div>
       </div>

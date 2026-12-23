@@ -2,9 +2,10 @@ import * as React from 'react';
 import { ShieldAlert, ShieldCheck } from 'lucide-react';
 import {
   classifyPluginPermissionRisk,
-  describePluginPermission,
   type PluginInfoDto,
 } from '@shared/types/index';
+import { describePluginPermissionLocalized } from '@/features/market/marketHelpers';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 
@@ -34,6 +35,7 @@ export interface PluginTrustCardProps {
  * - 底层指纹与运行方式收纳在可折叠「查看验证摘要」区，保持主视图符合 `spec/0007` L0–L2 文案规范。
  */
 export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
+  const { t } = useAppTranslation('market');
   const setPluginTrust = usePluginStore((s) => s.setPluginTrust);
   const [submitting, setSubmitting] = React.useState(false);
 
@@ -101,25 +103,25 @@ export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
   };
 
   const riskBadgeText = (risk: 'standard' | 'sensitive' | 'high_risk') => {
-    if (risk === 'high_risk') return '需逐次确认';
-    if (risk === 'sensitive') return '敏感权限';
-    return '基础权限';
+    if (risk === 'high_risk') return t('plugins.trust.riskHigh');
+    if (risk === 'sensitive') return t('plugins.trust.riskSensitive');
+    return t('plugins.trust.riskStandard');
   };
 
   const runtimeKindLabel = (() => {
     switch (plugin.runtimeKind) {
       case 'builtin':
-        return '内置';
+        return t('plugins.trust.runtimeBuiltin');
       case 'grpc':
-        return '原生扩展进程';
+        return t('plugins.trust.runtimeGrpc');
       case 'wasm':
-        return '沙箱组件';
+        return t('plugins.trust.runtimeWasm');
       case 'mcp':
-        return 'MCP 扩展服务';
+        return t('plugins.trust.runtimeMcp');
       case 'assets':
-        return '静态技能包';
+        return t('plugins.trust.runtimeAssets');
       default:
-        return '扩展组件';
+        return t('plugins.trust.runtimeDefault');
     }
   })();
 
@@ -137,17 +139,17 @@ export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
         <div className="min-w-0 flex-1 space-y-1">
           <div className="font-medium text-foreground">
             {isUpgradeReview
-              ? `扩展权限待复核 · ${plugin.displayName}`
+              ? t('plugins.trust.titleUpgrade', { name: plugin.displayName })
               : isWorkspaceSource
-                ? `随仓扩展待确认信任 · ${plugin.displayName}`
-                : `扩展待确认信任 · ${plugin.displayName}`}
+                ? t('plugins.trust.titleWorkspace', { name: plugin.displayName })
+                : t('plugins.trust.titleGeneric', { name: plugin.displayName })}
           </div>
           <p className="text-[11.5px] leading-relaxed text-muted-foreground">
             {isUpgradeReview
-              ? '该扩展版本包含尚未授予的敏感能力。未勾选权限默认保持关闭，您可按需勾选后保存，或保持当前授权继续使用。'
+              ? t('plugins.trust.descUpgrade')
               : isWorkspaceSource
-                ? '该扩展随当前项目提供。在您核对权限并显式启用前，系统会阻止其运行；若文件内容发生变更，信任将自动失效。'
-                : '在您核对权限并显式确认前，系统会阻止该扩展运行。敏感与写操作权限默认关闭，可按需逐项开启。'}
+                ? t('plugins.trust.descWorkspace')
+                : t('plugins.trust.descGeneric')}
           </p>
         </div>
       </div>
@@ -155,11 +157,11 @@ export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
       {plugin.permissions.length > 0 ? (
         <div className="space-y-1.5" data-slot="plugin-permission-list">
           <div className="text-[11px] font-medium text-muted-foreground">
-            {isUpgradeReview ? '权限清单（未授予敏感权限默认关闭）' : '申请权限（敏感与写操作默认关闭）'}
+            {isUpgradeReview ? t('plugins.trust.permHeaderUpgrade') : t('plugins.trust.permHeaderFirst')}
           </div>
           <div className="space-y-1">
             {plugin.permissions.map((perm) => {
-              const info = describePluginPermission(perm);
+              const info = describePluginPermissionLocalized(perm);
               const checked = selectedPermissions.has(perm);
               const isUnapprovedSensitive = pendingSet.has(perm);
               return (
@@ -185,7 +187,7 @@ export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
                   <span className="flex shrink-0 items-center gap-1">
                     {isUnapprovedSensitive ? (
                       <span className="rounded bg-[var(--verdor-amber)]/20 px-1.5 py-0.5 text-[10px] font-medium text-[var(--verdor-amber)]">
-                        未授予
+                        {t('plugins.trust.ungranted')}
                       </span>
                     ) : null}
                     <span
@@ -210,18 +212,23 @@ export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
 
       <details className="rounded-md border border-border/70 bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground">
         <summary className="cursor-pointer select-none hover:text-foreground">
-          查看验证摘要
+          {t('plugins.trust.viewSummary')}
         </summary>
         <div className="mt-1.5 space-y-1 font-mono text-[10.5px] select-text">
           <div className="truncate">
-            内容指纹：<span className="text-foreground">{plugin.manifestHash || '(未计算)'}</span>
+            {t('plugins.trust.manifestHashLabel')}
+            <span className="text-foreground">
+              {plugin.manifestHash || t('plugins.trust.manifestHashEmpty')}
+            </span>
           </div>
           <div>
-            运行方式：<span className="text-foreground">{runtimeKindLabel}</span>
+            {t('plugins.trust.runtimeLabel')}
+            <span className="text-foreground">{runtimeKindLabel}</span>
           </div>
           {plugin.grantRevision > 0 ? (
             <div>
-              授权版本：<span className="text-foreground">#{plugin.grantRevision}</span>
+              {t('plugins.trust.grantRevisionLabel')}
+              <span className="text-foreground">#{plugin.grantRevision}</span>
             </div>
           ) : null}
         </div>
@@ -234,7 +241,7 @@ export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
           onClick={() => void handleDecision(false)}
           className="inline-flex h-7 items-center rounded-md border border-border bg-background px-2.5 text-[11.5px] text-muted-foreground cursor-pointer hover:text-foreground disabled:opacity-50"
         >
-          {isUpgradeReview ? '保持现有授权' : '保持锁定'}
+          {isUpgradeReview ? t('plugins.trust.keepExisting') : t('plugins.trust.keepLocked')}
         </button>
         <button
           type="button"
@@ -244,7 +251,9 @@ export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
           className="inline-flex h-7 items-center gap-1 rounded-md border border-primary bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground cursor-pointer hover:opacity-90 disabled:opacity-50"
         >
           <ShieldCheck className="size-3.5" aria-hidden="true" />
-          <span>{isUpgradeReview ? '保存权限设置' : '信任并启用'}</span>
+          <span>
+            {isUpgradeReview ? t('plugins.trust.savePermissions') : t('plugins.trust.trustAndEnable')}
+          </span>
         </button>
       </div>
     </div>

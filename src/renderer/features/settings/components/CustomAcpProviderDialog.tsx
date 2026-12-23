@@ -20,6 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
 import { SettingsCheckbox } from './SettingRow';
@@ -68,6 +69,7 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
   initialProvider,
   onSaved,
 }) => {
+  const { t } = useAppTranslation('settings');
   const pushToast = useUiStore((s) => s.pushToast);
   const isEditing = Boolean(initialProvider?.slug);
 
@@ -118,15 +120,15 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
       const cleanCommand = command.trim();
 
       if (!cleanName) {
-        setErrorText('请填写助手显示名称');
+        setErrorText(t('components.customAcp.errorNeedName'));
         return;
       }
       if (!CUSTOM_ACP_SLUG_PATTERN.test(cleanSlug)) {
-        setErrorText('唯一标识仅允许小写字母、数字、下划线和连字符，长度 1–48 位且以字母或数字开头（例如 my_agent）');
+        setErrorText(t('components.customAcp.errorInvalidSlug'));
         return;
       }
       if (!cleanCommand) {
-        setErrorText('请填写启动命令或可执行文件路径');
+        setErrorText(t('components.customAcp.errorNeedCommand'));
         return;
       }
 
@@ -150,7 +152,11 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
           allowMultiplexing,
           enabled: initialProvider?.enabled ?? true,
         });
-        pushToast(isEditing ? `已更新自定义助手「${cleanName}」` : `已添加自定义助手「${cleanName}」`);
+        pushToast(
+          isEditing
+            ? t('components.customAcp.toastUpdated', { name: cleanName })
+            : t('components.customAcp.toastAdded', { name: cleanName }),
+        );
         onOpenChange(false);
         onSaved();
       } catch (err) {
@@ -172,6 +178,7 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
       pushToast,
       saving,
       slug,
+      t,
       unsetEnvKeys,
     ],
   );
@@ -180,10 +187,12 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent data-slot="custom-acp-provider-dialog" className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>{isEditing ? '编辑自定义外部助手' : '添加自定义外部助手'}</DialogTitle>
-          <DialogDescription>
-            接入本地或团队自研的外部编码助手程序。环境变量仅单向保存至设备服务，界面仅回显键名。
-          </DialogDescription>
+          <DialogTitle>
+            {isEditing
+              ? t('components.customAcp.editTitle')
+              : t('components.customAcp.createTitle')}
+          </DialogTitle>
+          <DialogDescription>{t('components.customAcp.description')}</DialogDescription>
         </DialogHeader>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
@@ -198,18 +207,22 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="space-y-1">
-              <span className="text-[12px] font-medium text-foreground">显示名称</span>
+              <span className="text-[12px] font-medium text-foreground">
+                {t('components.customAcp.displayNameLabel')}
+              </span>
               <input
                 type="text"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="例如：内部研发助手"
+                placeholder={t('components.customAcp.displayNamePlaceholder')}
                 className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-[12.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
               />
             </label>
 
             <label className="space-y-1">
-              <span className="text-[12px] font-medium text-foreground">唯一标识</span>
+              <span className="text-[12px] font-medium text-foreground">
+                {t('components.customAcp.slugLabel')}
+              </span>
               <input
                 type="text"
                 value={slug}
@@ -218,36 +231,40 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
                   setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 48))
                 }
                 maxLength={48}
-                placeholder="例如：team-coder 或 team_coder"
+                placeholder={t('components.customAcp.slugPlaceholder')}
                 className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text disabled:opacity-60 focus:outline-none focus:ring-1 focus:ring-primary/40"
               />
               {slug.trim() ? (
                 <span className="block font-mono text-[10.5px] text-muted-foreground">
-                  标识：custom:{slug.trim()}
+                  {t('components.customAcp.slugPreview', { slug: slug.trim() })}
                 </span>
               ) : null}
             </label>
           </div>
 
           <label className="block space-y-1">
-            <span className="text-[12px] font-medium text-foreground">启动命令</span>
+            <span className="text-[12px] font-medium text-foreground">
+              {t('components.customAcp.commandLabel')}
+            </span>
             <input
               type="text"
               value={command}
               onChange={(e) => setCommand(e.target.value)}
-              placeholder="/usr/local/bin/my-coding-agent 或可执行命令名"
+              placeholder={t('components.customAcp.commandPlaceholder')}
               className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
             />
           </label>
 
           <label className="block space-y-1">
-            <span className="text-[12px] font-medium text-foreground">启动参数（可选，每行一个参数）</span>
+            <span className="text-[12px] font-medium text-foreground">
+              {t('components.customAcp.argsLabel')}
+            </span>
             <textarea
               rows={3}
               data-slot="custom-provider-args-input"
               value={argsText}
               onChange={(e) => setArgsText(e.target.value)}
-              placeholder={'每行输入一个参数，含空格的参数可直接写在同一行，例如：\n--stdio\n--config=/path/with space/agent.json'}
+              placeholder={t('components.customAcp.argsPlaceholder')}
               className="flex min-h-[72px] w-full resize-y rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-[12px] leading-relaxed text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
             />
           </label>
@@ -255,10 +272,12 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
           {/* 环境变量键值（已存键名脱敏展示 + 新增/覆盖行） */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-medium text-foreground">环境变量（可选）</span>
+              <span className="text-[12px] font-medium text-foreground">
+                {t('components.customAcp.envLabel')}
+              </span>
               <Button type="button" variant="outline" size="sm" onClick={handleAddEnvRow}>
                 <Plus className="size-3.5" strokeWidth={1.75} />
-                添加变量
+                {t('components.customAcp.addEnvButton')}
               </Button>
             </div>
 
@@ -274,7 +293,7 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
                     <span className="text-muted-foreground">=••••</span>
                     <button
                       type="button"
-                      aria-label={`移除环境变量 ${key}`}
+                      aria-label={t('components.customAcp.removeEnvAria', { key })}
                       onClick={() => handleRemoveExistingEnvKey(key)}
                       className="text-muted-foreground hover:text-destructive cursor-pointer"
                     >
@@ -314,14 +333,14 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
                           ),
                         );
                       }}
-                      placeholder="输入变量值（保存后不回显）"
+                      placeholder={t('components.customAcp.envValuePlaceholder')}
                       className="h-8 flex-1 rounded-md border border-input bg-background px-2 font-mono text-[11.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                     />
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      aria-label="删除此行"
+                      aria-label={t('components.customAcp.deleteRowAria')}
                       onClick={() =>
                         setNewEnvRows((prev) => prev.filter((item) => item.id !== row.id))
                       }
@@ -336,9 +355,11 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
 
           <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2.5 cursor-pointer">
             <div>
-              <div className="text-[12.5px] font-medium text-foreground">允许复用后台连接</div>
+              <div className="text-[12.5px] font-medium text-foreground">
+                {t('components.customAcp.multiplexingTitle')}
+              </div>
               <div className="text-[11.5px] text-muted-foreground">
-                默认关闭，仅当该助手稳定支持多会话复用时建议开启。
+                {t('components.customAcp.multiplexingDesc')}
               </div>
             </div>
             <SettingsCheckbox
@@ -356,10 +377,14 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
               disabled={saving}
               onClick={() => onOpenChange(false)}
             >
-              取消
+              {t('components.customAcp.cancel')}
             </Button>
             <Button type="submit" size="sm" disabled={saving}>
-              {saving ? '保存中…' : isEditing ? '保存修改' : '添加助手'}
+              {saving
+                ? t('components.customAcp.saving')
+                : isEditing
+                  ? t('components.customAcp.saveChanges')
+                  : t('components.customAcp.addProvider')}
             </Button>
           </DialogFooter>
         </form>

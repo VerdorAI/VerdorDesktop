@@ -7,6 +7,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { useArchiveActions } from '@/features/archive/ArchiveProvider';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useArchiveStore } from '@/stores/archive.store';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
@@ -124,6 +125,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   deferSelectNotifyMs = 0,
   className,
 }) => {
+  const { t, locale } = useAppTranslation('nav');
   const navigate = useNavigate();
 
   const { archive } = useArchiveActions();
@@ -255,8 +257,10 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         subSessionsByParentId,
         activeSessionPendingApprovals: syncedActivePendingApprovals,
       }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- locale 变化时重新派生多语言分组标题与相对时间
     [
       activeSessionId,
+      locale,
       localSessionAliases,
       pendingApprovalBySession,
       pendingDecisionBySession,
@@ -399,11 +403,15 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           const msg = err instanceof Error ? err.message : String(err ?? '');
           if (/\bUNIMPLEMENTED\b|HTTP\s*(404|501)/i.test(msg)) return;
           togglePinSession(sessionId);
-          pushToast('同步置顶状态失败，已恢复原状态', 'error');
+          pushToast(t('sidebar.projectTree.toastPinSyncFailed'), 'error');
         });
-      pushToast(wasPinned ? '已取消置顶对话' : '已置顶对话');
+      pushToast(
+        wasPinned
+          ? t('sidebar.projectTree.toastUnpinned')
+          : t('sidebar.projectTree.toastPinned'),
+      );
     },
-    [pushToast, togglePinSession],
+    [pushToast, t, togglePinSession],
   );
 
   const handleQuickMarkRead = React.useCallback(
@@ -418,9 +426,9 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           lastReadSeq: targetSeq,
         })
         .catch(() => {});
-      pushToast('已标记为已读');
+      pushToast(t('sidebar.projectTree.toastMarkedRead'));
     },
-    [markSessionRead, pushToast],
+    [markSessionRead, pushToast, t],
   );
 
   const handleMarkAllUnreadRead = React.useCallback(
@@ -441,10 +449,10 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
             lastReadSeq: item.seq,
           }).catch(() => {});
         }
-        pushToast('已全部标记为已读');
+        pushToast(t('sidebar.projectTree.toastMarkedAllRead'));
       }
     },
-    [markSessionsReadBatch, pushToast],
+    [markSessionsReadBatch, pushToast, t],
   );
 
   const handleOpenContextMenuFromButton = React.useCallback(
@@ -602,31 +610,35 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       {sections.length === 0 ? (
         <div className="rounded-lg px-2.5 py-4 text-[12.5px] leading-relaxed text-muted-foreground/85">
           {hasQuery ? (
-            <>未匹配到符合「{sidebarQuery.trim()}」的对话。</>
+            <>{t('sidebar.projectTree.emptySearch', { query: sidebarQuery.trim() })}</>
           ) : selectedFilterRepo ? (
             <div className="space-y-1.5">
-              <div>暂无关联「{selectedFilterRepo.displayName}」的对话。</div>
+              <div>
+                {t('sidebar.projectTree.emptyRepoFilter', {
+                  name: selectedFilterRepo.displayName,
+                })}
+              </div>
               <button
                 type="button"
                 onClick={() => setSelectedFilterRepoId(null)}
                 className="text-[12px] font-medium text-primary underline-offset-4 hover:underline cursor-pointer"
               >
-                查看全部对话
+                {t('sidebar.projectTree.viewAllSessions')}
               </button>
             </div>
           ) : sidebarKindFilter !== 'all' ? (
             <div className="space-y-1.5">
-              <div>当前筛选下暂无对话。</div>
+              <div>{t('sidebar.projectTree.emptyKindFilter')}</div>
               <button
                 type="button"
                 onClick={() => setSidebarKindFilter('all')}
                 className="text-[12px] font-medium text-primary underline-offset-4 hover:underline cursor-pointer"
               >
-                显示全部对话
+                {t('sidebar.projectTree.showAllSessions')}
               </button>
             </div>
           ) : (
-            <>暂无对话记录。点击上方「新对话」直接开聊，随时可添加关联项目。</>
+            <>{t('sidebar.projectTree.emptyDefault')}</>
           )}
         </div>
       ) : (
@@ -690,8 +702,16 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                           type="button"
                           data-slot="sidebar-earlier-archive-btn"
                           disabled={isGroupArchiving}
-                          title={isGroupArchiving ? '正在归档本组对话…' : '归档本组非置顶对话'}
-                          aria-label={isGroupArchiving ? '正在归档本组对话…' : '归档本组非置顶对话'}
+                          title={
+                            isGroupArchiving
+                              ? t('sidebar.projectTree.archivingGroup')
+                              : t('sidebar.projectTree.archiveEarlierUnpinned')
+                          }
+                          aria-label={
+                            isGroupArchiving
+                              ? t('sidebar.projectTree.archivingGroup')
+                              : t('sidebar.projectTree.archiveEarlierUnpinned')
+                          }
                           className="cursor-pointer rounded p-1 hover:bg-sidebar-accent disabled:cursor-wait disabled:opacity-60"
                           onClick={() => void archive(section.items.map((item) => item.session), true)}
                         >
@@ -709,9 +729,9 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                         data-slot="sidebar-mark-all-read"
                         onClick={(event) => handleMarkAllUnreadRead(event, section.items)}
                         className="rounded px-1 py-0.5 text-[10.5px] text-muted-foreground/80 tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground"
-                        title="将全部已完成待查看对话标记为已读"
+                        title={t('sidebar.projectTree.markAllReadTitle')}
                       >
-                        全部已读
+                        {t('sidebar.projectTree.markAllRead')}
                       </button>
                     ) : null}
 
@@ -817,6 +837,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                           onQuickMarkRead={handleQuickMarkRead}
                           onQuickPinToggle={handleQuickPinToggle}
                           onOpenContextMenuFromButton={handleOpenContextMenuFromButton}
+                          t={t}
                         />
                       );
                     })}

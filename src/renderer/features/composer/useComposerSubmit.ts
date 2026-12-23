@@ -8,16 +8,18 @@ import type {
   TurnAttachmentInput,
 } from '@shared/types/index';
 import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
+import { isOptimisticTurnId } from '@/entities/timeline/index';
 import {
   consumePendingGenieMessage,
   markPendingGenieMessage,
 } from '@/components/ui/magic-send-genie';
 import { getVerdorClient } from '@/platform/runtime';
-import { presentError } from '@/lib/presentError';
+import { presentError, presentStructuredError } from '@/lib/presentError';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { useArchiveActions } from '@/features/archive/ArchiveProvider';
 import { useArchiveStore } from '@/stores/archive.store';
+import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -33,10 +35,16 @@ import {
 } from './SlashCommandPopover';
 import type { ExternalAttachmentItem } from './ComposerAttachments';
 import {
+  releaseDraftFilesPreviewUrls,
+  restoreDraftIfEmpty,
+  sessionDraftKey,
+} from './composerDraft';
+import {
   buildBrowserAnnotationAttachments,
   MAX_TOTAL_INLINE_ATTACHMENT_BYTES,
   prepareExternalAttachmentsForSubmit,
 } from './attachmentTransfer';
+import { tComposer } from './composerI18n';
 import {
   buildPromptWithQuotes,
   extractMentionsFromMarkup,
@@ -129,6 +137,22 @@ export interface UseComposerSubmitOptions {
    * 既不覆盖当前新会话草稿，也不在原会话残留已发出的旧草稿（BUG 0135）。
    */
   onConsumeSubmittedDraft?: () => void;
+  /**
+   * 立即异步乐观直发时调用：清空草稿与外部附件托盘，同时延后保留 `blob:` 预览 URL 以备后台失败无损回滚。
+   */
+  onOptimisticConsumeDraft?: () => void;
+  /**
+   * 后台异步发送确认落盘或入队后调用，释放此前延后保留的附件 `blob:` 预览 URL。
+   */
+  onFinalizeSubmittedDraft?: (files: readonly ExternalAttachmentItem[]) => void;
+  /**
+   * 后台异步发送失败且对账确认未落盘时调用，按原草稿槽位无损恢复文字与外部附件；
+   * 若用户已在原槽位输入新内容则返回 `false` 且绝不覆盖。
+   */
+  onRestoreSubmittedDraft?: (backup: {
+    readonly markup: string;
+    readonly files: readonly ExternalAttachmentItem[];
+  }) => boolean;
   /** 当前所选 Provider 是否声明支持多模态图像输入，默认 `true`。 */
   supportsMultimodalImage?: boolean;
   /** 当前连接是否为本机守护进程（决定外部文件是否可直接传递本机路径链接），默认 `true`。 */
@@ -291,6 +315,9 @@ export function useComposerSubmit({
   isDraftCurrent,
   onClearExternalFiles,
   onConsumeSubmittedDraft,
+  onOptimisticConsumeDraft,
+  onFinalizeSubmittedDraft,
+  onRestoreSubmittedDraft,
   supportsMultimodalImage = true,
   isLocalDaemon = true,
   onClearDraft,
@@ -376,6 +403,9 @@ export function useComposerSubmit({
     setRunningSendModePref(preferredRunningMode === 'steer' ? 'follow_up' : 'steer');
   }, [preferredRunningMode, setRunningSendModePref]);
 
+  const authoritativeActiveTurnId =
+    activeTurnId && !isOptimisticTurnId(activeTurnId) ? activeTurnId : '';
+
   const handleInterrupt = React.useCallback(async () => {
     if (!effectiveSessionId || interrupting) return;
     setInterrupting(true);
@@ -383,16 +413,16 @@ export function useComposerSubmit({
       await sendCommand({
         sessionId: effectiveSessionId,
         interrupt: {
-          ...(activeTurnId ? { turnId: activeTurnId } : {}),
+          ...(authoritativeActiveTurnId ? { turnId: authoritativeActiveTurnId } : {}),
           reason: 'user_requested',
         },
       });
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '中断轮次失败', 'error');
+      pushToast(err instanceof Error ? err.message : tComposer('submit.interruptFailed'), 'error');
     } finally {
       setInterrupting(false);
     }
-  }, [effectiveSessionId, activeTurnId, interrupting, sendCommand, pushToast]);
+  }, [effectiveSessionId, authoritativeActiveTurnId, interrupting, sendCommand, pushToast]);
 
   const handleSubmit = React.useCallback(async (intent?: 'alternate'): Promise<ComposerSubmitOutcome> => {
     // 严格按用户选定的运行中模式（及 ⌘/Ctrl + Enter 单次反转）如实向后端透传意图，前端绝不改写或拦截。
@@ -403,11 +433,11 @@ export function useComposerSubmit({
     const hasExternalFiles = externalFiles.length > 0;
     const sessionScopedQuotes = filterComposerQuotesForSession(composerQuotes, effectiveSessionId);
     if (sessionScopedQuotes.some((q) => q.kind === 'plugin_mention' && q.status === 'resolving')) {
-      pushToast('扩展引用内容正在解析，请稍候再发送', 'info');
+      pushToast(tComposer('submit.pluginMentionResolving'), 'info');
       return 'skipped';
     }
     if (sessionScopedQuotes.some((q) => q.kind === 'plugin_mention' && q.status === 'failed')) {
-      pushToast('存在解析失败的扩展引用，请先移除后再发送', 'warning');
+      pushToast(tComposer('submit.pluginMentionFailed'), 'warning');
       return 'skipped';
     }
     const hasBrowserAnnotations = sessionScopedQuotes.some((q) => q.kind === 'browser_annotation');
@@ -469,7 +499,7 @@ export function useComposerSubmit({
           setDraftWithSync('', submitSessionId);
           onClearExternalFiles?.();
         }
-        pushToast('已清空当前草稿与附件');
+        pushToast(tComposer('submit.draftCleared'));
         return 'sent';
       }
 
@@ -506,24 +536,31 @@ export function useComposerSubmit({
               arguments: parsedSlash.rawArgs,
             });
             if (!res) {
-              pushToast('当前设备暂不支持执行扩展斜杠指令', 'warning');
+              pushToast(tComposer('submit.pluginSlashUnsupported'), 'warning');
               return 'failed';
             }
             if (!res.ok) {
-              pushToast(res.errorMessage || '扩展指令执行失败', 'error');
+              pushToast(
+                presentStructuredError({
+                  errorReason: res.errorReason,
+                  errorMetadata: res.errorMetadata,
+                  fallbackMessage: res.errorMessage || tComposer('submit.pluginSlashFailed'),
+                }).message,
+                'error',
+              );
               return 'failed';
             }
             clearSubmittedDraftAfterAck();
             if (res.outputMarkdown.trim()) {
               const lines = res.outputMarkdown.trim().split('\n');
               const preview = lines.slice(0, 3).join(' · ').slice(0, 200);
-              pushToast(preview || '扩展指令已完成', 'info');
+              pushToast(preview || tComposer('submit.pluginSlashDone'), 'info');
             } else if (!res.composeQuote) {
-              pushToast(`已执行扩展指令 /${slashRoute.name}`, 'info');
+              pushToast(tComposer('submit.pluginSlashExecuted', { name: slashRoute.name }), 'info');
             }
             return 'sent';
           } catch (err) {
-            pushToast(presentError(err, '扩展指令执行失败').message, 'error');
+            pushToast(presentError(err, tComposer('submit.pluginSlashFailed')).message, 'error');
             return 'failed';
           }
         }
@@ -547,12 +584,12 @@ export function useComposerSubmit({
         try {
           confirmedModel = await pendingModelSwitch;
         } catch {
-          pushToast('模型切换失败，请重新选择', 'error');
+          pushToast(tComposer('submit.modelSwitchFailed'), 'error');
           return 'failed';
         }
         if (activeSessionIdRef.current !== submitSessionId) return 'skipped';
       } else if (modelUnavailable && !isTurnRunning) {
-        pushToast('所选模型不可用，请重新选择', 'error');
+        pushToast(tComposer('submit.modelUnavailable'), 'error');
         return 'failed';
       }
 
@@ -560,17 +597,17 @@ export function useComposerSubmit({
       let extraWorkspaceMentions: string[] = [];
       if (hasExternalFiles) {
         if (shouldDispatchDaemonSlash) {
-          pushToast('斜杠命令暂不支持同时附带外部图片或文件，请移除附件或直接发送消息', 'warning');
+          pushToast(tComposer('submit.slashNoAttachments'), 'warning');
           return 'skipped';
         }
         if (isLocalQueueMode || hasLocalQueue || daemonFollowUp) {
           const images = externalFiles.filter((file) => file.kind === 'image');
           if (images.length && !supportsMultimodalImage) {
-            pushToast('当前模型不支持图片，请切换模型或移除图片后再发送', 'warning');
+            pushToast(tComposer('submit.imageUnsupportedQueue'), 'warning');
             return 'failed';
           }
           if (images.some((image) => !image.file?.size)) {
-            pushToast('无法读取图片，请重新添加后再排队', 'warning');
+            pushToast(tComposer('submit.imageUnreadableQueue'), 'warning');
             return 'failed';
           }
         }
@@ -582,7 +619,7 @@ export function useComposerSubmit({
         }).catch(() => null);
         if (!matchesDraft()) return 'skipped';
         if (!prepared) {
-          pushToast('附件读取失败，请重新添加后再发送', 'warning');
+          pushToast(tComposer('submit.attachmentReadFailed'), 'warning');
           return 'failed';
         }
         if (prepared.error) {
@@ -601,7 +638,7 @@ export function useComposerSubmit({
         (q) => q.kind === 'browser_annotation' && Boolean(q.elementSnapshotDataUrl),
       );
       if (hasAnnotationImages && !supportsMultimodalImage) {
-        pushToast('当前模型不支持图片，已自动仅发送元素结构与样式说明', 'info');
+        pushToast(tComposer('submit.annotationImagesDowngraded'), 'info');
       }
       const annotationAttachments = buildBrowserAnnotationAttachments(
         sessionScopedQuotes,
@@ -624,7 +661,7 @@ export function useComposerSubmit({
           acceptedAnnotationAttachments.push(att);
         }
         if (skippedForBudget) {
-          pushToast('部分元素标注截图因超出单轮附件体积上限已自动降级为纯文本说明', 'warning');
+          pushToast(tComposer('submit.annotationImagesBudgetDowngraded'), 'warning');
         }
         preparedAttachments = [...preparedAttachments, ...acceptedAnnotationAttachments];
       }
@@ -680,13 +717,13 @@ export function useComposerSubmit({
             if (isAuthRequiredError(err)) {
               onAuthRequired?.(err);
             }
-            pushToast(presentError(err, '发起新对话失败').message, 'error');
+            pushToast(presentError(err, tComposer('submit.createNewChatFailed')).message, 'error');
             return 'failed';
           }
         }
 
         if (legacyDaemonMode && !effectiveWorkspaceRoot) {
-          pushToast('当前守护进程需先选择一个项目工作区，再开始新对话', 'warning');
+          pushToast(tComposer('submit.legacyWorkspaceRequired'), 'warning');
           return 'skipped';
         }
 
@@ -694,7 +731,7 @@ export function useComposerSubmit({
           const fallbackTitle =
             plainText.slice(0, 48) ||
             externalFiles[0]?.name?.slice(0, 48) ||
-            '附件对话';
+            tComposer('submit.attachmentChatTitle');
           const created = await createSession({
             workspaceRoot: legacyDaemonMode ? effectiveWorkspaceRoot : '',
             ...(legacyDaemonMode ? {} : { repoIds: [...projectState.draftRepoIds] }),
@@ -708,34 +745,98 @@ export function useComposerSubmit({
             titleIsPreview: true,
             deferHarnessOpen: true,
           }, finalPrompt || preparedAttachments.map((file) => file.name).join('\n'));
-          await applyDraftSkillSelection(
-            created.sessionId,
-            selectedSkillNames,
-            availableSkillNames,
-          );
-          await sendCommand({
+          const firstTurnClientCmdId = generateClientCmdId();
+          const backupDraftForCreated = { markup: draftMarkup, files: [...externalFiles] };
+          const backupQuotesForCreated = [...sessionScopedQuotes];
+          markPendingGenieMessage(created.sessionId, finalPrompt);
+          useSessionStore.getState().recordOptimisticUserTurn({
             sessionId: created.sessionId,
-            submitTurn: {
-              prompt: finalPrompt,
-              mentions,
-              ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
-              ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
-              ...(selectedModelId ? { modelId: selectedModelId } : {}),
-            },
+            clientCmdId: firstTurnClientCmdId,
+            prompt: finalPrompt,
+            mentions,
+            attachments: preparedAttachments,
           });
-          if (matchesDraft()) {
-            setDraftWithSync('', submitSessionId);
-            if (!legacyDaemonMode) projectState.setDraftRepoIds([]);
+          if (onOptimisticConsumeDraft) {
+            onOptimisticConsumeDraft();
+          } else {
+            if (matchesDraft()) {
+              setDraftWithSync('', submitSessionId);
+            }
+            clearSentExternalFiles();
           }
+          if (!legacyDaemonMode) projectState.setDraftRepoIds([]);
           removeSentQuotes();
-          clearSentExternalFiles();
+
+          const connState = useConnectionStore.getState();
+          const createdDraftKey = sessionDraftKey(
+            connState.activeNodeId || connState.connection.endpointAddress || 'default',
+            created.sessionId,
+          );
+          void (async () => {
+            try {
+              await applyDraftSkillSelection(
+                created.sessionId,
+                selectedSkillNames,
+                availableSkillNames,
+              );
+              const ack = await sendCommand({
+                sessionId: created.sessionId,
+                clientCmdId: firstTurnClientCmdId,
+                submitTurn: {
+                  prompt: finalPrompt,
+                  mentions,
+                  ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
+                  ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
+                  ...(selectedModelId ? { modelId: selectedModelId } : {}),
+                },
+              });
+              if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+                throw new Error(ack.message || tComposer('submit.sendFailed'));
+              }
+              if (ack?.turnId) {
+                useSessionStore.getState().recordOptimisticUserTurn({
+                  sessionId: created.sessionId,
+                  turnId: ack.turnId,
+                  clientCmdId: firstTurnClientCmdId,
+                  prompt: finalPrompt,
+                  mentions,
+                  attachments: preparedAttachments,
+                });
+              }
+              if (onFinalizeSubmittedDraft) {
+                onFinalizeSubmittedDraft(backupDraftForCreated.files);
+              } else {
+                releaseDraftFilesPreviewUrls(createdDraftKey, backupDraftForCreated.files);
+              }
+            } catch (err) {
+              consumePendingGenieMessage(created.sessionId, finalPrompt);
+              useSessionStore
+                .getState()
+                .rollbackOptimisticUserTurn(created.sessionId, firstTurnClientCmdId);
+              const restored = restoreDraftIfEmpty(createdDraftKey, backupDraftForCreated);
+              if (restored && backupQuotesForCreated.length > 0) {
+                const ws = useWorkspaceStore.getState();
+                for (const quote of backupQuotesForCreated) {
+                  const { id: _quoteId, ...restQuote } = quote;
+                  ws.enqueueComposerQuote({
+                    ...restQuote,
+                    sourceSessionId: created.sessionId,
+                  });
+                }
+              }
+              if (isAuthRequiredError(err)) {
+                onAuthRequired?.(err);
+              }
+              pushToast(presentError(err, tComposer('submit.sendFailed')).message, 'error');
+            }
+          })();
           return 'sent';
         } catch (err) {
           // AUTH_REQUIRED 或建会失败时严格保留草稿、行内引用芯片与外部附件，绝不清空！
           if (isAuthRequiredError(err)) {
             onAuthRequired?.(err);
           }
-          pushToast(presentError(err, '创建会话失败').message, 'error');
+          pushToast(presentError(err, tComposer('submit.createSessionFailed')).message, 'error');
           return 'failed';
         }
       }
@@ -748,7 +849,7 @@ export function useComposerSubmit({
           Boolean(effectiveSessionCaps?.supportsCheckpointUndo) ||
           Boolean(effectiveSessionCaps?.supportsConversationRollback);
         if ((normalizedSlashName === 'undo' || normalizedSlashName === 'redo') && !undoRedoSupported) {
-          pushToast('当前对话暂不支持撤销与重做', 'warning');
+          pushToast(tComposer('submit.undoRedoUnsupported'), 'warning');
           return 'skipped';
         }
         try {
@@ -766,7 +867,7 @@ export function useComposerSubmit({
           if (isAuthRequiredError(err)) {
             onAuthRequired?.(err);
           }
-          pushToast(presentError(err, '执行斜杠命令失败').message, 'error');
+          pushToast(presentError(err, tComposer('submit.slashCommandFailed')).message, 'error');
           return 'failed';
         }
       }
@@ -799,14 +900,14 @@ export function useComposerSubmit({
             clearSentExternalFiles();
             return 'queued';
           }
-          pushToast('当前引擎无服务端队列，请等待本轮完成后发送', 'warning');
+          pushToast(tComposer('submit.noServerQueueWait'), 'warning');
           return 'skipped';
         }
         if (priority ? !steerSupported : !followUpSupported) {
           pushToast(
             priority
-              ? '当前引擎暂不支持运行中插入当前轮，草稿已保留，可改选排队发送'
-              : '当前引擎暂不支持排队发送',
+              ? tComposer('submit.steerUnsupported')
+              : tComposer('submit.followUpUnsupported'),
             'warning',
           );
           return 'skipped';
@@ -841,21 +942,27 @@ export function useComposerSubmit({
         ...(isAnsweringIdleQuestion ? { isDecisionReply: true } : {}),
       };
 
-      // 仅对绑定当前活跃轮的同轮插队（INSERT）携带 expectedTurnId；
-      // 普通排队（ENQUEUE）/ 自动裁决（AUTO）/ 问答回复（REPLY）交由 Daemon 依执行时真实状态裁决，消除尾毫秒 CAS 拒单（BUG 0135）。
+      // 仅对绑定当前活跃轮的同轮插队（INSERT）携带权威 expectedTurnId；
+      // 本地临时乐观 ID（optimistic-turn-*）与普通排队（ENQUEUE）/ 自动裁决（AUTO）/ 问答回复（REPLY）均不携带，
+      // 交由 Daemon 依执行时真实状态裁决，消除尾毫秒 CAS 拒单（BUG 0135）。
       const deliverReq: SendSessionCommandInput = {
         sessionId: effectiveSessionId,
         clientCmdId,
         deliverTurn: {
           content: contentPayload,
           intent: deliveryIntent,
-          ...(deliveryIntent === 'DELIVERY_INTENT_INSERT' && isTurnRunning && daemonFollowUp && activeTurnId
-            ? { expectedTurnId: activeTurnId }
+          ...(deliveryIntent === 'DELIVERY_INTENT_INSERT' &&
+          isTurnRunning &&
+          daemonFollowUp &&
+          authoritativeActiveTurnId
+            ? { expectedTurnId: authoritativeActiveTurnId }
             : {}),
         },
       };
 
-      const sendWithLegacyFallback = async (): Promise<SendSessionCommandResponse__Output | undefined> => {
+      const sendWithLegacyFallback = async (): Promise<
+        SendSessionCommandResponse__Output | undefined
+      > => {
         try {
           return await sendCommand(deliverReq);
         } catch (err) {
@@ -867,7 +974,7 @@ export function useComposerSubmit({
             const steer = priority;
             const legacyCmd = {
               text: finalPrompt,
-              ...(activeTurnId ? { expectedTurnId: activeTurnId } : {}),
+              ...(authoritativeActiveTurnId ? { expectedTurnId: authoritativeActiveTurnId } : {}),
               ...(mentions.length > 0 ? { mentions } : {}),
               ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
               ...(effectiveModelOverride.modelProvider
@@ -892,64 +999,206 @@ export function useComposerSubmit({
       const isQueuedIntent =
         deliveryIntent === 'DELIVERY_INTENT_INSERT' || deliveryIntent === 'DELIVERY_INTENT_ENQUEUE';
 
-      try {
-        // 预先缓存本条命令的原始 markup 与附件载荷，确保排队/插入后点击编辑撤回时图片与 @file 芯片无损还原。
-        useSessionStore.getState().rememberDeliveryDraft?.(effectiveSessionId, clientCmdId, {
-          text: finalPrompt,
-          markup: rawMarkup,
-          ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
+      // 预先缓存本条命令的原始 markup 与附件载荷，确保排队/插入后点击编辑撤回时图片与 @file 芯片无损还原。
+      useSessionStore.getState().rememberDeliveryDraft?.(effectiveSessionId, clientCmdId, {
+        text: finalPrompt,
+        markup: rawMarkup,
+        ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
+      });
+
+      const isQueuedDisposition = (disposition?: string | null): boolean =>
+        disposition === 'DELIVERY_DISPOSITION_QUEUED' ||
+        disposition === 'DELIVERY_DISPOSITION_STEERING' ||
+        disposition === 'DELIVERY_DISPOSITION_WAITING_BOUNDARY' ||
+        disposition === 'DELIVERY_DISPOSITION_WAITING_APPROVAL' ||
+        disposition === 'DELIVERY_DISPOSITION_INTERRUPTING';
+
+      // 4A. 非排队/插队直发（DELIVERY_INTENT_AUTO / DELIVERY_INTENT_REPLY）：
+      //     绝对异步乐观体验——0ms 立刻上屏乐观气泡并清空输入栏，实际发往 Daemon 与最终收敛全部在后台异步完成；
+      //     若异步失败且对账确认未落库，精准撤回乐观气泡并原位无损恢复草稿、附件与引用（绝不覆盖新输入或其它会话）。
+      if (!isQueuedIntent) {
+        const backupDraft = {
+          markup: draftMarkup,
+          files: [...externalFiles],
+        };
+        const backupQuotes = [...sessionScopedQuotes];
+
+        markPendingGenieMessage(effectiveSessionId, finalPrompt);
+        useSessionStore.getState().recordOptimisticUserTurn({
+          sessionId: effectiveSessionId,
+          clientCmdId,
+          prompt: finalPrompt,
+          mentions,
+          attachments: preparedAttachments,
         });
-        // 直发消息提前登记一次性 macOS Genie 飞行目标，保证无论流式帧还是乐观气泡先落位均只播放一次飞行。
-        if (!isQueuedIntent) {
-          markPendingGenieMessage(effectiveSessionId, finalPrompt);
+
+        if (onOptimisticConsumeDraft) {
+          onOptimisticConsumeDraft();
+        } else {
+          if (matchesDraft()) {
+            setDraftWithSync('', submitSessionId);
+          } else {
+            onConsumeSubmittedDraft?.();
+          }
+          if (!onRestoreSubmittedDraft) {
+            clearSentExternalFiles();
+          }
         }
-        // BUG 0135：严禁在服务端确认受理前提前清空草稿（否则唤醒/预检失败或中途切会话将直接吞掉原草稿）。
+        removeSentQuotes();
+
+        const finalizeOptimisticDraft = () => {
+          if (onFinalizeSubmittedDraft) {
+            onFinalizeSubmittedDraft(backupDraft.files);
+          }
+        };
+
+        const restoreOptimisticDraft = () => {
+          let restored = false;
+          if (onRestoreSubmittedDraft) {
+            restored = onRestoreSubmittedDraft(backupDraft);
+          } else if (
+            activeSessionIdRef.current === submitSessionId &&
+            latestDraft.current.draftMarkup.trim().length === 0
+          ) {
+            setDraftWithSync(backupDraft.markup, submitSessionId);
+            restored = true;
+          }
+          if (restored && backupQuotes.length > 0) {
+            const ws = useWorkspaceStore.getState();
+            for (const quote of backupQuotes) {
+              const { id: _quoteId, ...restQuote } = quote;
+              ws.enqueueComposerQuote({
+                ...restQuote,
+                sourceSessionId: quote.sourceSessionId ?? effectiveSessionId,
+              });
+            }
+          }
+        };
+
+        void (async () => {
+          try {
+            const ack = await sendWithLegacyFallback();
+            if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+              consumePendingGenieMessage(effectiveSessionId, finalPrompt);
+              clearStableClientCmdId(submissionSignature);
+              useSessionStore
+                .getState()
+                .rollbackOptimisticUserTurn(effectiveSessionId, clientCmdId);
+              restoreOptimisticDraft();
+              pushToast(ack.message || tComposer('submit.sendFailed'), 'error');
+              return;
+            }
+            clearStableClientCmdId(submissionSignature);
+            finalizeOptimisticDraft();
+            if (isQueuedDisposition(ack?.disposition)) {
+              // 后端权威裁定该消息进入了排队/插队：无痕撤回主时间线的临时乐观气泡，避免与远端队列双显。
+              consumePendingGenieMessage(effectiveSessionId, finalPrompt);
+              useSessionStore
+                .getState()
+                .rollbackOptimisticUserTurn(effectiveSessionId, clientCmdId);
+              return;
+            }
+            if (ack?.turnId) {
+              useSessionStore.getState().recordOptimisticUserTurn({
+                sessionId: effectiveSessionId,
+                turnId: ack.turnId,
+                clientCmdId,
+                prompt: finalPrompt,
+                mentions,
+                attachments: preparedAttachments,
+              });
+            }
+          } catch (err) {
+            // 后台 ACK 丢失或网络超时时，先按同一个 clientCmdId 向 Daemon 对账，再决定是否回滚。
+            const reconciled = await useSessionStore
+              .getState()
+              .getCommandResult(effectiveSessionId, clientCmdId);
+            const reconciledPersistedTurn = Boolean(
+              reconciled?.found &&
+                (reconciled.turnId?.trim() || (reconciled.seq && reconciled.seq !== '0')),
+            );
+            if (
+              reconciled?.found &&
+              reconciled.operationState !== 'COMMAND_OPERATION_STATE_REJECTED' &&
+              (reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED' ||
+                reconciledPersistedTurn)
+            ) {
+              clearStableClientCmdId(submissionSignature);
+              finalizeOptimisticDraft();
+              if (reconciled.operationState === 'COMMAND_OPERATION_STATE_FAILED') {
+                useSessionStore
+                  .getState()
+                  .rollbackOptimisticUserTurn(effectiveSessionId, clientCmdId);
+                const detail = reconciled.message
+                  ? presentError(reconciled.message).message
+                  : presentError(err, tComposer('submit.reconcileStartFailed')).message;
+                pushToast(detail || tComposer('submit.reconcileStartFailedRetry'), 'error');
+                return;
+              }
+              if (isQueuedDisposition(reconciled.disposition)) {
+                consumePendingGenieMessage(effectiveSessionId, finalPrompt);
+                useSessionStore
+                  .getState()
+                  .rollbackOptimisticUserTurn(effectiveSessionId, clientCmdId);
+                return;
+              }
+              if (reconciled.turnId) {
+                useSessionStore.getState().recordOptimisticUserTurn({
+                  sessionId: effectiveSessionId,
+                  turnId: reconciled.turnId,
+                  clientCmdId,
+                  prompt: finalPrompt,
+                  mentions,
+                  attachments: preparedAttachments,
+                });
+              }
+              pushToast(tComposer('submit.serverAccepted'));
+              return;
+            }
+            if (
+              reconciled?.found &&
+              reconciled.operationState === 'COMMAND_OPERATION_STATE_REJECTED'
+            ) {
+              clearStableClientCmdId(submissionSignature);
+            }
+            consumePendingGenieMessage(effectiveSessionId, finalPrompt);
+            useSessionStore
+              .getState()
+              .rollbackOptimisticUserTurn(effectiveSessionId, clientCmdId);
+            restoreOptimisticDraft();
+            if (isAuthRequiredError(err)) {
+              onAuthRequired?.(err);
+            }
+            const presented = presentError(err).message;
+            pushToast(presented || tComposer('submit.sendFailed'), 'error');
+          }
+        })();
+        return 'sent';
+      }
+
+      // 4B. 排队 / 插队投递（DELIVERY_INTENT_INSERT / DELIVERY_INTENT_ENQUEUE）：
+      //     必须等待 Daemon 权威确认后再清稿，避免排队失败或状态未知时丢失草稿（BUG 0135）。
+      try {
         const ack = await sendWithLegacyFallback();
         if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
-          if (!isQueuedIntent) {
-            consumePendingGenieMessage(effectiveSessionId, finalPrompt);
-          }
           clearStableClientCmdId(submissionSignature);
-          const msg = ack.message || (isQueuedIntent ? '请求被拒绝' : '发送消息失败');
-          pushToast(isQueuedIntent ? `未发送，草稿已保留：${msg}` : msg, isQueuedIntent ? 'warning' : 'error');
+          const msg = ack.message || tComposer('submit.requestRejected');
+          pushToast(tComposer('submit.notSentDraftKept', { reason: msg }), 'warning');
           return 'failed';
         }
         if (
-          isQueuedIntent &&
           ack?.status !== 'COMMAND_ACK_STATUS_ACCEPTED' &&
           ack?.status !== 'COMMAND_ACK_STATUS_DUPLICATE'
         ) {
           // 结果未知：保留草稿与稳定 clientCmdId，确保重试走同一幂等键。
-          pushToast('投递结果未知，草稿已保留，请核对队列后再操作', 'warning');
+          pushToast(tComposer('submit.unknownDeliveryDraftKept'), 'warning');
           return 'failed';
         }
         clearStableClientCmdId(submissionSignature);
         clearSubmittedDraftAfterAck();
         removeSentQuotes();
         clearSentExternalFiles();
-        const queuedDisposition =
-          isQueuedIntent ||
-          ack?.disposition === 'DELIVERY_DISPOSITION_QUEUED' ||
-          ack?.disposition === 'DELIVERY_DISPOSITION_STEERING' ||
-          ack?.disposition === 'DELIVERY_DISPOSITION_WAITING_BOUNDARY' ||
-          ack?.disposition === 'DELIVERY_DISPOSITION_WAITING_APPROVAL' ||
-          ack?.disposition === 'DELIVERY_DISPOSITION_INTERRUPTING';
-        if (queuedDisposition && !isQueuedIntent) {
-          consumePendingGenieMessage(effectiveSessionId, finalPrompt);
-        }
-        if (!queuedDisposition && ack?.turnId) {
-          useSessionStore.getState().recordOptimisticUserTurn({
-            sessionId: effectiveSessionId,
-            turnId: ack.turnId,
-            clientCmdId,
-            prompt: finalPrompt,
-            mentions,
-          });
-        }
-        if (queuedDisposition) {
-          return 'queued';
-        }
-        return 'sent';
+        return 'queued';
       } catch (err) {
         // ACK 丢失或网络超时时，先按同一个 clientCmdId 查询 Daemon 权威受理结果对账，防止重复提交。
         const reconciled = await useSessionStore
@@ -957,7 +1206,7 @@ export function useComposerSubmit({
           .getCommandResult(effectiveSessionId, clientCmdId);
         const reconciledPersistedTurn = Boolean(
           reconciled?.found &&
-          (reconciled.turnId?.trim() || (reconciled.seq && reconciled.seq !== '0')),
+            (reconciled.turnId?.trim() || (reconciled.seq && reconciled.seq !== '0')),
         );
         if (
           reconciled?.found &&
@@ -971,30 +1220,11 @@ export function useComposerSubmit({
           if (reconciled.operationState === 'COMMAND_OPERATION_STATE_FAILED') {
             const detail = reconciled.message
               ? presentError(reconciled.message).message
-              : presentError(err, '消息已保存，但执行启动失败').message;
-            pushToast(detail || '消息已保存，但执行启动失败，请重试', 'error');
+              : presentError(err, tComposer('submit.reconcileStartFailed')).message;
+            pushToast(detail || tComposer('submit.reconcileStartFailedRetry'), 'error');
             return 'failed';
           }
-          const isReconciledQueued =
-            isQueuedIntent ||
-            reconciled.disposition === 'DELIVERY_DISPOSITION_QUEUED' ||
-            reconciled.disposition === 'DELIVERY_DISPOSITION_STEERING' ||
-            reconciled.disposition === 'DELIVERY_DISPOSITION_WAITING_BOUNDARY' ||
-            reconciled.disposition === 'DELIVERY_DISPOSITION_WAITING_APPROVAL' ||
-            reconciled.disposition === 'DELIVERY_DISPOSITION_INTERRUPTING';
-          if (!isReconciledQueued && reconciled.turnId) {
-            useSessionStore.getState().recordOptimisticUserTurn({
-              sessionId: effectiveSessionId,
-              turnId: reconciled.turnId,
-              clientCmdId,
-              prompt: finalPrompt,
-              mentions,
-            });
-          }
-          if (!isReconciledQueued) {
-            pushToast('服务端已确认受理该消息');
-          }
-          return isReconciledQueued ? 'queued' : 'sent';
+          return 'queued';
         }
         if (
           reconciled?.found &&
@@ -1002,20 +1232,11 @@ export function useComposerSubmit({
         ) {
           clearStableClientCmdId(submissionSignature);
         }
-        // 未确认落库时草稿从未被清空，原样保留于内存与 SQLite session_drafts 中，并保留稳定 clientCmdId 便于幂等重试（BUG 0135）。
         if (isAuthRequiredError(err) && (!hasExternalFiles || matchesDraft())) {
           onAuthRequired?.(err);
         }
         const presented = presentError(err).message;
-        pushToast(
-          isQueuedIntent
-            ? `投递结果未知，草稿已保留，请先核对会话：${presented}`
-            : presented || '发送消息失败',
-          isQueuedIntent ? 'warning' : 'error',
-        );
-        if (!isQueuedIntent) {
-          consumePendingGenieMessage(effectiveSessionId, finalPrompt);
-        }
+        pushToast(tComposer('submit.unknownDeliveryCheckSession', { detail: presented }), 'warning');
         return 'failed';
       }
     } finally {
@@ -1028,6 +1249,9 @@ export function useComposerSubmit({
     isDraftCurrent,
     onClearExternalFiles,
     onConsumeSubmittedDraft,
+    onOptimisticConsumeDraft,
+    onFinalizeSubmittedDraft,
+    onRestoreSubmittedDraft,
     supportsMultimodalImage,
     isLocalDaemon,
     sendingCommand,
@@ -1059,7 +1283,7 @@ export function useComposerSubmit({
     activeHarness,
     runningMode,
     steerSupported,
-    activeTurnId,
+    authoritativeActiveTurnId,
     daemonFollowUp,
     sessionCaps,
     isTurnRunning,

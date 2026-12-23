@@ -5,6 +5,7 @@ import {
   deriveLiveActivitySnapshot,
   formatElapsedClock,
 } from '@/entities/timeline/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useSessionStore } from '@/stores/session.store';
 import { LiveActivitySvg } from './LiveActivitySvg';
 import { useLiveTurnClock } from './useLiveTurnClock';
@@ -35,6 +36,7 @@ export interface WorkRimBarProps {
 export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRimBar({
   className,
 }) {
+  const { t, locale } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const activeTurn = useSessionStore((s) => s.activeTurn);
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
@@ -56,7 +58,7 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
         lastFrameReceivedUnixMs,
         nowMs,
       }),
-    [activeTurn, lastFrameReceivedUnixMs, nowMs, pendingApprovals],
+    [activeTurn, lastFrameReceivedUnixMs, locale, nowMs, pendingApprovals],
   );
 
   React.useEffect(() => {
@@ -107,7 +109,10 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
         <div className="flex shrink-0 items-center gap-2.5">
           {snapshot.totalSteps > 0 ? (
             <span className="hidden font-mono text-[11px] text-muted-foreground tabular sm:inline">
-              {snapshot.completedSteps}/{snapshot.totalSteps} 步
+              {t('heartbeat.stepsProgress', {
+                completed: snapshot.completedSteps,
+                total: snapshot.totalSteps,
+              })}
             </span>
           ) : null}
           {snapshot.isRunning ? (
@@ -120,12 +125,12 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
               type="button"
               disabled={aborting}
               onClick={() => void handleAbort()}
-              aria-label="中止本轮执行"
+              aria-label={t('heartbeat.abortTurnAria')}
               data-slot="work-rim-abort-btn"
               className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:border-destructive/35 hover:text-destructive disabled:opacity-50"
             >
               <Square className="size-2.5 fill-current" strokeWidth={1.75} aria-hidden="true" />
-              <span>中止</span>
+              <span>{t('heartbeat.abort')}</span>
             </button>
           ) : null}
         </div>

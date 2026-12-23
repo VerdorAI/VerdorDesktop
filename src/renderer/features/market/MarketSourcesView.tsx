@@ -19,6 +19,7 @@ import type { MarketSourceInfoDto } from '@shared/types/index';
 import { AsyncActionButton, EmptyState } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { SettingsSwitch } from '@/features/settings/components/SettingRow';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useMarketStore, type MarketSelection } from '@/stores/market.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -47,6 +48,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
   selection,
   onSelect,
 }) => {
+  const { t } = useAppTranslation('market');
   const pushToast = useUiStore((s) => s.pushToast);
 
   const sources = useMarketStore((s) => s.sources);
@@ -72,14 +74,18 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
           scope: source.scope,
           pinnedPubkeys: source.pinnedPubkeys,
         });
-        pushToast(nextEnabled ? `已启用市场源「${source.name}」` : `已停用市场源「${source.name}」`);
+        pushToast(
+          nextEnabled
+            ? t('market.sources.toastEnabled', { name: source.name })
+            : t('market.sources.toastDisabled', { name: source.name }),
+        );
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '更新市场源状态失败', 'error');
+        pushToast(err instanceof Error ? err.message : t('market.sources.toastToggleFailed'), 'error');
       } finally {
         setTogglingSourceId(null);
       }
     },
-    [pushToast, togglingSourceId, upsertSource],
+    [pushToast, t, togglingSourceId, upsertSource],
   );
 
   const { verdorSources, agentSources } = React.useMemo(() => {
@@ -98,8 +104,8 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
         <EmptyState
           bordered
           icon={<Globe className="size-5 text-primary" strokeWidth={1.75} />}
-          title="当前设备服务暂不支持多源订阅管理"
-          description="升级设备服务后即可订阅 Verdor 插件市场与 Claude / Codex 插件市场。"
+          title={t('market.sources.unimplementedTitle')}
+          description={t('market.sources.unimplementedDesc')}
         />
       </div>
     );
@@ -127,12 +133,12 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
             {source.builtin ? (
               <span className="inline-flex items-center gap-1 rounded-sm border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
                 <ShieldCheck className="size-2.5" strokeWidth={1.75} />
-                <span>官方内置</span>
+                <span>{t('market.sources.officialBuiltin')}</span>
               </span>
             ) : null}
             {source.autoDiscovered ? (
               <span className="rounded-sm border border-[var(--verdor-lapis)]/30 bg-[var(--verdor-lapis)]/10 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--verdor-lapis)]">
-                本机已发现
+                {t('market.sources.autoDiscovered')}
               </span>
             ) : null}
             {isAgent ? (
@@ -146,7 +152,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
             {source.authConfigured ? (
               <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
                 <KeyRound className="size-2.5" strokeWidth={1.75} />
-                <span>已配置令牌</span>
+                <span>{t('market.sources.tokenConfigured')}</span>
               </span>
             ) : null}
           </div>
@@ -156,8 +162,8 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
-            <span className="tabular">{source.itemCount} 个插件</span>
-            <span>同步：{formatSyncTimestamp(source.lastSyncedUnixMs)}</span>
+            <span className="tabular">{t('market.sources.pluginCount', { count: source.itemCount })}</span>
+            <span>{t('market.sources.syncedAt', { time: formatSyncTimestamp(source.lastSyncedUnixMs) })}</span>
             {source.lastError ? (
               <span className="inline-flex items-center gap-1 text-[var(--verdor-amber)]">
                 <AlertTriangle className="size-3" strokeWidth={1.75} />
@@ -174,7 +180,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
           <SettingsSwitch
             checked={source.enabled}
             disabled={togglingSourceId === source.id}
-            ariaLabel={`启停市场源 ${source.name}`}
+            ariaLabel={t('market.sources.toggleSourceAria', { name: source.name })}
             onCheckedChange={(checked) => void handleToggleSource(source, checked)}
           />
         </div>
@@ -186,18 +192,18 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
     <div data-slot="market-sources-view" className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-[12px] text-muted-foreground">
-          已接入 {sources.length} 个市场源
+          {t('market.sources.connectedCount', { count: sources.length })}
         </div>
         <div className="flex items-center gap-1.5">
           <AsyncActionButton
             variant="outline"
             size="sm"
             loading={sourcesLoading}
-            loadingText="同步中…"
+            loadingText={t('market.sources.syncing')}
             onClick={() => loadSources(true)}
           >
             <RefreshCw className="size-3.5" strokeWidth={1.75} />
-            <span>同步全部</span>
+            <span>{t('market.sources.syncAll')}</span>
           </AsyncActionButton>
           <Button
             type="button"
@@ -206,7 +212,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
             onClick={() => onSelect({ kind: 'source_create' })}
           >
             <Plus className="size-3.5" strokeWidth={1.75} />
-            <span>添加市场源</span>
+            <span>{t('market.sources.addSource')}</span>
           </Button>
         </div>
       </div>
@@ -217,13 +223,13 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
           className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 px-4 py-3 text-[12.5px] text-foreground"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-destructive">暂时无法加载市场源列表</span>
+            <span className="font-medium text-destructive">{t('market.sources.loadError')}</span>
             <Button type="button" variant="outline" size="sm" onClick={() => void loadSources(false)}>
-              重试
+              {t('market.discover.retry')}
             </Button>
           </div>
           <details className="text-[11.5px] text-muted-foreground">
-            <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
+            <summary className="cursor-pointer select-none hover:text-foreground">{t('market.discover.viewDetails')}</summary>
             <pre className="mt-1.5 max-h-20 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] select-text">
               {presentError(sourcesError).message}
             </pre>
@@ -232,7 +238,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
       ) : sourcesLoading && sources.length === 0 ? (
         <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted-foreground">
           <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
-          <span>正在加载市场源…</span>
+          <span>{t('market.sources.loading')}</span>
         </div>
       ) : (
         <div className="space-y-5">
@@ -241,7 +247,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
             <div className="flex items-center justify-between px-0.5">
               <div className="flex items-center gap-1.5 text-[12px] font-semibold text-foreground">
                 <Boxes className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-                <span>Claude / Codex 插件市场</span>
+                <span>{t('market.sources.agentGroupTitle')}</span>
                 <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
                   {agentSources.length}
                 </span>
@@ -249,7 +255,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
             </div>
             {agentSources.length === 0 ? (
               <div className="rounded-lg border border-border/80 bg-muted/20 px-3.5 py-3 text-[12px] text-muted-foreground">
-                尚未接入 Claude / Codex 插件市场，可点击「添加市场源」订阅 Git 仓库（如 owner/repo）或 marketplace.json 链接。
+                {t('market.sources.agentGroupEmpty')}
               </div>
             ) : (
               <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
@@ -263,7 +269,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
             <div className="flex items-center justify-between px-0.5">
               <div className="flex items-center gap-1.5 text-[12px] font-semibold text-foreground">
                 <Puzzle className="size-3.5 text-primary" strokeWidth={1.75} />
-                <span>Verdor 插件市场</span>
+                <span>{t('market.sources.verdorGroupTitle')}</span>
                 <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
                   {verdorSources.length}
                 </span>

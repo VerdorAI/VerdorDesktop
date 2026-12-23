@@ -35,6 +35,7 @@ import { VerdorBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -48,6 +49,7 @@ import {
   SettingsRow,
   SettingsSectionDivider,
 } from '../components/SettingRow';
+import type { SettingsTranslator } from '../searchIndex';
 
 // ==============================
 // 导出属性契约与常量定义
@@ -59,48 +61,6 @@ export interface ShortcutsAboutSectionProps {
   readonly focusRowId?: string | null;
 }
 
-const UPDATE_CHANNEL_OPTIONS: ReadonlyArray<{
-  readonly value: UpdateChannel;
-  readonly label: string;
-  readonly hint: string;
-}> = Object.freeze([
-  {
-    value: 'stable',
-    label: '稳定版',
-    hint: '仅接收经过完整验证的正式发行版本',
-  },
-  {
-    value: 'beta',
-    label: '预览版',
-    hint: '含 Beta 与 RC 候选版，提前体验新特性',
-  },
-  {
-    value: 'nightly',
-    label: '每日构建',
-    hint: '跟随最新开发进度，每日自动构建',
-  },
-]);
-
-const LAUNCH_MODE_OPTIONS: ReadonlyArray<{
-  readonly value: LocalRuntimeLaunchMode;
-  readonly label: string;
-  readonly description: string;
-  readonly dataSlot: string;
-}> = Object.freeze([
-  {
-    value: 'ephemeral',
-    label: '随应用启动与退出',
-    description: '打开幽篁时自动就绪，退出后随之退出，不占用后台资源',
-    dataSlot: 'settings-launch-mode-ephemeral',
-  },
-  {
-    value: 'persistent',
-    label: '后台常驻运行',
-    description: '关闭窗口后继续在后台执行任务，重新打开即可接续进度',
-    dataSlot: 'settings-launch-mode-persistent',
-  },
-]);
-
 // ==============================
 // 导出关于与更新独立分区组件
 // ==============================
@@ -109,6 +69,7 @@ const LAUNCH_MODE_OPTIONS: ReadonlyArray<{
  * `[Renderer]` 设置页面「关于与更新」独立分区。
  */
 export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ focusRowId }) => {
+  const { t } = useAppTranslation('settings');
   const connection = useConnectionStore((s) => s.connection);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const connect = useConnectionStore((s) => s.connect);
@@ -196,6 +157,58 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
     };
   }, [nodeKey]);
 
+  const updateChannelOptions = React.useMemo<
+    ReadonlyArray<{
+      readonly value: UpdateChannel;
+      readonly label: string;
+      readonly hint: string;
+    }>
+  >(
+    () => [
+      {
+        value: 'stable',
+        label: t('sections.about.channels.stable.label'),
+        hint: t('sections.about.channels.stable.hint'),
+      },
+      {
+        value: 'beta',
+        label: t('sections.about.channels.beta.label'),
+        hint: t('sections.about.channels.beta.hint'),
+      },
+      {
+        value: 'nightly',
+        label: t('sections.about.channels.nightly.label'),
+        hint: t('sections.about.channels.nightly.hint'),
+      },
+    ],
+    [t],
+  );
+
+  const launchModeOptions = React.useMemo<
+    ReadonlyArray<{
+      readonly value: LocalRuntimeLaunchMode;
+      readonly label: string;
+      readonly description: string;
+      readonly dataSlot: string;
+    }>
+  >(
+    () => [
+      {
+        value: 'ephemeral',
+        label: t('sections.about.launchModes.ephemeral.label'),
+        description: t('sections.about.launchModes.ephemeral.description'),
+        dataSlot: 'settings-launch-mode-ephemeral',
+      },
+      {
+        value: 'persistent',
+        label: t('sections.about.launchModes.persistent.label'),
+        description: t('sections.about.launchModes.persistent.description'),
+        dataSlot: 'settings-launch-mode-persistent',
+      },
+    ],
+    [t],
+  );
+
   const displayDesktopVer = updateSnapshot?.desktopVersion
     ? `v${updateSnapshot.desktopVersion}`
     : '—';
@@ -205,16 +218,16 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
   const bundledDaemon = desktopUpdate?.bundledDaemon ?? null;
   const serviceUpdate = updateSnapshot?.service ?? null;
   const activeChannelMeta =
-    UPDATE_CHANNEL_OPTIONS.find((item) => item.value === activeChannel) ??
-    UPDATE_CHANNEL_OPTIONS[0]!;
+    updateChannelOptions.find((item) => item.value === activeChannel) ??
+    updateChannelOptions[0]!;
   const activeLaunchModeMeta =
-    LAUNCH_MODE_OPTIONS.find((item) => item.value === localLaunchMode) ?? LAUNCH_MODE_OPTIONS[0]!;
+    launchModeOptions.find((item) => item.value === localLaunchMode) ?? launchModeOptions[0]!;
 
   const handshake = connection.handshake;
   const daemonVersionText =
     connection.status === 'connected' && handshake?.daemonVersion
       ? handshake.daemonVersion
-      : '未连接';
+      : t('sections.about.disconnected');
   const protocolVersionText =
     connection.status === 'connected' && handshake?.protocolVersion
       ? handshake.protocolVersion
@@ -248,7 +261,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
     1,
     (desktopUpdate?.activeTurnCount ?? 0) + (desktopUpdate?.runningTaskCount ?? 0),
   );
-  const manualBlockedHint = resolveDesktopManualHint(desktopUpdate?.blockedReason);
+  const manualBlockedHint = resolveDesktopManualHint(desktopUpdate?.blockedReason, t);
   const hasDesktopReleaseNotes = Boolean(
     hasDesktopUpdate && desktopUpdate?.releaseNotes?.trim(),
   );
@@ -329,8 +342,8 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
         setPendingSwitchMode(null);
         pushToast(
           targetMode === 'persistent'
-            ? '已切换为后台常驻运行'
-            : '已切换为随应用启动与退出',
+            ? t('sections.about.toasts.switchedToPersistent')
+            : t('sections.about.toasts.switchedToEphemeral'),
         );
       } else if (next.error) {
         setSwitchError(next.error);
@@ -343,7 +356,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
         setSwitchingRuntime(false);
       }
     }
-  }, [connect, pendingSwitchMode, pushToast, switchingRuntime]);
+  }, [connect, pendingSwitchMode, pushToast, switchingRuntime, t]);
 
   const handleApplyBundledDaemon = async () => {
     if (!updater || applyingBundled) {
@@ -354,10 +367,10 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
       const next = await updater.applyBundledDaemonUpdate();
       setUpdateSnapshot(next);
       if (next.desktop.bundledDaemon?.syncStatus === 'forced_synced') {
-        pushToast('已使用应用内置服务完成离线更新');
+        pushToast(t('sections.about.toasts.bundledApplied'));
       }
     } catch {
-      pushToast('离线更新本地服务未完成，请稍后重试');
+      pushToast(t('sections.about.toasts.bundledFailed'));
     } finally {
       setApplyingBundled(false);
     }
@@ -372,10 +385,10 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
       const next = await updater.setUpdateChannel(nextChannel);
       setUpdateSnapshot(next);
       const label =
-        UPDATE_CHANNEL_OPTIONS.find((item) => item.value === nextChannel)?.label ?? nextChannel;
-      pushToast(`已切换至「${label}」更新频道`);
+        updateChannelOptions.find((item) => item.value === nextChannel)?.label ?? nextChannel;
+      pushToast(t('sections.about.toasts.channelSwitched', { channel: label }));
     } catch {
-      pushToast('切换更新频道未完成，请稍后重试');
+      pushToast(t('sections.about.toasts.channelFailed'));
     } finally {
       setSwitchingChannel(false);
     }
@@ -393,7 +406,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
         .writeText(summary)
         .then(() => {
           setCopiedEnv(true);
-          pushToast('已复制环境摘要');
+          pushToast(t('sections.about.toasts.envCopied'));
           window.setTimeout(() => setCopiedEnv(false), 1600);
         })
         .catch(() => {});
@@ -414,7 +427,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
         <div className="flex flex-wrap items-center justify-between gap-4 py-1">
           <div className="flex min-w-0 items-center gap-3.5">
             <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10">
-              <VerdorBrandIcon size={26} label="幽篁" />
+              <VerdorBrandIcon size={26} label={t('sections.about.brandLabel')} />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-baseline gap-2">
@@ -422,7 +435,9 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                   Verdor
                 </span>
                 <span className="text-[14.5px] font-semibold text-foreground">
-                  {isElectronRuntime ? '幽篁桌面端' : '幽篁网页端'}
+                  {isElectronRuntime
+                    ? t('sections.about.desktopAppName')
+                    : t('sections.about.webAppName')}
                 </span>
                 {isElectronRuntime ? (
                   <StatusMicroBadge
@@ -436,23 +451,27 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                 {desktopUpdate?.status === 'available' ||
                 desktopUpdate?.status === 'downloaded' ||
                 desktopUpdate?.status === 'blocked_busy' ? (
-                  <StatusMicroBadge tone="primary">有新版本</StatusMicroBadge>
+                  <StatusMicroBadge tone="primary">
+                    {t('sections.about.badges.newVersion')}
+                  </StatusMicroBadge>
                 ) : desktopUpdate?.status === 'downloading' ||
                   desktopUpdate?.status === 'verifying' ||
                   desktopUpdate?.status === 'installing' ? (
                   <StatusMicroBadge tone="lapis">
                     {desktopUpdate.status === 'verifying'
-                      ? '校验中'
+                      ? t('sections.about.badges.verifying')
                       : desktopUpdate.status === 'installing'
-                        ? '准备重启'
-                        : '下载中'}
+                        ? t('sections.about.badges.installing')
+                        : t('sections.about.badges.downloading')}
                   </StatusMicroBadge>
                 ) : desktopUpdate?.status === 'error' ? (
-                  <StatusMicroBadge tone="amber">检查异常</StatusMicroBadge>
+                  <StatusMicroBadge tone="amber">
+                    {t('sections.about.badges.error')}
+                  </StatusMicroBadge>
                 ) : null}
               </div>
               <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                隐于数字幽篁之中，以静谧之心破解代码繁局
+                {t('sections.about.tagline')}
               </p>
             </div>
           </div>
@@ -465,14 +484,16 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
               disabled={checking || switchingChannel}
               data-slot="settings-about-check-update-btn"
               onClick={() => void updater.checkForUpdates()}
-              className="h-8 gap-1.5 px-3 text-[12px]"
+              className="h-8 shrink-0 gap-1.5 px-3 text-[12px]"
             >
               <RefreshCw
                 className={checking ? 'size-3.5 animate-spin' : 'size-3.5'}
                 strokeWidth={1.75}
                 aria-hidden="true"
               />
-              <span>{checking ? '正在检查…' : '检查更新'}</span>
+              <span>
+                {checking ? t('sections.about.checkingUpdates') : t('sections.about.checkUpdates')}
+              </span>
             </Button>
           ) : null}
         </div>
@@ -488,19 +509,32 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                 <div className="flex flex-wrap items-center gap-2 text-foreground">
                   <span>
                     {desktopUpdate.status === 'up-to-date'
-                      ? `当前桌面端已是最新版本（v${desktopUpdate.latestVersion}）`
+                      ? t('sections.about.status.upToDate', {
+                          version: desktopUpdate.latestVersion,
+                        })
                       : desktopUpdate.status === 'error'
-                        ? '桌面端更新检查或下载未完成，请重试或前往下载页面获取'
+                        ? t('sections.about.status.error')
                         : desktopUpdate.status === 'downloading'
-                          ? `正在下载桌面端更新 v${desktopUpdate.latestVersion}（${desktopDisplayProgress}%）…`
+                          ? t('sections.about.status.downloading', {
+                              version: desktopUpdate.latestVersion,
+                              progress: desktopDisplayProgress,
+                            })
                           : desktopUpdate.status === 'verifying'
-                            ? '正在校验安装包安全性…'
+                            ? t('sections.about.status.verifying')
                             : desktopUpdate.status === 'installing'
-                              ? '正在准备重启并更新…'
+                              ? t('sections.about.status.installing')
                               : desktopUpdate.status === 'downloaded' ||
                                   desktopUpdate.status === 'blocked_busy'
-                                ? `桌面端新版本 v${desktopUpdate.latestVersion} 已准备就绪`
-                                : `发现桌面端新版本 v${desktopUpdate.latestVersion}${desktopUpdate.mandatory ? '（建议尽快升级）' : ''}`}
+                                ? t('sections.about.status.ready', {
+                                    version: desktopUpdate.latestVersion,
+                                  })
+                                : desktopUpdate.mandatory
+                                  ? t('sections.about.status.availableMandatory', {
+                                      version: desktopUpdate.latestVersion,
+                                    })
+                                  : t('sections.about.status.available', {
+                                      version: desktopUpdate.latestVersion,
+                                    })}
                   </span>
                 </div>
 
@@ -513,7 +547,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                       className="-ml-1.5 inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
                     >
                       <FileText className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      <span>查看新版本更新说明</span>
+                      <span>{t('sections.about.viewReleaseNotes')}</span>
                     </button>
                   </div>
                 ) : null}
@@ -540,12 +574,12 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                     {isDesktopManualOnly ? (
                       <>
                         <ExternalLink className="size-3" strokeWidth={1.75} />
-                        <span>前往下载</span>
+                        <span>{t('sections.about.goToDownload')}</span>
                       </>
                     ) : (
                       <>
                         <Download className="size-3" strokeWidth={1.75} />
-                        <span>下载更新</span>
+                        <span>{t('sections.about.downloadUpdate')}</span>
                       </>
                     )}
                   </Button>
@@ -559,7 +593,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                       onClick={() => void updater.checkForUpdates()}
                       className="h-7 px-2.5 text-[12px]"
                     >
-                      重试检查
+                      {t('sections.about.retryCheck')}
                     </Button>
                     <Button
                       type="button"
@@ -570,7 +604,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                       className="h-7 gap-1 px-2 text-[12px]"
                     >
                       <ExternalLink className="size-3" strokeWidth={1.75} />
-                      <span>前往下载</span>
+                      <span>{t('sections.about.goToDownload')}</span>
                     </Button>
                   </>
                 ) : (desktopUpdate.status === 'downloaded' ||
@@ -583,7 +617,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                     onClick={() => void updater.quitAndInstallUpdate()}
                     className="h-7 px-2.5 text-[12px]"
                   >
-                    立即重启并更新
+                    {t('sections.about.restartAndUpdate')}
                   </Button>
                 ) : null}
               </div>
@@ -594,7 +628,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                 {desktopUpdate.status === 'verifying' ? (
                   <div className="flex items-center gap-1.5 text-[12px] text-foreground">
                     <Loader2 className="size-3 animate-spin text-primary" strokeWidth={1.75} />
-                    <span>正在校验安装包安全性…</span>
+                    <span>{t('sections.about.status.verifying')}</span>
                   </div>
                 ) : null}
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -611,12 +645,16 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
               <ReleaseNotesDialog
                 open={desktopNotesOpen}
                 onOpenChange={setDesktopNotesOpen}
-                title="幽篁桌面端更新说明"
+                title={t('sections.about.releaseNotesTitle')}
                 currentVersion={updateSnapshot?.desktopVersion}
                 latestVersion={desktopUpdate.latestVersion}
                 releaseNotes={desktopUpdate.releaseNotes}
                 releaseUrl={desktopUpdate.releaseUrl}
-                subtitle={desktopUpdate.mandatory ? '包含重要修复或安全更新，建议尽快升级' : undefined}
+                subtitle={
+                  desktopUpdate.mandatory
+                    ? t('sections.about.releaseNotesMandatorySubtitle')
+                    : undefined
+                }
                 primaryAction={
                   desktopUpdate.status === 'available' && updater ? (
                     <Button
@@ -631,12 +669,12 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                       {isDesktopManualOnly ? (
                         <>
                           <ExternalLink className="size-3" strokeWidth={1.75} />
-                          <span>前往下载</span>
+                          <span>{t('sections.about.goToDownload')}</span>
                         </>
                       ) : (
                         <>
                           <Download className="size-3" strokeWidth={1.75} />
-                          <span>下载更新</span>
+                          <span>{t('sections.about.downloadUpdate')}</span>
                         </>
                       )}
                     </Button>
@@ -652,7 +690,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                       }}
                       className="h-7 px-2.5 text-[12px]"
                     >
-                      立即重启并更新
+                      {t('sections.about.restartAndUpdate')}
                     </Button>
                   ) : undefined
                 }
@@ -662,7 +700,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
             {desktopUpdate.status === 'blocked_busy' && !dismissedDesktopBusy && updater ? (
               <div
                 role="alertdialog"
-                aria-label="确认立即重启并更新"
+                aria-label={t('sections.about.busyConfirmAriaLabel')}
                 data-slot="settings-about-desktop-busy-confirm"
                 className="flex flex-wrap items-center justify-between gap-3 pt-1 text-[12px]"
               >
@@ -671,9 +709,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                     className="size-3.5 shrink-0 text-primary"
                     strokeWidth={1.75}
                   />
-                  <span>
-                    当前有 {desktopBusyCount} 个对话正在进行，立即重启将中断这些本地对话
-                  </span>
+                  <span>{t('sections.about.busyConfirmText', { count: desktopBusyCount })}</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <Button
@@ -684,7 +720,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                     onClick={() => setDismissedDesktopBusy(true)}
                     className="h-7 px-2.5 text-[12px]"
                   >
-                    稍后重启
+                    {t('sections.about.restartLater')}
                   </Button>
                   <Button
                     type="button"
@@ -693,7 +729,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                     onClick={() => void updater.quitAndInstallUpdate({ forceWhenBusy: true })}
                     className="h-7 px-2.5 text-[12px]"
                   >
-                    仍然立即重启
+                    {t('sections.about.restartAnyway')}
                   </Button>
                 </div>
               </div>
@@ -726,7 +762,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
               <div className="flex min-w-0 flex-1 items-center gap-2 text-[12.5px] text-foreground">
                 <PackageCheck className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
                 <span>
-                  应用内置了新版服务 v{bundledDaemon.version}，可一键离线更新
+                  {t('sections.about.bundledDaemonText', { version: bundledDaemon.version })}
                 </span>
               </div>
               <Button
@@ -740,7 +776,11 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                 {applyingBundled ? (
                   <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
                 ) : null}
-                <span>{applyingBundled ? '正在更新…' : '一键离线更新'}</span>
+                <span>
+                  {applyingBundled
+                    ? t('sections.about.updatingBundled')
+                    : t('sections.about.applyBundledButton')}
+                </span>
               </Button>
             </div>
           ) : null}
@@ -751,20 +791,23 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
 
       {/* 2. 更新频道与本机服务运行方式（开放式标准设置行） */}
       {updater || canUseLocalRuntime ? (
-        <SettingsGroupCard title="更新与服务" dataSlot="settings-about-preferences-card">
+        <SettingsGroupCard
+          title={t('sections.about.preferencesTitle')}
+          dataSlot="settings-about-preferences-card"
+        >
           {updater ? (
             <SettingsRow
               dataSlot="settings-about-update-channel"
-              title="更新频道"
+              title={t('sections.about.channelTitle')}
               description={activeChannelMeta.hint}
             >
               <SegmentedControl
                 role="radiogroup"
-                ariaLabel="更新频道"
+                ariaLabel={t('sections.about.channelTitle')}
                 value={activeChannel}
                 disabled={switchingChannel || checking}
                 onChange={(next) => void handleSelectChannel(next)}
-                options={UPDATE_CHANNEL_OPTIONS.map((opt) => ({
+                options={updateChannelOptions.map((opt) => ({
                   value: opt.value,
                   label: opt.label,
                   dataSlot: `settings-about-channel-${opt.value}`,
@@ -779,15 +822,15 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                 rowId="settings-row-local-launch-mode"
                 focused={focusRowId === 'settings-row-local-launch-mode'}
                 dataSlot="settings-launch-mode"
-                title="本机服务运行方式"
+                title={t('sections.about.launchModeTitle')}
                 description={activeLaunchModeMeta.description}
               >
                 <SegmentedControl
                   role="radiogroup"
-                  ariaLabel="本机服务运行方式"
+                  ariaLabel={t('sections.about.launchModeTitle')}
                   value={localLaunchMode}
                   onChange={handleSelectLaunchMode}
-                  options={LAUNCH_MODE_OPTIONS.map((opt) => ({
+                  options={launchModeOptions.map((opt) => ({
                     value: opt.value,
                     label: opt.label,
                     dataSlot: opt.dataSlot,
@@ -801,11 +844,16 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
               >
                 <div className="flex flex-wrap items-center justify-between gap-3 text-[12.5px]">
                   <span className="min-w-0 flex-1 text-foreground">
-                    已保存为「
-                    {pendingSwitchMode === 'persistent' ? '后台常驻运行' : '随应用启动与退出'}
-                    」，下次打开自动生效。当前仍连接着
-                    {connection.mode === 'persistent' ? '后台常驻服务' : '随应用启动服务'}
-                    ，是否立即切换？
+                    {t('sections.about.launchModePendingNotice', {
+                      targetMode:
+                        pendingSwitchMode === 'persistent'
+                          ? t('sections.about.launchModes.persistent.label')
+                          : t('sections.about.launchModes.ephemeral.label'),
+                      currentService:
+                        connection.mode === 'persistent'
+                          ? t('sections.about.launchModes.persistent.serviceName')
+                          : t('sections.about.launchModes.ephemeral.serviceName'),
+                    })}
                   </span>
                   <div className="flex shrink-0 items-center gap-1.5">
                     <Button
@@ -819,18 +867,18 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                         setSwitchError(null);
                       }}
                     >
-                      稍后
+                      {t('sections.about.later')}
                     </Button>
                     <AsyncActionButton
                       variant="default"
                       size="sm"
                       data-slot="settings-switch-runtime-btn"
                       loading={switchingRuntime}
-                      loadingText="切换中…"
+                      loadingText={t('sections.about.switching')}
                       onClick={handleSwitchRuntimeNow}
                     >
                       <RefreshCw className="size-3.5" strokeWidth={1.75} />
-                      <span>立即切换</span>
+                      <span>{t('sections.about.switchNow')}</span>
                     </AsyncActionButton>
                   </div>
                 </div>
@@ -843,7 +891,9 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                   className="space-y-2 border-l-2 border-destructive/60 py-1.5 pl-3.5 text-[12.5px] text-foreground"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-destructive">暂时无法切换本机运行方式</span>
+                    <span className="font-medium text-destructive">
+                      {t('sections.about.switchErrorTitle')}
+                    </span>
                     {pendingSwitchMode ? (
                       <Button
                         type="button"
@@ -853,13 +903,13 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                         onClick={() => void handleSwitchRuntimeNow()}
                         className="h-7 px-2.5 text-[12px]"
                       >
-                        重试切换
+                        {t('sections.about.retrySwitch')}
                       </Button>
                     ) : null}
                   </div>
                   <details className="text-[11.5px] text-muted-foreground">
                     <summary className="cursor-pointer select-none hover:text-foreground">
-                      查看详情
+                      {t('sections.about.viewDetails')}
                     </summary>
                     <pre className="mt-1.5 max-h-24 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
                       <ErrorMessage error={switchError} />
@@ -884,7 +934,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
         )}
       >
         <h2 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
-          支持与诊断
+          {t('sections.about.supportSectionTitle')}
         </h2>
         <div className="flex flex-col">
           <button
@@ -896,7 +946,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
             <span className="flex min-w-0 items-center gap-2.5">
               <Activity className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
               <span className="truncate text-[13.5px] font-medium text-foreground">
-                系统诊断与连接自检
+                {t('sections.about.openDiagnostics')}
               </span>
             </span>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
@@ -916,10 +966,10 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
               <Download className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
               <span className="min-w-0">
                 <span className="block truncate text-[13.5px] font-medium text-foreground">
-                  导出诊断日志
+                  {t('sections.about.exportLogsTitle')}
                 </span>
                 <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
-                  打包脱敏后的应用与服务运行日志，便于排查问题
+                  {t('sections.about.exportLogsDescription')}
                 </span>
               </span>
             </span>
@@ -939,7 +989,9 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                 <Copy className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
               )}
               <span className="truncate text-[13.5px] font-medium text-foreground">
-                {copiedEnv ? '已复制环境摘要' : '复制环境摘要'}
+                {copiedEnv
+                  ? t('sections.about.copiedEnvSummary')
+                  : t('sections.about.copyEnvSummary')}
               </span>
             </span>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
@@ -953,7 +1005,9 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
           >
             <span className="flex min-w-0 items-center gap-2.5">
               <Keyboard className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              <span className="truncate text-[13.5px] font-medium text-foreground">自定义快捷键</span>
+              <span className="truncate text-[13.5px] font-medium text-foreground">
+                {t('sections.about.customShortcuts')}
+              </span>
             </span>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
           </button>
@@ -968,19 +1022,22 @@ ShortcutsAboutSection.displayName = 'ShortcutsAboutSection';
 // 私有手动下载提示映射辅助
 // ==============================
 
-function resolveDesktopManualHint(blockedReason?: string): string {
+function resolveDesktopManualHint(
+  blockedReason: string | undefined,
+  t: SettingsTranslator,
+): string {
   switch (blockedReason) {
     case 'mac_translocated':
     case 'mac_volume_readonly':
-      return '请先将幽篁移入「应用程序」文件夹后再使用应用内更新';
+      return t('sections.about.manualHints.macTranslocated');
     case 'install_dir_not_writable':
-      return '当前安装目录暂不支持写入，请前往下载页面手动更新';
+      return t('sections.about.manualHints.dirNotWritable');
     case 'linux_not_appimage':
-      return '当前安装方式不支持应用内替换，请前往下载页面手动更新';
+      return t('sections.about.manualHints.linuxNotAppImage');
     case 'dev_unpackaged':
     case 'disabled_by_env':
-      return '当前运行环境暂不支持应用内更新，请前往下载页面手动获取';
+      return t('sections.about.manualHints.devUnpackaged');
     default:
-      return '当前版本暂未提供应用内安装包，请前往下载页面手动更新';
+      return t('sections.about.manualHints.default');
   }
 }

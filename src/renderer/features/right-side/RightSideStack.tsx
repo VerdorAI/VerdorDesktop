@@ -12,6 +12,7 @@ import { useActiveLabelDrag } from '@/components/label-drag';
 import { renderAnchoredPortal } from '@/components/ui/anchored-portal';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   EASE_OUT_EXPO,
   SPRING_VELVET_DISMISS,
@@ -171,6 +172,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   onCloseAnimationComplete,
   className,
 }) => {
+  const { t } = useAppTranslation('rightSide');
   const rightOpen = useUiStore((s) => s.rightOpen);
   const rightBaseWidth = useUiStore((s) => s.rightBaseWidth);
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
@@ -493,9 +495,11 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     return {
       isPlugin: false as const,
       moduleId: activeTabDrag.tabId,
-      label: getRightSideModuleMeta(activeTabDrag.tabId).label,
+      label: t(`modules.${activeTabDrag.tabId}`, {
+        defaultValue: getRightSideModuleMeta(activeTabDrag.tabId).label,
+      }),
     };
-  }, [activeTabDrag, rightSidePluginSlots]);
+  }, [activeTabDrag, rightSidePluginSlots, t]);
 
   // 记录从不可见路由（欢迎空态页）首次进入活跃会话时触发的自动弹出序号，实现 Act III 右侧看板丝绒自动弹入（spec/0020 条款 6）。
   const prevVisibleRef = React.useRef(visible);
@@ -700,7 +704,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
             data-slot="right-sheet-backdrop"
             data-dragging-passthrough={isLabelDragging ? 'true' : 'false'}
             role="presentation"
-            aria-label="关闭详情面板"
+            aria-label={t('shell.closeDetailBackdropAria')}
             initial={effectiveMotionMode === 'off' ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={effectiveMotionMode === 'off' ? undefined : { opacity: 0 }}
@@ -801,8 +805,8 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
               orientation="horizontal"
               idleVisible
               data-split-divider="true"
-              aria-label="拖拽调整上下分栏高度比例"
-              title="拖拽调整上下两个 Right Side 高度比例"
+              aria-label={t('shell.splitDividerAria')}
+              title={t('shell.splitDividerTitle')}
               onMouseDown={handleSplitDividerMouseDown}
               className="absolute right-0 left-0 z-[calc(var(--z-side-float)+1)] h-[10px]"
               style={{ top: `calc(${splitPercent}% - 5px)` }}
@@ -829,7 +833,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
               style={{ top: 'calc(52% + 5px)' }}
             >
               <Rows2 className="size-5 text-primary" strokeWidth={1.75} />
-              <span className="text-[12px] font-medium text-primary">拖放到此处分栏显示</span>
+              <span className="text-[12px] font-medium text-primary">{t('shell.dropToSplit')}</span>
             </div>
           ) : null}
         </div>

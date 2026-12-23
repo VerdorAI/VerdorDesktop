@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { connectionDiagnostic } from '@/lib/presentError';
 import { Check, Copy, RefreshCw, TerminalSquare, Zap } from 'lucide-react';
 import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
@@ -39,6 +40,7 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
   onConnected,
   className,
 }) => {
+  const { t } = useAppTranslation('nav');
   const connection = useConnectionStore((s) => s.connection);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const probeResult = useConnectionStore((s) => s.probeResult);
@@ -118,7 +120,7 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
         if (nodeId) onConnected?.(nodeId);
       } else if (next.error || next.status === 'error') {
         setLastFailedAction('persistent');
-        setLocalError(next.error || '无法连接本机后台服务');
+        setLocalError(next.error || t('connection.localDaemon.connectPersistentFailed'));
       }
     } catch (err) {
       setLastFailedAction('persistent');
@@ -136,7 +138,7 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
         if (nodeId) onConnected?.(nodeId);
       } else if (next.error || next.status === 'error') {
         setLastFailedAction('ephemeral');
-        setLocalError(next.error || '无法启动本机随应用服务');
+        setLocalError(next.error || t('connection.localDaemon.connectEphemeralFailed'));
       }
     } catch (err) {
       setLastFailedAction('ephemeral');
@@ -308,19 +310,21 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
                   }
                 />
                 <span className="truncate text-[14px] font-medium text-foreground">
-                  {localHostName ? `本机服务 · ${localHostName}` : '本机服务'}
+                  {localHostName
+                    ? t('connection.localDaemon.titleWithHost', { host: localHostName })
+                    : t('connection.localDaemon.title')}
                 </span>
               </div>
               <div className="text-[12.5px] text-muted-foreground">
-                关闭窗口后继续在后台执行任务，重新打开即可接续进度
+                {t('connection.localDaemon.persistentDesc')}
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
                 <span>
                   {probeResult?.alive
-                    ? '已检测到运行中的本机服务，将直接连接'
+                    ? t('connection.localDaemon.probeAlive')
                     : probingLocal
-                      ? '正在检测本机服务状态…'
-                      : '当前未检测到运行中的本机服务'}
+                      ? t('connection.localDaemon.probing')
+                      : t('connection.localDaemon.probeNotFound')}
                 </span>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                   <span className="relative inline-flex shrink-0 items-center justify-center">
@@ -337,7 +341,7 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
                       <Check className="size-2.5" strokeWidth={2.75} />
                     </span>
                   </span>
-                  <span>未运行时自动启动</span>
+                  <span>{t('connection.localDaemon.autoStartLabel')}</span>
                 </label>
               </div>
             </div>
@@ -348,8 +352,8 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
                 size="icon-sm"
                 loading={probingLocal}
                 onClick={handleProbe}
-                aria-label="重新检测本机服务"
-                title="重新检测本机服务"
+                aria-label={t('connection.localDaemon.reprobeAria')}
+                title={t('connection.localDaemon.reprobeAria')}
               >
                 <RefreshCw className="size-3.5" strokeWidth={1.75} />
               </AsyncActionButton>
@@ -361,18 +365,18 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
                   data-slot="connect-local-persistent-btn"
                   onClick={() => onConnected?.(activeNodeId)}
                 >
-                  当前已连
+                  {t('connection.localDaemon.currentlyConnected')}
                 </AsyncActionButton>
               ) : (
                 <AsyncActionButton
                   variant="default"
                   size="sm"
                   data-slot="connect-local-persistent-btn"
-                  loadingText="连接中…"
+                  loadingText={t('connection.localDaemon.connecting')}
                   onClick={handleConnectPersistent}
                 >
                   <TerminalSquare className="size-3.5" strokeWidth={1.75} />
-                  连接本机
+                  {t('connection.localDaemon.connectLocal')}
                 </AsyncActionButton>
               )}
             </div>
@@ -393,11 +397,11 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
               <div className="flex items-center gap-2">
                 <StatusIndicator status={isEphemeralConnected ? 'connected' : 'idle'} />
                 <span className="text-[14px] font-medium text-foreground">
-                  随应用启动与退出
+                  {t('connection.localDaemon.ephemeralTitle')}
                 </span>
               </div>
               <div className="text-[12.5px] text-muted-foreground">
-                打开 Verdor 时自动就绪，退出 Verdor 后随之退出，不占用后台资源
+                {t('connection.localDaemon.ephemeralDesc')}
               </div>
             </div>
 
@@ -408,18 +412,18 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
                 data-slot="connect-local-ephemeral-btn"
                 onClick={() => onConnected?.(activeNodeId)}
               >
-                当前已连
+                {t('connection.localDaemon.currentlyConnected')}
               </AsyncActionButton>
             ) : (
               <AsyncActionButton
                 variant="outline"
                 size="sm"
                 data-slot="connect-local-ephemeral-btn"
-                loadingText="启动中…"
+                loadingText={t('connection.localDaemon.starting')}
                 onClick={handleConnectEphemeral}
               >
                 <Zap className="size-3.5" strokeWidth={1.75} />
-                以随应用模式启动
+                {t('connection.localDaemon.startEphemeral')}
               </AsyncActionButton>
             )}
           </div>
@@ -434,7 +438,9 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
           className="space-y-2.5 rounded-lg border border-destructive/30 bg-destructive/8 px-3.5 py-3 text-[12.5px] text-foreground"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-destructive">无法连接本机服务</span>
+            <span className="font-medium text-destructive">
+              {t('connection.localDaemon.errorTitle')}
+            </span>
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 type="button"
@@ -444,7 +450,9 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
                 onClick={handleRetryLastAction}
                 className="h-7 px-2.5 text-[12px]"
               >
-                {lastFailedAction === 'probe' ? '重新检测' : '重试连接'}
+                {lastFailedAction === 'probe'
+                  ? t('connection.localDaemon.retryProbe')
+                  : t('connection.localDaemon.retryConnect')}
               </Button>
               {updater ? (
                 <Button
@@ -456,7 +464,9 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
                   onClick={handleReinstallBootstrap}
                   className="h-7 px-2.5 text-[12px]"
                 >
-                  {isBootstrapPreparing ? '正在下载服务…' : '重新下载服务'}
+                  {isBootstrapPreparing
+                    ? t('connection.localDaemon.downloadingService')
+                    : t('connection.localDaemon.redownloadService')}
                 </Button>
               ) : null}
               {lastFailedAction !== 'ephemeral' && capabilities.canSpawnSidecar ? (
@@ -468,14 +478,14 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
                   onClick={() => void handleConnectEphemeral()}
                   className="h-7 px-2.5 text-[12px]"
                 >
-                  以随应用模式启动
+                  {t('connection.localDaemon.startEphemeral')}
                 </Button>
               ) : null}
             </div>
           </div>
           <details className="text-[12px] text-muted-foreground">
             <summary className="cursor-pointer select-none hover:text-foreground">
-              查看详情
+              {t('connection.localDaemon.viewDetails')}
             </summary>
             <div className="mt-2 space-y-2 rounded-lg border border-border bg-background/80 p-2.5">
               <pre className="max-h-28 select-all overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
@@ -490,18 +500,18 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
                   {copyState === 'copied' ? (
                     <>
                       <Check className="size-3 text-primary" strokeWidth={1.75} />
-                      <span>已复制诊断信息</span>
+                      <span>{t('connection.localDaemon.copiedDiagnostics')}</span>
                     </>
                   ) : (
                     <>
                       <Copy className="size-3" strokeWidth={1.75} />
-                      <span>复制诊断信息</span>
+                      <span>{t('connection.localDaemon.copyDiagnostics')}</span>
                     </>
                   )}
                 </button>
                 {copyState === 'failed' ? (
                   <span className="text-[11px] text-muted-foreground">
-                    未能自动复制，请直接选中上方详情手动复制
+                    {t('connection.localDaemon.manualCopyHint')}
                   </span>
                 ) : null}
               </div>

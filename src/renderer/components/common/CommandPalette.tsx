@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/command';
 import { ModalLayerContext, ModalOcclusionTracker } from '@/components/ui/modal-layer-context';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatKeybindingHint } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -72,6 +73,7 @@ export interface CommandPaletteProps {
  * ```
  */
 export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => {
+  const { t } = useAppTranslation('nav');
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -111,8 +113,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   const { workspaceRoot } = useTerminalTasks();
   const createWorkspaceShell = React.useCallback(() => {
     void useTerminalStore.getState().createUserTerminal({ workspaceRoot, cols: 80, rows: 24 })
-      .catch((error: unknown) => pushToast(error instanceof Error ? error.message : '创建终端失败', 'error'));
-  }, [pushToast, workspaceRoot]);
+      .catch((error: unknown) =>
+        pushToast(
+          error instanceof Error ? error.message : t('commandPalette.toasts.createTerminalFailed'),
+          'error',
+        ),
+      );
+  }, [pushToast, t, workspaceRoot]);
   const canCreateWorkspaceShell = connected && Boolean(workspaceRoot) && getPlatformCapabilities().canAttachPty;
 
   const [search, setSearch] = React.useState('');
@@ -141,40 +148,40 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   const guardedOpenModuleInPane = React.useCallback(
     (paneIndex: 0 | 1, moduleId: Parameters<typeof openModuleInPane>[1]) => {
       if (!isSessionRoute) {
-        pushToast('开启对话后可使用右侧协作面板');
+        pushToast(t('commandPalette.toasts.needSessionForRightSide'));
         return;
       }
       openModuleInPane(paneIndex, moduleId);
     },
-    [isSessionRoute, openModuleInPane, pushToast],
+    [isSessionRoute, openModuleInPane, pushToast, t],
   );
 
   const guardedSetRightOpen = React.useCallback(
     (nextOpen: boolean) => {
       if (nextOpen && !isSessionRoute) {
-        pushToast('开启对话后可使用右侧协作面板');
+        pushToast(t('commandPalette.toasts.needSessionForRightSide'));
         return;
       }
       setRightOpen(nextOpen);
     },
-    [isSessionRoute, pushToast, setRightOpen],
+    [isSessionRoute, pushToast, setRightOpen, t],
   );
 
   const guardedToggleRight = React.useCallback(() => {
     if (!isSessionRoute) {
-      pushToast('开启对话后可使用右侧协作面板');
+      pushToast(t('commandPalette.toasts.needSessionForRightSide'));
       return;
     }
     toggleRight();
-  }, [isSessionRoute, pushToast, toggleRight]);
+  }, [isSessionRoute, pushToast, t, toggleRight]);
 
   const guardedToggleRightSplit = React.useCallback(() => {
     if (!isSessionRoute) {
-      pushToast('开启对话后可使用右侧协作面板');
+      pushToast(t('commandPalette.toasts.needSessionForRightSide'));
       return;
     }
     toggleRightSplit();
-  }, [isSessionRoute, pushToast, toggleRightSplit]);
+  }, [isSessionRoute, pushToast, t, toggleRightSplit]);
 
   const sortedSessions = React.useMemo(
     () => sortCommandPaletteSessions(sessions.filter((s) => !Number(s.archivedUnixMs)), pinnedSessionIds, search.trim() ? sessions.length : 40),
@@ -272,6 +279,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
         openDiagnosticsModal,
         openExportLogsModal,
         openSettingsModal,
+        t,
         navigateTo: ({ to, params, search }) => {
           void navigate({ to: to as never, params: params as never, search: search as never });
         },
@@ -304,6 +312,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
       openDiagnosticsModal,
       openExportLogsModal,
       openSettingsModal,
+      t,
       navigate,
     ],
   );
@@ -322,7 +331,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
         >
           <DialogPrimitive.Popup
             data-slot="command-palette"
-            aria-label="全局命令面板"
+            aria-label={t('commandPalette.ariaLabel')}
             style={{ boxShadow: 'var(--shadow-float-panel)' }}
             className={cn(
               'verdor-modal-popup pointer-events-auto w-full max-w-[560px] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground select-none focus:outline-none',
@@ -330,9 +339,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
             )}
           >
             <ModalLayerContext.Provider value={true}>
-              <DialogPrimitive.Title className="sr-only">全局命令面板</DialogPrimitive.Title>
+              <DialogPrimitive.Title className="sr-only">
+                {t('commandPalette.title')}
+              </DialogPrimitive.Title>
               <DialogPrimitive.Description className="sr-only">
-                搜索最近对话、右侧协作面板模块、工作台视图动作与节点连接
+                {t('commandPalette.description')}
               </DialogPrimitive.Description>
 
               <Command
@@ -349,7 +360,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                     <CommandInput
                       value={search}
                       onValueChange={setSearch}
-                      placeholder="搜索对话、右侧模块（Git / 文件系统 / 看板 / 终端 / 浏览器）或工作台动作…"
+                      placeholder={t('commandPalette.searchPlaceholder')}
                       className="pr-12"
                     />
                   </div>
@@ -362,15 +373,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                   <CommandEmpty>
                     <div className="flex flex-col items-center gap-1.5 py-2">
                       <Search className="size-4 text-muted-foreground/70" strokeWidth={1.75} />
-                      <span>未找到匹配的对话或命令</span>
+                      <span>{t('commandPalette.empty')}</span>
                     </div>
                   </CommandEmpty>
 
                   {/* 第一组：最近对话与项目 */}
-                  <CommandGroup heading="最近对话与项目">
-                    <CommandItem value="新建对话 new chat session" onSelect={handleNewSession}>
+                  <CommandGroup heading={t('commandPalette.groups.recentSessions')}>
+                    <CommandItem
+                      value={t('commandPalette.keywords.newChat')}
+                      onSelect={handleNewSession}
+                    >
                       <Plus className="size-4 text-primary" strokeWidth={1.75} />
-                      <span className="truncate font-medium">新建对话</span>
+                      <span className="truncate font-medium">{t('commandPalette.newChat')}</span>
                       <CommandShortcut>{shortcutNewChat}</CommandShortcut>
                     </CommandItem>
 
@@ -380,6 +394,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                         localSessionAliases,
                         pinnedSessionIds,
                         activeSessionId,
+                        t,
                       );
                       return (
                         <CommandItem
@@ -410,13 +425,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                   </CommandGroup>
 
                   {archive.supported && search.trim() && (
-                    <CommandGroup heading="已归档对话">
+                    <CommandGroup heading={t('commandPalette.groups.archivedSessions')}>
                       {archive.items.map((session) => {
-                        const meta = resolveCommandSessionMeta(session, localSessionAliases, [], activeSessionId);
+                        const meta = resolveCommandSessionMeta(
+                          session,
+                          localSessionAliases,
+                          [],
+                          activeSessionId,
+                          t,
+                        );
                         return <CommandItem key={session.sessionId} value={`archive:${meta.searchValue} ${session.title} ${session.tags.map((tag) => tag.name).join(' ')}`}
                           onSelect={() => { archive.setViewing(true); handleSelectSession(session.sessionId); }}>
                           <span className="truncate">{meta.title}</span>
-                          <span className="ml-auto text-xs text-muted-foreground">已归档 · {meta.projectName}</span>
+                          <span className="ml-auto text-xs text-muted-foreground">
+                            {t('commandPalette.archivedBadge', { project: meta.projectName })}
+                          </span>
                         </CommandItem>;
                       })}
                     </CommandGroup>
@@ -424,21 +447,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                   <CommandSeparator />
 
                   {/* 第二组：右侧面板动作 */}
-                  <CommandGroup heading="右侧面板动作">
+                  <CommandGroup heading={t('commandPalette.groups.rightSide')}>
                     {rightSideItems.map(renderActionCommandItem)}
                   </CommandGroup>
 
                   <CommandSeparator />
 
                   {/* 第三组：工作台与视图动作 */}
-                  <CommandGroup heading="工作台与视图动作">
+                  <CommandGroup heading={t('commandPalette.groups.workbench')}>
                     {workbenchItems.map(renderActionCommandItem)}
                   </CommandGroup>
 
                   <CommandSeparator />
 
                   {/* 第四组：节点与连接 */}
-                  <CommandGroup heading="节点与连接">
+                  <CommandGroup heading={t('commandPalette.groups.nodes')}>
                     {nodeItems.map(renderActionCommandItem)}
                   </CommandGroup>
                 </CommandList>
@@ -448,15 +471,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                     <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-border bg-card px-1 font-mono text-[10px] text-foreground">
                       ↑↓
                     </kbd>
-                    <span>选择</span>
+                    <span>{t('commandPalette.footer.select')}</span>
                     <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-border bg-card px-1 font-mono text-[10px] text-foreground">
                       ↵
                     </kbd>
-                    <span>执行</span>
+                    <span>{t('commandPalette.footer.execute')}</span>
                     <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-border bg-card px-1 font-mono text-[10px] text-foreground">
                       Esc
                     </kbd>
-                    <span>关闭</span>
+                    <span>{t('commandPalette.footer.close')}</span>
                   </span>
                   <span className="font-serif text-[12.5px] italic text-primary">Verdor</span>
                 </div>

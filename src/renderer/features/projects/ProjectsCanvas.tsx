@@ -15,6 +15,7 @@ import type { ProjectsCanvasMode, ProjectsCanvasTab, ProjectsSearch } from '@/ap
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isMacPlatform } from '@/lib/keybindings';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
@@ -63,15 +64,6 @@ function subscribeViewportWidth(onResize: () => void): () => void {
   return () => window.removeEventListener('resize', onResize);
 }
 
-const TAB_OPTIONS: ReadonlyArray<{
-  readonly value: ProjectsCanvasTab;
-  readonly label: string;
-}> = [
-  { value: 'overview', label: '概览' },
-  { value: 'changes', label: '变更' },
-  { value: 'board', label: '关系画板' },
-];
-
 // ==============================
 // 导出工作区画板主组件
 // ==============================
@@ -80,8 +72,20 @@ const TAB_OPTIONS: ReadonlyArray<{
  * `[Renderer]` `/nodes/$nodeId/projects` 路由挂载的项目管理独立画板组件。
  */
 export const ProjectsCanvas: React.FC = () => {
+  const { t } = useAppTranslation('projects');
   const location = useLocation();
   const navigate = useNavigate();
+
+  const tabOptions = React.useMemo<
+    ReadonlyArray<{ readonly value: ProjectsCanvasTab; readonly label: string }>
+  >(
+    () => [
+      { value: 'overview', label: t('canvas.tabOverview') },
+      { value: 'changes', label: t('canvas.tabChanges') },
+      { value: 'board', label: t('canvas.tabBoard') },
+    ],
+    [t],
+  );
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const nodeKey = activeNodeId || 'default';
@@ -387,16 +391,18 @@ export const ProjectsCanvas: React.FC = () => {
       } else {
         setLocalWorkspaceMeta(nodeKey, activeWorkspace.workspaceId, { pinned: undefined });
       }
-      pushToast(nextPinned ? `已置顶「${activeWorkspace.name}」` : '已取消置顶');
+      pushToast(
+        nextPinned ? t('canvas.pinnedToast', { name: activeWorkspace.name }) : t('canvas.unpinnedToast'),
+      );
     } catch (err) {
       // 旧版 Daemon 拒绝空成员更新时仅在本地兜底置顶状态
       setLocalWorkspaceMeta(nodeKey, activeWorkspace.workspaceId, { pinned: nextPinned });
       pushToast(
         /repo_ids is required/i.test(presentError(err).message)
           ? nextPinned
-            ? `已置顶「${activeWorkspace.name}」`
-            : '已取消置顶'
-          : presentError(err).message || '更新置顶状态失败',
+            ? t('canvas.pinnedToast', { name: activeWorkspace.name })
+            : t('canvas.unpinnedToast')
+          : presentError(err).message || t('canvas.pinFailedToast'),
       );
     }
   }, [
@@ -407,6 +413,7 @@ export const ProjectsCanvas: React.FC = () => {
     pushToast,
     saveWorkspacePreset,
     setLocalWorkspaceMeta,
+    t,
   ]);
 
   const handleSaveRepos = React.useCallback(
@@ -423,7 +430,7 @@ export const ProjectsCanvas: React.FC = () => {
       if (focusRepoId && !nextRepoIds.includes(focusRepoId)) {
         updateSearch({ repo: undefined });
       }
-      pushToast(`已保存 ${nextRepoIds.length} 个项目`);
+      pushToast(t('canvas.savedReposToast', { count: nextRepoIds.length }));
     },
     [
       activeMeta.description,
@@ -432,6 +439,7 @@ export const ProjectsCanvas: React.FC = () => {
       focusRepoId,
       pushToast,
       saveWorkspacePreset,
+      t,
       updateSearch,
     ],
   );
@@ -440,10 +448,10 @@ export const ProjectsCanvas: React.FC = () => {
     (repoId: string) => {
       if (!activeWorkspace || activeWorkspace.repoIds.includes(repoId)) return;
       void handleSaveRepos([...activeWorkspace.repoIds, repoId]).catch((err) => {
-        pushToast(presentError(err).message || '添加项目失败');
+        pushToast(presentError(err).message || t('canvas.addRepoFailedToast'));
       });
     },
-    [activeWorkspace, handleSaveRepos, pushToast],
+    [activeWorkspace, handleSaveRepos, pushToast, t],
   );
 
   const handleDetachSingleRepo = React.useCallback(
@@ -452,18 +460,18 @@ export const ProjectsCanvas: React.FC = () => {
       const nextIds = activeWorkspace.repoIds.filter((id) => id !== repoId);
       void handleSaveRepos(nextIds)
         .then(() => {
-          pushToast(`已将「${label}」移出工作区（本机文件夹保留）`);
+          pushToast(t('canvas.detachedRepoToast', { name: label }));
         })
         .catch((err) => {
           const msg = presentError(err).message;
           pushToast(
             /repo_ids is required/i.test(msg)
-              ? '当前连接的服务版本暂不支持空工作区，请保留至少 1 个项目'
-              : msg || '移出项目失败',
+              ? t('common.emptyWorkspaceUnsupported')
+              : msg || t('canvas.detachRepoFailedToast'),
           );
         });
     },
-    [activeWorkspace, handleSaveRepos, pushToast],
+    [activeWorkspace, handleSaveRepos, pushToast, t],
   );
 
   const handleCreateWorkspace = React.useCallback(
@@ -479,10 +487,10 @@ export const ProjectsCanvas: React.FC = () => {
       if (payload.description && !(saved.description ?? '').trim()) {
         setLocalWorkspaceMeta(nodeKey, saved.workspaceId, { description: payload.description });
       }
-      pushToast(`已创建工作区「${saved.name}」`);
+      pushToast(t('canvas.createdWsToast', { name: saved.name }));
       updateSearch({ ws: saved.workspaceId, repo: undefined, mode: undefined, session: undefined });
     },
-    [nodeKey, pushToast, saveWorkspacePreset, setLocalWorkspaceMeta, updateSearch],
+    [nodeKey, pushToast, saveWorkspacePreset, setLocalWorkspaceMeta, t, updateSearch],
   );
 
   const handleEditWorkspace = React.useCallback(
@@ -501,7 +509,7 @@ export const ProjectsCanvas: React.FC = () => {
       } else {
         setLocalWorkspaceMeta(nodeKey, saved.workspaceId, { description: undefined });
       }
-      pushToast('已更新工作区信息');
+      pushToast(t('canvas.updatedWsToast'));
     },
     [
       activeMeta.pinned,
@@ -510,6 +518,7 @@ export const ProjectsCanvas: React.FC = () => {
       pushToast,
       saveWorkspacePreset,
       setLocalWorkspaceMeta,
+      t,
     ],
   );
 
@@ -520,7 +529,7 @@ export const ProjectsCanvas: React.FC = () => {
       expectedRevision: activeWorkspace.revision,
     });
     clearLocalWorkspaceMeta(nodeKey, activeWorkspace.workspaceId);
-    pushToast(`已删除工作区「${activeWorkspace.name}」`);
+    pushToast(t('canvas.deletedWsToast', { name: activeWorkspace.name }));
     updateSearch({ ws: undefined, repo: undefined, mode: undefined, session: undefined });
   }, [
     activeWorkspace,
@@ -528,6 +537,7 @@ export const ProjectsCanvas: React.FC = () => {
     deleteWorkspacePreset,
     nodeKey,
     pushToast,
+    t,
     updateSearch,
   ]);
 
@@ -543,7 +553,9 @@ export const ProjectsCanvas: React.FC = () => {
       if (activeWorkspace && created.path) {
         setSelectedWorkdir(activeWorkspace.workspaceId, targetRepo.repoId, created.path);
       }
-      pushToast(`已为「${targetRepo.displayName}」新建独立目录 ${payload.branch}`);
+      pushToast(
+        t('canvas.createdWorkdirToast', { name: targetRepo.displayName, branch: payload.branch }),
+      );
     },
     [
       activeWorkspace,
@@ -552,6 +564,7 @@ export const ProjectsCanvas: React.FC = () => {
       pushToast,
       selectedRepo,
       setSelectedWorkdir,
+      t,
     ],
   );
 
@@ -705,7 +718,7 @@ export const ProjectsCanvas: React.FC = () => {
     return (
       <section
         data-slot="projects-canvas"
-        aria-label="项目"
+        aria-label={t('common.project')}
         className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground select-none"
       >
         <header
@@ -722,19 +735,19 @@ export const ProjectsCanvas: React.FC = () => {
               <button
                 type="button"
                 onClick={toggleSidebar}
-                aria-label="展开侧边栏"
-                title="展开侧边栏 (⌘\)"
+                aria-label={t('common.expandSidebar')}
+                title={t('common.expandSidebarTitle', { shortcut: '⌘\\' })}
                 style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
               >
                 <PanelLeftOpen className="size-4" strokeWidth={1.75} />
               </button>
             ) : null}
-            <h1 className="truncate text-[15px] font-medium text-foreground">虚拟工作区</h1>
+            <h1 className="truncate text-[15px] font-medium text-foreground">{t('common.workspaces')}</h1>
             <span
               data-slot="projects-beta-label"
-              aria-label="测试版功能"
-              title="工作区画板目前为 Beta 测试版，尚未正式发布"
+              aria-label={t('common.betaAria')}
+              title={t('common.betaTitle')}
               className="inline-flex h-[18px] shrink-0 items-center rounded-sm border border-amber/35 bg-amber/12 px-1.5 font-mono text-[10px] font-medium tracking-wider uppercase text-amber"
             >
               Beta
@@ -744,20 +757,20 @@ export const ProjectsCanvas: React.FC = () => {
             className="flex shrink-0 items-center gap-1"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
-            <Button type="button" size="sm" onClick={() => setCreateWsOpen(true)}>
-              新建工作区
+            <Button type="button" size="sm" onClick={() => setCreateWsOpen(true)} className="shrink-0">
+              {t('canvas.newWorkspaceBtn')}
             </Button>
             <WindowControls size="topbar" withDivider />
           </div>
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-tl-xl bg-background px-6 text-center">
-          <h2 className="text-[17px] font-medium text-foreground">还没有虚拟工作区</h2>
+          <h2 className="text-[17px] font-medium text-foreground">{t('canvas.emptyWsTitle')}</h2>
           <p className="max-w-[380px] text-[13px] leading-relaxed text-muted-foreground">
-            把经常一起联调的本机项目归到一个工作区里，统一查看改动、切换工作目录并直接发起对话。
+            {t('canvas.emptyWsDesc')}
           </p>
           <Button type="button" size="sm" onClick={() => setCreateWsOpen(true)}>
-            新建工作区
+            {t('canvas.newWorkspaceBtn')}
           </Button>
         </div>
 
@@ -792,8 +805,8 @@ export const ProjectsCanvas: React.FC = () => {
             <button
               type="button"
               onClick={toggleSidebar}
-              aria-label="展开侧边栏"
-              title="展开侧边栏 (⌘\)"
+              aria-label={t('common.expandSidebar')}
+              title={t('common.expandSidebarTitle', { shortcut: '⌘\\' })}
               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
               className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
             >
@@ -807,15 +820,16 @@ export const ProjectsCanvas: React.FC = () => {
 
           <span
             data-slot="projects-beta-label"
-            aria-label="测试版功能"
-            title="工作区画板目前为 Beta 测试版，尚未正式发布"
+            aria-label={t('common.betaAria')}
+            title={t('common.betaTitle')}
             className="inline-flex h-[18px] shrink-0 items-center rounded-sm border border-amber/35 bg-amber/12 px-1.5 font-mono text-[10px] font-medium tracking-wider uppercase text-amber"
           >
             Beta
           </span>
 
-          <span className="hidden shrink-0 text-[12px] text-muted-foreground sm:inline">
-            {resolvedRepos.length} 个项目{runningCount > 0 ? ` · ${runningCount} 进行中` : ''}
+          <span className="hidden shrink-0 whitespace-nowrap text-[12px] text-muted-foreground sm:inline">
+            {t('common.projectCount', { count: resolvedRepos.length })}
+            {runningCount > 0 ? ` · ${t('common.runningCount', { count: runningCount })}` : ''}
           </span>
         </div>
 
@@ -827,8 +841,8 @@ export const ProjectsCanvas: React.FC = () => {
             type="button"
             data-slot="projects-pin-btn"
             onClick={() => void handleTogglePin()}
-            aria-label={activeMeta.pinned ? '取消置顶' : '置顶工作区'}
-            title={activeMeta.pinned ? '取消置顶' : '置顶工作区'}
+            aria-label={activeMeta.pinned ? t('canvas.unpinAria') : t('canvas.pinAria')}
+            title={activeMeta.pinned ? t('canvas.unpinAria') : t('canvas.pinAria')}
             className={cn(
               'flex size-7 cursor-pointer items-center justify-center rounded-md tx-fast hover:bg-sidebar-accent',
               activeMeta.pinned ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
@@ -841,8 +855,8 @@ export const ProjectsCanvas: React.FC = () => {
             type="button"
             data-slot="projects-edit-btn"
             onClick={() => setEditWsOpen(true)}
-            aria-label="编辑工作区"
-            title="编辑或删除工作区"
+            aria-label={t('canvas.editWsAria')}
+            title={t('canvas.editWsTitle')}
             className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
           >
             <Pencil className="size-3.5" strokeWidth={1.75} />
@@ -854,9 +868,9 @@ export const ProjectsCanvas: React.FC = () => {
             size="sm"
             data-slot="projects-manage-repos-btn"
             onClick={() => setManageReposOpen(true)}
-            className="h-[29px] bg-background text-[12.5px]"
+            className="h-[29px] shrink-0 bg-background text-[12.5px]"
           >
-            添加项目
+            {t('library.addProject')}
           </Button>
 
           <Button
@@ -864,9 +878,9 @@ export const ProjectsCanvas: React.FC = () => {
             size="sm"
             data-slot="projects-new-chat-btn"
             onClick={() => updateSearch({ mode: 'chat', session: undefined })}
-            className="h-[29px] text-[12.5px]"
+            className="h-[29px] shrink-0 text-[12.5px]"
           >
-            新建对话
+            {t('common.newChat')}
           </Button>
           <WindowControls size="topbar" withDivider />
         </div>
@@ -882,20 +896,20 @@ export const ProjectsCanvas: React.FC = () => {
         {/* 内部左侧：素净项目列 */}
         <section
           data-slot="projects-inner-list"
-          aria-label="工作区内项目"
+          aria-label={t('canvas.innerListAria')}
           className="flex max-h-[210px] min-h-0 flex-col border-b border-border/55 md:max-h-none md:border-r md:border-b-0"
         >
           <div className="flex h-[46px] shrink-0 items-center justify-between pr-2.5 pl-4">
-            <div className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
-              <span>项目</span>
-              <span className="font-mono text-[11px] opacity-75">{resolvedRepos.length}</span>
+            <div className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
+              <span className="truncate">{t('common.project')}</span>
+              <span className="shrink-0 font-mono text-[11px] opacity-75">{resolvedRepos.length}</span>
             </div>
             <button
               type="button"
               onClick={() => setManageReposOpen(true)}
-              aria-label="从项目库添加"
-              title="从项目库添加"
-              className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+              aria-label={t('canvas.addFromLibrary')}
+              title={t('canvas.addFromLibrary')}
+              className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
             >
               <Plus className="size-3.5" strokeWidth={1.75} />
             </button>
@@ -921,17 +935,20 @@ export const ProjectsCanvas: React.FC = () => {
                 )}
               />
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-[13px] font-medium text-foreground">总览</span>
+                <span className="truncate text-[13px] font-medium text-foreground">{t('canvas.overview')}</span>
                 {allStats.totalChanged > 0 ? (
                   <span className="shrink-0 font-mono text-[11px] text-amber">
-                    {allStats.totalChanged} 改动
+                    {t('common.changedCount', { count: allStats.totalChanged })}
                   </span>
                 ) : null}
               </div>
               <div className="truncate text-[11px] text-muted-foreground">
                 {resolvedRepos.length > 0
-                  ? `${resolvedRepos.length} 个项目 · ${allWorkspaceSessions.length} 对话`
-                  : '尚未关联项目'}
+                  ? t('canvas.overviewMeta', {
+                      repoCount: resolvedRepos.length,
+                      sessionCount: allWorkspaceSessions.length,
+                    })
+                  : t('common.unlinkedProjects')}
               </div>
             </button>
 
@@ -978,13 +995,13 @@ export const ProjectsCanvas: React.FC = () => {
                     </span>
                     {changedCount > 0 ? (
                       <span className="shrink-0 font-mono text-[11px] text-amber">
-                        {changedCount} 改动
+                        {t('common.changedCount', { count: changedCount })}
                       </span>
                     ) : null}
                   </div>
                   <div className="truncate font-mono text-[11px] text-muted-foreground">
-                    {gitStatus?.branch || '本地目录'}
-                    {extraDirs > 0 ? ` · +${extraDirs} 目录` : ''}
+                    {gitStatus?.branch || t('common.localDir')}
+                    {extraDirs > 0 ? t('canvas.extraDirsSuffix', { count: extraDirs }) : ''}
                   </div>
                 </button>
               );
@@ -995,20 +1012,20 @@ export const ProjectsCanvas: React.FC = () => {
                 key={missingId}
                 className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-[11.5px] text-muted-foreground"
               >
-                <span className="truncate">目录不可用（已移出项目库）</span>
+                <span className="truncate">{t('canvas.missingRepoRow')}</span>
                 <button
                   type="button"
-                  onClick={() => handleDetachSingleRepo(missingId, '失效项目')}
+                  onClick={() => handleDetachSingleRepo(missingId, t('canvas.missingRepoFallback'))}
                   className="shrink-0 cursor-pointer text-destructive hover:underline"
                 >
-                  移出
+                  {t('common.remove')}
                 </button>
               </div>
             ))}
 
             {resolvedRepos.length === 0 && missingRepoIds.length === 0 ? (
               <div className="px-2.5 py-4 text-[12px] leading-relaxed text-muted-foreground">
-                还没有项目，可从下方添加。
+                {t('canvas.emptyInnerList')}
               </div>
             ) : null}
           </div>
@@ -1019,15 +1036,15 @@ export const ProjectsCanvas: React.FC = () => {
               onClick={() => setManageReposOpen(true)}
               className="flex h-[30px] w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-[12px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
             >
-              <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>从项目库添加</span>
+              <Plus className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">{t('canvas.addFromLibrary')}</span>
             </button>
           </div>
         </section>
 
         {/* 内部右侧：三视图或原地直聊（严格禁 RightSide） */}
         <section
-          aria-label="工作区详情"
+          aria-label={t('canvas.detailPaneAria')}
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         >
           {activeMode === 'chat' ? (
@@ -1050,7 +1067,7 @@ export const ProjectsCanvas: React.FC = () => {
               <div className="flex min-h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border/55 px-6 py-2.5">
                 <div className="min-w-0">
                   <div className="truncate text-[15px] font-medium text-foreground">
-                    {selectedRepo ? selectedRepo.displayName : '总览'}
+                    {selectedRepo ? selectedRepo.displayName : t('canvas.overview')}
                   </div>
                   <div
                     className={cn(
@@ -1060,7 +1077,7 @@ export const ProjectsCanvas: React.FC = () => {
                   >
                     {selectedRepo
                       ? selectedRepo.originRootPath
-                      : activeMeta.description || '工作区跨项目视图'}
+                      : activeMeta.description || t('canvas.overviewSubtitleFallback')}
                   </div>
                 </div>
 
@@ -1068,13 +1085,13 @@ export const ProjectsCanvas: React.FC = () => {
                   <SegmentedControl
                     role="tablist"
                     tone="default"
-                    ariaLabel="工作区视图切换"
+                    ariaLabel={t('canvas.viewTabsAria')}
                     dataSlot="projects-view-tabs"
                     value={activeTab}
                     onChange={(nextTab) => updateSearch({ tab: nextTab })}
                     className="h-[30px]"
                     itemClassName="h-[26px] min-h-0 py-0 text-[12px]"
-                    options={TAB_OPTIONS.map((opt) => ({
+                    options={tabOptions.map((opt) => ({
                       value: opt.value,
                       label: opt.label,
                       dataSlot: `projects-tab-${opt.value}`,
@@ -1090,9 +1107,9 @@ export const ProjectsCanvas: React.FC = () => {
                       onClick={() =>
                         handleDetachSingleRepo(selectedRepo.repoId, selectedRepo.displayName)
                       }
-                      className="h-[29px] px-2.5 text-[12.5px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      className="h-[29px] shrink-0 px-2.5 text-[12.5px] text-destructive hover:bg-destructive/10 hover:text-destructive"
                     >
-                      移出
+                      {t('common.remove')}
                     </Button>
                   ) : null}
                 </div>
@@ -1117,7 +1134,7 @@ export const ProjectsCanvas: React.FC = () => {
                   onFocusRepo={(repoId) => updateSearch({ repo: repoId })}
                   onSwitchWorkdir={(repoId, dirPath) => {
                     setSelectedWorkdir(activeWorkspace.workspaceId, repoId, dirPath);
-                    pushToast('已切换当前工作目录');
+                    pushToast(t('canvas.switchedWorkdirToast'));
                   }}
                   onOpenCreateWorkdir={() => setCreateWorkdirOpen(true)}
                   onOpenNewChat={() => updateSearch({ mode: 'chat', session: undefined })}

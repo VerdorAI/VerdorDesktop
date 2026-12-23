@@ -10,6 +10,7 @@ import { Popover } from '@base-ui/react/popover';
 import { Check, ChevronDown, Settings } from 'lucide-react';
 import type { HarnessKind } from '@shared/types/index';
 import { AiBrandIcon } from '@/components/icons/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import {
@@ -109,14 +110,14 @@ export function ProviderBrandBadge({
 
 const CAPABILITY_MATRIX_ITEMS: ReadonlyArray<{
   readonly key: keyof NamedProviderEntry['capabilities'];
-  readonly label: string;
+  readonly labelKey: string;
 }> = [
-  { key: 'supportsPlan', label: '执行计划' },
-  { key: 'supportsElicitation', label: '表单与补充确认' },
-  { key: 'supportsMultimodalImage', label: '图片理解' },
-  { key: 'supportsSteer', label: '运行中纠偏' },
-  { key: 'supportsFollowUp', label: '任务排队' },
-  { key: 'supportsCheckpointUndo', label: '检查点回退' },
+  { key: 'supportsPlan', labelKey: 'provider.capPlan' },
+  { key: 'supportsElicitation', labelKey: 'provider.capElicitation' },
+  { key: 'supportsMultimodalImage', labelKey: 'provider.capMultimodalImage' },
+  { key: 'supportsSteer', labelKey: 'provider.capSteer' },
+  { key: 'supportsFollowUp', labelKey: 'provider.capFollowUp' },
+  { key: 'supportsCheckpointUndo', labelKey: 'provider.capCheckpointUndo' },
 ];
 
 /**
@@ -134,6 +135,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
   listClassName,
   hideHeader = false,
 }) => {
+  const { t } = useAppTranslation('composer');
   const [hoveredProviderId, setHoveredProviderId] = React.useState<string | null>(null);
 
   const visibleProviders = React.useMemo(() => filterVisibleProviders(providers), [providers]);
@@ -172,7 +174,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
         </p>
 
         <div data-slot="provider-capability-matrix" className="flex flex-wrap gap-1">
-          {CAPABILITY_MATRIX_ITEMS.map(({ key, label }) => {
+          {CAPABILITY_MATRIX_ITEMS.map(({ key, labelKey }) => {
             const supported = Boolean(activeProvider.capabilities[key]);
             return (
               <span
@@ -184,7 +186,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
                     : 'bg-muted text-muted-foreground/70 line-through',
                 )}
               >
-                {label}
+                {t(labelKey)}
               </span>
             );
           })}
@@ -200,7 +202,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
             }}
             className="w-full rounded-md border border-border bg-muted/45 px-2.5 py-1.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
           >
-            换用其他智能体新建对话 →
+            {t('provider.forkToWelcome')}
           </button>
         ) : null}
       </div>
@@ -211,7 +213,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
     <div>
       {!hideHeader ? (
         <div className="flex items-center justify-between border-b border-border/70 px-3 py-2 text-[11.5px] text-muted-foreground">
-          <span className="font-medium text-foreground">选择智能体</span>
+          <span className="font-medium text-foreground">{t('provider.selectTitle')}</span>
         </div>
       ) : null}
 
@@ -220,7 +222,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
         {partitioned.ready.length > 0 ? (
           <div data-slot="provider-group-ready">
             <div className="px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground">
-              当前可用 ({partitioned.ready.length})
+              {t('provider.groupReady', { count: partitioned.ready.length })}
             </div>
             <div className="space-y-0.5">
               {partitioned.ready.map((item) => {
@@ -278,7 +280,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
         {partitioned.authRequired.length > 0 ? (
           <div data-slot="provider-group-auth">
             <div className="px-2 py-0.5 text-[10.5px] font-medium text-amber">
-              需登录 ({partitioned.authRequired.length})
+              {t('provider.groupAuth', { count: partitioned.authRequired.length })}
             </div>
             <div className="space-y-0.5">
               {partitioned.authRequired.map((item) => {
@@ -315,7 +317,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
                         {item.displayName}
                       </span>
                       <span className="shrink-0 rounded bg-amber-soft px-1.5 py-0.5 text-[10px] font-medium text-amber">
-                        需登录
+                        {t('provider.needsAuthBadge')}
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
@@ -347,7 +349,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
             >
               <span className="inline-flex items-center gap-1.5">
                 <Settings className="size-3.5 text-primary" strokeWidth={1.75} />
-                <span>安装更多编码助手</span>
+                <span>{t('provider.installMore')}</span>
               </span>
               <span className="font-mono text-[10.5px] text-muted-foreground/80">
                 +{partitioned.unavailable.length} →
@@ -389,6 +391,7 @@ export const ProviderSelectorPopover: React.FC<ProviderSelectorPopoverProps> = (
   defaultOpen = false,
   className,
 }) => {
+  const { t } = useAppTranslation('composer');
   const [open, setOpen] = React.useState(defaultOpen);
 
   const isReadOnly = readOnly ?? mode === 'chat';
@@ -413,8 +416,8 @@ export const ProviderSelectorPopover: React.FC<ProviderSelectorPopoverProps> = (
         data-readonly={isReadOnly ? 'true' : 'false'}
         aria-label={
           isReadOnly
-            ? `当前会话智能体：${activeProvider.displayName}`
-            : `选择智能体：当前 ${activeProvider.displayName}`
+            ? t('provider.triggerReadonlyAriaLabel', { name: activeProvider.displayName })
+            : t('provider.triggerSelectAriaLabel', { name: activeProvider.displayName })
         }
         className={cn(
           'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md border border-border/85 bg-muted/35 px-2 text-[12px] text-foreground tx-fast cursor-pointer hover:bg-accent',
@@ -435,7 +438,7 @@ export const ProviderSelectorPopover: React.FC<ProviderSelectorPopoverProps> = (
           <span
             data-slot="provider-auth-dot"
             className="size-1.5 shrink-0 rounded-full bg-amber"
-            title="需要完成登录"
+            title={t('provider.needsAuthTitle')}
           />
         ) : null}
         <ChevronDown className="size-3 shrink-0 opacity-60" strokeWidth={1.75} />

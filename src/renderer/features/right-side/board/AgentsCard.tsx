@@ -3,14 +3,19 @@ import { AnimatePresence, m } from 'motion/react';
 import { Bot, Check, Radar, Square } from 'lucide-react';
 import { HarnessBrandIcon } from '@/components/icons/HarnessBrandIcons';
 import type { LiveOverviewSnapshot, LiveSubAgentItem } from '@/entities/live-overview';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { BoardCard, BoardCompleted, boardActionClass, boardBadgeClass } from './BoardCard';
 import { BoardActivity } from './BoardRecord';
 
-const statusLabel = {
-  running: '运行中', approval: '等待审批', done: '已完成', cancelled: '已中止', failed: '失败',
-};
+const statusLabelKey = {
+  running: 'board.agents.statusRunning',
+  approval: 'board.agents.statusApproval',
+  done: 'board.agents.statusDone',
+  cancelled: 'board.agents.statusCancelled',
+  failed: 'board.agents.statusFailed',
+} as const;
 
 export interface AgentsCardProps {
   agents: LiveOverviewSnapshot['agentsAndWatchers'];
@@ -30,6 +35,7 @@ function isOnline(agent: LiveSubAgentItem) {
 function AgentRow({ agent, activeSubagentId, onFocusSession, onInspectSubagent,
   onCancelSubSession, onCancelExternalSubagent, initialIds,
 }: Omit<AgentsCardProps, 'agents'> & { agent: LiveSubAgentItem; initialIds: Set<string> }) {
+  const { t } = useAppTranslation('rightSide');
   const [cancelling, setCancelling] = useState(false);
   const [fresh, setFresh] = useState(() => !initialIds.has(agent.id));
   const mode = useUiStore((s) => s.isWindowVisible ? s.resolvedMotionMode : 'off');
@@ -46,8 +52,8 @@ function AgentRow({ agent, activeSubagentId, onFocusSession, onInspectSubagent,
   const canCancel = isOnline(agent) && (sessionId || (agent.kind === 'external_subagent' && subagentId && agent.canCancel));
   const purpose = agent.latestActivity || agent.spawnPurpose || agent.hint;
   const taskMeta = agent.isSubSession
-    ? ['协作任务', agent.agentType].filter(Boolean).join(' · ')
-    : agent.agentType || '子代理';
+    ? [t('board.agents.collabTask'), agent.agentType].filter(Boolean).join(' · ')
+    : agent.agentType || t('board.agents.subagent');
 
   function activate() {
     if (sessionId) void (onFocusSession ?? useSessionStore.getState().selectSession)(sessionId);
@@ -55,14 +61,20 @@ function AgentRow({ agent, activeSubagentId, onFocusSession, onInspectSubagent,
   }
 
   async function cancel() {
-    const name = sessionId ? '子会话' : '子代理';
+    const kind = sessionId ? t('board.agents.subsession') : t('board.agents.subagent');
     setCancelling(true);
     try {
       if (sessionId) await (onCancelSubSession ?? useSessionStore.getState().cancelSubSession)(sessionId);
       else if (subagentId) await (onCancelExternalSubagent ?? useSessionStore.getState().cancelExternalSubagent)(subagentId);
-      useUiStore.getState().pushToast(`已请求中止${name}「${role}」`);
+      useUiStore.getState().pushToast(t('board.agents.cancelRequestedToast', { kind, role }));
     } catch (err) {
-      useUiStore.getState().pushToast(`中止${name}失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      useUiStore.getState().pushToast(
+        t('board.agents.cancelFailedToast', {
+          kind,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        'error',
+      );
     } finally {
       setCancelling(false);
     }
@@ -90,25 +102,29 @@ function AgentRow({ agent, activeSubagentId, onFocusSession, onInspectSubagent,
         detail={agent.latestText || purpose}
         footer={[taskMeta, agent.modelId].filter(Boolean).join(' · ')}
         status={agent.status}
-        label={statusLabel[agent.status]}
+        label={t(statusLabelKey[agent.status])}
         time={agent.elapsedLabel}
         icon={agent.harnessKind && agent.harnessKind !== 'HARNESS_KIND_UNSPECIFIED'
           ? <HarnessBrandIcon kind={agent.harnessKind} providerId={agent.providerId} size={15} />
           : agent.status === 'done' ? <Check size={15} /> : <Bot size={15} />}
         slot={sessionId ? 'subsession-focus-btn' : 'subagent-inspect-btn'}
-        openLabel={sessionId ? '查看过程' : '查看'}
+        openLabel={sessionId ? t('board.agents.viewProcess') : t('board.agents.inspect')}
         onOpen={sessionId || inspectId ? activate : undefined}
         badge={<>
           {agent.controlMode === 'SESSION_CONTROL_MODE_USER_TAKEN_OVER' && (
-            <span data-slot="subsession-taken-over-badge" className={`${boardBadgeClass} bg-amber/15 text-amber`}>人工介入中</span>
+            <span data-slot="subsession-taken-over-badge" className={`${boardBadgeClass} bg-amber/15 text-amber`}>{t('board.agents.takenOverBadge')}</span>
           )}
-          {inspecting && <span data-slot="subagent-inspecting-badge" className={boardBadgeClass}>查看中</span>}
+          {inspecting && <span data-slot="subagent-inspecting-badge" className={boardBadgeClass}>{t('board.agents.inspectingBadge')}</span>}
         </>}
         actions={canCancel && (
           <button type="button" data-slot={sessionId ? 'subsession-cancel-btn' : 'external-subagent-cancel-btn'}
-            disabled={cancelling} aria-label={`中止${sessionId ? '子会话' : '子代理'} ${role}`}
+            disabled={cancelling}
+            aria-label={t('board.agents.cancelAria', {
+              kind: sessionId ? t('board.agents.subsession') : t('board.agents.subagent'),
+              role,
+            })}
             className={`${boardActionClass} min-h-5 px-1 text-[11px] hover:text-destructive`} onClick={cancel}>
-            <Square size={10} aria-hidden="true" />{cancelling ? '中止中' : '中止'}
+            <Square size={10} aria-hidden="true" />{cancelling ? t('board.agents.cancelling') : t('board.agents.cancel')}
           </button>
         )}
       />
@@ -117,6 +133,7 @@ function AgentRow({ agent, activeSubagentId, onFocusSession, onInspectSubagent,
 }
 
 export function AgentsCard({ agents, embedded = false, overlay = false, ...callbacks }: AgentsCardProps) {
+  const { t } = useAppTranslation('rightSide');
   const revealSeq = useUiStore((s) => s.subagentRevealSeq);
   const [initialIds] = useState(() => new Set(agents.subAgents.map((agent) => agent.id)));
   const [collapsedAt, setCollapsedAt] = useState<number>();
@@ -133,19 +150,19 @@ export function AgentsCard({ agents, embedded = false, overlay = false, ...callb
 
   const renderAgent = (agent: LiveSubAgentItem) => <AgentRow key={agent.id} agent={agent} initialIds={initialIds} {...callbacks} />;
   const renderWatcher = (watcher: typeof listening[number]) => (
-    <BoardActivity key={watcher.id} icon={<Radar size={15} />} title={watcher.label} subtitle="后台监听"
-      status={watcher.active ? 'running' : 'cancelled'} label={watcher.active ? '监听中' : '已停止'} />
+    <BoardActivity key={watcher.id} icon={<Radar size={15} />} title={watcher.label} subtitle={t('board.agents.backgroundWatcher')}
+      status={watcher.active ? 'running' : 'cancelled'} label={watcher.active ? t('board.agents.watching') : t('board.agents.stopped')} />
   );
   return (
-    <BoardCard icon={Bot} dataSlot="board-agents-card" title="智能体" embedded={embedded} overlay={overlay}
+    <BoardCard icon={Bot} dataSlot="board-agents-card" title={t('board.agents.title')} embedded={embedded} overlay={overlay}
       collapsible open={open} onToggle={() => setCollapsedAt(open ? revealSeq : undefined)}
-      ariaLabel={open ? '收起智能体' : '展开智能体'}
+      ariaLabel={open ? t('board.agents.collapseAria') : t('board.agents.expandAria')}
       liveTone={online.some((agent) => agent.status === 'approval') ? 'amber' : liveCount ? 'primary' : null}
-      badge={liveCount ? <span className="text-[11.5px] text-primary">{liveCount} 个运行中</span> : null}
+      badge={liveCount ? <span className="text-[11.5px] text-primary">{t('board.agents.runningCount', { count: liveCount })}</span> : null}
       aside={agents.totalCount}
     >
-      {cancelledCount > 0 && <span className="sr-only">{cancelledCount} 个已中止</span>}
-      {failedCount > 0 && <span className="sr-only">{failedCount} 个失败</span>}
+      {cancelledCount > 0 && <span className="sr-only">{t('board.agents.cancelledCountSr', { count: cancelledCount })}</span>}
+      {failedCount > 0 && <span className="sr-only">{t('board.agents.failedCountSr', { count: failedCount })}</span>}
       <AnimatePresence initial={false}>{online.map(renderAgent)}</AnimatePresence>
       {listening.map(renderWatcher)}
       {doneCount > 0 && <BoardCompleted count={doneCount}>{completed.map(renderAgent)}{stopped.map(renderWatcher)}</BoardCompleted>}

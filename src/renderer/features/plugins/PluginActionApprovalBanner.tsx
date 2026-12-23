@@ -9,6 +9,7 @@
 import * as React from 'react';
 import { Check, ShieldAlert, X } from 'lucide-react';
 import type { PluginActionApprovalDto } from '@shared/types/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -30,6 +31,7 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
   approvals,
   className,
 }) => {
+  const { t } = useAppTranslation('market');
   const resolvePluginApproval = usePluginStore((s) => s.resolvePluginApproval);
   const refreshPendingApprovals = usePluginStore((s) => s.refreshPendingApprovals);
   const pushToast = useUiStore((s) => s.pushToast);
@@ -65,21 +67,21 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
       const res = await resolvePluginApproval({
         approvalId: active.approvalId,
         approve,
-        reason: approve ? '' : '用户拒绝了该扩展操作请求',
+        reason: approve ? '' : t('plugins.approval.denyReason'),
       });
       if (!res || !res.approval.approvalId) {
-        pushToast('当前设备暂不支持处理该扩展操作确认', 'warning');
+        pushToast(t('plugins.approval.unsupportedToast'), 'warning');
         void refreshPendingApprovals();
         return;
       }
       pushToast(
         approve
-          ? `已批准扩展「${active.pluginDisplayName}」的操作请求`
-          : `已拒绝扩展「${active.pluginDisplayName}」的操作请求`,
+          ? t('plugins.approval.approvedToast', { name: active.pluginDisplayName })
+          : t('plugins.approval.deniedToast', { name: active.pluginDisplayName }),
         approve ? 'info' : 'warning',
       );
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '提交扩展操作确认失败', 'error');
+      pushToast(err instanceof Error ? err.message : t('plugins.approval.submitFailed'), 'error');
       void refreshPendingApprovals();
     } finally {
       setBusyId(null);
@@ -100,21 +102,21 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
           />
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
-              <span>扩展操作确认</span>
+              <span>{t('plugins.approval.title')}</span>
               <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
                 {active.pluginDisplayName || active.pluginId}
               </span>
               <span className="rounded bg-[var(--verdor-amber)]/15 px-1.5 py-0.5 text-[11px] font-medium text-[var(--verdor-amber)]">
-                {formatPluginActionKind(active.actionKind)}
+                {formatPluginActionKind(active.actionKind, t)}
               </span>
               {approvals.length > 1 ? (
                 <span className="text-[11px] text-muted-foreground">
-                  另有 {approvals.length - 1} 项待确认
+                  {t('plugins.approval.morePending', { count: approvals.length - 1 })}
                 </span>
               ) : null}
             </div>
             <div className="break-words text-[12px] leading-snug text-muted-foreground select-text">
-              {active.targetSummary || '请求执行受保护的写入操作'}
+              {active.targetSummary || t('plugins.approval.defaultTarget')}
               {active.reason ? ` · ${active.reason}` : ''}
             </div>
           </div>
@@ -129,7 +131,7 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
             className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-[12px] text-muted-foreground cursor-pointer hover:text-foreground disabled:opacity-50"
           >
             <X className="size-3.5" aria-hidden="true" />
-            <span>拒绝</span>
+            <span>{t('plugins.approval.deny')}</span>
           </button>
           <button
             type="button"
@@ -139,7 +141,7 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
             className="inline-flex h-7 items-center gap-1 rounded-md border border-primary bg-primary px-2.5 text-[12px] font-medium text-primary-foreground cursor-pointer hover:opacity-90 disabled:opacity-50"
           >
             <Check className="size-3.5" aria-hidden="true" />
-            <span>批准执行</span>
+            <span>{t('plugins.approval.approve')}</span>
           </button>
         </div>
       </div>
@@ -147,7 +149,7 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
       {active.previewDiff ? (
         <details className="rounded-md border border-border bg-background/80 px-2.5 py-1.5 text-[11.5px]">
           <summary className="cursor-pointer select-none text-muted-foreground hover:text-foreground">
-            查看变更预览
+            {t('plugins.approval.viewPreview')}
           </summary>
           <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-foreground select-text">
             {active.previewDiff}
@@ -159,22 +161,22 @@ export const PluginActionApprovalBanner: React.FC<PluginActionApprovalBannerProp
 };
 
 // ==============================
-// 私有操作类型中文映射辅助
+// 私有操作类型映射辅助
 // ==============================
 
-function formatPluginActionKind(kind: string): string {
+function formatPluginActionKind(kind: string, t: (key: string) => string): string {
   switch (kind) {
     case 'workspace_edit':
-      return '修改项目文件';
+      return t('plugins.approval.actionKind.workspace_edit');
     case 'git_stage':
-      return '暂存代码变更';
+      return t('plugins.approval.actionKind.git_stage');
     case 'git_commit':
-      return '创建代码提交';
+      return t('plugins.approval.actionKind.git_commit');
     case 'git_worktree_create':
-      return '创建独立工作目录';
+      return t('plugins.approval.actionKind.git_worktree_create');
     case 'session_deliver':
-      return '向对话发送内容';
+      return t('plugins.approval.actionKind.session_deliver');
     default:
-      return '受保护操作';
+      return t('plugins.approval.actionKind.default');
   }
 }

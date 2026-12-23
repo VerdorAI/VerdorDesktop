@@ -8,6 +8,7 @@ import {
 } from '@/components/ui/docked-rim';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import type { TimelineItem } from '@/entities/timeline/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -264,26 +265,27 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
   totalCount,
   allDone,
 }: FloatingPlanListContentProps) {
+  const { t } = useAppTranslation('chat');
   return (
     <div data-slot="floating-plan-list-content" className="space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
           <ListChecks className="size-3.5 text-lapis" strokeWidth={1.8} />
-          <span>执行计划</span>
+          <span>{t('plan.title')}</span>
           <span className="font-mono text-[11px] tabular">
             {doneCount}/{totalCount}
           </span>
         </div>
         {allDone ? (
-          <span className="text-[11px] font-medium text-primary">全部完成</span>
+          <span className="text-[11px] font-medium text-primary">{t('plan.allDone')}</span>
         ) : (
-          <span className="text-[11px] text-muted-foreground">进行中</span>
+          <span className="text-[11px] text-muted-foreground">{t('plan.inProgress')}</span>
         )}
       </div>
 
       <div
         role="list"
-        aria-label="执行计划步骤"
+        aria-label={t('plan.stepsAria')}
         className="max-h-[320px] space-y-2 overflow-y-auto pl-0.5"
       >
         {entries.map((entry, idx) => {
@@ -345,6 +347,7 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
   onOpenChange,
   className,
 }: FloatingPlanPillProps) {
+  const { t } = useAppTranslation('chat');
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
   const popoverWasOpenRef = React.useRef(false);
 
@@ -427,14 +430,14 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
             />
           )}
 
-          <span className="shrink-0 font-medium text-foreground/90">计划</span>
+          <span className="shrink-0 font-medium text-foreground/90">{t('plan.shortLabel')}</span>
 
           <span
             data-slot="plan-current-summary"
             className="truncate text-muted-foreground"
             title={currentStep?.content}
           >
-            {currentStep?.content || '执行中'}
+            {currentStep?.content || t('plan.runningFallback')}
           </span>
 
           <span
@@ -495,6 +498,7 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
   bare = false,
   className,
 }: DockedPlanRimBarProps) {
+  const { t } = useAppTranslation('chat');
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
   const isControlled = controlledOpen !== undefined;
   const open = isControlled ? controlledOpen : uncontrolledOpen;
@@ -564,7 +568,7 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
               className="size-1.5 shrink-0 rounded-full bg-primary dot-running"
             />
           )}
-          <span className="shrink-0 font-medium text-foreground/90">计划</span>
+          <span className="shrink-0 font-medium text-foreground/90">{t('plan.shortLabel')}</span>
           <span className="text-muted-foreground/55" aria-hidden="true">
             ·
           </span>
@@ -573,7 +577,7 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
             className="min-w-0 truncate text-muted-foreground"
             title={currentStep?.content}
           >
-            {currentStep?.content || '执行中'}
+            {currentStep?.content || t('plan.runningFallback')}
           </span>
         </span>
 

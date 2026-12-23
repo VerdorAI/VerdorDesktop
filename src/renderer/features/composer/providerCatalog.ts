@@ -18,6 +18,7 @@ import type {
   SessionConfigOption__Output as ProtoSessionConfigOption__Output,
 } from '@shared/types/index';
 import { buildScopedModelCacheKey } from './useModelMetadataCatalog';
+import { tComposer } from './composerI18n';
 
 // ==============================
 // 导出具名 Provider 与配置选项契约
@@ -215,7 +216,7 @@ interface KnownProviderPreset {
   readonly transportLabel: string;
   readonly harnessKind: HarnessKind;
   readonly usesCoreModelCatalog: boolean;
-  readonly summary: string;
+  readonly summaryKey: string;
   readonly defaults: Partial<ProviderCapabilityFlags>;
 }
 
@@ -226,7 +227,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'native',
     harnessKind: 'HARNESS_KIND_BAMBOO',
     usesCoreModelCatalog: true,
-    summary: '幽篁内置智能体 · 支持运行中即时纠偏、任务排队与检查点回退',
+    summaryKey: 'catalog.presetSummary.bamboo',
     defaults: {
       supportsModelCatalog: true,
       supportsDynamicConfig: true,
@@ -248,7 +249,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ANTIGRAVITY',
     usesCoreModelCatalog: false,
-    summary: 'Google Antigravity 智能体 · 支持执行计划、表单确认与图片输入',
+    summaryKey: 'catalog.presetSummary.antigravity',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -268,7 +269,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'pi-rpc',
     harnessKind: 'HARNESS_KIND_PI',
     usesCoreModelCatalog: false,
-    summary: 'Pi 编程智能体 · 支持运行中即时纠偏、队列控制与会话分叉',
+    summaryKey: 'catalog.presetSummary.pi',
     defaults: {
       supportsDynamicConfig: true,
       supportsMultimodalImage: true,
@@ -288,7 +289,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'stream-json',
     harnessKind: 'HARNESS_KIND_CLAUDE_CODE',
     usesCoreModelCatalog: false,
-    summary: 'Claude Code · 支持执行计划、工具参数改写、原位回退与技能隔离',
+    summaryKey: 'catalog.presetSummary.claude-code',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -310,7 +311,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'app-server',
     harnessKind: 'HARNESS_KIND_CODEX',
     usesCoreModelCatalog: false,
-    summary: 'OpenAI Codex · 支持运行中即时纠偏、无损回退、分叉与沙箱隔离',
+    summaryKey: 'catalog.presetSummary.codex',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -335,7 +336,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Gemini CLI · 支持执行计划、表单确认与图片输入',
+    summaryKey: 'catalog.presetSummary.gemini',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -353,7 +354,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Cursor · 支持图片上下文与执行计划',
+    summaryKey: 'catalog.presetSummary.cursor',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -369,7 +370,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'GitHub Copilot · 结合项目上下文协助编码',
+    summaryKey: 'catalog.presetSummary.copilot',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -384,7 +385,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Kiro CLI · 支持结构化计划与表单确认',
+    summaryKey: 'catalog.presetSummary.kiro',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -400,7 +401,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'JetBrains Junie · 专注代码分析与自动化重构',
+    summaryKey: 'catalog.presetSummary.junie',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -415,7 +416,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Devin CLI · 端到端工程任务编排与执行',
+    summaryKey: 'catalog.presetSummary.devin',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -430,7 +431,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Grok Build · xAI 终端编码助手',
+    summaryKey: 'catalog.presetSummary.grok',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -445,7 +446,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Mistral Vibe · Mistral 编码智能体',
+    summaryKey: 'catalog.presetSummary.mistral-vibe',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -460,7 +461,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Factory Droid · 工程自动化智能体',
+    summaryKey: 'catalog.presetSummary.factory-droid',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -475,7 +476,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Auggie CLI · Augment Code 上下文感知编码助手',
+    summaryKey: 'catalog.presetSummary.auggie',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -490,7 +491,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'GitLab Duo · GitLab 官方编码助手',
+    summaryKey: 'catalog.presetSummary.gitlab-duo',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -505,7 +506,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Kimi Code · 支持长上下文与工具执行',
+    summaryKey: 'catalog.presetSummary.kimi-code',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -520,7 +521,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Qwen Code · 支持斜杠指令与执行计划',
+    summaryKey: 'catalog.presetSummary.qwen-code',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -536,7 +537,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Codebuddy Code · 腾讯云编码智能体',
+    summaryKey: 'catalog.presetSummary.codebuddy-code',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -551,7 +552,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'MiniMax Code · MiniMax 编码助手',
+    summaryKey: 'catalog.presetSummary.minimax-code',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -566,7 +567,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Qoder CLI · 智能代码协作终端助手',
+    summaryKey: 'catalog.presetSummary.qoder',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -580,7 +581,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'DimCode · 轻量工程编码助手',
+    summaryKey: 'catalog.presetSummary.dimcode',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -595,7 +596,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'OpenCode · 支持执行计划与动态模型配置',
+    summaryKey: 'catalog.presetSummary.opencode',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -609,7 +610,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Cline · 支持多步工程任务与工具权限审批',
+    summaryKey: 'catalog.presetSummary.cline',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -625,7 +626,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Kilo Code · 多模型开源编码助手',
+    summaryKey: 'catalog.presetSummary.kilo',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -640,7 +641,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Block Goose · 开源可扩展开发智能体',
+    summaryKey: 'catalog.presetSummary.goose',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -655,7 +656,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'LangChain DeepAgents · 深度多步任务规划智能体',
+    summaryKey: 'catalog.presetSummary.deepagents',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -670,7 +671,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'fast-agent · 高效轻量编码工作流智能体',
+    summaryKey: 'catalog.presetSummary.fast-agent',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -796,9 +797,9 @@ export function buildProviderCatalog(
         transportLabel: bambooPreset.transportLabel,
         authStatus: 'ready',
         available: true,
-        version: '内置核心',
+        version: tComposer('catalog.builtinCoreVersion'),
         usesCoreModelCatalog: true,
-        summary: bambooPreset.summary,
+        summary: tComposer(bambooPreset.summaryKey),
         iconKey: bambooPreset.providerId,
         capabilities: normalizeCapabilities(null, bambooPreset.defaults, true),
         configOptions:
@@ -845,9 +846,9 @@ export function buildProviderCatalog(
       (raw.protocol || '').trim() || preset?.transportLabel || inferTransportLabel(raw.kind);
     const displayName =
       cleanDisplayName(raw.displayName, preset?.displayName) || preset?.displayName || raw.id;
-    const summary =
-      preset?.summary ??
-      `${displayName} · 支持流式对话与智能体任务协同`;
+    const summary = preset
+      ? tComposer(preset.summaryKey)
+      : tComposer('catalog.fallbackSummary', { name: displayName });
 
     const hydrated = options.hydratedOptionsByProvider?.[providerId];
     const bambooFromSummary = usesCoreModelCatalog
@@ -872,7 +873,7 @@ export function buildProviderCatalog(
       transportLabel,
       authStatus,
       available,
-      version: raw.version || (providerId === 'bamboo' ? '内置核心' : undefined),
+      version: raw.version || (providerId === 'bamboo' ? tComposer('catalog.builtinCoreVersion') : undefined),
       unavailableReason: raw.unavailableReason || undefined,
       summary,
       iconKey: (raw.iconKey || '').trim() || preset?.iconKey || providerId,
@@ -953,7 +954,7 @@ export function buildBambooConfigOptionsFromSummary(
   return [
     {
       id: 'model',
-      name: '主模型',
+      name: tComposer('catalog.optModel'),
       category: 'model',
       kind: 'select',
       currentValue: matchedCurrent,
@@ -961,44 +962,44 @@ export function buildBambooConfigOptionsFromSummary(
     },
     {
       id: 'thought_level',
-      name: '思考深度',
+      name: tComposer('catalog.optThoughtLevel'),
       category: 'thought_level',
       kind: 'select',
       currentValue: currentEffort,
       choices: [
-        { value: 'off', label: '关' },
-        { value: 'low', label: '轻' },
-        { value: 'medium', label: '均衡' },
-        { value: 'high', label: '深度' },
+        { value: 'off', label: tComposer('catalog.effortOff') },
+        { value: 'low', label: tComposer('catalog.effortLow') },
+        { value: 'medium', label: tComposer('catalog.effortMedium') },
+        { value: 'high', label: tComposer('catalog.effortHigh') },
       ],
     },
     {
       id: 'speed',
-      name: '响应速度',
+      name: tComposer('catalog.optSpeed'),
       category: 'speed',
       kind: 'select',
       currentValue: currentSpeed,
       choices: [
-        { value: 'balanced', label: '标准' },
-        { value: 'fast', label: '极速' },
+        { value: 'balanced', label: tComposer('catalog.speedBalanced') },
+        { value: 'fast', label: tComposer('catalog.speedFast') },
       ],
     },
     {
       id: 'mode',
-      name: '执行权限模式',
+      name: tComposer('catalog.optMode'),
       category: 'mode',
       kind: 'select',
       currentValue: currentMode,
       choices: [
-        { value: 'ask', label: '仅询问' },
-        { value: 'plan', label: '仅规划' },
-        { value: 'accept-edits', label: '接受编辑' },
-        { value: 'auto', label: '全自动' },
+        { value: 'ask', label: tComposer('catalog.modeAsk') },
+        { value: 'plan', label: tComposer('catalog.modePlan') },
+        { value: 'accept-edits', label: tComposer('catalog.modeAcceptEdits') },
+        { value: 'auto', label: tComposer('catalog.modeAuto') },
       ],
     },
     {
       id: 'auto-read',
-      name: '免审批只读检索',
+      name: tComposer('catalog.optAutoRead'),
       category: '_custom',
       kind: 'boolean',
       currentBool: overrides.autoRead ?? true,
@@ -1050,7 +1051,11 @@ export function applyPartialConfigOptionChange(
         currentValue: nextStr,
         choices: [
           ...opt.choices,
-          { value: nextStr, label: '完全权限', meta: '跳过常规工具确认' },
+          {
+            value: nextStr,
+            label: tComposer('permission.labelYolo'),
+            meta: tComposer('permission.yoloMeta'),
+          },
         ],
       };
     }
@@ -1061,13 +1066,17 @@ export function applyPartialConfigOptionChange(
       ...updated,
       {
         id: 'mode',
-        name: '执行权限',
+        name: tComposer('permission.optionName'),
         category: 'mode',
         kind: 'select',
         currentValue: nextValue,
         choices: [
-          { value: 'default', label: '按需确认' },
-          { value: 'yolo', label: '完全权限', meta: '跳过常规工具确认' },
+          { value: 'default', label: tComposer('permission.labelFallback') },
+          {
+            value: 'yolo',
+            label: tComposer('permission.labelYolo'),
+            meta: tComposer('permission.yoloMeta'),
+          },
         ],
       },
     ];
@@ -1128,7 +1137,9 @@ export function bindSessionModelToConfigOptions(
     const syntheticChoice: SessionConfigChoice = {
       value: syntheticValue,
       label: cleanModelId,
-      meta: cleanProvider ? `${cleanProvider} · 当前会话已绑定` : '当前会话已绑定',
+      meta: cleanProvider
+        ? tComposer('catalog.sessionBoundWithProvider', { provider: cleanProvider })
+        : tComposer('catalog.sessionBound'),
       ...(cleanProvider ? { providerId: cleanProvider } : {}),
     };
     return {
@@ -1159,18 +1170,15 @@ export function formatEffortTriggerLabel(value?: string | null, label?: string |
     rawValue === 'extra_high' ||
     rawValue === 'extra-high' ||
     rawValue === 'maximum' ||
-    key.includes('极深') ||
-    key.includes('最高') ||
-    key.includes('max')
+    /极深|最高|max/.test(key)
   ) {
     return 'Max';
   }
   if (
     rawValue === 'high' ||
     rawValue === 'deep' ||
-    key.includes('深度') ||
-    key.includes('高思考') ||
-    rawLabel === '高'
+    /深度|高思考/.test(key) ||
+    /^高$/.test(rawLabel)
   ) {
     return 'High';
   }
@@ -1181,22 +1189,20 @@ export function formatEffortTriggerLabel(value?: string | null, label?: string |
     rawValue === 'balanced' ||
     rawValue === 'normal' ||
     rawValue === 'default' ||
-    key.includes('标准') ||
-    key.includes('均衡') ||
-    rawLabel === '中'
+    /标准|均衡/.test(key) ||
+    /^中$/.test(rawLabel)
   ) {
     return 'Medium';
   }
-  if (rawValue === 'minimal' || key.includes('微思')) {
+  if (rawValue === 'minimal' || /微思/.test(key)) {
     return 'Minimal';
   }
   if (
     rawValue === 'low' ||
     rawValue === 'fast' ||
     rawValue === 'light' ||
-    key.includes('轻度') ||
-    key.includes('快速') ||
-    rawLabel === '低'
+    /轻度|快速/.test(key) ||
+    /^低$/.test(rawLabel)
   ) {
     return 'Low';
   }
@@ -1218,7 +1224,7 @@ export function formatModelTriggerSummary(
 ): ModelTriggerSummary {
   if (!options || options.length === 0) {
     return {
-      model: fallbackModelLabel?.trim() || '默认模型',
+      model: fallbackModelLabel?.trim() || tComposer('catalog.defaultModelFallback'),
       meta: '',
       fast: false,
       hydrated: false,
@@ -1233,7 +1239,10 @@ export function formatModelTriggerSummary(
   const effortChoice = effortOpt?.choices?.find((c) => c.value === effortOpt.currentValue);
 
   const model =
-    modelChoice?.label || fallbackModelLabel?.trim() || modelOpt?.currentValue || '默认模型';
+    modelChoice?.label ||
+    fallbackModelLabel?.trim() ||
+    modelOpt?.currentValue ||
+    tComposer('catalog.defaultModelFallback');
   const meta = effortChoice
     ? formatEffortTriggerLabel(effortChoice.value, effortChoice.label)
     : effortOpt?.currentValue
@@ -1259,41 +1268,33 @@ export type PermissionModeTone = 'yolo' | 'auto' | 'plan' | 'default';
  */
 export function classifyPermissionTone(value?: string, label?: string): PermissionModeTone {
   const key = `${value ?? ''} ${label ?? ''}`.toLowerCase();
-  if (
-    key.includes('yolo') ||
-    key.includes('full') ||
-    key.includes('bypass') ||
-    key.includes('dangerously') ||
-    key.includes('托管') ||
-    key.includes('完全') ||
-    key.includes('全自动')
-  ) {
+  if (/yolo|full|bypass|dangerously|托管|完全|全自动/.test(key)) {
     return 'yolo';
   }
-  if (key.includes('accept') || key.includes('edit') || key.includes('auto') || key.includes('自动')) {
+  if (/accept|edit|auto|自动/.test(key)) {
     return 'auto';
   }
-  if (key.includes('plan') || key.includes('只读') || key.includes('规划')) {
+  if (/plan|只读|规划/.test(key)) {
     return 'plan';
   }
   return 'default';
 }
 
 /**
- * 返回权限模式的面向用户简体中文提示语。
+ * 返回权限模式的面向用户提示语。
  */
 export function describePermissionMode(value?: string, label?: string): string | null {
   const key = `${value ?? ''} ${label ?? ''}`.trim();
   if (!key) return null;
   switch (classifyPermissionTone(value, label)) {
     case 'yolo':
-      return '全程自动执行编辑与命令，适合受信任的工作区；对话途中切换会在当前工具完成后自动续跑';
+      return tComposer('permission.descYolo');
     case 'auto':
-      return '常规文件编辑自动生效，涉及高风险命令时再征求确认';
+      return tComposer('permission.descAuto');
     case 'plan':
-      return '仅分析与制定方案，不直接改动本地文件';
+      return tComposer('permission.descPlan');
     default:
-      return '修改文件与执行命令前，均先征求你的确认';
+      return tComposer('permission.descDefault');
   }
 }
 
@@ -1316,19 +1317,27 @@ export function resolvePermissionModeOption(
       ...existing,
       choices: [
         ...choices,
-        { value: 'yolo', label: '完全权限', meta: '跳过常规工具确认' },
+        {
+          value: 'yolo',
+          label: tComposer('permission.labelYolo'),
+          meta: tComposer('permission.yoloMeta'),
+        },
       ],
     };
   }
   return {
     id: 'mode',
-    name: '执行权限',
+    name: tComposer('permission.optionName'),
     category: 'mode',
     kind: 'select',
     currentValue: 'default',
     choices: [
-      { value: 'default', label: '按需确认' },
-      { value: 'yolo', label: '完全权限', meta: '跳过常规工具确认' },
+      { value: 'default', label: tComposer('permission.labelFallback') },
+      {
+        value: 'yolo',
+        label: tComposer('permission.labelYolo'),
+        meta: tComposer('permission.yoloMeta'),
+      },
     ],
   };
 }
@@ -1698,15 +1707,15 @@ function normalizeConfigCategory(rawCategory: string | undefined, optionId: stri
 function defaultConfigOptionLabel(category: SessionConfigCategory, id: string): string {
   switch (category) {
     case 'model':
-      return '模型';
+      return tComposer('catalog.defaultOptModel');
     case 'thought_level':
-      return '思考深度';
+      return tComposer('catalog.defaultOptThoughtLevel');
     case 'speed':
-      return '输出速率';
+      return tComposer('catalog.defaultOptSpeed');
     case 'mode':
-      return '运行模式';
+      return tComposer('catalog.defaultOptMode');
     default:
-      return id || '配置项';
+      return id || tComposer('catalog.defaultOptCustom');
   }
 }
 
@@ -1933,14 +1942,14 @@ function buildCapabilitySummaryTags(model: {
 }): string[] {
   const tags: string[] = [];
   if (model.reasoning) {
-    tags.push('推理');
+    tags.push(tComposer('catalog.capReasoning'));
   }
   const inputs = model.inputModalities ?? [];
   if (inputs.some((m) => m.toLowerCase() === 'image')) {
-    tags.push('视觉');
+    tags.push(tComposer('catalog.capVision'));
   }
   if (model.attachment || inputs.some((m) => m.toLowerCase() === 'pdf')) {
-    tags.push('附件');
+    tags.push(tComposer('catalog.capAttachment'));
   }
   return tags;
 }
@@ -1958,7 +1967,7 @@ function buildChoiceFromModelDef(params: {
   const maxOut = parseModelTokenCount(model.maxTokens);
   const inputLimit = parseModelTokenCount(model.inputLimit);
   const badge = formatContextBadgeText(ctxNum);
-  const ctxLabel = badge ? `${badge} 上下文` : '';
+  const ctxLabel = badge ? tComposer('catalog.contextSuffix', { badge }) : '';
   const inputModalities = model.input ?? [];
   const outputModalities = model.output ?? [];
   const capTags = buildCapabilitySummaryTags({
@@ -2370,14 +2379,14 @@ export function mergeBambooChatConfigOptions(
     const pair = splitCompositeModelValue(currentValue);
     choices.unshift({
       value: currentValue,
-      label: `${pair.modelId || currentValue}（不可用）`,
+      label: tComposer('catalog.unavailableModelSuffix', { model: pair.modelId || currentValue }),
       providerId: pair.modelProvider,
-      meta: '所选模型不可用，请重新选择',
+      meta: tComposer('catalog.unavailableModelMeta'),
     });
   }
   if (!sessionModel && !liveModel && !currentValue) return base;
   const model: SessionConfigOption = {
-    id: 'model', name: '主模型', kind: 'select', category: 'model',
+    id: 'model', name: tComposer('catalog.optModel'), kind: 'select', category: 'model',
     ...(sessionModel ?? liveModel), currentValue, choices,
   };
   return sessionModel ? base.map((opt) => opt === sessionModel ? model : opt) : [model, ...base];

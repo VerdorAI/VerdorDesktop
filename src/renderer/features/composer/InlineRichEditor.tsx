@@ -7,6 +7,7 @@ import {
   renderFolderTypeSymbolSvgHtml,
   resolveFileTypeSymbolKey,
 } from '@/components/icons';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
   bindPlainAtMentionsToMarkup,
@@ -490,7 +491,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       draftMarkup,
       syncVersion,
       mode = 'chat',
-      placeholder = '继续对话，键入 @ 引用文件/对话、# 插件实体、/ 指令或 Skill…',
+      placeholder,
       disabled = false,
       autoFocus = false,
       onDraftMarkupChange,
@@ -506,6 +507,8 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
     },
     ref,
   ) {
+    const { t } = useAppTranslation('composer');
+    const resolvedPlaceholder = placeholder ?? t('input.defaultPlaceholder');
     const editorRef = React.useRef<HTMLDivElement | null>(null);
     const savedRangeRef = React.useRef<Range | null>(null);
     const isComposingRef = React.useRef(false);
@@ -1111,8 +1114,8 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
         role="textbox"
         aria-multiline="true"
         aria-disabled={disabled ? 'true' : undefined}
-        aria-label="对话输入框"
-        data-placeholder={placeholder}
+        aria-label={t('input.editorAriaLabel')}
+        data-placeholder={resolvedPlaceholder}
         onInput={handleInput}
         onKeyDown={handleKeyDown}
         onKeyUp={() => {

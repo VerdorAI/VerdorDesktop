@@ -15,6 +15,7 @@ import {
   type TocHeading,
 } from '@/components/markdown';
 import { draftMarkdownSpans } from '@/features/composer/draftMarkdown';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import {
   computeBlockTextHash,
   extractEditorFrontmatter,
@@ -105,16 +106,43 @@ export interface ParsedMarkdownBlockDoc {
   readonly leadingBlankLines: string;
 }
 
+function tMarkdownEditor(key: string): string {
+  return String(
+    rendererI18n.t(`markdownEditor.${key}`, {
+      ns: 'rightSide',
+      lng: getActiveRendererLocale(),
+    }),
+  );
+}
+
 export const BLOCK_KIND_LABELS: Readonly<Record<MarkdownBlockKind, string>> = Object.freeze({
-  heading: '标题',
-  paragraph: '段落',
-  list: '列表',
-  table: '表格',
-  blockquote: '引用',
-  alert: '提示块',
-  code: '代码块',
-  math: '公式',
-  hr: '分割线',
+  get heading() {
+    return tMarkdownEditor('blockKinds.heading');
+  },
+  get paragraph() {
+    return tMarkdownEditor('blockKinds.paragraph');
+  },
+  get list() {
+    return tMarkdownEditor('blockKinds.list');
+  },
+  get table() {
+    return tMarkdownEditor('blockKinds.table');
+  },
+  get blockquote() {
+    return tMarkdownEditor('blockKinds.blockquote');
+  },
+  get alert() {
+    return tMarkdownEditor('blockKinds.alert');
+  },
+  get code() {
+    return tMarkdownEditor('blockKinds.code');
+  },
+  get math() {
+    return tMarkdownEditor('blockKinds.math');
+  },
+  get hr() {
+    return tMarkdownEditor('blockKinds.hr');
+  },
 });
 
 // ==============================
@@ -434,7 +462,7 @@ export function insertBlockAfterInDoc(
   afterBlockIndex: number,
   newRaw: string,
 ): { readonly markdown: string; readonly insertedBlockIndex: number } {
-  const cleaned = newRaw.replace(/\r\n/g, '\n').trim() || '新段落';
+  const cleaned = newRaw.replace(/\r\n/g, '\n').trim() || tMarkdownEditor('newParagraph');
   const insertAt = Math.min(Math.max(0, afterBlockIndex), doc.blocks.length);
   const placeholder: MarkdownBlockSlice = {
     id: `md-block-new-${insertAt + 1}`,

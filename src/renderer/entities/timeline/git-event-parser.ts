@@ -13,8 +13,9 @@ import {
   safeParseJson,
   type JsonRecord,
 } from './diff-parser';
-import type {
-  GitCommitBatchEntry,
+import {
+  tChat,
+  type GitCommitBatchEntry,
   GitCommitFileEntry,
   GitCommitMetadata,
   GitEventMetadata,
@@ -747,27 +748,20 @@ function resolveRepoName(
   return undefined;
 }
 
-const STAGE_LABEL_MAP: Record<GitProgressStage['key'], string> = {
-  enumerating: '枚举对象',
-  counting: '统计对象',
-  compressing: '压缩对象',
-  writing: '上传对象',
-  resolving: '远端校验',
-  receiving: '拉取对象',
-  updating: '更新文件',
-  finding: '查找来源',
-};
+function getStageLabel(key: GitProgressStage['key']): string {
+  return tChat(`git.stages.${key}`);
+}
 
 function normalizeProgressStageKey(rawName: string): GitProgressStage['key'] | null {
   const lower = rawName.trim().toLowerCase();
-  if (lower.startsWith('enumerating') || lower.includes('枚举对象')) return 'enumerating';
-  if (lower.startsWith('counting') || lower.includes('对象计数')) return 'counting';
-  if (lower.startsWith('compressing') || lower.includes('压缩对象')) return 'compressing';
-  if (lower.startsWith('writing') || lower.includes('写入对象')) return 'writing';
-  if (lower.startsWith('resolving') || lower.includes('处理 delta')) return 'resolving';
-  if (lower.startsWith('receiving') || lower.includes('接收对象')) return 'receiving';
-  if (lower.startsWith('updating') || lower.includes('更新文件')) return 'updating';
-  if (lower.startsWith('finding') || lower.includes('查找来源')) return 'finding';
+  if (/^(?:enumerating|.*枚举对象)/.test(lower)) return 'enumerating';
+  if (/^(?:counting|.*对象计数)/.test(lower)) return 'counting';
+  if (/^(?:compressing|.*压缩对象)/.test(lower)) return 'compressing';
+  if (/^(?:writing|.*写入对象)/.test(lower)) return 'writing';
+  if (/^(?:resolving|.*处理\s*delta)/.test(lower)) return 'resolving';
+  if (/^(?:receiving|.*接收对象)/.test(lower)) return 'receiving';
+  if (/^(?:updating|.*更新文件)/.test(lower)) return 'updating';
+  if (/^(?:finding|.*查找来源)/.test(lower)) return 'finding';
   return null;
 }
 
@@ -799,7 +793,7 @@ function parseGitProgressStages(output: string): {
     if (!Number.isFinite(total) || total <= 0) continue;
     upsertStage({
       key: 'enumerating',
-      label: STAGE_LABEL_MAP.enumerating,
+      label: getStageLabel('enumerating'),
       current: done ? total : 0,
       total,
       percent: done ? 100 : 0,
@@ -826,7 +820,7 @@ function parseGitProgressStages(output: string): {
 
     upsertStage({
       key,
-      label: STAGE_LABEL_MAP[key],
+      label: getStageLabel(key),
       current: Number.isFinite(current) ? current : 0,
       total: Number.isFinite(total) ? total : 0,
       percent: Number.isFinite(percent) ? percent : 0,
@@ -851,7 +845,7 @@ function parseGitProgressStages(output: string): {
       flat.match(/Total\s+(\d+)\s+\(delta\s+(\d+)\)/i) ??
       flat.match(/总共\s*(\d+)\s*[（(]差异\s*(\d+)[）)]/);
     if (totalMatch?.[1]) {
-      transferSummary = `${totalMatch[1]} 个对象`;
+      transferSummary = tChat('git.objectsCount', { count: totalMatch[1] });
     }
   }
 
@@ -1209,7 +1203,7 @@ function parseGitCommit(
     cmdMessageMatch?.[1] ||
     cmdMessageMatch?.[2] ||
     cmdMessageMatch?.[3] ||
-    '提交变更';
+    tChat('git.defaultCommitSummary');
 
   const hash = headerMatch?.[2] || readStringField(input, ['hash', 'commitHash', 'sha']) || '';
   const shortHash = hash ? hash.slice(0, 7) : readStringField(input, ['shortHash']) || '';
@@ -1276,7 +1270,7 @@ function parseGitCommit(
       return {
         hash: entryHash,
         shortHash: entryHash.slice(0, 7),
-        summary: hm[3]?.trim() || commitSteps[idx]?.message || '提交变更',
+        summary: hm[3]?.trim() || commitSteps[idx]?.message || tChat('git.defaultCommitSummary'),
         ...(entryRepo ? { repo: entryRepo } : {}),
         ...(entryBranch ? { branch: entryBranch } : {}),
         ...(st?.[1] ? { filesChanged: Number.parseInt(st[1], 10) } : {}),

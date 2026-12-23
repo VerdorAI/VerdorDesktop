@@ -53,6 +53,7 @@ import {
 import { VerdorMarkdown } from '@/components/markdown';
 import { Button } from '@/components/ui/button';
 import { PluginTrustCard } from '@/features/plugins';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { SheetContentLoading } from '@/features/right-side/SheetContentLoading';
 import {
   WindowControls,
@@ -128,6 +129,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   onClose,
   onSelect,
 }) => {
+  const { t } = useAppTranslation('market');
   const pushToast = useUiStore((s) => s.pushToast);
 
   const plugins = usePluginStore((s) => s.plugins);
@@ -261,7 +263,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         const detail = detailByKey[key];
         return {
           title: detail?.summary.displayName || selection.listingId,
-          subtitle: '扩展详情',
+          subtitle: t('market.rside.subtitle.catalog'),
           icon: <Package className="size-4 text-primary" strokeWidth={1.75} />,
         };
       }
@@ -269,62 +271,62 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         const plugin = plugins.find((p) => p.pluginId === selection.pluginId);
         return {
           title: plugin?.displayName || selection.pluginId,
-          subtitle: '已安装插件',
+          subtitle: t('market.rside.subtitle.plugin'),
           icon: <Package className="size-4 text-primary" strokeWidth={1.75} />,
         };
       }
       case 'mcp':
         return {
           title: selection.name,
-          subtitle: 'MCP 工具服务',
+          subtitle: t('market.rside.subtitle.mcp'),
           icon: <Plug className="size-4 text-[var(--verdor-lapis)]" strokeWidth={1.75} />,
         };
       case 'mcp_create':
         return {
-          title: '添加自定义 MCP 服务',
-          subtitle: 'MCP 工具服务',
+          title: t('market.rside.title.mcpCreate'),
+          subtitle: t('market.rside.subtitle.mcp'),
           icon: <Plug className="size-4 text-[var(--verdor-lapis)]" strokeWidth={1.75} />,
         };
       case 'mcp_edit':
         return {
-          title: `编辑 ${selection.name}`,
-          subtitle: 'MCP 工具服务',
+          title: t('market.rside.title.mcpEdit', { name: selection.name }),
+          subtitle: t('market.rside.subtitle.mcp'),
           icon: <Plug className="size-4 text-[var(--verdor-lapis)]" strokeWidth={1.75} />,
         };
       case 'skill':
         return {
           title: selection.name,
-          subtitle: '托管技能说明',
+          subtitle: t('market.rside.subtitle.skill'),
           icon: <BookOpen className="size-4 text-[var(--verdor-lapis)]" strokeWidth={1.75} />,
         };
       case 'sources':
         return {
-          title: '市场源订阅',
-          subtitle: '按能力体系分管',
+          title: t('market.rside.title.sources'),
+          subtitle: t('market.rside.subtitle.sources'),
           icon: <Globe className="size-4 text-primary" strokeWidth={1.75} />,
         };
       case 'source': {
         const src = sources.find((s) => s.id === selection.sourceId);
         return {
           title: src?.name || selection.sourceId,
-          subtitle: '市场源配置',
+          subtitle: t('market.rside.subtitle.source'),
           icon: <Globe className="size-4 text-primary" strokeWidth={1.75} />,
         };
       }
       case 'source_create':
         return {
-          title: '订阅新市场源',
-          subtitle: '市场源配置',
+          title: t('market.rside.title.sourceCreate'),
+          subtitle: t('market.rside.subtitle.source'),
           icon: <Globe className="size-4 text-primary" strokeWidth={1.75} />,
         };
       case 'add':
         return {
-          title: '添加或导入扩展能力',
-          subtitle: '双体系导入向导',
+          title: t('market.rside.title.add'),
+          subtitle: t('market.rside.subtitle.add'),
           icon: <Plus className="size-4 text-primary" strokeWidth={1.75} />,
         };
     }
-  }, [detailByKey, plugins, selection, sources]);
+  }, [detailByKey, plugins, selection, sources, t]);
 
   // ------------------------------
   // 公共：完整插件内含能力分组渲染（支持只读浏览或行内打开包内文档）
@@ -358,10 +360,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-foreground">
             <Boxes className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-            <span>插件内含能力</span>
+            <span>{t('market.rside.bundleTitle')}</span>
           </div>
           <span className="text-[11px] text-muted-foreground">
-            {formatBundleComponentsSummary(components) || `${components.length} 项`}
+            {formatBundleComponentsSummary(components) ||
+              t('market.rside.itemCount', { count: components.length })}
           </span>
         </div>
 
@@ -451,7 +454,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       return (
         <div className="flex items-center justify-center gap-2 py-16 text-[13px] text-muted-foreground">
           <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
-          <span>正在加载扩展详情…</span>
+          <span>{t('market.rside.loadingDetail')}</span>
         </div>
       );
     }
@@ -462,7 +465,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           role="alert"
           className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 p-4 text-[12.5px]"
         >
-          <div className="font-medium text-destructive">无法加载该扩展详情</div>
+          <div className="font-medium text-destructive">{t('market.rside.detailErrorTitle')}</div>
           <p className="text-muted-foreground">{presentError(detailError).message}</p>
           <Button
             type="button"
@@ -470,7 +473,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             size="sm"
             onClick={() => void loadItemDetail(selection.sourceId, selection.listingId, true)}
           >
-            重试
+            {t('market.rside.retry')}
           </Button>
         </div>
       );
@@ -498,7 +501,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         return;
       }
       if (inspection.requiresExecutionApproval && !approveExec) {
-        setInstallError('该扩展需要在本机运行命令，请先勾选下方安全确认后再安装。');
+        setInstallError(t('market.rside.errExecApprovalRequired'));
         return;
       }
       const missingRequired = inspection.envRequirements.filter(
@@ -506,7 +509,9 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       );
       if (missingRequired.length > 0) {
         setInstallError(
-          `请先填写必填配置项：${missingRequired.map((r) => r.name).join('、')}`,
+          t('market.rside.errMissingRequiredEnv', {
+            fields: missingRequired.map((r) => r.name).join('、'),
+          }),
         );
         return;
       }
@@ -542,10 +547,10 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           },
           workspaceRoot,
         );
-        pushToast(`已安装「${res.plugin.displayName || res.plugin.pluginId}」`);
+        pushToast(t('market.rside.toastInstalled', { name: res.plugin.displayName || res.plugin.pluginId }));
         onSelect({ kind: 'plugin', pluginId: res.plugin.pluginId });
       } catch (err) {
-        setInstallError(err instanceof Error ? err.message : '安装失败，请稍后重试');
+        setInstallError(err instanceof Error ? err.message : t('market.rside.errInstallFailed'));
       }
     };
 
@@ -567,7 +572,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             {isAgentListing ? (
               <span className="inline-flex items-center gap-1 rounded-sm border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--verdor-lapis)]">
                 <Boxes className="size-3" strokeWidth={1.75} />
-                <span>{formatEcosystemDisplayName(summary.ecosystem)} 插件</span>
+                <span>
+                  {t('market.rside.ecosystemPlugin', {
+                    name: formatEcosystemDisplayName(summary.ecosystem),
+                  })}
+                </span>
               </span>
             ) : (
               <>
@@ -606,9 +615,19 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
             <div className="flex flex-wrap items-center gap-2">
-              <span>作者：{summary.author || '社区维护者'}</span>
-              {detail.license ? <span>· 协议：{detail.license}</span> : null}
-              <span>· 市场：{summary.marketplaceName || summary.sourceId}</span>
+              <span>
+                {t('market.rside.author', {
+                  name: summary.author || t('market.rside.authorFallback'),
+                })}
+              </span>
+              {detail.license ? (
+                <span>{t('market.rside.license', { license: detail.license })}</span>
+              ) : null}
+              <span>
+                {t('market.rside.marketName', {
+                  name: summary.marketplaceName || summary.sourceId,
+                })}
+              </span>
             </div>
             {detail.homepage ? (
               <a
@@ -618,7 +637,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 className="inline-flex items-center gap-1 text-primary tx-fast hover:underline"
               >
                 <ExternalLink className="size-3" strokeWidth={1.75} />
-                <span>主页</span>
+                <span>{t('market.rside.homepage')}</span>
               </a>
             ) : null}
           </div>
@@ -631,8 +650,8 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             >
               <ShieldAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
               <div className="space-y-0.5">
-                <div className="font-medium">安全通告</div>
-                <div>{detail.advisoryReason || '该版本已被市场源标记撤回，不建议继续安装。'}</div>
+                <div className="font-medium">{t('market.rside.securityAdvisory')}</div>
+                <div>{detail.advisoryReason || t('market.rside.yankedFallback')}</div>
               </div>
             </div>
           ) : null}
@@ -643,7 +662,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-secondary/35 p-3">
             <div className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
               <CheckCircle2 className="size-4 text-primary" strokeWidth={1.75} />
-              <span>已安装到当前设备</span>
+              <span>{t('market.rside.installedOnDevice')}</span>
             </div>
             <Button
               type="button"
@@ -657,7 +676,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 })
               }
             >
-              <span>管理此扩展</span>
+              <span>{t('market.rside.manageExtension')}</span>
             </Button>
           </div>
         ) : !summary.yanked ? (
@@ -667,12 +686,14 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           >
             <div className="flex items-center justify-between gap-2">
               <div className="font-semibold text-foreground">
-                {summary.updateAvailable ? `升级至 v${summary.latestVersion}` : '安装配置与安全核验'}
+                {summary.updateAvailable
+                  ? t('market.rside.upgradeToVersion', { version: summary.latestVersion })
+                  : t('market.rside.preflightTitle')}
               </div>
               {inspectLoading ? (
                 <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground">
                   <Loader2 className="size-3 animate-spin text-primary" strokeWidth={1.75} />
-                  <span>正在核验安装包…</span>
+                  <span>{t('market.rside.inspectingPackage')}</span>
                 </span>
               ) : null}
             </div>
@@ -682,23 +703,35 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 role="alert"
                 className="flex items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/8 p-2.5 text-[12px] text-destructive"
               >
-                <span>预审失败：{presentError(inspectError).message}</span>
+                <span>
+                  {t('market.rside.preflightFailed', {
+                    message: presentError(inspectError).message,
+                  })}
+                </span>
                 <Button type="button" variant="outline" size="sm" onClick={() => void handleRetryInspect()}>
-                  重试
+                  {t('market.rside.retry')}
                 </Button>
               </div>
             ) : matchesCurrentInspection && inspection ? (
               <>
                 <div className="space-y-1 text-[11.5px] text-muted-foreground">
                   <div>
-                    版本：<span className="font-mono text-foreground">v{inspection.version}</span>
+                    {t('market.rside.versionLabel')}
+                    <span className="font-mono text-foreground">v{inspection.version}</span>
                     {inspection.selectedArtifact ? (
-                      <span> · 体积：{formatSizeBytes(inspection.selectedArtifact.sizeBytes)}</span>
+                      <span>
+                        {' '}
+                        {t('market.rside.sizeLabel', {
+                          size: formatSizeBytes(inspection.selectedArtifact.sizeBytes),
+                        })}
+                      </span>
                     ) : null}
                   </div>
                   {inspection.selectedArtifact?.sha256 ? (
                     <div className="truncate font-mono text-[11px] select-text">
-                      校验指纹：{inspection.selectedArtifact.sha256.slice(0, 20)}…
+                      {t('market.rside.checksumLabel', {
+                        hash: inspection.selectedArtifact.sha256.slice(0, 20),
+                      })}
                     </div>
                   ) : null}
                 </div>
@@ -713,7 +746,9 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
                 {inspection.permissions.length > 0 ? (
                   <div className="space-y-1">
-                    <div className="text-[11.5px] font-medium text-foreground">申请权限</div>
+                    <div className="text-[11.5px] font-medium text-foreground">
+                      {t('market.rside.requestedPermissions')}
+                    </div>
                     <ul className="space-y-1 text-[11.5px] text-muted-foreground">
                       {inspection.permissions.map((perm) => (
                         <li key={perm} className="flex items-center gap-1.5">
@@ -729,14 +764,18 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 {inspection.envRequirements.length > 0 ? (
                   <div className="space-y-2">
                     <div className="text-[11.5px] font-medium text-foreground">
-                      所需凭据与环境变量（加密隔离保存，不回显）
+                      {t('market.rside.envRequirementsTitle')}
                     </div>
                     {inspection.envRequirements.map((req) => (
                       <div key={req.name} className="space-y-1">
                         <label className="flex items-center justify-between text-[11.5px] text-foreground">
                           <span className="font-mono">{req.name}</span>
                           <span className="text-[10.5px] text-muted-foreground">
-                            {req.isSet ? '已配置（留空沿用）' : req.required ? '必填' : '可选'}
+                            {req.isSet
+                              ? t('market.rside.envSetHint')
+                              : req.required
+                                ? t('market.rside.envRequired')
+                                : t('market.rside.envOptional')}
                           </span>
                         </label>
                         <input
@@ -745,7 +784,10 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                           onChange={(e) =>
                             setEnvInputs((prev) => ({ ...prev, [req.name]: e.target.value }))
                           }
-                          placeholder={req.defaultValue || `输入 ${req.name}`}
+                          placeholder={
+                            req.defaultValue ||
+                            t('market.rside.envPlaceholder', { name: req.name })
+                          }
                           className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:border-primary/70 focus:outline-none"
                         />
                       </div>
@@ -763,9 +805,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                       onChange={(e) => setApproveExec(e.target.checked)}
                       className="mt-0.5 size-3.5 accent-[var(--destructive)]"
                     />
-                    <span>
-                      我已核对发布来源，允许此扩展在当前设备上运行本机命令或脚本进程。
-                    </span>
+                    <span>{t('market.rside.execApprovalCheckbox')}</span>
                   </label>
                 ) : null}
 
@@ -790,10 +830,10 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                     )}
                     <span>
                       {installing
-                        ? '正在验证并安装…'
+                        ? t('market.rside.verifyingAndInstalling')
                         : summary.updateAvailable
-                          ? `确认升级至 v${summary.latestVersion}`
-                          : '确认安装到当前设备'}
+                          ? t('market.rside.confirmUpgrade', { version: summary.latestVersion })
+                          : t('market.rside.confirmInstallDevice')}
                     </span>
                   </Button>
                 </div>
@@ -807,7 +847,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                   onClick={() => void handleRetryInspect()}
                 >
                   <Download className="size-3.5" strokeWidth={1.75} />
-                  <span>获取安装核验信息</span>
+                  <span>{t('market.rside.fetchPreflight')}</span>
                 </Button>
               </div>
             ) : null}
@@ -826,7 +866,9 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         {/* 权限与能力清单 */}
         {detail.permissions.length > 0 || detail.mcpServers.length > 0 ? (
           <section className="space-y-2 rounded-lg border border-border/80 bg-background/50 p-3.5">
-            <div className="text-[12px] font-semibold text-foreground">权限与接入能力</div>
+            <div className="text-[12px] font-semibold text-foreground">
+              {t('market.rside.permissionsAndCapabilities')}
+            </div>
             {detail.permissions.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
                 {detail.permissions.map((perm) => (
@@ -841,7 +883,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             ) : null}
             {detail.mcpServers.length > 0 ? (
               <div className="space-y-1 pt-1 text-[11.5px] text-muted-foreground">
-                <div className="font-medium text-foreground">内置 MCP 工具服务</div>
+                <div className="font-medium text-foreground">{t('market.rside.builtinMcpServers')}</div>
                 {detail.mcpServers.map((srv) => (
                   <div key={srv.id} className="flex items-center gap-2 text-[11.5px]">
                     <Plug className="size-3 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
@@ -858,13 +900,13 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
         {/* OVERVIEW.md 正文渲染 */}
         <section className="space-y-2 border-t border-border/75 pt-4">
-          <div className="text-[12px] font-semibold text-foreground">扩展介绍</div>
+          <div className="text-[12px] font-semibold text-foreground">{t('market.rside.overviewTitle')}</div>
           {detail.overviewMarkdown ? (
             <div className="select-text text-[13px] leading-relaxed">
               <VerdorMarkdown content={detail.overviewMarkdown} profile="file-reader" />
             </div>
           ) : (
-            <p className="text-[12.5px] text-muted-foreground">该扩展未附带详细介绍文档。</p>
+            <p className="text-[12.5px] text-muted-foreground">{t('market.rside.noOverview')}</p>
           )}
         </section>
       </div>
@@ -880,7 +922,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     if (!plugin) {
       return (
         <div className="py-10 text-center text-[12.5px] text-muted-foreground">
-          未找到该插件，可能已被卸载。
+          {t('market.rside.pluginNotFound')}
         </div>
       );
     }
@@ -922,7 +964,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               className="inline-flex items-center gap-1 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
             >
               <ArrowLeft className="size-3.5" strokeWidth={1.75} />
-              <span>返回插件详情</span>
+              <span>{t('market.rside.backToPluginDetail')}</span>
             </button>
             <span className="truncate font-mono text-[11px] text-muted-foreground select-text">
               {fileDoc?.relPath || activeBundleRelPath}
@@ -936,20 +978,22 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           {fileLoading && !fileDoc ? (
             <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted-foreground">
               <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
-              <span>正在读取插件内文档…</span>
+              <span>{t('market.rside.loadingBundleFile')}</span>
             </div>
           ) : bundleFileError && !fileDoc ? (
             <div
               role="alert"
               className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-[12px] text-destructive"
             >
-              无法读取该文件：{presentError(bundleFileError).message}
+              {t('market.rside.bundleFileError', {
+                message: presentError(bundleFileError).message,
+              })}
             </div>
           ) : fileDoc?.content ? (
             <div className="space-y-2">
               {fileDoc.truncated ? (
                 <div className="rounded-md border border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 px-3 py-1.5 text-[11.5px] text-foreground">
-                  文档体积较大，已按安全上限截断展示。
+                  {t('market.rside.truncatedNotice')}
                 </div>
               ) : null}
               {isMd ? (
@@ -963,7 +1007,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               )}
             </div>
           ) : (
-            <p className="text-[12.5px] text-muted-foreground">该文件暂无可预览内容。</p>
+            <p className="text-[12.5px] text-muted-foreground">{t('market.rside.bundleFileEmpty')}</p>
           )}
         </div>
       );
@@ -994,15 +1038,13 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           checkOnly: true,
           approveExecution: false,
         });
+        const displayName = plugin.displayName || plugin.pluginId;
         if (!checkRes.updateAvailable) {
-          pushToast(`「${plugin.displayName || plugin.pluginId}」已是最新版本`);
+          pushToast(t('market.rside.toastAlreadyLatest', { name: displayName }));
           return;
         }
         if (checkRes.inspection?.requiresExecutionApproval) {
-          pushToast(
-            `「${plugin.displayName || plugin.pluginId}」更新包含新的本机执行权限，请前往「设置 → 扩展」审阅后确认更新`,
-            'warning',
-          );
+          pushToast(t('market.rside.toastUpdateNeedsExecApproval', { name: displayName }), 'warning');
           return;
         }
         const res = await updateImportedPlugin({
@@ -1011,12 +1053,12 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           approveExecution: false,
         });
         if (res.updated) {
-          pushToast(`已更新「${plugin.displayName || plugin.pluginId}」`);
+          pushToast(t('market.rside.toastUpdated', { name: displayName }));
         } else if (!res.updateAvailable) {
-          pushToast(`「${plugin.displayName || plugin.pluginId}」已是最新版本`);
+          pushToast(t('market.rside.toastAlreadyLatest', { name: displayName }));
         }
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '检查更新失败', 'error');
+        pushToast(err instanceof Error ? err.message : t('market.rside.toastCheckUpdateFailed'), 'error');
       } finally {
         setPluginActionBusy(false);
       }
@@ -1027,11 +1069,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       try {
         const res = await uninstallPlugin({ pluginId: plugin.pluginId, purgeData: false });
         if (res.removed) {
-          pushToast(`已卸载「${plugin.displayName || plugin.pluginId}」`);
+          pushToast(t('market.rside.toastUninstalled', { name: plugin.displayName || plugin.pluginId }));
           onSelect(null);
         }
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '卸载失败', 'error');
+        pushToast(err instanceof Error ? err.message : t('market.rside.toastUninstallFailed'), 'error');
       } finally {
         setDangerBusy(false);
         setConfirmDanger(false);
@@ -1064,11 +1106,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         });
         pushToast(
           nextEnabled
-            ? `已启用「${plugin.displayName || plugin.pluginId}」`
-            : `已停用「${plugin.displayName || plugin.pluginId}」`,
+            ? t('market.installed.toastPluginEnabled', { name: plugin.displayName || plugin.pluginId })
+            : t('market.installed.toastPluginDisabled', { name: plugin.displayName || plugin.pluginId }),
         );
       } catch (err) {
-        pushToast(presentError(err, '切换扩展状态失败').message, 'error');
+        pushToast(presentError(err, t('market.rside.toastToggleFailed')).message, 'error');
       } finally {
         setTogglingPluginEnabled(false);
       }
@@ -1101,9 +1143,9 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           grantedPermissions: nextGranted,
         });
         setPermissionDraft(null);
-        pushToast(`已保存「${plugin.displayName || plugin.pluginId}」的权限设置`);
+        pushToast(t('market.rside.toastPermissionsSaved', { name: plugin.displayName || plugin.pluginId }));
       } catch (err) {
-        pushToast(presentError(err, '保存权限设置失败').message, 'error');
+        pushToast(presentError(err, t('market.rside.toastPermissionsSaveFailed')).message, 'error');
       } finally {
         setSavingPluginPermissions(false);
       }
@@ -1119,7 +1161,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             {isAgentBundle ? (
               <span className="inline-flex items-center gap-1 rounded-sm border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--verdor-lapis)]">
                 <Boxes className="size-3" strokeWidth={1.75} />
-                <span>{formatEcosystemDisplayName(plugin.origin?.ecosystem || 'claude_code')} 插件</span>
+                <span>
+                  {t('market.rside.ecosystemPlugin', {
+                    name: formatEcosystemDisplayName(plugin.origin?.ecosystem || 'claude_code'),
+                  })}
+                </span>
               </span>
             ) : (
               <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
@@ -1139,7 +1185,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                     : 'border-border bg-secondary text-muted-foreground',
               )}
             >
-              {untrusted ? '待确认信任' : plugin.enabled ? '已启用' : '已停用'}
+              {untrusted
+                ? t('market.rside.statusUntrusted')
+                : plugin.enabled
+                  ? t('market.rside.statusEnabled')
+                  : t('market.rside.statusDisabled')}
             </span>
             {!untrusted ? (
               <Button
@@ -1156,7 +1206,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 {togglingPluginEnabled ? (
                   <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
                 ) : null}
-                <span>{plugin.enabled ? '停用扩展' : '启用扩展'}</span>
+                <span>
+                  {plugin.enabled
+                    ? t('market.rside.disableExtension')
+                    : t('market.rside.enableExtension')}
+                </span>
               </Button>
             ) : null}
           </div>
@@ -1170,22 +1224,31 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
         {plugin.marketOrigin ? (
           <div className="space-y-1 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
-            <div className="font-medium text-foreground">市场安装来源</div>
+            <div className="font-medium text-foreground">{t('market.rside.marketOriginTitle')}</div>
             <div className="text-muted-foreground">
-              来源：{plugin.origin?.marketplaceName || plugin.marketOrigin.sourceId} · 条目：{plugin.marketOrigin.listingId}
+              {t('market.rside.marketOriginLine', {
+                source: plugin.origin?.marketplaceName || plugin.marketOrigin.sourceId,
+                listing: plugin.marketOrigin.listingId,
+              })}
             </div>
             {plugin.marketOrigin.installedVersion ? (
               <div className="font-mono text-[11.5px] text-muted-foreground">
-                已安装版本：v{plugin.marketOrigin.installedVersion}
+                {t('market.rside.installedVersion', {
+                  version: plugin.marketOrigin.installedVersion,
+                })}
               </div>
             ) : null}
           </div>
         ) : plugin.origin && plugin.origin.ecosystem !== 'unspecified' ? (
           <div className="space-y-1 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
-            <div className="font-medium text-foreground">整包导入来源</div>
+            <div className="font-medium text-foreground">{t('market.rside.importedOriginTitle')}</div>
             <div className="text-muted-foreground">
-              生态：{formatEcosystemDisplayName(plugin.origin.ecosystem)}
-              {plugin.origin.marketplaceName ? ` · 市场：${plugin.origin.marketplaceName}` : ''}
+              {t('market.rside.importedOriginEco', {
+                eco: formatEcosystemDisplayName(plugin.origin.ecosystem),
+              })}
+              {plugin.origin.marketplaceName
+                ? t('market.rside.importedOriginMarket', { name: plugin.origin.marketplaceName })
+                : ''}
             </div>
             {plugin.origin.sourceLocation ? (
               <div className="truncate font-mono text-[11px] text-muted-foreground select-text">
@@ -1207,8 +1270,8 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           >
             <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
             <div>
-              <div className="font-medium">安全撤回提醒</div>
-              <div>{updateEntry.advisoryReason || '该版本已被市场源撤回，建议立即升级或卸载。'}</div>
+              <div className="font-medium">{t('market.rside.yankedWarningTitle')}</div>
+              <div>{updateEntry.advisoryReason || t('market.rside.yankedWarningFallback')}</div>
             </div>
           </div>
         ) : null}
@@ -1223,7 +1286,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         {plugin.permissions.length > 0 ? (
           untrusted ? (
             <div className="space-y-1.5 rounded-lg border border-border/80 bg-background/50 p-3">
-              <div className="text-[12px] font-medium text-foreground">已声明权限</div>
+              <div className="text-[12px] font-medium text-foreground">{t('market.rside.declaredPermissions')}</div>
               <div className="flex flex-wrap gap-1.5">
                 {plugin.permissions.map((perm) => (
                   <span
@@ -1241,7 +1304,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               className="space-y-2.5 rounded-lg border border-border/80 bg-background/50 p-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="text-[12px] font-medium text-foreground">已声明权限</div>
+                <div className="text-[12px] font-medium text-foreground">{t('market.rside.declaredPermissions')}</div>
                 <Button
                   type="button"
                   size="sm"
@@ -1254,7 +1317,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                   {savingPluginPermissions ? (
                     <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
                   ) : null}
-                  <span>保存权限</span>
+                  <span>{t('market.rside.savePermissions')}</span>
                 </Button>
               </div>
               <div className="space-y-1.5">
@@ -1263,10 +1326,10 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                   const risk = classifyPluginPermissionRisk(perm);
                   const riskText =
                     risk === 'high_risk'
-                      ? '需逐次确认'
+                      ? t('market.rside.riskHigh')
                       : risk === 'sensitive'
-                        ? '敏感权限'
-                        : '基础权限';
+                        ? t('market.rside.riskSensitive')
+                        : t('market.rside.riskStandard');
                   return (
                     <label
                       key={perm}
@@ -1311,7 +1374,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         {plugin.lastError ? (
           <details className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-[12px]">
             <summary className="cursor-pointer font-medium text-destructive select-none">
-              运行异常详情
+              {t('market.rside.runtimeErrorDetails')}
             </summary>
             <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] text-foreground select-text">
               {presentError(plugin.lastError).message}
@@ -1335,10 +1398,10 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
                 <span>
                   {updateEntry?.updateAvailable
-                    ? `更新至 v${updateEntry.latestVersion}`
+                    ? t('market.rside.updateToVersion', { version: updateEntry.latestVersion })
                     : isMarketPlugin
-                      ? '查看市场页 / 更新'
-                      : '检查更新'}
+                      ? t('market.rside.viewMarketOrUpdate')
+                      : t('market.rside.checkUpdates')}
                 </span>
               </Button>
             ) : null}
@@ -1353,7 +1416,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
               >
                 <Trash2 className="size-3.5" strokeWidth={1.75} />
-                <span>卸载扩展</span>
+                <span>{t('market.rside.uninstallExtension')}</span>
               </Button>
             ) : null}
           </div>
@@ -1366,10 +1429,12 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             className="space-y-2.5 rounded-lg border border-destructive/35 bg-destructive/8 p-3"
           >
             <div className="font-medium text-destructive">
-              确认卸载「{plugin.displayName || plugin.pluginId}」？
+              {t('market.rside.confirmUninstallTitle', {
+                name: plugin.displayName || plugin.pluginId,
+              })}
             </div>
             <p className="text-[12px] text-muted-foreground">
-              卸载后将立即停用其提供的工具、技能与界面扩展，可随时从市场重新安装。
+              {t('market.rside.confirmUninstallDesc')}
             </p>
             <div className="flex items-center justify-end gap-2">
               <Button
@@ -1378,7 +1443,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 size="sm"
                 onClick={() => setConfirmDanger(false)}
               >
-                取消
+                {t('market.rside.cancel')}
               </Button>
               <Button
                 type="button"
@@ -1389,7 +1454,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 onClick={() => void handleUninstall()}
               >
                 {dangerBusy ? <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} /> : null}
-                <span>确认卸载</span>
+                <span>{t('market.rside.confirmUninstall')}</span>
               </Button>
             </div>
           </div>
@@ -1401,11 +1466,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             data-slot="market-rside-plugin-readme"
             className="space-y-2 border-t border-border/75 pt-4"
           >
-            <div className="text-[12px] font-semibold text-foreground">插件说明</div>
+            <div className="text-[12px] font-semibold text-foreground">{t('market.rside.pluginReadmeTitle')}</div>
             {readmeLoading && !readmeDoc ? (
               <div className="flex items-center gap-2 py-4 text-[12px] text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin text-primary" strokeWidth={1.75} />
-                <span>正在读取说明文档…</span>
+                <span>{t('market.rside.loadingReadme')}</span>
               </div>
             ) : readmeDoc?.content ? (
               <div className="select-text text-[13px] leading-relaxed">
@@ -1427,7 +1492,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         <MarketMcpForm
           onSubmit={async (input) => {
             const saved = await upsertMcpServer(input);
-            pushToast(`已添加 MCP 服务「${saved.name}」`);
+            pushToast(t('market.rside.toastMcpAdded', { name: saved.name }));
             onSelect({ kind: 'mcp', name: saved.name });
           }}
           onCancel={onClose}
@@ -1442,7 +1507,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           existing={existing}
           onSubmit={async (input) => {
             const saved = await upsertMcpServer(input);
-            pushToast(`已更新 MCP 服务「${saved.name}」`);
+            pushToast(t('market.rside.toastMcpUpdated', { name: saved.name }));
             onSelect({ kind: 'mcp', name: saved.name });
           }}
           onCancel={() => onSelect({ kind: 'mcp', name: selection.name })}
@@ -1455,7 +1520,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     if (!server) {
       return (
         <div className="py-10 text-center text-[12.5px] text-muted-foreground">
-          未找到该 MCP 服务，可能已被移除。
+          {t('market.rside.mcpNotFound')}
         </div>
       );
     }
@@ -1468,15 +1533,17 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       setDangerBusy(true);
       try {
         await deleteMcpServer(server.name);
-        pushToast(`已移除 MCP 服务「${server.name}」`);
+        pushToast(t('market.rside.toastMcpRemoved', { name: server.name }));
         onSelect(null);
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '删除失败', 'error');
+        pushToast(err instanceof Error ? err.message : t('market.rside.toastDeleteFailed'), 'error');
       } finally {
         setDangerBusy(false);
         setConfirmDanger(false);
       }
     };
+
+    const managedTail = t('market.rside.managedByPluginTail');
 
     return (
       <div data-slot="market-rside-mcp" className="space-y-4 text-[12.5px]">
@@ -1490,11 +1557,13 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           </span>
           {isPluginManaged ? (
             <span className="rounded-sm border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
-              由插件 {server.sourcePluginId || '扩展'} 注入
+              {t('market.rside.injectedByPlugin', {
+                name: server.sourcePluginId || t('market.installed.extensionFallback'),
+              })}
             </span>
           ) : (
             <span className="rounded-sm border border-[var(--verdor-lapis)]/30 bg-[var(--verdor-lapis)]/10 px-2 py-0.5 text-[11px] text-[var(--verdor-lapis)]">
-              手动配置
+              {t('market.rside.manualConfig')}
             </span>
           )}
         </div>
@@ -1503,7 +1572,9 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         {isPluginManaged && server.sourcePluginId ? (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2.5 text-[12px]">
             <span className="text-muted-foreground">
-              此服务由已安装插件 <span className="font-medium text-foreground">{server.sourcePluginId}</span> 托管启停
+              {t('market.rside.managedByPluginLead')}{' '}
+              <span className="font-medium text-foreground">{server.sourcePluginId}</span>
+              {managedTail ? ` ${managedTail}` : ''}
             </span>
             <Button
               type="button"
@@ -1512,7 +1583,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               data-slot="market-mcp-goto-plugin"
               onClick={() => onSelect({ kind: 'plugin', pluginId: server.sourcePluginId })}
             >
-              <span>查看所属插件</span>
+              <span>{t('market.rside.viewOwnerPlugin')}</span>
               <ArrowRight className="size-3.5" strokeWidth={1.75} />
             </Button>
           </div>
@@ -1521,15 +1592,15 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         {/* 运行态摘要（零密钥明文） */}
         <div className="space-y-1.5 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
           <div className="text-[12px] text-foreground">
-            连接方式：{formatMcpTransportLabel(server.transport)}
+            {t('market.rside.transportLine', { transport: formatMcpTransportLabel(server.transport) })}
           </div>
           {server.target ? (
             <div className="break-all font-mono text-[11.5px] text-muted-foreground select-text">
-              目标：{server.target}
+              {t('market.rside.targetLine', { target: server.target })}
             </div>
           ) : null}
           <div className="text-[11.5px] text-muted-foreground">
-            已发现工具：{server.toolCount} 项
+            {t('market.rside.discoveredToolsLine', { count: server.toolCount })}
           </div>
         </div>
 
@@ -1539,7 +1610,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-[12px]"
           >
             <summary className="cursor-pointer font-medium text-destructive select-none">
-              最近一次连接异常
+              {t('market.rside.lastConnectionError')}
             </summary>
             <pre className="mt-2 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] text-foreground select-text">
               {presentError(server.lastError).message}
@@ -1556,15 +1627,17 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             disabled={isReconnecting || !server.enabled}
             onClick={() =>
               void reconnectMcpServer(server.name)
-                .then(() => pushToast(`已重新探测 MCP 服务「${server.name}」`))
-                .catch((err) => pushToast(err instanceof Error ? err.message : '重连失败', 'error'))
+                .then(() => pushToast(t('market.rside.toastMcpReconnected', { name: server.name })))
+                .catch((err) =>
+                  pushToast(err instanceof Error ? err.message : t('market.rside.toastReconnectFailed'), 'error'),
+                )
             }
           >
             <RefreshCw
               className={cn('size-3.5', isReconnecting && 'animate-spin')}
               strokeWidth={1.75}
             />
-            <span>{isReconnecting ? '重连中…' : '重新连接'}</span>
+            <span>{isReconnecting ? t('market.rside.reconnecting') : t('market.rside.reconnect')}</span>
           </Button>
 
           {!isPluginManaged ? (
@@ -1576,7 +1649,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 onClick={() => onSelect({ kind: 'mcp_edit', name: server.name })}
               >
                 <Pencil className="size-3.5" strokeWidth={1.75} />
-                <span>编辑配置</span>
+                <span>{t('market.rside.editConfig')}</span>
               </Button>
               {!confirmDanger ? (
                 <Button
@@ -1587,7 +1660,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                   className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
                 >
                   <Trash2 className="size-3.5" strokeWidth={1.75} />
-                  <span>删除</span>
+                  <span>{t('market.rside.delete')}</span>
                 </Button>
               ) : null}
             </>
@@ -1596,7 +1669,9 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
         {confirmDanger ? (
           <div className="space-y-2.5 rounded-lg border border-destructive/35 bg-destructive/8 p-3">
-            <div className="font-medium text-destructive">确认删除 MCP 服务「{server.name}」？</div>
+            <div className="font-medium text-destructive">
+              {t('market.rside.confirmDeleteMcpTitle', { name: server.name })}
+            </div>
             <div className="flex items-center justify-end gap-2">
               <Button
                 type="button"
@@ -1604,7 +1679,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 size="sm"
                 onClick={() => setConfirmDanger(false)}
               >
-                取消
+                {t('market.rside.cancel')}
               </Button>
               <Button
                 type="button"
@@ -1613,7 +1688,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 disabled={dangerBusy}
                 onClick={() => void handleDeleteMcp()}
               >
-                确认删除
+                {t('market.rside.confirmDelete')}
               </Button>
             </div>
           </div>
@@ -1624,18 +1699,16 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           <div className="flex items-center justify-between text-[12px] font-semibold text-foreground">
             <span className="inline-flex items-center gap-1.5">
               <Wrench className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-              <span>已提供工具</span>
+              <span>{t('market.rside.providedToolsTitle')}</span>
             </span>
             <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
-              {server.tools.length} 项
+              {t('market.rside.itemCount', { count: server.tools.length })}
             </span>
           </div>
 
           {server.tools.length === 0 ? (
             <p className="text-[12px] text-muted-foreground">
-              {server.enabled
-                ? '暂未发现工具列表，可点击上方「重新连接」主动探测。'
-                : '该服务当前处于停用状态。'}
+              {server.enabled ? t('market.rside.noToolsEnabled') : t('market.rside.noToolsDisabled')}
             </p>
           ) : (
             <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background/50">
@@ -1696,12 +1769,12 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 onClick={() => onSelect({ kind: 'plugin', pluginId: preview.sourcePluginId })}
                 className="rounded-sm border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/15"
               >
-                来自插件：{preview.sourcePluginId}
+                {t('market.rside.fromPlugin', { id: preview.sourcePluginId })}
               </button>
             ) : null}
             {preview?.sourceMarketId ? (
               <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
-                市场：{preview.sourceMarketId}
+                {t('market.rside.fromMarket', { id: preview.sourceMarketId })}
               </span>
             ) : null}
           </div>
@@ -1749,20 +1822,22 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         {isLoading && !shownMarkdown ? (
           <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted-foreground">
             <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
-            <span>正在读取技能说明…</span>
+            <span>{t('market.rside.loadingSkill')}</span>
           </div>
         ) : skillContentError && !shownMarkdown ? (
           <div
             role="alert"
             className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-[12px] text-destructive"
           >
-            无法读取技能内容：{presentError(skillContentError).message}
+            {t('market.rside.skillReadError', {
+              message: presentError(skillContentError).message,
+            })}
           </div>
         ) : shownMarkdown ? (
           <div className="space-y-2">
             {preview?.truncated ? (
               <div className="rounded-md border border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 px-3 py-1.5 text-[11.5px] text-foreground">
-                文档体积较大，已按安全上限截断展示。
+                {t('market.rside.truncatedNotice')}
               </div>
             ) : null}
             <div className="select-text text-[13px] leading-relaxed">
@@ -1770,7 +1845,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             </div>
           </div>
         ) : (
-          <p className="text-[12.5px] text-muted-foreground">该技能暂无可预览正文。</p>
+          <p className="text-[12.5px] text-muted-foreground">{t('market.rside.noSkillContent')}</p>
         )}
       </div>
     );
@@ -1800,12 +1875,12 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             className="inline-flex items-center gap-1 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
           >
             <ArrowLeft className="size-3.5" strokeWidth={1.75} />
-            <span>返回市场源列表</span>
+            <span>{t('market.rside.backToSources')}</span>
           </button>
           <MarketSourceForm
             onSubmit={async (input) => {
               const saved = await upsertSource(input);
-              pushToast(`已添加市场源「${saved.name}」`);
+              pushToast(t('market.rside.toastSourceAdded', { name: saved.name }));
               onSelect({ kind: 'source', sourceId: saved.id });
             }}
             onCancel={() => onSelect({ kind: 'sources' })}
@@ -1819,7 +1894,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     if (!source) {
       return (
         <div className="py-10 text-center text-[12.5px] text-muted-foreground">
-          未找到该市场源。
+          {t('market.rside.sourceNotFound')}
         </div>
       );
     }
@@ -1829,10 +1904,13 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       setDangerBusy(true);
       try {
         await removeSource(source.id);
-        pushToast(`已移除市场源「${source.name}」`);
+        pushToast(t('market.rside.toastSourceRemoved', { name: source.name }));
         onSelect({ kind: 'sources' });
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '移除市场源失败', 'error');
+        pushToast(
+          err instanceof Error ? err.message : t('market.rside.toastSourceRemoveFailed'),
+          'error',
+        );
       } finally {
         setDangerBusy(false);
         setConfirmDanger(false);
@@ -1847,7 +1925,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           className="inline-flex items-center gap-1 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
         >
           <ArrowLeft className="size-3.5" strokeWidth={1.75} />
-          <span>返回市场源列表</span>
+          <span>{t('market.rside.backToSources')}</span>
         </button>
 
         <div className="space-y-1.5 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
@@ -1863,7 +1941,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               </span>
               {source.autoDiscovered ? (
                 <span className="rounded-sm border border-[var(--verdor-lapis)]/30 bg-[var(--verdor-lapis)]/10 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--verdor-lapis)]">
-                  本机已发现
+                  {t('market.rside.autoDiscovered')}
                 </span>
               ) : null}
               {isAgentMarketSource(source) ? (
@@ -1876,10 +1954,12 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 </span>
               )}
             </div>
-            <span className="tabular text-muted-foreground">{source.itemCount} 个插件</span>
+            <span className="tabular text-muted-foreground">
+              {t('market.rside.pluginCount', { count: source.itemCount })}
+            </span>
           </div>
           <div className="text-muted-foreground">
-            上次同步：{formatSyncTimestamp(source.lastSyncedUnixMs)}
+            {t('market.rside.lastSyncedAt', { time: formatSyncTimestamp(source.lastSyncedUnixMs) })}
           </div>
           {source.lastError ? (
             <div className="text-destructive">{presentError(source.lastError).message}</div>
@@ -1890,14 +1970,14 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           existing={source}
           onSubmit={async (input) => {
             const saved = await upsertSource(input);
-            pushToast(`已保存市场源「${saved.name}」`);
+            pushToast(t('market.rside.toastSourceSaved', { name: saved.name }));
           }}
           onCancel={() => void loadSources(true)}
         />
 
         {source.autoDiscovered ? (
           <p className="border-t border-border pt-3 text-[11.5px] text-muted-foreground">
-            此市场源自动发现自本机已配置的 Claude / Codex 插件目录；如需暂时隐藏，可直接关闭上方的启用开关。
+            {t('market.rside.autoDiscoveredHint')}
           </p>
         ) : !source.builtin ? (
           <div className="border-t border-border pt-3">
@@ -1910,15 +1990,15 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
               >
                 <Trash2 className="size-3.5" strokeWidth={1.75} />
-                <span>移除此市场源</span>
+                <span>{t('market.rside.removeSource')}</span>
               </Button>
             ) : (
               <div className="space-y-2.5 rounded-lg border border-destructive/35 bg-destructive/8 p-3">
                 <div className="font-medium text-destructive">
-                  确认移除市场源「{source.name}」？
+                  {t('market.rside.confirmRemoveSourceTitle', { name: source.name })}
                 </div>
                 <p className="text-[12px] text-muted-foreground">
-                  已从该源安装的本地插件不会被删除，仅不再从此源同步新扩展和更新。
+                  {t('market.rside.confirmRemoveSourceDesc')}
                 </p>
                 <div className="flex items-center justify-end gap-2">
                   <Button
@@ -1927,7 +2007,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                     size="sm"
                     onClick={() => setConfirmDanger(false)}
                   >
-                    取消
+                    {t('market.rside.cancel')}
                   </Button>
                   <Button
                     type="button"
@@ -1936,7 +2016,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                     disabled={dangerBusy}
                     onClick={() => void handleRemove()}
                   >
-                    确认移除
+                    {t('market.rside.confirmRemove')}
                   </Button>
                 </div>
               </div>
@@ -1976,7 +2056,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[12.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
               <ArrowLeft className="size-4" strokeWidth={1.75} />
-              <span>返回</span>
+              <span>{t('market.rside.back')}</span>
             </button>
           ) : (
             <span aria-hidden="true" className="shrink-0">
@@ -1996,8 +2076,12 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               type="button"
               data-slot="market-rside-wide-toggle"
               onClick={onToggleWideRead}
-              aria-label={wideRead ? '退出宽屏阅读' : '展开宽屏阅读'}
-              title={wideRead ? '退出宽屏阅读' : '展开宽屏阅读'}
+              aria-label={
+                wideRead ? t('market.rside.exitWideRead') : t('market.rside.enterWideRead')
+              }
+              title={
+                wideRead ? t('market.rside.exitWideRead') : t('market.rside.enterWideRead')
+              }
               className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
               {wideRead ? (
@@ -2012,8 +2096,8 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             type="button"
             data-slot="market-rside-close"
             onClick={onClose}
-            aria-label="关闭详情面板"
-            title="关闭详情面板 (Esc)"
+            aria-label={t('market.rside.closeDetail')}
+            title={t('market.rside.closeDetailTitle')}
             className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
             <X className="size-4" strokeWidth={1.75} />
@@ -2028,7 +2112,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         className="contain-panel min-h-0 flex-1 overflow-y-auto px-5 py-4"
       >
         {!bodyReady ? (
-          <SheetContentLoading variant="document" label="正在准备详情内容…" className="px-0 py-10" />
+          <SheetContentLoading
+            variant="document"
+            label={t('market.rside.preparingDetail')}
+            className="px-0 py-10"
+          />
         ) : (
           <>
             {selection.kind === 'catalog' ? renderCatalogDetail() : null}

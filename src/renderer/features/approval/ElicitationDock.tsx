@@ -7,6 +7,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { openExternalBrowserUrl } from './AuthGuideCard';
@@ -217,6 +218,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
   onOpenExternalUrl,
   className,
 }: ElicitationDockProps) {
+  const { t } = useAppTranslation('chat');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
 
@@ -261,7 +263,9 @@ export const ElicitationDock = React.memo(function ElicitationDock({
           if (field.required && field.type !== 'boolean') {
             const val = String(values?.[field.name] ?? '').trim();
             if (!val) {
-              setValidationError(`请填写必填项「${field.title || field.name}」`);
+              setValidationError(
+                t('approval.promptDock.requiredFieldError', { field: field.title || field.name }),
+              );
               return;
             }
           }
@@ -298,7 +302,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
         }
       }
     },
-    [primary, submittingId, resolvedMotionMode, isWindowVisible, onRespond],
+    [primary, submittingId, resolvedMotionMode, isWindowVisible, onRespond, t],
   );
 
   const handleOpenUrlAndAccept = React.useCallback(async () => {
@@ -310,11 +314,11 @@ export const ElicitationDock = React.memo(function ElicitationDock({
     );
     // M07：若外部浏览器未能成功打开，保持问询卡开启并提示用户，严禁无条件提交 accept
     if (!opened) {
-      setUrlOpenError('无法打开系统默认浏览器，请检查浏览器配置或手动复制链接后重试。');
+      setUrlOpenError(t('approval.promptDock.browserOpenError'));
       return;
     }
     await submitDecision('accept');
-  }, [primary, parsedUrl, onOpenExternalUrl, submitDecision]);
+  }, [primary, parsedUrl, onOpenExternalUrl, submitDecision, t]);
 
   if (!primary) {
     return null;
@@ -327,7 +331,12 @@ export const ElicitationDock = React.memo(function ElicitationDock({
   return (
     <div
       role="region"
-      aria-label={primary.title || (primary.kind === 'url' ? '外部授权确认' : '需要补充信息')}
+      aria-label={
+        primary.title ||
+        (primary.kind === 'url'
+          ? t('approval.promptDock.urlTitle')
+          : t('approval.promptDock.formTitle'))
+      }
       data-slot="elicitation-dock"
       data-elicitation-kind={primary.kind}
       data-elicitation-id={primary.elicitationId}
@@ -355,17 +364,17 @@ export const ElicitationDock = React.memo(function ElicitationDock({
           <span className="truncate">
             {primary.title ||
               (primary.kind === 'url'
-                ? '外部授权确认'
+                ? t('approval.promptDock.urlTitle')
                 : primary.kind === 'form'
-                  ? '需要补充信息'
-                  : '暂不支持的确认请求')}
+                  ? t('approval.promptDock.formTitle')
+                  : t('approval.promptDock.unknownTitle'))}
           </span>
           <StatusMicroBadge tone="amber">
             {primary.kind === 'url'
-              ? '需核对域名'
+              ? t('approval.promptDock.badgeVerifyHost')
               : primary.kind === 'form'
-                ? '补充确认'
-                : '已拦截'}
+                ? t('approval.promptDock.badgeForm')
+                : t('approval.promptDock.badgeBlocked')}
           </StatusMicroBadge>
           {queueBadge ? (
             <StatusMicroBadge tone="muted" data-slot="elicitation-queue-count" className="font-mono tabular">
@@ -502,7 +511,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
               onClick={() => void submitDecision('cancel')}
               className="h-7 rounded-md px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-50"
             >
-              取消
+              {t('approval.promptDock.cancel')}
             </button>
             <button
               type="button"
@@ -511,7 +520,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
               onClick={() => void submitDecision('decline')}
               className="h-7 rounded-md border border-border px-2.5 text-[12px] text-destructive tx-fast cursor-pointer hover:bg-destructive/10 disabled:opacity-50"
             >
-              拒绝
+              {t('approval.promptDock.decline')}
             </button>
             <button
               type="button"
@@ -520,15 +529,14 @@ export const ElicitationDock = React.memo(function ElicitationDock({
               onClick={() => void submitDecision('accept', formValues)}
               className="h-7 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:opacity-50"
             >
-              提交
+              {t('approval.promptDock.submit')}
             </button>
           </div>
         </>
       ) : primary.kind === 'url' ? (
         <>
           <p className="text-[12px] leading-relaxed text-muted-foreground">
-            {primary.description ||
-              '请核对上方高亮目标主机名为可信域名后，再通过系统默认浏览器打开授权页；完成后会话将自动继续。'}
+            {primary.description || t('approval.promptDock.urlDefaultDesc')}
           </p>
 
           {parsedUrl?.isValidHttp ? (
@@ -541,7 +549,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
               className="flex items-center gap-1.5 rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11.5px] text-destructive"
             >
               <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
-              <span>该链接协议或格式不合法，已禁止外部跳转。</span>
+              <span>{t('approval.promptDock.invalidUrlError')}</span>
             </div>
           )}
 
@@ -564,7 +572,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
               onClick={() => void submitDecision('cancel')}
               className="h-7 rounded-md border border-border px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-50"
             >
-              取消
+              {t('approval.promptDock.cancel')}
             </button>
             <button
               type="button"
@@ -574,14 +582,14 @@ export const ElicitationDock = React.memo(function ElicitationDock({
               className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <ExternalLink className="size-3.5" strokeWidth={1.75} />
-              <span>打开系统浏览器授权并继续</span>
+              <span>{t('approval.promptDock.openBrowserAndContinue')}</span>
             </button>
           </div>
         </>
       ) : (
         <>
           <p className="text-[12px] leading-relaxed text-muted-foreground">
-            收到暂不支持的确认类型，为保障安全已阻止自动展示与跳转。
+            {t('approval.promptDock.unsupportedDesc')}
           </p>
           <div className="flex items-center justify-end">
             <button
@@ -591,7 +599,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
               onClick={() => void submitDecision('cancel')}
               className="h-7 rounded-md border border-border px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
-              取消
+              {t('approval.promptDock.cancel')}
             </button>
           </div>
         </>

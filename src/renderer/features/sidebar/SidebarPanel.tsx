@@ -15,6 +15,7 @@ import {
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { StatusSpine } from '@/components/ui/status-badge';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -110,6 +111,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   onOverlayLockChange,
   className,
 }) => {
+  const { t } = useAppTranslation('nav');
   const navigate = useNavigate();
   const router = useRouter({ warn: false });
   const currentPathname = router?.state?.location?.pathname ?? '';
@@ -371,8 +373,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             data-slot="sidebar-new-chat"
             onClick={handleOpenNewChat}
             className="flex size-7 items-center justify-center rounded-md text-foreground/80 tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground"
-            aria-label="新对话"
-            title={`新对话 (${newChatHint})`}
+            aria-label={t('sidebar.panel.newChat')}
+            title={t('sidebar.panel.newChatWithHint', { hint: newChatHint })}
           >
             <SquarePen className="size-4" strokeWidth={1.75} />
           </button>
@@ -382,8 +384,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
               type="button"
               onClick={() => onPinSidebar?.()}
               className="flex size-7 items-center justify-center rounded-md text-primary tx-fast cursor-pointer hover:bg-sidebar-accent"
-              aria-label="固定侧栏"
-              title="固定侧栏"
+              aria-label={t('sidebar.panel.pinSidebar')}
+              title={t('sidebar.panel.pinSidebar')}
             >
               <PanelLeftOpen className="size-4" strokeWidth={1.75} />
             </button>
@@ -392,8 +394,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
               type="button"
               onClick={onCollapse ?? toggleSidebar}
               className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground"
-              aria-label="折叠侧边栏"
-              title="折叠侧边栏 (⌘\)"
+              aria-label={t('sidebar.panel.collapseSidebar')}
+              title={t('sidebar.panel.collapseSidebarWithHint')}
             >
               <PanelLeftClose className="size-4" strokeWidth={1.75} />
             </button>
@@ -418,8 +420,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                 setSidebarQuery('');
               }
             }}
-            placeholder="搜索对话、标签或模型…"
-            aria-label="搜索对话、标签或模型"
+            placeholder={t('sidebar.panel.searchPlaceholder')}
+            aria-label={t('sidebar.panel.searchAriaLabel')}
             className={cn(
               'h-8 w-full select-text border border-sidebar-border pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none',
               integrated ? 'rounded-lg bg-transparent' : 'rounded-md bg-background',
@@ -429,8 +431,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             type="button"
             onClick={() => setCommandPaletteOpen(true)}
             className="absolute right-2.5 font-mono text-[10.5px] font-medium text-muted-foreground/80 tx-fast cursor-pointer hover:text-foreground select-none"
-            title={`打开全局命令面板 (${commandPaletteHint})`}
-            aria-label="打开全局命令面板"
+            title={t('sidebar.panel.openCommandPaletteWithHint', { hint: commandPaletteHint })}
+            aria-label={t('sidebar.panel.openCommandPalette')}
           >
             {commandPaletteHint}
           </button>
@@ -475,7 +477,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                   )}
                   strokeWidth={1.75}
                 />
-                <span className="truncate">自动化</span>
+                <span className="truncate">{t('sidebar.panel.automations')}</span>
               </span>
             </button>
 
@@ -505,7 +507,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                   )}
                   strokeWidth={1.75}
                 />
-                <span className="truncate">市场</span>
+                <span className="truncate">{t('sidebar.panel.market')}</span>
               </span>
               <MarketBadge />
             </button>
@@ -536,7 +538,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                   )}
                   strokeWidth={1.75}
                 />
-                <span className="truncate">用量</span>
+                <span className="truncate">{t('sidebar.panel.usage')}</span>
               </span>
               <UsageBadge />
             </button>
@@ -575,11 +577,11 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
               type="button"
               onClick={handleToggleTheme}
               className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground"
-              aria-label="切换明暗主题"
+              aria-label={t('sidebar.panel.toggleTheme')}
               title={
                 resolvedTheme === 'dark'
-                  ? '切换至日和竹影浅色主题'
-                  : '切换至墨竹夜露暗色主题'
+                  ? t('sidebar.panel.switchToLightTheme')
+                  : t('sidebar.panel.switchToDarkTheme')
               }
             >
               {resolvedTheme === 'dark' ? (
@@ -598,8 +600,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                   ? 'bg-sidebar-accent text-foreground'
                   : 'text-muted-foreground',
               )}
-              aria-label="偏好与系统设置"
-              title="偏好与系统设置"
+              aria-label={t('sidebar.panel.preferencesAndSettings')}
+              title={t('sidebar.panel.preferencesAndSettings')}
             >
               <Settings className="size-[15px]" strokeWidth={1.75} />
             </button>
@@ -612,8 +614,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         <ResizeHandle
           orientation="vertical"
           data-sidebar-resize="true"
-          aria-label="拖拽调整侧边栏宽度"
-          title="拖拽调整侧边栏宽度"
+          aria-label={t('sidebar.panel.resizeSidebar')}
+          title={t('sidebar.panel.resizeSidebar')}
           onMouseDown={handleStartResize}
           className={cn(
             'absolute right-0 bottom-3 z-[var(--z-local-float)] w-[6px] justify-end pr-[1px]',

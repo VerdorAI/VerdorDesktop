@@ -13,6 +13,7 @@ import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { ExternalLink, FolderOpen, MoreHorizontal } from 'lucide-react';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   getRevealInFileManagerLabel,
   openLocalFileWithFeedback,
@@ -53,12 +54,14 @@ export const LocalFileActionsMenuButton = React.memo(function LocalFileActionsMe
   physicalPath,
   isFolder = false,
   dataSlot = 'local-file-actions-trigger',
-  label = '更多本地打开方式',
+  label,
   buttonClassName,
   align = 'end',
   onOpenChange,
   onActionTriggered,
 }: LocalFileActionsMenuButtonProps) {
+  const { t } = useAppTranslation('common');
+  const resolvedLabel = label ?? t('ui.localFileMenu.moreActions');
   const canOpenLocal = useCanOpenLocalFiles();
   const insideModal = useIsInsideModal();
   const [open, setOpen] = React.useState(false);
@@ -112,8 +115,8 @@ export const LocalFileActionsMenuButton = React.memo(function LocalFileActionsMe
       <Popover.Trigger
         type="button"
         data-slot={dataSlot}
-        title={label}
-        aria-label={label}
+        title={resolvedLabel}
+        aria-label={resolvedLabel}
         onClick={(event) => {
           event.stopPropagation();
         }}
@@ -161,7 +164,7 @@ export const LocalFileActionsMenuButton = React.memo(function LocalFileActionsMe
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
-                  <span>使用系统默认应用打开</span>
+                  <span>{t('ui.localFileMenu.openWithDefaultApp')}</span>
                 </button>
               ) : null}
 

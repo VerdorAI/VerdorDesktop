@@ -19,21 +19,21 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { MarkdownAlertKind } from '@/components/markdown';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 interface AlertMeta {
   readonly kind: MarkdownAlertKind;
-  readonly label: string;
   readonly Icon: LucideIcon;
   readonly colorToken: string;
 }
 
 const ALERT_META_LIST: readonly AlertMeta[] = [
-  { kind: 'note', label: '说明', Icon: Info, colorToken: 'var(--verdor-lapis)' },
-  { kind: 'tip', label: '提示', Icon: Lightbulb, colorToken: 'var(--primary)' },
-  { kind: 'important', label: '重要', Icon: BookmarkCheck, colorToken: 'var(--label-image)' },
-  { kind: 'warning', label: '注意', Icon: AlertTriangle, colorToken: 'var(--verdor-amber)' },
-  { kind: 'caution', label: '警示', Icon: ShieldAlert, colorToken: 'var(--destructive)' },
+  { kind: 'note', Icon: Info, colorToken: 'var(--verdor-lapis)' },
+  { kind: 'tip', Icon: Lightbulb, colorToken: 'var(--primary)' },
+  { kind: 'important', Icon: BookmarkCheck, colorToken: 'var(--label-image)' },
+  { kind: 'warning', Icon: AlertTriangle, colorToken: 'var(--verdor-amber)' },
+  { kind: 'caution', Icon: ShieldAlert, colorToken: 'var(--destructive)' },
 ];
 
 function getAlertMeta(kind: unknown): AlertMeta {
@@ -42,10 +42,12 @@ function getAlertMeta(kind: unknown): AlertMeta {
 }
 
 export function AlertBlockView({ node, updateAttributes }: NodeViewProps) {
+  const { t } = useAppTranslation('rightSide');
   const [open, setOpen] = React.useState(false);
   const meta = getAlertMeta(node.attrs.kind);
   const customTitle = typeof node.attrs.title === 'string' ? node.attrs.title.trim() : '';
-  const { Icon, colorToken, label } = meta;
+  const { Icon, colorToken } = meta;
+  const label = t(`markdownEditor.alerts.${meta.kind}`);
 
   return (
     <NodeViewWrapper
@@ -94,7 +96,7 @@ export function AlertBlockView({ node, updateAttributes }: NodeViewProps) {
                         )}
                       >
                         <ItemIcon className="size-3.5 shrink-0" style={{ color: item.colorToken }} strokeWidth={1.75} />
-                        <span className="text-foreground">{item.label}</span>
+                        <span className="text-foreground">{t(`markdownEditor.alerts.${item.kind}`)}</span>
                       </button>
                     );
                   })}

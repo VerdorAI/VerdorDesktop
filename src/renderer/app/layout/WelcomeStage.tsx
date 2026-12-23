@@ -3,6 +3,8 @@
  */
 
 import * as React from 'react';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { AnimatePresence, animate, m } from 'motion/react';
 import { useNavigate } from '@tanstack/react-router';
@@ -17,7 +19,10 @@ import type {
 } from '@shared/types/index';
 import { AuthGuideCard } from '@/features/approval';
 import { sanitizeBootstrapCopyText } from '@/features/chat-timeline';
-import { markPendingGenieMessage } from '@/components/ui/magic-send-genie';
+import {
+  consumePendingGenieMessage,
+  markPendingGenieMessage,
+} from '@/components/ui/magic-send-genie';
 import {
   ComposerBar,
   applyDraftSkillSelection,
@@ -57,7 +62,18 @@ import {
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
-import { consumeDraft, loadDraftFromServer, readDraft, updateDraft, useComposerDraft, welcomeDraftKey, type ComposerDraft } from '@/features/composer/composerDraft';
+import {
+  consumeDraft,
+  loadDraftFromServer,
+  readDraft,
+  releaseDraftFilesPreviewUrls,
+  restoreDraftIfEmpty,
+  sessionDraftKey,
+  updateDraft,
+  useComposerDraft,
+  welcomeDraftKey,
+  type ComposerDraft,
+} from '@/features/composer/composerDraft';
 import { useOpenProjectsHub } from '@/features/projects';
 import { useConnectionStore } from '@/stores/connection.store';
 import { WelcomeProjectCard } from '@/features/project-library';
@@ -151,7 +167,15 @@ function sanitizeAuthGuideReason(rawText: string | undefined): string {
     .replace(/\s+/g, ' ')
     .replace(/^[：:，,。\s]+|[：:，,\s]+$/g, '')
     .trim();
-  return cleaned || '当前智能体凭证未就绪或已过期';
+  return (
+    cleaned ||
+    String(
+      rendererI18n.t('app.welcome.authReasonFallback', {
+        ns: 'nav',
+        lng: getActiveRendererLocale(),
+      }),
+    )
+  );
 }
 
 // ==============================
@@ -173,6 +197,7 @@ const welcomeActionClass =
  * - 支持等待期「取消」、`AUTH_REQUIRED` 纯 GUI 授权续跑、失败原地保稿重试与切会话自动中止隔离。
  */
 export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, className }) => {
+  const { t } = useAppTranslation('nav');
   const navigate = useNavigate();
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
@@ -643,7 +668,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
   const projectName = effectiveWorkspaceRoot
     ? extractProjectName(effectiveWorkspaceRoot)
-    : '选择工作区';
+    : t('app.welcome.chooseWorkspace');
 
   const handleChooseWorkspace = React.useCallback(async () => {
     setError(null);
@@ -759,7 +784,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
               });
               return;
             }
-            const errMsg = sanitizeBootstrapCopyText(presentError(err).message) || '发送消息失败';
+            const errMsg =
+              sanitizeBootstrapCopyText(presentError(err).message) || t('app.welcome.sendFailed');
             setError(errMsg);
             setFrozenTurn(null);
             setBootstrapPhase('idle');
@@ -777,19 +803,21 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   : `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
               try {
+                // 先登记乐观首轮再水合会话，确保 selectSession 返回初始空快照时无缝保留该乐观用户气泡。
+                useSessionStore.getState().recordOptimisticUserTurn({
+                  sessionId: created.sessionId,
+                  clientCmdId,
+                  prompt: frozen.firstMessage,
+                  mentions: frozen.payload.mentions,
+                  attachments: frozen.payload.attachments,
+                });
+
                 await finalizeCreatedSession(created, frozen.workspaceRoot, frozen.firstMessage);
                 sessionFinalized = true;
                 if (activeTokenRef.current !== token) {
-                  void cleanupUnstartedSession(created.sessionId, frozen.workspaceRoot);
-                  return;
-                }
-
-                await applyDraftSkillSelection(
-                  created.sessionId,
-                  frozen.payload.selectedSkillNames,
-                  frozen.payload.availableSkillNames,
-                );
-                if (activeTokenRef.current !== token) {
+                  useSessionStore
+                    .getState()
+                    .rollbackOptimisticUserTurn(created.sessionId, clientCmdId);
                   void cleanupUnstartedSession(created.sessionId, frozen.workspaceRoot);
                   return;
                 }
@@ -807,6 +835,20 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   });
                 }
 
+                if (!legacyDaemonMode) {
+                  setDraftRepoIds([]);
+                }
+
+                const capturedDraftKey = draftKey;
+                const capturedFrozenDraft = frozen.draft;
+                const createdSessionDraftKey = sessionDraftKey(nodeKey, created.sessionId);
+                consumeDraft(capturedDraftKey, capturedFrozenDraft, { keepPreviewUrls: true });
+                setSyncVersion((v) => v + 1);
+
+                completedDispatchedRef.current = true;
+                submittingRef.current = false;
+                settleSubmitOutcome('sent');
+
                 const submitTurnPayload = {
                   prompt: frozen.payload.prompt,
                   mentions: [...frozen.payload.mentions],
@@ -816,63 +858,72 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   ...frozen.model,
                 };
 
-                // 严格等待首条消息在服务端确认受理后，才触发进入实际对话的转场动画。
-                let confirmedTurnId = '';
-                try {
-                  const ack = await sendCommand({
-                    sessionId: created.sessionId,
-                    clientCmdId,
-                    submitTurn: submitTurnPayload,
-                  });
-                  if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
-                    throw new Error(ack.message || '消息发送失败');
+                // 后台异步应用技能并派发首条消息，不阻塞进入对话页与乐观首轮展示。
+                void (async () => {
+                  try {
+                    await applyDraftSkillSelection(
+                      created.sessionId,
+                      frozen.payload.selectedSkillNames,
+                      frozen.payload.availableSkillNames,
+                    );
+                    let confirmedTurnId = '';
+                    try {
+                      const ack = await sendCommand({
+                        sessionId: created.sessionId,
+                        clientCmdId,
+                        submitTurn: submitTurnPayload,
+                      });
+                      if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+                        throw new Error(ack.message || t('app.welcome.messageSendFailed'));
+                      }
+                      confirmedTurnId = ack?.turnId?.trim() ?? '';
+                    } catch (sendErr) {
+                      const reconciled = await useSessionStore
+                        .getState()
+                        .getCommandResult(created.sessionId, clientCmdId)
+                        .catch(() => null);
+                      const reconciledPersistedTurn = Boolean(
+                        reconciled?.found &&
+                          (reconciled.turnId?.trim() || (reconciled.seq && reconciled.seq !== '0')),
+                      );
+                      const confirmedViaReconcile = Boolean(
+                        reconciled?.found &&
+                          reconciled.operationState !== 'COMMAND_OPERATION_STATE_REJECTED' &&
+                          (reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED' ||
+                            reconciledPersistedTurn),
+                      );
+                      if (!confirmedViaReconcile) {
+                        throw sendErr;
+                      }
+                      confirmedTurnId = reconciled?.turnId?.trim() ?? '';
+                    }
+                    if (confirmedTurnId) {
+                      useSessionStore.getState().recordOptimisticUserTurn({
+                        sessionId: created.sessionId,
+                        turnId: confirmedTurnId,
+                        clientCmdId,
+                        prompt: frozen.firstMessage,
+                        mentions: frozen.payload.mentions,
+                        attachments: frozen.payload.attachments,
+                      });
+                    }
+                    releaseDraftFilesPreviewUrls(capturedDraftKey, capturedFrozenDraft.files);
+                    releaseDraftFilesPreviewUrls(createdSessionDraftKey, capturedFrozenDraft.files);
+                  } catch (sendErr) {
+                    consumePendingGenieMessage(created.sessionId, frozen.firstMessage);
+                    useSessionStore
+                      .getState()
+                      .rollbackOptimisticUserTurn(created.sessionId, clientCmdId);
+                    restoreDraftIfEmpty(createdSessionDraftKey, {
+                      markup: capturedFrozenDraft.markup,
+                      files: capturedFrozenDraft.files,
+                    });
+                    const errText =
+                      sanitizeBootstrapCopyText(presentError(sendErr).message) ||
+                      t('app.welcome.sendFailed');
+                    useUiStore.getState().pushToast(errText, 'error');
                   }
-                  confirmedTurnId = ack?.turnId?.trim() ?? '';
-                } catch (sendErr) {
-                  const reconciled = await useSessionStore
-                    .getState()
-                    .getCommandResult(created.sessionId, clientCmdId)
-                    .catch(() => null);
-                  const reconciledPersistedTurn = Boolean(
-                    reconciled?.found &&
-                      (reconciled.turnId?.trim() || (reconciled.seq && reconciled.seq !== '0')),
-                  );
-                  const confirmedViaReconcile = Boolean(
-                    reconciled?.found &&
-                      reconciled.operationState !== 'COMMAND_OPERATION_STATE_REJECTED' &&
-                      (reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED' ||
-                        reconciledPersistedTurn),
-                  );
-                  if (!confirmedViaReconcile) {
-                    throw sendErr;
-                  }
-                  confirmedTurnId = reconciled?.turnId?.trim() ?? '';
-                }
-
-                if (activeTokenRef.current !== token) return;
-
-                if (confirmedTurnId) {
-                  useSessionStore.getState().recordOptimisticUserTurn({
-                    sessionId: created.sessionId,
-                    turnId: confirmedTurnId,
-                    clientCmdId,
-                    prompt: frozen.firstMessage,
-                    mentions: frozen.payload.mentions,
-                  });
-                }
-
-                if (!legacyDaemonMode) {
-                  setDraftRepoIds([]);
-                }
-
-                const capturedDraftKey = draftKey;
-                const capturedFrozenDraft = frozen.draft;
-                consumeDraft(capturedDraftKey, capturedFrozenDraft);
-                setSyncVersion((v) => v + 1);
-
-                completedDispatchedRef.current = true;
-                submittingRef.current = false;
-                settleSubmitOutcome('sent');
+                })();
 
                 const targetNodeId =
                   activeNodeId || useConnectionStore.getState().activeNodeId;
@@ -905,13 +956,16 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   return;
                 }
 
-                // 确认消息已发出后再采集输入舱纵坐标，切入底部停靠布局执行 FLIP 转场。
+                // 乐观首轮就绪后立即采集输入舱纵坐标，切入底部停靠布局执行 FLIP 转场。
                 pendingFlipFromTopRef.current =
                   composerDockRef.current?.getBoundingClientRect().top ?? null;
                 pendingEnterChatRef.current = { token, run: enterChat };
                 setBootstrapPhase('entering');
               } catch (dispatchErr) {
                 if (activeTokenRef.current !== token) return;
+                useSessionStore
+                  .getState()
+                  .rollbackOptimisticUserTurn(created.sessionId, clientCmdId);
                 if (sessionFinalized) {
                   void cleanupUnstartedSession(created.sessionId, frozen.workspaceRoot);
                 }
@@ -930,7 +984,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   return;
                 }
                 const errMsg =
-                  sanitizeBootstrapCopyText(presentError(dispatchErr).message) || '发送消息失败';
+                  sanitizeBootstrapCopyText(presentError(dispatchErr).message) ||
+                  t('app.welcome.sendFailed');
                 setError(errMsg);
                 setFrozenTurn(null);
                 setBootstrapPhase('idle');
@@ -954,6 +1009,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       sendCommand,
       setDraftRepoIds,
       settleSubmitOutcome,
+      t,
     ],
   );
 
@@ -982,7 +1038,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       };
       if ((payload.providerId || selectedProviderId) === 'bamboo' &&
           Boolean(model.modelProvider) !== Boolean(model.modelId)) {
-        throw new Error('所选模型不可用，请重新选择');
+        throw new Error(t('app.welcome.invalidModelError'));
       }
       const hasAttachments = Boolean(payload.attachments && payload.attachments.length > 0);
       if ((!text && !hasAttachments) || submittingRef.current || bootstrapPhaseRef.current !== 'idle') {
@@ -1006,7 +1062,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         }
         if (token !== activeTokenRef.current) return 'skipped';
         if (!workspace) {
-          const msg = '当前连接的服务版本较旧，请先选择项目文件夹再开启对话。';
+          const msg = t('app.welcome.legacyNeedWorkspace');
           setError(msg);
           setManualPath('');
           setPathDialogOpen(true);
@@ -1014,7 +1070,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         }
       }
 
-      const rawTitle = text || payload.attachments?.[0]?.name || '附件对话';
+      const rawTitle =
+        text || payload.attachments?.[0]?.name || t('app.welcome.attachmentChatFallback');
       const title = rawTitle.length > 36 ? `${rawTitle.slice(0, 36)}…` : rawTitle;
       const effectivePid = payload.providerId || selectedProviderId;
       const providerName = resolveHarnessDisplayName(payload.harnessKind, harnesses, effectivePid);
@@ -1048,6 +1105,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       harnesses,
       launchBootstrapStream,
       legacyDaemonMode,
+      selectedProviderId,
+      t,
     ],
   );
 
@@ -1088,31 +1147,32 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     [activeNodeId, nodes],
   );
   const welcomeDeviceLabel =
-    activeNode?.label?.trim() || (connectionMode === 'remote' ? '远端设备' : '本机设备');
+    activeNode?.label?.trim() ||
+    (connectionMode === 'remote' ? t('app.welcome.remoteDevice') : t('app.welcome.localDevice'));
   const welcomeReadinessMeta = React.useMemo(() => {
     if (connectionStatus === 'connected') {
       return {
-        label: '已就绪',
+        label: t('app.welcome.statusReady'),
         dotClass: 'bg-primary ring-2 ring-primary/20',
       };
     }
     if (connectionStatus === 'connecting') {
       return {
-        label: '正在连接',
+        label: t('app.welcome.statusConnecting'),
         dotClass: 'bg-amber dot-running',
       };
     }
     if (connectionStatus === 'error') {
       return {
-        label: '连接异常',
+        label: t('app.welcome.statusError'),
         dotClass: 'bg-destructive',
       };
     }
     return {
-      label: '未连接',
+      label: t('app.welcome.statusDisconnected'),
       dotClass: 'bg-muted-foreground/65',
     };
-  }, [connectionStatus]);
+  }, [connectionStatus, t]);
 
   const activeProviderDisplayName =
     frozenTurn?.providerName ||
@@ -1135,12 +1195,12 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   );
 
   const welcomePlaceholder = isEnteringChatLayout
-    ? '继续对话，键入 @ 在光标处引用文件/对话、# 插件实体、/ 指令或 Skill…'
+    ? t('app.welcome.placeholderEntering')
     : legacyDaemonMode
       ? effectiveWorkspaceRoot
-        ? `你想在 ${projectName} 中处理哪项任务？`
-        : '选择项目文件夹，输入任务开启新对话…'
-      : '有什么可以帮你？输入 @ 引用文件，/ 使用指令…';
+        ? t('app.welcome.placeholderLegacyWithProject', { project: projectName })
+        : t('app.welcome.placeholderLegacyEmpty')
+      : t('app.welcome.placeholderDefault');
 
   const topDockNode = authGuide ? (
     <AuthGuideCard
@@ -1229,7 +1289,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   onAnimationComplete={() => clearInlineMotionFilter(headingBlurRef.current)}
                   className="font-serif text-[32px] font-medium tracking-[-0.015em] text-foreground"
                 >
-                  {resolveTimeGreeting(greetingName)}
+                  {resolveTimeGreeting(greetingName, t)}
                 </m.h1>
                 <m.p
                   ref={subtitleBlurRef}
@@ -1239,7 +1299,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   onAnimationComplete={() => clearInlineMotionFilter(subtitleBlurRef.current)}
                   className="mt-1.5 text-[14px] text-muted-foreground"
                 >
-                  隐于数字幽篁之中，以静谧之心破解代码繁局
+                  {t('app.welcome.subtitle')}
                 </m.p>
               </div>
             </m.div>
@@ -1370,7 +1430,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                       params: { nodeId: activeNodeId, sessionId: latestSession.sessionId },
                     });
                   } else {
-                    setDraftMarkup('帮我梳理当前项目的目录结构与模块职责。');
+                    setDraftMarkup(t('app.welcome.suggestionExplorePrompt'));
                     setSyncVersion((v) => v + 1);
                   }
                 }}
@@ -1387,8 +1447,10 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 )}
                 <span>
                   {latestSession
-                    ? `继续「${(latestSession.title || '最近对话').slice(0, 18)}」`
-                    : '梳理项目目录与模块职责'}
+                    ? t('app.welcome.suggestionContinue', {
+                        title: (latestSession.title || t('app.welcome.recentChatFallback')).slice(0, 18),
+                      })
+                    : t('app.welcome.suggestionExploreLabel')}
                 </span>
               </m.button>
 
@@ -1406,7 +1468,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 animate={{ opacity: 1, y: 0 }}
                 transition={buildSuggestionTransition(1)}
                 onClick={() => {
-                  setDraftMarkup('帮我排查最近的构建或测试报错，定位根因并给出修复方案。');
+                  setDraftMarkup(t('app.welcome.suggestionTroubleshootPrompt'));
                   setSyncVersion((v) => v + 1);
                 }}
                 className={welcomeActionClass}
@@ -1416,7 +1478,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
-                <span>排查构建或测试报错</span>
+                <span>{t('app.welcome.suggestionTroubleshootLabel')}</span>
               </m.button>
 
               <m.button
@@ -1433,7 +1495,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 animate={{ opacity: 1, y: 0 }}
                 transition={buildSuggestionTransition(2)}
                 onClick={() => {
-                  setDraftMarkup('帮我评审近期改动，排查潜在边界问题并给出结构优化建议。');
+                  setDraftMarkup(t('app.welcome.suggestionRefactorPrompt'));
                   setSyncVersion((v) => v + 1);
                 }}
                 className={welcomeActionClass}
@@ -1443,7 +1505,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
-                <span>评审与重构近期改动</span>
+                <span>{t('app.welcome.suggestionRefactorLabel')}</span>
               </m.button>
 
               <m.button
@@ -1467,7 +1529,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
-                <span>连接远端设备</span>
+                <span>{t('app.welcome.suggestionConnectRemoteLabel')}</span>
               </m.button>
 
               {isWaitingSend ? (
@@ -1483,8 +1545,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   />
                   <span>
                     {bootstrapPhase === 'dispatching'
-                      ? '正在确认消息发出…'
-                      : '正在发送消息，请稍候…'}
+                      ? t('app.welcome.waitingDispatching')
+                      : t('app.welcome.waitingSending')}
                   </span>
                   {bootstrapPhase === 'bootstrapping' ? (
                     <button
@@ -1493,7 +1555,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                       onClick={handleCancelAndRestoreDraft}
                       className="rounded-sm px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                     >
-                      取消
+                      {t('app.welcome.cancel')}
                     </button>
                   ) : null}
                 </div>

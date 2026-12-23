@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { ChevronDown, Lightbulb, Loader2 } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './collapsible';
 
@@ -157,6 +158,7 @@ Reasoning.displayName = 'Reasoning';
  */
 const ReasoningTrigger = React.forwardRef<HTMLButtonElement, ReasoningTriggerProps>(
   ({ className, label, durationLabel, hideIcon = false, children, ...props }, ref) => {
+    const { t } = useAppTranslation('common');
     const { open, isStreaming } = React.useContext(ReasoningContext);
 
     return (
@@ -184,7 +186,7 @@ const ReasoningTrigger = React.forwardRef<HTMLButtonElement, ReasoningTriggerPro
         {children ?? (
           <>
             <span className={cn('font-medium', isStreaming ? 'text-primary' : 'text-foreground/85')}>
-              {label ?? (isStreaming ? '思考中' : '已思考')}
+              {label ?? (isStreaming ? t('ui.reasoning.thinking') : t('ui.reasoning.thought'))}
             </span>
             {durationLabel ? (
               <span className="text-[12.5px] text-muted-foreground tabular">{durationLabel}</span>

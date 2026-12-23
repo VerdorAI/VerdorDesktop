@@ -40,11 +40,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { openExternalBrowserUrl } from '@/features/approval/AuthGuideCard';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { SettingsCheckbox } from './SettingRow';
+import { formatInstallStageLabel, type SettingsTranslateFn } from './modelProviderUtils';
 
 // ==============================
 // 导出属性契约与辅助映射
@@ -107,46 +109,28 @@ export function supportsUnifiedAcpAuth(harness: HarnessInfo__Output): boolean {
   return true;
 }
 
-function getInstallSourceBadge(harness: HarnessInfo__Output): {
+function getInstallSourceBadge(
+  harness: HarnessInfo__Output,
+  t: SettingsTranslateFn,
+): {
   readonly label: string;
   readonly tone: 'primary' | 'amber' | 'muted';
 } {
   switch (harness.installState) {
     case 'HARNESS_INSTALL_STATE_SYSTEM_INSTALLED':
-      return { label: '本机已安装', tone: 'primary' };
+      return { label: t('components.acpProvider.sourceSystemInstalled'), tone: 'primary' };
     case 'HARNESS_INSTALL_STATE_MANAGED_INSTALLED':
-      return { label: '幽篁托管', tone: 'primary' };
+      return { label: t('components.acpProvider.sourceManaged'), tone: 'primary' };
     case 'HARNESS_INSTALL_STATE_ON_DEMAND_ENABLED':
-      return { label: '按需启动', tone: 'amber' };
+      return { label: t('components.acpProvider.sourceOnDemand'), tone: 'amber' };
     case 'HARNESS_INSTALL_STATE_DISABLED':
-      return { label: '已停用', tone: 'muted' };
+      return { label: t('components.acpProvider.sourceDisabled'), tone: 'muted' };
     case 'HARNESS_INSTALL_STATE_NOT_INSTALLED':
-      return { label: '未安装', tone: 'muted' };
+      return { label: t('components.acpProvider.sourceNotInstalled'), tone: 'muted' };
     default:
       return harness.available
-        ? { label: '本机已安装', tone: 'primary' }
-        : { label: '未安装', tone: 'muted' };
-  }
-}
-
-function formatInstallStageLabel(stage: HarnessInstallStage__Output): string {
-  switch (stage) {
-    case 'HARNESS_INSTALL_STAGE_RESOLVING':
-      return '解析版本信息…';
-    case 'HARNESS_INSTALL_STAGE_DOWNLOADING':
-      return '正在下载安装包…';
-    case 'HARNESS_INSTALL_STAGE_VERIFYING':
-      return '校验完整性…';
-    case 'HARNESS_INSTALL_STAGE_EXTRACTING':
-      return '正在解压文件…';
-    case 'HARNESS_INSTALL_STAGE_INSTALLING_PACKAGES':
-      return '正在安装依赖包…';
-    case 'HARNESS_INSTALL_STAGE_READY':
-      return '安装完成';
-    case 'HARNESS_INSTALL_STAGE_FAILED':
-      return '安装失败';
-    default:
-      return '准备安装…';
+        ? { label: t('components.acpProvider.sourceSystemInstalled'), tone: 'primary' }
+        : { label: t('components.acpProvider.sourceNotInstalled'), tone: 'muted' };
   }
 }
 
@@ -168,6 +152,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
   onEditCustom,
   onMutated,
 }) => {
+  const { t } = useAppTranslation('settings');
   const pushToast = useUiStore((s) => s.pushToast);
 
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
@@ -213,7 +198,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
     setBinaryPathDraft(configEntry?.binaryPath ?? '');
   }, [configEntry?.binaryPath]);
 
-  const sourceBadge = getInstallSourceBadge(harness);
+  const sourceBadge = getInstallSourceBadge(harness, t);
   const hasManagedCopy = Boolean(harness.managedVersion);
   const isManagedInstalled =
     hasManagedCopy || harness.installState === 'HARNESS_INSTALL_STATE_MANAGED_INSTALLED';
@@ -273,7 +258,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
       setInstalling(true);
       setInstallStage('HARNESS_INSTALL_STAGE_RESOLVING');
       setInstallProgress(0);
-      setInstallMessage('正在获取版本信息…');
+      setInstallMessage(t('components.acpProvider.installFetchingVersion'));
       setInstallError(null);
 
       const client = getVerdorClient();
@@ -296,14 +281,13 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
           if (frame.errorCode === 'UNVERIFIED_REQUIRED') {
             setInstalling(false);
             setUnverifiedReason(
-              frame.message ||
-                '上游官方分发包未提供 SHA-256 校验摘要，请确认来源可信后再继续安装。',
+              frame.message || t('components.acpProvider.unverifiedDefaultReason'),
             );
             setUnverifiedDialogOpen(true);
           } else if (frame.stage === 'HARNESS_INSTALL_STAGE_READY') {
             setInstallProgress(100);
             setInstalling(false);
-            pushToast(`${harness.displayName} 已安装就绪`);
+            pushToast(t('components.acpProvider.toastInstallReady', { name: harness.displayName }));
             void useConnectionStore
               .getState()
               .refreshHarnesses(true)
@@ -311,7 +295,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
             onMutated();
           } else if (frame.stage === 'HARNESS_INSTALL_STAGE_FAILED') {
             setInstalling(false);
-            setInstallError(frame.message || '安装失败，请稍后重试');
+            setInstallError(frame.message || t('components.acpProvider.installFailedFallback'));
           }
         }
 
@@ -325,7 +309,13 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
               setUnverifiedReason(envelope.error);
               setUnverifiedDialogOpen(true);
             } else {
-              setInstallError(presentError(envelope.error, '安装失败', envelope.errorCode).message);
+              setInstallError(
+                presentError(
+                  envelope.error,
+                  t('components.acpProvider.installFailedContext'),
+                  envelope.errorCode,
+                ).message,
+              );
             }
           }
           if (installUnsubRef.current) {
@@ -353,7 +343,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
         setInstallError(err instanceof Error ? err.message : String(err));
       }
     },
-    [harness.displayName, harness.id, hasUpgrade, onMutated, pushToast, stopInstallStream],
+    [harness.displayName, harness.id, hasUpgrade, onMutated, pushToast, stopInstallStream, t],
   );
 
   const handleUninstall = React.useCallback(async () => {
@@ -364,10 +354,10 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
       const res = await getVerdorClient().uninstallHarness({ providerId: harness.id });
       if (!mountedRef.current) return;
       if (res.uninstalled) {
-        pushToast(`已卸载 ${harness.displayName} 的托管版本`);
+        pushToast(t('components.acpProvider.toastUninstalled', { name: harness.displayName }));
         onMutated();
       } else {
-        setInstallError(res.message || '未能卸载托管版本');
+        setInstallError(res.message || t('components.acpProvider.uninstallFailedFallback'));
       }
     } catch (err) {
       if (!mountedRef.current) return;
@@ -375,7 +365,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
     } finally {
       if (mountedRef.current) setUninstalling(false);
     }
-  }, [harness.displayName, harness.id, onMutated, pushToast, uninstalling]);
+  }, [harness.displayName, harness.id, onMutated, pushToast, t, uninstalling]);
 
   const handleLogout = React.useCallback(async () => {
     if (loggingOut) return;
@@ -385,10 +375,10 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
       const res = await getVerdorClient().logoutHarness({ providerId: harness.id });
       if (!mountedRef.current) return;
       if (res.loggedOut) {
-        pushToast(`已退出 ${harness.displayName} 登录`);
+        pushToast(t('components.acpProvider.toastLoggedOut', { name: harness.displayName }));
         onMutated();
       } else {
-        setInstallError(res.message || '退出登录失败');
+        setInstallError(res.message || t('components.acpProvider.logoutFailedFallback'));
       }
     } catch (err) {
       if (!mountedRef.current) return;
@@ -396,7 +386,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
     } finally {
       if (mountedRef.current) setLoggingOut(false);
     }
-  }, [harness.displayName, harness.id, loggingOut, onMutated, pushToast]);
+  }, [harness.displayName, harness.id, loggingOut, onMutated, pushToast, t]);
 
   const handleSaveBinaryPath = React.useCallback(async () => {
     if (savingConfig) return;
@@ -409,7 +399,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
         binaryPath: binaryPathDraft.trim(),
       });
       if (!mountedRef.current) return;
-      pushToast(`已更新 ${harness.displayName} 程序路径`);
+      pushToast(t('components.acpProvider.toastBinaryPathUpdated', { name: harness.displayName }));
       onMutated();
     } catch (err) {
       if (!mountedRef.current) return;
@@ -417,7 +407,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
     } finally {
       if (mountedRef.current) setSavingConfig(false);
     }
-  }, [binaryPathDraft, harness.displayName, harness.id, harness.kind, onMutated, pushToast, savingConfig]);
+  }, [binaryPathDraft, harness.displayName, harness.id, harness.kind, onMutated, pushToast, savingConfig, t]);
 
   const handleToggleOnDemand = React.useCallback(
     async (checked: boolean) => {
@@ -438,8 +428,11 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
         if (!mountedRef.current) return;
         pushToast(
           checked
-            ? `已为 ${harness.displayName} 开启按需拉起（${harness.onDemandRunner || 'npx/uvx'}）`
-            : `已关闭 ${harness.displayName} 的按需拉起`,
+            ? t('components.acpProvider.toastOnDemandEnabled', {
+                name: harness.displayName,
+                runner: harness.onDemandRunner || 'npx/uvx',
+              })
+            : t('components.acpProvider.toastOnDemandDisabled', { name: harness.displayName }),
         );
         onMutated();
       } catch (err) {
@@ -459,6 +452,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
       onMutated,
       pushToast,
       savingConfig,
+      t,
     ],
   );
 
@@ -479,8 +473,8 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
         if (!mountedRef.current) return;
         pushToast(
           nextSource === 'managed'
-            ? `已切换 ${harness.displayName} 优先使用幽篁托管版`
-            : `已切换 ${harness.displayName} 优先使用本机系统版`,
+            ? t('components.acpProvider.toastPreferManaged', { name: harness.displayName })
+            : t('components.acpProvider.toastPreferSystem', { name: harness.displayName }),
         );
         onMutated();
       } catch (err) {
@@ -499,6 +493,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
       preferSource,
       pushToast,
       savingConfig,
+      t,
     ],
   );
 
@@ -514,7 +509,11 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
           enabled: checked,
         });
         if (!mountedRef.current) return;
-        pushToast(checked ? `已启用 ${harness.displayName}` : `已停用 ${harness.displayName}`);
+        pushToast(
+          checked
+            ? t('components.acpProvider.toastEnabled', { name: harness.displayName })
+            : t('components.acpProvider.toastDisabled', { name: harness.displayName }),
+        );
         onMutated();
       } catch (err) {
         if (!mountedRef.current) return;
@@ -523,7 +522,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
         if (mountedRef.current) setSavingConfig(false);
       }
     },
-    [harness.displayName, harness.id, harness.kind, onMutated, pushToast, savingConfig],
+    [harness.displayName, harness.id, harness.kind, onMutated, pushToast, savingConfig, t],
   );
 
   const handleDeleteCustom = React.useCallback(async () => {
@@ -533,7 +532,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
     try {
       await getVerdorClient().deleteCustomAcpProvider({ providerId: harness.id });
       if (!mountedRef.current) return;
-      pushToast(`已移除自定义助手「${harness.displayName}」`);
+      pushToast(t('components.acpProvider.toastCustomDeleted', { name: harness.displayName }));
       onMutated();
     } catch (err) {
       if (!mountedRef.current) return;
@@ -541,7 +540,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
     } finally {
       if (mountedRef.current) setDeletingCustom(false);
     }
-  }, [deletingCustom, harness.displayName, harness.id, onMutated, pushToast]);
+  }, [deletingCustom, harness.displayName, harness.id, onMutated, pushToast, t]);
 
   const isSystemOnly = Boolean(harness.hasSystemBinary && !hasManagedCopy);
   const isDualSource = Boolean(harness.hasSystemBinary && hasManagedCopy);
@@ -591,7 +590,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                 </span>
                 {!isEnabled ? (
                   <span className="rounded-md border border-border bg-muted/60 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                    已停用
+                    {t('components.acpProvider.sourceDisabled')}
                   </span>
                 ) : null}
                 {isDualSource ? (
@@ -599,7 +598,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                     data-slot="acp-provider-migrate-badge"
                     className="rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
                   >
-                    可迁移至本机
+                    {t('components.acpProvider.migrateToLocalBadge')}
                   </span>
                 ) : null}
                 {!isSystemOnly && hasUpgrade ? (
@@ -608,7 +607,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                     className="inline-flex items-center gap-1 rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-amber"
                   >
                     <ArrowUpCircle className="size-3" strokeWidth={1.75} />
-                    <span>可升级 {latestVersion}</span>
+                    <span>{t('components.acpProvider.upgradeBadge', { version: latestVersion })}</span>
                   </span>
                 ) : null}
                 {unmatchedModelCount > 0 ? (
@@ -616,7 +615,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                     data-slot="acp-provider-unmatched-models-badge"
                     className="rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
                   >
-                    {unmatchedModelCount} 个模型未识别上限
+                    {t('components.acpProvider.unmatchedModelsBadge', { count: unmatchedModelCount })}
                   </span>
                 ) : null}
               </div>
@@ -651,7 +650,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                       className="inline-flex items-center gap-1 text-primary"
                     >
                       <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-                      已登录
+                      {t('components.acpProvider.authLoggedIn')}
                     </span>
                   </>
                 ) : isInstalled && !isPiEngine && harness.authState === 'HARNESS_AUTH_STATE_REQUIRED' ? (
@@ -662,7 +661,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                       className="inline-flex items-center gap-1 text-amber"
                     >
                       <span aria-hidden="true" className="size-1.5 rounded-full bg-amber" />
-                      待登录
+                      {t('components.acpProvider.authPending')}
                     </span>
                   </>
                 ) : null}
@@ -671,8 +670,12 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                   <>
                     <span aria-hidden="true">·</span>
                     <span data-slot="acp-provider-account-count" className="text-foreground/80">
-                      {accountCount} 个账号
-                      {defaultAccountLabel ? `（默认：${defaultAccountLabel}）` : ''}
+                      {defaultAccountLabel
+                        ? t('components.acpProvider.accountCountWithDefault', {
+                            count: accountCount,
+                            label: defaultAccountLabel,
+                          })
+                        : t('components.acpProvider.accountCount', { count: accountCount })}
                     </span>
                   </>
                 ) : null}
@@ -690,7 +693,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                 type="button"
                 size="icon-sm"
                 variant="ghost"
-                aria-label={`编辑 ${harness.displayName}`}
+                aria-label={t('components.acpProvider.editAria', { name: harness.displayName })}
                 onClick={() => onEditCustom(customMeta)}
               >
                 <Pencil className="size-3.5" strokeWidth={1.75} />
@@ -702,7 +705,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                 size="icon-sm"
                 variant="ghost"
                 disabled={deletingCustom}
-                aria-label={`删除 ${harness.displayName}`}
+                aria-label={t('components.acpProvider.deleteAria', { name: harness.displayName })}
                 onClick={() => void handleDeleteCustom()}
               >
                 <Trash2 className="size-3.5 text-destructive" strokeWidth={1.75} />
@@ -714,7 +717,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
               onClick={() => onOpenDetail(harness)}
               className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-muted-foreground tx-fast group-hover:text-foreground hover:bg-accent cursor-pointer"
             >
-              <span>详情设置</span>
+              <span>{t('components.acpProvider.detailSettingsButton')}</span>
               <ChevronRight className="size-3.5" strokeWidth={1.75} />
             </button>
           </div>
@@ -752,8 +755,10 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                 {harness.homepageUrl ? (
                   <button
                     type="button"
-                    title="打开官方网站"
-                    aria-label={`打开 ${harness.displayName} 官网`}
+                    title={t('components.acpProvider.openWebsiteTitle')}
+                    aria-label={t('components.acpProvider.openWebsiteAria', {
+                      name: harness.displayName,
+                    })}
                     onClick={() => openExternalBrowserUrl(harness.homepageUrl)}
                     className="inline-flex shrink-0 items-center text-muted-foreground/65 tx-fast hover:text-foreground cursor-pointer"
                   >
@@ -765,7 +770,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                     data-slot="acp-provider-unmatched-models-badge"
                     className="rounded-md border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber"
                   >
-                    {unmatchedModelCount} 个模型未识别上限
+                    {t('components.acpProvider.unmatchedModelsBadge', { count: unmatchedModelCount })}
                   </span>
                 ) : null}
               </div>
@@ -799,7 +804,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                       className="inline-flex items-center gap-1 text-primary"
                     >
                       <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-                      已登录
+                      {t('components.acpProvider.authLoggedIn')}
                     </span>
                   </>
                 ) : isInstalled && !isPiEngine && harness.authState === 'HARNESS_AUTH_STATE_REQUIRED' ? (
@@ -810,7 +815,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                       className="inline-flex items-center gap-1 text-amber"
                     >
                       <span aria-hidden="true" className="size-1.5 rounded-full bg-amber" />
-                      需登录
+                      {t('components.acpProvider.authRequired')}
                     </span>
                   </>
                 ) : null}
@@ -826,7 +831,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                 className="inline-flex items-center gap-1 rounded-md border border-amber/35 bg-amber/10 px-2 py-0.5 font-mono text-[10.5px] font-medium text-amber"
               >
                 <ArrowUpCircle className="size-3" strokeWidth={1.75} />
-                <span>可升级 {latestVersion}</span>
+                <span>{t('components.acpProvider.upgradeBadge', { version: latestVersion })}</span>
               </span>
             ) : null}
 
@@ -847,7 +852,13 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                 ) : (
                   <Download className="size-3" strokeWidth={1.75} />
                 )}
-                <span>{hasUpgrade ? '升级' : isInstalled ? '安装托管版' : '安装'}</span>
+                <span>
+                  {hasUpgrade
+                    ? t('components.acpProvider.upgradeButton')
+                    : isInstalled
+                      ? t('components.acpProvider.installManagedButton')
+                      : t('components.acpProvider.installButton')}
+                </span>
               </Button>
             ) : null}
 
@@ -865,7 +876,9 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
               >
                 <KeyRound className="size-3" strokeWidth={1.75} />
                 <span>
-                  {harness.authState === 'HARNESS_AUTH_STATE_AUTHENTICATED' ? '重新登录' : '登录'}
+                  {harness.authState === 'HARNESS_AUTH_STATE_AUTHENTICATED'
+                    ? t('components.acpProvider.reloginButton')
+                    : t('components.acpProvider.loginButton')}
                 </span>
               </Button>
             ) : null}
@@ -884,7 +897,11 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                 onClick={() => void handleLogout()}
               >
                 <LogOut className="size-3" strokeWidth={1.75} />
-                <span>{loggingOut ? '退出中…' : '退出'}</span>
+                <span>
+                  {loggingOut
+                    ? t('components.acpProvider.loggingOutButton')
+                    : t('components.acpProvider.logoutButton')}
+                </span>
               </Button>
             ) : null}
 
@@ -899,7 +916,11 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                 onClick={() => void handleUninstall()}
               >
                 <Trash2 className="size-3 text-muted-foreground" strokeWidth={1.75} />
-                <span>{uninstalling ? '卸载中…' : '卸载托管版'}</span>
+                <span>
+                  {uninstalling
+                    ? t('components.acpProvider.uninstallingButton')
+                    : t('components.acpProvider.uninstallManagedButton')}
+                </span>
               </Button>
             ) : null}
 
@@ -908,7 +929,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                 type="button"
                 size="icon-sm"
                 variant="ghost"
-                aria-label={`编辑 ${harness.displayName}`}
+                aria-label={t('components.acpProvider.editAria', { name: harness.displayName })}
                 onClick={() => onEditCustom(customMeta)}
               >
                 <Pencil className="size-3.5" strokeWidth={1.75} />
@@ -921,7 +942,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                 size="icon-sm"
                 variant="ghost"
                 disabled={deletingCustom}
-                aria-label={`删除 ${harness.displayName}`}
+                aria-label={t('components.acpProvider.deleteAria', { name: harness.displayName })}
                 onClick={() => void handleDeleteCustom()}
               >
                 <Trash2 className="size-3.5 text-destructive" strokeWidth={1.75} />
@@ -931,7 +952,9 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
             <button
               type="button"
               aria-expanded={advancedOpen}
-              aria-label={`展开 ${harness.displayName} 高级配置`}
+              aria-label={t('components.acpProvider.expandAdvancedAria', {
+                name: harness.displayName,
+              })}
               data-slot="acp-provider-advanced-toggle"
               onClick={() => setAdvancedOpen((prev) => !prev)}
               className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground/75 tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
@@ -974,25 +997,27 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
             className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/80 bg-muted/30 px-2.5 py-1.5"
           >
             <span className="text-[11.5px] text-muted-foreground">
-              本机版与托管版（{harness.managedVersion}）均已就绪，优先运行：
+              {t('components.acpProvider.dualSourcePrompt', { version: harness.managedVersion })}
             </span>
             <SegmentedControl
               role="radiogroup"
               tone="primary"
               size="xs"
-              ariaLabel={`选择 ${harness.displayName} 优先运行来源`}
+              ariaLabel={t('components.acpProvider.preferSourceAria', {
+                name: harness.displayName,
+              })}
               value={preferSource}
               disabled={savingConfig}
               onChange={(next) => void handlePreferSourceChange(next)}
               options={[
                 {
                   value: 'system',
-                  label: '本机系统版',
+                  label: t('components.acpProvider.preferSystemOption'),
                   dataSlot: 'acp-provider-prefer-system',
                 },
                 {
                   value: 'managed',
-                  label: '幽篁托管版',
+                  label: t('components.acpProvider.preferManagedOption'),
                   dataSlot: 'acp-provider-prefer-managed',
                 },
               ]}
@@ -1008,7 +1033,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
           >
             <div className="flex items-center justify-between gap-2 text-[11.5px]">
               <span className="truncate font-medium text-foreground">
-                {installMessage || formatInstallStageLabel(installStage)}
+                {installMessage || formatInstallStageLabel(installStage, t)}
               </span>
               <div className="flex shrink-0 items-center gap-2">
                 <span className="font-mono text-[11px] text-primary tabular">
@@ -1016,7 +1041,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                 </span>
                 <button
                   type="button"
-                  aria-label="取消安装"
+                  aria-label={t('components.acpProvider.cancelInstallAria')}
                   onClick={stopInstallStream}
                   className="inline-flex items-center text-muted-foreground hover:text-foreground cursor-pointer"
                 >
@@ -1043,7 +1068,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
             <span className="min-w-0 flex-1 break-words">{presentError(installError).message}</span>
             <button
               type="button"
-              aria-label="关闭错误提示"
+              aria-label={t('components.acpProvider.dismissErrorAria')}
               onClick={() => setInstallError(null)}
               className="shrink-0 hover:opacity-80 cursor-pointer"
             >
@@ -1061,13 +1086,17 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
             {/* 自定义可执行文件路径 */}
             {!harness.isCustom ? (
               <div className="space-y-1.5">
-                <div className="text-[11.5px] font-medium text-foreground">自定义程序路径（优先于本机探测与托管版本）</div>
+                <div className="text-[11.5px] font-medium text-foreground">
+                  {t('components.acpProvider.customBinaryLabel')}
+                </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
                     value={binaryPathDraft}
                     onChange={(e) => setBinaryPathDraft(e.target.value)}
-                    placeholder={harness.resolvedBinary || '留空则按本机优先策略自动查找'}
+                    placeholder={
+                      harness.resolvedBinary || t('components.acpProvider.customBinaryPlaceholder')
+                    }
                     className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 font-mono text-[11.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                   />
                   <Button
@@ -1077,7 +1106,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                     disabled={savingConfig}
                     onClick={() => void handleSaveBinaryPath()}
                   >
-                    保存路径
+                    {t('components.acpProvider.savePathButton')}
                   </Button>
                 </div>
               </div>
@@ -1088,10 +1117,10 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
               <label className="flex items-center justify-between gap-3 rounded-lg border border-border/75 bg-muted/30 px-3 py-2.5 cursor-pointer">
                 <div>
                   <div className="text-[12.5px] font-medium text-foreground">
-                    允许通过 {harness.onDemandRunner} 按需拉起
+                    {t('components.acpProvider.onDemandTitle', { runner: harness.onDemandRunner })}
                   </div>
                   <div className="text-[11.5px] text-muted-foreground">
-                    默认关闭。开启后，当本机未安装且未下载托管版时，允许首次对话通过 {harness.onDemandRunner} 自动拉起。
+                    {t('components.acpProvider.onDemandDesc', { runner: harness.onDemandRunner })}
                   </div>
                 </div>
                 <SettingsCheckbox
@@ -1107,9 +1136,11 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
             {/* 启用 / 停用开关 */}
             <label className="flex items-center justify-between gap-3 rounded-lg border border-border/75 bg-muted/30 px-3 py-2.5 cursor-pointer">
               <div>
-                <div className="text-[12.5px] font-medium text-foreground">在新建对话选择器中启用</div>
+                <div className="text-[12.5px] font-medium text-foreground">
+                  {t('components.acpProvider.enableInPickerTitle')}
+                </div>
                 <div className="text-[11.5px] text-muted-foreground">
-                  停用后将暂时隐藏该助手，不影响已有历史对话。
+                  {t('components.acpProvider.enableInPickerDesc')}
                 </div>
               </div>
               <SettingsCheckbox
@@ -1123,7 +1154,9 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
             {/* 手动安装命令提示 */}
             {harness.installHint ? (
               <div className="space-y-1">
-                <div className="text-[11px] text-muted-foreground">手动安装参考：</div>
+                <div className="text-[11px] text-muted-foreground">
+                  {t('components.acpProvider.manualInstallHint')}
+                </div>
                 <code className="block rounded-md border border-border/70 bg-muted/40 px-2.5 py-1.5 font-mono text-[11px] text-foreground select-text">
                   {harness.installHint}
                 </code>
@@ -1139,11 +1172,11 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <AlertTriangle className="size-4 text-amber" strokeWidth={2} />
-              <span>确认继续安装未附带校验和的包</span>
+              <span>{t('components.acpProvider.unverifiedDialogTitle')}</span>
             </DialogTitle>
             <DialogDescription>
               {(unverifiedReason && !presentError(unverifiedReason).detail && unverifiedReason) ||
-                `${harness.displayName} 的上游官方分发条目未提供 SHA-256 校验和。若你信任该官方来源，可确认继续安装。`}
+                t('components.acpProvider.unverifiedDialogDesc', { name: harness.displayName })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -1153,7 +1186,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
               size="sm"
               onClick={() => setUnverifiedDialogOpen(false)}
             >
-              取消
+              {t('components.acpProvider.cancel')}
             </Button>
             <Button
               type="button"
@@ -1164,7 +1197,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                 void startInstall(true);
               }}
             >
-              我了解风险，继续安装
+              {t('components.acpProvider.unverifiedConfirmButton')}
             </Button>
           </DialogFooter>
         </DialogContent>

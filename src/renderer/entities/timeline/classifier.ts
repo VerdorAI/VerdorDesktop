@@ -11,6 +11,7 @@ import { type JsonRecord, parseDiffStats, readStringField, safeParseJson } from 
 import { detectGitEvent } from './git-event-parser';
 import {
   ACTIVITY_VERB_LABELS,
+  tChat,
   type ActivityStepMeta,
   type ActivityVerbKind,
   type RepoContext,
@@ -270,9 +271,11 @@ function extractQuestionTarget(input: Record<string, unknown> | null): string {
     const prompt = firstRecord && typeof firstRecord.question === 'string' ? firstRecord.question.trim() : '';
     const summary = header || prompt;
     if (questions.length > 1) {
-      return summary ? `${questions.length} 个问题 · ${summary}` : `${questions.length} 个问题`;
+      return summary
+        ? tChat('activity.targets.questionMultiWithSummary', { count: questions.length, summary })
+        : tChat('activity.targets.questionMulti', { count: questions.length });
     }
-    return summary || '1 个问题';
+    return summary || tChat('activity.targets.questionSingleDefault');
   }
   if (typeof input.question === 'string' && input.question.trim()) {
     return input.question.trim();
@@ -543,7 +546,7 @@ export function classifyActivityStep(
       const batchCount = commit.entries?.length ?? 0;
       const target =
         batchCount > 1
-          ? `${batchCount} 个项目提交`
+          ? tChat('activity.targets.multiProjectCommit', { count: batchCount })
           : commit.shortHash
             ? `${commit.summary} (${commit.shortHash})`
             : commit.summary;
@@ -569,20 +572,47 @@ export function classifyActivityStep(
         const distinctRepos = new Set(entries.map((e) => e.repo).filter(Boolean));
         const allTags = entries.every((e) => e.refKind === 'tag');
         target = allTags
-          ? `${entries.length} 个标签${distinctRepos.size > 1 ? `（${distinctRepos.size} 个项目）` : ''}`
+          ? distinctRepos.size > 1
+            ? tChat('activity.targets.pushTagsMultiRepo', {
+                count: entries.length,
+                repoCount: distinctRepos.size,
+              })
+            : tChat('activity.targets.pushTags', { count: entries.length })
           : distinctRepos.size > 1
-            ? `${distinctRepos.size} 个项目（${entries.length} 项更新）`
-            : `${entries.length} 项引用至 ${push.remote}`;
+            ? tChat('activity.targets.pushMultiRepoUpdates', {
+                repoCount: distinctRepos.size,
+                count: entries.length,
+              })
+            : tChat('activity.targets.pushRefsToRemote', {
+                count: entries.length,
+                remote: push.remote,
+              });
       } else if (push.refKind === 'tag') {
-        target = `标签 ${push.branch} 至 ${push.remote}`;
+        target = tChat('activity.targets.pushTagToRemote', {
+          branch: push.branch,
+          remote: push.remote,
+        });
       } else if (push.refKind === 'new_branch') {
-        target = `新分支 ${push.remote}/${push.branch}`;
+        target = tChat('activity.targets.pushNewBranch', {
+          remote: push.remote,
+          branch: push.branch,
+        });
       } else if (push.refKind === 'deleted') {
-        target = `删除远端引用 ${push.remote}/${push.branch}`;
+        target = tChat('activity.targets.pushDeleteRef', {
+          remote: push.remote,
+          branch: push.branch,
+        });
       } else if (push.refKind === 'up_to_date') {
-        target = `${push.remote}/${push.branch} 已是最新`;
+        target = tChat('activity.targets.pushUpToDate', {
+          remote: push.remote,
+          branch: push.branch,
+        });
       } else {
-        target = `${push.commitCount} 个提交至 ${push.remote}/${push.branch}`;
+        target = tChat('activity.targets.pushCommitsToRemote', {
+          count: push.commitCount,
+          remote: push.remote,
+          branch: push.branch,
+        });
       }
       return {
         verb: 'git_push',
@@ -614,7 +644,7 @@ export function classifyActivityStep(
     const target =
       titlePart && promptSummary && !promptSummary.startsWith(titlePart)
         ? `${titlePart} · ${promptSummary}`
-        : titlePart || promptSummary || '子会话';
+        : titlePart || promptSummary || tChat('activity.targets.subsessionFallback');
     return {
       verb: 'subsession',
       verbLabel: ACTIVITY_VERB_LABELS.subsession,
@@ -630,7 +660,7 @@ export function classifyActivityStep(
     const target =
       titlePart && promptSummary && !promptSummary.startsWith(titlePart)
         ? `${titlePart} · ${promptSummary}`
-        : titlePart || promptSummary || '子代理任务';
+        : titlePart || promptSummary || tChat('activity.targets.subagentFallback');
     return {
       verb: 'subagent',
       verbLabel: ACTIVITY_VERB_LABELS.subagent,
@@ -648,7 +678,7 @@ export function classifyActivityStep(
 
   let target = '';
   if (verb === 'question') {
-    target = extractQuestionTarget(input) || '向您确认问题';
+    target = extractQuestionTarget(input) || tChat('activity.targets.questionFallback');
   } else if (verb === 'read' || verb === 'edit') {
     // 前缀动词已明确表达「读取/编辑」动作，禁止回退展示原始工具名（如 `read_file`）。
     target = filePath;
@@ -660,11 +690,13 @@ export function classifyActivityStep(
     const baseName = extractToolBaseName(normalizedName);
     if (baseName === 'message_subsession') {
       const msg = compactSingleLine(readStringField(input, ['message', 'prompt', 'text']), 64);
-      target = msg ? `向子会话发送消息 · ${msg}` : '向子会话发送消息';
+      target = msg
+        ? tChat('activity.targets.subsessionSendWithMsg', { message: msg })
+        : tChat('activity.targets.subsessionSend');
     } else if (baseName === 'cancel_subsession') {
-      target = '中止子会话';
+      target = tChat('activity.targets.subsessionCancel');
     } else if (baseName === 'list_subsessions') {
-      target = '查看子会话列表';
+      target = tChat('activity.targets.subsessionList');
     } else if (
       baseName === 'call_mcp_tool' ||
       baseName === 'use_mcp_tool' ||

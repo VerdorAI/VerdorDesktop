@@ -1,4 +1,5 @@
 import type { BrowserViewportBounds, BrowserViewportPreset } from '@shared/types/browser';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { normalizeAllowedBrowserUrl } from '@/stores/browser.store';
 
 /** 计算宿主内的实际视口矩形，保持两种运行时的手机尺寸和居中位置一致。 */
@@ -23,9 +24,16 @@ export function validateBrowserInputUrl(
 ): { ok: true; url: string } | { ok: false; error: string } {
   const url = normalizeAllowedBrowserUrl(raw);
   if (url) return { ok: true, url };
+  const lng = getActiveRendererLocale();
   const scheme = /^[a-z][a-z0-9+.-]*:/i.exec(raw.trim())?.[0].toLowerCase();
   if (scheme && scheme !== 'http:' && scheme !== 'https:') {
-    return { ok: false, error: `浏览器预览不支持 ${scheme} 协议，请使用 HTTP 或 HTTPS 地址。` };
+    return {
+      ok: false,
+      error: rendererI18n.t('rightSide:browser.unsupportedScheme', { lng, scheme }),
+    };
   }
-  return { ok: false, error: '请输入有效的 HTTP 或 HTTPS 地址。' };
+  return {
+    ok: false,
+    error: rendererI18n.t('rightSide:browser.invalidUrl', { lng }),
+  };
 }

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Check, Plus } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
   RIGHT_SIDE_MODULES,
@@ -79,6 +80,7 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
   placement = 'trailing',
   triggerClassName,
 }) => {
+  const { t } = useAppTranslation('rightSide');
   const openModuleInPane = useUiStore((s) => s.openModuleInPane);
   const openPluginInPane = useUiStore((s) => s.openPluginInPane);
   const adjustPopoverOpenCount = useUiStore((s) => s.adjustPopoverOpenCount);
@@ -136,10 +138,10 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
                 : 'right-side-toolbar-add-btn'
             }
             data-picker-placement={placement}
-            aria-label="添加或切换模块"
+            aria-label={t('shell.addOrSwitchModule')}
             aria-haspopup="menu"
             aria-expanded={pickerOpen}
-            title="打开协作模块"
+            title={t('shell.openModuleTitle')}
             className={cn(
               'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
               triggerClassName,
@@ -153,10 +155,12 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
         align={align}
         sideOffset={6}
         role="menu"
-        aria-label="选择右侧模块"
+        aria-label={t('shell.selectRightModuleAria')}
         className="popover-glass w-60 rounded-xl border border-border p-1.5 select-none"
       >
-        <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">协作模块</div>
+        <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+          {t('shell.collabModules')}
+        </div>
         <div className="space-y-0.5">
           {RIGHT_SIDE_MODULES.map((mod) => {
             const isOpen = pane.openTabs.includes(mod.id);
@@ -182,7 +186,7 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
                       isActive ? 'text-primary' : 'text-muted-foreground',
                     )}
                   />
-                  <span className="truncate">{mod.label}</span>
+                  <span className="truncate">{t(`modules.${mod.id}`)}</span>
                 </span>
                 <span className="flex shrink-0 items-center gap-1.5">
                   {isOpen ? (
@@ -200,7 +204,9 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
 
         {registeredPluginSlots.length > 0 ? (
           <div data-slot="right-menu-extensions" className="mt-1.5 border-t border-border pt-1.5">
-            <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">扩展</div>
+            <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+              {t('shell.extensions')}
+            </div>
             <div className="space-y-0.5">
               {registeredPluginSlots.map((slot) => {
                 const isOpen = pane.openPluginTabs.includes(slot.tabId);

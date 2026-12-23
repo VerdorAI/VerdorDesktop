@@ -22,6 +22,7 @@ import {
   Store,
   Sun,
 } from 'lucide-react';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { extractProjectName } from '@/lib/format';
 import type { NodeConnectionEntry } from '@/stores/connection.store';
 import {
@@ -51,17 +52,30 @@ const MODULE_ICONS: Record<RightSideModuleId, CommandIconComponent> = {
   browser: Globe,           // 内置预览浏览器
 };
 
-// 动效档位静态配置（含菜单文案与切换后的提示标签）。
-const MOTION_OPTIONS: ReadonlyArray<{
-  mode: Exclude<MotionMode, 'system'>;
-  label: string;
-  toastLabel: string;
-  icon: CommandIconComponent;
-}> = [
-  { mode: 'full', label: '动效档位：完整动效', toastLabel: '完整动效', icon: Sparkles },
-  { mode: 'reduced', label: '动效档位：减弱动效', toastLabel: '减弱动效', icon: Gauge },
-  { mode: 'off', label: '动效档位：关闭动效', toastLabel: '关闭动效', icon: CircleOff },
-];
+// 右侧内置模块与命令面板关键词键映射表。
+const MODULE_KEYWORD_KEYS: Record<RightSideModuleId, string> = {
+  git: 'commandPalette.keywords.moduleGit',
+  files: 'commandPalette.keywords.moduleFiles',
+  board: 'commandPalette.keywords.moduleBoard',
+  terminal: 'commandPalette.keywords.moduleTerminal',
+  browser: 'commandPalette.keywords.moduleBrowser',
+};
+
+/** 翻译函数签名（默认绑定 `nav` 命名空间）。 */
+export type CommandPaletteTranslator = (
+  key: string,
+  options?: Record<string, unknown>,
+) => string;
+
+// 默认基于全局 rendererI18n 与当前生效语种构造 nav 命名空间翻译器，确保无参/单测调用零破坏兼容。
+function defaultNavTranslator(key: string, options?: Record<string, unknown>): string {
+  const result = rendererI18n.t(key, {
+    ns: 'nav',
+    lng: getActiveRendererLocale(),
+    ...(options ?? {}),
+  });
+  return typeof result === 'string' ? result : String(result);
+}
 
 // 会话摘要对象最小字段约束。
 interface CommandSessionLike {
@@ -217,6 +231,9 @@ export interface CommandPaletteBuildInput {
   /** 可选：打开居中悬浮设置大卡片（支持指定初始分类）。 */
   openSettingsModal?: (section?: SettingsSectionId) => void;
 
+  /** 可选：来自 `useAppTranslation('nav')` 的翻译函数；省略时默认回退至 `rendererI18n`。 */
+  t?: CommandPaletteTranslator;
+
   /** 前端路由跳转函数。 */
   navigateTo: (target: {
     to: string;
@@ -290,12 +307,13 @@ export function resolveCommandSessionMeta(
   localSessionAliases: Readonly<Record<string, string>>,
   pinnedSessionIds: readonly string[],
   activeSessionId: string | null,
+  t: CommandPaletteTranslator = defaultNavTranslator,
 ): CommandSessionItemMeta {
   const alias = localSessionAliases[session.sessionId]?.trim();
-  const title = alias || session.title?.trim() || '未命名对话';
+  const title = alias || session.title?.trim() || t('commandPalette.unnamedSession');
   const projectName = session.workspaceRoot
     ? extractProjectName(session.workspaceRoot)
-    : '未绑定工作区';
+    : t('commandPalette.unboundWorkspace');
 
   return {
     sessionId: session.sessionId,
@@ -315,19 +333,60 @@ export function resolveCommandSessionMeta(
 export function buildCommandPaletteActionGroups(
   input: CommandPaletteBuildInput,
 ): CommandPaletteActionGroups {
+  const t = input.t ?? defaultNavTranslator;
+
+  const motionOptions: ReadonlyArray<{
+    mode: Exclude<MotionMode, 'system'>;
+    label: string;
+    toastLabel: string;
+    keywordKey: string;
+    icon: CommandIconComponent;
+  }> = [
+    {
+      mode: 'full',
+      label: t('commandPalette.motion.fullLabel'),
+      toastLabel: t('commandPalette.motion.fullToast'),
+      keywordKey: 'commandPalette.keywords.motionFull',
+      icon: Sparkles,
+    },
+    {
+      mode: 'reduced',
+      label: t('commandPalette.motion.reducedLabel'),
+      toastLabel: t('commandPalette.motion.reducedToast'),
+      keywordKey: 'commandPalette.keywords.motionReduced',
+      icon: Gauge,
+    },
+    {
+      mode: 'off',
+      label: t('commandPalette.motion.offLabel'),
+      toastLabel: t('commandPalette.motion.offToast'),
+      keywordKey: 'commandPalette.keywords.motionOff',
+      icon: CircleOff,
+    },
+  ];
+
   const rightSideItems: CommandActionItem[] = [
-    ...RIGHT_SIDE_MODULES.map((mod) => ({
-      key: mod.id,
-      value: `打开右侧面板 ${mod.label} ${mod.id} ${mod.description}`,
-      label: `打开 ${mod.label}`,
-      icon: MODULE_ICONS[mod.id],
-      trailingTag: mod.id,
-      onSelect: () => input.runAndClose(() => input.openModuleInPane(0, mod.id)),
-    })),
+    ...RIGHT_SIDE_MODULES.map((mod) => {
+      const moduleLabel = t(`commandPalette.modules.${mod.id}.label`, { defaultValue: mod.label });
+      const moduleKeywords = t(MODULE_KEYWORD_KEYS[mod.id], {
+        defaultValue: `${mod.label} ${mod.id} ${mod.description}`,
+      });
+      return {
+        key: mod.id,
+        value: `${moduleLabel} ${moduleKeywords} ${mod.id}`,
+        label: t('commandPalette.actions.openModule', { label: moduleLabel }),
+        icon: MODULE_ICONS[mod.id],
+        trailingTag: mod.id,
+        onSelect: () => input.runAndClose(() => input.openModuleInPane(0, mod.id)),
+      };
+    }),
     {
       key: 'board-placement',
-      value: '看板 实况看板 外部悬浮 停靠右侧 board placement',
-      label: input.boardPlacement === 'floating' ? '看板：停靠右侧' : '看板：切换外部悬浮',
+      value: t('commandPalette.keywords.boardPlacement'),
+      label:
+        input.boardPlacement === 'floating'
+          ? t('commandPalette.actions.boardDockRight')
+          : t('commandPalette.actions.boardFloatExternal'),
       icon: Kanban,
       onSelect: () => input.runAndClose(() => {
         const placement = input.boardPlacement === 'floating' ? 'embedded' : 'floating';
@@ -337,8 +396,8 @@ export function buildCommandPaletteActionGroups(
     },
     ...(input.createWorkspaceShell ? [{
       key: 'terminal-new-shell',
-      value: '终端 新建工作区 Shell terminal',
-      label: '终端：新建工作区 Shell',
+      value: t('commandPalette.keywords.terminalNewShell'),
+      label: t('commandPalette.actions.terminalNewShell'),
       icon: SquareTerminal,
       onSelect: () => input.runAndClose(() => {
         input.openModuleInPane(0, 'terminal');
@@ -347,8 +406,10 @@ export function buildCommandPaletteActionGroups(
     }] : []),
     {
       key: 'right-split',
-      value: '切换右侧面板一分二 上下双面板 split right side',
-      label: input.rightSplit ? '合并右侧面板（关闭一分二）' : '切换右侧面板一分二（上下双面板）',
+      value: t('commandPalette.keywords.rightSplit'),
+      label: input.rightSplit
+        ? t('commandPalette.actions.rightSplitMerge')
+        : t('commandPalette.actions.rightSplitEnable'),
       icon: Rows2,
       shortcut: 'Split',
       onSelect: () =>
@@ -359,8 +420,10 @@ export function buildCommandPaletteActionGroups(
     },
     {
       key: 'right-toggle',
-      value: '展开 收起 右侧面板 toggle right side',
-      label: input.rightOpen ? '收起右侧面板' : '展开右侧面板',
+      value: t('commandPalette.keywords.rightToggle'),
+      label: input.rightOpen
+        ? t('commandPalette.actions.rightCollapse')
+        : t('commandPalette.actions.rightExpand'),
       icon: input.rightOpen ? PanelRightClose : PanelRightOpen,
       shortcut: input.shortcutRight,
       onSelect: () => input.runAndClose(input.toggleRight),
@@ -370,8 +433,8 @@ export function buildCommandPaletteActionGroups(
   const workbenchItems: CommandActionItem[] = [
     {
       key: 'open-automations',
-      value: '自动化 定时任务 调度 分支触发 外部回调 automation schedule cron webhook',
-      label: '打开自动化管理',
+      value: t('commandPalette.keywords.openAutomations'),
+      label: t('commandPalette.actions.openAutomations'),
       icon: CalendarClock,
       iconClassName: 'text-primary',
       dataSlot: 'command-item-automations',
@@ -383,15 +446,15 @@ export function buildCommandPaletteActionGroups(
               params: { nodeId: input.effectiveNodeId },
             });
           } else {
-            input.pushToast('请先连接设备后再管理自动化', 'warning');
+            input.pushToast(t('commandPalette.toasts.connectBeforeAutomations'), 'warning');
             input.navigateTo({ to: '/connect' });
           }
         }),
     },
     {
       key: 'open-usage',
-      value: '用量 额度 订阅额度 剩余配额 消耗统计 usage quota tokens cost',
-      label: '查看用量与订阅额度',
+      value: t('commandPalette.keywords.openUsage'),
+      label: t('commandPalette.actions.openUsage'),
       icon: Gauge,
       iconClassName: 'text-primary',
       dataSlot: 'command-item-usage',
@@ -403,15 +466,15 @@ export function buildCommandPaletteActionGroups(
               params: { nodeId: input.effectiveNodeId },
             });
           } else {
-            input.pushToast('请先连接设备后再查看用量', 'warning');
+            input.pushToast(t('commandPalette.toasts.connectBeforeUsage'), 'warning');
             input.navigateTo({ to: '/connect' });
           }
         }),
     },
     {
       key: 'open-market',
-      value: '市场 应用市场 插件市场 发现 扩展 MCP 技能 market store marketplace plugins',
-      label: '打开市场（发现扩展与技能）',
+      value: t('commandPalette.keywords.openMarket'),
+      label: t('commandPalette.actions.openMarket'),
       icon: Store,
       iconClassName: 'text-primary',
       dataSlot: 'command-item-market',
@@ -424,15 +487,15 @@ export function buildCommandPaletteActionGroups(
               search: { view: 'discover' },
             });
           } else {
-            input.pushToast('请先连接设备后再打开市场', 'warning');
+            input.pushToast(t('commandPalette.toasts.connectBeforeMarket'), 'warning');
             input.navigateTo({ to: '/connect' });
           }
         }),
     },
     {
       key: 'open-market-installed',
-      value: '已安装 插件 信任 MCP 服务 托管技能 market installed plugins mcp skills',
-      label: '打开市场 · 已安装（插件 / MCP / 技能）',
+      value: t('commandPalette.keywords.openMarketInstalled'),
+      label: t('commandPalette.actions.openMarketInstalled'),
       icon: Store,
       dataSlot: 'command-item-market-installed',
       onSelect: () =>
@@ -444,39 +507,43 @@ export function buildCommandPaletteActionGroups(
               search: { view: 'installed', tab: 'plugins' },
             });
           } else {
-            input.pushToast('请先连接设备后再打开市场', 'warning');
+            input.pushToast(t('commandPalette.toasts.connectBeforeMarket'), 'warning');
             input.navigateTo({ to: '/connect' });
           }
         }),
     },
     {
       key: 'toggle-theme',
-      value: '切换明暗主题 日和竹影 墨竹夜露 theme dark light',
+      value: t('commandPalette.keywords.toggleTheme'),
       label:
         input.resolvedTheme === 'dark'
-          ? '切换至日和竹影（浅色主题）'
-          : '切换至墨竹夜露（暗色主题）',
+          ? t('commandPalette.actions.switchToLight')
+          : t('commandPalette.actions.switchToDark'),
       icon: input.resolvedTheme === 'dark' ? Sun : Moon,
       onSelect: () =>
         input.runAndClose(() => {
           const next = input.resolvedTheme === 'dark' ? 'light' : 'dark';
           input.setTheme(next);
           input.pushToast(
-            next === 'dark' ? '已切换至墨竹夜露（暗色主题）' : '已切换至日和竹影（浅色主题）',
+            next === 'dark'
+              ? t('commandPalette.toasts.switchedToDark')
+              : t('commandPalette.toasts.switchedToLight'),
           );
         }),
     },
     {
       key: 'toggle-sidebar',
-      value: '折叠 展开 侧边栏 toggle sidebar',
-      label: input.sidebarOpen ? '折叠左侧边栏' : '展开左侧边栏',
+      value: t('commandPalette.keywords.toggleSidebar'),
+      label: input.sidebarOpen
+        ? t('commandPalette.actions.collapseSidebar')
+        : t('commandPalette.actions.expandSidebar'),
       icon: input.sidebarOpen ? PanelLeftClose : PanelLeftOpen,
       shortcut: input.shortcutSidebar,
       onSelect: () => input.runAndClose(input.toggleSidebar),
     },
-    ...MOTION_OPTIONS.map(({ mode, label, toastLabel, icon }) => ({
+    ...motionOptions.map(({ mode, label, toastLabel, keywordKey, icon }) => ({
       key: mode,
-      value: `切换动效档位 ${label} motion ${mode}`,
+      value: `${label} ${t(keywordKey)}`,
       label,
       icon,
       selected:
@@ -485,18 +552,19 @@ export function buildCommandPaletteActionGroups(
       onSelect: () =>
         input.runAndClose(() => {
           input.setMotionMode(mode);
-          input.pushToast(`动效档位已切换为：${toastLabel}`);
+          input.pushToast(t('commandPalette.toasts.motionSwitched', { label: toastLabel }));
         }),
     })),
   ];
 
+  const switchNodeKeywords = t('commandPalette.keywords.switchNode');
   const nodeItems: CommandActionItem[] = [
     ...input.nodes.map((node) => {
       const isActive = node.nodeId === input.activeNodeId;
       return {
         key: node.nodeId,
-        value: `切换节点 ${node.label} ${node.nodeId} ${node.hostname ?? ''}`,
-        label: `节点：${node.label}`,
+        value: `${switchNodeKeywords} ${node.label} ${node.nodeId} ${node.hostname ?? ''}`,
+        label: t('commandPalette.actions.nodeLabel', { label: node.label }),
         icon: Server,
         iconClassName: isActive ? 'text-primary' : 'text-muted-foreground',
         selected: isActive,
@@ -509,8 +577,8 @@ export function buildCommandPaletteActionGroups(
     }),
     {
       key: 'open-connect',
-      value: '设备与连接 节点与连接 设置 connect devices daemon hub remote local',
-      label: '打开设备与连接',
+      value: t('commandPalette.keywords.openConnect'),
+      label: t('commandPalette.actions.openConnect'),
       icon: Server,
       onSelect: () =>
         input.runAndClose(() => {
@@ -523,8 +591,8 @@ export function buildCommandPaletteActionGroups(
     },
     {
       key: 'open-settings',
-      value: '偏好设置 设置 外观 字体 项目 设备 settings appearance fonts harnesses models devices',
-      label: '打开偏好设置',
+      value: t('commandPalette.keywords.openSettings'),
+      label: t('commandPalette.actions.openSettings'),
       icon: Settings,
       onSelect: () =>
         input.runAndClose(() => {
@@ -535,23 +603,23 @@ export function buildCommandPaletteActionGroups(
               useUiStore.getState().openSettingsModal('appearance');
             }
           } else {
-            input.pushToast('请先连接节点后再打开偏好设置', 'warning');
+            input.pushToast(t('commandPalette.toasts.connectBeforeSettings'), 'warning');
             input.navigateTo({ to: '/connect' });
           }
         }),
     },
     {
       key: 'open-diagnostics-modal',
-      value: '诊断 系统诊断 排障 守护进程 diagnostics debug pid socket',
-      label: '系统诊断与排障详情',
+      value: t('commandPalette.keywords.openDiagnostics'),
+      label: t('commandPalette.actions.openDiagnostics'),
       icon: Activity,
       dataSlot: 'command-item-diagnostics',
       onSelect: () => input.runAndClose(input.openDiagnosticsModal),
     },
     {
       key: 'open-export-logs-modal',
-      value: '导出日志 诊断日志 日志 日志包 报错 反馈 export logs zip',
-      label: '导出诊断日志',
+      value: t('commandPalette.keywords.openExportLogs'),
+      label: t('commandPalette.actions.openExportLogs'),
       icon: Download,
       dataSlot: 'command-item-export-logs',
       onSelect: () =>

@@ -12,6 +12,7 @@
  */
 
 import * as React from 'react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -87,8 +88,8 @@ export const InlineTitleEditor: React.FC<InlineTitleEditorProps> = ({
   onCommit,
   onCancel,
   maxLength = 160,
-  placeholder = '输入对话标题',
-  ariaLabel = '编辑对话标题',
+  placeholder,
+  ariaLabel,
   disabled = false,
   autoSize = false,
   dataSlot = 'inline-title-editor',
@@ -96,6 +97,9 @@ export const InlineTitleEditor: React.FC<InlineTitleEditorProps> = ({
   inputClassName,
   style,
 }) => {
+  const { t } = useAppTranslation('common');
+  const resolvedPlaceholder = placeholder ?? t('ui.inlineTitle.placeholder');
+  const resolvedAriaLabel = ariaLabel ?? t('ui.inlineTitle.ariaLabel');
   const [draft, setDraft] = React.useState(initialValue);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const composingRef = React.useRef(false);
@@ -159,11 +163,11 @@ export const InlineTitleEditor: React.FC<InlineTitleEditorProps> = ({
       type="text"
       data-slot={dataSlot}
       data-no-drag="true"
-      aria-label={ariaLabel}
+      aria-label={resolvedAriaLabel}
       aria-busy={disabled || undefined}
       disabled={disabled}
       maxLength={maxLength}
-      placeholder={placeholder}
+      placeholder={resolvedPlaceholder}
       value={draft}
       style={mergedStyle}
       onChange={(event) => setDraft(event.target.value)}
@@ -207,7 +211,7 @@ export const InlineTitleEditor: React.FC<InlineTitleEditorProps> = ({
           inputClassName,
         )}
       >
-        {draft ? `${draft} ` : placeholder}
+        {draft ? `${draft} ` : resolvedPlaceholder}
       </span>
       {inputElement}
     </span>

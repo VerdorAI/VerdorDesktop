@@ -26,7 +26,8 @@ import {
   X,
 } from 'lucide-react';
 import { sanitizeDiagnosticText } from '@shared/diagnostics';
-import { presentError } from '@/lib/presentError';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { presentStructuredError } from '@/lib/presentError';
 import { resolveVelvetTransition, SPRING_VELVET_CARD } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
@@ -43,6 +44,10 @@ export interface TimelineErrorCardProps {
   readonly errorAction?: string;
   /** 原始错误或中断描述文本（经 {@link presentError} 转译至 L2，原文脱敏后收纳于 L3 折叠详情）。 */
   readonly errorMessage?: string | null;
+  /** 结构化错误原因码（客户端按当前语种本地渲染权威，支持热切语言立即重渲染）。 */
+  readonly errorReason?: string | null;
+  /** 伴随 `errorReason` 下发的白名单参数字典。 */
+  readonly errorMetadata?: Readonly<Record<string, string>> | null;
   /** 视觉语义等级：`'destructive'` 用于失败/断连，`'amber'` 用于意外中断。 */
   readonly tone?: 'destructive' | 'amber';
   /** 左侧图标语义类型。 */
@@ -82,15 +87,17 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
   title,
   errorAction,
   errorMessage,
+  errorReason,
+  errorMetadata,
   tone = 'destructive',
   icon = 'error',
   onRetryDirect,
-  retryDirectLabel = '直接重试',
+  retryDirectLabel,
   retryDirectDisabled = false,
   onResync,
-  resyncLabel = '重新同步',
+  resyncLabel,
   onFillComposer,
-  fillComposerLabel = '填入输入框编辑',
+  fillComposerLabel,
   onRollback,
   onDismiss,
   dataSlot = 'timeline-error-card',
@@ -98,6 +105,10 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
   undelivered,
   className,
 }) => {
+  const { t, i18n } = useAppTranslation(['chat', 'errors']);
+  const effectiveRetryDirectLabel = retryDirectLabel ?? t('errors.card.retryDirect');
+  const effectiveResyncLabel = resyncLabel ?? t('errors.card.resync');
+  const effectiveFillComposerLabel = fillComposerLabel ?? t('errors.card.fillComposer');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const [detailsExpanded, setDetailsExpanded] = React.useState(false);
   const [retryingDirect, setRetryingDirect] = React.useState(false);
@@ -113,9 +124,18 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
   }, []);
 
   const rawTrimmed = (errorMessage ?? '').trim();
+  const reasonTrimmed = (errorReason ?? '').trim();
   const presented = React.useMemo(
-    () => (rawTrimmed ? presentError(rawTrimmed, errorAction) : null),
-    [errorAction, rawTrimmed],
+    () =>
+      reasonTrimmed || rawTrimmed
+        ? presentStructuredError({
+            errorReason: reasonTrimmed || undefined,
+            errorMetadata,
+            fallbackMessage: rawTrimmed || undefined,
+            action: errorAction,
+          })
+        : null,
+    [errorAction, errorMetadata, i18n.language, rawTrimmed, reasonTrimmed],
   );
   const friendlySummary = presented?.message || '';
   const sanitizedRaw = React.useMemo(
@@ -242,7 +262,9 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
                 onClick={() => setDetailsExpanded((prev) => !prev)}
                 className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
               >
-                <span>{detailsExpanded ? '收起详情' : '查看详情'}</span>
+                <span>
+                  {detailsExpanded ? t('errors.card.collapseDetails') : t('errors.card.viewDetails')}
+                </span>
                 <ChevronDown
                   className={cn(
                     'size-3.5 transition-transform duration-150 ease-out',
@@ -257,7 +279,7 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
               <button
                 type="button"
                 data-slot="timeline-error-dismiss-btn"
-                aria-label="关闭错误提示"
+                aria-label={t('errors.card.dismissAria')}
                 onClick={onDismiss}
                 className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
               >
@@ -285,7 +307,7 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
               >
                 <div className="flex items-center justify-between gap-2 pb-1">
                   <span className="font-medium text-foreground/80">
-                    {diagnosticCode || '错误详情'}
+                    {diagnosticCode || t('errors.card.errorDetails')}
                   </span>
                   <button
                     type="button"
@@ -296,12 +318,12 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
                     {copiedDetails ? (
                       <>
                         <Check className="size-3 text-primary" strokeWidth={1.9} aria-hidden="true" />
-                        <span>已复制</span>
+                        <span>{t('errors.card.copied')}</span>
                       </>
                     ) : (
                       <>
                         <Copy className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                        <span>复制详情</span>
+                        <span>{t('errors.card.copyDetails')}</span>
                       </>
                     )}
                   </button>
@@ -322,7 +344,7 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
         <div
           data-slot="timeline-error-actions"
           role="group"
-          aria-label="错误恢复操作"
+          aria-label={t('errors.card.recoveryActionsAria')}
           className="flex flex-wrap items-center gap-2"
         >
           {onRetryDirect ? (
@@ -338,7 +360,7 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
               ) : (
                 <RotateCw className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               )}
-              <span>{retryingDirect ? '正在重试…' : retryDirectLabel}</span>
+              <span>{retryingDirect ? t('errors.card.retrying') : effectiveRetryDirectLabel}</span>
             </button>
           ) : null}
 
@@ -355,7 +377,7 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
                 strokeWidth={1.75}
                 aria-hidden="true"
               />
-              <span>{resyncing ? '正在同步…' : resyncLabel}</span>
+              <span>{resyncing ? t('errors.card.resyncing') : effectiveResyncLabel}</span>
             </button>
           ) : null}
 
@@ -367,7 +389,7 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
               className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border/85 bg-card/90 px-3 py-1.5 text-[12px] text-foreground shadow-2xs tx-fast hover:border-primary/45 hover:bg-accent/55"
             >
               <PencilLine className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-              <span>{fillComposerLabel}</span>
+              <span>{effectiveFillComposerLabel}</span>
             </button>
           ) : null}
 
@@ -379,7 +401,7 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
               className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border/85 bg-card/90 px-3 py-1.5 text-[12px] text-muted-foreground shadow-2xs tx-fast hover:border-destructive/35 hover:bg-destructive/8 hover:text-destructive"
             >
               <Undo2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span>撤回此条</span>
+              <span>{t('errors.card.rollbackThis')}</span>
             </button>
           ) : null}
         </div>

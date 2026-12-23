@@ -26,6 +26,8 @@ import type {
   GitCommitSummary__Output,
   GitRefDecoration__Output,
 } from '@shared/types/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { formatDateTimeIntl } from '@/lib/formatIntl';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { commitDetailKey, useWorkspaceStore } from '@/stores/workspace.store';
@@ -65,20 +67,20 @@ function isUnimplementedError(err: unknown): boolean {
   return /UNIMPLEMENTED|not implemented/i.test(msg);
 }
 
-function formatCommitTimestamp(unixRaw: string | number | undefined): string {
+function formatCommitTimestamp(
+  unixRaw: string | number | undefined,
+  locale: string,
+): string {
   const sec = Number(unixRaw);
   if (!Number.isFinite(sec) || sec <= 0) return '';
-  try {
-    return new Intl.DateTimeFormat('zh-CN', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(sec * 1000));
-  } catch {
-    return '';
-  }
+  return formatDateTimeIntl(sec * 1000, {
+    locale,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 function getRefBadgeClass(ref: GitRefDecoration__Output): string {
@@ -126,6 +128,7 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
   embedded = false,
   className,
 }) => {
+  const { t, locale } = useAppTranslation(['rightSide', 'common']);
   const detailKey = commitDetailKey(root, commitHash, 0);
   const detail = useWorkspaceStore((state) => state.gitCommitDetails[detailKey]);
 
@@ -182,8 +185,8 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
   const effectiveHash = commit?.hash || commitHash;
   const shortHash = commit?.shortHash || effectiveHash.slice(0, 7);
   const isMergeCommit = (commit?.parentHashes.length ?? 0) > 1;
-  const authorTime = formatCommitTimestamp(commit?.authorTimeUnix);
-  const committerTime = formatCommitTimestamp(detail?.committerTimeUnix);
+  const authorTime = formatCommitTimestamp(commit?.authorTimeUnix, locale);
+  const committerTime = formatCommitTimestamp(detail?.committerTimeUnix, locale);
   const showCommitter = Boolean(
     detail &&
       (detail.committerName || detail.committerEmail) &&
@@ -194,7 +197,7 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
     void copyTextSafe(effectiveHash).then((ok) => {
       if (!ok) return;
       setCopiedHash(true);
-      useUiStore.getState().pushToast('已复制提交哈希');
+      useUiStore.getState().pushToast(t('git.history.copiedHashToast'));
       if (copiedTimerRef.current !== null) clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = setTimeout(() => setCopiedHash(false), 1600);
     });
@@ -204,7 +207,7 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
     const message = [commit?.subject ?? '', detail?.body ?? ''].filter(Boolean).join('\n\n');
     if (!message) return;
     void copyTextSafe(message).then((ok) => {
-      if (ok) useUiStore.getState().pushToast('已复制提交说明');
+      if (ok) useUiStore.getState().pushToast(t('git.history.copiedMessageToast'));
     });
   };
 
@@ -223,7 +226,7 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
   return (
     <section
       role="dialog"
-      aria-label={`提交 ${shortHash} 信息`}
+      aria-label={t('git.commitInfo.dialogAria', { hash: shortHash })}
       data-slot="git-commit-info-card"
       data-commit-hash={effectiveHash}
       onKeyDown={(event) => {
@@ -254,15 +257,15 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
                 className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/10 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--verdor-lapis)]"
               >
                 <GitMerge className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span>合并提交 · 对比主父分支</span>
+                <span>{t('git.commitInfo.mergeBadge')}</span>
               </span>
             ) : null}
           </div>
           <button
             type="button"
             data-slot="git-commit-info-close"
-            aria-label="关闭提交信息"
-            title="关闭提交信息"
+            aria-label={t('git.commitInfo.closeAria')}
+            title={t('git.commitInfo.closeAria')}
             onClick={onClose}
             className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
           >
@@ -272,17 +275,17 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
 
         <div className="space-y-1.5">
           <h3 className="break-words text-[13px] font-semibold leading-snug text-foreground select-text">
-            {commit?.subject || (detailLoading ? '正在读取提交说明…' : '（无提交说明）')}
+            {commit?.subject || (detailLoading ? t('git.commitInfo.loadingSubject') : t('git.history.noSubject'))}
           </h3>
           {detail?.body ? (
             <p className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-muted-foreground select-text">
               {detail.body}
             </p>
           ) : detailLoading && !detail ? (
-            <p className="text-[11px] text-muted-foreground">正在读取完整说明…</p>
+            <p className="text-[11px] text-muted-foreground">{t('git.commitInfo.loadingBody')}</p>
           ) : detailUnimplemented ? (
             <p data-slot="git-commit-detail-unimplemented" className="text-[11px] text-muted-foreground">
-              当前守护进程版本暂不支持读取完整提交说明，更新后可用
+              {t('git.commitInfo.detailUnimplemented')}
             </p>
           ) : detailError && !detail ? (
             <div className="flex items-center gap-2 text-[11px] text-destructive">
@@ -293,7 +296,7 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
                 className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-muted/60 px-1.5 py-0.5 text-[10.5px] text-foreground tx-fast hover:bg-accent"
               >
                 <RefreshCw className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>重试</span>
+                <span>{t('common:actions.retry')}</span>
               </button>
             </div>
           ) : null}
@@ -304,14 +307,20 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
           <div className="space-y-1 rounded-lg bg-muted/45 px-2.5 py-1.5 text-[11px] text-muted-foreground">
             {commit?.authorName || commit?.authorEmail ? (
               <div className="break-words select-text">
-                作者：<span className="font-medium text-foreground/90">{commit.authorName || '未知'}</span>
+                {t('git.commitInfo.authorLabel')}
+                <span className="font-medium text-foreground/90">
+                  {commit.authorName || t('git.commitInfo.unknownPerson')}
+                </span>
                 {commit.authorEmail ? ` <${commit.authorEmail}>` : ''}
                 {authorTime ? ` · ${authorTime}` : ''}
               </div>
             ) : null}
             {showCommitter && detail ? (
               <div className="break-words select-text">
-                提交者：<span className="font-medium text-foreground/85">{detail.committerName || '未知'}</span>
+                {t('git.commitInfo.committerLabel')}
+                <span className="font-medium text-foreground/85">
+                  {detail.committerName || t('git.commitInfo.unknownPerson')}
+                </span>
                 {detail.committerEmail ? ` <${detail.committerEmail}>` : ''}
                 {committerTime ? ` · ${committerTime}` : ''}
               </div>
@@ -326,8 +335,8 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
             <button
               type="button"
               data-slot="git-commit-copy-hash"
-              aria-label="复制完整哈希"
-              title="复制完整哈希"
+              aria-label={t('git.history.copyFullHash')}
+              title={t('git.history.copyFullHash')}
               onClick={handleCopyFullHash}
               className="ml-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
             >
@@ -371,13 +380,13 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
         {/* 父提交跳转胶囊 */}
         {(commit?.parentHashes ?? []).length > 0 ? (
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-[10.5px] text-muted-foreground">父提交</span>
+            <span className="text-[10.5px] text-muted-foreground">{t('git.commitInfo.parentsLabel')}</span>
             {(commit?.parentHashes ?? []).map((parentHash) => (
               <button
                 key={parentHash}
                 type="button"
                 data-slot="git-commit-parent-pill"
-                title={`跳转至父提交 ${parentHash}`}
+                title={t('git.commitInfo.jumpToParentTitle', { hash: parentHash })}
                 onClick={() => onSelectParentCommit(parentHash)}
                 className="cursor-pointer rounded-sm bg-muted/55 px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-foreground/85 tx-fast hover:bg-primary/12 hover:text-primary"
               >
@@ -395,7 +404,7 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
             className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md bg-muted/55 px-2 text-[11px] text-foreground tx-fast hover:bg-accent"
           >
             <Copy className="size-3 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-            <span>复制完整哈希</span>
+            <span>{t('git.history.copyFullHash')}</span>
           </button>
           <button
             type="button"
@@ -403,7 +412,7 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
             className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md bg-muted/55 px-2 text-[11px] text-foreground tx-fast hover:bg-accent"
           >
             <Copy className="size-3 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-            <span>复制提交说明</span>
+            <span>{t('git.history.copyMessage')}</span>
           </button>
           <button
             type="button"
@@ -411,7 +420,7 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
             className="ml-auto inline-flex h-6 cursor-pointer items-center gap-1 rounded-md bg-primary/12 px-2 text-[11px] font-medium text-primary tx-fast hover:bg-primary/18"
           >
             <MessageSquarePlus className="size-3" strokeWidth={1.75} aria-hidden="true" />
-            <span>引用到对话</span>
+            <span>{t('git.history.quoteToChat')}</span>
           </button>
         </div>
       </div>

@@ -6,6 +6,7 @@
  * 供时间线分类器、增量归约器、快照水合器以及上层 React 组件共享。
  */
 
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import type {
   ApprovalDecisionKind,
   ApprovalExecution__Output,
@@ -17,7 +18,25 @@ import type {
   SessionConfigOption__Output,
   SessionSummary__Output,
   SlashCommandInfo__Output,
+  TurnAttachmentInput,
 } from '@shared/types/index';
+
+// ==============================
+// 乐观回合临时标识辅助
+// ==============================
+
+/** 前端立即乐观发送在收到 Daemon 真实 `turnId` 前分配的临时回合 ID 前缀。 */
+export const OPTIMISTIC_TURN_ID_PREFIX = 'optimistic-turn-';
+
+/** 为指定客户端幂等命令 ID 构造前端本地临时乐观回合 ID。 */
+export function makeOptimisticTurnId(clientCmdId: string): string {
+  return `${OPTIMISTIC_TURN_ID_PREFIX}${clientCmdId.trim()}`;
+}
+
+/** 判断指定回合 ID 是否为尚未绑定 Daemon 权威 ID 的本地临时乐观回合 ID。 */
+export function isOptimisticTurnId(turnId?: string | null): boolean {
+  return Boolean(turnId && turnId.startsWith(OPTIMISTIC_TURN_ID_PREFIX));
+}
 
 // ==============================
 // 活动动词标签与 Diff 统计模型
@@ -52,24 +71,80 @@ export interface ActivityVerbLabel {
 }
 
 /**
- * 标准化活动动词 {@link ActivityVerbKind} 到中文双态文案 {@link ActivityVerbLabel} 的冻结映射表。
+ * 读取 `chat` 命名空间的本地化文案（支持运行时热切换语种）。
+ *
+ * @internal
  */
-export const ACTIVITY_VERB_LABELS: Readonly<Record<ActivityVerbKind, ActivityVerbLabel>> =
-  Object.freeze({
-    thinking: { active: '思考中', done: '已思考' },         // 深度推理与思考步骤
-    read: { active: '读取中', done: '已读取' },             // 读取文件内容或查看目录
-    search: { active: '检索中', done: '已检索' },           // 代码检索、正则查找或文件枚举
-    edit: { active: '编辑中', done: '已编辑' },             // 编辑、写入或补丁修改文件
-    exec: { active: '执行中', done: '已执行' },             // 运行终端或 Shell 命令
-    subagent: { active: '创建子代理中', done: '已创建子代理' }, // 启动或派发子代理协同执行任务
-    subsession: { active: '创建子会话中', done: '已创建子会话' }, // 派生幽篁内置单层 SubSession 子会话
-    git_commit: { active: '提交中', done: '已提交' },       // Git 提交变更专项事件
-    git_push: { active: '推送中', done: '已推送' },         // Git 推送分支至远端专项事件
-    git_switch_repo: { active: '切换仓库中', done: '已切换仓库' }, // Git 切换仓库/分支/Worktree 事件
-    approval: { active: '等待审批', done: '已审批' },       // 工具调用人工权限审批节点
-    question: { active: '提问中', done: '已提问' },         // 向用户发起交互式选择题/问答确认
-    tool: { active: '调用中', done: '已调用' },             // 未命中专用分类的通用工具调用
-  });
+export function tChat(key: string, options?: Record<string, unknown>): string {
+  return String(
+    rendererI18n.t(key, {
+      ns: 'chat',
+      lng: getActiveRendererLocale(),
+      ...(options ?? {}),
+    }),
+  );
+}
+
+const ACTIVITY_VERB_KINDS: readonly ActivityVerbKind[] = [
+  'thinking',
+  'read',
+  'search',
+  'edit',
+  'exec',
+  'subagent',
+  'subsession',
+  'git_commit',
+  'git_push',
+  'git_switch_repo',
+  'approval',
+  'question',
+  'tool',
+];
+
+/**
+ * 按当前生效语言动态获取标准化活动动词的双态标签。
+ */
+export function getActivityVerbLabel(verb: ActivityVerbKind): ActivityVerbLabel {
+  return {
+    active: tChat(`activity.verbs.${verb}.active`),
+    done: tChat(`activity.verbs.${verb}.done`),
+  };
+}
+
+/**
+ * 解析步骤活动动词展示标签：若为标准内置动词标签则随当前界面语言实时重译，自定义标签保持原样。
+ */
+export function resolveLocalizedVerbLabel(
+  verb: ActivityVerbKind,
+  stored?: ActivityVerbLabel | null,
+): ActivityVerbLabel {
+  const current = getActivityVerbLabel(verb);
+  if (!stored) return current;
+  const zhActive = String(rendererI18n.t(`activity.verbs.${verb}.active`, { ns: 'chat', lng: 'zh-CN' }));
+  const zhDone = String(rendererI18n.t(`activity.verbs.${verb}.done`, { ns: 'chat', lng: 'zh-CN' }));
+  const enActive = String(rendererI18n.t(`activity.verbs.${verb}.active`, { ns: 'chat', lng: 'en-US' }));
+  const enDone = String(rendererI18n.t(`activity.verbs.${verb}.done`, { ns: 'chat', lng: 'en-US' }));
+  const isStandardActive = stored.active === zhActive || stored.active === enActive;
+  const isStandardDone = stored.done === zhDone || stored.done === enDone;
+  return {
+    active: isStandardActive ? current.active : stored.active,
+    done: isStandardDone ? current.done : stored.done,
+  };
+}
+
+/**
+ * 标准化活动动词 {@link ActivityVerbKind} 到本地化双态文案 {@link ActivityVerbLabel} 的动态只读映射表。
+ */
+export const ACTIVITY_VERB_LABELS: Readonly<Record<ActivityVerbKind, ActivityVerbLabel>> = (() => {
+  const map = {} as Record<ActivityVerbKind, ActivityVerbLabel>;
+  for (const verb of ACTIVITY_VERB_KINDS) {
+    Object.defineProperty(map, verb, {
+      enumerable: true,
+      get: () => getActivityVerbLabel(verb),
+    });
+  }
+  return Object.freeze(map);
+})();
 
 /**
  * 文件编辑或提交产出的行级变更统计信息。
@@ -497,6 +572,52 @@ export interface TimelineAttachment {
   readonly thumbnailDataUrl?: string;
 }
 
+/** 单张图片在前端立即乐观渲染时编码为内联 Data URL 缩略图的上限（4 MiB）。 */
+const MAX_OPTIMISTIC_THUMBNAIL_BYTES = 4 * 1024 * 1024;
+
+function encodeBytesToImageDataUrl(mimeType: string, bytes: Uint8Array): string | undefined {
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_OPTIMISTIC_THUMBNAIL_BYTES) {
+    return undefined;
+  }
+  if (typeof btoa !== 'function') return undefined;
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return `data:${mimeType};base64,${btoa(binary)}`;
+}
+
+/**
+ * 将前端待发送的 {@link TurnAttachmentInput} 列表转换为立即渲染用的 {@link TimelineAttachment} 数组，
+ * 使图片与本地文件附件在 0ms 乐观上屏时即展示完整气泡预览，无需等待 Daemon 回包。
+ */
+export function turnAttachmentInputsToTimelineAttachments(
+  inputs?: readonly TurnAttachmentInput[] | null,
+): TimelineAttachment[] {
+  if (!inputs || inputs.length === 0) return [];
+  const out: TimelineAttachment[] = [];
+  for (const input of inputs) {
+    if (!input) continue;
+    const mimeType = input.mimeType || 'application/octet-stream';
+    const rawBytes = input.thumbnailData ?? input.data;
+    const thumbnailDataUrl =
+      mimeType.toLowerCase().startsWith('image/') && rawBytes instanceof Uint8Array
+        ? encodeBytesToImageDataUrl(mimeType, rawBytes)
+        : undefined;
+    const sizeNum = Number(input.sizeBytes ?? input.data?.byteLength ?? 0);
+    out.push({
+      name: input.name || tChat('activity.step.attachmentFallback'),
+      mimeType,
+      kind: input.kind || 'ATTACHMENT_KIND_UNSPECIFIED',
+      ...(input.localPath ? { localPath: input.localPath } : {}),
+      sizeBytes: Number.isFinite(sizeNum) && sizeNum > 0 ? sizeNum : 0,
+      ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
+    });
+  }
+  return out;
+}
+
 /**
  * 将后端返回的 `AttachmentContentBlock` 列表归一化为前端时间线可安全渲染的 {@link TimelineAttachment} 数组。
  */
@@ -528,7 +649,7 @@ export function toTimelineAttachments(
     }
     const sizeNum = Number(block.sizeBytes ?? 0);
     out.push({
-      name: block.name || '附件',
+      name: block.name || tChat('activity.step.attachmentFallback'),
       mimeType,
       kind: block.kind || 'ATTACHMENT_KIND_UNSPECIFIED',
       ...(block.localPath ? { localPath: block.localPath } : {}),
@@ -565,8 +686,14 @@ export interface MessageTimelineItem {
   readonly attachments?: readonly TimelineAttachment[];
   /** 是否为错误提示（常用于 `system` 或 `slash` 失败输出）。 */
   readonly isError?: boolean;
-  /** 当 `kind === 'system'` 时透传后端结构化通知码（如 `subsession_auth_required:<provider>`）。 */
+  /** 当 `kind === 'system'` 时透传后端结构化通知码（如 `subsession_auth_required:<provider>` 或 `ErrorReason`）。 */
   readonly noticeCode?: string;
+  /** 当 `kind === 'system'` 时保留通知级别（`'info' | 'warning' | 'error'`）。 */
+  readonly noticeLevel?: string;
+  /** 当 `kind === 'system'` 时保留结构化模板插值参数（供切语言时客户端本地重新渲染）。 */
+  readonly noticeParams?: Readonly<Record<string, string>>;
+  /** 当 `kind === 'system'` 时保留老版本 Daemon 下发的兜底正文（未带 `[level]` 前缀）。 */
+  readonly noticeFallbackMessage?: string;
   /** 当 `kind === 'slash'` 时记录对应的斜杠命令名称（可选）。 */
   readonly command?: string;
   /** 条目创建的 Unix 毫秒时间戳。 */
@@ -645,6 +772,10 @@ export interface TimelineTurn {
   readonly settledUnixMs?: number;
   /** 回合以 `failed` 终态结算时保留的错误原因（跨后续消息与快照重载持久可见，BUG 0159）。 */
   readonly errorMessage?: string;
+  /** 回合以 `failed` 终态结算时携带的结构化错误原因码（供客户端按当前语种本地渲染）。 */
+  readonly errorReason?: string;
+  /** 回合以 `failed` 终态结算时携带的白名单错误参数字典。 */
+  readonly errorMetadata?: Readonly<Record<string, string>>;
 }
 
 // ==============================
@@ -952,6 +1083,10 @@ export interface SessionViewState {
   readonly capabilities: HarnessCapabilities__Output | null;
   /** 最近一次回合失败或运行时错误信息；无错误时为 `null`。 */
   readonly lastError: string | null;
+  /** 最近一次回合失败携带的结构化错误原因码（供热切语言重新渲染）；无错误时为 `null`。 */
+  readonly lastErrorReason?: string | null;
+  /** 最近一次回合失败携带的白名单错误参数字典；无错误时为 `null`。 */
+  readonly lastErrorMetadata?: Readonly<Record<string, string>> | null;
   /** 会话累计 Token 与费用摘要；尚无上报时为 `null`。 */
   readonly sessionUsage: SessionUsageSummary | null;
   /** 最近单个回合的计费 Token 用量摘要（兼容旧版守护进程）。 */

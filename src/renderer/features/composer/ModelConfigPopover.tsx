@@ -3,9 +3,9 @@
  *
  * @remarks
  * 对应设计与故障复盘见 `design/0019`、`design/0026`、`design/0030`、`spec/0008` 与 `incidents/0008`。
- * - 左侧 `50px` 竖向智能体图标轨（选中态左缘 `3px` 主色竖条 + 柔底高亮，底部固定设置齿轮）；
- * - 右侧三段极简主区：抬头（渠道名 · 套餐 | 账号切换）+ 精炼单行模型列表（超过 5 项默认折收为「更多模型 N >」）
- *   + 底部思考深度胶囊（`< High` 点展选档）与极速/自定义行 + 底部无框即时搜索与 `[↑↓] [↵]` 键帽提示条；
+ * - 左侧 `50px` 竖向智能体图标轨（选中态左缘 `2.5px` 主色竖条 + 柔底高亮，底部固定设置齿轮）；
+ * - 右侧固定高度三段主区：抬头（渠道名 · 套餐 | 账号切换）+ 精炼单行模型列表（超过 5 项经「更多模型 N >」弹出侧边二级菜单）
+ *   + 底部常驻展开的全宽思考深度分段按钮组与极速/自定义行 + 底部无框即时搜索与 `[↑↓] [↵]` 键帽提示条；
  * - 严格遵守 `spec/0007`、`spec/0008` 与 `incidents/0008`（单向局部 Patch + 切会话双向防脏写守卫）。
  */
 
@@ -15,7 +15,6 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   KeyRound,
   Lightbulb,
@@ -34,7 +33,9 @@ import { ModelBrandIcon } from '@/components/icons/index';
 import { PopoverActionRow } from '@/components/ui/headless-popover';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -144,22 +145,22 @@ const COLLAPSE_MODEL_THRESHOLD = 5;
 
 const CAPABILITY_BADGES: ReadonlyArray<{
   readonly key: keyof NamedProviderEntry['capabilities'];
-  readonly label: string;
+  readonly labelKey: string;
 }> = [
-  { key: 'supportsPlan', label: '执行计划' },
-  { key: 'supportsElicitation', label: '表单与补充确认' },
-  { key: 'supportsMultimodalImage', label: '图片理解' },
-  { key: 'supportsSteer', label: '运行中纠偏' },
-  { key: 'supportsFollowUp', label: '任务排队' },
-  { key: 'supportsCheckpointUndo', label: '检查点回退' },
+  { key: 'supportsPlan', labelKey: 'provider.capPlan' },
+  { key: 'supportsElicitation', labelKey: 'provider.capElicitation' },
+  { key: 'supportsMultimodalImage', labelKey: 'provider.capMultimodalImage' },
+  { key: 'supportsSteer', labelKey: 'provider.capSteer' },
+  { key: 'supportsFollowUp', labelKey: 'provider.capFollowUp' },
+  { key: 'supportsCheckpointUndo', labelKey: 'provider.capCheckpointUndo' },
 ];
 
 type ModelCapKey = 'reasoning' | 'vision' | 'attachment';
 
-const MODEL_CAP_LABELS: Record<ModelCapKey, string> = {
-  reasoning: '推理',
-  vision: '视觉',
-  attachment: '附件',
+const MODEL_CAP_LABEL_KEYS: Record<ModelCapKey, string> = {
+  reasoning: 'modelConfig.capReasoning',
+  vision: 'modelConfig.capVision',
+  attachment: 'modelConfig.capAttachment',
 };
 
 const MODEL_CAP_ORDER: readonly ModelCapKey[] = ['reasoning', 'vision', 'attachment'];
@@ -195,11 +196,17 @@ function resolveModelContextLabel(choice: SessionConfigChoice): string | null {
   return splitModelChoiceMeta(choice.meta).contextBadge;
 }
 
-function buildModelRowTooltip(choice: SessionConfigChoice, contextLabel: string | null): string {
+function buildModelRowTooltip(
+  t: (key: string, options?: Record<string, unknown>) => string,
+  choice: SessionConfigChoice,
+  contextLabel: string | null,
+): string {
   const caps = readModelCaps(choice);
   const parts: string[] = [choice.label];
-  if (contextLabel) parts.push(`${contextLabel} 上下文`);
-  const activeCaps = MODEL_CAP_ORDER.filter((key) => caps[key]).map((key) => MODEL_CAP_LABELS[key]);
+  if (contextLabel) parts.push(t('modelConfig.contextSuffix', { context: contextLabel }));
+  const activeCaps = MODEL_CAP_ORDER.filter((key) => caps[key]).map((key) =>
+    t(MODEL_CAP_LABEL_KEYS[key]),
+  );
   if (activeCaps.length > 0) parts.push(activeCaps.join(' · '));
   return parts.join(' · ');
 }
@@ -256,14 +263,14 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   disabled = false,
   className,
 }) => {
+  const { t, locale } = useAppTranslation('composer');
   const [open, setOpen] = React.useState(defaultOpen);
   const [previewProviderId, setPreviewProviderId] = React.useState<string | null>(null);
   const [previewAccountByProvider, setPreviewAccountByProvider] = React.useState<
     Record<string, string>
   >({});
   const [activePane, setActivePane] = React.useState<'providers' | 'models'>('models');
-  const [showAllModels, setShowAllModels] = React.useState(false);
-  const [effortPickerOpen, setEffortPickerOpen] = React.useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
   const [accountStripOpen, setAccountStripOpen] = React.useState(false);
 
   const connectionHarnesses = useConnectionStore((s) => s.connection.harnesses);
@@ -348,7 +355,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     setBusyOptionId(null);
     setErrorText(null);
     setPreviewProviderId(null);
-    setEffortPickerOpen(false);
+    setMoreMenuOpen(false);
     setAccountStripOpen(false);
   }, [sessionKey]);
 
@@ -492,8 +499,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   React.useEffect(() => {
     setQuery('');
     setActiveChoiceValue(null);
-    setShowAllModels(false);
-    setEffortPickerOpen(false);
+    setMoreMenuOpen(false);
     setAccountStripOpen(false);
   }, [providerId]);
 
@@ -522,7 +528,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
 
   const triggerSummary = React.useMemo(
     () => formatModelTriggerSummary(configOptions, fallbackModelLabel),
-    [configOptions, fallbackModelLabel],
+    [configOptions, fallbackModelLabel, locale],
   );
 
   const modelChoices = React.useMemo(() => modelOpt?.choices ?? [], [modelOpt]);
@@ -536,9 +542,9 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     });
   }, [modelChoices, query]);
 
-  // 未输入搜索词且模型数量 > 5 时，默认展示主力前 4 项（确保当前选中项与待切换项可见），其余折入「更多模型 N >」
+  // 未输入搜索词且模型数量 > 5 时，主列表固定展示主力前 4 项（确保当前选中项与待切换项可见），其余放入「更多模型 N >」二级菜单
   const hasCollapsedMore =
-    !query.trim() && !showAllModels && filteredChoices.length > COLLAPSE_MODEL_THRESHOLD;
+    !query.trim() && filteredChoices.length > COLLAPSE_MODEL_THRESHOLD;
 
   const visibleChoices = React.useMemo(() => {
     if (!hasCollapsedMore) return filteredChoices;
@@ -574,12 +580,24 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     pendingContinuationTarget?.providerId,
   ]);
 
-  const hiddenModelCount = Math.max(0, filteredChoices.length - visibleChoices.length);
+  const overflowChoices = React.useMemo(() => {
+    if (!hasCollapsedMore) return [] as SessionConfigChoice[];
+    const pinnedValues = new Set(visibleChoices.map((choice) => choice.value));
+    return filteredChoices.filter((choice) => !pinnedValues.has(choice.value));
+  }, [filteredChoices, hasCollapsedMore, visibleChoices]);
+
+  const hiddenModelCount = overflowChoices.length;
+
+  React.useEffect(() => {
+    if (hiddenModelCount === 0 && moreMenuOpen) {
+      setMoreMenuOpen(false);
+    }
+  }, [hiddenModelCount, moreMenuOpen]);
 
   // 仅当存在 >= 2 个不同底层服务商（如 Bamboo 多服务商或 Pi 多源）时才展示简洁分组标题，单一渠道保持零噪音平铺
-  const groupedChoices = React.useMemo(() => {
+  const buildChoiceGroups = React.useCallback((choices: readonly SessionConfigChoice[]) => {
     const map = new Map<string, SessionConfigChoice[]>();
-    for (const choice of visibleChoices) {
+    for (const choice of choices) {
       const key = choice.providerId ?? '';
       const bucket = map.get(key);
       if (bucket) bucket.push(choice);
@@ -591,22 +609,37 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
       label: showGroupHeaders ? key || null : null,
       items,
     }));
-  }, [visibleChoices]);
+  }, []);
+
+  const groupedChoices = React.useMemo(
+    () => buildChoiceGroups(visibleChoices),
+    [buildChoiceGroups, visibleChoices],
+  );
+
+  const overflowGroupedChoices = React.useMemo(
+    () => buildChoiceGroups(overflowChoices),
+    [buildChoiceGroups, overflowChoices],
+  );
 
   const activeChoice = React.useMemo(() => {
     const preferred = activeChoiceValue ?? modelOpt?.currentValue ?? null;
     return visibleChoices.find((choice) => choice.value === preferred) ?? visibleChoices[0] ?? null;
   }, [activeChoiceValue, modelOpt?.currentValue, visibleChoices]);
 
-  // 行间滑板：一块柔底高亮板在模型行间平滑滑动
+  // 行间滑板：一块柔底高亮板在模型行间平滑滑动（二级菜单同样共享丝绒滑板）
   const rowsRef = React.useRef<HTMLDivElement>(null);
   const plateRef = React.useRef<HTMLDivElement>(null);
   const rowRefs = React.useRef(new Map<string, HTMLButtonElement>());
   const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const submenuHoverPlate = useHoverPlate();
 
   const syncPlate = React.useCallback(() => {
     const plate = plateRef.current;
     if (!plate) return;
+    if (moreMenuOpen) {
+      plate.style.opacity = '0';
+      return;
+    }
     const row = activeChoice ? rowRefs.current.get(activeChoice.value) : undefined;
     if (!row) {
       plate.style.opacity = '0';
@@ -615,7 +648,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     plate.style.opacity = '1';
     plate.style.height = `${row.offsetHeight}px`;
     plate.style.transform = `translateY(${row.offsetTop}px)`;
-  }, [activeChoice]);
+  }, [activeChoice, moreMenuOpen]);
 
   const syncRowsFade = React.useCallback(() => {
     const rows = rowsRef.current;
@@ -669,7 +702,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         ) {
           return;
         }
-        setErrorText(err instanceof Error ? err.message : '更新配置失败');
+        setErrorText(err instanceof Error ? err.message : t('modelConfig.updateFailed'));
       } finally {
         if (
           mountedRef.current &&
@@ -680,7 +713,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         }
       }
     },
-    [disabled, isPreviewingOtherInChat, mode, onChangeOption, provider.providerId],
+    [disabled, isPreviewingOtherInChat, mode, onChangeOption, provider.providerId, t],
   );
 
   const inspectedHarness = React.useMemo(() => {
@@ -710,15 +743,16 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     selectedAccountId,
   ]);
 
+  const defaultAccountLabel = t('modelConfig.defaultAccountLabel');
   const activeInspectedAccountLabel = React.useMemo(() => {
     const matched = inspectedAccounts.find(
       (a) => normalizeAccountId(a.accountId) === activeInspectedAccountId,
     );
     return (
       matched?.label ||
-      (activeInspectedAccountId === 'default' ? '本机默认账号' : activeInspectedAccountId)
+      (activeInspectedAccountId === 'default' ? defaultAccountLabel : activeInspectedAccountId)
     );
-  }, [activeInspectedAccountId, inspectedAccounts]);
+  }, [activeInspectedAccountId, defaultAccountLabel, inspectedAccounts]);
 
   const activeQuotaSnapshot = React.useMemo(() => {
     const key = accountScopeKey(inspectedProvider.providerId, activeInspectedAccountId);
@@ -736,11 +770,16 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
       return activeInspectedAccountLabel || masked;
     }
     if (masked) return masked;
-    if (activeInspectedAccountLabel && activeInspectedAccountLabel !== '本机默认账号') {
+    if (activeInspectedAccountLabel && activeInspectedAccountLabel !== defaultAccountLabel) {
       return activeInspectedAccountLabel;
     }
     return '';
-  }, [activeInspectedAccountLabel, activeQuotaSnapshot?.maskedAccount, inspectedAccounts.length]);
+  }, [
+    activeInspectedAccountLabel,
+    activeQuotaSnapshot?.maskedAccount,
+    defaultAccountLabel,
+    inspectedAccounts.length,
+  ]);
 
   const handleSelectContinuationModel = React.useCallback(
     (choice: SessionConfigChoice) => {
@@ -809,16 +848,16 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
       if (!hasProviderRail && !modelOpt?.choices?.length) return;
 
       if (event.key === 'Escape') {
+        if (moreMenuOpen) {
+          event.preventDefault();
+          event.stopPropagation();
+          setMoreMenuOpen(false);
+          return;
+        }
         if (query.trim()) {
           event.preventDefault();
           event.stopPropagation();
           setQuery('');
-          return;
-        }
-        if (effortPickerOpen) {
-          event.preventDefault();
-          event.stopPropagation();
-          setEffortPickerOpen(false);
           return;
         }
       }
@@ -876,12 +915,12 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     [
       activeChoice,
       activePane,
-      effortPickerOpen,
       handleModelChoiceClick,
       hasProviderRail,
       inspectedProvider.providerId,
       isProviderReadOnly,
       modelOpt,
+      moreMenuOpen,
       onSelectProvider,
       provider.providerId,
       query,
@@ -899,16 +938,13 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         boolOpts.length > 0),
   );
 
-  const currentEffortChoice = React.useMemo(() => {
-    if (!effortOpt?.choices?.length) return null;
+  const isDenseEffort = React.useMemo(() => {
+    const choices = effortOpt?.choices ?? [];
     return (
-      effortOpt.choices.find((c) => c.value === effortOpt.currentValue) ?? effortOpt.choices[0]!
+      choices.length > 5 ||
+      choices.some((choice) => formatEffortDisplay(choice, choices).length > 8)
     );
-  }, [effortOpt]);
-
-  const currentEffortDisplayLabel = currentEffortChoice && effortOpt?.choices
-    ? formatEffortDisplay(currentEffortChoice, effortOpt.choices)
-    : '';
+  }, [effortOpt?.choices]);
 
   const renderRailProviderButton = (item: NamedProviderEntry) => {
     const isCurrent = item.providerId === provider.providerId;
@@ -939,13 +975,15 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
           data-pending-target={isPendingTarget ? 'true' : 'false'}
           title={
             isPendingTarget
-              ? `${item.displayName}（待切换）`
+              ? t('modelConfig.railPendingTitle', { name: item.displayName })
               : isProviderReadOnly && isCurrent
-                ? `${item.displayName}（当前）`
+                ? t('modelConfig.railCurrentTitle', { name: item.displayName })
                 : item.displayName
           }
           aria-label={
-            isPendingTarget ? `${item.displayName}（待切换）` : item.displayName
+            isPendingTarget
+              ? t('modelConfig.railPendingTitle', { name: item.displayName })
+              : item.displayName
           }
           onClick={() => {
             setActivePane('providers');
@@ -971,25 +1009,154 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
           />
           {itemNeedsAuth ? (
             <span
-              aria-label="需登录"
-              title="需登录"
+              aria-label={t('modelConfig.railNeedsAuth')}
+              title={t('modelConfig.railNeedsAuth')}
               className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-amber"
             />
           ) : isPendingTarget && !isInspected ? (
             <span
               aria-hidden="true"
-              title="待切换"
+              title={t('modelConfig.railPendingBadge')}
               className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
             />
           ) : isProviderReadOnly && isCurrent && !isInspected ? (
             <span
               aria-hidden="true"
-              title="当前"
+              title={t('modelConfig.railCurrentBadge')}
               className="absolute right-1.5 bottom-1.5 size-1.5 rounded-full bg-primary/80"
             />
           ) : null}
         </button>
       </div>
+    );
+  };
+
+  const renderModelChoiceRow = (
+    option: SessionConfigOption,
+    choice: SessionConfigChoice,
+    inSubmenu = false,
+  ) => {
+    const selected = !isPreviewingOtherInChat && option.currentValue === choice.value;
+    const isPendingModel =
+      isPreviewingOtherInChat &&
+      pendingContinuationTarget?.providerId === inspectedProvider.providerId &&
+      (pendingContinuationTarget.modelValue === choice.value ||
+        pendingContinuationTarget.modelId === choice.value);
+    const isBusy = !isPreviewingOtherInChat && busyOptionId === option.id;
+    const rowDisabled = isPreviewingOtherInChat ? !canSelectContinuationTarget : isBusy;
+    const contextLabel = resolveModelContextLabel(choice);
+    const caps = readModelCaps(choice);
+    const hasAnyCap = caps.reasoning || caps.vision || caps.attachment;
+
+    return (
+      <button
+        key={choice.value}
+        ref={
+          inSubmenu
+            ? undefined
+            : (node) => {
+                if (node) {
+                  rowRefs.current.set(choice.value, node);
+                } else {
+                  rowRefs.current.delete(choice.value);
+                }
+              }
+        }
+        type="button"
+        disabled={rowDisabled}
+        data-slot="model-choice-row"
+        data-in-submenu={inSubmenu ? 'true' : undefined}
+        data-selected={selected ? 'true' : 'false'}
+        data-continuation-selectable={canSelectContinuationTarget ? 'true' : 'false'}
+        data-pending-target={isPendingModel ? 'true' : 'false'}
+        title={buildModelRowTooltip(t, choice, contextLabel)}
+        onMouseEnter={
+          inSubmenu
+            ? (event) => {
+                if (!rowDisabled) submenuHoverPlate.moveTo(event.currentTarget);
+              }
+            : () => setActiveChoiceValue(choice.value)
+        }
+        onFocus={
+          inSubmenu
+            ? (event) => {
+                if (!rowDisabled) submenuHoverPlate.moveTo(event.currentTarget);
+              }
+            : () => setActiveChoiceValue(choice.value)
+        }
+        onClick={() => {
+          if (inSubmenu) {
+            setMoreMenuOpen(false);
+          }
+          handleModelChoiceClick(option, choice);
+        }}
+        className={cn(
+          'relative flex h-[38px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left outline-none focus-visible:bg-accent/55 tx-fast cursor-pointer disabled:opacity-60',
+          isPreviewingOtherInChat &&
+            !canSelectContinuationTarget &&
+            'disabled:cursor-default disabled:opacity-100',
+          isPendingModel ? 'bg-primary/10 text-foreground' : 'text-foreground/95',
+        )}
+      >
+        <ModelBrandIcon
+          modelId={choice.value}
+          modelProvider={choice.providerId}
+          size={17}
+        />
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span
+            className={cn(
+              'truncate text-[13px]',
+              selected ? 'font-medium text-foreground' : 'font-normal text-foreground/90',
+            )}
+          >
+            {renderHighlightedLabel(choice.label, query)}
+          </span>
+          {isBusy && selected ? (
+            <Loader2 className="size-3.5 shrink-0 spin-slow text-primary" />
+          ) : selected ? (
+            <Check
+              data-slot="model-choice-check"
+              className="size-3.5 shrink-0 text-primary"
+              strokeWidth={2.4}
+            />
+          ) : isPendingModel ? (
+            <span className="shrink-0 rounded-sm bg-primary/14 px-1 py-0.5 text-[10px] font-medium text-primary">
+              {t('modelConfig.railPendingBadge')}
+            </span>
+          ) : null}
+        </span>
+
+        {/* 右侧精致指标：能力刻度短条 + 上下文微标 */}
+        <span className="flex shrink-0 items-center gap-2">
+          {hasAnyCap ? (
+            <span
+              data-slot="model-cap-bars"
+              aria-hidden="true"
+              className="flex items-center gap-1"
+            >
+              {MODEL_CAP_ORDER.map((key) => (
+                <span
+                  key={key}
+                  className={cn(
+                    'h-1 w-2.5 rounded-full',
+                    caps[key]
+                      ? selected
+                        ? 'bg-primary'
+                        : 'bg-foreground/35'
+                      : 'bg-muted-foreground/20',
+                  )}
+                />
+              ))}
+            </span>
+          ) : null}
+          {contextLabel ? (
+            <span className="min-w-[32px] text-right font-mono text-[11px] text-muted-foreground/80 tabular">
+              {contextLabel}
+            </span>
+          ) : null}
+        </span>
+      </button>
     );
   };
 
@@ -1001,8 +1168,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         if (!nextOpen) {
           setPreviewProviderId(null);
           setQuery('');
-          setShowAllModels(false);
-          setEffortPickerOpen(false);
+          setMoreMenuOpen(false);
           setAccountStripOpen(false);
         } else {
           setActivePane(hasProviderRail && !modelOpt?.choices?.length ? 'providers' : 'models');
@@ -1015,7 +1181,11 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         data-slot="model-config-trigger"
         data-provider-id={provider.providerId}
         data-readonly={isProviderReadOnly ? 'true' : 'false'}
-        aria-label={`智能体与模型配置：${provider.displayName} · ${triggerSummary.model}${triggerSummary.meta ? ` · ${triggerSummary.meta}` : ''}`}
+        aria-label={t('modelConfig.triggerAriaLabel', {
+          provider: provider.displayName,
+          model: triggerSummary.model,
+          metaSuffix: triggerSummary.meta ? ` · ${triggerSummary.meta}` : '',
+        })}
         className={cn(
           'inline-flex h-7 max-w-[240px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border/75 bg-muted/45 px-2.5 text-[12.5px] text-foreground/90 tx-fast cursor-pointer hover:bg-accent/80 disabled:pointer-events-none disabled:opacity-50 sm:max-w-[300px]',
           open && 'border-primary/45 bg-accent/80',
@@ -1032,7 +1202,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
           <span
             data-slot="provider-auth-dot"
             className="size-1.5 shrink-0 rounded-full bg-amber"
-            title="需要完成登录"
+            title={t('modelConfig.needsAuthTitle')}
           />
         ) : null}
         <span
@@ -1041,13 +1211,13 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
             open ? 'text-primary' : 'text-foreground',
           )}
         >
-          {warmingUp && !triggerSummary.hydrated ? '正在获取模型…' : triggerSummary.model}
+          {warmingUp && !triggerSummary.hydrated ? t('modelConfig.loadingModels') : triggerSummary.model}
         </span>
         {warmingUp && !triggerSummary.hydrated ? (
           <Loader2
             data-slot="model-config-warmup-spinner"
             className="size-3 shrink-0 spin-slow text-primary"
-            aria-label="正在获取可用模型"
+            aria-label={t('modelConfig.loadingModelsAriaLabel')}
           />
         ) : triggerSummary.meta ? (
           <span
@@ -1062,7 +1232,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
             data-slot="model-config-fast-icon"
             className="size-3 shrink-0 fill-amber text-amber"
             strokeWidth={1.75}
-            aria-label="极速响应已开启"
+            aria-label={t('modelConfig.fastModeOnAriaLabel')}
           />
         ) : null}
         <ChevronDown
@@ -1096,13 +1266,13 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
           >
             <div
               data-slot="model-config-layout"
-              className="flex min-h-[344px] max-h-[min(480px,calc(100vh-120px))]"
+              className="flex h-[min(420px,calc(100vh-120px))]"
             >
               {/* 1. 左侧竖向智能体图标轨（选中左缘竖条 + 底部设置齿轮） */}
               {hasProviderRail ? (
                 <div
                   data-slot="unified-provider-section"
-                  aria-label="智能体列表"
+                  aria-label={t('modelConfig.providerRailAriaLabel')}
                   onMouseEnter={() => setActivePane('providers')}
                   className="flex w-[50px] shrink-0 flex-col items-center border-r border-border/50 py-2.5"
                 >
@@ -1126,10 +1296,12 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                         data-slot="provider-install-more-action"
                         aria-label={
                           partitioned.unavailable.length > 0
-                            ? `前往设置管理编码助手（还有 ${partitioned.unavailable.length} 款可安装）`
-                            : '前往设置管理编码助手与模型'
+                            ? t('modelConfig.manageMoreAriaLabel', {
+                                count: partitioned.unavailable.length,
+                              })
+                            : t('modelConfig.manageAllAriaLabel')
                         }
-                        title="管理编码助手与模型"
+                        title={t('modelConfig.manageTitle')}
                         onClick={() => {
                           setOpen(false);
                           onOpenSettings();
@@ -1148,7 +1320,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                 {/* 2A. 抬头行：渠道名 · 套餐/状态 | 右侧账号标识 */}
                 <div
                   data-slot="model-config-header"
-                  className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2"
+                  className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3.5 pb-2"
                 >
                   <div className="flex min-w-0 items-center gap-1.5">
                     {!hasProviderRail ? (
@@ -1174,21 +1346,21 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                       </>
                     ) : previewNeedsAuth ? (
                       <StatusMicroBadge tone="amber" appearance="soft">
-                        需登录
+                        {t('modelConfig.railNeedsAuth')}
                       </StatusMicroBadge>
                     ) : null}
                     {warmingUp && !isPreviewingOtherInChat && configOptions.length > 0 ? (
                       <Loader2
                         data-slot="model-config-refreshing-badge"
                         className="size-3 shrink-0 spin-slow text-primary"
-                        aria-label="刷新中"
+                        aria-label={t('modelConfig.refreshingAriaLabel')}
                       />
                     ) : null}
                     {isProviderReadOnly &&
                     inspectedProvider.providerId === provider.providerId &&
                     pendingContinuationTarget ? (
                       <span className="shrink-0 rounded-sm bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
-                        当前
+                        {t('modelConfig.railCurrentBadge')}
                       </span>
                     ) : null}
                   </div>
@@ -1224,7 +1396,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                       appearance="ghost"
                       icon={<Check className="size-2.5" strokeWidth={2.4} />}
                     >
-                      已就绪
+                      {t('modelConfig.readyBadge')}
                     </StatusMicroBadge>
                   ) : null}
                 </div>
@@ -1233,7 +1405,9 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                 {inspectedAccounts.length >= 2 && accountStripOpen ? (
                   <div
                     data-slot="model-config-account-strip"
-                    aria-label={`${inspectedProvider.displayName} 账号切换`}
+                    aria-label={t('modelConfig.accountSwitchAriaLabel', {
+                      provider: inspectedProvider.displayName,
+                    })}
                     className="mx-3 mb-1.5 flex items-center gap-1 overflow-x-auto rounded-lg border border-border/60 bg-muted/35 p-1"
                   >
                     {inspectedAccounts.map((acct) => {
@@ -1293,7 +1467,10 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                   accountId: aid,
                                   accountLabel: acct.label || aid,
                                   modelValue: rawVal,
-                                  modelLabel: curChoice?.label || fallbackModelLabel || '当前模型',
+                                  modelLabel:
+                                    curChoice?.label ||
+                                    fallbackModelLabel ||
+                                    t('input.currentModelFallback'),
                                   ...(curChoice?.providerId || parts.modelProvider
                                     ? { modelProvider: curChoice?.providerId || parts.modelProvider }
                                     : {}),
@@ -1317,7 +1494,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           )}
                         >
                           <span className="max-w-[100px] truncate">
-                            {acct.label || '本机默认账号'}
+                            {acct.label || defaultAccountLabel}
                           </span>
                           {tightestRem !== null ? (
                             <span
@@ -1344,11 +1521,11 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                     role="alert"
                     className="mx-3 mb-1.5 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11.5px] text-destructive"
                   >
-                    <ErrorMessage error={errorText} action="更新配置失败" />
+                    <ErrorMessage error={errorText} action={t('modelConfig.updateFailed')} />
                   </div>
                 ) : null}
 
-                {/* 2B. 模型主列表区（单行极简、舒适留白、超过 5 项折收为「更多模型 N >」） */}
+                {/* 2B. 模型主列表区（固定高度内精炼展示，超过 5 项经「更多模型 N >」打开二级菜单） */}
                 <div
                   data-slot="model-config-list-pane"
                   onMouseEnter={() => setActivePane('models')}
@@ -1383,157 +1560,124 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                   {group.label}
                                 </div>
                               ) : null}
-                              {group.items.map((choice) => {
-                                const selected =
-                                  !isPreviewingOtherInChat &&
-                                  modelOpt.currentValue === choice.value;
-                                const isPendingModel =
-                                  isPreviewingOtherInChat &&
-                                  pendingContinuationTarget?.providerId ===
-                                    inspectedProvider.providerId &&
-                                  (pendingContinuationTarget.modelValue === choice.value ||
-                                    pendingContinuationTarget.modelId === choice.value);
-                                const isBusy =
-                                  !isPreviewingOtherInChat && busyOptionId === modelOpt.id;
-                                const rowDisabled = isPreviewingOtherInChat
-                                  ? !canSelectContinuationTarget
-                                  : isBusy;
-                                const contextLabel = resolveModelContextLabel(choice);
-                                const caps = readModelCaps(choice);
-                                const hasAnyCap = caps.reasoning || caps.vision || caps.attachment;
-                                return (
-                                  <button
-                                    key={choice.value}
-                                    ref={(node) => {
-                                      if (node) {
-                                        rowRefs.current.set(choice.value, node);
-                                      } else {
-                                        rowRefs.current.delete(choice.value);
-                                      }
-                                    }}
-                                    type="button"
-                                    disabled={rowDisabled}
-                                    data-slot="model-choice-row"
-                                    data-selected={selected ? 'true' : 'false'}
-                                    data-continuation-selectable={
-                                      canSelectContinuationTarget ? 'true' : 'false'
-                                    }
-                                    data-pending-target={isPendingModel ? 'true' : 'false'}
-                                    title={buildModelRowTooltip(choice, contextLabel)}
-                                    onMouseEnter={() => setActiveChoiceValue(choice.value)}
-                                    onFocus={() => setActiveChoiceValue(choice.value)}
-                                    onClick={() => handleModelChoiceClick(modelOpt, choice)}
-                                    className={cn(
-                                      'relative flex h-[38px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left tx-fast cursor-pointer disabled:opacity-60',
-                                      isPreviewingOtherInChat &&
-                                        !canSelectContinuationTarget &&
-                                        'disabled:cursor-default disabled:opacity-100',
-                                      isPendingModel
-                                        ? 'bg-primary/10 text-foreground'
-                                        : 'text-foreground/95',
-                                    )}
-                                  >
-                                    <ModelBrandIcon
-                                      modelId={choice.value}
-                                      modelProvider={choice.providerId}
-                                      size={17}
-                                    />
-                                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                                      <span
-                                        className={cn(
-                                          'truncate text-[13px]',
-                                          selected ? 'font-medium text-foreground' : 'font-normal text-foreground/90',
-                                        )}
-                                      >
-                                        {renderHighlightedLabel(choice.label, query)}
-                                      </span>
-                                      {isBusy && selected ? (
-                                        <Loader2 className="size-3.5 shrink-0 spin-slow text-primary" />
-                                      ) : selected ? (
-                                        <Check
-                                          data-slot="model-choice-check"
-                                          className="size-3.5 shrink-0 text-primary"
-                                          strokeWidth={2.4}
-                                        />
-                                      ) : isPendingModel ? (
-                                        <span className="shrink-0 rounded-sm bg-primary/14 px-1 py-0.5 text-[10px] font-medium text-primary">
-                                          待切换
-                                        </span>
-                                      ) : null}
-                                    </span>
-
-                                    {/* 右侧精致指标：能力刻度短条 + 上下文微标 */}
-                                    <span className="flex shrink-0 items-center gap-2">
-                                      {hasAnyCap ? (
-                                        <span
-                                          data-slot="model-cap-bars"
-                                          aria-hidden="true"
-                                          className="flex items-center gap-1"
-                                        >
-                                          {MODEL_CAP_ORDER.map((key) => (
-                                            <span
-                                              key={key}
-                                              className={cn(
-                                                'h-1 w-2.5 rounded-full',
-                                                caps[key]
-                                                  ? selected
-                                                    ? 'bg-primary'
-                                                    : 'bg-foreground/35'
-                                                  : 'bg-muted-foreground/20',
-                                              )}
-                                            />
-                                          ))}
-                                        </span>
-                                      ) : null}
-                                      {contextLabel ? (
-                                        <span className="min-w-[32px] text-right font-mono text-[11px] text-muted-foreground/80 tabular">
-                                          {contextLabel}
-                                        </span>
-                                      ) : null}
-                                    </span>
-                                  </button>
-                                );
-                              })}
+                              {group.items.map((choice) =>
+                                renderModelChoiceRow(modelOpt, choice, false),
+                              )}
                             </React.Fragment>
                           ))}
 
-                          {/* 「更多模型 N >」折叠/展开行 */}
+                          {/* 「更多模型 N >」嵌套二级菜单（不撑开主面板固定高度） */}
                           {hiddenModelCount > 0 ? (
-                            <button
-                              type="button"
-                              data-slot="model-config-more-models-btn"
-                              onClick={() => setShowAllModels(true)}
-                              className="flex h-[36px] w-full items-center justify-between rounded-lg px-2.5 text-[12.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/55 hover:text-foreground"
+                            <Popover.Root
+                              open={moreMenuOpen}
+                              onOpenChange={(nextSubOpen) => {
+                                setMoreMenuOpen(nextSubOpen);
+                                if (!nextSubOpen) {
+                                  submenuHoverPlate.hide();
+                                }
+                              }}
                             >
-                              <span>更多模型</span>
-                              <span className="inline-flex items-center gap-1 font-mono text-[12px] tabular">
-                                <span>{hiddenModelCount}</span>
-                                <ChevronRight className="size-3.5 opacity-70" strokeWidth={1.75} />
-                              </span>
-                            </button>
-                          ) : showAllModels &&
-                            !query.trim() &&
-                            filteredChoices.length > COLLAPSE_MODEL_THRESHOLD ? (
-                            <button
-                              type="button"
-                              data-slot="model-config-more-models-btn"
-                              onClick={() => setShowAllModels(false)}
-                              className="flex h-[32px] w-full items-center justify-between rounded-lg px-2.5 text-[11.5px] text-muted-foreground/80 tx-fast cursor-pointer hover:bg-accent/45 hover:text-foreground"
-                            >
-                              <span>收起更多模型</span>
-                              <ChevronLeft className="size-3 opacity-70" strokeWidth={1.75} />
-                            </button>
+                              <Popover.Trigger
+                                type="button"
+                                data-slot="model-config-more-models-btn"
+                                data-open={moreMenuOpen ? 'true' : 'false'}
+                                openOnHover
+                                delay={120}
+                                closeDelay={180}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'ArrowRight') {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    setMoreMenuOpen(true);
+                                  }
+                                }}
+                                className={cn(
+                                  'relative flex h-[38px] w-full items-center justify-between rounded-lg px-2.5 text-[12.5px] outline-none focus-visible:bg-accent/65 tx-fast cursor-pointer',
+                                  moreMenuOpen
+                                    ? 'bg-accent/70 text-foreground'
+                                    : 'text-muted-foreground hover:bg-accent/55 hover:text-foreground',
+                                )}
+                              >
+                                <span>{t('modelConfig.moreModels')}</span>
+                                <span className="inline-flex items-center gap-1 font-mono text-[12px] tabular">
+                                  <span>{hiddenModelCount}</span>
+                                  <ChevronRight
+                                    className={cn(
+                                      'size-3.5 transition-transform duration-150 ease-out',
+                                      moreMenuOpen ? 'translate-x-0.5 text-foreground/85' : 'opacity-70',
+                                    )}
+                                    strokeWidth={1.75}
+                                  />
+                                </span>
+                              </Popover.Trigger>
+
+                              <Popover.Portal>
+                                <Popover.Positioner
+                                  side="right"
+                                  align="center"
+                                  sideOffset={14}
+                                  collisionPadding={12}
+                                  className="z-[var(--z-popover)] outline-none"
+                                >
+                                  <Popover.Popup
+                                    data-slot="model-config-more-submenu"
+                                    onKeyDown={(event) => {
+                                      if (event.key === 'ArrowLeft') {
+                                        event.preventDefault();
+                                        event.stopPropagation();
+                                        setMoreMenuOpen(false);
+                                      }
+                                    }}
+                                    className="composer-baseui-popup popover-glass flex max-h-[min(360px,calc(100vh-140px))] w-[min(324px,calc(100vw-24px))] flex-col overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12.5px] text-popover-foreground outline-none select-none"
+                                  >
+                                    <div className="shrink-0 px-2.5 pt-1 pb-1 text-[11px] font-medium text-muted-foreground/80">
+                                      {t('modelConfig.moreModels')}
+                                    </div>
+                                    <div
+                                      ref={submenuHoverPlate.containerRef}
+                                      onMouseLeave={submenuHoverPlate.hide}
+                                      className="relative min-h-0 flex-1 overflow-y-auto"
+                                    >
+                                      <div
+                                        ref={submenuHoverPlate.plateRef}
+                                        aria-hidden="true"
+                                        className="pointer-events-none absolute top-0 left-0 z-0 rounded-lg bg-accent/55 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
+                                      />
+                                      <div className="relative z-[1] space-y-0.5">
+                                        {overflowGroupedChoices.map((group, groupIdx) => (
+                                          <React.Fragment key={group.key || '__submenu_default__'}>
+                                            {group.label ? (
+                                              <div
+                                                className={cn(
+                                                  'px-2.5 pb-0.5 text-[10.5px] font-medium tracking-[0.06em] text-muted-foreground/80 uppercase',
+                                                  groupIdx === 0 ? 'pt-0.5' : 'pt-2',
+                                                )}
+                                              >
+                                                {group.label}
+                                              </div>
+                                            ) : null}
+                                            {group.items.map((choice) =>
+                                              renderModelChoiceRow(modelOpt, choice, true),
+                                            )}
+                                          </React.Fragment>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  </Popover.Popup>
+                                </Popover.Positioner>
+                              </Popover.Portal>
+                            </Popover.Root>
                           ) : null}
                         </div>
                       ) : (
                         <div className="flex flex-col items-center gap-2 px-3 py-8 text-center text-[12px] text-muted-foreground">
-                          <span>没有模型匹配「{query.trim()}」</span>
+                          <span>{t('modelConfig.noMatchingModels', { query: query.trim() })}</span>
                           <button
                             type="button"
                             onClick={() => setQuery('')}
                             className="rounded-md bg-muted/60 px-2.5 py-1 text-[11.5px] text-foreground/85 tx-fast cursor-pointer hover:bg-accent"
                           >
-                            清除搜索
+                            {t('modelConfig.clearSearch')}
                           </button>
                         </div>
                       )}
@@ -1545,14 +1689,18 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                       className="flex flex-1 items-center justify-center gap-1.5 px-3 py-6 text-center text-[12px] text-muted-foreground"
                     >
                       {previewNeedsAuth ? (
-                        <span>登录后查看模型</span>
+                        <span>{t('modelConfig.loginToViewModels')}</span>
                       ) : previewLoading ? (
                         <>
                           <Loader2
                             className="size-3.5 shrink-0 spin-slow text-primary"
                             aria-hidden="true"
                           />
-                          <span>正在获取 {inspectedProvider.displayName} 的模型…</span>
+                          <span>
+                            {t('modelConfig.loadingProviderModels', {
+                              provider: inspectedProvider.displayName,
+                            })}
+                          </span>
                         </>
                       ) : previewFailed || connected ? (
                         <button
@@ -1561,10 +1709,10 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           onClick={handleRetryPreviewCatalog}
                           className="rounded-md px-2.5 py-1 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                         >
-                          暂时无法获取模型 · 重试
+                          {t('modelConfig.retryPreviewModels')}
                         </button>
                       ) : (
-                        <span>暂时无法获取模型 · 重试</span>
+                        <span>{t('modelConfig.retryPreviewModels')}</span>
                       )}
                     </div>
                   ) : needsAuth && configOptions.length === 0 ? (
@@ -1579,10 +1727,10 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                         />
                         <div className="min-w-0 space-y-0.5">
                           <div className="text-[12px] font-medium text-foreground">
-                            需要完成账号登录
+                            {t('modelConfig.needsAuthHeading')}
                           </div>
                           <p className="text-[11px] leading-relaxed text-muted-foreground">
-                            已选中 {provider.displayName}，发送首条消息时将自动引导登录并载入模型。
+                            {t('modelConfig.needsAuthBody', { provider: provider.displayName })}
                           </p>
                         </div>
                       </div>
@@ -1600,7 +1748,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                             />
                           }
                         >
-                          前往设置查看配置
+                          {t('modelConfig.openSettingsToConfigure')}
                         </PopoverActionRow>
                       ) : null}
                     </div>
@@ -1613,7 +1761,9 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                         className="size-3.5 shrink-0 spin-slow text-primary"
                         strokeWidth={1.75}
                       />
-                      <span>正在从 {provider.displayName} 获取可用模型…</span>
+                      <span>
+                        {t('modelConfig.warmingUpModels', { provider: provider.displayName })}
+                      </span>
                     </div>
                   ) : configOptions.length === 0 ? (
                     <div
@@ -1627,10 +1777,12 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                         />
                         <div className="min-w-0 space-y-0.5">
                           <div className="text-[12px] font-medium text-foreground">
-                            {provider.displayName} · 默认模型
+                            {t('modelConfig.defaultModelHeading', {
+                              provider: provider.displayName,
+                            })}
                           </div>
                           <p className="text-[11px] leading-relaxed text-muted-foreground">
-                            发送首条消息连接后，即可切换具体模型与思考深度。
+                            {t('modelConfig.defaultModelBody')}
                           </p>
                         </div>
                       </div>
@@ -1649,18 +1801,23 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                     >
                       <p className="text-[11px] leading-relaxed text-muted-foreground">
                         {canSelectContinuationTarget
-                          ? `点选上方模型即可切换至「${inspectedProvider.displayName}」继续当前对话。`
-                          : `当前对话已绑定「${provider.displayName}」，如需改用「${inspectedProvider.displayName}」可新建对话。`}
+                          ? t('modelConfig.continuationHint', {
+                              provider: inspectedProvider.displayName,
+                            })
+                          : t('modelConfig.readonlyHint', {
+                              current: provider.displayName,
+                              target: inspectedProvider.displayName,
+                            })}
                       </p>
                       <div data-slot="provider-capability-matrix" className="flex flex-wrap gap-1">
                         {CAPABILITY_BADGES.filter(({ key }) =>
                           Boolean(inspectedProvider.capabilities[key]),
-                        ).map(({ key, label }) => (
+                        ).map(({ key, labelKey }) => (
                           <span
                             key={key}
                             className="rounded-sm bg-background/70 px-1.5 py-0.5 text-[10px] text-muted-foreground"
                           >
-                            {label}
+                            {t(labelKey)}
                           </span>
                         ))}
                       </div>
@@ -1674,18 +1831,20 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           className="bg-primary/10 text-primary hover:bg-primary/16 hover:text-primary"
                           trailing={<ArrowRight className="size-3.5" strokeWidth={1.75} />}
                         >
-                          换用 {inspectedProvider.displayName} 新建对话
+                          {t('modelConfig.forkWithProvider', {
+                            provider: inspectedProvider.displayName,
+                          })}
                         </PopoverActionRow>
                       ) : null}
                     </div>
                   ) : null}
                 </div>
 
-                {/* 2C. 底部思考深度 & 极速/自定义控制区（极细上分隔线，复刻参考图 💡 思考深度 | < High） */}
+                {/* 2C. 底部思考深度 & 极速/自定义控制区（思考深度常驻展开、全宽分段按钮组不可折叠） */}
                 {hasBottomControls ? (
                   <div
                     data-slot="model-config-section-effort-speed"
-                    className="space-y-2 border-t border-border/50 px-4 py-2.5"
+                    className="shrink-0 space-y-2.5 border-t border-border/50 px-4 py-3"
                   >
                     {effortOpt && effortOpt.choices && effortOpt.choices.length > 0 ? (
                       <div className="space-y-2">
@@ -1696,65 +1855,47 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                               strokeWidth={1.65}
                               aria-hidden="true"
                             />
-                            <span>思考深度</span>
+                            <span>{t('modelConfig.effortLabel')}</span>
                           </span>
-                          <button
-                            type="button"
-                            data-slot="effort-cycle-trigger"
-                            aria-expanded={effortPickerOpen}
-                            aria-label={`思考深度：${currentEffortDisplayLabel}`}
-                            disabled={busyOptionId === effortOpt.id}
-                            onClick={() => setEffortPickerOpen((prev) => !prev)}
-                            className={cn(
-                              'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2.5 text-[12px] font-medium tx-fast cursor-pointer disabled:opacity-55',
-                              effortPickerOpen
-                                ? 'bg-primary/14 text-primary'
-                                : 'bg-muted/75 text-foreground/90 hover:bg-accent',
-                            )}
-                          >
-                            <ChevronLeft
-                              className={cn(
-                                'size-3 shrink-0 opacity-70 transition-transform duration-150 ease-out',
-                                effortPickerOpen && '-rotate-90',
-                              )}
-                              strokeWidth={1.8}
-                              aria-hidden="true"
+                          {busyOptionId === effortOpt.id ? (
+                            <Loader2
+                              className="size-3.5 shrink-0 spin-slow text-primary"
+                              aria-label={t('modelConfig.effortUpdatingAriaLabel')}
                             />
-                            <span>{currentEffortDisplayLabel}</span>
-                          </button>
+                          ) : null}
                         </div>
 
-                        {effortPickerOpen ? (
-                          <div data-slot="effort-choices-panel" className="flex flex-wrap gap-1">
-                            {effortOpt.choices.map((choice) => {
-                              const isActiveEffort = effortOpt.currentValue === choice.value;
-                              const displayEffort = formatEffortDisplay(choice, effortOpt.choices!);
-                              return (
-                                <button
-                                  key={choice.value}
-                                  type="button"
-                                  role="radio"
-                                  aria-checked={isActiveEffort}
-                                  data-slot="effort-choice-btn"
-                                  data-selected={isActiveEffort ? 'true' : 'false'}
-                                  disabled={busyOptionId === effortOpt.id}
-                                  onClick={() => {
-                                    setEffortPickerOpen(false);
-                                    void commitPartialPatch(effortOpt, choice.value);
-                                  }}
-                                  className={cn(
-                                    'inline-flex h-6 shrink-0 items-center rounded-md px-2 text-[11.5px] font-medium tx-fast cursor-pointer disabled:opacity-55',
-                                    isActiveEffort
-                                      ? 'bg-primary text-primary-foreground'
-                                      : 'bg-muted/60 text-muted-foreground hover:bg-accent hover:text-foreground',
-                                  )}
-                                >
-                                  {displayEffort}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ) : null}
+                        <SegmentedControl
+                          role="radiogroup"
+                          ariaLabel={t('modelConfig.effortLabel')}
+                          tone="default"
+                          size="md"
+                          dataSlot="effort-choices-panel"
+                          value={effortOpt.currentValue}
+                          disabled={busyOptionId === effortOpt.id}
+                          onChange={(next) => void commitPartialPatch(effortOpt, next)}
+                          className={cn(
+                            'flex w-full items-center rounded-lg bg-muted/65 p-0.5',
+                            isDenseEffort ? 'flex-wrap gap-0.5' : 'flex-nowrap',
+                          )}
+                          itemClassName={cn(
+                            'rounded-md font-medium',
+                            isDenseEffort
+                              ? 'h-8 flex-auto px-2.5 text-[12px]'
+                              : 'h-9 flex-1 px-2 text-[12.5px]',
+                          )}
+                          activeIndicatorClassName="rounded-md bg-primary dark:bg-primary shadow-2xs ring-0"
+                          activeTextClassName="font-medium text-primary-foreground"
+                          options={effortOpt.choices.map((choice) => ({
+                            value: choice.value,
+                            label: formatEffortDisplay(choice, effortOpt.choices!),
+                            dataSlot: 'effort-choice-btn',
+                            dataAttributes: {
+                              'data-selected':
+                                effortOpt.currentValue === choice.value ? 'true' : 'false',
+                            },
+                          }))}
+                        />
                       </div>
                     ) : null}
 
@@ -1779,15 +1920,17 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                     strokeWidth={1.65}
                                     aria-hidden="true"
                                   />
-                                  <span>极速响应</span>
+                                  <span>{t('modelConfig.fastResponseLabel')}</span>
                                 </span>
                                 <button
                                   type="button"
                                   role="switch"
                                   aria-checked={isFastActive}
-                                  aria-label="极速响应"
+                                  aria-label={t('modelConfig.fastResponseLabel')}
                                   title={
-                                    isFastActive ? '极速响应已开启（点击切回标准）' : '开启极速响应'
+                                    isFastActive
+                                      ? t('modelConfig.fastResponseActiveTitle')
+                                      : t('modelConfig.fastResponseInactiveTitle')
                                   }
                                   disabled={busyOptionId === speedOpt.id}
                                   data-slot="speed-choice-btn"
@@ -1830,13 +1973,13 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                   strokeWidth={1.65}
                                   aria-hidden="true"
                                 />
-                                <span>响应速度</span>
+                                <span>{t('modelConfig.speedLabel')}</span>
                               </span>
                               <SegmentedControl
                                 role="radiogroup"
                                 tone="surface"
                                 size="xs"
-                                ariaLabel="响应速度"
+                                ariaLabel={t('modelConfig.speedLabel')}
                                 value={speedOpt.currentValue}
                                 disabled={busyOptionId === speedOpt.id}
                                 onChange={(next) => void commitPartialPatch(speedOpt, next)}
@@ -1939,15 +2082,19 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                         setQuery(e.target.value);
                       }}
                       onFocus={() => setActivePane('models')}
-                      placeholder={activeChoice?.label || triggerSummary.model || '搜索模型…'}
-                      aria-label="搜索模型"
+                      placeholder={
+                        activeChoice?.label ||
+                        triggerSummary.model ||
+                        t('modelConfig.searchPlaceholder')
+                      }
+                      aria-label={t('modelConfig.searchAriaLabel')}
                       data-slot="model-config-search-input"
                       className="w-full min-w-0 bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground/75 outline-none select-text"
                     />
                     {query ? (
                       <button
                         type="button"
-                        aria-label="清空模型搜索"
+                        aria-label={t('modelConfig.clearSearchAriaLabel')}
                         onClick={() => {
                           setQuery('');
                           searchInputRef.current?.focus();

@@ -19,7 +19,14 @@ import {
   FolderPlus,
   GitBranch,
 } from 'lucide-react';
-import type { ProjectMount__Output, WorktreeInfo__Output } from '@shared/types/index';
+import {
+  ERROR_REASONS,
+  extractStructuredErrorInfo,
+  type ProjectMount__Output,
+  type WorktreeInfo__Output,
+} from '@shared/types/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import {
   renderAnchoredPortal,
@@ -56,14 +63,23 @@ export interface ProjectMountCapsuleProps {
 }
 
 /**
+ * 判断错误是否为工作区脏工作树阻断（`WORKTREE_DIRTY`，可由用户勾选强制切换覆盖）。
+ */
+export function isWorktreeDirtyError(error: unknown): boolean {
+  return extractStructuredErrorInfo(error)?.reason === ERROR_REASONS.WORKTREE_DIRTY;
+}
+
+/**
  * 判断错误是否为活跃 Turn 写锁冲突（`FAILED_PRECONDITION`）。
  */
 export function isActiveTurnWriteLockError(error: unknown): boolean {
+  const reason = extractStructuredErrorInfo(error)?.reason;
+  if (reason === ERROR_REASONS.SESSION_RUNNING) return true;
   const message = error instanceof Error ? error.message : String(error ?? '');
   return (
     /FAILED_PRECONDITION/i.test(message) ||
     /active\s*turn/i.test(message) ||
-    /写锁|正在写入|运行中/.test(message)
+    /\u5199\u9501|\u6b63\u5728\u5199\u5165|\u8fd0\u884c\u4e2d/.test(message)
   );
 }
 
@@ -95,6 +111,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
   align = 'start',
   className,
 }) => {
+  const { t } = useAppTranslation('projects');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const session = useSessionStore((s) => s.view.session);
@@ -253,19 +270,19 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
           projectId: session.projectId,
           mountId: existingMount.mountId,
         });
-        pushToast(`已取消关联「${existingMount.mountAlias}」`);
+        pushToast(t('capsule.unlinkedToast', { name: existingMount.mountAlias }));
       } else {
         const res = await attachMount({
           projectId: session.projectId,
           repoId,
         });
-        pushToast(`已关联项目「${res.mount?.mountAlias || '项目'}」`);
+        pushToast(t('capsule.linkedToast', { name: res.mount?.mountAlias || t('common.projectFallback') }));
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (existingMount && isActiveTurnWriteLockError(err)) {
         setForceConflict({
-          message: `当前对话正在修改文件，暂无法直接取消关联「${existingMount.mountAlias}」。可等待本轮完成，或强制取消。`,
+          message: t('capsule.detachWriteLockConflict', { name: existingMount.mountAlias }),
           action: {
             kind: 'detach',
             projectId: session.projectId,
@@ -319,7 +336,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
       for (const m of mounts) {
         await detachMount({ projectId: session.projectId, mountId: m.mountId });
       }
-      pushToast('已取消全部关联项目');
+      pushToast(t('capsule.clearedAllToast'));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorText(msg);
@@ -346,13 +363,16 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
         force: opts.force,
       });
       const branchLabel =
-        res.mount?.activeWorktreeBranch || (opts.resetToOrigin ? '主目录' : '独立工作目录');
-      pushToast(`已将「${mount.mountAlias}」切换至 ${branchLabel}`);
+        res.mount?.activeWorktreeBranch || (opts.resetToOrigin ? t('common.mainDir') : t('common.worktree'));
+      pushToast(t('capsule.switchedBranchToast', { name: mount.mountAlias, branch: branchLabel }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!opts.force && isActiveTurnWriteLockError(err)) {
+      const presented = presentError(err);
+      const dirtyWorktree = presented.reason === ERROR_REASONS.WORKTREE_DIRTY;
+      if (!opts.force && (dirtyWorktree || isActiveTurnWriteLockError(err))) {
         setForceConflict({
-          message: `当前对话正在修改文件，切换「${mount.mountAlias}」目录可能造成改动跨分支。建议等待本轮结束，或点击强制切换。`,
+          message: dirtyWorktree
+            ? presented.message
+            : t('capsule.switchWriteLockConflict', { name: mount.mountAlias }),
           action: {
             kind: 'switch_worktree',
             projectId: session.projectId,
@@ -364,7 +384,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
           },
         });
       } else {
-        setErrorText(msg);
+        setErrorText(presented.message);
       }
     } finally {
       setBusyKey(null);
@@ -404,7 +424,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
         worktreeBranch: targetBranch || undefined,
       });
       createdWorktreePath = '';
-      pushToast(`已并列挂载「${res.mount?.mountAlias || targetBranch || '独立工作目录'}」`);
+      pushToast(t('capsule.attachedParallelToast', { name: res.mount?.mountAlias || targetBranch || t('common.worktree') }));
     } catch (err) {
       if (createdWorktreePath && originRoot) {
         void getVerdorClient()
@@ -433,7 +453,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
           mountId: action.mountId,
           force: true,
         });
-        pushToast(`已强制取消关联「${action.alias}」`);
+        pushToast(t('capsule.forceUnlinkedToast', { name: action.alias }));
       } catch (err) {
         setErrorText(err instanceof Error ? err.message : String(err));
       } finally {
@@ -458,11 +478,11 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
       if (mounts.length === 0) {
         return {
           empty: true,
-          label: '添加项目',
+          label: t('library.addProject'),
           branch: '',
           extraCount: 0,
           hasMissing: false,
-          title: '为当前对话关联项目文件夹',
+          title: t('capsule.sessionEmptyTitle'),
         };
       }
       const primary = activeMount ?? mounts[0];
@@ -482,11 +502,11 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     if (draftSelectedRepos.length === 0) {
       return {
         empty: true,
-        label: '添加项目',
+        label: t('library.addProject'),
         branch: '',
         extraCount: 0,
         hasMissing: false,
-        title: '未关联项目，可随时添加项目文件夹',
+        title: t('capsule.draftEmptyTitle'),
       };
     }
     return {
@@ -497,7 +517,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
       hasMissing: false,
       title: draftSelectedRepos.map((r) => `${r.displayName}: ${r.originRootPath}`).join('\n'),
     };
-  }, [activeMount, draftSelectedRepos, isSessionMode, missingMounts.length, mounts]);
+  }, [activeMount, draftSelectedRepos, isSessionMode, missingMounts.length, mounts, t]);
 
   if (unsupported) {
     return null;
@@ -533,7 +553,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
           <FolderGit2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
         )}
 
-        <span className="truncate font-mono text-[12px]">{capsuleDisplay.label}</span>
+        <span className="min-w-0 truncate font-mono text-[12px]">{capsuleDisplay.label}</span>
 
         {capsuleDisplay.branch ? (
           <span className="inline-flex max-w-[96px] items-center gap-0.5 truncate rounded bg-muted px-1 py-0.5 font-mono text-[10.5px] text-muted-foreground">
@@ -562,7 +582,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
             <div
               ref={popupRef}
               role="dialog"
-              aria-label="关联项目文件夹"
+              aria-label={t('capsule.popoverAria')}
               data-slot="project-mount-popover"
               style={portalStyle}
               className={cn(

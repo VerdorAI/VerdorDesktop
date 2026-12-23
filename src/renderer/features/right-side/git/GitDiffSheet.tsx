@@ -15,6 +15,7 @@ import {
 import { LocalFileActionsMenuButton } from '@/components/ui/local-file-actions-menu';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { DiffFlipCounter } from '@/features/chat-timeline/DiffFlipCounter';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { resolvePhysicalLocalPath } from '@/lib/localFileActions';
 import { useUiStore } from '@/stores/ui.store';
 import {
@@ -119,6 +120,7 @@ function matchingLine(section: HTMLElement | undefined, line: number, side?: Sel
 }
 
 export function GitDiffSheet(props: GitDiffSheetProps) {
+  const { t } = useAppTranslation('rightSide');
   const { root, files, active, activeViewing = true, comments, moveTo, onActive, onNavigate, onComment, onClose, onStage, writable, pendingReview } = props;
   const { contentReady: expandContentReady } = useSheetExpandPhaseContext();
   // 从其他界面跳转、或大屏内嵌直显/缓存已展开态进入大 Diff 时，先让出首帧绘制轻量骨架，再经 rAF + startTransition 异步挂载 Diff 正文。
@@ -459,27 +461,29 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
   return (
     <div ref={sheet} data-slot="right-git-sheet" className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
       <div className="flex h-10 shrink-0 items-center justify-end gap-1.5 border-b border-border px-2 text-xs">
-        <button type="button" className={iconButton} disabled={index <= 0} aria-label="上一个文件"
+        <button type="button" className={iconButton} disabled={index <= 0} aria-label={t('git.diffSheet.prevFileAria')}
           onClick={() => onNavigate(files[index - 1])}><ChevronLeft className="size-3.5" /></button>
         <span className="font-mono tabular">{files.length ? Math.max(0, index) + 1 : 0}/{files.length}</span>
-        <button type="button" className={iconButton} disabled={index >= files.length - 1} aria-label="下一个文件"
+        <button type="button" className={iconButton} disabled={index >= files.length - 1} aria-label={t('git.diffSheet.nextFileAria')}
           onClick={() => onNavigate(files[index + 1])}><ChevronRight className="size-3.5" /></button>
         {(['unified', 'split'] as const).map((option) => (
           <button key={option} type="button" aria-pressed={mode === option}
             className={cn(iconButton, mode === option && 'bg-accent text-foreground font-medium')}
-            onClick={() => useWorkspaceStore.getState().setDiffViewMode(option)}>{option === 'unified' ? '行内对比' : '双栏对比'}</button>
+            onClick={() => useWorkspaceStore.getState().setDiffViewMode(option)}>
+            {option === 'unified' ? t('git.diffSheet.inlineDiff') : t('git.diffSheet.splitDiff')}
+          </button>
         ))}
         <button type="button" className={iconButton}
           onClick={() => setCollapsed(allFolded ? new Set() : new Set(files.map(gitFileId)))}>
-          {allFolded ? '全部展开' : '全部折叠'}
+          {allFolded ? t('git.diffSheet.expandAll') : t('git.diffSheet.collapseAll')}
         </button>
         <button
           type="button"
           data-slot="git-diff-find-btn"
           aria-pressed={findController.open}
           disabled={!activeFile}
-          title="在当前文件 Diff 中查找 (⌘/Ctrl+F)"
-          aria-label="在当前文件 Diff 中查找"
+          title={t('git.diffSheet.findInDiffTitle')}
+          aria-label={t('git.diffSheet.findInDiffAria')}
           className={cn(iconButton, findController.open && 'bg-accent text-primary')}
           onClick={findController.toggleFind}
         >
@@ -494,9 +498,9 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
             fallback?.querySelector('[data-slot="diff-code-line"][data-line]');
           const line = Number(first?.getAttribute('data-line')) || 1;
           setSelection({ file: activeFile, range: { start: line, end: line } });
-        }}>评论</button>
+        }}>{t('git.diffSheet.comment')}</button>
         {onClose ? (
-          <button type="button" className={iconButton} title="收起详情" aria-label="收起详情"
+          <button type="button" className={iconButton} title={t('shell.collapseDetail')} aria-label={t('shell.collapseDetail')}
             onClick={onClose}><ChevronsRight className="size-4" /></button>
         ) : null}
       </div>
@@ -505,10 +509,10 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
         <div ref={scroll} tabIndex={-1} onScroll={handleScroll}
           onWheel={() => { ignoreScrollUntil.current = 0; }} onTouchMove={() => { ignoreScrollUntil.current = 0; }} className={cn('min-h-0 flex-1 overflow-auto outline-none select-text', comments.length && 'pb-14')}>
         {!contentReady ? (
-          <SheetContentLoading variant="diff" label="正在读取差异…" />
+          <SheetContentLoading variant="diff" label={t('loading.diff')} />
         ) : (
           <>
-            {!files.length && <p className="p-4 text-sm text-muted-foreground">当前筛选没有可审阅的改动</p>}
+            {!files.length && <p className="p-4 text-sm text-muted-foreground">{t('git.diffSheet.noChangesToReview')}</p>}
             {files.map((file, fileIndex) => {
               const id = gitFileId(file);
               const mountedInWindow = isIndexInDiffWindow(fileIndex, renderWindow);
@@ -584,6 +588,7 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
   readonly selectedLines?: SelectedLineRange | null;
   readonly pointerRef: React.RefObject<{ x: number; y: number } | undefined>;
 }) {
+  const { t } = useAppTranslation(['rightSide', 'common']);
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = React.useState(0);
   const [error, setError] = React.useState<string | null>(null);
@@ -686,7 +691,7 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
   return (
     <div ref={bodyRef}>
       {error !== null ? <FileLoadError operation="diff" message={error} onRetry={() => setAttempt((n) => n + 1)} />
-        : diff?.isBinary ? <p className="m-2 rounded bg-muted/50 p-3 text-xs">不支持的文件属性 · 二进制文件</p>
+        : diff?.isBinary ? <p className="m-2 rounded bg-muted/50 p-3 text-xs">{t('files.preview.binaryUnsupported')}</p>
         : diff || conflictText ? (
           <>
             <DiffViewer filePath={file.path} diff={diff?.unifiedDiff} mode={mode} hideHeader
@@ -694,21 +699,26 @@ const GitDiffSectionBody = React.memo(function GitDiffSectionBody({
               lineAnnotations={annotations} annotationCSS={annotationCSS}
               onLineSelectionEnd={handleLineSelectionEnd}
               onMergeConflictAction={({ resolution, conflict: region }) => {
-                const labels = { current: '采用当前变更', incoming: '采用传入变更', both: '保留双方变更' };
+                const labels = {
+                  current: t('common:diff.acceptCurrent'),
+                  incoming: t('common:diff.acceptIncoming'),
+                  both: t('common:diff.acceptBoth'),
+                };
                 // 当前 RPC 只能读取冲突文件。将区间和处理意图加入可发送的审阅队列。
                 useWorkspaceStore.getState().addPendingReviewComment({
                   workspaceRoot: root, filePath: file.path, staged, startLine: region.startLineNumber,
-                  endLine: region.endLineNumber, isConflict: true, comment: `请解决这段合并冲突，${labels[resolution]}。`,
+                  endLine: region.endLineNumber, isConflict: true,
+                  comment: t('git.diffSheet.conflictCommentPrompt', { resolution: labels[resolution] }),
                 });
               }}
               renderAnnotation={({ metadata }) => {
                 const item = metadata as PendingReviewComment;
                 return <GitInlineCommentCard key={item.id} item={item} onJump={onComment} />;
               }} />
-            {diff?.source === 'session_fallback' && <p className="px-3 pb-2 text-xs text-muted-foreground">会话补丁 · 升级 Daemon 可读取工作区完整差异</p>}
-            {diff?.truncated && <p className="px-3 pb-2 text-xs text-muted-foreground">差异已截断</p>}
+            {diff?.source === 'session_fallback' && <p className="px-3 pb-2 text-xs text-muted-foreground">{t('git.diffSheet.sessionFallbackNotice')}</p>}
+            {diff?.truncated && <p className="px-3 pb-2 text-xs text-muted-foreground">{t('files.preview.diffTruncated')}</p>}
           </>
-        ) : <p className="min-h-16 p-3 text-xs text-muted-foreground">正在读取差异…</p>}
+        ) : <p className="min-h-16 p-3 text-xs text-muted-foreground">{t('loading.diff')}</p>}
     </div>
   );
 });
@@ -720,6 +730,7 @@ const GitInlineCommentCard = React.memo(function GitInlineCommentCard({
   readonly item: PendingReviewComment;
   readonly onJump: (comment: PendingReviewComment) => void;
 }) {
+  const { t } = useAppTranslation(['rightSide', 'common']);
   const [editing, setEditing] = React.useState(false);
 
   return (
@@ -743,30 +754,30 @@ const GitInlineCommentCard = React.memo(function GitInlineCommentCard({
             className="inline-flex min-w-0 items-center gap-1.5 text-left cursor-pointer"
             onClick={() => onJump(item)}
           >
-            <span className="text-[11.5px] font-semibold text-foreground">审阅批注</span>
+            <span className="text-[11.5px] font-semibold text-foreground">{t('files.reviewDraft.cardTitle')}</span>
             <StatusMicroBadge tone="lapis" className="font-mono tabular">
               L{item.startLine}–L{item.endLine}
             </StatusMicroBadge>
-            <StatusMicroBadge tone="primary">待发送</StatusMicroBadge>
+            <StatusMicroBadge tone="primary">{t('files.reviewDraft.pendingBadge')}</StatusMicroBadge>
           </button>
           {!editing ? (
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 data-slot="review-comment-edit-btn"
-                aria-label="编辑批注"
+                aria-label={t('files.reviewDraft.editAria')}
                 className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                 onClick={() => setEditing(true)}
               >
-                编辑
+                {t('common:actions.edit')}
               </button>
               <button
                 type="button"
-                aria-label="删除批注"
+                aria-label={t('files.reviewDraft.deleteAria')}
                 className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
                 onClick={() => useWorkspaceStore.getState().removePendingReviewComment(item.id)}
               >
-                移除
+                {t('common:actions.remove')}
               </button>
             </div>
           ) : null}
@@ -787,7 +798,7 @@ const GitInlineCommentCard = React.memo(function GitInlineCommentCard({
           />
         ) : (
           <p
-            title="点击编辑批注"
+            title={t('files.reviewDraft.clickToEditTitle')}
             onClick={() => {
               if (shouldEnterInlineEditOnBodyClick()) {
                 setEditing(true);
@@ -825,6 +836,7 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, root, file, mode
   onSelect: (value: ReviewSelection | null) => void;
   selectedLines?: SelectedLineRange | null;
 }) {
+  const { t } = useAppTranslation('rightSide');
   const section = React.useRef<HTMLElement>(null);
   const pointer = React.useRef<{ x: number; y: number } | undefined>(undefined);
   const conflict = isGitConflict(file.status);
@@ -884,10 +896,10 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, root, file, mode
         </button>
         <span className={cn('rounded bg-muted px-1 font-mono text-[length:var(--code-font-size)]', conflict && 'text-amber')}>{gitStatusLetter(file.status)}</span>
         <GitSectionHeaderDiffStat root={root} file={file} onOpenDiff={handleOpenDiff} />
-        {comments.length > 0 && <button type="button" className="rounded bg-review/15 px-1.5 text-review" title="跳到文件批注"
+        {comments.length > 0 && <button type="button" className="rounded bg-review/15 px-1.5 text-review" title={t('git.pane.jumpToFileComment')}
           onClick={() => onComment(comments[0])}>{comments.length}</button>}
-        {conflict && writable ? <button type="button" className={iconButton} onClick={() => onStageFile(file)}>标记已解决</button>
-          : <button type="button" data-slot="git-diff-comment-trigger" className={iconButton} title="评论" aria-label="评论"
+        {conflict && writable ? <button type="button" className={iconButton} onClick={() => onStageFile(file)}>{t('git.diffSheet.markResolved')}</button>
+          : <button type="button" data-slot="git-diff-comment-trigger" className={iconButton} title={t('git.diffSheet.comment')} aria-label={t('git.diffSheet.comment')}
             onClick={() => { if (collapsed) onToggleSection(id); onSelect({ file, range: { start: 1, end: 1 } }); }}>
             <MessageSquarePlus className="size-3.5" />
           </button>}
@@ -940,6 +952,7 @@ function ReviewDraft({ selection, sheet, scroll, findSection, reserve, onClose, 
   onClose: () => void;
   onSubmit: (text: string) => void;
 }) {
+  const { t } = useAppTranslation('rightSide');
   const card = React.useRef<HTMLFormElement>(null);
   const [position, setPosition] = React.useState({ left: 8, top: 42, width: 300 });
   const [text, setText] = React.useState('');
@@ -988,11 +1001,11 @@ function ReviewDraft({ selection, sheet, scroll, findSection, reserve, onClose, 
       }}>
       <div className="mb-1 flex items-center justify-between gap-2 text-review">
         <label className="truncate font-mono text-[length:var(--code-font-size)]" htmlFor="git-review-comment">{getFileBasename(file.path)} · L{start}–L{end}</label>
-        <button className={iconButton} type="button" aria-label="关闭评论" onClick={onClose}>×</button>
+        <button className={iconButton} type="button" aria-label={t('files.reviewDraft.closeCommentAria')} onClick={onClose}>×</button>
       </div>
       <textarea id="git-review-comment" autoFocus value={text} rows={3} onChange={(event) => setText(event.target.value)}
-        placeholder="写下审阅意见…" className="w-full resize-none rounded-md border border-border bg-background p-2 outline-none select-text focus:border-review" />
-      <button type="submit" disabled={!text.trim()} className="mt-1.5 rounded-md bg-primary px-2.5 py-1 text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:opacity-40">加入待发批注</button>
+        placeholder={t('git.diffSheet.commentPlaceholder')} className="w-full resize-none rounded-md border border-border bg-background p-2 outline-none select-text focus:border-review" />
+      <button type="submit" disabled={!text.trim()} className="mt-1.5 rounded-md bg-primary px-2.5 py-1 text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:opacity-40">{t('files.reviewDraft.addPendingReview')}</button>
     </form>
   );
 }

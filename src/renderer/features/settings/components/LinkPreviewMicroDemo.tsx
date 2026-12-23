@@ -4,6 +4,7 @@
 
 import * as React from 'react';
 import { Globe, Link2, Lock } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -27,58 +28,67 @@ export const LinkPreviewMicroDemo: React.FC<LinkPreviewMicroDemoProps> = ({
   webPreviewEnabled,
   allowInternalCookies,
   className,
-}) => (
-  <div
-    data-slot="settings-link-preview-micro-demo"
-    data-preview-enabled={webPreviewEnabled ? 'true' : 'false'}
-    className={cn(
-      'space-y-2.5 rounded-lg border border-border/60 bg-secondary/30 p-3.5',
-      className,
-    )}
-  >
-    <div className="flex items-center justify-between gap-2 text-[11.5px] font-medium text-muted-foreground">
-      <span>当前效果预览</span>
-      <span>{webPreviewEnabled ? '青金石摘要卡片' : '轻量域名芯片'}</span>
-    </div>
+}) => {
+  const { t } = useAppTranslation('settings');
+  return (
+    <div
+      data-slot="settings-link-preview-micro-demo"
+      data-preview-enabled={webPreviewEnabled ? 'true' : 'false'}
+      className={cn(
+        'space-y-2.5 rounded-lg border border-border/60 bg-secondary/30 p-3.5',
+        className,
+      )}
+    >
+      <div className="flex items-center justify-between gap-2 text-[11.5px] font-medium text-muted-foreground">
+        <span>{t('components.microDemo.linkPreview.title')}</span>
+        <span>
+          {webPreviewEnabled
+            ? t('components.microDemo.linkPreview.richLabel')
+            : t('components.microDemo.linkPreview.minimalLabel')}
+        </span>
+      </div>
 
-    {webPreviewEnabled ? (
-      <div
-        data-slot="link-preview-demo-rich"
-        className="flex flex-col gap-1 rounded-lg border border-lapis-soft bg-background p-3"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <Globe className="size-[15px] shrink-0 text-lapis" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate text-[13.5px] font-medium text-foreground">
-              Verdor 幽篁 · 架构设计中心
-            </span>
+      {webPreviewEnabled ? (
+        <div
+          data-slot="link-preview-demo-rich"
+          className="flex flex-col gap-1 rounded-lg border border-lapis-soft bg-background p-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Globe className="size-[15px] shrink-0 text-lapis" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate text-[13.5px] font-medium text-foreground">
+                {t('components.microDemo.linkPreview.demoTitle')}
+              </span>
+            </div>
+
+            {allowInternalCookies ? (
+              <span
+                data-slot="link-preview-demo-cookie-badge"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-lapis-soft px-2 py-0.5 text-[11px] font-medium text-lapis"
+              >
+                <Lock className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                <span>{t('components.microDemo.linkPreview.cookieBadge')}</span>
+              </span>
+            ) : null}
           </div>
-
-          {allowInternalCookies ? (
-            <span
-              data-slot="link-preview-demo-cookie-badge"
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-lapis-soft px-2 py-0.5 text-[11px] font-medium text-lapis"
-            >
-              <Lock className="size-3" strokeWidth={1.75} aria-hidden="true" />
-              <span>同域登录态复用 · 跨站自动清除</span>
-            </span>
-          ) : null}
+          <p className="truncate text-[12.5px] text-muted-foreground">
+            {t('components.microDemo.linkPreview.demoDescription')}
+          </p>
+          <div className="font-mono text-[11.5px] text-lapis">docs.verdor.dev/arch</div>
         </div>
-        <p className="truncate text-[12.5px] text-muted-foreground">
-          三栏悬浮工作台、检查点回退与跨端安全中继设计规范文档
-        </p>
-        <div className="font-mono text-[11.5px] text-lapis">docs.verdor.dev/arch</div>
-      </div>
-    ) : (
-      <div
-        data-slot="link-preview-demo-minimal"
-        className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-[12px] text-muted-foreground"
-      >
-        <Link2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        <span className="truncate font-mono text-foreground">docs.verdor.dev/arch</span>
-        <span className="shrink-0 text-[11.5px] text-muted-foreground">（不自动获取摘要）</span>
-      </div>
-    )}
-  </div>
-);
+      ) : (
+        <div
+          data-slot="link-preview-demo-minimal"
+          className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-[12px] text-muted-foreground"
+        >
+          <Link2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          <span className="truncate font-mono text-foreground">docs.verdor.dev/arch</span>
+          <span className="shrink-0 text-[11.5px] text-muted-foreground">
+            {t('components.microDemo.linkPreview.noAutoSummary')}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+};
 LinkPreviewMicroDemo.displayName = 'LinkPreviewMicroDemo';

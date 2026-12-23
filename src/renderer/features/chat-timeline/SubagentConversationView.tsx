@@ -21,6 +21,7 @@ import {
   type ExternalSubagentState,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatDurationMs } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
@@ -129,6 +130,7 @@ export function SubagentConversationView({
   columnBoardReservePx = 0,
   className,
 }: SubagentConversationViewProps) {
+  const { t } = useAppTranslation('chat');
   const view = useSessionStore((s) => s.view);
   const [cancelling, setCancelling] = React.useState(false);
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
@@ -191,24 +193,24 @@ export function SubagentConversationView({
   const isLive = isRunning || isApproval;
 
   const statusText = isApproval
-    ? '等待审批'
+    ? t('subagent.statusApproval')
     : isRunning
-      ? '运行中'
+      ? t('subagent.statusRunning')
       : isCancelled
-        ? '已中止'
+        ? t('subagent.statusCancelled')
         : isFailed
-          ? '失败'
-          : '已完成';
+          ? t('subagent.statusFailed')
+          : t('subagent.statusCompleted');
 
   const roleTitle =
     externalSubagent?.title?.trim() ||
     parentTool?.activity.subagent?.role?.trim() ||
     parentTool?.activity.subagent?.agentType?.trim() ||
-    '子代理';
+    t('subagent.defaultRole');
   const agentType = parentTool?.activity.subagent?.agentType?.trim() || '';
   const typeTag =
     agentType && agentType.toLowerCase() !== roleTitle.toLowerCase() ? agentType : '';
-  const parentTitle = view.session?.title?.trim() || '主对话';
+  const parentTitle = view.session?.title?.trim() || t('subagent.defaultParent');
   const canCancel = Boolean(externalSubagent?.canCancel && isLive);
   const durationLabel =
     !isLive && parentTool?.durationMs ? formatDurationMs(parentTool.durationMs) : '';
@@ -220,18 +222,20 @@ export function SubagentConversationView({
       await useSessionStore
         .getState()
         .cancelExternalSubagent(externalSubagent.subagentId, view.session?.sessionId);
-      useUiStore.getState().pushToast(`已请求中止子代理「${roleTitle}」`);
+      useUiStore.getState().pushToast(t('subagent.cancelRequestedToast', { role: roleTitle }));
     } catch (err) {
       useUiStore
         .getState()
         .pushToast(
-          `中止子代理失败：${err instanceof Error ? err.message : String(err)}`,
+          t('subagent.cancelFailedToast', {
+            error: err instanceof Error ? err.message : String(err),
+          }),
           'error',
         );
     } finally {
       setCancelling(false);
     }
-  }, [cancelling, externalSubagent, roleTitle, view.session?.sessionId]);
+  }, [cancelling, externalSubagent, roleTitle, t, view.session?.sessionId]);
 
   const reserveStyle = React.useMemo<React.CSSProperties | undefined>(
     () =>
@@ -273,7 +277,7 @@ export function SubagentConversationView({
               className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[12.5px] font-medium text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
             >
               <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>返回主对话</span>
+              <span>{t('subagent.backToMain')}</span>
             </button>
 
             <span className="text-border" aria-hidden="true">
@@ -346,7 +350,7 @@ export function SubagentConversationView({
               className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1 text-[12px] font-medium text-destructive tx-fast hover:bg-destructive/15 disabled:opacity-50"
             >
               <Square className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>{cancelling ? '中止中…' : '中止子代理'}</span>
+              <span>{cancelling ? t('subagent.cancelling') : t('subagent.cancel')}</span>
             </button>
           ) : null}
         </CorridorColumn>
@@ -377,7 +381,7 @@ export function SubagentConversationView({
               />
             ) : (
               <div className="rounded-xl border border-border/70 bg-card/70 px-5 py-6 text-center text-[13px] text-muted-foreground">
-                {isLive ? '子代理正在后台初始化并收集上下文，请稍候…' : '暂无可展示的执行记录。'}
+                {isLive ? t('subagent.initializing') : t('subagent.noRecords')}
               </div>
             )}
 
@@ -389,8 +393,8 @@ export function SubagentConversationView({
                 <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
                 <span>
                   {hasRichProgress
-                    ? '子代理正在继续推进任务，新步骤与输出将实时同步…'
-                    : '子代理正在执行任务，实时步骤与输出将同步显示于此…'}
+                    ? t('subagent.liveProgressRich')
+                    : t('subagent.liveProgressStarting')}
                 </span>
               </div>
             ) : null}
@@ -426,8 +430,8 @@ export function SubagentConversationView({
             )}
             <span className="truncate">
               {hasPendingApprovalsInMain
-                ? `该子代理有 ${subApprovals.length} 项权限申请已汇聚至主对话，请返回主对话统一裁决`
-                : '只读观察模式 · 此子代理受主对话托管运行，不支持直接发送消息'}
+                ? t('subagent.approvalsRedirect', { count: subApprovals.length })
+                : t('subagent.readonlyNotice')}
             </span>
           </div>
           <button
@@ -441,7 +445,7 @@ export function SubagentConversationView({
                 : 'text-primary hover:bg-primary/10',
             )}
           >
-            {hasPendingApprovalsInMain ? '前往主对话审批' : '返回主对话'}
+            {hasPendingApprovalsInMain ? t('subagent.gotoMainApproval') : t('subagent.backToMain')}
           </button>
         </CorridorColumn>
       </footer>

@@ -23,6 +23,8 @@ import {
 import { EmptyState } from '@/components/common';
 import { HarnessBrandIcon } from '@/components/icons';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -44,22 +46,40 @@ export interface HarnessIsolationPanelProps {
   className?: string;
 }
 
-/** 隔离模式选项展示元数据。 */
+function tCommon(key: string, options?: Record<string, unknown>): string {
+  return String(
+    rendererI18n.t(key, {
+      ns: 'common',
+      lng: getActiveRendererLocale(),
+      ...(options ?? {}),
+    }),
+  );
+}
+
+/** 隔离模式选项展示元数据（按当前界面语言动态求值）。 */
 export const HARNESS_ISOLATION_MODE_OPTIONS: ReadonlyArray<{
   readonly value: HarnessIsolationMode;
   readonly label: string;
   readonly description: string;
 }> = Object.freeze([
-  {
-    value: 'verdor_managed',
-    label: 'Verdor 托管接管（默认）',
-    description: '屏蔽引擎自带全局 Skill/MCP，统一使用 Verdor 托管能力，保留原登录认证',
-  },
-  {
-    value: 'passthrough',
-    label: '透传引擎原有配置',
-    description: '保留引擎宿主机原有全局配置',
-  },
+  Object.freeze({
+    value: 'verdor_managed' as const,
+    get label() {
+      return tCommon('harnessIsolation.modeVerdorManagedLabel');
+    },
+    get description() {
+      return tCommon('harnessIsolation.modeVerdorManagedDesc');
+    },
+  }),
+  Object.freeze({
+    value: 'passthrough' as const,
+    get label() {
+      return tCommon('harnessIsolation.modePassthroughLabel');
+    },
+    get description() {
+      return tCommon('harnessIsolation.modePassthroughDesc');
+    },
+  }),
 ]);
 
 /**
@@ -105,7 +125,7 @@ function resolveHarnessTitle(kind: string, displayName?: string, id?: string): s
   if (displayName?.trim()) return displayName.trim();
   switch (kind) {
     case 'HARNESS_KIND_BAMBOO':
-      return 'Bamboo (幽篁原生)';
+      return tCommon('harnessIsolation.bambooNativeName');
     case 'HARNESS_KIND_CLAUDE_CODE':
       return 'Claude Code';
     case 'HARNESS_KIND_CODEX':
@@ -117,7 +137,7 @@ function resolveHarnessTitle(kind: string, displayName?: string, id?: string): s
     case 'HARNESS_KIND_ANTIGRAVITY':
       return 'Antigravity';
     default:
-      return id || kind || '未知 Harness';
+      return id || kind || tCommon('harnessIsolation.unknownHarness');
   }
 }
 
@@ -160,6 +180,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
   initialHarnessConfigs,
   className,
 }) => {
+  const { t, locale } = useAppTranslation('common');
   const storeHarnesses = useConnectionStore((s) => s.connection.harnesses);
   const pushToast = useUiStore((s) => s.pushToast);
 
@@ -328,7 +349,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
     }
 
     return items;
-  }, [configOnlyKinds, harnesses, modeByKind]);
+  }, [configOnlyKinds, harnesses, locale, modeByKind]);
 
   const handleChangeIsolationMode = React.useCallback(
     async (item: MergedHarnessItem, nextMode: HarnessIsolationMode) => {
@@ -353,7 +374,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
           // 旧版 Daemon 忽略 isolationMode 字段（返回空或 UNSPECIFIED）：回滚展示态并明确提示降级。
           setModeByKind((prev) => ({ ...prev, [itemKey]: previousMode }));
           setSavedKind(null);
-          setUnsupportedNotice('当前 Daemon 版本不支持保存隔离模式配置');
+          setUnsupportedNotice(t('harnessIsolation.unsupportedDaemonVersion'));
           setErrorText(null);
           return;
         }
@@ -361,19 +382,26 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
           // 后端明确返回了不同于请求目标的隔离模式：回写后端真实态且绝不误报「已保存」。
           setModeByKind((prev) => ({ ...prev, [itemKey]: confirmedMode }));
           setSavedKind(null);
-          setErrorText('当前 Daemon 版本不支持保存隔离模式配置');
+          setErrorText(t('harnessIsolation.unsupportedDaemonVersion'));
           return;
         }
         setModeByKind((prev) => ({ ...prev, [itemKey]: confirmedMode }));
         setSavedKind(itemKey);
         const modeLabel =
-          confirmedMode === 'passthrough' ? '透传引擎原有配置' : 'Verdor 托管接管';
-        pushToast(`已将 ${item.displayName} 切换为「${modeLabel}」`);
+          confirmedMode === 'passthrough'
+            ? t('harnessIsolation.modePassthroughLabel')
+            : t('harnessIsolation.modeVerdorManagedShort');
+        pushToast(
+          t('harnessIsolation.switchedToast', {
+            name: item.displayName,
+            mode: modeLabel,
+          }),
+        );
       } catch (err) {
         if (!mountedRef.current) return;
         setModeByKind((prev) => ({ ...prev, [itemKey]: previousMode }));
         if (isHarnessConfigUpdateUnimplemented(err)) {
-          setUnsupportedNotice('当前设备服务版本暂不支持修改隔离配置，已切换为只读展示。');
+          setUnsupportedNotice(t('harnessIsolation.unsupportedReadonly'));
           setErrorText(null);
         } else {
           setErrorText(err instanceof Error ? err.message : String(err));
@@ -384,7 +412,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
         }
       }
     },
-    [pushToast, savingKind, writeUnsupported],
+    [pushToast, savingKind, t, writeUnsupported],
   );
 
   const handleSaveAllowExtensions = React.useCallback(
@@ -422,7 +450,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
         const confirmedExt = confirmedOptions.allow_extensions ?? normalized;
         setOptionsByKind((prev) => ({ ...prev, [itemKey]: confirmedOptions }));
         setAllowExtensionsDraftByKind((prev) => ({ ...prev, [itemKey]: confirmedExt }));
-        pushToast('已保存本机扩展白名单');
+        pushToast(t('harnessIsolation.savedAllowExtensionsToast'));
       } catch (err) {
         if (!mountedRef.current) return;
         setErrorText(err instanceof Error ? err.message : String(err));
@@ -437,22 +465,23 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
       optionsByKind,
       pushToast,
       savingAllowExtensionsKind,
+      t,
       writeUnsupported,
     ],
   );
 
   return (
     <section
-      aria-label="Harness 配置模式与隔离能力"
+      aria-label={t('harnessIsolation.sectionAria')}
       data-slot="harness-isolation-panel"
       className={cn('space-y-3', className)}
     >
       <div>
         <h3 className="text-[14px] font-medium text-foreground">
-          外部引擎配置模式与隔离能力
+          {t('harnessIsolation.title')}
         </h3>
         <p className="text-[12.5px] text-muted-foreground">
-          默认使用 Verdor 托管接管以屏蔽外部杂乱全局 Skill / MCP 并保留原有登录认证；可按引擎随时切回透传模式。
+          {t('harnessIsolation.description')}
         </p>
       </div>
 
@@ -472,7 +501,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
           data-slot="harness-isolation-error"
           className="rounded-lg border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-[12px] text-destructive"
         >
-          保存隔离模式失败：{presentError(errorText).message}
+          {t('harnessIsolation.saveFailed', { message: presentError(errorText).message })}
         </div>
       ) : null}
 
@@ -480,8 +509,8 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
         <EmptyState
           compact
           bordered
-          title="暂无可配置 Harness"
-          description="连接到 VerdorDaemon 后，将自动展示各引擎的配置隔离模式与探测能力。"
+          title={t('harnessIsolation.emptyTitle')}
+          description={t('harnessIsolation.emptyDescription')}
         />
       ) : (
         <div className="divide-y divide-border rounded-lg border border-border bg-card">
@@ -517,7 +546,9 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                         {item.displayName}
                       </span>
                       <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
-                        {item.available ? item.version || item.protocol || '就绪' : '未就绪'}
+                        {item.available
+                          ? item.version || item.protocol || t('harnessIsolation.statusReady')
+                          : t('harnessIsolation.statusNotReady')}
                       </span>
                       {isSaved ? (
                         <span
@@ -525,7 +556,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                           className="inline-flex items-center gap-0.5 text-[11px] text-primary"
                         >
                           <Check className="size-3" strokeWidth={2} />
-                          <span>已保存</span>
+                          <span>{t('harnessIsolation.saved')}</span>
                         </span>
                       ) : null}
                     </div>
@@ -549,8 +580,8 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                         )}
                         <span>
                           {item.supportsSkillIsolation
-                            ? '支持 Skill 隔离'
-                            : '暂不支持完整 Skill 隔离'}
+                            ? t('harnessIsolation.skillIsolationSupported')
+                            : t('harnessIsolation.skillIsolationUnsupported')}
                         </span>
                       </span>
 
@@ -567,8 +598,8 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                         <Plug className="size-3 shrink-0" strokeWidth={1.75} />
                         <span>
                           {item.supportsMcpOverride
-                            ? '支持 MCP 聚合接管'
-                            : '暂不支持 MCP 聚合接管'}
+                            ? t('harnessIsolation.mcpOverrideSupported')
+                            : t('harnessIsolation.mcpOverrideUnsupported')}
                         </span>
                       </span>
                     </div>
@@ -580,7 +611,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                       data-slot="harness-native-badge"
                       className="inline-flex shrink-0 items-center rounded-lg border border-primary/25 bg-primary/8 px-2.5 py-1 text-[12px] text-primary"
                     >
-                      幽篁原生 · 默认托管
+                      {t('harnessIsolation.nativeBadge')}
                     </span>
                   ) : (
                     <div className="flex shrink-0 items-center gap-2">
@@ -592,7 +623,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                       ) : null}
                       <SegmentedControl
                         role="radiogroup"
-                        ariaLabel={`${item.displayName} 配置模式`}
+                        ariaLabel={t('harnessIsolation.configModeAria', { name: item.displayName })}
                         value={item.isolationMode}
                         disabled={savingKind !== null || writeUnsupported}
                         onChange={(next) => void handleChangeIsolationMode(item, next)}
@@ -612,7 +643,9 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                 {/* 当前所选配置模式说明 */}
                 {!item.isNative ? (
                   <p className="text-[12px] text-muted-foreground">
-                    配置模式：{currentOption.description}
+                    {t('harnessIsolation.configModePrefix', {
+                      description: currentOption.description,
+                    })}
                   </p>
                 ) : null}
 
@@ -634,7 +667,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                       }}
                       className="inline-flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground tx-fast select-none hover:text-foreground cursor-pointer"
                     >
-                      <span>允许加载的本机扩展</span>
+                      <span>{t('harnessIsolation.allowExtensionsToggle')}</span>
                     </button>
 
                     {allowExtensionsOpenByKind[item.key] ? (
@@ -660,12 +693,12 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                               [key]: nextVal,
                             }));
                           }}
-                          placeholder="输入允许加载的本机扩展名称（逗号或换行分隔，留空表示全部屏蔽）"
+                          placeholder={t('harnessIsolation.allowExtensionsPlaceholder')}
                           className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[11.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
                         />
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] text-muted-foreground">
-                            受管模式下仅放行清单内扩展，留空则不加载本机扩展。
+                            {t('harnessIsolation.allowExtensionsHint')}
                           </span>
                           <button
                             type="button"
@@ -674,7 +707,9 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                             onClick={() => void handleSaveAllowExtensions(item)}
                             className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground tx-fast select-none hover:bg-accent disabled:opacity-55 cursor-pointer"
                           >
-                            {savingAllowExtensionsKind === item.key ? '保存中…' : '保存白名单'}
+                            {savingAllowExtensionsKind === item.key
+                              ? t('harnessIsolation.saving')
+                              : t('harnessIsolation.saveAllowlist')}
                           </button>
                         </div>
                       </div>

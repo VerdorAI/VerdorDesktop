@@ -14,6 +14,7 @@ import {
   renderAnchoredPortal,
   useAnchoredPortalPosition,
 } from '@/components/ui/anchored-portal';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 import { queryPluginMentionItems, type PluginMentionItem } from './composerTriggers';
@@ -102,6 +103,7 @@ export const HashMentionPopover = React.forwardRef<
   },
   ref,
 ) {
+  const { t } = useAppTranslation('composer');
   const completePluginMention = usePluginStore((s) => s.completePluginMention);
   const hasMentionPlugins = usePluginStore((s) =>
     s.plugins.some((p) => p.enabled && p.trusted && p.supportsMention),
@@ -307,7 +309,7 @@ export const HashMentionPopover = React.forwardRef<
         <div
           ref={popupRef}
           role="listbox"
-          aria-label="扩展引用 (#)"
+          aria-label={t('hashMention.ariaLabel')}
           data-slot="hash-mention-popover"
           style={portalStyle}
           className={cn(
@@ -319,7 +321,7 @@ export const HashMentionPopover = React.forwardRef<
       <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
         <span className="flex items-center gap-1.5 text-foreground">
           <Hash className="size-3.5 text-primary" strokeWidth={1.85} />
-          <span>扩展引用 (#) · 插入光标位置</span>
+          <span>{t('hashMention.headerTitle')}</span>
         </span>
         {loading ? (
           <Loader2 className="size-3 spin-slow text-muted-foreground" strokeWidth={1.75} />
@@ -332,8 +334,8 @@ export const HashMentionPopover = React.forwardRef<
         {mergedEntries.length === 0 && !loading ? (
           <div className="px-2.5 py-3 text-[12px] text-muted-foreground">
             {query
-              ? `未找到匹配 “#${query}” 的扩展引用`
-              : '暂无可用扩展引用'}
+              ? t('hashMention.emptyQuery', { query })
+              : t('hashMention.emptyDefault')}
           </div>
         ) : (
           mergedEntries.map((entry, idx) => {
@@ -383,8 +385,8 @@ export const HashMentionPopover = React.forwardRef<
       </div>
 
       <div className="flex items-center justify-between border-t border-border/80 px-2.5 pt-1.5 pb-0.5 text-[10.5px] text-muted-foreground">
-        <span>↑↓ 选择 · Enter / Tab 插入光标后</span>
-        <span>Esc 关闭</span>
+        <span>{t('hashMention.footerNav')}</span>
+        <span>{t('hashMention.footerClose')}</span>
       </div>
     </div>,
       )}

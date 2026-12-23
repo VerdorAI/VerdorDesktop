@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { connectionDiagnostic } from '@/lib/presentError';
 import { ArrowRight, Check, ChevronDown, Copy } from 'lucide-react';
 import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
@@ -71,6 +72,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
   onReinstallBootstrap,
   onSelectLocalBinary,
 }) => {
+  const { t } = useAppTranslation('nav');
   const [copyState, setCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle');
 
   const isBootstrapPreparing =
@@ -81,28 +83,28 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
   const probeAlive = Boolean(probeResult?.alive);
 
   const probeStatusText = probingLocal
-    ? '正在检测本机服务状态…'
+    ? t('connection.onboarding.probing')
     : probeAlive
-      ? '已检测到运行中的本机服务，将直接连接'
-      : '请选择偏好的启动方式，随时可在设置中更改';
+      ? t('connection.onboarding.probeAlive')
+      : t('connection.onboarding.probeIdle');
 
   const runtimeTitle = probeAlive
-    ? '已检测到运行中的本机服务'
+    ? t('connection.onboarding.runtimeAliveTitle')
     : selectedLaunchMode === 'persistent'
-      ? '后台常驻运行'
-      : '随应用启动与退出';
+      ? t('connection.onboarding.runtimePersistentTitle')
+      : t('connection.onboarding.runtimeEphemeralTitle');
 
   const runtimeMeta = probeAlive
-    ? '进入工作台时将直接连接'
+    ? t('connection.onboarding.runtimeAliveMeta')
     : selectedLaunchMode === 'persistent'
-      ? '关闭窗口后继续在后台执行任务'
-      : '打开时自动就绪，关闭窗口后随之退出';
+      ? t('connection.onboarding.runtimePersistentMeta')
+      : t('connection.onboarding.runtimeEphemeralMeta');
 
   const runtimeBadge = probeAlive
-    ? '直接连接'
+    ? t('connection.onboarding.badgeDirect')
     : selectedLaunchMode === 'persistent'
-      ? '后台模式'
-      : '推荐';
+      ? t('connection.onboarding.badgeBackground')
+      : t('connection.onboarding.badgeRecommended');
 
   const handleRadioKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (
@@ -136,7 +138,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
   return (
     <section
       data-slot="welcome-onboarding-card"
-      aria-label="首次启动引导"
+      aria-label={t('connection.onboarding.sectionAria')}
       className="grid min-h-[calc(100vh-48px)] w-full grid-cols-1 bg-background lg:grid-cols-[44%_56%]"
     >
       {/* 左侧 44%：语义 Token 驱动的交互控件区（原生适配 Light / Dark 双主题） */}
@@ -145,15 +147,15 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
           <div>
             <div className="mb-3 inline-flex items-center gap-2 font-serif text-[13px] tracking-[0.14em] text-primary">
               <span aria-hidden="true" className="h-[1px] w-5 bg-primary/55" />
-              <span>纸墨轩 · 首次启卷</span>
+              <span>{t('connection.onboarding.eyebrow')}</span>
             </div>
             <h1 className="font-serif text-[32px] leading-[1.24] font-semibold tracking-[-0.01em] text-foreground sm:text-[37px]">
-              竹影扫阶，
+              {t('connection.onboarding.heroLine1')}
               <br />
-              静候一席代码清谈
+              {t('connection.onboarding.heroLine2')}
             </h1>
             <p className="mt-3.5 text-[13.5px] leading-[1.72] text-muted-foreground">
-              选定默认启动方式并保存，此后每次打开将直接进入工作台；后续可在设置中随时更改。
+              {t('connection.onboarding.heroDesc')}
             </p>
           </div>
 
@@ -182,7 +184,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
           {/* 双行法则单选卡片 */}
           <div
             role="radiogroup"
-            aria-label="选择本机默认启动方式"
+            aria-label={t('connection.onboarding.radioGroupAria')}
             onKeyDown={handleRadioKeyDown}
             className="space-y-3 pt-0.5"
           >
@@ -190,17 +192,17 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
               slot="onboarding-mode-ephemeral"
               modeKey="startup-mode-ephemeral"
               active={selectedLaunchMode === 'ephemeral'}
-              title="随应用启动与退出"
-              badge="推荐"
-              description="打开 Verdor 时自动就绪，退出 Verdor 后随之退出，不占用后台资源"
+              title={t('connection.onboarding.runtimeEphemeralTitle')}
+              badge={t('connection.onboarding.badgeRecommended')}
+              description={t('connection.onboarding.ephemeralDesc')}
               onClick={() => onSelectLaunchMode('ephemeral')}
             />
             <LaunchModePaperOption
               slot="onboarding-mode-persistent"
               modeKey="startup-mode-persistent"
               active={selectedLaunchMode === 'persistent'}
-              title="后台常驻运行"
-              description="关闭窗口后继续在后台执行任务，重新打开即可接续进度"
+              title={t('connection.onboarding.runtimePersistentTitle')}
+              description={t('connection.onboarding.persistentDesc')}
               onClick={() => onSelectLaunchMode('persistent')}
             />
           </div>
@@ -213,7 +215,9 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
               className="space-y-2.5 rounded-lg border border-destructive/35 bg-destructive/8 px-3.5 py-3 text-[12.5px] text-foreground"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium text-destructive">无法启动本机服务</span>
+                <span className="font-medium text-destructive">
+                  {t('connection.onboarding.errorTitle')}
+                </span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     type="button"
@@ -223,7 +227,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
                     onClick={() => void onSaveAndEnter()}
                     className="h-7 px-2.5 text-[12px]"
                   >
-                    重试连接
+                    {t('connection.onboarding.retryConnect')}
                   </Button>
                   {onReinstallBootstrap ? (
                     <Button
@@ -235,7 +239,9 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
                       onClick={onReinstallBootstrap}
                       className="h-7 px-2.5 text-[12px]"
                     >
-                      {isBootstrapPreparing ? '正在下载服务…' : '重新下载服务'}
+                      {isBootstrapPreparing
+                        ? t('connection.onboarding.downloadingService')
+                        : t('connection.onboarding.redownloadService')}
                     </Button>
                   ) : null}
                   <Button
@@ -245,13 +251,13 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
                     onClick={onExploreManualNodes}
                     className="h-7 px-2.5 text-[12px]"
                   >
-                    切换其他设备
+                    {t('connection.onboarding.switchOtherDevice')}
                   </Button>
                 </div>
               </div>
               <details className="text-[12px] text-muted-foreground">
                 <summary className="cursor-pointer select-none hover:text-foreground">
-                  查看详情
+                  {t('connection.onboarding.viewDetails')}
                 </summary>
                 <div className="mt-2 space-y-2 rounded-lg border border-border bg-background/80 p-2.5">
                   <pre className="max-h-28 select-all overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
@@ -266,18 +272,18 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
                       {copyState === 'copied' ? (
                         <>
                           <Check className="size-3 text-primary" strokeWidth={1.75} />
-                          <span>已复制诊断信息</span>
+                          <span>{t('connection.onboarding.copiedDiagnostics')}</span>
                         </>
                       ) : (
                         <>
                           <Copy className="size-3" strokeWidth={1.75} />
-                          <span>复制诊断信息</span>
+                          <span>{t('connection.onboarding.copyDiagnostics')}</span>
                         </>
                       )}
                     </button>
                     {copyState === 'failed' ? (
                       <span className="text-[11px] text-muted-foreground">
-                        未能自动复制，请直接选中上方详情手动复制
+                        {t('connection.onboarding.manualCopyHint')}
                       </span>
                     ) : null}
                   </div>
@@ -292,11 +298,11 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
               size="default"
               data-slot="onboarding-save-enter-btn"
               data-action="onboarding-start-btn"
-              loadingText="正在连接…"
+              loadingText={t('connection.onboarding.connecting')}
               onClick={onSaveAndEnter}
               className="h-11 rounded-lg bg-primary px-6 text-[14px] font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 active:scale-[0.988]"
             >
-              <span>保存并进入工作台</span>
+              <span>{t('connection.onboarding.saveAndEnter')}</span>
               <ArrowRight className="size-4" strokeWidth={1.8} />
             </AsyncActionButton>
 
@@ -306,7 +312,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
               onClick={onExploreManualNodes}
               className="inline-flex items-center gap-1 rounded-md px-2.5 py-2 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-primary"
             >
-              <span>连接其他设备</span>
+              <span>{t('connection.onboarding.connectOtherDevices')}</span>
               <ChevronDown className="size-3.5" strokeWidth={1.75} />
             </button>
           </div>
@@ -314,13 +320,13 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
 
         <div className="flex items-center gap-2 pt-6 text-[12px] text-muted-foreground">
           <span aria-hidden="true" className="inline-block size-1 rounded-full bg-primary/45" />
-          <span>后续可在「偏好与系统设置」随时更改启动方式</span>
+          <span>{t('connection.onboarding.footerHint')}</span>
         </div>
       </div>
 
       {/* 右侧 56%：日和竹影障子门画屏 */}
       <aside
-        aria-label="日和竹影障子门"
+        aria-label={t('connection.onboarding.shojiAsideAria')}
         className="relative m-1.5 mb-5 mr-5 hidden min-h-[560px] flex-col justify-between overflow-hidden rounded-2xl border border-border p-7 shadow-[var(--shadow-float-panel)] md:mx-7 md:mb-6 md:flex lg:m-1 lg:mb-5 lg:mr-5"
         style={{
           background: [
@@ -339,9 +345,9 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
             className="font-serif text-[14px] leading-[1.85] tracking-[0.28em] text-[#4d4a42]"
             style={{ writingMode: 'vertical-rl' }}
           >
-            风过竹林幽处静
+            {t('connection.onboarding.shojiPoem')}
           </div>
-          <CinnabarSeal />
+          <CinnabarSeal label={t('connection.onboarding.sealText')} />
         </div>
         {/* @sop-exempt-hex: shoji-illustration-end */}
 
@@ -446,7 +452,7 @@ function LaunchModePaperOption({
 /**
  * 右上角「幽篁」朱砂金石篆刻印章（带手作残边刀意与宣纸微渗肌理）。
  */
-function CinnabarSeal() {
+function CinnabarSeal({ label }: { label: string }) {
   return (
     <div
       className="relative inline-flex items-center justify-center px-[7px] py-[8px] shadow-[0_3px_10px_-3px_rgba(154,48,38,0.38)]"
@@ -471,7 +477,7 @@ function CinnabarSeal() {
         <circle cx="22.5" cy="39.5" r="0.8" fill="#ebdfc9" fillOpacity="0.28" />
       </svg>
       <span className="relative z-[1] font-serif text-[12px] leading-[1.22] font-bold tracking-[0.16em] text-[#faf7f0]">
-        幽篁
+        {label}
       </span>
     </div>
   );

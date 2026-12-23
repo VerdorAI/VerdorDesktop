@@ -11,7 +11,9 @@
  */
 
 import * as React from 'react';
-import { presentError } from '@/lib/presentError';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { presentStructuredError } from '@/lib/presentError';
 import { m } from 'motion/react';
 import {
   AlertCircle,
@@ -86,6 +88,16 @@ const SANITIZE_CLI_CMD_HINT_RE =
 const SANITIZE_HARNESS_PREFIX_RE =
   /^open harness [^:]+:\s*(?:precondition failed:\s*)?(?:[a-z0-9_-]+\s+auth required:\s*)?/i;
 
+function tBootstrap(key: string, options?: Record<string, unknown>): string {
+  return String(
+    rendererI18n.t(key, {
+      ns: 'chat',
+      lng: getActiveRendererLocale(),
+      ...(options ?? {}),
+    }),
+  );
+}
+
 /**
  * 脱敏阶段客体与错误文本，杜绝 `p/<hash>`、内部协议名与环境变量路径裸露至界面。
  */
@@ -94,13 +106,13 @@ export function sanitizeBootstrapCopyText(raw: string | undefined): string {
   if (!text) return '';
   return text
     .replace(SANITIZE_HARNESS_PREFIX_RE, '')
-    .replace(SANITIZE_HASH_PATH_RE, '会话工作区')
+    .replace(SANITIZE_HASH_PATH_RE, tBootstrap('bootstrap.sanitize.sessionWorkspace'))
     .replace(SANITIZE_CLI_PATH_HINT_RE, '')
     .replace(SANITIZE_CLI_CMD_HINT_RE, '')
-    .replace(/\bAUTH_REQUIRED\b/gi, '登录状态已过期')
-    .replace(/\bConfigOptions\b/g, '会话选项')
-    .replace(/\bWorktree\b/gi, '独立工作目录')
-    .replace(/\bstdio\b/gi, '本地通道')
+    .replace(/\bAUTH_REQUIRED\b/gi, tBootstrap('bootstrap.sanitize.authExpired'))
+    .replace(/\bConfigOptions\b/g, tBootstrap('bootstrap.sanitize.sessionOptions'))
+    .replace(/\bWorktree\b/gi, tBootstrap('bootstrap.sanitize.isolatedWorkspace'))
+    .replace(/\bstdio\b/gi, tBootstrap('bootstrap.sanitize.localChannel'))
     .replace(/\s+/g, ' ')
     .replace(/^[：:，,。\s]+|[：:，,\s]+$/g, '')
     .trim();
@@ -112,7 +124,7 @@ interface PhaseCopyResolution {
 }
 
 /**
- * 将内部阶段键映射为符合 `spec/0007` 的自然中文动词短语。
+ * 将内部阶段键映射为符合 `spec/0007` 的自然动词短语。
  */
 export function resolveBootstrapStepCopy(
   step: BootstrapStepItem,
@@ -120,74 +132,77 @@ export function resolveBootstrapStepCopy(
 ): PhaseCopyResolution {
   const safeTarget = sanitizeBootstrapCopyText(step.target);
   const safeDetail = sanitizeBootstrapCopyText(step.detail);
-  const resolvedProvider = safeTarget || providerName || '智能体';
+  const resolvedProvider = safeTarget || providerName || tBootstrap('bootstrap.defaultProvider');
 
   switch (step.phase) {
     case 'project_projection':
       return {
         label:
           step.status === 'failed'
-            ? '准备会话工作区失败'
+            ? tBootstrap('bootstrap.phases.project_projection.failed')
             : step.status === 'completed'
-              ? '已准备会话工作区'
-              : '正在准备会话工作区',
-        detail: safeDetail || safeTarget || '未关联项目',
+              ? tBootstrap('bootstrap.phases.project_projection.completed')
+              : tBootstrap('bootstrap.phases.project_projection.running'),
+        detail: safeDetail || safeTarget || tBootstrap('bootstrap.noLinkedProject'),
       };
     case 'worktree_create':
       return {
         label:
           step.status === 'failed'
-            ? '创建独立工作目录失败'
+            ? tBootstrap('bootstrap.phases.worktree_create.failed')
             : step.status === 'completed'
-              ? '已创建独立工作目录'
-              : '正在创建独立工作目录',
+              ? tBootstrap('bootstrap.phases.worktree_create.completed')
+              : tBootstrap('bootstrap.phases.worktree_create.running'),
         detail: safeDetail || safeTarget,
       };
     case 'project_fetch':
       return {
         label:
           step.status === 'failed'
-            ? '同步项目更新失败'
+            ? tBootstrap('bootstrap.phases.project_fetch.failed')
             : step.status === 'completed'
-              ? '已同步项目更新'
-              : '正在同步项目更新',
+              ? tBootstrap('bootstrap.phases.project_fetch.completed')
+              : tBootstrap('bootstrap.phases.project_fetch.running'),
         detail: safeDetail || safeTarget,
       };
     case 'skill_mcp_prepare':
       return {
         label:
           step.status === 'failed'
-            ? '加载技能与工具失败'
+            ? tBootstrap('bootstrap.phases.skill_mcp_prepare.failed')
             : step.status === 'completed'
-              ? '已加载技能与工具'
-              : '正在加载技能与工具',
+              ? tBootstrap('bootstrap.phases.skill_mcp_prepare.completed')
+              : tBootstrap('bootstrap.phases.skill_mcp_prepare.running'),
         detail: safeDetail || safeTarget,
       };
     case 'harness_launch':
       return {
         label:
           step.status === 'failed'
-            ? `启动 ${resolvedProvider} 失败`
+            ? tBootstrap('bootstrap.phases.harness_launch.failed', { provider: resolvedProvider })
             : step.status === 'completed'
-              ? `已启动 ${resolvedProvider}`
-              : `正在启动 ${resolvedProvider}`,
+              ? tBootstrap('bootstrap.phases.harness_launch.completed', { provider: resolvedProvider })
+              : tBootstrap('bootstrap.phases.harness_launch.running', { provider: resolvedProvider }),
         detail: safeDetail,
       };
     case 'acp_handshake':
       return {
         label:
           step.status === 'auth_required'
-            ? `需要完成 ${resolvedProvider} 授权`
+            ? tBootstrap('bootstrap.phases.acp_handshake.authRequired', { provider: resolvedProvider })
             : step.status === 'failed'
-              ? `连接 ${resolvedProvider} 失败`
+              ? tBootstrap('bootstrap.phases.acp_handshake.failed', { provider: resolvedProvider })
               : step.status === 'completed'
-                ? `${resolvedProvider} 已就绪`
-                : `正在连接 ${resolvedProvider}`,
+                ? tBootstrap('bootstrap.phases.acp_handshake.completed', { provider: resolvedProvider })
+                : tBootstrap('bootstrap.phases.acp_handshake.running', { provider: resolvedProvider }),
         detail: safeDetail,
       };
     case 'ready':
       return {
-        label: step.status === 'failed' ? '会话初始化失败' : '会话环境已就绪',
+        label:
+          step.status === 'failed'
+            ? tBootstrap('bootstrap.phases.ready.failed')
+            : tBootstrap('bootstrap.phases.ready.completed'),
         detail: safeDetail,
       };
     case 'fallback_create':
@@ -195,10 +210,10 @@ export function resolveBootstrapStepCopy(
       return {
         label:
           step.status === 'failed'
-            ? '创建会话失败'
+            ? tBootstrap('bootstrap.phases.fallback_create.failed')
             : step.status === 'completed'
-              ? '会话环境已就绪'
-              : '正在创建会话与准备环境…',
+              ? tBootstrap('bootstrap.phases.fallback_create.completed')
+              : tBootstrap('bootstrap.phases.fallback_create.running'),
         detail: safeDetail || safeTarget,
       };
   }
@@ -249,9 +264,19 @@ const BootstrapStepRow: React.FC<BootstrapStepRowProps> = ({
   showConnector,
   enterDelayMs,
 }) => {
+  const { i18n } = useAppTranslation(['chat', 'errors']);
   const enterMotion = useTimelineEnterMotion(enterDelayMs);
   const copy = resolveBootstrapStepCopy(step, providerName);
-  const safeErr = step.errorMessage && sanitizeBootstrapCopyText(presentError(step.errorMessage).message);
+  const safeErr = React.useMemo(() => {
+    if (!step.errorReason && !step.errorMessage) return '';
+    return sanitizeBootstrapCopyText(
+      presentStructuredError({
+        errorReason: step.errorReason,
+        errorMetadata: step.errorMetadata,
+        fallbackMessage: step.errorMessage,
+      }).message,
+    );
+  }, [i18n.language, step.errorMessage, step.errorMetadata, step.errorReason]);
 
   return (
     <m.div
@@ -333,6 +358,7 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
   onBackToEdit,
   className,
 }) => {
+  const { t } = useAppTranslation('chat');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
@@ -437,11 +463,18 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
           >
             <CheckCircle2 className="size-3.5 text-primary" strokeWidth={1.75} />
             <span>
-              会话初始化完成
-              {completedCount > 0 ? `（${completedCount} 步` : '（'}
-              {computedTotalMs > 0
-                ? `${completedCount > 0 ? ' · ' : ''}${formatDurationMs(computedTotalMs)}）`
-                : '）'}
+              {completedCount > 0 && computedTotalMs > 0
+                ? t('bootstrap.summaryWithStepsAndDuration', {
+                    count: completedCount,
+                    duration: formatDurationMs(computedTotalMs),
+                  })
+                : completedCount > 0
+                  ? t('bootstrap.summaryWithSteps', { count: completedCount })
+                  : computedTotalMs > 0
+                    ? t('bootstrap.summaryWithDuration', {
+                        duration: formatDurationMs(computedTotalMs),
+                      })
+                    : t('bootstrap.summaryCompleted')}
             </span>
             <ChevronDown
               className={cn(
@@ -457,7 +490,7 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
             dataSlot="bootstrap-steps-collapse"
             innerClassName="pl-1 pt-0.5"
           >
-            <div role="list" aria-label="会话初始化阶段">
+            <div role="list" aria-label={t('bootstrap.initStepsAria')}>
               {steps.map((step, index) => (
                 <BootstrapStepRow
                   key={step.id}
@@ -475,24 +508,32 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
           <div className="flex items-center justify-between gap-2 text-[12.5px] text-muted-foreground">
             <span className="flex min-w-0 items-center gap-2">
               {hasAuthRequired ? (
-                <StatusMicroBadge tone="amber">需授权</StatusMicroBadge>
+                <StatusMicroBadge tone="amber">{t('bootstrap.badges.authRequired')}</StatusMicroBadge>
               ) : hasFailure ? (
-                <StatusMicroBadge tone="destructive">未完成</StatusMicroBadge>
+                <StatusMicroBadge tone="destructive">{t('bootstrap.badges.incomplete')}</StatusMicroBadge>
               ) : isBootstrapping ? (
                 <StatusMicroBadge tone="primary" pulseDot>
-                  激活中
+                  {t('bootstrap.badges.activating')}
                 </StatusMicroBadge>
               ) : (
-                <StatusMicroBadge tone="primary">已就绪</StatusMicroBadge>
+                <StatusMicroBadge tone="primary">{t('bootstrap.badges.ready')}</StatusMicroBadge>
               )}
               <span className="truncate">
                 {hasAuthRequired
-                  ? `${providerName || '会话'} 等待完成授权`
+                  ? t('bootstrap.headlines.authRequired', {
+                      provider: providerName || t('bootstrap.defaultSession'),
+                    })
                   : hasFailure
-                    ? `${providerName || '会话'} 环境激活未完成`
+                    ? t('bootstrap.headlines.failed', {
+                        provider: providerName || t('bootstrap.defaultSession'),
+                      })
                     : isBootstrapping
-                      ? `正在激活 ${providerName || '会话'} 会话环境…`
-                      : `${providerName || '会话'} 会话环境已就绪`}
+                      ? t('bootstrap.headlines.activating', {
+                          provider: providerName || t('bootstrap.defaultSession'),
+                        })
+                      : t('bootstrap.headlines.ready', {
+                          provider: providerName || t('bootstrap.defaultSession'),
+                        })}
               </span>
             </span>
             {computedTotalMs > 0 ? (
@@ -502,7 +543,7 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
             ) : null}
           </div>
 
-          <div role="list" aria-label="会话激活时间轴">
+          <div role="list" aria-label={t('bootstrap.activationTimelineAria')}>
             {steps.map((step, index) => (
               <BootstrapStepRow
                 key={step.id}
@@ -527,7 +568,7 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
                   className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
                 >
                   <RotateCcw className="size-3" strokeWidth={1.85} />
-                  <span>重试激活</span>
+                  <span>{t('bootstrap.retry')}</span>
                 </button>
               ) : null}
               {onBackToEdit ? (
@@ -537,7 +578,7 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
                   onClick={onBackToEdit}
                   className="inline-flex h-7 items-center rounded-md border border-border bg-card px-3 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
                 >
-                  <span>退回调整配置</span>
+                  <span>{t('bootstrap.backToEdit')}</span>
                 </button>
               ) : null}
             </div>

@@ -27,12 +27,22 @@ import { HarnessBrandIcon } from '@/components/icons';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { InlineTitleEditor } from '@/components/ui/inline-title-editor';
 import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import type { resolveSessionBackgroundBrowserControlState } from '@/stores/browser.store';
 import { MAX_SESSION_TITLE_LENGTH } from '@/stores/session-title';
 import type { SidebarSessionIndicator } from '@/stores/ui.store';
 import { formatAgentDisplayLabel, type SidebarStatusGroup } from './projectTreeHelpers';
 import { resolveTagColorOption, resolveTagIcon } from './tagRegistry';
+
+function defaultNavTranslate(key: string, options?: Record<string, unknown>): string {
+  const result = rendererI18n.t(key, {
+    ns: 'nav',
+    lng: getActiveRendererLocale(),
+    ...(options ?? {}),
+  });
+  return typeof result === 'string' ? result : String(result);
+}
 
 /** 后台浏览器接管状态返回类型。 */
 export type SidebarBackgroundBrowserControlState = ReturnType<
@@ -104,6 +114,8 @@ export interface SidebarSessionRowProps {
     event: React.MouseEvent<HTMLButtonElement>,
     session: SessionSummary__Output,
   ) => void;
+  /** 可选：来自父级 `useAppTranslation('nav')` 的稳定翻译函数（随语种切换更新引用）。 */
+  readonly t?: (key: string, options?: Record<string, unknown>) => string;
 }
 
 // ==============================
@@ -139,6 +151,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   onQuickMarkRead,
   onQuickPinToggle,
   onOpenContextMenuFromButton,
+  t = defaultNavTranslate,
 }: SidebarSessionRowProps) {
   const spineTone =
     indicator === 'approval_needed'
@@ -207,7 +220,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               maxLength={MAX_SESSION_TITLE_LENGTH}
               disabled={isSavingRename}
               dataSlot="sidebar-session-title-input"
-              ariaLabel="编辑对话标题"
+              ariaLabel={t('sidebar.sessionRow.editTitleAria')}
               onCommit={(nextTitle) =>
                 onCommitInlineRename(session.sessionId, editingInitialTitle, nextTitle)
               }
@@ -234,7 +247,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-primary"
           >
             <Loader2 className="size-3 animate-spin" strokeWidth={2} aria-hidden="true" />
-            <span>归档中…</span>
+            <span>{t('sidebar.sessionRow.archiving')}</span>
           </span>
         ) : (
           <span
@@ -249,8 +262,8 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
                 <span
                   data-slot="session-pin-indicator"
                   className="inline-flex shrink-0 items-center text-primary/85"
-                  title={hoverCardDisabled ? '已置顶对话' : undefined}
-                  aria-label="已置顶对话"
+                  title={hoverCardDisabled ? t('sidebar.sessionRow.pinned') : undefined}
+                  aria-label={t('sidebar.sessionRow.pinned')}
                 >
                   <Pin className="size-3" strokeWidth={1.75} />
                 </span>
@@ -278,10 +291,10 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           ) : (
             <span
               data-slot="session-free-badge"
-              className="inline-flex h-[18px] items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground/75"
+              className="inline-flex h-[18px] min-w-0 items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground/75"
             >
               <MessageSquare className="size-[11px] shrink-0 opacity-75" strokeWidth={1.75} />
-              <span>自由对话</span>
+              <span className="truncate">{t('sidebar.sessionRow.freeChat')}</span>
             </span>
           )}
 
@@ -290,8 +303,14 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               data-slot="session-subsession-badge"
               data-active-subsessions={activeSubSessionCount}
               className="inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full bg-muted px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular"
-              title={hoverCardDisabled ? `${activeSubSessionCount} 个活跃子会话` : undefined}
-              aria-label={`${activeSubSessionCount} 个活跃子会话`}
+              title={
+                hoverCardDisabled
+                  ? t('sidebar.sessionRow.activeSubSessions', { count: activeSubSessionCount })
+                  : undefined
+              }
+              aria-label={t('sidebar.sessionRow.activeSubSessions', {
+                count: activeSubSessionCount,
+              })}
             >
               <GitBranch className="size-2.5 shrink-0 opacity-80" strokeWidth={1.75} />
               <span>{activeSubSessionCount}</span>
@@ -310,15 +329,21 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               )}
               title={
                 bgBrowserControlState === 'paused_by_human'
-                  ? '该对话的网页浏览已暂停，等待你的确认'
-                  : '该对话正在后台浏览网页'
+                  ? t('sidebar.sessionRow.browserPausedTitle')
+                  : t('sidebar.sessionRow.browserActiveTitle')
               }
               aria-label={
-                bgBrowserControlState === 'paused_by_human' ? '网页浏览待接管' : '后台浏览中'
+                bgBrowserControlState === 'paused_by_human'
+                  ? t('sidebar.sessionRow.browserPausedAria')
+                  : t('sidebar.sessionRow.browserActiveAria')
               }
             >
               <Globe className="size-2.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
-              <span>{bgBrowserControlState === 'paused_by_human' ? '待接管' : '浏览中'}</span>
+              <span>
+                {bgBrowserControlState === 'paused_by_human'
+                  ? t('sidebar.sessionRow.browserPausedBadge')
+                  : t('sidebar.sessionRow.browserActiveBadge')}
+              </span>
             </span>
           ) : null}
         </div>
@@ -330,7 +355,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             tone="amber"
             icon={<ShieldAlert className="size-[10px]" strokeWidth={1.85} />}
           >
-            待审批
+            {t('sidebar.sessionRow.statusApproval')}
           </StatusMicroBadge>
         ) : indicator === 'failed' ? (
           <StatusMicroBadge
@@ -339,7 +364,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             tone="destructive"
             icon={<AlertCircle className="size-[10px]" strokeWidth={1.85} />}
           >
-            已失败
+            {t('sidebar.sessionRow.statusFailed')}
           </StatusMicroBadge>
         ) : indicator === 'running' ? (
           <StatusMicroBadge
@@ -349,7 +374,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             appearance="ghost"
             pulseDot
           >
-            执行中
+            {t('sidebar.sessionRow.statusRunning')}
           </StatusMicroBadge>
         ) : primaryTag && PrimaryTagIcon && primaryTagColor ? (
           <span
@@ -415,7 +440,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
       {isEditing ? (
         <div
           role="group"
-          aria-label="编辑对话标题"
+          aria-label={t('sidebar.sessionRow.editTitleAria')}
           data-sid={session.sessionId}
           data-status-group={sectionId}
           data-indicator={indicator}
@@ -477,8 +502,8 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               data-slot="session-quick-read"
               onClick={(event) => onQuickMarkRead(event, session)}
               className="flex size-5 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-primary"
-              title="标记为已读"
-              aria-label="标记为已读"
+              title={t('sidebar.sessionRow.markRead')}
+              aria-label={t('sidebar.sessionRow.markRead')}
             >
               <Check className="size-3" strokeWidth={1.85} />
             </button>
@@ -492,8 +517,8 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
                 ? 'bg-background/85 text-primary hover:bg-background'
                 : 'text-muted-foreground hover:bg-background/85 hover:text-foreground',
             )}
-            title={isPinned ? '取消置顶对话' : '置顶对话'}
-            aria-label={isPinned ? '取消置顶对话' : '置顶对话'}
+            title={isPinned ? t('sidebar.sessionRow.unpin') : t('sidebar.sessionRow.pin')}
+            aria-label={isPinned ? t('sidebar.sessionRow.unpin') : t('sidebar.sessionRow.pin')}
           >
             <Pin className="size-3" strokeWidth={1.75} />
           </button>
@@ -502,8 +527,8 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             type="button"
             onClick={(event) => onOpenContextMenuFromButton(event, session)}
             className="flex size-5 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-foreground"
-            title="编辑对话与更多操作"
-            aria-label="编辑对话与更多操作"
+            title={t('sidebar.sessionRow.moreActions')}
+            aria-label={t('sidebar.sessionRow.moreActions')}
           >
             <Ellipsis className="size-3.5" strokeWidth={1.75} />
           </button>

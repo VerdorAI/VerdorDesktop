@@ -10,7 +10,9 @@ import type {
 } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { StatusSpine } from '@/components/ui/status-badge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatRelativeTime } from '@/lib/format';
+import { formatRelativeTimeIntl } from '@/lib/formatIntl';
 import { cn } from '@/lib/utils';
 import {
   buildWorkdirSelectionKey,
@@ -79,22 +81,26 @@ function spineToneForStatus(
   return 'none';
 }
 
-function statusTextFor(status: SessionVisualStatus): string {
-  if (status === 'running') return '进行中';
-  if (status === 'attention') return '待处理';
-  if (status === 'unread') return '未读';
+function statusTextFor(
+  status: SessionVisualStatus,
+  t: (key: string) => string,
+): string {
+  if (status === 'running') return t('common.running');
+  if (status === 'attention') return t('common.attention');
+  if (status === 'unread') return t('common.unread');
   return '';
 }
 
 function formatSessionReposLabel(
   session: SessionSummary__Output,
   reposById: Readonly<Record<string, RegisteredRepo__Output>>,
+  t: (key: string) => string,
 ): string {
   const names = (session.mountedRepos ?? [])
     .filter((m) => m.status !== 'detached')
     .map((m) => reposById[m.repoId]?.displayName || m.mountAlias)
     .filter(Boolean);
-  return names.length > 0 ? names.join('、') : '未关联项目';
+  return names.length > 0 ? names.join(t('common.listSeparator')) : t('common.unlinkedProjects');
 }
 
 // ==============================
@@ -125,6 +131,8 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
   onOpenNewChat,
   onOpenSession,
 }) => {
+  const { t, locale } = useAppTranslation('projects');
+
   if (repos.length === 0) {
     const quickCandidates = allRegisteredRepos.slice(0, 5);
     return (
@@ -133,9 +141,9 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
           data-slot="workspace-empty-guide"
           className="mx-auto flex min-h-[380px] max-w-[460px] flex-col items-center justify-center gap-3 text-center"
         >
-          <h2 className="text-[17px] font-medium text-foreground">还没有关联项目</h2>
+          <h2 className="text-[17px] font-medium text-foreground">{t('overview.emptyTitle')}</h2>
           <p className="text-[13px] leading-relaxed text-muted-foreground">
-            把需要的本机项目加进「{workspace.name}」，不会拷贝文件，随时增减。
+            {t('overview.emptyDesc', { name: workspace.name })}
           </p>
           {quickCandidates.length > 0 ? (
             <div className="mt-1 flex flex-wrap justify-center gap-2">
@@ -152,12 +160,12 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
               ))}
             </div>
           ) : null}
-          <div className="mt-2 flex items-center gap-2">
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
             <Button type="button" size="sm" onClick={onOpenManageRepos}>
-              从项目库选择
+              {t('overview.pickFromLibrary')}
             </Button>
             <Button type="button" variant="outline" size="sm" onClick={onOpenNewChat}>
-              直接开始对话
+              {t('overview.startChatDirect')}
             </Button>
           </div>
         </div>
@@ -180,20 +188,20 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
     if (selectedWorktrees.length > 0) {
       return selectedWorktrees.map((wt, idx) => ({
         path: wt.path,
-        label: wt.isMain ? '主目录' : `独立目录 · ${idx}`,
-        branch: wt.branch || (wt.isDetached ? '分离头指针' : '默认分支'),
+        label: wt.isMain ? t('common.mainDir') : t('common.worktreeIndex', { index: idx }),
+        branch: wt.branch || (wt.isDetached ? t('common.detachedHead') : t('common.defaultBranch')),
         active: wt.path === selectedWorkdir,
       }));
     }
     return [
       {
         path: selectedRepo.originRootPath,
-        label: '主目录',
-        branch: selectedGit?.branch || '本地目录',
+        label: t('common.mainDir'),
+        branch: selectedGit?.branch || t('common.localDir'),
         active: true,
       },
     ];
-  }, [selectedGit?.branch, selectedRepo, selectedWorkdir, selectedWorktrees]);
+  }, [selectedGit?.branch, selectedRepo, selectedWorkdir, selectedWorktrees, t]);
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 pb-10">
@@ -204,11 +212,11 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
           className="grid grid-cols-2 rounded-xl border border-border/75 bg-card shadow-2xs @2xl/ws-overview:grid-cols-4"
         >
           <div className="flex min-w-0 flex-col gap-0.5 px-4 py-3.5">
-            <span className="text-[11.5px] text-muted-foreground">未提交改动</span>
+            <span className="truncate text-[11.5px] text-muted-foreground">{t('overview.statUncommitted')}</span>
             <span className="text-[19px] font-medium leading-snug text-foreground tabular-nums">
               {stats.totalChanged}
             </span>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="truncate text-[11px] text-muted-foreground">
               {stats.totalChanged > 0 ? (
                 <>
                   <span className="font-mono text-diff-add-fg">+{stats.totalPlus}</span>
@@ -216,14 +224,14 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                   <span className="font-mono text-diff-del-fg">-{stats.totalMinus}</span>
                 </>
               ) : (
-                '干净'
+                t('common.clean')
               )}
             </span>
           </div>
 
           <div className="flex min-w-0 flex-col gap-0.5 border-l border-border/60 px-4 py-3.5">
-            <span className="text-[11.5px] text-muted-foreground">
-              {selectedRepo ? '当前分支' : '关联项目'}
+            <span className="truncate text-[11.5px] text-muted-foreground">
+              {selectedRepo ? t('overview.statCurrentBranch') : t('overview.statLinkedProjects')}
             </span>
             <span
               className={cn(
@@ -233,33 +241,33 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                   : 'text-[19px] leading-snug tabular-nums',
               )}
             >
-              {selectedRepo ? selectedGit?.branch || '非代码仓库' : repos.length}
+              {selectedRepo ? selectedGit?.branch || t('overview.nonGitRepo') : repos.length}
             </span>
             <span className="truncate text-[11px] text-muted-foreground">
               {selectedRepo
                 ? selectedGit?.isGitRepo
-                  ? `领先 ${selectedGit.ahead ?? 0} · 落后 ${selectedGit.behind ?? 0}`
-                  : '本地文件夹'
-                : `共 ${stats.totalWorkdirs} 个目录`}
+                  ? t('overview.aheadBehind', { ahead: selectedGit.ahead ?? 0, behind: selectedGit.behind ?? 0 })
+                  : t('common.localFolder')
+                : t('overview.totalDirs', { count: stats.totalWorkdirs })}
             </span>
           </div>
 
           <div className="flex min-w-0 flex-col gap-0.5 border-t border-border/60 px-4 py-3.5 @2xl/ws-overview:border-t-0 @2xl/ws-overview:border-l">
-            <span className="text-[11.5px] text-muted-foreground">关联对话</span>
+            <span className="truncate text-[11.5px] text-muted-foreground">{t('overview.statLinkedSessions')}</span>
             <span className="text-[19px] font-medium leading-snug text-foreground tabular-nums">
               {sessions.length}
             </span>
-            <span className="text-[11px] text-muted-foreground">
-              {runningCount > 0 ? `${runningCount} 进行中` : '全部待命'}
+            <span className="truncate text-[11px] text-muted-foreground">
+              {runningCount > 0 ? t('common.runningCount', { count: runningCount }) : t('overview.allIdle')}
             </span>
           </div>
 
           <div className="flex min-w-0 flex-col gap-0.5 border-t border-l border-border/60 px-4 py-3.5 @2xl/ws-overview:border-t-0">
-            <span className="text-[11.5px] text-muted-foreground">工作目录</span>
+            <span className="truncate text-[11.5px] text-muted-foreground">{t('overview.statWorkdirs')}</span>
             <span className="text-[19px] font-medium leading-snug text-foreground tabular-nums">
               {selectedRepo ? resolvedWorkdirs.length : stats.totalWorkdirs}
             </span>
-            <span className="text-[11px] text-muted-foreground">可免重启切换</span>
+            <span className="truncate text-[11px] text-muted-foreground">{t('overview.hotSwitchHint')}</span>
           </div>
         </div>
 
@@ -268,15 +276,15 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
           {/* 左栏：总览态「项目状态」 / 单项目态「工作目录」 */}
           <section className="flex min-w-0 flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2 px-0.5">
-              <h3 className="text-[13.5px] font-medium text-foreground">
-                {selectedRepo ? '工作目录' : '项目状态'}
+              <h3 className="truncate text-[13.5px] font-medium text-foreground">
+                {selectedRepo ? t('overview.sectionWorkdirs') : t('overview.sectionProjectStatus')}
               </h3>
               <button
                 type="button"
                 onClick={selectedRepo ? onOpenCreateWorkdir : onOpenManageRepos}
-                className="h-6 cursor-pointer rounded-md px-2 text-[12px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+                className="h-6 shrink-0 cursor-pointer rounded-md px-2 text-[12px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
               >
-                {selectedRepo ? '新建独立目录' : '管理项目'}
+                {selectedRepo ? t('detail.createWorkdirBtn') : t('overview.manageProjectsBtn')}
               </button>
             </div>
 
@@ -306,7 +314,7 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                       </div>
                       <div className="shrink-0">
                         {wd.active ? (
-                          <span className="text-[11.5px] text-primary">使用中</span>
+                          <span className="text-[11.5px] text-primary">{t('overview.inUse')}</span>
                         ) : (
                           <Button
                             type="button"
@@ -315,7 +323,7 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                             className="h-6.5 px-2.5 text-[12px]"
                             onClick={() => onSwitchWorkdir(selectedRepo.repoId, wd.path)}
                           >
-                            切换
+                            {t('overview.switchBtn')}
                           </Button>
                         )}
                       </div>
@@ -330,7 +338,7 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                     const changedCount = gitSnap?.status?.changes?.length ?? 0;
                     const branchLabel =
                       gitSnap?.status?.branch ||
-                      (gitSnap?.loading ? '读取中…' : '本地目录');
+                      (gitSnap?.loading ? t('overview.loadingStatus') : t('common.localDir'));
 
                     return (
                       <button
@@ -361,7 +369,7 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                             changedCount > 0 ? 'text-amber' : 'text-muted-foreground',
                           )}
                         >
-                          {changedCount > 0 ? `${changedCount} 改动` : '干净'}
+                          {changedCount > 0 ? t('common.changedCount', { count: changedCount }) : t('common.clean')}
                         </span>
                       </button>
                     );
@@ -372,20 +380,20 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
           {/* 右栏：关联对话 */}
           <section className="flex min-w-0 flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2 px-0.5">
-              <h3 className="text-[13.5px] font-medium text-foreground">关联对话</h3>
+              <h3 className="truncate text-[13.5px] font-medium text-foreground">{t('overview.statLinkedSessions')}</h3>
               <button
                 type="button"
                 onClick={onOpenNewChat}
-                className="h-6 cursor-pointer rounded-md px-2 text-[12px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+                className="h-6 shrink-0 cursor-pointer rounded-md px-2 text-[12px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
               >
-                新建对话
+                {t('common.newChat')}
               </button>
             </div>
 
             <div className="overflow-hidden rounded-xl border border-border/75 bg-card shadow-2xs divide-y divide-border/50">
               {sessions.length === 0 ? (
                 <div className="px-4 py-8 text-center text-[12.5px] text-muted-foreground">
-                  暂无关联对话
+                  {t('overview.noLinkedSessions')}
                 </div>
               ) : (
                 sessions.slice(0, 12).map((session) => {
@@ -394,12 +402,16 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                     pendingApprovalBySession,
                     sessionReadSeq,
                   );
-                  const statusLabel = statusTextFor(visualStatus);
+                  const statusLabel = statusTextFor(visualStatus, t);
                   const updatedMs =
                     Number.parseInt(String(session.updatedUnixMs || session.createdUnixMs || '0'), 10) ||
                     0;
-                  const modelText = session.modelId || session.providerId || '对话';
-                  const reposText = formatSessionReposLabel(session, reposById);
+                  const modelText = session.modelId || session.providerId || t('common.chatFallback');
+                  const reposText = formatSessionReposLabel(session, reposById, t);
+                  const relativeTime =
+                    locale === 'zh-CN'
+                      ? formatRelativeTime(updatedMs)
+                      : formatRelativeTimeIntl(updatedMs, { locale }) || t('common.justNow');
 
                   return (
                     <button
@@ -416,7 +428,7 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                       />
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <div className="truncate text-[13px] font-medium text-foreground">
-                          {session.title || '未命名对话'}
+                          {session.title || t('common.untitledSession')}
                         </div>
                         <div className="truncate text-[11.5px] text-muted-foreground">
                           {modelText} · {reposText}
@@ -435,7 +447,7 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                           </span>
                         ) : null}
                         <span className="font-mono text-[11px]">
-                          {formatRelativeTime(updatedMs)}
+                          {relativeTime}
                         </span>
                       </div>
                     </button>

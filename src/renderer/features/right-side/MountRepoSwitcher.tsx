@@ -10,6 +10,7 @@
 import * as React from 'react';
 import { AlertTriangle, FilePlus2, FolderGit2, FolderPlus, GitBranch, Settings } from 'lucide-react';
 import type { ProjectMount__Output } from '@shared/types/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useOpenProjectsHub } from '@/features/projects';
 import { useProjectStore } from '@/stores/project.store';
@@ -47,6 +48,7 @@ export const MountRepoSwitcher: React.FC<MountRepoSwitcherProps> = ({
   nonGitMountIds,
   className,
 }) => {
+  const { t } = useAppTranslation('rightSide');
   if (mounts.length < 2) {
     return null;
   }
@@ -55,7 +57,7 @@ export const MountRepoSwitcher: React.FC<MountRepoSwitcherProps> = ({
     <div
       data-slot="mount-repo-switcher"
       role="tablist"
-      aria-label="切换挂载仓库"
+      aria-label={t('mount.switchRepoAria')}
       className={cn(
         'flex shrink-0 items-center gap-1 overflow-x-auto no-scrollbar border-b border-border/70 px-2 py-1.5',
         className,
@@ -68,9 +70,9 @@ export const MountRepoSwitcher: React.FC<MountRepoSwitcherProps> = ({
         const isExplicitDisabled = Boolean(disabledMountIds?.has(mount.mountId));
         const isDisabled = isMissing || isNonGit || isExplicitDisabled;
         const pillTitle = isNonGit
-          ? '非 Git 仓库'
+          ? t('mount.nonGitRepo')
           : isMissing || isExplicitDisabled
-            ? '目录不可用'
+            ? t('mount.dirUnavailable')
             : mount.activeTargetPath || mount.originRootPath;
         return (
           <button
@@ -148,6 +150,7 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
   externalTabsSlot,
   className,
 }) => {
+  const { t } = useAppTranslation('rightSide');
   const requestOpenMountPopover = useProjectStore((s) => s.requestOpenMountPopover);
   const openProjectsHub = useOpenProjectsHub();
 
@@ -171,9 +174,9 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
         <FolderPlus className="size-4" strokeWidth={1.75} />
       </div>
       <div className="space-y-1">
-        <p className="text-[13px] font-medium text-foreground">当前对话尚未关联项目</p>
+        <p className="text-[13px] font-medium text-foreground">{t('mount.emptyTitle')}</p>
         <p className="text-[12px] leading-relaxed text-muted-foreground">
-          关联项目文件夹后，即可在此查看{moduleLabel}。
+          {t('mount.emptyDescription', { module: moduleLabel })}
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
@@ -183,7 +186,7 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
           className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
         >
           <FolderPlus className="size-3.5" strokeWidth={1.75} />
-          <span>关联项目</span>
+          <span>{t('mount.linkProject')}</span>
         </button>
         <button
           type="button"
@@ -191,7 +194,7 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
           className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
         >
           <Settings className="size-3.5" strokeWidth={1.75} />
-          <span>前往项目库</span>
+          <span>{t('mount.goToProjectLibrary')}</span>
         </button>
         {onOpenExternalFile ? (
           <button
@@ -201,7 +204,7 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
             className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[12px] text-foreground tx-fast cursor-pointer hover:bg-accent"
           >
             <FilePlus2 className="size-3.5" strokeWidth={1.75} />
-            <span>打开外部文件</span>
+            <span>{t('mount.openExternalFile')}</span>
           </button>
         ) : null}
       </div>

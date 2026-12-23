@@ -11,6 +11,7 @@ import * as React from 'react';
 import { KeyRound, Loader2 } from 'lucide-react';
 import type { PluginInfoDto, PluginSecretKeyStatusDto } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
@@ -35,6 +36,7 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
   plugin,
   workspaceRoot,
 }) => {
+  const { t } = useAppTranslation('market');
   const pushToast = useUiStore((s) => s.pushToast);
   const getPluginSecretStatus = usePluginStore((s) => s.getPluginSecretStatus);
   const setPluginSecrets = usePluginStore((s) => s.setPluginSecrets);
@@ -95,7 +97,7 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
       })
       .catch((err) => {
         if (cancelled || !mountedRef.current || activeTargetRef.current !== expectedTarget) return;
-        setLoadError(presentError(err, '暂时无法读取凭据配置状态').message);
+        setLoadError(presentError(err, t('market.secrets.loadError')).message);
       })
       .finally(() => {
         if (!cancelled && mountedRef.current && activeTargetRef.current === expectedTarget) {
@@ -136,10 +138,10 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
       applyReturnedStatuses(res.keys);
       // 写入成功后立即清空前端明文输入态，绝不滞留内存与输入框。
       setDraftValues((prev) => ({ ...prev, [secretKey]: '' }));
-      pushToast(`已保存「${formatPluginSecretKeyLabel(secretKey)}」`);
+      pushToast(t('market.secrets.savedToast', { label: formatPluginSecretKeyLabel(secretKey) }));
     } catch (err) {
       if (!mountedRef.current || activeTargetRef.current !== expectedTarget) return;
-      const msg = presentError(err, '保存凭据失败，请稍后重试').message;
+      const msg = presentError(err, t('market.secrets.saveError')).message;
       setLoadError(msg);
       pushToast(msg, 'error');
     } finally {
@@ -163,10 +165,10 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
       if (!mountedRef.current || activeTargetRef.current !== expectedTarget) return;
       applyReturnedStatuses(res.keys);
       setDraftValues((prev) => ({ ...prev, [secretKey]: '' }));
-      pushToast(`已清除「${formatPluginSecretKeyLabel(secretKey)}」`);
+      pushToast(t('market.secrets.clearedToast', { label: formatPluginSecretKeyLabel(secretKey) }));
     } catch (err) {
       if (!mountedRef.current || activeTargetRef.current !== expectedTarget) return;
-      const msg = presentError(err, '清除凭据失败，请稍后重试').message;
+      const msg = presentError(err, t('market.secrets.clearError')).message;
       setLoadError(msg);
       pushToast(msg, 'error');
     } finally {
@@ -185,15 +187,15 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
       <div className="flex items-center justify-between gap-2">
         <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-foreground">
           <KeyRound className="size-3.5 text-primary" strokeWidth={1.75} />
-          <span>凭据配置</span>
+          <span>{t('market.secrets.title')}</span>
         </div>
         {loading ? (
           <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
             <Loader2 className="size-3 animate-spin text-primary" strokeWidth={1.75} />
-            <span>检查状态…</span>
+            <span>{t('market.secrets.checking')}</span>
           </span>
         ) : (
-          <span className="text-[11px] text-muted-foreground">隔离加密保存，不回显明文</span>
+          <span className="text-[11px] text-muted-foreground">{t('market.secrets.writeOnlyHint')}</span>
         )}
       </div>
 
@@ -203,7 +205,7 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
           data-slot="plugin-secrets-unimplemented"
           className="rounded-md bg-secondary/50 px-3 py-2 text-[11.5px] text-muted-foreground"
         >
-          当前连接的设备服务版本暂不支持在线配置扩展凭据，升级后即可直接保存。
+          {t('market.secrets.unimplemented')}
         </div>
       ) : (
         <div className="space-y-3">
@@ -238,7 +240,7 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
                         : 'border-border bg-secondary text-muted-foreground',
                     )}
                   >
-                    {configured ? '已配置' : '未配置'}
+                    {configured ? t('market.secrets.configured') : t('market.secrets.unconfigured')}
                   </span>
                 </div>
 
@@ -260,7 +262,11 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
                         void handleSave(secretKey);
                       }
                     }}
-                    placeholder={configured ? '输入新凭据以更新保存' : '输入凭据内容'}
+                    placeholder={
+                      configured
+                        ? t('market.secrets.placeholderUpdate')
+                        : t('market.secrets.placeholderNew')
+                    }
                     className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/75 select-text tx-fast focus:border-primary/70 focus:outline-none"
                   />
                   <Button
@@ -271,7 +277,7 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
                     onClick={() => void handleSave(secretKey)}
                   >
                     {isBusy ? <Loader2 className="size-3 animate-spin" strokeWidth={1.75} /> : null}
-                    <span>保存</span>
+                    <span>{t('market.secrets.save')}</span>
                   </Button>
                   {configured ? (
                     <Button
@@ -282,7 +288,7 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
                       disabled={isBusy}
                       onClick={() => void handleClear(secretKey)}
                     >
-                      <span>清除</span>
+                      <span>{t('market.secrets.clear')}</span>
                     </Button>
                   ) : null}
                 </div>

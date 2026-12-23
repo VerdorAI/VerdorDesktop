@@ -7,6 +7,7 @@ import {
   type MotionPresencePreset,
 } from '@/lib/motion';
 import { ErrorMessage } from './ErrorMessage';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useUiStore, type UiToast } from '@/stores/ui.store';
 
@@ -76,6 +77,7 @@ const LEVEL_STYLES: Record<
 // 单条悬浮 Toast 条目：支持鼠标悬停暂停计时、Motion 入退场过渡，并在卸载时自动清理定时器。
 const ToastItem: React.FC<ToastItemProps> = React.memo(
   ({ toast, durationMs, motionPreset, onDismiss }) => {
+    const { t } = useAppTranslation('common');
     const [paused, setPaused] = React.useState(false);
     const itemRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -138,8 +140,8 @@ const ToastItem: React.FC<ToastItemProps> = React.memo(
         <button
           type="button"
           onClick={() => onDismiss(toast.id)}
-          aria-label="关闭通知"
-          title="关闭通知"
+          aria-label={t('toast.dismiss')}
+          title={t('toast.dismiss')}
           className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
         >
           <X className="size-3.5" strokeWidth={1.75} />
@@ -176,6 +178,7 @@ export const ToastViewport: React.FC<ToastViewportProps> = ({
   durationMs = DEFAULT_TOAST_DURATION_MS,
   className,
 }) => {
+  const { t } = useAppTranslation('common');
   const toasts = useUiStore((s) => s.toasts);
   const dismissToast = useUiStore((s) => s.dismissToast);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
@@ -195,7 +198,7 @@ export const ToastViewport: React.FC<ToastViewportProps> = ({
     <div
       data-slot="toast-viewport"
       role="region"
-      aria-label="系统通知"
+      aria-label={t('toast.regionAria')}
       aria-live="polite"
       className={cn(
         'pointer-events-none fixed top-3 left-1/2 -translate-x-1/2 z-[var(--z-toast)] flex flex-col items-center gap-2',

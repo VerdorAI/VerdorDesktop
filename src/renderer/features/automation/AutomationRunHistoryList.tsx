@@ -19,6 +19,7 @@ import type {
 import { Button } from '@/components/ui/button';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
   TRIGGER_KIND_LABEL,
@@ -51,6 +52,7 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
   onLoadMore,
   onOpenSession,
 }) => {
+  const { t } = useAppTranslation('market');
   const [expandedRunIds, setExpandedRunIds] = React.useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -80,7 +82,7 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
         className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted-foreground"
       >
         <Loader2 className="size-4 animate-spin" strokeWidth={1.75} aria-hidden="true" />
-        <span>正在加载运行记录…</span>
+        <span>{t('automation.runs.loading')}</span>
       </div>
     );
   }
@@ -97,9 +99,9 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
         >
           <History className="size-5" strokeWidth={1.75} />
         </span>
-        <p className="mt-3 text-[13.5px] font-medium text-foreground">暂无运行记录</p>
+        <p className="mt-3 text-[13.5px] font-medium text-foreground">{t('automation.runs.emptyTitle')}</p>
         <p className="mt-1 text-[12px] text-muted-foreground">
-          当该计划到达触发条件或手动点击「立即运行」后，每次执行结果都会完整记录在这里。
+          {t('automation.runs.emptyDesc')}
         </p>
       </div>
     );
@@ -149,7 +151,7 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
                 </StatusMicroBadge>
 
                 <span className="text-[11.5px] text-muted-foreground">
-                  {TRIGGER_KIND_LABEL[run.source] ?? '自动触发'}
+                  {TRIGGER_KIND_LABEL[run.source] ?? t('automation.runs.autoTriggerFallback')}
                 </span>
 
                 <span className="truncate font-mono text-[12px] tabular-nums text-foreground">
@@ -166,7 +168,7 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
                 {run.attemptNo > 1 ? (
                   <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-amber">
                     <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                    第 {run.attemptNo} 次尝试
+                    {t('automation.runs.attemptBadge', { count: run.attemptNo })}
                   </span>
                 ) : null}
               </button>
@@ -181,7 +183,7 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
                   className="h-7 px-2 text-[12px] text-primary hover:text-primary"
                 >
                   <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  <span>打开对话</span>
+                  <span>{t('automation.runs.openSession')}</span>
                 </Button>
               ) : null}
             </div>
@@ -194,7 +196,11 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
 
             {run.state === 'retry_wait' && run.retryUnixMs > 0 ? (
               <div className="px-9 pb-2.5 text-[11.5px] text-amber">
-                预计于 {formatAutomationTimestamp(run.retryUnixMs)} 自动重试（已尝试 {run.attemptNo}/{run.maxRetries + 1} 次）
+                {t('automation.runs.retryScheduled', {
+                  time: formatAutomationTimestamp(run.retryUnixMs),
+                  attempt: run.attemptNo,
+                  total: run.maxRetries + 1,
+                })}
               </div>
             ) : null}
 
@@ -203,12 +209,12 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
                 {loadingDetail && !detail ? (
                   <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
                     <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} aria-hidden="true" />
-                    <span>正在读取尝试明细…</span>
+                    <span>{t('automation.runs.loadingAttempts')}</span>
                   </div>
                 ) : detail && detail.attempts.length > 0 ? (
                   <div className="space-y-2">
                     <div className="text-[11.5px] font-medium text-muted-foreground">
-                      执行尝试明细（共 {detail.attempts.length} 次）
+                      {t('automation.runs.attemptsHeader', { count: detail.attempts.length })}
                     </div>
                     <div className="space-y-1.5">
                       {detail.attempts.map((attempt) => {
@@ -220,7 +226,7 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
                           >
                             <div className="flex min-w-0 items-center gap-2">
                               <span className="font-medium text-foreground">
-                                第 {attempt.attemptNo} 次
+                                {t('automation.runs.attemptOrdinal', { count: attempt.attemptNo })}
                               </span>
                               <StatusMicroBadge tone={attemptStatus.tone}>
                                 {attemptStatus.label}
@@ -232,7 +238,9 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
                             <div className="flex items-center gap-3 text-[11.5px] text-muted-foreground">
                               {attempt.durationMs > 0 ? (
                                 <span className="font-mono tabular-nums">
-                                  耗时 {formatAutomationDuration(attempt.durationMs)}
+                                  {t('automation.runs.durationLabel', {
+                                    duration: formatAutomationDuration(attempt.durationMs),
+                                  })}
                                 </span>
                               ) : null}
                               {attempt.reasonMessage ? (
@@ -254,7 +262,7 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
                   </div>
                 ) : (
                   <div className="text-[12px] text-muted-foreground">
-                    本次运行尚无更多尝试记录。
+                    {t('automation.runs.noMoreAttempts')}
                   </div>
                 )}
               </div>
@@ -275,7 +283,7 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
             {loading ? (
               <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} aria-hidden="true" />
             ) : null}
-            <span>加载更多记录</span>
+            <span>{t('automation.runs.loadMore')}</span>
           </Button>
         </div>
       ) : null}

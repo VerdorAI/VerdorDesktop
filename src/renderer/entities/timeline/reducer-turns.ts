@@ -38,6 +38,8 @@ import {
   mergeExternalSubagentSnapshots,
 } from './reducer-subagents';
 import {
+  isOptimisticTurnId,
+  tChat,
   toTimelineAttachments,
   type ApprovalResolvedBannerItem,
   type MessageTimelineItem,
@@ -121,13 +123,21 @@ export function dispatchSessionFrameEvent(
         ev.externalSubagents,
         ts,
       );
+      const preserveLocalOptimisticTurn =
+        Boolean(prev.activeTurn && isOptimisticTurnId(prev.activeTurn.turnId)) &&
+        !ev.activeTurnId &&
+        ev.turnStatus !== 'TURN_STATUS_RUNNING';
       return {
         ...prev,
         session: nextSession,
         latestSeq:
           compareSeq(ev.latestSeq || '0', nextLatestSeq) > 0 ? ev.latestSeq : nextLatestSeq,
-        activeTurnId: ev.activeTurnId || prev.activeTurnId,
-        turnStatus: ev.turnStatus || prev.turnStatus,
+        activeTurnId: preserveLocalOptimisticTurn
+          ? prev.activeTurnId
+          : ev.activeTurnId || prev.activeTurnId,
+        turnStatus: preserveLocalOptimisticTurn
+          ? prev.turnStatus
+          : ev.turnStatus || prev.turnStatus,
         ...(ev.deliveryQueue ? applyDeliveryQueue(prev, ev.deliveryQueue) : {}),
         capabilities: ev.harnessCapabilities ?? prev.capabilities,
         pendingApprovals: mergePendingApprovals(prev.pendingApprovals, incomingApprovals, prev),
@@ -162,7 +172,6 @@ export function dispatchSessionFrameEvent(
       const ev = frame.userTurnCommitted;
       if (!ev) return prev;
       const targetTurnId = frame.turnId || `turn-${seq}`;
-      const { committedTurns, activeTurn } = ensureActiveTurn(prev, targetTurnId, ts);
       const attachments = toTimelineAttachments(ev.attachments);
       const committedItem: MessageTimelineItem = {
         id: ev.messageId || `user-${seq}`,
@@ -175,13 +184,43 @@ export function dispatchSessionFrameEvent(
         ...(attachments.length > 0 ? { attachments } : {}),
         timestampUnixMs: ts,
       };
-      // 若此前因 ACK 先于 WatchSession 下行帧到达已渲染轻量乐观占位，则按 clientCmdId / turnId 原位无痕收敛替换（BUG 0135）。
-      const optimisticIdx = activeTurn.items.findIndex(
-        (item) =>
-          item.kind === 'user' &&
-          item.optimistic === true &&
-          ((ev.clientCmdId && item.clientCmdId === ev.clientCmdId) || item.turnId === targetTurnId),
-      );
+
+      // 若此前因前端立即乐观发送渲染了本地临时占位轮（turnId 可能仍为 optimistic-turn-*，尚未拿到 ACK 的真实 turnId），
+      // 优先按 clientCmdId / turnId / 临时占位原文原位升级并替换，绝不把临时乐观轮冻结进 committedTurns 造成双气泡！
+      const existingOptimisticIdx = prev.activeTurn
+        ? prev.activeTurn.items.findIndex(
+            (item) =>
+              item.kind === 'user' &&
+              item.optimistic === true &&
+              ((ev.clientCmdId && item.clientCmdId === ev.clientCmdId) ||
+                item.turnId === targetTurnId ||
+                (isOptimisticTurnId(prev.activeTurn?.turnId) &&
+                  !ev.clientCmdId &&
+                  item.text.trim() === ev.prompt.trim())),
+          )
+        : -1;
+
+      const { committedTurns, activeTurn } =
+        existingOptimisticIdx >= 0 && prev.activeTurn
+          ? {
+              committedTurns: prev.committedTurns,
+              activeTurn: {
+                ...prev.activeTurn,
+                turnId: targetTurnId,
+              },
+            }
+          : ensureActiveTurn(prev, targetTurnId, ts);
+
+      const optimisticIdx =
+        existingOptimisticIdx >= 0
+          ? existingOptimisticIdx
+          : activeTurn.items.findIndex(
+              (item) =>
+                item.kind === 'user' &&
+                item.optimistic === true &&
+                ((ev.clientCmdId && item.clientCmdId === ev.clientCmdId) ||
+                  item.turnId === targetTurnId),
+            );
       const nextItems =
         optimisticIdx >= 0
           ? activeTurn.items.map((item, idx) => (idx === optimisticIdx ? committedItem : item))
@@ -294,7 +333,11 @@ export function dispatchSessionFrameEvent(
             id: `aborted-${seq}`,
             kind: 'system',
             turnId: activeTurn.turnId,
-            text: `轮次已中断${ev.reason ? ` (${ev.reason})` : ''}`,
+            text: ev.reason
+              ? tChat('errors.turnInterruptedWithReason', { reason: ev.reason })
+              : tChat('errors.turnInterrupted'),
+            noticeCode: 'turn_aborted',
+            ...(ev.reason ? { noticeParams: { reason: ev.reason } } : {}),
             clientId: ev.clientId,
             timestampUnixMs: ts,
           },
@@ -473,6 +516,51 @@ export function dispatchSessionFrameEvent(
     case 'turnSettled': {
       const ev = frame.turnSettled;
       if (!ev) return prev;
+      const settledErrorReason = ev.errorReason?.trim() || undefined;
+      const settledErrorMetadata =
+        ev.errorMetadata && Object.keys(ev.errorMetadata).length > 0
+          ? { ...ev.errorMetadata }
+          : undefined;
+      // 若当前活跃回合仍是尚未绑定服务端 turnId 的纯本地乐观发送轮，而收到的 turnSettled 明确指向
+      // committedTurns 中已经结束的历史旧轮（乱序迟到帧），绝不误把新的乐观发送轮给提前终结。
+      if (
+        prev.activeTurn &&
+        isOptimisticTurnId(prev.activeTurn.turnId) &&
+        frame.turnId &&
+        prev.committedTurns.some((turn) => turn.turnId === frame.turnId)
+      ) {
+        const mappedHistoricalStatus = mapProtoTurnStatus(ev.status);
+        const failureMessage =
+          mappedHistoricalStatus === 'failed' && ev.errorMessage?.trim()
+            ? ev.errorMessage.trim()
+            : undefined;
+        const updatedCommitted = prev.committedTurns.map((turn) =>
+          turn.turnId === frame.turnId
+            ? {
+                ...turn,
+                status: mappedHistoricalStatus,
+                items: settleRunningItemsForTerminalTurn(
+                  turn.items,
+                  mappedHistoricalStatus === 'aborted' || mappedHistoricalStatus === 'failed'
+                    ? mappedHistoricalStatus
+                    : 'completed',
+                ),
+                settledUnixMs: turn.settledUnixMs ?? ts,
+                ...(failureMessage ? { errorMessage: failureMessage } : {}),
+                ...(mappedHistoricalStatus === 'failed' && settledErrorReason
+                  ? { errorReason: settledErrorReason }
+                  : {}),
+                ...(mappedHistoricalStatus === 'failed' && settledErrorMetadata
+                  ? { errorMetadata: settledErrorMetadata }
+                  : {}),
+              }
+            : turn,
+        );
+        return withUpdatedActiveTurn(prev, updatedCommitted, prev.activeTurn, {
+          latestSeq: nextLatestSeq,
+          session: prev.session ? { ...prev.session, undoCount: ev.undoCount } : null,
+        });
+      }
       // 任何已完成结算的新回合必然位于当前新分支终态，绝不可能同时挂着旧分支未作废的 redoCount（BUG 0134）。
       const shouldClearRedo = Boolean(prev.activeTurn || prev.activeTurnId || frame.turnId);
       const nextSession = prev.session
@@ -498,6 +586,12 @@ export function dispatchSessionFrameEvent(
           items: settleRunningItemsForTerminalTurn(prev.activeTurn.items, terminalStatus),
           settledUnixMs: ts,
           ...(failureMessage ? { errorMessage: failureMessage } : {}),
+          ...(mappedStatus === 'failed' && settledErrorReason
+            ? { errorReason: settledErrorReason }
+            : {}),
+          ...(mappedStatus === 'failed' && settledErrorMetadata
+            ? { errorMetadata: settledErrorMetadata }
+            : {}),
         };
         committedTurns = [...prev.committedTurns, settledTurn];
       } else if (
@@ -522,6 +616,12 @@ export function dispatchSessionFrameEvent(
                   items: settleRunningItemsForTerminalTurn(target.items, mappedStatus),
                   settledUnixMs: target.settledUnixMs ?? ts,
                   ...(failureMessage ? { errorMessage: failureMessage } : {}),
+                  ...(mappedStatus === 'failed' && settledErrorReason
+                    ? { errorReason: settledErrorReason }
+                    : {}),
+                  ...(mappedStatus === 'failed' && settledErrorMetadata
+                    ? { errorMetadata: settledErrorMetadata }
+                    : {}),
                 }
               : turn,
           );
@@ -530,12 +630,15 @@ export function dispatchSessionFrameEvent(
 
       const settledTurnUsage = buildUsage(ev.turnUsage);
       const settledContextWindow = buildContextWindow(ev.contextWindow);
+      const hasLastError = Boolean(ev.errorMessage || settledErrorReason);
       return withUpdatedActiveTurn(prev, committedTurns, null, {
         latestSeq: nextLatestSeq,
         session: nextSession,
         activeTurnId: '',
         turnStatus: ev.status,
-        lastError: ev.errorMessage || null,
+        lastError: ev.errorMessage || (settledErrorReason ? settledErrorReason : null),
+        lastErrorReason: hasLastError ? (settledErrorReason ?? null) : null,
+        lastErrorMetadata: hasLastError ? (settledErrorMetadata ?? null) : null,
         sessionUsage: prev.sessionUsage ?? settledTurnUsage,
         latestTurnUsage: settledTurnUsage ?? prev.latestTurnUsage,
         contextWindow: settledContextWindow ?? prev.contextWindow,
@@ -656,13 +759,19 @@ export function dispatchSessionFrameEvent(
         return { ...baseState, latestSeq: nextLatestSeq };
       }
 
+      const noticeParams =
+        ev.params && Object.keys(ev.params).length > 0 ? { ...ev.params } : undefined;
+      const noticeLevel = ev.level || 'info';
       const noticeItem: MessageTimelineItem = {
         id: `notice-${seq}`,
         kind: 'system',
         turnId: turnId || baseState.activeTurn?.turnId || `notice-turn-${seq}`,
-        text: `[${ev.level || 'info'}] ${ev.message}`,
+        text: `[${noticeLevel}] ${ev.message}`,
         isError: ev.level === 'error',
         ...(code ? { noticeCode: code } : {}),
+        noticeLevel,
+        ...(noticeParams ? { noticeParams } : {}),
+        ...(ev.message ? { noticeFallbackMessage: ev.message } : {}),
         timestampUnixMs: ts,
       };
 
@@ -803,6 +912,75 @@ export function dispatchSessionFrameEvent(
         session: nextSession,
         lastError: null,
       });
+    }
+
+    case 'compactionUpdated': {
+      const ev = frame.compactionUpdated;
+      if (!ev) return { ...prev, latestSeq: nextLatestSeq };
+      const status = (ev.status || '').trim().toLowerCase();
+      if (status === 'completed' || status === 'done') {
+        return {
+          ...prev,
+          latestSeq: nextLatestSeq,
+          contextWindow: prev.contextWindow?.compacted
+            ? prev.contextWindow
+            : {
+                usedTokens: 0,
+                maxTokens: prev.contextWindow?.maxTokens ?? 0,
+                inputTokens: 0,
+                outputTokens: 0,
+                thoughtTokens: 0,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                compacted: true,
+              },
+        };
+      }
+      if (status === 'failed' || status === 'error') {
+        const errorReason = ev.errorReason?.trim() || undefined;
+        const errorMetadata =
+          ev.errorMetadata && Object.keys(ev.errorMetadata).length > 0
+            ? { ...ev.errorMetadata }
+            : undefined;
+        const fallbackMsg = ev.errorMessage?.trim() || '';
+        if (!errorReason && !fallbackMsg) {
+          return { ...prev, latestSeq: nextLatestSeq };
+        }
+        const compactionNoticeItem: MessageTimelineItem = {
+          id: `compaction-err-${seq}`,
+          kind: 'system',
+          turnId: turnId || prev.activeTurn?.turnId || `compaction-turn-${seq}`,
+          text: `[error] ${fallbackMsg || errorReason || ''}`,
+          isError: true,
+          ...(errorReason ? { noticeCode: errorReason } : {}),
+          noticeLevel: 'error',
+          ...(errorMetadata ? { noticeParams: errorMetadata } : {}),
+          ...(fallbackMsg ? { noticeFallbackMessage: fallbackMsg } : {}),
+          timestampUnixMs: ts,
+        };
+        if (prev.activeTurn && (!turnId || prev.activeTurn.turnId === turnId)) {
+          return withUpdatedActiveTurn(
+            prev,
+            prev.committedTurns,
+            { ...prev.activeTurn, items: [...prev.activeTurn.items, compactionNoticeItem] },
+            { latestSeq: nextLatestSeq },
+          );
+        }
+        const settledTurn: TimelineTurn = {
+          turnId: compactionNoticeItem.turnId,
+          status: 'completed',
+          items: [compactionNoticeItem],
+          startedUnixMs: ts,
+          settledUnixMs: ts,
+        };
+        return withUpdatedActiveTurn(
+          prev,
+          [...prev.committedTurns, settledTurn],
+          prev.activeTurn,
+          { latestSeq: nextLatestSeq },
+        );
+      }
+      return { ...prev, latestSeq: nextLatestSeq };
     }
 
     case 'subagentUpdated':

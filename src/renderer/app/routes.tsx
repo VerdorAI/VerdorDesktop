@@ -73,6 +73,8 @@ export interface MarketSearch {
   section?: MarketRouteSection;
   /** 深链定位的 `<sourceId>/<listingId>` 条目键。 */
   item?: string;
+  /** 深链定位已安装插件详情抽屉的 `pluginId`（例如从 `PLUGIN_SECRET_REQUIRED` 恢复按钮直达凭据配置）。 */
+  plugin?: string;
 }
 
 /** 用量画布路由的统计时间范围枚举。 */
@@ -256,6 +258,9 @@ export function validateMarketSearch(search: Record<string, unknown>): MarketSea
   }
   if (typeof search.item === 'string' && search.item.trim().length > 0 && search.item.length <= 200) {
     result.item = search.item.trim();
+  }
+  if (typeof search.plugin === 'string' && search.plugin.trim().length > 0 && search.plugin.length <= 128) {
+    result.plugin = search.plugin.trim();
   }
   return result;
 }

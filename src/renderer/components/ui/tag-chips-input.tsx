@@ -10,6 +10,7 @@
 
 import * as React from 'react';
 import { Plus, X } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -45,13 +46,16 @@ export const TagChipsInput: React.FC<TagChipsInputProps> = ({
   value,
   onChange,
   suggestions = [],
-  placeholder = '+ 添加标签后按 Enter…',
-  ariaLabel = '添加标签',
+  placeholder,
+  ariaLabel,
   inputId,
   disabled = false,
   className,
   dataSlot = 'tag-chips-input',
 }) => {
+  const { t } = useAppTranslation('common');
+  const resolvedPlaceholder = placeholder ?? t('ui.tagChips.placeholder');
+  const resolvedAriaLabel = ariaLabel ?? t('ui.tagChips.ariaLabel');
   const [draft, setDraft] = React.useState('');
   const inputRef = React.useRef<HTMLInputElement | null>(null);
 
@@ -121,7 +125,7 @@ export const TagChipsInput: React.FC<TagChipsInputProps> = ({
             <button
               type="button"
               disabled={disabled}
-              aria-label={`移除标签 ${tag}`}
+              aria-label={t('ui.tagChips.removeTagAria', { tag })}
               onClick={(event) => {
                 event.stopPropagation();
                 removeTag(tag);
@@ -140,8 +144,8 @@ export const TagChipsInput: React.FC<TagChipsInputProps> = ({
             type="text"
             value={draft}
             disabled={disabled}
-            aria-label={ariaLabel}
-            placeholder={placeholder}
+            aria-label={resolvedAriaLabel}
+            placeholder={resolvedPlaceholder}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={handleKeyDown}
             onBlur={() => {
@@ -153,13 +157,13 @@ export const TagChipsInput: React.FC<TagChipsInputProps> = ({
             <button
               type="button"
               disabled={disabled}
-              aria-label="确认添加标签"
+              aria-label={t('ui.tagChips.confirmAddAria')}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => commitDraft(draft)}
               className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-md bg-primary/12 px-2 text-[11.5px] font-medium text-primary tx-fast hover:bg-primary/20"
             >
               <Plus className="size-3" strokeWidth={2} aria-hidden="true" />
-              <span>添加</span>
+              <span>{t('actions.add')}</span>
             </button>
           ) : null}
         </div>
@@ -167,7 +171,7 @@ export const TagChipsInput: React.FC<TagChipsInputProps> = ({
 
       {availableSuggestions.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground">
-          <span>快速添加：</span>
+          <span>{t('ui.tagChips.quickAddPrefix')}</span>
           {availableSuggestions.map((tag) => (
             <button
               key={tag}

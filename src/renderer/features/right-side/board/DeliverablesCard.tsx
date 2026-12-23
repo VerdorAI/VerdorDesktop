@@ -4,6 +4,7 @@ import type { LiveDeliverableItem } from '@/entities/live-overview';
 import { insertFileReferenceIntoActiveComposer } from '@/features/composer/composerFileRef';
 import { LinkHoverCard } from '@/features/link-preview/LinkHoverCard';
 import { classifyLinkTarget } from '@/features/link-preview/linkRouter';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { BoardCard, boardActionClass } from './BoardCard';
 import { BoardRecord, recordClass } from './BoardRecord';
@@ -16,11 +17,12 @@ export function DeliverablesCard({ items, paneIdx, embedded = false, overlay = f
   embedded?: boolean;
   overlay?: boolean;
 }) {
+  const { t } = useAppTranslation('rightSide');
   const [open, setOpen] = useState(true);
   if (!items.length) return null;
 
   return (
-    <BoardCard dataSlot="board-deliverables-card" title="产物" icon={Package} embedded={embedded} overlay={overlay}
+    <BoardCard dataSlot="board-deliverables-card" title={t('board.deliverables.title')} icon={Package} embedded={embedded} overlay={overlay}
       collapsible open={open} onToggle={() => setOpen(!open)} aside={items.length}>
       {items.map((item) => {
         const Icon = artifactIcons[item.kind];
@@ -34,7 +36,7 @@ export function DeliverablesCard({ items, paneIdx, embedded = false, overlay = f
               <BoardRecord icon={<Icon size={15} />} title={item.title} subtitle={item.relativePath}
                 tail={[item.sizeLabel, item.createdAtLabel].filter(Boolean).join(' · ')} />
             </LinkHoverCard>
-            <button type="button" aria-label={`引用 ${item.title}`} className={`${boardActionClass} shrink-0 hover:text-primary`}
+            <button type="button" aria-label={t('board.deliverables.quoteAria', { title: item.title })} className={`${boardActionClass} shrink-0 hover:text-primary`}
               onClick={() => {
                 insertFileReferenceIntoActiveComposer({
                   filePath: item.relativePath,

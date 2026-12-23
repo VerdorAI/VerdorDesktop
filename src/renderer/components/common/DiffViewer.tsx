@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Columns2, Rows2 } from 'lucide-react';
 import { resolveLanguageMetadataForSource } from '@/components/code-editor/languages/detect';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useDeferredMount } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
 import {
@@ -448,6 +449,7 @@ function countUnifiedDiffStatsQuick(diff: string): { additions: number; deletion
 }
 
 function DiffViewerLoadingPlaceholder() {
+  const { t } = useAppTranslation('common');
   return (
     <div
       data-slot="diff-viewer-async-loading"
@@ -455,7 +457,7 @@ function DiffViewerLoadingPlaceholder() {
       aria-live="polite"
       className="flex min-h-20 flex-col gap-2 px-3 py-3 text-xs text-muted-foreground select-none"
     >
-      <span>正在准备差异视图…</span>
+      <span>{t('diff.preparingView')}</span>
       <div className="space-y-1.5">
         <div className="h-2.5 w-3/4 rounded bg-muted/55" />
         <div className="h-2.5 w-11/12 rounded bg-muted/45" />
@@ -499,6 +501,7 @@ const FallbackDiffTable = React.memo(function FallbackDiffTable({
   lineAnnotations,
   renderAnnotation,
 }: FallbackDiffTableProps) {
+  const { t } = useAppTranslation('common');
   const dragAnchorRef = React.useRef<{ line: number; side: 'deletions' | 'additions' } | null>(
     null,
   );
@@ -729,16 +732,21 @@ const FallbackDiffTable = React.memo(function FallbackDiffTable({
                         <td colSpan={conflictColSpan} className="px-3 py-1.5 font-sans">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-mono text-[11px] text-foreground/85 tabular">
-                              冲突 #{region.index + 1} · L{region.startLineNumber}–L
-                              {region.endLineNumber}（{region.currentLabel} ↔ {region.incomingLabel}）
+                              {t('diff.conflictHeader', {
+                                index: region.index + 1,
+                                start: region.startLineNumber,
+                                end: region.endLineNumber,
+                                current: region.currentLabel,
+                                incoming: region.incomingLabel,
+                              })}
                             </span>
                             {onMergeConflictAction ? (
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {(
                                   [
-                                    ['current', '采用当前变更'],
-                                    ['incoming', '采用传入变更'],
-                                    ['both', '保留双方变更'],
+                                    ['current', t('diff.acceptCurrent')],
+                                    ['incoming', t('diff.acceptIncoming')],
+                                    ['both', t('diff.acceptBoth')],
                                   ] as const
                                 ).map(([resolution, label]) => (
                                   <button
@@ -750,7 +758,7 @@ const FallbackDiffTable = React.memo(function FallbackDiffTable({
                                       onMergeConflictAction({ resolution, conflict: region })
                                     }
                                   >
-                                    {label} · 批注
+                                    {t('diff.annotateAction', { label })}
                                   </button>
                                 ))}
                               </div>
@@ -870,7 +878,7 @@ const FallbackDiffTable = React.memo(function FallbackDiffTable({
           </div>
         ) : visibleLines.length === 0 ? (
           <div className="px-3 py-4 text-center font-sans text-[12.5px] text-muted-foreground">
-            暂无可展示的代码差异
+            {t('diff.emptyDiff')}
           </div>
         ) : mode === 'unified' ? (
           <table className="w-full border-collapse">
@@ -1219,6 +1227,7 @@ export const DiffViewer = React.memo(function DiffViewer({
   annotationCSS,
   className,
 }: DiffViewerProps) {
+  const { t } = useAppTranslation('common');
   const pierreSurfaceVar = hideHeader ? 'var(--background)' : 'var(--card)';
   const pierreBaseOptions = usePierreOptions(showLineNumbers, annotationCSS, pierreSurfaceVar);
   const [mode, setMode] = React.useState<'unified' | 'split'>(initialMode);
@@ -1372,9 +1381,9 @@ export const DiffViewer = React.memo(function DiffViewer({
                 <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 font-sans text-xs select-none">
                   {(
                     [
-                      ['current', '采用当前变更'],
-                      ['incoming', '采用传入变更'],
-                      ['both', '保留双方变更'],
+                      ['current', t('diff.acceptCurrent')],
+                      ['incoming', t('diff.acceptIncoming')],
+                      ['both', t('diff.acceptBoth')],
                     ] as const
                   ).map(([resolution, label]) => (
                     <button
@@ -1398,7 +1407,7 @@ export const DiffViewer = React.memo(function DiffViewer({
                         onMergeConflictAction({ resolution, conflict: region });
                       }}
                     >
-                      {label} · 批注
+                      {t('diff.annotateAction', { label })}
                     </button>
                   ))}
                 </div>
@@ -1433,7 +1442,7 @@ export const DiffViewer = React.memo(function DiffViewer({
       {!hideHeader && (filePath || showModeToggle || additions > 0 || deletions > 0) ? (
         <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-2 text-[12.5px] select-none">
           <span className="truncate font-mono font-medium text-foreground">
-            {filePath ?? '变更差异'}
+            {filePath ?? t('diff.defaultTitle')}
           </span>
           <div className="flex shrink-0 items-center gap-2">
             <span className="inline-flex items-center gap-1.5 font-mono text-[12px] font-medium tabular">
@@ -1444,7 +1453,7 @@ export const DiffViewer = React.memo(function DiffViewer({
               <SegmentedControl
                 role="group"
                 size="xs"
-                ariaLabel="差异视图模式"
+                ariaLabel={t('diff.viewModeGroup')}
                 value={mode}
                 onChange={setMode}
                 className="rounded-md bg-muted"
@@ -1452,14 +1461,14 @@ export const DiffViewer = React.memo(function DiffViewer({
                 options={[
                   {
                     value: 'unified',
-                    ariaLabel: '统一视图',
-                    title: '统一视图',
+                    ariaLabel: t('diff.unifiedView'),
+                    title: t('diff.unifiedView'),
                     label: <Rows2 className="size-3.5" strokeWidth={1.75} />,
                   },
                   {
                     value: 'split',
-                    ariaLabel: '双栏对比',
-                    title: '双栏对比',
+                    ariaLabel: t('diff.splitView'),
+                    title: t('diff.splitView'),
                     label: <Columns2 className="size-3.5" strokeWidth={1.75} />,
                   },
                 ]}

@@ -14,6 +14,7 @@
 
 import * as React from 'react';
 import type { BaseCodeOptions } from '@pierre/diffs';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { syncSyntaxPalette } from '@/lib/syntax-palette';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -245,21 +246,27 @@ const loadPierre = async () => {
     import('@pierre/diffs'),
     import('@pierre/diffs/react'),
   ]);
-  pierre.i18n.set({
-    locale: 'zh-CN',
-    messages: {
-      unmodifiedLines: '展开 {count} 行未改动代码',
-      unknownUnmodifiedLines: '此处可能有更多未改动代码',
-      loadingUnchangedLines: '正在加载未改动代码…',
-      failedToLoadUnchangedLines: '加载未改动代码失败',
-      expandAll: '全部展开',
-      expandLine: '展开整行',
-      noNewlineAtEndOfFile: '文件末尾没有换行符',
-      acceptCurrentChange: '采用当前变更',
-      acceptIncomingChange: '采用传入变更',
-      acceptBoth: '保留双方变更',
-    },
-  });
+  const applyPierreLocale = () => {
+    const locale = getActiveRendererLocale();
+    const tr = (key: string) => rendererI18n.t(`common:diff.pierre.${key}`, { lng: locale });
+    pierre.i18n.set({
+      locale,
+      messages: {
+        unmodifiedLines: tr('unmodifiedLines'),
+        unknownUnmodifiedLines: tr('unknownUnmodifiedLines'),
+        loadingUnchangedLines: tr('loadingUnchangedLines'),
+        failedToLoadUnchangedLines: tr('failedToLoadUnchangedLines'),
+        expandAll: tr('expandAll'),
+        expandLine: tr('expandLine'),
+        noNewlineAtEndOfFile: tr('noNewlineAtEndOfFile'),
+        acceptCurrentChange: tr('acceptCurrentChange'),
+        acceptIncomingChange: tr('acceptIncomingChange'),
+        acceptBoth: tr('acceptBoth'),
+      },
+    });
+  };
+  applyPierreLocale();
+  rendererI18n.on('languageChanged', applyPierreLocale);
 
   if (typeof document !== 'undefined' && document.documentElement) {
     const mode = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';

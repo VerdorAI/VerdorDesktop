@@ -12,6 +12,7 @@ import { AlertTriangle, FolderPlus, PanelLeftOpen, RefreshCw, Search, Tag } from
 import type { RegisteredRepo__Output } from '@shared/types/index';
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { RepoAvatar } from './RepoAvatar';
 
@@ -52,6 +53,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
   onOpenDetail,
   onRequestRemove,
 }) => {
+  const { t } = useAppTranslation('projects');
   const [query, setQuery] = React.useState('');
   const [activeTag, setActiveTag] = React.useState<string>('all');
 
@@ -91,7 +93,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
   return (
     <section
       data-slot="projects-library-view"
-      aria-label="全部项目"
+      aria-label={t('library.allProjects')}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-sidebar text-foreground select-none"
     >
       {/* 1. 单层无硬底线顶栏（正式能力，不贴 Beta 标签） */}
@@ -109,8 +111,8 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
             <button
               type="button"
               onClick={onExpandSidebar}
-              aria-label="展开侧边栏"
-              title="展开侧边栏 (⌘\)"
+              aria-label={t('common.expandSidebar')}
+              title={t('common.expandSidebarTitle', { shortcut: '⌘\\' })}
               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
               className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
             >
@@ -118,9 +120,9 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
             </button>
           ) : null}
 
-          <h1 className="truncate text-[15px] font-medium text-foreground">全部项目</h1>
-          <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">
-            {repos.length} 个已授权
+          <h1 className="truncate text-[15px] font-medium text-foreground">{t('library.allProjects')}</h1>
+          <span className="shrink-0 whitespace-nowrap text-[12px] text-muted-foreground tabular-nums">
+            {t('library.authorizedCount', { count: repos.length })}
           </span>
         </div>
 
@@ -134,10 +136,10 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
             size="sm"
             disabled={loading || unsupported}
             onClick={onRefresh}
-            className="h-[29px] bg-background text-[12.5px]"
+            className="h-[29px] shrink-0 bg-background text-[12.5px]"
           >
             <RefreshCw className={cn('size-3.5', loading && 'spin-slow')} strokeWidth={1.75} />
-            <span>刷新</span>
+            <span>{t('common.refresh')}</span>
           </Button>
           <Button
             type="button"
@@ -145,10 +147,10 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
             data-slot="projects-library-add-btn"
             disabled={unsupported}
             onClick={onOpenAddProject}
-            className="h-[29px] text-[12.5px]"
+            className="h-[29px] shrink-0 text-[12.5px]"
           >
             <FolderPlus className="size-3.5" strokeWidth={1.75} />
-            <span>添加项目</span>
+            <span>{t('library.addProject')}</span>
           </Button>
           <WindowControls size="topbar" withDivider />
         </div>
@@ -163,7 +165,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
       >
         <div className="mx-auto flex w-full max-w-[900px] flex-col gap-4">
           <p className="text-[12.5px] leading-relaxed text-muted-foreground">
-            仅此处添加的文件夹可供对话关联访问；系统会自动识别 .git 仓库并在命中 GitHub 时拉取项目图标。
+            {t('library.intro')}
           </p>
 
           {unsupported ? (
@@ -173,10 +175,10 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
               className="flex items-start gap-2.5 rounded-xl border border-amber/35 bg-amber/8 p-4 text-[13px] text-foreground"
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.75} />
-              <div className="space-y-1">
-                <div className="font-medium">当前连接的服务版本暂不支持项目库管理</div>
+              <div className="min-w-0 space-y-1">
+                <div className="font-medium">{t('library.unsupportedTitle')}</div>
                 <p className="text-[12.5px] text-muted-foreground">
-                  升级本机服务后即可集中管理已授权文件夹并关联至多个对话或虚拟工作区。
+                  {t('library.unsupportedDesc')}
                 </p>
               </div>
             </div>
@@ -185,13 +187,13 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
               data-slot="projects-library-empty"
               className="mx-auto flex min-h-[340px] max-w-[420px] flex-col items-center justify-center gap-3 text-center"
             >
-              <h2 className="text-[17px] font-medium text-foreground">还没有项目文件夹</h2>
+              <h2 className="text-[17px] font-medium text-foreground">{t('library.emptyTitle')}</h2>
               <p className="text-[13px] leading-relaxed text-muted-foreground">
-                添加本机项目目录后，即可随时在对话或虚拟工作区中自由挂载协作。
+                {t('library.emptyDesc')}
               </p>
               <Button type="button" size="sm" onClick={onOpenAddProject}>
                 <FolderPlus className="size-3.5" strokeWidth={1.75} />
-                <span>添加项目文件夹</span>
+                <span>{t('library.addFolderBtn')}</span>
               </Button>
             </div>
           ) : (
@@ -208,8 +210,8 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
                     type="text"
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
-                    placeholder="搜索项目名称、路径或简介…"
-                    aria-label="搜索已授权项目"
+                    placeholder={t('library.searchPlaceholder')}
+                    aria-label={t('library.searchAria')}
                     className="h-8 w-full select-text rounded-lg border border-input bg-background pl-8 pr-3 text-[12.5px] text-foreground placeholder:text-muted-foreground/75 tx-fast focus:border-primary focus-visible:outline-none"
                   />
                 </div>
@@ -226,7 +228,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
                           : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
                       )}
                     >
-                      全部
+                      {t('common.all')}
                     </button>
                     {allTags.map((tag) => (
                       <button
@@ -249,12 +251,12 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
 
               {/* 极简项目清单（无硬横线 divide-y，仅保留「详情」「移出」） */}
               <section
-                aria-label="已登记项目库清单"
+                aria-label={t('library.listAria')}
                 className="space-y-1 rounded-xl border border-border bg-card p-1.5 shadow-2xs"
               >
                 {filtered.length === 0 ? (
                   <div className="px-4 py-10 text-center text-[13px] text-muted-foreground">
-                    没有匹配的项目文件夹
+                    {t('library.noMatch')}
                   </div>
                 ) : (
                   filtered.map((repo) => (
@@ -278,10 +280,10 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
                             {(repo.tags ?? []).map((tag) => (
                               <span
                                 key={tag}
-                                className="inline-flex items-center gap-1 rounded-sm bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                                className="inline-flex max-w-full items-center gap-1 rounded-sm bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
                               >
-                                <Tag className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-                                <span>{tag}</span>
+                                <Tag className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                                <span className="truncate">{tag}</span>
                               </span>
                             ))}
                           </div>
@@ -305,22 +307,22 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
                           variant="outline"
                           size="sm"
                           data-slot="registered-repo-detail-btn"
-                          aria-label={`查看 ${repo.displayName} 详情`}
+                          aria-label={t('library.detailAria', { name: repo.displayName })}
                           onClick={() => onOpenDetail(repo.repoId)}
-                          className="h-7 bg-background px-2.5 text-[12px]"
+                          className="h-7 shrink-0 whitespace-nowrap bg-background px-2.5 text-[12px]"
                         >
-                          详情
+                          {t('library.detail')}
                         </Button>
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
                           data-slot="registered-repo-remove-btn"
-                          aria-label={`移出项目库 ${repo.displayName}`}
+                          aria-label={t('library.removeAria', { name: repo.displayName })}
                           onClick={() => onRequestRemove(repo)}
-                          className="h-7 px-2.5 text-[12px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          className="h-7 shrink-0 whitespace-nowrap px-2.5 text-[12px] text-destructive hover:bg-destructive/10 hover:text-destructive"
                         >
-                          移出
+                          {t('common.remove')}
                         </Button>
                       </div>
                     </div>

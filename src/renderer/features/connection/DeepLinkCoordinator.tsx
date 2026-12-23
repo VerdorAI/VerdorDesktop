@@ -13,6 +13,7 @@ import * as React from 'react';
 import type { VerdorDeepLinkEvent } from '@shared/contracts/apis/deep-link';
 import type { VerdorRouter } from '@/app/routes';
 import { formatHubErrorMessage } from '@/features/hub';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -76,6 +77,7 @@ function flushBufferedDeepLinkEvents(dispatcher: (event: VerdorDeepLinkEvent) =>
  * `[Renderer]` 全局 `verdor://` 魔术地址协调器与确认弹窗宿主。
  */
 export const DeepLinkCoordinator: React.FC<DeepLinkCoordinatorProps> = ({ router }) => {
+  const { t } = useAppTranslation('nav');
   const connectionStatus = useConnectionStore((s) => s.connection.status);
   const connectionMode = useConnectionStore((s) => s.connection.mode);
   const connectionEphemeral = useConnectionStore((s) => s.connection.handshake?.ephemeral);
@@ -113,9 +115,7 @@ export const DeepLinkCoordinator: React.FC<DeepLinkCoordinatorProps> = ({ router
         if (matchedNode) {
           targetNodeId = matchedNode.nodeId;
         } else {
-          useUiStore
-            .getState()
-            .pushToast('该链接指向其他设备，请先在设备列表中切换至目标设备。', 'warning');
+          useUiStore.getState().pushToast(t('connection.deepLink.toastOtherDevice'), 'warning');
           void router.navigate({ to: '/connect' });
           return;
         }
@@ -127,7 +127,7 @@ export const DeepLinkCoordinator: React.FC<DeepLinkCoordinatorProps> = ({ router
           params: { nodeId: targetNodeId, sessionId: event.sessionId },
         });
         if (event.approvalId) {
-          useUiStore.getState().pushToast('已打开目标对话，请留意下方待确认的审批卡片。', 'info');
+          useUiStore.getState().pushToast(t('connection.deepLink.toastApprovalOpened'), 'info');
           if (approvalScrollTimerRef.current !== null) {
             window.clearTimeout(approvalScrollTimerRef.current);
           }
@@ -155,16 +155,18 @@ export const DeepLinkCoordinator: React.FC<DeepLinkCoordinatorProps> = ({ router
           to: '/nodes/$nodeId/sessions/$sessionId',
           params: { nodeId: targetNodeId, sessionId: event.sessionId },
         });
-        useUiStore.getState().pushToast('已定位到该内容所属对话。', 'info');
+        useUiStore.getState().pushToast(t('connection.deepLink.toastArtifactSessionOpened'), 'info');
       } else {
         void router.navigate({
           to: '/nodes/$nodeId',
           params: { nodeId: targetNodeId },
         });
-        useUiStore.getState().pushToast('已进入工作台，可在相关对话中查看该内容。', 'info');
+        useUiStore
+          .getState()
+          .pushToast(t('connection.deepLink.toastArtifactWorkbenchOpened'), 'info');
       }
     },
-    [router],
+    [router, t],
   );
 
   const handleIncomingEvent = React.useCallback(
@@ -320,23 +322,20 @@ export const DeepLinkCoordinator: React.FC<DeepLinkCoordinatorProps> = ({ router
         useUiStore
           .getState()
           .pushToast(
-            summary.hubUrl ? `已成功接入 ${summary.hubUrl}` : '已完成 VerdorHub 节点接入',
+            summary.hubUrl
+              ? t('connection.deepLink.toastHubPairedWithUrl', { url: summary.hubUrl })
+              : t('connection.deepLink.toastHubPaired'),
             'info',
           );
         popConfirmEvent(requestId);
       } catch (err) {
         setPairConsumed(true);
-        setDialogError(
-          formatHubErrorMessage(
-            err,
-            '节点接入未完成，该一次性链接已被释放，请返回 VerdorHub 重新生成后再试。',
-          ),
-        );
+        setDialogError(formatHubErrorMessage(err, t('connection.deepLink.hubPairFailed')));
       } finally {
         setSubmitting(false);
       }
     },
-    [popConfirmEvent, submitting],
+    [popConfirmEvent, submitting, t],
   );
 
   const handleSwitchHubPairToLogin = React.useCallback(

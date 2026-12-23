@@ -10,6 +10,8 @@ import * as React from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { X } from 'lucide-react';
 import { DiffViewer } from '@/components/common/DiffViewer';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 
 export interface FileConflictDiffDialogProps {
   readonly open: boolean;
@@ -112,9 +114,13 @@ export function buildUnifiedTextDiff(
   const newCount = ops.filter((o) => o.type !== '-').length;
   const startLine = contextBeforeStart + 1;
 
+  const lng = getActiveRendererLocale();
+  const latestLabel = rendererI18n.t('rightSide:files.conflictDialog.latestDiskLabel', { lng });
+  const draftLabel = rendererI18n.t('rightSide:files.conflictDialog.localDraftLabel', { lng });
+
   return [
-    `--- a/${filePath} (最新磁盘版本)`,
-    `+++ b/${filePath} (本地草稿)`,
+    `--- a/${filePath} (${latestLabel})`,
+    `+++ b/${filePath} (${draftLabel})`,
     `@@ -${startLine},${oldCount} +${startLine},${newCount} @@`,
     ...ops.map((o) => `${o.type}${o.line}`),
     '',
@@ -130,6 +136,7 @@ export function FileConflictDiffDialog({
   onForceSave,
   onLoadRemote,
 }: FileConflictDiffDialogProps) {
+  const { t } = useAppTranslation(['rightSide', 'common']);
   const unifiedDiff = React.useMemo(
     () => buildUnifiedTextDiff(filePath, remoteContent, draftContent),
     [draftContent, filePath, remoteContent],
@@ -146,14 +153,14 @@ export function FileConflictDiffDialog({
           <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
             <div className="min-w-0">
               <Dialog.Title className="truncate text-sm font-semibold text-foreground">
-                差异对比 · 最新磁盘版本 ↔ 本地草稿
+                {t('files.conflictDialog.title')}
               </Dialog.Title>
               <Dialog.Description className="truncate font-mono text-[11.5px] text-muted-foreground">
                 {filePath}
               </Dialog.Description>
             </div>
             <Dialog.Close
-              aria-label="关闭差异对比"
+              aria-label={t('files.conflictDialog.closeAria')}
               className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
               <X className="size-4" />
@@ -170,7 +177,7 @@ export function FileConflictDiffDialog({
               onClick={() => onOpenChange(false)}
               className="h-8 rounded-md px-3 text-xs text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
-              关闭
+              {t('common:actions.close')}
             </button>
             <button
               type="button"
@@ -181,7 +188,7 @@ export function FileConflictDiffDialog({
               }}
               className="h-8 rounded-md border border-border bg-secondary px-3 text-xs font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
             >
-              加载最新版本
+              {t('files.preview.loadLatest')}
             </button>
             <button
               type="button"
@@ -192,7 +199,7 @@ export function FileConflictDiffDialog({
               }}
               className="h-8 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
             >
-              保留我的修改
+              {t('files.preview.keepMyChanges')}
             </button>
           </div>
         </Dialog.Popup>

@@ -12,6 +12,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { ReactNodeViewRenderer } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import type { PendingReviewComment } from '@/stores/workspace.store';
 import { AlertBlockView } from './AlertBlockView';
 import { CodeFenceView } from './CodeFenceView';
@@ -224,6 +225,14 @@ function buildInlineCommentWidget(
   container.contentEditable = 'false';
   container.className = 'verdor-md-inline-comment-slot';
 
+  const tEditor = (key: string) =>
+    String(
+      rendererI18n.t(`markdownEditor.${key}`, {
+        ns: 'rightSide',
+        lng: getActiveRendererLocale(),
+      }),
+    );
+
   for (const item of comments) {
     const startBlock = item.startBlock ?? blockIndex;
     const endBlock = item.endBlock ?? startBlock;
@@ -242,7 +251,7 @@ function buildInlineCommentWidget(
 
     const title = document.createElement('span');
     title.className = 'verdor-md-inline-comment-title';
-    title.textContent = '审阅批注';
+    title.textContent = tEditor('reviewComments');
 
     const posBadge = document.createElement('span');
     posBadge.className = 'verdor-md-inline-comment-badge-lapis';
@@ -250,15 +259,15 @@ function buildInlineCommentWidget(
 
     const statusBadge = document.createElement('span');
     statusBadge.className = 'verdor-md-inline-comment-badge-pending';
-    statusBadge.textContent = '待发送';
+    statusBadge.textContent = tEditor('pendingSend');
 
     left.append(title, posBadge, statusBadge);
 
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
-    removeBtn.setAttribute('aria-label', '删除批注');
+    removeBtn.setAttribute('aria-label', tEditor('deleteCommentAria'));
     removeBtn.className = 'verdor-md-inline-comment-remove';
-    removeBtn.textContent = '移除';
+    removeBtn.textContent = tEditor('remove');
     removeBtn.addEventListener('mousedown', (e) => e.preventDefault());
     removeBtn.addEventListener('click', (e) => {
       e.preventDefault();

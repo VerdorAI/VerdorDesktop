@@ -1,4 +1,16 @@
 import type { ProjectMount__Output, RegisteredRepo__Output, WorkspacePreset__Output } from '@shared/types/index';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+
+type ProjectsTranslate = (key: string, options?: Record<string, unknown>) => string;
+
+function defaultProjectsTranslate(key: string, options?: Record<string, unknown>): string {
+  const result = rendererI18n.t(key, {
+    ns: 'projects',
+    lng: getActiveRendererLocale(),
+    ...(options ?? {}),
+  });
+  return typeof result === 'string' ? result : String(result);
+}
 
 /** 草稿顺序独立于项目库排序；缺失项由项目库刷新时统一提示。 */
 export function orderedDraftRepos(ids: readonly string[], repos: readonly RegisteredRepo__Output[]) {
@@ -38,23 +50,37 @@ export function workspaceRows(
   { byId, selected, invalid }: ReturnType<typeof projectSelection>,
   query: string,
   showAll: boolean,
+  translate: ProjectsTranslate = defaultProjectsTranslate,
 ) {
   const visible = query || showAll ? presets : presets.slice(0, 5);
   return visible.flatMap((preset) => {
     const members = preset.repoIds.map((id) => {
       const repo = byId.get(id);
       const matches = Boolean(query && repo && `${repo.displayName} ${repo.originRootPath}`.toLowerCase().includes(query));
-      const status = !repo ? '已移出项目库' : invalid.has(id) ? '需修复' : selected.has(id) ? '已加入' : '将新增';
-      return { id, repo, matches, status };
+      const state = !repo ? 'removed' : invalid.has(id) ? 'invalid' : selected.has(id) ? 'selected' : 'pending';
+      const status =
+        state === 'removed'
+          ? translate('popover.wsStatusRemoved')
+          : state === 'invalid'
+            ? translate('popover.wsStatusNeedsFix')
+            : state === 'selected'
+              ? translate('popover.wsStatusAdded')
+              : translate('popover.wsStatusWillAdd');
+      return { id, repo, matches, status, state };
     });
     const hits = members.filter((member) => member.matches);
     if (query && !hits.length && !preset.name.toLowerCase().includes(query)) return [];
-    const count = members.filter((member) => member.status === '将新增').length;
-    const removed = members.filter((member) => !member.repo).length;
-    const broken = members.filter((member) => member.status === '需修复').length;
+    const count = members.filter((member) => member.state === 'pending').length;
+    const removed = members.filter((member) => member.state === 'removed').length;
+    const broken = members.filter((member) => member.state === 'invalid').length;
     const repair = removed > 0 || broken > 0;
-    const summary = removed ? `${removed} 个项目已移出项目库` : broken ? `${broken} 个项目需修复`
-      : `${members.length} 个项目 · ${count ? `已有 ${members.length - count} 个` : '已全部加入'}`;
+    const summary = removed
+      ? translate('popover.wsSummaryRemoved', { count: removed })
+      : broken
+        ? translate('popover.wsSummaryNeedsFix', { count: broken })
+        : count
+          ? translate('popover.wsSummaryPartial', { total: members.length, existing: members.length - count })
+          : translate('popover.wsSummaryAllAdded', { total: members.length });
     return [{ preset, members, hits, count, repair, summary }];
   });
 }

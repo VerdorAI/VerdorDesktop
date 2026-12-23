@@ -11,6 +11,7 @@ import { useHasRootAmbientCanvas } from '@/app/layout/WorkbenchAmbientCanvas';
 import { VerdorBrandIcon } from '@/components/icons';
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   CHOREO_SPLASH_EXIT_FADE_MS,
   EASE_MICRO,
@@ -64,17 +65,8 @@ export interface LaunchSplashProps {
   readonly className?: string;
 }
 
-const LAUNCH_STEPS = [
-  { id: 'service', label: '唤起本机服务' },
-  { id: 'studio', label: '准备数字书斋' },
-  { id: 'workbench', label: '进入工作台' },
-] as const;
-
-const UPDATE_SYNC_STEPS = [
-  { id: 'update', label: '更新本机服务' },
-  { id: 'reconnect', label: '重启并连接' },
-  { id: 'workbench', label: '进入工作台' },
-] as const;
+const LAUNCH_STEP_IDS = ['service', 'studio', 'workbench'] as const;
+const UPDATE_SYNC_STEP_IDS = ['update', 'reconnect', 'workbench'] as const;
 
 /**
  * `[Renderer]` 全视口沉浸式「正在启动 Verdor」启卷冷启动加载屏。
@@ -103,6 +95,7 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
   emblemRef,
   className,
 }) => {
+  const { t } = useAppTranslation('nav');
   const hasRootAmbient = useHasRootAmbientCanvas();
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const renderFrameRateMode = useUiStore((s) => s.renderFrameRateMode);
@@ -141,7 +134,11 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
   }, [isBusyBlocked, isUpdatingBundled, phase]);
 
   const showUpdateSteps = isUpdatingBundled || isBusyBlocked || sawBundledUpdateRef.current;
-  const activeSteps = showUpdateSteps ? UPDATE_SYNC_STEPS : LAUNCH_STEPS;
+  const activeStepIds = showUpdateSteps ? UPDATE_SYNC_STEP_IDS : LAUNCH_STEP_IDS;
+  const activeSteps = activeStepIds.map((id) => ({
+    id,
+    label: t(`connection.splash.steps.${id}`),
+  }));
 
   let effectiveStageIndex: 0 | 1 | 2;
   let progressScale: number;
@@ -221,46 +218,52 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
   let statusHeading: string;
   let statusSubtitle: string;
   if (isSettled) {
-    statusHeading = '已就绪，正在展开工作台';
+    statusHeading = t('connection.splash.settledHeading');
     statusSubtitle =
       sawBundledUpdateRef.current && targetVerLabel
-        ? `本机服务已更新至 ${targetVerLabel}，准备进入工作台`
-        : '本机服务连接就绪，准备进入工作台';
+        ? t('connection.splash.settledSubtitleUpdated', { version: targetVerLabel })
+        : t('connection.splash.settledSubtitleDefault');
   } else if (isUpdatingBundled) {
     const syncStage = bundledSync?.syncStage;
     if (syncStage === 'checking') {
-      statusHeading = '正在检查本机服务版本';
-      statusSubtitle = '正在核对随应用携带的本机服务版本，请稍候';
+      statusHeading = t('connection.splash.checkingHeading');
+      statusSubtitle = t('connection.splash.checkingSubtitle');
     } else if (syncStage === 'restarting') {
-      statusHeading = '正在重启本机服务';
+      statusHeading = t('connection.splash.restartingHeading');
       statusSubtitle = targetVerLabel
-        ? `新版本 ${targetVerLabel} 已准备完成，正在重启本机服务`
-        : '新版本已准备完成，正在重启本机服务';
+        ? t('connection.splash.restartingSubtitleVersion', { version: targetVerLabel })
+        : t('connection.splash.restartingSubtitleDefault');
     } else if (syncStage === 'reconnecting') {
-      statusHeading = '正在连接新版服务';
+      statusHeading = t('connection.splash.reconnectingHeading');
       statusSubtitle = targetVerLabel
-        ? `正在连接更新后的本机服务 ${targetVerLabel}，随后进入工作台`
-        : '正在连接更新后的本机服务，随后进入工作台';
+        ? t('connection.splash.reconnectingSubtitleVersion', { version: targetVerLabel })
+        : t('connection.splash.reconnectingSubtitleDefault');
     } else {
-      statusHeading = '正在更新本机服务';
+      statusHeading = t('connection.splash.updatingHeading');
       statusSubtitle =
         installedVerLabel && targetVerLabel
-          ? `正在将本机服务从 ${installedVerLabel} 更新至 ${targetVerLabel}，完成后自动进入`
+          ? t('connection.splash.updatingSubtitleFromTo', {
+              from: installedVerLabel,
+              to: targetVerLabel,
+            })
           : targetVerLabel
-            ? `正在将本机服务更新至 ${targetVerLabel}，完成后自动进入工作台`
-            : '正在更新本机服务，完成后自动进入工作台';
+            ? t('connection.splash.updatingSubtitleTo', { version: targetVerLabel })
+            : t('connection.splash.updatingSubtitleDefault');
     }
   } else if (isBusyBlocked) {
-    statusHeading = '本机服务有任务正在运行';
+    statusHeading = t('connection.splash.busyHeading');
     statusSubtitle = targetVerLabel
-      ? `检测到 ${busyTaskCount} 项任务运行中，建议更新本机服务至 ${targetVerLabel} 后继续`
-      : `检测到 ${busyTaskCount} 项任务运行中，建议更新本机服务后继续`;
+      ? t('connection.splash.busySubtitleVersion', {
+          count: busyTaskCount,
+          version: targetVerLabel,
+        })
+      : t('connection.splash.busySubtitleDefault', { count: busyTaskCount });
   } else {
-    statusHeading = '正在启动 Verdor';
+    statusHeading = t('connection.splash.startingHeading');
     statusSubtitle =
       launchMode === 'persistent'
-        ? '正在连接本机后台服务，随后进入工作台'
-        : '正在准备本机环境，随后进入工作台';
+        ? t('connection.splash.startingSubtitlePersistent')
+        : t('connection.splash.startingSubtitleEphemeral');
   }
 
   // 仅在状态文案发生后续切换时触发柔焦换词，首帧由外层 SPRING_VELVET_CARD 统一入场避免重影
@@ -423,7 +426,7 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
             }
             className="mt-0.5 pl-[0.34em] text-[11.5px] tracking-[0.34em] text-muted-foreground"
           >
-            幽 篁
+            {t('connection.splash.brandSubtitle')}
           </m.span>
         </m.div>
 
@@ -549,7 +552,11 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
                   ) : (
                     <RefreshCw className="size-3.5" strokeWidth={1.75} />
                   )}
-                  <span>{forceSyncPending ? '正在更新…' : '立即更新并重启'}</span>
+                  <span>
+                    {forceSyncPending
+                      ? t('connection.splash.updatingBtn')
+                      : t('connection.splash.forceUpdateBtn')}
+                  </span>
                 </Button>
               ) : null}
               {onSkipBusyBundledSync ? (
@@ -562,7 +569,7 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
                   onClick={onSkipBusyBundledSync}
                   className="text-muted-foreground hover:text-foreground"
                 >
-                  暂不更新，先进入
+                  {t('connection.splash.skipBusyBtn')}
                 </Button>
               ) : null}
             </div>
@@ -598,7 +605,7 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
             data-slot="launch-splash-updating-hint"
             className="text-[12px] text-muted-foreground/85"
           >
-            正在自动完成本机服务更新，请稍候…
+            {t('connection.splash.autoUpdatingHint')}
           </span>
         ) : (
           <Button
@@ -608,7 +615,7 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
             className="text-muted-foreground hover:text-foreground"
           >
             <Laptop className="size-3.5" strokeWidth={1.75} />
-            <span>切换其他设备</span>
+            <span>{t('connection.splash.switchOtherDevice')}</span>
           </Button>
         )}
       </m.div>

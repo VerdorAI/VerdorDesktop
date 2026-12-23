@@ -32,11 +32,12 @@ import {
   WindowControls,
   shouldRenderCustomWindowControls,
 } from '@/components/layout/WindowControls';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
-import { SETTINGS_NAV_SECTIONS, searchSettingsItems } from './searchIndex';
+import { getSettingsNavSections, searchSettingsItems } from './searchIndex';
 import { SettingsNav } from './SettingsNav';
 import { ContextualDeviceScopePill } from './components/ContextualDeviceScopePill';
 import { AdvancedCapabilitiesSection } from './sections/AdvancedCapabilitiesSection';
@@ -105,10 +106,6 @@ export interface SettingsModalProps {
   readonly className?: string;
 }
 
-const SECTION_META_BY_ID = new Map<SettingsSectionId, SettingsNavSectionMeta>(
-  SETTINGS_NAV_SECTIONS.map((section) => [section.id, section]),
-);
-
 /** 与左侧导航栏自上而下的视觉排布严格对齐，用于推导切换页面的上下位移方向。 */
 const SETTINGS_VISUAL_ORDER = new Map<SettingsSectionId, number>(
   (
@@ -130,7 +127,7 @@ const SETTINGS_VISUAL_ORDER = new Map<SettingsSectionId, number>(
   ).map((id, index) => [id, index]),
 );
 
-const RECOMMENDED_SEARCH_CHIPS = ['主题', '模型', '隐私', '快捷键'] as const;
+const RECOMMENDED_SEARCH_CHIP_KEYS = ['theme', 'model', 'privacy', 'shortcuts'] as const;
 const FOCUS_PULSE_DURATION_MS = 900;
 const MOBILE_QUERY = '(max-width: 767px)';
 
@@ -138,6 +135,7 @@ const MOBILE_QUERY = '(max-width: 767px)';
  * `[Renderer]` 全页设置，保留底层工作台挂载及对话框焦点管理。
  */
 export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, className }) => {
+  const { t } = useAppTranslation('settings');
   const router = useRouter({ warn: false });
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const requestedOpen = useUiStore((s) => s.settingsModalOpen);
@@ -361,9 +359,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
   const trimmedSearch = searchQuery.trim();
   const isSearching = trimmedSearch.length > 0;
 
+  const navSections = React.useMemo(() => getSettingsNavSections(t), [t]);
+  const sectionMetaById = React.useMemo(
+    () => new Map<SettingsSectionId, SettingsNavSectionMeta>(navSections.map((s) => [s.id, s])),
+    [navSections],
+  );
+
   const searchResults = React.useMemo(
-    () => (isSearching ? searchSettingsItems(trimmedSearch, capabilities) : []),
-    [capabilities, isSearching, trimmedSearch],
+    () => (isSearching ? searchSettingsItems(trimmedSearch, capabilities, t) : []),
+    [capabilities, isSearching, t, trimmedSearch],
   );
 
   React.useEffect(() => {
@@ -379,14 +383,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
       list.push(item);
       bySection.set(item.sectionId, list);
     }
-    return SETTINGS_NAV_SECTIONS.filter((sec) => bySection.has(sec.id)).map((section) => ({
-      section,
-      items: bySection.get(section.id) ?? [],
-    }));
-  }, [searchResults]);
+    return navSections
+      .filter((sec) => bySection.has(sec.id))
+      .map((section) => ({
+        section,
+        items: bySection.get(section.id) ?? [],
+      }));
+  }, [navSections, searchResults]);
 
-  const activeSectionMeta =
-    SECTION_META_BY_ID.get(activeSection) ?? SETTINGS_NAV_SECTIONS[0];
+  const activeSectionMeta = sectionMetaById.get(activeSection) ?? navSections[0];
 
   const handleSelectSection = React.useCallback(
     (section: SettingsSectionId) => {
@@ -677,8 +682,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
       {!isMobile && searchResults.length > 0 ? (
         <>
           <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-medium text-muted-foreground/85">
-            <span>匹配结果</span>
-            <span className="tabular-nums">{searchResults.length} 项</span>
+            <span>{t('modal.search.resultsHeading')}</span>
+            <span className="tabular-nums">
+              {t('modal.search.resultsCount', { count: searchResults.length })}
+            </span>
           </div>
           <div
             ref={searchHoverPlate.containerRef}
@@ -725,10 +732,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                     </span>
                     <span className="shrink-0 rounded-sm bg-background/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
                       {item.marketTarget
-                        ? '市场'
+                        ? t('modal.search.marketBadge')
                         : item.projectsTarget
-                          ? '项目'
-                          : SECTION_META_BY_ID.get(item.sectionId)?.title}
+                          ? t('modal.search.projectsBadge')
+                          : sectionMetaById.get(item.sectionId)?.title}
                     </span>
                   </div>
                   <p className="mt-0.5 truncate text-[11.5px] leading-4 text-muted-foreground">
@@ -744,7 +751,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
           <section key={section.id} className="flex flex-col gap-2">
             <div className="flex items-center justify-between px-0.5 text-[12px] font-medium text-muted-foreground">
               <span>{section.title}</span>
-              <span className="tabular text-[11px]">{items.length} 项</span>
+              <span className="tabular text-[11px]">
+                {t('modal.search.resultsCount', { count: items.length })}
+              </span>
             </div>
             <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
               {items.map((item) => (
@@ -766,9 +775,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                   <div className="flex shrink-0 items-center gap-1.5">
                     <span className="rounded-sm border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                       {item.marketTarget
-                        ? '市场'
+                        ? t('modal.search.marketBadge')
                         : item.projectsTarget
-                          ? '项目'
+                          ? t('modal.search.projectsBadge')
                           : section.title}
                     </span>
                     <ChevronRight
@@ -799,23 +808,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
             <Search className="size-4" strokeWidth={1.75} />
           </span>
           <div className="mt-2.5 text-[13px] font-medium text-foreground">
-            未找到与『{trimmedSearch}』相关的设置项
+            {t('modal.search.emptyTitle', { query: trimmedSearch })}
           </div>
           <div className="mt-1 text-[12px] text-muted-foreground">
-            试试切换关键词，或点击常用检索词：
+            {t('modal.search.emptyHint')}
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
-            {RECOMMENDED_SEARCH_CHIPS.map((keyword) => (
-              <button
-                key={keyword}
-                type="button"
-                data-slot={`settings-search-chip-${keyword}`}
-                onClick={() => setSearchQuery(keyword)}
-                className="rounded-md border border-border/80 bg-background/80 px-2 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/45 hover:bg-primary/10 hover:text-primary"
-              >
-                {keyword}
-              </button>
-            ))}
+            {RECOMMENDED_SEARCH_CHIP_KEYS.map((chipKey) => {
+              const keyword = t(`modal.search.chips.${chipKey}`);
+              return (
+                <button
+                  key={chipKey}
+                  type="button"
+                  data-slot={`settings-search-chip-${keyword}`}
+                  onClick={() => setSearchQuery(keyword)}
+                  className="rounded-md border border-border/80 bg-background/80 px-2 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/45 hover:bg-primary/10 hover:text-primary"
+                >
+                  {keyword}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -834,7 +846,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
           <DialogPrimitive.Popup
             ref={popupRef}
             data-slot="settings-modal"
-            aria-label="设置"
+            aria-label={t('modal.ariaLabel')}
             className={cn(
               'pointer-events-auto relative flex overflow-hidden text-foreground select-none focus:outline-none',
               isMobile
@@ -846,9 +858,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
             <ModalLayerContext.Provider value={true}>
               <SettingsModalEscapeContext.Provider value={escapeContextValue}>
                 {/* 屏幕阅读器无障碍标题与描述 */}
-                <DialogPrimitive.Title className="sr-only">幽篁设置</DialogPrimitive.Title>
+                <DialogPrimitive.Title className="sr-only">
+                  {t('modal.srTitle')}
+                </DialogPrimitive.Title>
                 <DialogPrimitive.Description className="sr-only">
-                  管理界面外观、三域字体、项目库、智能体与模型、扩展能力、设备连接及快捷键。
+                  {t('modal.srDescription')}
                 </DialogPrimitive.Description>
 
                 {isMobile ? (
@@ -865,11 +879,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                         className="flex min-h-0 flex-1 flex-col bg-[var(--sidebar)]"
                       >
                         <header className="flex h-13 shrink-0 items-center justify-between border-b border-border px-4">
-                          <span className="text-[15px] font-semibold text-foreground">设置</span>
+                          <span className="truncate text-[15px] font-semibold text-foreground">
+                            {t('modal.mobileTitle')}
+                          </span>
                           <DialogPrimitive.Close
-                            aria-label="关闭设置"
+                            aria-label={t('modal.closeAriaLabel')}
                             data-slot="settings-modal-close"
-                            className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                           >
                             <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
                           </DialogPrimitive.Close>
@@ -902,16 +918,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                             type="button"
                             data-slot="settings-mobile-back"
                             onClick={() => setMobileStep('nav')}
-                            className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[13px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                           >
                             <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                            <span>返回分类</span>
+                            <span>{t('modal.mobileBack')}</span>
                           </button>
                           <div className="min-w-0 flex-1 truncate text-center text-[14.5px] font-semibold text-foreground">
                             {activeSectionMeta.title}
                           </div>
                           <DialogPrimitive.Close
-                            aria-label="关闭设置"
+                            aria-label={t('modal.closeAriaLabel')}
                             data-slot="settings-modal-close"
                             className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                           >
@@ -984,7 +1000,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                       <div className="relative mx-auto w-full max-w-[728px]">
                         {!activityBar && (
                           <DialogPrimitive.Close
-                            aria-label="关闭设置"
+                            aria-label={t('modal.closeAriaLabel')}
                             data-slot="settings-modal-close"
                             className="verdor-no-drag absolute top-0 right-0 z-[calc(var(--z-local-float)+1)] inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
                           >

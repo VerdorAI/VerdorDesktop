@@ -7,6 +7,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { SessionViewState } from '@/entities/timeline';
 import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   isBrowserAsyncRenderRuntime,
   scheduleAfterPaintTransition,
@@ -67,6 +68,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
   onFloatingWidthPointerUp,
   onFloatingWidthPointerCancel,
 }: BoardCardsStackProps) {
+  const { t } = useAppTranslation('rightSide');
   const navigate = useNavigate();
   const { workspaceRoot, canonicalRoot, sessionId } = useTerminalTasks();
   // BUG 0100: 严禁直接订阅整块 state.view，仅通过 useShallow 订阅看板真实消费的低频切片，
@@ -244,7 +246,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
         now: Date.now(),
         nodeLabel:
           connection.handshake?.hostname ||
-          (connection.status === 'connected' ? connection.transportLabel || '已连接节点' : undefined),
+          (connection.status === 'connected' ? connection.transportLabel || t('board.connectedNode') : undefined),
       }),
     [
       deferredOverviewView,
@@ -260,6 +262,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       connection.handshake?.hostname,
       connection.status,
       connection.transportLabel,
+      t,
     ],
   );
 

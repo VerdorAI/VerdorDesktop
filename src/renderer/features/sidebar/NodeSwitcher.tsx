@@ -18,6 +18,7 @@ import type {
 import { StatusIndicator, type StatusKind } from '@/components/common';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { PubKeyMismatchDialog, formatHubErrorMessage } from '@/features/hub';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -63,27 +64,31 @@ function mapConnectionStatusToIndicator(
 function resolveNodeSubtitle(
   status: string,
   showConnectedLabel: boolean,
+  t: (key: string) => string,
 ): string {
-  if (status === 'connecting') return '连接中…';
-  if (status === 'error' || status === 'disconnected') return '连接断开';
+  if (status === 'connecting') return t('sidebar.nodeSwitcher.connecting');
+  if (status === 'error' || status === 'disconnected') return t('sidebar.nodeSwitcher.disconnected');
   if (status === 'connected') {
-    return showConnectedLabel ? '已连接' : '';
+    return showConnectedLabel ? t('sidebar.nodeSwitcher.connected') : '';
   }
   return '';
 }
 
-// 将远端配置传输类型转为面向用户的自然中文标签
-function formatProfileTransportLabel(transport: string): string {
+// 将远端配置传输类型转为面向用户的自然语言标签
+function formatProfileTransportLabel(
+  transport: string,
+  t: (key: string) => string,
+): string {
   switch (transport) {
     case 'ssh_tunnel':
-      return 'SSH 连接';
+      return t('connection.transport.ssh_tunnel');
     case 'hub_zk_relay':
-      return '中继加密连接';
+      return t('connection.transport.hub_zk_relay');
     case 'connect_https':
     case 'direct_tls':
-      return 'HTTPS 直连';
+      return t('connection.transport.connect_https');
     default:
-      return '远端设备';
+      return t('connection.transport.remoteFallback');
   }
 }
 
@@ -119,6 +124,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
   onOpenChange,
   className,
 }) => {
+  const { t } = useAppTranslation('nav');
   const navigate = useNavigate();
   const [open, setOpen] = React.useState(false);
 
@@ -237,7 +243,9 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
   const displayName =
     activeNode?.label ||
     connection.handshake?.hostname ||
-    (connection.status === 'connected' ? '本机' : '未连接设备');
+    (connection.status === 'connected'
+      ? t('sidebar.nodeSwitcher.localDefault')
+      : t('sidebar.nodeSwitcher.noDeviceConnected'));
 
   const showConnectedSubtitle =
     connection.mode === 'remote' ||
@@ -245,7 +253,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
     visibleProfiles.length > 0 ||
     onlineHubNodes.length > 0;
 
-  const subtitle = resolveNodeSubtitle(connection.status, showConnectedSubtitle);
+  const subtitle = resolveNodeSubtitle(connection.status, showConnectedSubtitle, t);
 
   const indicatorStatus = mapConnectionStatusToIndicator(
     connection.status,
@@ -298,13 +306,13 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
       } else if (next.error || next.status === 'error') {
         pushToast(
           next.status === 'connected'
-            ? '未能切换至本机后台服务，已保留当前连接，请在设备管理查看状态后重试'
-            : '无法连接本机后台服务，请通过设备管理查看详情并重试',
+            ? t('sidebar.nodeSwitcher.toastSwitchPersistentKept')
+            : t('sidebar.nodeSwitcher.toastConnectPersistentFailed'),
           'error',
         );
       }
     } catch {
-      pushToast('无法连接本机后台服务，请通过设备管理查看详情并重试', 'error');
+      pushToast(t('sidebar.nodeSwitcher.toastConnectPersistentFailed'), 'error');
     }
   };
 
@@ -318,13 +326,13 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
       } else if (next.error || next.status === 'error') {
         pushToast(
           next.status === 'connected'
-            ? '未能切换至本机随应用服务，已保留当前连接，请在设备管理查看状态后重试'
-            : '无法启动本机随应用服务，请通过设备管理查看详情并重试',
+            ? t('sidebar.nodeSwitcher.toastSwitchEphemeralKept')
+            : t('sidebar.nodeSwitcher.toastConnectEphemeralFailed'),
           'error',
         );
       }
     } catch {
-      pushToast('无法启动本机随应用服务，请通过设备管理查看详情并重试', 'error');
+      pushToast(t('sidebar.nodeSwitcher.toastConnectEphemeralFailed'), 'error');
     }
   };
 
@@ -353,13 +361,16 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
         } else if (next.error || next.status === 'error') {
           pushToast(
             next.status === 'connected'
-              ? `未能切换至设备「${profile.name}」，已保留当前连接`
-              : `无法连接设备「${profile.name}」，请前往设备管理检查配置`,
+              ? t('sidebar.nodeSwitcher.toastSwitchProfileKept', { name: profile.name })
+              : t('sidebar.nodeSwitcher.toastConnectProfileFailed', { name: profile.name }),
             'error',
           );
         }
       } catch {
-        pushToast(`无法连接设备「${profile.name}」，请前往设备管理检查配置`, 'error');
+        pushToast(
+          t('sidebar.nodeSwitcher.toastConnectProfileFailed', { name: profile.name }),
+          'error',
+        );
       }
       return;
     }
@@ -388,7 +399,11 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
         handleOpenChange(false);
         applyConnectionState(result.connectionState);
         const targetNodeId = useConnectionStore.getState().activeNodeId || result.daemonId;
-        pushToast(`已切换至设备「${node.hostname || node.daemonId}」`);
+        pushToast(
+          t('sidebar.nodeSwitcher.toastSwitchedHubDevice', {
+            name: node.hostname || node.daemonId,
+          }),
+        );
         void navigate({ to: '/nodes/$nodeId', params: { nodeId: targetNodeId } });
         return;
       }
@@ -402,10 +417,21 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
         });
         return;
       }
-      pushToast(result.error || `无法切换至设备「${node.hostname || node.daemonId}」`, 'error');
+      pushToast(
+        result.error ||
+          t('sidebar.nodeSwitcher.toastSwitchHubDeviceFailed', {
+            name: node.hostname || node.daemonId,
+          }),
+        'error',
+      );
     } catch (err) {
       pushToast(
-        formatHubErrorMessage(err, `无法切换至设备「${node.hostname || node.daemonId}」`),
+        formatHubErrorMessage(
+          err,
+          t('sidebar.nodeSwitcher.toastSwitchHubDeviceFailed', {
+            name: node.hostname || node.daemonId,
+          }),
+        ),
         'error',
       );
     } finally {
@@ -430,7 +456,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
         setMismatchState(null);
         applyConnectionState(result.connectionState);
         const targetNodeId = useConnectionStore.getState().activeNodeId || result.daemonId;
-        pushToast(`已更新设备「${label}」身份信任并完成切换`);
+        pushToast(t('sidebar.nodeSwitcher.toastTrustedAndSwitched', { name: label }));
         void navigate({ to: '/nodes/$nodeId', params: { nodeId: targetNodeId } });
         return;
       }
@@ -440,12 +466,14 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
           deviceName: prev?.deviceName || mismatch.daemonId,
           hubUrl: prev?.hubUrl || targetHubUrl,
         }));
-        setMismatchError('目标设备指纹再次变更，请重新核对。');
+        setMismatchError(t('sidebar.nodeSwitcher.mismatchChangedAgain'));
         return;
       }
-      setMismatchError(result.error || '更新信任后连接失败，请重试。');
+      setMismatchError(result.error || t('sidebar.nodeSwitcher.mismatchReconnectFailed'));
     } catch (err) {
-      setMismatchError(formatHubErrorMessage(err, '更新信任并连接失败，请重试。'));
+      setMismatchError(
+        formatHubErrorMessage(err, t('sidebar.nodeSwitcher.mismatchTrustAndConnectFailed')),
+      );
     } finally {
       setMismatchReconnecting(false);
     }
@@ -468,7 +496,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
               type="button"
               data-slot="node-switcher-trigger"
               title={subtitle ? `${displayName} · ${subtitle}` : displayName}
-              aria-label={`当前设备：${displayName}`}
+              aria-label={t('sidebar.nodeSwitcher.currentDeviceAria', { name: displayName })}
               className={cn(
                 'flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left tx-fast cursor-pointer hover:bg-sidebar-accent',
                 className,
@@ -500,7 +528,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
           className="popover-glass w-68 p-1.5 text-[12.5px] select-none"
         >
           <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-            切换运行设备
+            {t('sidebar.nodeSwitcher.switchDeviceHeading')}
           </div>
 
           <div className="space-y-0.5">
@@ -514,9 +542,11 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
                 <span className="flex min-w-0 items-center gap-2">
                   <Laptop className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                   <span className="min-w-0">
-                    <span className="block truncate font-medium text-foreground">本机后台运行</span>
+                    <span className="block truncate font-medium text-foreground">
+                      {t('sidebar.nodeSwitcher.localPersistentTitle')}
+                    </span>
                     <span className="block truncate text-[11px] text-muted-foreground">
-                      关闭窗口后保持后台运行
+                      {t('sidebar.nodeSwitcher.localPersistentDesc')}
                     </span>
                   </span>
                 </span>
@@ -536,9 +566,11 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
                 <span className="flex min-w-0 items-center gap-2">
                   <Sparkles className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                   <span className="min-w-0">
-                    <span className="block truncate font-medium text-foreground">本机随应用运行</span>
+                    <span className="block truncate font-medium text-foreground">
+                      {t('sidebar.nodeSwitcher.localEphemeralTitle')}
+                    </span>
                     <span className="block truncate text-[11px] text-muted-foreground">
-                      随应用启动与退出
+                      {t('sidebar.nodeSwitcher.localEphemeralDesc')}
                     </span>
                   </span>
                 </span>
@@ -562,7 +594,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
                     <span className="min-w-0">
                       <span className="block truncate font-medium text-foreground">{node.label}</span>
                       <span className="block truncate text-[11px] text-muted-foreground">
-                        {node.transportLabel || '已连接'}
+                        {node.transportLabel || t('sidebar.nodeSwitcher.connected')}
                       </span>
                     </span>
                   </span>
@@ -591,7 +623,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
                       <span className="block truncate text-[11px] text-muted-foreground">
                         {profile.address ||
                           profile.sshTarget ||
-                          formatProfileTransportLabel(profile.transport)}
+                          formatProfileTransportLabel(profile.transport, t)}
                       </span>
                     </span>
                   </span>
@@ -608,10 +640,12 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
             <div data-slot="node-switcher-hub-section">
               <div className="my-1.5 h-px bg-border" />
               <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-muted-foreground">
-                <span>VerdorHub 在线设备</span>
+                <span className="truncate">{t('sidebar.nodeSwitcher.hubOnlineDevices')}</span>
                 {hasMultipleHubs ? (
                   <span className="truncate max-w-[110px]">
-                    {pairedHubSessions.length} 个服务
+                    {t('sidebar.nodeSwitcher.hubServiceCount', {
+                      count: pairedHubSessions.length,
+                    })}
                   </span>
                 ) : primaryHubSession?.clientName || primaryHubSession?.profile?.username ? (
                   <span className="truncate max-w-[110px]">
@@ -622,7 +656,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
 
               {onlineHubNodes.length === 0 ? (
                 <div className="px-2 py-1.5 text-[11.5px] text-muted-foreground">
-                  当前账号暂无在线设备
+                  {t('sidebar.nodeSwitcher.hubNoOnlineDevices')}
                 </div>
               ) : (
                 <div className="space-y-0.5">
@@ -633,8 +667,8 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
                     const isSwitching = switchingHubKey === nodeKey;
                     const subLabel =
                       hasMultipleHubs && hubNode.hubUrl
-                        ? `${formatHubHost(hubNode.hubUrl)} · ${hubNode.pubKeyFingerprint || '中继在线'}`
-                        : hubNode.pubKeyFingerprint || '中继在线';
+                        ? `${formatHubHost(hubNode.hubUrl)} · ${hubNode.pubKeyFingerprint || t('sidebar.nodeSwitcher.relayOnline')}`
+                        : hubNode.pubKeyFingerprint || t('sidebar.nodeSwitcher.relayOnline');
                     return (
                       <button
                         key={nodeKey}
@@ -680,7 +714,11 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
             <Radio className="size-3.5 shrink-0" strokeWidth={1.75} />
-            <span>{isHubPaired ? '管理 Hub 配对与设备…' : '粘贴 Hub 配对链接…'}</span>
+            <span className="truncate">
+              {isHubPaired
+                ? t('sidebar.nodeSwitcher.manageHubPairing')
+                : t('sidebar.nodeSwitcher.pasteHubPairingLink')}
+            </span>
           </button>
 
           <button
@@ -689,7 +727,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
             <Settings2 className="size-3.5 shrink-0" strokeWidth={1.75} />
-            <span>管理设备与连接…</span>
+            <span className="truncate">{t('sidebar.nodeSwitcher.manageDevicesAndConnections')}</span>
           </button>
         </PopoverContent>
       </Popover>

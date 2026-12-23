@@ -29,6 +29,7 @@ import {
   Type,
   X,
 } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatKeybindingHint } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
@@ -37,7 +38,7 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { ContextualDeviceScopePill } from './components/ContextualDeviceScopePill';
 import { useModelRegistryOverview } from './hooks/useModelRegistryOverview';
-import { SETTINGS_NAV_SECTIONS } from './searchIndex';
+import { getSettingsNavSections } from './searchIndex';
 import type { SettingsCategoryGroupId, SettingsNavSectionMeta } from './types';
 
 // ==============================
@@ -66,15 +67,12 @@ export interface SettingsNavProps {
   readonly className?: string;
 }
 
-/** 左侧导览的四段语义分组有序定义（对应 `design/0045` §2.1）。 */
-const NAV_GROUP_ORDER: readonly {
-  readonly id: SettingsCategoryGroupId;
-  readonly label: string;
-}[] = Object.freeze([
-  { id: 'preferences', label: '偏好与视觉' },
-  { id: 'models_agents', label: '模型与能力' },
-  { id: 'workspace_data', label: '工作区与数据' },
-  { id: 'system', label: '系统与设备' },
+/** 左侧导览的四段语义分组有序标识（对应 `design/0045` §2.1）。 */
+const NAV_GROUP_IDS: readonly SettingsCategoryGroupId[] = Object.freeze([
+  'preferences',
+  'models_agents',
+  'workspace_data',
+  'system',
 ]);
 
 export const SettingsNav: React.FC<SettingsNavProps> = ({
@@ -88,6 +86,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
   searchResultsNode,
   className,
 }) => {
+  const { t } = useAppTranslation('settings');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const connection = useConnectionStore((s) => s.connection);
   const nodes = useConnectionStore((s) => s.nodes);
@@ -160,13 +159,15 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
     [connection.harnesses],
   );
 
+  const navSections = React.useMemo(() => getSettingsNavSections(t), [t]);
+
   const { appGroups, deviceGroups, aboutSection } = React.useMemo(() => {
     const byGroup = new Map<SettingsCategoryGroupId, SettingsNavSectionMeta[]>();
-    for (const group of NAV_GROUP_ORDER) {
-      byGroup.set(group.id, []);
+    for (const id of NAV_GROUP_IDS) {
+      byGroup.set(id, []);
     }
     let about: SettingsNavSectionMeta | null = null;
-    for (const section of SETTINGS_NAV_SECTIONS) {
+    for (const section of navSections) {
       if (section.id === 'about') {
         about = section;
         continue;
@@ -175,19 +176,19 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
     }
     const buildGroups = (ids: readonly SettingsCategoryGroupId[]) =>
       ids
-        .map((id) => {
-          const meta = NAV_GROUP_ORDER.find((g) => g.id === id);
-          if (!meta) return null;
-          return { ...meta, items: byGroup.get(id) ?? [] };
-        })
-        .filter((g): g is { readonly id: SettingsCategoryGroupId; readonly label: string; items: SettingsNavSectionMeta[] } => Boolean(g && g.items.length > 0));
+        .map((id) => ({
+          id,
+          label: t(`searchIndex.groups.${id}`),
+          items: byGroup.get(id) ?? [],
+        }))
+        .filter((g) => g.items.length > 0);
 
     return {
       appGroups: buildGroups(['preferences', 'system']),
       deviceGroups: buildGroups(['models_agents', 'workspace_data']),
       aboutSection: about,
     };
-  }, []);
+  }, [navSections, t]);
 
   const hasSearchQuery = searchQuery.trim().length > 0;
   const escHint = formatKeybindingHint('escape') || 'Esc';
@@ -252,10 +253,10 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
           {item.id === 'agents' && externalHarnessUnregisteredTotal > 0 ? (
             <span
               data-slot="settings-nav-agents-unmatched-badge"
-              title={`${externalHarnessUnregisteredTotal} 个模型未识别上下文上限`}
+              title={t('nav.unmatchedModelsTitle', { count: externalHarnessUnregisteredTotal })}
               className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-amber"
             >
-              待配 {externalHarnessUnregisteredTotal}
+              {t('nav.unmatchedModelsBadge', { count: externalHarnessUnregisteredTotal })}
             </span>
           ) : null}
 
@@ -290,10 +291,10 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
   };
 
   const groupHeadingClass = isMobile
-    ? 'px-2.5 pb-1 text-[11px] font-medium tracking-[0.01em] text-muted-foreground/70'
-    : 'px-2 pb-1.5 text-[13px] leading-5 text-muted-foreground';
+    ? 'truncate px-2.5 pb-1 text-[11px] font-medium tracking-[0.01em] text-muted-foreground/70'
+    : 'truncate px-2 pb-1.5 text-[13px] leading-5 text-muted-foreground';
   const renderGroup = (group: (typeof appGroups)[number]) => (
-    <div key={group.id} className="flex shrink-0 flex-col gap-0.5">
+    <div key={group.id} className="flex min-w-0 shrink-0 flex-col gap-0.5">
       <div className={groupHeadingClass}>{group.label}</div>
       {group.items.map((item) => renderNavButton(item, true))}
     </div>
@@ -301,7 +302,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
 
   return (
     <aside
-      aria-label="设置分类导览"
+      aria-label={t('nav.asideAriaLabel')}
       data-slot="settings-nav"
       className={cn(
         'flex min-h-0 flex-col gap-3 bg-[var(--sidebar)] px-3.5 py-4 select-none',
@@ -312,8 +313,8 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
       )}
     >
       {!isMobile ? (
-        <div className="mb-2 pl-2 text-lg leading-8 font-medium text-foreground">
-          设置
+        <div className="mb-2 truncate pl-2 text-lg leading-8 font-medium text-foreground">
+          {t('nav.heading')}
         </div>
       ) : null}
 
@@ -330,8 +331,8 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
           value={searchQuery}
           onChange={(event) => onSearchQueryChange(event.target.value)}
           onKeyDown={onSearchKeyDown}
-          placeholder={isMobile ? '搜索设置…' : '搜索设置'}
-          aria-label="搜索设置项"
+          placeholder={isMobile ? t('nav.searchPlaceholderMobile') : t('nav.searchPlaceholderDesktop')}
+          aria-label={t('nav.searchAriaLabel')}
           data-slot="settings-nav-search"
           className={cn(
             'h-8 w-full rounded-lg border border-border/60 bg-background/65 pr-11 pl-8 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 select-text tx-fast',
@@ -342,7 +343,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
         {searchQuery.length > 0 ? (
           <button
             type="button"
-            aria-label="清空搜索"
+            aria-label={t('nav.clearSearchAriaLabel')}
             data-slot="settings-nav-search-clear"
             onClick={() => {
               onSearchQueryChange('');
@@ -369,7 +370,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
         </div>
       ) : (
         <nav
-          aria-label="设置分组列表"
+          aria-label={t('nav.listAriaLabel')}
           className={cn(
             'flex min-h-0 flex-1 flex-col overflow-y-auto',
             isMobile ? 'no-scrollbar pr-0.5 pt-0.5' : 'pt-[22px] pb-2',
@@ -398,12 +399,12 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
               data-slot="settings-nav-scope-divider"
               onMouseEnter={navHoverPlate.hide}
               className={cn(
-                'relative z-[1] flex shrink-0 flex-col border-t border-sidebar-border/80',
+                'relative z-[1] flex min-w-0 shrink-0 flex-col border-t border-sidebar-border/80',
                 isMobile ? 'mt-1 gap-1.5 pt-3' : 'gap-1 pt-4',
               )}
             >
-              <div className={isMobile ? 'px-2.5 text-[11px] font-medium text-muted-foreground/75' : groupHeadingClass}>
-                设置对象
+              <div className={isMobile ? 'truncate px-2.5 text-[11px] font-medium text-muted-foreground/75' : groupHeadingClass}>
+                {t('nav.scopeHeading')}
               </div>
               <ContextualDeviceScopePill
                 className={cn(
@@ -431,11 +432,11 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
         {aboutSection ? renderNavButton(aboutSection, false) : null}
         {isMobile && <div className="flex items-center justify-between gap-2 px-2 text-[11px] text-muted-foreground/80">
           <span className="inline-flex items-center gap-1.5">
-            <span>按</span>
+            <span>{t('nav.escPrefix')}</span>
             <kbd className="inline-flex h-[18px] min-w-[22px] items-center justify-center rounded-sm border border-border/65 bg-background/70 px-1.5 font-mono text-[10px] font-medium text-foreground/85">
               {escHint}
             </kbd>
-            <span>返回对话</span>
+            <span>{t('nav.escSuffix')}</span>
           </span>
           {desktopVersionLabel ? (
             <span className="tabular font-mono text-[10.5px] text-muted-foreground/75">

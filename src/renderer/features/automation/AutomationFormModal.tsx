@@ -36,6 +36,7 @@ import {
 } from '@/components/ui/dialog';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SettingsSwitch } from '@/features/settings/components/SettingRow';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useAutomationStore } from '@/stores/automation.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -60,80 +61,6 @@ export interface AutomationFormModalProps {
 }
 
 type IntervalUnit = 'minutes' | 'hours' | 'days';
-
-const TRIGGER_OPTIONS: ReadonlyArray<{
-  readonly value: AutomationTriggerKindDto;
-  readonly label: React.ReactNode;
-}> = [
-  {
-    value: 'time',
-    label: (
-      <span className="inline-flex items-center gap-1">
-        <CalendarClock className="size-3.5" strokeWidth={1.75} />
-        定时执行
-      </span>
-    ),
-  },
-  {
-    value: 'manual',
-    label: (
-      <span className="inline-flex items-center gap-1">
-        <Play className="size-3.5" strokeWidth={1.75} />
-        手动触发
-      </span>
-    ),
-  },
-  {
-    value: 'git',
-    label: (
-      <span className="inline-flex items-center gap-1">
-        <GitBranch className="size-3.5" strokeWidth={1.75} />
-        分支更新
-      </span>
-    ),
-  },
-  {
-    value: 'webhook',
-    label: (
-      <span className="inline-flex items-center gap-1">
-        <Webhook className="size-3.5" strokeWidth={1.75} />
-        外部回调
-      </span>
-    ),
-  },
-];
-
-const TIME_RULE_OPTIONS: ReadonlyArray<{
-  readonly value: AutomationTimeRuleKindDto;
-  readonly label: string;
-}> = [
-  { value: 'at', label: '一次性' },
-  { value: 'every', label: '固定间隔' },
-  { value: 'cron', label: '定时规则' },
-];
-
-const SESSION_MODE_OPTIONS: ReadonlyArray<{
-  readonly value: AutomationSessionModeDto;
-  readonly label: string;
-}> = [
-  { value: 'new_session', label: '每次新建独立对话' },
-  { value: 'existing_session', label: '追加到已有对话' },
-];
-
-const INTERVAL_UNIT_OPTIONS: readonly AutomationSelectOption[] = [
-  { value: 'minutes', label: '分钟' },
-  { value: 'hours', label: '小时' },
-  { value: 'days', label: '天' },
-];
-
-const RETRY_OPTIONS: readonly AutomationSelectOption[] = [
-  { value: '0', label: '不重试（0 次）' },
-  { value: '1', label: '最多重试 1 次' },
-  { value: '2', label: '最多重试 2 次' },
-  { value: '3', label: '最多重试 3 次' },
-  { value: '4', label: '最多重试 4 次' },
-  { value: '5', label: '最多重试 5 次' },
-];
 
 function decomposeEverySeconds(seconds: number): { value: number; unit: IntervalUnit } {
   if (!Number.isFinite(seconds) || seconds <= 0) {
@@ -160,6 +87,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
   onClose,
   onSaved,
 }) => {
+  const { t, locale } = useAppTranslation('market');
   const createAutomation = useAutomationStore((s) => s.createAutomation);
   const updateAutomation = useAutomationStore((s) => s.updateAutomation);
   const previewSchedule = useAutomationStore((s) => s.previewSchedule);
@@ -292,7 +220,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
           if (cancelled) return;
           setPreview({
             valid: false,
-            errorMessage: err instanceof Error ? err.message : '无法预览定时规则，请检查输入',
+            errorMessage: err instanceof Error ? err.message : t('automation.form.previewError'),
             upcomingUnixMs: [],
             timezoneOffsets: [],
           });
@@ -304,25 +232,111 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [currentTimeRule, open, previewSchedule, triggerKind]);
+  }, [currentTimeRule, open, previewSchedule, t, triggerKind]);
+
+  const triggerOptions = React.useMemo<
+    ReadonlyArray<{ readonly value: AutomationTriggerKindDto; readonly label: React.ReactNode }>
+  >(
+    () => [
+      {
+        value: 'time',
+        label: (
+          <span className="inline-flex items-center gap-1">
+            <CalendarClock className="size-3.5" strokeWidth={1.75} />
+            {t('automation.form.triggerTime')}
+          </span>
+        ),
+      },
+      {
+        value: 'manual',
+        label: (
+          <span className="inline-flex items-center gap-1">
+            <Play className="size-3.5" strokeWidth={1.75} />
+            {t('automation.form.triggerManual')}
+          </span>
+        ),
+      },
+      {
+        value: 'git',
+        label: (
+          <span className="inline-flex items-center gap-1">
+            <GitBranch className="size-3.5" strokeWidth={1.75} />
+            {t('automation.form.triggerGit')}
+          </span>
+        ),
+      },
+      {
+        value: 'webhook',
+        label: (
+          <span className="inline-flex items-center gap-1">
+            <Webhook className="size-3.5" strokeWidth={1.75} />
+            {t('automation.form.triggerWebhook')}
+          </span>
+        ),
+      },
+    ],
+    [t],
+  );
+
+  const timeRuleOptions = React.useMemo<
+    ReadonlyArray<{ readonly value: AutomationTimeRuleKindDto; readonly label: string }>
+  >(
+    () => [
+      { value: 'at', label: t('automation.form.timeRuleAt') },
+      { value: 'every', label: t('automation.form.timeRuleEvery') },
+      { value: 'cron', label: t('automation.form.timeRuleCron') },
+    ],
+    [t],
+  );
+
+  const sessionModeOptions = React.useMemo<
+    ReadonlyArray<{ readonly value: AutomationSessionModeDto; readonly label: string }>
+  >(
+    () => [
+      { value: 'new_session', label: t('automation.form.sessionModeNew') },
+      { value: 'existing_session', label: t('automation.form.sessionModeExisting') },
+    ],
+    [t],
+  );
+
+  const intervalUnitOptions = React.useMemo<readonly AutomationSelectOption[]>(
+    () => [
+      { value: 'minutes', label: t('automation.form.unitMinutes') },
+      { value: 'hours', label: t('automation.form.unitHours') },
+      { value: 'days', label: t('automation.form.unitDays') },
+    ],
+    [t],
+  );
+
+  const retryOptions = React.useMemo<readonly AutomationSelectOption[]>(
+    () => [
+      { value: '0', label: t('automation.form.retryNone') },
+      { value: '1', label: t('automation.form.retryMax', { count: 1 }) },
+      { value: '2', label: t('automation.form.retryMax', { count: 2 }) },
+      { value: '3', label: t('automation.form.retryMax', { count: 3 }) },
+      { value: '4', label: t('automation.form.retryMax', { count: 4 }) },
+      { value: '5', label: t('automation.form.retryMax', { count: 5 }) },
+    ],
+    [t],
+  );
 
   // 构造下拉选项
   const timezoneOptions = React.useMemo<readonly AutomationSelectOption[]>(() => {
     const map = new Map<string, AutomationSelectOption>();
     map.set(defaultTimezone, {
       value: defaultTimezone,
-      label: `本地时区 (${defaultTimezone})`,
+      label: t('automation.form.localTimezone', { tz: defaultTimezone }),
     });
     for (const tz of COMMON_TIMEZONES) {
       if (!map.has(tz.value)) {
-        map.set(tz.value, tz);
+        map.set(tz.value, { value: tz.value, label: tz.label });
       }
     }
     if (timezone && !map.has(timezone)) {
       map.set(timezone, { value: timezone, label: timezone });
     }
     return Array.from(map.values());
-  }, [defaultTimezone, timezone]);
+  }, [defaultTimezone, locale, t, timezone]);
 
   const repoOptions = React.useMemo<readonly AutomationSelectOption[]>(() => {
     const list: AutomationSelectOption[] = registeredRepos.map((repo) => ({
@@ -338,7 +352,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
 
   const workspaceOptions = React.useMemo<readonly AutomationSelectOption[]>(() => {
     const list: AutomationSelectOption[] = [
-      { value: '', label: '默认（不限定目录）' },
+      { value: '', label: t('automation.form.workspaceDefault') },
       ...registeredRepos.map((repo) => ({
         value: repo.originRootPath,
         label: repo.displayName || repo.originRootPath,
@@ -349,22 +363,25 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
       list.push({ value: workspaceRoot, label: workspaceRoot });
     }
     return list;
-  }, [registeredRepos, workspaceRoot]);
+  }, [registeredRepos, t, workspaceRoot]);
 
   const sessionOptions = React.useMemo<readonly AutomationSelectOption[]>(() => {
     const list: AutomationSelectOption[] = sessions.map((sess) => ({
       value: sess.sessionId,
-      label: sess.title || '未命名对话',
+      label: sess.title || t('automation.form.untitledSession'),
       description: sess.workspaceRoot || undefined,
     }));
     if (targetSessionId && !list.some((item) => item.value === targetSessionId)) {
-      list.unshift({ value: targetSessionId, label: `当前选定对话 (${targetSessionId.slice(0, 8)})` });
+      list.unshift({
+        value: targetSessionId,
+        label: t('automation.form.selectedSessionFallback', { id: targetSessionId.slice(0, 8) }),
+      });
     }
     return list;
-  }, [sessions, targetSessionId]);
+  }, [sessions, t, targetSessionId]);
 
   const engineOptions = React.useMemo<readonly AutomationSelectOption[]>(() => {
-    const list: AutomationSelectOption[] = [{ value: '', label: '跟随节点默认引擎' }];
+    const list: AutomationSelectOption[] = [{ value: '', label: t('automation.form.engineDefault') }];
     for (const h of harnesses) {
       if (!h.available) continue;
       const val = `${h.kind}::${h.id || ''}`;
@@ -374,7 +391,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
       });
     }
     return list;
-  }, [harnesses]);
+  }, [harnesses, t]);
 
   const selectedEngineValue = React.useMemo(() => {
     if (!harnessKind && !providerId) return '';
@@ -385,7 +402,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
   }, [engineOptions, harnessKind, providerId]);
 
   const modelOptions = React.useMemo<readonly AutomationSelectOption[]>(() => {
-    const list: AutomationSelectOption[] = [{ value: '', label: '跟随节点默认模型' }];
+    const list: AutomationSelectOption[] = [{ value: '', label: t('automation.form.modelDefault') }];
     for (const provider of configSummary?.providers ?? []) {
       const providerLabel = provider.displayName || provider.providerId;
       for (const model of provider.models ?? []) {
@@ -400,7 +417,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
       list.push({ value: modelSelection, label: modelSelection.replace('::', ' / ') });
     }
     return list;
-  }, [configSummary?.providers, modelSelection]);
+  }, [configSummary?.providers, modelSelection, t]);
 
   const handleEngineChange = React.useCallback((nextVal: string) => {
     if (!nextVal) {
@@ -419,33 +436,33 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
       const trimmedTitle = title.trim();
       const trimmedInstruction = instructionText.trim();
       if (!trimmedTitle) {
-        setFormError('请填写自动化计划标题');
+        setFormError(t('automation.form.errTitleRequired'));
         return;
       }
       if (!trimmedInstruction) {
-        setFormError('请填写需要执行的任务指令');
+        setFormError(t('automation.form.errInstructionRequired'));
         return;
       }
       if (triggerKind === 'time') {
         if (timeRuleKind === 'at' && currentTimeRule.atUnixMs <= 0) {
-          setFormError('请选择有效的执行时间');
+          setFormError(t('automation.form.errAtInvalid'));
           return;
         }
         if (timeRuleKind === 'cron' && !currentTimeRule.cronExpr) {
-          setFormError('请填写有效的定时规则表达式');
+          setFormError(t('automation.form.errCronRequired'));
           return;
         }
         if (preview && !preview.valid) {
-          setFormError(preview.errorMessage || '定时规则校验未通过，请调整后再保存');
+          setFormError(preview.errorMessage || t('automation.form.errPreviewInvalid'));
           return;
         }
       }
       if (triggerKind === 'git' && (!gitRepoId.trim() || !gitBranch.trim())) {
-        setFormError('请选择目标代码仓库并填写监听分支名称');
+        setFormError(t('automation.form.errGitRequired'));
         return;
       }
       if (sessionMode === 'existing_session' && !targetSessionId.trim()) {
-        setFormError('请选择需要追加执行的目标对话');
+        setFormError(t('automation.form.errSessionRequired'));
         return;
       }
 
@@ -496,7 +513,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
           });
         }
       } catch (err) {
-        setFormError(err instanceof Error ? err.message : '保存自动化计划失败，请重试');
+        setFormError(err instanceof Error ? err.message : t('automation.form.errSaveFailed'));
       } finally {
         setSubmitting(false);
       }
@@ -516,6 +533,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
       preview,
       providerId,
       sessionMode,
+      t,
       targetSessionId,
       timeRuleKind,
       title,
@@ -536,21 +554,21 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
           {/* 无硬切页眉：极简标题行直接融入单表面 */}
           <div className="flex items-center justify-between gap-3">
             <DialogTitle className="text-[16px] font-medium tracking-[-0.015em] text-foreground">
-              {editingSchedule ? '编辑自动化计划' : '新建自动化计划'}
+              {editingSchedule ? t('automation.form.editTitle') : t('automation.form.createTitle')}
             </DialogTitle>
             <DialogDescription className="sr-only">
-              配置自动化计划的触发方式、任务指令与执行环境
+              {t('automation.form.dialogDesc')}
             </DialogDescription>
 
             <div className="flex shrink-0 items-center gap-2.5">
               <div className="inline-flex items-center gap-2">
                 <span className="text-[12px] text-muted-foreground">
-                  {enabled ? '立即启用' : '暂存暂停'}
+                  {enabled ? t('automation.form.enableNow') : t('automation.form.savePaused')}
                 </span>
                 <SettingsSwitch
                   checked={enabled}
                   disabled={submitting}
-                  ariaLabel="创建后立即启用计划"
+                  ariaLabel={t('automation.form.enableSwitchAria')}
                   dataSlot="automation-enabled-switch"
                   onCheckedChange={setEnabled}
                 />
@@ -560,7 +578,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                 type="button"
                 disabled={submitting}
                 onClick={onClose}
-                aria-label="关闭弹窗"
+                aria-label={t('automation.form.closeAria')}
                 className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
               >
                 <X className="size-4" strokeWidth={1.75} />
@@ -575,7 +593,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                 htmlFor="automation-title-input"
                 className="block text-[12px] font-medium text-muted-foreground"
               >
-                计划标题
+                {t('automation.form.titleLabel')}
               </label>
               <input
                 id="automation-title-input"
@@ -583,7 +601,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                 autoFocus
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="例如：每日晨间仓库巡检与依赖汇报"
+                placeholder={t('automation.form.titlePlaceholder')}
                 className="h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground/75 select-text tx-fast focus:border-primary focus-visible:outline-none"
               />
             </div>
@@ -593,14 +611,14 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                 htmlFor="automation-instruction-input"
                 className="block text-[12px] font-medium text-muted-foreground"
               >
-                任务指令
+                {t('automation.form.instructionLabel')}
               </label>
               <textarea
                 id="automation-instruction-input"
                 rows={2}
                 value={instructionText}
                 onChange={(e) => setInstructionText(e.target.value)}
-                placeholder="写清楚每次触发时希望助手执行的具体目标与输出要求…"
+                placeholder={t('automation.form.instructionPlaceholder')}
                 className="min-h-[64px] w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-[13px] leading-relaxed text-foreground placeholder:text-muted-foreground/75 select-text tx-fast focus:border-primary focus-visible:outline-none"
               />
             </div>
@@ -608,15 +626,17 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
 
           {/* 2. 触发方式：等分弹簧分段器 + 单层无框柔底配置面（零边框套娃） */}
           <div className="space-y-2.5">
-            <div className="text-[12px] font-medium text-muted-foreground">触发方式</div>
+            <div className="text-[12px] font-medium text-muted-foreground">
+              {t('automation.form.triggerLabel')}
+            </div>
             <SegmentedControl
               role="radiogroup"
               layout="grid"
-              ariaLabel="选择自动化触发方式"
+              ariaLabel={t('automation.form.triggerAria')}
               dataSlot="automation-trigger-kind-control"
               value={triggerKind}
               onChange={setTriggerKind}
-              options={TRIGGER_OPTIONS}
+              options={triggerOptions}
               className="w-full grid-cols-2 sm:grid-cols-4"
             />
 
@@ -626,15 +646,15 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <SegmentedControl
                       role="radiogroup"
-                      ariaLabel="选择定时类型"
+                      ariaLabel={t('automation.form.timeRuleAria')}
                       size="xs"
                       value={timeRuleKind}
                       onChange={setTimeRuleKind}
-                      options={TIME_RULE_OPTIONS}
+                      options={timeRuleOptions}
                     />
                     <div className="min-w-[190px] flex-1 sm:max-w-[240px]">
                       <AutomationSelect
-                        ariaLabel="选择执行时区"
+                        ariaLabel={t('automation.form.timezoneAria')}
                         dataSlot="automation-timezone-select"
                         value={timezone}
                         onValueChange={setTimezone}
@@ -649,7 +669,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                         htmlFor="automation-at-input"
                         className="text-[11.5px] text-muted-foreground"
                       >
-                        指定运行时间
+                        {t('automation.form.atTimeLabel')}
                       </label>
                       <input
                         id="automation-at-input"
@@ -669,14 +689,14 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                         max={9999}
                         value={everyValue}
                         onChange={(e) => setEveryValue(e.target.value)}
-                        aria-label="间隔数值"
+                        aria-label={t('automation.form.intervalValueAria')}
                         className="h-8.5 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12.5px] tabular-nums text-foreground select-text tx-fast focus:border-primary focus-visible:outline-none"
                       />
                       <AutomationSelect
-                        ariaLabel="间隔单位"
+                        ariaLabel={t('automation.form.intervalUnitAria')}
                         value={everyUnit}
                         onValueChange={(val) => setEveryUnit(val as IntervalUnit)}
-                        options={INTERVAL_UNIT_OPTIONS}
+                        options={intervalUnitOptions}
                       />
                     </div>
                   ) : null}
@@ -687,7 +707,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                         htmlFor="automation-cron-input"
                         className="text-[11.5px] text-muted-foreground"
                       >
-                        五段式定时规则（分 时 日 月 周，例如「0 9 * * 1-5」表示工作日 9:00）
+                        {t('automation.form.cronLabel')}
                       </label>
                       <input
                         id="automation-cron-input"
@@ -707,7 +727,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
                       <span>
-                        未来 3 次计划运行时间
+                        {t('automation.form.upcomingPreviewLabel')}
                         {preview?.timezoneOffsets[0] ? (
                           <span className="ml-1.5 font-mono text-[11px] opacity-80">
                             ({preview.timezoneOffsets[0]})
@@ -717,12 +737,12 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                       {previewLoading ? (
                         <span className="inline-flex items-center gap-1 text-primary">
                           <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
-                          校验中…
+                          {t('automation.form.validating')}
                         </span>
                       ) : preview?.valid ? (
                         <span className="inline-flex items-center gap-1 text-primary">
                           <CheckCircle2 className="size-3" strokeWidth={1.75} />
-                          规则有效
+                          {t('automation.form.ruleValid')}
                         </span>
                       ) : null}
                     </div>
@@ -730,7 +750,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                     {preview && !preview.valid ? (
                       <div className="flex items-start gap-1.5 text-destructive">
                         <AlertCircle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
-                        <span>{preview.errorMessage || '定时规则无效，请检查后重试'}</span>
+                        <span>{preview.errorMessage || t('automation.form.ruleInvalidFallback')}</span>
                       </div>
                     ) : preview && preview.upcomingUnixMs.length > 0 ? (
                       <div className="flex flex-wrap gap-1.5">
@@ -745,7 +765,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                       </div>
                     ) : !previewLoading ? (
                       <div className="text-[11.5px] text-muted-foreground">
-                        调整规则后自动预览下次触发时间。
+                        {t('automation.form.previewHint')}
                       </div>
                     ) : null}
                   </div>
@@ -754,29 +774,31 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
 
               {triggerKind === 'manual' ? (
                 <p className="text-[12px] leading-relaxed text-muted-foreground">
-                  不会自动定时运行，仅在您点击「立即运行」时启动。
+                  {t('automation.form.manualHint')}
                 </p>
               ) : null}
 
               {triggerKind === 'git' ? (
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div className="space-y-1">
-                    <div className="text-[11.5px] text-muted-foreground">已登记代码仓库</div>
+                    <div className="text-[11.5px] text-muted-foreground">
+                      {t('automation.form.gitRepoLabel')}
+                    </div>
                     {repoOptions.length > 0 ? (
                       <AutomationSelect
-                        ariaLabel="选择监听仓库"
+                        ariaLabel={t('automation.form.gitRepoAria')}
                         dataSlot="automation-git-repo-select"
                         value={gitRepoId}
                         onValueChange={setGitRepoId}
                         options={repoOptions}
-                        placeholder="选择代码仓库…"
+                        placeholder={t('automation.form.gitRepoPlaceholder')}
                       />
                     ) : (
                       <input
                         type="text"
                         value={gitRepoId}
                         onChange={(e) => setGitRepoId(e.target.value)}
-                        placeholder="输入已登记仓库标识"
+                        placeholder={t('automation.form.gitRepoInputPlaceholder')}
                         className="h-8.5 w-full rounded-lg border border-input bg-background px-2.5 text-[12.5px] text-foreground select-text"
                       />
                     )}
@@ -786,14 +808,14 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                       htmlFor="automation-git-branch-input"
                       className="text-[11.5px] text-muted-foreground"
                     >
-                      监听分支名称
+                      {t('automation.form.gitBranchLabel')}
                     </label>
                     <input
                       id="automation-git-branch-input"
                       type="text"
                       value={gitBranch}
                       onChange={(e) => setGitBranch(e.target.value)}
-                      placeholder="例如：main"
+                      placeholder={t('automation.form.gitBranchPlaceholder')}
                       className="h-8.5 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[12.5px] text-foreground select-text tx-fast focus:border-primary focus-visible:outline-none"
                     />
                   </div>
@@ -803,8 +825,10 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
               {triggerKind === 'webhook' ? (
                 <p className="text-[12px] leading-relaxed text-muted-foreground">
                   {editingSchedule?.webhookTrigger?.secretConfigured
-                    ? `已配置外部回调密钥（尾号 ${editingSchedule.webhookTrigger.secretHint || '****'}），如需更换可在详情页点击「轮换密钥」。`
-                    : '创建成功后将自动签发一次性外部回调密钥并展示专属端点路径，关闭密钥弹窗后不再显示明文。'}
+                    ? t('automation.form.webhookConfiguredHint', {
+                        hint: editingSchedule.webhookTrigger.secretHint || '****',
+                      })
+                    : t('automation.form.webhookNewHint')}
                 </p>
               ) : null}
             </div>
@@ -813,39 +837,43 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
           {/* 3. 对话方式与执行环境：无边框留白分区，一屏清晰可控 */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[12px] font-medium text-muted-foreground">对话执行方式</span>
+              <span className="text-[12px] font-medium text-muted-foreground">
+                {t('automation.form.sessionModeLabel')}
+              </span>
               <SegmentedControl
                 role="radiogroup"
                 size="xs"
-                ariaLabel="选择对话执行方式"
+                ariaLabel={t('automation.form.sessionModeAria')}
                 dataSlot="automation-session-mode-control"
                 value={sessionMode}
                 onChange={setSessionMode}
-                options={SESSION_MODE_OPTIONS}
+                options={sessionModeOptions}
               />
             </div>
 
             {sessionMode === 'existing_session' ? (
               <div className="space-y-1.5">
                 <AutomationSelect
-                  ariaLabel="选择目标对话"
+                  ariaLabel={t('automation.form.targetSessionAria')}
                   dataSlot="automation-target-session-select"
                   value={targetSessionId}
                   onValueChange={setTargetSessionId}
                   options={sessionOptions}
-                  placeholder="选择已有对话…"
+                  placeholder={t('automation.form.targetSessionPlaceholder')}
                 />
                 <p className="text-[11.5px] text-muted-foreground">
-                  目标对话正忙时，本次运行将自动跳过以保护当前上下文。
+                  {t('automation.form.skipIfBusyHint')}
                 </p>
               </div>
             ) : null}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <div className="text-[12px] font-medium text-muted-foreground">关联项目目录</div>
+                <div className="text-[12px] font-medium text-muted-foreground">
+                  {t('automation.form.workspaceLabel')}
+                </div>
                 <AutomationSelect
-                  ariaLabel="选择关联项目目录"
+                  ariaLabel={t('automation.form.workspaceAria')}
                   dataSlot="automation-workspace-select"
                   value={workspaceRoot}
                   onValueChange={setWorkspaceRoot}
@@ -854,20 +882,24 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
               </div>
 
               <div className="space-y-1">
-                <div className="text-[12px] font-medium text-muted-foreground">失败自动重试</div>
+                <div className="text-[12px] font-medium text-muted-foreground">
+                  {t('automation.form.retriesLabel')}
+                </div>
                 <AutomationSelect
-                  ariaLabel="选择最大重试次数"
+                  ariaLabel={t('automation.form.retriesAria')}
                   dataSlot="automation-retries-select"
                   value={maxRetries}
                   onValueChange={setMaxRetries}
-                  options={RETRY_OPTIONS}
+                  options={retryOptions}
                 />
               </div>
 
               <div className="space-y-1">
-                <div className="text-[12px] font-medium text-muted-foreground">执行引擎</div>
+                <div className="text-[12px] font-medium text-muted-foreground">
+                  {t('automation.form.engineLabel')}
+                </div>
                 <AutomationSelect
-                  ariaLabel="选择执行引擎"
+                  ariaLabel={t('automation.form.engineAria')}
                   dataSlot="automation-engine-select"
                   value={selectedEngineValue}
                   onValueChange={handleEngineChange}
@@ -876,9 +908,11 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
               </div>
 
               <div className="space-y-1">
-                <div className="text-[12px] font-medium text-muted-foreground">模型路由</div>
+                <div className="text-[12px] font-medium text-muted-foreground">
+                  {t('automation.form.modelLabel')}
+                </div>
                 <AutomationSelect
-                  ariaLabel="选择模型"
+                  ariaLabel={t('automation.form.modelAria')}
                   dataSlot="automation-model-select"
                   value={modelSelection}
                   onValueChange={setModelSelection}
@@ -907,7 +941,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
               disabled={submitting}
               onClick={onClose}
             >
-              取消
+              {t('automation.form.cancel')}
             </Button>
             <Button
               type="submit"
@@ -919,7 +953,9 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
               {submitting ? (
                 <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} />
               ) : null}
-              <span>{editingSchedule ? '保存修改' : '创建计划'}</span>
+              <span>
+                {editingSchedule ? t('automation.form.saveChanges') : t('automation.form.createPlan')}
+              </span>
             </Button>
           </div>
         </form>

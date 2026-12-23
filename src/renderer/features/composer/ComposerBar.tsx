@@ -19,6 +19,7 @@ import { CorridorColumn } from '@/app/layout/CorridorMotion';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useLabelDropZone } from '@/components/label-drag';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform';
 import { DEFAULT_BROWSER_SESSION_ID, useBrowserStore } from '@/stores/browser.store';
@@ -48,6 +49,8 @@ import {
   consumeDraft,
   readDraft,
   registerActiveInlineChipInserter,
+  releaseDraftFilesPreviewUrls,
+  restoreDraftIfEmpty,
   sessionDraftKey,
   updateDraft,
   useComposerDraft,
@@ -347,6 +350,7 @@ const DraftComposer = React.memo(function DraftComposer({
   className,
   style,
 }: ComposerBarProps & { draftKey: string }) {
+  const { t, locale } = useAppTranslation('composer');
   const storeActiveSessionId = useSessionStore((s) => s.activeSessionId);
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
   const sessionSummary = useSessionStore((s) => s.view.session);
@@ -744,6 +748,7 @@ const DraftComposer = React.memo(function DraftComposer({
       sessionCaps,
       sessionSummary?.harnessKind,
       sessionSummary?.providerId,
+      locale,
     ],
   );
 
@@ -1253,6 +1258,7 @@ const DraftComposer = React.memo(function DraftComposer({
       pluginSlashCommands,
       sessionCaps,
       workspaceSkills,
+      locale,
     ],
   );
 
@@ -1262,9 +1268,9 @@ const DraftComposer = React.memo(function DraftComposer({
         resolvedMode === 'chat' && effectiveSessionId && isBamboo &&
         patch.category === 'model' && typeof patch.value === 'string'
       ) {
-        if (modelSwitch?.sessionId === effectiveSessionId) throw new Error('正在切换模型');
+        if (modelSwitch?.sessionId === effectiveSessionId) throw new Error(t('submit.modelSwitching'));
         const { modelProvider, modelId } = splitCompositeModelValue(patch.value);
-        if (!modelProvider || !modelId) throw new Error('所选模型不可用，请重新选择');
+        if (!modelProvider || !modelId) throw new Error(t('submit.modelUnavailable'));
         const confirmation = (async () => {
           if (onConfigOptionChange) {
             await onConfigOptionChange(patch);
@@ -1277,7 +1283,7 @@ const DraftComposer = React.memo(function DraftComposer({
               },
             });
             if (ack?.status !== 'COMMAND_ACK_STATUS_ACCEPTED') {
-              throw new Error(ack?.message || '模型切换失败，请重新选择');
+              throw new Error(ack?.message || t('submit.modelSwitchFailed'));
             }
           }
           return { modelProvider, modelId };
@@ -1352,7 +1358,7 @@ const DraftComposer = React.memo(function DraftComposer({
             },
           });
           if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
-            throw new Error(ack.message || '切换会话配置失败');
+            throw new Error(ack.message || t('submit.configSwitchFailed'));
           }
           if (
             mountedRef.current &&
@@ -1488,7 +1494,7 @@ const DraftComposer = React.memo(function DraftComposer({
       updateDraft(draftKey, { files: [...readDraft(draftKey).files, ...nextItems] });
       if (blockedImageCount > 0) {
         pushToast(
-          `${activeProvider.displayName} 暂不支持图片输入，请查看右侧附件提示`,
+          t('submit.unsupportedImageToast', { provider: activeProvider.displayName }),
           'warning',
         );
       }
@@ -1553,6 +1559,31 @@ const DraftComposer = React.memo(function DraftComposer({
     isDraftCurrent: () => mountedRef.current && readDraft(draftKey) === snapshot,
     onClearExternalFiles: () => consumeDraft(draftKey, snapshot),
     onConsumeSubmittedDraft: () => consumeDraft(draftKey, snapshot),
+    onOptimisticConsumeDraft: () => {
+      consumeDraft(draftKey, snapshot, { keepPreviewUrls: true });
+      if (controlledDraftMarkup !== undefined) {
+        onDraftMarkupChange?.('');
+      }
+      if (mountedRef.current) {
+        setInternalSyncVersion((v) => v + 1);
+        editorRef.current?.clear();
+      }
+    },
+    onFinalizeSubmittedDraft: (submittedFiles) => {
+      releaseDraftFilesPreviewUrls(draftKey, submittedFiles);
+    },
+    onRestoreSubmittedDraft: (backup) => {
+      const restored = restoreDraftIfEmpty(draftKey, backup);
+      if (restored && activeSessionIdRef.current === (effectiveSessionId ?? null)) {
+        if (controlledDraftMarkup !== undefined) {
+          onDraftMarkupChange?.(backup.markup);
+        }
+        if (mountedRef.current) {
+          setInternalSyncVersion((v) => v + 1);
+        }
+      }
+      return restored;
+    },
     supportsMultimodalImage: activeProvider.capabilities.supportsMultimodalImage,
     isLocalDaemon,
     onClearDraft: handleClearDraft,
@@ -1700,7 +1731,7 @@ const DraftComposer = React.memo(function DraftComposer({
             return;
           }
           if (!res || !res.ok) {
-            const errMsg = res?.errorMessage || '未能解析扩展引用内容';
+            const errMsg = res?.errorMessage || t('submit.resolvePluginMentionFailed');
             updateComposerQuote(quoteId, { status: 'failed', errorMessage: errMsg });
             pushToast(errMsg, 'warning');
             return;
@@ -1720,7 +1751,7 @@ const DraftComposer = React.memo(function DraftComposer({
           if (currentNodeKey !== expectedNodeKey) {
             return;
           }
-          const errMsg = err instanceof Error ? err.message : '解析扩展引用内容失败';
+          const errMsg = err instanceof Error ? err.message : t('submit.resolvePluginMentionError');
           updateComposerQuote(quoteId, { status: 'failed', errorMessage: errMsg });
           pushToast(errMsg, 'warning');
         });
@@ -1760,9 +1791,9 @@ const DraftComposer = React.memo(function DraftComposer({
         rawInput: '/compact',
       },
     }).catch((err) => {
-      pushToast(err instanceof Error ? err.message : '触发上下文压缩失败', 'error');
+      pushToast(err instanceof Error ? err.message : t('submit.compactFailed'), 'error');
     });
-  }, [effectiveSessionId, pushToast, sendCommand, sendingCommand]);
+  }, [effectiveSessionId, pushToast, sendCommand, sendingCommand, t]);
 
   const handleSelectSlash = React.useCallback(
     (command: SlashCommandEntry) => {
@@ -1772,7 +1803,7 @@ const DraftComposer = React.memo(function DraftComposer({
 
       if (command.name === 'clear-draft') {
         handleClearDraft();
-        pushToast('已清空当前草稿与附件');
+        pushToast(t('submit.draftCleared'));
         return;
       }
 
@@ -1948,16 +1979,16 @@ const DraftComposer = React.memo(function DraftComposer({
   const computedPlaceholder =
     placeholder ??
     (resolvedMode === 'welcome'
-      ? '输入任务；直接键入 @ 在光标处引用文件/对话、# 插入插件实体、/ 执行指令或 Skill…'
+      ? t('input.welcomePlaceholder')
       : isTurnRunning
         ? runningMode === 'steer'
           ? !isLocalQueueMode && hasDaemonFollowUp
-            ? '输入补充要求插入当前轮，或按 ⌘/Ctrl + Enter 排队发送…'
-            : '助手正在回复，输入内容将在本轮结束后优先发送…'
+            ? t('input.steerPlaceholder')
+            : t('input.steerFallbackPlaceholder')
           : !isLocalQueueMode && hasDaemonFollowUp
-            ? '助手正在回复，按 Enter 排队发送，或按 ⌘/Ctrl + Enter 插入当前轮…'
-            : '助手正在回复，输入内容将自动排队等待本轮完成后发出…'
-        : '继续对话，键入 @ 在光标处引用文件/对话、# 插件实体、/ 指令或 Skill…');
+            ? t('input.followUpPlaceholder')
+            : t('input.followUpFallbackPlaceholder')
+        : t('input.chatPlaceholder'));
 
   const canSwitchProvider = resolvedMode === 'welcome' && providerCatalog.length > 0;
   const { maxWidthStyle: composerMaxWidthStyle } = useChatStageWidth();
@@ -1979,7 +2010,9 @@ const DraftComposer = React.memo(function DraftComposer({
       presentation: 'floating-glass',
       tone,
       role: 'region',
-      ariaLabel: `切换渠道至 ${continuationDockProps.targetChannelLabel}`,
+      ariaLabel: t('submit.continuationRegionAriaLabel', {
+        target: continuationDockProps.targetChannelLabel,
+      }),
       dataSlot: 'continuation-rim-dock',
       content: (
         <ContinuationConfirmDock
@@ -2074,7 +2107,7 @@ const DraftComposer = React.memo(function DraftComposer({
       presentation: 'docked',
       tone,
       role: 'region',
-      ariaLabel: '本地电脑控制状态与操作确认',
+      ariaLabel: t('submit.computerRegionAriaLabel'),
       dataSlot: 'computer-use-rim-dock',
       className: effectiveComputerPendingConfirm ? 'border-0 bg-card' : undefined,
       content: (
@@ -2088,12 +2121,12 @@ const DraftComposer = React.memo(function DraftComposer({
               .respondConfirmation(confirmId, decision)
               .then((res) => {
                 if (!res.ok) {
-                  pushToast(res.errorMessage || '提交操作确认失败，请重试', 'warning');
+                  pushToast(res.errorMessage || t('submit.computerConfirmFailed'), 'warning');
                 }
               })
               .catch((err) => {
                 pushToast(
-                  err instanceof Error ? err.message : '提交操作确认失败，请重试',
+                  err instanceof Error ? err.message : t('submit.computerConfirmFailed'),
                   'warning',
                 );
               });
@@ -2110,12 +2143,12 @@ const DraftComposer = React.memo(function DraftComposer({
               .confirmHandback(leaseId)
               .then((res) => {
                 if (!res.ok) {
-                  pushToast(res.errorMessage || '暂无法交还窗口控制，请稍后重试', 'warning');
+                  pushToast(res.errorMessage || t('submit.computerHandbackUnavailable'), 'warning');
                 }
               })
               .catch((err) => {
                 pushToast(
-                  err instanceof Error ? err.message : '交还窗口控制失败，请稍后重试',
+                  err instanceof Error ? err.message : t('submit.computerHandbackFailed'),
                   'warning',
                 );
               });
@@ -2153,7 +2186,7 @@ const DraftComposer = React.memo(function DraftComposer({
       presentation: 'docked',
       tone,
       role: 'region',
-      ariaLabel: '内置浏览器控制状态',
+      ariaLabel: t('submit.browserRegionAriaLabel'),
       dataSlot: 'browser-use-rim-dock',
       content: (
         <BrowserUseRimContent
@@ -2174,7 +2207,7 @@ const DraftComposer = React.memo(function DraftComposer({
                     })
                     .catch((err) => {
                       pushToast(
-                        err instanceof Error ? err.message : '切换内置浏览器控制状态失败，请重试',
+                        err instanceof Error ? err.message : t('submit.browserControlFailed'),
                         'warning',
                       );
                     });
@@ -2184,7 +2217,7 @@ const DraftComposer = React.memo(function DraftComposer({
         />
       ),
     };
-  }, [activeBrowserRimTarget, browserSessionKey, effectiveSessionId, pushToast]);
+  }, [activeBrowserRimTarget, browserSessionKey, effectiveSessionId, pushToast, t]);
 
   const effectiveDockedRim = React.useMemo<ComposerDockedRimInput>(() => {
     const extras: ComposerDockedRimConfig[] = [];
@@ -2409,7 +2442,7 @@ const DraftComposer = React.memo(function DraftComposer({
                 data-slot="composer-label-drop-hint"
                 className="pointer-events-none absolute -top-2.5 right-4 z-[6] inline-flex items-center rounded-md border border-primary/40 bg-card px-2 py-0.5 text-[11px] font-medium text-primary shadow-sm"
               >
-                松手引用至对话
+                {t('input.dropHint')}
               </div>
             ) : null}
 
@@ -2585,7 +2618,7 @@ const DraftComposer = React.memo(function DraftComposer({
             <span className="min-w-0 flex-1 break-words">{selectionWarning}</span>
             <button type="button" className="shrink-0 cursor-pointer underline"
               onClick={() => useProjectStore.getState().clearDraftSelectionWarning()}>
-              已确认
+              {t('input.warningAcknowledge')}
             </button>
           </div>
         ) : null}
@@ -2614,7 +2647,7 @@ const DraftComposer = React.memo(function DraftComposer({
                         accountId: acct.accountId,
                         accountLabel: acct.label,
                         modelValue,
-                        modelLabel: curModelId || '当前模型',
+                        modelLabel: curModelId || t('input.currentModelFallback'),
                         ...(curModelProvider ? { modelProvider: curModelProvider } : {}),
                         modelId: curModelId,
                       });

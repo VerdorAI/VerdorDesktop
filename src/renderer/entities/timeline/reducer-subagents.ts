@@ -15,14 +15,15 @@ import type {
 } from '@shared/types/index';
 import { classifyActivityStep } from './classifier';
 import { parseTimestamp } from './reducer-helpers';
-import type {
-  ExternalSubagentActivityStep,
-  ExternalSubagentState,
-  MessageTimelineItem,
-  SessionViewState,
-  TimelineItem,
-  TimelineTurn,
-  ToolCallTimelineItem,
+import {
+  tChat,
+  type ExternalSubagentActivityStep,
+  type ExternalSubagentState,
+  type MessageTimelineItem,
+  type SessionViewState,
+  type TimelineItem,
+  type TimelineTurn,
+  type ToolCallTimelineItem,
 } from './types';
 
 // ==============================
@@ -485,10 +486,10 @@ export function applySubagentMessage(
   }
   const fromParent = !ev.senderSubagentId && Boolean(ev.recipientSubagentId);
   const directionLabel = fromParent
-    ? '主会话指令'
+    ? tChat('subagent.directionFromParent')
     : ev.recipientSubagentId
-      ? '子代理消息'
-      : '汇报给主会话';
+      ? tChat('subagent.directionPeer')
+      : tChat('subagent.directionToParent');
   const subTurnId = `subagent-turn-${targetId}`;
 
   const nextList = upsertSubagent(prev.externalSubagents, targetId, ts, (cur) => {
@@ -586,7 +587,7 @@ export function applySubagentStreamDelta(
       nextActivities.push({
         id: stepId,
         kind,
-        label: kind === 'thinking' ? '思考中' : '输出进展',
+        label: kind === 'thinking' ? tChat('subagent.thinking') : tChat('subagent.outputProgress'),
         detail: trimTail(delta, MAX_ACTIVITY_DETAIL_LEN),
         timestampUnixMs: ts,
       });

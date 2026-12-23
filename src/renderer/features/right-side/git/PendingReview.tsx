@@ -14,6 +14,8 @@ import {
   shouldEnterInlineEditOnBodyClick,
 } from '@/components/ui/inline-review-comment-editor';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   resolveActiveMountForSession,
   resolveSessionMounts,
@@ -179,7 +181,12 @@ export function jumpToPendingReviewComment(
 
   const filePath = (ext.filePath || '').trim();
   if (!filePath) {
-    ui.pushToast('无法定位该批注对应的文件', 'error');
+    ui.pushToast(
+      rendererI18n.t('rightSide:git.pendingReview.locateFileFailed', {
+        lng: getActiveRendererLocale(),
+      }),
+      'error',
+    );
     return;
   }
 
@@ -317,6 +324,7 @@ export function PendingReview({
   sending,
   setSending,
 }: PendingReviewProps) {
+  const { t } = useAppTranslation('rightSide');
   const sessionId = useSessionStore((state) => state.activeSessionId);
   const globalSending = useWorkspaceStore(
     (state) => (state as PendingReviewWorkspaceStore).pendingReviewSending ?? false,
@@ -376,12 +384,12 @@ export function PendingReview({
           }),
           new Promise<never>((_, reject) => {
             timeoutHandle = setTimeout(() => {
-              reject(new Error('审阅意见发送等待响应超时，请稍后刷新会话确认状态'));
+              reject(new Error(t('git.pendingReview.submitTimeout')));
             }, PENDING_REVIEW_SUBMIT_TIMEOUT_MS);
           }),
         ]);
         if (response.status === 'COMMAND_ACK_STATUS_REJECTED') {
-          throw new Error(response.message || '会话拒绝了审阅指令');
+          throw new Error(response.message || t('git.pendingReview.rejected'));
         }
       } else {
         ws.enqueueComposerQuote({
@@ -397,7 +405,11 @@ export function PendingReview({
         batchIds.forEach((id) => latestWs.removePendingReviewComment(id));
       }
       if (mountedRef.current) setOpen(false);
-      useUiStore.getState().pushToast(direct ? '审阅意见已发送' : '审阅意见已加入对话框');
+      useUiStore
+        .getState()
+        .pushToast(
+          direct ? t('git.pendingReview.sentDirectToast') : t('git.pendingReview.addedToComposerToast'),
+        );
     } catch (err) {
       useUiStore.getState().pushToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -412,7 +424,7 @@ export function PendingReview({
     <aside
       data-slot="pending-review-dock"
       data-outside-collapse-exempt="true"
-      aria-label="待发审阅批注"
+      aria-label={t('git.pendingReview.dockAria')}
       className="popover-glass mx-auto w-full max-w-xl rounded-xl border border-border bg-popover p-2.5 text-xs shadow-[var(--shadow-popover)] select-none"
     >
       {open && (
@@ -456,7 +468,7 @@ export function PendingReview({
                     {!isEditing ? (
                       <p
                         data-slot="pending-review-item-comment"
-                        title="点击编辑批注"
+                        title={t('files.reviewDraft.clickToEditTitle')}
                         onClick={() => {
                           if (shouldEnterInlineEditOnBodyClick()) {
                             setEditingId(item.id);
@@ -474,8 +486,8 @@ export function PendingReview({
                         type="button"
                         data-slot="review-comment-edit-btn"
                         className="rounded p-1 text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
-                        aria-label="编辑批注"
-                        title="编辑批注"
+                        aria-label={t('files.reviewDraft.editAria')}
+                        title={t('files.reviewDraft.editAria')}
                         onClick={() => setEditingId(item.id)}
                       >
                         <Pencil className="size-3" strokeWidth={1.75} />
@@ -483,8 +495,8 @@ export function PendingReview({
                       <button
                         type="button"
                         className="rounded p-1 text-muted-foreground tx-fast hover:text-destructive cursor-pointer"
-                        aria-label="删除批注"
-                        title="移除批注"
+                        aria-label={t('files.reviewDraft.deleteAria')}
+                        title={t('git.pendingReview.removeCommentTitle')}
                         onClick={() => useWorkspaceStore.getState().removePendingReviewComment(item.id)}
                       >
                         <X className="size-3.5" />
@@ -526,31 +538,31 @@ export function PendingReview({
           >
             <MessageSquareQuote className="size-3.5" strokeWidth={1.75} />
           </span>
-          <span className="font-medium">待发送审阅批注</span>
+          <span className="font-medium">{t('git.pendingReview.dockTitle')}</span>
           <StatusMicroBadge tone="lapis" className="tabular">
-            {comments.length} 条
+            {t('git.pendingReview.countBadge', { count: comments.length })}
           </StatusMicroBadge>
         </button>
         <button
           type="button"
           data-slot="pending-review-send-to-composer-btn"
           disabled={effectiveSending || hasActiveEdit}
-          title={hasActiveEdit ? '请先保存或取消正在编辑的批注' : undefined}
+          title={hasActiveEdit ? t('git.pendingReview.finishEditHint') : undefined}
           className="h-7 rounded-md border border-border bg-secondary px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
           onClick={() => void submit(false)}
         >
-          发给对话框
+          {t('git.pendingReview.sendToComposer')}
         </button>
         <button
           type="button"
           data-slot="pending-review-send-direct-btn"
           disabled={!sessionId || effectiveSending || hasActiveEdit}
-          title={hasActiveEdit ? '请先保存或取消正在编辑的批注' : undefined}
+          title={hasActiveEdit ? t('git.pendingReview.finishEditHint') : undefined}
           className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           onClick={() => void submit(true)}
         >
           <Send className="size-3" />
-          <span>直接发送</span>
+          <span>{t('git.pendingReview.sendDirect')}</span>
         </button>
       </div>
     </aside>

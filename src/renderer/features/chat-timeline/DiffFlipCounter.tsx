@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { DiffFlipStat } from '@/components/ui/diff-flip-counter';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
 // ==============================
@@ -51,6 +52,7 @@ export const DiffFlipCounter = React.memo(function DiffFlipCounter({
   hideZero = false,
   className,
 }: DiffFlipCounterProps) {
+  const { t } = useAppTranslation('chat');
   const handleClick = React.useCallback(() => {
     if (onOpenDiff) {
       onOpenDiff(filePath);
@@ -59,7 +61,9 @@ export const DiffFlipCounter = React.memo(function DiffFlipCounter({
     useWorkspaceStore.getState().openRightSideForDiff(filePath ?? null, 0);
   }, [filePath, onOpenDiff]);
 
-  const titleText = filePath ? `点击查看 ${filePath} 完整 Diff` : '点击打开右侧完整 Diff';
+  const titleText = filePath
+    ? t('activity.step.viewFileDiff', { path: filePath })
+    : t('activity.step.openRightDiff');
 
   return (
     <DiffFlipStat

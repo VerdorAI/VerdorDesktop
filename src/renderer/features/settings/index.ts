@@ -29,9 +29,12 @@ export {
 export {
   SETTINGS_NAV_SECTIONS,
   SETTINGS_SEARCH_INDEX,
+  getSettingsNavSections,
+  getSettingsSearchIndex,
   getSettingsSectionMeta,
   isSettingsItemSupported,
   searchSettingsItems,
+  type SettingsTranslator,
 } from './searchIndex';
 export type {
   SettingsCapabilityGate,
@@ -140,8 +143,11 @@ export {
 export {
   ShortcutsSection,
   DEFAULT_EDITABLE_SHORTCUTS,
+  getShortcutGroups,
+  getEditableShortcuts,
   type EditableShortcutItem,
   type ShortcutGroupId,
+  type ShortcutGroupMeta,
   type ShortcutsSectionProps,
 } from './sections/ShortcutsSection';
 export {

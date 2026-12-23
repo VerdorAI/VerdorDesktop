@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { XtermViewport, type XtermViewportHandle } from '@/features/terminal/XtermViewport';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   isBrowserAsyncRenderRuntime,
   scheduleAfterPaintTransition,
@@ -49,6 +50,7 @@ export function RightSideTerminalTab({
   visible,
   inlineDetail = false,
 }: RightSideTerminalTabProps) {
+  const { t } = useAppTranslation(['rightSide', 'common']);
   const { workspaceRoot, canonicalRoot, sessionId } = useTerminalTasks();
   const panelVisible = useUiStore((state) =>
     state.rightOpen && state.panes[paneIdx].activeTab === 'terminal' && (paneIdx === 0 || state.rightSplit));
@@ -75,8 +77,12 @@ export function RightSideTerminalTab({
   );
   const tasks = useMemo(() => [...userTasks, ...agentTasks], [agentTasks, userTasks]);
   const groups = useMemo(
-    () => [['用户终端', userTasks], ['Agent 后台', agentTasks]] as const,
-    [agentTasks, userTasks],
+    () =>
+      [
+        [t('terminal.tab.userTerminals'), userTasks],
+        [t('terminal.tab.agentBackground'), agentTasks],
+      ] as const,
+    [agentTasks, t, userTasks],
   );
   const selected = tasks.find((task) => task.taskId === activeTaskId) ?? tasks[0];
   const selectedId = selected?.taskId;
@@ -156,7 +162,7 @@ export function RightSideTerminalTab({
         useUiStore.getState().selectItemForSheet(paneIdx, created.taskId);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '创建终端失败');
+      setError(cause instanceof Error ? cause.message : t('terminal.tab.createFailed'));
     } finally {
       setCreating(false);
     }
@@ -173,9 +179,9 @@ export function RightSideTerminalTab({
     }
     try {
       const result = await useTerminalStore.getState().killTask(taskId, force);
-      if (!result.ok) setError(result.message || '无法停止终端');
+      if (!result.ok) setError(result.message || t('terminal.tab.stopFailed'));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '无法停止终端');
+      setError(cause instanceof Error ? cause.message : t('terminal.tab.stopFailed'));
     }
   };
 
@@ -203,34 +209,34 @@ export function RightSideTerminalTab({
     if (!selected) return;
     const sample = viewportHandles.current.get(selected.taskId)?.readTailLines(40);
     if (!sample?.text) {
-      useUiStore.getState().pushToast('当前终端暂无可引用的输出内容', 'info');
+      useUiStore.getState().pushToast(t('terminal.tab.noOutputToQuote'), 'info');
       return;
     }
     const lineCount = sample.text.split('\n').length;
     const endLine = Math.max(1, sample.totalLines);
     const startLine = Math.max(1, endLine - lineCount + 1);
-    const title = selected.title || selected.command || '终端';
+    const title = selected.title || selected.command || t('terminal.tab.defaultTitle');
     useWorkspaceStore.getState().enqueueComposerQuote({
       filePath: `terminal://${selected.taskId}`,
       startLine,
       endLine,
       snippet: sample.text,
-      label: `终端输出 · ${title}`,
+      label: t('terminal.tab.quoteLabel', { title }),
       kind: 'code',
     });
-    useUiStore.getState().pushToast('已将终端日志引用至输入舱', 'info');
+    useUiStore.getState().pushToast(t('terminal.tab.quotedToast'), 'info');
   };
 
   const renderPlaybackControls = (compactForceHeight: boolean) => (
     <>
-      <Button variant="ghost" size="icon-sm" aria-label="查找" title="查找（⌘F）" aria-pressed={searchOpen} disabled={!selectedId}
+      <Button variant="ghost" size="icon-sm" aria-label={t('terminal.tab.find')} title={t('terminal.tab.findShortcut')} aria-pressed={searchOpen} disabled={!selectedId}
         onClick={() => selectedId && useTerminalStore.getState().setSearchOpen(selectedId, !searchOpen)}><Search /></Button>
-      <Button variant="ghost" size="icon-sm" aria-label={paused ? '恢复跟随' : '暂停滚屏'}
-        title={paused ? '恢复跟随' : '暂停滚屏'} aria-pressed={paused} disabled={!selectedId}
+      <Button variant="ghost" size="icon-sm" aria-label={paused ? t('terminal.tab.resumeFollow') : t('terminal.tab.pauseScroll')}
+        title={paused ? t('terminal.tab.resumeFollow') : t('terminal.tab.pauseScroll')} aria-pressed={paused} disabled={!selectedId}
         onClick={() => selectedId && useTerminalStore.getState().toggleScrollPaused(selectedId)}>
         {paused ? <Play /> : <Pause />}
       </Button>
-      <Button variant="ghost" size="icon-sm" aria-label="停止进程" title="停止进程"
+      <Button variant="ghost" size="icon-sm" aria-label={t('terminal.tab.stopProcess')} title={t('terminal.tab.stopProcess')}
         disabled={!canAttach || !running} onClick={() => selectedId && void stop(selectedId, false)}><Square /></Button>
       {running && selectedId && forceAvailable.has(selectedId) && (
         <Button
@@ -240,7 +246,7 @@ export function RightSideTerminalTab({
           disabled={!canAttach}
           onClick={() => void stop(selectedId, true)}
         >
-          强制终止
+          {t('terminal.tab.forceKill')}
         </Button>
       )}
     </>
@@ -248,7 +254,7 @@ export function RightSideTerminalTab({
 
   return (
     <section
-      aria-label="终端"
+      aria-label={t('terminal.tab.defaultTitle')}
       data-slot={showSplitLayout ? 'right-terminal-sheet-wrap' : 'right-terminal-compact'}
       data-sheet-open={isOverlaySheet ? 'true' : 'false'}
       data-inline-detail={inlineDetail ? 'true' : 'false'}
@@ -277,7 +283,7 @@ export function RightSideTerminalTab({
                 )}
               />
               <span className="truncate text-[12px] font-semibold text-foreground">
-                {selected?.title || selected?.command || '终端'}
+                {selected?.title || selected?.command || t('terminal.tab.defaultTitle')}
               </span>
               {selected?.command && selected.command !== selected.title ? (
                 <span className="hidden truncate font-mono text-[11px] text-muted-foreground @[520px]:inline">
@@ -286,7 +292,7 @@ export function RightSideTerminalTab({
               ) : null}
               {selected ? (
                 <StatusMicroBadge tone={running ? 'primary' : 'muted'}>
-                  {running ? '运行中' : `退出 ${selected.exitCode}`}
+                  {running ? t('terminal.tab.running') : t('terminal.tab.exited', { code: selected.exitCode })}
                 </StatusMicroBadge>
               ) : null}
             </div>
@@ -298,30 +304,30 @@ export function RightSideTerminalTab({
                 onClick={clearSelectedViewport}
                 className={compactActionButton}
               >
-                清屏
+                {t('terminal.tab.clearScreen')}
               </button>
               <button
                 type="button"
                 data-slot="right-terminal-quote"
                 disabled={!selectedId}
-                title="引用终端日志到对话"
+                title={t('terminal.tab.quoteLogTitle')}
                 onClick={quoteSelectedOutput}
                 className={compactActionButton}
               >
                 <MessageSquareQuote className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                <span>引用日志</span>
+                <span>{t('terminal.tab.quoteLog')}</span>
               </button>
               {renderPlaybackControls(false)}
               {isOverlaySheet ? (
                 <button
                   type="button"
                   data-slot="right-terminal-collapse-sheet"
-                  title="收起宽屏终端回到紧凑视图（保持后台运行）"
+                  title={t('terminal.tab.collapseToCompactTitle')}
                   onClick={collapseSheet}
                   className={compactActionButton}
                 >
                   <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  <span>收起回紧凑视图</span>
+                  <span>{t('terminal.tab.collapseToCompact')}</span>
                 </button>
               ) : null}
             </div>
@@ -337,16 +343,18 @@ export function RightSideTerminalTab({
                     : 'size-1.5 shrink-0 rounded-full bg-muted-foreground/45'
                 }
               />
-              <select aria-label="选择终端" value={selectedId ?? ''} disabled={!tasks.length}
+              <select aria-label={t('terminal.tab.selectTerminal')} value={selectedId ?? ''} disabled={!tasks.length}
                 className="h-full min-w-0 flex-1 truncate bg-transparent font-mono text-[11.5px] text-foreground outline-none"
                 onChange={(event) => useTerminalStore.getState().setActiveTask(event.target.value)}>
-                {!tasks.length && <option value="">选择终端</option>}
+                {!tasks.length && <option value="">{t('terminal.tab.selectTerminal')}</option>}
                 {groups.map(([label, entries]) => entries.length > 0 && (
                     <optgroup key={label} label={label}>
                       {entries.map((task) => (
                         <option key={task.taskId} value={task.taskId}>
                           {task.title || task.command || 'Shell'}
-                          {task.status !== 'TASK_STATUS_RUNNING' ? ` · 退出码 ${task.exitCode}` : ''}
+                          {task.status !== 'TASK_STATUS_RUNNING'
+                            ? t('terminal.tab.exitCodeOption', { code: task.exitCode })
+                            : ''}
                         </option>
                       ))}
                     </optgroup>
@@ -354,29 +362,29 @@ export function RightSideTerminalTab({
               </select>
               {selected ? (
                 <StatusMicroBadge tone={running ? 'primary' : 'muted'}>
-                  {running ? '运行中' : `退出 ${selected.exitCode}`}
+                  {running ? t('terminal.tab.running') : t('terminal.tab.exited', { code: selected.exitCode })}
                 </StatusMicroBadge>
               ) : null}
             </div>
-            <Button variant="ghost" size="icon-sm" aria-label="新建用户终端" title="新建用户终端"
+            <Button variant="ghost" size="icon-sm" aria-label={t('terminal.tab.newUserTerminal')} title={t('terminal.tab.newUserTerminal')}
               disabled={!canAttach || !workspaceRoot || creating} onClick={() => void create()}><Plus /></Button>
             {renderPlaybackControls(true)}
             <button
               type="button"
               data-slot="right-terminal-expand-sheet"
-              title="按需展开大屏终端与会话列表"
+              title={t('terminal.tab.expandSheetTitle')}
               onClick={expandSheet}
               className={expandSheetPill}
             >
               <ArrowUpRight className="size-3" strokeWidth={1.9} aria-hidden="true" />
-              <span>展开大屏终端</span>
+              <span>{t('terminal.tab.expandSheet')}</span>
             </button>
           </header>
         )}
 
-        {!canAttachPty && <p className="border-b border-border bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">网页端暂不支持交互式终端输入，仅可查看实时输出。</p>}
-        {canAttachPty && !connected && <p className="border-b border-border bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">连接服务后可使用工作区终端。</p>}
-        {error && <p role="alert" className="border-b border-border bg-destructive/10 px-2.5 py-1.5 text-[11.5px] text-destructive"><ErrorMessage error={error} action="终端操作失败" /></p>}
+        {!canAttachPty && <p className="border-b border-border bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">{t('terminal.tab.webNoInteractive')}</p>}
+        {canAttachPty && !connected && <p className="border-b border-border bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">{t('terminal.tab.connectRequired')}</p>}
+        {error && <p role="alert" className="border-b border-border bg-destructive/10 px-2.5 py-1.5 text-[11.5px] text-destructive"><ErrorMessage error={error} action={t('terminal.tab.operationFailed')} /></p>}
 
         <div className="relative min-h-0 flex-1 select-text">
           {!tasks.length && (
@@ -384,12 +392,12 @@ export function RightSideTerminalTab({
               <span className="flex size-9 items-center justify-center rounded-xl bg-muted text-muted-foreground">
                 <SquareTerminal className="size-4" aria-hidden="true" />
               </span>
-              <p>{workspaceRoot ? '暂无终端或会话后台任务' : '尚未关联项目文件夹，关联后可新建工作区终端'}</p>
+              <p>{workspaceRoot ? t('terminal.tab.emptyWithRoot') : t('terminal.tab.emptyNoRoot')}</p>
             </div>
           )}
           {waitingSelectedViewport && (
             <div className="absolute inset-0 z-[1] bg-background">
-              <SheetContentLoading variant="code" label="正在准备终端视口…" />
+              <SheetContentLoading variant="code" label={t('terminal.tab.preparingViewport')} />
             </div>
           )}
           {renderedViewportTasks.map((task) => (
@@ -406,9 +414,15 @@ export function RightSideTerminalTab({
         {!showSplitLayout && tasks.length > 0 && (
           <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-2.5 py-1 text-[10.5px] text-muted-foreground">
             <span className="truncate font-mono tabular">
-              {selected?.scope === 'TASK_SCOPE_SESSION' ? 'Agent 后台' : '用户终端'} · {tasks.filter((t) => t.status === 'TASK_STATUS_RUNNING').length} 个活跃进程
+              {t('terminal.tab.footerSummary', {
+                scope:
+                  selected?.scope === 'TASK_SCOPE_SESSION'
+                    ? t('terminal.tab.agentBackground')
+                    : t('terminal.tab.userTerminals'),
+                count: tasks.filter((item) => item.status === 'TASK_STATUS_RUNNING').length,
+              })}
             </span>
-            <span className="shrink-0">切标签页保持运行不中断</span>
+            <span className="shrink-0">{t('terminal.tab.footerKeepAlive')}</span>
           </footer>
         )}
       </div>
@@ -417,13 +431,15 @@ export function RightSideTerminalTab({
       {showSplitLayout ? (
         <aside
           data-slot="right-terminal-list"
-          aria-label="终端会话列表"
+          aria-label={t('terminal.tab.sessionListAria')}
           className="flex w-[260px] shrink-0 flex-col border-l border-border bg-card"
         >
           <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3">
             <div className="flex min-w-0 items-center gap-1.5">
               <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-              <span className="text-[12px] font-medium text-foreground">终端会话</span>
+              <span className="truncate text-[12px] font-medium text-foreground">
+                {t('terminal.tab.sessionListTitle')}
+              </span>
               <StatusMicroBadge tone="muted" className="tabular-nums">{tasks.length}</StatusMicroBadge>
             </div>
             <button
@@ -434,7 +450,7 @@ export function RightSideTerminalTab({
               className={compactActionButton}
             >
               <Plus className="size-3" strokeWidth={1.9} aria-hidden="true" />
-              <span>新建</span>
+              <span>{t('common:actions.create')}</span>
             </button>
           </div>
 
@@ -445,7 +461,7 @@ export function RightSideTerminalTab({
                   <SquareTerminal className="size-4" strokeWidth={1.75} aria-hidden="true" />
                 </span>
                 <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                  {workspaceRoot ? '暂无终端或会话后台任务' : '关联项目后即可新建工作区终端'}
+                  {workspaceRoot ? t('terminal.tab.emptyWithRoot') : t('terminal.tab.emptyListNoRoot')}
                 </p>
               </div>
             ) : groups.map(([groupLabel, entries]) => entries.length > 0 && (
@@ -493,7 +509,9 @@ export function RightSideTerminalTab({
                               {task.title || task.command || 'Shell'}
                             </span>
                             <StatusMicroBadge tone={isRun ? 'primary' : 'muted'}>
-                              {isRun ? '运行中' : `退出 ${task.exitCode}`}
+                              {isRun
+                                ? t('terminal.tab.running')
+                                : t('terminal.tab.exited', { code: task.exitCode })}
                             </StatusMicroBadge>
                           </div>
                           {task.command ? (
@@ -503,14 +521,18 @@ export function RightSideTerminalTab({
                           ) : null}
                         </div>
                         {isReadOnlyAgent ? (
-                          <Lock className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-label="只读跟随" />
+                          <Lock className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-label={t('terminal.tab.readOnlyFollowAria')} />
                         ) : null}
                         {isRun ? (
                           <button
                             type="button"
                             disabled={!canAttach}
-                            aria-label={`停止 ${task.title || task.command || '终端'}`}
-                            title={`停止 ${task.title || task.command || '终端'}`}
+                            aria-label={t('terminal.tab.stopTask', {
+                              title: task.title || task.command || t('terminal.tab.defaultTitle'),
+                            })}
+                            title={t('terminal.tab.stopTask', {
+                              title: task.title || task.command || t('terminal.tab.defaultTitle'),
+                            })}
                             onClick={(event) => {
                               event.stopPropagation();
                               void stop(task.taskId, false);
@@ -529,7 +551,7 @@ export function RightSideTerminalTab({
           </div>
 
           <div className="shrink-0 border-t border-border/70 px-3 py-1.5 text-[10.5px] text-muted-foreground">
-            {isOverlaySheet ? '收起宽屏后仍在右侧栏保持运行状态' : '切换标签页或收窄面板后仍在后台运行'}
+            {isOverlaySheet ? t('terminal.tab.sheetFooterOverlay') : t('terminal.tab.sheetFooterInline')}
           </div>
         </aside>
       ) : null}

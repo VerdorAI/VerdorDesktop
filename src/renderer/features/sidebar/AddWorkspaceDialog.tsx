@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 
 // ==============================
 // 导出组件 Props 接口（内部子组件）
@@ -56,48 +57,51 @@ export const AddWorkspaceDialog: React.FC<AddWorkspaceDialogProps> = ({
   onOpenChange,
   onManualPathChange,
   onSubmit,
-}) => (
-  <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent className="z-[var(--z-modal)] max-w-md">
-      <DialogHeader>
-        <DialogTitle>添加项目工作区</DialogTitle>
-        <DialogDescription>
-          输入目标节点上项目仓库的绝对路径，随后将在该工作区上下文中开启新对话。
-        </DialogDescription>
-      </DialogHeader>
-      <form onSubmit={onSubmit} className="space-y-4">
-        <div className="space-y-1.5">
-          <label
-            htmlFor="verdor-manual-workspace-root"
-            className="text-[12.5px] font-medium text-foreground"
-          >
-            工作区路径
-          </label>
-          <input
-            id="verdor-manual-workspace-root"
-            type="text"
-            value={manualPath}
-            onChange={(event) => onManualPathChange(event.target.value)}
-            placeholder="/Users/name/Projects/my-repo"
-            autoFocus
-            className="flex h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
-          />
-        </div>
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onOpenChange(false)}
-          >
-            取消
-          </Button>
-          <Button type="submit" size="sm" disabled={!manualPath.trim()}>
-            以此目录新建对话
-          </Button>
-        </DialogFooter>
-      </form>
-    </DialogContent>
-  </Dialog>
-);
+}) => {
+  const { t } = useAppTranslation('nav');
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="z-[var(--z-modal)] max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t('sidebar.addWorkspace.title')}</DialogTitle>
+          <DialogDescription>
+            {t('sidebar.addWorkspace.description')}
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={onSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="verdor-manual-workspace-root"
+              className="text-[12.5px] font-medium text-foreground"
+            >
+              {t('sidebar.addWorkspace.pathLabel')}
+            </label>
+            <input
+              id="verdor-manual-workspace-root"
+              type="text"
+              value={manualPath}
+              onChange={(event) => onManualPathChange(event.target.value)}
+              placeholder="/Users/name/Projects/my-repo"
+              autoFocus
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onOpenChange(false)}
+            >
+              {t('sidebar.addWorkspace.cancel')}
+            </Button>
+            <Button type="submit" size="sm" disabled={!manualPath.trim()}>
+              {t('sidebar.addWorkspace.submit')}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+};
 AddWorkspaceDialog.displayName = 'AddWorkspaceDialog';

@@ -37,6 +37,8 @@ import {
   resolveLabelPresentation,
 } from '@/features/link-preview';
 import { useResolvedWorkspaceLink } from '@/features/link-preview/useResolvedWorkspaceLink';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { AdaptiveMarkdownTable } from './blocks/AdaptiveMarkdownTable';
@@ -150,30 +152,77 @@ export const VERDOR_CONTROLS_MINIMAL: ControlsConfig = {
   image: false,
 };
 
-/** 幽篁 Streamdown 全中文界面文案映射。 */
+function tStreamdown(key: string): string {
+  return String(
+    rendererI18n.t(`streamdown.${key}`, {
+      ns: 'common',
+      lng: getActiveRendererLocale(),
+    }),
+  );
+}
+
+/** 幽篁 Streamdown 双语界面文案映射（按当前界面语言动态求值）。 */
 export const VERDOR_STREAMDOWN_TRANSLATIONS: Partial<StreamdownTranslations> = {
-  close: '关闭',
-  copied: '已复制',
-  copyCode: '复制代码',
-  copyLink: '复制链接',
-  copyTable: '复制表格',
-  copyTableAsCsv: '复制为 CSV',
-  copyTableAsMarkdown: '复制为 Markdown',
-  copyTableAsTsv: '复制为 TSV',
-  downloadFile: '下载文件',
-  downloadImage: '下载图片',
-  downloadTable: '导出表格',
-  downloadTableAsCsv: '导出为 CSV',
-  downloadTableAsMarkdown: '导出为 Markdown',
-  exitFullscreen: '退出全屏',
-  externalLinkWarning: '即将打开外部链接',
-  imageNotAvailable: '图片暂不可用',
-  openExternalLink: '打开外部链接',
-  openLink: '打开链接',
+  get close() {
+    return tStreamdown('close');
+  },
+  get copied() {
+    return tStreamdown('copied');
+  },
+  get copyCode() {
+    return tStreamdown('copyCode');
+  },
+  get copyLink() {
+    return tStreamdown('copyLink');
+  },
+  get copyTable() {
+    return tStreamdown('copyTable');
+  },
+  get copyTableAsCsv() {
+    return tStreamdown('copyTableAsCsv');
+  },
+  get copyTableAsMarkdown() {
+    return tStreamdown('copyTableAsMarkdown');
+  },
+  get copyTableAsTsv() {
+    return tStreamdown('copyTableAsTsv');
+  },
+  get downloadFile() {
+    return tStreamdown('downloadFile');
+  },
+  get downloadImage() {
+    return tStreamdown('downloadImage');
+  },
+  get downloadTable() {
+    return tStreamdown('downloadTable');
+  },
+  get downloadTableAsCsv() {
+    return tStreamdown('downloadTableAsCsv');
+  },
+  get downloadTableAsMarkdown() {
+    return tStreamdown('downloadTableAsMarkdown');
+  },
+  get exitFullscreen() {
+    return tStreamdown('exitFullscreen');
+  },
+  get externalLinkWarning() {
+    return tStreamdown('externalLinkWarning');
+  },
+  get imageNotAvailable() {
+    return tStreamdown('imageNotAvailable');
+  },
+  get openExternalLink() {
+    return tStreamdown('openExternalLink');
+  },
+  get openLink() {
+    return tStreamdown('openLink');
+  },
   tableFormatCsv: 'CSV',
   tableFormatMarkdown: 'Markdown',
   tableFormatTsv: 'TSV',
-  viewFullscreen: '全屏查看',
+  get viewFullscreen() {
+    return tStreamdown('viewFullscreen');
+  },
 };
 
 /** 将 Streamdown 内置控件图标统一替换为 Lucide `1.75px` 线性图标，对齐幽篁全仓视觉秩序。 */
@@ -527,17 +576,19 @@ function makeStaticReaderHeading(Tag: 'h1' | 'h2' | 'h3' | 'h4', level: 1 | 2 | 
     node: _node,
     ...rest
   }: React.HTMLAttributes<HTMLHeadingElement> & { node?: unknown }) {
+    const { t } = useAppTranslation('common');
     const allocator = React.useContext(HeadingIdAllocatorContext);
     const plain = extractNodeText(children).trim();
     const headingId = rest.id || (allocator ? allocator.nextId(level, plain) : slugifyHeading(plain));
+    const anchorLabel = t('streamdown.copyHeadingAnchor');
 
     return (
       <Tag id={headingId} {...rest}>
         <a
           href={`#${headingId}`}
           className="verdor-md-heading-anchor"
-          aria-label="复制章节锚点"
-          title="复制章节锚点"
+          aria-label={anchorLabel}
+          title={anchorLabel}
           onClick={(e) => {
             e.preventDefault();
             void navigator.clipboard?.writeText(`#${headingId}`).catch(() => {});

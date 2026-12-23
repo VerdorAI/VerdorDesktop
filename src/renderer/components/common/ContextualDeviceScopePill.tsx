@@ -12,6 +12,7 @@ import { Check, ChevronDown, Laptop, Loader2, Plus, Server } from 'lucide-react'
 import type { RemoteNodeProfile } from '@shared/types/index';
 import { PopoverActionRow, PopoverSectionLabel } from '@/components/ui/headless-popover';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { supportsTransport } from '@/platform/capabilities';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -45,13 +46,16 @@ export interface ContextualDeviceScopePillProps {
  */
 export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps> = ({
   compact = false,
-  popoverTitle = '当前正在配置的设备',
-  switchToastPrefix = '已切换配置对象至',
+  popoverTitle,
+  switchToastPrefix,
   onManageDevices,
   onOpenChange,
   dismissRef,
   className,
 }) => {
+  const { t } = useAppTranslation('common');
+  const effectivePopoverTitle = popoverTitle ?? t('deviceScope.defaultPopoverTitle');
+  const effectiveSwitchToastPrefix = switchToastPrefix ?? t('deviceScope.defaultSwitchToastPrefix');
   const connection = useConnectionStore((s) => s.connection);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const nodes = useConnectionStore((s) => s.nodes);
@@ -134,23 +138,24 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
       ? profiles.find((p) => p.id === activeNode.nodeId || p.name === activeNode.label)
       : undefined;
 
-    let label = '未连接设备';
+    let label = t('deviceScope.disconnected');
     let roleLabel = '';
-    const localHostname = connection.handshake?.hostname?.trim() || '本机设备';
+    const localHostname = connection.handshake?.hostname?.trim() || t('deviceScope.localDevice');
 
     if (connection.mode === 'persistent' || connection.mode === 'ephemeral') {
       label = localHostname;
-      roleLabel = '本机';
+      roleLabel = t('deviceScope.roleLocal');
     } else if (connection.mode === 'remote') {
       label =
         matchedProfile?.name ||
         activeNode?.label ||
         connection.handshake?.hostname ||
-        '远端设备';
-      roleLabel = '远端';
+        t('deviceScope.remoteDevice');
+      roleLabel = t('deviceScope.roleRemote');
     } else if (activeNode) {
-      label = activeNode.label || '本机设备';
-      roleLabel = activeNode.mode === 'remote' ? '远端' : '本机';
+      label = activeNode.label || t('deviceScope.localDevice');
+      roleLabel =
+        activeNode.mode === 'remote' ? t('deviceScope.roleRemote') : t('deviceScope.roleLocal');
     }
 
     const dotClass =
@@ -169,7 +174,7 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
       matchedProfileId: matchedProfile?.id ?? null,
       dotClass,
     };
-  }, [activeNodeId, connection, nodes, profiles, switchingKey]);
+  }, [activeNodeId, connection, nodes, profiles, switchingKey, t]);
 
   const handleSelectLocal = React.useCallback(async () => {
     if (switchingKey !== null) return;
@@ -184,13 +189,15 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
       if (switchGenRef.current !== gen) return;
       if (next.status === 'connected' && !next.error) {
         updateOpen(false);
-        pushToast(`${switchToastPrefix}本机设备`);
+        pushToast(
+          t('deviceScope.switchedLocalToast', { prefix: effectiveSwitchToastPrefix }),
+        );
       } else {
-        pushToast('未能连接本机服务，请前往「设备与连接」检查状态', 'error');
+        pushToast(t('deviceScope.connectLocalFailed'), 'error');
       }
     } catch {
       if (switchGenRef.current !== gen) return;
-      pushToast('未能连接本机服务，请前往「设备与连接」检查状态', 'error');
+      pushToast(t('deviceScope.connectLocalFailed'), 'error');
     } finally {
       if (switchGenRef.current === gen) {
         setSwitchingKey(null);
@@ -199,11 +206,12 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
   }, [
     connectLocalByPreference,
     connection.status,
+    effectiveSwitchToastPrefix,
     isLocalActive,
     localLaunchMode,
     pushToast,
-    switchToastPrefix,
     switchingKey,
+    t,
     updateOpen,
   ]);
 
@@ -238,13 +246,24 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
           if (switchGenRef.current !== gen) return;
           if (next.status === 'connected' && !next.error) {
             updateOpen(false);
-            pushToast(`${switchToastPrefix}「${profile.name}」`);
+            pushToast(
+              t('deviceScope.switchedRemoteToast', {
+                prefix: effectiveSwitchToastPrefix,
+                name: profile.name,
+              }),
+            );
           } else {
-            pushToast(`无法连接「${profile.name}」，请前往「设备与连接」检查配置`, 'error');
+            pushToast(
+              t('deviceScope.connectRemoteFailed', { name: profile.name }),
+              'error',
+            );
           }
         } catch {
           if (switchGenRef.current !== gen) return;
-          pushToast(`无法连接「${profile.name}」，请前往「设备与连接」检查配置`, 'error');
+          pushToast(
+            t('deviceScope.connectRemoteFailed', { name: profile.name }),
+            'error',
+          );
         } finally {
           if (switchGenRef.current === gen) {
             setSwitchingKey(null);
@@ -254,7 +273,7 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
       }
 
       navigateToDevices();
-      pushToast(`请在「设备与连接」中完成「${profile.name}」连接`);
+      pushToast(t('deviceScope.finishConnectInDevices', { name: profile.name }));
     },
     [
       activeDeviceInfo.matchedProfileId,
@@ -262,10 +281,11 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
       connect,
       connection.mode,
       connection.status,
+      effectiveSwitchToastPrefix,
       navigateToDevices,
       pushToast,
-      switchToastPrefix,
       switchingKey,
+      t,
       updateOpen,
     ],
   );
@@ -274,7 +294,12 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
     <Popover open={open} onOpenChange={updateOpen}>
       <PopoverTrigger
         data-slot="settings-device-scope-pill"
-        aria-label={`当前配置设备：${activeDeviceInfo.label}${activeDeviceInfo.roleLabel ? `（${activeDeviceInfo.roleLabel}）` : ''}，点击切换`}
+        aria-label={t('deviceScope.triggerAria', {
+          label: activeDeviceInfo.label,
+          roleSuffix: activeDeviceInfo.roleLabel
+            ? t('deviceScope.triggerRoleSuffix', { role: activeDeviceInfo.roleLabel })
+            : '',
+        })}
         className={cn(
           'inline-flex h-8 max-w-[230px] items-center gap-2 rounded-md border border-border bg-card px-2.5 text-[12.5px] font-medium text-foreground shadow-2xs tx-fast cursor-pointer',
           'hover:border-primary/40 hover:bg-card',
@@ -320,7 +345,7 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
         data-slot="settings-device-scope-popover"
         className="w-[264px] p-1.5 select-none"
       >
-        <PopoverSectionLabel title={popoverTitle} />
+        <PopoverSectionLabel title={effectivePopoverTitle} />
 
         <div className="mt-0.5 flex flex-col gap-0.5">
           {canUseLocalRuntime ? (
@@ -348,10 +373,12 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
                 </span>
                 <span className="min-w-0">
                   <span className="block truncate text-[12.5px] font-medium text-foreground">
-                    {isLocalActive ? activeDeviceInfo.localHostname : '本机设备'}
+                    {isLocalActive ? activeDeviceInfo.localHostname : t('deviceScope.localDevice')}
                   </span>
                   <span className="block truncate text-[11px] text-muted-foreground">
-                    本机服务 · {localLaunchMode === 'persistent' ? '后台常驻' : '随应用运行'}
+                    {localLaunchMode === 'persistent'
+                      ? t('deviceScope.localServicePersistent')
+                      : t('deviceScope.localServiceEphemeral')}
                   </span>
                 </span>
               </span>
@@ -405,7 +432,7 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
                       {profile.name}
                     </span>
                     <span className="block truncate text-[11px] text-muted-foreground">
-                      {formatTransportCaption(profile.transport)}
+                      {formatTransportCaption(profile.transport, t)}
                     </span>
                   </span>
                 </span>
@@ -428,7 +455,7 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
 
           {!canUseLocalRuntime && supportedProfiles.length === 0 ? (
             <div className="px-2.5 py-2 text-[12px] text-muted-foreground">
-              暂无其他可切换的设备
+              {t('deviceScope.noOtherDevices')}
             </div>
           ) : null}
         </div>
@@ -440,7 +467,7 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
             className="text-muted-foreground"
             icon={<Plus className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />}
           >
-            管理或添加设备…
+            {t('deviceScope.manageOrAdd')}
           </PopoverActionRow>
         </div>
       </PopoverContent>
@@ -453,16 +480,19 @@ ContextualDeviceScopePill.displayName = 'ContextualDeviceScopePill';
 // 私有辅助函数
 // ==============================
 
-function formatTransportCaption(transport: RemoteNodeProfile['transport']): string {
+function formatTransportCaption(
+  transport: RemoteNodeProfile['transport'],
+  t: (key: string) => string,
+): string {
   switch (transport) {
     case 'ssh_tunnel':
-      return '远端 · SSH 隧道';
+      return t('deviceScope.transportSsh');
     case 'connect_https':
     case 'direct_tcp':
-      return '远端 · HTTPS 直连';
+      return t('deviceScope.transportHttps');
     case 'hub_zk_relay':
-      return '远端 · 加密中继';
+      return t('deviceScope.transportRelay');
     default:
-      return '远端设备';
+      return t('deviceScope.remoteDevice');
   }
 }

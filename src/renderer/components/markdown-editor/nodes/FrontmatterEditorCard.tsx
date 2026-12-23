@@ -9,6 +9,7 @@
 
 import * as React from 'react';
 import { ChevronRight } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { parseFrontmatterEntries } from '@/components/markdown/frontmatter';
 import type { ParsedEditorFrontmatter } from '../serializer';
@@ -28,6 +29,7 @@ export function FrontmatterEditorCard({
   readOnly = false,
   className,
 }: FrontmatterEditorCardProps) {
+  const { t } = useAppTranslation('rightSide');
   const [expanded, setExpanded] = React.useState(false);
   const [draftRaw, setDraftRaw] = React.useState(frontmatter.raw);
 
@@ -105,7 +107,11 @@ export function FrontmatterEditorCard({
           aria-expanded={expanded}
           className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-muted/70 hover:text-foreground"
         >
-          <span>{expanded ? '收起属性' : '全部属性'}</span>
+          <span>
+            {expanded
+              ? t('markdownEditor.frontmatter.collapseProps')
+              : t('markdownEditor.frontmatter.allProps')}
+          </span>
           <span className="tabular text-[11px] text-muted-foreground/75">({frontmatter.entries.length})</span>
           <ChevronRight
             className={cn('size-3 transition-transform duration-150 ease-out', expanded && 'rotate-90')}
@@ -121,7 +127,7 @@ export function FrontmatterEditorCard({
             <pre className="overflow-x-auto font-mono text-[12px] text-foreground/90 select-text">{frontmatter.raw}</pre>
           ) : (
             <textarea
-              aria-label="编辑文档属性"
+              aria-label={t('markdownEditor.frontmatter.editPropsAria')}
               rows={Math.max(2, Math.min(12, draftRaw.split('\n').length + 1))}
               value={draftRaw}
               spellCheck={false}

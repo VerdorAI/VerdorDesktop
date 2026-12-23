@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/OverlayPortalHoverSurface';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { StatusMicroBadge, type StatusMicroBadgeProps } from '@/components/ui/status-badge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { extractProjectName, formatRelativeTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
@@ -75,35 +76,35 @@ interface IndicatorDetailMeta {
   readonly dotClassName: string;
 }
 
-const INDICATOR_DETAIL_META: Readonly<Record<SidebarSessionIndicator, IndicatorDetailMeta>> = {
+const INDICATOR_DETAIL_STYLE: Readonly<
+  Record<SidebarSessionIndicator, Omit<IndicatorDetailMeta, 'label'>>
+> = {
   approval_needed: {
-    label: '待审批',
     tone: 'amber',
     dotClassName: 'bg-[var(--verdor-amber)]',
   },
   running: {
-    label: '进行中',
     tone: 'primary',
     dotClassName: 'bg-primary verdor-spine-running',
   },
   failed: {
-    label: '已失败',
     tone: 'destructive',
     dotClassName: 'bg-destructive',
   },
   unread: {
-    label: '已完成待查看',
     tone: 'lapis',
     dotClassName: 'bg-[var(--verdor-lapis)]',
   },
   idle: {
-    label: '等待中',
     tone: 'muted',
     dotClassName: 'bg-muted-foreground/45',
   },
 };
 
-function resolveModelLabel(session: SessionSummary__Output): {
+function resolveModelLabel(
+  session: SessionSummary__Output,
+  t: (key: string) => string,
+): {
   readonly label: string;
   readonly fullTitle: string;
 } {
@@ -118,7 +119,10 @@ function resolveModelLabel(session: SessionSummary__Output): {
   if (provider) {
     return { label: provider, fullTitle: provider };
   }
-  return { label: '默认模型', fullTitle: '使用默认模型' };
+  return {
+    label: t('sidebar.detailCard.defaultModelLabel'),
+    fullTitle: t('sidebar.detailCard.defaultModelTitle'),
+  };
 }
 
 // ==============================
@@ -148,6 +152,7 @@ export const SessionDetailHoverCard: React.FC<
   children,
   hover,
 }) => {
+  const { t } = useAppTranslation('nav');
   const [open, setOpen] = React.useState(Boolean(hover));
   const wasOpenRef = React.useRef(false);
   const triggerNodeRef = React.useRef<HTMLDivElement | null>(null);
@@ -263,9 +268,14 @@ export const SessionDetailHoverCard: React.FC<
     [projectsById, session],
   );
   const tags = session?.tags ?? [];
-  const statusMeta = activity ? activity.status : statusOverride ?? INDICATOR_DETAIL_META[indicator];
+  const statusMeta: IndicatorDetailMeta = activity
+    ? activity.status
+    : statusOverride ?? {
+        ...INDICATOR_DETAIL_STYLE[indicator],
+        label: t(`sidebar.detailCard.status.${indicator}`),
+      };
   const relativeTime = session ? formatRelativeTime(parseSessionTimestamp(session)) : activity.time;
-  const modelMeta = session ? resolveModelLabel(session) : null;
+  const modelMeta = session ? resolveModelLabel(session, t) : null;
 
   const popupMotionClass =
     resolvedMotionMode === 'full'
@@ -351,9 +361,10 @@ export const SessionDetailHoverCard: React.FC<
                 <div
                   data-slot="session-detail-forked-from"
                   className="truncate text-[11px] text-muted-foreground"
-                  title={`分叉自 ${forkedFromTitle}`}
+                  title={t('sidebar.detailCard.forkedFrom', { title: forkedFromTitle })}
                 >
-                  分叉自 <span className="text-foreground/85">{forkedFromTitle}</span>
+                  {t('sidebar.detailCard.forkedFromPrefix')}{' '}
+                  <span className="text-foreground/85">{forkedFromTitle}</span>
                 </div>
               ) : null}
             </div>
@@ -367,9 +378,11 @@ export const SessionDetailHoverCard: React.FC<
             {/* 关联项目完整列表（留白自然区隔，零 border-t 横线） */}
             <div className="mt-3.5 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-                <span>关联项目</span>
+                <span>{t('sidebar.detailCard.linkedProjects')}</span>
                 {mounts.length > 0 ? (
-                  <span className="font-mono text-[10.5px] tabular">{mounts.length} 个</span>
+                  <span className="font-mono text-[10.5px] tabular">
+                    {t('sidebar.detailCard.countUnit', { count: mounts.length })}
+                  </span>
                 ) : null}
               </div>
 
@@ -379,7 +392,7 @@ export const SessionDetailHoverCard: React.FC<
                   className="flex items-center gap-1.5 rounded-lg bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground"
                 >
                   <MessageSquare className="size-3.5 shrink-0 opacity-75" strokeWidth={1.75} />
-                  <span>自由对话 · 未关联项目</span>
+                  <span>{t('sidebar.detailCard.freeChatNoProjects')}</span>
                 </div>
               ) : (
                 <ul data-slot="session-detail-projects" className="max-h-32 space-y-1 overflow-y-auto pr-0.5">
@@ -415,14 +428,18 @@ export const SessionDetailHoverCard: React.FC<
             {/* 全部标签完整列表（含独立 AI 标注来源呈现，留白自然区隔） */}
             <div className="mt-3.5 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-                <span>标签</span>
+                <span>{t('sidebar.detailCard.tags')}</span>
                 {tags.length > 0 ? (
-                  <span className="font-mono text-[10.5px] tabular">{tags.length} 个</span>
+                  <span className="font-mono text-[10.5px] tabular">
+                    {t('sidebar.detailCard.countUnit', { count: tags.length })}
+                  </span>
                 ) : null}
               </div>
 
               {tags.length === 0 ? (
-                <div className="text-[11.5px] text-muted-foreground/75">暂无标签</div>
+                <div className="text-[11.5px] text-muted-foreground/75">
+                  {t('sidebar.detailCard.noTags')}
+                </div>
               ) : (
                 <div data-slot="session-detail-tags" className="flex flex-wrap gap-1.5">
                   {tags.map((binding) => {
@@ -431,10 +448,14 @@ export const SessionDetailHoverCard: React.FC<
                     const isAi = binding.origin === 'TAG_ORIGIN_AI';
                     const aiTooltip = isAi
                       ? binding.reason?.trim()
-                        ? `AI 标注：${binding.reason.trim()}`
+                        ? t('sidebar.detailCard.aiTagWithReason', {
+                            reason: binding.reason.trim(),
+                          })
                         : binding.taggedByModel?.trim()
-                          ? `由 ${binding.taggedByModel.trim()} 自动标注`
-                          : '由 AI 自动标注'
+                          ? t('sidebar.detailCard.aiTagByModel', {
+                              model: binding.taggedByModel.trim(),
+                            })
+                          : t('sidebar.detailCard.aiTagAuto')
                       : undefined;
                     return (
                       <span
@@ -455,7 +476,7 @@ export const SessionDetailHoverCard: React.FC<
                             title={aiTooltip}
                             className="ml-0.5 shrink-0 rounded bg-background/75 px-1 py-px text-[9.5px] font-normal text-muted-foreground"
                           >
-                            AI 标注
+                            {t('sidebar.detailCard.aiTagBadge')}
                           </span>
                         ) : null}
                       </span>
@@ -486,7 +507,7 @@ export const SessionDetailHoverCard: React.FC<
                 className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted/70 px-2.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
               >
                 <Pencil className="size-3 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                <span>编辑对话…</span>
+                <span>{t('sidebar.detailCard.editSession')}</span>
               </button>
             </div>
             </>}

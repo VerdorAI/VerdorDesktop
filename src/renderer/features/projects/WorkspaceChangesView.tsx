@@ -6,6 +6,7 @@ import * as React from 'react';
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import type { RegisteredRepo__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { presentError } from '@/lib/presentError';
 import { getVerdorClient } from '@/platform/runtime';
@@ -60,6 +61,7 @@ export const WorkspaceChangesView: React.FC<WorkspaceChangesViewProps> = ({
   refreshing,
   onRefresh,
 }) => {
+  const { t } = useAppTranslation('projects');
   const [expandedKeys, setExpandedKeys] = React.useState<Set<string>>(() => new Set());
   const [diffCache, setDiffCache] = React.useState<Record<string, InlineDiffState>>({});
 
@@ -107,24 +109,24 @@ export const WorkspaceChangesView: React.FC<WorkspaceChangesViewProps> = ({
           [rowKey]: {
             loading: false,
             content: null,
-            error: presentError(err).message || '读取文件差异失败',
+            error: presentError(err).message || t('changes.loadDiffFailed'),
           },
         }));
       }
     },
-    [diffCache, expandedKeys],
+    [diffCache, expandedKeys, t],
   );
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 pb-10">
       <div className="mx-auto flex w-full max-w-[920px] flex-col gap-3">
         <div className="flex items-center justify-between gap-2 px-0.5">
-          <div className="flex items-center gap-2.5">
-            <h3 className="text-[13.5px] font-medium text-foreground">
-              {selectedRepo ? '未提交改动' : '跨项目未提交改动'}
+          <div className="flex min-w-0 items-center gap-2.5">
+            <h3 className="truncate text-[13.5px] font-medium text-foreground">
+              {selectedRepo ? t('changes.singleRepoTitle') : t('changes.multiRepoTitle')}
             </h3>
-            <span className="font-mono text-[11.5px] text-muted-foreground">
-              {diffItems.length} 个文件
+            <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">
+              {t('changes.fileCount', { count: diffItems.length })}
             </span>
           </div>
           <Button
@@ -133,14 +135,14 @@ export const WorkspaceChangesView: React.FC<WorkspaceChangesViewProps> = ({
             size="sm"
             disabled={refreshing}
             onClick={onRefresh}
-            className="h-7 px-2 text-[12px] text-muted-foreground"
+            className="h-7 shrink-0 px-2 text-[12px] text-muted-foreground"
           >
             <RefreshCw
               className={cn('size-3.5', refreshing && 'animate-spin')}
               strokeWidth={1.75}
               aria-hidden="true"
             />
-            <span>{refreshing ? '刷新中…' : '刷新'}</span>
+            <span>{refreshing ? t('common.refreshing') : t('common.refresh')}</span>
           </Button>
         </div>
 
@@ -150,7 +152,7 @@ export const WorkspaceChangesView: React.FC<WorkspaceChangesViewProps> = ({
         >
           {diffItems.length === 0 ? (
             <div className="px-5 py-10 text-center text-[13px] text-muted-foreground">
-              当前工作区没有未提交的改动
+              {t('changes.empty')}
             </div>
           ) : (
             diffItems.map((item) => {
@@ -210,23 +212,23 @@ export const WorkspaceChangesView: React.FC<WorkspaceChangesViewProps> = ({
                   {expanded ? (
                     <div className="border-t border-border/50 bg-background/60 px-4 py-3">
                       {diffState?.loading ? (
-                        <div className="text-[12px] text-muted-foreground">正在加载改动内容…</div>
+                        <div className="text-[12px] text-muted-foreground">{t('changes.loadingDiff')}</div>
                       ) : diffState?.error ? (
                         <div className="text-[12px] text-destructive">{diffState.error}</div>
                       ) : diffState?.isBinary ? (
                         <div className="text-[12px] text-muted-foreground">
-                          二进制文件，暂不展示文本对比
+                          {t('changes.binaryFile')}
                         </div>
                       ) : diffState?.content ? (
                         <pre className="max-h-[320px] select-text overflow-auto rounded-lg border border-border/60 bg-card p-3 font-mono text-[11.5px] leading-relaxed text-foreground">
                           {diffState.content}
                         </pre>
                       ) : (
-                        <div className="text-[12px] text-muted-foreground">暂无可展示的文本差异</div>
+                        <div className="text-[12px] text-muted-foreground">{t('changes.emptyDiff')}</div>
                       )}
                       {diffState?.truncated ? (
                         <p className="mt-1.5 text-[11px] text-muted-foreground">
-                          内容较长，仅展示前 64 KB 节选。
+                          {t('changes.truncatedNotice')}
                         </p>
                       ) : null}
                     </div>

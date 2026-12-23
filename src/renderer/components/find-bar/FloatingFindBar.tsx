@@ -22,6 +22,7 @@ import {
   WholeWord,
   X,
 } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import type { FindOptions } from './findEngine';
 
@@ -109,6 +110,7 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
   onClose,
   className,
 }) {
+  const { t } = useAppTranslation('common');
   const findInputRef = React.useRef<HTMLInputElement | null>(null);
   const replaceInputRef = React.useRef<HTMLInputElement | null>(null);
 
@@ -140,9 +142,9 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
   const countLabel = !hasQuery
     ? ''
     : hasError
-      ? '正则无效'
+      ? t('findBar.regexInvalid')
       : totalMatches === 0
-        ? '无结果'
+        ? t('findBar.noResults')
         : `${displayIndex} / ${totalMatches}`;
 
   const handleKeyDownContainer = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -157,7 +159,7 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
     <div
       data-slot="floating-find-bar"
       role="search"
-      aria-label="当前文件查找与替换"
+      aria-label={t('findBar.regionAria')}
       onKeyDown={handleKeyDownContainer}
       onPointerDown={(event) => event.stopPropagation()}
       onMouseDown={(event) => event.stopPropagation()}
@@ -172,9 +174,9 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
           <button
             type="button"
             data-slot="floating-find-toggle-replace"
-            aria-label={showReplaceRow ? '收起替换' : '展开替换'}
+            aria-label={showReplaceRow ? t('findBar.collapseReplace') : t('findBar.expandReplace')}
             aria-expanded={showReplaceRow}
-            title={showReplaceRow ? '收起替换' : '展开替换'}
+            title={showReplaceRow ? t('findBar.collapseReplace') : t('findBar.expandReplace')}
             className={iconBtn}
             onClick={() => onToggleReplaceExpanded?.(!showReplaceRow)}
           >
@@ -200,8 +202,8 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
             ref={findInputRef}
             type="text"
             data-slot="floating-find-input"
-            aria-label="查找内容"
-            placeholder="查找…"
+            aria-label={t('findBar.findInputAria')}
+            placeholder={t('findBar.findPlaceholder')}
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
             onKeyDown={(event) => {
@@ -222,9 +224,9 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
           <button
             type="button"
             data-slot="floating-find-opt-case"
-            aria-label="区分大小写"
+            aria-label={t('findBar.caseSensitive')}
             aria-pressed={options.caseSensitive}
-            title="区分大小写"
+            title={t('findBar.caseSensitive')}
             className={toggleBtn(options.caseSensitive)}
             onClick={() => onOptionsChange({ ...options, caseSensitive: !options.caseSensitive })}
           >
@@ -233,9 +235,9 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
           <button
             type="button"
             data-slot="floating-find-opt-word"
-            aria-label="全词匹配"
+            aria-label={t('findBar.wholeWord')}
             aria-pressed={options.wholeWord}
-            title="全词匹配"
+            title={t('findBar.wholeWord')}
             className={toggleBtn(options.wholeWord)}
             onClick={() => onOptionsChange({ ...options, wholeWord: !options.wholeWord })}
           >
@@ -244,9 +246,9 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
           <button
             type="button"
             data-slot="floating-find-opt-regex"
-            aria-label="使用正则表达式"
+            aria-label={t('findBar.regex')}
             aria-pressed={options.regex}
-            title="使用正则表达式"
+            title={t('findBar.regex')}
             className={toggleBtn(options.regex)}
             onClick={() => onOptionsChange({ ...options, regex: !options.regex })}
           >
@@ -256,15 +258,15 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
             <button
               type="button"
               data-slot="floating-find-opt-selection"
-              aria-label="仅在选区中查找"
+              aria-label={t('findBar.searchInSelection')}
               aria-pressed={searchInSelection}
               disabled={!searchInSelection && !hasSelectionScope}
               title={
                 searchInSelection
-                  ? '关闭选区范围限制'
+                  ? t('findBar.disableSelectionScope')
                   : hasSelectionScope
-                    ? '仅在当前选区中查找'
-                    : '请先在编辑器中选中一段内容'
+                    ? t('findBar.enableSelectionScope')
+                    : t('findBar.selectTextFirst')
               }
               className={toggleBtn(searchInSelection)}
               onClick={() => onToggleSearchInSelection?.(!searchInSelection)}
@@ -289,8 +291,8 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
         <button
           type="button"
           data-slot="floating-find-prev"
-          aria-label="上一个匹配"
-          title="上一个匹配 (Shift+Enter)"
+          aria-label={t('findBar.prevMatchAria')}
+          title={t('findBar.prevMatchTitle')}
           disabled={!canNavigate}
           className={iconBtn}
           onClick={onPrev}
@@ -300,8 +302,8 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
         <button
           type="button"
           data-slot="floating-find-next"
-          aria-label="下一个匹配"
-          title="下一个匹配 (Enter)"
+          aria-label={t('findBar.nextMatchAria')}
+          title={t('findBar.nextMatchTitle')}
           disabled={!canNavigate}
           className={iconBtn}
           onClick={onNext}
@@ -311,8 +313,8 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
         <button
           type="button"
           data-slot="floating-find-close"
-          aria-label="关闭查找"
-          title="关闭查找 (Esc)"
+          aria-label={t('findBar.closeAria')}
+          title={t('findBar.closeTitle')}
           className={iconBtn}
           onClick={onClose}
         >
@@ -328,8 +330,8 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
               ref={replaceInputRef}
               type="text"
               data-slot="floating-replace-input"
-              aria-label="替换为"
-              placeholder="替换为（留空即删除）…"
+              aria-label={t('findBar.replaceInputAria')}
+              placeholder={t('findBar.replacePlaceholder')}
               value={replacement}
               onChange={(event) => onReplacementChange?.(event.target.value)}
               onKeyDown={(event) => {
@@ -355,13 +357,13 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
           <button
             type="button"
             data-slot="floating-replace-current-btn"
-            aria-label="替换当前项"
+            aria-label={t('findBar.replaceCurrentAria')}
             title={
               hasError
-                ? error ?? '正则表达式无效'
+                ? error ?? t('findBar.regexInvalidTooltip')
                 : totalMatches === 0
-                  ? '暂无可替换的匹配项'
-                  : '替换当前项 (Enter)'
+                  ? t('findBar.noMatchesToReplace')
+                  : t('findBar.replaceCurrentTitle')
             }
             disabled={!canExecuteReplace}
             className={iconBtn}
@@ -372,15 +374,15 @@ export const FloatingFindBar: React.FC<FloatingFindBarProps> = React.memo(functi
           <button
             type="button"
             data-slot="floating-replace-all-btn"
-            aria-label="全部替换"
+            aria-label={t('findBar.replaceAllAria')}
             title={
               hasError
-                ? error ?? '正则表达式无效'
+                ? error ?? t('findBar.regexInvalidTooltip')
                 : totalMatches === 0
-                  ? '暂无可替换的匹配项'
+                  ? t('findBar.noMatchesToReplace')
                   : searchInSelection
-                    ? '在选区内全部替换 (⌘/Ctrl+Enter)'
-                    : '在当前文件全部替换 (⌘/Ctrl+Enter)'
+                    ? t('findBar.replaceAllInSelectionTitle')
+                    : t('findBar.replaceAllInFileTitle')
             }
             disabled={!canExecuteReplace}
             className={iconBtn}

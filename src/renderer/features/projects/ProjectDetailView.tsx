@@ -23,13 +23,15 @@ import {
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
-import type {
-  InspectRegisteredRepoResult,
-  ProjectSummary__Output,
-  RegisteredRepo__Output,
-  SessionSummary__Output,
-  WorkspacePreset__Output,
+import {
+  ERROR_REASONS,
+  type InspectRegisteredRepoResult,
+  type ProjectSummary__Output,
+  type RegisteredRepo__Output,
+  type SessionSummary__Output,
+  type WorkspacePreset__Output,
 } from '@shared/types/index';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
 import {
@@ -43,12 +45,14 @@ import {
   isProviderReady,
 } from '@/lib/modelProviderUtils';
 import { formatRelativeTime } from '@/lib/format';
+import { formatRelativeTimeIntl } from '@/lib/formatIntl';
 import {
   getRevealInFileManagerLabel,
   openLocalFileWithFeedback,
   revealLocalPathWithFeedback,
   useCanOpenLocalFiles,
 } from '@/lib/localFileActions';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
@@ -88,27 +92,31 @@ function isRpcUnimplemented(error: unknown): boolean {
   return /\bHTTP\s+404\b/i.test(message) || /not implemented/i.test(message);
 }
 
-function formatRepoAssistError(error: unknown, kind: 'name' | 'description'): string {
+function formatRepoAssistError(
+  error: unknown,
+  kind: 'name' | 'description',
+  t: (key: string) => string,
+): string {
   if (isRpcUnimplemented(error)) {
     return kind === 'description'
-      ? '当前服务版本暂不支持按需生成简介，请更新后重试。'
-      : '当前服务版本暂不支持建议名称，请更新后重试。';
+      ? t('detail.assistDescUnsupported')
+      : t('detail.assistNameUnsupported');
   }
   const raw = error instanceof Error ? error.message : String(error ?? '');
-  if (kind === 'description' && /未找到可用于总结的\s*README|readme/i.test(raw)) {
-    return '未找到可用于总结的 README 或项目说明，请手动填写。';
+  if (kind === 'description' && /readme/i.test(raw)) {
+    return t('detail.assistDescNoReadme');
   }
   if (
     /disabled|not ready/i.test(raw) ||
     (/unavailable/i.test(raw) && !/description suggestion unavailable|name suggestion unavailable/i.test(raw))
   ) {
     return kind === 'description'
-      ? '未启用自动生成项目描述或高阶能力模型尚未就绪，请在「设置 → 高阶能力」中检查。'
-      : '未启用建议项目名称或高阶能力模型尚未就绪，请在「设置 → 高阶能力」中检查。';
+      ? t('detail.assistDescDisabled')
+      : t('detail.assistNameDisabled');
   }
   return kind === 'description'
-    ? '未能生成项目简介建议，请稍后重试或手动填写。'
-    : '未能获取建议名称，请重试或手动填写。';
+    ? t('detail.assistDescFailed')
+    : t('detail.assistNameFailed');
 }
 
 function formatByteSize(raw: string | number | undefined): string {
@@ -175,12 +183,25 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
 
   const canOpenLocalFiles = useCanOpenLocalFiles();
 
+  const { t, i18n, locale } = useAppTranslation(['projects', 'errors']);
+
   // ---- 可编辑元数据草稿 ----
   const [nameDraft, setNameDraft] = React.useState(repo.displayName);
   const [descDraft, setDescDraft] = React.useState(repo.description ?? '');
   const [tagsDraft, setTagsDraft] = React.useState<string[]>(() => [...(repo.tags ?? [])]);
   const [saving, setSaving] = React.useState(false);
-  const [formError, setFormError] = React.useState<string | null>(null);
+  const [formError, setFormError] = React.useState<unknown>(null);
+
+  const presentedFormError = React.useMemo(
+    () => (formError ? presentError(formError) : null),
+    [formError, i18n.language],
+  );
+  const nameFieldError =
+    presentedFormError?.fieldErrors?.display_name ??
+    (presentedFormError?.reason === ERROR_REASONS.PROJECT_DISPLAY_NAME_REQUIRED
+      ? presentedFormError.message
+      : null);
+  const descFieldError = presentedFormError?.fieldErrors?.description ?? null;
   const [suggestingName, setSuggestingName] = React.useState(false);
   const [generatingDesc, setGeneratingDesc] = React.useState(false);
   const [copiedPath, setCopiedPath] = React.useState(false);
@@ -226,8 +247,8 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           void loadRegisteredRepos();
           pushToast(
             res.repo.gitMeta?.hostKind === 'github' && res.repo.iconDataUrl
-              ? '已重新识别 .git 并同步 GitHub 图标'
-              : '已重新识别本地目录与 .git 状态',
+              ? t('detail.inspectSyncedGithubToast')
+              : t('detail.inspectSyncedLocalToast'),
           );
         }
       } catch (err) {
@@ -235,7 +256,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         if (isRpcUnimplemented(err)) {
           setInspectUnsupported(true);
         } else if (refreshIcon) {
-          pushToast(presentError(err).message || '刷新识别失败', 'warning');
+          pushToast(presentError(err).message || t('detail.inspectFailedToast'), 'warning');
         }
       } finally {
         if (inspectGenRef.current === gen) {
@@ -243,7 +264,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         }
       }
     },
-    [loadRegisteredRepos, pushToast, repo.repoId],
+    [loadRegisteredRepos, pushToast, repo.repoId, t],
   );
 
   React.useEffect(() => {
@@ -335,7 +356,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   const handleSave = async () => {
     const trimmedName = nameDraft.trim();
     if (!trimmedName) {
-      setFormError('显示名称不能为空');
+      setFormError(t('detail.nameRequiredError'));
       return;
     }
     if (saving) return;
@@ -352,10 +373,10 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         updateTags: true,
       });
       if (saveGenRef.current !== gen) return;
-      pushToast(`已保存项目「${updated.displayName}」变更`);
+      pushToast(t('detail.savedToast', { name: updated.displayName }));
     } catch (err) {
       if (saveGenRef.current !== gen) return;
-      setFormError(presentError(err).message || '保存变更失败');
+      setFormError(err);
       void loadRegisteredRepos();
     } finally {
       if (saveGenRef.current === gen) {
@@ -375,14 +396,14 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       if (nameSuggestGenRef.current !== gen) return;
       const suggested = (res.suggestedName ?? '').trim();
       if (!suggested) {
-        setFormError('未能获取有效的建议名称，请重试或手动填写。');
+        setFormError(t('detail.suggestNameEmptyError'));
         return;
       }
       setNameDraft(suggested);
-      pushToast('已填入建议名称，点击右上角「保存变更」生效');
+      pushToast(t('detail.suggestNameFilledToast'));
     } catch (err) {
       if (nameSuggestGenRef.current === gen) {
-        setFormError(formatRepoAssistError(err, 'name'));
+        setFormError(formatRepoAssistError(err, 'name', t));
       }
     } finally {
       if (nameSuggestGenRef.current === gen) setSuggestingName(false);
@@ -400,14 +421,14 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       if (descSuggestGenRef.current !== gen) return;
       const suggested = (res?.suggestedDescription ?? '').trim();
       if (!suggested) {
-        setFormError('未找到可用于总结的 README 或项目说明，请手动填写。');
+        setFormError(t('detail.assistDescNoReadme'));
         return;
       }
       setDescDraft(suggested);
-      pushToast('已生成项目简介，核对后点击「保存变更」生效');
+      pushToast(t('detail.descGeneratedToast'));
     } catch (err) {
       if (descSuggestGenRef.current === gen) {
-        setFormError(formatRepoAssistError(err, 'description'));
+        setFormError(formatRepoAssistError(err, 'description', t));
       }
     } finally {
       if (descSuggestGenRef.current === gen) setGeneratingDesc(false);
@@ -422,7 +443,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       setCopiedPath(true);
       window.setTimeout(() => setCopiedPath(false), 1400);
     }
-    pushToast('已复制目录路径');
+    pushToast(t('detail.copiedPathToast'));
   };
 
   const handleRevealPath = async (targetPath: string) => {
@@ -451,14 +472,18 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         pinned: ws.pinned,
       });
       if (wsToggleGenRef.current !== gen) return;
-      pushToast(has ? `已从「${ws.name}」移出` : `已加入「${ws.name}」`);
+      pushToast(
+        has
+          ? t('detail.removedFromWsToast', { name: ws.name })
+          : t('detail.addedToWsToast', { name: ws.name }),
+      );
     } catch (err) {
       if (wsToggleGenRef.current !== gen) return;
       const msg = presentError(err).message;
       pushToast(
         /repo_ids is required/i.test(msg)
-          ? '当前连接的服务版本暂不支持空工作区，请保留至少 1 个项目'
-          : msg || '更新工作区归属失败',
+          ? t('common.emptyWorkspaceUnsupported')
+          : msg || t('detail.updateWsMembershipFailed'),
         'warning',
       );
     } finally {
@@ -481,7 +506,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   return (
     <section
       data-slot="project-detail-view"
-      aria-label={`${repo.displayName} 项目详情`}
+      aria-label={t('detail.viewAria', { name: repo.displayName })}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-sidebar text-foreground select-none"
     >
       {/* 1. 单层无硬底线面包屑顶栏（正式能力，无 Beta） */}
@@ -499,7 +524,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
             <button
               type="button"
               onClick={onExpandSidebar}
-              aria-label="展开侧边栏"
+              aria-label={t('common.expandSidebar')}
               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
               className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
             >
@@ -515,7 +540,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
             className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
           >
             <ArrowLeft className="size-3.5" strokeWidth={1.75} />
-            <span>全部项目</span>
+            <span>{t('library.allProjects')}</span>
           </button>
           <span aria-hidden="true" className="text-muted-foreground/45">
             /
@@ -532,9 +557,9 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
             variant="outline"
             size="sm"
             onClick={() => onStartChatWithRepo(repo.repoId)}
-            className="h-[29px] bg-background text-[12.5px]"
+            className="h-[29px] shrink-0 bg-background text-[12.5px]"
           >
-            以此项目新建对话
+            {t('detail.startChatBtn')}
           </Button>
           <Button
             type="button"
@@ -542,10 +567,10 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
             data-slot="project-detail-save-btn"
             disabled={!isDirty || saving || !nameDraft.trim()}
             onClick={() => void handleSave()}
-            className="h-[29px] text-[12.5px]"
+            className="h-[29px] shrink-0 text-[12.5px]"
           >
             {saving ? <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} /> : null}
-            <span>{saving ? '保存中…' : '保存变更'}</span>
+            <span>{saving ? t('common.saving') : t('detail.saveChanges')}</span>
           </Button>
           <WindowControls size="topbar" withDivider />
         </div>
@@ -581,11 +606,11 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   ) : isGitRepo ? (
                     <span className="inline-flex items-center gap-1 rounded-sm bg-muted px-2 py-0.5 text-[11.5px] text-foreground">
                       <GitBranch className="size-3 text-primary" strokeWidth={1.75} />
-                      <span>{remoteSlug || '本地 Git 仓库'}</span>
+                      <span>{remoteSlug || t('common.localGitRepo')}</span>
                     </span>
                   ) : (
                     <span className="rounded-sm bg-muted px-2 py-0.5 text-[11.5px]">
-                      普通本地文件夹（无 .git）
+                      {t('detail.plainLocalFolderBadge')}
                     </span>
                   )}
 
@@ -597,7 +622,9 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
 
                   {isGitRepo ? (
                     <span className={changedCount > 0 ? 'text-amber' : 'text-muted-foreground'}>
-                      {changedCount > 0 ? `${changedCount} 处未提交改动` : '工作区干净'}
+                      {changedCount > 0
+                        ? t('detail.uncommittedChanges', { count: changedCount })
+                        : t('detail.workspaceClean')}
                     </span>
                   ) : null}
                 </div>
@@ -612,13 +639,13 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                 data-slot="project-detail-refresh-icon-btn"
                 disabled={inspectLoading}
                 onClick={() => void runInspect(true)}
-                className="h-[29px] text-[12px]"
+                className="h-[29px] shrink-0 text-[12px]"
               >
                 <RefreshCw
                   className={cn('size-3.5', inspectLoading && 'spin-slow')}
                   strokeWidth={1.75}
                 />
-                <span>{inspectLoading ? '同步中…' : '刷新 GitHub 图标'}</span>
+                <span>{inspectLoading ? t('detail.syncing') : t('detail.refreshGithubIcon')}</span>
               </Button>
             ) : null}
           </div>
@@ -626,10 +653,30 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           {formError ? (
             <div
               role="alert"
-              className="mt-4 flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12.5px] text-destructive"
+              data-slot="project-detail-error"
+              data-error-reason={presentedFormError?.reason}
+              className="mt-4 flex flex-wrap items-start justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12.5px] text-destructive"
             >
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
-              <span>{formError}</span>
+              <div className="flex min-w-0 flex-1 items-start gap-2">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
+                <ErrorMessage error={formError} />
+              </div>
+              {presentedFormError?.reason === ERROR_REASONS.PRESET_REVISION_MISMATCH ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-slot="project-detail-refresh-btn"
+                  onClick={() => {
+                    setFormError(null);
+                    void loadRegisteredRepos();
+                  }}
+                  className="h-6.5 shrink-0 text-[11.5px]"
+                >
+                  <RefreshCw className="size-3" strokeWidth={1.75} />
+                  <span>{t('errors:actions.refreshProjects')}</span>
+                </Button>
+              ) : null}
             </div>
           ) : null}
 
@@ -637,40 +684,60 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
 
           {/* 章节 1：基础信息 */}
           <SettingsGroupCard
-            title="基础信息"
-            description="管理项目在对话与列表中的展示名称、标签和面向智能体的简介"
+            title={t('detail.basicSectionTitle')}
+            description={t('detail.basicSectionDesc')}
             dataSlot="project-detail-basic-section"
           >
             <SettingsRow
-              title="显示名称"
-              description="仅影响幽篁内的展示名称，不会重命名本地文件夹"
+              title={t('detail.displayNameTitle')}
+              description={t('detail.displayNameDesc')}
             >
-              <div className="flex w-[320px] max-w-full items-center gap-2">
-                <input
-                  type="text"
-                  aria-label="项目显示名称"
-                  maxLength={48}
-                  value={nameDraft}
-                  disabled={saving}
-                  onChange={(e) => setNameDraft(e.target.value)}
-                  className="h-8 min-w-0 flex-1 select-text rounded-lg border border-input bg-background px-3 text-[13px] text-foreground tx-fast focus:border-primary focus-visible:outline-none"
-                />
-                {canSuggestName ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={suggestingName || saving}
-                    onClick={() => void handleSuggestName()}
-                    className="h-8 shrink-0 px-2.5 text-[12px] text-primary"
-                  >
-                    {suggestingName ? (
-                      <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} />
-                    ) : (
-                      <Sparkles className="size-3.5" strokeWidth={1.75} />
+              <div className="w-[320px] max-w-full space-y-1">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    aria-label={t('detail.displayNameAria')}
+                    aria-invalid={Boolean(nameFieldError) || undefined}
+                    data-field-error={nameFieldError ? 'display_name' : undefined}
+                    maxLength={48}
+                    value={nameDraft}
+                    disabled={saving}
+                    onChange={(e) => {
+                      setNameDraft(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    className={cn(
+                      'h-8 min-w-0 flex-1 select-text rounded-lg border bg-background px-3 text-[13px] text-foreground tx-fast focus-visible:outline-none',
+                      nameFieldError
+                        ? 'border-destructive focus:border-destructive'
+                        : 'border-input focus:border-primary',
                     )}
-                    <span>建议</span>
-                  </Button>
+                  />
+                  {canSuggestName ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={suggestingName || saving}
+                      onClick={() => void handleSuggestName()}
+                      className="h-8 shrink-0 px-2.5 text-[12px] text-primary"
+                    >
+                      {suggestingName ? (
+                        <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} />
+                      ) : (
+                        <Sparkles className="size-3.5" strokeWidth={1.75} />
+                      )}
+                      <span>{t('detail.suggestBtn')}</span>
+                    </Button>
+                  ) : null}
+                </div>
+                {nameFieldError ? (
+                  <p
+                    data-slot="field-error-display_name"
+                    className="text-[11.5px] text-destructive"
+                  >
+                    {nameFieldError}
+                  </p>
                 ) : null}
               </div>
             </SettingsRow>
@@ -679,21 +746,21 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
               vertical
               title={
                 <span className="inline-flex flex-wrap items-center gap-2">
-                  <span>物理目录路径</span>
+                  <span>{t('detail.physicalPathTitle')}</span>
                   <span
                     data-slot="project-detail-path-locked"
                     className="rounded-sm bg-muted px-1.5 py-0.5 text-[10.5px] font-normal text-muted-foreground"
                   >
-                    已锁定 · 不可修改
+                    {t('detail.pathLockedBadge')}
                   </span>
                   {pathMissing ? (
                     <span className="rounded-sm border border-amber/35 bg-amber/12 px-1.5 py-0.5 text-[10.5px] font-normal text-amber">
-                      目录当前不可访问
+                      {t('detail.pathMissingBadge')}
                     </span>
                   ) : null}
                 </span>
               }
-              description="登记后禁止直接修改物理路径以保障历史会话映射安全；若目录已移动，请先移出后重新添加"
+              description={t('detail.physicalPathDesc')}
             >
               <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/60 px-2.5 py-1.5">
                 <span
@@ -715,7 +782,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   ) : (
                     <Copy className="size-3.5" strokeWidth={1.75} />
                   )}
-                  <span>{copiedPath ? '已复制' : '复制'}</span>
+                  <span>{copiedPath ? t('detail.copied') : t('detail.copy')}</span>
                 </Button>
                 {canOpenLocalFiles && !pathMissing ? (
                   <Button
@@ -734,22 +801,22 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
 
             <SettingsRow
               vertical
-              title="项目标签"
-              description="输入后按 Enter 直接添加，或点击下方常用标签快速追加"
+              title={t('detail.tagsTitle')}
+              description={t('detail.tagsDesc')}
             >
               <TagChipsInput
                 value={tagsDraft}
                 onChange={setTagsDraft}
                 suggestions={existingTags}
                 disabled={saving}
-                ariaLabel="项目标签"
+                ariaLabel={t('detail.tagsTitle')}
               />
             </SettingsRow>
 
             <SettingsRow
               vertical
-              title="项目简介"
-              description="挂载到对话时将提供给智能体，帮助快速理解职责边界"
+              title={t('detail.descTitle')}
+              description={t('detail.descDesc')}
               headerAction={
                 <Button
                   type="button"
@@ -759,11 +826,11 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   disabled={generatingDesc || saving || !canSuggestDesc}
                   title={
                     canSuggestDesc
-                      ? '根据项目 README 直接生成简介'
-                      : '请在「设置 → 高阶能力」中启用并配置生成项目描述模型'
+                      ? t('detail.genDescTitleReady')
+                      : t('detail.genDescTitleDisabled')
                   }
                   onClick={() => void handleGenerateDescription()}
-                  className="h-7.5 px-2.5 text-[12px] text-primary"
+                  className="h-7.5 shrink-0 px-2.5 text-[12px] text-primary"
                 >
                   {generatingDesc ? (
                     <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} />
@@ -772,23 +839,37 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   )}
                   <span>
                     {generatingDesc
-                      ? '生成简介中…'
+                      ? t('detail.generatingDesc')
                       : descDraft.trim()
-                        ? '重新生成简介'
-                        : '点击直接生成'}
+                        ? t('detail.regenerateDesc')
+                        : t('detail.generateDesc')}
                   </span>
                 </Button>
               }
             >
               <textarea
-                aria-label="项目简介"
+                aria-label={t('detail.descTitle')}
+                aria-invalid={Boolean(descFieldError) || undefined}
                 rows={3}
                 value={descDraft}
                 disabled={saving}
-                onChange={(e) => setDescDraft(e.target.value)}
-                placeholder="可手动填写，或点击右上角按钮根据 README 直接生成"
-                className="min-h-[78px] w-full resize-y select-text rounded-lg border border-input bg-background px-3 py-2 text-[13px] leading-relaxed text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus-visible:outline-none"
+                onChange={(e) => {
+                  setDescDraft(e.target.value);
+                  if (formError) setFormError(null);
+                }}
+                placeholder={t('detail.descPlaceholder')}
+                className={cn(
+                  'min-h-[78px] w-full resize-y select-text rounded-lg border bg-background px-3 py-2 text-[13px] leading-relaxed text-foreground placeholder:text-muted-foreground/70 tx-fast focus-visible:outline-none',
+                  descFieldError
+                    ? 'border-destructive focus:border-destructive'
+                    : 'border-input focus:border-primary',
+                )}
               />
+              {descFieldError ? (
+                <p data-slot="field-error-description" className="mt-1 text-[11.5px] text-destructive">
+                  {descFieldError}
+                </p>
+              ) : null}
             </SettingsRow>
           </SettingsGroupCard>
 
@@ -796,8 +877,8 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
 
           {/* 章节 2：代码仓库与工作目录 */}
           <SettingsGroupCard
-            title="代码仓库与工作目录"
-            description="自动识别本地 .git 信息、托管平台图标与独立工作目录"
+            title={t('detail.gitSectionTitle')}
+            description={t('detail.gitSectionDesc')}
             headerRight={
               !inspectUnsupported ? (
                 <Button
@@ -806,26 +887,28 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   size="sm"
                   disabled={inspectLoading}
                   onClick={() => void runInspect(true)}
-                  className="h-7 text-[12px]"
+                  className="h-7 shrink-0 text-[12px]"
                 >
                   <RefreshCw
                     className={cn('size-3.5', inspectLoading && 'spin-slow')}
                     strokeWidth={1.75}
                   />
-                  <span>重新识别 .git</span>
+                  <span>{t('detail.redetectGit')}</span>
                 </Button>
               ) : null
             }
             dataSlot="project-detail-git-section"
           >
             <SettingsRow
-              title=".git 与托管平台识别"
+              title={t('detail.gitHostTitle')}
               description={
                 hostKind === 'github' && remoteSlug
-                  ? `已识别 GitHub 仓库 ${remoteSlug}${effectiveRepo.iconDataUrl ? '，并已缓存组织图标至本地' : ''}`
+                  ? effectiveRepo.iconDataUrl
+                    ? t('detail.gitHostGithubWithIconDesc', { slug: remoteSlug })
+                    : t('detail.gitHostGithubDesc', { slug: remoteSlug })
                   : isGitRepo
-                    ? '已识别本地 .git 目录，未配置 GitHub 远端（使用默认 Git 图标）'
-                    : '当前目录未检测到 .git，将作为普通本地文件夹提供给对话读写'
+                    ? t('detail.gitHostLocalDesc')
+                    : t('detail.gitHostNoneDesc')
               }
             >
               {hostKind === 'github' && safeRemoteWebUrl ? (
@@ -833,14 +916,14 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   href={safeRemoteWebUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex h-7.5 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-foreground tx-fast hover:bg-accent"
+                  className="inline-flex h-7.5 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-foreground tx-fast hover:bg-accent"
                 >
-                  <span>在 GitHub 查看</span>
+                  <span>{t('detail.viewOnGithub')}</span>
                   <ExternalLink className="size-3" strokeWidth={1.75} />
                 </a>
               ) : (
-                <span className="rounded-sm bg-muted px-2 py-0.5 text-[11.5px] text-muted-foreground">
-                  {isGitRepo ? '仅本地仓库' : '无 .git'}
+                <span className="shrink-0 rounded-sm bg-muted px-2 py-0.5 text-[11.5px] text-muted-foreground">
+                  {isGitRepo ? t('detail.localOnlyBadge') : t('detail.noGitBadge')}
                 </span>
               )}
             </SettingsRow>
@@ -848,17 +931,17 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
             {isGitRepo ? (
               <SettingsRow
                 vertical
-                title="独立工作目录"
-                description={`当前仓库共有 ${Math.max(1, worktrees.length)} 个工作目录，可在对话中免重启热切分支`}
+                title={t('detail.workdirsTitle')}
+                description={t('detail.workdirsDesc', { count: Math.max(1, worktrees.length) })}
                 headerAction={
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     onClick={() => onOpenCreateWorkdir(repo)}
-                    className="h-7 text-[12px]"
+                    className="h-7 shrink-0 text-[12px]"
                   >
-                    新建独立目录
+                    {t('detail.createWorkdirBtn')}
                   </Button>
                 }
               >
@@ -866,14 +949,14 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   {(worktrees.length > 0
                     ? worktrees.map((wt, idx) => ({
                         path: wt.path,
-                        label: wt.isMain ? '主目录' : `独立目录 · ${idx}`,
-                        branch: wt.branch || (wt.isDetached ? '分离头指针' : '默认分支'),
+                        label: wt.isMain ? t('common.mainDir') : t('common.worktreeIndex', { index: idx }),
+                        branch: wt.branch || (wt.isDetached ? t('common.detachedHead') : t('common.defaultBranch')),
                       }))
                     : [
                         {
                           path: repo.originRootPath,
-                          label: '主目录',
-                          branch: branchLabel || '默认分支',
+                          label: t('common.mainDir'),
+                          branch: branchLabel || t('common.defaultBranch'),
                         },
                       ]
                   ).map((wt) => (
@@ -883,8 +966,8 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
-                          <span>{wt.label}</span>
-                          <span className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground">
+                          <span className="truncate">{wt.label}</span>
+                          <span className="truncate rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground">
                             {wt.branch}
                           </span>
                         </div>
@@ -899,7 +982,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                         onClick={() => handleCopyPath(wt.path)}
                         className="h-6.5 shrink-0 px-2 text-[12px]"
                       >
-                        复制路径
+                        {t('detail.copyPath')}
                       </Button>
                     </div>
                   ))}
@@ -912,24 +995,24 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
 
           {/* 章节 3：智能体上下文与项目规则 */}
           <SettingsGroupCard
-            title="智能体上下文与规则"
-            description="自动清点此项目根目录中会对智能体生效的协作规范与项目自带技能"
+            title={t('detail.contextSectionTitle')}
+            description={t('detail.contextSectionDesc')}
             dataSlot="project-detail-context-section"
           >
             {inspectUnsupported ? (
               <SettingsRow
-                title="项目规则与自带技能探测"
-                description="升级本机服务后即可自动探测项目根目录的 AGENTS.md / CLAUDE.md 与项目级技能"
+                title={t('detail.contextUnsupportedTitle')}
+                description={t('detail.contextUnsupportedDesc')}
               />
             ) : (
               <>
                 <SettingsRow
                   vertical
-                  title="项目规则文件（AGENTS.md / CLAUDE.md）"
+                  title={t('detail.ruleFilesTitle')}
                   description={
                     (inspection?.ruleFiles.length ?? 0) > 0
-                      ? `已探测到 ${inspection?.ruleFiles.length} 份项目级规则或说明文档，挂载至对话时自动生效`
-                      : '根目录暂未发现 AGENTS.md、CLAUDE.md 或 README.md'
+                      ? t('detail.ruleFilesFoundDesc', { count: inspection?.ruleFiles.length ?? 0 })
+                      : t('detail.ruleFilesEmptyDesc')
                   }
                 >
                   {(inspection?.ruleFiles.length ?? 0) > 0 ? (
@@ -941,8 +1024,8 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
-                              <span className="font-mono">{file.name}</span>
-                              <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                              <span className="truncate font-mono">{file.name}</span>
+                              <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
                                 {formatByteSize(file.sizeBytes)}
                               </span>
                             </div>
@@ -958,7 +1041,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                               onClick={() => void handleOpenRuleFile(file.path)}
                               className="h-6.5 shrink-0 px-2.5 text-[12px]"
                             >
-                              打开文件
+                              {t('detail.openFile')}
                             </Button>
                           ) : null}
                         </div>
@@ -968,8 +1051,8 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                 </SettingsRow>
 
                 <SettingsRow
-                  title="项目自带技能"
-                  description="来自项目内 .agents/skills/ 或 .claude/skills/ 目录的专属技能（只读探测）"
+                  title={t('detail.projectSkillsTitle')}
+                  description={t('detail.projectSkillsDesc')}
                 >
                   {(inspection?.projectSkills.length ?? 0) > 0 ? (
                     <div className="flex flex-wrap justify-end gap-1.5">
@@ -983,7 +1066,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                       ))}
                     </div>
                   ) : (
-                    <span className="text-[12px] text-muted-foreground">未发现项目级技能</span>
+                    <span className="text-[12px] text-muted-foreground">{t('detail.noProjectSkills')}</span>
                   )}
                 </SettingsRow>
               </>
@@ -994,23 +1077,23 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
 
           {/* 章节 4：虚拟工作区与近期对话 */}
           <SettingsGroupCard
-            title="工作区归属与关联对话"
-            description="管理该项目参与的虚拟工作区，或快速回到近期挂载此项目的对话"
+            title={t('detail.relationsSectionTitle')}
+            description={t('detail.relationsSectionDesc')}
             dataSlot="project-detail-relations-section"
           >
             <SettingsRow
               vertical
-              title="所属虚拟工作区"
-              description={`点击胶囊切换归属状态；当前已加入 ${linkedWorkspaces.length} 个工作区`}
+              title={t('detail.workspacesTitle')}
+              description={t('detail.workspacesDesc', { count: linkedWorkspaces.length })}
               headerAction={
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => onCreateWorkspaceWithRepo(repo.repoId)}
-                  className="h-7 text-[12px]"
+                  className="h-7 shrink-0 text-[12px]"
                 >
-                  新建工作区并加入
+                  {t('detail.createWsWithRepoBtn')}
                 </Button>
               }
             >
@@ -1042,18 +1125,18 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                 </div>
               ) : (
                 <p className="text-[12.5px] text-muted-foreground">
-                  暂无虚拟工作区，可点击右上角新建并将此项目加入。
+                  {t('detail.noWorkspacesHint')}
                 </p>
               )}
             </SettingsRow>
 
             <SettingsRow
               vertical
-              title="近期关联对话"
+              title={t('detail.recentSessionsTitle')}
               description={
                 relatedSessions.length > 0
-                  ? `最近有 ${relatedSessions.length} 条对话挂载了此项目`
-                  : '暂未有近期对话挂载此项目'
+                  ? t('detail.recentSessionsFoundDesc', { count: relatedSessions.length })
+                  : t('detail.recentSessionsEmptyDesc')
               }
             >
               {relatedSessions.length > 0 ? (
@@ -1061,6 +1144,10 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   {relatedSessions.map((session) => {
                     const updatedMs =
                       Number.parseInt(String(session.updatedUnixMs || '0'), 10) || 0;
+                    const relativeTime =
+                      locale === 'zh-CN'
+                        ? formatRelativeTime(updatedMs)
+                        : formatRelativeTimeIntl(updatedMs, { locale }) || t('common.justNow');
                     return (
                       <div
                         key={session.sessionId}
@@ -1068,11 +1155,11 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-[13px] font-medium text-foreground">
-                            {session.title || '未命名对话'}
+                            {session.title || t('common.untitledSession')}
                           </div>
                           <div className="mt-0.5 text-[11.5px] text-muted-foreground">
-                            {formatRelativeTime(updatedMs)}
-                            {session.turnStatus === 'TURN_STATUS_RUNNING' ? ' · 进行中' : ''}
+                            {relativeTime}
+                            {session.turnStatus === 'TURN_STATUS_RUNNING' ? t('detail.runningSuffix') : ''}
                           </div>
                         </div>
                         <Button
@@ -1082,7 +1169,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                           onClick={() => onOpenSession(session.sessionId)}
                           className="h-6.5 shrink-0 px-2 text-[12px]"
                         >
-                          打开对话 →
+                          {t('detail.openSession')}
                         </Button>
                       </div>
                     );
@@ -1097,8 +1184,8 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           {/* 底部危险操作区 */}
           <SettingsGroupCard dataSlot="project-detail-danger-section">
             <SettingsRow
-              title={<span className="text-destructive">从项目库移出</span>}
-              description="仅解除幽篁的授权登记，绝不删除本机文件；如需更换目录路径，请先移出后重新添加"
+              title={<span className="text-destructive">{t('detail.dangerRemoveTitle')}</span>}
+              description={t('detail.dangerRemoveDesc')}
             >
               <Button
                 type="button"
@@ -1106,9 +1193,9 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                 size="sm"
                 data-slot="project-detail-danger-remove-btn"
                 onClick={() => onRequestRemove(repo)}
-                className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                className="shrink-0 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
               >
-                移出项目库
+                {t('detail.removeFromLibraryBtn')}
               </Button>
             </SettingsRow>
           </SettingsGroupCard>

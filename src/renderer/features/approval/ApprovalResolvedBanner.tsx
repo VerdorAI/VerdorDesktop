@@ -2,6 +2,8 @@ import * as React from 'react';
 import { Check, ShieldCheck, X } from 'lucide-react';
 import { TimelineRailItem } from '@/components/ui/timeline-rail';
 import type { ApprovalResolvedBannerItem } from '@/entities/timeline/index';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useConnectionStore } from '@/stores/connection.store';
 import { cn } from '@/lib/utils';
 
@@ -74,13 +76,23 @@ export function isApprovalAlwaysAllowed(decision: string | number | undefined): 
  * @param localClientId - 当前登录桌面端实例持有的客户端 ID，用于精准比对是否为本端
  * @returns 包含可读标签文本与 `isLocal` 标识的对象
  */
+function tResolved(key: string, options?: Record<string, unknown>): string {
+  return String(
+    rendererI18n.t(`approval.resolved.${key}`, {
+      ns: 'chat',
+      lng: getActiveRendererLocale(),
+      ...(options ?? {}),
+    }),
+  );
+}
+
 export function formatClientLabel(clientId: string, localClientId?: string): {
   label: string;
   isLocal: boolean;
 } {
   const trimmed = (clientId || '').trim();
   if (!trimmed || (localClientId && trimmed === localClientId)) {
-    return { label: '本端', isLocal: true };
+    return { label: tResolved('localClient'), isLocal: true };
   }
   const lower = trimmed.toLowerCase();
   if (lower.includes('cli')) {
@@ -93,7 +105,7 @@ export function formatClientLabel(clientId: string, localClientId?: string): {
     return { label: 'VerdorWeb', isLocal: false };
   }
   if (lower.includes('desktop')) {
-    return { label: '其他桌面端', isLocal: false };
+    return { label: tResolved('otherDesktop'), isLocal: false };
   }
   return { label: trimmed, isLocal: false };
 }
@@ -122,7 +134,9 @@ export function buildApprovalVerdictLabel(
 
   if (!isLocal) {
     return {
-      verb: allowed ? `已由 ${label} 批准` : `已由 ${label} 拒绝`,
+      verb: allowed
+        ? tResolved('approvedByRemote', { label })
+        : tResolved('deniedByRemote', { label }),
       allowed,
       isRemote: true,
       clientTag: resolvedByClientId || null,
@@ -130,7 +144,9 @@ export function buildApprovalVerdictLabel(
   }
 
   return {
-    verb: allowed ? (always ? '已始终允许' : '已允许') : '已拒绝',
+    verb: allowed
+      ? (always ? tResolved('alwaysAllowed') : tResolved('allowed'))
+      : tResolved('denied'),
     allowed,
     isRemote: false,
     clientTag: null,
@@ -159,8 +175,8 @@ export function formatReadableApprovalToolName(rawToolName?: string): string {
   const trimmed = (rawToolName || '').trim();
   if (!trimmed || INTERNAL_APPROVAL_ID_PATTERN.test(trimmed)) return '';
   const lower = trimmed.toLowerCase();
-  if (lower === 'request_project_mount') return '工作区项目挂载';
-  if (lower === 'spawn_subsession') return '创建子会话';
+  if (lower === 'request_project_mount') return tResolved('toolProjectMount');
+  if (lower === 'spawn_subsession') return tResolved('toolSpawnSubsession');
   if (lower.startsWith('mcp__')) {
     const parts = trimmed.slice(5).split('__').filter(Boolean);
     if (parts.length >= 2) {
@@ -195,7 +211,7 @@ export function resolveApprovalAuditDetailText(
       return candidate;
     }
   }
-  return remoteClientTag ? `仲裁端 ${remoteClientTag}` : '';
+  return remoteClientTag ? tResolved('arbitratorPrefix', { client: remoteClientTag }) : '';
 }
 
 export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner({
@@ -206,6 +222,7 @@ export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner
   railMode = 'legacy',
   className,
 }: ApprovalResolvedBannerProps) {
+  useAppTranslation('chat');
   const localClientId = useConnectionStore((s) => s.connection.clientId);
   const verdict = buildApprovalVerdictLabel(
     item.decision,
@@ -225,6 +242,9 @@ export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner
   );
 
   const detailText = resolveApprovalAuditDetailText(item, targetLabel, verdict.clientTag);
+  const arbitratorText = verdict.clientTag
+    ? tResolved('arbitratorPrefix', { client: verdict.clientTag })
+    : '';
 
   if (variant === 'banner') {
     return (
@@ -246,7 +266,7 @@ export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner
             {detailText}
           </span>
         ) : null}
-        {verdict.isRemote && verdict.clientTag && detailText !== `仲裁端 ${verdict.clientTag}` ? (
+        {verdict.isRemote && verdict.clientTag && detailText !== arbitratorText ? (
           <span className="ml-auto shrink-0 font-mono text-[11.5px] text-muted-foreground/80">
             ({verdict.clientTag})
           </span>
@@ -274,7 +294,7 @@ export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner
             {detailText}
           </span>
         ) : null}
-        {verdict.isRemote && verdict.clientTag && detailText !== `仲裁端 ${verdict.clientTag}` ? (
+        {verdict.isRemote && verdict.clientTag && detailText !== arbitratorText ? (
           <span className="font-mono text-[11.5px] text-muted-foreground/75">
             ({verdict.clientTag})
           </span>
@@ -298,7 +318,7 @@ export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner
             {detailText}
           </span>
         ) : null}
-        {verdict.isRemote && verdict.clientTag && detailText !== `仲裁端 ${verdict.clientTag}` ? (
+        {verdict.isRemote && verdict.clientTag && detailText !== arbitratorText ? (
           <span className="font-mono text-[11.5px] text-muted-foreground/75">
             ({verdict.clientTag})
           </span>

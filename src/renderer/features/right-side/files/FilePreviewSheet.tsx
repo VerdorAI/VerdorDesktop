@@ -38,6 +38,7 @@ import {
 import { ReadonlyParagraphGutter } from '@/components/markdown-editor/ReadonlyParagraphGutter';
 import type { ParagraphReviewDraftTarget } from '@/components/markdown-editor/ReviewDraftPopover';
 import { LocalFileActionsMenuButton } from '@/components/ui/local-file-actions-menu';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { resolvePhysicalLocalPath } from '@/lib/localFileActions';
 import {
   EASE_OUT_EXPO,
@@ -120,6 +121,7 @@ export function FilePreviewSheet({
   isMaximized = false,
   onToggleMaximize,
 }: FilePreviewSheetProps) {
+  const { t } = useAppTranslation(['rightSide', 'common']);
   const { contentReady: expandContentReady } = useSheetExpandPhaseContext();
   const kind = getFilePreviewKind(path);
   const canRender = kind !== 'source';
@@ -260,15 +262,15 @@ export function FilePreviewSheet({
     try {
       await navigator.clipboard.writeText(activeText);
       setCopiedContent(true);
-      ui().pushToast('已复制文件内容');
+      ui().pushToast(t('files.preview.copiedContent'));
       if (copiedContentTimerRef.current) {
         clearTimeout(copiedContentTimerRef.current);
       }
       copiedContentTimerRef.current = setTimeout(() => setCopiedContent(false), 1800);
     } catch {
-      ui().pushToast('复制文件内容失败', 'error');
+      ui().pushToast(t('files.preview.copyContentFailed'), 'error');
     }
-  }, [activeText, ui]);
+  }, [activeText, t, ui]);
 
   // 全部非外部可预览文本文件统一同步至 workspace.store.fileDrafts 基线。
   React.useEffect(() => {
@@ -315,18 +317,18 @@ export function FilePreviewSheet({
       if (!canWrite || isExternal) return;
       const res = await useWorkspaceStore.getState().saveFileDraft(root, path, opts);
       if (res.ok) {
-        ui().pushToast('已保存');
+        ui().pushToast(t('files.preview.savedToast'));
       } else if (res.conflict) {
-        ui().pushToast('文件已被其他程序或助手修改', 'error');
+        ui().pushToast(t('files.preview.conflictToast'), 'error');
       } else if (res.deleted) {
-        ui().pushToast('文件已在磁盘移除，可重新写入或复制全文', 'error');
+        ui().pushToast(t('files.preview.deletedToast'), 'error');
       } else if (res.unimplemented) {
-        ui().pushToast('当前服务版本暂不支持写盘，已保留本地修改与批注', 'info');
+        ui().pushToast(t('files.preview.writeUnsupportedToast'), 'info');
       } else if (res.error) {
         ui().pushToast(res.error, 'error');
       }
     },
-    [canWrite, isExternal, path, root, ui],
+    [canWrite, isExternal, path, root, t, ui],
   );
 
   const handleLoadRemoteFile = React.useCallback(() => {
@@ -338,11 +340,11 @@ export function FilePreviewSheet({
     const remoteSha = fileDraft.latestRemoteSha256 ?? preview?.sha256 ?? '';
     if (remoteSha) {
       useWorkspaceStore.getState().acceptFileDraftRemote(root, path, remoteContent, remoteSha);
-      ui().pushToast('已加载最新版本');
+      ui().pushToast(t('files.preview.loadedLatestToast'));
     } else {
       retry();
     }
-  }, [fileDraft, path, preview?.sha256, preview?.textContent, retry, root, ui]);
+  }, [fileDraft, path, preview?.sha256, preview?.textContent, retry, root, t, ui]);
 
   const handleDiscardDraft = React.useCallback(() => {
     if (!preview || isExternal) return;
@@ -364,9 +366,9 @@ export function FilePreviewSheet({
         blockTextHash: target.blockTextHash,
         quoteText: target.quoteText,
       });
-      ui().pushToast('已加入待发批注');
+      ui().pushToast(t('files.preview.addedReviewToast'));
     },
-    [path, root, ui],
+    [path, root, t, ui],
   );
 
   const handleAddSourceComment = React.useCallback(
@@ -381,9 +383,9 @@ export function FilePreviewSheet({
         endLine,
         comment,
       });
-      ui().pushToast('已加入待发批注');
+      ui().pushToast(t('files.preview.addedReviewToast'));
     },
-    [path, root, ui],
+    [path, root, t, ui],
   );
 
   const handleUpdateSourceComment = React.useCallback((id: string, comment: string) => {
@@ -520,15 +522,15 @@ export function FilePreviewSheet({
         label: `${path}:L${startLine}–L${endLine}`,
         kind: 'code',
       });
-      ui().pushToast('已引用所选代码行');
+      ui().pushToast(t('files.preview.quotedLinesToast'));
     },
-    [path, ui],
+    [path, t, ui],
   );
 
   const displayPath = isExternal ? preview?.resolvedPath || path : path;
   const pathTitle =
     isExternal && preview?.resolvedPath && preview.resolvedPath !== path
-      ? `${preview.resolvedPath}（源路径：${path}）`
+      ? t('files.preview.resolvedPathTooltip', { resolved: preview.resolvedPath, source: path })
       : displayPath;
 
   const showConflictBanner = Boolean(!isExternal && fileDraft?.saveState === 'conflict');
@@ -584,7 +586,7 @@ export function FilePreviewSheet({
                 data-slot="file-preview-external-badge"
                 className="shrink-0 rounded border border-border/80 bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground"
               >
-                外部 · 只读
+                {t('files.preview.externalReadOnly')}
               </span>
             </ToolbarActionSlide>
           ) : null}
@@ -616,14 +618,14 @@ export function FilePreviewSheet({
                 )}
               >
                 {fileDraft?.saveState === 'saving' || fileDraft?.inFlight
-                  ? '正在保存…'
+                  ? t('files.preview.saving')
                   : fileDraft?.saveState === 'conflict'
-                    ? '文件已在别处修改'
+                    ? t('files.preview.modifiedElsewhere')
                     : fileDraft?.saveState === 'deleted'
-                      ? '文件已在磁盘移除'
+                      ? t('files.preview.deletedOnDisk')
                       : fileDraft?.saveState === 'dirty'
-                        ? '有未保存修改'
-                        : '已保存'}
+                        ? t('files.preview.unsavedChanges')
+                        : t('files.preview.saved')}
               </span>
             </ToolbarActionSlide>
           ) : null}
@@ -638,7 +640,7 @@ export function FilePreviewSheet({
                 type="button"
                 data-slot="markdown-editor-save-btn"
                 disabled={effectiveSaving || (!isDirty && markdownAutoSave)}
-                title="保存修改（⌘/Ctrl + S）"
+                title={t('files.preview.saveShortcut')}
                 className={cn(
                   'inline-flex items-center gap-1 rounded px-2 py-1 text-[11.5px] font-medium tx-fast',
                   isDirty
@@ -648,7 +650,7 @@ export function FilePreviewSheet({
                 onClick={() => void handleSaveFile()}
               >
                 <Save className="size-3" />
-                <span>{effectiveSaving ? '保存中…' : '保存'}</span>
+                <span>{effectiveSaving ? t('files.preview.savingShort') : t('common:actions.save')}</span>
               </button>
             </ToolbarActionSlide>
           ) : null}
@@ -664,7 +666,7 @@ export function FilePreviewSheet({
                 className="inline-flex shrink-0 items-center gap-1 rounded bg-primary/12 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
               >
                 <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-                有未保存修改
+                {t('files.preview.unsavedChanges')}
               </span>
             </ToolbarActionSlide>
           ) : null}
@@ -679,7 +681,7 @@ export function FilePreviewSheet({
                 type="button"
                 data-slot="source-editor-save-btn"
                 disabled={!isDirty || effectiveSaving}
-                title="保存修改（⌘/Ctrl + S）"
+                title={t('files.preview.saveShortcut')}
                 className={cn(
                   'inline-flex items-center gap-1 rounded px-2 py-1 text-[11.5px] font-medium tx-fast',
                   isDirty
@@ -689,7 +691,7 @@ export function FilePreviewSheet({
                 onClick={() => void handleSaveFile()}
               >
                 <Save className="size-3" />
-                <span>{effectiveSaving ? '保存中…' : '保存'}</span>
+                <span>{effectiveSaving ? t('files.preview.savingShort') : t('common:actions.save')}</span>
               </button>
             </ToolbarActionSlide>
           ) : null}
@@ -704,8 +706,8 @@ export function FilePreviewSheet({
                 type="button"
                 data-slot="source-editor-discard-btn"
                 disabled={effectiveSaving}
-                title="撤销未保存修改"
-                aria-label="撤销未保存修改"
+                title={t('files.preview.revertUnsaved')}
+                aria-label={t('files.preview.revertUnsaved')}
                 className={button}
                 onClick={handleDiscardDraft}
               >
@@ -723,8 +725,8 @@ export function FilePreviewSheet({
               <button
                 type="button"
                 data-slot="source-editor-comment-btn"
-                title="对当前行添加评论"
-                aria-label="对当前行添加评论"
+                title={t('files.preview.commentCurrentLine')}
+                aria-label={t('files.preview.commentCurrentLine')}
                 className={button}
                 onClick={() => setOpenCommentSeq((v) => v + 1)}
               >
@@ -742,8 +744,8 @@ export function FilePreviewSheet({
               <button
                 type="button"
                 data-slot="source-wrap-btn"
-                title={globalCodeWrap ? '取消自动换行' : '开启自动换行'}
-                aria-label={globalCodeWrap ? '取消自动换行' : '开启自动换行'}
+                title={globalCodeWrap ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
+                aria-label={globalCodeWrap ? t('common:codeBlock.disableWrap') : t('common:codeBlock.enableWrap')}
                 aria-pressed={globalCodeWrap}
                 className={cn(
                   button,
@@ -757,8 +759,8 @@ export function FilePreviewSheet({
               <button
                 type="button"
                 data-slot="source-copy-btn"
-                title="复制文件内容"
-                aria-label="复制文件内容"
+                title={t('files.preview.copyFileContent')}
+                aria-label={t('files.preview.copyFileContent')}
                 className={cn(button, 'inline-flex items-center gap-1', copiedContent && 'text-primary')}
                 onClick={() => void handleCopySourceContent()}
               >
@@ -770,9 +772,9 @@ export function FilePreviewSheet({
 
         {(
           [
-            ['source', '源码', true],
+            ['source', t('files.preview.modeSource'), true],
             ['diff', 'Diff', effectiveHasDiff],
-            ['render', '渲染', canRender],
+            ['render', t('files.preview.modeRender'), canRender],
           ] as const
         ).map(([value, label, enabled]) => (
           <button
@@ -826,10 +828,10 @@ export function FilePreviewSheet({
           className={cn(button, findController.open && 'bg-accent text-primary')}
           title={
             findViewMode === 'source' && canWrite
-              ? '在当前文件中查找与替换 (⌘/Ctrl+F)'
-              : '在当前文件中查找 (⌘/Ctrl+F)'
+              ? t('files.preview.findAndReplaceShortcut')
+              : t('files.preview.findShortcut')
           }
-          aria-label="在当前文件中查找"
+          aria-label={t('files.preview.findInFileAria')}
           onClick={findController.toggleFind}
         >
           <Search className="size-3.5" />
@@ -837,8 +839,8 @@ export function FilePreviewSheet({
         <button
           type="button"
           className={button}
-          title="@引用"
-          aria-label="@引用"
+          title={t('files.preview.atQuote')}
+          aria-label={t('files.preview.atQuote')}
           onClick={onQuote}
         >
           <AtSign className="size-3.5" />
@@ -846,14 +848,14 @@ export function FilePreviewSheet({
         <button
           type="button"
           className={button}
-          title="复制路径"
-          aria-label="复制路径"
+          title={t('files.preview.copyPath')}
+          aria-label={t('files.preview.copyPath')}
           onClick={() =>
             void navigator.clipboard
               .writeText(displayPath)
               .then(
-                () => ui().pushToast('已复制路径'),
-                () => ui().pushToast('复制路径失败', 'error'),
+                () => ui().pushToast(t('files.tree.copiedPath')),
+                () => ui().pushToast(t('files.tree.copyPathFailed'), 'error'),
               )
           }
         >
@@ -873,8 +875,8 @@ export function FilePreviewSheet({
             data-slot="file-preview-maximize-btn"
             aria-pressed={isMaximized}
             className={cn(button, 'cursor-pointer tx-fast', isMaximized && 'bg-accent text-primary')}
-            title={isMaximized ? '退出最大化 (Esc)' : '应用内最大化浏览'}
-            aria-label={isMaximized ? '退出最大化' : '应用内最大化浏览'}
+            title={isMaximized ? t('files.preview.exitMaximizeShortcut') : t('files.preview.maximizeInApp')}
+            aria-label={isMaximized ? t('files.preview.exitMaximize') : t('files.preview.maximizeInApp')}
             onClick={onToggleMaximize}
           >
             {isMaximized ? (
@@ -889,8 +891,8 @@ export function FilePreviewSheet({
             type="button"
             data-slot="files-tree-expand-btn"
             className={cn(button, 'cursor-pointer tx-fast')}
-            title="展开文件树"
-            aria-label="展开文件树"
+            title={t('files.preview.expandFileTree')}
+            aria-label={t('files.preview.expandFileTree')}
             onClick={onExpandTree}
           >
             <PanelRightOpen className="size-3.5" strokeWidth={1.75} />
@@ -900,8 +902,8 @@ export function FilePreviewSheet({
           <button
             type="button"
             className={button}
-            title="收起预览"
-            aria-label="收起预览"
+            title={t('files.tree.collapsePreview')}
+            aria-label={t('files.tree.collapsePreview')}
             onClick={() => ui().collapsePaneSheet(paneIdx)}
           >
             <ChevronsRight className="size-4" />
@@ -915,7 +917,7 @@ export function FilePreviewSheet({
           data-slot="file-conflict-banner"
           className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-amber/12 px-3 py-1.5 text-xs text-foreground select-none"
         >
-          <span>文件已被其他程序或助手修改</span>
+          <span>{t('files.preview.conflictBanner')}</span>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -923,7 +925,7 @@ export function FilePreviewSheet({
               className="rounded border border-border bg-background px-2 py-0.5 text-[11px] tx-fast cursor-pointer hover:bg-accent"
               onClick={() => setConflictDiffOpen(true)}
             >
-              查看差异
+              {t('files.preview.viewDiff')}
             </button>
             <button
               type="button"
@@ -931,7 +933,7 @@ export function FilePreviewSheet({
               className="rounded border border-border bg-background px-2 py-0.5 text-[11px] tx-fast cursor-pointer hover:bg-accent"
               onClick={handleLoadRemoteFile}
             >
-              加载最新版本
+              {t('files.preview.loadLatest')}
             </button>
             <button
               type="button"
@@ -939,7 +941,7 @@ export function FilePreviewSheet({
               className="rounded bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
               onClick={() => void handleSaveFile({ forceOverwrite: true })}
             >
-              保留我的修改
+              {t('files.preview.keepMyChanges')}
             </button>
           </div>
         </div>
@@ -951,7 +953,7 @@ export function FilePreviewSheet({
           data-slot="file-deleted-banner"
           className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-destructive/10 px-3 py-1.5 text-xs text-foreground select-none"
         >
-          <span>文件已在磁盘移除，本地修改已完整保留。</span>
+          <span>{t('files.preview.deletedBanner')}</span>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -961,12 +963,12 @@ export function FilePreviewSheet({
                 void navigator.clipboard
                   .writeText(fileDraft.draftContent)
                   .then(
-                    () => ui().pushToast('已复制全部内容'),
-                    () => ui().pushToast('复制失败', 'error'),
+                    () => ui().pushToast(t('files.preview.copiedAllContent')),
+                    () => ui().pushToast(t('files.preview.copyFailed'), 'error'),
                   )
               }
             >
-              复制全部内容
+              {t('files.preview.copyAllContent')}
             </button>
             <button
               type="button"
@@ -974,7 +976,7 @@ export function FilePreviewSheet({
               className="rounded bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
               onClick={() => void handleSaveFile({ createIfMissing: true })}
             >
-              重新写入保存
+              {t('files.preview.rewriteAndSave')}
             </button>
           </div>
         </div>
@@ -990,13 +992,16 @@ export function FilePreviewSheet({
           className={
             isUnifiedSourceView
               ? 'flex min-h-0 flex-1 flex-col overflow-hidden outline-none select-none'
-              : 'min-h-0 flex-1 overflow-auto outline-none select-text'
+              : (currentMode === 'diff' ? Boolean(diffError !== null && !diff) : Boolean(error && !error.append)) ||
+                  (image && currentMode === 'render')
+                ? 'flex min-h-0 flex-1 flex-col overflow-auto outline-none select-text'
+                : 'min-h-0 flex-1 overflow-auto outline-none select-text'
           }
         >
         {!contentReady ? (
           <SheetContentLoading
             variant={loadingVariant}
-            label={currentMode === 'diff' ? '正在读取差异…' : '正在读取文件…'}
+            label={currentMode === 'diff' ? t('loading.diff') : t('loading.code')}
           />
         ) : currentMode === 'diff' ? (
           diffError !== null && !diff ? (
@@ -1007,13 +1012,13 @@ export function FilePreviewSheet({
               onRetry={() => setDiffAttempt((id) => id + 1)}
             />
           ) : !diff ? (
-            <SheetContentLoading variant="diff" label="正在读取差异…" />
+            <SheetContentLoading variant="diff" label={t('loading.diff')} />
           ) : diff.isBinary ? (
-            <p className="p-3 text-sm">不支持的文件属性 · 二进制文件</p>
+            <p className="p-3 text-sm">{t('files.preview.binaryUnsupported')}</p>
           ) : (
             <>
               <DiffViewer filePath={path} diff={diff.unifiedDiff} hideHeader />
-              {diff.truncated && <p className="p-3 text-xs text-muted-foreground">差异已截断</p>}
+              {diff.truncated && <p className="p-3 text-xs text-muted-foreground">{t('files.preview.diffTruncated')}</p>}
             </>
           )
         ) : (
@@ -1024,10 +1029,10 @@ export function FilePreviewSheet({
             {!preview && !error && (
               unsupported ? (
                 <p className="p-3 text-sm text-muted-foreground">
-                  当前服务版本仅支持路径补全，升级后可预览文件。
+                  {t('files.preview.previewUpgradeNotice')}
                 </p>
               ) : (
-                <SheetContentLoading variant={loadingVariant} label="正在读取文件…" />
+                <SheetContentLoading variant={loadingVariant} label={t('loading.code')} />
               )
             )}
             {preview &&
@@ -1042,7 +1047,7 @@ export function FilePreviewSheet({
                       className={button}
                       onClick={() => setActualSize((prev) => !prev)}
                     >
-                      {actualSize ? '适应窗口' : '1:1'}
+                      {actualSize ? t('files.preview.fitWindow') : '1:1'}
                     </button>
                   </div>
                   <div className="flex min-h-48 flex-1 items-center justify-center overflow-auto bg-[repeating-conic-gradient(var(--muted)_0%_25%,transparent_0%_50%)] bg-[length:18px_18px] p-4">
@@ -1058,12 +1063,12 @@ export function FilePreviewSheet({
                 </div>
               ) : preview.isBinary ? (
                 <dl className="space-y-1 p-4 text-sm">
-                  <dt>不支持的文件属性</dt>
+                  <dt>{t('files.preview.unsupportedFileAttr')}</dt>
                   <dd className="text-muted-foreground">
                     {preview.detectedMime} · {preview.totalBytes.toLocaleString()} B
                   </dd>
                   {preview.truncated && (
-                    <dd className="text-muted-foreground">文件超过预览大小上限</dd>
+                    <dd className="text-muted-foreground">{t('files.preview.exceedsPreviewLimit')}</dd>
                   )}
                   {preview.binaryObjectUrl && (
                     <dd>
@@ -1072,7 +1077,7 @@ export function FilePreviewSheet({
                         type="button"
                         onClick={() => ui().setPaneFsViewMode(paneIdx, 'render')}
                       >
-                        查看图片
+                        {t('files.preview.viewImage')}
                       </button>
                     </dd>
                   )}
@@ -1080,7 +1085,7 @@ export function FilePreviewSheet({
               ) : isMarkdownRender ? (
                 canEditMarkdownRender ? (
                   <React.Suspense
-                    fallback={<SheetContentLoading variant="document" label="正在准备编辑画布…" />}
+                    fallback={<SheetContentLoading variant="document" label={t('files.preview.preparingEditor')} />}
                   >
                     <LazyMarkdownWysiwygEditor
                       key={docKey}
@@ -1189,7 +1194,7 @@ export function FilePreviewSheet({
                 disabled={appending}
                 onClick={() => void loadNext()}
               >
-                {appending ? '正在读取…' : '继续加载后续 256 KiB'}
+                {appending ? t('files.preview.loadingMore') : t('files.preview.loadNextChunk')}
               </button>
             )}
           </>
@@ -1203,14 +1208,14 @@ export function FilePreviewSheet({
           data-slot="source-truncated-footer"
           className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/20 px-3 py-1.5 text-xs text-muted-foreground select-none"
         >
-          <span>当前文件仅载入部分内容，完整载入后即可直接编辑保存</span>
+          <span>{t('files.preview.partialFileNotice')}</span>
           <button
             type="button"
             className="rounded border border-border bg-background px-2.5 py-1 text-xs text-foreground tx-fast cursor-pointer hover:bg-accent disabled:opacity-45"
             disabled={appending}
             onClick={() => void loadNext()}
           >
-            {appending ? '正在读取…' : '继续加载后续 256 KiB'}
+            {appending ? t('files.preview.loadingMore') : t('files.preview.loadNextChunk')}
           </button>
         </div>
       ) : null}
@@ -1355,6 +1360,7 @@ function ReaderTypographyPopover({
   readonly mode: 'render' | 'source';
   readonly isMarkdownFile: boolean;
 }) {
+  const { t } = useAppTranslation('rightSide');
   const [open, setOpen] = React.useState(false);
   const countedRef = React.useRef(false);
 
@@ -1388,7 +1394,9 @@ function ReaderTypographyPopover({
 
   const showMarkdownTypography = mode === 'render';
   const autoSaveChecked = isMarkdownFile ? markdownAutoSave : sourceAutoSave;
-  const autoSaveLabel = isMarkdownFile ? '文档自动保存' : '源码自动保存';
+  const autoSaveLabel = isMarkdownFile
+    ? t('files.preview.autoSaveMarkdown')
+    : t('files.preview.autoSaveSource');
   const toggleAutoSave = () => {
     if (isMarkdownFile) {
       setMarkdownAutoSave(!markdownAutoSave);
@@ -1407,8 +1415,8 @@ function ReaderTypographyPopover({
     >
       <Popover.Trigger
         type="button"
-        title={showMarkdownTypography ? '排版偏好' : '编辑偏好'}
-        aria-label={showMarkdownTypography ? '排版偏好' : '编辑偏好'}
+        title={showMarkdownTypography ? t('files.preview.typographyPrefs') : t('files.preview.editorPrefs')}
+        aria-label={showMarkdownTypography ? t('files.preview.typographyPrefs') : t('files.preview.editorPrefs')}
         data-slot="reader-typography-trigger"
         className={cn(button, open && 'bg-accent text-foreground')}
       >
@@ -1427,13 +1435,13 @@ function ReaderTypographyPopover({
           >
             {showMarkdownTypography ? (
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] text-foreground">阅读字号</span>
+                <span className="text-[12px] text-foreground">{t('files.preview.readingFontSize')}</span>
                 <SettingsNumberStepper
                   value={proseFontSizePx}
                   min={PROSE_FONT_SIZE_MIN}
                   max={PROSE_FONT_SIZE_MAX}
                   unit="px"
-                  ariaLabel="阅读字号"
+                  ariaLabel={t('files.preview.readingFontSize')}
                   dataSlot="reader-prose-font-size-stepper"
                   onChange={setProseFontSizePx}
                 />
@@ -1446,12 +1454,12 @@ function ReaderTypographyPopover({
                 showMarkdownTypography && 'border-t border-border/70 pt-2.5',
               )}
             >
-              <span className="text-[12px] text-foreground">代码自动换行</span>
+              <span className="text-[12px] text-foreground">{t('files.preview.codeWordWrap')}</span>
               <button
                 type="button"
                 role="switch"
                 aria-checked={codeWrap}
-                aria-label="代码自动换行"
+                aria-label={t('files.preview.codeWordWrap')}
                 onClick={() => setCodeWrap(!codeWrap)}
                 className={cn(
                   'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 tx-fast cursor-pointer',

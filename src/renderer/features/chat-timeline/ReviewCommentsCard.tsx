@@ -22,6 +22,7 @@ import { MountLabel } from '@/components/common/MountLabel';
 import { FileTypeColorIcon } from '@/components/icons';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import { LinkHoverCard, type ClassifiedLinkTarget } from '@/features/link-preview';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -89,10 +90,10 @@ function splitReviewGroupsForCollapse(
   return { visibleSlices, overflowSlices, hiddenCount };
 }
 
-function resolveReviewCardTitle(kind: ParsedReviewCommentsMessage['kind']): string {
-  if (kind === 'document') return '文档审阅意见';
-  if (kind === 'code') return '代码审阅意见';
-  return '审阅意见';
+function resolveReviewCardTitleKey(kind: ParsedReviewCommentsMessage['kind']): string {
+  if (kind === 'document') return 'review.titleDocument';
+  if (kind === 'code') return 'review.titleCode';
+  return 'review.titleMixed';
 }
 
 function buildFileLinkRoute(href: string, displayPath: string): ClassifiedLinkTarget {
@@ -112,6 +113,7 @@ export const ReviewCommentsCard: React.FC<ReviewCommentsCardProps> = ({
   parsed,
   className,
 }) => {
+  const { t } = useAppTranslation('chat');
   const [showRaw, setShowRaw] = React.useState(false);
   const [expandedAll, setExpandedAll] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
@@ -165,11 +167,11 @@ export const ReviewCommentsCard: React.FC<ReviewCommentsCardProps> = ({
     );
   }, []);
 
-  const title = resolveReviewCardTitle(parsed.kind);
+  const title = t(resolveReviewCardTitleKey(parsed.kind));
   const summaryMeta =
     parsed.groups.length > 1
-      ? `${parsed.totalCount} 条 · ${parsed.groups.length} 个文件`
-      : `${parsed.totalCount} 条`;
+      ? t('review.countWithFiles', { count: parsed.totalCount, files: parsed.groups.length })
+      : t('review.countOnly', { count: parsed.totalCount });
 
   const renderSlice = (slice: ReviewGroupSlice, sliceKey: string) => {
     const formatted = formatProjectPathDisplay(slice.group.rawPath, session, projectsById);
@@ -230,7 +232,7 @@ export const ReviewCommentsCard: React.FC<ReviewCommentsCardProps> = ({
                   <button
                     type="button"
                     data-slot="review-comments-anchor-btn"
-                    aria-label={`定位至 ${displayPath} ${anchorLabel}`}
+                    aria-label={t('review.locateAnchorAria', { path: displayPath, anchor: anchorLabel })}
                     onClick={() => handleOpenAnchor(item)}
                     className="inline-flex cursor-pointer items-center rounded border border-[var(--verdor-lapis)]/30 bg-[var(--verdor-lapis)]/10 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular text-[var(--verdor-lapis)] tx-fast hover:bg-[var(--verdor-lapis)]/18"
                   >
@@ -302,13 +304,13 @@ export const ReviewCommentsCard: React.FC<ReviewCommentsCardProps> = ({
             ) : (
               <Code2 className="size-3" strokeWidth={1.75} aria-hidden="true" />
             )}
-            <span>{showRaw ? '卡片视图' : '查看原文'}</span>
+            <span>{showRaw ? t('review.cardView') : t('review.viewRaw')}</span>
           </button>
 
           <button
             type="button"
             data-slot="review-comments-copy-btn"
-            aria-label={copied ? '已复制原文' : '复制原文'}
+            aria-label={copied ? t('review.copiedRawAria') : t('review.copyRawAria')}
             onClick={handleCopyRaw}
             className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
           >
@@ -317,7 +319,7 @@ export const ReviewCommentsCard: React.FC<ReviewCommentsCardProps> = ({
             ) : (
               <Copy className="size-3" strokeWidth={1.75} aria-hidden="true" />
             )}
-            <span>{copied ? '已复制' : '复制原文'}</span>
+            <span>{copied ? t('review.copied') : t('review.copyRaw')}</span>
           </button>
         </div>
       </header>
@@ -367,7 +369,9 @@ export const ReviewCommentsCard: React.FC<ReviewCommentsCardProps> = ({
                   aria-hidden="true"
                 />
                 <span>
-                  {expandedAll ? '收起其余审阅意见' : `展开其余 ${hiddenCount} 条审阅意见`}
+                  {expandedAll
+                    ? t('review.collapseMore')
+                    : t('review.expandMore', { count: hiddenCount })}
                 </span>
               </button>
             </>

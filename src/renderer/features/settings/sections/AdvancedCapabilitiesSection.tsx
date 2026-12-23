@@ -11,6 +11,7 @@ import * as React from 'react';
 import { ShieldCheck, Shuffle } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { HarnessIsolationPanel } from '@/features/harness-config';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -33,6 +34,7 @@ export interface AdvancedCapabilitiesSectionProps {
 export const AdvancedCapabilitiesSection: React.FC<AdvancedCapabilitiesSectionProps> = ({
   focusRowId,
 }) => {
+  const { t } = useAppTranslation('settings');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const refreshHarnesses = useConnectionStore((s) => s.refreshHarnesses);
@@ -93,7 +95,7 @@ export const AdvancedCapabilitiesSection: React.FC<AdvancedCapabilitiesSectionPr
   return (
     <div
       data-slot="settings-section-advanced"
-      aria-label="高阶能力"
+      aria-label={t('sections.advanced.ariaLabel')}
       className="flex flex-col gap-6"
     >
       {/* 1. Bamboo 对话与内置高阶能力 */}
@@ -122,20 +124,20 @@ export const AdvancedCapabilitiesSection: React.FC<AdvancedCapabilitiesSectionPr
           >
             <div className="rounded-lg border border-primary/25 bg-primary/5 p-3">
               <div className="flex items-center gap-2 text-[12.5px] font-medium text-foreground">
-                <ShieldCheck className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
-                <span>Verdor 托管接管（推荐）</span>
+                <ShieldCheck className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                <span className="min-w-0 truncate">{t('sections.advanced.managedTitle')}</span>
               </div>
               <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                屏蔽外部引擎杂乱的全局技能与 MCP 配置，统一由幽篁下发，同时保留账号登录态。
+                {t('sections.advanced.managedDescription')}
               </p>
             </div>
             <div className="rounded-lg border border-border bg-secondary/45 p-3">
               <div className="flex items-center gap-2 text-[12.5px] font-medium text-foreground">
-                <Shuffle className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                <span>透传引擎原有配置</span>
+                <Shuffle className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                <span className="min-w-0 truncate">{t('sections.advanced.passthroughTitle')}</span>
               </div>
               <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                完全沿用外部引擎在本机已有的个人配置文件与扩展环境，适合保留既有习惯。
+                {t('sections.advanced.passthroughDescription')}
               </p>
             </div>
           </div>

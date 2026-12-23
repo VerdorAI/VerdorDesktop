@@ -5,6 +5,7 @@
 import * as React from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 export interface AutomationSelectOption {
@@ -33,13 +34,15 @@ export const AutomationSelect: React.FC<AutomationSelectProps> = ({
   value,
   onValueChange,
   options,
-  placeholder = '请选择…',
+  placeholder,
   ariaLabel,
   disabled = false,
   dataSlot,
   className,
   contentClassName,
 }) => {
+  const { t } = useAppTranslation('market');
+  const resolvedPlaceholder = placeholder ?? t('automation.select.placeholder');
   const [open, setOpen] = React.useState(false);
 
   const selected = React.useMemo(
@@ -75,7 +78,7 @@ export const AutomationSelect: React.FC<AutomationSelectProps> = ({
         )}
       >
         <span className={cn('truncate text-left', !selected && 'text-muted-foreground')}>
-          {selected ? selected.label : placeholder}
+          {selected ? selected.label : resolvedPlaceholder}
         </span>
         <ChevronDown
           className={cn(
@@ -103,7 +106,7 @@ export const AutomationSelect: React.FC<AutomationSelectProps> = ({
         >
           {options.length === 0 ? (
             <div className="px-2.5 py-4 text-center text-[12px] text-muted-foreground">
-              暂无可选项
+              {t('automation.select.empty')}
             </div>
           ) : (
             options.map((opt) => {

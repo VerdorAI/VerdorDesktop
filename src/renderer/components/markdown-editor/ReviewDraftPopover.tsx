@@ -4,6 +4,7 @@
 
 import * as React from 'react';
 import { X } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 export interface ParagraphReviewDraftTarget {
@@ -35,6 +36,7 @@ export function ReviewDraftPopover({
   onClose,
   className,
 }: ReviewDraftPopoverProps) {
+  const { t } = useAppTranslation('rightSide');
   const [text, setText] = React.useState('');
   const textareaId = React.useId();
   const start = Math.min(target.startBlock, target.endBlock);
@@ -81,7 +83,7 @@ export function ReviewDraftPopover({
         </label>
         <button
           type="button"
-          aria-label="关闭评论"
+          aria-label={t('markdownEditor.closeCommentAria')}
           onClick={onClose}
           className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
         >
@@ -101,7 +103,7 @@ export function ReviewDraftPopover({
         rows={3}
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder="写下审阅意见…（⌘/Ctrl + Enter 加入待发批注）"
+        placeholder={t('markdownEditor.reviewDraftPlaceholder')}
         className="w-full resize-none rounded-md border border-border bg-background p-2 text-xs text-foreground outline-none select-text focus:border-[var(--verdor-lapis)]"
       />
 
@@ -111,7 +113,7 @@ export function ReviewDraftPopover({
           onClick={onClose}
           className="h-7 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
         >
-          取消
+          {t('markdownEditor.cancel')}
         </button>
         <button
           type="submit"
@@ -119,7 +121,7 @@ export function ReviewDraftPopover({
           disabled={!text.trim()}
           className="h-7 rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          加入待发批注
+          {t('markdownEditor.addToPendingComments')}
         </button>
       </div>
     </form>

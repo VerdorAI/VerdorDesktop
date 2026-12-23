@@ -46,6 +46,9 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { readDraft, sessionDraftKey, updateDraft, welcomeDraftKey } from '@/features/composer/composerDraft';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { formatRelativeTimeIntl } from '@/lib/formatIntl';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { sanitizeWorkspaceRpcRoot } from '@/stores/project.store';
@@ -317,16 +320,10 @@ function getRefBadgeClass(ref: GitRefDecoration__Output): string {
   return 'border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/12 text-[var(--verdor-lapis)]';
 }
 
-function formatRelativeTime(unixRaw: string | number | undefined): string {
+function formatRelativeTime(unixRaw: string | number | undefined, locale?: string): string {
   const sec = Number(unixRaw);
   if (!Number.isFinite(sec) || sec <= 0) return '';
-  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - sec));
-  if (diffSec < 60) return '刚刚';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
-  if (diffSec < 30 * 86400) return `${Math.floor(diffSec / 86400)} 天前`;
-  if (diffSec < 365 * 86400) return `${Math.floor(diffSec / (30 * 86400))} 个月前`;
-  return `${Math.floor(diffSec / (365 * 86400))} 年前`;
+  return formatRelativeTimeIntl(sec * 1000, { locale, style: 'short' });
 }
 
 async function copyTextSafe(text: string): Promise<boolean> {
@@ -377,7 +374,11 @@ function appendCommitReferenceToComposerDraft(commit: GitCommitSummary__Output):
       focusEditor();
     }
   }
-  useUiStore.getState().pushToast('已引用到对话输入框');
+  useUiStore
+    .getState()
+    .pushToast(
+      rendererI18n.t('rightSide:git.history.quotedToast', { lng: getActiveRendererLocale() }),
+    );
 }
 
 function priorityOrderForRef(ref: GitRefDecoration__Output): number {
@@ -497,6 +498,7 @@ const CommitRefBadges = React.memo(function CommitRefBadges({
   maxBadgeWidthClass = 'max-w-[116px]',
 }: CommitRefBadgesProps) {
   const isOpenRef = React.useRef(false);
+  const { t } = useAppTranslation('rightSide');
   const handleOpenChange = React.useCallback((open: boolean) => {
     if (isOpenRef.current !== open) {
       isOpenRef.current = open;
@@ -563,7 +565,9 @@ const CommitRefBadges = React.memo(function CommitRefBadges({
               className="z-[var(--z-popover)] outline-none"
             >
               <PreviewCard.Popup className="popover-glass verdor-baseui-popup max-w-[260px] rounded-lg border border-border p-2 text-popover-foreground shadow-[var(--shadow-popover)] outline-none select-none">
-                <div className="mb-1 text-[10.5px] font-medium text-muted-foreground">全部引用</div>
+                <div className="mb-1 text-[10.5px] font-medium text-muted-foreground">
+                  {t('git.history.allRefs')}
+                </div>
                 <div className="flex flex-wrap gap-1">
                   {sorted.map((ref) => {
                     const kind = classifyRefKind(ref);
@@ -620,6 +624,7 @@ const GitHistoryRow = React.memo(function GitHistoryRow({
   onSelect,
   onSelectParentCommit,
 }: GitHistoryRowProps) {
+  const { t, locale } = useAppTranslation('rightSide');
   const rowRef = React.useRef<HTMLDivElement | null>(null);
   const anchorOffsetXRef = React.useRef<number | null>(null);
   const [hoverOpen, setHoverOpen] = React.useState(false);
@@ -689,7 +694,7 @@ const GitHistoryRow = React.memo(function GitHistoryRow({
   }, [syncCount]);
 
   const shortHash = commit.shortHash || commit.hash.slice(0, 7);
-  const relativeTime = formatRelativeTime(commit.authorTimeUnix);
+  const relativeTime = formatRelativeTime(commit.authorTimeUnix, locale);
   const floatingSide = mode === 'compact' ? 'left' : 'bottom';
   const floatingAlign = mode === 'compact' ? 'start' : 'center';
 
@@ -775,7 +780,7 @@ const GitHistoryRow = React.memo(function GitHistoryRow({
                     )}
                     title={commit.subject}
                   >
-                    {commit.subject || '（无提交说明）'}
+                    {commit.subject || t('git.history.noSubject')}
                   </span>
                   <CommitRefBadges refs={commit.refs} maxBadgeWidthClass="max-w-[120px]" />
                 </div>
@@ -817,7 +822,7 @@ const GitHistoryRow = React.memo(function GitHistoryRow({
                     )}
                     title={commit.subject}
                   >
-                    {commit.subject || '（无提交说明）'}
+                    {commit.subject || t('git.history.noSubject')}
                   </span>
                 </div>
                 <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10.5px] leading-tight text-muted-foreground">
@@ -888,29 +893,31 @@ const GitHistoryRow = React.memo(function GitHistoryRow({
               className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
             >
               <Info className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-              <span>{mode === 'compact' ? '展开提交历史视图' : '选中此提交'}</span>
+              <span>
+                {mode === 'compact' ? t('git.history.expandHistoryView') : t('git.history.selectThisCommit')}
+              </span>
             </ContextMenu.Item>
             <ContextMenu.Item
               onClick={() => {
                 void copyTextSafe(commit.hash).then((ok) => {
-                  if (ok) useUiStore.getState().pushToast('已复制提交哈希');
+                  if (ok) useUiStore.getState().pushToast(t('git.history.copiedHashToast'));
                 });
               }}
               className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
             >
               <Copy className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-              <span>复制完整哈希</span>
+              <span>{t('git.history.copyFullHash')}</span>
             </ContextMenu.Item>
             <ContextMenu.Item
               onClick={() => {
                 void copyTextSafe(commit.subject).then((ok) => {
-                  if (ok) useUiStore.getState().pushToast('已复制提交说明');
+                  if (ok) useUiStore.getState().pushToast(t('git.history.copiedMessageToast'));
                 });
               }}
               className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
             >
               <Copy className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-              <span>复制提交说明</span>
+              <span>{t('git.history.copyMessage')}</span>
             </ContextMenu.Item>
             <ContextMenu.Separator className="my-1 h-px bg-border/80" />
             <ContextMenu.Item
@@ -918,7 +925,7 @@ const GitHistoryRow = React.memo(function GitHistoryRow({
               className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
             >
               <MessageSquarePlus className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
-              <span>引用到对话</span>
+              <span>{t('git.history.quoteToChat')}</span>
             </ContextMenu.Item>
           </ContextMenu.Popup>
         </ContextMenu.Positioner>
@@ -956,6 +963,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
   onCloseInfoCard,
   className,
 }) => {
+  const { t } = useAppTranslation(['rightSide', 'common']);
   const isSplit = mode === 'split';
   const rowHeight = isSplit ? SPLIT_ROW_HEIGHT : COMPACT_ROW_HEIGHT;
   const safeActiveRoot = sanitizeWorkspaceRpcRoot(activeHistoryRoot || root);
@@ -1092,10 +1100,10 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
   }, [bucket.availableRefs]);
 
   const activeRefLabel = React.useMemo(() => {
-    if (!bucket.refFilter) return '全部分支';
+    if (!bucket.refFilter) return t('git.history.allBranches');
     const matched = bucket.availableRefs.find((r) => r.fullRef === bucket.refFilter);
     return matched?.name || bucket.refFilter.replace(/^refs\/(heads|remotes|tags)\//, '');
-  }, [bucket.availableRefs, bucket.refFilter]);
+  }, [bucket.availableRefs, bucket.refFilter, t]);
 
   const maxLaneSeen = React.useMemo(() => {
     let max = 0;
@@ -1186,8 +1194,8 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
             <button
               type="button"
               data-slot="git-history-ref-filter-trigger"
-              aria-label="筛选分支或标签"
-              title={bucket.refFilter || '全部分支'}
+              aria-label={t('git.history.filterRefAria')}
+              title={bucket.refFilter || t('git.history.allBranches')}
               className={cn(
                 'inline-flex h-6 min-w-0 cursor-pointer items-center justify-between gap-1 rounded-md border border-border/80 bg-background px-1.5 text-[11px] text-foreground tx-fast hover:bg-accent',
                 isSplit ? 'max-w-[196px] flex-1' : 'flex-1',
@@ -1211,7 +1219,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
             <Popover.Popup
               data-slot="git-history-ref-filter-menu"
               role="listbox"
-              aria-label="选择分支或标签"
+              aria-label={t('git.history.selectRefAria')}
               className="popover-glass verdor-baseui-popup max-h-[300px] w-[224px] overflow-y-auto rounded-xl border border-border p-1 text-[11.5px] text-popover-foreground shadow-[var(--shadow-popover)] outline-none select-none"
             >
               <button
@@ -1224,13 +1232,15 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                   !bucket.refFilter && 'bg-primary/10 font-medium text-primary',
                 )}
               >
-                <span className="truncate">全部分支</span>
+                <span className="truncate">{t('git.history.allBranches')}</span>
                 {!bucket.refFilter ? <Check className="size-3 shrink-0" strokeWidth={2} /> : null}
               </button>
 
               {groupedRefs.local.length > 0 ? (
                 <div className="mt-1">
-                  <div className="px-2 py-0.5 text-[10px] font-medium text-muted-foreground">本地分支</div>
+                  <div className="px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                    {t('git.history.localBranches')}
+                  </div>
                   {groupedRefs.local.map((ref) => {
                     const selected = bucket.refFilter === ref.fullRef;
                     return (
@@ -1259,7 +1269,9 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
 
               {groupedRefs.remote.length > 0 ? (
                 <div className="mt-1">
-                  <div className="px-2 py-0.5 text-[10px] font-medium text-muted-foreground">远程分支</div>
+                  <div className="px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                    {t('git.history.remoteBranches')}
+                  </div>
                   {groupedRefs.remote.map((ref) => {
                     const selected = bucket.refFilter === ref.fullRef;
                     return (
@@ -1288,7 +1300,9 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
 
               {groupedRefs.tags.length > 0 ? (
                 <div className="mt-1">
-                  <div className="px-2 py-0.5 text-[10px] font-medium text-muted-foreground">标签</div>
+                  <div className="px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                    {t('git.history.tags')}
+                  </div>
                   {groupedRefs.tags.map((ref) => {
                     const selected = bucket.refFilter === ref.fullRef;
                     return (
@@ -1321,7 +1335,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
 
       <div
         role="group"
-        aria-label="提交排序方式"
+        aria-label={t('git.history.sortOrderAria')}
         className="inline-flex h-6 shrink-0 items-center rounded-md bg-muted/65 p-0.5 text-[10.5px]"
       >
         <button
@@ -1336,7 +1350,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               : 'text-muted-foreground hover:text-foreground',
           )}
         >
-          拓扑顺序
+          {t('git.history.topoOrder')}
         </button>
         <button
           type="button"
@@ -1350,7 +1364,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               : 'text-muted-foreground hover:text-foreground',
           )}
         >
-          按时间
+          {t('git.history.dateOrder')}
         </button>
       </div>
 
@@ -1358,8 +1372,8 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
         type="button"
         data-slot="git-history-refresh-btn"
         disabled={!safeActiveRoot || bucket.loading}
-        aria-label="刷新提交历史"
-        title="刷新提交历史"
+        aria-label={t('git.history.refreshHistory')}
+        title={t('git.history.refreshHistory')}
         onClick={handleRefresh}
         className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:opacity-40"
       >
@@ -1374,8 +1388,8 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
         <button
           type="button"
           data-slot="git-history-expand-split"
-          aria-label="展开双栏历史视图"
-          title="展开双栏历史视图"
+          aria-label={t('git.history.expandSplitHistory')}
+          title={t('git.history.expandSplitHistory')}
           onClick={onExpandSplit}
           className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
         >
@@ -1395,8 +1409,8 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
       <input
         type="text"
         data-slot="git-history-search-input"
-        aria-label="搜索提交历史"
-        placeholder="搜索标题、作者或哈希…"
+        aria-label={t('git.history.searchAria')}
+        placeholder={t('git.history.searchPlaceholder')}
         value={searchInput}
         onChange={(event) => handleSearchChange(event.target.value)}
         className="h-6 w-full rounded-md bg-muted/55 pl-6.5 pr-6 text-[11px] text-foreground placeholder:text-muted-foreground outline-none select-text tx-fast focus:bg-muted/80 focus:ring-1 focus:ring-ring/50"
@@ -1405,8 +1419,8 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
         <button
           type="button"
           data-slot="git-history-search-clear"
-          aria-label="清空搜索"
-          title="清空搜索"
+          aria-label={t('common:actions.clearSearch')}
+          title={t('common:actions.clearSearch')}
           onClick={handleClearSearch}
           className="absolute right-1 flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
         >
@@ -1456,7 +1470,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                     onClick={splitHeader.onExitWorktree}
                     className="cursor-pointer font-medium text-foreground hover:text-primary"
                   >
-                    返回主仓
+                    {t('git.pane.backToMainRepo')}
                   </button>
                 </div>
               ) : null}
@@ -1491,8 +1505,8 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                   <button
                     type="button"
                     data-slot="git-history-collapse-split"
-                    aria-label="收起宽屏视图"
-                    title="收起宽屏视图"
+                    aria-label={t('git.history.collapseSplitView')}
+                    title={t('git.history.collapseSplitView')}
                     onClick={splitHeader.onCollapseSplit}
                     className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
                   >
@@ -1500,11 +1514,11 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                   </button>
                 ) : null}
               </div>
-              <nav aria-label="变更子视图" className="shrink-0">
+              <nav aria-label={t('git.pane.subViewAria')} className="shrink-0">
                 <SegmentedControl
                   role="group"
                   layout="grid"
-                  ariaLabel="变更子视图"
+                  ariaLabel={t('git.pane.subViewAria')}
                   value={splitHeader.subView}
                   onChange={splitHeader.onChangeSubView}
                   className="grid-cols-3 gap-0.5 bg-muted/60 text-xs"
@@ -1547,7 +1561,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
           className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-xs text-muted-foreground"
         >
           <GitCommitHorizontal className="size-5 opacity-60" strokeWidth={1.75} aria-hidden="true" />
-          <p>暂无可查看历史的 Git 仓库</p>
+          <p>{t('git.history.noGitRepos')}</p>
         </div>
       ) : (
         <>
@@ -1560,7 +1574,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               className="flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border-b border-primary/20 bg-primary/8 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/14"
             >
               <RefreshCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
-              <span>提交记录已更新 · 刷新</span>
+              <span>{t('git.history.updatedRefresh')}</span>
             </button>
           ) : null}
           {bucket.isShallow && bucket.commits.length > 0 ? (
@@ -1568,7 +1582,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               data-slot="git-history-shallow-banner"
               className="shrink-0 border-b border-border/60 bg-muted/40 px-3 py-0.5 text-[10.5px] text-muted-foreground"
             >
-              仅显示已拉取的历史记录
+              {t('git.history.fetchedOnlyNotice')}
             </div>
           ) : null}
 
@@ -1579,13 +1593,13 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               className="flex h-6 shrink-0 items-stretch border-b border-border/70 bg-muted/25 text-[10.5px] font-medium text-muted-foreground select-none"
             >
               <div className="flex min-w-0 flex-1 items-center gap-2.5 px-3">
-                <span className="w-[64px] shrink-0 truncate">时间</span>
-                <span className="w-[100px] shrink-0 truncate">作者</span>
-                <span className="min-w-0 flex-1 truncate text-right">提交信息 / 分支</span>
+                <span className="w-[64px] shrink-0 truncate">{t('git.history.colTime')}</span>
+                <span className="w-[100px] shrink-0 truncate">{t('git.history.colAuthor')}</span>
+                <span className="min-w-0 flex-1 truncate text-right">{t('git.history.colSubjectRefs')}</span>
               </div>
               <div className="flex w-[280px] shrink-0 items-center justify-between gap-2 border-l border-border/60 px-2">
-                <span className="min-w-0 flex-1 truncate">提交图</span>
-                <span className="w-[64px] shrink-0 truncate text-right">哈希</span>
+                <span className="min-w-0 flex-1 truncate">{t('git.history.colGraph')}</span>
+                <span className="w-[64px] shrink-0 truncate text-right">{t('git.history.colHash')}</span>
               </div>
             </div>
           ) : null}
@@ -1597,7 +1611,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-xs text-muted-foreground"
             >
               <GitCommitHorizontal className="size-5 opacity-60" strokeWidth={1.75} aria-hidden="true" />
-              <p>当前守护进程版本暂不支持提交历史，更新后可用</p>
+              <p>{t('git.history.unimplemented')}</p>
             </div>
           ) : !bucket.isGitRepo ? (
             <div
@@ -1605,7 +1619,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-xs text-muted-foreground"
             >
               <GitCommitHorizontal className="size-5 opacity-60" strokeWidth={1.75} aria-hidden="true" />
-              <p>当前目录不是 Git 仓库</p>
+              <p>{t('git.empty.nonRepo')}</p>
             </div>
           ) : bucket.loading && bucket.commits.length === 0 ? (
             <div
@@ -1614,7 +1628,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               aria-live="polite"
               className="flex flex-1 items-center justify-center px-4 py-8 text-xs text-muted-foreground"
             >
-              正在读取提交历史…
+              {t('git.history.loadingHistory')}
             </div>
           ) : bucket.error && bucket.commits.length === 0 ? (
             <div
@@ -1622,7 +1636,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               role="alert"
               className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-xs text-muted-foreground"
             >
-              <p className="text-foreground">未能读取提交历史</p>
+              <p className="text-foreground">{t('git.history.loadFailed')}</p>
               <p className="max-w-[240px] text-[11px]">{bucket.error}</p>
               <button
                 type="button"
@@ -1630,7 +1644,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                 className="mt-1 inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2.5 text-[11.5px] text-foreground tx-fast hover:bg-accent"
               >
                 <RefreshCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                <span>重试</span>
+                <span>{t('common:actions.retry')}</span>
               </button>
             </div>
           ) : bucket.commits.length === 0 ? (
@@ -1641,8 +1655,8 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               <GitCommitHorizontal className="size-5 opacity-60" strokeWidth={1.75} aria-hidden="true" />
               <p>
                 {bucket.searchQuery || bucket.refFilter
-                  ? '没有符合当前筛选条件的提交记录'
-                  : '当前仓库还没有提交记录'}
+                  ? t('git.history.noMatchingCommits')
+                  : t('git.history.noCommitsYet')}
               </p>
             </div>
           ) : (
@@ -1650,7 +1664,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               ref={scrollContainerRef}
               onMouseLeave={historyHoverPlate.hide}
               data-slot="git-history-scroll"
-              aria-label="提交历史列表"
+              aria-label={t('git.history.listAria')}
               className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
             >
               <div
@@ -1709,7 +1723,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                   data-slot="git-history-loading-more"
                   className="py-2 text-center text-[11px] text-muted-foreground"
                 >
-                  正在加载更多提交…
+                  {t('git.history.loadingMore')}
                 </div>
               ) : null}
             </div>

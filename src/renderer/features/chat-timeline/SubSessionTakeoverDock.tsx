@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ArrowLeft, Hand, Undo2 } from 'lucide-react';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -32,6 +33,7 @@ export const SubSessionTakeoverDock: React.FC<SubSessionTakeoverDockProps> = ({
   onRelease,
   className,
 }) => {
+  const { t } = useAppTranslation('chat');
   const [busyAction, setBusyAction] = React.useState<'release' | 'release_return' | null>(null);
   const [needStopConfirm, setNeedStopConfirm] = React.useState(false);
   const [pendingReturn, setPendingReturn] = React.useState(false);
@@ -51,12 +53,12 @@ export const SubSessionTakeoverDock: React.FC<SubSessionTakeoverDockProps> = ({
         await onRelease({ interruptIfRunning, returnToMain });
         setNeedStopConfirm(false);
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : '交还自动推进失败，请重试');
+        setErrorMsg(err instanceof Error ? err.message : t('subsession.releaseFailed'));
       } finally {
         setBusyAction(null);
       }
     },
-    [busyAction, isTurnRunning, onRelease],
+    [busyAction, isTurnRunning, onRelease, t],
   );
 
   return (
@@ -73,7 +75,7 @@ export const SubSessionTakeoverDock: React.FC<SubSessionTakeoverDockProps> = ({
         <div className="flex min-w-0 items-center gap-2">
           <Hand className="size-3.5 shrink-0 text-amber" strokeWidth={1.85} aria-hidden="true" />
           <span className="truncate font-medium">
-            正在临时介入 · 主对话已暂停自动跟进
+            {t('subsession.takingOverStatus')}
           </span>
         </div>
 
@@ -89,7 +91,7 @@ export const SubSessionTakeoverDock: React.FC<SubSessionTakeoverDockProps> = ({
               className="h-7 border-amber/35 bg-card/80 px-2.5 text-[11.5px] text-foreground hover:bg-card"
             >
               <ArrowLeft className="size-3" strokeWidth={1.8} />
-              <span>交还并返回主对话</span>
+              <span>{t('subsession.releaseAndReturn')}</span>
             </AsyncActionButton>
           ) : null}
           <AsyncActionButton
@@ -102,7 +104,7 @@ export const SubSessionTakeoverDock: React.FC<SubSessionTakeoverDockProps> = ({
             className="h-7 px-3 text-[11.5px]"
           >
             <Undo2 className="size-3" strokeWidth={1.85} />
-            <span>交还自动推进</span>
+            <span>{t('subsession.releaseControl')}</span>
           </AsyncActionButton>
         </div>
       </div>
@@ -113,7 +115,7 @@ export const SubSessionTakeoverDock: React.FC<SubSessionTakeoverDockProps> = ({
           className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-amber/25 pt-2 text-[11.5px]"
         >
           <span className="text-muted-foreground">
-            当前仍有回复正在生成，是否停止当前回复并立即交还？
+            {t('subsession.releaseStopPrompt')}
           </span>
           <div className="flex items-center gap-1.5">
             <AsyncActionButton
@@ -125,14 +127,14 @@ export const SubSessionTakeoverDock: React.FC<SubSessionTakeoverDockProps> = ({
               onClick={() => runRelease(true, pendingReturn)}
               className="h-6 px-2.5 text-[11px]"
             >
-              停止当前回复并交还
+              {t('subsession.stopAndRelease')}
             </AsyncActionButton>
             <button
               type="button"
               onClick={() => setNeedStopConfirm(false)}
               className="inline-flex h-6 cursor-pointer items-center rounded-md px-2 text-[11px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
             >
-              取消
+              {t('subsession.cancel')}
             </button>
           </div>
         </div>
@@ -173,6 +175,7 @@ export const ParentRemoteReleaseBar: React.FC<ParentRemoteReleaseBarProps> = ({
   maxWidthStyle,
   onRemoteRelease,
 }) => {
+  const { t } = useAppTranslation('chat');
   const [releasingId, setReleasingId] = React.useState<string | null>(null);
 
   if (takenOverTasks.length === 0) return null;
@@ -190,7 +193,9 @@ export const ParentRemoteReleaseBar: React.FC<ParentRemoteReleaseBarProps> = ({
           <div className="flex min-w-0 items-center gap-2">
             <Hand className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} aria-hidden="true" />
             <span className="truncate">
-              协作任务「{task.title || '协作任务'}」仍处于人工介入状态，主对话暂未自动跟进
+              {t('subsession.remoteReleaseNotice', {
+                title: task.title || t('subsession.defaultTaskTitle'),
+              })}
             </span>
           </div>
           <AsyncActionButton
@@ -209,7 +214,7 @@ export const ParentRemoteReleaseBar: React.FC<ParentRemoteReleaseBarProps> = ({
             }}
             className="h-7 shrink-0 border-amber/35 bg-card/85 px-2.5 text-[11.5px] text-foreground hover:bg-card"
           >
-            恢复自动推进
+            {t('subsession.restoreAutoProgress')}
           </AsyncActionButton>
         </div>
       ))}

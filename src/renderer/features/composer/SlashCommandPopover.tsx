@@ -13,7 +13,9 @@ import {
   useAnchoredPortalPosition,
 } from '@/components/ui/anchored-portal';
 import { PopoverEmptyState, PopoverSectionLabel } from '@/components/ui/headless-popover';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { tComposer } from './composerI18n';
 
 // ==============================
 // 导出条目契约、命令合并与弹窗组件
@@ -136,7 +138,7 @@ export function buildMergedSlashCommands(
     checkpointEval.supported || Boolean(effectiveCaps?.supportsConversationRollback);
   const undoRedoReason = undoRedoSupported
     ? null
-    : '当前对话暂不支持撤销与重做';
+    : tComposer('slash.undoRedoUnsupported');
 
   const map = new Map<string, SlashCommandEntry>();
 
@@ -155,12 +157,12 @@ export function buildMergedSlashCommands(
     }
     map.set(builtin.name, {
       name: builtin.name,
-      description: builtin.description,
+      description: tComposer(builtin.descriptionKey),
       usage: builtin.usage,
       available,
       unavailableReason,
       sourceGroup: 'builtin',
-      sourceLabel: builtin.localOnly ? '内建' : '会话',
+      sourceLabel: builtin.localOnly ? tComposer('slash.sourceBuiltin') : tComposer('slash.sourceSession'),
       dispatchKind: builtin.localOnly ? 'local' : 'daemon_slash',
     });
   }
@@ -177,24 +179,24 @@ export function buildMergedSlashCommands(
       available = false;
       unavailableReason = unavailableReason || undoRedoReason;
     } else if (!available && !unavailableReason) {
-      unavailableReason = slashEval.reason || '当前智能体不支持该指令';
+      unavailableReason = slashEval.reason || tComposer('slash.agentUnsupported');
     }
 
     const normalizedSource = (remote.source || '').trim().toLowerCase();
     const mappedSource: Pick<SlashCommandEntry, 'sourceGroup' | 'sourceLabel'> =
       normalizedSource === 'verdor'
-        ? { sourceGroup: 'verdor', sourceLabel: '常用' }
+        ? { sourceGroup: 'verdor', sourceLabel: tComposer('slash.sourceVerdor') }
         : normalizedSource === 'skill'
-          ? { sourceGroup: 'skill', sourceLabel: '技能' }
+          ? { sourceGroup: 'skill', sourceLabel: tComposer('slash.sourceSkill') }
           : normalizedSource === 'prompt'
-            ? { sourceGroup: 'prompt', sourceLabel: '模板' }
+            ? { sourceGroup: 'prompt', sourceLabel: tComposer('slash.sourcePrompt') }
             : normalizedSource === 'extension'
-              ? { sourceGroup: 'extension', sourceLabel: '扩展' }
-              : { sourceGroup: 'remote', sourceLabel: '引擎' };
+              ? { sourceGroup: 'extension', sourceLabel: tComposer('slash.sourceExtension') }
+              : { sourceGroup: 'remote', sourceLabel: tComposer('slash.sourceRemote') };
 
     map.set(cleanName, {
       name: cleanName,
-      description: remote.description || map.get(cleanName)?.description || '会话快捷指令',
+      description: remote.description || map.get(cleanName)?.description || tComposer('slash.defaultDescription'),
       usage: remote.usage || `/${cleanName}`,
       available,
       unavailableReason,
@@ -211,12 +213,12 @@ export function buildMergedSlashCommands(
     if (!cleanName || map.has(cleanName)) continue;
     map.set(cleanName, {
       name: cleanName,
-      description: skill.description || `调用技能：${cleanName}`,
+      description: skill.description || tComposer('slash.skillDescription', { name: cleanName }),
       usage: `/${cleanName}`,
       available: true,
       unavailableReason: null,
       sourceGroup: 'skill',
-      sourceLabel: '技能',
+      sourceLabel: tComposer('slash.sourceSkill'),
       dispatchKind: 'turn_prompt',
     });
   }
@@ -228,12 +230,14 @@ export function buildMergedSlashCommands(
     const hint = (pcmd.argumentHint || '').trim();
     map.set(cleanName, {
       name: cleanName,
-      description: pcmd.description || `执行扩展「${pcmd.pluginDisplayName || pcmd.pluginId}」指令`,
+      description:
+        pcmd.description ||
+        tComposer('slash.extensionDescription', { plugin: pcmd.pluginDisplayName || pcmd.pluginId }),
       usage: hint ? `/${cleanName} ${hint}` : `/${cleanName}`,
       available: true,
       unavailableReason: null,
       sourceGroup: 'extension',
-      sourceLabel: pcmd.pluginDisplayName || '扩展',
+      sourceLabel: pcmd.pluginDisplayName || tComposer('slash.sourceExtension'),
       pluginId: pcmd.pluginId,
       dispatchKind: 'plugin',
     });
@@ -271,12 +275,12 @@ export function resolveSlashCommandRoute(
   if (verdorFallback) {
     return {
       name: cleanName,
-      description: verdorFallback.description,
+      description: tComposer(verdorFallback.descriptionKey),
       usage: verdorFallback.usage,
       available: true,
       unavailableReason: null,
       sourceGroup: 'verdor',
-      sourceLabel: '常用',
+      sourceLabel: tComposer('slash.sourceVerdor'),
       dispatchKind: 'daemon_slash',
     };
   }
@@ -309,16 +313,16 @@ export function groupSlashCommands(commands: readonly SlashCommandEntry[]): {
     readonly items: readonly SlashCommandEntry[];
   }> = [];
   if (commandItems.length > 0) {
-    sections.push({ key: 'commands', title: '常用 · 会话指令', items: commandItems });
+    sections.push({ key: 'commands', title: tComposer('slash.sectionCommands'), items: commandItems });
   }
   if (skillItems.length > 0) {
-    sections.push({ key: 'skills', title: '技能快捷调用', items: skillItems });
+    sections.push({ key: 'skills', title: tComposer('slash.sectionSkills'), items: skillItems });
   }
   if (promptItems.length > 0) {
-    sections.push({ key: 'prompts', title: '模板', items: promptItems });
+    sections.push({ key: 'prompts', title: tComposer('slash.sectionPrompts'), items: promptItems });
   }
   if (extensionItems.length > 0) {
-    sections.push({ key: 'extensions', title: '扩展', items: extensionItems });
+    sections.push({ key: 'extensions', title: tComposer('slash.sectionExtensions'), items: extensionItems });
   }
   return {
     sections,
@@ -346,7 +350,8 @@ export const SlashCommandListContent: React.FC<{
   onSelect,
   useMouseDownSelect = false,
 }) => {
-  const { sections } = React.useMemo(() => groupSlashCommands(commands), [commands]);
+  const { t, locale } = useAppTranslation('composer');
+  const { sections } = React.useMemo(() => groupSlashCommands(commands), [commands, locale]);
 
   if (commands.length === 0) {
     return (
@@ -454,7 +459,7 @@ export const SlashCommandListContent: React.FC<{
                     <span className="flex shrink-0 items-center gap-1">
                       {!cmd.available ? (
                         <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">
-                          不可用
+                          {t('slash.unavailableBadge')}
                         </span>
                       ) : cmd.sourceLabel ? (
                         <span
@@ -512,6 +517,7 @@ export const SlashCommandPopover = React.forwardRef<
   },
   ref,
 ) {
+  const { t, locale } = useAppTranslation('composer');
   const [activeIndex, setActiveIndex] = React.useState(0);
   const listRef = React.useRef<HTMLDivElement | null>(null);
   const beaconRef = React.useRef<HTMLSpanElement | null>(null);
@@ -526,7 +532,7 @@ export const SlashCommandPopover = React.forwardRef<
 
   const merged = React.useMemo(
     () => buildMergedSlashCommands(commands, harness, capabilities, skills, pluginCommands),
-    [commands, harness, capabilities, skills, pluginCommands],
+    [commands, harness, capabilities, skills, pluginCommands, locale],
   );
 
   const filtered = React.useMemo(() => {
@@ -602,7 +608,7 @@ export const SlashCommandPopover = React.forwardRef<
         <div
           ref={popupRef}
           role="listbox"
-          aria-label="快捷指令与技能 (/)"
+          aria-label={t('slash.ariaLabel')}
           data-slot="slash-command-popover"
           style={portalStyle}
           className={cn(
@@ -616,8 +622,8 @@ export const SlashCommandPopover = React.forwardRef<
             <SlashCommandListContent
               commands={filtered}
               activeIndex={activeIndex}
-              emptyTitle={cleanQuery ? `未找到匹配「/${cleanQuery}」的指令` : '暂无可用指令'}
-              emptyDescription="试试输入 compact、clear-draft 或关键词筛选。"
+              emptyTitle={cleanQuery ? t('slash.emptyQuery', { query: cleanQuery }) : t('slash.emptyDefault')}
+              emptyDescription={t('slash.emptyHint')}
               onHoverIndex={setActiveIndex}
               onSelect={onSelect}
               useMouseDownSelect
@@ -635,7 +641,7 @@ export const SlashCommandPopover = React.forwardRef<
 
 interface BuiltinSlashCommandDef {
   name: string;
-  description: string;
+  descriptionKey: string;
   usage: string;
   requiresCheckpoint?: boolean;
   localOnly?: boolean;
@@ -644,36 +650,36 @@ interface BuiltinSlashCommandDef {
 const BUILTIN_SLASH_COMMANDS: readonly BuiltinSlashCommandDef[] = [
   {
     name: 'compact',
-    description: '压缩当前对话历史上下文以释放窗口预算',
+    descriptionKey: 'slash.builtinCompactDesc',
     usage: '/compact [focus]',
   },
   {
     name: 'clear-draft',
-    description: '清空当前输入舱草稿正文与外部附件托盘',
+    descriptionKey: 'slash.builtinClearDraftDesc',
     usage: '/clear-draft',
     localOnly: true,
   },
   {
     name: 'undo',
-    description: '回退近期轮次的对话与/或工作区文件',
+    descriptionKey: 'slash.builtinUndoDesc',
     usage: '/undo [steps] [--chat|--files|--all]',
     requiresCheckpoint: true,
   },
   {
     name: 'redo',
-    description: '恢复最近一次回退的对话与/或工作区文件',
+    descriptionKey: 'slash.builtinRedoDesc',
     usage: '/redo [steps]',
     requiresCheckpoint: true,
   },
 ];
 
 const VERDOR_DAEMON_BUILTIN_FALLBACKS: Readonly<
-  Record<string, { readonly description: string; readonly usage: string }>
+  Record<string, { readonly descriptionKey: string; readonly usage: string }>
 > = {
-  help: { description: '显示当前可用命令清单', usage: '/help' },
-  status: { description: '查看当前会话运行状态', usage: '/status' },
-  cost: { description: '查看当前会话累计用量与费用', usage: '/cost' },
-  clear: { description: '清空当前对话视图', usage: '/clear' },
+  help: { descriptionKey: 'slash.verdorHelpDesc', usage: '/help' },
+  status: { descriptionKey: 'slash.verdorStatusDesc', usage: '/status' },
+  cost: { descriptionKey: 'slash.verdorCostDesc', usage: '/cost' },
+  clear: { descriptionKey: 'slash.verdorClearDesc', usage: '/clear' },
 };
 
 function normalizeCommandName(raw: string): string {

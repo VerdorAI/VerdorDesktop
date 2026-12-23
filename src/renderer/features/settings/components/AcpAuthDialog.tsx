@@ -41,6 +41,7 @@ import {
 } from '@/components/ui/dialog';
 import { openExternalBrowserUrl } from '@/features/approval/AuthGuideCard';
 import { XtermViewport } from '@/features/terminal/XtermViewport';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -149,7 +150,7 @@ export function extractAuthUrlFromPtyText(raw: string): string {
  */
 export function detectPtyPasteCodePrompt(raw: string): boolean {
   const cleaned = stripAnsiForAuthParse(raw);
-  return /(?:paste\s+(?:the\s+)?authorization\s+code|paste.*full\s+url|enter\s+(?:the\s+)?(?:authorization|verification)\s+code|粘贴.*(?:授权码|回调))/i.test(
+  return /(?:paste\s+(?:the\s+)?authorization\s+code|paste.*full\s+url|enter\s+(?:the\s+)?(?:authorization|verification)\s+code|\u7c98\u8d34.*(?:\u6388\u6743\u7801|\u56de\u8c03))/i.test(
     cleaned,
   );
 }
@@ -169,6 +170,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
   authMethods = [],
   onAuthCompleted,
 }) => {
+  const { t } = useAppTranslation('settings');
   const pushToast = useUiStore((s) => s.pushToast);
 
   const [selectedMethodId, setSelectedMethodId] = React.useState<string>('');
@@ -216,6 +218,8 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
   displayNameRef.current = displayName;
   const authMethodsRef = React.useRef(authMethods);
   authMethodsRef.current = authMethods;
+  const tRef = React.useRef(t);
+  tRef.current = t;
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -233,7 +237,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       if (!mountedRef.current || activePtyTaskIdRef.current !== taskId) return;
       if (!res.ok) {
         setClaimedOwnerClientId(res.task?.viewportOwnerClientId ?? '');
-        setViewportClaimError(res.message || '未能接管终端输入焦点，请点击重试。');
+        setViewportClaimError(res.message || tRef.current('components.acpAuth.claimViewportFailed'));
         return;
       }
       const confirmedOwner =
@@ -246,7 +250,9 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       if (!mountedRef.current || activePtyTaskIdRef.current !== taskId) return;
       setClaimedOwnerClientId('');
       setViewportClaimError(
-        err instanceof Error ? err.message : '接管终端输入焦点失败，请点击重试。',
+        err instanceof Error
+          ? err.message
+          : tRef.current('components.acpAuth.claimViewportError'),
       );
     } finally {
       if (mountedRef.current && activePtyTaskIdRef.current === taskId) {
@@ -279,7 +285,9 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       failedNotifiedRef.current = false;
       activePtyTaskIdRef.current = '';
       setStage('HARNESS_AUTH_STAGE_STARTING');
-      setStatusMessage(`正在连接 ${displayNameRef.current} 并准备登录流程…`);
+      setStatusMessage(
+        tRef.current('components.acpAuth.connectingStatus', { name: displayNameRef.current }),
+      );
       setAuthUrl('');
       setPtyTaskId('');
       setClaimedOwnerClientId('');
@@ -309,7 +317,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
         failedNotifiedRef.current = true;
         stopActiveStream();
         setStage('HARNESS_AUTH_STAGE_FAILED');
-        setErrorText('登录流程启动超时，请检查本地或远端服务状态后重试');
+        setErrorText(tRef.current('components.acpAuth.startTimeoutError'));
       }, 45_000);
 
       const unsub = client.onHarnessAuthFrame((envelope) => {
@@ -351,9 +359,14 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
             if (!completedNotifiedRef.current) {
               completedNotifiedRef.current = true;
               const toastSubject = accountLabel
-                ? `${displayNameRef.current}（${accountLabel}）`
+                ? tRef.current('components.acpAuth.toastSubjectWithAccount', {
+                    name: displayNameRef.current,
+                    account: accountLabel,
+                  })
                 : displayNameRef.current;
-              pushToastRef.current(`${toastSubject} 登录认证已完成`);
+              pushToastRef.current(
+                tRef.current('components.acpAuth.toastCompleted', { subject: toastSubject }),
+              );
               void useConnectionStore
                 .getState()
                 .refreshHarnesses(true)
@@ -364,7 +377,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
             clearStartSilenceTimer();
             failedNotifiedRef.current = true;
             setStreamRunning(false);
-            setErrorText(frame.message || '登录认证未能完成，请重试');
+            setErrorText(frame.message || tRef.current('components.acpAuth.failedRetryFallback'));
           }
         }
 
@@ -374,7 +387,13 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
           if (envelope.error && envelope.errorCode !== 'CANCELLED') {
             failedNotifiedRef.current = true;
             setStage('HARNESS_AUTH_STAGE_FAILED');
-            setErrorText(presentError(envelope.error, '登录失败', envelope.errorCode).message);
+            setErrorText(
+              presentError(
+                envelope.error,
+                tRef.current('components.acpAuth.loginFailedContext'),
+                envelope.errorCode,
+              ).message,
+            );
           } else if (
             envelope.errorCode !== 'CANCELLED' &&
             !completedNotifiedRef.current &&
@@ -383,7 +402,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
             // BUG 0110：无业务终态也无显式错误的静默 EOF 视为异常中断，避免界面停留在加载态无法重试。
             failedNotifiedRef.current = true;
             setStage('HARNESS_AUTH_STAGE_FAILED');
-            setErrorText('登录流程意外中断，请点击重新发起登录');
+            setErrorText(tRef.current('components.acpAuth.unexpectedEofError'));
           }
           if (unsubRef.current) {
             unsubRef.current();
@@ -510,7 +529,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       workspaceRoot: '',
       scope: 'TASK_SCOPE_WORKSPACE',
       kind: 'pty',
-      title: `${displayName} 登录认证`,
+      title: t('components.acpAuth.terminalTaskTitle', { name: displayName }),
       command: '',
       status:
         stage === 'HARNESS_AUTH_STAGE_COMPLETED' || stage === 'HARNESS_AUTH_STAGE_FAILED'
@@ -523,7 +542,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       createdUnixMs: '0',
       updatedUnixMs: '0',
     };
-  }, [claimedOwnerClientId, displayName, ptyTaskId, stage]);
+  }, [claimedOwnerClientId, displayName, ptyTaskId, stage, t]);
 
   const handleCopyUrl = React.useCallback((targetUrl?: string) => {
     const value = targetUrl || authUrl;
@@ -547,21 +566,23 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
         const res = await useTerminalStore.getState().writeInput(ptyTaskId, `${cleaned}\r`);
         if (!mountedRef.current) return;
         if (res && res.ok === false) {
-          setCodeSubmitError(res.message || '提交授权信息失败，请重试。');
+          setCodeSubmitError(res.message || t('components.acpAuth.codeSubmitFailed'));
           return;
         }
         setCodeSubmitted(true);
         setAuthCodeInput('');
       } catch (err) {
         if (!mountedRef.current) return;
-        setCodeSubmitError(err instanceof Error ? err.message : '提交授权信息失败，请重试。');
+        setCodeSubmitError(
+          err instanceof Error ? err.message : t('components.acpAuth.codeSubmitFailed'),
+        );
       } finally {
         if (mountedRef.current) {
           setSubmittingCode(false);
         }
       }
     },
-    [authCodeInput, ptyTaskId, submittingCode],
+    [authCodeInput, ptyTaskId, submittingCode, t],
   );
 
   const isCompleted = stage === 'HARNESS_AUTH_STAGE_COMPLETED';
@@ -593,12 +614,16 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
               framed
             />
             <span className="truncate">
-              登录 {displayName}
-              {accountLabel ? ` · ${accountLabel}` : ''}
+              {accountLabel
+                ? t('components.acpAuth.titleWithAccount', {
+                    name: displayName,
+                    account: accountLabel,
+                  })
+                : t('components.acpAuth.title', { name: displayName })}
             </span>
           </DialogTitle>
           <DialogDescription>
-            登录凭据由 {displayName} 官方程序直接保存，幽篁不会截留或明文存储你的账号密钥。
+            {t('components.acpAuth.description', { name: displayName })}
           </DialogDescription>
         </DialogHeader>
 
@@ -606,7 +631,9 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
           {/* 多认证方式选择器 */}
           {authMethods.length > 1 ? (
             <div data-slot="acp-auth-methods" className="space-y-1.5">
-              <div className="text-[12px] font-medium text-foreground">选择认证方式</div>
+              <div className="text-[12px] font-medium text-foreground">
+                {t('components.acpAuth.selectMethodLabel')}
+              </div>
               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                 {authMethods.map((method) => {
                   const active = selectedMethodId === method.id;
@@ -642,7 +669,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                     onClick={() => void startAuthFlow(selectedMethodId || undefined)}
                   >
                     <KeyRound className="size-3.5" strokeWidth={1.75} />
-                    开始登录认证
+                    {t('components.acpAuth.startAuthButton')}
                   </Button>
                 </div>
               ) : null}
@@ -660,8 +687,8 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
               <span>
                 {statusMessage ||
                   (stage === 'HARNESS_AUTH_STAGE_VERIFYING'
-                    ? '正在核验登录状态…'
-                    : '正在准备登录流程…')}
+                    ? t('components.acpAuth.verifyingFallback')
+                    : t('components.acpAuth.preparingFallback'))}
               </span>
             </div>
           )}
@@ -673,7 +700,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
               className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-primary/30 bg-primary/5 p-3.5"
             >
               <div className="text-[12.5px] font-medium text-foreground">
-                {statusMessage || '请在系统浏览器中打开下方授权链接完成登录'}
+                {statusMessage || t('components.acpAuth.urlPromptFallback')}
               </div>
               <div className="flex w-full min-w-0 items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5">
                 <code className="block min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground select-text">
@@ -685,19 +712,23 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                   size="sm"
                   className="shrink-0"
                   onClick={() => handleCopyUrl(authUrl)}
-                  aria-label="复制授权链接"
+                  aria-label={t('components.acpAuth.copyUrlAria')}
                 >
                   {copiedUrl ? (
                     <Check className="size-3.5 text-primary" strokeWidth={2} />
                   ) : (
                     <Copy className="size-3.5" strokeWidth={1.75} />
                   )}
-                  <span>{copiedUrl ? '已复制' : '复制'}</span>
+                  <span>
+                    {copiedUrl
+                      ? t('components.acpAuth.copied')
+                      : t('components.acpAuth.copy')}
+                  </span>
                 </Button>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11.5px] text-muted-foreground">
-                  在浏览器完成授权后，本窗口会自动继续校验。
+                  {t('components.acpAuth.urlAutoVerifyHint')}
                 </span>
                 <Button
                   type="button"
@@ -705,7 +736,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                   onClick={() => openExternalBrowserUrl(authUrl)}
                 >
                   <ExternalLink className="size-3.5" strokeWidth={1.75} />
-                  前往系统浏览器授权
+                  {t('components.acpAuth.openBrowserButton')}
                 </Button>
               </div>
             </div>
@@ -719,7 +750,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                   {/* 第 1 步：打开授权链接 */}
                   <div className="min-w-0 space-y-2.5 overflow-hidden rounded-lg border border-primary/30 bg-primary/5 p-3.5">
                     <div className="text-[12.5px] font-medium text-foreground">
-                      第 1 步 · 在浏览器中完成账号授权
+                      {t('components.acpAuth.guidedStep1Title')}
                     </div>
                     {detectedPtyUrl ? (
                       <>
@@ -737,19 +768,23 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                             className="shrink-0"
                             data-slot="acp-auth-copy-detected-url-btn"
                             onClick={() => handleCopyUrl(detectedPtyUrl)}
-                            aria-label="复制授权链接"
+                            aria-label={t('components.acpAuth.copyUrlAria')}
                           >
                             {copiedUrl ? (
                               <Check className="size-3.5 text-primary" strokeWidth={2} />
                             ) : (
                               <Copy className="size-3.5" strokeWidth={1.75} />
                             )}
-                            <span>{copiedUrl ? '已复制' : '复制'}</span>
+                            <span>
+                              {copiedUrl
+                                ? t('components.acpAuth.copied')
+                                : t('components.acpAuth.copy')}
+                            </span>
                           </Button>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="min-w-0 flex-1 text-[11.5px] text-muted-foreground">
-                            授权成功后，复制页面展示的授权码或完整回调链接。
+                            {t('components.acpAuth.guidedStep1Hint')}
                           </span>
                           <Button
                             type="button"
@@ -759,14 +794,14 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                             onClick={() => openExternalBrowserUrl(detectedPtyUrl)}
                           >
                             <ExternalLink className="size-3.5" strokeWidth={1.75} />
-                            前往系统浏览器授权
+                            {t('components.acpAuth.openBrowserButton')}
                           </Button>
                         </div>
                       </>
                     ) : (
                       <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
                         <Loader2 className="size-3.5 shrink-0 text-primary spin-slow" strokeWidth={1.75} />
-                        <span>正在获取授权链接…</span>
+                        <span>{t('components.acpAuth.fetchingUrlStatus')}</span>
                       </div>
                     )}
                   </div>
@@ -780,7 +815,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                       htmlFor="acp-auth-code-input"
                       className="block text-[12.5px] font-medium text-foreground"
                     >
-                      第 2 步 · 粘贴授权码或回调链接
+                      {t('components.acpAuth.guidedStep2Title')}
                     </label>
                     <div className="flex w-full min-w-0 items-center gap-2">
                       <input
@@ -793,7 +828,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                           if (codeSubmitError) setCodeSubmitError('');
                           if (codeSubmitted) setCodeSubmitted(false);
                         }}
-                        placeholder="粘贴浏览器显示的授权码，或跳转后的完整页面链接"
+                        placeholder={t('components.acpAuth.codeInputPlaceholder')}
                         data-slot="acp-auth-code-input"
                         className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-3 font-mono text-[12px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/45 disabled:opacity-60"
                       />
@@ -809,7 +844,11 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                         ) : (
                           <CornerDownLeft className="size-3.5" strokeWidth={1.75} />
                         )}
-                        <span>{submittingCode ? '提交中…' : '完成登录'}</span>
+                        <span>
+                          {submittingCode
+                            ? t('components.acpAuth.submittingCode')
+                            : t('components.acpAuth.completeLoginButton')}
+                        </span>
                       </Button>
                     </div>
                     {codeSubmitted ? (
@@ -818,7 +857,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                         className="flex items-center gap-2 text-[12px] text-primary"
                       >
                         <Loader2 className="size-3.5 shrink-0 spin-slow" strokeWidth={1.75} />
-                        <span>已提交授权信息，正在完成登录验证…</span>
+                        <span>{t('components.acpAuth.codeSubmittedStatus')}</span>
                       </div>
                     ) : null}
                     {codeSubmitError ? (
@@ -846,7 +885,11 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                       ) : (
                         <ChevronDown className="size-3.5" strokeWidth={1.75} />
                       )}
-                      <span>{showRawTerminal ? '收起详细输出' : '展开详细输出'}</span>
+                      <span>
+                        {showRawTerminal
+                          ? t('components.acpAuth.collapseRawOutput')
+                          : t('components.acpAuth.expandRawOutput')}
+                      </span>
                     </button>
                     {showRawTerminal ? (
                       <Button
@@ -857,14 +900,16 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                         data-slot="acp-auth-viewport-claim-btn"
                         onClick={() => void claimAuthViewport(terminalTask.taskId)}
                       >
-                        {claimingViewport ? '接管中…' : '接管输入焦点'}
+                        {claimingViewport
+                          ? t('components.acpAuth.claimingViewport')
+                          : t('components.acpAuth.claimViewport')}
                       </Button>
                     ) : null}
                   </div>
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
-                  <span>{statusMessage || '请在下方终端窗口中按照提示完成登录认证：'}</span>
+                  <span>{statusMessage || t('components.acpAuth.terminalPromptFallback')}</span>
                   <Button
                     type="button"
                     variant="ghost"
@@ -873,7 +918,9 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                     data-slot="acp-auth-viewport-claim-btn"
                     onClick={() => void claimAuthViewport(terminalTask.taskId)}
                   >
-                    {claimingViewport ? '接管中…' : '接管输入焦点'}
+                    {claimingViewport
+                      ? t('components.acpAuth.claimingViewport')
+                      : t('components.acpAuth.claimViewport')}
                   </Button>
                 </div>
               )}
@@ -897,7 +944,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                     onClick={() => void claimAuthViewport(terminalTask.taskId)}
                   >
                     <RefreshCw className="size-3.5" strokeWidth={1.75} />
-                    重试接管
+                    {t('components.acpAuth.retryClaim')}
                   </Button>
                 </div>
               ) : null}
@@ -921,8 +968,15 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
               >
                 <CheckCircle2 className="size-4 shrink-0 text-primary" strokeWidth={2} />
                 <span>
-                  {statusMessage || `${displayName} 登录认证成功，现在可以直接发起对话。`}
-                  {observedIdentity ? `（${observedIdentity}）` : ''}
+                  {observedIdentity
+                    ? t('components.acpAuth.completedWithIdentity', {
+                        message:
+                          statusMessage ||
+                          t('components.acpAuth.completedFallback', { name: displayName }),
+                        identity: observedIdentity,
+                      })
+                    : statusMessage ||
+                      t('components.acpAuth.completedFallback', { name: displayName })}
                 </span>
               </div>
               {duplicateAccountLabel ? (
@@ -932,7 +986,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                 >
                   <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.75} />
                   <span className="leading-5">
-                    检测到当前登录身份与已有账号「{duplicateAccountLabel}」相同。你可以继续保留，或点击重新授权以切换为其他账号。
+                    {t('components.acpAuth.duplicateWarning', { label: duplicateAccountLabel })}
                   </span>
                 </div>
               ) : null}
@@ -948,7 +1002,9 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
             >
               <AlertCircle className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
               <div className="min-w-0 flex-1 break-words">
-                {presentError(errorText || statusMessage || '登录认证失败，请稍后重试。').message}
+                {presentError(
+                  errorText || statusMessage || t('components.acpAuth.failedGenericFallback'),
+                ).message}
               </div>
             </div>
           ) : null}
@@ -963,7 +1019,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
               onClick={() => void startAuthFlow(selectedMethodId || undefined)}
             >
               <RefreshCw className="size-3.5" strokeWidth={1.75} />
-              重新尝试
+              {t('components.acpAuth.retryButton')}
             </Button>
           ) : null}
           <Button
@@ -972,7 +1028,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
             size="sm"
             onClick={() => onOpenChange(false)}
           >
-            {isCompleted ? '完成' : '关闭'}
+            {isCompleted ? t('components.acpAuth.doneButton') : t('components.acpAuth.closeButton')}
           </Button>
         </DialogFooter>
       </DialogContent>

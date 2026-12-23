@@ -5,6 +5,7 @@
 import * as React from 'react';
 import { StatusIndicator, type StatusKind } from '@/components/common';
 import { HarnessBrandIcon } from '@/components/icons';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -30,6 +31,7 @@ export interface StatusBarProps {
  * 仅依赖全局 Store 与内部 `React.useMemo`，无需额外注入专用 Context。
  */
 export const StatusBar: React.FC<StatusBarProps> = ({ className }) => {
+  const { t } = useAppTranslation('nav');
   const connection = useConnectionStore((s) => s.connection);
   const session = useSessionStore((s) => s.view.session);
 
@@ -52,7 +54,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({ className }) => {
       <div className="flex min-w-0 items-center gap-2.5">
         <StatusIndicator
           status={mapStatus(connection.status)}
-          label={hs?.hostname || connection.transportLabel || '未连接'}
+          label={hs?.hostname || connection.transportLabel || t('app.statusBar.disconnected')}
           className="text-[11.5px]"
         />
         {epochShort ? (

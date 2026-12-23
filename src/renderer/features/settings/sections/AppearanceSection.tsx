@@ -11,6 +11,8 @@
 
 import * as React from 'react';
 import { BOARD_STATUS_MAX, BOARD_STATUS_MIN } from '@shared/board-preferences';
+import { isUiLanguagePreference, type UiLanguagePreference } from '@shared/i18n/index';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { ChevronDown, Minus, Plus } from 'lucide-react';
 import {
   isTimelineRecentCount,
@@ -35,6 +37,7 @@ import {
   SettingsSegmentedControl,
   type SettingsSegmentOption,
 } from '../components/SettingRow';
+import { SettingsSelect, type SettingsSelectOption } from '../components/SettingsSelect';
 import {
   BoardPlacementPickerGrid,
   ThemePickerGrid,
@@ -50,32 +53,15 @@ export interface AppearanceSectionProps {
   readonly focusRowId?: string | null;
 }
 
-const MOTION_OPTIONS: readonly SettingsSegmentOption<MotionMode>[] = Object.freeze([
-  { value: 'full', label: '标准', dataSlot: 'settings-motion-full' },
-  { value: 'reduced', label: '精简', dataSlot: 'settings-motion-reduced' },
-  { value: 'off', label: '关闭', dataSlot: 'settings-motion-off' },
-  { value: 'system', label: '跟随系统', dataSlot: 'settings-motion-system' },
-]);
-
-const AMBIENT_BACKGROUND_OPTIONS: readonly SettingsSegmentOption<AmbientBackgroundMode>[] =
-  Object.freeze([
-    { value: 'dynamic', label: '动态光影', dataSlot: 'settings-ambient-background-dynamic' },
-    { value: 'static', label: '静态柔光', dataSlot: 'settings-ambient-background-static' },
-    { value: 'off', label: '完全关闭', dataSlot: 'settings-ambient-background-off' },
-  ]);
-
-const RENDER_FRAMERATE_OPTIONS: readonly SettingsSegmentOption<'native' | 'balanced'>[] =
-  Object.freeze([
-    { value: 'native', label: '原生高刷', dataSlot: 'settings-render-framerate-native' },
-    { value: 'balanced', label: '均衡节能', dataSlot: 'settings-render-framerate-balanced' },
-  ]);
-
 /**
  * `[Renderer]` 设置大卡片「外观与布局」独立分区。
  */
 export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId }) => {
+  const { t } = useAppTranslation('settings');
   const theme = useUiStore((s) => s.theme);
   const setTheme = useUiStore((s) => s.setTheme);
+  const uiLanguage = useUiStore((s) => s.uiLanguage);
+  const setUiLanguage = useUiStore((s) => s.setUiLanguage);
   const motionMode = useUiStore((s) => s.motionMode);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const setMotionMode = useUiStore((s) => s.setMotionMode);
@@ -94,6 +80,75 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
 
   const [boardPreviewOpen, setBoardPreviewOpen] = React.useState(false);
 
+  const motionOptions = React.useMemo<readonly SettingsSegmentOption<MotionMode>[]>(
+    () => [
+      { value: 'full', label: t('appearance.motionOptions.full'), dataSlot: 'settings-motion-full' },
+      { value: 'reduced', label: t('appearance.motionOptions.reduced'), dataSlot: 'settings-motion-reduced' },
+      { value: 'off', label: t('appearance.motionOptions.off'), dataSlot: 'settings-motion-off' },
+      { value: 'system', label: t('appearance.motionOptions.system'), dataSlot: 'settings-motion-system' },
+    ],
+    [t],
+  );
+
+  const ambientBackgroundOptions = React.useMemo<
+    readonly SettingsSegmentOption<AmbientBackgroundMode>[]
+  >(
+    () => [
+      {
+        value: 'dynamic',
+        label: t('appearance.ambientBackgroundOptions.dynamic'),
+        dataSlot: 'settings-ambient-background-dynamic',
+      },
+      {
+        value: 'static',
+        label: t('appearance.ambientBackgroundOptions.static'),
+        dataSlot: 'settings-ambient-background-static',
+      },
+      {
+        value: 'off',
+        label: t('appearance.ambientBackgroundOptions.off'),
+        dataSlot: 'settings-ambient-background-off',
+      },
+    ],
+    [t],
+  );
+
+  const renderFrameRateOptions = React.useMemo<
+    readonly SettingsSegmentOption<'native' | 'balanced'>[]
+  >(
+    () => [
+      {
+        value: 'native',
+        label: t('appearance.renderFrameRateOptions.native'),
+        dataSlot: 'settings-render-framerate-native',
+      },
+      {
+        value: 'balanced',
+        label: t('appearance.renderFrameRateOptions.balanced'),
+        dataSlot: 'settings-render-framerate-balanced',
+      },
+    ],
+    [t],
+  );
+
+  const languageOptions = React.useMemo<readonly SettingsSelectOption[]>(
+    () => [
+      { value: 'system', label: t('appearance.languageOptions.system') },
+      { value: 'zh-CN', label: t('appearance.languageOptions.zh-CN') },
+      { value: 'en-US', label: t('appearance.languageOptions.en-US') },
+    ],
+    [t],
+  );
+
+  const handleLanguageChange = React.useCallback(
+    (nextValue: string) => {
+      if (isUiLanguagePreference(nextValue)) {
+        void setUiLanguage(nextValue as UiLanguagePreference);
+      }
+    },
+    [setUiLanguage],
+  );
+
   const boardStatusSliderPct = Math.round(
     ((boardStatusLimit - BOARD_STATUS_MIN) / (BOARD_STATUS_MAX - BOARD_STATUS_MIN)) * 100,
   );
@@ -103,13 +158,13 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
     ambientBackgroundMode === 'dynamic' &&
     (resolvedMotionMode !== 'full' || renderFrameRateMode === 'balanced');
   const ambientBackgroundDescription = ambientBackgroundPausedByPolicy
-    ? '当前受动效档位或均衡节能模式限制，背景光晕已自动收拢为静态柔光'
-    : '控制工作台背景双色光晕：随对话柔和流动、保持静态柔光，或完全关闭呈现纯色底面';
+    ? t('appearance.ambientBackgroundPausedDescription')
+    : t('appearance.ambientBackgroundDescription');
 
   return (
     <div
       data-slot="settings-appearance-section"
-      aria-label="外观与布局"
+      aria-label={t('appearance.sectionAriaLabel')}
       className="flex flex-col gap-6"
     >
       {/* Section 1：界面主题（开放式章节，零套娃外框） */}
@@ -122,9 +177,39 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
         )}
       >
         <h2 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
-          界面主题
+          {t('appearance.themeSectionTitle')}
         </h2>
         <ThemePickerGrid value={theme} onChange={setTheme} />
+      </section>
+
+      <SettingsSectionDivider />
+
+      {/* Section 1.5：语言与区域 */}
+      <section
+        data-slot="settings-language-section"
+        className="space-y-1 rounded-lg"
+      >
+        <h2 className="mb-2.5 text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
+          {t('appearance.languageSectionTitle')}
+        </h2>
+        <SettingsGroupCard dataSlot="settings-language-card">
+          <SettingsRow
+            rowId="settings-row-ui-language"
+            focused={focusRowId === 'settings-row-ui-language'}
+            dataSlot="settings-ui-language"
+            title={t('appearance.languageTitle')}
+            description={t('appearance.languageDescription')}
+          >
+            <SettingsSelect
+              dataSlot="settings-ui-language-select"
+              ariaLabel={t('appearance.languageTitle')}
+              value={uiLanguage}
+              options={languageOptions}
+              onValueChange={handleLanguageChange}
+              className="min-w-[148px]"
+            />
+          </SettingsRow>
+        </SettingsGroupCard>
       </section>
 
       <SettingsSectionDivider />
@@ -135,7 +220,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
         className="space-y-1 rounded-lg"
       >
         <h2 className="mb-2.5 text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
-          对话与布局
+          {t('appearance.chatLayoutSectionTitle')}
         </h2>
 
         <SettingsGroupCard dataSlot="settings-chat-layout-card">
@@ -155,16 +240,27 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
         )}
       >
         <h2 className="mb-2.5 text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
-          实况看板
+          {t('appearance.boardSectionTitle')}
         </h2>
         <SettingsGroupCard dataSlot="settings-appearance-layout-card">
-          <SettingsRow title="显示形态" description="在右侧面板内显示，或单独悬浮。">
+          <SettingsRow
+            title={t('appearance.boardPlacementTitle')}
+            description={t('appearance.boardPlacementDescription')}
+          >
             <SettingsSegmentedControl
-              ariaLabel="实况看板"
+              ariaLabel={t('appearance.boardPlacementAriaLabel')}
               value={boardPlacement}
               options={[
-                { value: 'embedded', label: '内部看板', dataSlot: 'settings-board-embedded' },
-                { value: 'floating', label: '悬浮看板', dataSlot: 'settings-board-floating' },
+                {
+                  value: 'embedded',
+                  label: t('appearance.boardPlacementEmbedded'),
+                  dataSlot: 'settings-board-embedded',
+                },
+                {
+                  value: 'floating',
+                  label: t('appearance.boardPlacementFloating'),
+                  dataSlot: 'settings-board-floating',
+                },
               ]}
               onChange={setBoardPlacement}
             />
@@ -179,14 +275,16 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
           >
             <div className="flex flex-wrap items-center justify-between gap-4 sm:flex-nowrap">
               <div className="flex min-w-[180px] flex-1 items-center gap-3">
-                <span className="shrink-0 text-[12.5px] text-muted-foreground">覆盖高度</span>
+                <span className="shrink-0 text-[12.5px] text-muted-foreground">
+                  {t('appearance.boardOverlayHeightLabel')}
+                </span>
                 <input
                   type="range"
                   min={20}
                   max={85}
                   step={5}
                   value={floatingOverlayHeightPct}
-                  aria-label="悬浮看板覆盖高度"
+                  aria-label={t('appearance.boardOverlayHeightAriaLabel')}
                   data-slot="settings-board-height-range"
                   onChange={(event) => setFloatingOverlayHeightPct(Number(event.target.value))}
                   style={{
@@ -202,14 +300,16 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
               <div className="hidden h-4 w-px shrink-0 bg-border sm:block" />
 
               <div className="flex min-w-[180px] flex-1 items-center gap-3">
-                <span className="shrink-0 text-[12.5px] text-muted-foreground">悬浮列宽</span>
+                <span className="shrink-0 text-[12.5px] text-muted-foreground">
+                  {t('appearance.boardFloatingWidthLabel')}
+                </span>
                 <input
                   type="range"
                   min={300}
                   max={520}
                   step={4}
                   value={floatingBoardWidthPx}
-                  aria-label="悬浮看板卡片列宽"
+                  aria-label={t('appearance.boardFloatingWidthAriaLabel')}
                   data-slot="settings-board-width-range"
                   onChange={(event) => setFloatingBoardWidthPx(Number(event.target.value))}
                   style={{
@@ -235,7 +335,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
                   }}
                   className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
                 >
-                  复位
+                  {t('appearance.boardSizingReset')}
                 </button>
               ) : null}
             </div>
@@ -249,7 +349,11 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
               onClick={() => setBoardPreviewOpen((prev) => !prev)}
               className="-ml-1.5 inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent/55 hover:text-foreground"
             >
-              <span>{boardPreviewOpen ? '收起布局预览' : '预览看板布局'}</span>
+              <span>
+                {boardPreviewOpen
+                  ? t('appearance.boardPreviewCollapse')
+                  : t('appearance.boardPreviewExpand')}
+              </span>
               <ChevronDown
                 className={cn(
                   'size-3.5 transition-transform duration-150',
@@ -270,8 +374,8 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
           </div>
 
           <SettingsRow
-            title="看板活动状态上限"
-            description="控制实况看板中同时显示的最新活动条数。"
+            title={t('appearance.boardStatusLimitTitle')}
+            description={t('appearance.boardStatusLimitDescription')}
           >
             <div className="flex min-w-0 items-center gap-3">
               <input
@@ -281,8 +385,8 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
                 step={1}
                 value={boardStatusLimit}
                 onChange={(event) => setBoardStatusLimit(event.currentTarget.valueAsNumber)}
-                aria-label="看板活动状态上限"
-                aria-valuetext={`${boardStatusLimit} 条`}
+                aria-label={t('appearance.boardStatusLimitAriaLabel')}
+                aria-valuetext={t('appearance.boardStatusLimitValue', { count: boardStatusLimit })}
                 data-slot="settings-board-status-limit"
                 className="verdor-slider w-36 min-w-0 cursor-pointer"
                 style={{
@@ -290,7 +394,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
                 }}
               />
               <span className="w-10 shrink-0 text-right font-mono text-[12px] text-foreground tabular-nums">
-                {boardStatusLimit} 条
+                {t('appearance.boardStatusLimitValue', { count: boardStatusLimit })}
               </span>
             </div>
           </SettingsRow>
@@ -302,7 +406,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
       {/* Section 4：动效与交互节奏 */}
       <section className="space-y-1">
         <h2 className="mb-2.5 text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
-          动效与交互节奏
+          {t('appearance.motionSectionTitle')}
         </h2>
 
         <SettingsGroupCard dataSlot="settings-appearance-motion-card">
@@ -310,14 +414,14 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
             rowId="settings-row-motion"
             focused={focusRowId === 'settings-row-motion'}
             dataSlot="settings-motion"
-            title="动效档位"
-            description="调节界面转场与微交互的流畅舒适度"
+            title={t('appearance.motionTitle')}
+            description={t('appearance.motionDescription')}
           >
             <SettingsSegmentedControl
               value={motionMode}
-              options={MOTION_OPTIONS}
+              options={motionOptions}
               onChange={setMotionMode}
-              ariaLabel="动效档位"
+              ariaLabel={t('appearance.motionAriaLabel')}
             />
           </SettingsRow>
 
@@ -328,14 +432,14 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
             rowId="settings-row-ambient-background"
             focused={focusRowId === 'settings-row-ambient-background'}
             dataSlot="settings-ambient-background"
-            title="背景光影"
+            title={t('appearance.ambientBackgroundTitle')}
             description={ambientBackgroundDescription}
           >
             <SettingsSegmentedControl
               value={ambientBackgroundMode}
-              options={AMBIENT_BACKGROUND_OPTIONS}
+              options={ambientBackgroundOptions}
               onChange={setAmbientBackgroundMode}
-              ariaLabel="背景光影"
+              ariaLabel={t('appearance.ambientBackgroundAriaLabel')}
             />
           </SettingsRow>
 
@@ -343,14 +447,14 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
             rowId="settings-row-render-framerate"
             focused={focusRowId === 'settings-row-render-framerate'}
             dataSlot="settings-render-framerate"
-            title="渲染流畅度"
-            description="原生高刷跟随屏幕刷新率并开启完整流式与环境光影，均衡节能则收拢帧率与动态效果以降低功耗"
+            title={t('appearance.renderFrameRateTitle')}
+            description={t('appearance.renderFrameRateDescription')}
           >
             <SettingsSegmentedControl
               value={renderFrameRateMode}
-              options={RENDER_FRAMERATE_OPTIONS}
+              options={renderFrameRateOptions}
               onChange={setRenderFrameRateMode}
-              ariaLabel="渲染流畅度"
+              ariaLabel={t('appearance.renderFrameRateAriaLabel')}
             />
           </SettingsRow>
         </SettingsGroupCard>
@@ -360,20 +464,36 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
 };
 AppearanceSection.displayName = 'AppearanceSection';
 
-const TIMELINE_OPTIONS: readonly SegmentedControlOption<TimelineDisplayMode>[] = Object.freeze([
-  { value: 'all', label: '全部显示', dataSlot: 'settings-timeline-mode-all' },
-  { value: 'collapsed', label: '完全折叠', dataSlot: 'settings-timeline-mode-collapsed' },
-  { value: 'recent', label: '只显示最近', dataSlot: 'settings-timeline-mode-recent' },
-]);
-
 /** 草稿仅在设置项内存活，子参数与示例仅在选中「只显示最近」时渐进展开。 */
 export function TimelinePreferencesRow({ focused }: { focused: boolean }) {
+  const { t } = useAppTranslation('settings');
   const mode = useUiStore((s) => s.timelineDisplayMode);
   const count = useUiStore((s) => s.timelineRecentCount);
   const setMode = useUiStore((s) => s.setTimelineDisplayMode);
   const setCount = useUiStore((s) => s.setTimelineRecentCount);
   const [draft, setDraft] = React.useState<string | null>(null);
   const [invalid, setInvalid] = React.useState(false);
+
+  const timelineOptions = React.useMemo<readonly SegmentedControlOption<TimelineDisplayMode>[]>(
+    () => [
+      {
+        value: 'all',
+        label: t('appearance.timeline.options.all'),
+        dataSlot: 'settings-timeline-mode-all',
+      },
+      {
+        value: 'collapsed',
+        label: t('appearance.timeline.options.collapsed'),
+        dataSlot: 'settings-timeline-mode-collapsed',
+      },
+      {
+        value: 'recent',
+        label: t('appearance.timeline.options.recent'),
+        dataSlot: 'settings-timeline-mode-recent',
+      },
+    ],
+    [t],
+  );
 
   function discard() {
     setDraft(null);
@@ -409,8 +529,8 @@ export function TimelinePreferencesRow({ focused }: { focused: boolean }) {
 
   const example =
     count < 18
-      ? `收起前 ${18 - count} 条，显示最近 ${count} 条`
-      : '全部显示';
+      ? t('appearance.timeline.examplePartial', { hidden: 18 - count, count })
+      : t('appearance.timeline.exampleAll');
 
   return (
     <fieldset
@@ -420,21 +540,23 @@ export function TimelinePreferencesRow({ focused }: { focused: boolean }) {
         focused && 'settings-row-focus-pulse rounded-lg',
       )}
     >
-      <legend className="sr-only">对话时间线</legend>
+      <legend className="sr-only">{t('appearance.timeline.title')}</legend>
       <div className="-mx-3 flex min-h-[68px] flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-lg px-3 py-3 tx-fast hover:bg-accent/40">
         <div className="min-w-0 flex-1 basis-44">
-          <div className="text-[14px] font-medium leading-5 text-foreground">对话时间线</div>
+          <div className="text-[14px] font-medium leading-5 text-foreground">
+            {t('appearance.timeline.title')}
+          </div>
           <p className="mt-1 text-[13px] leading-5 text-muted-foreground">
-            选择每轮回复显示多少条过程步骤，不影响回复正文。
+            {t('appearance.timeline.description')}
           </p>
         </div>
         <SegmentedControl
           role="radiogroup"
           radioName="timeline-display-mode"
-          ariaLabel="对话时间线"
+          ariaLabel={t('appearance.timeline.ariaLabel')}
           dataSlot="settings-timeline-display-mode"
           value={mode}
-          options={TIMELINE_OPTIONS}
+          options={timelineOptions}
           onChange={(next) => {
             discard();
             setMode(next);
@@ -453,7 +575,7 @@ export function TimelinePreferencesRow({ focused }: { focused: boolean }) {
                 htmlFor="timeline-recent-count-input"
                 className="block text-[13.5px] font-medium leading-5 text-foreground"
               >
-                每轮显示条数
+                {t('appearance.timeline.recentCountLabel')}
               </label>
               {invalid ? (
                 <p
@@ -461,7 +583,10 @@ export function TimelinePreferencesRow({ focused }: { focused: boolean }) {
                   role="alert"
                   className="mt-0.5 text-[12.5px] leading-5 text-destructive"
                 >
-                  请输入 {TIMELINE_RECENT_COUNT_MIN} 到 {TIMELINE_RECENT_COUNT_MAX} 之间的整数
+                  {t('appearance.timeline.recentCountError', {
+                    min: TIMELINE_RECENT_COUNT_MIN,
+                    max: TIMELINE_RECENT_COUNT_MAX,
+                  })}
                 </p>
               ) : (
                 <p
@@ -469,7 +594,11 @@ export function TimelinePreferencesRow({ focused }: { focused: boolean }) {
                   aria-live="polite"
                   className="mt-0.5 text-[12.5px] leading-5 text-muted-foreground"
                 >
-                  可输入 {TIMELINE_RECENT_COUNT_MIN}–{TIMELINE_RECENT_COUNT_MAX} 的整数 · 示例：共 18 条，{example}。
+                  {t('appearance.timeline.recentCountHint', {
+                    min: TIMELINE_RECENT_COUNT_MIN,
+                    max: TIMELINE_RECENT_COUNT_MAX,
+                    example,
+                  })}
                 </p>
               )}
             </div>
@@ -485,7 +614,7 @@ export function TimelinePreferencesRow({ focused }: { focused: boolean }) {
             >
               <button
                 type="button"
-                aria-label="减少显示条数"
+                aria-label={t('appearance.timeline.decrementAriaLabel')}
                 data-slot="settings-timeline-count-decrement"
                 disabled={count <= TIMELINE_RECENT_COUNT_MIN && draft === null}
                 onMouseDown={(event) => event.preventDefault()}
@@ -499,7 +628,7 @@ export function TimelinePreferencesRow({ focused }: { focused: boolean }) {
                   id="timeline-recent-count-input"
                   type="text"
                   inputMode="numeric"
-                  aria-label="每轮显示条数"
+                  aria-label={t('appearance.timeline.recentCountLabel')}
                   data-slot="settings-timeline-count-input"
                   className="w-8 bg-transparent text-center font-mono text-[12.5px] font-medium text-foreground tabular-nums select-text focus:outline-none"
                   value={draft ?? String(count)}
@@ -522,11 +651,13 @@ export function TimelinePreferencesRow({ focused }: { focused: boolean }) {
                     }
                   }}
                 />
-                <span className="ml-0.5 text-[11.5px] text-muted-foreground select-none">条</span>
+                <span className="ml-0.5 text-[11.5px] text-muted-foreground select-none">
+                  {t('appearance.timeline.unit')}
+                </span>
               </div>
               <button
                 type="button"
-                aria-label="增加显示条数"
+                aria-label={t('appearance.timeline.incrementAriaLabel')}
                 data-slot="settings-timeline-count-increment"
                 disabled={count >= TIMELINE_RECENT_COUNT_MAX && draft === null}
                 onMouseDown={(event) => event.preventDefault()}

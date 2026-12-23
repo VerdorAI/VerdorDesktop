@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { X } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { ModalLayerContext, ModalOcclusionTracker } from './modal-layer-context';
 
@@ -242,6 +243,7 @@ const DrawerContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Popup>,
   DrawerContentProps
 >(({ side = 'right', showCloseButton = true, onEscapeKeyDown, className, children, ...props }, ref) => {
+  const { t } = useAppTranslation('common');
   const escapeHandlerRef = React.useContext(DrawerEscapeHandlerContext);
 
   React.useEffect(() => {
@@ -275,7 +277,7 @@ const DrawerContent = React.forwardRef<
         {showCloseButton ? (
           <DialogPrimitive.Close
             className="absolute right-3 top-3 flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            aria-label="关闭抽屉"
+            aria-label={t('actions.closeDrawer')}
           >
             <X className="size-4" strokeWidth={1.75} />
           </DialogPrimitive.Close>

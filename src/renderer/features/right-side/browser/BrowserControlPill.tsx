@@ -10,6 +10,7 @@ import * as React from 'react';
 import { Hand, MousePointerClick, Play, RotateCcw, Wrench } from 'lucide-react';
 import type { BrowserTabControlAction } from '@shared/types/browser';
 import { ControlStatusPill, type ControlStatusPillAction } from '@/components/ui/ControlStatusPill';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import type { BrowserDepthVisualMode } from './BrowserDepthFrame';
 
 // ==============================
@@ -39,6 +40,7 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
   onAction,
   onCancelAnnotation,
 }) => {
+  const { t } = useAppTranslation('rightSide');
   if (mode === 'idle') return null;
 
   const isAgent = mode === 'agent_controlled';
@@ -47,16 +49,16 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
   const isAnnotating = mode === 'annotating';
 
   const statusText = isAnnotating
-    ? '元素圈选已开启 · 点击页面元素添加标注，按 Esc 退出'
+    ? t('browser.pill.annotating')
     : isAgent
       ? handedOffFromUser
-        ? '智能体正在浏览你移交的页面 · 双击页面即可接管'
-        : '智能体正在浏览此页面 · 双击页面即可接管'
+        ? t('browser.pill.agentHandedOff')
+        : t('browser.pill.agentControlled')
       : isHuman
-        ? '已由你接管 · 智能体已暂停操作'
+        ? t('browser.pill.pausedByHuman')
         : devtoolsOpened
-          ? '开发者工具已打开 · 智能体已暂停，关闭后可恢复'
-          : '开发者工具已关闭 · 点击恢复后继续交由智能体';
+          ? t('browser.pill.pausedByDevtoolsOpen')
+          : t('browser.pill.pausedByDevtoolsClosed');
 
   const leadingIcon = isAnnotating ? (
     <MousePointerClick className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
@@ -68,7 +70,7 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
   if (isAnnotating) {
     actions.push({
       id: 'exit-annotation',
-      label: '退出圈选',
+      label: t('browser.pill.exitAnnotation'),
       dataSlot: 'browser-pill-exit-annotation',
       onClick: onCancelAnnotation,
     });
@@ -76,14 +78,14 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
     actions.push(
       {
         id: 'pause',
-        label: '暂停接管',
+        label: t('browser.pill.pauseControl'),
         icon: <Hand className="size-3" strokeWidth={1.8} aria-hidden="true" />,
         dataSlot: 'browser-pill-pause',
         onClick: () => onAction('pause'),
       },
       {
         id: 'reclaim',
-        label: '收回标签',
+        label: t('browser.pill.reclaimTab'),
         icon: <RotateCcw className="size-3" strokeWidth={1.8} aria-hidden="true" />,
         dataSlot: 'browser-pill-reclaim',
         onClick: () => onAction('reclaim'),
@@ -93,7 +95,7 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
     actions.push(
       {
         id: 'resume',
-        label: '继续交由智能体',
+        label: t('browser.pill.resumeAgent'),
         icon: <Play className="size-3" strokeWidth={1.8} aria-hidden="true" />,
         variant: 'primary',
         dataSlot: 'browser-pill-resume',
@@ -101,7 +103,7 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
       },
       {
         id: 'reclaim',
-        label: '收回标签',
+        label: t('browser.pill.reclaimTab'),
         icon: <RotateCcw className="size-3" strokeWidth={1.8} aria-hidden="true" />,
         dataSlot: 'browser-pill-reclaim',
         onClick: () => onAction('reclaim'),
@@ -111,7 +113,7 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
     actions.push(
       {
         id: 'resume',
-        label: '恢复控制',
+        label: t('browser.pill.resumeControl'),
         icon: <Play className="size-3" strokeWidth={1.8} aria-hidden="true" />,
         variant: 'primary',
         disabled: devtoolsOpened,
@@ -120,7 +122,7 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
       },
       {
         id: 'reclaim',
-        label: '收回标签',
+        label: t('browser.pill.reclaimTab'),
         icon: <RotateCcw className="size-3" strokeWidth={1.8} aria-hidden="true" />,
         dataSlot: 'browser-pill-reclaim',
         onClick: () => onAction('reclaim'),

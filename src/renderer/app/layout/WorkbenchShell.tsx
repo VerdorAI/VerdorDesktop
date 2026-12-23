@@ -20,6 +20,7 @@ import { ExportLogsDialog, SettingsModal } from '@/features/settings';
 import { WorkspaceSidebarPanel } from '@/features/projects';
 import { AutomationSidebarPanel } from '@/features/automation/AutomationSidebarPanel';
 import { ActivityBar, EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { dismissTopmostEscapeLayer, isMacPlatform, registerKeybindings } from '@/lib/keybindings';
 import { detectRuntime, getVerdorClient } from '@/platform/runtime';
 import { clearLaunchEmblemSnapshot } from '@/lib/launchHandoff';
@@ -96,6 +97,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   showStatusBar = false,
   className,
 }) => {
+  const { t } = useAppTranslation('nav');
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -238,7 +240,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       {
         id: 'workbench.commandPalette',
         combo: customKeybindings['command-palette'] || 'mod+k',
-        description: '打开 / 关闭全局命令面板',
+        description: t('app.workbench.keybindingCommandPalette'),
         allowInInput: true,
         handler: () => {
           useUiStore.getState().toggleCommandPalette();
@@ -247,7 +249,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       {
         id: 'workbench.openSettings',
         combo: customKeybindings['open-settings'] || 'mod+,',
-        description: '打开设置',
+        description: t('app.workbench.keybindingOpenSettings'),
         allowInInput: true,
         handler: () => {
           useUiStore.getState().openSettingsModal();
@@ -256,15 +258,15 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       {
         id: 'workbench.toggleRightSide',
         combo: customKeybindings['toggle-right-panel'] || 'mod+.',
-        description: '展开 / 收起右侧面板',
+        description: t('app.workbench.keybindingToggleRightSide'),
         allowInInput: true,
         handler: () => {
           if (pathnameRef.current.endsWith('/projects')) {
-            useUiStore.getState().pushToast('当前画板仅支持直接对话，右侧面板请在首页对话中使用');
+            useUiStore.getState().pushToast(t('app.workbench.toastProjectsNoRightSide'));
             return;
           }
           if (!pathnameRef.current.includes('/sessions/')) {
-            useUiStore.getState().pushToast('开启对话后可使用右侧协作面板');
+            useUiStore.getState().pushToast(t('app.workbench.toastNeedSessionForRightSide'));
             return;
           }
           useUiStore.getState().toggleRight();
@@ -273,7 +275,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       {
         id: 'workbench.toggleSidebar',
         combo: customKeybindings['toggle-sidebar'] || 'mod+\\',
-        description: '展开 / 收起左侧边栏',
+        description: t('app.workbench.keybindingToggleSidebar'),
         allowInInput: true,
         handler: () => {
           if (isNarrowRef.current) {
@@ -286,7 +288,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       {
         id: 'workbench.newSession',
         combo: customKeybindings['new-session'] || 'mod+n',
-        description: '新建对话',
+        description: t('app.workbench.keybindingNewSession'),
         allowInInput: true,
         handler: (event) => {
           const ui = useUiStore.getState();
@@ -328,7 +330,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       {
         id: 'workbench.escapeStack',
         combo: 'escape',
-        description: '逐层关闭当前最顶层浮层',
+        description: t('app.workbench.keybindingEscapeStack'),
         allowInInput: true,
         preventDefault: false,
         handler: (event) => {
@@ -387,7 +389,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         },
       },
     ]);
-  }, [customKeybindings, navigate]);
+  }, [customKeybindings, navigate, t]);
 
   const isMarketRoute = location.pathname.endsWith('/market');
   const isUsageRoute = location.pathname.endsWith('/usage');
@@ -450,7 +452,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const hasMacTrafficLights = isMacElectron && !isWindowFullscreen;
   const macWorkbench = !isNarrowViewport && isMacElectron;
   const showFixedSidebarToggle = !isNarrowViewport && !holdSidebarForWelcomeIntro;
-  const sidebarToggleLabel = sidebarOpen ? '折叠侧边栏' : '展开侧边栏';
+  const sidebarToggleLabel = sidebarOpen
+    ? t('app.workbench.collapseSidebar')
+    : t('app.workbench.expandSidebar');
   const SidebarToggleIcon = sidebarOpen ? PanelLeftClose : PanelLeftOpen;
   const chatAvailWidth = Math.max(0, viewportWidth - navigationWidth - rightInset);
   const floatingBoardMetrics = React.useMemo(
@@ -754,7 +758,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       {isNarrowViewport ? (
         <Drawer open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
           <DrawerContent side="left" showCloseButton={false} className="p-0">
-            <DrawerTitle className="sr-only">幽篁导航侧边栏</DrawerTitle>
+            <DrawerTitle className="sr-only">{t('app.workbench.mobileDrawerTitle')}</DrawerTitle>
             {isProjectsRoute ? (
               <WorkspaceSidebarPanel
                 inDrawer

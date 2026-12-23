@@ -27,6 +27,8 @@ import {
   X,
 } from 'lucide-react';
 import { DockedRim, DockedRimBody, DockedRimRow } from '@/components/ui/docked-rim';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { formatNumberIntl } from '@/lib/formatIntl';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -242,8 +244,6 @@ export interface ContinuationConfirmDockProps {
 // 私有文案与格式化辅助
 // ==============================
 
-const DEFAULT_EMPTY_DRAFT_SUGGESTION = '请从上一轮停下的地方继续。';
-
 function isSendingPhase(phase: ContinuationDockPhase): boolean {
   return (
     phase === 'sending_preparing' ||
@@ -252,12 +252,12 @@ function isSendingPhase(phase: ContinuationDockPhase): boolean {
   );
 }
 
-function formatTokenCount(tokens: number): string {
+function formatTokenCount(tokens: number, locale?: string): string {
   const safe = Number.isFinite(tokens) && tokens > 0 ? Math.round(tokens) : 0;
   if (safe >= 10000) {
     return `${(safe / 1000).toFixed(1).replace(/\.0$/, '')}k`;
   }
-  return safe.toLocaleString('en-US');
+  return formatNumberIntl(safe, { locale });
 }
 
 function formatBytesShort(bytes?: number): string {
@@ -267,23 +267,30 @@ function formatBytesShort(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function buildExclusionParts(exclusions?: ContinuationDockExclusionSummary | null): string[] {
+function buildExclusionParts(
+  t: (key: string, options?: Record<string, unknown>) => string,
+  exclusions?: ContinuationDockExclusionSummary | null,
+): string[] {
   if (!exclusions) return [];
   const parts: string[] = [];
   if (exclusions.hiddenThinkingCount && exclusions.hiddenThinkingCount > 0) {
-    parts.push(`已排除 ${exclusions.hiddenThinkingCount} 段隐藏思考`);
+    parts.push(t('continuationDock.excludedThinking', { count: exclusions.hiddenThinkingCount }));
   }
   if (exclusions.rolledBackMessageCount && exclusions.rolledBackMessageCount > 0) {
-    parts.push(`已排除 ${exclusions.rolledBackMessageCount} 条已回退消息`);
+    parts.push(
+      t('continuationDock.excludedRolledBack', { count: exclusions.rolledBackMessageCount }),
+    );
   }
   if (exclusions.omittedAttachmentCount && exclusions.omittedAttachmentCount > 0) {
-    parts.push(`默认未携带 ${exclusions.omittedAttachmentCount} 个历史附件`);
+    parts.push(
+      t('continuationDock.omittedAttachments', { count: exclusions.omittedAttachmentCount }),
+    );
   }
   if (exclusions.redactedSecretCount && exclusions.redactedSecretCount > 0) {
-    parts.push(`已脱敏 ${exclusions.redactedSecretCount} 处敏感信息`);
+    parts.push(t('continuationDock.redactedSecrets', { count: exclusions.redactedSecretCount }));
   }
   if (exclusions.strippedSystemCount && exclusions.strippedSystemCount > 0) {
-    parts.push(`已过滤 ${exclusions.strippedSystemCount} 条系统指令`);
+    parts.push(t('continuationDock.strippedSystem', { count: exclusions.strippedSystemCount }));
   }
   return parts;
 }
@@ -350,6 +357,7 @@ export const ContinuationConfirmDock = React.forwardRef<
   },
   ref,
 ) {
+  const { t, locale } = useAppTranslation('composer');
   const budgetExceedsFull = Boolean(
     targetBudget && targetBudget.known && !targetBudget.fitsFullTranscript,
   );
@@ -428,7 +436,9 @@ export const ContinuationConfirmDock = React.forwardRef<
   );
 
   const hasDraftOrAttachment = Boolean(draftText.trim()) || hasNewAttachments;
-  const suggestionText = (emptyDraftSuggestion || DEFAULT_EMPTY_DRAFT_SUGGESTION).trim();
+  const suggestionText = (
+    emptyDraftSuggestion || t('continuationDock.defaultEmptyDraftSuggestion')
+  ).trim();
   const isWaitingIdle = effectivePhase === 'waiting_idle';
   const isPreparingPreview = effectivePhase === 'preparing_preview';
   const isSending = isSendingPhase(effectivePhase);
@@ -553,11 +563,11 @@ export const ContinuationConfirmDock = React.forwardRef<
       return false;
     }
     if (isWaitingIdle) {
-      setLocalDraftHint('当前回复或队列完成后即可发送');
+      setLocalDraftHint(t('continuationDock.hintWaitingIdle'));
       return false;
     }
     if (isPreparingPreview) {
-      setLocalDraftHint('正在准备切换，请稍候');
+      setLocalDraftHint(t('continuationDock.hintPreparing'));
       return false;
     }
 
@@ -565,7 +575,7 @@ export const ContinuationConfirmDock = React.forwardRef<
     if (isReviewing) {
       if (!effectiveSummaryText.trim() || !summaryFitsTargetBudget) return false;
       if (!hasDraftOrAttachment) {
-        setLocalDraftHint('请先输入新消息后再发送');
+        setLocalDraftHint(t('continuationDock.hintNeedNewMessage'));
         return false;
       }
       setLocalDraftHint(null);
@@ -579,7 +589,7 @@ export const ContinuationConfirmDock = React.forwardRef<
     // 摘要模式：开启总结开关且尚未生成摘要时，触发流式生成摘要。
     if (summarizeBeforeSend) {
       if (!isSummaryAllowed) {
-        setLocalDraftHint(summaryBlockedReason?.trim() || '尚未设置摘要模型');
+        setLocalDraftHint(summaryBlockedReason?.trim() || t('continuationDock.hintNoSummaryModel'));
         return false;
       }
       if (effectiveSummaryText.trim() && localReviewDismissed) {
@@ -593,11 +603,11 @@ export const ContinuationConfirmDock = React.forwardRef<
 
     // 直接发送模式（默认开关关闭）：直接携带全文发往目标渠道。
     if (!isFullAllowed) {
-      setLocalDraftHint('超出目标上下文上限，请开启总结');
+      setLocalDraftHint(t('continuationDock.hintOverflowNeedSummary'));
       return false;
     }
     if (!hasDraftOrAttachment) {
-      setLocalDraftHint('请先输入新消息后再发送');
+      setLocalDraftHint(t('continuationDock.hintNeedNewMessage'));
       return false;
     }
     setLocalDraftHint(null);
@@ -699,17 +709,31 @@ export const ContinuationConfirmDock = React.forwardRef<
     }
     const overflow = targetBudget?.overflowTokens ?? 0;
     if (overflow > 0) {
-      return `全部对话超出${targetChannelLabel}当前上下文上限（约超出 ${formatTokenCount(overflow)} 词元），请改用总结或新开对话。`;
+      return t('continuationDock.overflowWithTokens', {
+        target: targetChannelLabel,
+        tokens: formatTokenCount(overflow, locale),
+      });
     }
-    return `全部对话超出${targetChannelLabel}当前上下文上限，请改用总结或新开对话。`;
-  }, [fullTranscriptBlockedReason, isFullAllowed, targetBudget?.overflowTokens, targetChannelLabel]);
+    return t('continuationDock.overflowGeneric', { target: targetChannelLabel });
+  }, [
+    fullTranscriptBlockedReason,
+    isFullAllowed,
+    locale,
+    t,
+    targetBudget?.overflowTokens,
+    targetChannelLabel,
+  ]);
 
   const sendingStatusText = React.useMemo(() => {
-    if (effectivePhase === 'sending_preparing') return '正在整理对话…';
-    if (effectivePhase === 'sending_opening') return `正在连接 ${targetChannelLabel}…`;
-    if (effectivePhase === 'sending_dispatching') return `正在发送给 ${targetChannelLabel}…`;
+    if (effectivePhase === 'sending_preparing') return t('continuationDock.sendingPreparing');
+    if (effectivePhase === 'sending_opening') {
+      return t('continuationDock.sendingOpening', { target: targetChannelLabel });
+    }
+    if (effectivePhase === 'sending_dispatching') {
+      return t('continuationDock.sendingDispatching', { target: targetChannelLabel });
+    }
     return '';
-  }, [effectivePhase, targetChannelLabel]);
+  }, [effectivePhase, t, targetChannelLabel]);
 
   const generatingStatusText = React.useMemo(() => {
     if (!isGenerating) return '';
@@ -721,30 +745,41 @@ export const ContinuationConfirmDock = React.forwardRef<
         summaryProgress.totalChunks,
         Math.max(1, summaryProgress.completedChunks + 1),
       );
-      return `正在总结第 ${current}/${summaryProgress.totalChunks} 批…`;
+      return t('continuationDock.generatingChunk', {
+        current,
+        total: summaryProgress.totalChunks,
+      });
     }
-    return `正在总结第 1–${Math.max(1, includedTurnCount)} 轮…`;
-  }, [includedTurnCount, isGenerating, summaryProgress]);
+    return t('continuationDock.generatingTurns', { turns: Math.max(1, includedTurnCount) });
+  }, [includedTurnCount, isGenerating, summaryProgress, t]);
 
-  const exclusionParts = React.useMemo(() => buildExclusionParts(exclusions), [exclusions]);
+  const exclusionParts = React.useMemo(
+    () => buildExclusionParts(t, exclusions),
+    [exclusions, t],
+  );
 
   const routeTooltip = React.useMemo(() => {
     const base = `${sourceChannelLabel} · ${sourceModelLabel} → ${targetChannelLabel} · ${targetModelLabel}`;
-    return targetRecipient?.displayLabel ? `${base}（接收方：${targetRecipient.displayLabel}）` : base;
-  }, [sourceChannelLabel, sourceModelLabel, targetChannelLabel, targetModelLabel, targetRecipient?.displayLabel]);
+    return targetRecipient?.displayLabel
+      ? `${base}${t('continuationDock.routeRecipientSuffix', { recipient: targetRecipient.displayLabel })}`
+      : base;
+  }, [sourceChannelLabel, sourceModelLabel, t, targetChannelLabel, targetModelLabel, targetRecipient?.displayLabel]);
 
   const compactMetaLabel = React.useMemo(() => {
-    if (isWaitingIdle) return '等待当前回复完成后生效';
-    if (isPreparingPreview) return '正在准备…';
+    if (isWaitingIdle) return t('continuationDock.metaWaitingIdle');
+    if (isPreparingPreview) return t('continuationDock.metaPreparing');
     if (localDraftHint) return localDraftHint;
     if (submitInterceptHint) return submitInterceptHint;
-    if (!isFullAllowed && !isSummaryAllowed) return '超出上下文上限且未设置摘要模型';
-    if (!isFullAllowed) return '已自动开启总结';
+    if (!isFullAllowed && !isSummaryAllowed) return t('continuationDock.metaOverflowNoSummary');
+    if (!isFullAllowed) return t('continuationDock.metaAutoSummary');
     if (includedTurnCount > 0) {
       if (targetBudget?.known && targetBudget.estimatedFullTokens > 0) {
-        return `${includedTurnCount} 轮 · 约 ${formatTokenCount(targetBudget.estimatedFullTokens)}`;
+        return t('continuationDock.metaTurnsWithTokens', {
+          turns: includedTurnCount,
+          tokens: formatTokenCount(targetBudget.estimatedFullTokens, locale),
+        });
       }
-      return `${includedTurnCount} 轮`;
+      return t('continuationDock.metaTurnsOnly', { turns: includedTurnCount });
     }
     return null;
   }, [
@@ -754,7 +789,9 @@ export const ContinuationConfirmDock = React.forwardRef<
     isSummaryAllowed,
     isWaitingIdle,
     localDraftHint,
+    locale,
     submitInterceptHint,
+    t,
     targetBudget,
   ]);
 
@@ -788,10 +825,10 @@ export const ContinuationConfirmDock = React.forwardRef<
                 <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.8} />
                 <div className="min-w-0 space-y-0.5">
                   <p role="status" className="text-[12px] font-medium text-foreground">
-                    正在确认 {targetChannelLabel} 是否已收到消息，暂勿重复发送
+                    {t('continuationDock.reconcileHeading', { target: targetChannelLabel })}
                   </p>
                   <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                    目标可能已收到本次消息，重复发送可能产生额外消耗。
+                    {t('continuationDock.reconcileBody')}
                   </p>
                 </div>
               </div>
@@ -804,7 +841,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                     className="inline-flex h-6.5 items-center gap-1 rounded-md border border-border bg-card px-2 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
                   >
                     <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                    <span>查看目标记录</span>
+                    <span>{t('continuationDock.reconcileViewTarget')}</span>
                   </button>
                 ) : null}
                 <button
@@ -817,7 +854,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                   {abandoningReconcile ? (
                     <Loader2 className="size-3 spin-slow" aria-hidden="true" />
                   ) : null}
-                  <span>结束核对，保留原渠道</span>
+                  <span>{t('continuationDock.reconcileAbandon')}</span>
                 </button>
               </div>
             </div>
@@ -828,10 +865,14 @@ export const ContinuationConfirmDock = React.forwardRef<
             <div data-slot="continuation-summary-review" className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="text-[12px] font-medium text-foreground">确认摘要</span>
+                  <span className="text-[12px] font-medium text-foreground">
+                    {t('continuationDock.reviewHeading')}
+                  </span>
                   {estimatedSummaryTokens && estimatedSummaryTokens > 0 ? (
                     <span className="text-[11px] text-muted-foreground tabular">
-                      约 {formatTokenCount(estimatedSummaryTokens)} 词元
+                      {t('continuationDock.estimatedTokens', {
+                        tokens: formatTokenCount(estimatedSummaryTokens, locale),
+                      })}
                     </span>
                   ) : null}
                 </div>
@@ -843,7 +884,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                     className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                   >
                     <RefreshCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                    <span>重新生成</span>
+                    <span>{t('continuationDock.regenerate')}</span>
                   </button>
                   <button
                     type="button"
@@ -851,7 +892,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                     onClick={handleBackToChoose}
                     className="inline-flex h-6 items-center rounded-md px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                   >
-                    改为直发
+                    {t('continuationDock.switchToDirect')}
                   </button>
                 </div>
               </div>
@@ -859,11 +900,11 @@ export const ContinuationConfirmDock = React.forwardRef<
               <textarea
                 ref={summaryEditorRef}
                 data-slot="continuation-summary-editor"
-                aria-label="编辑接续摘要"
+                aria-label={t('continuationDock.summaryEditorAriaLabel')}
                 rows={4}
                 value={effectiveSummaryText}
                 onChange={(e) => handleSummaryChange(e.target.value)}
-                placeholder="请确认或编辑将发送给目标渠道的对话摘要…"
+                placeholder={t('continuationDock.summaryEditorPlaceholder')}
                 className="w-full resize-y rounded-lg border border-border/80 bg-background/80 px-2.5 py-2 text-[12px] leading-relaxed text-foreground outline-none select-text focus:border-primary"
               />
 
@@ -873,7 +914,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                   data-slot="continuation-summary-budget-warning"
                   className="text-[11.5px] text-destructive"
                 >
-                  摘要内容超出{targetChannelLabel}当前上下文上限，请精简编辑后再发送。
+                  {t('continuationDock.summaryBudgetWarning', { target: targetChannelLabel })}
                 </p>
               ) : null}
 
@@ -883,7 +924,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                   role="alert"
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber/35 bg-amber/10 px-2.5 py-1.5 text-[11.5px]"
                 >
-                  <span className="text-foreground">重新生成将覆盖已编辑内容，是否继续？</span>
+                  <span className="text-foreground">{t('continuationDock.regenerateConfirmText')}</span>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -891,7 +932,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                       onClick={() => setConfirmingRegenerate(false)}
                       className="rounded-md px-2 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                     >
-                      保留当前编辑
+                      {t('continuationDock.keepCurrentEdits')}
                     </button>
                     <button
                       type="button"
@@ -899,7 +940,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                       onClick={handleConfirmRegenerate}
                       className="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
                     >
-                      确认重新生成
+                      {t('continuationDock.confirmRegenerate')}
                     </button>
                   </div>
                 </div>
@@ -912,7 +953,9 @@ export const ContinuationConfirmDock = React.forwardRef<
                 >
                   <span className="flex min-w-0 items-center gap-1.5 truncate">
                     <Sparkles className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
-                    <span className="truncate">新消息为空，可填入：「{suggestionText}」</span>
+                    <span className="truncate">
+                      {t('continuationDock.emptyDraftSuggestionPrefix', { suggestion: suggestionText })}
+                    </span>
                   </span>
                   <button
                     type="button"
@@ -920,7 +963,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                     onClick={() => onApplyEmptyDraftSuggestion(suggestionText)}
                     className="shrink-0 rounded bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
                   >
-                    填入
+                    {t('continuationDock.applySuggestion')}
                   </button>
                 </div>
               ) : null}
@@ -933,22 +976,32 @@ export const ContinuationConfirmDock = React.forwardRef<
               <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                 <span className="truncate">
                   {summarizeBeforeSend
-                    ? `将交给摘要模型（${summaryRecipient?.displayLabel?.trim() || '已配置摘要模型'}）的原文${summarySameAsTarget ? '（与目标同源）' : ''}`
-                    : `将发往 ${targetChannelLabel} · ${targetModelLabel} 的历史正文`}
+                    ? t('continuationDock.previewSummaryHeader', {
+                        recipient:
+                          summaryRecipient?.displayLabel?.trim() ||
+                          t('continuationDock.previewConfiguredSummaryModel'),
+                        sameAsTargetSuffix: summarySameAsTarget
+                          ? t('continuationDock.previewSameAsTarget')
+                          : '',
+                      })
+                    : t('continuationDock.previewDirectHeader', {
+                        target: targetChannelLabel,
+                        model: targetModelLabel,
+                      })}
                 </span>
                 <button
                   type="button"
                   onClick={() => setPreviewOpen(false)}
                   className="shrink-0 cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
                 >
-                  收起
+                  {t('continuationDock.collapse')}
                 </button>
               </div>
 
               {previewLoading && previewRecords.length === 0 ? (
                 <div className="flex items-center gap-2 py-1.5 text-[11.5px] text-muted-foreground">
                   <Loader2 className="size-3.5 spin-slow text-primary" aria-hidden="true" />
-                  <span>正在加载历史正文预览…</span>
+                  <span>{t('continuationDock.loadingPreview')}</span>
                 </div>
               ) : previewRecords.length > 0 ? (
                 <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
@@ -960,14 +1013,17 @@ export const ContinuationConfirmDock = React.forwardRef<
                     >
                       <div className="mb-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground">
                         <span className="font-medium text-foreground">
-                          第 {record.turnNumber} 轮 · {record.authorLabel}
+                          {t('continuationDock.previewTurnAuthor', {
+                            turn: record.turnNumber,
+                            author: record.authorLabel,
+                          })}
                         </span>
                         {record.interrupted ? (
                           <span
                             data-slot="continuation-preview-interrupted"
                             className="rounded-sm bg-amber/15 px-1 py-0.5 text-[10px] font-medium text-amber"
                           >
-                            [本轮回答已中断]
+                            {t('continuationDock.previewInterrupted')}
                           </span>
                         ) : null}
                       </div>
@@ -985,7 +1041,9 @@ export const ContinuationConfirmDock = React.forwardRef<
                       ) : null}
                       {record.omittedAttachments && record.omittedAttachments.length > 0 ? (
                         <div className="mt-0.5 text-[10.5px] text-muted-foreground">
-                          未携带附件：{record.omittedAttachments.join('、')}
+                          {t('continuationDock.previewOmittedAttachments', {
+                            list: record.omittedAttachments.join(locale.startsWith('zh') ? '、' : ', '),
+                          })}
                         </div>
                       ) : null}
                     </div>
@@ -1002,14 +1060,14 @@ export const ContinuationConfirmDock = React.forwardRef<
                         {previewLoading ? (
                           <Loader2 className="size-3 spin-slow" aria-hidden="true" />
                         ) : null}
-                        <span>加载更多</span>
+                        <span>{t('continuationDock.loadMore')}</span>
                       </button>
                     </div>
                   ) : null}
                 </div>
               ) : (
                 <p className="text-[11.5px] text-muted-foreground">
-                  将携带截至本轮的有效对话正文，另附下方新消息。
+                  {t('continuationDock.previewFallbackBody')}
                 </p>
               )}
 
@@ -1020,7 +1078,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                 >
                   <div className="flex items-center gap-1.5 text-[11px] font-medium text-foreground">
                     <Paperclip className="size-3 text-muted-foreground" strokeWidth={1.75} />
-                    <span>历史附件（默认不携带，可按需勾选）</span>
+                    <span>{t('continuationDock.historyAttachmentsHeader')}</span>
                   </div>
                   <div className="space-y-0.5">
                     {historyAttachments.map((att) => {
@@ -1029,8 +1087,10 @@ export const ContinuationConfirmDock = React.forwardRef<
                       const reasonText = !canCheck
                         ? att.unavailableReason?.trim() ||
                           (!att.availableLocally
-                            ? '本机文件已不可用'
-                            : `${targetChannelLabel}不支持此类附件`)
+                            ? t('continuationDock.attachmentUnavailableLocally')
+                            : t('continuationDock.attachmentUnsupportedByTarget', {
+                                target: targetChannelLabel,
+                              }))
                         : null;
                       return (
                         <label
@@ -1081,7 +1141,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                   data-slot="continuation-exclusion-summary"
                   className="text-[10.5px] leading-relaxed text-muted-foreground"
                 >
-                  净化说明：{exclusionParts.join(' · ')}
+                  {t('continuationDock.exclusionPrefix', { summary: exclusionParts.join(' · ') })}
                 </div>
               ) : null}
             </div>
@@ -1102,7 +1162,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                   className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
                 >
                   <Settings className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                  <span>前往设置</span>
+                  <span>{t('continuationDock.openSettings')}</span>
                 </button>
               ) : null}
             </div>
@@ -1138,14 +1198,22 @@ export const ContinuationConfirmDock = React.forwardRef<
                   className="text-[10.5px] text-muted-foreground"
                 >
                   <summary className="cursor-pointer select-none hover:text-foreground">
-                    技术详情
+                    {t('continuationDock.technicalDetails')}
                   </summary>
                   <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10px] select-text">
-                    {technicalDetail.code ? <span>分类码：{technicalDetail.code}</span> : null}
-                    {technicalDetail.operationPrefix ? (
-                      <span>操作：{technicalDetail.operationPrefix}</span>
+                    {technicalDetail.code ? (
+                      <span>{t('continuationDock.techCode', { code: technicalDetail.code })}</span>
                     ) : null}
-                    {technicalDetail.stage ? <span>阶段：{technicalDetail.stage}</span> : null}
+                    {technicalDetail.operationPrefix ? (
+                      <span>
+                        {t('continuationDock.techOperation', {
+                          operation: technicalDetail.operationPrefix,
+                        })}
+                      </span>
+                    ) : null}
+                    {technicalDetail.stage ? (
+                      <span>{t('continuationDock.techStage', { stage: technicalDetail.stage })}</span>
+                    ) : null}
                   </div>
                 </details>
               ) : null}
@@ -1210,7 +1278,7 @@ export const ContinuationConfirmDock = React.forwardRef<
             </span>
           ) : (
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="shrink-0 text-muted-foreground">切换至</span>
+              <span className="shrink-0 text-muted-foreground">{t('continuationDock.switchTo')}</span>
               <span className="truncate font-medium text-foreground">
                 {targetChannelLabel} · {targetModelLabel}
               </span>
@@ -1246,7 +1314,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                   onClick={() => void submitFromComposer()}
                   className="inline-flex h-6 items-center rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:pointer-events-none disabled:opacity-45"
                 >
-                  发送摘要
+                  {t('continuationDock.sendSummary')}
                 </button>
               ) : summarizeBeforeSend && isSummaryAllowed && !isWaitingIdle && !isPreparingPreview ? (
                 <button
@@ -1257,7 +1325,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                   className="inline-flex h-6 items-center gap-1 rounded-md bg-primary/12 px-2 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
                 >
                   <Sparkles className="size-3" strokeWidth={1.8} aria-hidden="true" />
-                  <span>生成摘要</span>
+                  <span>{t('continuationDock.generateSummary')}</span>
                 </button>
               ) : null}
 
@@ -1266,11 +1334,11 @@ export const ContinuationConfirmDock = React.forwardRef<
                   type="button"
                   data-slot="continuation-open-settings-btn"
                   onClick={onOpenSettings}
-                  title={summaryBlockedReason?.trim() || '尚未设置摘要模型'}
+                  title={summaryBlockedReason?.trim() || t('continuationDock.hintNoSummaryModel')}
                   className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                 >
                   <Settings className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                  <span>配摘要</span>
+                  <span>{t('continuationDock.configureSummary')}</span>
                 </button>
               ) : null}
 
@@ -1282,10 +1350,10 @@ export const ContinuationConfirmDock = React.forwardRef<
                 )}
                 title={
                   !isSummaryAllowed
-                    ? summaryBlockedReason?.trim() || '尚未设置摘要模型'
+                    ? summaryBlockedReason?.trim() || t('continuationDock.hintNoSummaryModel')
                     : summarizeBeforeSend
-                      ? '已开启：发送前先总结当前对话'
-                      : '默认关闭：直接发送并切换渠道；打开后先总结再发送'
+                      ? t('continuationDock.switchTitleActive')
+                      : t('continuationDock.switchTitleInactive')
                 }
               >
                 <button
@@ -1293,7 +1361,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                   type="button"
                   role="switch"
                   aria-checked={summarizeBeforeSend}
-                  aria-label="总结后继续"
+                  aria-label={t('continuationDock.summarySwitchAriaLabel')}
                   data-slot="continuation-summary-switch"
                   disabled={
                     (!isSummaryAllowed && !summarizeBeforeSend) ||
@@ -1327,7 +1395,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                         : 'cursor-pointer text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  总结
+                  {t('continuationDock.summarySwitchLabel')}
                 </span>
               </div>
 
@@ -1337,8 +1405,8 @@ export const ContinuationConfirmDock = React.forwardRef<
                   type="button"
                   data-slot="continuation-preview-toggle"
                   aria-expanded={previewOpen}
-                  aria-label="查看将发送的历史内容"
-                  title="查看将发送的历史内容与附件"
+                  aria-label={t('continuationDock.previewToggleAriaLabel')}
+                  title={t('continuationDock.previewToggleTitle')}
                   onClick={handleTogglePreview}
                   className={cn(
                     'inline-flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer',
@@ -1358,8 +1426,8 @@ export const ContinuationConfirmDock = React.forwardRef<
               type="button"
               data-slot="continuation-cancel-btn"
               disabled={isSending}
-              aria-label="取消切换"
-              title="取消切换"
+              aria-label={t('continuationDock.cancelAriaLabel')}
+              title={t('continuationDock.cancelAriaLabel')}
               onClick={handleCancel}
               className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
             >

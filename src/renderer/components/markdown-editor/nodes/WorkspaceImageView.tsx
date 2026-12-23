@@ -8,9 +8,11 @@
 import * as React from 'react';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import { SafeMarkdownImage } from '@/components/markdown';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 export function WorkspaceImageView({ node, updateAttributes, editor, selected }: NodeViewProps) {
+  const { t } = useAppTranslation('rightSide');
   const src = typeof node.attrs.src === 'string' ? node.attrs.src : '';
   const alt = typeof node.attrs.alt === 'string' ? node.attrs.alt : '';
   const title = typeof node.attrs.title === 'string' ? node.attrs.title : '';
@@ -68,7 +70,7 @@ export function WorkspaceImageView({ node, updateAttributes, editor, selected }:
               commitAlt();
             }
           }}
-          placeholder="输入图片说明文字…"
+          placeholder={t('markdownEditor.image.altPlaceholder')}
           className="w-full max-w-sm rounded border border-primary/50 bg-background px-2 py-0.5 text-[11.5px] text-foreground outline-none select-text"
         />
       ) : (
@@ -77,7 +79,7 @@ export function WorkspaceImageView({ node, updateAttributes, editor, selected }:
           onClick={() => setEditingAlt(true)}
           className="rounded px-1 py-0.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-muted/60 hover:text-foreground"
         >
-          {alt ? alt : '点击添加图片说明'}
+          {alt ? alt : t('markdownEditor.image.addAltHint')}
         </button>
       )}
     </NodeViewWrapper>

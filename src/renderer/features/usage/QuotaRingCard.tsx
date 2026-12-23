@@ -17,6 +17,7 @@ import {
   type UsageTimeRangeKey,
 } from '@shared/types/index';
 import { AiBrandIcon } from '@/components/icons';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
   buildRateLimitNotice,
@@ -73,6 +74,7 @@ interface PrecisionQuotaRowProps {
 }
 
 const PrecisionQuotaRow: React.FC<PrecisionQuotaRowProps> = ({ win, nowMs, compact }) => {
+  const { t } = useAppTranslation('market');
   const used = Math.max(0, Math.min(100, Number.isFinite(win.usedPercent) ? win.usedPercent : 0));
   const rem = computeRemainingPercent(used);
   const expectedRem = computeWindowExpectedRemainingPercent(win, nowMs);
@@ -139,7 +141,7 @@ const PrecisionQuotaRow: React.FC<PrecisionQuotaRowProps> = ({ win, nowMs, compa
               compact ? 'text-[10px]' : 'text-[10.5px]',
             )}
           >
-            剩余
+            {t('usage.card.remaining')}
           </span>
           <span className={cn(compact ? 'text-[13px]' : 'text-[15.5px] tracking-tight')}>
             {formatRemainingPercent(used)}
@@ -155,8 +157,14 @@ const PrecisionQuotaRow: React.FC<PrecisionQuotaRowProps> = ({ win, nowMs, compa
         )}
         title={
           expectedRem !== null
-            ? `剩余 ${formatRemainingPercent(used)} · 已用 ${formatUsagePercent(used)}（竖线为按时间线性预期的剩余位置）`
-            : `剩余 ${formatRemainingPercent(used)} · 已用 ${formatUsagePercent(used)}`
+            ? t('usage.card.barTitleWithExpected', {
+                remaining: formatRemainingPercent(used),
+                used: formatUsagePercent(used),
+              })
+            : t('usage.card.barTitleSimple', {
+                remaining: formatRemainingPercent(used),
+                used: formatUsagePercent(used),
+              })
         }
       >
         <div
@@ -184,11 +192,13 @@ const PrecisionQuotaRow: React.FC<PrecisionQuotaRowProps> = ({ win, nowMs, compa
               data-slot="quota-pacing-badge"
               className={cn('shrink-0 whitespace-nowrap font-medium', statusToneText)}
             >
-              {statusText || '消耗偏快'}
+              {statusText || t('usage.card.pacingFast')}
             </span>
           ) : null
         ) : (
-          <span className="shrink-0 whitespace-nowrap">已用 {formatUsagePercent(used)}</span>
+          <span className="shrink-0 whitespace-nowrap">
+            {t('usage.card.usedPercent', { used: formatUsagePercent(used) })}
+          </span>
         )}
       </div>
     </div>
@@ -212,6 +222,7 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
   onSelect,
   onManageAuth,
 }) => {
+  const { t } = useAppTranslation('market');
   const scopeKey = accountScopeKey(snapshot.providerId, snapshot.accountId);
   const windowGroups = React.useMemo(
     () => groupQuotaWindows(snapshot.windows),
@@ -303,7 +314,7 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
           >
             <span className="inline-flex min-w-0 items-center gap-1.5">
               <KeyRound className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span className="truncate">登录状态已失效，请重新登录后查看额度</span>
+              <span className="truncate">{t('usage.card.authExpiredNotice')}</span>
             </span>
             {onManageAuth ? (
               <button
@@ -315,7 +326,7 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
                 }}
                 className="shrink-0 whitespace-nowrap rounded-sm bg-card px-2 py-0.5 text-[11px] font-medium text-foreground tx-fast hover:bg-accent cursor-pointer"
               >
-                前往登录
+                {t('usage.card.goToLogin')}
               </button>
             ) : null}
           </div>
@@ -335,7 +346,7 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
             className="mt-3 flex items-center gap-1.5 rounded-md bg-secondary/65 px-2.5 py-1.5 text-[11px] text-muted-foreground"
           >
             <Clock className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate">暂未刷新，已保留上次同步记录</span>
+            <span className="truncate">{t('usage.card.staleNotice')}</span>
           </div>
         ) : isUnavailable && snapshot.windows.length === 0 ? (
           <div
@@ -343,7 +354,7 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
             className="mt-3 flex items-center gap-1.5 rounded-md bg-secondary/65 px-2.5 py-2 text-[11px] text-muted-foreground"
           >
             <AlertCircle className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span className="leading-snug">暂时无法获取实时额度，已保留本地消耗记录</span>
+            <span className="leading-snug">{t('usage.card.unavailableNotice')}</span>
           </div>
         ) : null}
 
@@ -402,7 +413,7 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
           </div>
         ) : !isAuthExpired && !isUnavailable ? (
           <div className="mt-4 flex flex-1 items-center justify-center rounded-lg bg-secondary/45 px-3 py-5 text-center text-[12px] text-muted-foreground">
-            开始对话或点击刷新额度后将显示实时配额窗口
+            {t('usage.card.emptyWindowsHint')}
           </div>
         ) : null}
       </div>
@@ -439,12 +450,11 @@ export const CompactLocalUsageCard: React.FC<CompactLocalUsageCardProps> = ({
   showAccountBadge = false,
   onSelect,
 }) => {
+  const { t } = useAppTranslation('market');
   const scopeKey = accountScopeKey(snapshot.providerId, snapshot.accountId);
   const isPayg = snapshot.supportKind === 'pay_as_you_go';
-  const badgeText = isPayg ? '按量计费' : '本地记录';
-  const subtitle = isPayg
-    ? '该助手按量计费，无周期限额'
-    : '暂未开放实时额度，仅统计本地消耗';
+  const badgeText = isPayg ? t('usage.card.paygBadge') : t('usage.card.localBadge');
+  const subtitle = isPayg ? t('usage.card.paygSubtitle') : t('usage.card.localSubtitle');
   const totalTokens = sumUsageTokens(snapshot.rangeLocalUsage);
   const costText = formatUsageUsd(snapshot.rangeLocalUsage.costUsd);
 
@@ -502,8 +512,11 @@ export const CompactLocalUsageCard: React.FC<CompactLocalUsageCardProps> = ({
           ) : null}
         </div>
         <div className="mt-0.5 whitespace-nowrap text-[10.5px] text-muted-foreground">
-          {formatUsageRangeLabel(activeRange)} · {snapshot.rangeSessionCount} 个对话 ·{' '}
-          {snapshot.rangeTurnCount} 轮
+          {t('usage.card.compactStats', {
+            range: formatUsageRangeLabel(activeRange),
+            sessions: snapshot.rangeSessionCount,
+            turns: snapshot.rangeTurnCount,
+          })}
         </div>
       </div>
     </button>

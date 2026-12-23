@@ -45,6 +45,8 @@ import type {
 import { VerdorMarkdown } from '@/components/markdown';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
@@ -84,31 +86,35 @@ export interface MarketAddWizardProps {
 type PluginSubTab = 'scan' | 'git' | 'local';
 type AgentSubTab = 'mcp' | 'skill';
 
+function wt(key: string): string {
+  return rendererI18n.t(`market:${key}`, { lng: getActiveRendererLocale() });
+}
+
 function formatEcosystemBadge(eco: ExternalPluginEcosystemDto): string {
   if (eco === 'claude_code') return 'Claude Code';
   if (eco === 'codex') return 'Codex';
-  if (eco === 'manifestless') return '极简扩展包';
-  return '外部插件';
+  if (eco === 'manifestless') return wt('market.wizard.ecoManifestless');
+  return wt('market.wizard.ecoExternal');
 }
 
 function formatInstallStatusLabel(status: string): string {
-  if (status === 'installed_same') return '已导入';
-  if (status === 'installed_update_available') return '有新版';
-  return '未导入';
+  if (status === 'installed_same') return wt('market.wizard.statusInstalled');
+  if (status === 'installed_update_available') return wt('market.wizard.statusUpdateAvailable');
+  return wt('market.wizard.statusNotInstalled');
 }
 
 function formatCompatLabel(status: ImportCompatibilityStatusDto): string {
   switch (status) {
     case 'supported':
-      return '原生支持';
+      return wt('market.wizard.compatSupported');
     case 'degraded':
-      return '降级映射';
+      return wt('market.wizard.compatDegraded');
     case 'preserved':
-      return '元信息归档';
+      return wt('market.wizard.compatPreserved');
     case 'skipped':
-      return '暂不支持';
+      return wt('market.wizard.compatSkipped');
     default:
-      return '未知';
+      return wt('market.wizard.compatUnknown');
   }
 }
 
@@ -129,14 +135,14 @@ function formatSkillOriginSourceLabel(raw: string): string {
   switch ((raw || '').trim().toLowerCase()) {
     case 'claude':
     case 'claude_code':
-      return 'Claude 技能目录';
+      return wt('market.wizard.skillOriginClaude');
     case 'codex':
-      return 'Codex 技能目录';
+      return wt('market.wizard.skillOriginCodex');
     case 'agents':
     case 'verdor':
-      return '本机通用技能目录';
+      return wt('market.wizard.skillOriginCommon');
     default:
-      return raw || '本机技能目录';
+      return raw || wt('market.wizard.skillOriginLocal');
   }
 }
 
@@ -155,6 +161,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
   onSelect,
   onClose,
 }) => {
+  const { t } = useAppTranslation('market');
   const pushToast = useUiStore((s) => s.pushToast);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
@@ -260,7 +267,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
     ) => {
       const trimmed = loc.trim();
       if (!trimmed) {
-        setPluginInspectError('请输入本地路径、Git 仓库地址或市场清单链接');
+        setPluginInspectError(t('market.wizard.errLocationRequired'));
         return;
       }
       const gen = ++pluginInspectGenRef.current;
@@ -313,7 +320,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
         approveExecution: pluginApproveExec,
         overwriteExisting: pluginOverwrite,
       });
-      pushToast(`已导入插件「${res.plugin.displayName || res.plugin.pluginId}」`);
+      pushToast(t('market.wizard.toastPluginImported', { name: res.plugin.displayName || res.plugin.pluginId }));
       await Promise.allSettled([
         refreshPlugins(workspaceRoot),
         loadMcpServers(),
@@ -365,12 +372,14 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
     const trimmed = skillSourceUri.trim();
     if (!trimmed) {
       setSkillFormError(
-        skillSourceKind === 'git' ? '请输入包含 SKILL.md 的 Git 仓库地址' : '请输入包含 SKILL.md 的本地目录路径',
+        skillSourceKind === 'git'
+          ? t('market.wizard.errSkillGitRequired')
+          : t('market.wizard.errSkillLocalRequired'),
       );
       return;
     }
     if (skillTargetScope === 'workspace' && !workspaceRoot) {
-      setSkillFormError('当前未打开具体工作区，请先切换为「全局通用」或进入工作区后再导入');
+      setSkillFormError(t('market.wizard.errSkillWorkspaceRequired'));
       return;
     }
     setSkillFormError(null);
@@ -382,8 +391,9 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
         workspaceRoot: skillTargetScope === 'workspace' ? workspaceRoot : '',
         overwrite: skillOverwrite,
       });
-      const importedName = res.skill?.name || trimmed.split(/[\\/]/).pop() || '已导入技能';
-      pushToast(`已导入技能「${importedName}」`);
+      const importedName =
+        res.skill?.name || trimmed.split(/[\\/]/).pop() || t('market.wizard.importedSkillFallback');
+      pushToast(t('market.wizard.toastSkillImported', { name: importedName }));
       setSkillSourceUri('');
       onSelect({
         kind: 'skill',
@@ -392,7 +402,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
         path: res.installedPath || res.skill?.path || '',
       });
     } catch (err) {
-      setSkillFormError(presentError(err, '导入技能失败').message);
+      setSkillFormError(presentError(err, t('market.wizard.errSkillImportFailed')).message);
     }
   };
 
@@ -409,7 +419,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
         overwrite: true,
       });
       const importedName = res.skill?.name || candidate.name || candidate.slug;
-      pushToast(`已托管技能「${importedName}」`);
+      pushToast(t('market.wizard.toastSkillAdopted', { name: importedName }));
       onSelect({
         kind: 'skill',
         name: importedName,
@@ -417,7 +427,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
         path: res.installedPath || res.skill?.path || candidate.sourcePath,
       });
     } catch (err) {
-      setSkillFormError(presentError(err, '托管导入技能失败').message);
+      setSkillFormError(presentError(err, t('market.wizard.errSkillAdoptFailed')).message);
     } finally {
       setImportingCandidatePath(null);
     }
@@ -435,9 +445,9 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
         <div className="flex min-w-0 items-center gap-2">
           <Globe className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
           <div className="min-w-0">
-            <div className="text-[12px] font-medium text-foreground">订阅整个插件市场</div>
+            <div className="text-[12px] font-medium text-foreground">{t('market.wizard.subscribeWholeTitle')}</div>
             <div className="truncate text-[11px] text-muted-foreground">
-              接入 Git 仓库（owner/repo）、marketplace.json 或 Verdor 源
+              {t('market.wizard.subscribeWholeDesc')}
             </div>
           </div>
         </div>
@@ -449,15 +459,15 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
           onClick={() => onSelect({ kind: 'source_create' })}
           className="shrink-0"
         >
-          <span>添加市场源</span>
+          <span>{t('market.wizard.addSource')}</span>
           <ArrowRight className="size-3.5" strokeWidth={1.75} />
         </Button>
       </div>
 
       {/* 顶层双轨体系切换卡 */}
       <div className="space-y-1.5">
-        <div className="text-[11.5px] font-medium text-muted-foreground">手动导入单个能力</div>
-        <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="添加或导入能力体系">
+        <div className="text-[11.5px] font-medium text-muted-foreground">{t('market.wizard.manualImportLabel')}</div>
+        <div className="grid grid-cols-2 gap-2" role="tablist" aria-label={t('market.wizard.tracksAria')}>
           <button
             type="button"
             role="tab"
@@ -476,10 +486,10 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
           >
             <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
               <Puzzle className="size-3.5 text-primary" strokeWidth={1.75} />
-              <span>导入完整插件</span>
+              <span>{t('market.wizard.trackPluginTitle')}</span>
             </span>
             <span className="text-[11px] leading-snug text-muted-foreground">
-              整包保留 Claude / Codex 或本地插件，包含全部技能、命令与钩子
+              {t('market.wizard.trackPluginDesc')}
             </span>
           </button>
 
@@ -498,10 +508,10 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
           >
             <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
               <Sparkles className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-              <span>独立 MCP & 技能</span>
+              <span>{t('market.wizard.trackAgentTitle')}</span>
             </span>
             <span className="text-[11px] leading-snug text-muted-foreground">
-              直接接入独立 MCP 工具服务，或导入零散的 SKILL.md 技能目录
+              {t('market.wizard.trackAgentDesc')}
             </span>
           </button>
         </div>
@@ -517,7 +527,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
               <SegmentedControl
                 role="tablist"
                 tone="bordered"
-                ariaLabel="插件导入方式"
+                ariaLabel={t('market.wizard.pluginSubtabsAria')}
                 value={pluginSubTab}
                 onChange={(next) => {
                   setPluginSubTab(next);
@@ -528,9 +538,9 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                 className="gap-0.5 border-border bg-muted/50"
                 itemClassName="h-7 min-h-0 py-0"
                 options={[
-                  { value: 'scan', label: '本机扫描', dataSlot: 'market-add-plugin-tab-scan' },
-                  { value: 'git', label: 'Git 仓库', dataSlot: 'market-add-plugin-tab-git' },
-                  { value: 'local', label: '本地目录', dataSlot: 'market-add-plugin-tab-local' },
+                  { value: 'scan', label: t('market.wizard.tabScan'), dataSlot: 'market-add-plugin-tab-scan' },
+                  { value: 'git', label: t('market.wizard.tabGit'), dataSlot: 'market-add-plugin-tab-git' },
+                  { value: 'local', label: t('market.wizard.tabLocal'), dataSlot: 'market-add-plugin-tab-local' },
                 ]}
               />
 
@@ -546,7 +556,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                     className={cn('size-3.5', scanningPlugins && 'animate-spin')}
                     strokeWidth={1.75}
                   />
-                  <span>重新扫描</span>
+                  <span>{t('market.wizard.rescan')}</span>
                 </Button>
               ) : null}
             </div>
@@ -557,7 +567,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
               role="alert"
               className="rounded-lg border border-destructive/35 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
             >
-              探测失败：{presentError(pluginInspectError).message}
+              {t('market.wizard.inspectFailed', { message: presentError(pluginInspectError).message })}
             </div>
           ) : null}
 
@@ -573,7 +583,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                     setPluginInstallError(null);
                   }}
                 >
-                  ← 返回选择其他来源
+                  {t('market.wizard.backToSource')}
                 </Button>
                 <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                   {formatEcosystemBadge(pluginInspection.ecosystem)}
@@ -583,7 +593,9 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
               {isMarketplaceList ? (
                 <div className="space-y-2">
                   <div className="text-[12.5px] font-medium text-foreground">
-                    发现扩展清单「{pluginInspection.marketplaceName || pluginInspection.displayName}」，请选择要导入的子包：
+                    {t('market.wizard.marketplaceFound', {
+                      name: pluginInspection.marketplaceName || pluginInspection.displayName,
+                    })}
                   </div>
                   <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
                     {pluginInspection.marketplaceEntries.map((entry) => (
@@ -625,7 +637,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                             )
                           }
                         >
-                          预览
+                          {t('market.wizard.preview')}
                         </Button>
                       </div>
                     ))}
@@ -654,7 +666,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                         htmlFor="market-add-plugin-id"
                         className="block text-[11.5px] font-medium text-muted-foreground"
                       >
-                        安装标识（小写字母、数字与短横线）
+                        {t('market.wizard.pluginIdLabel')}
                       </label>
                       <input
                         id="market-add-plugin-id"
@@ -672,7 +684,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                       <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-foreground">
                         <span className="inline-flex items-center gap-1.5">
                           <Boxes className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-                          <span>插件内含能力（整包保留）</span>
+                          <span>{t('market.wizard.bundleComponentsTitle')}</span>
                         </span>
                         <span className="text-[11px] font-normal text-muted-foreground">
                           {formatBundleComponentsSummary(pluginInspection.bundleComponents)}
@@ -709,11 +721,11 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                   ) : (
                     <div className="space-y-1.5">
                       <div className="text-[12px] font-medium text-foreground">
-                        兼容能力明细（{pluginInspection.compatibility.length} 项）
+                        {t('market.wizard.compatListTitle', { count: pluginInspection.compatibility.length })}
                       </div>
                       {pluginInspection.compatibility.length === 0 ? (
                         <div className="rounded-lg border border-border px-3 py-2 text-[12px] text-muted-foreground">
-                          未在包内发现额外声明资产，将原样保留完整插件目录。
+                          {t('market.wizard.compatEmpty')}
                         </div>
                       ) : (
                         <div className="max-h-40 divide-y divide-border overflow-y-auto rounded-lg border border-border">
@@ -746,7 +758,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                   {pluginInspection.readmeMarkdown ? (
                     <details className="rounded-lg border border-border bg-background/60 px-3 py-2 text-[12px]">
                       <summary className="cursor-pointer font-medium text-foreground select-none">
-                        查看插件说明（README）
+                        {t('market.wizard.viewReadme')}
                       </summary>
                       <div className="mt-2 max-h-52 overflow-y-auto border-t border-border/70 pt-2 select-text text-[12.5px] leading-relaxed">
                         <VerdorMarkdown content={pluginInspection.readmeMarkdown} profile="file-reader" />
@@ -759,7 +771,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-1.5 text-[12px] font-medium text-foreground">
                         <Terminal className="size-3.5 text-primary" strokeWidth={1.75} />
-                        <span>内置 MCP 工具服务（{pluginInspection.mcpServers.length}）</span>
+                        <span>{t('market.wizard.builtinMcpTitle', { count: pluginInspection.mcpServers.length })}</span>
                       </div>
                       <div className="space-y-1.5 rounded-lg border border-border bg-muted/20 p-2.5 text-[11.5px]">
                         {pluginInspection.mcpServers.map((srv) => (
@@ -786,7 +798,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-1.5 text-[12px] font-medium text-foreground">
                         <KeyRound className="size-3.5 text-primary" strokeWidth={1.75} />
-                        <span>环境变量配置（加密隔离保存，不回显）</span>
+                        <span>{t('market.wizard.envConfigTitle')}</span>
                       </div>
                       <div className="space-y-2 rounded-lg border border-border p-3">
                         {pluginInspection.envRequirements.map((env) => (
@@ -798,10 +810,10 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                               </span>
                               <span className="text-muted-foreground">
                                 {env.isSet
-                                  ? '已有保存值（留空沿用）'
+                                  ? t('market.wizard.envAlreadySet')
                                   : env.defaultValue
-                                    ? `默认：${env.defaultValue}`
-                                    : '可选'}
+                                    ? t('market.wizard.envDefault', { value: env.defaultValue })
+                                    : t('market.wizard.envOptional')}
                               </span>
                             </div>
                             <input
@@ -809,8 +821,8 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                               value={pluginEnvDraft[env.name] ?? ''}
                               placeholder={
                                 env.isSet
-                                  ? '留空保留现有值'
-                                  : env.defaultValue || `输入 ${env.name}`
+                                  ? t('market.wizard.envPlaceholderSet')
+                                  : env.defaultValue || t('market.wizard.envPlaceholderInput', { name: env.name })
                               }
                               onChange={(e) =>
                                 setPluginEnvDraft((prev) => ({
@@ -841,10 +853,14 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                             className="size-3.5 text-[var(--verdor-amber)]"
                             strokeWidth={1.75}
                           />
-                          <span>信任并允许执行该扩展声明的本机命令或脚本</span>
+                          <span>{t('market.wizard.approveExecTitle')}</span>
                         </div>
                         <div className="text-[11.5px] text-muted-foreground">
-                          {pluginInspection.approvalSummary || '该扩展会在当前设备上启动本机命令进程'}；若暂不勾选，导入后将保持停用待审核状态。
+                          {t('market.wizard.approveExecHint', {
+                            summary:
+                              pluginInspection.approvalSummary ||
+                              t('market.wizard.approveExecFallbackSummary'),
+                          })}
                         </div>
                       </div>
                     </label>
@@ -855,13 +871,15 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                       role="alert"
                       className="rounded-lg border border-destructive/35 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
                     >
-                      导入失败：{presentError(pluginInstallError).message}
+                      {t('market.wizard.importFailed', {
+                        message: presentError(pluginInstallError).message,
+                      })}
                     </div>
                   ) : null}
 
                   <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
                     <Button type="button" variant="outline" size="sm" onClick={onClose}>
-                      取消
+                      {t('market.wizard.cancel')}
                     </Button>
                     <Button
                       type="button"
@@ -875,7 +893,11 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                       ) : (
                         <Download className="size-3.5" strokeWidth={1.75} />
                       )}
-                      <span>{installingPlugin ? '正在导入…' : '确认导入插件'}</span>
+                      <span>
+                        {installingPlugin
+                          ? t('market.wizard.importing')
+                          : t('market.wizard.confirmImportPlugin')}
+                      </span>
                     </Button>
                   </div>
                 </>
@@ -885,7 +907,9 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
             <div className="space-y-3">
               {pluginScanError ? (
                 <div className="rounded-lg border border-destructive/35 bg-destructive/8 px-3 py-2 text-[12px] text-destructive">
-                  扫描失败：{presentError(pluginScanError).message}
+                  {t('market.wizard.scanFailed', {
+                    message: presentError(pluginScanError).message,
+                  })}
                 </div>
               ) : null}
               {pluginScanWarnings.length > 0 ? (
@@ -897,12 +921,12 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
               {scanningPlugins ? (
                 <div className="flex items-center gap-2 py-8 text-[12.5px] text-muted-foreground">
                   <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
-                  <span>正在扫描本机 Claude Code 与 Codex 插件缓存…</span>
+                  <span>{t('market.wizard.scanningLocalPlugins')}</span>
                 </div>
               ) : pluginCandidates.length === 0 ? (
                 <div className="space-y-2 rounded-lg border border-border bg-muted/20 px-4 py-6 text-center text-[12px] text-muted-foreground">
-                  <p>未在本机发现已安装的 Claude Code 或 Codex 插件。</p>
-                  <p>可切换至「Git 仓库」或「本地目录」直接指定插件路径。</p>
+                  <p>{t('market.wizard.noLocalPluginsLine1')}</p>
+                  <p>{t('market.wizard.noLocalPluginsLine2')}</p>
                 </div>
               ) : (
                 <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
@@ -943,7 +967,9 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                           )
                         }
                       >
-                        {c.installStatus === 'not_installed' ? '预览导入' : '重新导入'}
+                        {c.installStatus === 'not_installed'
+                          ? t('market.wizard.previewImport')
+                          : t('market.wizard.reimport')}
                       </Button>
                     </div>
                   ))}
@@ -954,7 +980,9 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
             <div className="space-y-3">
               <div className="space-y-1.5">
                 <label htmlFor="market-add-plugin-loc" className="block font-medium text-foreground">
-                  {pluginSubTab === 'git' ? 'Git 仓库地址或市场清单链接' : '本地插件目录路径'}
+                  {pluginSubTab === 'git'
+                    ? t('market.wizard.locLabelGit')
+                    : t('market.wizard.locLabelLocal')}
                 </label>
                 <div className="relative">
                   {pluginSubTab === 'git' ? (
@@ -987,23 +1015,36 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
 
               {pluginSubTab === 'git' ? (
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="market-add-plugin-source-kind"
-                    className="block font-medium text-foreground"
-                  >
-                    地址类型
-                  </label>
-                  <select
-                    id="market-add-plugin-source-kind"
-                    value={pluginSourceKind === 'marketplace_url' ? 'marketplace_url' : 'git_repo'}
-                    onChange={(e) =>
-                      setPluginSourceKind(e.target.value as ExternalPluginSourceKindDto)
-                    }
-                    className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-[12px] text-foreground focus:border-primary focus:outline-none"
-                  >
-                    <option value="git_repo">Git 仓库地址</option>
-                    <option value="marketplace_url">插件清单链接（marketplace.json）</option>
-                  </select>
+                  <span className="block font-medium text-foreground">
+                    {t('market.wizard.sourceKindLabel')}
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'git_repo', label: t('market.wizard.sourceKindGit') },
+                        { id: 'marketplace_url', label: t('market.wizard.sourceKindManifest') },
+                      ] as const
+                    ).map((opt) => {
+                      const active =
+                        (pluginSourceKind === 'marketplace_url' ? 'marketplace_url' : 'git_repo') ===
+                        opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setPluginSourceKind(opt.id)}
+                          className={cn(
+                            'h-8 rounded-md border px-2 text-[12px] tx-fast cursor-pointer',
+                            active
+                              ? 'border-primary/50 bg-primary/10 font-medium text-primary'
+                              : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : null}
 
@@ -1012,21 +1053,21 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                   htmlFor="market-add-plugin-selector"
                   className="block font-medium text-foreground"
                 >
-                  子包名称（可选，仓库包含多个插件时填写）
+                  {t('market.wizard.selectorLabel')}
                 </label>
                 <input
                   id="market-add-plugin-selector"
                   type="text"
                   value={pluginSelector}
                   onChange={(e) => setPluginSelector(e.target.value)}
-                  placeholder="例如：github-helper"
+                  placeholder={t('market.wizard.selectorPlaceholder')}
                   className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/70 select-text focus:border-primary focus:outline-none"
                 />
               </div>
 
               <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
                 <Button type="button" variant="outline" size="sm" onClick={onClose}>
-                  取消
+                  {t('market.wizard.cancel')}
                 </Button>
                 <Button
                   type="button"
@@ -1050,7 +1091,11 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                   ) : (
                     <FolderSearch className="size-3.5" strokeWidth={1.75} />
                   )}
-                  <span>{inspectingPlugin ? '正在探测…' : '探测插件结构'}</span>
+                  <span>
+                    {inspectingPlugin
+                      ? t('market.wizard.inspecting')
+                      : t('market.wizard.inspectPlugin')}
+                  </span>
                 </Button>
               </div>
             </div>
@@ -1064,7 +1109,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
           <SegmentedControl
             role="tablist"
             tone="bordered"
-            ariaLabel="Agent 能力类型"
+            ariaLabel={t('market.wizard.agentSubtabsAria')}
             value={agentSubTab}
             onChange={setAgentSubTab}
             className="gap-0.5 border-border bg-muted/50"
@@ -1076,7 +1121,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                 label: (
                   <>
                     <Plug className="size-3 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-                    <span>接入 MCP 服务</span>
+                    <span>{t('market.wizard.agentTabMcp')}</span>
                   </>
                 ),
               },
@@ -1086,7 +1131,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                 label: (
                   <>
                     <BookOpen className="size-3 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-                    <span>导入 Agent 技能</span>
+                    <span>{t('market.wizard.agentTabSkill')}</span>
                   </>
                 ),
               },
@@ -1100,7 +1145,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                 if (input.enabled !== false) {
                   await reconnectMcpServer(saved.name).catch(() => {});
                 }
-                pushToast(`已接入 MCP 服务「${saved.name}」`);
+                pushToast(t('market.wizard.toastMcpAdded', { name: saved.name }));
                 onSelect({ kind: 'mcp', name: saved.name });
               }}
               onCancel={onClose}
@@ -1109,7 +1154,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
             <div data-slot="market-add-skill-panel" className="space-y-4">
               {/* 技能托管作用域 */}
               <div className="space-y-1.5">
-                <span className="block font-medium text-foreground">托管范围</span>
+                <span className="block font-medium text-foreground">{t('market.wizard.skillScopeLabel')}</span>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
@@ -1123,8 +1168,8 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                         : 'border-border bg-background text-muted-foreground hover:text-foreground',
                     )}
                   >
-                    <div className="text-[12px] font-medium">全局通用</div>
-                    <div className="text-[11px] text-muted-foreground">所有项目均可调用</div>
+                    <div className="text-[12px] font-medium">{t('market.wizard.scopeGlobal')}</div>
+                    <div className="text-[11px] text-muted-foreground">{t('market.wizard.scopeGlobalDesc')}</div>
                   </button>
                   <button
                     type="button"
@@ -1139,9 +1184,11 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                         : 'border-border bg-background text-muted-foreground hover:text-foreground',
                     )}
                   >
-                    <div className="text-[12px] font-medium">当前工作区</div>
+                    <div className="text-[12px] font-medium">{t('market.wizard.scopeWorkspace')}</div>
                     <div className="truncate text-[11px] text-muted-foreground">
-                      {workspaceRoot ? '仅限当前打开的项目' : '请先在工作区中使用'}
+                      {workspaceRoot
+                        ? t('market.wizard.scopeWorkspaceDesc')
+                        : t('market.wizard.scopeWorkspaceDisabled')}
                     </div>
                   </button>
                 </div>
@@ -1154,18 +1201,18 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                 className="space-y-3 rounded-lg border border-border bg-background/60 p-3"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-foreground">从外部来源导入技能</span>
+                  <span className="font-medium text-foreground">{t('market.wizard.importSkillTitle')}</span>
                   <SegmentedControl
                     role="group"
                     tone="bordered"
                     size="xs"
-                    ariaLabel="技能导入来源类型"
+                    ariaLabel={t('market.wizard.skillSourceAria')}
                     value={skillSourceKind}
                     onChange={setSkillSourceKind}
                     className="rounded-md border-border bg-muted/40 text-[11px]"
                     options={[
-                      { value: 'git', label: 'Git 仓库' },
-                      { value: 'local', label: '本地目录' },
+                      { value: 'git', label: t('market.wizard.tabGit') },
+                      { value: 'local', label: t('market.wizard.tabLocal') },
                     ]}
                   />
                 </div>
@@ -1178,7 +1225,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                   placeholder={
                     skillSourceKind === 'git'
                       ? 'https://github.com/org/my-skill.git'
-                      : '/path/to/skill-directory（含 SKILL.md）'
+                      : t('market.wizard.skillLocalPlaceholder')
                   }
                   className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/70 select-text focus:border-[var(--verdor-lapis)] focus:outline-none"
                 />
@@ -1190,7 +1237,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                     onChange={(e) => setSkillOverwrite(e.target.checked)}
                     className="size-3.5 accent-[var(--primary)]"
                   />
-                  <span>若同名技能已存在则覆盖更新</span>
+                  <span>{t('market.wizard.skillOverwrite')}</span>
                 </label>
 
                 {skillFormError ? (
@@ -1214,7 +1261,11 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                     ) : (
                       <Download className="size-3.5" strokeWidth={1.75} />
                     )}
-                    <span>{importingSkill ? '正在导入…' : '安全导入技能'}</span>
+                    <span>
+                      {importingSkill
+                        ? t('market.wizard.importing')
+                        : t('market.wizard.importSkillSubmit')}
+                    </span>
                   </Button>
                 </div>
               </form>
@@ -1222,7 +1273,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
               {/* 本机已有技能目录扫描 */}
               <div className="space-y-2 border-t border-border/80 pt-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-foreground">本机发现的可托管技能</span>
+                  <span className="font-medium text-foreground">{t('market.wizard.localSkillsTitle')}</span>
                   <Button
                     type="button"
                     variant="outline"
@@ -1234,26 +1285,28 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                       className={cn('size-3', localSkillsScanning && 'animate-spin')}
                       strokeWidth={1.75}
                     />
-                    <span>重新扫描</span>
+                    <span>{t('market.wizard.rescan')}</span>
                   </Button>
                 </div>
 
                 {localSkillsUnsupported ? (
                   <div className="rounded-lg border border-border bg-muted/25 px-3 py-2.5 text-[11.5px] text-muted-foreground">
-                    当前连接的设备服务版本暂不支持自动扫描本机技能目录，升级后即可一键探测导入。
+                    {t('market.wizard.localSkillsUnsupported')}
                   </div>
                 ) : localSkillsError ? (
                   <div className="rounded-lg border border-destructive/35 bg-destructive/8 px-3 py-2 text-[11.5px] text-destructive">
-                    扫描失败：{presentError(localSkillsError).message}
+                    {t('market.wizard.scanFailed', {
+                      message: presentError(localSkillsError).message,
+                    })}
                   </div>
                 ) : localSkillsScanning && localSkillCandidates.length === 0 ? (
                   <div className="flex items-center gap-2 py-5 text-[12px] text-muted-foreground">
                     <Loader2 className="size-3.5 animate-spin text-[var(--verdor-lapis)]" strokeWidth={1.75} />
-                    <span>正在扫描本机常用技能目录…</span>
+                    <span>{t('market.wizard.scanningLocalSkills')}</span>
                   </div>
                 ) : localSkillCandidates.length === 0 ? (
                   <div className="rounded-lg border border-border bg-muted/20 px-3 py-4 text-center text-[11.5px] text-muted-foreground">
-                    未在常见本机目录中发现待托管的技能包，可使用上方表单手动导入。
+                    {t('market.wizard.noLocalSkills')}
                   </div>
                 ) : (
                   <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
@@ -1275,7 +1328,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                               </span>
                               {cand.alreadyManaged ? (
                                 <span className="rounded-sm border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10.5px] text-primary">
-                                  已托管
+                                  {t('market.wizard.alreadyManaged')}
                                 </span>
                               ) : null}
                             </div>
@@ -1295,7 +1348,11 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                             {busy ? (
                               <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
                             ) : null}
-                            <span>{cand.alreadyManaged ? '更新托管' : '一键托管'}</span>
+                            <span>
+                              {cand.alreadyManaged
+                                ? t('market.wizard.updateManaged')
+                                : t('market.wizard.quickAdopt')}
+                            </span>
                           </Button>
                         </div>
                       );

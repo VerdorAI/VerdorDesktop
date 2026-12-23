@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { ChevronRight } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { VelvetCollapse } from './velvet-collapse';
 
@@ -167,16 +168,21 @@ export const TimelineCollapsibleGroup = React.forwardRef<
       countLabel,
       summary,
       collapsedMeta,
-      collapseLabel = '收起',
-      expandLabel = '展开',
+      collapseLabel,
+      expandLabel,
       groupId,
       children,
       className,
     },
     ref,
   ) => {
+    const { t } = useAppTranslation('common');
+    const resolvedCollapseLabel = collapseLabel ?? t('actions.collapse');
+    const resolvedExpandLabel = expandLabel ?? t('actions.expand');
     const showHeaderConnector = !collapsed || showTrailingConnector;
-    const toggleAriaLabel = collapsed ? `${expandLabel}过程步骤` : `${collapseLabel}过程步骤`;
+    const toggleAriaLabel = t('ui.timelineRail.toggleStepsAria', {
+      action: collapsed ? resolvedExpandLabel : resolvedCollapseLabel,
+    });
 
     return (
       <div
@@ -239,7 +245,7 @@ export const TimelineCollapsibleGroup = React.forwardRef<
               <span className="flex shrink-0 items-center gap-2">
                 {collapsed ? collapsedMeta : null}
                 <span className="text-[11px] text-muted-foreground/75">
-                  {collapsed ? expandLabel : collapseLabel}
+                  {collapsed ? resolvedExpandLabel : resolvedCollapseLabel}
                 </span>
               </span>
             </button>

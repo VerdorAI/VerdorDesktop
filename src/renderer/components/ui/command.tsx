@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Command as CommandPrimitive } from 'cmdk';
 import { Search } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
   Dialog,
@@ -89,27 +90,32 @@ export interface CommandDialogProps extends React.ComponentPropsWithoutRef<typeo
  * @defaultValue `title = '命令面板'`、`description = '搜索会话、文件或快捷命令'`
  */
 const CommandDialog = ({
-  title = '命令面板',
-  description = '搜索会话、文件或快捷命令',
+  title,
+  description,
   children,
   className,
   ...props
-}: CommandDialogProps) => (
-  <Dialog {...props}>
-    <DialogContent
-      showCloseButton={false}
-      className={cn('overflow-hidden p-0 shadow-xl', className)}
-    >
-      <DialogHeader className="sr-only">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
-      </DialogHeader>
-      <Command className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11.5px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]]:px-1.5 [&_[cmdk-item]]:px-2.5 [&_[cmdk-item]]:py-2">
-        {children}
-      </Command>
-    </DialogContent>
-  </Dialog>
-);
+}: CommandDialogProps) => {
+  const { t } = useAppTranslation('common');
+  const resolvedTitle = title ?? t('ui.command.title');
+  const resolvedDescription = description ?? t('ui.command.description');
+  return (
+    <Dialog {...props}>
+      <DialogContent
+        showCloseButton={false}
+        className={cn('overflow-hidden p-0 shadow-xl', className)}
+      >
+        <DialogHeader className="sr-only">
+          <DialogTitle>{resolvedTitle}</DialogTitle>
+          <DialogDescription>{resolvedDescription}</DialogDescription>
+        </DialogHeader>
+        <Command className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11.5px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]]:px-1.5 [&_[cmdk-item]]:px-2.5 [&_[cmdk-item]]:py-2">
+          {children}
+        </Command>
+      </DialogContent>
+    </Dialog>
+  );
+};
 
 // ==============================
 // 命令面板子组件集合

@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/button';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   SPRING_VELVET_DISMISS,
   SPRING_VELVET_PANEL,
@@ -67,14 +68,7 @@ const USAGE_RSIDE_WIDTH_MIN = 380;
 const USAGE_RSIDE_WIDTH_DEFAULT = 440;
 const USAGE_RSIDE_WIDTH_MAX = 520;
 
-const RANGE_OPTIONS: ReadonlyArray<{
-  readonly id: UsageTimeRangeKey;
-  readonly label: string;
-}> = [
-  { id: '7d', label: '7 天' },
-  { id: '30d', label: '30 天' },
-  { id: 'all', label: '全部' },
-];
+const RANGE_IDS: readonly UsageTimeRangeKey[] = ['7d', '30d', 'all'];
 
 function isUsageRange(raw: unknown): raw is UsageTimeRangeKey {
   return raw === '7d' || raw === '30d' || raw === 'all';
@@ -88,6 +82,7 @@ function isUsageRange(raw: unknown): raw is UsageTimeRangeKey {
  * `[Renderer]` `/nodes/$nodeId/usage` 路由挂载的「用量」独立双栏工作台画布。
  */
 export const UsageCanvas: React.FC = () => {
+  const { t } = useAppTranslation('market');
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -268,11 +263,11 @@ export const UsageCanvas: React.FC = () => {
     setNowMs(Date.now());
     if (!result) return;
     if (result.refreshedCount > 0) {
-      pushToast(`已更新 ${result.refreshedCount} 个助手的订阅额度`);
+      pushToast(t('usage.canvas.toastRefreshedAll', { count: result.refreshedCount }));
     } else if (result.skippedCooldownCount > 0) {
-      pushToast('刚刚已刷新过额度，已保留最新记录');
+      pushToast(t('usage.canvas.toastCooldownAll'));
     }
-  }, [pushToast, refreshQuota, refreshingAll]);
+  }, [pushToast, refreshQuota, refreshingAll, t]);
 
   const handleRefreshProvider = React.useCallback(
     async (providerId: string) => {
@@ -280,12 +275,12 @@ export const UsageCanvas: React.FC = () => {
       setNowMs(Date.now());
       if (!result) return;
       if (result.refreshedCount > 0) {
-        pushToast('已刷新当前助手订阅额度');
+        pushToast(t('usage.canvas.toastRefreshedOne'));
       } else if (result.skippedCooldownCount > 0) {
-        pushToast('处于冷却期内，已保留上次同步记录');
+        pushToast(t('usage.canvas.toastCooldownOne'));
       }
     },
-    [pushToast, refreshQuota],
+    [pushToast, refreshQuota, t],
   );
 
   const handleOpenSession = React.useCallback(
@@ -516,8 +511,8 @@ export const UsageCanvas: React.FC = () => {
               <button
                 type="button"
                 onClick={toggleSidebar}
-                aria-label="展开侧边栏"
-                title="展开侧边栏 (⌘\)"
+                aria-label={t('usage.canvas.expandSidebar')}
+                title={t('usage.canvas.expandSidebarTitle')}
                 className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
               >
                 <PanelLeftOpen className="size-4" strokeWidth={1.75} />
@@ -525,22 +520,22 @@ export const UsageCanvas: React.FC = () => {
             ) : null}
 
             <h1 className="shrink-0 whitespace-nowrap text-[15px] font-medium text-foreground">
-              用量
+              {t('usage.canvas.title')}
             </h1>
 
             <SegmentedControl
               role="tablist"
               tone="default"
-              ariaLabel="统计时间范围"
+              ariaLabel={t('usage.canvas.rangeTabsAria')}
               dataSlot="usage-range-tabs"
               value={activeRange}
               onChange={handleSelectRange}
               className="h-8 gap-0.5"
               itemClassName="h-6.5 min-h-0 py-0"
-              options={RANGE_OPTIONS.map((item) => ({
-                value: item.id,
-                label: item.label,
-                dataSlot: `usage-range-tab-${item.id}`,
+              options={RANGE_IDS.map((id) => ({
+                value: id,
+                label: t(`usage.canvas.ranges.${id}`),
+                dataSlot: `usage-range-tab-${id}`,
               }))}
             />
           </div>
@@ -551,8 +546,8 @@ export const UsageCanvas: React.FC = () => {
           >
             <ContextualDeviceScopePill
               compact={isMobileViewport}
-              popoverTitle="当前查看用量的设备"
-              switchToastPrefix="已切换用量目标设备至"
+              popoverTitle={t('usage.canvas.devicePopoverTitle')}
+              switchToastPrefix={t('usage.canvas.deviceSwitchToastPrefix')}
             />
 
             <Button
@@ -564,8 +559,10 @@ export const UsageCanvas: React.FC = () => {
               onClick={() => void handleRefreshAll()}
               title={
                 isSoftCooldown
-                  ? `冷却中，约 ${formatCooldownRemaining(refreshAllCooldownMs)}后可再次刷新`
-                  : '刷新已登录助手的实时订阅额度'
+                  ? t('usage.canvas.refreshCooldownTooltip', {
+                      time: formatCooldownRemaining(refreshAllCooldownMs),
+                    })
+                  : t('usage.canvas.refreshTooltip')
               }
             >
               <RefreshCw
@@ -575,10 +572,10 @@ export const UsageCanvas: React.FC = () => {
               />
               <span>
                 {refreshingAll
-                  ? '刷新中…'
+                  ? t('usage.canvas.refreshing')
                   : isSoftCooldown
-                    ? `${refreshAllCooldownLabel} 后可刷新`
-                    : '刷新额度'}
+                    ? t('usage.canvas.refreshCooldownLabel', { time: refreshAllCooldownLabel })
+                    : t('usage.canvas.refreshQuota')}
               </span>
             </Button>
             {!(selectedProviderId && !isMobileViewport) ? (
@@ -606,10 +603,10 @@ export const UsageCanvas: React.FC = () => {
                   <ArrowUpCircle className="size-5" strokeWidth={1.75} />
                 </span>
                 <h2 className="mt-3 text-[15px] font-medium text-foreground">
-                  当前节点版本暂不支持用量总览，升级节点后即可查看
+                  {t('usage.canvas.unsupportedTitle')}
                 </h2>
                 <p className="mt-1.5 max-w-[440px] text-[12.5px] leading-relaxed text-muted-foreground">
-                  当前连接的运行节点尚未开启用量与订阅额度能力。升级节点或切换至新版设备后，将自动恢复实时额度与本地消耗统计。
+                  {t('usage.canvas.unsupportedDesc')}
                 </p>
                 <div className="mt-4">
                   <Button
@@ -619,7 +616,7 @@ export const UsageCanvas: React.FC = () => {
                     data-slot="usage-check-node-btn"
                     onClick={handleManageDevices}
                   >
-                    检查节点更新
+                    {t('usage.canvas.checkNodeUpdate')}
                   </Button>
                 </div>
               </section>
@@ -634,10 +631,10 @@ export const UsageCanvas: React.FC = () => {
                   aria-hidden="true"
                 />
                 <h2 className="mt-2.5 text-[14px] font-medium text-foreground">
-                  暂时无法加载用量数据
+                  {t('usage.canvas.errorTitle')}
                 </h2>
                 <p className="mt-1 text-[12.5px] text-muted-foreground">
-                  请确认当前设备连接正常后重试。
+                  {t('usage.canvas.errorDesc')}
                 </p>
                 <Button
                   type="button"
@@ -646,7 +643,7 @@ export const UsageCanvas: React.FC = () => {
                   className="mt-4"
                   onClick={() => void loadOverview()}
                 >
-                  重试
+                  {t('usage.canvas.retry')}
                 </Button>
               </section>
             ) : (
@@ -656,7 +653,7 @@ export const UsageCanvas: React.FC = () => {
                   <div className="flex items-baseline justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-2">
                       <h2 className="shrink-0 whitespace-nowrap text-[13.5px] font-medium text-foreground">
-                        订阅剩余额度
+                        {t('usage.canvas.quotaSectionTitle')}
                       </h2>
                       {loading && !overview ? (
                         <Loader2
@@ -681,10 +678,10 @@ export const UsageCanvas: React.FC = () => {
                       className="flex flex-col items-center justify-center rounded-xl border border-border/75 bg-card px-6 py-12 text-center shadow-2xs"
                     >
                       <h3 className="text-[14px] font-medium text-foreground">
-                        暂无已登录智能体
+                        {t('usage.canvas.emptyProvidersTitle')}
                       </h3>
                       <p className="mt-1.5 max-w-[420px] text-[12.5px] text-muted-foreground">
-                        前往设置完成任意智能体登录或配置后，即可在此查看订阅额度与本地消耗统计。
+                        {t('usage.canvas.emptyProvidersDesc')}
                       </p>
                       <Button
                         type="button"
@@ -694,7 +691,7 @@ export const UsageCanvas: React.FC = () => {
                         onClick={handleManageAgents}
                       >
                         <Settings className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                        <span>前往设置</span>
+                        <span>{t('usage.canvas.goToSettings')}</span>
                       </Button>
                     </div>
                   ) : (
@@ -736,7 +733,7 @@ export const UsageCanvas: React.FC = () => {
                         <div data-slot="usage-local-payg-group" className="space-y-2 pt-0.5">
                           <div className="flex items-baseline justify-between gap-2">
                             <h3 className="text-[11.5px] font-medium text-muted-foreground">
-                              按量与本地记录
+                              {t('usage.canvas.localPaygTitle')}
                             </h3>
                             {overview && overview.unsignedProviderCount > 0 ? (
                               <button
@@ -745,7 +742,9 @@ export const UsageCanvas: React.FC = () => {
                                 onClick={handleManageAgents}
                                 className="inline-flex shrink-0 items-center whitespace-nowrap text-[11.5px] text-muted-foreground tx-fast hover:text-primary cursor-pointer"
                               >
-                                还有 {overview.unsignedProviderCount} 个助手未登录 · 前往设置
+                                {t('usage.canvas.unsignedProvidersLink', {
+                                  count: overview.unsignedProviderCount,
+                                })}
                               </button>
                             ) : null}
                           </div>
@@ -776,7 +775,9 @@ export const UsageCanvas: React.FC = () => {
                             onClick={handleManageAgents}
                             className="inline-flex items-center whitespace-nowrap text-[11.5px] text-muted-foreground tx-fast hover:text-primary cursor-pointer"
                           >
-                            还有 {overview.unsignedProviderCount} 个助手未登录 · 前往设置
+                            {t('usage.canvas.unsignedProvidersLink', {
+                              count: overview.unsignedProviderCount,
+                            })}
                           </button>
                         </div>
                       ) : null}
@@ -789,7 +790,7 @@ export const UsageCanvas: React.FC = () => {
                   <div className="flex items-baseline justify-between gap-3">
                     <div className="flex min-w-0 items-baseline gap-2.5">
                       <h2 className="shrink-0 whitespace-nowrap text-[13.5px] font-medium text-foreground">
-                        本地消耗总览
+                        {t('usage.canvas.localSectionTitle')}
                       </h2>
                       <span className="shrink-0 whitespace-nowrap text-[11.5px] text-muted-foreground">
                         {formatUsageRangeLabel(activeRange)}
@@ -870,7 +871,7 @@ export const UsageCanvas: React.FC = () => {
               <ResizeHandle
                 orientation="vertical"
                 active={draggingDetail}
-                aria-label="拖拽调整用量详情面板宽度"
+                aria-label={t('usage.canvas.resizeDetailAria')}
                 data-slot="usage-rside-resize-handle"
                 onMouseDown={handleStartResizeDetail}
                 className="absolute top-3 bottom-3 left-0 z-[var(--z-local-float)] w-[6px] justify-start pl-[1px]"

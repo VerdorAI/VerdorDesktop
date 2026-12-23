@@ -11,23 +11,47 @@ import type {
   AutomationTimeRuleDto,
   AutomationTriggerKindDto,
 } from '@shared/types/index';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+
+function at(key: string, options?: Record<string, unknown>): string {
+  return rendererI18n.t(`market:${key}`, {
+    lng: getActiveRendererLocale(),
+    ...options,
+  });
+}
 
 // ==============================
 // 触发类型与状态展示映射
 // ==============================
 
 export const TRIGGER_KIND_LABEL: Readonly<Record<AutomationTriggerKindDto, string>> = {
-  time: '定时执行',
-  manual: '手动触发',
-  git: '分支更新',
-  webhook: '外部回调',
+  get time() {
+    return at('automation.helpers.triggerLabel.time');
+  },
+  get manual() {
+    return at('automation.helpers.triggerLabel.manual');
+  },
+  get git() {
+    return at('automation.helpers.triggerLabel.git');
+  },
+  get webhook() {
+    return at('automation.helpers.triggerLabel.webhook');
+  },
 };
 
 export const TRIGGER_KIND_SHORT_LABEL: Readonly<Record<AutomationTriggerKindDto, string>> = {
-  time: '定时',
-  manual: '手动',
-  git: '分支',
-  webhook: '回调',
+  get time() {
+    return at('automation.helpers.triggerShort.time');
+  },
+  get manual() {
+    return at('automation.helpers.triggerShort.manual');
+  },
+  get git() {
+    return at('automation.helpers.triggerShort.git');
+  },
+  get webhook() {
+    return at('automation.helpers.triggerShort.webhook');
+  },
 };
 
 export type AutomationRunStatusTone = 'primary' | 'amber' | 'destructive' | 'muted' | 'lapis';
@@ -38,42 +62,50 @@ export interface RunStatusPresentation {
   readonly active: boolean;
 }
 
-/** 将自动化运行状态映射为中文文案与语义色调。 */
+/** 将自动化运行状态映射为本地化文案与语义色调。 */
 export function getRunStatusPresentation(state: AutomationRunStateDto | string): RunStatusPresentation {
   switch (state) {
     case 'claimed':
     case 'dispatching':
     case 'running':
-      return { label: '运行中', tone: 'primary', active: true };
+      return { label: at('automation.helpers.runState.running'), tone: 'primary', active: true };
     case 'retry_wait':
-      return { label: '等待重试', tone: 'amber', active: true };
+      return { label: at('automation.helpers.runState.retry_wait'), tone: 'amber', active: true };
     case 'succeeded':
-      return { label: '成功', tone: 'lapis', active: false };
+      return { label: at('automation.helpers.runState.succeeded'), tone: 'lapis', active: false };
     case 'failed':
-      return { label: '失败', tone: 'destructive', active: false };
+      return { label: at('automation.helpers.runState.failed'), tone: 'destructive', active: false };
     case 'skipped':
-      return { label: '已跳过', tone: 'muted', active: false };
+      return { label: at('automation.helpers.runState.skipped'), tone: 'muted', active: false };
     case 'missed':
-      return { label: '已错过', tone: 'amber', active: false };
+      return { label: at('automation.helpers.runState.missed'), tone: 'amber', active: false };
     case 'cancelled':
-      return { label: '已取消', tone: 'muted', active: false };
+      return { label: at('automation.helpers.runState.cancelled'), tone: 'muted', active: false };
     default:
-      return { label: '待确认', tone: 'amber', active: false };
+      return { label: at('automation.helpers.runState.unknown'), tone: 'amber', active: false };
   }
 }
 
-/** 常用 IANA 时区候选列表（结合当前设备本地时区自动补全）。 */
-export const COMMON_TIMEZONES: readonly { readonly value: string; readonly label: string }[] = [
-  { value: 'Asia/Shanghai', label: '北京 / 上海 (Asia/Shanghai)' },
-  { value: 'Asia/Tokyo', label: '东京 (Asia/Tokyo)' },
-  { value: 'Asia/Singapore', label: '新加坡 (Asia/Singapore)' },
-  { value: 'Asia/Hong_Kong', label: '香港 (Asia/Hong_Kong)' },
-  { value: 'UTC', label: '协调世界时 (UTC)' },
-  { value: 'America/Los_Angeles', label: '洛杉矶 (America/Los_Angeles)' },
-  { value: 'America/New_York', label: '纽约 (America/New_York)' },
-  { value: 'Europe/London', label: '伦敦 (Europe/London)' },
-  { value: 'Europe/Berlin', label: '柏林 (Europe/Berlin)' },
-];
+const COMMON_TIMEZONE_VALUES = [
+  'Asia/Shanghai',
+  'Asia/Tokyo',
+  'Asia/Singapore',
+  'Asia/Hong_Kong',
+  'UTC',
+  'America/Los_Angeles',
+  'America/New_York',
+  'Europe/London',
+  'Europe/Berlin',
+] as const;
+
+/** 常用 IANA 时区候选列表（结合当前设备本地时区自动补全，label 随当前界面语言动态求值）。 */
+export const COMMON_TIMEZONES: readonly { readonly value: string; readonly label: string }[] =
+  COMMON_TIMEZONE_VALUES.map((value) => ({
+    value,
+    get label() {
+      return at(`automation.helpers.timezones.${value}`);
+    },
+  }));
 
 /** 获取当前浏览器环境的 IANA 时区名称，缺失时回退为 `Asia/Shanghai`。 */
 export function resolveLocalTimezone(): string {
@@ -88,9 +120,10 @@ export function resolveLocalTimezone(): string {
 
 /** 将 Unix 毫秒时间戳格式化为可读的本地日期时间字符串。 */
 export function formatAutomationTimestamp(unixMs: number, timezone?: string): string {
-  if (!Number.isFinite(unixMs) || unixMs <= 0) return '暂无';
+  if (!Number.isFinite(unixMs) || unixMs <= 0) return at('automation.helpers.noTimestamp');
+  const locale = getActiveRendererLocale();
   try {
-    const formatter = new Intl.DateTimeFormat('zh-CN', {
+    const formatter = new Intl.DateTimeFormat(locale, {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
@@ -102,46 +135,70 @@ export function formatAutomationTimestamp(unixMs: number, timezone?: string): st
     });
     return formatter.format(new Date(unixMs));
   } catch {
-    return new Date(unixMs).toLocaleString('zh-CN', { hour12: false });
+    return new Date(unixMs).toLocaleString(locale, { hour12: false });
   }
 }
 
 /** 将毫秒耗时格式化为人类可读文本。 */
 export function formatAutomationDuration(durationMs: number): string {
-  if (!Number.isFinite(durationMs) || durationMs <= 0) return '< 1 秒';
-  if (durationMs < 1000) return `${Math.round(durationMs)} 毫秒`;
+  if (!Number.isFinite(durationMs) || durationMs <= 0) {
+    return at('automation.helpers.duration.subSecond');
+  }
+  if (durationMs < 1000) {
+    return at('automation.helpers.duration.ms', { count: Math.round(durationMs) });
+  }
   const totalSeconds = Math.round(durationMs / 1000);
-  if (totalSeconds < 60) return `${totalSeconds} 秒`;
+  if (totalSeconds < 60) {
+    return at('automation.helpers.duration.seconds', { count: totalSeconds });
+  }
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   if (minutes < 60) {
-    return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分钟`;
+    return seconds > 0
+      ? at('automation.helpers.duration.minutesSeconds', { minutes, seconds })
+      : at('automation.helpers.duration.minutes', { count: minutes });
   }
   const hours = Math.floor(minutes / 60);
   const remMin = minutes % 60;
-  return remMin > 0 ? `${hours} 小时 ${remMin} 分` : `${hours} 小时`;
+  return remMin > 0
+    ? at('automation.helpers.duration.hoursMinutes', { hours, minutes: remMin })
+    : at('automation.helpers.duration.hours', { count: hours });
 }
 
-/** 将间隔秒数转为自然中文描述。 */
+/** 将间隔秒数转为自然描述。 */
 export function formatEverySeconds(everySeconds: number): string {
-  if (!Number.isFinite(everySeconds) || everySeconds <= 0) return '未设置间隔';
-  if (everySeconds % 86400 === 0) return `每 ${everySeconds / 86400} 天`;
-  if (everySeconds % 3600 === 0) return `每 ${everySeconds / 3600} 小时`;
-  if (everySeconds % 60 === 0) return `每 ${everySeconds / 60} 分钟`;
-  return `每 ${everySeconds} 秒`;
+  if (!Number.isFinite(everySeconds) || everySeconds <= 0) {
+    return at('automation.helpers.every.unset');
+  }
+  if (everySeconds % 86400 === 0) {
+    return at('automation.helpers.every.days', { count: everySeconds / 86400 });
+  }
+  if (everySeconds % 3600 === 0) {
+    return at('automation.helpers.every.hours', { count: everySeconds / 3600 });
+  }
+  if (everySeconds % 60 === 0) {
+    return at('automation.helpers.every.minutes', { count: everySeconds / 60 });
+  }
+  return at('automation.helpers.every.seconds', { count: everySeconds });
 }
 
-/** 生成定时规则的一行中文摘要。 */
+/** 生成定时规则的一行摘要。 */
 export function summarizeTimeRule(rule?: AutomationTimeRuleDto): string {
-  if (!rule) return '未配置定时规则';
+  if (!rule) return at('automation.helpers.summary.timeRuleUnset');
   const tz = rule.timezone ? ` · ${rule.timezone}` : '';
   switch (rule.kind) {
     case 'at':
-      return `单次执行 · ${formatAutomationTimestamp(rule.atUnixMs, rule.timezone || undefined)}${tz}`;
+      return at('automation.helpers.summary.at', {
+        time: formatAutomationTimestamp(rule.atUnixMs, rule.timezone || undefined),
+        tz,
+      });
     case 'every':
       return `${formatEverySeconds(rule.everySeconds)}${tz}`;
     case 'cron':
-      return `规则「${rule.cronExpr || '未填写'}」${tz}`;
+      return at('automation.helpers.summary.cron', {
+        expr: rule.cronExpr || at('automation.helpers.summary.cronEmpty'),
+        tz,
+      });
   }
 }
 
@@ -151,14 +208,16 @@ export function summarizeScheduleTrigger(schedule: AutomationScheduleDto): strin
     case 'time':
       return summarizeTimeRule(schedule.timeRule);
     case 'manual':
-      return '仅支持手动立即运行';
+      return at('automation.helpers.summary.manual');
     case 'git': {
-      const branch = schedule.gitTrigger?.branch || '默认分支';
-      return `代码分支「${branch}」更新时触发`;
+      const branch = schedule.gitTrigger?.branch || at('automation.helpers.summary.defaultBranch');
+      return at('automation.helpers.summary.git', { branch });
     }
     case 'webhook': {
       const hint = schedule.webhookTrigger?.secretHint;
-      return hint ? `外部回调（密钥尾号 ${hint}）` : '外部回调触发';
+      return hint
+        ? at('automation.helpers.summary.webhookWithHint', { hint })
+        : at('automation.helpers.summary.webhook');
     }
   }
 }

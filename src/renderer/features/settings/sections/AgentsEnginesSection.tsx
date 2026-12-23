@@ -22,6 +22,7 @@ import type {
 import { AsyncActionButton, EmptyState } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { filterVisibleProviders } from '@/features/composer/providerCatalog';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -127,6 +128,7 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
   onOpenDetail,
   onMutated,
 }) => {
+  const { t } = useAppTranslation('settings');
   const [expandedCurated, setExpandedCurated] = React.useState(false);
 
   const visibleItems = React.useMemo(() => {
@@ -206,8 +208,8 @@ const CatalogGroupBucket: React.FC<CatalogGroupBucketProps> = ({
           >
             <span>
               {expandedCurated
-                ? `收起更多${title} (${collapsedCurated.length})`
-                : `展开更多${title} (${collapsedCurated.length})`}
+                ? t('sections.agents.collapseCurated', { title, count: collapsedCurated.length })
+                : t('sections.agents.expandCurated', { title, count: collapsedCurated.length })}
             </span>
             <ChevronDown
               className={cn(
@@ -254,6 +256,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
   focusRowId,
   onDetailActiveChange,
 }) => {
+  const { t } = useAppTranslation('settings');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
@@ -365,17 +368,20 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
       setCatalogUpdates(entries);
       const upgradableCount = entries.filter((e) => e.hasUpdate).length;
       if (upgradableCount > 0) {
-        pushToast(`发现 ${upgradableCount} 款已托管助手有新版本可升级`);
+        pushToast(t('sections.agents.updatesFoundToast', { count: upgradableCount }));
       } else {
-        pushToast('目录版本清单已更新，当前已安装的托管助手均为最新');
+        pushToast(t('sections.agents.updatesUpToDateToast'));
       }
       void refreshHarnesses(false).catch(() => {});
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '检查目录更新失败', 'error');
+      pushToast(
+        err instanceof Error ? err.message : t('sections.agents.checkUpdatesFailedToast'),
+        'error',
+      );
     } finally {
       setCheckingUpdates(false);
     }
-  }, [checkingUpdates, pushToast, refreshHarnesses]);
+  }, [checkingUpdates, pushToast, refreshHarnesses, t]);
 
   const visibleHarnesses = React.useMemo(() => filterVisibleProviders(harnesses), [harnesses]);
 
@@ -442,7 +448,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
         displayName: meta.displayName || meta.slug,
         available: Boolean(meta.enabled),
         version: '',
-        unavailableReason: meta.enabled ? '' : '已停用',
+        unavailableReason: meta.enabled ? '' : t('sections.agents.disabledReason'),
         capabilities: null,
         protocol: 'acp',
         group: 'HARNESS_GROUP_CUSTOM',
@@ -472,7 +478,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
     }
 
     return { nativeExternal, otherAssistants, customList };
-  }, [summary?.customAcpProviders, visibleHarnesses]);
+  }, [summary?.customAcpProviders, t, visibleHarnesses]);
 
   const allDisplayHarnesses = React.useMemo(
     () => [...grouped.nativeExternal, ...grouped.otherAssistants, ...grouped.customList],
@@ -539,7 +545,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
   if (activeEngine) {
     const engineIdLower = activeEngine.id.toLowerCase();
     return (
-      <div data-slot="settings-section-agents" aria-label="智能体引擎详情">
+      <div data-slot="settings-section-agents" aria-label={t('sections.agents.detailAriaLabel')}>
         <EngineDetailView
           harness={activeEngine}
           configEntry={configByProviderId.get(engineIdLower) ?? null}
@@ -578,7 +584,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
   return (
     <div
       data-slot="settings-section-agents"
-      aria-label="智能体与引擎"
+      aria-label={t('sections.agents.ariaLabel')}
       className="flex flex-col gap-6"
     >
       {/* 顶部极简生态摘要与批量动作栏（无外层套娃卡片） */}
@@ -586,18 +592,18 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
         data-slot="settings-agents-toolbar"
         className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 pb-3.5"
       >
-        <div className="flex flex-wrap items-center gap-2.5 text-[12.5px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5 text-[12.5px] text-muted-foreground">
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground">
             <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-            <span>已就绪 · {installedSummaryCount}</span>
+            <span>{t('sections.agents.readySummary', { count: installedSummaryCount })}</span>
           </span>
           {upgradableSummaryCount > 0 ? (
             <span className="rounded-md border border-amber/35 bg-amber/10 px-2 py-0.5 text-[11.5px] font-medium text-amber">
-              {upgradableSummaryCount} 个可更新
+              {t('sections.agents.upgradableBadge', { count: upgradableSummaryCount })}
             </span>
           ) : (
             <span className="text-[12px] text-muted-foreground/80">
-              优先复用本机已安装助手，支持托管安装与统一登录
+              {t('sections.agents.toolbarHint')}
             </span>
           )}
         </div>
@@ -607,22 +613,22 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
             size="sm"
             data-slot="settings-agents-check-updates"
             loading={checkingUpdates}
-            loadingText="检查中…"
+            loadingText={t('sections.agents.checkingUpdates')}
             onClick={handleCheckCatalogUpdates}
           >
             <RefreshCw className="size-3.5" strokeWidth={1.75} />
-            检查更新
+            {t('sections.agents.checkUpdates')}
           </AsyncActionButton>
           <AsyncActionButton
             variant="outline"
             size="sm"
             loading={harnessesProbing}
-            loadingText="探测中…"
+            loadingText={t('sections.agents.probing')}
             onClick={async () => {
               await refreshHarnesses(true);
             }}
           >
-            重新探测
+            {t('sections.agents.reprobe')}
           </AsyncActionButton>
           <Button
             type="button"
@@ -631,7 +637,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
             onClick={handleOpenAddCustom}
           >
             <Plus className="size-3.5" strokeWidth={1.75} />
-            添加自定义助手
+            {t('sections.agents.addCustom')}
           </Button>
         </div>
       </div>
@@ -649,14 +655,14 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="flex items-baseline gap-2">
               <h3 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
-                幽篁原生适配引擎
+                {t('sections.agents.nativeTitle')}
               </h3>
               <span className="font-mono text-[11.5px] text-muted-foreground/80 tabular">
                 · {grouped.nativeExternal.length}
               </span>
             </div>
             <p className="text-[12.5px] text-muted-foreground">
-              直连本机编码引擎，提供完整工具审批与运行态协同体验
+              {t('sections.agents.nativeDescription')}
             </p>
           </div>
           <div className="grid grid-cols-1 gap-2">
@@ -687,8 +693,8 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
         groupId="others"
         rowId="settings-row-agents-others"
         focused={focusRowId === 'settings-row-agents-others'}
-        title="其他助手"
-        description="点击任意助手进入详情设置页，管理账号与运行参数"
+        title={t('sections.agents.othersTitle')}
+        description={t('sections.agents.othersDescription')}
         items={grouped.otherAssistants}
         configByProviderId={configByProviderId}
         updatesByProviderId={updatesByProviderId}
@@ -714,7 +720,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-baseline gap-2">
             <h3 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
-              自定义外部助手
+              {t('sections.agents.customTitle')}
             </h3>
             <span className="font-mono text-[11.5px] text-muted-foreground/80 tabular">
               · {grouped.customList.length}
@@ -728,7 +734,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
             onClick={handleOpenAddCustom}
           >
             <Plus className="size-3.5" strokeWidth={1.75} />
-            添加自定义助手
+            {t('sections.agents.addCustom')}
           </Button>
         </div>
 
@@ -736,8 +742,8 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
           <EmptyState
             compact
             bordered
-            title="尚未添加自定义外部助手"
-            description="点击右上角「添加自定义助手」，填写启动命令、参数与可选环境变量即可接入。"
+            title={t('sections.agents.customEmptyTitle')}
+            description={t('sections.agents.customEmptyDescription')}
           />
         ) : (
           <div className="grid grid-cols-1 gap-2">

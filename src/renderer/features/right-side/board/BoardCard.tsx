@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { CheckCircle2, ChevronDown, GripVertical, type LucideIcon } from 'lucide-react';
 import { VelvetCollapse } from '@/components/ui/velvet-collapse';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 export const boardActionClass =
@@ -32,6 +33,7 @@ export function BoardCard({
   icon: Icon, title, aside, badge, liveTone, embedded, overlay, collapsible,
   open = true, onToggle, ariaLabel, dataSlot, children,
 }: BoardCardProps) {
+  const { t } = useAppTranslation('rightSide');
   const expanded = !collapsible || open;
   return (
     <section
@@ -55,7 +57,7 @@ export function BoardCard({
             type="button"
             data-board-toggle=""
             aria-expanded={expanded}
-            aria-label={ariaLabel ?? (open ? `收起${title}` : `展开${title}`)}
+            aria-label={ariaLabel ?? (open ? t('board.collapseCard', { title }) : t('board.expandCard', { title }))}
             aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
             onClick={onToggle}
             className="absolute inset-0 touch-none cursor-grab rounded-[inherit] focus-visible:outline-2 focus-visible:outline-primary active:cursor-grabbing"
@@ -80,6 +82,7 @@ export function BoardCard({
 
 /** 智能体、终端与状态共用的二级折叠区。首次展开前不挂载历史行及其预览组件。 */
 export function BoardCompleted({ count, children }: { count: number; children: ReactNode }) {
+  const { t } = useAppTranslation('rightSide');
   const [open, setOpen] = useState(false);
   if (!count) return null;
   return (
@@ -90,7 +93,7 @@ export function BoardCompleted({ count, children }: { count: number; children: R
         onClick={() => setOpen(!open)}
         className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-[11.5px] text-muted-foreground transition-colors duration-150 hover:bg-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
       >
-        <CheckCircle2 className="size-3.5" aria-hidden />已完成
+        <CheckCircle2 className="size-3.5" aria-hidden />{t('board.completedSection')}
         <span className="font-mono text-[11px] tabular-nums">{count}</span>
         <ChevronDown className={cn('ml-auto size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none', open && 'rotate-180')} aria-hidden />
       </button>

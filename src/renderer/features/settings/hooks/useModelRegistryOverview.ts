@@ -14,6 +14,7 @@ import type {
 } from '@shared/types/index';
 import { getVerdorClient } from '@/platform';
 import { isConfigRpcUnimplemented } from '../components/modelProviderUtils';
+import { defaultSettingsT, type SettingsTranslator } from '../searchIndex';
 
 // ==============================
 // 导出引擎模型深链定位纯辅助函数
@@ -55,32 +56,37 @@ export function parseEngineModelRowId(
   return { engineId, modelId: modelId || null };
 }
 
-/** 将 `matchSource` 协议值翻译为符合 `spec/0007` 的自然中文来源说明。 */
+/** 将 `matchSource` 协议值翻译为符合 `spec/0007` 的自然语言来源说明。 */
 export function formatModelContextMatchSource(
   matchSource?: string | null,
   cachedDisplayName?: string | null,
+  t: SettingsTranslator = defaultSettingsT,
 ): string {
+  const name = cachedDisplayName?.trim();
   switch ((matchSource ?? '').trim()) {
     case 'explicit':
-      return '手动设定';
+      return t('hooks.matchSource.explicit');
     case 'native_codex':
-      return '原生配置';
     case 'native_pi':
-      return '原生配置';
+      return t('hooks.matchSource.native');
     case 'catalog_ref':
-      return cachedDisplayName?.trim() ? `映射自 ${cachedDisplayName.trim()}` : '已映射标准模型';
+      return name
+        ? t('hooks.matchSource.catalogRefNamed', { name })
+        : t('hooks.matchSource.catalogRefDefault');
     case 'catalog_ref_cached':
-      return cachedDisplayName?.trim()
-        ? `离线快照 · ${cachedDisplayName.trim()}`
-        : '离线快照';
+      return name
+        ? t('hooks.matchSource.catalogRefCachedNamed', { name })
+        : t('hooks.matchSource.catalogRefCachedDefault');
     case 'catalog_auto':
-      return cachedDisplayName?.trim() ? `自动识别 · ${cachedDisplayName.trim()}` : '自动识别';
+      return name
+        ? t('hooks.matchSource.catalogAutoNamed', { name })
+        : t('hooks.matchSource.catalogAutoDefault');
     case 'runtime':
-      return '引擎实报';
+      return t('hooks.matchSource.runtime');
     case 'upstream':
-      return '接口返回';
+      return t('hooks.matchSource.upstream');
     default:
-      return '未识别上限';
+      return t('hooks.matchSource.unknown');
   }
 }
 

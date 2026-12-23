@@ -12,6 +12,7 @@
 
 import * as React from 'react';
 import { Search, X } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -103,7 +104,7 @@ export const PopoverSearchRow: React.FC<PopoverSearchRowProps> = ({
   onChange,
   placeholder,
   ariaLabel,
-  clearAriaLabel = '清空筛选',
+  clearAriaLabel,
   leadingSlot,
   trailingSlot,
   inputRef,
@@ -114,6 +115,8 @@ export const PopoverSearchRow: React.FC<PopoverSearchRowProps> = ({
   inputDataSlot,
   inputClassName,
 }) => {
+  const { t } = useAppTranslation('common');
+  const resolvedClearAriaLabel = clearAriaLabel ?? t('actions.clearFilter');
   const internalRef = React.useRef<HTMLInputElement | null>(null);
 
   const assignInputRef = React.useCallback(
@@ -172,7 +175,7 @@ export const PopoverSearchRow: React.FC<PopoverSearchRowProps> = ({
         <button
           type="button"
           onClick={handleClear}
-          aria-label={clearAriaLabel}
+          aria-label={resolvedClearAriaLabel}
           className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
         >
           <X className="size-3" strokeWidth={1.75} />

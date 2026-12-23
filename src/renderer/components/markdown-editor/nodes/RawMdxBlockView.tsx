@@ -9,14 +9,17 @@
 import * as React from 'react';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import { ChevronRight, Code2 } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 
 export function RawMdxBlockView({ node, updateAttributes }: NodeViewProps) {
+  const { t } = useAppTranslation('rightSide');
   const raw = typeof node.attrs.raw === 'string' ? node.attrs.raw : '';
   const [expanded, setExpanded] = React.useState(false);
+  const fallbackLabel = t('markdownEditor.rawMdx.fallbackLabel');
   const firstLine = React.useMemo(
-    () => (raw.split('\n')[0] ?? '').trim().slice(0, 72) || '原始标记块',
-    [raw],
+    () => (raw.split('\n')[0] ?? '').trim().slice(0, 72) || fallbackLabel,
+    [fallbackLabel, raw],
   );
 
   return (
@@ -33,7 +36,9 @@ export function RawMdxBlockView({ node, updateAttributes }: NodeViewProps) {
       >
         <Code2 className="size-3.5 shrink-0 opacity-75" strokeWidth={1.75} />
         <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{firstLine}</span>
-        <span className="shrink-0 text-[11px] opacity-75">原样保留</span>
+        <span className="shrink-0 text-[11px] opacity-75">
+          {t('markdownEditor.rawMdx.preservedBadge')}
+        </span>
         <ChevronRight
           className={cn('size-3 shrink-0 transition-transform duration-150 ease-out', expanded && 'rotate-90')}
           strokeWidth={1.75}

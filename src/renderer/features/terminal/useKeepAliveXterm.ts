@@ -6,6 +6,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { VERDOR_XTERM_SEARCH, VERDOR_XTERM_THEMES } from './xtermThemes';
@@ -160,9 +161,24 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
       if (!current.current.canInput || !clientId || owner !== clientId || task?.status !== 'TASK_STATUS_RUNNING'
           || (task.scope === 'TASK_SCOPE_SESSION' && !state.unlockedAgentTaskIds[taskId])) return;
       void state.writeInput(taskId, data).then((response) => {
-        if (!response.ok && !disposed) current.current.onInputError(response.message || '终端拒绝输入');
+        if (!response.ok && !disposed) {
+          current.current.onInputError(
+            response.message ||
+              rendererI18n.t('rightSide:terminal.xterm.inputRejected', {
+                lng: getActiveRendererLocale(),
+              }),
+          );
+        }
       }).catch((error: unknown) => {
-        if (!disposed) current.current.onInputError(error instanceof Error ? error.message : '写入终端失败');
+        if (!disposed) {
+          current.current.onInputError(
+            error instanceof Error
+              ? error.message
+              : rendererI18n.t('rightSide:terminal.xterm.writeFailed', {
+                  lng: getActiveRendererLocale(),
+                }),
+          );
+        }
       });
     });
     return () => {

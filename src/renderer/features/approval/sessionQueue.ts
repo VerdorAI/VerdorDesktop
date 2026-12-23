@@ -6,6 +6,7 @@ import {
   type SendSessionCommandInput,
   type TurnAttachmentInput,
 } from '@shared/types/index';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { formatAttachmentBytes, type ExternalAttachmentItem } from '../composer/ComposerAttachments';
 import { extractMentionsFromMarkup, markupToPlainPrompt } from '../composer/composerTriggers';
 import type { LocalQueueEnqueuePayload } from '../composer/useComposerSubmit';
@@ -72,7 +73,15 @@ export function turnAttachmentsToExternalFiles(
     const thumbBytes = toAttachmentBytes(att.thumbnailData);
     const rawBytes = dataBytes ?? thumbBytes;
     const byteLength = dataBytes?.byteLength ?? att.sizeBytes ?? rawBytes?.byteLength ?? 0;
-    const name = att.name || `附件 ${idx + 1}`;
+    const name =
+      att.name ||
+      String(
+        rendererI18n.t('approval.localQueue.attachmentFallback', {
+          ns: 'chat',
+          lng: getActiveRendererLocale(),
+          num: idx + 1,
+        }),
+      );
     const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toUpperCase() : undefined;
     let file: File | undefined;
     if (rawBytes && typeof File === 'function') {

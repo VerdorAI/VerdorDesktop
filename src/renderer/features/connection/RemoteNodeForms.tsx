@@ -3,6 +3,7 @@ import { AsyncActionButton } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
   REMOTE_INPUT_CLASS,
@@ -66,12 +67,13 @@ export function RemoteNodeForms({
   onSaveOnly,
   onConnectSubmit,
 }: RemoteNodeFormsProps) {
+  const { t } = useAppTranslation('nav');
   return (
     <div className="mt-4 space-y-3.5 border-t border-border pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl
           role="tablist"
-          ariaLabel="远端连接方式"
+          ariaLabel={t('connection.remote.tabGroupAria')}
           value={transport}
           onChange={onTransportChange}
           className="bg-muted"
@@ -94,20 +96,20 @@ export function RemoteNodeForms({
           }))}
         />
         <span className="text-[11.5px] text-muted-foreground">
-          凭据仅内存会话持有，不落盘模型密钥
+          {t('connection.remote.credentialsMemoryOnly')}
         </span>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1">
           <label className="text-[12px] font-medium text-muted-foreground">
-            节点名称（可选）
+            {t('connection.remote.nodeNameLabel')}
           </label>
           <input
             type="text"
             value={values.profileName}
             onChange={(e) => onFieldChange('profileName', e.target.value)}
-            placeholder="例如：Office-Linux-Build"
+            placeholder={t('connection.remote.nodeNamePlaceholder')}
             className={REMOTE_INPUT_CLASS}
           />
         </div>
@@ -115,7 +117,7 @@ export function RemoteNodeForms({
         {transport === 'connect_https' ? (
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-muted-foreground">
-              Connect HTTPS 地址
+              {t('connection.remote.httpsAddressLabel')}
             </label>
             <input
               type="url"
@@ -130,7 +132,7 @@ export function RemoteNodeForms({
         {transport === 'direct_tcp' ? (
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-muted-foreground">
-              Direct TLS 地址 (host:port)
+              {t('connection.remote.tlsAddressLabel')}
             </label>
             <input
               type="text"
@@ -145,7 +147,7 @@ export function RemoteNodeForms({
         {transport === 'ssh_tunnel' ? (
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-muted-foreground">
-              SSH 目标
+              {t('connection.remote.sshTargetLabel')}
             </label>
             <input
               type="text"
@@ -163,19 +165,19 @@ export function RemoteNodeForms({
           <div className="space-y-1 sm:col-span-2">
             <label className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
               <Lock className="size-3 text-primary" strokeWidth={1.75} />
-              服务端叶子证书 SHA-256 指纹（必填钉扎校验）
+              {t('connection.remote.certSha256Label')}
             </label>
             <input
               type="text"
               value={values.certSha256}
               onChange={(e) => onFieldChange('certSha256', e.target.value)}
-              placeholder="64 位十六进制 SHA-256 指纹（支持带冒号分隔）"
+              placeholder={t('connection.remote.certSha256Placeholder')}
               className={cn(REMOTE_INPUT_CLASS, 'font-mono text-[12px]')}
             />
           </div>
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-muted-foreground">
-              SNI ServerName（可选）
+              {t('connection.remote.sniLabel')}
             </label>
             <input
               type="text"
@@ -187,13 +189,13 @@ export function RemoteNodeForms({
           </div>
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-muted-foreground">
-              Bearer Token
+              {t('connection.remote.bearerTokenLabel')}
             </label>
             <input
               type="password"
               value={values.bearerToken}
               onChange={(e) => onFieldChange('bearerToken', e.target.value)}
-              placeholder="远端 auth.json 中的 direct.bearer_token"
+              placeholder={t('connection.remote.bearerTokenPlaceholder')}
               className={cn(REMOTE_INPUT_CLASS, 'font-mono text-[12.5px]')}
             />
           </div>
@@ -203,13 +205,13 @@ export function RemoteNodeForms({
       {transport === 'connect_https' ? (
         <div className="space-y-1">
           <label className="text-[12px] font-medium text-muted-foreground">
-            Bearer Token
+            {t('connection.remote.bearerTokenLabel')}
           </label>
           <input
             type="password"
             value={values.bearerToken}
             onChange={(e) => onFieldChange('bearerToken', e.target.value)}
-            placeholder="远端 auth.json 中的 direct.bearer_token"
+            placeholder={t('connection.remote.bearerTokenPlaceholder')}
             className={cn(REMOTE_INPUT_CLASS, 'font-mono text-[12.5px]')}
           />
         </div>
@@ -219,7 +221,7 @@ export function RemoteNodeForms({
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="space-y-1 sm:col-span-2">
             <label className="text-[12px] font-medium text-muted-foreground">
-              远端 Unix Socket 路径
+              {t('connection.remote.remoteSocketLabel')}
             </label>
             <input
               type="text"
@@ -231,7 +233,7 @@ export function RemoteNodeForms({
           </div>
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-muted-foreground">
-              SSH 端口（可选）
+              {t('connection.remote.sshPortLabel')}
             </label>
             <input
               type="text"
@@ -244,7 +246,7 @@ export function RemoteNodeForms({
           </div>
           <div className="space-y-1 sm:col-span-3">
             <label className="text-[12px] font-medium text-muted-foreground">
-              私钥路径 -i（可选）
+              {t('connection.remote.identityFileLabel')}
             </label>
             <input
               type="text"
@@ -265,18 +267,18 @@ export function RemoteNodeForms({
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={onReset}>
-          清空
+          {t('connection.remote.clear')}
         </Button>
         <AsyncActionButton variant="outline" size="sm" onClick={onSaveOnly}>
-          仅保存配置
+          {t('connection.remote.saveOnly')}
         </AsyncActionButton>
         <AsyncActionButton
           variant="default"
           size="sm"
-          loadingText="握手中…"
+          loadingText={t('connection.remote.handshaking')}
           onClick={onConnectSubmit}
         >
-          保存并连接
+          {t('connection.remote.saveAndConnect')}
         </AsyncActionButton>
       </div>
     </div>
