@@ -328,7 +328,7 @@ describe('BUG 0166 · 会话与面板切换三段式过渡编排与 1s 延迟骨
     expect(reducedHtml).not.toContain('animate-spin');
   });
 
-  it('ChatTimeline 切会话：先原地保留旧内容退场，慢加载前 1s 静默空白零转圈，满 1s 显现时间线骨架，就绪后入场', () => {
+  it('ChatTimeline 切会话：直接切走旧内容（零退场滞留），慢加载前 1s 静默空白零转圈，满 1s 显现时间线骨架，就绪后入场', () => {
     vi.useFakeTimers();
     activeRaf = installFakeBrowserRaf();
 
@@ -355,19 +355,12 @@ describe('BUG 0166 · 会话与面板切换三段式过渡编排与 1s 延迟骨
       committedTurns: [],
       view: { ...useSessionStore.getState().view, session: sessB, committedTurns: [] },
     });
-    const exitTree = timeline.rerender();
-    // 第 0 帧：进入 exiting，原地保持 A 的 FlowTimelineViewport 执行淡出，绝不闪现 Loading
-    expect(findElement(exitTree, (el) => el.props?.['data-slot'] === 'chat-timeline')?.props['data-transition-stage']).toBe('exiting');
-    const exitingViewport = findElement(exitTree, (el) => el.type === FlowTimelineViewport);
-    expect(exitingViewport?.props.resetKey).toBe('sess-a');
-    expect((exitingViewport?.props.blocks as readonly unknown[]).length).toBeGreaterThan(0);
-    expect(findElement(exitTree, (el) => el.type === SheetContentLoading)).toBeNull();
-
-    // 110ms 退场结束：卸载旧视口，进入静默空白等待面（前 999ms 零骨架屏）
-    vi.advanceTimersByTime(VIEW_SWITCH_EXIT_DURATION_MS);
-    const blankTree = timeline.rerender();
-    expect(findElement(blankTree, (el) => el.props?.['data-slot'] === 'timeline-async-blank')).not.toBeNull();
-    expect(findElement(blankTree, (el) => el.type === SheetContentLoading)).toBeNull();
+    const switchedTree = timeline.rerender();
+    // 第 0 帧：无退场动画，立即卸载旧视口直接切走并进入静默空白等待面（前 999ms 零骨架屏）
+    expect(findElement(switchedTree, (el) => el.props?.['data-slot'] === 'chat-timeline')?.props['data-transition-stage']).toBe('waiting_blank');
+    expect(findElement(switchedTree, (el) => el.type === FlowTimelineViewport)).toBeNull();
+    expect(findElement(switchedTree, (el) => el.props?.['data-slot'] === 'timeline-async-blank')).not.toBeNull();
+    expect(findElement(switchedTree, (el) => el.type === SheetContentLoading)).toBeNull();
 
     vi.advanceTimersByTime(VIEW_SWITCH_SKELETON_DELAY_MS - 1);
     expect(findElement(timeline.rerender(), (el) => el.type === SheetContentLoading)).toBeNull();

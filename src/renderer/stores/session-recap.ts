@@ -324,6 +324,28 @@ export function cancelRecapSelection(sessionId: string) {
   }
 }
 
+/**
+ * 纯只读无副作用地预读指定会话已水合的回顾初始快照（用于 `SessionRecapBar` 首帧同步渲染，
+ * 避免等到 `useEffect` 才显形而错失时间线统一有序滑入编排与首帧置底测量）。
+ */
+export function peekInitialRecapState(sessionId: string): RecapState | null {
+  const existing = visible.get(sessionId);
+  if (existing) {
+    return existing.resource.getState();
+  }
+  if (selection?.sessionId === sessionId && selection.hydrated) {
+    return {
+      recap: selection.recap ?? null,
+      status: selection.status ?? null,
+      failed: false,
+      refreshing: false,
+      refreshError: null,
+      clearing: false,
+    };
+  }
+  return null;
+}
+
 /** 同一节点上的回顾只在可见期间缓存；重新打开时以服务端为准。 */
 export function observeRecap(sessionId: string, onChange: (resource: Resource) => void) {
   let entry = visible.get(sessionId);

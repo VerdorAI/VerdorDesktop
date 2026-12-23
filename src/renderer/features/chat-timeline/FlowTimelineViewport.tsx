@@ -177,17 +177,18 @@ export function FlowTimelineViewport<T>({
   const heightIndexRef = React.useRef(heightIndex);
   heightIndexRef.current = heightIndex;
 
-  // 默认初始窗口覆盖末尾一段（浏览器端收敛至最后 16 块保证首帧流畅，随后按真实视口补齐；SSR 保持 32 块兼容）
-  const initialVirtualTailCount = isBrowserAsyncRenderRuntime() ? 16 : 32;
+  // 默认初始窗口覆盖末尾一段（浏览器端 28 块与非虚拟化首帧窗口对齐，完整覆盖桌面视口底屏避免上下半屏滑入割裂；SSR 保持 32 块兼容）
+  const initialVirtualTailCount = isBrowserAsyncRenderRuntime() ? 28 : 32;
   const [range, setRange] = React.useState<TimelineRange>(() => {
     if (!isVirtualized) return { start: 0, end: blocks.length };
     const initialCount = Math.min(blocks.length, initialVirtualTailCount);
     return { start: Math.max(0, blocks.length - initialCount), end: blocks.length };
   });
-  // 非虚拟化中等会话（<= 60 块）在浏览器端启用尾部优先渐进挂载：首帧先挂载末尾 14 块秒出底部视口，随后逐帧向上补齐。
+  // 非虚拟化中等会话（<= 60 块）在浏览器端启用尾部优先渐进挂载：首帧先挂载末尾 28 块完整覆盖整个底部视口
+  // （避免首屏可见块被切碎成文本先出、上方步骤晚帧蹦出），随后逐帧向上补齐屏外早期历史。
   const progressiveTailStart = useProgressiveTailStart(blocks.length, {
-    initialTail: 14,
-    stepBatch: 20,
+    initialTail: 28,
+    stepBatch: 24,
     resetKey,
     disabled: isVirtualized,
   });

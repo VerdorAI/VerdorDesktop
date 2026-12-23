@@ -129,9 +129,29 @@ export function dispatchSessionFrameEvent(
         Boolean(prev.activeTurn && isOptimisticTurnId(prev.activeTurn.turnId)) &&
         !ev.activeTurnId &&
         ev.turnStatus !== 'TURN_STATUS_RUNNING';
+      const syncedWatchSession = nextSession
+        ? preserveLocalOptimisticTurn
+          ? nextSession.waitingForDecision
+            ? { ...nextSession, waitingForDecision: false }
+            : nextSession
+          : ev.runtimeState &&
+              nextSession.waitingForDecision !== Boolean(ev.runtimeState.waitingForDecision)
+            ? { ...nextSession, waitingForDecision: Boolean(ev.runtimeState.waitingForDecision) }
+            : nextSession
+        : nextSession;
+      const nextRuntimeState = ev.runtimeState
+        ? preserveLocalOptimisticTurn &&
+          (ev.runtimeState.waitingForDecision || ev.runtimeState.waitingDecisionTurnId)
+          ? {
+              ...ev.runtimeState,
+              waitingForDecision: false,
+              waitingDecisionTurnId: '',
+            }
+          : ev.runtimeState
+        : prev.runtimeState;
       const nextState: SessionViewState = {
         ...prev,
-        session: nextSession,
+        session: syncedWatchSession,
         latestSeq:
           compareSeq(ev.latestSeq || '0', nextLatestSeq) > 0 ? ev.latestSeq : nextLatestSeq,
         activeTurnId: preserveLocalOptimisticTurn
@@ -148,7 +168,7 @@ export function dispatchSessionFrameEvent(
           ? { availableCommands: [...ev.availableCommands] }
           : {}),
         externalSubagents: nextExternalSubagents,
-        ...(ev.runtimeState ? { runtimeState: ev.runtimeState } : {}),
+        ...(nextRuntimeState !== undefined ? { runtimeState: nextRuntimeState } : {}),
       };
       return ev.sessionTasks && ev.sessionTasks.length > 0
         ? applySessionTasksToTimeline(nextState, ev.sessionTasks)
@@ -236,7 +256,7 @@ export function dispatchSessionFrameEvent(
         status: 'running',
         items: nextItems,
       };
-      // 新用户回合一旦落盘即形成全新时间线分支，立即作废此前挂起的 Redo 状态（BUG 0124）。
+      // 新用户回合一旦落盘即形成全新时间线分支，立即作废此前挂起的 Redo 状态（BUG 0124）并同步清除旧决策等待态。
       const nextSession = prev.session
         ? {
             ...prev.session,
@@ -244,15 +264,26 @@ export function dispatchSessionFrameEvent(
             activeTurnId: targetTurnId,
             turnStatus: 'TURN_STATUS_RUNNING' as const,
             redoCount: 0,
+            waitingForDecision: false,
             updatedUnixMs: String(ts),
           }
         : prev.session;
+      const nextRuntimeState =
+        prev.runtimeState &&
+        (prev.runtimeState.waitingForDecision || prev.runtimeState.waitingDecisionTurnId)
+          ? {
+              ...prev.runtimeState,
+              waitingForDecision: false,
+              waitingDecisionTurnId: '',
+            }
+          : prev.runtimeState;
       return withUpdatedActiveTurn(prev, committedTurns, nextActive, {
         latestSeq: nextLatestSeq,
         ...commitDeliveries(prev, ev.sourceDeliveryIds),
         activeTurnId: targetTurnId,
         turnStatus: 'TURN_STATUS_RUNNING',
         ...(nextSession !== prev.session ? { session: nextSession } : {}),
+        ...(nextRuntimeState !== prev.runtimeState ? { runtimeState: nextRuntimeState } : {}),
         lastError: null,
         lastErrorReason: null,
         lastErrorMetadata: null,
@@ -889,17 +920,31 @@ export function dispatchSessionFrameEvent(
         !isFilesOnly && prev.activeTurn && removedIds.has(prev.activeTurn.turnId)
           ? null
           : prev.activeTurn;
+      const waitingTurnWasRolledBack =
+        !isFilesOnly &&
+        Boolean(prev.runtimeState?.waitingDecisionTurnId) &&
+        removedIds.has(prev.runtimeState!.waitingDecisionTurnId);
+      const nextRuntimeState =
+        waitingTurnWasRolledBack && prev.runtimeState
+          ? {
+              ...prev.runtimeState,
+              waitingForDecision: false,
+              waitingDecisionTurnId: '',
+            }
+          : prev.runtimeState;
       const nextSession = prev.session
         ? {
             ...prev.session,
             latestSeq: nextLatestSeq,
             undoCount: ev?.undoCount ?? prev.session.undoCount,
             redoCount: ev?.redoCount ?? prev.session.redoCount,
+            ...(waitingTurnWasRolledBack ? { waitingForDecision: false } : {}),
           }
         : null;
       return withUpdatedActiveTurn(prev, nextCommitted, nextActive, {
         latestSeq: nextLatestSeq,
         session: nextSession,
+        ...(nextRuntimeState !== prev.runtimeState ? { runtimeState: nextRuntimeState } : {}),
         lastError: null,
         lastErrorReason: null,
         lastErrorMetadata: null,

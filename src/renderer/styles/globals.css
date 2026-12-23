@@ -517,13 +517,6 @@ html:not(.dark) .ask-question-glass {
   backdrop-filter: blur(26px) saturate(165%);
 }
 
-/* 多层优先级顶沿托盘叠栈中，位于上方的低优先级卡匣层微沉背景，突出「越靠下优先级越高」的物理景深 */
-.docked-rim-stacked-upper {
-  background-color: color-mix(in srgb, var(--muted) 78%, var(--background));
-  border-color: color-mix(in srgb, var(--border) 68%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--foreground) 5%, transparent);
-}
-
 /* 输入舱顶沿托盘连续 Sheet 展开/收起区（纯 CSS Grid 0fr ↔ 1fr，底沿锚定、零断层、零弹跳） */
 .verdor-sheet-section {
   display: grid;

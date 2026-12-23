@@ -17,7 +17,7 @@ import type { TimelineTurn } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
 import { FlowTimelineBlockView } from './FlowTimelineBlockView';
 import { parseContextDeltaPrefix, type ParsedContextDeltaPrefix } from './MessageTurnParts';
-import { flattenTurnToBlocks } from './timelineBlocks';
+import { flattenTurnToBlocks, type TimelineRenderBlock } from './timelineBlocks';
 import { useTimelineExpandAnchor, useTimelinePosition, useTurnDisplay } from './timelineDisplay';
 import { useTimelineMotionBudget } from './useTimelineMotionBudget';
 
@@ -47,6 +47,8 @@ export interface MessageTurnProps {
   onSubmitQuestionReply?: (replyPrompt: string, toolCallId: string) => Promise<void> | void;
   /** 标识是否源于历史快照回放或虚拟列表重挂载，用于抑制入场动画重复触发。 */
   isHydrated?: boolean;
+  /** 切换会话时初始快照已存在的活跃轮次条目 ID 集合；命中块视为已水合，统一参与外层有序滑入而非独立延迟播动画。 */
+  hydratedItemIds?: ReadonlySet<string>;
   /** 会话级共享已动画步骤 ID 集合。 */
   animatedStepIds?: Set<string>;
   /** 当前会话所在节点/引擎的能力位图。 */
@@ -89,6 +91,7 @@ export const MessageTurn = React.memo(function MessageTurn({
   isActiveTurn = false,
   isLatestTurn = false,
   isHydrated = false,
+  hydratedItemIds,
   animatedStepIds,
   blockedQuestionToolIds,
   hasSubsequentAskReply = false,
@@ -197,7 +200,7 @@ export const MessageTurn = React.memo(function MessageTurn({
           block={block}
           isActiveTurn={isActiveTurn}
           isStreamingTail={isActiveTurn && index === blocks.length - 1}
-          isHydrated={isHydrated}
+          isHydrated={isHydrated || isBlockHydratedFromSnapshot(block, hydratedItemIds)}
           pendingApprovalToolIds={blockedQuestionToolIds}
           expandedDetails={state.details}
           onToggleSegment={handleToggleSegment}
@@ -219,3 +222,36 @@ export const MessageTurn = React.memo(function MessageTurn({
     </article>
   );
 });
+
+/** 判断活跃轮次内的某个扁平块是否完全由切会话初始快照水合而来（免触发滞后因果动画，随外层统一有序滑入）。 */
+function isBlockHydratedFromSnapshot(
+  block: TimelineRenderBlock,
+  hydratedItemIds?: ReadonlySet<string>,
+): boolean {
+  if (!hydratedItemIds || hydratedItemIds.size === 0) return false;
+  switch (block.kind) {
+    case 'activity_step':
+      return hydratedItemIds.has(block.node.id);
+    case 'user_message':
+    case 'ask_reply':
+    case 'steer_or_followup':
+    case 'interim_prose':
+    case 'final_prose':
+    case 'slash_output':
+    case 'system_notice':
+      return hydratedItemIds.has(block.item.id);
+    case 'activity_segment_toggle':
+      return (
+        block.allNodes.length > 0 &&
+        block.allNodes.every((node) => hydratedItemIds.has(node.id))
+      );
+    case 'tool_group_inline':
+    case 'tool_group_header':
+      return (
+        block.group.nodes.length > 0 &&
+        block.group.nodes.every((node) => hydratedItemIds.has(node.id))
+      );
+    default:
+      return false;
+  }
+}

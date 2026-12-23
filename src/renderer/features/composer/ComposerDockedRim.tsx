@@ -1,20 +1,20 @@
 /**
- * `[Renderer]` 与输入舱（{@link ComposerBar}）一体化的单一共享「顶沿托盘（DockedRim）」优先级叠栈壳体（`BUG 0129`）。
+ * `[Renderer]` 与输入舱（{@link ComposerBar}）一体化的唯一共享「顶沿托盘（DockedRim）」单壳体容器（`BUG 0129`）。
  *
  * @remarks
- * 统一承载输入舱顶沿全部业务形态（Ask 交互确认、权限审批、本机/远端待发暂存队列、
- * 执行计划轨、子会话审批汇聚提示与冷启动首条待发轨），具备以下核心契约：
- * - **优先级叠栈（越靠下、越贴近输入舱优先级越高）**：接收单条配置或配置数组，
- *   按 `priority` 升序自上而下叠放——低优先级条在上方并逐级微缩进藏于下层圆角背面，
- *   高优先级条在下方紧贴输入舱顶沿，最多同时展示 3 层常驻托盘，彻底避免高优项静默吞掉低优项；
+ * 统一承载输入舱顶沿全部业务形态（Ask 交互确认、跨渠道切换接续、权限审批、本机/远端待发暂存队列、
+ * 执行计划轨、浏览器/电脑受控提示与冷启动首条待发轨），严格遵循「永远只有一个 Rim 壳体」原则：
+ * - **唯一单一壳体、零 Rim 嵌套套娃**：无论当前并发展示 1 项还是多项（最多 3 段），始终共享同一个
+ *   贴合输入舱顶沿的 `mx-2.5 rounded-t-xl border border-b-0` 唯一外框，彻底杜绝多层缩进套娃与双壳重叠；
+ * - **并发分段优雅分隔**：多个业务段需要同步显示时，在唯一壳体内按 `priority` 升序自上而下排布
+ *   （低优先级在上、高优先级在下紧贴输入框），相邻分段之间以极细语义分割线 `<hr data-slot="docked-rim-divider" />`
+ *   分隔，带告警/审批语义的分段辅以克制局部底色区分；
  * - **自下而上丝绒弹出 / 向下收回动效**：基于 `spec/0020` 唯一弹簧真源（`SPRING_VELVET_PANEL` /
- *   `SPRING_VELVET_CARD` / `SPRING_VELVET_DISMISS`），所有形态均通过 `AnimatePresence`
- *   从输入舱卡片背面自下而上平滑探出、退场时利落收回；
- * - **物理层叠硬约束**：所有托盘层严格控制在 `z-[1]..z-[4]`，始终位于前方实底输入舱卡片（`z-[5]`）之后、
- *   底层 `ChatTimeline` 之上；底边以 `-mb-3` + `pb-3`（12px）精准匹配 `rounded-xl` 圆角半径，
- *   接缝零漏光、绝不向输入舱表面投射阴影；
- * - **真毛玻璃无截断**：`presentation="floating-glass"` 时由承载 `.docked-rim-glass` 的
- *   `<m.div>` 自身直接滑出，外层零 `isolation: isolate` / `opacity < 1` 屏障。
+ *   `SPRING_VELVET_CARD` / `SPRING_VELVET_DISMISS`），整体壳体从输入舱卡片（`z-[5]`）背面平滑探出/收回，
+ *   内部并发分段动态增减时在壳体内平滑伸缩，不重建外框；
+ * - **物理层叠与真毛玻璃硬约束**：托盘严格控制在 `z-[1]..z-[4]`，始终位于前方实底输入舱卡片（`z-[5]`）之后、
+ *   底层 `ChatTimeline` 之上；底边以 `-mb-3` + `pb-3`（12px）精准咬合 `rounded-xl` 圆角半径；
+ *   悬浮磨砂毛玻璃态下直接由承载 `.docked-rim-glass` 的 `<m.div>` 滑出，外层零 `isolation: isolate` 截断。
  */
 
 import * as React from 'react';
@@ -30,14 +30,14 @@ import {
 import { cn } from '@/lib/utils';
 
 // ==============================
-// 导出优先级常量、配置契约与标准化排序辅助
+// 导出优先级常量、配置契约与标准化分层辅助
 // ==============================
 
 /**
- * 顶沿托盘内置业务优先级阶梯（数值越大优先级越高 → 在视觉上越靠下、越贴近输入舱顶沿）。
+ * 顶沿托盘内置业务优先级阶梯（数值越大优先级越高 → 在唯一壳体内越靠下、越贴近输入舱顶沿）。
  */
 export const DOCKED_RIM_PRIORITY = {
-  /** 执行计划轨（常驻背景参考，排在栈顶最上方）。 */
+  /** 执行计划轨（常驻背景参考，排在最上方）。 */
   PLAN: 10,
   /** 本机 / 远端待发暂存队列。 */
   QUEUE: 20,
@@ -51,13 +51,13 @@ export const DOCKED_RIM_PRIORITY = {
   COMPUTER_CONTROL: 35,
   /** 已收起的 Ask 交互确认摘要条。 */
   ASK_COLLAPSED: 40,
-  /** 跨渠道模型切换接续托盘（高权重独占复用单一顶沿托盘，高于计划/队列/审批与设备控制，仅次于阻塞型 Ask 浮层）。 */
+  /** 跨渠道模型切换接续托盘（高权重独占复用单一顶沿托盘，仅次于阻塞型 Ask 浮层）。 */
   CONTINUATION: 45,
   /** Ask 交互确认展开态悬浮磨砂毛玻璃（最高优先级，紧贴输入舱顶沿向上覆盖时间轴）。 */
   ASK_FLOATING: 50,
 } as const;
 
-/** 常驻常显叠栈同时露出的最大层数（防止极端并发场景挤占对话舞台）。 */
+/** 唯一顶沿托盘内同时展示的最大并发业务分段数（防止极端并发挤占对话舞台）。 */
 export const MAX_VISIBLE_DOCKED_RIM_LAYERS = 3;
 
 /** 悬浮顶沿托盘探出输入舱顶边的最大有效避让高度上限（像素）。 */
@@ -119,8 +119,8 @@ function computeLayoutOffsetTop(el: HTMLElement, ancestor: HTMLElement): number 
 
 /**
  * 顶沿托盘（`DockedRim`）展示形态：
- * - `'docked'`：常规流紧贴输入舱顶沿的优先级叠栈条（实底，支持多层自上而下按优先级由低到高叠放）；
- * - `'floating-glass'`：绝对定位 `bottom-full` 悬浮覆于 `ChatTimeline` 之上的双主题磨砂毛玻璃浮层（适配 Ask 展开态）。
+ * - `'docked'`：常规流紧贴输入舱顶沿的实底托盘；
+ * - `'floating-glass'`：绝对定位 `bottom-full` 悬浮覆于 `ChatTimeline` 之上的双主题磨砂毛玻璃浮层。
  */
 export type ComposerDockedRimPresentation = 'docked' | 'floating-glass';
 
@@ -133,14 +133,14 @@ export type ComposerDockedRimTone = 'default' | 'amber' | 'destructive';
  * `[Renderer]` 声明式输入舱顶沿托盘（`DockedRim`）单项配置契约。
  */
 export interface ComposerDockedRimConfig {
-  /** 稳定业务切换键（用于 `AnimatePresence` 进出场与优先级栈身份追踪）。 */
+  /** 稳定业务切换键（用于 `AnimatePresence` 进出场与分段身份追踪）。 */
   readonly key: string;
-  /** 展示形态（常驻实底叠栈条或悬浮磨砂毛玻璃浮层）。 */
+  /** 展示形态（常驻实底段或悬浮磨砂毛玻璃浮层）。 */
   readonly presentation: ComposerDockedRimPresentation;
-  /** 非阻塞浮层锚在常驻托盘上沿，展开时覆盖时间轴，不挤占布局或遮住审批。 */
+  /** 非阻塞可合并浮层标记（如待发队列）：与其它常驻段并发时共享同一 Rim 壳体并以分割线分隔，不另起第二层 Rim。 */
   readonly floatingAnchor?: 'composer' | 'stack-top';
   /**
-   * 展示优先级（数值越大优先级越高 → 越靠下、越贴近输入舱卡片顶沿）。
+   * 展示优先级（数值越大优先级越高 → 在唯一壳体内越靠下、越贴近输入舱卡片顶沿）。
    * 省略时按默认 `0` 处理并保留原声明顺序。
    */
   readonly priority?: number;
@@ -150,17 +150,17 @@ export interface ComposerDockedRimConfig {
   readonly role?: React.AriaRole;
   /** 可选无障碍区域标题。 */
   readonly ariaLabel?: string;
-  /** 挂载于统一顶沿托盘壳体上的业务 `data-slot` 标识（默认 `'docked-rim'`）。 */
+  /** 挂载于分段（或单段壳体）上的业务 `data-slot` 标识（默认 `'docked-rim'`）。 */
   readonly dataSlot?: string;
-  /** 附加到壳体根节点上的业务 `data-*` 属性映射（值为 `undefined` 时自动忽略）。 */
+  /** 附加到分段（或单段壳体）上的业务 `data-*` 属性映射（值为 `undefined` 时自动忽略）。 */
   readonly dataAttributes?: Readonly<Record<string, string | undefined>>;
-  /** 附加到壳体根节点上的扩展样式类名（如内边距或自定义限高）。 */
+  /** 附加到分段（或单段壳体）上的扩展样式类名。 */
   readonly className?: string;
   /** 顶沿托盘内部渲染的纯业务内容子组件（不再自包 `<DockedRim>`）。 */
   readonly content: React.ReactNode;
   /**
-   * 连续 Sheet 收起态开关（主要用于 `presentation === 'floating-glass'`，如 Ask 确认浮层）：
-   * 保持同一 `key` 与同一托盘壳体不卸载，通过连贯高度过渡在完整面板与单行摘要条之间丝滑收展。
+   * 连续 Sheet 收起态开关（用于 `presentation === 'floating-glass'`，如 Ask 确认或待发队列）：
+   * 单独存在时在唯一壳体内经连贯高度过渡收展；与其它段并发时收起态自动作为紧凑单行分段融入唯一实底壳体。
    *
    * @defaultValue false
    */
@@ -173,24 +173,32 @@ export interface ComposerDockedRimConfig {
   readonly collapsedAriaLabel?: string;
 }
 
-/** 支持单条配置或优先级栈数组输入（保持既有单对象调用方 100% 兼容）。 */
+/** 支持单条配置或并发数组输入（保持既有单对象调用方 100% 兼容）。 */
 export type ComposerDockedRimInput =
   | ComposerDockedRimConfig
   | readonly ComposerDockedRimConfig[]
   | null
   | undefined;
 
-/**
- * 规范化顶沿托盘输入：去空、按 `key` 去重、按 `priority` 升序排列（低优先级在上、高优先级在下），
- * 并分离出最高优先级的悬浮毛玻璃层与常驻叠栈层（最多取优先级最高的 3 层）。
- */
-export function resolveDockedRimLayers(input: ComposerDockedRimInput): {
+/** {@link resolveDockedRimLayers} 返回的唯一单壳体分层裁决结果（`dockedItems` 与 `floatingItems` 严格互斥）。 */
+export interface ResolvedDockedRimLayers {
+  /** 渲染于常驻实底唯一 Rim 壳体内的有序分段列表（`priority` 升序，最多 3 段）。 */
   readonly dockedItems: readonly ComposerDockedRimConfig[];
+  /** 渲染于悬浮毛玻璃唯一 Rim 壳体内的有序分段列表（`priority` 升序，最多 3 段）。 */
+  readonly floatingItems: readonly ComposerDockedRimConfig[];
+  /** 兼容视图：悬浮唯一壳体内的主悬浮项；非悬浮态时为 `null`。 */
   readonly floatingItem: ComposerDockedRimConfig | null;
+  /** 兼容保留字段：唯一单壳体架构下不再渲染独立的第二层 `stackOverlay`，恒为 `null`。 */
   readonly stackOverlay: ComposerDockedRimConfig | null;
-} {
+}
+
+/**
+ * 规范化顶沿托盘输入：去空、按 `key` 去重、按 `priority` 升序排列（低优在上、高优在下），
+ * 并严格保证任意时刻仅激活**唯一 1 个** Rim 壳体（`dockedItems` 与 `floatingItems` 永远互斥，绝不出现 Rim 嵌套 Rim）。
+ */
+export function resolveDockedRimLayers(input: ComposerDockedRimInput): ResolvedDockedRimLayers {
   if (!input) {
-    return { dockedItems: [], floatingItem: null, stackOverlay: null };
+    return { dockedItems: [], floatingItems: [], floatingItem: null, stackOverlay: null };
   }
   const rawList = Array.isArray(input) ? input : [input];
   const deduped: ComposerDockedRimConfig[] = [];
@@ -200,8 +208,11 @@ export function resolveDockedRimLayers(input: ComposerDockedRimInput): {
     seenKeys.add(item.key);
     deduped.push(item);
   }
+  if (deduped.length === 0) {
+    return { dockedItems: [], floatingItems: [], floatingItem: null, stackOverlay: null };
+  }
 
-  // 稳定升序：priority 小的在上、priority 大的在下（越靠下优先级越高）
+  // 稳定升序：priority 小的在上、priority 大的在下（越靠下越紧贴输入舱）
   const sorted = deduped
     .map((item, idx) => ({ item, idx }))
     .sort((a, b) => {
@@ -210,30 +221,69 @@ export function resolveDockedRimLayers(input: ComposerDockedRimInput): {
     })
     .map((entry) => entry.item);
 
-  const floatingList = sorted.filter((item) => item.presentation === 'floating-glass');
-  const composerFloatingList = floatingList.filter((item) => item.floatingAnchor !== 'stack-top');
-  const expandedFloating = composerFloatingList.filter((item) => !item.collapsed);
-  const floatingItem = expandedFloating.at(-1) ?? composerFloatingList.at(-1) ?? null;
-
-  // 若存在展开态高优先级悬浮毛玻璃层（如 Ask 提问或跨渠道切换接续），
-  // 直接独占复用单一顶沿托盘，常驻叠栈与队列暂避退让，彻底避免多层 Rim 叠加；
-  // 若仅剩已收起为单行摘要条的悬浮层，则允许其余低优先级常驻托盘在其上方继续按阶梯景深叠放（总计 <= 3 层）。
-  if (floatingItem && !floatingItem.collapsed) {
-    return { dockedItems: [], floatingItem, stackOverlay: null };
+  // 1. 存在高优先级独占展开毛玻璃浮层（Ask 展开态 / 跨渠道切换接续）：独占唯一悬浮毛玻璃壳体，常驻段暂避退让。
+  const exclusiveExpanded = sorted
+    .filter(
+      (item) =>
+        item.presentation === 'floating-glass' &&
+        item.floatingAnchor !== 'stack-top' &&
+        !item.collapsed,
+    )
+    .at(-1);
+  if (exclusiveExpanded) {
+    return {
+      dockedItems: [],
+      floatingItems: [exclusiveExpanded],
+      floatingItem: exclusiveExpanded,
+      stackOverlay: null,
+    };
   }
 
-  const dockedLimit = floatingItem?.collapsed
-    ? Math.max(0, MAX_VISIBLE_DOCKED_RIM_LAYERS - 1)
-    : MAX_VISIBLE_DOCKED_RIM_LAYERS;
-  const dockedAll = sorted.filter((item) => item.presentation === 'docked');
-  const dockedItems =
-    dockedAll.length > dockedLimit
-      ? dockedAll.slice(dockedAll.length - dockedLimit)
-      : dockedAll;
+  // 2. 裁剪至最多 MAX_VISIBLE_DOCKED_RIM_LAYERS 段（保留优先级最高的 3 段并维持升序）。
+  const visibleItems =
+    sorted.length > MAX_VISIBLE_DOCKED_RIM_LAYERS
+      ? sorted.slice(sorted.length - MAX_VISIBLE_DOCKED_RIM_LAYERS)
+      : sorted;
 
-  const stackOverlay = floatingList.filter((item) => item.floatingAnchor === 'stack-top').at(-1) ?? null;
-  return { dockedItems, floatingItem, stackOverlay };
+  // 3. 单一项本身为 floating-glass（如单独的 Ask 展开/收起或单独的队列展开/收起）：
+  //    保留在唯一悬浮壳体内，享受连续 Sheet（0fr ↔ 1fr）无缝收展过渡与材质切换。
+  if (visibleItems.length === 1 && visibleItems[0]!.presentation === 'floating-glass') {
+    const singleFloating = visibleItems[0]!;
+    return {
+      dockedItems: [],
+      floatingItems: [singleFloating],
+      floatingItem: singleFloating,
+      stackOverlay: null,
+    };
+  }
+
+  // 4. 多项并发且包含展开态可合并浮层（如展开态待发队列 + 审批/计划）：
+  //    全部合并到唯一 1 个悬浮毛玻璃壳体内以 <hr> 分隔，绝不另起第二层 Rim。
+  const expandedMergeableFloating = visibleItems
+    .filter((item) => item.presentation === 'floating-glass' && !item.collapsed)
+    .at(-1);
+  if (expandedMergeableFloating) {
+    return {
+      dockedItems: [],
+      floatingItems: visibleItems,
+      floatingItem: expandedMergeableFloating,
+      stackOverlay: null,
+    };
+  }
+
+  // 5. 全部为常驻段或已收起单行摘要条（如计划 + 审批 + 浏览器/电脑控制 + 已收起队列/Ask）：
+  //    统一合并进唯一 1 个常驻实底 Rim 壳体内以 <hr> 分隔，不遮挡时间轴、零套娃。
+  return {
+    dockedItems: visibleItems,
+    floatingItems: [],
+    floatingItem: null,
+    stackOverlay: null,
+  };
 }
+
+// ==============================
+// 私有壳体色调推导与分段渲染辅助
+// ==============================
 
 function buildExtraDataAttrs(
   dataAttributes?: Readonly<Record<string, string | undefined>>,
@@ -248,12 +298,124 @@ function buildExtraDataAttrs(
   return result;
 }
 
-// 依据距底部输入舱的层深计算阶梯水平缩进与递进 Z-index（越靠下越宽、层级越高、始终 < 输入舱 z-[5]）
-const STACK_DEPTH_INSET_CLASS = ['mx-2.5', 'mx-5', 'mx-7'] as const;
-const STACK_DEPTH_Z_CLASS = ['z-[3]', 'z-[2]', 'z-[1]'] as const;
+/** 计算唯一 Rim 外框的语义色调：单段或全段同色沿用该色；混色并发时外框保持中性，由对应分段内局部轻染色区分。 */
+function resolveShellTone(items: readonly ComposerDockedRimConfig[]): ComposerDockedRimTone {
+  if (items.length === 0) return 'default';
+  const firstTone = items[0]!.tone ?? 'default';
+  for (let i = 1; i < items.length; i += 1) {
+    if ((items[i]!.tone ?? 'default') !== firstTone) {
+      return 'default';
+    }
+  }
+  return firstTone;
+}
+
+function renderSectionBody(item: ComposerDockedRimConfig): React.ReactNode {
+  const isCollapsed = Boolean(item.collapsed && item.collapsedContent);
+  return isCollapsed ? item.collapsedContent : item.content;
+}
+
+function getSectionToneClass(
+  itemTone: ComposerDockedRimTone,
+  shellTone: ComposerDockedRimTone,
+  multiSection: boolean,
+): string | undefined {
+  if (!multiSection || shellTone !== 'default' || itemTone === 'default') {
+    return undefined;
+  }
+  if (itemTone === 'destructive') {
+    return 'bg-destructive/[0.09] text-destructive';
+  }
+  return 'bg-amber/[0.10] text-foreground';
+}
+
+interface UnifiedRimSectionsProps {
+  readonly items: readonly ComposerDockedRimConfig[];
+  readonly shellTone: ComposerDockedRimTone;
+  readonly motionMode: ResolvedMotionMode;
+  readonly enterTransition: ReturnType<typeof resolveVelvetTransition>;
+  readonly dismissTransition: ReturnType<typeof resolveVelvetTransition>;
+}
+
+/** 在唯一 Rim 壳体内渲染多个并发分段，分段间用发丝级语义 `<hr>` 分隔并支持平滑增减。 */
+const UnifiedRimSections: React.FC<UnifiedRimSectionsProps> = ({
+  items,
+  shellTone,
+  motionMode,
+  enterTransition,
+  dismissTransition,
+}) => {
+  return (
+    <AnimatePresence initial={false}>
+      {items.map((item, idx) => {
+        const isCollapsed = Boolean(item.collapsed && item.collapsedContent);
+        const sectionTone = item.tone ?? 'default';
+        const extraDataAttrs = buildExtraDataAttrs(item.dataAttributes);
+        const sectionSlot = isCollapsed
+          ? (item.collapsedDataSlot ?? item.dataSlot ?? 'docked-rim-section')
+          : (item.dataSlot ?? 'docked-rim-section');
+
+        return (
+          <m.div
+            key={item.key}
+            data-slot="composer-rim-section-motion"
+            initial={
+              motionMode === 'off'
+                ? false
+                : motionMode === 'reduced'
+                  ? { opacity: 0 }
+                  : { height: 0, opacity: 0 }
+            }
+            animate={{
+              height: 'auto',
+              opacity: 1,
+              transition: enterTransition,
+            }}
+            exit={
+              motionMode === 'off'
+                ? { opacity: 0, transition: { duration: 0 } }
+                : motionMode === 'reduced'
+                  ? { opacity: 0, transition: dismissTransition }
+                  : { height: 0, opacity: 0, transition: dismissTransition }
+            }
+            className="min-w-0 shrink-0 overflow-hidden"
+          >
+            {idx > 0 ? (
+              <hr
+                data-slot="docked-rim-divider"
+                className="m-0 border-0 border-t border-border/60"
+              />
+            ) : null}
+            <div
+              role={item.role}
+              aria-label={
+                isCollapsed
+                  ? (item.collapsedAriaLabel ?? item.ariaLabel)
+                  : item.ariaLabel
+              }
+              data-slot={sectionSlot}
+              data-rim-section="true"
+              data-rim-priority={String(item.priority ?? 0)}
+              data-rim-tone={sectionTone}
+              data-rim-sheet-collapsed={item.collapsedContent ? (isCollapsed ? 'true' : 'false') : undefined}
+              {...extraDataAttrs}
+              className={cn(
+                'min-w-0',
+                getSectionToneClass(sectionTone, shellTone, true),
+                item.className,
+              )}
+            >
+              {renderSectionBody(item)}
+            </div>
+          </m.div>
+        );
+      })}
+    </AnimatePresence>
+  );
+};
 
 // ==============================
-// 导出一体化顶沿托盘壳体组件
+// 导出一体化唯一顶沿托盘壳体组件
 // ==============================
 
 /**
@@ -269,11 +431,11 @@ export interface ComposerDockedRimProps {
 }
 
 /**
- * `[Renderer]` 输入舱内建的唯一权威「顶沿托盘（DockedRim）」优先级叠栈壳体。
+ * `[Renderer]` 输入舱内建的唯一权威「顶沿托盘（DockedRim）」单壳体容器。
  */
 export const ComposerDockedRim: React.FC<ComposerDockedRimProps> = React.memo(
   function ComposerDockedRim({ config, layer = 'all', motionMode }) {
-    const { dockedItems, floatingItem, stackOverlay } = React.useMemo(
+    const { dockedItems, floatingItems } = React.useMemo(
       () => resolveDockedRimLayers(config),
       [config],
     );
@@ -283,7 +445,39 @@ export const ComposerDockedRim: React.FC<ComposerDockedRimProps> = React.memo(
 
     const showDocked = layer === 'docked' || layer === 'all';
     const showFloating = layer === 'floating-glass' || layer === 'all';
-    const isFloatingCollapsed = Boolean(floatingItem?.collapsed && floatingItem.collapsedContent);
+
+    const singleDocked = dockedItems.length === 1 ? dockedItems[0]! : null;
+    const dockedShellTone = resolveShellTone(dockedItems);
+    const dockedMaxPriority =
+      dockedItems.length > 0 ? Math.max(...dockedItems.map((i) => i.priority ?? 0)) : 0;
+    const hasFloatingActive = floatingItems.length > 0;
+    const hasDockedActive = dockedItems.length > 0;
+
+    // 跨层直接交接（docked ↔ floating-glass）时由 AnimatePresence custom 实时告知退场旧层 0ms 即时退让，
+    // 彻底杜绝 255ms 退场过渡期内新旧两层 Rim 外框同屏透叠；仅当彻底退回全局无 Rim 时保留丝绒收回动效。
+    const dockedShellVariants = React.useMemo(
+      () => ({
+        initial:
+          motionMode === 'off'
+            ? { opacity: 1, height: 'auto', y: 0 }
+            : motionMode === 'reduced'
+              ? { opacity: 0 }
+              : { height: 0, y: 18 },
+        animate: {
+          height: 'auto',
+          opacity: 1,
+          y: 0,
+          transition: enterCardTransition,
+        },
+        exit: (otherLayerActive: boolean) =>
+          otherLayerActive || motionMode === 'off'
+            ? { height: 0, opacity: 0, transition: { duration: 0 } }
+            : motionMode === 'reduced'
+              ? { opacity: 0, transition: dismissTransition }
+              : { height: 0, y: 18, transition: dismissTransition },
+      }),
+      [dismissTransition, enterCardTransition, motionMode],
+    );
 
     return (
       <>
@@ -292,190 +486,233 @@ export const ComposerDockedRim: React.FC<ComposerDockedRimProps> = React.memo(
             data-slot="composer-work-rim-slot"
             data-rim-presentation="docked"
             data-rim-stack-count={String(dockedItems.length)}
-            className={cn(
-              'relative z-[1] flex w-full flex-col transition-[margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
-              isFloatingCollapsed && dockedItems.length > 0 && 'mb-6',
-            )}
+            className="relative z-[1] flex w-full flex-col"
           >
-            <FloatingRimLayer
-              floatingItem={stackOverlay}
-              motionMode={motionMode}
-              stackDepth={dockedItems.length + (isFloatingCollapsed ? 1 : 0)}
-              aboveSummary={isFloatingCollapsed && dockedItems.length === 0}
-            />
-            <AnimatePresence initial={false}>
-              {dockedItems.map((item, idx) => {
-                const depthFromBottom =
-                  dockedItems.length - 1 - idx + (isFloatingCollapsed ? 1 : 0);
-                const clampedDepth = Math.min(depthFromBottom, STACK_DEPTH_INSET_CLASS.length - 1);
-                const insetClass = STACK_DEPTH_INSET_CLASS[clampedDepth]!;
-                const zClass = STACK_DEPTH_Z_CLASS[clampedDepth]!;
-                const tone = item.tone ?? 'default';
-                const extraDataAttrs = buildExtraDataAttrs(item.dataAttributes);
-
-                return (
-                  <m.div
-                    key={item.key}
-                    data-slot="composer-docked-rim-layer"
-                    data-rim-priority={String(item.priority ?? 0)}
-                    data-rim-stack-depth={String(depthFromBottom)}
-                    initial={
-                      motionMode === 'off'
-                        ? false
-                        : motionMode === 'reduced'
-                          ? { opacity: 0 }
-                          : { height: 0, y: 18 }
-                    }
-                    animate={{
-                      height: 'auto',
-                      opacity: 1,
-                      y: 0,
-                      transition: enterCardTransition,
-                    }}
-                    exit={
-                      motionMode === 'off'
-                        ? { opacity: 0, transition: { duration: 0 } }
-                        : motionMode === 'reduced'
-                          ? { opacity: 0, transition: dismissTransition }
-                          : { height: 0, y: 18, transition: dismissTransition }
-                    }
-                    className={cn(
-                      'relative w-full overflow-hidden',
-                      zClass,
-                      depthFromBottom === 0 ? '-mb-3' : '-mb-2.5',
-                    )}
-                  >
+            <AnimatePresence initial={false} custom={hasFloatingActive}>
+              {dockedItems.length > 0 ? (
+                <m.div
+                  key="unified-docked-rim"
+                  data-slot="composer-docked-rim-layer"
+                  data-rim-priority={String(dockedMaxPriority)}
+                  custom={hasFloatingActive}
+                  variants={dockedShellVariants}
+                  initial={motionMode === 'off' ? false : 'initial'}
+                  animate="animate"
+                  exit="exit"
+                  className="relative z-[3] -mb-3 w-full overflow-hidden"
+                >
+                  {singleDocked ? (
+                    (() => {
+                      const isCollapsed = Boolean(
+                        singleDocked.collapsed && singleDocked.collapsedContent,
+                      );
+                      const extraDataAttrs = buildExtraDataAttrs(singleDocked.dataAttributes);
+                      return (
+                        <div
+                          role={singleDocked.role}
+                          aria-label={
+                            isCollapsed
+                              ? (singleDocked.collapsedAriaLabel ?? singleDocked.ariaLabel)
+                              : singleDocked.ariaLabel
+                          }
+                          data-slot={
+                            isCollapsed
+                              ? (singleDocked.collapsedDataSlot ??
+                                singleDocked.dataSlot ??
+                                'docked-rim')
+                              : (singleDocked.dataSlot ?? 'docked-rim')
+                          }
+                          data-rim-surface="default"
+                          data-rim-priority={String(singleDocked.priority ?? 0)}
+                          data-rim-section-count="1"
+                          {...extraDataAttrs}
+                          className={cn(
+                            dockedRimVariants({ tone: dockedShellTone, surface: 'default' }),
+                            'pb-3',
+                            singleDocked.className,
+                          )}
+                        >
+                          {renderSectionBody(singleDocked)}
+                        </div>
+                      );
+                    })()
+                  ) : (
                     <div
-                      role={item.role}
-                      aria-label={item.ariaLabel}
-                      data-slot={item.dataSlot ?? 'docked-rim'}
+                      data-slot="composer-unified-rim"
                       data-rim-surface="default"
-                      data-rim-priority={String(item.priority ?? 0)}
-                      data-rim-stack-depth={String(depthFromBottom)}
-                      {...extraDataAttrs}
+                      data-rim-priority={String(dockedMaxPriority)}
+                      data-rim-section-count={String(dockedItems.length)}
                       className={cn(
-                        dockedRimVariants({ tone, surface: 'default' }),
-                        insetClass,
-                        depthFromBottom === 0 ? 'pb-3' : 'docked-rim-stacked-upper pb-2.5',
-                        item.className,
+                        dockedRimVariants({ tone: dockedShellTone, surface: 'default' }),
+                        'pb-3',
                       )}
                     >
-                      {item.content}
+                      <div className="max-h-[min(60dvh,calc(100dvh-200px))] overflow-y-auto overscroll-contain">
+                        <UnifiedRimSections
+                          items={dockedItems}
+                          shellTone={dockedShellTone}
+                          motionMode={motionMode}
+                          enterTransition={enterCardTransition}
+                          dismissTransition={dismissTransition}
+                        />
+                      </div>
                     </div>
-                  </m.div>
-                );
-              })}
+                  )}
+                </m.div>
+              ) : null}
             </AnimatePresence>
           </div>
         ) : null}
 
-        {showFloating ? <FloatingRimLayer floatingItem={floatingItem} motionMode={motionMode} /> : null}
+        {showFloating ? (
+          <FloatingRimLayer
+            floatingItems={floatingItems}
+            hasDockedActive={hasDockedActive}
+            motionMode={motionMode}
+          />
+        ) : null}
       </>
     );
   },
 );
 ComposerDockedRim.displayName = 'ComposerDockedRim';
 
-/** 复用同一悬浮壳体和动效，锚点由外层相对定位容器决定。 */
-function FloatingRimLayer({ floatingItem, motionMode, stackDepth, aboveSummary }: {
-  floatingItem: ComposerDockedRimConfig | null;
-  motionMode: ResolvedMotionMode;
-  stackDepth?: number;
-  aboveSummary?: boolean;
+/** 唯一悬浮毛玻璃壳体：始终复用恒定单壳 key 杜绝双毛玻璃外框顶飞；单段支持连续 Sheet 收展，多段块级流限高滚动并以 `<hr>` 分隔。 */
+function FloatingRimLayer({
+  floatingItems,
+  hasDockedActive,
+  motionMode,
+}: {
+  readonly floatingItems: readonly ComposerDockedRimConfig[];
+  readonly hasDockedActive: boolean;
+  readonly motionMode: ResolvedMotionMode;
 }) {
-  const isFloatingCollapsed = Boolean(floatingItem?.collapsed && floatingItem.collapsedContent);
-  const isAskFloatingItem =
-    stackDepth === undefined &&
-    floatingItem !== null &&
-    (floatingItem.priority === undefined ||
-      floatingItem.priority === DOCKED_RIM_PRIORITY.ASK_FLOATING);
   const enterPanelTransition = resolveVelvetTransition(motionMode, SPRING_VELVET_PANEL);
+  const enterCardTransition = resolveVelvetTransition(motionMode, SPRING_VELVET_CARD);
   const dismissTransition = resolveVelvetTransition(motionMode, SPRING_VELVET_DISMISS);
+
+  const singleItem = floatingItems.length === 1 ? floatingItems[0]! : null;
+  const isSingleCollapsed = Boolean(singleItem?.collapsed && singleItem.collapsedContent);
+  const isSingleAskFloating =
+    singleItem !== null &&
+    singleItem.floatingAnchor !== 'stack-top' &&
+    (singleItem.priority === undefined ||
+      singleItem.priority === DOCKED_RIM_PRIORITY.ASK_FLOATING);
+
+  const shellTone = resolveShellTone(floatingItems);
+  const shellSurface = singleItem && isSingleCollapsed ? 'default' : 'glass';
+  const maxPriority =
+    floatingItems.length > 0
+      ? Math.max(...floatingItems.map((i) => i.priority ?? DOCKED_RIM_PRIORITY.ASK_FLOATING))
+      : DOCKED_RIM_PRIORITY.ASK_FLOATING;
+
+  const floatingShellVariants = React.useMemo(
+    () => ({
+      initial:
+        motionMode === 'off'
+          ? { opacity: 1, y: '0%' }
+          : motionMode === 'reduced'
+            ? { opacity: 0 }
+            : { y: '100%' },
+      animate:
+        motionMode === 'reduced'
+          ? { opacity: 1, transition: enterPanelTransition }
+          : { y: '0%', transition: enterPanelTransition },
+      exit: (otherLayerActive: boolean) =>
+        otherLayerActive || motionMode === 'off'
+          ? { opacity: 0, transition: { duration: 0 } }
+          : motionMode === 'reduced'
+            ? { opacity: 0, transition: dismissTransition }
+            : { y: '100%', transition: dismissTransition },
+    }),
+    [dismissTransition, enterPanelTransition, motionMode],
+  );
+
   return (
     <div
-      data-slot={stackDepth === undefined ? 'composer-floating-rim-slot' : 'composer-stack-overlay-slot'}
+      data-slot="composer-floating-rim-slot"
       data-rim-presentation="floating-glass"
-      className={cn(
-        'pointer-events-none absolute -inset-x-4 bottom-full -mb-3 z-[4] overflow-y-clip px-4 pt-10',
-        stackDepth !== undefined && 'z-0',
-        aboveSummary && 'mb-6',
-      )}
+      className="pointer-events-none absolute -inset-x-4 bottom-full -mb-3 z-[4] overflow-y-clip px-4 pt-10"
     >
-      <AnimatePresence initial={false}>
-        {floatingItem ? (
+      <AnimatePresence initial={false} custom={hasDockedActive}>
+        {floatingItems.length > 0 ? (
           <m.div
-            key={floatingItem.key}
-            role={floatingItem.role}
+            key="unified-floating-rim"
+            role={singleItem ? singleItem.role : undefined}
             aria-label={
-              isFloatingCollapsed
-                ? (floatingItem.collapsedAriaLabel ?? floatingItem.ariaLabel)
-                : floatingItem.ariaLabel
+              singleItem
+                ? isSingleCollapsed
+                  ? (singleItem.collapsedAriaLabel ?? singleItem.ariaLabel)
+                  : singleItem.ariaLabel
+                : undefined
             }
-            data-slot={floatingItem.dataSlot ?? 'docked-rim'}
-            data-rim-surface={isFloatingCollapsed ? 'default' : 'glass'}
-            data-rim-priority={String(floatingItem.priority ?? DOCKED_RIM_PRIORITY.ASK_FLOATING)}
-            data-rim-sheet-collapsed={isFloatingCollapsed ? 'true' : 'false'}
-            data-ask-floating={isAskFloatingItem ? (isFloatingCollapsed ? 'false' : 'true') : undefined}
-            {...buildExtraDataAttrs(floatingItem.dataAttributes)}
-            initial={
-              motionMode === 'off'
-                ? false
-                : motionMode === 'reduced'
-                  ? { opacity: 0 }
-                  : { y: '100%' }
+            data-slot={singleItem ? (singleItem.dataSlot ?? 'docked-rim') : 'composer-unified-rim'}
+            data-rim-surface={shellSurface}
+            data-rim-priority={String(maxPriority)}
+            data-rim-section-count={String(floatingItems.length)}
+            data-rim-sheet-collapsed={
+              singleItem ? (isSingleCollapsed ? 'true' : 'false') : undefined
             }
-            animate={
-              motionMode === 'reduced'
-                ? { opacity: 1, transition: enterPanelTransition }
-                : { y: '0%', transition: enterPanelTransition }
+            data-ask-floating={
+              isSingleAskFloating ? (isSingleCollapsed ? 'false' : 'true') : undefined
             }
-            exit={
-              motionMode === 'off'
-                ? { opacity: 0, transition: { duration: 0 } }
-                : motionMode === 'reduced'
-                  ? { opacity: 0, transition: dismissTransition }
-                  : { y: '100%', transition: dismissTransition }
-            }
+            {...(singleItem ? buildExtraDataAttrs(singleItem.dataAttributes) : {})}
+            custom={hasDockedActive}
+            variants={floatingShellVariants}
+            initial={motionMode === 'off' ? false : 'initial'}
+            animate="animate"
+            exit="exit"
             className={cn(
               dockedRimVariants({
-                tone: floatingItem.tone ?? 'default',
-                surface: isFloatingCollapsed ? 'default' : 'glass',
+                tone: shellTone,
+                surface: shellSurface,
               }),
               'pointer-events-auto flex flex-col overflow-hidden pb-3 transition-[background-color,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
-              stackDepth !== undefined && STACK_DEPTH_INSET_CLASS[Math.min(stackDepth, STACK_DEPTH_INSET_CLASS.length - 1)],
-              floatingItem.className,
+              singleItem?.className,
             )}
           >
-            {floatingItem.collapsedContent ? (
-              <>
-                <div
-                  data-slot="docked-rim-sheet-expanded"
-                  data-open={isFloatingCollapsed ? 'false' : 'true'}
-                  aria-hidden={isFloatingCollapsed || undefined}
-                  inert={isFloatingCollapsed || undefined}
-                  className="verdor-sheet-section"
-                >
-                  <div className="verdor-sheet-section-inner">
-                    <div className="flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden">
-                      {floatingItem.content}
+            {singleItem ? (
+              singleItem.collapsedContent ? (
+                <>
+                  <div
+                    data-slot="docked-rim-sheet-expanded"
+                    data-open={isSingleCollapsed ? 'false' : 'true'}
+                    aria-hidden={isSingleCollapsed || undefined}
+                    inert={isSingleCollapsed || undefined}
+                    className="verdor-sheet-section"
+                  >
+                    <div className="verdor-sheet-section-inner">
+                      <div className="flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden">
+                        {singleItem.content}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div
-                  data-slot={floatingItem.collapsedDataSlot ?? 'docked-rim-sheet-collapsed'}
-                  data-open={isFloatingCollapsed ? 'true' : 'false'}
-                  aria-hidden={!isFloatingCollapsed || undefined}
-                  inert={!isFloatingCollapsed || undefined}
-                  className="verdor-sheet-section"
-                >
-                  <div className="verdor-sheet-section-inner">
-                    {floatingItem.collapsedContent}
+                  <div
+                    data-slot={singleItem.collapsedDataSlot ?? 'docked-rim-sheet-collapsed'}
+                    data-open={isSingleCollapsed ? 'true' : 'false'}
+                    aria-hidden={!isSingleCollapsed || undefined}
+                    inert={!isSingleCollapsed || undefined}
+                    className="verdor-sheet-section"
+                  >
+                    <div className="verdor-sheet-section-inner">
+                      {singleItem.collapsedContent}
+                    </div>
                   </div>
+                </>
+              ) : (
+                <div className="flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden">
+                  {singleItem.content}
                 </div>
-              </>
+              )
             ) : (
-              <div className="flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden">
-                {floatingItem.content}
+              <div className="max-h-[min(66dvh,calc(100dvh-176px))] overflow-y-auto overscroll-contain">
+                <UnifiedRimSections
+                  items={floatingItems}
+                  shellTone={shellTone}
+                  motionMode={motionMode}
+                  enterTransition={enterCardTransition}
+                  dismissTransition={dismissTransition}
+                />
               </div>
             )}
           </m.div>

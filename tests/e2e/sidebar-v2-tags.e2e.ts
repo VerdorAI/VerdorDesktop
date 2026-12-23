@@ -214,6 +214,8 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
       sectionGroups: string[];
       rowHeights: number[];
       sidebarText: string;
+      hasRunningSpine: boolean;
+      hasStatusBadge: boolean;
       hasMarkAllRead: boolean;
       hasLegacyFilterBar: boolean;
       newChatInHeader: boolean;
@@ -225,6 +227,12 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
       const rows = [...document.querySelectorAll('[data-slot="sidebar-session-row"] > button')];
       const rowHeights = rows.map((el) => Math.round(el.getBoundingClientRect().height));
       const treeText = document.querySelector('[data-slot="project-tree"]')?.innerText || '';
+      const hasRunningSpine = Boolean(
+        document.querySelector('[data-slot="session-status-spine"][data-indicator="running"]')
+      );
+      const hasStatusBadge = Boolean(
+        document.querySelector('[data-slot="session-status-badge"]')
+      );
       const hasMarkAllRead = Boolean(document.querySelector('[data-slot="sidebar-mark-all-read"]'));
       const hasLegacyFilterBar = Boolean(
         document.querySelector('[data-slot="sidebar-shortcuts"], [data-slot="sidebar-kind-filter"], [data-slot="sidebar-repo-filter"]')
@@ -238,6 +246,8 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
         sectionGroups: sections,
         rowHeights,
         sidebarText: treeText,
+        hasRunningSpine,
+        hasStatusBadge,
         hasMarkAllRead,
         hasLegacyFilterBar,
         newChatInHeader,
@@ -249,14 +259,16 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
     expect(metrics.sectionGroups).toEqual(['running', 'completed_unread', 'pinned']);
     // 所有项目/自由对话卡片严格等高 54px
     expect(metrics.rowHeights).toEqual([54, 54, 54]);
+    expect(metrics.hasRunningSpine).toBe(true);
+    expect(metrics.hasStatusBadge).toBe(false);
     expect(metrics.hasMarkAllRead).toBe(true);
     expect(metrics.hasLegacyFilterBar).toBe(false);
     expect(metrics.newChatInHeader).toBe(true);
 
-    // 红线：Sidebar 卡片绝不出现 AI 字样或星光符号
-    // 运行项优先展示状态，空闲置顶项展示标签名，但不在行内展示 AI 来源。
-    expect(metrics.sidebarText).toContain('执行中');
+    // 红线：Sidebar 卡片绝不出现 AI 字样或星光符号；状态由左侧竖线表达，右下角始终展示标签名。
+    expect(metrics.sidebarText).toContain('紧急排查');
     expect(metrics.sidebarText).toContain('性能优化');
+    expect(metrics.sidebarText).not.toContain('执行中');
     expect(metrics.sidebarText).not.toContain('AI 标注');
     expect(metrics.sidebarText).not.toContain('✦');
     expect(metrics.sidebarText).not.toMatch(/\bAI\b/);

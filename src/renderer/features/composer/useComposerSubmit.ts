@@ -1,11 +1,12 @@
 import * as React from 'react';
-import type {
-  DeliveryIntent,
-  HarnessInfo__Output,
-  HarnessKind,
-  SendSessionCommandInput,
-  SendSessionCommandResponse__Output,
-  TurnAttachmentInput,
+import {
+  isSubSessionSummary,
+  type DeliveryIntent,
+  type HarnessInfo__Output,
+  type HarnessKind,
+  type SendSessionCommandInput,
+  type SendSessionCommandResponse__Output,
+  type TurnAttachmentInput,
 } from '@shared/types/index';
 import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
 import { isOptimisticTurnId } from '@/entities/timeline/index';
@@ -14,6 +15,12 @@ import {
   markPendingGenieMessage,
 } from '@/components/ui/magic-send-genie';
 import { getVerdorClient } from '@/platform/runtime';
+import {
+  buildDirectAskQuestionApprovalPayload,
+  canApprovalAcceptDirectTextReply,
+  clearCachedAskQuestionState,
+  isElicitationApproval,
+} from '@/features/approval/index';
 import { presentError, presentStructuredError } from '@/lib/presentError';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
@@ -878,6 +885,111 @@ export function useComposerSubmit({
       };
       const effectiveModelOverride = confirmedModel ?? modelOverride;
 
+      // 2.5 阻塞审批式 AskUserQuestion 直答分流（如 Claude Code / Codex）：
+      //     与主舞台 SessionChatPage 共享同一可见首卡判定（仅主对话视角下的首条非 Elicitation 审批，
+      //     且必须具备 supportsRewrite 或结构化 select/input/editor 承载能力，严禁越过普通审批或对纯权限网关吞字）。
+      const latestSessionView = useSessionStore.getState().view;
+      const isViewingSubSession = isSubSessionSummary(latestSessionView.session);
+      const primaryVisibleApproval =
+        !isViewingSubSession && latestSessionView.session?.sessionId === effectiveSessionId
+          ? latestSessionView.pendingApprovals.find((item) => !isElicitationApproval(item))
+          : undefined;
+      if (canApprovalAcceptDirectTextReply(primaryVisibleApproval)) {
+        if (preparedAttachments.length > 0 || finalPrompt.trim().length === 0) {
+          pushToast(tComposer('submit.askQuestionAttachmentsUnsupported'), 'warning');
+          return 'skipped';
+        }
+        const approvalId = primaryVisibleApproval!.approvalId;
+        const payload = buildDirectAskQuestionApprovalPayload(primaryVisibleApproval!, finalPrompt);
+        const approvalCmdId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `areply-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        const backupDraft = {
+          markup: draftMarkup,
+          files: [...externalFiles],
+        };
+        const backupQuotes = [...sessionScopedQuotes];
+        const dismissSnapshot = useSessionStore
+          .getState()
+          .optimisticallyDismissPendingApproval(effectiveSessionId, approvalId);
+
+        if (onOptimisticConsumeDraft) {
+          onOptimisticConsumeDraft();
+        } else {
+          if (matchesDraft()) {
+            setDraftWithSync('', submitSessionId);
+          } else {
+            onConsumeSubmittedDraft?.();
+          }
+          if (!onRestoreSubmittedDraft) {
+            clearSentExternalFiles();
+          }
+        }
+        removeSentQuotes();
+
+        const restoreDirectApprovalDraft = () => {
+          let restored = false;
+          if (onRestoreSubmittedDraft) {
+            restored = onRestoreSubmittedDraft(backupDraft);
+          } else if (
+            activeSessionIdRef.current === submitSessionId &&
+            latestDraft.current.draftMarkup.trim().length === 0
+          ) {
+            setDraftWithSync(backupDraft.markup, submitSessionId);
+            restored = true;
+          }
+          if (restored && backupQuotes.length > 0) {
+            const ws = useWorkspaceStore.getState();
+            for (const quote of backupQuotes) {
+              const { id: _quoteId, ...restQuote } = quote;
+              ws.enqueueComposerQuote({
+                ...restQuote,
+                sourceSessionId: quote.sourceSessionId ?? effectiveSessionId,
+              });
+            }
+          }
+        };
+
+        void (async () => {
+          try {
+            await useSessionStore
+              .getState()
+              .resolveApproval(approvalId, 'APPROVAL_DECISION_KIND_ALLOW', {
+                ...payload,
+                sessionId: effectiveSessionId,
+                clientCmdId: approvalCmdId,
+                optimisticAsync: true,
+              });
+            clearCachedAskQuestionState(`approval:${approvalId}`);
+            onFinalizeSubmittedDraft?.(backupDraft.files);
+          } catch (err) {
+            // 弱网 RPC 超时先按 clientCmdId 对账权威结果，已受理则不再误回滚草稿与审批卡。
+            const reconciled = await useSessionStore
+              .getState()
+              .getCommandResult(effectiveSessionId, approvalCmdId)
+              .catch(() => null);
+            if (
+              reconciled?.found &&
+              reconciled.operationState !== 'COMMAND_OPERATION_STATE_REJECTED' &&
+              reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED'
+            ) {
+              clearCachedAskQuestionState(`approval:${approvalId}`);
+              onFinalizeSubmittedDraft?.(backupDraft.files);
+              return;
+            }
+            const restored = useSessionStore
+              .getState()
+              .restoreOptimisticallyDismissedApproval(dismissSnapshot);
+            if (restored) {
+              restoreDirectApprovalDraft();
+              pushToast(presentError(err, tComposer('submit.sendFailed')).message, 'error');
+            }
+          }
+        })();
+        return 'sent';
+      }
+
       // 3. 仅旧版无服务端队列时的本机待发降级路径（现代 Daemon 全部直发 DeliverTurnCommand 由后端权威裁决）。
       if (!daemonFollowUp && (isTurnRunning || (hasLocalQueue && !isAnsweringIdleQuestion))) {
         if (isLocalQueueMode || hasLocalQueue) {
@@ -915,9 +1027,10 @@ export function useComposerSubmit({
       }
 
       // 4. BUG 0106：统一权威投递意图契约（DeliverTurnCommand）。
-      // 不再因本地 activeTurnId 未同步而拦截，也不再由前端凭陈旧快照硬猜 submitTurn / steer / followUp；
-      // 稳定 clientCmdId 贯穿重试，ACK 未知或断线时先向 Daemon GetSessionCommandResult 对账。
-      const deliveryIntent: DeliveryIntent = isAnsweringIdleQuestion
+      // 只要存在非阻塞待回答问题（无论当前轮已结算还是仍在流式收尾），统一以 DELIVERY_INTENT_REPLY + isDecisionReply
+      // 交由 Daemon 权威路由（运行态置顶队首并在结算边界免门控自动续发），避免被默认 Steer 拒单或 FollowUp 锁死。
+      const isAnsweringQuestion = hasPendingAskQuestion;
+      const deliveryIntent: DeliveryIntent = isAnsweringQuestion
         ? 'DELIVERY_INTENT_REPLY'
         : isTurnRunning
           ? (daemonFollowUp && priority ? 'DELIVERY_INTENT_INSERT' : 'DELIVERY_INTENT_ENQUEUE')
@@ -939,7 +1052,7 @@ export function useComposerSubmit({
           ? { modelProvider: effectiveModelOverride.modelProvider }
           : {}),
         ...(effectiveModelOverride.modelId ? { modelId: effectiveModelOverride.modelId } : {}),
-        ...(isAnsweringIdleQuestion ? { isDecisionReply: true } : {}),
+        ...(isAnsweringQuestion ? { isDecisionReply: true } : {}),
       };
 
       // 仅对绑定当前活跃轮的同轮插队（INSERT）携带权威 expectedTurnId；
@@ -1013,10 +1126,10 @@ export function useComposerSubmit({
         disposition === 'DELIVERY_DISPOSITION_WAITING_APPROVAL' ||
         disposition === 'DELIVERY_DISPOSITION_INTERRUPTING';
 
-      // 4A. 非排队/插队直发（DELIVERY_INTENT_AUTO / DELIVERY_INTENT_REPLY）：
+      // 4A. 空闲态直发（DELIVERY_INTENT_AUTO / 空闲态 DELIVERY_INTENT_REPLY）：
       //     绝对异步乐观体验——0ms 立刻上屏乐观气泡并清空输入栏，实际发往 Daemon 与最终收敛全部在后台异步完成；
-      //     若异步失败且对账确认未落库，精准撤回乐观气泡并原位无损恢复草稿、附件与引用（绝不覆盖新输入或其它会话）。
-      if (!isQueuedIntent) {
+      //     运行中收尾态的 DELIVERY_INTENT_REPLY 走 4B 等待入队确认，绝不提前截断覆盖正在流式的 activeTurn。
+      if (!isQueuedIntent && !isTurnRunning) {
         const backupDraft = {
           markup: draftMarkup,
           files: [...externalFiles],
@@ -1321,11 +1434,18 @@ export function useComposerSubmit({
     wsSlashCommands,
     wsSlashCommandsSessionId,
   ]);
+  const hasBlockingAskApproval = useSessionStore((s) => {
+    if (!effectiveSessionId || s.view.session?.sessionId !== effectiveSessionId) return false;
+    if (isSubSessionSummary(s.view.session)) return false;
+    const primary = s.view.pendingApprovals.find((item) => !isElicitationApproval(item));
+    return canApprovalAcceptDirectTextReply(primary);
+  });
   const canSendRunning =
     !isTurnRunning ||
     followUpSupported ||
     isLocalQueueMode ||
-    isAuthoritativeSlashDraft;
+    isAuthoritativeSlashDraft ||
+    (hasBlockingAskApproval && externalFiles.length === 0);
 
   return {
     runningMode,

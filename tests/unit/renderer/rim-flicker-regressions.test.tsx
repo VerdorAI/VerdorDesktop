@@ -321,7 +321,7 @@ describe('对话 Rim 与滚动视口防闪烁回归测试（根因 1–4）', ()
     expect(css).toMatch(/\[data-timeline-scroll\]\s*\{[^}]*scrollbar-gutter:\s*stable/);
   });
 
-  it('ComposerDockedRim 完整保留常驻托盘 height/y 丝绒伸缩与 mb-6 过渡动效，不被修复误砍', () => {
+  it('ComposerDockedRim 将并发常驻项与已收起问答合并于唯一壳体内以 <hr> 分隔，并完整保留 height/y 丝绒伸缩动效', () => {
     const html = renderToStaticMarkup(
       <ComposerDockedRim
         motionMode="full"
@@ -345,8 +345,11 @@ describe('对话 Rim 与滚动视口防闪烁回归测试（根因 1–4）', ()
       />,
     );
     expect(html).toContain('data-slot="composer-work-rim-slot"');
-    expect(html).toContain('mb-6');
-    expect(html).toContain('transition-[margin]');
+    expect(html).toContain('data-slot="composer-unified-rim"');
+    expect(html).toContain('data-rim-section-count="2"');
+    expect(html.match(/rounded-t-xl border border-b-0/g)?.length).toBe(1);
+    expect(html.match(/<hr[^>]*data-slot="docked-rim-divider"/g)?.length).toBe(1);
+    expect(html).not.toContain('mb-6');
 
     const mount = mountPhasedComponent(ComposerDockedRim, {
       motionMode: 'full',
@@ -365,9 +368,19 @@ describe('对话 Rim 与滚动视口防闪烁回归测试（根因 1–4）', ()
       (el) => el.props['data-slot'] === 'composer-docked-rim-layer',
     );
     expect(dockedLayer).toBeTruthy();
-    expect(dockedLayer!.props.initial).toEqual({ height: 0, y: 18 });
-    expect(dockedLayer!.props.animate).toMatchObject({ height: 'auto', opacity: 1, y: 0 });
-    expect(dockedLayer!.props.exit).toMatchObject({ height: 0, y: 18 });
+    expect(dockedLayer!.props.initial).toBe('initial');
+    expect(dockedLayer!.props.animate).toBe('animate');
+    expect(dockedLayer!.props.exit).toBe('exit');
+    const variants = dockedLayer!.props.variants as {
+      initial: Record<string, unknown>;
+      animate: Record<string, unknown>;
+      exit: (otherLayerActive: boolean) => Record<string, unknown>;
+    };
+    expect(variants.initial).toEqual({ height: 0, y: 18 });
+    expect(variants.animate).toMatchObject({ height: 'auto', opacity: 1, y: 0 });
+    // 普通收起保留 height/y 丝绒退场；跨层切换到 floating-glass 时 0ms 瞬时让位杜绝双壳重叠
+    expect(variants.exit(false)).toMatchObject({ height: 0, y: 18 });
+    expect(variants.exit(true)).toMatchObject({ height: 0, opacity: 0, transition: { duration: 0 } });
     mount.unmount();
   });
 });

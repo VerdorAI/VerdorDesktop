@@ -10,6 +10,7 @@ import type {
   ForkSessionResponse__Output,
   GetSessionCommandResultResponse__Output,
   NoticeFrame__Output,
+  PendingApproval__Output,
   RedoSessionInput,
   RedoSessionResponse__Output,
   RollbackSessionInput,
@@ -136,6 +137,16 @@ export interface ActiveBootstrapHeader {
 /**
  * 会话状态库（`useSessionStore`）的状态字段与操作契约。
  */
+export interface OptimisticApprovalDismissSnapshot {
+  readonly sessionId: string;
+  readonly approval: PendingApproval__Output;
+  readonly prevPendingDecision: boolean;
+  readonly prevSessionWaitingForDecision: boolean;
+  readonly prevRuntimeWaitingForDecision: boolean;
+  readonly prevRuntimeWaitingDecisionTurnId: string;
+  readonly prevRuntimeStateRevision: string;
+}
+
 export interface SessionStoreState {
   /** 当前已拉取的会话摘要列表。 */
   sessions: SessionSummary__Output[];
@@ -185,6 +196,8 @@ export interface SessionStoreState {
   pendingApprovalIdsBySession: Record<string, string[]>;
   /** 各会话 ID 对应的非审批通道待用户决策计数映射表（如未作答的 `ask_question` 中间态）。 */
   pendingDecisionBySession: Record<string, number>;
+  /** 各会话中正在 0ms 乐观隐藏的阻塞式提问审批关联的 toolCallId 列表（防同轮 tool_call 降级复活为非阻塞问答卡）。 */
+  optimisticallyDismissedQuestionToolIdsBySession: Record<string, readonly string[]>;
   /** 按顶层父会话 ID 索引的单层派生 `SubSession` 列表映射表（保持侧栏安静收纳）。 */
   subSessionsByParentId: Record<string, SessionSummary__Output[]>;
   /** 按父会话 ID 索引的子会话列表加载态映射表。 */
@@ -337,8 +350,30 @@ export interface SessionStoreState {
   resolveApproval: (
     approvalId: string,
     decision: ApprovalDecisionKind,
-    options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
+    options?: {
+      updatedInputJson?: string;
+      reason?: string;
+      selectedValue?: string;
+      sessionId?: string;
+      clientCmdId?: string;
+      optimisticAsync?: boolean;
+    },
   ) => Promise<SendSessionCommandResponse__Output | null>;
+  /**
+   * 0ms 乐观隐藏一条即将异步裁决的阻塞式待审批请求（如直接输入文本回答 `AskUserQuestion` 审批），
+   * 同步清除侧栏「需处理」计数与决策等待态，并返回供后台失败时精准恢复的回滚快照。
+   */
+  optimisticallyDismissPendingApproval: (
+    sessionId: string,
+    approvalId: string,
+  ) => OptimisticApprovalDismissSnapshot | null;
+  /**
+   * 当后台异步审批裁决失败或被拒绝时，按回滚快照无损恢复此前乐观隐藏的待审批项与决策等待态（已收敛则幂等跳过）。
+   * 返回 `true` 表示确实恢复了尚未收敛的审批，返回 `false` 表示该审批已由服务端收敛跳过恢复。
+   */
+  restoreOptimisticallyDismissedApproval: (
+    snapshot: OptimisticApprovalDismissSnapshot | null,
+  ) => boolean;
   /** 登记排队/插入消息的本窗口草稿快照（保留行内芯片 markup 与附件载荷，供撤回编辑无损还原）。 */
   rememberDeliveryDraft: (
     sessionId: string,
@@ -391,7 +426,11 @@ export interface SessionStoreState {
    * 当后台异步发送最终被 Daemon 拒绝、超时对账确认未落库，或被 Daemon 裁定转入队列（`QUEUED`/`STEERING`）时，
    * 按 `clientCmdId` 精准撤回尚未由服务端接管的本地乐观用户消息占位并恢复会话空闲态。
    */
-  rollbackOptimisticUserTurn: (sessionId: string, clientCmdId: string) => void;
+  rollbackOptimisticUserTurn: (
+    sessionId: string,
+    clientCmdId: string,
+    options?: { readonly preserveDecisionCleared?: boolean },
+  ) => void;
   /** 显式清空全部待发消息并返回被移除的文本与后端返还的原始附件载荷。 */
   clearRemoteQueue: (
     sessionId?: string,

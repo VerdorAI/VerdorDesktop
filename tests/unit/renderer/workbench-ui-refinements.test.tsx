@@ -302,22 +302,58 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
     expect(html).not.toContain('rounded-2xl');
   });
 
-  it('§8.1: ProjectTree renders status micro-badges on approval/failed/running and quick-read button on unread rows', async () => {
+  it('§8.1: ProjectTree expresses approval/failed/running via left StatusSpine without redundant right-bottom badges so tags stay visible', async () => {
     const approvalSess = makeSession({
       sessionId: 's-approval',
       title: '重构权限审批仲裁',
       turnStatus: 'TURN_STATUS_COMPLETED',
+      tags: [
+        {
+          tagId: 'tag-sec',
+          name: '安全',
+          icon: 'shield',
+          colorToken: 'amber',
+          origin: 'TAG_ORIGIN_USER',
+          taggedByModel: '',
+          reason: '',
+          createdUnixMs: String(Date.now()),
+        },
+      ],
     });
     const failedSess = makeSession({
       sessionId: 's-failed',
       title: '修复编译失败',
       turnStatus: 'TURN_STATUS_FAILED',
+      tags: [
+        {
+          tagId: 'tag-bug',
+          name: '缺陷',
+          icon: 'bug',
+          colorToken: 'red',
+          origin: 'TAG_ORIGIN_USER',
+          taggedByModel: '',
+          reason: '',
+          createdUnixMs: String(Date.now()),
+        },
+      ],
     });
     const runningSess = makeSession({
       sessionId: 's-running',
       title: '实现工作台微调',
       turnStatus: 'TURN_STATUS_RUNNING',
       activeTurnId: 'turn-running-1',
+      tags: [
+        {
+          tagId: 'tag-ui',
+          name: '界面',
+          icon: 'sparkles',
+          colorToken: 'green',
+          origin: 'TAG_ORIGIN_USER',
+          taggedByModel: '',
+          reason: '',
+          createdUnixMs: String(Date.now()),
+        },
+      ],
     });
     const unreadSess = makeSession({
       sessionId: 's-unread',
@@ -354,14 +390,24 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
       }),
     );
 
-    expect(html).toContain('data-slot="session-status-badge" data-status="approval_needed"');
-    expect(html).toContain('待审批');
-    expect(html).toContain('data-slot="session-status-badge" data-status="failed"');
-    expect(html).toContain('已失败');
-    expect(html).toContain('data-slot="session-status-badge" data-status="running"');
-    expect(html).toContain('执行中');
+    // 左侧书脊竖线承担状态表达，右下角不再渲染冗余状态文字徽标，确保标签始终展示；按钮保留 aria-description 无障碍语义
+    expect(html).toContain('data-slot="session-status-spine" data-indicator="approval_needed"');
+    expect(html).toContain('data-slot="session-status-spine" data-indicator="failed"');
+    expect(html).toContain('data-slot="session-status-spine" data-indicator="running"');
+    expect(html).toContain('data-slot="session-status-spine" data-indicator="unread"');
+    expect(html).toContain('aria-description="待审批 / 待决策"');
+    expect(html).toContain('aria-description="已失败"');
+    expect(html).toContain('aria-description="进行中"');
+    expect(html).toContain('aria-description="已完成待查看"');
+    expect(html).not.toContain('data-slot="session-status-badge"');
+    expect(html).not.toContain('>待审批<');
+    expect(html).not.toContain('>已失败<');
+    expect(html).not.toContain('>执行中<');
     expect(html).toContain('data-slot="session-quick-read"');
     expect(html).toContain('data-slot="session-sidebar-tag"');
+    expect(html).toContain('安全');
+    expect(html).toContain('缺陷');
+    expect(html).toContain('界面');
     expect(html).toContain('文档');
   });
 

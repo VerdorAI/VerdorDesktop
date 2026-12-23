@@ -61,6 +61,8 @@ export interface AskUserQuestionCardProps {
   readonly initialStep?: number;
   /** 可选草稿持久化键；传入时在浮层暂时收起/重新展开期间无损保留已选答案与当前步骤。 */
   readonly draftCacheKey?: string;
+  /** 是否在 `onSubmit` 返回后保留草稿缓存（供外层乐观异步提交在收到 Daemon 确认后再清理，失败时可无损恢复）。 */
+  readonly preserveDraftOnSubmit?: boolean;
   /** 提交回答时触发，返回构造完成的 {@link AskUserQuestionSubmission}。 */
   readonly onSubmit: (submission: AskUserQuestionSubmission) => Promise<void> | void;
   /** 可选取消/跳过问题回调（仅在存在跳过动作时展示按钮）。 */
@@ -97,6 +99,7 @@ export function AskUserQuestionCard({
   errorMessage = null,
   initialStep = 0,
   draftCacheKey,
+  preserveDraftOnSubmit = false,
   onSubmit,
   onCancel,
   onCollapse,
@@ -299,20 +302,36 @@ export function AskUserQuestionCard({
     setActiveStep(firstUnanswered === -1 ? reviewStep : firstUnanswered);
   }, [drafts, isLocked, parsed, reviewStep]);
 
+  // 同步提交重入锁：防止乐观异步模式（preserveDraftOnSubmit）下 1 个微任务即解锁后，
+  // 在 FloatingRimLayer 约 200ms 退场弹簧动画期内被双击或连按 Enter 重复派发第二条问答回执。
+  const submittingLockRef = React.useRef(false);
+  React.useEffect(() => {
+    submittingLockRef.current = false;
+  }, [draftCacheKey, signature]);
+
   const handleSubmit = React.useCallback(async () => {
-    if (isLocked || !allAnswered) return;
+    if (isLocked || !allAnswered || submittingLockRef.current) return;
+    submittingLockRef.current = true;
     setLocalError(null);
     setInternalBusy(true);
+    let keepLockedAfterSuccess = false;
     try {
       const submission = buildAskUserQuestionSubmission(parsed, drafts, rawInputJson);
       await onSubmit(submission);
-      clearCachedAskQuestionState(draftCacheKey);
+      if (preserveDraftOnSubmit) {
+        keepLockedAfterSuccess = true;
+      } else {
+        clearCachedAskQuestionState(draftCacheKey);
+      }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
+      if (!keepLockedAfterSuccess) {
+        submittingLockRef.current = false;
+      }
       setInternalBusy(false);
     }
-  }, [allAnswered, draftCacheKey, drafts, isLocked, onSubmit, parsed, rawInputJson]);
+  }, [allAnswered, draftCacheKey, drafts, isLocked, onSubmit, parsed, preserveDraftOnSubmit, rawInputJson]);
 
   // 全局安全键盘快捷键：不拦截外部输入框与弹窗，支持多选 Enter 下一题、总览 Enter 提交与数字键快选。
   React.useEffect(() => {

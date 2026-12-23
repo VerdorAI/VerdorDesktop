@@ -63,6 +63,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
 }: ActiveTurnTailProps) {
   const { t, locale } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
   const activeTurn = useSessionStore((s) => s.activeTurn);
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const capabilities = useSessionStore((s) => s.view.capabilities);
@@ -102,6 +103,39 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
 
   const isRunning = activeTurn?.status === 'running';
   const { nowMs } = useLiveTurnClock(isRunning, lastFrameReceivedUnixMs);
+
+  // 切入一个正在运行中的会话时，将首帧快照中已存在的活跃轮次条目 ID 锁存为「已水合」并同步预填至 animatedStepIds，
+  // 防止切会话入场时正文先出、前面工具/思考步骤却额外延迟 460ms 播因果动画或被预算 Hook 晚一帧拉黑；
+  // 之后实时流式新到达的条目 ID 不在此集合中，仍完整保留原有因果入链与滑入动效。
+  const hydratedSnapshotRef = React.useRef<{
+    sessionId: string | null;
+    captured: boolean;
+    ids: Set<string>;
+  }>({
+    sessionId: activeSessionId,
+    captured: false,
+    ids: new Set(),
+  });
+  if (hydratedSnapshotRef.current.sessionId !== activeSessionId) {
+    hydratedSnapshotRef.current = {
+      sessionId: activeSessionId,
+      captured: false,
+      ids: new Set(),
+    };
+  }
+  if (!loadingSnapshot && !hydratedSnapshotRef.current.captured) {
+    hydratedSnapshotRef.current.captured = true;
+    if (activeTurn && activeTurn.items.length > 0) {
+      for (const item of activeTurn.items) {
+        if (!item.id) continue;
+        hydratedSnapshotRef.current.ids.add(item.id);
+        if (item.kind === 'thinking' || item.kind === 'tool_call') {
+          animatedStepIds.add(item.id);
+        }
+      }
+    }
+  }
+  const hydratedItemIds = hydratedSnapshotRef.current.ids;
   const liveSnapshot = React.useMemo(
     () =>
       deriveLiveActivitySnapshot({
@@ -199,6 +233,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
         isActiveTurn
         isLatestTurn
         isHydrated={false}
+        hydratedItemIds={hydratedItemIds}
         leadingChainTone={leadingChainTone}
         animatedStepIds={animatedStepIds}
         blockedQuestionToolIds={blockedQuestionToolIds}

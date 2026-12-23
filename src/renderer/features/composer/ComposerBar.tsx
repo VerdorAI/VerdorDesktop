@@ -2250,7 +2250,7 @@ const DraftComposer = React.memo(function DraftComposer({
       role: 'region',
       ariaLabel: t('submit.computerRegionAriaLabel'),
       dataSlot: 'computer-use-rim-dock',
-      className: effectiveComputerPendingConfirm ? 'border-0 bg-card' : undefined,
+      className: effectiveComputerPendingConfirm ? 'bg-card/95' : undefined,
       content: (
         <ComputerUseRimContent
           activeLease={effectiveComputerLease}
@@ -2387,15 +2387,12 @@ const DraftComposer = React.memo(function DraftComposer({
 
   const { hasFloatingRimLayer, floatingRimStructureKey } = React.useMemo(() => {
     const layers = resolveDockedRimLayers(effectiveDockedRim);
-    const hasFloating = Boolean(floatingRimSlot || layers.floatingItem || layers.stackOverlay);
+    const hasFloating = Boolean(floatingRimSlot || layers.floatingItems.length > 0);
     const key = [
       floatingRimSlot ? 'slot:1' : 'slot:0',
-      layers.floatingItem
-        ? `f:${layers.floatingItem.key}:${layers.floatingItem.collapsed ? '1' : '0'}`
-        : 'f:',
-      layers.stackOverlay
-        ? `s:${layers.stackOverlay.key}:${layers.stackOverlay.collapsed ? '1' : '0'}`
-        : 's:',
+      layers.floatingItems
+        .map((item) => `f:${item.key}:${item.collapsed ? '1' : '0'}`)
+        .join(','),
     ].join('|');
     return { hasFloatingRimLayer: hasFloating, floatingRimStructureKey: key };
   }, [effectiveDockedRim, floatingRimSlot]);

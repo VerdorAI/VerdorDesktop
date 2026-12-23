@@ -16,6 +16,7 @@ import { ArrowUpRight, RotateCw } from 'lucide-react';
 import {
   isSubSessionSummary,
   resolveEffectiveSessionControlMode,
+  type ApprovalDecisionKind,
   type PendingApproval__Output,
   type TurnAttachmentInput,
 } from '@shared/types/index';
@@ -28,11 +29,15 @@ import {
   AuthGuideCard,
   ElicitationDock,
   LocalQueueBar,
+  clearCachedAskQuestionState,
   findPendingTurnAskQuestion,
   hasPendingAskQuestionDecision,
   isAskUserQuestionToolName,
+  isElicitationApproval,
   parseAskUserQuestionApproval,
+  readCachedAskQuestionState,
   useSessionLocalQueue,
+  writeCachedAskQuestionState,
   type AskUserQuestionSubmission,
   type ElicitationRequest,
   type ElicitationResponsePayload,
@@ -46,6 +51,7 @@ import {
   markupToPlainPrompt,
   type ComposerBarProps,
   DOCKED_RIM_PRIORITY,
+  resolveDockedRimLayers,
   type ComposerDockedRimConfig,
   type ContinuationTargetSelection,
   type LocalQueueEnqueuePayload,
@@ -55,6 +61,7 @@ import {
   markPendingGenieMessage,
 } from '@/components/ui/magic-send-genie';
 import { AcpAuthDialog } from '@/features/settings/index';
+import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
@@ -210,16 +217,6 @@ function extractUrlFromError(err: unknown): string | undefined {
   const text = err instanceof Error ? err.message : String(err ?? '');
   const match = text.match(/https?:\/\/[^\s"'<>]+/i);
   return match?.[0];
-}
-
-function isElicitationApproval(approval: PendingApproval__Output): boolean {
-  const kind = (approval.interactionKind || '').trim().toLowerCase();
-  return (
-    kind === 'elicitation_form' ||
-    kind === 'elicitation_url' ||
-    Boolean((approval.elicitationId || '').trim()) ||
-    Boolean((approval.elicitationUrl || '').trim())
-  );
 }
 
 function deriveElicitationRequestFromApproval(
@@ -618,9 +615,21 @@ export function SessionChatPage({
   // 实时态非阻塞交互问答（AskUserQuestion / ask_question）统一收口至输入舱顶沿 DockedRim 托盘（bugs/0092），
   // 并纳入 hasBlockingGate 阻断门控，确保触发 ask-question 时暂停待发队列等待用户决策，绝不误当作回合结束直接发出。
   const [submittedQuestionIds, setSubmittedQuestionIds] = React.useState<readonly string[]>([]);
+  const submittedQuestionIdsRef = React.useRef<Set<string>>(new Set());
   React.useEffect(() => {
+    submittedQuestionIdsRef.current = new Set();
     setSubmittedQuestionIds([]);
   }, [sessionKey]);
+  const rawDismissedQuestionToolIds = useSessionStore((s) =>
+    sessionKey ? s.optimisticallyDismissedQuestionToolIdsBySession[sessionKey] : undefined,
+  );
+  const dismissedQuestionToolIds = React.useMemo(
+    () =>
+      rawDismissedQuestionToolIds && rawDismissedQuestionToolIds.length > 0
+        ? new Set(rawDismissedQuestionToolIds)
+        : undefined,
+    [rawDismissedQuestionToolIds],
+  );
 
   // BUG 0097: 按 originSessionId 隔离当前会话专属审批，避免聚合进父流的直属子会话审批误锁父会话队列。
   const ownPendingApprovals = React.useMemo(
@@ -661,6 +670,7 @@ export function SessionChatPage({
     return findPendingTurnAskQuestion(committedTurns, currentActiveTurn, {
       blockedQuestionToolIds,
       submittedQuestionIds,
+      dismissedQuestionToolIds,
       runtimeWaitingForDecision,
       runtimeWaitingDecisionTurnId,
     });
@@ -673,6 +683,7 @@ export function SessionChatPage({
     activeTurnStatus,
     blockedQuestionToolIds,
     submittedQuestionIds,
+    dismissedQuestionToolIds,
     runtimeWaitingForDecision,
     runtimeWaitingDecisionTurnId,
   ]);
@@ -684,6 +695,7 @@ export function SessionChatPage({
     return hasPendingAskQuestionDecision(committedTurns, currentActiveTurn, {
       blockedQuestionToolIds,
       submittedQuestionIds,
+      dismissedQuestionToolIds,
       runtimeWaitingForDecision,
       runtimeWaitingDecisionTurnId,
     });
@@ -697,6 +709,7 @@ export function SessionChatPage({
     activeTurnStatus,
     blockedQuestionToolIds,
     submittedQuestionIds,
+    dismissedQuestionToolIds,
     runtimeWaitingForDecision,
     runtimeWaitingDecisionTurnId,
   ]);
@@ -742,6 +755,7 @@ export function SessionChatPage({
           hasPendingAskQuestionDecision(liveState.committedTurns, liveState.activeTurn, {
             blockedQuestionToolIds,
             submittedQuestionIds,
+            dismissedQuestionToolIds,
             runtimeWaitingForDecision: liveState.view.runtimeState?.waitingForDecision === true,
             runtimeWaitingDecisionTurnId: liveState.view.runtimeState?.waitingDecisionTurnId ?? '',
           }))
@@ -1561,15 +1575,89 @@ export function SessionChatPage({
     return 0;
   }, [hasRimAskApproval, hasTurnAskQuestion, pendingTurnQuestion, primaryRimApproval]);
 
+  const handleOptimisticResolveAskApproval = React.useCallback(
+    async (
+      approvalId: string,
+      decision: ApprovalDecisionKind,
+      options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
+    ) => {
+      const targetSessionId = activeSessionIdRef.current || effectiveSessionId;
+      if (!targetSessionId) return null;
+      const cacheKey = `approval:${approvalId}`;
+      const matchedApproval = useSessionStore
+        .getState()
+        .view.pendingApprovals.find((item) => item.approvalId === approvalId);
+      const parsedAsk = matchedApproval ? parseAskUserQuestionApproval(matchedApproval) : null;
+      const draftSignature = parsedAsk
+        ? parsedAsk.questions.map((q) => `${q.id}:${q.question}`).join('|')
+        : '';
+      const savedDraft = draftSignature
+        ? readCachedAskQuestionState(cacheKey, draftSignature)
+        : null;
+
+      // 0ms 乐观隐藏阻塞式 AskUserQuestion 卡片并清除侧栏「需处理」，后台异步完成审批裁决；失败时先对账再无损恢复卡片与草稿。
+      const approvalCmdId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `acard-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const dismissSnapshot = useSessionStore
+        .getState()
+        .optimisticallyDismissPendingApproval(targetSessionId, approvalId);
+
+      void (async () => {
+        try {
+          await useSessionStore.getState().resolveApproval(approvalId, decision, {
+            ...options,
+            sessionId: targetSessionId,
+            clientCmdId: approvalCmdId,
+            optimisticAsync: true,
+          });
+          clearCachedAskQuestionState(cacheKey);
+        } catch (err) {
+          const reconciled = await useSessionStore
+            .getState()
+            .getCommandResult(targetSessionId, approvalCmdId)
+            .catch(() => null);
+          if (
+            reconciled?.found &&
+            reconciled.operationState !== 'COMMAND_OPERATION_STATE_REJECTED' &&
+            reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED'
+          ) {
+            clearCachedAskQuestionState(cacheKey);
+            return;
+          }
+          const restored = useSessionStore
+            .getState()
+            .restoreOptimisticallyDismissedApproval(dismissSnapshot);
+          if (restored) {
+            if (savedDraft) {
+              writeCachedAskQuestionState(cacheKey, savedDraft);
+            }
+            pushToast(presentError(err, t('sessionPage.questionReplyRejected')).message, 'error');
+          }
+        }
+      })();
+      return null;
+    },
+    [effectiveSessionId, pushToast, t],
+  );
+
   const questionReplyCmdIdRef = React.useRef<{ key: string; clientCmdId: string } | null>(null);
   const handleSubmitPendingTurnQuestion = React.useCallback(
-    async (submission: AskUserQuestionSubmission) => {
+    (submission: AskUserQuestionSubmission) => {
       if (!pendingTurnQuestion) return;
       const targetSessionId = activeSessionIdRef.current || effectiveSessionId;
       if (!targetSessionId) {
         throw new Error(t('sessionPage.noSessionSelected'));
       }
       const toolCallId = pendingTurnQuestion.tool.toolCallId;
+      // 同步防重入守卫：防止 FloatingRimLayer 退场动画期内双击或连按 Enter 重复派发第二条问答回执。
+      if (submittedQuestionIdsRef.current.has(toolCallId)) {
+        return;
+      }
+      submittedQuestionIdsRef.current.add(toolCallId);
+
+      const draftCacheKey = `turn:${toolCallId}`;
       const replyKey = `${targetSessionId}\0${toolCallId}\0${submission.replyPrompt}`;
       let clientCmdId =
         questionReplyCmdIdRef.current?.key === replyKey
@@ -1582,81 +1670,204 @@ export function SessionChatPage({
             : `qreply-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
         questionReplyCmdIdRef.current = { key: replyKey, clientCmdId };
       }
-      let ack;
-      try {
-        // BUG 0106：决策问答回复统一以 DELIVERY_INTENT_REPLY 交给 Daemon 权威路由，
-        // 不再由前端根据本地 turnStatus 和能力位四路猜测。
-        ack = await sendCommand({
+
+      // 0ms 乐观异步前端直接处理：立即关闭问答浮层；仅在空闲态同步写入乐观用户轮次，
+      // 运行中收尾态绝不截断仍在流式的 activeTurn，由后端 DELIVERY_INTENT_REPLY 置顶队首并在结算边界自动续发。
+      const liveRunning =
+        useSessionStore.getState().activeTurn?.status === 'running' ||
+        useSessionStore.getState().view.turnStatus === 'TURN_STATUS_RUNNING';
+      const recordedOptimisticTurn = !liveRunning;
+      setSubmittedQuestionIds((prev) => (prev.includes(toolCallId) ? prev : [...prev, toolCallId]));
+      if (recordedOptimisticTurn) {
+        markPendingGenieMessage(targetSessionId, submission.replyPrompt);
+        useSessionStore.getState().recordOptimisticUserTurn({
           sessionId: targetSessionId,
           clientCmdId,
-          deliverTurn: {
-            content: { prompt: submission.replyPrompt, mentions: [], isDecisionReply: true },
-            intent: 'DELIVERY_INTENT_REPLY',
-            replyToQuestionId: toolCallId,
-          },
+          prompt: submission.replyPrompt,
+          mentions: [],
         });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err ?? '');
-        if (!/\bunimplemented\b|command payload is required|unknown field.*deliver_?turn/i.test(msg)) {
+      }
+
+      const isQueuedDisposition = (disposition?: string | null): boolean =>
+        disposition === 'DELIVERY_DISPOSITION_QUEUED' ||
+        disposition === 'DELIVERY_DISPOSITION_STEERING' ||
+        disposition === 'DELIVERY_DISPOSITION_WAITING_BOUNDARY' ||
+        disposition === 'DELIVERY_DISPOSITION_WAITING_APPROVAL' ||
+        disposition === 'DELIVERY_DISPOSITION_INTERRUPTING';
+
+      const sendWithFallback = async () => {
+        try {
+          // BUG 0106：决策问答回复统一以 DELIVERY_INTENT_REPLY 交给 Daemon 权威路由，
+          // 不再由前端根据本地 turnStatus 和能力位四路猜测。
+          return await sendCommand({
+            sessionId: targetSessionId,
+            clientCmdId,
+            deliverTurn: {
+              content: { prompt: submission.replyPrompt, mentions: [], isDecisionReply: true },
+              intent: 'DELIVERY_INTENT_REPLY',
+              replyToQuestionId: toolCallId,
+            },
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err ?? '');
+          if (!/\bunimplemented\b|command payload is required|unknown field.*deliver_?turn/i.test(msg)) {
+            throw err;
+          }
+          // 兼容旧版 Daemon 回退
+          const liveView = useSessionStore.getState().view;
+          const isSessionRunning = liveView.turnStatus === 'TURN_STATUS_RUNNING';
+          if (!isSessionRunning) {
+            return sendCommand({
+              sessionId: targetSessionId,
+              clientCmdId,
+              submitTurn: { prompt: submission.replyPrompt, mentions: [], isDecisionReply: true },
+            });
+          }
+          if (effectiveSessionCaps?.supportsFollowUp) {
+            return sendCommand({
+              sessionId: targetSessionId,
+              clientCmdId,
+              followUp: {
+                text: submission.replyPrompt,
+                ...(liveView.activeTurnId ? { expectedTurnId: liveView.activeTurnId } : {}),
+                isDecisionReply: true,
+              },
+            });
+          }
+          if (effectiveSessionCaps?.supportsSteer) {
+            return sendCommand({
+              sessionId: targetSessionId,
+              clientCmdId,
+              steer: {
+                text: submission.replyPrompt,
+                ...(liveView.activeTurnId ? { expectedTurnId: liveView.activeTurnId } : {}),
+              },
+            });
+          }
+          return sendCommand({
+            sessionId: targetSessionId,
+            clientCmdId,
+            submitTurn: { prompt: submission.replyPrompt, mentions: [], isDecisionReply: true },
+          });
+        }
+      };
+
+      void (async () => {
+        try {
+          const ack = await sendWithFallback();
+          if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+            questionReplyCmdIdRef.current = null;
+            submittedQuestionIdsRef.current.delete(toolCallId);
+            if (recordedOptimisticTurn) {
+              consumePendingGenieMessage(targetSessionId, submission.replyPrompt);
+              useSessionStore.getState().rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
+            }
+            setSubmittedQuestionIds((prev) => prev.filter((id) => id !== toolCallId));
+            pushToast(ack.message || t('sessionPage.questionReplyRejected'), 'error');
+            return;
+          }
+          questionReplyCmdIdRef.current = null;
+          clearCachedAskQuestionState(draftCacheKey);
+          if (isQueuedDisposition(ack?.disposition)) {
+            if (recordedOptimisticTurn) {
+              consumePendingGenieMessage(targetSessionId, submission.replyPrompt);
+              // 已入服务端队首待发，仅撤回乐观气泡但保留已清除的决策态，绝不把侧栏弹回「需处理」。
+              useSessionStore
+                .getState()
+                .rollbackOptimisticUserTurn(targetSessionId, clientCmdId, {
+                  preserveDecisionCleared: true,
+                });
+            }
+            return;
+          }
+          if (recordedOptimisticTurn && ack?.turnId) {
+            useSessionStore.getState().recordOptimisticUserTurn({
+              sessionId: targetSessionId,
+              turnId: ack.turnId,
+              clientCmdId,
+              prompt: submission.replyPrompt,
+              mentions: [],
+            });
+          }
+        } catch (err) {
           // 弱网/ACK 丢失时先对账权威结果
           const reconciled = await useSessionStore
             .getState()
-            .getCommandResult(targetSessionId, clientCmdId);
+            .getCommandResult(targetSessionId, clientCmdId)
+            .catch(() => null);
+          const reconciledPersistedTurn = Boolean(
+            reconciled?.found &&
+              (reconciled.turnId?.trim() || (reconciled.seq && reconciled.seq !== '0')),
+          );
           if (
             reconciled?.found &&
             reconciled.operationState !== 'COMMAND_OPERATION_STATE_REJECTED' &&
-            reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED'
+            (reconciled.operationState !== 'COMMAND_OPERATION_STATE_FAILED' ||
+              reconciledPersistedTurn)
           ) {
             questionReplyCmdIdRef.current = null;
-            setSubmittedQuestionIds((prev) => (prev.includes(toolCallId) ? prev : [...prev, toolCallId]));
+            clearCachedAskQuestionState(draftCacheKey);
+            if (
+              reconciled.operationState === 'COMMAND_OPERATION_STATE_FAILED' ||
+              isQueuedDisposition(reconciled.disposition)
+            ) {
+              const isFailed = reconciled.operationState === 'COMMAND_OPERATION_STATE_FAILED';
+              if (recordedOptimisticTurn) {
+                consumePendingGenieMessage(targetSessionId, submission.replyPrompt);
+                useSessionStore
+                  .getState()
+                  .rollbackOptimisticUserTurn(
+                    targetSessionId,
+                    clientCmdId,
+                    isFailed ? undefined : { preserveDecisionCleared: true },
+                  );
+              }
+              if (isFailed) {
+                submittedQuestionIdsRef.current.delete(toolCallId);
+                setSubmittedQuestionIds((prev) => prev.filter((id) => id !== toolCallId));
+                pushToast(
+                  reconciled.message || t('sessionPage.questionReplyRejected'),
+                  'error',
+                );
+              }
+              return;
+            }
+            if (recordedOptimisticTurn && reconciled.turnId) {
+              useSessionStore.getState().recordOptimisticUserTurn({
+                sessionId: targetSessionId,
+                turnId: reconciled.turnId,
+                clientCmdId,
+                prompt: submission.replyPrompt,
+                mentions: [],
+              });
+            }
             return;
           }
-          throw err;
+          if (
+            reconciled?.found &&
+            reconciled.operationState === 'COMMAND_OPERATION_STATE_REJECTED'
+          ) {
+            questionReplyCmdIdRef.current = null;
+          }
+          submittedQuestionIdsRef.current.delete(toolCallId);
+          if (recordedOptimisticTurn) {
+            consumePendingGenieMessage(targetSessionId, submission.replyPrompt);
+            useSessionStore.getState().rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
+          }
+          setSubmittedQuestionIds((prev) => prev.filter((id) => id !== toolCallId));
+          pushToast(presentError(err, t('sessionPage.questionReplyRejected')).message, 'error');
         }
-        // 兼容旧版 Daemon 回退
-        const liveView = useSessionStore.getState().view;
-        const isSessionRunning = liveView.turnStatus === 'TURN_STATUS_RUNNING';
-        if (!isSessionRunning) {
-          ack = await sendCommand({
-            sessionId: targetSessionId,
-            clientCmdId,
-            submitTurn: { prompt: submission.replyPrompt, mentions: [], isDecisionReply: true },
-          });
-        } else if (effectiveSessionCaps?.supportsFollowUp) {
-          ack = await sendCommand({
-            sessionId: targetSessionId,
-            clientCmdId,
-            followUp: {
-              text: submission.replyPrompt,
-              ...(liveView.activeTurnId ? { expectedTurnId: liveView.activeTurnId } : {}),
-              isDecisionReply: true,
-            },
-          });
-        } else if (effectiveSessionCaps?.supportsSteer) {
-          ack = await sendCommand({
-            sessionId: targetSessionId,
-            clientCmdId,
-            steer: {
-              text: submission.replyPrompt,
-              ...(liveView.activeTurnId ? { expectedTurnId: liveView.activeTurnId } : {}),
-            },
-          });
-        } else {
-          ack = await sendCommand({
-            sessionId: targetSessionId,
-            clientCmdId,
-            submitTurn: { prompt: submission.replyPrompt, mentions: [], isDecisionReply: true },
-          });
-        }
-      }
-      if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
-        questionReplyCmdIdRef.current = null;
-        throw new Error(ack.message || t('sessionPage.questionReplyRejected'));
-      }
-      questionReplyCmdIdRef.current = null;
-      setSubmittedQuestionIds((prev) => (prev.includes(toolCallId) ? prev : [...prev, toolCallId]));
+      })();
     },
-    [effectiveSessionCaps?.supportsFollowUp, effectiveSessionCaps?.supportsSteer, effectiveSessionId, pendingTurnQuestion, sendCommand],
+    [
+      effectiveSessionCaps?.supportsFollowUp,
+      effectiveSessionCaps?.supportsSteer,
+      effectiveSessionId,
+      pendingTurnQuestion,
+      pushToast,
+      sendCommand,
+      t,
+    ],
   );
 
   // 同一时段仅聚焦最前沿 1 张阻塞卡（AuthGuideCard > ElicitationDock > 外部自定义 topDockSlot）；
@@ -1791,24 +2002,6 @@ export function SessionChatPage({
       setCollapsedAskKey('');
     }
   }, [isAskCollapsed]);
-
-  const floatingRimBottomOffsetPx = React.useMemo(
-    () =>
-      archived || isAiManagedMode
-        ? 0
-        : resolveEffectiveRimBottomOffsetPx(measuredFloatingRimOverhangPx, {
-            hasCollapsedAsk: isAskCollapsed,
-            queueState: !hasAnyQueue ? 'none' : isQueueCollapsed ? 'collapsed' : 'expanded',
-          }),
-    [
-      archived,
-      hasAnyQueue,
-      isAiManagedMode,
-      isAskCollapsed,
-      isQueueCollapsed,
-      measuredFloatingRimOverhangPx,
-    ],
-  );
 
   const sessionRedoCount = Number(sessionSummary?.redoCount ?? 0) || 0;
   const supportsAnyRollback = Boolean(
@@ -2116,6 +2309,7 @@ export function SessionChatPage({
               approvals={rimPendingApprovals}
               variant="rim"
               bare
+              onResolve={handleOptimisticResolveAskApproval}
               onCollapseAsk={() => setCollapsedAskKey(activeAskKey)}
             />
           ),
@@ -2139,6 +2333,7 @@ export function SessionChatPage({
               mode="turn"
               variant="rim"
               draftCacheKey={activeAskKey}
+              preserveDraftOnSubmit
               onSubmit={handleSubmitPendingTurnQuestion}
               onCollapse={() => setCollapsedAskKey(activeAskKey)}
               className="min-h-0 flex-1"
@@ -2157,6 +2352,7 @@ export function SessionChatPage({
     canRetrieve,
     clearingRemoteQueue,
     effectiveSessionId,
+    handleOptimisticResolveAskApproval,
     handlePlanRimOpenChange,
     handleSubmitPendingTurnQuestion,
     hasAnyQueue,
@@ -2191,6 +2387,34 @@ export function SessionChatPage({
     supportsInTurnSteer,
     t,
   ]);
+
+  // 依据唯一单壳体分层裁决结果计算「回到底部」按钮的回退避让高度：
+  // 当收起态 Ask / 队列与常驻段合并进常规流 docked 壳体（floatingItems 为空）时直接归零，杜绝首帧多算 32/64px 回跳。
+  const floatingRimBottomOffsetPx = React.useMemo(() => {
+    if (archived || isAiManagedMode) return 0;
+    const { floatingItems } = resolveDockedRimLayers(composerDockedRims);
+    if (floatingItems.length === 0) {
+      return resolveEffectiveRimBottomOffsetPx(measuredFloatingRimOverhangPx, {
+        hasCollapsedAsk: false,
+        queueState: 'none',
+      });
+    }
+    const hasFloatingCollapsedAsk = floatingItems.some(
+      (item) =>
+        (item.key.startsWith('ask-approval:') || item.key.startsWith('ask-turn:')) &&
+        Boolean(item.collapsed),
+    );
+    const floatingQueueItem = floatingItems.find((item) => item.key.startsWith('queued-messages:'));
+    const queueState = !floatingQueueItem
+      ? 'none'
+      : floatingQueueItem.collapsed
+        ? 'collapsed'
+        : 'expanded';
+    return resolveEffectiveRimBottomOffsetPx(measuredFloatingRimOverhangPx, {
+      hasCollapsedAsk: hasFloatingCollapsedAsk,
+      queueState,
+    });
+  }, [archived, composerDockedRims, isAiManagedMode, measuredFloatingRimOverhangPx]);
 
   const effectiveColumnBoardReservePx = embeddedInWorkspace ? 0 : floatingBoardColumnReservePx;
   // 仅工作区画板内嵌直聊且未传入外部回调时屏蔽右侧面板拉起；常规对话页必须透传 undefined，

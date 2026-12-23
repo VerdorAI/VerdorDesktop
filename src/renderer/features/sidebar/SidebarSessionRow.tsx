@@ -11,7 +11,6 @@
 
 import * as React from 'react';
 import {
-  AlertCircle,
   Check,
   Ellipsis,
   FolderGit2,
@@ -20,13 +19,12 @@ import {
   Loader2,
   MessageSquare,
   Pin,
-  ShieldAlert,
 } from 'lucide-react';
 import type { HarnessInfo__Output, SessionSummary__Output } from '@shared/types/index';
 import { HarnessBrandIcon } from '@/components/icons';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { InlineTitleEditor } from '@/components/ui/inline-title-editor';
-import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
+import { StatusSpine } from '@/components/ui/status-badge';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import type { resolveSessionBackgroundBrowserControlState } from '@/stores/browser.store';
@@ -356,35 +354,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           ) : null}
         </div>
 
-        {indicator === 'approval_needed' ? (
-          <StatusMicroBadge
-            data-slot="session-status-badge"
-            data-status="approval_needed"
-            tone="amber"
-            icon={<ShieldAlert className="size-[10px]" strokeWidth={1.85} />}
-          >
-            {t('sidebar.sessionRow.statusApproval')}
-          </StatusMicroBadge>
-        ) : indicator === 'failed' ? (
-          <StatusMicroBadge
-            data-slot="session-status-badge"
-            data-status="failed"
-            tone="destructive"
-            icon={<AlertCircle className="size-[10px]" strokeWidth={1.85} />}
-          >
-            {t('sidebar.sessionRow.statusFailed')}
-          </StatusMicroBadge>
-        ) : indicator === 'running' ? (
-          <StatusMicroBadge
-            data-slot="session-status-badge"
-            data-status="running"
-            tone="primary"
-            appearance="ghost"
-            pulseDot
-          >
-            {t('sidebar.sessionRow.statusRunning')}
-          </StatusMicroBadge>
-        ) : primaryTag && PrimaryTagIcon && primaryTagColor ? (
+        {primaryTag && PrimaryTagIcon && primaryTagColor ? (
           <span
             data-slot={tags.length > 1 ? 'session-sidebar-tag-stack' : 'session-sidebar-tag-wrap'}
             data-tag-count={tags.length}
@@ -464,6 +434,11 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           type="button"
           disabled={isArchiving}
           aria-busy={isArchiving || undefined}
+          aria-description={
+            indicator !== 'idle'
+              ? t(`sidebar.projectTree.indicators.${indicator}`)
+              : undefined
+          }
           onClick={(event) => {
             if (event.detail >= 2) return;
             onSelectSession(session);

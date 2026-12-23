@@ -42,16 +42,20 @@ import {
   type TimelineItem,
   type TimelineTurn,
 } from '@/entities/timeline/index';
+import { armPendingLayoutTransition } from '@/app/layout/layoutTransitionGate';
 import {
   captureDeliveryGenieOrigin,
   markPendingGenieMessage,
   rememberDeliveryGenieOrigin,
 } from '@/components/ui/magic-send-genie';
-import { isBrowserAsyncRenderRuntime, scheduleAfterPaintTransition } from '@/lib/asyncRender';
+import { isBrowserAsyncRenderRuntime } from '@/lib/asyncRender';
 import { formatDaemonStatusNoticeMessage, resolveSystemNoticeMessage } from '@/lib/presentError';
 import { recordRendererLog } from '@/lib/rendererLogBuffer';
 import { getVerdorClient } from '@/platform/runtime';
-import { hasPendingAskQuestionDecision } from '@/features/approval/askQuestion';
+import {
+  hasPendingAskQuestionDecision,
+  isAskUserQuestionToolName,
+} from '@/features/approval/askQuestion';
 import {
   flushPendingDraftPersistence,
   hydrateDraftFromServer,
@@ -93,6 +97,7 @@ import type {
   ActiveBootstrapHeader,
   BootstrapStepItem,
   BootstrapStepRuntimeStatus,
+  OptimisticApprovalDismissSnapshot,
   ProjectSessionGroup,
   SessionBootstrapRecord,
   SessionStoreState,
@@ -126,17 +131,9 @@ export {
 let selectSessionGen = 0;
 let historyWindowEpoch = 0;
 let refreshSessionsGen = 0;
-let cancelPendingRightSideHydrate: (() => void) | null = null;
 const subSessionLoadGenByParent = new Map<string, number>();
 const inFlightSubSessionLoadByParent = new Map<string, Promise<SessionSummary__Output[]>>();
 const resolvedApprovalNoticeIds = new Set<string>();
-
-function clearPendingRightSideHydrate(): void {
-  if (cancelPendingRightSideHydrate) {
-    cancelPendingRightSideHydrate();
-    cancelPendingRightSideHydrate = null;
-  }
-}
 
 /**
  * 列表刷新单飞协调器：按 `(workspaceRoot, projectId)` 作用域合并并发与高频事件触发的 `refreshSessions`，
@@ -203,6 +200,14 @@ function removeApprovalIdFromMap(
 
 const deliveryLocalPayloadBySession = new Map<string, Map<string, DeliveryDraft>>();
 
+interface OptimisticDecisionSnapshot {
+  readonly prevPendingDecision: boolean;
+  readonly prevSessionWaitingForDecision: boolean;
+  readonly prevRuntimeWaitingForDecision: boolean;
+  readonly prevRuntimeWaitingDecisionTurnId: string;
+  readonly prevRuntimeStateRevision: string;
+}
+
 interface PendingOptimisticUserTurn {
   readonly sessionId: string;
   readonly turnId: string;
@@ -211,6 +216,7 @@ interface PendingOptimisticUserTurn {
   readonly mentions?: readonly string[];
   readonly attachments?: readonly TimelineAttachment[];
   readonly startedUnixMs: number;
+  readonly decisionSnapshot?: OptimisticDecisionSnapshot;
 }
 
 /**
@@ -218,6 +224,185 @@ interface PendingOptimisticUserTurn {
  * 用于在切换会话往返、新建会话首帧快照尚未落盘或断流快照刷新期间，无缝保全用户刚发出的乐观气泡。
  */
 const pendingOptimisticTurnsBySession = new Map<string, PendingOptimisticUserTurn>();
+
+interface OptimisticallyDismissedApprovalEntry {
+  readonly sessionId: string;
+  readonly originSessionId: string;
+  readonly approvalId: string;
+  readonly toolCallId: string;
+  readonly isAskQuestion: boolean;
+}
+
+/**
+ * 已在前端 0ms 乐观隐藏、等待后台 `ResolveApproval` 落盘收敛的阻塞式待审批记录（按全局唯一 `approvalId` 索引）。
+ * 防止并发到达的快照刷新、父子会话汇聚通知或 `watchAttached` 在 `approvalResolved` 帧抵达前将该审批重新闪现，
+ * 同时追踪其 `toolCallId` 以阻止同轮 `tool_call` 降级复活为非阻塞问答卡或把侧栏反写回「需处理」。
+ */
+const optimisticallyDismissedApprovalsById = new Map<string, OptimisticallyDismissedApprovalEntry>();
+
+function markApprovalOptimisticallyDismissed(
+  sessionId: string,
+  approval: PendingApproval__Output,
+): void {
+  const sid = sessionId.trim();
+  const aid = approval.approvalId.trim();
+  if (!sid || !aid) return;
+  optimisticallyDismissedApprovalsById.set(aid, {
+    sessionId: sid,
+    originSessionId: (approval.originSessionId || '').trim(),
+    approvalId: aid,
+    toolCallId: (approval.toolCallId || '').trim(),
+    isAskQuestion: isAskUserQuestionToolName(approval.toolName),
+  });
+}
+
+function unmarkApprovalOptimisticallyDismissed(approvalId: string): boolean {
+  const aid = approvalId.trim();
+  if (!aid) return false;
+  return optimisticallyDismissedApprovalsById.delete(aid);
+}
+
+function clearOptimisticallyDismissedApprovalsForSession(sessionId: string): boolean {
+  const sid = sessionId.trim();
+  if (!sid) return false;
+  let removed = false;
+  for (const [aid, entry] of optimisticallyDismissedApprovalsById) {
+    if (entry.sessionId === sid || entry.originSessionId === sid) {
+      optimisticallyDismissedApprovalsById.delete(aid);
+      removed = true;
+    }
+  }
+  return removed;
+}
+
+function pruneOptimisticallyDismissedApprovalsFromSnapshot(
+  sessionId: string,
+  serverApprovals: readonly PendingApproval__Output[],
+  view: SessionViewState,
+): boolean {
+  const sid = sessionId.trim();
+  if (!sid || optimisticallyDismissedApprovalsById.size === 0) return false;
+  const serverIds = new Set(serverApprovals.map((item) => item.approvalId));
+  let pruned = false;
+  for (const [aid, entry] of optimisticallyDismissedApprovalsById) {
+    if (entry.sessionId !== sid && entry.originSessionId !== sid) continue;
+    if (serverIds.has(aid)) continue;
+    if (hasResolvedApprovalInView(view, aid) || view.turnStatus !== 'TURN_STATUS_RUNNING') {
+      optimisticallyDismissedApprovalsById.delete(aid);
+      pruned = true;
+    }
+  }
+  return pruned;
+}
+
+function isApprovalOptimisticallyDismissed(approvalId: string): boolean {
+  const aid = approvalId.trim();
+  return Boolean(aid && optimisticallyDismissedApprovalsById.has(aid));
+}
+
+function filterOutOptimisticallyDismissedApprovals(
+  _sessionId: string,
+  approvals: readonly PendingApproval__Output[],
+): PendingApproval__Output[] {
+  if (optimisticallyDismissedApprovalsById.size === 0 || approvals.length === 0) {
+    return approvals as PendingApproval__Output[];
+  }
+  let changed = false;
+  const filtered: PendingApproval__Output[] = [];
+  for (const item of approvals) {
+    if (optimisticallyDismissedApprovalsById.has(item.approvalId)) {
+      changed = true;
+    } else {
+      filtered.push(item);
+    }
+  }
+  return changed ? filtered : (approvals as PendingApproval__Output[]);
+}
+
+function collectDismissedQuestionToolIds(sessionId: string): Set<string> | undefined {
+  const sid = sessionId.trim();
+  if (!sid || optimisticallyDismissedApprovalsById.size === 0) return undefined;
+  let result: Set<string> | undefined;
+  for (const entry of optimisticallyDismissedApprovalsById.values()) {
+    if (!entry.isAskQuestion) continue;
+    if (entry.sessionId !== sid && entry.originSessionId !== sid) continue;
+    if (!result) result = new Set<string>();
+    if (entry.toolCallId) {
+      result.add(entry.toolCallId);
+    } else {
+      result.add('__ask_question_dismissed__');
+    }
+  }
+  return result;
+}
+
+function buildDismissedQuestionToolIdsRecord(): Record<string, readonly string[]> {
+  if (optimisticallyDismissedApprovalsById.size === 0) return {};
+  const map = new Map<string, Set<string>>();
+  for (const entry of optimisticallyDismissedApprovalsById.values()) {
+    if (!entry.isAskQuestion) continue;
+    const token = entry.toolCallId || '__ask_question_dismissed__';
+    for (const sid of [entry.sessionId, entry.originSessionId]) {
+      if (!sid) continue;
+      let set = map.get(sid);
+      if (!set) {
+        set = new Set<string>();
+        map.set(sid, set);
+      }
+      set.add(token);
+    }
+  }
+  const record: Record<string, readonly string[]> = {};
+  for (const [sid, set] of map) {
+    record[sid] = Array.from(set);
+  }
+  return record;
+}
+
+function parseRuntimeRevisionBigInt(rev?: string | null): bigint {
+  const raw = (rev ?? '').trim();
+  if (!raw) return 0n;
+  try {
+    return BigInt(raw);
+  } catch {
+    return 0n;
+  }
+}
+
+function hasNewerRuntimeStateRevision(
+  currentRevision: string | undefined,
+  baselineRevision: string | undefined,
+): boolean {
+  return parseRuntimeRevisionBigInt(currentRevision) > parseRuntimeRevisionBigInt(baselineRevision);
+}
+
+/**
+ * 清除视图中的决策等待态（`view.session.waitingForDecision` 与 `view.runtimeState.waitingForDecision` / `waitingDecisionTurnId`），
+ * 严守 `runtimeState.revision` 不递增，确保 Daemon 后续推送的权威 `runtimeStateChanged` 无条件覆盖生效。
+ */
+function clearDecisionWaitingInView(view: SessionViewState): SessionViewState {
+  const nextSession =
+    view.session && view.session.waitingForDecision
+      ? { ...view.session, waitingForDecision: false }
+      : view.session;
+  const nextRuntimeState =
+    view.runtimeState &&
+    (view.runtimeState.waitingForDecision || Boolean(view.runtimeState.waitingDecisionTurnId))
+      ? {
+          ...view.runtimeState,
+          waitingForDecision: false,
+          waitingDecisionTurnId: '',
+        }
+      : view.runtimeState;
+  if (nextSession === view.session && nextRuntimeState === view.runtimeState) {
+    return view;
+  }
+  return {
+    ...view,
+    ...(nextSession !== view.session ? { session: nextSession } : {}),
+    ...(nextRuntimeState !== view.runtimeState ? { runtimeState: nextRuntimeState } : {}),
+  };
+}
 
 function findCommittedUserTurnMatch(
   view: SessionViewState,
@@ -315,9 +500,10 @@ function mergePendingOptimisticTurnIntoView(
         activeTurnId: pending.turnId,
         turnStatus: 'TURN_STATUS_RUNNING' as const,
         redoCount: 0,
+        waitingForDecision: false,
       }
     : baseView.session;
-  return {
+  return clearDecisionWaitingInView({
     ...baseView,
     committedTurns,
     activeTurn: optimisticTurn,
@@ -326,7 +512,7 @@ function mergePendingOptimisticTurnIntoView(
     turnStatus: 'TURN_STATUS_RUNNING',
     lastFrameReceivedUnixMs: Math.max(baseView.lastFrameReceivedUnixMs ?? 0, pending.startedUnixMs),
     ...(nextSession !== baseView.session ? { session: nextSession } : {}),
-  };
+  });
 }
 
 function saveDeliveryLocalPayload(
@@ -521,16 +707,25 @@ function setSessionPendingDecision(
   return next;
 }
 
-function isViewWaitingForDecision(view: SessionViewState): boolean {
+function isViewWaitingForDecision(view: SessionViewState, sessionIdHint?: string): boolean {
+  const sid = (sessionIdHint || view.session?.sessionId || '').trim();
+  const dismissedQuestionToolIds = sid ? collectDismissedQuestionToolIds(sid) : undefined;
   if (view.runtimeState?.waitingForDecision === true) return true;
-  if (
-    view.runtimeState?.waitingForDecision === false &&
-    view.turnStatus === 'TURN_STATUS_ABORTED'
-  ) {
-    return false;
+  if (view.runtimeState?.waitingForDecision === false) {
+    if (view.turnStatus === 'TURN_STATUS_ABORTED') {
+      return false;
+    }
+    // 权威 runtimeState 已明确宣告非决策等待态时，绝不再被陈旧的 view.session.waitingForDecision 覆盖；
+    // 仅当最新活跃/提交轮次本身仍包含未作答提问（且不在途乐观隐藏）时回退识别。
+    return hasPendingAskQuestionDecision(view.committedTurns, view.activeTurn, {
+      dismissedQuestionToolIds,
+      runtimeWaitingForDecision: false,
+      runtimeWaitingDecisionTurnId: '',
+    });
   }
   if (view.session?.waitingForDecision === true) return true;
   return hasPendingAskQuestionDecision(view.committedTurns, view.activeTurn, {
+    dismissedQuestionToolIds,
     runtimeWaitingForDecision: view.runtimeState?.waitingForDecision,
     runtimeWaitingDecisionTurnId: view.runtimeState?.waitingDecisionTurnId,
   });
@@ -868,6 +1063,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   pendingApprovalBySession: {},
   pendingApprovalIdsBySession: {},
   pendingDecisionBySession: {},
+  optimisticallyDismissedQuestionToolIdsBySession: {},
   subSessionsByParentId: {},
   loadingSubSessionsByParentId: {},
   firstMessageBySession: {},
@@ -977,9 +1173,22 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           for (const item of prevSessions) {
             prevById.set(item.sessionId, item);
           }
-          return topLevel.map((item) =>
-            mergeSessionSummaryMonotonic(prevById.get(item.sessionId), item),
-          );
+          return topLevel.map((item) => {
+            const merged = mergeSessionSummaryMonotonic(prevById.get(item.sessionId), item);
+            const pendingOpt = pendingOptimisticTurnsBySession.get(item.sessionId);
+            if (
+              pendingOpt &&
+              (merged.waitingForDecision || merged.turnStatus !== 'TURN_STATUS_RUNNING')
+            ) {
+              return {
+                ...merged,
+                activeTurnId: merged.activeTurnId || pendingOpt.turnId,
+                turnStatus: 'TURN_STATUS_RUNNING' as const,
+                waitingForDecision: false,
+              };
+            }
+            return merged;
+          });
         };
 
         const isUnfiltered = !workspaceRoot && !projectId;
@@ -1018,9 +1227,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               : null;
           const activeLocalWaiting = activeSyncedId ? isViewWaitingForDecision(prev.view) : false;
           for (const item of nextSessions) {
-            const shouldWait =
-              Boolean(item.waitingForDecision) ||
-              (item.sessionId === activeSyncedId && activeLocalWaiting);
+            const hasPendingOptimistic = pendingOptimisticTurnsBySession.has(item.sessionId);
+            const shouldWait = hasPendingOptimistic
+              ? false
+              : Boolean(item.waitingForDecision) ||
+                (item.sessionId === activeSyncedId && activeLocalWaiting);
             nextDecisionMap = setSessionPendingDecision(nextDecisionMap, item.sessionId, shouldWait);
           }
           let nextView = prev.view;
@@ -1051,6 +1262,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 mergedViewSession.pinned !== curViewSession.pinned ||
                 mergedViewSession.projectId !== curViewSession.projectId ||
                 mergedViewSession.archivedUnixMs !== curViewSession.archivedUnixMs ||
+                mergedViewSession.waitingForDecision !== curViewSession.waitingForDecision ||
                 (mergedViewSession.tags ?? []).length !== (curViewSession.tags ?? []).length ||
                 (mergedViewSession.tags ?? []).some(
                   (tag, idx) =>
@@ -1501,7 +1713,6 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const prevId = get().activeSessionId;
     const gen = ++selectSessionGen;
     historyWindowEpoch += 1;
-    clearPendingRightSideHydrate();
 
     // 切换会话前先冲刷上一会话仍在批处理窗口内排队的流式帧。
     get().flushPendingFrames();
@@ -1579,12 +1790,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     });
     if (switchingSession) {
       if (isBrowserAsyncRenderRuntime()) {
-        startTransition(() => {
-          enterSessionOptimistic(sessionId);
-        });
-      } else {
-        enterSessionOptimistic(sessionId);
+        // 切会话瞬间先举起待探测布局旗帜并同步投影热缓存的 RightSide / 悬浮看板状态，
+        // 确保面板与悬浮看板动画第 0 帧立刻起步，且时间线绝不在动画完成前抢跑挂载。
+        armPendingLayoutTransition();
       }
+      enterSessionOptimistic(sessionId);
     }
     markSessionReadIfNeeded(sessionId, resolveSessionKnownLatestSeq(sessionId, get()));
 
@@ -1617,7 +1827,20 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
       const commitHydratedState = () => {
         set((prev) => {
-          const finalHydrated = mergePendingOptimisticTurnIntoView(sessionId, hydrated);
+          const mergedOptimistic = mergePendingOptimisticTurnIntoView(sessionId, hydrated);
+          const prunedDismissed = pruneOptimisticallyDismissedApprovalsFromSnapshot(
+            sessionId,
+            mergedOptimistic.pendingApprovals,
+            mergedOptimistic,
+          );
+          const filteredApprovals = filterOutOptimisticallyDismissedApprovals(
+            sessionId,
+            mergedOptimistic.pendingApprovals,
+          );
+          const finalHydrated =
+            filteredApprovals === mergedOptimistic.pendingApprovals
+              ? mergedOptimistic
+              : { ...mergedOptimistic, pendingApprovals: filteredApprovals };
           const parentId = finalHydrated.session?.parentSessionId?.trim() ?? '';
           const nextIdsMap = syncSessionApprovalsInMap(
             prev.pendingApprovalIdsBySession,
@@ -1626,7 +1849,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             parentId,
           );
           const nextPending = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
-          const hydratedWaiting = isViewWaitingForDecision(finalHydrated);
+          const hydratedWaiting = isViewWaitingForDecision(finalHydrated, sessionId);
           const nextDecisionMap = setSessionPendingDecision(
             prev.pendingDecisionBySession,
             sessionId,
@@ -1702,21 +1925,36 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             pendingApprovalIdsBySession: nextIdsMap,
             pendingApprovalBySession: nextPending,
             pendingDecisionBySession: nextDecisionMap,
+            ...(prunedDismissed
+              ? { optimisticallyDismissedQuestionToolIdsBySession: buildDismissedQuestionToolIdsRecord() }
+              : {}),
           };
         });
       };
 
       if (isBrowserAsyncRenderRuntime()) {
-        // 先以可中断过渡提交时间线状态，再让出一帧异步水合 RSide（含大批量 Git Diff / 文件预览），避免两侧争抢首帧主线程。
+        // 先同步水合 RightSide / 悬浮看板几何状态（若冷会话首次水合改变了面板或看板显隐/宽度，
+        // 立即插旗触发壳层先行动效），再提交时间线消息，确保待面板与悬浮看板动画完毕后再替换并有序滑入。
+        const beforeUi = useUiStore.getState();
+        const prevRightOpen = beforeUi.rightOpen;
+        const prevRightWidth = beforeUi.rightBaseWidth;
+        const prevBoardVisible = beforeUi.floatingBoardVisible;
+        const prevBoardPlacement = beforeUi.boardPlacement;
+
+        hydrateSessionFromServer(sessionId, snapshot.rightSideState, rightSideSanitizeCtx, {
+          isCurrentActive: true,
+        });
+
+        const afterUi = useUiStore.getState();
+        if (
+          afterUi.rightOpen !== prevRightOpen ||
+          afterUi.rightBaseWidth !== prevRightWidth ||
+          afterUi.floatingBoardVisible !== prevBoardVisible ||
+          afterUi.boardPlacement !== prevBoardPlacement
+        ) {
+          armPendingLayoutTransition();
+        }
         startTransition(commitHydratedState);
-        clearPendingRightSideHydrate();
-        cancelPendingRightSideHydrate = scheduleAfterPaintTransition(() => {
-          cancelPendingRightSideHydrate = null;
-          const stillActive = selectSessionGen === gen && get().activeSessionId === sessionId;
-          hydrateSessionFromServer(sessionId, snapshot.rightSideState, rightSideSanitizeCtx, {
-            isCurrentActive: stillActive,
-          });
-        }, 1);
       } else {
         hydrateSessionFromServer(sessionId, snapshot.rightSideState, rightSideSanitizeCtx, {
           isCurrentActive: true,
@@ -1854,7 +2092,6 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const prevId = get().activeSessionId;
     selectSessionGen += 1;
     historyWindowEpoch += 1;
-    clearPendingRightSideHydrate();
     get().flushPendingFrames();
     if (prevId) {
       markSessionReadIfNeeded(prevId, resolveSessionKnownLatestSeq(prevId, get()));
@@ -2206,28 +2443,42 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   resolveApproval: async (approvalId, decision, options) => {
-    const sessionId = get().activeSessionId;
+    const sessionId = options?.sessionId?.trim() || get().activeSessionId;
     if (!sessionId) return null;
-    const response = await get().sendCommand({
-      sessionId,
-      resolveApproval: {
-        approvalId,
-        decision,
-        ...(options?.updatedInputJson ? { updatedInputJson: options.updatedInputJson } : {}),
-        ...(options?.reason ? { reason: options.reason } : {}),
-        ...(options?.selectedValue !== undefined ? { selectedValue: options.selectedValue } : {}),
+    const response = await get().sendCommand(
+      {
+        sessionId,
+        ...(options?.clientCmdId ? { clientCmdId: options.clientCmdId } : {}),
+        resolveApproval: {
+          approvalId,
+          decision,
+          ...(options?.updatedInputJson ? { updatedInputJson: options.updatedInputJson } : {}),
+          ...(options?.reason ? { reason: options.reason } : {}),
+          ...(options?.selectedValue !== undefined ? { selectedValue: options.selectedValue } : {}),
+        },
       },
-    });
+      options?.optimisticAsync ? { optimisticAsync: true } : undefined,
+    );
     // BUG 0107：直接消费确定态响应，不再单靠会话流/Notice 事件收敛或静默吞掉 REJECTED。
     if (response.status === 'COMMAND_ACK_STATUS_REJECTED') {
       throw new Error(response.message || '审批操作被拒绝，请刷新后重试');
     }
+    let clearedDismissed = false;
+    if (response.status === 'COMMAND_ACK_STATUS_ALREADY_RESOLVED') {
+      clearedDismissed = unmarkApprovalOptimisticallyDismissed(approvalId);
+    }
     if (
       response.status === 'COMMAND_ACK_STATUS_ALREADY_RESOLVED' ||
-      response.approvalExecution
+      response.approvalExecution ||
+      clearedDismissed
     ) {
       set((prev) => {
-        if (prev.activeSessionId !== sessionId) return prev;
+        const dismissedPatch = clearedDismissed
+          ? { optimisticallyDismissedQuestionToolIdsBySession: buildDismissedQuestionToolIdsRecord() }
+          : {};
+        if (prev.activeSessionId !== sessionId) {
+          return clearedDismissed ? dismissedPatch : prev;
+        }
         let nextView = prev.view;
         let nextIdsMap = prev.pendingApprovalIdsBySession;
         let nextPendingMap = prev.pendingApprovalBySession;
@@ -2256,15 +2507,213 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             },
           };
         }
-        if (nextView === prev.view) return prev;
+        if (nextView === prev.view && !clearedDismissed) return prev;
         return {
-          view: nextView,
+          ...(nextView !== prev.view ? { view: nextView } : {}),
           pendingApprovalIdsBySession: nextIdsMap,
           pendingApprovalBySession: nextPendingMap,
+          ...dismissedPatch,
         };
       });
     }
     return response;
+  },
+
+  optimisticallyDismissPendingApproval: (sessionId, approvalId) => {
+    const cleanSessionId = sessionId.trim();
+    const cleanApprovalId = approvalId.trim();
+    if (!cleanSessionId || !cleanApprovalId) return null;
+
+    const current = get();
+    const isActiveTarget = current.activeSessionId === cleanSessionId;
+    const matchedApproval = isActiveTarget
+      ? current.view.pendingApprovals.find((item) => item.approvalId === cleanApprovalId) ?? null
+      : null;
+    if (!matchedApproval) return null;
+
+    const summary = current.sessions.find((item) => item.sessionId === cleanSessionId);
+    const snapshot: OptimisticApprovalDismissSnapshot = {
+      sessionId: cleanSessionId,
+      approval: matchedApproval,
+      prevPendingDecision: (current.pendingDecisionBySession[cleanSessionId] ?? 0) > 0,
+      prevSessionWaitingForDecision: Boolean(
+        current.view.session?.waitingForDecision ?? summary?.waitingForDecision,
+      ),
+      prevRuntimeWaitingForDecision: Boolean(current.view.runtimeState?.waitingForDecision),
+      prevRuntimeWaitingDecisionTurnId: current.view.runtimeState?.waitingDecisionTurnId ?? '',
+      prevRuntimeStateRevision: current.view.runtimeState?.revision ?? '0',
+    };
+
+    markApprovalOptimisticallyDismissed(cleanSessionId, matchedApproval);
+    const nextDismissedToolIds = buildDismissedQuestionToolIdsRecord();
+
+    set((prev) => {
+      const { nextIds: removedIdsMap } = removeApprovalIdFromMap(
+        prev.pendingApprovalIdsBySession,
+        cleanApprovalId,
+      );
+      let nextIdsMap = removedIdsMap;
+      let nextView = prev.view;
+      if (prev.activeSessionId === cleanSessionId) {
+        const remaining = prev.view.pendingApprovals.filter(
+          (item) => item.approvalId !== cleanApprovalId,
+        );
+        const parentId = prev.view.session?.parentSessionId?.trim() ?? '';
+        nextIdsMap = syncSessionApprovalsInMap(removedIdsMap, cleanSessionId, remaining, parentId);
+        nextView = clearDecisionWaitingInView({
+          ...prev.view,
+          pendingApprovals: remaining,
+        });
+      }
+      const nextPendingMap = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
+      const nextDecisionMap = setSessionPendingDecision(
+        prev.pendingDecisionBySession,
+        cleanSessionId,
+        false,
+      );
+      let nextSessions = prev.sessions;
+      const summaryIdx = prev.sessions.findIndex((item) => item.sessionId === cleanSessionId);
+      if (summaryIdx >= 0 && prev.sessions[summaryIdx].waitingForDecision) {
+        nextSessions = prev.sessions.slice();
+        nextSessions[summaryIdx] = {
+          ...prev.sessions[summaryIdx],
+          waitingForDecision: false,
+        };
+      }
+      return {
+        ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+        ...(nextView !== prev.view ? { view: nextView } : {}),
+        pendingApprovalIdsBySession: nextIdsMap,
+        pendingApprovalBySession: nextPendingMap,
+        pendingDecisionBySession: nextDecisionMap,
+        optimisticallyDismissedQuestionToolIdsBySession: nextDismissedToolIds,
+      };
+    });
+
+    return snapshot;
+  },
+
+  restoreOptimisticallyDismissedApproval: (snapshot) => {
+    if (!snapshot) return false;
+    const cleanSessionId = snapshot.sessionId.trim();
+    const cleanApprovalId = snapshot.approval.approvalId.trim();
+    if (!cleanSessionId || !cleanApprovalId) return false;
+
+    const unmarked = unmarkApprovalOptimisticallyDismissed(cleanApprovalId);
+    const nextDismissedToolIds = buildDismissedQuestionToolIdsRecord();
+    if (resolvedApprovalNoticeIds.has(cleanApprovalId)) {
+      if (unmarked) {
+        set({ optimisticallyDismissedQuestionToolIdsBySession: nextDismissedToolIds });
+      }
+      return false;
+    }
+
+    let restored = false;
+    set((prev) => {
+      const isActiveTarget = prev.activeSessionId === cleanSessionId;
+      if (isActiveTarget && hasResolvedApprovalInView(prev.view, cleanApprovalId)) {
+        return unmarked
+          ? { optimisticallyDismissedQuestionToolIdsBySession: nextDismissedToolIds }
+          : prev;
+      }
+      restored = true;
+
+      const parentId = isActiveTarget
+        ? (prev.view.session?.parentSessionId?.trim() ?? '')
+        : findParentSessionIdForSub(cleanSessionId, prev);
+      const candidateTargets = Array.from(
+        new Set([cleanSessionId, snapshot.approval.originSessionId, parentId].filter(Boolean)),
+      );
+      let nextIdsMap = addApprovalIdToMap(
+        prev.pendingApprovalIdsBySession,
+        candidateTargets,
+        cleanApprovalId,
+      );
+      let nextView = prev.view;
+      if (isActiveTarget) {
+        const mergedApprovals = mergePendingApprovals(
+          [snapshot.approval],
+          prev.view.pendingApprovals,
+          prev.view,
+        );
+        nextIdsMap = syncSessionApprovalsInMap(
+          nextIdsMap,
+          cleanSessionId,
+          mergedApprovals,
+          parentId,
+        );
+        const hadPrevDecision =
+          snapshot.prevPendingDecision ||
+          snapshot.prevSessionWaitingForDecision ||
+          snapshot.prevRuntimeWaitingForDecision;
+        const newerRuntimeArrived = hasNewerRuntimeStateRevision(
+          prev.view.runtimeState?.revision,
+          snapshot.prevRuntimeStateRevision,
+        );
+        const restoredRuntimeState =
+          hadPrevDecision && !newerRuntimeArrived && prev.view.runtimeState
+            ? {
+                ...prev.view.runtimeState,
+                waitingForDecision: snapshot.prevRuntimeWaitingForDecision,
+                waitingDecisionTurnId: snapshot.prevRuntimeWaitingDecisionTurnId,
+              }
+            : prev.view.runtimeState;
+        const restoredSessionWaiting = newerRuntimeArrived
+          ? Boolean(prev.view.runtimeState?.waitingForDecision)
+          : snapshot.prevSessionWaitingForDecision;
+        const restoredSession =
+          prev.view.session && prev.view.session.waitingForDecision !== restoredSessionWaiting
+            ? { ...prev.view.session, waitingForDecision: restoredSessionWaiting }
+            : prev.view.session;
+        nextView = {
+          ...prev.view,
+          pendingApprovals: mergedApprovals,
+          ...(restoredRuntimeState !== prev.view.runtimeState
+            ? { runtimeState: restoredRuntimeState }
+            : {}),
+          ...(restoredSession !== prev.view.session ? { session: restoredSession } : {}),
+        };
+      }
+
+      const nextPendingMap = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
+      const shouldRestoreDecision =
+        snapshot.prevPendingDecision ||
+        snapshot.prevSessionWaitingForDecision ||
+        snapshot.prevRuntimeWaitingForDecision;
+      const newerRuntime =
+        isActiveTarget &&
+        hasNewerRuntimeStateRevision(
+          prev.view.runtimeState?.revision,
+          snapshot.prevRuntimeStateRevision,
+        );
+      const finalDecisionWaiting = newerRuntime
+        ? Boolean(prev.view.runtimeState?.waitingForDecision)
+        : shouldRestoreDecision;
+      const nextDecisionMap = setSessionPendingDecision(
+        prev.pendingDecisionBySession,
+        cleanSessionId,
+        finalDecisionWaiting,
+      );
+      let nextSessions = prev.sessions;
+      const summaryIdx = prev.sessions.findIndex((item) => item.sessionId === cleanSessionId);
+      if (summaryIdx >= 0 && prev.sessions[summaryIdx].waitingForDecision !== finalDecisionWaiting) {
+        nextSessions = prev.sessions.slice();
+        nextSessions[summaryIdx] = {
+          ...prev.sessions[summaryIdx],
+          waitingForDecision: finalDecisionWaiting,
+        };
+      }
+
+      return {
+        ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+        ...(nextView !== prev.view ? { view: nextView } : {}),
+        pendingApprovalIdsBySession: nextIdsMap,
+        pendingApprovalBySession: nextPendingMap,
+        pendingDecisionBySession: nextDecisionMap,
+        optimisticallyDismissedQuestionToolIdsBySession: nextDismissedToolIds,
+      };
+    });
+    return restored;
   },
 
   withdrawDelivery: async (sessionId, id) => {
@@ -2469,6 +2918,31 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         : isSamePending && existingPending.attachments?.length
           ? existingPending.attachments
           : undefined;
+
+    // 首次乐观发消息时记录发送前的决策等待态快照，以便在 0ms 乐观清除「需处理」后，
+    // 一旦后台发送被拒单/失败（如 BUG 0159）仍能精准恢复问答卡与决策态。
+    const preState = get();
+    const preSummary = preState.sessions.find((s) => s.sessionId === cleanSessionId);
+    const isActiveBefore = preState.activeSessionId === cleanSessionId;
+    const decisionSnapshot: OptimisticDecisionSnapshot | undefined = isSamePending
+      ? existingPending.decisionSnapshot
+      : {
+          prevPendingDecision: (preState.pendingDecisionBySession[cleanSessionId] ?? 0) > 0,
+          prevSessionWaitingForDecision: Boolean(
+            (isActiveBefore ? preState.view.session?.waitingForDecision : undefined) ??
+              preSummary?.waitingForDecision,
+          ),
+          prevRuntimeWaitingForDecision: Boolean(
+            isActiveBefore && preState.view.runtimeState?.waitingForDecision,
+          ),
+          prevRuntimeWaitingDecisionTurnId: isActiveBefore
+            ? (preState.view.runtimeState?.waitingDecisionTurnId ?? '')
+            : '',
+          prevRuntimeStateRevision: isActiveBefore
+            ? (preState.view.runtimeState?.revision ?? '0')
+            : '0',
+        };
+
     const nextPending: PendingOptimisticUserTurn = {
       sessionId: cleanSessionId,
       turnId: resolvedTurnId,
@@ -2477,26 +2951,45 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       ...(resolvedMentions ? { mentions: resolvedMentions } : {}),
       ...(resolvedAttachments ? { attachments: resolvedAttachments } : {}),
       startedUnixMs: now,
+      ...(decisionSnapshot ? { decisionSnapshot } : {}),
     };
     pendingOptimisticTurnsBySession.set(cleanSessionId, nextPending);
 
     set((prev) => {
+      const nextDecisionMap = setSessionPendingDecision(
+        prev.pendingDecisionBySession,
+        cleanSessionId,
+        false,
+      );
       if (prev.activeSessionId !== cleanSessionId) {
+        let nextSessions = prev.sessions;
         const summaryIdx = prev.sessions.findIndex((s) => s.sessionId === cleanSessionId);
         if (
           summaryIdx >= 0 &&
           (prev.sessions[summaryIdx].turnStatus !== 'TURN_STATUS_RUNNING' ||
-            prev.sessions[summaryIdx].activeTurnId !== resolvedTurnId)
+            prev.sessions[summaryIdx].activeTurnId !== resolvedTurnId ||
+            prev.sessions[summaryIdx].waitingForDecision)
         ) {
-          const nextSessions = prev.sessions.slice();
+          nextSessions = prev.sessions.slice();
           nextSessions[summaryIdx] = {
             ...prev.sessions[summaryIdx],
             activeTurnId: resolvedTurnId,
             turnStatus: 'TURN_STATUS_RUNNING',
+            waitingForDecision: false,
           };
-          return { sessions: nextSessions };
         }
-        return prev;
+        if (
+          nextSessions === prev.sessions &&
+          nextDecisionMap === prev.pendingDecisionBySession
+        ) {
+          return prev;
+        }
+        return {
+          ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+          ...(nextDecisionMap !== prev.pendingDecisionBySession
+            ? { pendingDecisionBySession: nextDecisionMap }
+            : {}),
+        };
       }
 
       if (findCommittedUserTurnMatch(prev.view, nextPending)) {
@@ -2513,43 +3006,65 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             item.clientCmdId === cleanCmdId,
         );
         if (existingOptIdx >= 0) {
-          if (!explicitTurnId || prev.view.activeTurn.turnId === explicitTurnId) {
+          const clearedBaseView = clearDecisionWaitingInView(prev.view);
+          if (
+            (!explicitTurnId || prev.view.activeTurn.turnId === explicitTurnId) &&
+            clearedBaseView === prev.view &&
+            nextDecisionMap === prev.pendingDecisionBySession
+          ) {
             return prev;
           }
-          const upgradedTurn: TimelineTurn = {
-            ...prev.view.activeTurn,
-            turnId: explicitTurnId,
-            items: prev.view.activeTurn.items.map((item, idx) =>
-              idx === existingOptIdx ? { ...item, turnId: explicitTurnId } : item,
-            ),
-          };
-          const nextSession = prev.view.session
+          const upgradedTurn: TimelineTurn =
+            explicitTurnId && prev.view.activeTurn.turnId !== explicitTurnId
+              ? {
+                  ...prev.view.activeTurn,
+                  turnId: explicitTurnId,
+                  items: prev.view.activeTurn.items.map((item, idx) =>
+                    idx === existingOptIdx ? { ...item, turnId: explicitTurnId } : item,
+                  ),
+                }
+              : prev.view.activeTurn;
+          const upgradedTurnId = upgradedTurn.turnId;
+          const nextSession = clearedBaseView.session
             ? {
-                ...prev.view.session,
-                activeTurnId: explicitTurnId,
+                ...clearedBaseView.session,
+                activeTurnId: upgradedTurnId,
                 turnStatus: 'TURN_STATUS_RUNNING' as const,
+                waitingForDecision: false,
               }
-            : prev.view.session;
-          const nextView: SessionViewState = {
-            ...prev.view,
+            : clearedBaseView.session;
+          const nextView: SessionViewState = clearDecisionWaitingInView({
+            ...clearedBaseView,
             activeTurn: upgradedTurn,
-            items: flattenTurns(prev.view.committedTurns, upgradedTurn),
-            activeTurnId: explicitTurnId,
+            items:
+              upgradedTurn === prev.view.activeTurn
+                ? clearedBaseView.items
+                : flattenTurns(clearedBaseView.committedTurns, upgradedTurn),
+            activeTurnId: upgradedTurnId,
             turnStatus: 'TURN_STATUS_RUNNING' as const,
-            ...(nextSession !== prev.view.session ? { session: nextSession } : {}),
-          };
+            ...(nextSession !== clearedBaseView.session ? { session: nextSession } : {}),
+          });
           let nextSessions = prev.sessions;
           const summaryIdx = prev.sessions.findIndex((s) => s.sessionId === cleanSessionId);
-          if (summaryIdx >= 0 && prev.sessions[summaryIdx].activeTurnId !== explicitTurnId) {
+          if (
+            summaryIdx >= 0 &&
+            (prev.sessions[summaryIdx].activeTurnId !== upgradedTurnId ||
+              prev.sessions[summaryIdx].turnStatus !== 'TURN_STATUS_RUNNING' ||
+              prev.sessions[summaryIdx].waitingForDecision)
+          ) {
             nextSessions = prev.sessions.slice();
             nextSessions[summaryIdx] = {
               ...prev.sessions[summaryIdx],
-              activeTurnId: explicitTurnId,
+              activeTurnId: upgradedTurnId,
               turnStatus: 'TURN_STATUS_RUNNING',
+              waitingForDecision: false,
             };
           }
           return {
             ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+            ...(nextDecisionMap !== prev.pendingDecisionBySession
+              ? { pendingDecisionBySession: nextDecisionMap }
+              : {}),
             view: nextView,
             activeTurn: upgradedTurn,
           };
@@ -2587,9 +3102,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             activeTurnId: resolvedTurnId,
             turnStatus: 'TURN_STATUS_RUNNING' as const,
             redoCount: 0,
+            waitingForDecision: false,
           }
         : prev.view.session;
-      const nextView: SessionViewState = {
+      const nextView: SessionViewState = clearDecisionWaitingInView({
         ...prev.view,
         committedTurns,
         activeTurn: optimisticTurn,
@@ -2603,23 +3119,28 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         lastErrorSource: null,
         lastErrorTurnId: null,
         ...(nextSession !== prev.view.session ? { session: nextSession } : {}),
-      };
+      });
       let nextSessions = prev.sessions;
       const summaryIdx = prev.sessions.findIndex((s) => s.sessionId === cleanSessionId);
       if (
         summaryIdx >= 0 &&
         (prev.sessions[summaryIdx].turnStatus !== 'TURN_STATUS_RUNNING' ||
-          prev.sessions[summaryIdx].activeTurnId !== resolvedTurnId)
+          prev.sessions[summaryIdx].activeTurnId !== resolvedTurnId ||
+          prev.sessions[summaryIdx].waitingForDecision)
       ) {
         nextSessions = prev.sessions.slice();
         nextSessions[summaryIdx] = {
           ...prev.sessions[summaryIdx],
           activeTurnId: resolvedTurnId,
           turnStatus: 'TURN_STATUS_RUNNING',
+          waitingForDecision: false,
         };
       }
       return {
         ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+        ...(nextDecisionMap !== prev.pendingDecisionBySession
+          ? { pendingDecisionBySession: nextDecisionMap }
+          : {}),
         firstMessageBySession: reconcileFirstMessage(prev, cleanSessionId, nextView),
         view: nextView,
         committedTurns,
@@ -2629,48 +3150,142 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     });
   },
 
-  rollbackOptimisticUserTurn: (sessionId, clientCmdId) => {
+  rollbackOptimisticUserTurn: (sessionId, clientCmdId, options) => {
     const cleanSessionId = sessionId.trim();
     const cleanCmdId = clientCmdId.trim();
     if (!cleanSessionId || !cleanCmdId) return;
     const pending = pendingOptimisticTurnsBySession.get(cleanSessionId);
-    if (pending && pending.clientCmdId === cleanCmdId) {
+    const matchedPending = pending && pending.clientCmdId === cleanCmdId ? pending : undefined;
+    if (matchedPending) {
       pendingOptimisticTurnsBySession.delete(cleanSessionId);
     }
     deleteDeliveryLocalPayload(cleanSessionId, cleanCmdId);
 
     set((prev) => {
+      const decisionSnap = options?.preserveDecisionCleared
+        ? undefined
+        : matchedPending?.decisionSnapshot;
+      const hadPrevDecision = Boolean(
+        decisionSnap &&
+          (decisionSnap.prevPendingDecision ||
+            decisionSnap.prevSessionWaitingForDecision ||
+            decisionSnap.prevRuntimeWaitingForDecision),
+      );
+      const isActiveTarget = prev.activeSessionId === cleanSessionId;
+      const newerRuntimeArrived = Boolean(
+        isActiveTarget &&
+          decisionSnap &&
+          hasNewerRuntimeStateRevision(
+            prev.view.runtimeState?.revision,
+            decisionSnap.prevRuntimeStateRevision,
+          ),
+      );
+      const restoredDecisionWaiting = hadPrevDecision
+        ? newerRuntimeArrived
+          ? Boolean(prev.view.runtimeState?.waitingForDecision)
+          : true
+        : undefined;
+
       let nextSessions = prev.sessions;
       const syncSummaryToFallback = (fallbackStatus: SessionSummary__Output['turnStatus']) => {
         const idx = prev.sessions.findIndex((item) => item.sessionId === cleanSessionId);
         if (idx >= 0) {
           const cur = prev.sessions[idx];
-          if (
+          const shouldRevertStatus =
             cur.turnStatus === 'TURN_STATUS_RUNNING' &&
             (isOptimisticTurnId(cur.activeTurnId) ||
-              (pending && cur.activeTurnId === pending.turnId))
-          ) {
+              (matchedPending && cur.activeTurnId === matchedPending.turnId));
+          const nextWaitFlag =
+            restoredDecisionWaiting !== undefined
+              ? restoredDecisionWaiting
+              : cur.waitingForDecision;
+          if (shouldRevertStatus || cur.waitingForDecision !== nextWaitFlag) {
             nextSessions = prev.sessions.slice();
             nextSessions[idx] = {
               ...cur,
-              activeTurnId: '',
-              turnStatus: fallbackStatus,
+              ...(shouldRevertStatus
+                ? { activeTurnId: '', turnStatus: fallbackStatus }
+                : {}),
+              waitingForDecision: nextWaitFlag,
             };
           }
         }
       };
 
-      if (prev.activeSessionId !== cleanSessionId) {
+      const nextDecisionMap =
+        restoredDecisionWaiting !== undefined
+          ? setSessionPendingDecision(
+              prev.pendingDecisionBySession,
+              cleanSessionId,
+              restoredDecisionWaiting,
+            )
+          : prev.pendingDecisionBySession;
+
+      if (!isActiveTarget) {
         syncSummaryToFallback('TURN_STATUS_UNSPECIFIED');
-        return nextSessions !== prev.sessions ? { sessions: nextSessions } : prev;
+        if (
+          nextSessions === prev.sessions &&
+          nextDecisionMap === prev.pendingDecisionBySession
+        ) {
+          return prev;
+        }
+        return {
+          ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+          ...(nextDecisionMap !== prev.pendingDecisionBySession
+            ? { pendingDecisionBySession: nextDecisionMap }
+            : {}),
+        };
       }
 
       const active = prev.view.activeTurn;
       const fallbackTurnStatus: SessionSummary__Output['turnStatus'] =
         prev.view.committedTurns.length > 0 ? 'TURN_STATUS_COMPLETED' : 'TURN_STATUS_UNSPECIFIED';
+      const restoredRuntimeState =
+        hadPrevDecision && !newerRuntimeArrived && prev.view.runtimeState && decisionSnap
+          ? {
+              ...prev.view.runtimeState,
+              waitingForDecision: decisionSnap.prevRuntimeWaitingForDecision,
+              waitingDecisionTurnId: decisionSnap.prevRuntimeWaitingDecisionTurnId,
+            }
+          : prev.view.runtimeState;
+
       if (!active) {
         syncSummaryToFallback(fallbackTurnStatus);
-        return nextSessions !== prev.sessions ? { sessions: nextSessions } : prev;
+        const restoredViewSession =
+          restoredDecisionWaiting !== undefined &&
+          prev.view.session &&
+          prev.view.session.waitingForDecision !== restoredDecisionWaiting
+            ? { ...prev.view.session, waitingForDecision: restoredDecisionWaiting }
+            : prev.view.session;
+        const viewChanged =
+          restoredRuntimeState !== prev.view.runtimeState ||
+          restoredViewSession !== prev.view.session;
+        if (
+          !viewChanged &&
+          nextSessions === prev.sessions &&
+          nextDecisionMap === prev.pendingDecisionBySession
+        ) {
+          return prev;
+        }
+        return {
+          ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+          ...(nextDecisionMap !== prev.pendingDecisionBySession
+            ? { pendingDecisionBySession: nextDecisionMap }
+            : {}),
+          ...(viewChanged
+            ? {
+                view: {
+                  ...prev.view,
+                  ...(restoredRuntimeState !== prev.view.runtimeState
+                    ? { runtimeState: restoredRuntimeState }
+                    : {}),
+                  ...(restoredViewSession !== prev.view.session
+                    ? { session: restoredViewSession }
+                    : {}),
+                },
+              }
+            : {}),
+        };
       }
 
       const targetIdx = active.items.findIndex(
@@ -2691,6 +3306,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               ...prev.view.session,
               activeTurnId: '',
               turnStatus: fallbackTurnStatus,
+              ...(restoredDecisionWaiting !== undefined
+                ? { waitingForDecision: restoredDecisionWaiting }
+                : {}),
             }
           : prev.view.session;
         const nextView: SessionViewState = {
@@ -2699,6 +3317,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           items: flattenTurns(prev.view.committedTurns, null),
           activeTurnId: '',
           turnStatus: fallbackTurnStatus,
+          ...(restoredRuntimeState !== prev.view.runtimeState
+            ? { runtimeState: restoredRuntimeState }
+            : {}),
           ...(nextSession !== prev.view.session ? { session: nextSession } : {}),
         };
         let nextFirstMessages = prev.firstMessageBySession;
@@ -2708,6 +3329,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         }
         return {
           ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+          ...(nextDecisionMap !== prev.pendingDecisionBySession
+            ? { pendingDecisionBySession: nextDecisionMap }
+            : {}),
           firstMessageBySession: nextFirstMessages,
           view: nextView,
           activeTurn: null,
@@ -2722,8 +3346,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         ...prev.view,
         activeTurn: nextActive,
         items: flattenTurns(prev.view.committedTurns, nextActive),
+        ...(restoredRuntimeState !== prev.view.runtimeState
+          ? { runtimeState: restoredRuntimeState }
+          : {}),
       };
       return {
+        ...(nextDecisionMap !== prev.pendingDecisionBySession
+          ? { pendingDecisionBySession: nextDecisionMap }
+          : {}),
         view: nextView,
         activeTurn: nextActive,
       };
@@ -2997,8 +3627,25 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         }
       }
 
-      const nextView = applySessionFrames(prev.view, relevant);
-      if (nextView === prev.view) return prev;
+      const rawNextView = applySessionFrames(prev.view, relevant);
+      if (rawNextView === prev.view) return prev;
+
+      let clearedDismissedInFrames = false;
+      for (const frame of relevant) {
+        if (frame.event === 'approvalResolved' && frame.approvalResolved?.approvalId) {
+          if (unmarkApprovalOptimisticallyDismissed(frame.approvalResolved.approvalId)) {
+            clearedDismissedInFrames = true;
+          }
+        }
+      }
+      const filteredViewApprovals = filterOutOptimisticallyDismissedApprovals(
+        activeId,
+        rawNextView.pendingApprovals,
+      );
+      const nextView =
+        filteredViewApprovals === rawNextView.pendingApprovals
+          ? rawNextView
+          : { ...rawNextView, pendingApprovals: filteredViewApprovals };
 
       const pendingOptimistic = pendingOptimisticTurnsBySession.get(activeId);
       if (pendingOptimistic) {
@@ -3106,7 +3753,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         }
       }
 
-      const nextWaitingForDecision = isViewWaitingForDecision(nextView);
+      const nextWaitingForDecision = isViewWaitingForDecision(nextView, activeId);
       const nextDecisionMap = setSessionPendingDecision(
         prev.pendingDecisionBySession,
         activeId,
@@ -3184,6 +3831,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         pendingApprovalBySession: nextPendingMap,
         pendingDecisionBySession: nextDecisionMap,
         pendingForkDraftBySession: nextDrafts,
+        ...(clearedDismissedInFrames
+          ? { optimisticallyDismissedQuestionToolIdsBySession: buildDismissedQuestionToolIdsRecord() }
+          : {}),
         ...(hasHistoryMutationFrame
           ? { loadingOlderMessages: false, olderMessagesError: null }
           : {}),
@@ -3274,16 +3924,35 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (prev.activeSessionId !== payload.sessionId) return prev;
       // 若此前已向上翻页且新快照与现有窗口存在连续重叠锚点，安全保留较早历史前缀并绝不复活已回退轮次（BUG 0148）；
       // 若存在尚未落盘的在途异步乐观发送，一并保全避免快照刷新瞬间把刚发出的用户气泡抹掉。
-      const mergedView = mergePendingOptimisticTurnIntoView(
+      const mergedWithOptimistic = mergePendingOptimisticTurnIntoView(
         payload.sessionId,
         mergeRefreshedSessionSnapshot(prev.view, hydrated),
       );
+      const prunedRefreshDismissed = pruneOptimisticallyDismissedApprovalsFromSnapshot(
+        payload.sessionId,
+        mergedWithOptimistic.pendingApprovals,
+        mergedWithOptimistic,
+      );
+      const filteredRefreshApprovals = filterOutOptimisticallyDismissedApprovals(
+        payload.sessionId,
+        mergedWithOptimistic.pendingApprovals,
+      );
+      const mergedView =
+        filteredRefreshApprovals === mergedWithOptimistic.pendingApprovals
+          ? mergedWithOptimistic
+          : { ...mergedWithOptimistic, pendingApprovals: filteredRefreshApprovals };
       const parentId = mergedView.session?.parentSessionId?.trim() ?? '';
       const nextIdsMap = syncSessionApprovalsInMap(
         prev.pendingApprovalIdsBySession,
         payload.sessionId,
         mergedView.pendingApprovals,
         parentId,
+      );
+      const refreshedWaiting = isViewWaitingForDecision(mergedView, payload.sessionId);
+      const nextDecisionMap = setSessionPendingDecision(
+        prev.pendingDecisionBySession,
+        payload.sessionId,
+        refreshedWaiting,
       );
       let nextSessions = prev.sessions;
       if (mergedView.session) {
@@ -3319,6 +3988,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
             undoCount: target.undoCount,
             redoCount: target.redoCount,
+            waitingForDecision: refreshedWaiting,
           });
           if (
             cur.title !== mergedSummary.title ||
@@ -3336,7 +4006,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             cur.modelProvider !== mergedSummary.modelProvider ||
             cur.modelId !== mergedSummary.modelId ||
             cur.undoCount !== mergedSummary.undoCount ||
-            cur.redoCount !== mergedSummary.redoCount
+            cur.redoCount !== mergedSummary.redoCount ||
+            cur.waitingForDecision !== mergedSummary.waitingForDecision
           ) {
             nextSessions = prev.sessions.slice();
             nextSessions[idx] = mergedSummary;
@@ -3359,6 +4030,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         },
         pendingApprovalIdsBySession: nextIdsMap,
         pendingApprovalBySession: derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession),
+        pendingDecisionBySession: nextDecisionMap,
+        ...(prunedRefreshDismissed
+          ? { optimisticallyDismissedQuestionToolIdsBySession: buildDismissedQuestionToolIdsRecord() }
+          : {}),
       };
     });
     markSessionReadIfNeeded(
@@ -3423,6 +4098,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         markSessionRecentlyDeleted(deletedId);
         handleSessionDeleted(deletedId);
         pendingOptimisticTurnsBySession.delete(deletedId);
+        const clearedDeletedDismissed = clearOptimisticallyDismissedApprovalsForSession(deletedId);
+        if (clearedDeletedDismissed) {
+          set({
+            optimisticallyDismissedQuestionToolIdsBySession: buildDismissedQuestionToolIdsRecord(),
+          });
+        }
         const currentState = get();
         const deletedSummary = findSessionSummaryInStore(deletedId, currentState);
         const deletedParentId = findParentSessionIdForSub(deletedId, currentState);
@@ -3538,8 +4219,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (changed?.sessionId) {
         const targetSid = changed.sessionId.trim();
         const noticeWaiting = Boolean(changed.waitingForDecision);
+        const hasPendingOptimistic = pendingOptimisticTurnsBySession.has(targetSid);
         const shouldSetDecisionTrue =
-          (changed.action === 'turn_settled' || changed.action === 'updated') && noticeWaiting;
+          !hasPendingOptimistic &&
+          (changed.action === 'turn_settled' || changed.action === 'updated') &&
+          noticeWaiting;
         const shouldClearDecision =
           changed.action === 'turn_started' ||
           changed.action === 'turn_aborted' ||
@@ -3560,23 +4244,45 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               sessionsChanged = true;
               return { ...item, waitingForDecision: nextWait };
             });
+            const isActiveTarget = prev.view.session?.sessionId === targetSid;
             const nextViewSession =
-              prev.view.session?.sessionId === targetSid &&
-              prev.view.session.waitingForDecision !== nextWait
+              isActiveTarget && prev.view.session && prev.view.session.waitingForDecision !== nextWait
                 ? { ...prev.view.session, waitingForDecision: nextWait }
                 : prev.view.session;
+            const nextViewRuntime =
+              isActiveTarget &&
+              !nextWait &&
+              prev.view.runtimeState &&
+              (prev.view.runtimeState.waitingForDecision ||
+                Boolean(prev.view.runtimeState.waitingDecisionTurnId))
+                ? {
+                    ...prev.view.runtimeState,
+                    waitingForDecision: false,
+                    waitingDecisionTurnId: '',
+                  }
+                : prev.view.runtimeState;
+            const viewChanged =
+              nextViewSession !== prev.view.session || nextViewRuntime !== prev.view.runtimeState;
             if (
               nextDecisionMap === prev.pendingDecisionBySession &&
               !sessionsChanged &&
-              nextViewSession === prev.view.session
+              !viewChanged
             ) {
               return prev;
             }
             return {
               ...(sessionsChanged ? { sessions: nextSessions } : {}),
               pendingDecisionBySession: nextDecisionMap,
-              ...(nextViewSession !== prev.view.session
-                ? { view: { ...prev.view, session: nextViewSession } }
+              ...(viewChanged
+                ? {
+                    view: {
+                      ...prev.view,
+                      ...(nextViewSession !== prev.view.session ? { session: nextViewSession } : {}),
+                      ...(nextViewRuntime !== prev.view.runtimeState
+                        ? { runtimeState: nextViewRuntime }
+                        : {}),
+                    },
+                  }
                 : {}),
             };
           });
@@ -3735,6 +4441,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (candidateTargets.length === 0) return;
 
       const normalizedApprovalId = (approvalId || '').trim();
+      if (normalizedApprovalId && isApprovalOptimisticallyDismissed(normalizedApprovalId)) {
+        return;
+      }
       if (normalizedApprovalId) {
         set((prev) => {
           const nextIdsMap = addApprovalIdToMap(
@@ -3861,6 +4570,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const { sessionId, approvalId } = frame.approvalResolved;
       const normalizedApprovalId = (approvalId || '').trim();
       if (normalizedApprovalId) {
+        const clearedNoticeDismissed = unmarkApprovalOptimisticallyDismissed(normalizedApprovalId);
         resolvedApprovalNoticeIds.add(normalizedApprovalId);
         set((prev) => {
           const { nextIds, changed } = removeApprovalIdFromMap(
@@ -3870,7 +4580,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           const hasInView = prev.view.pendingApprovals.some(
             (item) => item.approvalId === normalizedApprovalId,
           );
-          if (!changed && !hasInView) return prev;
+          if (!changed && !hasInView) {
+            return clearedNoticeDismissed
+              ? { optimisticallyDismissedQuestionToolIdsBySession: buildDismissedQuestionToolIdsRecord() }
+              : prev;
+          }
           const nextPending = changed
             ? derivePendingCounts(nextIds, prev.pendingApprovalBySession)
             : prev.pendingApprovalBySession;
@@ -3949,7 +4663,6 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   reset: () => {
-    clearPendingRightSideHydrate();
     void flushPendingRightSidePersistence();
     resetCoordinatorForNodeSwitch();
     useUsageStore.getState().reset();
@@ -3961,6 +4674,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     resolvedApprovalNoticeIds.clear();
     deliveryLocalPayloadBySession.clear();
     pendingOptimisticTurnsBySession.clear();
+    optimisticallyDismissedApprovalsById.clear();
     clearAllRecentlyDeletedSessions();
     resetSessionBatcherForTests();
     const empty = createEmptySessionViewState();
@@ -3983,6 +4697,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       pendingApprovalBySession: {},
       pendingApprovalIdsBySession: {},
       pendingDecisionBySession: {},
+      optimisticallyDismissedQuestionToolIdsBySession: {},
       subSessionsByParentId: {},
       loadingSubSessionsByParentId: {},
       firstMessageBySession: {},

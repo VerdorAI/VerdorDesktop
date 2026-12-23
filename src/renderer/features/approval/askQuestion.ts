@@ -122,7 +122,8 @@ const RECOMMENDATION_SUFFIX_RE =
   /\s*(?:[:：\-—]?\s*)?(?:\(\s*recommended\s*\)|\[\s*recommended\s*\]|（\s*推荐\s*）|\(\s*推荐\s*\))\s*$/i;
 
 /**
- * 判断工具名称是否属于交互式向用户提问工具（如 `ask_question` 或 `AskUserQuestion`）。
+ * 判断工具名称是否属于交互式向用户提问工具（与后端 `isAskQuestionToolName` 对齐，
+ * 覆盖 `ask_question`、`AskUserQuestion`、`ask-user-question`、`request_user_input` 及 MCP/命名空间前缀）。
  *
  * @param toolName - 原始工具名称
  * @returns 若匹配交互提问工具则返回 `true`
@@ -130,15 +131,17 @@ const RECOMMENDATION_SUFFIX_RE =
 export function isAskUserQuestionToolName(toolName: string): boolean {
   const normalized = (toolName || '').trim().toLowerCase();
   if (!normalized) return false;
+  if (normalized.includes('askuserquestion') || normalized.includes('ask_user_question')) {
+    return true;
+  }
+  const tail = normalized.split(/(?:__|[:./])/).filter(Boolean).at(-1) ?? normalized;
   return (
-    normalized === 'ask_question' ||
-    normalized === 'askuserquestion' ||
-    normalized === 'ask_user_question' ||
-    normalized.endsWith(':ask_question') ||
-    normalized.endsWith('.ask_question') ||
-    normalized.endsWith(':askuserquestion') ||
-    normalized.endsWith('.askuserquestion') ||
-    normalized.includes('askuserquestion')
+    tail === 'ask_question' ||
+    tail === 'askuserquestion' ||
+    tail === 'ask_user_question' ||
+    tail === 'ask-user-question' ||
+    tail === 'request_user_input' ||
+    tail === 'requestuserinput'
   );
 }
 
@@ -495,6 +498,61 @@ export function buildAskUserQuestionSubmission(
   };
 }
 
+/**
+ * 判断一条阻塞式审批是否具备承载用户直答文本的能力（`supportsRewrite` 或结构化 `select/input/editor`）。
+ *
+ * @remarks
+ * 排除仅做工具执行前权限放行（`supportsRewrite === false` 且无结构化输入槽位）的纯权限网关审批，
+ * 防止输入框直接发送的回答文本在 `ALLOW` 时被上游引擎静默忽略。
+ */
+export function canApprovalAcceptDirectTextReply(
+  approval: PendingApproval__Output | null | undefined,
+): boolean {
+  if (!approval || !isAskUserQuestionToolName(approval.toolName)) return false;
+  if (approval.supportsRewrite) return true;
+  const kind = (approval.interactionKind || '').trim().toLowerCase();
+  return kind === 'select' || kind === 'input' || kind === 'editor';
+}
+
+/**
+ * 当阻塞审批式 `AskUserQuestion` 等待期间用户直接在输入框发送纯文本回复时，
+ * 构造同时兼容 Claude Code（`updatedInput.answers[question]`）与 Codex（`answers[id]` / `selectedValue`）
+ * 的审批裁决载荷。
+ */
+export function buildDirectAskQuestionApprovalPayload(
+  approval: Pick<PendingApproval__Output, 'toolName' | 'inputJson' | 'supportsRewrite'>,
+  directText: string,
+): {
+  readonly updatedInputJson?: string;
+  readonly selectedValue: string;
+  readonly reason: string;
+} {
+  const trimmed = directText.trim();
+  const parsed = parseAskUserQuestionInput(approval.toolName, approval.inputJson);
+  const baseRecord = parseJsonRecord(approval.inputJson) ?? {};
+  let updatedInputJson: string | undefined;
+  if (approval.supportsRewrite) {
+    const answers: Record<string, string> = {};
+    if (parsed && parsed.questions.length > 0) {
+      for (const q of parsed.questions) {
+        answers[q.question] = trimmed;
+      }
+    } else {
+      answers.answer = trimmed;
+    }
+    updatedInputJson = JSON.stringify({
+      ...baseRecord,
+      answers,
+    });
+  }
+  const summary = trimmed.length > 220 ? `${trimmed.slice(0, 217)}…` : trimmed;
+  return {
+    ...(updatedInputJson ? { updatedInputJson } : {}),
+    selectedValue: trimmed,
+    reason: summary,
+  };
+}
+
 // ==============================
 // 导出冗余文本清洗与回执解析辅助
 // ==============================
@@ -780,13 +838,33 @@ function isCompletedNonBlockingQuestionStillPending(
   if (!output) return true;
   if (parseAskUserQuestionReplyMessage(output)) return false;
   if (
-    /(?:\b(?:user\s+answered|selected_value|selectedValue)|"answers?"\s*:|\banswers?\s*[:=]|\ba1\s*:|用户已回答|用户回答|已选择)/i.test(
+    /(?:\b(?:user\s+(?:has\s+)?answered|selected_value|selectedValue)|"answers?"\s*:|\banswers?\s*[:=]|\ba1\s*:|用户已回答|用户回答|已选择)/i.test(
       output,
     )
   ) {
     return false;
   }
   return true;
+}
+
+function collectResolvedApprovalToolCallIds(turn: TimelineTurn): Set<string> {
+  const ids = new Set<string>();
+  for (const item of turn.items) {
+    if (item.kind === 'approval_resolved' && item.toolCallId) {
+      ids.add(item.toolCallId);
+    }
+  }
+  return ids;
+}
+
+function isQuestionToolSettledByApproval(
+  item: Extract<TimelineTurn['items'][number], { kind: 'tool_call' }>,
+  resolvedApprovalToolCallIds: ReadonlySet<string>,
+): boolean {
+  if (item.approvalGranted || Boolean(item.approvalId)) {
+    return true;
+  }
+  return Boolean(item.toolCallId && resolvedApprovalToolCallIds.has(item.toolCallId));
 }
 
 function turnContainsAskQuestionReply(turn: TimelineTurn): boolean {
@@ -820,6 +898,8 @@ export function isUndeliveredFailedTurn(turn: TimelineTurn | null | undefined): 
 export interface PendingAskQuestionOptions {
   readonly blockedQuestionToolIds?: ReadonlySet<string>;
   readonly submittedQuestionIds?: readonly string[];
+  /** 在途乐观隐藏的阻塞式提问审批关联的 toolCallId 集合（无 toolCallId 时包含 `'__ask_question_dismissed__'`），防止降级复活为非阻塞问答卡或把侧栏反写回「需处理」。 */
+  readonly dismissedQuestionToolIds?: ReadonlySet<string>;
   /** 来自 Daemon 权威 `SessionRuntimeState.waitingForDecision` 的实时决策等待标记（BUG 0159）。 */
   readonly runtimeWaitingForDecision?: boolean;
   /** 来自 Daemon 权威 `SessionRuntimeState.waitingDecisionTurnId` 的原始提问回合 ID（BUG 0159）。 */
@@ -862,8 +942,11 @@ export function findPendingTurnAskQuestion(
 
   const blocked = options?.blockedQuestionToolIds;
   if (blocked?.has('__ask_question_pending__')) return null;
+  const dismissed = options?.dismissedQuestionToolIds;
+  if (dismissed?.has('__ask_question_dismissed__')) return null;
   const submitted = options?.submittedQuestionIds ?? [];
   const turnHasReply = turnContainsAskQuestionReply(latestTurn);
+  const resolvedApprovalToolCallIds = collectResolvedApprovalToolCallIds(latestTurn);
 
   let sawSubsequentToolCall = false;
   for (let i = latestTurn.items.length - 1; i >= 0; i -= 1) {
@@ -884,6 +967,9 @@ export function findPendingTurnAskQuestion(
       sawSubsequentToolCall = true;
       continue;
     }
+    if (isQuestionToolSettledByApproval(item, resolvedApprovalToolCallIds)) {
+      continue;
+    }
     if (
       item.status === 'completed' &&
       !isCompletedNonBlockingQuestionStillPending(item, sawSubsequentToolCall, turnHasReply)
@@ -891,6 +977,7 @@ export function findPendingTurnAskQuestion(
       continue;
     }
     if (submitted.includes(item.toolCallId)) continue;
+    if (dismissed?.has(item.toolCallId)) continue;
     if (blocked?.has(item.toolCallId)) continue;
     const parsed = parseAskUserQuestionInput(item.toolName, item.inputJson);
     if (parsed) {
@@ -915,6 +1002,8 @@ export function hasPendingAskQuestionDecision(
 ): boolean {
   const blocked = options?.blockedQuestionToolIds;
   if (blocked?.has('__ask_question_pending__')) return true;
+  const dismissed = options?.dismissedQuestionToolIds;
+  if (dismissed?.has('__ask_question_dismissed__')) return false;
 
   const latestTurn = resolveDecisionCandidateTurn(committedTurns, activeTurn, options);
   if (!latestTurn) {
@@ -923,6 +1012,7 @@ export function hasPendingAskQuestionDecision(
 
   const submitted = options?.submittedQuestionIds ?? [];
   const turnHasReply = turnContainsAskQuestionReply(latestTurn);
+  const resolvedApprovalToolCallIds = collectResolvedApprovalToolCallIds(latestTurn);
 
   let sawSubsequentToolCall = false;
   for (let i = latestTurn.items.length - 1; i >= 0; i -= 1) {
@@ -942,6 +1032,9 @@ export function hasPendingAskQuestionDecision(
       sawSubsequentToolCall = true;
       continue;
     }
+    if (isQuestionToolSettledByApproval(item, resolvedApprovalToolCallIds)) {
+      continue;
+    }
     if (
       item.status === 'completed' &&
       !isCompletedNonBlockingQuestionStillPending(item, sawSubsequentToolCall, turnHasReply)
@@ -949,6 +1042,7 @@ export function hasPendingAskQuestionDecision(
       continue;
     }
     if (submitted.includes(item.toolCallId)) continue;
+    if (dismissed?.has(item.toolCallId)) continue;
     if (blocked?.has(item.toolCallId)) return true;
     return true;
   }

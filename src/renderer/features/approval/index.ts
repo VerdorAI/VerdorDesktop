@@ -25,6 +25,8 @@ export {
 export {
   applyRecommendedSelections,
   buildAskUserQuestionSubmission,
+  buildDirectAskQuestionApprovalPayload,
+  canApprovalAcceptDirectTextReply,
   clearCachedAskQuestionState,
   createInitialAskQuestionDrafts,
   findPendingTurnAskQuestion,
@@ -69,6 +71,7 @@ export {
 export {
   ElicitationDock,
   extractElicitationDisplayHost,
+  isElicitationApproval,
   tryOpenElicitationExternalUrl,
   type ElicitationDecision,
   type ElicitationDockProps,

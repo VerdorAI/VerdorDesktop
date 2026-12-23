@@ -44,15 +44,15 @@ const sampleApproval: PendingApproval__Output = {
   decisionContext: '',
 };
 
-describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自下而上动效与真毛玻璃', () => {
-  it('队列悬浮在常驻审批上沿，不增加布局高度，展开问答时让出位置', () => {
+describe('BUG 0129 · 一体化唯一顶沿托盘（DockedRim）单壳体分段、自下而上动效与真毛玻璃', () => {
+  it('展开态队列与审批并发时合并进唯一 1 个毛玻璃 Rim 壳体并用 <hr> 分隔（绝不 Rim 套 Rim），展开问答时独占让位', () => {
     const queue = {
       key: 'queue', priority: DOCKED_RIM_PRIORITY.QUEUE, presentation: 'floating-glass' as const,
       floatingAnchor: 'stack-top' as const, dataSlot: 'queued-messages-rim-dock', content: <div>待发消息</div>,
     };
     const approval = {
       key: 'approval', priority: DOCKED_RIM_PRIORITY.APPROVAL, presentation: 'docked' as const,
-      dataSlot: 'approval-rim-dock', content: <div>待审批</div>,
+      tone: 'amber' as const, dataSlot: 'approval-rim-dock', content: <div>待审批</div>,
     };
     const ask = {
       key: 'ask', priority: DOCKED_RIM_PRIORITY.ASK_FLOATING, presentation: 'floating-glass' as const,
@@ -61,13 +61,27 @@ describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自�
     const html = renderToStaticMarkup(
       <ComposerBar mode="chat" draftKey="queue-overlay" dockedRim={[queue, approval]} />,
     );
-    expect(html).toContain('data-rim-stack-count="1"');
-    expect(html).toMatch(/data-slot="composer-stack-overlay-slot"[^>]*class="[^"]*absolute[^"]*bottom-full/);
-    expect(html).toMatch(/data-slot="queued-messages-rim-dock"[^>]*data-rim-surface="glass"/);
+    // 唯一 1 个 Rim 外框：绝不出现第二层 composer-stack-overlay-slot 或双圆角外框
+    expect(html.match(/rounded-t-xl border border-b-0/g)?.length).toBe(1);
+    expect(html).not.toContain('composer-stack-overlay-slot');
+    expect(html).toContain('data-rim-stack-count="0"');
+    expect(html).toContain('data-slot="composer-unified-rim"');
+    expect(html).toContain('data-rim-surface="glass"');
+    expect(html).toContain('data-rim-section-count="2"');
+    expect(html.match(/<hr[^>]*data-slot="docked-rim-divider"/g)?.length).toBe(1);
+    expect(html).toContain('data-slot="queued-messages-rim-dock"');
     expect(html).toContain('data-slot="approval-rim-dock"');
+
+    // 纯函数分层裁决：dockedItems 与 floatingItems 永远互斥
     expect(resolveDockedRimLayers([queue]).dockedItems).toHaveLength(0);
-    expect(resolveDockedRimLayers([queue, ask]).stackOverlay).toBeNull();
-    expect(resolveDockedRimLayers([queue, { ...ask, collapsed: true }]).stackOverlay).toBe(queue);
+    expect(resolveDockedRimLayers([queue]).floatingItems.map((i) => i.key)).toEqual(['queue']);
+    expect(resolveDockedRimLayers([queue, ask]).floatingItems.map((i) => i.key)).toEqual(['ask']);
+    expect(resolveDockedRimLayers([queue, ask]).dockedItems).toHaveLength(0);
+    // 队列展开 + Ask 收起：合并进唯一悬浮壳体，中间以分割线分隔
+    const queueAndCollapsedAsk = resolveDockedRimLayers([queue, { ...ask, collapsed: true }]);
+    expect(queueAndCollapsedAsk.dockedItems).toHaveLength(0);
+    expect(queueAndCollapsedAsk.floatingItems.map((i) => i.key)).toEqual(['queue', 'ask']);
+    expect(queueAndCollapsedAsk.stackOverlay).toBeNull();
   });
 
   it('多项审批只挂载快捷键对应的队首，后续项不显示操作，处理后原位补位', () => {
@@ -126,7 +140,7 @@ describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自�
     expect(cardMatch?.[1]).toContain('z-[5]');
   });
 
-  it('优先级叠栈按「越靠下优先级越高」自上而下排布，并逐级阶梯缩进与递增层级', () => {
+  it('多项并发常驻托盘合并进唯一 1 个 Rim 壳体：按「越靠下优先级越高」自上而下排布，分段间以 <hr> 分隔、零缩进套娃', () => {
     // 故意乱序传入：高优审批(30)、低优计划(10)、中优队列(20)
     const stackedHtml = renderToStaticMarkup(
       <ComposerBar
@@ -178,6 +192,8 @@ describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自�
     );
 
     expect(stackedHtml).toContain('data-rim-stack-count="3"');
+    expect(stackedHtml).toContain('data-slot="composer-unified-rim"');
+    expect(stackedHtml).toContain('data-rim-section-count="3"');
     // 渲染顺序必须严格为：计划(10，最上) → 队列(20，居中) → 审批(30，最靠下贴近输入框)
     const planPos = stackedHtml.indexOf('data-slot="docked-plan-rim-shell"');
     const queuePos = stackedHtml.indexOf('data-slot="queued-messages-rim-dock"');
@@ -186,16 +202,14 @@ describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自�
     expect(queuePos).toBeGreaterThan(planPos);
     expect(approvalPos).toBeGreaterThan(queuePos);
 
-    // 阶梯缩进与景深：最上 mx-7 (depth=2)，中层 mx-5 (depth=1)，最下最高优 mx-2.5 (depth=0)
-    expect(stackedHtml).toContain('data-rim-stack-depth="2"');
-    expect(stackedHtml).toContain('data-rim-stack-depth="1"');
-    expect(stackedHtml).toContain('data-rim-stack-depth="0"');
-    expect(stackedHtml).toContain('docked-rim-stacked-upper');
-    // 3 层各只有 1 个壳体（bare 子组件不套娃）
-    expect(stackedHtml.match(/rounded-t-xl border border-b-0/g)?.length).toBe(3);
+    // 永远只有唯一 1 个 Rim 圆角外框，3 个分段之间恰好 2 条 <hr> 分割线，彻底消灭多层缩进套娃
+    expect(stackedHtml.match(/rounded-t-xl border border-b-0/g)?.length).toBe(1);
+    expect(stackedHtml.match(/<hr[^>]*data-slot="docked-rim-divider"/g)?.length).toBe(2);
+    expect(stackedHtml).not.toContain('docked-rim-stacked-upper');
+    expect(stackedHtml).not.toContain('data-rim-stack-depth');
   });
 
-  it('resolveDockedRimLayers 最多保留优先级最高的 3 层常驻托盘，悬浮毛玻璃展开时常驻层优雅退让', () => {
+  it('resolveDockedRimLayers 最多保留优先级最高的 3 段且永远保持单一壳体互斥，悬浮毛玻璃展开时常驻段优雅退让', () => {
     const fourDocked = resolveDockedRimLayers([
       { key: 'plan', priority: DOCKED_RIM_PRIORITY.PLAN, presentation: 'docked', content: null },
       { key: 'queue', priority: DOCKED_RIM_PRIORITY.QUEUE, presentation: 'docked', content: null },
@@ -203,6 +217,7 @@ describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自�
       { key: 'ask-collapsed', priority: DOCKED_RIM_PRIORITY.ASK_COLLAPSED, presentation: 'docked', content: null },
     ]);
     expect(fourDocked.floatingItem).toBeNull();
+    expect(fourDocked.floatingItems).toHaveLength(0);
     expect(fourDocked.dockedItems.map((i) => i.key)).toEqual(['queue', 'approval', 'ask-collapsed']);
 
     const withFloating = resolveDockedRimLayers([
@@ -211,8 +226,9 @@ describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自�
     ]);
     expect(withFloating.dockedItems).toHaveLength(0);
     expect(withFloating.floatingItem?.key).toBe('ask-floating');
+    expect(withFloating.floatingItems.map((i) => i.key)).toEqual(['ask-floating']);
 
-    // 连续 Sheet 收起为单行摘要态时，其余低优先级常驻托盘可继续在上方叠放（最多 2 层 + 1 层收起条 = 3 层）
+    // 连续 Sheet 收起为单行摘要态并与常驻段并发时，统一合并进唯一实底壳体（最多 3 段，零双壳叠压）
     const withCollapsedFloating = resolveDockedRimLayers([
       { key: 'plan', priority: DOCKED_RIM_PRIORITY.PLAN, presentation: 'docked', content: null },
       { key: 'queue', priority: DOCKED_RIM_PRIORITY.QUEUE, presentation: 'docked', content: null },
@@ -226,9 +242,13 @@ describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自�
         content: <div>完整问答</div>,
       },
     ]);
-    expect(withCollapsedFloating.floatingItem?.key).toBe('ask-floating');
-    expect(withCollapsedFloating.floatingItem?.collapsed).toBe(true);
-    expect(withCollapsedFloating.dockedItems.map((i) => i.key)).toEqual(['queue', 'approval']);
+    expect(withCollapsedFloating.floatingItems).toHaveLength(0);
+    expect(withCollapsedFloating.floatingItem).toBeNull();
+    expect(withCollapsedFloating.dockedItems.map((i) => i.key)).toEqual([
+      'queue',
+      'approval',
+      'ask-floating',
+    ]);
   });
 
   it('连续 Sheet 展开 ↔ 收起共用同一壳体与 verdo-sheet-section 连贯过渡，不销毁重建', () => {
@@ -308,7 +328,7 @@ describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自�
       expect(webkitIdx).toBeLessThan(stdIdx);
     }
     expect(globalsCss).toContain('--shadow-docked-rim-glass:');
-    expect(globalsCss).toContain('.docked-rim-stacked-upper');
+    expect(globalsCss).not.toContain('.docked-rim-stacked-upper');
   });
 
   it('拆分后的业务纯内容子组件在 bare 模式下不自行渲染 DockedRim 外壳', () => {
@@ -357,5 +377,87 @@ describe('BUG 0129 · 一体化顶沿托盘（DockedRim）优先级叠栈、自�
     );
     expect(firstTurnBare).toContain('data-slot="pending-first-turn-dock"');
     expect(firstTurnBare).not.toContain('rounded-t-xl border border-b-0');
+  });
+
+  it('单一 Rim 不变量：任意并发组合下输入舱顶沿永远最多 1 个圆角 Rim 外框，同步显示严格用 <hr> 分隔', () => {
+    const plan = {
+      key: 'plan',
+      priority: DOCKED_RIM_PRIORITY.PLAN,
+      presentation: 'docked' as const,
+      dataSlot: 'docked-plan-rim-shell',
+      content: <div>执行计划</div>,
+    };
+    const queueCollapsed = {
+      key: 'queue',
+      priority: DOCKED_RIM_PRIORITY.QUEUE,
+      presentation: 'floating-glass' as const,
+      floatingAnchor: 'stack-top' as const,
+      collapsed: true,
+      collapsedDataSlot: 'queued-messages-collapsed-bar',
+      collapsedContent: <div>已收起队列</div>,
+      content: <div>完整队列</div>,
+    };
+    const queueExpanded = { ...queueCollapsed, collapsed: false };
+    const approval = {
+      key: 'approval',
+      priority: DOCKED_RIM_PRIORITY.APPROVAL,
+      presentation: 'docked' as const,
+      tone: 'amber' as const,
+      dataSlot: 'approval-rim-dock',
+      content: <div>权限审批</div>,
+    };
+    const browser = {
+      key: 'browser',
+      priority: DOCKED_RIM_PRIORITY.BROWSER_CONTROL,
+      presentation: 'docked' as const,
+      dataSlot: 'browser-use-rim-dock',
+      content: <div>浏览器受控</div>,
+    };
+    const computer = {
+      key: 'computer',
+      priority: DOCKED_RIM_PRIORITY.COMPUTER_CONTROL,
+      presentation: 'docked' as const,
+      tone: 'destructive' as const,
+      dataSlot: 'computer-use-rim-dock',
+      content: <div>电脑受控异常</div>,
+    };
+    const askCollapsed = {
+      key: 'ask',
+      priority: DOCKED_RIM_PRIORITY.ASK_FLOATING,
+      presentation: 'floating-glass' as const,
+      collapsed: true,
+      collapsedDataSlot: 'ask-question-collapsed-bar',
+      collapsedContent: <div>已收起提问</div>,
+      content: <div>完整提问</div>,
+    };
+    const askExpanded = { ...askCollapsed, collapsed: false };
+
+    const scenarios = [
+      { name: '计划+收起队列+收起Ask', items: [plan, queueCollapsed, askCollapsed], expectedDividers: 2 },
+      { name: '审批+浏览器+电脑控制', items: [approval, browser, computer], expectedDividers: 2 },
+      { name: '展开队列+计划+审批', items: [queueExpanded, plan, approval], expectedDividers: 2 },
+      { name: '展开Ask独占', items: [plan, queueExpanded, approval, askExpanded], expectedDividers: 0 },
+    ] as const;
+
+    for (const scenario of scenarios) {
+      const html = renderToStaticMarkup(
+        <ComposerBar
+          mode="chat"
+          draftKey={`single-rim:${scenario.name}`}
+          showContextStrip={false}
+          dockedRim={scenario.items}
+        />,
+      );
+      expect(html.match(/rounded-t-xl border border-b-0/g)?.length, scenario.name).toBe(1);
+      expect(html.match(/<hr[^>]*data-slot="docked-rim-divider"/g)?.length ?? 0, scenario.name).toBe(
+        scenario.expectedDividers,
+      );
+      if (scenario.expectedDividers > 0) {
+        // 多段模式下分段容器带 shrink-0 且外层为块级限高滚动区，防止按钮被 Flexbox 压扁裁切，且不挂载无名 role="region"
+        expect(html, scenario.name).toContain('shrink-0 overflow-hidden');
+        expect(html, scenario.name).toContain('overflow-y-auto overscroll-contain');
+        expect(html, scenario.name).not.toMatch(/role="region"[^>]*data-slot="composer-unified-rim"/);
+      }
+    }
   });
 });

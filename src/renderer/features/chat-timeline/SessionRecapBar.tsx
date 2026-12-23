@@ -34,7 +34,9 @@ import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
   observeRecap,
+  peekInitialRecapState,
   recapNodeKey,
+  triggerSessionRecapRefresh,
   type Resource,
   type SessionRecap,
   type SessionRecapStatus,
@@ -58,6 +60,8 @@ export interface SessionRecapBarProps {
   readonly sendSuggestedPromptDisabled?: boolean;
   /** 初始是否展开回顾正文，默认 `true`。 */
   readonly defaultExpanded?: boolean;
+  /** 外层时间线正在统一执行顺序滑入编排时抑制自身独立入场动画，避免双重位移或节奏错乱。 */
+  readonly suppressEntranceMotion?: boolean;
   /** 外层附加类名。 */
   readonly className?: string;
 }
@@ -264,6 +268,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
   onSendSuggestedPrompt,
   sendSuggestedPromptDisabled = false,
   defaultExpanded = true,
+  suppressEntranceMotion = false,
   className,
 }) => {
   const { t, locale } = useAppTranslation('chat');
@@ -291,7 +296,37 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
     s.activeSessionId === sessionId ? s.userSendScrollNonce : 0,
   );
 
-  const [model, setModel] = React.useState<RecapModelSnapshot | null>(null);
+  const [modelState, setModelState] = React.useState<{
+    readonly sessionId: string;
+    readonly snapshot: RecapModelSnapshot | null;
+  }>(() => {
+    const initial = peekInitialRecapState(sessionId);
+    return {
+      sessionId,
+      snapshot: initial
+        ? {
+            ...initial,
+            refreshNow: () => triggerSessionRecapRefresh(sessionId),
+            clear: async () => undefined,
+          }
+        : null,
+    };
+  });
+  // 当 sessionId 刚切换时同步预读已水合快照，确保首帧即进入 DOM 参与 ChatTimeline 有序滑入与置底，
+  // 杜绝等到 useEffect 后才突然蹦出底部回顾框引发倒序与视口跳动。
+  const model: RecapModelSnapshot | null = React.useMemo(() => {
+    if (modelState.sessionId === sessionId) {
+      return modelState.snapshot;
+    }
+    const peeked = peekInitialRecapState(sessionId);
+    return peeked
+      ? {
+          ...peeked,
+          refreshNow: () => triggerSessionRecapRefresh(sessionId),
+          clear: async () => undefined,
+        }
+      : null;
+  }, [modelState.sessionId, modelState.snapshot, sessionId]);
   const [expanded, setExpanded] = React.useState(defaultExpanded);
   const [dismissedRecapKey, setDismissedRecapKey] = React.useState<string | null>(null);
   const [undoneTagKey, setUndoneTagKey] = React.useState<string | null>(null);
@@ -316,17 +351,19 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
     setUndoneTagKey(null);
     setUndoingTags(false);
     setSendingActionIndex(null);
-    setModel(null);
     prevSessionIdRef.current = sessionId;
     prevSendNonceRef.current =
       useSessionStore.getState().activeSessionId === sessionId
         ? useSessionStore.getState().userSendScrollNonce
         : 0;
     return observeRecap(sessionId, (resource) => {
-      setModel({
-        ...resource.getState(),
-        refreshNow: resource.refreshNow,
-        clear: resource.clear,
+      setModelState({
+        sessionId,
+        snapshot: {
+          ...resource.getState(),
+          refreshNow: resource.refreshNow,
+          clear: resource.clear,
+        },
       });
     });
   }, [defaultExpanded, nodeKey, sessionId]);
@@ -486,9 +523,9 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
       data-recap-state={
         showGenerating ? 'generating' : showRecapContent ? 'ready' : 'idle'
       }
-      initial={resolvedMotionMode === 'full' ? { opacity: 0, y: 6 } : false}
+      initial={!suppressEntranceMotion && resolvedMotionMode === 'full' ? { opacity: 0, y: 6 } : false}
       animate={{ opacity: 1, y: 0 }}
-      transition={cardTransition}
+      transition={suppressEntranceMotion ? { duration: 0 } : cardTransition}
       className={cn('mt-4 mb-1 w-full space-y-2 select-none', className)}
     >
       {/* 1. 单栏虚线对话回顾框（仅当存在回顾要点或手动刷新中时渲染） */}

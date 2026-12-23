@@ -100,6 +100,7 @@
     "modelSwitchFailed": "Failed to switch model. Please select again.",
     "modelUnavailable": "Selected model is unavailable. Please choose another.",
     "slashNoAttachments": "Slash commands cannot include external images or files. Remove attachments or send a normal message.",
+    "askQuestionAttachmentsUnsupported": "Attachments cannot be included when answering the pending question directly. Remove attachments to reply with text, or answer in the question card above.",
     "imageUnsupportedQueue": "Current model does not support images. Switch models or remove images first.",
     "imageUnreadableQueue": "Could not read image. Please add it again before queueing.",
     "attachmentReadFailed": "Failed to read attachment. Please add it again.",

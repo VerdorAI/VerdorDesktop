@@ -50,6 +50,7 @@ import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
 import { WorkbenchAmbientCanvas, useHasRootAmbientCanvas } from './WorkbenchAmbientCanvas';
 import { CorridorMotion } from './CorridorMotion';
+import { armPendingLayoutTransition } from './layoutTransitionGate';
 import { WorkbenchCorridorContext } from './corridorContext';
 
 // 面板与安全走廊弹簧唯一真源统一来自 `@/lib/motion`（spec/0020 条款 2–4）
@@ -426,6 +427,19 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     }
     prevRightSideVisibleRef.current = rightSideRouteVisible;
   }, [rightSideRouteVisible, activeSessionId]);
+
+  // 从非对话路由（用量/市场/项目页等）返回已有活跃会话且即将展开 RightSide 或悬浮看板时，
+  // 同步举起首帧布局探测旗帜，确保时间线等待壳层动画落稳后再挂载滑入。
+  const prevRouteRightVisibleForGateRef = React.useRef(rightSideRouteVisible);
+  if (
+    !prevRouteRightVisibleForGateRef.current &&
+    rightSideRouteVisible &&
+    effectiveMotionMode !== 'off' &&
+    (rightOpen || (desktopBoardLayout && boardPlacement === 'floating' && floatingVisible))
+  ) {
+    armPendingLayoutTransition();
+  }
+  prevRouteRightVisibleForGateRef.current = rightSideRouteVisible;
 
   const showRightSide = rightOpen && rightSideRouteVisible;
   // 走廊只认本次布局，绝不依赖浮层退场回调释放占位（BUG 0153 / 0154）。

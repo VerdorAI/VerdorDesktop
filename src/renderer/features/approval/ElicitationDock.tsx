@@ -6,6 +6,7 @@ import {
   Link2,
   ShieldAlert,
 } from 'lucide-react';
+import type { PendingApproval__Output } from '@shared/types/index';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
@@ -15,6 +16,21 @@ import { openExternalBrowserUrl } from './AuthGuideCard';
 // ==============================
 // 导出 ACP Elicitation 类型与主机名解析器
 // ==============================
+
+/**
+ * 判断一条待审批项是否属于 ACP Elicitation（表单/外链问询），而非普通工具审批或 AskUserQuestion。
+ */
+export function isElicitationApproval(
+  approval: Pick<PendingApproval__Output, 'interactionKind' | 'elicitationId' | 'elicitationUrl'>,
+): boolean {
+  const kind = (approval.interactionKind || '').trim().toLowerCase();
+  return (
+    kind === 'elicitation_form' ||
+    kind === 'elicitation_url' ||
+    Boolean((approval.elicitationId || '').trim()) ||
+    Boolean((approval.elicitationUrl || '').trim())
+  );
+}
 
 /** Elicitation 阻塞问询的标准化三态用户裁决动作。 */
 export type ElicitationDecision = 'accept' | 'decline' | 'cancel';

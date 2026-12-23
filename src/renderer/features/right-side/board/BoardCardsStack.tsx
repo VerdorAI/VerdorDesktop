@@ -1,5 +1,8 @@
 import * as React from 'react';
-import { startTransition, useCallback, useEffect, useMemo, useRef } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { beginLayoutTransition } from '@/app/layout/layoutTransitionGate';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 import type { BoardCardId } from '@shared/board-preferences';
 import {
   resolveEffectiveSessionControlMode,
@@ -519,6 +522,70 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
   const ids = order.filter((id) => cards[id] !== null);
   const { preview, ...sortEvents } = useBoardSort(ids);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const totalFloatingCards = ids.length + 1;
+  const trailingAnimatedIndex = visible ? totalFloatingCards - 1 : 0;
+
+  // 外部悬浮看板（column / overlay）在显隐切换或首次滑入时向工作台布局门禁登记动画生命周期，
+  // 待最后一张错峰卡片落稳（或超时兜底）后释放，避免与会话切换时间线渲染争抢低配机主线程。
+  // 注意：绝不将 totalFloatingCards 放入本 Effect 依赖，防止水合期间子会话/Git/终端卡片异步到达时
+  // 触发上一轮 cleanup 提前释放尚未播完的悬浮看板动画门禁。
+  const totalFloatingCardsRef = useRef(totalFloatingCards);
+  totalFloatingCardsRef.current = totalFloatingCards;
+  const prevFloatingVisibleRef = useRef<boolean | null>(null);
+  const floatingGateRef = useRef<{ epoch: number; release: (() => void) | null }>({
+    epoch: 0,
+    release: null,
+  });
+
+  useIsomorphicLayoutEffect(() => {
+    return () => {
+      floatingGateRef.current.release?.();
+      floatingGateRef.current.release = null;
+    };
+  }, []);
+
+  useIsomorphicLayoutEffect(() => {
+    const prevVisible = prevFloatingVisibleRef.current;
+    prevFloatingVisibleRef.current = visible;
+
+    const releaseCurrent = () => {
+      floatingGateRef.current.release?.();
+      floatingGateRef.current.release = null;
+    };
+
+    if (embedded || draggingWidth || effectiveMotionMode === 'off') {
+      releaseCurrent();
+      return;
+    }
+
+    const shouldTrackAnimation = prevVisible === null ? visible : prevVisible !== visible;
+    if (!shouldTrackAnimation) {
+      return;
+    }
+
+    releaseCurrent();
+    const epoch = floatingGateRef.current.epoch + 1;
+    floatingGateRef.current.epoch = epoch;
+    const maxStaggerSec = computeStaggerDelaySec(
+      Math.max(0, totalFloatingCardsRef.current - 1),
+      CHOREO_STAGGER_BOARD_CARD_SEC,
+    );
+    const maxDurationMs =
+      effectiveMotionMode === 'reduced'
+        ? Math.ceil(maxStaggerSec * 1000 + 160)
+        : Math.ceil(maxStaggerSec * 1000 + (visible ? 440 : 320));
+    const release = beginLayoutTransition('floating-board', { maxDurationMs });
+    floatingGateRef.current.release = release;
+  }, [draggingWidth, effectiveMotionMode, embedded, visible]);
+
+  const handleTrailingCardAnimationComplete = useCallback(() => {
+    const gate = floatingGateRef.current;
+    if (!gate.release) return;
+    const release = gate.release;
+    gate.release = null;
+    release();
+  }, []);
+
   const wrapCard = (id: BoardCardId | 'project', index: number) => {
     const node = id === 'project' ? projectNode : cards[id];
     const key = id === 'project' ? undefined : id;
@@ -534,6 +601,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     const transition = resolveVelvetTransition(resolvedMotionMode, visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS, {
       delaySec: delay, isWindowVisible, dragging: draggingWidth,
     });
+    const isTrailingCard = index === trailingAnimatedIndex;
     return (
       <m.div
         key={id}
@@ -541,6 +609,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
         initial={visible && effectiveMotionMode !== 'off' ? hidden : false}
         animate={visible ? { opacity: 1, x: '0%' } : hidden}
         transition={transition}
+        onAnimationComplete={isTrailingCard ? handleTrailingCardAnimationComplete : undefined}
         className="min-w-0"
       >
         {node}

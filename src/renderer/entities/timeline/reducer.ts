@@ -147,10 +147,18 @@ export function applySessionFrame(
     if (incoming) {
       const prevRev = BigInt(prev.runtimeState?.revision || '0');
       const nextRev = BigInt(incoming.revision || '0');
+      const shouldApply = !prev.runtimeState || nextRev >= prevRev;
+      const nextSession =
+        shouldApply &&
+        prev.session &&
+        prev.session.waitingForDecision !== incoming.waitingForDecision
+          ? { ...prev.session, waitingForDecision: incoming.waitingForDecision }
+          : prev.session;
       next = {
         ...prev,
         latestSeq: nextLatestSeq,
-        runtimeState: !prev.runtimeState || nextRev >= prevRev ? incoming : prev.runtimeState,
+        runtimeState: shouldApply ? incoming : prev.runtimeState,
+        ...(nextSession !== prev.session ? { session: nextSession } : {}),
       };
     } else {
       next = { ...prev, latestSeq: nextLatestSeq };

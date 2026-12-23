@@ -8,6 +8,7 @@ import {
   type Transition,
 } from 'motion/react';
 import { Rows2 } from 'lucide-react';
+import { beginLayoutTransition } from '@/app/layout/layoutTransitionGate';
 import { useActiveLabelDrag } from '@/components/label-drag';
 import { renderAnchoredPortal } from '@/components/ui/anchored-portal';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
@@ -571,13 +572,18 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
         panelX.jump(closedOffsetRef.current);
       }
       if ((justRevealed || justOpened || panelX.get() !== 0) && !rightDragging) {
+        const releasePanelGate = beginLayoutTransition('right-side-panel', {
+          maxDurationMs: 650,
+        });
         const controls = animate(panelX, 0, {
           ...SPRING_VELVET_PANEL,
           restDelta: 0.5,
           restSpeed: 10,
+          onComplete: releasePanelGate,
         });
         return () => {
           controls.stop();
+          releasePanelGate();
         };
       }
       panelX.jump(0);
@@ -601,13 +607,18 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
         return sharedEdgeX.on('change', syncClosingPanelX);
       }
 
+      const releasePanelGate = beginLayoutTransition('right-side-panel', {
+        maxDurationMs: 520,
+      });
       const controls = animate(panelX, closedOffsetX, {
         ...SPRING_VELVET_DISMISS,
         restDelta: 0.5,
         restSpeed: 10,
+        onComplete: releasePanelGate,
       });
       return () => {
         controls.stop();
+        releasePanelGate();
       };
     }
 

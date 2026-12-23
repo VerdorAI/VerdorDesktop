@@ -100,6 +100,7 @@
     "modelSwitchFailed": "模型切换失败，请重新选择",
     "modelUnavailable": "所选模型不可用，请重新选择",
     "slashNoAttachments": "斜杠命令暂不支持同时附带外部图片或文件，请移除附件或直接发送消息",
+    "askQuestionAttachmentsUnsupported": "当前待回答问题暂不支持附带附件，请先移除附件后直接发送文字，或在上方提问卡片中作答",
     "imageUnsupportedQueue": "当前模型不支持图片，请切换模型或移除图片后再发送",
     "imageUnreadableQueue": "无法读取图片，请重新添加后再排队",
     "attachmentReadFailed": "附件读取失败，请重新添加后再发送",

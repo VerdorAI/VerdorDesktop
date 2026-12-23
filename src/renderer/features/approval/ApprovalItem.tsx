@@ -414,6 +414,7 @@ export function ApprovalItem({
       mode="approval"
       variant={isRim ? 'rim' : 'card'}
       draftCacheKey={`approval:${approval.approvalId}`}
+      preserveDraftOnSubmit
       disabled={isCollapsing}
       busy={Boolean(submittingDecision)}
       errorMessage={errorMsg}
