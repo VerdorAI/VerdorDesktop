@@ -9,7 +9,7 @@
  */
 
 import * as React from 'react';
-import { ArrowUpLeft, ChevronDown, ChevronRight, Paperclip } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpLeft, ChevronDown, Layers, Paperclip } from 'lucide-react';
 import { tChat, type TimelineContinuationMarker } from '@/entities/timeline/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
@@ -200,6 +200,7 @@ export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
 
   const hasIncludedAttachments = marker.includedAttachmentNames.length > 0;
   const hasOmittedAttachments = marker.omittedAttachmentNames.length > 0;
+  const LeadingIcon = isContextReset ? Layers : ArrowLeftRight;
 
   return (
     <div
@@ -208,38 +209,52 @@ export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
       data-first-turn-id={marker.firstTurnId}
       data-mode={isSummary ? 'summary' : 'full'}
       data-reason={isContextReset ? 'context_reset' : 'channel_switch'}
-      className={cn('my-2 flex flex-col items-center select-none', className)}
+      className={cn('my-3 flex flex-col items-center select-none', className)}
     >
-      {/* 居中低对比度分隔行（左右细线 + 中央摘要 + 查看详情按钮） */}
-      <div className="flex w-full items-center gap-3">
-        <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+      {/* 居中渐隐细线分隔行（左右透明渐入细线 + 无框图标与低对比度标题，按需展开详情） */}
+      <div className="flex w-full items-center gap-4">
+        <span
+          aria-hidden="true"
+          className="h-px flex-1 bg-gradient-to-r from-transparent via-border/50 to-border/85"
+        />
         <button
           type="button"
           data-slot="continuation-marker-toggle"
           aria-expanded={expanded}
           onClick={() => setExpanded((prev) => !prev)}
-          className="inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full border border-border/75 bg-muted/40 px-3 py-1 text-[11.5px] leading-snug text-muted-foreground tx-fast cursor-pointer hover:border-border hover:bg-muted/70 hover:text-foreground"
+          className="group/cm inline-flex max-w-[min(85%,38rem)] cursor-pointer items-center justify-center gap-2 rounded-md px-1.5 py-0.5 text-[12px] leading-snug text-muted-foreground tx-fast hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
         >
-          <span data-slot="continuation-marker-headline" className="text-center">
+          <LeadingIcon
+            className="size-3.5 shrink-0 text-muted-foreground/85 tx-fast group-hover/cm:text-foreground/85"
+            strokeWidth={1.65}
+            aria-hidden="true"
+          />
+          <span data-slot="continuation-marker-headline" className="truncate text-center">
             {headline}
           </span>
-          <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-primary">
+          <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-muted-foreground/65 tx-fast group-hover/cm:text-foreground/85">
             <span>{expanded ? t('continuation.collapseDetails') : t('continuation.viewDetails')}</span>
-            {expanded ? (
-              <ChevronDown className="size-3" strokeWidth={1.9} aria-hidden="true" />
-            ) : (
-              <ChevronRight className="size-3" strokeWidth={1.9} aria-hidden="true" />
-            )}
+            <ChevronDown
+              className={cn(
+                'size-3 transition-transform duration-150 ease-out',
+                expanded && 'rotate-180',
+              )}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
           </span>
         </button>
-        <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+        <span
+          aria-hidden="true"
+          className="h-px flex-1 bg-gradient-to-l from-transparent via-border/50 to-border/85"
+        />
       </div>
 
       {/* 展开详情卡 */}
       {expanded ? (
         <div
           data-slot="continuation-marker-details"
-          className="mt-2.5 w-full rounded-xl border border-border/80 bg-card/90 p-3.5 text-[12px] text-foreground shadow-2xs"
+          className="mt-2.5 w-full rounded-xl border border-border/65 bg-card/75 p-3.5 text-[12px] text-foreground shadow-2xs"
         >
           <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-[11.5px] sm:grid-cols-2">
             <div className="flex items-baseline gap-2">

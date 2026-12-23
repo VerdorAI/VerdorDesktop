@@ -108,7 +108,6 @@ export type TimelineRenderBlock =
       readonly turn: TimelineTurn;
       readonly item: MessageTimelineItem;
       readonly cleanedText: string;
-      readonly showAttribution: boolean;
       readonly rail: SemanticRailMeta;
     }
   | {
@@ -118,7 +117,6 @@ export type TimelineRenderBlock =
       readonly turn: TimelineTurn;
       readonly item: MessageTimelineItem;
       readonly cleanedText: string;
-      readonly showAttribution: boolean;
     }
   | {
       readonly kind: 'activity_segment_toggle';
@@ -130,7 +128,6 @@ export type TimelineRenderBlock =
       readonly recentCount: number;
       readonly projection: ActivitySegmentProjection;
       readonly allNodes: readonly ActivityTimelineNode[];
-      readonly showAttribution: boolean;
       readonly rail: SemanticRailMeta;
       readonly neckToTone?: SemanticRailTone;
       readonly tailBridgeFromTone?: SemanticRailTone;
@@ -148,7 +145,6 @@ export type TimelineRenderBlock =
       readonly collapsed: boolean;
       readonly stepOffset: number;
       readonly isLastActiveSegment: boolean;
-      readonly showAttribution: boolean;
       readonly rail: SemanticRailMeta;
       readonly neckToTone: SemanticRailTone;
       readonly tailBridgeFromTone: SemanticRailTone;
@@ -162,7 +158,6 @@ export type TimelineRenderBlock =
       readonly group: ActivityTimelineToolGroupSegment;
       readonly collapsed: boolean;
       readonly sticky: boolean;
-      readonly showAttribution: boolean;
       readonly rail: SemanticRailMeta;
       readonly neckToTone: SemanticRailTone;
     }
@@ -176,7 +171,6 @@ export type TimelineRenderBlock =
       readonly stepIndex: number;
       readonly isThinkingActive: boolean;
       readonly isWaitingApproval: boolean;
-      readonly showAttribution: boolean;
       readonly rail: SemanticRailMeta;
       readonly insideGroupId?: string;
     }
@@ -866,10 +860,6 @@ export function flattenTurnToBlocks(
     }
   }
 
-  const firstAssistantOrActivityIdx = segments.findIndex(
-    (seg) => seg.kind === 'assistant' || seg.kind === 'activity',
-  );
-  let attributionConsumed = false;
   let seenUserHead = false;
   const rawBlocks: TimelineRenderBlock[] = [];
 
@@ -882,14 +872,6 @@ export function flattenTurnToBlocks(
     });
   }
 
-  const consumeAttribution = (segIdx: number): boolean => {
-    if (attributionConsumed || firstAssistantOrActivityIdx === -1) return false;
-    if (segIdx >= firstAssistantOrActivityIdx) {
-      attributionConsumed = true;
-      return true;
-    }
-    return false;
-  };
 
   for (let segIdx = 0; segIdx < segments.length; segIdx += 1) {
     const seg = segments[segIdx]!;
@@ -951,7 +933,6 @@ export function flattenTurnToBlocks(
     if (seg.kind === 'assistant') {
       const cleanedText = cleanedAssistantByIdx.get(segIdx) ?? seg.item.text;
       if (!cleanedText.trim()) continue;
-      const showAttribution = consumeAttribution(segIdx);
 
       // 统一使用 `assistant:<turnId>:<itemId>` 作为确定性 key：
       // 当流式结项文本后面突然接续工具时，React 复用同一 DOM 与 AssistantProse 实例，触发平滑右移 + 弹点 + 绘线而零闪烁。
@@ -964,7 +945,6 @@ export function flattenTurnToBlocks(
           turn,
           item: seg.item,
           cleanedText,
-          showAttribution,
         });
       } else {
         rawBlocks.push({
@@ -974,7 +954,6 @@ export function flattenTurnToBlocks(
           turn,
           item: seg.item,
           cleanedText,
-          showAttribution,
           rail: defaultRailMeta('neutral-ring', 'neutral', 11, 'text'),
         });
       }
@@ -1040,7 +1019,6 @@ export function flattenTurnToBlocks(
           recentCount: options.recentCount,
           projection,
           allNodes: seg.nodes,
-          showAttribution: consumeAttribution(segIdx),
           rail: defaultRailMeta(headRailInfo.dotKind, headRailInfo.tone, 12, 'text'),
           neckToTone: firstInnerRail?.tone,
           tailBridgeFromTone: lastInnerRail?.tone,
@@ -1072,7 +1050,6 @@ export function flattenTurnToBlocks(
             stepIndex: flatOffset + i,
             isThinkingActive,
             isWaitingApproval,
-            showAttribution: false,
             rail: defaultRailMeta(nodeRail.dotKind, nodeRail.tone, 11, 'text'),
           });
         }
@@ -1103,7 +1080,6 @@ export function flattenTurnToBlocks(
             stepIndex: runningStepCursor,
             isThinkingActive,
             isWaitingApproval,
-            showAttribution: consumeAttribution(segIdx),
             rail: defaultRailMeta(nodeRail.dotKind, nodeRail.tone, 11, 'text'),
           });
           runningStepCursor += 1;
@@ -1148,7 +1124,6 @@ export function flattenTurnToBlocks(
             group: part,
             collapsed: false,
             sticky: !showToggle,
-            showAttribution: consumeAttribution(segIdx),
             rail: defaultRailMeta(headRailInfo.dotKind, headRailInfo.tone, 12, 'text'),
             neckToTone: firstChildRail.tone,
           });
@@ -1171,7 +1146,6 @@ export function flattenTurnToBlocks(
               stepIndex: runningStepCursor + j,
               isThinkingActive,
               isWaitingApproval,
-              showAttribution: false,
               rail: defaultRailMeta(childRail.dotKind, childRail.tone, 11, 'text'),
               insideGroupId: part.id,
             });
@@ -1187,7 +1161,6 @@ export function flattenTurnToBlocks(
             collapsed: isGroupCollapsed,
             stepOffset: runningStepCursor,
             isLastActiveSegment: isLastPartitionInActiveSeg,
-            showAttribution: consumeAttribution(segIdx),
             rail: defaultRailMeta(headRailInfo.dotKind, headRailInfo.tone, 12, 'text'),
             neckToTone: firstChildRail.tone,
             tailBridgeFromTone: lastChildRail.tone,

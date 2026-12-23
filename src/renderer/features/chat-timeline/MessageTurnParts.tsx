@@ -51,7 +51,6 @@ import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { resolveContinuationChannelLabel } from './ContinuationMarkerRow';
 import { ReviewCommentsCard } from './ReviewCommentsCard';
 import { parseReviewCommentsMessage } from './reviewCommentsMessage';
 
@@ -631,43 +630,6 @@ export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
     </div>
   );
   return <div className="flex justify-end">{node}</div>;
-});
-
-/** 渠道归属署名头（严格按轮次自身 `segmentProviderId` / `segmentHarnessKind` 渲染）。 */
-export const TurnChannelAttribution = React.memo(function TurnChannelAttribution({
-  turn,
-  providerDisplayNames,
-}: {
-  readonly turn: TimelineTurn;
-  readonly providerDisplayNames?: ReadonlyMap<string, string>;
-}) {
-  const hasSegmentAttribution = Boolean(
-    (turn.segmentProviderId && turn.segmentProviderId.trim()) ||
-      (turn.segmentHarnessKind &&
-        turn.segmentHarnessKind.trim() &&
-        turn.segmentHarnessKind !== 'HARNESS_KIND_UNSPECIFIED'),
-  );
-  if (!hasSegmentAttribution) return null;
-  const label = resolveContinuationChannelLabel(
-    turn.segmentProviderId,
-    turn.segmentHarnessKind,
-    providerDisplayNames,
-  );
-  if (!label) return null;
-
-  return (
-    <div
-      data-slot="turn-channel-attribution"
-      data-provider-id={turn.segmentProviderId || undefined}
-      data-segment-id={turn.segmentId !== undefined ? String(turn.segmentId) : undefined}
-      className="mb-1.5 flex flex-wrap items-baseline gap-1.5 text-[12px] leading-snug select-none"
-    >
-      <span className="font-semibold text-primary">{label}</span>
-      {turn.requestedModel?.modelId ? (
-        <span className="text-[11.5px] text-muted-foreground">{turn.requestedModel.modelId}</span>
-      ) : null}
-    </div>
-  );
 });
 
 /** 轮次尾部轻量操作栏（复制回复 + 预览检查点）。 */

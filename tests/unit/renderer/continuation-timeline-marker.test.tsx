@@ -376,9 +376,12 @@ describe('ContinuationMarkerRow、MessageTurn 按段署名与 ChatTimeline 插�
     const resetHtml = renderToStaticMarkup(<ContinuationMarkerRow marker={resetMarker} />);
     expect(resetHtml).toContain('已更换模型 · GPT-5 → o3 · 全文接续 · 6 轮');
     expect(resetHtml).toContain('查看详情');
+    expect(resetHtml).toContain('bg-gradient-to-r');
+    expect(resetHtml).toContain('bg-gradient-to-l');
+    expect(resetHtml).not.toContain('rounded-full border');
   });
 
-  it('MessageTurn 严格渲染各轮次自身 segmentProviderId 署名，旧轮次不被新渠道覆盖', () => {
+  it('MessageTurn 不再在时间线每轮顶部渲染冗余渠道/模型署名头', () => {
     const turnCodex: TimelineTurn = {
       turnId: 'turn-1',
       status: 'completed',
@@ -408,14 +411,10 @@ describe('ContinuationMarkerRow、MessageTurn 按段署名与 ChatTimeline 插�
 
     const html1 = renderToStaticMarkup(<MessageTurn turn={turnCodex} isHydrated />);
     const html2 = renderToStaticMarkup(<MessageTurn turn={turnPi} isHydrated />);
-    expect(html1).toContain('data-slot="turn-channel-attribution"');
-    expect(html1).toContain('data-provider-id="codex"');
-    expect(html1).toContain('Codex');
-    expect(html1).not.toContain('>Pi<');
-
-    expect(html2).toContain('data-provider-id="pi"');
-    expect(html2).toContain('Pi');
-    expect(html2).toContain('Claude Sonnet');
+    expect(html1).not.toContain('data-slot="turn-channel-attribution"');
+    expect(html1).toContain('Codex 原文回答');
+    expect(html2).not.toContain('data-slot="turn-channel-attribution"');
+    expect(html2).toContain('Pi 接续回答');
   });
 
   it.each([true, false])('历史区接正在回复的轮次时，仅连续问答轨道移除顶部间距（问答：%s）', (isAskReply) => {

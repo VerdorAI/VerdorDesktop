@@ -50,7 +50,6 @@ import {
   parseContextDeltaPrefix,
   SteerOrFollowUpBlock,
   TimelineFoldCountPill,
-  TurnChannelAttribution,
   TurnFooterActions,
   UserMessageBlock,
 } from './MessageTurnParts';
@@ -455,18 +454,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         </SemanticRailItem>
       );
 
-      return wrapTurnAnchor(
-        <>
-          {block.showAttribution ? (
-            <TurnChannelAttribution
-              turn={block.turn}
-              providerDisplayNames={providerDisplayNames}
-            />
-          ) : null}
-          {rendered}
-        </>,
-        isFinalProse ? 'pt-2.5 pb-2' : undefined,
-      );
+      return wrapTurnAnchor(rendered, isFinalProse ? 'pt-2.5 pb-2' : undefined);
     }
 
     if (block.kind === 'activity_segment_toggle') {
@@ -655,17 +643,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         </SemanticRailItem>
       );
 
-      return wrapTurnAnchor(
-        <>
-          {block.showAttribution ? (
-            <TurnChannelAttribution
-              turn={block.turn}
-              providerDisplayNames={providerDisplayNames}
-            />
-          ) : null}
-          {rendered}
-        </>,
-      );
+      return wrapTurnAnchor(rendered);
     }
 
     if (block.kind === 'tool_group_inline') {
@@ -675,30 +653,23 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
       const lastGroupNode = group.nodes[group.nodes.length - 1];
 
       return wrapTurnAnchor(
-        <>
-          {block.showAttribution ? (
-            <TurnChannelAttribution
-              turn={block.turn}
-              providerDisplayNames={providerDisplayNames}
-            />
-          ) : null}
-          <div data-slot="timeline-tool-group" data-group-id={group.id} data-collapsed={collapsed ? 'true' : 'false'}>
-            <SemanticCollapsibleGroup
-              rail={block.rail}
-              open={open}
-              onToggle={(event) => {
-                onToggleToolGroup?.(block.turnId, group.id, event.currentTarget);
-              }}
-              title={t('timeline.processSteps')}
-              countBadge={t('timeline.itemCount', { count: group.nodes.length })}
-              summarySlot={group.summary}
-              isLive={group.hasRunning && collapsed}
-              neckToTone={block.neckToTone}
-              tailBridgeFromTone={block.tailBridgeFromTone}
-              isChainEnd={block.rail.toTone === null}
-              lazyMount={collapsed}
-              onSettled={() => onBlockSettled?.()}
-              trailingSlot={
+        <div data-slot="timeline-tool-group" data-group-id={group.id} data-collapsed={collapsed ? 'true' : 'false'}>
+          <SemanticCollapsibleGroup
+            rail={block.rail}
+            open={open}
+            onToggle={(event) => {
+              onToggleToolGroup?.(block.turnId, group.id, event.currentTarget);
+            }}
+            title={t('timeline.processSteps')}
+            countBadge={t('timeline.itemCount', { count: group.nodes.length })}
+            summarySlot={group.summary}
+            isLive={group.hasRunning && collapsed}
+            neckToTone={block.neckToTone}
+            tailBridgeFromTone={block.tailBridgeFromTone}
+            isChainEnd={block.rail.toTone === null}
+            lazyMount={collapsed}
+            onSettled={() => onBlockSettled?.()}
+            trailingSlot={
                 <>
                   {collapsed && hasGroupDiff ? (
                     <DiffFlipCounter
@@ -768,9 +739,8 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
                   </SemanticSubStepItem>
                 );
               })}
-            </SemanticCollapsibleGroup>
-          </div>
-        </>,
+          </SemanticCollapsibleGroup>
+        </div>,
       );
     }
 
@@ -817,17 +787,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         </div>
       );
 
-      return wrapTurnAnchor(
-        <>
-          {block.showAttribution ? (
-            <TurnChannelAttribution
-              turn={block.turn}
-              providerDisplayNames={providerDisplayNames}
-            />
-          ) : null}
-          {rendered}
-        </>,
-      );
+      return wrapTurnAnchor(rendered);
     }
 
     if (block.kind === 'activity_step') {
@@ -863,17 +823,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
         </SemanticRailItem>
       );
 
-      return wrapTurnAnchor(
-        <>
-          {block.showAttribution ? (
-            <TurnChannelAttribution
-              turn={block.turn}
-              providerDisplayNames={providerDisplayNames}
-            />
-          ) : null}
-          {rendered}
-        </>,
-      );
+      return wrapTurnAnchor(rendered);
     }
 
     if (block.kind === 'slash_output') {
