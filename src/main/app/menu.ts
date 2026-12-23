@@ -1,4 +1,5 @@
 import { app, Menu, type MenuItemConstructorOptions } from 'electron';
+import { tMain } from '../i18n';
 import type { WindowManager } from './window-manager';
 
 // ==============================
@@ -39,7 +40,7 @@ export interface ApplicationMenuOptions {
 export function setupApplicationMenu(options: ApplicationMenuOptions): void {
   // macOS 强制将首个菜单作为系统级应用菜单，且文件关闭与窗口角色语义与 Win/Linux 不同
   const isMac = process.platform === 'darwin';
-  const appName = app.name || '幽篁 · Verdor';
+  const appName = app.name || tMain('common:app.windowTitle');
   const triggerDirectQuit = () => {
     if (options.onDirectQuit) {
       options.onDirectQuit();
@@ -48,7 +49,7 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): void {
     app.quit();
   };
   const quitMenuItem: MenuItemConstructorOptions = {
-    label: isMac ? `退出 ${appName}` : '退出',
+    label: isMac ? tMain('nav:menu.quitApp', { appName }) : tMain('nav:menu.quit'),
     accelerator: isMac ? 'Command+Q' : 'Ctrl+Q',
     click: (_menuItem, _focusedWindow, event) => {
       if (event?.triggeredByAccelerator && options.onQuitAccelerator) {
@@ -80,10 +81,10 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): void {
 
   template.push(
     {
-      label: 'File',
+      label: tMain('nav:menu.file'),
       submenu: [
         {
-          label: 'Focus Main Window',
+          label: tMain('nav:menu.focusMainWindow'),
           accelerator: 'CmdOrCtrl+Shift+Z',
           click: () => {
             options.windowManager.focusOrCreateMainWindow();
@@ -94,7 +95,7 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): void {
       ],
     },
     {
-      label: 'Edit',
+      label: tMain('nav:menu.edit'),
       submenu: [
         { role: 'undo' },
         { role: 'redo' },
@@ -108,7 +109,7 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): void {
       ],
     },
     {
-      label: 'View',
+      label: tMain('nav:menu.view'),
       submenu: [
         { role: 'reload' },
         { role: 'forceReload' },
@@ -122,7 +123,7 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): void {
       ],
     },
     {
-      label: 'Window',
+      label: tMain('nav:menu.window'),
       submenu: isMac
         ? [
             { role: 'minimize' },

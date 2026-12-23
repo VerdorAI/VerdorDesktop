@@ -1,5 +1,6 @@
 import { Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
+import { tMain } from '../i18n';
 import { resolveAppResourceIconPath } from './resource-icons';
 
 // ==============================
@@ -49,13 +50,6 @@ export interface TrayManagerOptions {
   /** 用户通过托盘菜单切换「暂停提醒 1 小时 / 恢复提醒」时的回调。 */
   onToggleNotificationMute?: () => void;
 }
-
-const TRAY_STATUS_LABELS: Record<TrayConnectionStatus, string> = {
-  disconnected: '未连接节点',
-  connecting: '正在连接…',
-  connected: '已连接 · 就绪',
-  error: '连接异常',
-};
 
 /**
  * `[Main]` 跨平台系统托盘管理器（对应 `design/0005` `main/app/tray.ts`）。
@@ -175,6 +169,11 @@ export class TrayManager {
     this.syncTrayPresentation();
   }
 
+  /** 语言切换后按最新主进程语言重建托盘菜单与悬停提示。 */
+  public refreshLocale(): void {
+    this.syncTrayPresentation();
+  }
+
   /**
    * 幂等销毁原生托盘句柄并重置初始化状态标记。
    */
@@ -195,13 +194,16 @@ export class TrayManager {
       return;
     }
 
-    const statusLabel = TRAY_STATUS_LABELS[this.status];
+    const statusLabel = tMain(`nav:tray.status.${this.status}`);
     const envLabel = this.options.environmentLabel?.trim();
-    const titlePrefix = envLabel ? `幽篁 · Verdor [${envLabel}]` : '幽篁 · Verdor';
+    const baseAppTitle = tMain('common:app.windowTitle');
+    const titlePrefix = envLabel ? `${baseAppTitle} [${envLabel}]` : baseAppTitle;
     const computerActive = this.computerStatus?.active ? this.computerStatus : null;
+    const defaultApp = tMain('nav:tray.computerDefaultApp');
+    const defaultState = tMain('nav:tray.computerDefaultState');
     const tooltip = computerActive
-      ? `${titlePrefix}（${statusLabel} · 电脑控制：${computerActive.appName || '目标窗口'}）`
-      : `${titlePrefix}（${statusLabel}）`;
+      ? `${titlePrefix} (${statusLabel} · ${tMain('nav:tray.computerControlTooltip', { appName: computerActive.appName || defaultApp })})`
+      : `${titlePrefix} (${statusLabel})`;
     this.tray.setToolTip(tooltip);
 
     if (typeof Menu?.buildFromTemplate !== 'function') {
@@ -211,18 +213,21 @@ export class TrayManager {
     const computerItems: MenuItemConstructorOptions[] = computerActive
       ? [
           {
-            label: `电脑控制：${computerActive.appName || '目标窗口'}（${computerActive.stateLabel || '进行中'}）`,
+            label: tMain('nav:tray.computerControl', {
+              appName: computerActive.appName || defaultApp,
+              state: computerActive.stateLabel || defaultState,
+            }),
             enabled: false,
           },
           {
-            label: '暂停由你操作',
+            label: tMain('nav:tray.computerTakeover'),
             enabled: computerActive.canTakeover,
             click: () => {
               this.options.onComputerTakeover?.();
             },
           },
           {
-            label: '立即停止电脑控制',
+            label: tMain('nav:tray.computerStop'),
             click: () => {
               this.options.onComputerStop?.();
             },
@@ -233,11 +238,11 @@ export class TrayManager {
 
     const menuTemplate: MenuItemConstructorOptions[] = [
       { label: titlePrefix, enabled: false },
-      { label: `节点状态：${statusLabel}`, enabled: false },
+      { label: tMain('nav:tray.nodeStatus', { status: statusLabel }), enabled: false },
       { type: 'separator' },
       ...computerItems,
       {
-        label: '显示主窗口',
+        label: tMain('nav:tray.showMainWindow'),
         click: () => {
           this.options.onActivateMainWindow?.();
         },
@@ -245,7 +250,9 @@ export class TrayManager {
       ...(this.options.onToggleNotificationMute
         ? [
             {
-              label: this.notificationsMuted ? '恢复提醒' : '暂停提醒 1 小时',
+              label: this.notificationsMuted
+                ? tMain('nav:tray.resumeNotifications')
+                : tMain('nav:tray.muteNotifications'),
               click: () => {
                 this.options.onToggleNotificationMute?.();
               },
@@ -254,7 +261,7 @@ export class TrayManager {
         : []),
       { type: 'separator' },
       {
-        label: '退出幽篁',
+        label: tMain('nav:tray.quit'),
         click: () => {
           this.options.onQuitRequested?.();
         },

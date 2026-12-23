@@ -44,6 +44,7 @@ import {
   type ComputerWindowBoundsDip,
 } from '../../shared/types/computer';
 import { logMainWarn } from '../app/logger';
+import { tMain } from '../i18n';
 import {
   compressScreenshotProportionally,
   type ExternalWindowDofOverlayManager,
@@ -293,6 +294,14 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     this.syncControlWindowFromRuntime();
   }
 
+  /** 语言切换后按最新主进程语言刷新独立辅助浮窗与系统托盘文案。 */
+  public refreshLocale(): void {
+    if (this.disposed) return;
+    this.controlWindow.refreshLocale();
+    this.syncControlWindowFromRuntime();
+    this.emitAllState();
+  }
+
   /**
    * 由主窗口输入舱 `DockedRim` 提交本地一次一确认动作或单帧画面预览的裁决结果。
    */
@@ -305,14 +314,14 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       return {
         ok: false,
         errorCode: 'invalid_argument',
-        errorMessage: '无效的确认请求或裁决结果',
+        errorMessage: tMain('notifications:computer.errors.invalidConfirm'),
       };
     }
     if (!this.pendingConfirm || this.pendingConfirm.confirmId !== trimmed) {
       return {
         ok: false,
         errorCode: 'confirm_not_found',
-        errorMessage: '该操作确认已过期或已处理',
+        errorMessage: tMain('notifications:computer.errors.confirmNotFound'),
       };
     }
     this.handleControlWindowConfirmDecision(trimmed, decision);
@@ -590,7 +599,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         ok: false,
         delivery: 'COMPUTER_DELIVERY_OUTCOME_NOT_DISPATCHED',
         errorCode: 'stale_lease',
-        errorMessage: '控制租约已失效，请重新发起本轮读取',
+        errorMessage: tMain('notifications:computer.errors.staleLease'),
       };
     }
 
@@ -602,7 +611,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         ok: false,
         delivery: 'COMPUTER_DELIVERY_OUTCOME_NOT_DISPATCHED',
         errorCode: 'delivery_unknown',
-        errorMessage: '上一步动作结果待核对，已锁定当前控制窗口',
+        errorMessage: tMain('notifications:computer.errors.deliveryUnknown'),
       };
     }
 
@@ -614,7 +623,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         ok: false,
         delivery: 'COMPUTER_DELIVERY_OUTCOME_NOT_DISPATCHED',
         errorCode: lease.state === 'paused_by_human' ? 'paused_by_human' : 'stopped',
-        errorMessage: '当前窗口控制已暂停或停止',
+        errorMessage: tMain('notifications:computer.errors.pausedOrStopped'),
       };
     }
 
@@ -645,7 +654,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       ok: false,
       delivery: 'COMPUTER_DELIVERY_OUTCOME_NOT_DISPATCHED',
       errorCode: 'unsupported_operation',
-      errorMessage: '不支持的桌面控制操作',
+      errorMessage: tMain('notifications:computer.errors.unsupportedOperation'),
     };
   }
 
@@ -674,12 +683,13 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       if (isDeniedComputerApp(appId, item.appName)) {
         continue;
       }
+      const defaultAppWindow = tMain('notifications:computer.defaultAppWindow');
       const entry: ComputerEligibleWindow = {
         targetId,
-        alias: item.alias || `${item.appName || '应用窗口'} #${item.windowId || '1'}`,
+        alias: item.alias || `${item.appName || defaultAppWindow} #${item.windowId || '1'}`,
         fingerprint: item.fingerprint,
         ...(appId ? { appId } : {}),
-        appName: item.appName || '应用窗口',
+        appName: item.appName || defaultAppWindow,
         windowTitle: item.windowTitle || '',
         disambiguatorLabel: item.disambiguator || item.alias || '',
         ...(typeof item.isMinimized === 'boolean' ? { isMinimized: item.isMinimized } : {}),
@@ -700,27 +710,34 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     input: ComputerArmWindowInput,
   ): Promise<ComputerArmedWindowSelection> {
     if (!this.isLocalTransport || !this.computerUseEnabled) {
-      throw new Error('请先在本地开启“允许智能体操作此电脑”后再选择窗口');
+      throw new Error(tMain('notifications:computer.errors.enableFirst'));
     }
     const cached = this.cachedWindows.get(input.targetId)?.window;
     const fingerprint = input.fingerprint?.trim() || cached?.fingerprint || input.targetId;
     if (!fingerprint) {
-      throw new Error('所选窗口标识无效，请刷新窗口列表后重试');
+      throw new Error(tMain('notifications:computer.errors.invalidTarget'));
     }
     if (
       cached &&
       (cached.isMinimized ||
         (cached.bounds && !isExternalWindowFullyExpanded(cached.bounds)))
     ) {
-      throw new Error('目标窗口尚未完全展开，请先将其展开显示后再选择');
+      throw new Error(tMain('notifications:computer.errors.notExpanded'));
     }
 
     const selection: ComputerArmedWindowSelection = {
       sessionId: input.sessionId,
       targetId: input.targetId,
-      alias: input.alias?.trim() || cached?.alias || cached?.appName || '目标窗口',
+      alias:
+        input.alias?.trim() ||
+        cached?.alias ||
+        cached?.appName ||
+        tMain('notifications:computer.defaultTargetWindow'),
       fingerprint,
-      appName: cached?.appName || input.alias?.trim() || '应用窗口',
+      appName:
+        cached?.appName ||
+        input.alias?.trim() ||
+        tMain('notifications:computer.defaultAppWindow'),
       windowTitle: cached?.windowTitle || '',
       disambiguatorLabel: cached?.disambiguatorLabel || '',
       armedAt: Date.now(),
@@ -741,27 +758,31 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     input: ComputerStartTurnInput,
   ): Promise<ComputerStartTurnResult> {
     if (this.disposed) {
-      return { ok: false, errorCode: 'disposed', errorMessage: '电脑控制服务已关闭' };
+      return {
+        ok: false,
+        errorCode: 'disposed',
+        errorMessage: tMain('notifications:computer.errors.serviceDisposed'),
+      };
     }
     if (!this.isLocalTransport || !this.bridge.isAttached()) {
       return {
         ok: false,
         errorCode: 'unavailable',
-        errorMessage: '仅可在本地连接就绪时使用电脑控制',
+        errorMessage: tMain('notifications:computer.errors.localRequired'),
       };
     }
     if (this.screenLocked) {
       return {
         ok: false,
         errorCode: 'screen_locked',
-        errorMessage: '当前屏幕已锁定，已中止启动电脑控制',
+        errorMessage: tMain('notifications:computer.errors.screenLockedAborted'),
       };
     }
     if (this.activeLease || this.startingTurn) {
       return {
         ok: false,
         errorCode: 'busy',
-        errorMessage: '当前已有窗口处于电脑控制中，请先停止后再发起新任务',
+        errorMessage: tMain('notifications:computer.errors.busy'),
       };
     }
 
@@ -802,7 +823,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         return {
           ok: false,
           errorCode: 'disabled',
-          errorMessage: '请先在设置中开启“允许智能体操作此电脑”',
+          errorMessage: tMain('notifications:computer.errors.enableInSettings'),
         };
       }
 
@@ -812,7 +833,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         return {
           ok: false,
           errorCode: 'independent_stop_entry_missing',
-          errorMessage: '控制停止入口尚未就绪，已取消发送',
+          errorMessage: tMain('notifications:computer.errors.stopEntryNotReadySend'),
         };
       }
 
@@ -822,7 +843,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         return {
           ok: false,
           errorCode: 'invalid_target',
-          errorMessage: '缺少有效目标窗口身份，请重新选择窗口',
+          errorMessage: tMain('notifications:computer.errors.missingTargetIdentity'),
         };
       }
 
@@ -837,7 +858,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         return {
           ok: false,
           errorCode: 'bind_failed',
-          errorMessage: '无法锁定目标窗口，请确认窗口已打开并可见',
+          errorMessage: tMain('notifications:computer.errors.bindFailedVisible'),
         };
       }
 
@@ -865,7 +886,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         return {
           ok: false,
           errorCode: 'target_not_expanded',
-          errorMessage: '目标窗口处于最小化或不可用状态，请确认窗口已打开后再试',
+          errorMessage: tMain('notifications:computer.errors.targetMinimizedOrUnavailable'),
         };
       }
 
@@ -878,13 +899,17 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         return {
           ok: false,
           errorCode: poll.interventionReason || 'user_intervened',
-          errorMessage: '检测到窗口状态异常，请确认目标窗口后重试',
+          errorMessage: tMain('notifications:computer.errors.windowStateAbnormal'),
         };
       }
 
       // 3. 按主窗口前后台状态决定是否展示外部顶层控制浮窗，并展开透明光学景深光幕至完全就绪。
       const armedInfo = this.armedWindows.get(input.sessionId);
-      const displayAppName = bindRes.appName || armedInfo?.appName || input.targetAlias || '目标窗口';
+      const displayAppName =
+        bindRes.appName ||
+        armedInfo?.appName ||
+        input.targetAlias ||
+        tMain('notifications:computer.defaultTargetWindow');
       const displayTitle = bindRes.windowTitle || armedInfo?.windowTitle || '';
 
       if (!this.resolveMainWindowForeground()) {
@@ -896,7 +921,9 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
             state: 'active',
             appName: displayAppName,
             windowTitle: displayTitle,
-            statusText: `正在展开控制画面 · ${displayAppName}`,
+            statusText: tMain('notifications:computer.expandingControl', {
+              appName: displayAppName,
+            }),
             canTakeover: true,
             canHandback: false,
             canStop: true,
@@ -928,7 +955,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         return {
           ok: false,
           errorCode: prep.errorCode || 'prepare_failed',
-          errorMessage: prep.errorMessage || '本轮电脑控制预登记失败，请重试',
+          errorMessage: prep.errorMessage || tMain('notifications:computer.errors.prepareFailed'),
         };
       }
 
@@ -946,7 +973,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         return {
           ok: false,
           errorCode: start.errorCode || 'start_failed',
-          errorMessage: start.errorMessage || '启动电脑控制回合失败，请重试',
+          errorMessage: start.errorMessage || tMain('notifications:computer.errors.startTurnFailed'),
         };
       }
 
@@ -1010,7 +1037,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       const message =
         err instanceof ComputerHelperRpcError || err instanceof Error
           ? err.message
-          : '启动电脑控制失败，请稍后重试';
+          : tMain('notifications:computer.errors.startGenericFailed');
       const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'start_error';
       return {
         ok: false,
@@ -1028,14 +1055,14 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       return {
         ok: false,
         errorCode: 'handback_expired',
-        errorMessage: '交还提示已过期，请直接重新选择窗口发送',
+        errorMessage: tMain('notifications:computer.errors.handbackExpired'),
       };
     }
     if (rec.hint.settling) {
       return {
         ok: false,
         errorCode: 'handback_settling',
-        errorMessage: '上一轮操作仍在收敛中，请稍候再交还控制权',
+        errorMessage: tMain('notifications:computer.errors.handbackSettling'),
       };
     }
     if (Date.now() >= rec.hint.expiresAtMs) {
@@ -1043,7 +1070,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       return {
         ok: false,
         errorCode: 'handback_expired',
-        errorMessage: '交还提示已超过 120 秒有效期，请重新授权窗口',
+        errorMessage: tMain('notifications:computer.errors.handbackTimeout'),
       };
     }
 
@@ -1054,7 +1081,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       targetAlias: rec.targetAlias,
       targetFingerprint: rec.targetFingerprint,
       submitTurn: {
-        prompt: '我已手动操作完该窗口，请先重新读取窗口当前状态，再继续协助处理。',
+        prompt: tMain('notifications:computer.handbackPrompt'),
         mentions: [],
       },
     });
@@ -1119,7 +1146,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     return {
       ok: false,
       errorCode: 'unsupported_platform',
-      errorMessage: '当前系统无需通过此入口打开权限设置',
+      errorMessage: tMain('notifications:computer.errors.unsupportedPermissionEntry'),
     };
   }
 
@@ -1182,14 +1209,14 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     const leaseId = req.leaseId || '';
     const epoch = String(req.controlEpoch || 0);
     if (this.disposed || !this.isLocalTransport) {
-      return this.failControlNotDispatched(requestId, leaseId, epoch, 'unavailable', '仅可在本地桌面连接就绪时查询窗口列表');
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'unavailable', tMain('notifications:computer.errors.localRequiredList'));
     }
     await this.syncRemoteAllowedApps(req.sessionId || '');
     if (!this.computerUseEnabled) {
-      return this.failControlNotDispatched(requestId, leaseId, epoch, 'computer_use_disabled', '请先在设置中开启“允许智能体操作此电脑”');
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'computer_use_disabled', tMain('notifications:computer.errors.enableInSettings'));
     }
     if (this.screenLocked) {
-      return this.failControlNotDispatched(requestId, leaseId, epoch, 'screen_locked', '当前屏幕已锁定，无法列举窗口');
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'screen_locked', tMain('notifications:computer.errors.screenLockedList'));
     }
     try {
       const windows = await this.listWindows();
@@ -1222,7 +1249,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       };
     } catch (err) {
       const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'list_windows_failed';
-      const msg = err instanceof Error ? err.message : '读取已打开窗口列表失败';
+      const msg = err instanceof Error ? err.message : tMain('notifications:computer.errors.listWindowsFailed');
       return this.failControlNotDispatched(
         requestId,
         leaseId,
@@ -1240,14 +1267,14 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     const leaseId = req.leaseId || '';
     const epoch = String(req.controlEpoch || 0);
     if (this.disposed || !this.isLocalTransport) {
-      return this.failControlNotDispatched(requestId, leaseId, epoch, 'unavailable', '仅可在本地桌面连接就绪时选择窗口');
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'unavailable', tMain('notifications:computer.errors.localRequiredSelect'));
     }
     await this.syncRemoteAllowedApps(req.sessionId || '');
     if (!this.computerUseEnabled) {
-      return this.failControlNotDispatched(requestId, leaseId, epoch, 'computer_use_disabled', '请先在设置中开启“允许智能体操作此电脑”');
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'computer_use_disabled', tMain('notifications:computer.errors.enableInSettings'));
     }
     if (this.screenLocked) {
-      return this.failControlNotDispatched(requestId, leaseId, epoch, 'screen_locked', '当前屏幕已锁定，无法选择窗口');
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'screen_locked', tMain('notifications:computer.errors.screenLockedSelect'));
     }
 
     let parsed: {
@@ -1259,7 +1286,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     try {
       parsed = JSON.parse(req.payloadJson || '{}') as typeof parsed;
     } catch {
-      return this.failControlNotDispatched(requestId, leaseId, epoch, 'invalid_argument', '选窗参数格式无效');
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'invalid_argument', tMain('notifications:computer.errors.invalidSelectArgs'));
     }
 
     let windows: ComputerEligibleWindow[];
@@ -1267,7 +1294,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       windows = await this.listWindows();
     } catch (err) {
       const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'list_windows_failed';
-      const msg = err instanceof Error ? err.message : '读取已打开窗口列表失败';
+      const msg = err instanceof Error ? err.message : tMain('notifications:computer.errors.listWindowsFailed');
       return this.failControlNotDispatched(
         requestId,
         leaseId,
@@ -1313,7 +1340,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         leaseId,
         epoch,
         'target_not_found',
-        '未找到匹配的已打开窗口；若目标软件尚未启动，请先调用 verdor_computer_open_app 打开该软件',
+        tMain('notifications:computer.errors.windowNotFound'),
       );
     }
     if (target.isMinimized) {
@@ -1322,7 +1349,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         leaseId,
         epoch,
         'target_minimized',
-        `目标窗口「${target.appName}」当前处于最小化状态，无法读取或操作`,
+        tMain('notifications:computer.errors.windowMinimized', { appName: target.appName }),
       );
     }
 
@@ -1333,7 +1360,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         leaseId,
         epoch,
         'denied_target',
-        '该软件受系统安全保护，禁止自动操作',
+        tMain('notifications:computer.errors.deniedProtectedOperate'),
       );
     }
 
@@ -1343,14 +1370,14 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         appId,
         appName: target.appName,
         windowTitle: target.windowTitle,
-        actionLabel: '首次授权幽篁读取并操作此软件（之后免重复确认，可随时在设置中撤销）',
+        actionLabel: tMain('notifications:computer.auth.firstTimeUse'),
       });
       if (decision !== 'allow_once') {
         const code = decision === 'canceled' ? 'canceled' : 'denied';
         const message =
           decision === 'canceled'
-            ? '首次软件授权请求已取消'
-            : `你拒绝了操作「${target.appName}」的授权请求`;
+            ? tMain('notifications:computer.auth.canceled')
+            : tMain('notifications:computer.auth.deniedOperate', { appName: target.appName });
         return this.failControlNotDispatched(requestId, leaseId, epoch, code, message);
       }
       this.allowedApps.add(appId);
@@ -1369,21 +1396,21 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     const leaseId = req.leaseId || '';
     const epoch = String(req.controlEpoch || 0);
     if (this.disposed || !this.isLocalTransport) {
-      return this.failControlNotDispatched(requestId, leaseId, epoch, 'unavailable', '仅可在本地桌面连接就绪时启动软件');
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'unavailable', tMain('notifications:computer.errors.localRequiredOpen'));
     }
     await this.syncRemoteAllowedApps(req.sessionId || '');
     if (!this.computerUseEnabled) {
-      return this.failControlNotDispatched(requestId, leaseId, epoch, 'computer_use_disabled', '请先在设置中开启“允许智能体操作此电脑”');
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'computer_use_disabled', tMain('notifications:computer.errors.enableInSettings'));
     }
     if (this.screenLocked) {
-      return this.failControlNotDispatched(requestId, leaseId, epoch, 'screen_locked', '当前屏幕已锁定，无法启动软件');
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'screen_locked', tMain('notifications:computer.errors.screenLockedOpen'));
     }
 
     let parsed: { app_id?: string; app_name?: string; elevation_notice_ack?: boolean };
     try {
       parsed = JSON.parse(req.payloadJson || '{}') as typeof parsed;
     } catch {
-      return this.failControlNotDispatched(requestId, leaseId, epoch, 'invalid_argument', '启动软件参数格式无效');
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'invalid_argument', tMain('notifications:computer.errors.invalidOpenArgs'));
     }
 
     // 1. 若目标软件已有打开且未最小化的窗口，直接走同套首次授权 + 绑定复用链路。
@@ -1399,7 +1426,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       if (existing && !existing.isMinimized) {
         const existingAppId = deriveWindowAppId({ appId: existing.appId, appName: existing.appName });
         if (!existingAppId || isDeniedComputerApp(existingAppId, existing.appName)) {
-          return this.failControlNotDispatched(requestId, leaseId, epoch, 'denied_target', '该软件受系统安全保护，禁止自动操作');
+          return this.failControlNotDispatched(requestId, leaseId, epoch, 'denied_target', tMain('notifications:computer.errors.deniedProtectedOperate'));
         }
         let newlyAuthorizedAppId = '';
         if (!this.isAppAllowed(existingAppId)) {
@@ -1407,14 +1434,14 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
             appId: existingAppId,
             appName: existing.appName,
             windowTitle: existing.windowTitle,
-            actionLabel: '首次授权幽篁读取并操作此软件（之后免重复确认，可随时在设置中撤销）',
+            actionLabel: tMain('notifications:computer.auth.firstTimeUse'),
           });
           if (decision !== 'allow_once') {
             const code = decision === 'canceled' ? 'canceled' : 'denied';
             const message =
               decision === 'canceled'
-                ? '首次软件授权请求已取消'
-                : `你拒绝了操作「${existing.appName}」的授权请求`;
+                ? tMain('notifications:computer.auth.canceled')
+                : tMain('notifications:computer.auth.deniedOperate', { appName: existing.appName });
             return this.failControlNotDispatched(requestId, leaseId, epoch, code, message);
           }
           this.allowedApps.add(existingAppId);
@@ -1428,13 +1455,13 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     } catch (err) {
       if (err instanceof ComputerHelperRpcError || process.platform === 'win32') {
         const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'list_windows_failed';
-        return this.failControlNotDispatched(requestId, leaseId, epoch, code, mapFriendlyHelperError(code, '暂时无法检查桌面状态'));
+        return this.failControlNotDispatched(requestId, leaseId, epoch, code, mapFriendlyHelperError(code, tMain('notifications:computer.errors.desktopStateCheckFailed')));
       }
     }
 
     // 2. 检索本机已安装桌面应用目录并执行安全黑名单过滤。
     if (isDeniedComputerApp(parsed.app_id, parsed.app_name)) {
-      return this.failControlNotDispatched(requestId, leaseId, epoch, 'denied_target', '该软件受系统安全保护，禁止自动启动或操作');
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'denied_target', tMain('notifications:computer.errors.deniedProtectedLaunch'));
     }
     const app = await this.appLauncher.findInstalledApp({
       appId: parsed.app_id,
@@ -1446,7 +1473,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         leaseId,
         epoch,
         'app_not_found',
-        '未在本机已安装桌面应用中找到匹配的软件',
+        tMain('notifications:computer.errors.appNotFound'),
       );
     }
     if (
@@ -1456,7 +1483,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       return this.failControlNotDispatched(requestId, leaseId, epoch, 'elevated_target', mapFriendlyHelperError('elevated_target', ''));
     }
     if (isDeniedComputerApp(app.appId, app.displayName)) {
-      return this.failControlNotDispatched(requestId, leaseId, epoch, 'denied_target', '该软件受系统安全保护，禁止自动启动或操作');
+      return this.failControlNotDispatched(requestId, leaseId, epoch, 'denied_target', tMain('notifications:computer.errors.deniedProtectedLaunch'));
     }
 
     if (app.requiresElevation && parsed.elevation_notice_ack !== true) {
@@ -1465,7 +1492,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         delivery: 'COMPUTER_DELIVERY_OUTCOME_NOT_DISPATCHED',
         resultJson: JSON.stringify({
           launched: false, bound: false, requires_elevation: true, app_id: app.appId,
-          message: '尚未启动。请先告知用户：Windows 将请求管理员权限，需在本机确认或取消，管理员窗口无法自动操作。告知后如仍需启动，使用原参数并添加 elevation_notice_ack: true。',
+          message: tMain('notifications:computer.auth.elevationAckRequired'),
         }),
       };
     }
@@ -1476,15 +1503,15 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         appId: app.appId,
         appName: app.displayName,
         actionLabel: app.requiresElevation
-          ? '启动时请在 Windows 中确认或取消管理员权限请求。幽篁无法操作管理员窗口。'
-          : '首次授权幽篁启动并操作此软件（之后免重复确认，可随时在设置中撤销）',
+          ? tMain('notifications:computer.auth.elevationNotice')
+          : tMain('notifications:computer.auth.firstTimeLaunch'),
       });
       if (decision !== 'allow_once') {
         const code = decision === 'canceled' ? 'canceled' : 'denied';
         const message =
           decision === 'canceled'
-            ? '首次软件授权请求已取消'
-            : `你拒绝了启动并操作「${app.displayName}」的授权请求`;
+            ? tMain('notifications:computer.auth.canceled')
+            : tMain('notifications:computer.auth.deniedLaunch', { appName: app.displayName });
         return this.failControlNotDispatched(requestId, leaseId, epoch, code, message);
       }
       if (!app.requiresElevation) {
@@ -1506,7 +1533,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         leaseId,
         epoch,
         'launch_failed',
-        err instanceof Error ? err.message : '启动目标软件失败',
+        err instanceof Error ? err.message : tMain('notifications:computer.errors.launchFailed'),
       );
     }
 
@@ -1561,8 +1588,8 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         ...(newlyAuthorizedAppId ? { newly_authorized_app_id: newlyAuthorizedAppId } : {}),
         requires_elevation: Boolean(app.requiresElevation),
         message: app.requiresElevation
-          ? '该应用请求管理员权限，请在本机确认或取消。无法自动操作管理员窗口，请勿重复启动。'
-          : '应用已启动但窗口尚未完全就绪，可稍后调用 verdor_computer_list_windows 与 verdor_computer_select_window 绑定',
+          ? tMain('notifications:computer.auth.launchedElevationWait')
+          : tMain('notifications:computer.auth.launchedWindowNotReady'),
       }),
     };
   }
@@ -1613,7 +1640,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           leaseId,
           epochStr,
           'independent_stop_entry_missing',
-          '控制停止入口尚未就绪，已中止绑定',
+          tMain('notifications:computer.errors.stopEntryNotReadyBind'),
         );
       }
 
@@ -1630,7 +1657,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           leaseId,
           epochStr,
           'bind_failed',
-          '无法锁定目标窗口，请确认窗口已打开',
+          tMain('notifications:computer.errors.bindFailedOpen'),
         );
       }
 
@@ -1639,7 +1666,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       const liveBounds = poll.boundsDip ?? bindRes.boundsDip ?? target.bounds ?? null;
       if (poll.screenLocked) {
         await cleanup();
-        return this.failControlNotDispatched(requestId, leaseId, epochStr, 'screen_locked', '当前屏幕已锁定，已暂停操作');
+        return this.failControlNotDispatched(requestId, leaseId, epochStr, 'screen_locked', tMain('notifications:computer.errors.screenLockedPaused'));
       }
       if (!poll.alive || poll.isMinimized) {
         await cleanup();
@@ -1648,7 +1675,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           leaseId,
           epochStr,
           'target_not_expanded',
-          '目标窗口已关闭或处于最小化状态',
+          tMain('notifications:computer.errors.targetClosedOrMinimized'),
         );
       }
 
@@ -1671,7 +1698,8 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         this.overlayManager.triggerScanWave(slotKey);
       }
 
-      const displayAppName = bindRes.appName || target.appName || '目标窗口';
+      const displayAppName =
+        bindRes.appName || target.appName || tMain('notifications:computer.defaultTargetWindow');
       const displayTitle = bindRes.windowTitle || target.windowTitle || '';
       const targetAlias = bindRes.targetAlias || target.alias || displayAppName;
 
@@ -1729,7 +1757,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     } catch (err) {
       await cleanup();
       const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'bind_error';
-      const msg = err instanceof Error ? err.message : '绑定目标窗口失败';
+      const msg = err instanceof Error ? err.message : tMain('notifications:computer.errors.bindTargetFailed');
       return this.failControlNotDispatched(
         requestId,
         leaseId,
@@ -1829,12 +1857,12 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       if (poll.alive && !poll.screenLocked) this.setElevationWait(lease, false);
       if (poll.screenLocked) {
         await this.pauseLeaseForHuman(lease, 'screen_locked', true, true);
-        return this.failNotDispatched(lease, requestId, 'screen_locked', '屏幕已锁定，已暂停操作');
+        return this.failNotDispatched(lease, requestId, 'screen_locked', tMain('notifications:computer.errors.screenLockedPausedShort'));
       }
       if (!poll.alive) {
         const lostReason = poll.interventionReason === 'elevated_target' ? 'elevated_target' : 'target_lost';
         await this.teardownActiveLease(lostReason, 'stopped', true);
-        return this.failNotDispatched(lease, requestId, lostReason, mapFriendlyHelperError(lostReason, '授权窗口已关闭'));
+        return this.failNotDispatched(lease, requestId, lostReason, mapFriendlyHelperError(lostReason, tMain('notifications:computer.errors.authorizedWindowClosed')));
       }
       const shouldHideOverlay =
         Boolean(poll.isMinimized) ||
@@ -1869,7 +1897,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
 
       if (!obs.targetAlive) {
         await this.teardownActiveLease('target_lost', 'stopped', true);
-        return this.failNotDispatched(lease, requestId, 'target_lost', '目标窗口已关闭');
+        return this.failNotDispatched(lease, requestId, 'target_lost', tMain('notifications:computer.errors.targetWindowClosed'));
       }
 
       lease.latestSnapshotId = obs.snapshotId;
@@ -1949,7 +1977,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       };
     } catch (err) {
       const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'observe_failed';
-      const msg = err instanceof Error ? err.message : '读取窗口内容失败';
+      const msg = err instanceof Error ? err.message : tMain('notifications:computer.errors.observeFailed');
       if (code === 'awaiting_elevation') {
         this.setElevationWait(lease, true);
       } else if (code === 'target_lost' || code === 'elevated_target') {
@@ -1982,7 +2010,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     try {
       parsed = JSON.parse(req.payloadJson || '{}') as typeof parsed;
     } catch {
-      return this.failNotDispatched(lease, requestId, 'invalid_argument', '操作参数格式无效');
+      return this.failNotDispatched(lease, requestId, 'invalid_argument', tMain('notifications:computer.errors.invalidActArgs'));
     }
 
     const snapshotId = (parsed.snapshot || '').trim();
@@ -1993,7 +2021,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       action === 'click' || action === 'type' || action === 'key' || action === 'scroll';
 
     if (!snapshotId || (!isSemanticAction && !isUniversalAction)) {
-      return this.failNotDispatched(lease, requestId, 'invalid_argument', '缺少必要快照标识或动作类型');
+      return this.failNotDispatched(lease, requestId, 'invalid_argument', tMain('notifications:computer.errors.missingSnapshotOrAction'));
     }
     if (lease.awaitingElevation) {
       try {
@@ -2009,7 +2037,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         if (!probe.alive) {
           const lostReason = probe.interventionReason === 'elevated_target' ? 'elevated_target' : 'target_lost';
           await this.teardownActiveLease(lostReason, 'stopped', true);
-          return this.failNotDispatched(lease, requestId, lostReason, mapFriendlyHelperError(lostReason, '授权窗口已关闭'));
+          return this.failNotDispatched(lease, requestId, lostReason, mapFriendlyHelperError(lostReason, tMain('notifications:computer.errors.authorizedWindowClosed')));
         }
         // UAC 刚结束，立即解除等待态；旧快照已在进入等待态时清空，后续将返回 stale_snapshot 引导重新 observe。
         this.setElevationWait(lease, false);
@@ -2024,20 +2052,20 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       }
     }
     if (snapshotId !== lease.latestSnapshotId) {
-      return this.failNotDispatched(lease, requestId, 'stale_snapshot', '窗口画面已变化，请先重新读取');
+      return this.failNotDispatched(lease, requestId, 'stale_snapshot', tMain('notifications:computer.errors.snapshotStaleReobserve'));
     }
 
     let targetNode: HelperObserveNode | undefined;
     if (isSemanticAction) {
       if (!ref) {
-        return this.failNotDispatched(lease, requestId, 'invalid_argument', '缺少必要控件引用');
+        return this.failNotDispatched(lease, requestId, 'invalid_argument', tMain('notifications:computer.errors.missingControlRef'));
       }
       targetNode = lease.nodesByRef.get(ref);
       if (!targetNode) {
-        return this.failNotDispatched(lease, requestId, 'stale_snapshot', '未在最新读取结果中找到该控件');
+        return this.failNotDispatched(lease, requestId, 'stale_snapshot', tMain('notifications:computer.errors.controlNotFound'));
       }
       if (targetNode.role === 'password_field') {
-        return this.failNotDispatched(lease, requestId, 'password_field_forbidden', '密码输入框受保护，禁止自动写入');
+        return this.failNotDispatched(lease, requestId, 'password_field_forbidden', tMain('notifications:computer.errors.passwordFieldForbidden'));
       }
     }
 
@@ -2079,7 +2107,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           lease,
           requestId,
           prepCode,
-          mapFriendlyHelperError(prepCode, prep.errorMessage || '窗口状态已变更'),
+          mapFriendlyHelperError(prepCode, prep.errorMessage || tMain('notifications:computer.errors.windowStateChanged')),
         );
       }
 
@@ -2090,7 +2118,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         lease.state === 'stopped' ||
         lease.state === 'unknown'
       ) {
-        return this.failNotDispatched(lease, requestId, 'canceled', '窗口控制已暂停或停止');
+        return this.failNotDispatched(lease, requestId, 'canceled', tMain('notifications:computer.errors.pausedOrStopped'));
       }
 
       // 4. 在共享透明景深光幕上播放虚拟 AI 指针飞掠与点击水波纹动效（窗口被遮挡时跳过慢动效，后台直接执行）。
@@ -2123,7 +2151,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           ok: false,
           delivery: 'COMPUTER_DELIVERY_OUTCOME_UNKNOWN',
           errorCode: 'delivery_unknown',
-          errorMessage: '操作已发出但未确认结果，已锁定当前控制以防重复提交',
+          errorMessage: tMain('notifications:computer.errors.deliveryUnknownLocked'),
         };
       }
 
@@ -2144,7 +2172,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           errorCode: res.errorCode || 'act_failed',
           errorMessage: mapFriendlyHelperError(
             res.errorCode || '',
-            res.errorMessage || '窗口操作未执行',
+            res.errorMessage || tMain('notifications:computer.errors.actNotExecuted'),
           ),
         };
       }
@@ -2165,7 +2193,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
       };
     } catch (err) {
       const code = err instanceof ComputerHelperRpcError ? err.errorCode : 'act_failed';
-      const msg = err instanceof Error ? err.message : '窗口操作失败';
+      const msg = err instanceof Error ? err.message : tMain('notifications:computer.errors.actFailed');
       if (code === 'awaiting_elevation') {
         this.setElevationWait(lease, true);
       } else if (code === 'target_lost' || code === 'elevated_target') {
@@ -2323,7 +2351,7 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           const relY = clickPt && lease.bounds ? clickPt.y - lease.bounds.y : undefined;
           this.overlayManager.showTakeoverHint?.(
             lease.overlaySlotKey,
-            '当前由幽篁操作中 · 再点一次接管控制',
+            tMain('notifications:computer.takeoverClickHint'),
             relX,
             relY,
           );
@@ -2556,13 +2584,13 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
     }
 
     if (lease) {
-      let statusText = `正在操作「${lease.appName}」`;
+      let statusText = tMain('notifications:computer.operatingApp', { appName: lease.appName });
       if (lease.awaitingElevation) {
         statusText = mapFriendlyHelperError('awaiting_elevation', '');
       } else if (lease.state === 'awaiting_confirmation') {
-        statusText = `等待你的确认 ·「${lease.appName}」`;
+        statusText = tMain('notifications:computer.awaitingConfirm', { appName: lease.appName });
       } else if (lease.state === 'unknown') {
-        statusText = `状态待核对 · 请先查看「${lease.appName}」`;
+        statusText = tMain('notifications:computer.stateUnknown', { appName: lease.appName });
       }
       const nextWinState: ComputerControlWindowState = {
         visible: true,
@@ -2592,8 +2620,12 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           windowTitle: pendingConfirm.windowTitle,
           statusText:
             pendingConfirm.actionKind === 'authorize_app'
-              ? `请求首次授权 ·「${pendingConfirm.appName}」`
-              : `等待你的确认 ·「${pendingConfirm.appName}」`,
+              ? tMain('notifications:computer.requestFirstAuth', {
+                  appName: pendingConfirm.appName,
+                })
+              : tMain('notifications:computer.awaitingConfirm', {
+                  appName: pendingConfirm.appName,
+                }),
           canTakeover: false,
           canHandback: false,
           canStop: false,
@@ -2615,8 +2647,8 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
           windowTitle: hint.windowTitle,
           settling: hint.settling,
           statusText: hint.settling
-            ? '正在收尾上一步操作，暂不可交还'
-            : `已暂停 · 可交还「${hint.appName}」`,
+            ? tMain('notifications:computer.settling')
+            : tMain('notifications:computer.pausedHandback', { appName: hint.appName }),
           canTakeover: false,
           canHandback: !hint.settling,
           canStop: true,
@@ -2659,10 +2691,10 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         appName: this.activeLease.appName,
         stateLabel:
           this.activeLease.state === 'awaiting_confirmation'
-            ? '等待确认'
+            ? tMain('notifications:computer.trayAwaitingConfirm')
             : this.activeLease.state === 'unknown'
-              ? '状态待核对'
-              : '正在操作',
+              ? tMain('notifications:computer.trayStateUnknown')
+              : tMain('notifications:computer.trayOperating'),
         canTakeover:
           this.activeLease.state === 'active' ||
           this.activeLease.state === 'awaiting_confirmation',
@@ -2673,15 +2705,15 @@ export class ComputerController implements ComputerBridgeDaemonHandler {
         appName: this.pendingConfirm.request.appName,
         stateLabel:
           this.pendingConfirm.request.actionKind === 'authorize_app'
-            ? '等待首次授权'
-            : '等待确认',
+            ? tMain('notifications:computer.trayAwaitingFirstAuth')
+            : tMain('notifications:computer.trayAwaitingConfirm'),
         canTakeover: false,
       });
     } else if (this.handbackRecord) {
       this.onTrayStatusChanged?.({
         active: true,
         appName: this.handbackRecord.hint.appName,
-        stateLabel: '已由你接管',
+        stateLabel: tMain('notifications:computer.trayTakenOver'),
         canTakeover: false,
       });
     } else {
@@ -2777,22 +2809,22 @@ function toProtoDelivery(outcome: 'not_dispatched' | 'dispatched' | 'unknown'): 
 function mapFriendlyHelperError(code: string, fallback: string): string {
   switch (code) {
     case 'awaiting_elevation':
-      return 'Windows 正在请求管理员权限，请在本机确认或取消后继续';
+      return tMain('notifications:computer.errors.awaitingElevation');
     case 'screen_locked':
-      return '当前屏幕已锁定，请解锁后重试';
+      return tMain('notifications:computer.errors.screenLocked');
     case 'lock_busy':
-      return '另一个本地会话正在控制应用窗口，请稍候再试';
+      return tMain('notifications:computer.errors.lockBusy');
     case 'window_not_frontmost':
-      return '目标窗口已失去前台焦点，已暂停由你操作';
+      return tMain('notifications:computer.errors.windowNotFrontmost');
     case 'target_lost':
-      return '目标窗口已关闭或已更换，请重新选择窗口';
+      return tMain('notifications:computer.errors.targetLost');
     case 'stale_snapshot':
     case 'control_rebuilt':
     case 'value_changed_before_dispatch':
-      return '窗口内容已变化，请先重新读取最新画面后再试';
+      return tMain('notifications:computer.errors.staleSnapshot');
     case 'elevated_target':
     case 'denied_target':
-      return '目标应用窗口权限高于当前桌面端或受系统保护，无法控制';
+      return tMain('notifications:computer.errors.elevatedTarget');
     default:
       return fallback;
   }

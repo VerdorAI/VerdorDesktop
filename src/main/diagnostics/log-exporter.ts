@@ -45,6 +45,7 @@ import type {
   GetIdentityResponse__Output,
 } from '../../shared/types';
 import { logMainInfo, logMainWarn } from '../app/logger';
+import { getMainLocale, tMain } from '../i18n';
 import { isPathInForbiddenRoots } from '../app/runtime-isolation';
 import type { ConnectionManager, SidecarExitDiagnosticEntry } from '../connection-manager';
 import type { ResolvedVerdorPaths } from '../daemon/paths';
@@ -390,11 +391,24 @@ export class DesktopLogExporter {
       });
     }
 
-    // 4. 构建 manifest.json 并置于归档首位。
+    // 4. 按当前主进程 locale 生成恒定 ASCII 英文文件名的人类可读摘要 SUMMARY.txt，并构建 manifest.json 置于归档首位。
+    const activeLocale = getMainLocale();
+    const summaryText = buildLocalizedDiagnosticSummary({
+      exportedAt: nowDate.toISOString(),
+      locale: activeLocale,
+      timeRange: options.timeRange,
+      daemonLogSource,
+      partial,
+      totalRedactionCount,
+      maskHomeDir: Boolean(options.maskHomeDir),
+      warnings,
+      sources: includedSources,
+    });
     const manifestObj = {
       schemaVersion: 1,
       exportedAt: nowDate.toISOString(),
       runtime: 'electron',
+      locale: activeLocale,
       timeRange: options.timeRange,
       sinceUnixMs,
       maskHomeDir: Boolean(options.maskHomeDir),
@@ -407,6 +421,7 @@ export class DesktopLogExporter {
     const manifestJson = `${JSON.stringify(manifestObj, null, 2)}\n`;
     const finalEntries: ZipEntryInput[] = [
       { name: 'manifest.json', data: manifestJson, mtime: nowMs },
+      { name: 'SUMMARY.txt', data: summaryText, mtime: nowMs },
       ...entries,
     ];
 
@@ -449,7 +464,7 @@ export class DesktopLogExporter {
     ensurePrivateDir(logsDir, paths.verdorRootDir);
     const stat = fs.lstatSync(logsDir);
     if (stat.isSymbolicLink() || !stat.isDirectory()) {
-      throw new Error('[DIAGNOSTICS_LOGS_DIR_INVALID] 日志目录路径状态异常');
+      throw new Error(`[DIAGNOSTICS_LOGS_DIR_INVALID] ${tMain('diagnostics:export.errors.logsDirInvalid')}`);
     }
     const openPathFn = this.deps.openPath ?? ((target: string) => shell.openPath(target));
     const errMsg = await openPathFn(logsDir);
@@ -464,16 +479,16 @@ export class DesktopLogExporter {
   public async revealLastExport(): Promise<void> {
     const target = this.lastExportedPath;
     if (!target) {
-      throw new Error('[DIAGNOSTICS_NO_RECENT_EXPORT] 暂无可定位的导出记录');
+      throw new Error(`[DIAGNOSTICS_NO_RECENT_EXPORT] ${tMain('diagnostics:export.errors.noRecentExport')}`);
     }
     let stat: fs.Stats;
     try {
       stat = fs.lstatSync(target);
     } catch {
-      throw new Error('[DIAGNOSTICS_EXPORT_NOT_FOUND] 导出的日志文件已移动或被删除');
+      throw new Error(`[DIAGNOSTICS_EXPORT_NOT_FOUND] ${tMain('diagnostics:export.errors.exportNotFound')}`);
     }
     if (stat.isSymbolicLink() || !stat.isFile()) {
-      throw new Error('[DIAGNOSTICS_EXPORT_INVALID] 导出文件类型无效');
+      throw new Error(`[DIAGNOSTICS_EXPORT_INVALID] ${tMain('diagnostics:export.errors.exportInvalid')}`);
     }
     const showFn =
       this.deps.showItemInFolder ?? ((p: string) => shell.showItemInFolder(p));
@@ -505,9 +520,9 @@ export class DesktopLogExporter {
     }
     const focused = BrowserWindow.getFocusedWindow();
     const dialogOpts: Electron.SaveDialogOptions = {
-      title: '导出诊断日志',
+      title: tMain('diagnostics:export.saveDialogTitle'),
       defaultPath,
-      filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }],
+      filters: [{ name: tMain('diagnostics:export.zipFilterName'), extensions: ['zip'] }],
       properties: ['createDirectory', 'showOverwriteConfirmation'],
     };
     const res = focused
@@ -834,10 +849,10 @@ function assertSafeOutputTarget(targetPath: string): void {
   try {
     const stat = fs.lstatSync(targetPath);
     if (stat.isSymbolicLink()) {
-      throw new Error('[DIAGNOSTICS_TARGET_SYMLINK] 不允许覆盖符号链接目标文件');
+      throw new Error(`[DIAGNOSTICS_TARGET_SYMLINK] ${tMain('diagnostics:export.errors.targetSymlink')}`);
     }
     if (stat.isDirectory()) {
-      throw new Error('[DIAGNOSTICS_TARGET_IS_DIR] 所选保存目标为目录，请指定文件名');
+      throw new Error(`[DIAGNOSTICS_TARGET_IS_DIR] ${tMain('diagnostics:export.errors.targetIsDir')}`);
     }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -845,6 +860,55 @@ function assertSafeOutputTarget(targetPath: string): void {
     }
     throw err;
   }
+}
+
+function buildLocalizedDiagnosticSummary(input: {
+  readonly exportedAt: string;
+  readonly locale: string;
+  readonly timeRange: string;
+  readonly daemonLogSource: 'rpc' | 'local_disk_fallback' | 'skipped' | 'unavailable';
+  readonly partial: boolean;
+  readonly totalRedactionCount: number;
+  readonly maskHomeDir: boolean;
+  readonly warnings: readonly string[];
+  readonly sources: readonly DiagnosticSourceSummary[];
+}): string {
+  const header = tMain('diagnostics:export.summaryHeader');
+  const intro = tMain('diagnostics:export.summaryIntro');
+  const lines: string[] = [
+    header,
+    '='.repeat(Math.max(header.length, 32)),
+    intro,
+    '',
+    `- ${tMain('diagnostics:export.fieldExportedAt')}: ${input.exportedAt}`,
+    `- ${tMain('diagnostics:export.fieldRuntime')}: ${tMain('diagnostics:export.runtimeElectron')}`,
+    `- ${tMain('diagnostics:export.fieldLocale')}: ${input.locale}`,
+    `- ${tMain('diagnostics:export.fieldTimeRange')}: ${input.timeRange}`,
+    `- ${tMain('diagnostics:export.fieldDaemonLogSource')}: ${tMain(`diagnostics:export.daemonSource.${input.daemonLogSource}`)}`,
+    `- ${tMain('diagnostics:export.fieldPartial')}: ${tMain(input.partial ? 'diagnostics:export.statusPartial' : 'diagnostics:export.statusComplete')}`,
+    `- ${tMain('diagnostics:export.fieldRedactionCount')}: ${input.totalRedactionCount}`,
+    `- ${tMain('diagnostics:export.fieldMaskHomeDir')}: ${tMain(input.maskHomeDir ? 'diagnostics:export.yes' : 'diagnostics:export.no')}`,
+    `- ${tMain('diagnostics:export.fieldWarnings')}: ${input.warnings.length > 0 ? input.warnings.join(', ') : tMain('diagnostics:export.none')}`,
+    '',
+    `${tMain('diagnostics:export.fieldIncludedFiles')} (${input.sources.length}):`,
+  ];
+
+  if (input.sources.length === 0) {
+    lines.push(`  - ${tMain('diagnostics:export.none')}`);
+  } else {
+    for (const src of input.sources) {
+      const tags: string[] = [`${src.bytes} B`];
+      if (src.truncated) {
+        tags.push(tMain('diagnostics:export.truncatedTag'));
+      }
+      if (src.redactionCount > 0) {
+        tags.push(tMain('diagnostics:export.redactionsInline', { count: src.redactionCount }));
+      }
+      lines.push(`  - ${src.path} (${tags.join(', ')})`);
+    }
+  }
+
+  return `${lines.join('\n')}\n`;
 }
 
 function writeArchiveAtomically(targetPath: string, bytes: Uint8Array): void {

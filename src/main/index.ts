@@ -74,6 +74,12 @@ import {
 } from './notifications';
 import { IPC_EVENTS } from '../shared/contracts/channels';
 import {
+  normalizeUiLanguagePreference,
+  resolveEffectiveLocale,
+} from '../shared/i18n/index';
+import { setMainLocale } from './i18n';
+import { setMainRuntimeProfile } from './rpc/client-pool';
+import {
   DeepLinkController,
   registerDeepLinkProtocolClient,
   registerPluginProtocolHandler,
@@ -104,6 +110,7 @@ try {
 }
 
 // 2. 在申请单实例锁前按需对齐 Electron userData，维持 project/custom 作用域下 1:1 单实例锁隔离
+setMainRuntimeProfile(runtimeCtx.profile);
 if (runtimeCtx.electronUserDataOverride) {
   app.setPath('userData', runtimeCtx.electronUserDataOverride);
 }
@@ -201,6 +208,13 @@ if (hasSingleInstanceLock) {
       hubSafeStorage: safeStorage,
       hubOpenExternalUrl: (url) => shell.openExternal(url),
     });
+    const initialPrefs = connectionManager.getStore().loadPreferences();
+    const initialLocale = resolveEffectiveLocale(
+      normalizeUiLanguagePreference(initialPrefs.uiLanguage),
+      typeof app.getLocale === 'function' ? app.getLocale() : '',
+    );
+    setMainLocale(initialLocale);
+    connectionManager.setClientLocale(initialLocale);
     const updaterService = new DesktopUpdaterService(connectionManager);
     // 将随包基线守护服务同步门控注入连接管理器：冷启动需硬性更新时在广播 connected 前原子完成，停留在启卷加载屏提示用户
     connectionManager.attachLocalDaemonSyncGate(updaterService.createConnectionSyncGate());
@@ -272,6 +286,7 @@ if (hasSingleInstanceLock) {
     windowManager = new WindowManager({
       store: connectionManager.getStore(),
       browserSurfaces,
+      runtimeProfile: runtimeCtx.profile,
       onMainWindowDetached: () => {
         deepLinkController.markRendererDetached();
       },
@@ -404,6 +419,30 @@ if (hasSingleInstanceLock) {
     nativeTheme?.on?.('updated', onNativeThemeUpdated);
     void notificationOrchestrator.init();
 
+    const quitGuard = new QuitGuardController({
+      hasVisibleWindow: () => {
+        const win = windowManager?.getMainWindow();
+        return Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
+      },
+      onStateChange: (state) => {
+        broadcastToWindows(IPC_EVENTS.quitGuardState, state);
+      },
+      onConfirmQuit: () => {
+        markAppQuitting();
+        app.quit();
+      },
+    });
+    const uninstallQuitGuard = installQuitGuardHandlers(quitGuard);
+
+    const rebuildApplicationMenu = () => {
+      if (!windowManager) return;
+      setupApplicationMenu({
+        windowManager,
+        onQuitAccelerator: () => quitGuard.handleMenuAccelerator(),
+        onDirectQuit: () => app.quit(),
+      });
+    };
+
     const uninstallSessionPermissions = installAppSessionPermissions({
       getMainWebContents: () => windowManager?.getMainWindow()?.webContents ?? null,
     });
@@ -416,6 +455,15 @@ if (hasSingleInstanceLock) {
       browserAutomation,
       computerController,
       notificationOrchestrator,
+      {
+        onLocaleChanged: () => {
+          rebuildApplicationMenu();
+          windowManager?.refreshLocale();
+          browserSurfaces.refreshLocale();
+          computerController.refreshLocale();
+          trayManager?.refreshLocale();
+        },
+      },
     );
     const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
 
@@ -448,26 +496,7 @@ if (hasSingleInstanceLock) {
       trayManager.setStatus(state.status);
     });
 
-    const quitGuard = new QuitGuardController({
-      hasVisibleWindow: () => {
-        const win = windowManager?.getMainWindow();
-        return Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
-      },
-      onStateChange: (state) => {
-        broadcastToWindows(IPC_EVENTS.quitGuardState, state);
-      },
-      onConfirmQuit: () => {
-        markAppQuitting();
-        app.quit();
-      },
-    });
-    const uninstallQuitGuard = installQuitGuardHandlers(quitGuard);
-
-    setupApplicationMenu({
-      windowManager,
-      onQuitAccelerator: () => quitGuard.handleMenuAccelerator(),
-      onDirectQuit: () => app.quit(),
-    });
+    rebuildApplicationMenu();
     registerAppLifecycle({
       connectionManager,
       windowManager,

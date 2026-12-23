@@ -6,6 +6,7 @@ import type {
   NotchDisplayMode,
   NotificationLiveActivityItem,
 } from '../../shared/types/notifications';
+import { tMain } from '../i18n';
 import type {
   NormalizedNotificationPayload,
   NotchHelperActionEvent,
@@ -119,7 +120,7 @@ export class NotchIslandChannel {
       try {
         const hs = await this.options.transport.handshake(this.options.desktopVersion);
         if (!hs.ok || this.disposed) {
-          throw new Error('灵动岛辅助程序握手未通过');
+          throw new Error(tMain('notifications:notch.handshakeFailed'));
         }
         this.active = true;
         this.degraded = false;
@@ -138,7 +139,7 @@ export class NotchIslandChannel {
       } catch (err) {
         this.active = false;
         this.lastFailureReason =
-          err instanceof Error && err.message ? err.message : '顶部灵动岛暂时不可用';
+          err instanceof Error && err.message ? err.message : tMain('notifications:notch.unavailable');
         this.degraded = true;
         this.updateReservedBottom(0);
         this.options.onStateChanged();
@@ -204,7 +205,7 @@ export class NotchIslandChannel {
       return true;
     } catch (err) {
       this.lastFailureReason =
-        err instanceof Error && err.message ? err.message : '灵动岛投递失败';
+        err instanceof Error && err.message ? err.message : tMain('notifications:notch.deliveryFailed');
       this.options.onStateChanged();
       return false;
     }
@@ -273,13 +274,15 @@ export class NotchIslandChannel {
     this.crashCount += 1;
     if (this.crashCount > this.restartDelaysMs.length) {
       this.degraded = true;
-      this.lastFailureReason = '顶部灵动岛多次异常退出，已自动改用系统通知';
+      this.lastFailureReason = tMain('notifications:notch.degradedAfterCrashes');
       this.options.onStateChanged();
       return;
     }
 
     const delayMs = this.restartDelaysMs[this.crashCount - 1] ?? 1_000;
-    this.lastFailureReason = `灵动岛辅助程序意外退出（code=${String(info.code)}），正在自动恢复`;
+    this.lastFailureReason = tMain('notifications:notch.unexpectedExitRecovering', {
+      code: String(info.code),
+    });
     this.options.onStateChanged();
 
     if (this.restartTimer) {

@@ -19,6 +19,7 @@ import type {
   NotificationLiveActivityItem,
 } from '../../shared/types/notifications';
 import { isRegularExecutableFile } from '../daemon/locator';
+import { tMain } from '../i18n';
 import type {
   NotchHelperActionEvent,
   NotchHelperHandshakeResult,
@@ -57,7 +58,7 @@ export interface ResolveNotchHelperOptions {
 function normalizeMacArch(arch: string): 'arm64' | 'x64' {
   if (arch === 'arm64' || arch === 'aarch64') return 'arm64';
   if (arch === 'x64' || arch === 'amd64' || arch === 'x86_64') return 'x64';
-  throw new Error(`当前架构不支持 macOS 灵动岛辅助程序：${arch}`);
+  throw new Error(tMain('notifications:notch.unsupportedArch', { arch }));
 }
 
 function computeFileSha256(filePath: string): string {
@@ -74,21 +75,21 @@ function verifyNotchManifest(
   try {
     st = fs.lstatSync(manifestPath);
   } catch {
-    throw new Error('缺少 macOS 灵动岛辅助程序校验清单');
+    throw new Error(tMain('notifications:notch.manifestMissing'));
   }
   if (st.isSymbolicLink() || !st.isFile()) {
-    throw new Error('拒绝加载符号链接或非常规灵动岛校验清单');
+    throw new Error(tMain('notifications:notch.manifestInvalid'));
   }
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
     targets?: Record<string, { sha256?: string }>;
   };
   const expected = manifest.targets?.[targetKey]?.sha256?.trim().toLowerCase();
   if (!expected) {
-    throw new Error(`灵动岛校验清单缺少目标平台记录：${targetKey}`);
+    throw new Error(tMain('notifications:notch.manifestTargetMissing', { target: targetKey }));
   }
   const actual = computeFileSha256(binaryPath).toLowerCase();
   if (actual !== expected) {
-    throw new Error('macOS 灵动岛辅助程序完整性校验未通过');
+    throw new Error(tMain('notifications:notch.integrityFailed'));
   }
   return actual;
 }
@@ -135,7 +136,7 @@ export function resolveNotchHelperExecutable(
 ): ResolvedNotchHelperExecutable {
   const platform = options.platform ?? process.platform;
   if (platform !== 'darwin') {
-    throw new Error('刘海灵动岛辅助程序仅支持 macOS');
+    throw new Error(tMain('notifications:notch.macosOnly'));
   }
   const env = options.env ?? process.env;
   const arch = normalizeMacArch(options.arch ?? process.arch);
@@ -149,11 +150,11 @@ export function resolveNotchHelperExecutable(
       (process as unknown as { resourcesPath?: string }).resourcesPath ??
       '';
     if (!resPath) {
-      throw new Error('打包运行态缺少资源目录，无法启动灵动岛辅助程序');
+      throw new Error(tMain('notifications:notch.resourcesMissing'));
     }
     const helperPath = path.join(path.dirname(resPath), 'Helpers', binName);
     if (!isRegularExecutableFile(helperPath)) {
-      throw new Error('随包灵动岛辅助程序不存在或非可执行常规文件');
+      throw new Error(tMain('notifications:notch.bundledMissing'));
     }
     const manifestPath = path.join(resPath, 'notch-helper', 'notch-helper-manifest.json');
     const verifiedSha256 = verifyNotchManifest(helperPath, manifestPath, targetKey);
@@ -173,10 +174,10 @@ export function resolveNotchHelperExecutable(
     try {
       st = fs.lstatSync(resolved);
     } catch {
-      throw new Error(`指定的灵动岛辅助程序不存在：${resolved}`);
+      throw new Error(tMain('notifications:notch.customPathMissing', { path: resolved }));
     }
     if (st.isSymbolicLink() || !st.isFile()) {
-      throw new Error('拒绝将符号链接或非常规文件作为灵动岛辅助程序');
+      throw new Error(tMain('notifications:notch.customPathInvalid'));
     }
     const ext = path.extname(resolved).toLowerCase();
     if (ext === '.mjs' || ext === '.js' || ext === '.cjs') {
@@ -189,7 +190,7 @@ export function resolveNotchHelperExecutable(
       };
     }
     if (!isRegularExecutableFile(resolved)) {
-      throw new Error('指定的灵动岛辅助程序不可执行');
+      throw new Error(tMain('notifications:notch.customPathNotExecutable'));
     }
     return {
       command: resolved,
@@ -203,11 +204,11 @@ export function resolveNotchHelperExecutable(
     ? path.join(path.resolve(options.appPath), 'resources', 'notch-helper')
     : findDevNotchHelperDir();
   if (!devBaseDir) {
-    throw new Error('未找到本地灵动岛辅助程序目录');
+    throw new Error(tMain('notifications:notch.devDirMissing'));
   }
   const devBinPath = path.join(devBaseDir, targetKey, binName);
   if (!isRegularExecutableFile(devBinPath)) {
-    throw new Error(`未找到适用于 ${targetKey} 的本地灵动岛辅助程序`);
+    throw new Error(tMain('notifications:notch.devBinMissing', { target: targetKey }));
   }
   const manifestPath = path.join(devBaseDir, 'notch-helper-manifest.json');
   let verifiedSha256: string | undefined;
@@ -430,7 +431,9 @@ export class NotchHelperClient implements NotchHelperTransport {
       const wasClosing = this.closing;
       this.child = null;
       this.rejectAllPending(
-        new Error(this.stderrTail.trim() || `灵动岛辅助程序已退出 (code=${String(code)})`),
+        new Error(
+          this.stderrTail.trim() || tMain('notifications:notch.exited', { code: String(code) }),
+        ),
       );
       if (!wasClosing) {
         this.notifyUnexpectedExit(code, signal);
@@ -452,7 +455,7 @@ export class NotchHelperClient implements NotchHelperTransport {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`灵动岛辅助程序请求超时：${method}`));
+        reject(new Error(tMain('notifications:notch.rpcTimeout', { method })));
       }, timeoutMs);
 
       this.pending.set(id, { resolve, reject, timer });
@@ -494,7 +497,7 @@ export class NotchHelperClient implements NotchHelperTransport {
         clearTimeout(entry.timer);
         if (parsed.error && typeof parsed.error === 'object') {
           const errObj = parsed.error as { message?: unknown };
-          entry.reject(new Error(String(errObj.message ?? '灵动岛请求失败')));
+          entry.reject(new Error(String(errObj.message ?? tMain('notifications:notch.rpcFailed'))));
         } else {
           entry.resolve(parsed.result ?? {});
         }

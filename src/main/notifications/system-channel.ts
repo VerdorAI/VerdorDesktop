@@ -19,6 +19,7 @@ import {
   type NotificationConstructorOptions,
 } from 'electron';
 import { resolveAppResourceIconPath } from '../app/resource-icons';
+import { tMain } from '../i18n';
 import type {
   NormalizedNotificationPayload,
   NotificationInteractionEvent,
@@ -72,7 +73,7 @@ export class SystemNotificationChannel {
     opts: { readonly silent: boolean; readonly isMainForeground: boolean },
   ): boolean {
     if (!this.isSupported()) {
-      this.recordFailure('当前桌面环境未检测到可用的系统通知服务');
+      this.recordFailure(tMain('notifications:system.unsupported'));
       return false;
     }
 
@@ -106,7 +107,7 @@ export class SystemNotificationChannel {
       body: payload.body,
       silent: opts.silent,
       ...(icon ? { icon } : {}),
-      ...(isWin ? { groupTitle: '幽篁 · Verdor' } : {}),
+      ...(isWin ? { groupTitle: tMain('notifications:system.groupTitle') } : {}),
       ...(isWin || isLinux ? { urgency } : {}),
       ...(actions.length > 0 ? { actions } : {}),
     };
@@ -126,7 +127,7 @@ export class SystemNotificationChannel {
         const message =
           typeof error === 'string' && error.trim()
             ? error.trim()
-            : '系统通知投递未获系统放行，请检查系统通知权限设置';
+            : tMain('notifications:system.deliveryBlocked');
         this.recordFailure(message);
       });
 
@@ -186,7 +187,7 @@ export class SystemNotificationChannel {
       this.recordFailure(
         err instanceof Error && err.message
           ? err.message
-          : '创建系统通知失败',
+          : tMain('notifications:system.createFailed'),
       );
       return false;
     }

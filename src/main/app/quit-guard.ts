@@ -30,6 +30,7 @@ import type {
   QuitGuardPlatform,
   QuitGuardState,
 } from '../../shared/contracts/apis/quit-guard';
+import { tMain } from '../i18n';
 
 // ==============================
 // 导出默认时序常量与配置接口
@@ -140,6 +141,26 @@ export function isQuitReleaseInput(
   return (
     input.key === 'Control' || input.code === 'ControlLeft' || input.code === 'ControlRight'
   );
+}
+
+/**
+ * 按当前主进程语言渲染退出防误触各阶段的提示文案（供原生提示或双语测试复用）。
+ */
+export function formatQuitGuardPrompt(
+  phase: QuitGuardPhase,
+  platform: QuitGuardPlatform = normalizeQuitGuardPlatform(),
+): string {
+  const shortcut = platform === 'darwin' ? '⌘Q' : 'Ctrl+Q';
+  if (phase === 'holding') {
+    return tMain('notifications:shell.quitPromptHold', { shortcut });
+  }
+  if (phase === 'armed') {
+    return tMain('notifications:shell.quitPromptArmed', { shortcut });
+  }
+  if (phase === 'quitting') {
+    return tMain('notifications:shell.quitPromptQuitting');
+  }
+  return '';
 }
 
 /**

@@ -69,6 +69,7 @@ export {
   DEFAULT_QUIT_CONFIRM_ANIMATION_MS,
   DEFAULT_QUIT_DOUBLE_TAP_WINDOW_MS,
   DEFAULT_QUIT_HOLD_DURATION_MS,
+  formatQuitGuardPrompt,
   installQuitGuardHandlers,
   isQuitCancelEscapeInput,
   isQuitReleaseInput,

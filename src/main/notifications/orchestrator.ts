@@ -10,6 +10,7 @@
  */
 
 import { nativeTheme, shell } from 'electron';
+import { getMainLocale, tMain } from '../i18n';
 import type { NoticeFrame__Output } from '../../shared/gen/verdor/core/v1/NoticeFrame';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -255,10 +256,17 @@ export class NotificationOrchestrator {
 
     const prefs = this.getNotificationPrefs();
     const nodeId = this.options.getActiveNodeId() ?? undefined;
+    const activeLocale = getMainLocale();
+    const translatePolicy = (
+      key: string,
+      params?: Record<string, string | number>,
+    ) => tMain(`notifications:policy.${key}`, params);
     const payload = buildNotificationFromNotice(frame, {
       nodeId,
       prefs,
       isLocked: this.isLocked,
+      locale: activeLocale,
+      translate: translatePolicy,
       getBackgroundTaskStartedMs: (taskId) => {
         const started = this.backgroundTaskStartedAt.get(taskId);
         this.backgroundTaskStartedAt.delete(taskId);
@@ -292,7 +300,10 @@ export class NotificationOrchestrator {
       return;
     }
 
-    const flood = this.floodGuard.evaluate(payload, this.nowFn());
+    const flood = this.floodGuard.evaluate(payload, this.nowFn(), {
+      locale: activeLocale,
+      translate: translatePolicy,
+    });
     await this.deliverPayload(flood.payload, prefs, isForeground);
   }
 
@@ -319,12 +330,18 @@ export class NotificationOrchestrator {
       category: 'appUpdate',
       priority: 'low',
       level: 'info',
-      title: isReady ? `幽篁 ${latest} 已准备好安装` : `发现新版本 ${latest}`,
-      body: isReady ? '点击打开设置完成升级重启' : '点击查看更新内容并按需升级',
+      title: isReady
+        ? tMain('notifications:system.updateReadyTitle', { version: latest })
+        : tMain('notifications:system.updateAvailableTitle', { version: latest }),
+      body: isReady
+        ? tMain('notifications:system.updateReadyBody')
+        : tMain('notifications:system.updateAvailableBody'),
       groupId: 'verdor:updates',
       route: 'settings:about',
       canQuickApprove: false,
-      actions: [{ id: 'open', label: '查看更新', style: 'primary' }],
+      actions: [
+        { id: 'open', label: tMain('notifications:system.updateActionView'), style: 'primary' },
+      ],
       maskedForLockScreen: false,
     };
     await this.deliverPayload(payload, prefs, this.options.isMainWindowForeground());
@@ -346,13 +363,17 @@ export class NotificationOrchestrator {
       category: isApprovalSample ? 'approvalPending' : 'turnCompleted',
       priority: isApprovalSample ? 'high' : 'normal',
       level: isApprovalSample ? 'warning' : 'success',
-      title: isApprovalSample ? '需要你的确认 · 测试提醒' : '幽篁通知已就绪',
+      title: isApprovalSample
+        ? tMain('notifications:system.testApprovalTitle')
+        : tMain('notifications:system.testReadyTitle'),
       body: wantNotch
-        ? '这是一条顶部灵动岛预览提醒，不会打断你当前正在使用的应用。'
-        : '这是一条系统通知预览提醒，点击可直接返回幽篁主窗口。',
+        ? tMain('notifications:system.testNotchBody')
+        : tMain('notifications:system.testSystemBody'),
       groupId: 'verdor:test',
       canQuickApprove: false,
-      actions: [{ id: 'open', label: '好的', style: 'primary' }],
+      actions: [
+        { id: 'open', label: tMain('notifications:system.testActionOk'), style: 'primary' },
+      ],
       maskedForLockScreen: false,
     };
 

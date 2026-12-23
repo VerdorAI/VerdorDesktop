@@ -6,11 +6,14 @@
  */
 
 export {
+  buildComputerControlWindowI18n,
   ComputerControlWindowManager,
   isAuxiliaryComputerWindow,
   markAuxiliaryComputerWindow,
   sanitizeComputerPreviewDataUrl,
   type ComputerControlWindowCallbacks,
+  type ComputerControlWindowI18n,
+  type ComputerControlWindowPayload,
   type ComputerControlWindowUpdateOptions,
 } from './control-window';
 export {

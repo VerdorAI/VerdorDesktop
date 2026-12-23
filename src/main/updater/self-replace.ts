@@ -22,6 +22,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { tMain } from '../i18n';
 import {
   compareSemver,
   stripLeadingV,
@@ -437,7 +438,12 @@ export async function downloadAndStageSelfVerifiedUpdate(options: {
     }
 
     if (!downloadedOk) {
-      throw new Error(`所有下载源均失败：${sourceErrors.join('；') || '网络不可达'}`);
+      const sep = tMain('notifications:updater.networkUnreachable') === '网络不可达' ? '；' : '; ';
+      throw new Error(
+        tMain('notifications:updater.allDownloadSourcesFailed', {
+          details: sourceErrors.join(sep) || tMain('notifications:updater.networkUnreachable'),
+        }),
+      );
     }
 
     options.onProgress?.({
@@ -627,7 +633,7 @@ export async function launchSelfReplaceHandoff(
       if ((code === 'EACCES' || code === 'UNKNOWN' || code === 'EPERM') && options?.openInteractiveInstallerFn) {
         const openErr = await options.openInteractiveInstallerFn(staged.packageFile);
         if (openErr) {
-          throw new Error(`启动更新安装程序失败：${openErr}`);
+          throw new Error(tMain('notifications:updater.launchInstallerFailed', { detail: openErr }));
         }
         return;
       }

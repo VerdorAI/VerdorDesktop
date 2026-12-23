@@ -22,6 +22,7 @@
  */
 
 import { app, dialog, shell } from 'electron';
+import { tMain } from '../i18n';
 import { execFile } from 'node:child_process';
 import { autoUpdater } from 'electron-updater';
 import { EventEmitter } from 'node:events';
@@ -260,7 +261,7 @@ export class DesktopUpdaterService extends EventEmitter {
       options.showOpenDialog ??
       (() =>
         dialog.showOpenDialog({
-          title: '选择本地 Verdor 服务程序',
+          title: tMain('notifications:updater.selectLocalServiceTitle'),
           properties: ['openFile'],
         }));
     this.fetcher = options.fetcher;
@@ -490,7 +491,7 @@ export class DesktopUpdaterService extends EventEmitter {
       if (!isManagedLocal) {
         const errBundled = toBundledDaemonInfo(manifest, 'error', {
           installedVersion: currentInstalledVer || undefined,
-          error: '当前本机服务由外部环境托管，为避免误覆盖外部程序，请手动升级宿主机服务。',
+          error: tMain('notifications:updater.externalManagedError'),
         });
         this.bundledDaemonInfo = errBundled;
         this.updateSnapshot({
@@ -550,7 +551,7 @@ export class DesktopUpdaterService extends EventEmitter {
         await withUpdaterStepTimeout(
           this.manager.stopEphemeralSidecarForUpgrade(),
           15_000,
-          '停止临时本机服务超时',
+          tMain('notifications:updater.stopTempTimeout'),
         );
         sidecarStopped = true;
 
@@ -563,7 +564,7 @@ export class DesktopUpdaterService extends EventEmitter {
             commitStagedDaemonFn: this.commitStagedDaemonFn,
           }),
           30_000,
-          '解压部署内嵌服务超时',
+          tMain('notifications:updater.extractBundledTimeout'),
         );
 
         this.publishBundledDaemonInfo(
@@ -576,13 +577,15 @@ export class DesktopUpdaterService extends EventEmitter {
         const reconnected = await withUpdaterStepTimeout(
           this.manager.connect({ mode: 'ephemeral' }),
           30_000,
-          '重连升级后的本机服务超时',
+          tMain('notifications:updater.reconnectTimeout'),
         );
         this.suppressDisconnectClear = false;
         sidecarStopped = false;
 
         if (reconnected.status !== 'connected') {
-          throw new Error(reconnected.error || '服务更新完成但重新启动失败，请重试连接。');
+          throw new Error(
+            reconnected.error || tMain('notifications:updater.restartAfterUpdateFailed'),
+          );
         }
 
         const syncedBundled = toBundledDaemonInfo(manifest, 'forced_synced', {
@@ -631,7 +634,7 @@ export class DesktopUpdaterService extends EventEmitter {
             commitStagedDaemonFn: this.commitStagedDaemonFn,
           }),
           30_000,
-          '解压部署内嵌服务超时',
+          tMain('notifications:updater.extractBundledTimeout'),
         );
         this.publishBundledDaemonInfo(
           toBundledDaemonInfo(manifest, 'syncing', {
@@ -642,7 +645,7 @@ export class DesktopUpdaterService extends EventEmitter {
         await withUpdaterStepTimeout(
           this.restartPersistentDaemonFn(installed.binaryPath),
           30_000,
-          '重启常驻本机服务超时',
+          tMain('notifications:updater.restartPersistentTimeout'),
         );
         this.publishBundledDaemonInfo(
           toBundledDaemonInfo(manifest, 'syncing', {
@@ -658,7 +661,7 @@ export class DesktopUpdaterService extends EventEmitter {
         if (this.snapshot.service?.status === 'error') {
           const errBundled = toBundledDaemonInfo(manifest, 'error', {
             installedVersion: this.snapshot.service.currentVersion || currentInstalledVer || undefined,
-            error: this.snapshot.service.error || '本机服务重启后版本校验未通过，请重试。',
+            error: this.snapshot.service.error || tMain('notifications:updater.verifyVersionFailed'),
           });
           this.bundledDaemonInfo = errBundled;
           this.updateSnapshot({
@@ -729,7 +732,7 @@ export class DesktopUpdaterService extends EventEmitter {
       const code = (err as NodeJS.ErrnoException)?.code;
       const msg =
         code === 'EBUSY' || code === 'EPERM'
-          ? '本机常驻服务文件正被系统占用，请先停止后台服务后再重试离线更新。'
+          ? tMain('notifications:updater.fileInUseOffline')
           : err instanceof Error
             ? err.message
             : String(err);
@@ -1177,7 +1180,7 @@ export class DesktopUpdaterService extends EventEmitter {
       await withUpdaterStepTimeout(
         updaterClient.downloadUpdate(),
         600_000,
-        '安装包下载超时，请检查网络后重试',
+        tMain('notifications:updater.downloadTimeout'),
       );
     } catch (err) {
       if (
@@ -1332,10 +1335,10 @@ export class DesktopUpdaterService extends EventEmitter {
     if (strategy === 'external_guide') {
       const reason =
         conn.mode === 'ephemeral'
-          ? '当前本机服务从自定义路径启动，为避免误覆盖默认托管目录，请手动更新该自定义路径下的服务程序。'
+          ? tMain('notifications:updater.customPathError')
           : conn.mode === 'remote' && !service.remoteUpdateAllowed
-            ? '目标远端设备未开启远程更新授权，请在宿主机执行升级命令。'
-            : '当前设备服务由外部环境托管或路径只读，请按对应方式在宿主机更新。';
+            ? tMain('notifications:updater.remoteUpdateUnauthorized')
+            : tMain('notifications:updater.externalOrReadOnly');
       this.patchService({
         status: 'error',
         error: reason,
@@ -1503,7 +1506,7 @@ export class DesktopUpdaterService extends EventEmitter {
     if (!validation.ok || !validation.resolvedPath) {
       return {
         selected: false,
-        error: validation.error ?? '所选文件不可用。',
+        error: validation.error ?? tMain('notifications:updater.fileUnavailable'),
       };
     }
 
@@ -1704,7 +1707,10 @@ export class DesktopUpdaterService extends EventEmitter {
         status: 'error',
         latestVersion: nextLatest,
         progressPercent: 0,
-        error: notice.message || this.snapshot.service.error || '设备服务更新失败',
+        error:
+          notice.message ||
+          this.snapshot.service.error ||
+          tMain('notifications:updater.serviceUpdateFailed'),
       });
       return;
     }
@@ -1877,8 +1883,7 @@ export class DesktopUpdaterService extends EventEmitter {
       this.patchService({
         updateStrategy: 'external_guide',
         status: 'error',
-        error:
-          '当前本机服务从自定义路径启动，为避免误覆盖默认托管目录，请手动更新该自定义路径下的服务程序。',
+        error: tMain('notifications:updater.customPathError'),
       });
       return this.snapshot;
     }
@@ -1891,14 +1896,16 @@ export class DesktopUpdaterService extends EventEmitter {
       } catch (err) {
         this.patchService({
           status: 'error',
-          error: `无法确认当前本机服务活跃任务状态，已取消更新并保留当前服务运行：${err instanceof Error ? err.message : String(err)}`,
+          error: tMain('notifications:updater.activeLoadConfirmFailed', {
+            detail: err instanceof Error ? err.message : String(err),
+          }),
         });
         return this.snapshot;
       }
       if (!freshBeforeStage || typeof freshBeforeStage !== 'object') {
         this.patchService({
           status: 'error',
-          error: '无法确认当前本机服务活跃任务状态，已取消更新并保留当前服务运行。',
+          error: tMain('notifications:updater.activeLoadUnavailable'),
         });
         return this.snapshot;
       }
@@ -1907,7 +1914,7 @@ export class DesktopUpdaterService extends EventEmitter {
       if (!Number.isFinite(activeTurns) || !Number.isFinite(runningTasks)) {
         this.patchService({
           status: 'error',
-          error: '本机服务返回的活跃负载计数异常，已取消更新并保留当前服务运行。',
+          error: tMain('notifications:updater.activeLoadAbnormal'),
         });
         return this.snapshot;
       }
@@ -1970,7 +1977,9 @@ export class DesktopUpdaterService extends EventEmitter {
           staged = null;
           this.patchService({
             status: 'error',
-            error: `停止边车前复核实时活跃任务失败，已清理暂存包并保留当前服务运行：${err instanceof Error ? err.message : String(err)}`,
+            error: tMain('notifications:updater.preStopLoadFailed', {
+              detail: err instanceof Error ? err.message : String(err),
+            }),
           });
           return this.snapshot;
         }
@@ -1979,7 +1988,7 @@ export class DesktopUpdaterService extends EventEmitter {
           staged = null;
           this.patchService({
             status: 'error',
-            error: '停止边车前无法获取实时活跃任务状态，已清理暂存包并保留当前服务运行。',
+            error: tMain('notifications:updater.preStopLoadUnavailable'),
           });
           return this.snapshot;
         }
@@ -1990,7 +1999,7 @@ export class DesktopUpdaterService extends EventEmitter {
           staged = null;
           this.patchService({
             status: 'error',
-            error: '停止边车前复核活跃负载计数异常，已清理暂存包并保留当前服务运行。',
+            error: tMain('notifications:updater.preStopLoadAbnormal'),
           });
           return this.snapshot;
         }
@@ -2046,7 +2055,7 @@ export class DesktopUpdaterService extends EventEmitter {
       } else {
         this.patchService({
           status: 'error',
-          error: reconnected.error || '服务替换完成但重新启动失败，请重试连接。',
+          error: reconnected.error || tMain('notifications:updater.replaceRestartFailed'),
         });
       }
       return this.snapshot;
@@ -2073,14 +2082,18 @@ export class DesktopUpdaterService extends EventEmitter {
                 latestVersion: service.latestVersion,
                 status: 'error',
                 progressPercent: 0,
-                error: `替换本地服务失败（${primaryErr}），已自动恢复原有本地服务运行。`,
+                error: tMain('notifications:updater.replaceFailedRecovered', {
+                  detail: primaryErr,
+                }),
               },
             });
           } else {
             this.patchService({
               status: 'error',
               progressPercent: 0,
-              error: `替换本地服务失败（${primaryErr}），已自动恢复原有本地服务运行。`,
+              error: tMain('notifications:updater.replaceFailedRecovered', {
+                detail: primaryErr,
+              }),
             });
           }
         } else {
@@ -2094,7 +2107,9 @@ export class DesktopUpdaterService extends EventEmitter {
           this.patchService({
             status: 'error',
             progressPercent: 0,
-            error: `替换本地服务失败（${primaryErr}），且自动恢复本地服务失败，请手动重连。`,
+            error: tMain('notifications:updater.replaceFailedUnrecovered', {
+              detail: primaryErr,
+            }),
           });
         }
       } else {
@@ -2153,7 +2168,10 @@ export class DesktopUpdaterService extends EventEmitter {
             blockedBusy = true;
           }
           if (nextStatus === 'error') {
-            failedError = frame.message || frame.errorCode || '服务更新失败';
+            failedError =
+              frame.message ||
+              frame.errorCode ||
+              tMain('notifications:updater.genericServiceUpdateFailed');
           }
           const resolvedStatus =
             nextStatus === 'idle' ? this.snapshot.service?.status ?? 'checking' : nextStatus;
@@ -2286,11 +2304,22 @@ export class DesktopUpdaterService extends EventEmitter {
         const refreshed = this.buildBaselineServiceInfo(lastConnectedState, channel);
         let detail: string;
         if (expected.oldDaemonId && hs.daemonId !== expected.oldDaemonId) {
-          detail = `重连后的设备节点标识与升级前不一致（当前版本 v${actualVersion}），请核对连接的设备。`;
+          detail = tMain('notifications:updater.nodeIdentityMismatch', { actualVersion });
         } else if (expected.oldDaemonEpoch && hs.daemonEpoch === expected.oldDaemonEpoch) {
-          detail = `服务重启未生效：当前仍运行在升级前的旧进程实例（实际版本 v${actualVersion}${expected.targetVersion ? `，目标版本 v${expected.targetVersion}` : ''}）。`;
+          const targetSuffix = expected.targetVersion
+            ? tMain('notifications:updater.targetVersionSuffix', {
+                targetVersion: expected.targetVersion,
+              })
+            : '';
+          detail = tMain('notifications:updater.restartStillOldInstance', {
+            actualVersion,
+            targetSuffix,
+          });
         } else {
-          detail = `服务已重连，但实际运行版本仍为 v${actualVersion}，未达到目标版本 v${expected.targetVersion}，请检查宿主机服务状态。`;
+          detail = tMain('notifications:updater.versionMismatchAfterReconnect', {
+            actualVersion,
+            targetVersion: expected.targetVersion,
+          });
         }
 
         if (refreshed) {
@@ -2322,7 +2351,7 @@ export class DesktopUpdaterService extends EventEmitter {
 
       this.patchService({
         status: 'error',
-        error: '服务已触发重启，但等待重新连接超时，请稍后手动重连确认版本。',
+        error: tMain('notifications:updater.reconnectWaitTimeout'),
       });
     } finally {
       this.suppressDisconnectClear = false;
@@ -2490,7 +2519,10 @@ export class DesktopUpdaterService extends EventEmitter {
         desktop: {
           ...this.snapshot.desktop,
           status: 'error',
-          error: err instanceof Error ? err.message : '下载或校验安装包失败',
+          error:
+            err instanceof Error
+              ? err.message
+              : tMain('notifications:updater.downloadOrVerifyFailed'),
         },
       });
       return this.snapshot;
@@ -2697,7 +2729,7 @@ export class DesktopUpdaterService extends EventEmitter {
           commitStagedDaemonFn: this.commitStagedDaemonFn,
         }),
         30_000,
-        '解压部署内嵌服务超时',
+        tMain('notifications:updater.extractBundledTimeout'),
       );
       this.lastPreDialSyncedVersion = stripLeadingV(installed.version);
       this.publishBundledDaemonInfo(
@@ -2717,7 +2749,7 @@ export class DesktopUpdaterService extends EventEmitter {
       const code = (err as NodeJS.ErrnoException)?.code;
       const msg =
         code === 'EBUSY' || code === 'EPERM'
-          ? '本机服务程序正被系统占用，请先停止后台服务后再重试更新。'
+          ? tMain('notifications:updater.fileInUse')
           : err instanceof Error
             ? err.message
             : String(err);
@@ -2837,7 +2869,7 @@ export class DesktopUpdaterService extends EventEmitter {
         await withUpdaterStepTimeout(
           input.releaseStagedForSync(),
           15_000,
-          '停止临时本机服务超时',
+          tMain('notifications:updater.stopTempTimeout'),
         );
         stagedReleased = true;
         if (input.isCancelled()) {
@@ -2853,7 +2885,7 @@ export class DesktopUpdaterService extends EventEmitter {
             commitStagedDaemonFn: this.commitStagedDaemonFn,
           }),
           30_000,
-          '解压部署内嵌服务超时',
+          tMain('notifications:updater.extractBundledTimeout'),
         );
         if (input.isCancelled()) {
           return {};
@@ -2868,7 +2900,7 @@ export class DesktopUpdaterService extends EventEmitter {
         const updatedHandshake = await withUpdaterStepTimeout(
           input.redialAfterSync(),
           30_000,
-          '重连升级后的本机服务超时',
+          tMain('notifications:updater.reconnectTimeout'),
         );
         stagedReleased = false;
 
@@ -2910,7 +2942,7 @@ export class DesktopUpdaterService extends EventEmitter {
           commitStagedDaemonFn: this.commitStagedDaemonFn,
         }),
         30_000,
-        '解压部署内嵌服务超时',
+        tMain('notifications:updater.extractBundledTimeout'),
       );
       if (input.isCancelled()) {
         return {};
@@ -2928,7 +2960,7 @@ export class DesktopUpdaterService extends EventEmitter {
       await withUpdaterStepTimeout(
         this.restartPersistentDaemonFn(installed.binaryPath),
         30_000,
-        '重启常驻本机服务超时',
+        tMain('notifications:updater.restartPersistentTimeout'),
       );
       if (input.isCancelled()) {
         return {};
@@ -2994,13 +3026,16 @@ export class DesktopUpdaterService extends EventEmitter {
         this.publishBundledDaemonInfo(
           toBundledDaemonInfo(manifest, 'error', {
             installedVersion: nextVer || actualVersion || undefined,
-            error: `服务重启后仍运行在旧版本 v${nextVer}，未达到目标版本 v${installed.version}，请稍后重试。`,
+            error: tMain('notifications:updater.restartStillOldVersion', {
+              actualVersion: nextVer,
+              targetVersion: installed.version,
+            }),
           }),
         );
         return { updatedHandshake: lastRedialed };
       }
 
-      const timeoutMsg = '本机服务已触发重启，但等待重新连接超时，请重试连接。';
+      const timeoutMsg = tMain('notifications:updater.localReconnectTimeout');
       this.publishBundledDaemonInfo(
         toBundledDaemonInfo(manifest, 'error', {
           installedVersion: decision.installedVersion || actualVersion || undefined,
@@ -3012,7 +3047,7 @@ export class DesktopUpdaterService extends EventEmitter {
       const code = (err as NodeJS.ErrnoException)?.code;
       const msg =
         code === 'EBUSY' || code === 'EPERM'
-          ? '本机常驻服务文件正被系统占用，请先停止后台服务后再重试离线更新。'
+          ? tMain('notifications:updater.fileInUseOffline')
           : err instanceof Error
             ? err.message
             : String(err);

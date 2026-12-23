@@ -25,6 +25,8 @@ import type { BrowserSurfaceManager } from '../browser';
 import { OverlayPortalManager } from '../browser/overlay-portal-manager';
 import { OVERLAY_PORTAL_WINDOW_NAME } from '../../shared/types/browser';
 import type { DesktopStore, WindowBoundsState } from '../storage/desktop-store';
+import type { DesktopRuntimeProfile } from './runtime-isolation';
+import { tMain } from '../i18n';
 import { logMainError, logMainInfo, logMainWarn } from './logger';
 import { resolveAppResourceIconPath } from './resource-icons';
 
@@ -44,6 +46,9 @@ export interface WindowManagerOptions {
 
   /** 可选自定义同进程透明子窗口 Portal 管理器（省略时自动内置单实例）。 */
   overlayPortal?: OverlayPortalManager;
+
+  /** 当前桌面实例运行态档位（`'production' | 'isolated'`），以只读启动参数注入 Preload 快照。 */
+  runtimeProfile?: DesktopRuntimeProfile;
 
   /**
    * 预加载脚本（Preload Bundle）的绝对路径。
@@ -115,6 +120,7 @@ export class WindowManager {
 
   private readonly browserSurfaces?: BrowserSurfaceManager;
   private readonly overlayPortal: OverlayPortalManager;
+  private readonly runtimeProfile: DesktopRuntimeProfile;
   private readonly onMainWindowDetached?: () => void;
   private readonly onMainWindowForegroundChanged?: (foreground: boolean) => void;
   private readonly resolveCloseBehavior?: () => 'hide' | 'minimize' | 'close';
@@ -131,6 +137,7 @@ export class WindowManager {
     this.store = options.store;
     this.browserSurfaces = options.browserSurfaces;
     this.overlayPortal = options.overlayPortal ?? new OverlayPortalManager();
+    this.runtimeProfile = options.runtimeProfile ?? 'production';
     this.onMainWindowDetached = options.onMainWindowDetached;
     this.onMainWindowForegroundChanged = options.onMainWindowForegroundChanged;
     this.resolveCloseBehavior = options.resolveCloseBehavior;
@@ -193,6 +200,7 @@ export class WindowManager {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      additionalArguments: [`--verdor-runtime-profile=${this.runtimeProfile}`],
       // 屏蔽 Chromium 内置英文拼写检查红波浪线，避免代码、命令与中英混排输入受干扰
       spellcheck: false,
       // 关闭后台节流，确保窗口失焦或处于后台时动画、流式文本与定时器仍持续流畅推进
@@ -289,7 +297,7 @@ export class WindowManager {
       y: usePosition ? saved.y : undefined,
       minWidth: MIN_MAIN_WIDTH,
       minHeight: MIN_MAIN_HEIGHT,
-      title: '幽篁 · Verdor',
+      title: tMain('notifications:shell.appWindowTitle'),
       icon: this.windowIconPath,
       backgroundColor: initialBgColor,
       // 跨平台无系统原生大标题栏策略：
@@ -323,7 +331,7 @@ export class WindowManager {
           const parsed = new URL(details.url);
           if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
             void shell.openExternal(parsed.href).catch((error: unknown) => {
-              console.warn('打开系统外部浏览器失败', error);
+              console.warn('Failed to open external browser URL', error);
             });
           }
         } catch {
@@ -418,10 +426,16 @@ export class WindowManager {
         } else if (typeof dialog?.showMessageBox === 'function') {
           void dialog.showMessageBox(win, {
             type: 'error',
-            title: '界面进程异常退出',
-            message: '主界面渲染进程多次异常退出，已记录诊断日志。',
-            detail: `退出原因：${details.reason}（code=${details.exitCode}）`,
-            buttons: ['重新加载', '关闭'],
+            title: tMain('notifications:shell.crashDialogTitle'),
+            message: tMain('notifications:shell.crashDialogMessage'),
+            detail: tMain('notifications:shell.crashDialogDetail', {
+              reason: details.reason,
+              exitCode: details.exitCode,
+            }),
+            buttons: [
+              tMain('notifications:shell.crashDialogReload'),
+              tMain('notifications:shell.crashDialogClose'),
+            ],
           }).then((res) => {
             if (res.response === 0 && !win.isDestroyed()) {
               this.loadRouteIntoWindow(win);
@@ -525,6 +539,14 @@ export class WindowManager {
    */
   public focusOrCreateMainWindow(): BrowserWindow {
     return this.createMainWindow();
+  }
+
+  /** 语言切换后按当前主进程语言刷新主窗口原生标题。 */
+  public refreshLocale(): void {
+    const win = this.getMainWindow();
+    if (win && typeof win.setTitle === 'function') {
+      win.setTitle(tMain('notifications:shell.appWindowTitle'));
+    }
   }
 
   /** 释放主窗口的原生浏览器视图与透明子窗口 Portal，重复调用安全。 */

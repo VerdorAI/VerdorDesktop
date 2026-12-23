@@ -18,11 +18,13 @@ import {
   type IpcMainEvent,
 } from 'electron';
 import { IPC_COMPUTER_CONTROL } from '../../shared/contracts/channels';
+import type { SupportedLocale } from '../../shared/i18n/index';
 import type {
   ComputerConfirmDecision,
   ComputerControlIntent,
   ComputerControlWindowState,
 } from '../../shared/types/computer';
+import { getMainLocale, tMain } from '../i18n';
 
 // ==============================
 // 辅助窗口标记与安全载荷校验工具
@@ -113,6 +115,46 @@ const DEFAULT_CONTROL_WINDOW_STATE: ComputerControlWindowState = {
   canStop: false,
   pendingConfirm: null,
 };
+
+/** 推送至独立非激活电脑控制浮窗的本地化文案集合。 */
+export interface ComputerControlWindowI18n {
+  readonly btnTakeover: string;
+  readonly btnHandback: string;
+  readonly btnStop: string;
+  readonly btnDeny: string;
+  readonly btnAllowOnce: string;
+  readonly btnAllowApp: string;
+  readonly confirmTitleAuthorizeApp: string;
+  readonly confirmTitleSendImage: string;
+  readonly confirmTitleWindowAction: string;
+  readonly confirmPreviewAlt: string;
+  readonly operatingAppTemplate: string;
+}
+
+/** 独立非激活电脑控制浮窗实际接收的本地化渲染载荷。 */
+export interface ComputerControlWindowPayload extends ComputerControlWindowState {
+  readonly locale: SupportedLocale;
+  readonly i18n: ComputerControlWindowI18n;
+}
+
+/** 按当前主进程语言构建独立电脑控制浮窗的全部界面文案。 */
+export function buildComputerControlWindowI18n(): ComputerControlWindowI18n {
+  return {
+    btnTakeover: tMain('notifications:computer.btnTakeover'),
+    btnHandback: tMain('notifications:computer.btnHandback'),
+    btnStop: tMain('notifications:computer.btnStop'),
+    btnDeny: tMain('notifications:computer.btnDeny'),
+    btnAllowOnce: tMain('notifications:computer.btnAllowOnce'),
+    btnAllowApp: tMain('notifications:computer.btnAllowApp'),
+    confirmTitleAuthorizeApp: tMain('notifications:computer.confirmTitleAuthorizeApp'),
+    confirmTitleSendImage: tMain('notifications:computer.confirmTitleSendImage'),
+    confirmTitleWindowAction: tMain('notifications:computer.confirmTitleWindowAction'),
+    confirmPreviewAlt: tMain('notifications:computer.confirmPreviewAlt'),
+    operatingAppTemplate: tMain('notifications:computer.operatingAppFallback', {
+      appName: '__APP__',
+    }),
+  };
+}
 
 /**
  * `[Main]` 管理独立、非激活态常驻顶层的电脑控制浮窗。
@@ -207,6 +249,17 @@ export class ComputerControlWindowManager {
   /** 获取当前内部维护的最新浮窗视图状态（测试与状态协调可读）。 */
   public getState(): ComputerControlWindowState {
     return this.latestState;
+  }
+
+  /** 语言切换后按最新主进程语言刷新独立辅助浮窗标题并推送本地化文案载荷。 */
+  public refreshLocale(): void {
+    if (this.disposed) return;
+    if (this.win && !this.win.isDestroyed()) {
+      if (typeof this.win.setTitle === 'function') {
+        this.win.setTitle(tMain('notifications:computer.windowTitle'));
+      }
+      this.pushStateToRenderer();
+    }
   }
 
   /** 销毁独立控制浮窗并清理所有 IPC 监听器。 */
@@ -305,6 +358,7 @@ export class ComputerControlWindowManager {
         y: initialBounds.y,
         width: initialBounds.width,
         height: initialBounds.height,
+        title: tMain('notifications:computer.windowTitle'),
         frame: false,
         transparent: true,
         hasShadow: false,
@@ -360,7 +414,7 @@ export class ComputerControlWindowManager {
     }
 
     this.win = controlWin;
-    const htmlUrl = `data:text/html;charset=utf-8,${encodeURIComponent(CONTROL_WINDOW_HTML)}`;
+    const htmlUrl = `data:text/html;charset=utf-8,${encodeURIComponent(buildControlWindowHtml())}`;
 
     void controlWin
       .loadURL(htmlUrl)
@@ -444,7 +498,12 @@ export class ComputerControlWindowManager {
 
   private pushStateToRenderer(): void {
     if (!this.ready || !this.win || this.win.isDestroyed()) return;
-    this.win.webContents.send(IPC_COMPUTER_CONTROL.state, this.latestState);
+    const payload: ComputerControlWindowPayload = {
+      ...this.latestState,
+      locale: getMainLocale(),
+      i18n: buildComputerControlWindowI18n(),
+    };
+    this.win.webContents.send(IPC_COMPUTER_CONTROL.state, payload);
   }
 }
 
@@ -452,8 +511,19 @@ export class ComputerControlWindowManager {
 // 独立非激活控制浮窗语义化 HTML 骨架
 // ==============================
 
-const CONTROL_WINDOW_HTML = `<!doctype html>
-<html data-theme="light">
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildControlWindowHtml(): string {
+  const locale = getMainLocale();
+  const labels = buildComputerControlWindowI18n();
+  return `<!doctype html>
+<html lang="${escapeHtmlAttr(locale)}" data-theme="light">
 <head>
 <meta charset="utf-8" />
 <style>
@@ -656,9 +726,9 @@ const CONTROL_WINDOW_HTML = `<!doctype html>
       <span id="status-dot" class="dot"></span>
       <span id="status-label" class="label"></span>
       <div class="actions">
-        <button id="btn-takeover" class="warn" type="button" hidden>接管</button>
-        <button id="btn-handback" class="primary" type="button" hidden>交还并重新读取</button>
-        <button id="btn-stop" class="danger" type="button" hidden>停止</button>
+        <button id="btn-takeover" class="warn" type="button" hidden>${escapeHtmlAttr(labels.btnTakeover)}</button>
+        <button id="btn-handback" class="primary" type="button" hidden>${escapeHtmlAttr(labels.btnHandback)}</button>
+        <button id="btn-stop" class="danger" type="button" hidden>${escapeHtmlAttr(labels.btnStop)}</button>
       </div>
     </div>
 
@@ -669,10 +739,10 @@ const CONTROL_WINDOW_HTML = `<!doctype html>
       </div>
       <div id="confirm-detail" class="confirm-meta"></div>
       <div id="confirm-value" class="confirm-value" hidden></div>
-      <img id="confirm-preview" class="confirm-preview" alt="待发送的单帧窗口画面预览" hidden />
+      <img id="confirm-preview" class="confirm-preview" alt="${escapeHtmlAttr(labels.confirmPreviewAlt)}" hidden />
       <div class="confirm-footer">
-        <button id="btn-deny" type="button">拒绝</button>
-        <button id="btn-allow-once" class="primary" type="button">仅这一次</button>
+        <button id="btn-deny" type="button">${escapeHtmlAttr(labels.btnDeny)}</button>
+        <button id="btn-allow-once" class="primary" type="button">${escapeHtmlAttr(labels.btnAllowOnce)}</button>
       </div>
     </div>
   </div>
@@ -707,11 +777,24 @@ const CONTROL_WINDOW_HTML = `<!doctype html>
 
     if (api && typeof api.onState === 'function') {
       api.onState((s) => {
+        if (s.locale) {
+          document.documentElement.lang = s.locale;
+        }
         document.documentElement.dataset.theme = s.themePolarity === 'dark' ? 'dark' : 'light';
+        const dict = s.i18n || {};
+        if (dict.btnTakeover) btnTakeover.textContent = dict.btnTakeover;
+        if (dict.btnHandback) btnHandback.textContent = dict.btnHandback;
+        if (dict.btnStop) btnStop.textContent = dict.btnStop;
+        if (dict.btnDeny) btnDeny.textContent = dict.btnDeny;
+        if (dict.confirmPreviewAlt) confirmPreview.alt = dict.confirmPreviewAlt;
+
         const isPaused = s.state === 'paused_by_human' || s.state === 'awaiting_confirmation';
         const isActive = s.state === 'active' && !s.reducedMotion;
         dotEl.className = 'dot' + (isPaused ? ' is-paused' : '') + (isActive ? ' is-active' : '');
-        labelEl.textContent = s.statusText || (s.appName ? '正在操作 ' + s.appName : '');
+        const fallbackLabel = s.appName
+          ? (dict.operatingAppTemplate ? dict.operatingAppTemplate.replace('__APP__', s.appName) : s.appName)
+          : '';
+        labelEl.textContent = s.statusText || fallbackLabel;
 
         btnTakeover.hidden = !s.canTakeover;
         btnHandback.hidden = !s.canHandback;
@@ -730,14 +813,14 @@ const CONTROL_WINDOW_HTML = `<!doctype html>
         currentConfirmId = c.confirmId;
         confirmCard.hidden = false;
         if (c.actionKind === 'authorize_app') {
-          confirmTitle.textContent = '首次授权操作应用';
-          btnAllowOnce.textContent = '允许此软件';
+          confirmTitle.textContent = dict.confirmTitleAuthorizeApp || '';
+          btnAllowOnce.textContent = dict.btnAllowApp || '';
         } else if (c.actionKind === 'send_image') {
-          confirmTitle.textContent = '确认发送单帧窗口画面';
-          btnAllowOnce.textContent = '仅这一次';
+          confirmTitle.textContent = dict.confirmTitleSendImage || '';
+          btnAllowOnce.textContent = dict.btnAllowOnce || '';
         } else {
-          confirmTitle.textContent = '确认窗口操作';
-          btnAllowOnce.textContent = '仅这一次';
+          confirmTitle.textContent = dict.confirmTitleWindowAction || '';
+          btnAllowOnce.textContent = dict.btnAllowOnce || '';
         }
         confirmApp.textContent = c.appName || '';
         confirmDetail.textContent = [c.controlLabel, c.actionLabel].filter(Boolean).join(' · ');
@@ -762,3 +845,4 @@ const CONTROL_WINDOW_HTML = `<!doctype html>
   </script>
 </body>
 </html>`;
+}

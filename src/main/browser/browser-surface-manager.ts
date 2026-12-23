@@ -14,6 +14,7 @@ import {
   type WebContentsViewConstructorOptions,
 } from 'electron';
 import contextMenu from 'electron-context-menu';
+import { tMain } from '../i18n';
 import {
   VALID_BROWSER_SURFACE_KEY_RE,
   parseBrowserSurfaceKey,
@@ -74,15 +75,19 @@ export type BrowserSurfaceDisposeReason = 'lru' | 'manual' | 'session_disposed';
  * @throws Error 地址无效或协议超出 HTTP/HTTPS 白名单。
  */
 export function validateAllowedBrowserUrl(raw: string): string {
-  if (typeof raw !== 'string') throw new Error('浏览器地址必须为 HTTP 或 HTTPS URL');
+  if (typeof raw !== 'string') {
+    throw new Error(tMain('notifications:shell.browserErrors.urlMustBeHttp'));
+  }
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
-    throw new Error('浏览器地址必须为有效的 HTTP 或 HTTPS URL');
+    throw new Error(tMain('notifications:shell.browserErrors.urlInvalid'));
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error(`浏览器不允许使用 ${url.protocol} 协议，仅支持 HTTP 和 HTTPS`);
+    throw new Error(
+      tMain('notifications:shell.browserErrors.protocolDisallowed', { protocol: url.protocol }),
+    );
   }
   return url.href;
 }
@@ -418,7 +423,7 @@ export class BrowserSurfaceManager {
     await BrowserSurfaceManager.withTimeout(
       surface.view.webContents.loadURL(url),
       BrowserSurfaceManager.NAVIGATE_TIMEOUT_MS,
-      '页面加载等待超时',
+      tMain('notifications:shell.browserErrors.navigateTimeout'),
     );
   }
 
@@ -483,7 +488,9 @@ export class BrowserSurfaceManager {
     options?: BrowserOccludedOptions,
   ): Promise<BrowserOccludedResult> {
     const surface = this.getSurface(paneKey);
-    if (typeof occluded !== 'boolean') throw new Error('浏览器遮挡状态必须为布尔值');
+    if (typeof occluded !== 'boolean') {
+      throw new Error(tMain('notifications:shell.browserErrors.occludedMustBeBool'));
+    }
     if (options?.bounds) {
       validateBounds(options.bounds);
     }
@@ -548,7 +555,7 @@ export class BrowserSurfaceManager {
             surface.view.webContents.capturePage(undefined, { stayHidden: true }),
           ),
           BrowserSurfaceManager.CAPTURE_TIMEOUT_MS,
-          '页面截图超时',
+          tMain('notifications:shell.browserErrors.captureTimeout'),
         ).then(
           (image) => {
             if (
@@ -589,7 +596,7 @@ export class BrowserSurfaceManager {
             surface.view.webContents.capturePage(undefined, { stayHidden: true }),
           ),
           BrowserSurfaceManager.CAPTURE_TIMEOUT_MS,
-          '页面截图超时',
+          tMain('notifications:shell.browserErrors.captureTimeout'),
         ).then(
           (image) => encodeCapturedSnapshot(image),
           () => ({}),
@@ -615,7 +622,7 @@ export class BrowserSurfaceManager {
   public commitOccludedHidden(paneKey: BrowserSurfaceKey, freezeToken: number): void {
     const surface = this.getSurface(paneKey);
     if (!Number.isSafeInteger(freezeToken)) {
-      throw new Error('浏览器冻结令牌必须为有效整数');
+      throw new Error(tMain('notifications:shell.browserErrors.freezeTokenInvalid'));
     }
     if (!surface || surface.view.webContents.isDestroyed() || surface.hostKind !== 'main') {
       return;
@@ -715,7 +722,7 @@ export class BrowserSurfaceManager {
     const rawCookies = await BrowserSurfaceManager.withTimeout(
       previewSession.cookies.get({}),
       BrowserSurfaceManager.COOKIE_EXPORT_TIMEOUT_MS,
-      '导出旧版浏览器 Cookie 超时',
+      tMain('notifications:shell.browserErrors.exportCookiesTimeout'),
     );
     const out: DaemonBrowserCookieEntry[] = [];
     for (const c of rawCookies) {
@@ -745,6 +752,20 @@ export class BrowserSurfaceManager {
   public async clearLegacyCookies(): Promise<void> {
     const previewSession = session.fromPartition('persist:verdor-preview');
     await previewSession.clearStorageData({ storages: ['cookies'] });
+  }
+
+  /** 语言切换后为全部存活的内嵌浏览器表面重新挂载本地化右键上下文菜单。 */
+  public refreshLocale(): void {
+    for (const [paneKey, surface] of this.surfaces.entries()) {
+      const contents = surface.view.webContents;
+      if (contents.isDestroyed()) continue;
+      try {
+        surface.disposeMenu();
+      } catch {
+        // 忽略旧菜单卸载异常
+      }
+      surface.disposeMenu = this.installSurfaceContextMenu(paneKey, contents);
+    }
   }
 
   // ==============================
@@ -912,8 +933,42 @@ export class BrowserSurfaceManager {
     }
     // 优先级 3：16 槽全忙时严禁驱逐受控表面，抛出结构化容量超限错误。
     if (this.surfaces.size >= MAX_BROWSER_SURFACES) {
-      throw new Error('SURFACE_CAPACITY_EXCEEDED: 浏览器标签页数量已达 16 个上限，请先关闭部分标签页');
+      throw new Error(
+        tMain('notifications:shell.browserErrors.capacityExceeded', { max: MAX_BROWSER_SURFACES }),
+      );
     }
+  }
+
+  private installSurfaceContextMenu(
+    paneKey: BrowserSurfaceKey,
+    contents: Electron.WebContents,
+  ): () => void {
+    return this.host.installContextMenu({
+      window: contents,
+      showInspectElement: true,
+      labels: {
+        cut: tMain('notifications:shell.contextMenu.cut'),
+        copy: tMain('notifications:shell.contextMenu.copy'),
+        paste: tMain('notifications:shell.contextMenu.paste'),
+        selectAll: tMain('notifications:shell.contextMenu.selectAll'),
+        copyLink: tMain('notifications:shell.contextMenu.copyLink'),
+        inspect: tMain('notifications:shell.contextMenu.inspect'),
+      },
+      menu: (actions, params) => [
+        actions.cut(),
+        actions.copy(),
+        actions.paste(),
+        actions.selectAll(),
+        ...(allowedUrl(params.linkURL) ? [actions.copyLink()] : []),
+        {
+          ...actions.inspect(),
+          click: () => {
+            this.openDevTools(paneKey);
+            contents.inspectElement(params.x, params.y);
+          },
+        },
+      ],
+    });
   }
 
   private createSurface(
@@ -930,7 +985,7 @@ export class BrowserSurfaceManager {
     const hiddenOffscreen = Boolean(options?.hiddenOffscreen);
     const window = this.getWindow();
     if (!hiddenOffscreen && (!window || window.isDestroyed())) {
-      throw new Error('浏览器预览需要可用的主窗口');
+      throw new Error(tMain('notifications:shell.browserErrors.mainWindowRequired'));
     }
     this.evictOldestHiddenIfNeeded();
 
@@ -973,24 +1028,7 @@ export class BrowserSurfaceManager {
       desiredDofMode: 'idle',
       bounds: initialBounds,
       consoleIssues: [],
-      disposeMenu: this.host.installContextMenu({
-        window: contents,
-        showInspectElement: true,
-        menu: (actions, params) => [
-          actions.cut(),
-          actions.copy(),
-          actions.paste(),
-          actions.selectAll(),
-          ...(allowedUrl(params.linkURL) ? [actions.copyLink()] : []),
-          {
-            ...actions.inspect(),
-            click: () => {
-              this.openDevTools(paneKey);
-              contents.inspectElement(params.x, params.y);
-            },
-          },
-        ],
-      }),
+      disposeMenu: this.installSurfaceContextMenu(paneKey, contents),
     };
     this.surfaces.set(paneKey, surface);
 
@@ -1017,7 +1055,9 @@ export class BrowserSurfaceManager {
           !this.hooks.isControlledNavigationAllowed(paneKey, safeUrl)
         ) {
           event.preventDefault();
-          surface.lastError = `EXTERNAL_NAVIGATION_BLOCKED: 已拦截受控页跳转到未授权外部地址 ${new URL(safeUrl).host}`;
+          surface.lastError = tMain('notifications:shell.browserErrors.externalNavBlocked', {
+            host: new URL(safeUrl).host,
+          });
           emit();
         }
       } catch (error) {
@@ -1039,7 +1079,9 @@ export class BrowserSurfaceManager {
       const safeUrl = allowedUrl(url);
       if (safeUrl) {
         void this.host.openExternal(safeUrl).catch((error: unknown) => {
-          surface.lastError = `无法打开外部链接：${String(error)}`;
+          surface.lastError = tMain('notifications:shell.browserErrors.openExternalFailed', {
+            detail: String(error),
+          });
           emit();
         });
       }
@@ -1092,7 +1134,7 @@ interface BrowserSurface {
   isolatedSessionId?: string;
   desiredDofMode: InwardDofOverlayMode;
   readonly consoleIssues: BrowserConsoleIssue[];
-  readonly disposeMenu: () => void;
+  disposeMenu: () => void;
   bounds?: BrowserViewportBounds;
   snapshot?: Promise<BrowserOccludedResult>;
   pendingFreezeToken?: number;
@@ -1156,19 +1198,19 @@ const electronHost: BrowserSurfaceHost = {
 
 function validatePaneKey(paneKey: BrowserSurfaceKey): void {
   if (typeof paneKey !== 'string' || !VALID_BROWSER_SURFACE_KEY_RE.test(paneKey)) {
-    throw new Error('无效的浏览器预览槽位');
+    throw new Error(tMain('notifications:shell.browserErrors.invalidPaneKey'));
   }
 }
 
 function validateBounds(bounds: BrowserViewportBounds): void {
   if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isSafeInteger)) {
-    throw new Error('浏览器视图边界必须为像素整数');
+    throw new Error(tMain('notifications:shell.browserErrors.invalidBounds'));
   }
   if (
     bounds.insetPx !== undefined &&
     (!Number.isSafeInteger(bounds.insetPx) || bounds.insetPx < 0 || bounds.insetPx > 32)
   ) {
-    throw new Error('浏览器视口内缩像素必须在 0 到 32 之间');
+    throw new Error(tMain('notifications:shell.browserErrors.invalidInsetPx'));
   }
 }
 
