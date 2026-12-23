@@ -505,11 +505,18 @@ describe('SessionRecapBar 单栏虚线回顾框、无边框标签轻反馈与下
       onSendSuggestedPrompt,
     });
     sendHarness.rerender();
+    const nextActionsGroup = findElement(
+      sendHarness.getTree(),
+      (el) => el.props['data-slot'] === 'session-next-actions',
+    );
+    expect(nextActionsGroup?.props.className).toContain('flex-col');
+    expect(nextActionsGroup?.props.className).not.toContain('flex-wrap');
     const nextActionBtn = findElement(
       sendHarness.getTree(),
       (el) => el.props['data-slot'] === 'session-next-action-btn',
     );
     expect(nextActionBtn).not.toBeNull();
+    expect(nextActionBtn!.props['data-recommended']).toBe('true');
     await (nextActionBtn!.props.onClick as () => Promise<void>)();
     expect(onSendSuggestedPrompt).toHaveBeenCalledWith('补充后端单次合并单测');
     expect(sendHarness.rerender()).toBeNull();

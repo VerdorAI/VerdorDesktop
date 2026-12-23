@@ -671,15 +671,16 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
         />
       ) : null}
 
-      {/* 3. 对话回顾下方的「下一步推荐」快捷直发按钮组 */}
+      {/* 3. 对话回顾下方的「下一步推荐」竖排单列快捷直发按钮组（首项为主线推荐，其余为关联发散可选） */}
       {hasVisibleNextActions ? (
         <div
           data-slot="session-next-actions"
           role="group"
           aria-label={t('recap.nextActionsAria')}
-          className="flex flex-wrap items-center gap-2"
+          className="flex flex-col items-start gap-1.5"
         >
           {nextActions.map((action, idx) => {
+            const isPrimaryChoice = idx === 0;
             const isSendingThis = sendingActionIndex === idx;
             const disabled =
               sendSuggestedPromptDisabled ||
@@ -690,9 +691,15 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
                 key={`${action}-${idx}`}
                 type="button"
                 data-slot="session-next-action-btn"
+                data-recommended={isPrimaryChoice ? 'true' : 'false'}
                 disabled={disabled}
                 onClick={() => void handleClickNextAction(action, idx)}
-                className="group/na inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border/85 bg-card/90 px-3 py-1.5 text-left text-[12px] text-foreground shadow-2xs tx-fast hover:border-primary/45 hover:bg-accent/55 disabled:cursor-not-allowed disabled:opacity-55"
+                className={cn(
+                  'group/na inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-left text-[12px] text-foreground shadow-2xs tx-fast disabled:cursor-not-allowed disabled:opacity-55',
+                  isPrimaryChoice
+                    ? 'border-primary/35 bg-primary/[0.04] hover:border-primary/55 hover:bg-primary/[0.08]'
+                    : 'border-border/85 bg-card/90 hover:border-primary/45 hover:bg-accent/55',
+                )}
               >
                 {isSendingThis ? (
                   <Loader2
@@ -702,7 +709,12 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
                   />
                 ) : (
                   <CornerDownRight
-                    className="size-3.5 shrink-0 text-primary/80"
+                    className={cn(
+                      'size-3.5 shrink-0 tx-fast',
+                      isPrimaryChoice
+                        ? 'text-primary'
+                        : 'text-muted-foreground/80 group-hover/na:text-primary/80',
+                    )}
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
