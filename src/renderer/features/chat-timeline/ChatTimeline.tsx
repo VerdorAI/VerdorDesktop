@@ -62,6 +62,7 @@ import {
 } from './timelineBlocks';
 import { FlowTimelineBlockView } from './FlowTimelineBlockView';
 import { TimelineErrorCard } from './TimelineErrorCard';
+import { resolveTimelineErrorPresentation } from './timelineErrorState';
 import {
   FlowTimelineViewport,
   type FlowTimelineViewportHandle,
@@ -197,6 +198,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   const lastError = useSessionStore((s) => s.view.lastError);
   const lastErrorReason = useSessionStore((s) => s.view.lastErrorReason);
   const lastErrorMetadata = useSessionStore((s) => s.view.lastErrorMetadata);
+  const lastErrorSource = useSessionStore((s) => s.view.lastErrorSource);
+  const lastErrorTurnId = useSessionStore((s) => s.view.lastErrorTurnId);
   const capabilities = useSessionStore((s) => s.view.capabilities);
   // 收窄对 view.session 的订阅粒度，仅选取时间轴真实消费的低频元数据字段（BUG 0087）。
   const sessionMeta = useSessionStore(
@@ -426,6 +429,13 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           mode: resolvedMode,
           force,
         });
+        const currentView = useSessionStore.getState().view;
+        if (
+          currentView.lastErrorSource === 'turn_settled' &&
+          (!currentView.lastErrorTurnId || currentView.lastErrorTurnId === turn.turnId)
+        ) {
+          useSessionStore.getState().dismissLastError();
+        }
         const count = Math.max(1, res.rolledBackTurns || 1);
         const filesCount = res.restoredFilesCount ?? 0;
         if (resolvedMode === 'ROLLBACK_MODE_FILES_ONLY') {
@@ -1283,10 +1293,40 @@ export const ChatTimeline = React.memo(function ChatTimeline({
 
   const getBlockKey = React.useCallback((block: TimelineRenderBlock) => block.key, []);
 
+  const errorPresentation = React.useMemo(
+    () =>
+      resolveTimelineErrorPresentation({
+        committedBlocks,
+        lastCommittedTurnId,
+        hasActiveTurn,
+        lastError,
+        lastErrorReason,
+        lastErrorSource,
+        lastErrorTurnId,
+      }),
+    [
+      committedBlocks,
+      hasActiveTurn,
+      lastCommittedTurnId,
+      lastError,
+      lastErrorReason,
+      lastErrorSource,
+      lastErrorTurnId,
+    ],
+  );
+
   const renderFlowBlock = React.useCallback(
     (block: TimelineRenderBlock) => {
       const entry = ensureTurnDisplay(block.turnId);
       const isLatestTurn = !hasActiveTurn && block.turnId === lastCommittedTurnId;
+      const errorPresentationMode =
+        block.kind === 'turn_failed_notice'
+          ? block.key === errorPresentation.primaryFailedBlockKey
+            ? 'expanded'
+            : block.key === errorPresentation.absorbedFailedBlockKey
+              ? 'hidden'
+              : 'collapsed'
+          : undefined;
       return (
         <FlowTimelineBlockView
           block={block}
@@ -1314,6 +1354,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
           onOpenCheckpoints={onOpenCheckpoints}
           insideRecentConveyor={timelineDisplayMode === 'recent' && block.kind === 'activity_step'}
           markTurnAnchor={firstBlockKeyByTurnId.get(block.turnId) === block.key}
+          errorPresentationMode={errorPresentationMode}
         />
       );
     },
@@ -1326,6 +1367,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       capabilities,
       checkpointByTurnId,
       ensureTurnDisplay,
+      errorPresentation.absorbedFailedBlockKey,
+      errorPresentation.primaryFailedBlockKey,
       firstBlockKeyByTurnId,
       handleBlockSettled,
       handleForkFromTurn,
@@ -1377,12 +1420,11 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     effectiveCommittedTurns.length > 0
       ? effectiveCommittedTurns[effectiveCommittedTurns.length - 1]
       : null;
-  const lastCommittedTurnHasUserText = Boolean(
-    lastCommittedTurn?.items.some((item) => item.kind === 'user' && item.text.trim().length > 0),
+  const absorbedFailedTurn = errorPresentation.absorbedFailedTurnBlock?.turn ?? null;
+  const retryTargetTurn = absorbedFailedTurn ?? lastCommittedTurn;
+  const retryTargetTurnHasUserText = Boolean(
+    retryTargetTurn?.items.some((item) => item.kind === 'user' && item.text.trim().length > 0),
   );
-  const lastBlockIsFailedNotice =
-    committedBlocks.length > 0 &&
-    committedBlocks[committedBlocks.length - 1]?.kind === 'turn_failed_notice';
   const isDisconnectLikeError = Boolean(
     lastError &&
       /disconnect|stream|unavailable|reset|eof|closed|timeout|deadline|network|fetch|断连|断开|连接|同步/i.test(
@@ -1390,33 +1432,49 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       ),
   );
 
-  const bottomErrorCard = lastError ? (
-    <TimelineErrorCard
-      dataSlot="timeline-error-notice"
-      title={isDisconnectLikeError ? t('errors.disconnectTitle') : t('errors.updateErrorTitle')}
-      errorAction={isDisconnectLikeError ? t('errors.disconnectAction') : t('errors.updateErrorAction')}
-      errorMessage={lastError}
-      errorReason={lastErrorReason}
-      errorMetadata={lastErrorMetadata}
-      tone="destructive"
-      icon={isDisconnectLikeError ? 'disconnect' : 'error'}
-      onResync={activeSessionId ? handleResyncAfterError : undefined}
-      onRetryDirect={
-        !archived &&
-        !hasActiveTurn &&
-        !lastBlockIsFailedNotice &&
-        lastCommittedTurn &&
-        lastCommittedTurnHasUserText &&
-        onRetryFailedTurn
-          ? () => onRetryFailedTurn(lastCommittedTurn)
-          : undefined
-      }
-      retryDirectLabel={t('errors.retryLastDirect')}
-      retryDirectDisabled={sendSuggestedPromptDisabled}
-      onDismiss={dismissLastError}
-      className="mt-4 mb-1"
-    />
-  ) : null;
+  const bottomErrorCard =
+    errorPresentation.showBottomErrorCard && lastError ? (
+      <TimelineErrorCard
+        dataSlot="timeline-error-notice"
+        title={isDisconnectLikeError ? t('errors.disconnectTitle') : t('errors.updateErrorTitle')}
+        errorAction={isDisconnectLikeError ? t('errors.disconnectAction') : t('errors.updateErrorAction')}
+        errorMessage={lastError}
+        errorReason={lastErrorReason}
+        errorMetadata={lastErrorMetadata}
+        secondaryErrors={errorPresentation.bottomSecondaryErrors}
+        tone="destructive"
+        icon={isDisconnectLikeError ? 'disconnect' : 'error'}
+        onResync={activeSessionId ? handleResyncAfterError : undefined}
+        onRetryDirect={
+          !archived &&
+          !hasActiveTurn &&
+          retryTargetTurn &&
+          retryTargetTurnHasUserText &&
+          onRetryFailedTurn
+            ? () => onRetryFailedTurn(retryTargetTurn)
+            : undefined
+        }
+        retryDirectLabel={absorbedFailedTurn ? undefined : t('errors.retryLastDirect')}
+        retryDirectDisabled={sendSuggestedPromptDisabled}
+        onFillComposer={
+          !archived &&
+          absorbedFailedTurn &&
+          retryTargetTurnHasUserText &&
+          onRecoverFailedTurn
+            ? () => onRecoverFailedTurn(absorbedFailedTurn)
+            : undefined
+        }
+        onRollback={
+          !archived &&
+          absorbedFailedTurn &&
+          canRollbackSession
+            ? () => handleRollbackToTurn(absorbedFailedTurn, 'ROLLBACK_MODE_CONVERSATION_ONLY')
+            : undefined
+        }
+        onDismiss={dismissLastError}
+        className="mt-4 mb-1"
+      />
+    ) : null;
 
   const olderHistoryBanner = hasMoreMessages ? (
     <div style={stageMaxWidthStyle} className="mx-auto mb-2 flex w-full justify-center">

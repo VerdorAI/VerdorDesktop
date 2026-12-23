@@ -31,6 +31,7 @@ import { presentStructuredError } from '@/lib/presentError';
 import { resolveVelvetTransition, SPRING_VELVET_CARD } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
+import type { TimelineSecondaryErrorItem } from './timelineErrorState';
 
 // ==============================
 // 导出属性契约与组件实现
@@ -70,6 +71,10 @@ export interface TimelineErrorCardProps {
   readonly onRollback?: () => void;
   /** 关闭瞬时提示卡片回调。 */
   readonly onDismiss?: () => void;
+  /** 收起当前已按需展开的历史失败卡片回调。 */
+  readonly onCollapse?: () => void;
+  /** 收纳在核心报错卡片内、默认折叠的较早异常列表（用户按需展开查看）。 */
+  readonly secondaryErrors?: readonly TimelineSecondaryErrorItem[];
   /** 供单测与样式定位的根 `data-slot`，默认 `'timeline-error-card'`。 */
   readonly dataSlot?: string;
   /** 可选附加回合 ID 标记。 */
@@ -100,6 +105,8 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
   fillComposerLabel,
   onRollback,
   onDismiss,
+  onCollapse,
+  secondaryErrors,
   dataSlot = 'timeline-error-card',
   turnFailedId,
   undelivered,
@@ -111,6 +118,7 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
   const effectiveFillComposerLabel = fillComposerLabel ?? t('errors.card.fillComposer');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const [detailsExpanded, setDetailsExpanded] = React.useState(false);
+  const [secondaryExpanded, setSecondaryExpanded] = React.useState(false);
   const [retryingDirect, setRetryingDirect] = React.useState(false);
   const [resyncing, setResyncing] = React.useState(false);
   const [copiedDetails, setCopiedDetails] = React.useState(false);
@@ -200,6 +208,8 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
   };
 
   const hasActions = Boolean(onRetryDirect || onResync || onFillComposer || onRollback);
+  const normalizedSecondaryErrors = secondaryErrors ?? [];
+  const hasSecondaryErrors = normalizedSecondaryErrors.length > 0;
 
   return (
     <m.div
@@ -254,6 +264,29 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {hasSecondaryErrors ? (
+              <button
+                type="button"
+                data-slot="timeline-error-secondary-toggle"
+                aria-expanded={secondaryExpanded}
+                onClick={() => setSecondaryExpanded((prev) => !prev)}
+                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+              >
+                <span>
+                  {secondaryExpanded
+                    ? t('errors.card.collapseMoreErrors')
+                    : t('errors.card.moreErrors', { count: normalizedSecondaryErrors.length })}
+                </span>
+                <ChevronDown
+                  className={cn(
+                    'size-3.5 transition-transform duration-150 ease-out',
+                    secondaryExpanded && 'rotate-180',
+                  )}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              </button>
+            ) : null}
             {hasTechnicalDetails ? (
               <button
                 type="button"
@@ -275,6 +308,16 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
                 />
               </button>
             ) : null}
+            {onCollapse ? (
+              <button
+                type="button"
+                data-slot="timeline-error-collapse-btn"
+                onClick={onCollapse}
+                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+              >
+                <span>{t('errors.card.collapseFailedTurn')}</span>
+              </button>
+            ) : null}
             {onDismiss ? (
               <button
                 type="button"
@@ -288,6 +331,67 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
             ) : null}
           </div>
         </div>
+
+        {hasSecondaryErrors ? (
+          <div
+            data-slot="timeline-error-secondary-collapse"
+            data-expanded={secondaryExpanded ? 'true' : 'false'}
+            aria-hidden={!secondaryExpanded}
+            className={cn(
+              'grid',
+              collapseMotionClass,
+              secondaryExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+            )}
+          >
+            <div className="overflow-hidden">
+              <div
+                data-slot="timeline-error-secondary-list"
+                className="mt-2 space-y-1.5 rounded-lg border border-border/75 bg-card/80 px-2.5 py-2 text-[11.5px]"
+              >
+                {normalizedSecondaryErrors.map((item) => {
+                  const itemTitle =
+                    item.kind === 'undelivered'
+                      ? t('errors.turnFailed.undelivered')
+                      : item.kind === 'interrupted'
+                        ? t('errors.turnFailed.interrupted')
+                        : t('errors.turnFailed.failed');
+                  const itemRaw = (item.errorMessage ?? '').trim();
+                  const itemReason = (item.errorReason ?? '').trim();
+                  const itemPresented =
+                    itemReason || itemRaw
+                      ? presentStructuredError({
+                          errorReason: itemReason || undefined,
+                          errorMetadata: item.errorMetadata,
+                          fallbackMessage: itemRaw || undefined,
+                        })
+                      : null;
+                  const itemSummary = itemPresented?.message || '';
+                  return (
+                    <div
+                      key={item.id}
+                      data-slot="timeline-error-secondary-item"
+                      className="space-y-0.5 border-b border-border/50 pb-1.5 last:border-b-0 last:pb-0"
+                    >
+                      <div
+                        className={cn(
+                          'text-[11.5px] font-medium',
+                          item.tone === 'amber' ? 'text-foreground' : 'text-destructive/90',
+                        )}
+                      >
+                        {itemTitle}
+                      </div>
+                      {itemSummary ? (
+                        <p className="select-text break-words text-[11.5px] leading-relaxed text-muted-foreground">
+                          {itemSummary}
+                        </p>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {hasTechnicalDetails ? (
           <div

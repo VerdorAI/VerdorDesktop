@@ -40,6 +40,7 @@ import {
 } from './ActivityTimeline';
 import { isCompactToolCall } from './TimelineStep';
 import { projectActivities, type ActivitySegmentProjection } from './timelineDisplay';
+import { normalizeErrorComparisonText } from './timelineErrorState';
 
 // ==============================
 // 导出常量、分段类型与扁平渲染块契约
@@ -872,6 +873,23 @@ export function flattenTurnToBlocks(
     });
   }
 
+  const isStandaloneSlashTurn =
+    turn.items.length > 0 && turn.items.every((item) => item.kind === 'slash');
+  const unexpectedAbortReason =
+    !options.isActiveTurn && !isStandaloneSlashTurn && turn.status === 'aborted'
+      ? extractUnexpectedAbortErrorMessage(turn)
+      : null;
+  const willEmitTurnFailedNotice =
+    !options.isActiveTurn &&
+    !isStandaloneSlashTurn &&
+    (turn.status === 'failed' || unexpectedAbortReason !== null);
+  const normalizedTurnFailedMsg = willEmitTurnFailedNotice
+    ? normalizeErrorComparisonText(
+        turn.status === 'failed' ? turn.errorMessage : unexpectedAbortReason,
+      )
+    : '';
+  const turnFailedReasonCode =
+    willEmitTurnFailedNotice && turn.status === 'failed' ? (turn.errorReason ?? '').trim() : '';
 
   for (let segIdx = 0; segIdx < segments.length; segIdx += 1) {
     const seg = segments[segIdx]!;
@@ -1182,6 +1200,26 @@ export function flattenTurnToBlocks(
       continue;
     }
 
+    // 若本轮收尾即将展示 turn_failed_notice，则跳过与该失败/意外中断卡片语义重复的 system_notice，避免同一轮双重报错。
+    if (willEmitTurnFailedNotice) {
+      const normalizedSysText = normalizeErrorComparisonText(seg.item.text);
+      const isDuplicateAbortNotice =
+        turn.status === 'aborted' &&
+        (seg.item.noticeCode === 'turn_aborted' ||
+          /^(?:轮次已中断|Turn interrupted)/i.test(seg.item.text.trim()) ||
+          (seg.item.isError &&
+            Boolean(normalizedTurnFailedMsg) &&
+            normalizedSysText === normalizedTurnFailedMsg));
+      const isDuplicateFailureNotice =
+        turn.status === 'failed' &&
+        Boolean(seg.item.isError) &&
+        ((Boolean(turnFailedReasonCode) && seg.item.noticeCode === turnFailedReasonCode) ||
+          (Boolean(normalizedTurnFailedMsg) && normalizedSysText === normalizedTurnFailedMsg));
+      if (isDuplicateAbortNotice || isDuplicateFailureNotice) {
+        continue;
+      }
+    }
+
     // system_notice：若本轮已有过程/中间回复且属于中断或错误收尾，挂入左轨以无色/朱砂实心点干净收尾
     const isAbortedOrTerminalInChain =
       turn.status === 'aborted' ||
@@ -1207,9 +1245,7 @@ export function flattenTurnToBlocks(
     });
   }
 
-  const isStandaloneSlashTurn =
-    turn.items.length > 0 && turn.items.every((item) => item.kind === 'slash');
-  if (!options.isActiveTurn && !isStandaloneSlashTurn) {
+  if (willEmitTurnFailedNotice) {
     if (turn.status === 'failed') {
       rawBlocks.push({
         kind: 'turn_failed_notice',
@@ -1221,19 +1257,16 @@ export function flattenTurnToBlocks(
         ...(turn.errorMetadata ? { errorMetadata: turn.errorMetadata } : {}),
         undelivered: isUndeliveredFailedTurn(turn),
       });
-    } else if (turn.status === 'aborted') {
-      const unexpectedAbortReason = extractUnexpectedAbortErrorMessage(turn);
-      if (unexpectedAbortReason !== null) {
-        rawBlocks.push({
-          kind: 'turn_failed_notice',
-          key: `turn-failed:${turn.turnId}`,
-          turnId: turn.turnId,
-          turn,
-          errorMessage: unexpectedAbortReason,
-          undelivered: isUndeliveredFailedTurn(turn),
-          interrupted: true,
-        });
-      }
+    } else if (unexpectedAbortReason !== null) {
+      rawBlocks.push({
+        kind: 'turn_failed_notice',
+        key: `turn-failed:${turn.turnId}`,
+        turnId: turn.turnId,
+        turn,
+        errorMessage: unexpectedAbortReason,
+        undelivered: isUndeliveredFailedTurn(turn),
+        interrupted: true,
+      });
     }
   }
 

@@ -12,7 +12,7 @@
 
 import * as React from 'react';
 import { AnimatePresence, m } from 'motion/react';
-import { AlertCircle, ChevronRight, Terminal } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Terminal } from 'lucide-react';
 import type {
   HarnessCapabilities__Output,
   RollbackMode,
@@ -58,6 +58,110 @@ import {
   classifyActivityNodeRail,
   type TimelineRenderBlock,
 } from './timelineBlocks';
+
+function TurnFailedNoticeBlockView({
+  block,
+  mode = 'expanded',
+  canRollback,
+  onRollbackToTurn,
+  onRecoverFailedTurn,
+  onRetryFailedTurn,
+  retryFailedTurnDisabled,
+}: {
+  readonly block: Extract<TimelineRenderBlock, { kind: 'turn_failed_notice' }>;
+  readonly mode?: 'expanded' | 'collapsed' | 'hidden';
+  readonly canRollback?: boolean;
+  readonly onRollbackToTurn?: (turn: TimelineTurn, mode?: RollbackMode) => void;
+  readonly onRecoverFailedTurn?: (turn: TimelineTurn) => void;
+  readonly onRetryFailedTurn?: (turn: TimelineTurn) => Promise<boolean> | boolean;
+  readonly retryFailedTurnDisabled?: boolean;
+}) {
+  const { t } = useAppTranslation('chat');
+  const [manuallyExpanded, setManuallyExpanded] = React.useState(false);
+
+  React.useEffect(() => {
+    setManuallyExpanded(false);
+  }, [mode, block.turnId]);
+
+  if (mode === 'hidden') {
+    return null;
+  }
+
+  const hasUserText = block.turn.items.some(
+    (item) => item.kind === 'user' && item.text.trim().length > 0,
+  );
+  const cardTitle = block.undelivered
+    ? t('errors.turnFailed.undelivered')
+    : block.interrupted
+      ? t('errors.turnFailed.interrupted')
+      : t('errors.turnFailed.failed');
+
+  if (mode === 'collapsed' && !manuallyExpanded) {
+    const LeadingIcon = block.interrupted ? AlertTriangle : AlertCircle;
+    return (
+      <div
+        role="status"
+        data-slot="turn-failed-notice-collapsed"
+        data-turn-failed-id={block.turnId}
+        data-undelivered={block.undelivered ? 'true' : 'false'}
+        className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/35 px-3 py-1.5 text-[12px] text-muted-foreground select-none"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <LeadingIcon
+            className={cn(
+              'size-3.5 shrink-0',
+              block.interrupted ? 'text-amber' : 'text-destructive/80',
+            )}
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <span className="truncate text-foreground/80">{cardTitle}</span>
+        </div>
+        <button
+          type="button"
+          data-slot="turn-failed-expand-btn"
+          aria-expanded="false"
+          onClick={() => setManuallyExpanded(true)}
+          className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+        >
+          <span>{t('errors.card.expandFailedTurn')}</span>
+          <ChevronDown className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <TimelineErrorCard
+      dataSlot="turn-failed-notice"
+      turnFailedId={block.turnId}
+      undelivered={block.undelivered}
+      title={cardTitle}
+      errorMessage={block.errorMessage}
+      errorReason={block.errorReason}
+      errorMetadata={block.errorMetadata}
+      tone={block.interrupted ? 'amber' : 'destructive'}
+      icon={block.interrupted ? 'warning' : 'error'}
+      onCollapse={mode === 'collapsed' ? () => setManuallyExpanded(false) : undefined}
+      onRetryDirect={
+        onRetryFailedTurn && hasUserText
+          ? () => onRetryFailedTurn(block.turn)
+          : undefined
+      }
+      retryDirectDisabled={retryFailedTurnDisabled}
+      onFillComposer={
+        onRecoverFailedTurn && hasUserText
+          ? () => onRecoverFailedTurn(block.turn)
+          : undefined
+      }
+      onRollback={
+        canRollback && onRollbackToTurn
+          ? () => onRollbackToTurn(block.turn, 'ROLLBACK_MODE_CONVERSATION_ONLY')
+          : undefined
+      }
+    />
+  );
+}
 
 function SystemNoticeText({
   code,
@@ -146,6 +250,13 @@ export interface FlowTimelineBlockViewProps {
   readonly insideRecentConveyor?: boolean;
   /** 供外层在块级标注轮次边界（`isTurnStart` 块挂载 `data-turn-id` 便于锚点定位）。 */
   readonly markTurnAnchor?: boolean;
+  /**
+   * 仅作用于 `turn_failed_notice` 块的呈现模式：
+   * - `'expanded'`（默认）：完整展示为核心错误卡片；
+   * - `'collapsed'`：默认收起为单行紧凑条，用户点击后按需展开；
+   * - `'hidden'`：已被更新的底部核心报错吸收覆盖，原位隐藏。
+   */
+  readonly errorPresentationMode?: 'expanded' | 'collapsed' | 'hidden';
 }
 
 // ==============================
@@ -343,6 +454,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
     onOpenCheckpoints,
     insideRecentConveyor = false,
     markTurnAnchor = false,
+    errorPresentationMode = 'expanded',
   }) {
     const { t } = useAppTranslation('chat');
     const animateLive = Boolean(isActiveTurn && !isHydrated);
@@ -891,43 +1003,20 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
     }
 
     if (block.kind === 'turn_failed_notice') {
-      const hasUserText = block.turn.items.some(
-        (item) => item.kind === 'user' && item.text.trim().length > 0,
-      );
-      const cardTitle = block.undelivered
-        ? t('errors.turnFailed.undelivered')
-        : block.interrupted
-          ? t('errors.turnFailed.interrupted')
-          : t('errors.turnFailed.failed');
+      if (errorPresentationMode === 'hidden') {
+        return null;
+      }
       return wrapTurnAnchor(
-        <TimelineErrorCard
-          dataSlot="turn-failed-notice"
-          turnFailedId={block.turnId}
-          undelivered={block.undelivered}
-          title={cardTitle}
-          errorMessage={block.errorMessage}
-          errorReason={block.errorReason}
-          errorMetadata={block.errorMetadata}
-          tone={block.interrupted ? 'amber' : 'destructive'}
-          icon={block.interrupted ? 'warning' : 'error'}
-          onRetryDirect={
-            onRetryFailedTurn && hasUserText
-              ? () => onRetryFailedTurn(block.turn)
-              : undefined
-          }
-          retryDirectDisabled={retryFailedTurnDisabled}
-          onFillComposer={
-            onRecoverFailedTurn && hasUserText
-              ? () => onRecoverFailedTurn(block.turn)
-              : undefined
-          }
-          onRollback={
-            canRollback && onRollbackToTurn
-              ? () => onRollbackToTurn(block.turn, 'ROLLBACK_MODE_CONVERSATION_ONLY')
-              : undefined
-          }
+        <TurnFailedNoticeBlockView
+          block={block}
+          mode={errorPresentationMode}
+          canRollback={canRollback}
+          onRollbackToTurn={onRollbackToTurn}
+          onRecoverFailedTurn={onRecoverFailedTurn}
+          onRetryFailedTurn={onRetryFailedTurn}
+          retryFailedTurnDisabled={retryFailedTurnDisabled}
         />,
-        'pb-3',
+        errorPresentationMode === 'collapsed' ? 'pb-2' : 'pb-3',
       );
     }
 

@@ -1087,6 +1087,10 @@ export interface SessionViewState {
   readonly lastErrorReason?: string | null;
   /** 最近一次回合失败携带的白名单错误参数字典；无错误时为 `null`。 */
   readonly lastErrorMetadata?: Readonly<Record<string, string>> | null;
+  /** 最近一次错误的产生来源，用于时间线核心报错单卡去重与覆盖归并。 */
+  readonly lastErrorSource?: 'turn_settled' | 'stream' | 'snapshot' | null;
+  /** 当 `lastErrorSource === 'turn_settled'` 时关联的失败回合 ID。 */
+  readonly lastErrorTurnId?: string | null;
   /** 会话累计 Token 与费用摘要；尚无上报时为 `null`。 */
   readonly sessionUsage: SessionUsageSummary | null;
   /** 最近单个回合的计费 Token 用量摘要（兼容旧版守护进程）。 */
@@ -1151,6 +1155,10 @@ export function createEmptySessionViewState(): SessionViewState {
     turnStatus: 'TURN_STATUS_UNSPECIFIED',
     capabilities: null,
     lastError: null,
+    lastErrorReason: null,
+    lastErrorMetadata: null,
+    lastErrorSource: null,
+    lastErrorTurnId: null,
     sessionUsage: null,
     latestTurnUsage: null,
     contextWindow: null,

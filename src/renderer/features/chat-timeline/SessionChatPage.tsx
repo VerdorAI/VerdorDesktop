@@ -974,6 +974,13 @@ export function SessionChatPage({
       const text = extractRecoverableTurnPrompt(turn);
       if (!text) return;
       appendRecovered(text);
+      const currentView = useSessionStore.getState().view;
+      if (
+        currentView.lastErrorSource === 'turn_settled' &&
+        (!currentView.lastErrorTurnId || currentView.lastErrorTurnId === turn.turnId)
+      ) {
+        useSessionStore.getState().dismissLastError();
+      }
     },
     // appendRecovered 仅依赖 ref 与稳定 setter
     // eslint-disable-next-line react-hooks/exhaustive-deps

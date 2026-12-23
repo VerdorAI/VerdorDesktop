@@ -249,6 +249,10 @@ export function dispatchSessionFrameEvent(
         turnStatus: 'TURN_STATUS_RUNNING',
         ...(nextSession !== prev.session ? { session: nextSession } : {}),
         lastError: null,
+        lastErrorReason: null,
+        lastErrorMetadata: null,
+        lastErrorSource: null,
+        lastErrorTurnId: null,
       });
     }
 
@@ -577,7 +581,9 @@ export function dispatchSessionFrameEvent(
       const mappedStatus = mapProtoTurnStatus(ev.status);
       const failureMessage =
         mappedStatus === 'failed' && ev.errorMessage?.trim() ? ev.errorMessage.trim() : undefined;
+      let settledTurnId = frame.turnId || prev.activeTurn?.turnId || '';
       if (prev.activeTurn) {
+        settledTurnId = prev.activeTurn.turnId || settledTurnId;
         const terminalStatus =
           mappedStatus === 'aborted' || mappedStatus === 'failed' ? mappedStatus : 'completed';
         const settledTurn: TimelineTurn = {
@@ -608,6 +614,7 @@ export function dispatchSessionFrameEvent(
         }
         if (matchIdx >= 0) {
           const target = committedTurns[matchIdx]!;
+          settledTurnId = target.turnId || settledTurnId;
           committedTurns = committedTurns.map((turn, idx) =>
             idx === matchIdx
               ? {
@@ -639,6 +646,8 @@ export function dispatchSessionFrameEvent(
         lastError: ev.errorMessage || (settledErrorReason ? settledErrorReason : null),
         lastErrorReason: hasLastError ? (settledErrorReason ?? null) : null,
         lastErrorMetadata: hasLastError ? (settledErrorMetadata ?? null) : null,
+        lastErrorSource: hasLastError ? 'turn_settled' : null,
+        lastErrorTurnId: hasLastError ? (settledTurnId || null) : null,
         sessionUsage: prev.sessionUsage ?? settledTurnUsage,
         latestTurnUsage: settledTurnUsage ?? prev.latestTurnUsage,
         contextWindow: settledContextWindow ?? prev.contextWindow,
@@ -887,6 +896,10 @@ export function dispatchSessionFrameEvent(
         latestSeq: nextLatestSeq,
         session: nextSession,
         lastError: null,
+        lastErrorReason: null,
+        lastErrorMetadata: null,
+        lastErrorSource: null,
+        lastErrorTurnId: null,
       });
     }
 
@@ -911,6 +924,10 @@ export function dispatchSessionFrameEvent(
         latestSeq: nextLatestSeq,
         session: nextSession,
         lastError: null,
+        lastErrorReason: null,
+        lastErrorMetadata: null,
+        lastErrorSource: null,
+        lastErrorTurnId: null,
       });
     }
 

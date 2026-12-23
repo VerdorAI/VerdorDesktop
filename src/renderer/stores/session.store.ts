@@ -1769,6 +1769,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         ...createEmptySessionViewState(),
         session: existingSummary,
         lastError: err instanceof Error ? err.message : String(err),
+        lastErrorSource: 'snapshot',
+        lastErrorTurnId: null,
       };
       if (selectSessionGen === gen && get().activeSessionId === sessionId) {
         set({
@@ -2594,6 +2596,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         turnStatus: 'TURN_STATUS_RUNNING' as const,
         lastFrameReceivedUnixMs: Math.max(prev.view.lastFrameReceivedUnixMs ?? 0, now),
         lastError: null,
+        lastErrorReason: null,
+        lastErrorMetadata: null,
+        lastErrorSource: null,
+        lastErrorTurnId: null,
         ...(nextSession !== prev.view.session ? { session: nextSession } : {}),
       };
       let nextSessions = prev.sessions;
@@ -3905,6 +3911,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         view: {
           ...prev.view,
           lastError: info.error,
+          lastErrorReason: null,
+          lastErrorMetadata: null,
+          lastErrorSource: 'stream',
+          lastErrorTurnId: null,
         },
       }));
     }
@@ -3919,6 +3929,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           lastError: null,
           lastErrorReason: null,
           lastErrorMetadata: null,
+          lastErrorSource: null,
+          lastErrorTurnId: null,
         },
       };
     });
