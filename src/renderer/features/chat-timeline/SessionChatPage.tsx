@@ -71,6 +71,7 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ArchiveSnapshotBanner, useArchivedSession } from '@/features/archive/ArchiveSnapshotBanner';
+import { sanitizeBootstrapCopyText } from './BootstrapTimeline';
 import { ChatTimeline } from './ChatTimeline';
 import {
   AskCollapsedRimContent,
@@ -1104,7 +1105,12 @@ export function SessionChatPage({
         sessionSummary?.harnessKind,
         harnesses,
       );
-      const reason = error instanceof Error ? error.message : String(error ?? '');
+      const rawReason = error instanceof Error ? error.message : String(error ?? '');
+      const reason = sanitizeBootstrapCopyText(rawReason)
+        .replace(/https?:\/\/[^\s"'<>)]+/gi, '')
+        .replace(/\s+/g, ' ')
+        .replace(/^[：:，,。\s]+|[：:，,。\s]+$/g, '')
+        .trim();
       // H12：冻结捕获当前触发失败的完整待发快照，确保授权完成后精确重发该份快照
       const snapshot = overridePrompt
         ? {
@@ -1298,9 +1304,14 @@ export function SessionChatPage({
         const matched = harnesses.find(
           (h) => h.id === providerId || h.displayName?.toLowerCase() === providerId.toLowerCase(),
         );
+        const sanitizedReason = sanitizeBootstrapCopyText(item.text)
+          .replace(/https?:\/\/[^\s"'<>)]+/gi, '')
+          .replace(/\s+/g, ' ')
+          .replace(/^[：:，,。\s]+|[：:，,。\s]+$/g, '')
+          .trim();
         setLocalAuthPrompt({
           providerName: matched?.displayName || providerId || t('sessionPage.collabEngineFallback'),
-          reason: item.text,
+          reason: sanitizedReason || undefined,
         });
         return;
       }

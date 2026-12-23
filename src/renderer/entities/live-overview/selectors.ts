@@ -803,9 +803,11 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     const readOnly = !capabilities.canWriteInput && !capabilities.canResizeViewport;
     const canStopDirectly = Boolean(capabilities.canStopDirectly && active);
     const isMonitor = (task.kind || '').trim().toLowerCase() === 'monitor';
+    const statusReason = (task.statusReason || '').trim() || undefined;
     const hasExitCode = Boolean(
       task.hasExitCode ||
-        (category !== 'TASK_CATEGORY_SCHEDULE_OR_TIMER' &&
+        (!statusReason &&
+          category !== 'TASK_CATEGORY_SCHEDULE_OR_TIMER' &&
           (task.status === 'TASK_STATUS_EXITED' || task.status === 'TASK_STATUS_FAILED')),
     );
     const detected =
@@ -818,7 +820,6 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     const updated = Number(task.updatedUnixMs);
     const end = isRunning ? now : finished > 0 ? finished : updated;
     const scheduleSummary = (task.scheduleMeta?.expression || '').trim() || undefined;
-    const statusReason = (task.statusReason || '').trim() || undefined;
     return {
       taskId: task.taskId,
       scope: user ? 'user' : 'agent',

@@ -187,10 +187,21 @@ describe('Onboarding & Startup Runtime E2E · Real Electron + Real VerdorDaemon'
     expect(secondConn.mode).toBe('ephemeral');
     expect(secondConn.ephemeral).toBe(true);
 
-    // 3. 打开设置悬浮卡片并切至「设备与连接」，切换为「后台运行」并立即切换重连至本机常驻 Daemon
+    // 3. 等待冷启动 T+560ms 侧栏入场完成后，打开设置悬浮卡片并切至「关于与更新」，切换为「后台运行」并立即切换重连至本机常驻 Daemon
+    await waitFor(
+      () =>
+        secondElectron!.page.evalJs<boolean>(
+          `return Boolean(document.querySelector('[data-slot="activity-settings"]') || document.querySelector('button[aria-label="偏好与系统设置"]'));`,
+        ),
+      8_000,
+      80,
+      'ActivityBar settings button mounted after welcome intro',
+    );
     await secondElectron.page.evalJs(`
-      const btn = document.querySelector('button[aria-label="偏好与系统设置"]');
-      if (!btn) throw new Error('Missing 偏好与系统设置 button');
+      const btn =
+        document.querySelector('[data-slot="activity-settings"]') ||
+        document.querySelector('button[aria-label="偏好与系统设置"]');
+      if (!btn) throw new Error('Missing activity-settings button');
       btn.click();
     `);
 
@@ -260,16 +271,28 @@ describe('Onboarding & Startup Runtime E2E · Real Electron + Real VerdorDaemon'
     expect(switchedConn.mode).toBe('persistent');
     expect(switchedConn.ephemeral).toBe(false);
 
-    // 4. 在真实 Electron + 真实 VerdorDaemon 上触发 WelcomeStage 冷启动流式建会与折叠摘要接力
+    // 4. 关闭全屏设置弹窗释放焦点陷阱后，触发 WelcomeStage 冷启动流式建会与折叠摘要接力
     await secondElectron.page.evalJs(`
-      const newBtn = document.querySelector('[data-slot="sidebar-new-session"]');
-      if (newBtn) {
-        newBtn.click();
-      } else {
-        const backBtn = Array.from(document.querySelectorAll('button')).find((b) => (b.textContent || '').includes('新对话'));
-        if (!backBtn) throw new Error('Missing 新对话 navigation trigger');
-        backBtn.click();
-      }
+      const closeBtn =
+        document.querySelector('[data-slot="settings-modal-close"]') ||
+        document.querySelector('[data-slot="settings-modal"] [data-slot="activity-settings"]') ||
+        document.querySelector('[data-slot="settings-modal"] [data-slot="activity-home"]');
+      if (!closeBtn) throw new Error('Missing settings modal close trigger');
+      closeBtn.click();
+    `);
+    await waitFor(
+      () =>
+        secondElectron!.page.evalJs<boolean>(
+          `return !document.querySelector('[data-slot="settings-modal"]');`,
+        ),
+      5_000,
+      50,
+      'SettingsModal closed before WelcomeStage cold-start',
+    );
+    await secondElectron.page.evalJs(`
+      const newBtn = document.querySelector('[data-slot="sidebar-new-chat"]');
+      if (!newBtn) throw new Error('Missing [data-slot="sidebar-new-chat"] navigation trigger');
+      newBtn.click();
     `);
 
     await waitFor(
@@ -281,6 +304,55 @@ describe('Onboarding & Startup Runtime E2E · Real Electron + Real VerdorDaemon'
       80,
       'WelcomeStage mounted for cold-start E2E',
     );
+
+    // 显式选择 Antigravity：避免宿主机已安装的其他 Harness（如 pi / claude / codex）被默认优先选中，确保稳定覆盖 Antigravity 冷启动 AUTH_REQUIRED 路径
+    await waitFor(
+      () =>
+        secondElectron!.page.evalJs<boolean>(
+          `return Boolean(document.querySelector('[data-slot="welcome-composer-dock"] [data-slot="model-config-trigger"]'));`,
+        ),
+      8_000,
+      80,
+      'WelcomeStage model-config-trigger mounted',
+    );
+    const currentProviderId = await secondElectron.page.evalJs<string | null>(`
+      return document.querySelector('[data-slot="welcome-composer-dock"] [data-slot="model-config-trigger"]')?.getAttribute('data-provider-id') ?? null;
+    `);
+    if (currentProviderId !== 'antigravity') {
+      await secondElectron.page.evalJs(`
+        const trigger = document.querySelector('[data-slot="welcome-composer-dock"] [data-slot="model-config-trigger"]');
+        if (!trigger) throw new Error('Missing model-config-trigger');
+        trigger.click();
+      `);
+      await waitFor(
+        () =>
+          secondElectron!.page.evalJs<boolean>(
+            `return Boolean(document.querySelector('[data-slot="model-config-popover"] [data-slot="provider-option"][data-provider-id="antigravity"]'));`,
+          ),
+        5_000,
+        50,
+        'Antigravity provider option in model-config-popover',
+      );
+      await secondElectron.page.evalJs(`
+        const opt = document.querySelector('[data-slot="model-config-popover"] [data-slot="provider-option"][data-provider-id="antigravity"]');
+        if (!opt) throw new Error('Missing antigravity provider option');
+        opt.click();
+      `);
+      await waitFor(
+        () =>
+          secondElectron!.page.evalJs<boolean>(
+            `return document.querySelector('[data-slot="welcome-composer-dock"] [data-slot="model-config-trigger"]')?.getAttribute('data-provider-id') === 'antigravity';`,
+          ),
+        5_000,
+        50,
+        'Antigravity selected as active provider',
+      );
+      await secondElectron.page.evalJs(`
+        if (document.querySelector('[data-slot="model-config-popover"]')) {
+          document.querySelector('[data-slot="welcome-composer-dock"] [data-slot="model-config-trigger"]')?.click();
+        }
+      `);
+    }
 
     await secondElectron.page.evalJs(`
       const editor = document.querySelector('[data-slot="welcome-composer-dock"] [contenteditable="true"]');
@@ -305,69 +377,108 @@ describe('Onboarding & Startup Runtime E2E · Real Electron + Real VerdorDaemon'
       btn.click();
     `);
 
-    // 4a. 默认选择 Antigravity 在隔离 $HOME 下触发冷启动 AUTH_REQUIRED：
-    //     验证留在欢迎页居中态（不展示 BootstrapTimeline、不提前跳入对话）、纯 GUI AuthGuideCard 出现、
-    //     SOP-1 脱敏（无 agy --login / .gemini / passthrough）、零脏会话落库，以及点击「暂缓」后无损恢复编辑区草稿
-    const authCardState = await waitFor(
-      () =>
-        secondElectron!.page.evalJs<{
-          cardText: string;
-          hasTimeline: boolean;
-          hasHero: boolean;
-          stagePhase: string | null;
-        } | null>(`
-          const card = document.querySelector('[data-slot="auth-guide-card"]');
-          if (!card) return null;
-          const stage = document.querySelector('[data-slot="welcome-stage"]');
-          const timeline = document.querySelector('[data-slot="bootstrap-timeline"]');
-          const hero = document.querySelector('[data-slot="welcome-brand-emblem"]');
-          return {
-            cardText: (card.textContent || '').trim(),
-            hasTimeline: Boolean(timeline),
-            hasHero: Boolean(hero),
-            stagePhase: stage ? stage.getAttribute('data-bootstrap-phase') : null,
-          };
-        `),
-      12_000,
-      60,
-      'AuthGuideCard rendered on cold-start AUTH_REQUIRED',
-    );
-    expect(authCardState.stagePhase).toBe('auth_required');
+    // 4a. 选择 Antigravity 在隔离 $HOME 下触发冷启动 AUTH_REQUIRED：
+    //     随着 design/0060 启用 deferHarnessOpen 乐观秒入会话，冷启动可能留在欢迎页居中态或在进入 SessionChatPage 后
+    //     由延迟激活触发原地 AuthGuideCard；两种路径均须满足无 BootstrapTimeline、SOP-1 脱敏（无 agy --login / .gemini / passthrough）、
+    //     容器滤镜归零以及点击「暂缓」后无损保留首条消息内容
+    let authCardState: {
+      cardText: string;
+      hasTimeline: boolean;
+      hasHero: boolean;
+      hasSessionChatPage: boolean;
+      stagePhase: string | null;
+    };
+    try {
+      authCardState = await waitFor(
+        () =>
+          secondElectron!.page.evalJs<{
+            cardText: string;
+            hasTimeline: boolean;
+            hasHero: boolean;
+            hasSessionChatPage: boolean;
+            stagePhase: string | null;
+          } | null>(`
+            const card = document.querySelector('[data-slot="auth-guide-card"]');
+            if (!card) return null;
+            const stage = document.querySelector('[data-slot="welcome-stage"]');
+            const timeline = document.querySelector('[data-slot="bootstrap-timeline"]');
+            const hero = document.querySelector('[data-slot="welcome-brand-emblem"]');
+            const sessionPage = document.querySelector('[data-slot="session-chat-page"]');
+            return {
+              cardText: (card.textContent || '').trim(),
+              hasTimeline: Boolean(timeline),
+              hasHero: Boolean(hero),
+              hasSessionChatPage: Boolean(sessionPage),
+              stagePhase: stage ? stage.getAttribute('data-bootstrap-phase') : null,
+            };
+          `),
+        12_000,
+        60,
+        'AuthGuideCard rendered on cold-start AUTH_REQUIRED',
+      );
+    } catch (err) {
+      const diag = await secondElectron.page.evalJs<unknown>(`
+        const stage = document.querySelector('[data-slot="welcome-stage"]');
+        const dock = document.querySelector('[data-slot="welcome-composer-dock"]');
+        const alerts = Array.from(document.querySelectorAll('[role="alert"]')).map((el) => (el.textContent || '').trim());
+        return {
+          hash: window.location.hash,
+          stagePhase: stage ? stage.getAttribute('data-bootstrap-phase') : null,
+          hasChatTimeline: Boolean(document.querySelector('[data-slot="chat-timeline"]')),
+          dockText: dock ? (dock.textContent || '').trim().slice(0, 300) : '',
+          alerts,
+          bodySnippet: (document.body.innerText || '').trim().slice(0, 500),
+        };
+      `);
+      throw new Error(`${err instanceof Error ? err.message : String(err)} | diag=${JSON.stringify(diag)}`);
+    }
     expect(authCardState.hasTimeline).toBe(false);
-    expect(authCardState.hasHero).toBe(true);
+    if (authCardState.stagePhase !== null) {
+      expect(authCardState.stagePhase).toBe('auth_required');
+      expect(authCardState.hasHero).toBe(true);
+    } else {
+      expect(authCardState.hasSessionChatPage).toBe(true);
+    }
     expect(authCardState.cardText).not.toContain('agy --login');
     expect(authCardState.cardText).not.toContain('passthrough');
     expect(authCardState.cardText).not.toContain('.gemini');
 
     // 验证冷启动容器 FLIP 结束后零残余 transform/willChange/filter
     const dockStyle = await secondElectron.page.evalJs<{ transform: string; willChange: string; filter: string }>(`
-      const dock = document.querySelector('[data-slot="welcome-composer-dock"]');
-      if (!dock) throw new Error('Missing welcome-composer-dock');
+      const dock =
+        document.querySelector('[data-slot="welcome-composer-dock"]') ||
+        document.querySelector('[data-slot="composer-bar"]');
+      if (!dock) throw new Error('Missing welcome-composer-dock or composer-bar');
       const s = getComputedStyle(dock);
       return { transform: s.transform, willChange: s.willChange, filter: s.filter };
     `);
     expect(dockStyle.filter).toBe('none');
 
-    // 点击「暂缓」退回编辑并恢复草稿
+    // 点击「暂缓」收起授权引导卡，并验证草稿或乐观首轮内容完整保留
     await secondElectron.page.evalJs(`
       const dismissBtn = document.querySelector('[data-slot="auth-guide-dismiss"]');
       if (!dismissBtn) throw new Error('Missing auth-guide-dismiss button');
       dismissBtn.click();
     `);
-    const restoredText = await waitFor(
+    const preservedText = await waitFor(
       () =>
         secondElectron!.page.evalJs<string | null>(`
-          const stage = document.querySelector('[data-slot="welcome-stage"][data-bootstrap-phase="idle"]');
-          const editor = document.querySelector('[data-slot="welcome-composer-dock"] [contenteditable="true"]');
-          if (!stage || !editor) return null;
-          const txt = (editor.textContent || '').trim();
-          return txt ? txt : null;
+          if (document.querySelector('[data-slot="auth-guide-card"]')) return null;
+          const welcomeStage = document.querySelector('[data-slot="welcome-stage"][data-bootstrap-phase="idle"]');
+          if (welcomeStage) {
+            const editor = document.querySelector('[data-slot="welcome-composer-dock"] [contenteditable="true"]');
+            const txt = (editor?.textContent || '').trim();
+            return txt ? txt : null;
+          }
+          const timeline = document.querySelector('[data-slot="chat-timeline"]');
+          const chatText = (timeline?.textContent || '').trim();
+          return chatText ? chatText : null;
         `),
       5_000,
       50,
-      'Draft restored after auth-guide-dismiss',
+      'AuthGuideCard dismissed and user prompt preserved',
     );
-    expect(restoredText).toContain('Hello cold start E2E');
+    expect(preservedText).toContain('Hello cold start E2E');
     expect(secondElectron.page.exceptions).toEqual([]);
   });
 });

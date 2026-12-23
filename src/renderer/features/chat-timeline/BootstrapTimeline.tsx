@@ -86,7 +86,7 @@ const SANITIZE_CLI_PATH_HINT_RE = /（[^）]*(?:\/tmp\/|\/\.gemini|\/\.claude|\/
 const SANITIZE_CLI_CMD_HINT_RE =
   /(?:请先)?(?:运行|执行)\s*`[^`]+`\s*(?:完成授权)?[，,]?\s*(?:或在设置中切换为\s*passthrough\s*模式)?/gi;
 const SANITIZE_HARNESS_PREFIX_RE =
-  /^open harness [^:]+:\s*(?:precondition failed:\s*)?(?:[a-z0-9_-]+\s+auth required:\s*)?/i;
+  /^(?:rpc error:\s*code\s*=\s*\w+\s*desc\s*=\s*)?open harness [^:]+:\s*(?:precondition failed:\s*)?(?:[a-z0-9_-]+\s+auth required:\s*)?/i;
 
 function tBootstrap(key: string, options?: Record<string, unknown>): string {
   return String(
@@ -114,7 +114,7 @@ export function sanitizeBootstrapCopyText(raw: string | undefined): string {
     .replace(/\bWorktree\b/gi, tBootstrap('bootstrap.sanitize.isolatedWorkspace'))
     .replace(/\bstdio\b/gi, tBootstrap('bootstrap.sanitize.localChannel'))
     .replace(/\s+/g, ' ')
-    .replace(/^[：:，,。\s]+|[：:，,\s]+$/g, '')
+    .replace(/^[：:，,。\s]+|[：:，,。\s]+$/g, '')
     .trim();
 }
 

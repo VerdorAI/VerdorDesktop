@@ -88,6 +88,10 @@ export function formatTaskStatusLabel(
       if (task.hasExitCode) {
         return t('terminal.tab.exited', { code: task.exitCode });
       }
+      const reason = resolveTaskStatusReasonLabel(task.statusReason, t);
+      if (reason) {
+        return reason;
+      }
       const category = inferTaskCategory(task);
       if (
         category === 'TASK_CATEGORY_SCHEDULE_OR_TIMER' ||
@@ -142,13 +146,21 @@ export function formatXtermNonRunningBanner(
         ? t('terminal.tab.unknownStatusDetail', { reason })
         : t('terminal.tab.unknown');
     }
-    case 'TASK_STATUS_EXITED':
-      return task.hasExitCode
-        ? t('terminal.xterm.exitStatus', {
-            status: t('terminal.xterm.processExited'),
-            code: task.exitCode,
+    case 'TASK_STATUS_EXITED': {
+      if (task.hasExitCode) {
+        return t('terminal.xterm.exitStatus', {
+          status: t('terminal.xterm.processExited'),
+          code: task.exitCode,
+        });
+      }
+      const reason = resolveTaskStatusReasonLabel(task.statusReason, t);
+      return reason
+        ? t('board.terminals.sourceWithDetail', {
+            source: t('terminal.xterm.processExited'),
+            detail: reason,
           })
         : t('terminal.xterm.processExited');
+    }
     default:
       return t('terminal.tab.unknown');
   }

@@ -937,8 +937,12 @@ export function RightSideTerminalTab({
                                 aria-label={t('terminal.tab.readOnlyBadge')}
                               />
                             ) : null}
-                            <StatusMicroBadge tone={resolveTaskStatusTone(task)}>
-                              {formatTaskStatusLabel(task, t)}
+                            <StatusMicroBadge
+                              tone={resolveTaskStatusTone(task)}
+                              className="max-w-[132px] shrink"
+                              title={formatTaskStatusLabel(task, t)}
+                            >
+                              <span className="truncate">{formatTaskStatusLabel(task, t)}</span>
                             </StatusMicroBadge>
                             {isSelected ? (
                               <Check
@@ -1148,20 +1152,27 @@ export function RightSideTerminalTab({
                             )}
                           />
                           {renderCategoryIcon(category)}
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate text-[12px] font-medium leading-tight">
-                                {task.title || task.command || 'Shell'}
-                              </span>
-                              <StatusMicroBadge tone={resolveTaskStatusTone(task)}>
-                                {formatTaskStatusLabel(task, t)}
-                              </StatusMicroBadge>
+                          <div className="min-w-0 flex-1 overflow-hidden">
+                            <div
+                              className="truncate text-[12px] font-medium leading-tight"
+                              title={taskTitle}
+                            >
+                              {task.title || task.command || 'Shell'}
                             </div>
-                            {task.command ? (
-                              <div className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">
-                                {task.command}
-                              </div>
-                            ) : null}
+                            <div className="mt-1 flex min-w-0 items-center gap-1.5">
+                              <StatusMicroBadge
+                                tone={resolveTaskStatusTone(task)}
+                                className="max-w-full shrink"
+                                title={formatTaskStatusLabel(task, t)}
+                              >
+                                <span className="truncate">{formatTaskStatusLabel(task, t)}</span>
+                              </StatusMicroBadge>
+                              {task.command ? (
+                                <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground">
+                                  {task.command}
+                                </span>
+                              ) : null}
+                            </div>
                           </div>
                           {showReadOnlyLock ? (
                             <Lock

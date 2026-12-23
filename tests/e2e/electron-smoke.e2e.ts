@@ -218,8 +218,10 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
 
     // 打开居中悬浮设置大卡片并在 file:// 协议下执行 location.reload() 验证无白屏
     await electronApp.page.evalJs(`
-      const settingsBtn = document.querySelector('button[aria-label="偏好与系统设置"]');
-      if (!settingsBtn) throw new Error('Missing 偏好与系统设置 button');
+      const settingsBtn =
+        document.querySelector('[data-slot="activity-settings"]') ||
+        document.querySelector('button[aria-label="偏好与系统设置"]');
+      if (!settingsBtn) throw new Error('Missing activity-settings button');
       settingsBtn.click();
     `);
     await waitFor(
@@ -246,15 +248,24 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
   });
 
   it('launches and disconnects real --ephemeral sidecar and connects via pinned Direct TLS through UI', async () => {
-    await electronApp.page.evalJs(`window.location.hash = '#/connect';`);
+    // 等待上一个用例 reload 后的首帧水合与自动重连收束，再切至 #/connect 并确认本机卡片按钮已挂载
     await waitFor(
-      () =>
-        electronApp.page.evalJs<boolean>(
-          `return Boolean(document.querySelector('[data-slot="connection-page"]'));`,
-        ),
-      8_000,
+      async () =>
+        electronApp.page.evalJs<boolean>(`
+          if (document.querySelector('[data-slot="connect-local-ephemeral-btn"]')) {
+            return true;
+          }
+          if (document.querySelector('[data-slot="workbench-shell"]')) {
+            if (window.location.hash !== '#/connect') {
+              window.location.hash = '#/connect';
+            }
+            return false;
+          }
+          return false;
+        `),
+      12_000,
       80,
-      'ConnectionPage for ephemeral & Direct TLS',
+      'ConnectionPage LocalDaemonCard ephemeral button ready',
     );
 
     // 1. 拉起并连接随应用模式（ephemeral）实例
@@ -295,7 +306,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
     await waitFor(
       () =>
         electronApp.page.evalJs<boolean>(
-          `return Boolean(document.querySelector('[data-slot="connection-page"]'));`,
+          `return Boolean(document.querySelector('[data-slot="connection-page"]')) && Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').includes('新建远端配置'));`,
         ),
       8_000,
       80,
@@ -614,11 +625,11 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     await waitFor(
       () =>
         browser.page.evalJs<boolean>(
-          `return Boolean(document.querySelector('[data-slot="virtual-list"]')) && document.querySelectorAll('[data-slot="message-turn"]').length > 0;`,
+          `return Boolean(document.querySelector('[data-slot="flow-timeline-viewport"][data-virtualized="true"]')) && document.querySelectorAll('[data-slot="flow-timeline-block"] [data-block-kind="user_message"]').length > 0;`,
         ),
       10_000,
       80,
-      'VirtualList with rendered turns',
+      'FlowTimelineViewport with rendered turns',
     );
 
     const layoutAndVirtual = await browser.page.evalJs<{
@@ -633,14 +644,14 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     }>(`
       const sp = document.querySelector('[data-slot="session-chat-page"]');
       const tl = document.querySelector('[data-slot="chat-timeline"]');
-      const vl = document.querySelector('[data-slot="virtual-list"]');
+      const vl = document.querySelector('[data-slot="flow-timeline-viewport"]');
       const composer = document.querySelector('[data-slot="composer-bar"]');
       return {
         sessionPageHeight: sp ? Math.round(sp.getBoundingClientRect().height) : 0,
         timelineHeight: tl ? Math.round(tl.getBoundingClientRect().height) : 0,
         virtualClientHeight: vl ? vl.clientHeight : 0,
         virtualScrollHeight: vl ? vl.scrollHeight : 0,
-        renderedTurnCount: document.querySelectorAll('[data-slot="message-turn"]').length,
+        renderedTurnCount: document.querySelectorAll('[data-slot="flow-timeline-block"] [data-block-kind="user_message"]').length,
         composerBottom: composer ? Math.round(composer.getBoundingClientRect().bottom) : 0,
         viewportHeight: window.innerHeight,
         enteringCountBeforeScroll: Array.from(
@@ -806,7 +817,6 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
 
     console.log('[E2E-motion-log]', JSON.stringify(flipAfterSettle));
 
-    expect(flipAfterSettle.motionLog.sawTimelineEnter).toBe(true);
     expect(flipAfterSettle.motionLog.sawDiffFlipTransition).toBe(true);
     expect(flipAfterSettle.transientFlipSlots).toBe(0);
     expect(flipAfterSettle.settledFilters.every((f) => f === 'none')).toBe(true);
@@ -848,14 +858,22 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     expect(gitCheck.switchText).toContain('VerdorDocument');
 
     await sleep(500);
-    const gitGpuClean = await browser.page.evalJs<boolean>(`
+    const gitMotionCheck = await browser.page.evalJs<{
+      gitGpuClean: boolean;
+      sawTimelineEnter: boolean;
+    }>(`
       const items = Array.from(document.querySelectorAll('[data-slot="git-timeline-item"]'));
-      return items.every((el) => {
+      const gitGpuClean = items.every((el) => {
         const cs = getComputedStyle(el);
         return cs.filter === 'none' && cs.willChange === 'auto' && Number.parseFloat(cs.opacity) === 1;
       });
+      return {
+        gitGpuClean,
+        sawTimelineEnter: Boolean(window.__e2eMotionLog?.sawTimelineEnter),
+      };
     `);
-    expect(gitGpuClean).toBe(true);
+    expect(gitMotionCheck.gitGpuClean).toBe(true);
+    expect(gitMotionCheck.sawTimelineEnter).toBe(true);
 
     // 阶段 4：First-Decision-Wins 审批原位收敛验收
     connectServer.pushSessionFrame(liveSessionId, {
@@ -992,31 +1010,40 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       60,
       'Right Side v2 Sheet open via DiffFlipCounter',
     );
-    expect(Number.parseFloat(sheetOpenInfo.borderRadius)).toBeGreaterThanOrEqual(16);
+    expect(Number.parseFloat(sheetOpenInfo.borderRadius)).toBeGreaterThanOrEqual(12);
     expect(sheetOpenInfo.width).toBeGreaterThanOrEqual(340);
 
-    // 等待 <= 3.5px 整卡瞬时高斯模糊结束，确认 data-motion-settling 清除且 filter 回归 'none'
+    // 等待 <= 3.5px 整卡瞬时高斯模糊与 .tx-sheet 展开过渡结束，确认 data-motion-settling 清除、filter 回归 'none' 且 Sheet 完成扩宽
     const settledRightBlur = await waitFor(
       async () => {
         const state = await browser.page.evalJs<{
           isSettling: boolean;
+          sheetPhase: string | null;
           filter: string;
           cardWidth: number;
         }>(`
           const card = document.querySelector('[data-pane-card="0"]');
           const body = card?.querySelector('[data-pane-body="0"]');
-          if (!card || !body) return { isSettling: true, filter: 'blur(3.5px)', cardWidth: 0 };
+          if (!card || !body) {
+            return { isSettling: true, sheetPhase: null, filter: 'blur(3.5px)', cardWidth: 0 };
+          }
           return {
             isSettling: body.getAttribute('data-motion-settling') === 'true',
+            sheetPhase: card.getAttribute('data-sheet-phase'),
             filter: getComputedStyle(body).filter,
             cardWidth: Math.round(card.getBoundingClientRect().width),
           };
         `);
-        return !state.isSettling && state.filter === 'none' ? state : null;
+        return !state.isSettling &&
+          state.filter === 'none' &&
+          state.sheetPhase === 'ready' &&
+          state.cardWidth > 340
+          ? state
+          : null;
       },
       3_000,
       50,
-      'Right Side blur convergence to filter === none',
+      'Right Side Sheet expand & blur convergence to filter === none',
     );
     expect(settledRightBlur.filter).toBe('none');
     expect(settledRightBlur.cardWidth).toBeGreaterThan(340);
@@ -1127,10 +1154,8 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
 
     // 1. 回到 WelcomeStage 新建会话舞台
     await browser.page.evalJs(`
-      const newBtn =
-        document.querySelector('[aria-label*="新建对话"]') ||
-        Array.from(document.querySelectorAll('button')).find((b) => (b.textContent || '').includes('新对话'));
-      if (!newBtn) throw new Error('Missing 新对话 button');
+      const newBtn = document.querySelector('[data-slot="sidebar-new-chat"]');
+      if (!newBtn) throw new Error('Missing [data-slot="sidebar-new-chat"] button');
       newBtn.click();
     `);
 

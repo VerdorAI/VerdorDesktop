@@ -679,7 +679,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       }
     });
 
-    // 3. 事件驱动同步活跃会话虚拟项目聚焦与会话级后台任务兜底拉取。
+    // 3. 事件驱动同步活跃会话虚拟项目聚焦与会话级/工作区级后台任务兜底拉取。
     let lastSyncedSessionKey = '';
     let lastSyncedSessionId = '';
     const unsubSessionFocus = useSessionStore.subscribe((state) => {
@@ -698,6 +698,22 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         if (nextSessionId && useConnectionStore.getState().connection.status === 'connected') {
           void useTerminalStore.getState().refreshSessionTasks(nextSessionId);
         }
+      }
+    });
+
+    // 冷启动/重载或切换不同项目工作区时，workspaceRoot 可能在建连后才完成水合；
+    // 监听其变化并精准拉取该工作区级终端（含重启后历史记录），不触碰 sessionTasksBySessionId。
+    let lastSyncedWorkspaceRoot = (() => {
+      const ws = useWorkspaceStore.getState();
+      return ws.workspaceRoot ? (ws.canonicalRoots[ws.workspaceRoot] ?? ws.workspaceRoot) : '';
+    })();
+    const unsubWorkspaceTasks = useWorkspaceStore.subscribe((state) => {
+      const rawRoot = state.workspaceRoot;
+      const nextRoot = rawRoot ? (state.canonicalRoots[rawRoot] ?? rawRoot) : '';
+      if (nextRoot === lastSyncedWorkspaceRoot) return;
+      lastSyncedWorkspaceRoot = nextRoot;
+      if (nextRoot && useConnectionStore.getState().connection.status === 'connected') {
+        void useTerminalStore.getState().refreshWorkspaceTasks(nextRoot);
       }
     });
 
@@ -856,6 +872,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       unsubRightSideAutoSync();
       unsubRightSideBeforeUnload();
       unsubSessionFocus();
+      unsubWorkspaceTasks();
       unsubWindowVisibility();
       unsubWindowFullscreen();
       unsubWindowMaximized();

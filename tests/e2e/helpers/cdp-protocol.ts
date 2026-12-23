@@ -141,6 +141,13 @@ export class CdpPageClient {
 
   private constructor(ws: WebSocket) {
     this.ws = ws;
+    this.ws.addEventListener('close', () => {
+      const pending = Array.from(this.pending.values());
+      this.pending.clear();
+      for (const entry of pending) {
+        entry.reject(new Error('CDP WebSocket closed before command completed'));
+      }
+    });
     this.ws.addEventListener('message', (event) => {
       const raw = typeof event.data === 'string' ? event.data : String(event.data);
       let msg: Record<string, unknown>;
@@ -239,10 +246,24 @@ export class CdpPageClient {
   public send(
     method: string,
     params: Record<string, unknown> = {},
+    timeoutMs = 15_000,
   ): Promise<Record<string, unknown>> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP command timed out after ${timeoutMs}ms: ${method}`));
+      }, timeoutMs);
+      this.pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (reason) => {
+          clearTimeout(timer);
+          reject(reason);
+        },
+      });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
   }

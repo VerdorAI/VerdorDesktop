@@ -72,7 +72,7 @@ function formatTerminalSubtitle(
     if (exitText) {
       return t('board.terminals.sourceWithDetail', { source: base, detail: exitText });
     }
-    if (status === 'unknown' && reasonText) {
+    if (reasonText) {
       return t('board.terminals.sourceWithDetail', { source: base, detail: reasonText });
     }
     return base;

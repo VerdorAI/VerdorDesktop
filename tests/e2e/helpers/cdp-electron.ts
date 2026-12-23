@@ -33,7 +33,11 @@ import { CdpPageClient, getFreePort, waitFor } from './cdp-protocol';
  * 剥离宿主机继承的 6 个 Verdor 隔离环境变量后再合并测试显式 `overrides`，防止宿主环境污染测试隔离态。
  */
 export function buildSanitizedChildEnv(overrides?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const sanitized: NodeJS.ProcessEnv = { ...process.env };
+  const sanitized: NodeJS.ProcessEnv = {
+    ...process.env,
+    LANG: 'zh_CN.UTF-8',
+    LC_ALL: 'zh_CN.UTF-8',
+  };
   for (const key of VERDOR_ISOLATION_ENV_KEYS) {
     delete sanitized[key];
   }
@@ -161,9 +165,14 @@ export async function launchElectronWithCdp(options: {
   const cdpPort = await getFreePort();
   fs.mkdirSync(options.userDataDir, { recursive: true });
 
+  const hasExplicitLangArg = (options.extraArgs ?? []).some((arg) => arg.startsWith('--lang='));
+  const localeArgs = hasExplicitLangArg ? [] : ['--lang=zh-CN'];
+
   const args = [
     `--remote-debugging-port=${cdpPort}`,
     `--user-data-dir=${options.userDataDir}`,
+    '--use-mock-keychain',
+    ...localeArgs,
     options.entryPath,
     ...(options.extraArgs ?? []),
   ];
@@ -177,7 +186,7 @@ export async function launchElectronWithCdp(options: {
 
   let stderrBuf = '';
   const proc = spawn(electronBin, args, {
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'ignore', 'pipe'],
     env: childEnv,
   });
   proc.stderr?.on('data', (chunk: Buffer) => {
@@ -188,7 +197,9 @@ export async function launchElectronWithCdp(options: {
     if (proc.exitCode !== null) {
       throw new Error(`Electron exited early (code=${proc.exitCode}): ${stderrBuf.slice(-1200)}`);
     }
-    const resp = await fetch(`http://127.0.0.1:${cdpPort}/json/list`).catch(() => null);
+    const resp = await fetch(`http://127.0.0.1:${cdpPort}/json/list`, {
+      signal: AbortSignal.timeout(3_000),
+    }).catch(() => null);
     if (!resp || !resp.ok) return null;
     const list = (await resp.json()) as CdpTarget[];
     const pages = list.filter((t) => t.type === 'page' && Boolean(t.webSocketDebuggerUrl));
