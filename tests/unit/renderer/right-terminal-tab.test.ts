@@ -23,7 +23,7 @@ vi.mock('zustand', async () => {
 });
 
 import type { VerdorClient } from '@shared/contracts/desktop-api';
-import type { BackgroundTaskSummary__Output, SerializedBackgroundFrame } from '@shared/types';
+import { normalizeBackgroundTaskSummary, type BackgroundTaskSummary__Output, type SerializedBackgroundFrame } from '@shared/types';
 import { RightSideTerminalTab } from '@/features/right-side/RightSideTerminalTab';
 import { acquireTerminalWebgl, openTerminalLink, safeFit } from '@/features/terminal/xtermViewportActions';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
@@ -34,12 +34,12 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
 const taskId = 'pty-dev-42';
-const task: BackgroundTaskSummary__Output = {
+const task: BackgroundTaskSummary__Output = normalizeBackgroundTaskSummary({
   taskId, sessionId: 'session-dev', workspaceRoot: '/repo', scope: 'TASK_SCOPE_SESSION',
   status: 'TASK_STATUS_RUNNING', title: 'Vite', kind: 'agent_pty', command: 'vite',
   cols: 110, rows: 38, exitCode: 0, viewportOwnerClientId: 'desktop-14',
   createdUnixMs: '1796252400000', updatedUnixMs: '1796252400000',
-};
+});
 
 function output(offset: string, bytes: number[]): SerializedBackgroundFrame {
   return { taskId, offset, timestampUnixMs: '1796252400001', event: 'ptyOutput', ptyOutput: { data: Uint8Array.from(bytes) } };
@@ -187,7 +187,7 @@ describe('xterm 视口与链接策略', () => {
     useWorkspaceStore.setState({ workspaceRoot: '/repo' });
     useTerminalStore.setState({
       tasks: [
-        {
+        normalizeBackgroundTaskSummary({
           taskId: 'user-term-1',
           sessionId: '',
           workspaceRoot: '/repo',
@@ -202,7 +202,7 @@ describe('xterm 视口与链接策略', () => {
           viewportOwnerClientId: 'desktop-1',
           createdUnixMs: '1796252400000',
           updatedUnixMs: '1796252400000',
-        },
+        }),
         task,
       ],
       activeTaskId: 'user-term-1',

@@ -1,11 +1,18 @@
 import * as React from 'react';
 import { startTransition, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { BoardCardId } from '@shared/board-preferences';
+import {
+  resolveEffectiveSessionControlMode,
+  type BackgroundTaskSummary__Output,
+  type HarnessInfo__Output,
+  type SessionSummary__Output,
+} from '@shared/types/index';
 import { useNavigate } from '@tanstack/react-router';
 import { m } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';
 import type { SessionViewState } from '@/entities/timeline';
 import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
+import { buildProviderCatalog } from '@/features/composer/providerCatalog';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
@@ -38,6 +45,87 @@ import { useBoardSort } from './useBoardSort';
 import { PluginStatusCard } from './PluginStatusCard';
 import { ProjectContextCard } from './ProjectContextCard';
 import { TerminalsCard } from './TerminalsCard';
+
+const EMPTY_SESSION_TASKS: readonly BackgroundTaskSummary__Output[] = [];
+
+const KNOWN_PROVIDER_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  bamboo: 'Bamboo',
+  antigravity: 'Antigravity',
+  'claude-code': 'Claude Code',
+  claude_code: 'Claude Code',
+  claude: 'Claude Code',
+  codex: 'Codex',
+  pi: 'Pi',
+  gemini: 'Gemini',
+  'gemini-cli': 'Gemini CLI',
+  gemini_cli: 'Gemini CLI',
+  cursor: 'Cursor',
+  copilot: 'GitHub Copilot',
+  kiro: 'Kiro CLI',
+  junie: 'JetBrains Junie',
+  devin: 'Devin CLI',
+});
+
+function isCleanProviderLabel(value?: string | null): value is string {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  return lower !== 'acp' && lower !== 'harness_kind_acp' && !/\bacp\b/i.test(trimmed);
+}
+
+function resolveSessionProviderLabel(
+  session: SessionSummary__Output | null | undefined,
+  harnesses: readonly HarnessInfo__Output[],
+): string | undefined {
+  if (!session) return undefined;
+  const rawProviderId = (session.providerId || '').trim();
+  const rawProviderLower = rawProviderId.toLowerCase();
+  const catalog = buildProviderCatalog(harnesses);
+
+  if (rawProviderLower && rawProviderLower !== 'acp') {
+    const matchedCatalog = catalog.find(
+      (entry) => entry.providerId.toLowerCase() === rawProviderLower,
+    );
+    if (isCleanProviderLabel(matchedCatalog?.displayName)) {
+      return matchedCatalog.displayName.trim();
+    }
+    const matchedRaw = harnesses.find(
+      (entry) => (entry.id || '').trim().toLowerCase() === rawProviderLower,
+    );
+    if (isCleanProviderLabel(matchedRaw?.displayName)) {
+      return matchedRaw.displayName.trim();
+    }
+  }
+
+  const rawKind = session.harnessKind;
+  if (rawKind && rawKind !== 'HARNESS_KIND_UNSPECIFIED' && rawKind !== 'HARNESS_KIND_ACP') {
+    const matchedByKind = catalog.find((entry) => entry.harnessKind === rawKind);
+    if (isCleanProviderLabel(matchedByKind?.displayName)) {
+      return matchedByKind.displayName.trim();
+    }
+    const stripped = rawKind.replace(/^HARNESS_KIND_/i, '').toLowerCase();
+    if (KNOWN_PROVIDER_LABELS[stripped]) {
+      return KNOWN_PROVIDER_LABELS[stripped];
+    }
+  }
+
+  if (rawProviderId && rawProviderLower !== 'acp') {
+    if (KNOWN_PROVIDER_LABELS[rawProviderLower]) {
+      return KNOWN_PROVIDER_LABELS[rawProviderLower];
+    }
+    const formatted = rawProviderId
+      .replace(/^custom:/i, '')
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((part) => (part.length > 0 ? part[0].toUpperCase() + part.slice(1) : ''))
+      .join(' ');
+    if (isCleanProviderLabel(formatted)) {
+      return formatted;
+    }
+  }
+
+  return undefined;
+}
 
 export interface BoardCardsStackProps {
   /** 外部看板的可见目标；退场期间保留卡片和滚动容器。 */
@@ -83,6 +171,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       sessionUsage: state.view.sessionUsage,
       contextWindow: state.view.contextWindow,
       items: state.view.items,
+      activeContinuation: state.view.activeContinuation,
     })),
   );
   const activeSubagentId = useSessionStore((state) => state.activeSubagentId);
@@ -100,7 +189,12 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
         (!state.gitStatusRoot || state.gitStatusRoot === focusWorkspaceRoot ? state.gitStatus : null))
       : null,
   );
+  const activeSessionId = overviewView.session?.sessionId || sessionId || '';
   const tasks = useTerminalStore((state) => state.tasks);
+  const activeSessionTasks =
+    useTerminalStore((state) =>
+      activeSessionId ? state.sessionTasksBySessionId[activeSessionId] : undefined,
+    ) ?? EMPTY_SESSION_TASKS;
   const detectedLocalUrls = useTerminalStore((state) => state.detectedLocalUrls);
   const boardStatusItems = usePluginStore((state) => state.boardStatusItems);
   const connection = useConnectionStore((state) => state.connection);
@@ -111,7 +205,6 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
   const statusLimit = useUiStore((state) => state.boardStatusLimit);
   const gitStatus = cachedGitStatus;
 
-  const activeSessionId = overviewView.session?.sessionId || sessionId || '';
   const isTopLevelSession =
     Boolean(activeSessionId) &&
     !(overviewView.session?.parentSessionId || '').trim() &&
@@ -128,6 +221,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
   const deferredSessions = useSafeDeferredValue(sessions);
   const deferredSubSessions = useSafeDeferredValue(activeSubSessions);
   const deferredTasks = useSafeDeferredValue(tasks);
+  const deferredSessionTasks = useSafeDeferredValue(activeSessionTasks);
   const deferredBoardStatusItems = useSafeDeferredValue(boardStatusItems);
 
   useEffect(() => {
@@ -224,6 +318,29 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     [activeSessionId],
   );
 
+  const sessionWritable = useMemo(() => {
+    const activeSession = deferredOverviewView.session;
+    const isArchived = Number(activeSession?.archivedUnixMs ?? 0) > 0;
+    const isAiManaged =
+      resolveEffectiveSessionControlMode(activeSession) === 'SESSION_CONTROL_MODE_AI_MANAGED';
+    const continuationPhase = (
+      deferredOverviewView.activeContinuation?.phase ||
+      activeSession?.continuationState ||
+      ''
+    )
+      .trim()
+      .toLowerCase();
+    const isReconcileRequired =
+      continuationPhase === 'continuation_phase_reconcile_required' ||
+      continuationPhase === 'reconcile_required';
+    return !isArchived && !isAiManaged && !isReconcileRequired;
+  }, [deferredOverviewView.activeContinuation?.phase, deferredOverviewView.session]);
+
+  const sessionProviderLabel = useMemo(
+    () => resolveSessionProviderLabel(deferredOverviewView.session, connection.harnesses),
+    [connection.harnesses, deferredOverviewView.session],
+  );
+
   const snapshot = useMemo(
     () =>
       selectLiveOverviewSnapshot({
@@ -240,6 +357,10 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
         sessions: deferredSessions,
         subSessions: deferredSubSessions,
         tasks: deferredTasks,
+        sessionTasks: deferredSessionTasks,
+        sessionId: activeSessionId || undefined,
+        sessionWritable,
+        sessionProviderLabel,
         pendingApprovalBySession,
         boardStatusItems: deferredBoardStatusItems,
         detectedLocalUrls,
@@ -256,6 +377,10 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       deferredSessions,
       deferredSubSessions,
       deferredTasks,
+      deferredSessionTasks,
+      activeSessionId,
+      sessionWritable,
+      sessionProviderLabel,
       pendingApprovalBySession,
       deferredBoardStatusItems,
       detectedLocalUrls,

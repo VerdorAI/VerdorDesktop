@@ -27,5 +27,6 @@ export type {
   LiveOverviewSnapshot,
   LiveSubAgentItem,
   LiveTerminalItem,
+  LiveTerminalOutcome,
   WatchMonitorSummary,
 } from './selectors';

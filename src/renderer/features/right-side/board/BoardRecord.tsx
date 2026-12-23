@@ -2,15 +2,31 @@ import type { ReactNode } from 'react';
 import type { LiveSubAgentItem } from '@/entities/live-overview';
 import { SessionDetailHoverCard } from '@/features/sidebar/SessionDetailHoverCard';
 
+/** 看板活动行支持的语义状态集合（兼容子代理状态、后台定时等待态与未知收敛态）。 */
+export type BoardActivityStatus = LiveSubAgentItem['status'] | 'scheduled' | 'unknown';
+
 const tones = {
-  running: 'primary', approval: 'amber', failed: 'destructive', done: 'muted', cancelled: 'muted',
+  running: 'primary',
+  scheduled: 'lapis',
+  approval: 'amber',
+  failed: 'destructive',
+  done: 'muted',
+  cancelled: 'muted',
+  unknown: 'muted',
 } as const;
 const dots = {
-  primary: 'bg-primary', amber: 'bg-amber', destructive: 'bg-destructive', muted: 'bg-muted-foreground',
+  primary: 'bg-primary',
+  lapis: 'bg-lapis',
+  amber: 'bg-amber',
+  destructive: 'bg-destructive',
+  muted: 'bg-muted-foreground',
 };
 const tags = {
-  primary: 'bg-primary/10 text-primary', amber: 'bg-amber/10 text-amber',
-  destructive: 'bg-destructive/10 text-destructive', muted: 'bg-muted text-muted-foreground',
+  primary: 'bg-primary/10 text-primary',
+  lapis: 'bg-lapis/10 text-lapis',
+  amber: 'bg-amber/10 text-amber',
+  destructive: 'bg-destructive/10 text-destructive',
+  muted: 'bg-muted text-muted-foreground',
 };
 
 export const recordClass = 'relative flex w-full min-w-0 min-h-[52px] items-start gap-1.5 rounded-md px-1.5 py-[7px] text-left transition-colors duration-150 hover:bg-accent/45 focus-within:bg-accent/45 @[331px]:gap-[9px] @[331px]:px-[11px]';
@@ -39,7 +55,7 @@ export function BoardRecord({ icon, title, badge, subtitle, tail }: {
 
 export function BoardActivity({ session, status, label, title, subtitle, time, icon, detail, footer, actions, badge, onOpen, slot, openLabel }: {
   session?: LiveSubAgentItem['session'];
-  status: LiveSubAgentItem['status'];
+  status: BoardActivityStatus;
   label: string;
   title: string;
   subtitle: string;
@@ -72,7 +88,12 @@ export function BoardActivity({ session, status, label, title, subtitle, time, i
   );
   const statusMeta = { label, tone, dotClassName: dots[tone] };
   if (session) {
-    const indicator = status === 'approval' ? 'approval_needed' : status === 'done' || status === 'cancelled' ? 'idle' : status;
+    const indicator =
+      status === 'approval'
+        ? 'approval_needed'
+        : status === 'running' || status === 'failed'
+          ? status
+          : 'idle';
     return <SessionDetailHoverCard side="left" taskMeta={subtitle} session={session} displayTitle={session.title || title} indicator={indicator} statusOverride={statusMeta}>{row}</SessionDetailHoverCard>;
   }
   return <SessionDetailHoverCard side="left" displayTitle={title} activity={{

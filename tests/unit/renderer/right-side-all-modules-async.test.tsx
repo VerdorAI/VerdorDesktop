@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BackgroundTaskSummary__Output } from '@shared/types/index';
+import { normalizeBackgroundTaskSummary, type BackgroundTaskSummary__Output } from '@shared/types/index';
 import { findElement, mountHookHarness, type HookDispatcher } from './helpers/settings-test-harness';
 
 const bridge = vi.hoisted(() => ({ current: null as HookDispatcher | null }));
@@ -139,12 +139,12 @@ function collectElements(
 }
 
 function makeTask(id: string, sessionId: string): BackgroundTaskSummary__Output {
-  return {
+  return normalizeBackgroundTaskSummary({
     taskId: id, sessionId, workspaceRoot: '/repo', scope: 'TASK_SCOPE_SESSION',
     status: 'TASK_STATUS_RUNNING', title: `Task ${id}`, kind: 'agent_pty', command: 'echo hi',
     cols: 80, rows: 24, exitCode: 0, viewportOwnerClientId: '',
     createdUnixMs: '1000', updatedUnixMs: '1000',
-  };
+  });
 }
 
 let activeRaf: FakeBrowserRaf | null = null;

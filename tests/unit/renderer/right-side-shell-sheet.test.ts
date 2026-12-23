@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { normalizeBackgroundTaskSummary } from '@shared/types/index';
 
 // Node 环境下无 DOM 订阅触发重渲染，代理 zustand.create 令 SSR 期间直接读取最新 store.getState()
 vi.mock('zustand', async () => {
@@ -894,7 +895,7 @@ describe('Right Side shell Sheet geometry, blur & mobile (design/0008)', () => {
       store.openModuleInPane(0, 'terminal');
       useTerminalStore.setState({
         tasks: [
-          {
+          normalizeBackgroundTaskSummary({
             taskId: 'wide-pty-1',
             sessionId: '',
             workspaceRoot: '/repo',
@@ -909,7 +910,7 @@ describe('Right Side shell Sheet geometry, blur & mobile (design/0008)', () => {
             viewportOwnerClientId: 'desktop-1',
             createdUnixMs: '1796252400000',
             updatedUnixMs: '1796252400000',
-          },
+          }),
         ],
         activeTaskId: 'wide-pty-1',
       });

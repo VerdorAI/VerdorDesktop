@@ -1,15 +1,29 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, X } from 'lucide-react';
-import type { BackgroundTaskSummary__Output } from '@shared/types/index';
-import { presentError } from '@/lib/presentError';
+import { ChevronDown, ChevronUp, History, X } from 'lucide-react';
+import {
+  inferTaskCategory,
+  inferTaskLogFormat,
+  isTaskStatusTerminal,
+  resolveTaskCapabilities,
+  type BackgroundTaskSummary__Output,
+  type TaskCapabilities__Output,
+} from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { presentError } from '@/lib/presentError';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useKeepAliveXterm } from './useKeepAliveXterm';
-import { ViewportClaimBar } from './ViewportClaimBar';
+import {
+  formatXtermNonRunningBanner,
+  ViewportClaimBar,
+} from './ViewportClaimBar';
 import { VERDOR_XTERM_THEMES } from './xtermThemes';
+
+// ==============================
+// 导出属性与命令式句柄契约
+// ==============================
 
 export interface XtermViewportHandle {
   clear: () => void;
@@ -20,17 +34,48 @@ export interface XtermViewportProps {
   task: BackgroundTaskSummary__Output;
   visible: boolean;
   canAttach: boolean;
+  /** 可选预解析的任务能力位图；省略时按 `resolveTaskCapabilities(task, sessionWritable)` 派生。 */
+  capabilities?: TaskCapabilities__Output;
+  /** 面向用户的自然来源显示名（供只读横幅呈现）。 */
+  sourceLabel?: string;
+  /** 当前会话是否允许用户发送控制引导。 */
+  sessionWritable?: boolean;
+  /** 向前加载更早日志的回调；省略时直调 `useTerminalStore.getState().loadEarlierHistory`。 */
+  onLoadEarlierLogs?: (taskId: string) => void | Promise<unknown>;
+  /** 可选显式覆写是否仍有更早日志可供向前补拉。 */
+  hasMoreBefore?: boolean;
+  /** 可选显式覆写是否正在向前加载更早日志。 */
+  loadingEarlier?: boolean;
+  /** 可选显式覆写日志是否已按单任务上限滚动截断。 */
+  logTruncated?: boolean;
   onMountHandle?: (taskId: string, handle: XtermViewportHandle | null) => void;
 }
 
+// ==============================
+// 导出保活终端视口组件
+// ==============================
+
 /** 一个任务对应一个常驻 DOM 槽位。隐藏时保留 scrollback、查找条件与流订阅。 */
-export function XtermViewport({ task, visible, canAttach, onMountHandle }: XtermViewportProps) {
+export function XtermViewport({
+  task,
+  visible,
+  canAttach,
+  capabilities: capabilitiesProp,
+  sourceLabel = '',
+  sessionWritable = true,
+  onLoadEarlierLogs,
+  hasMoreBefore: hasMoreBeforeProp,
+  loadingEarlier: loadingEarlierProp,
+  logTruncated: logTruncatedProp,
+  onMountHandle,
+}: XtermViewportProps) {
   const { t } = useAppTranslation('rightSide');
   const { taskId } = task;
   const owner = useTerminalStore((state) => state.viewportOwners[taskId] ?? task.viewportOwnerClientId);
   const unlocked = useTerminalStore((state) => Boolean(state.unlockedAgentTaskIds[taskId]));
   const paused = useTerminalStore((state) => Boolean(state.scrollPausedTaskIds[taskId]));
   const searchOpen = useTerminalStore((state) => Boolean(state.searchOpenByTaskId[taskId]));
+  const historyState = useTerminalStore((state) => state.historyByTaskId[taskId]);
   const clientId = useConnectionStore((state) => state.connection.clientId);
   const theme = useUiStore((state) => state.resolvedTheme);
   const codeFontFamily = useUiStore((state) => state.resolvedFonts.code);
@@ -44,9 +89,32 @@ export function XtermViewport({ task, visible, canAttach, onMountHandle }: Xterm
   const searchInput = useRef<HTMLInputElement>(null);
   const wasPaused = useRef(paused);
 
+  const capabilities = capabilitiesProp ?? resolveTaskCapabilities(task, sessionWritable);
+  const isReadOnly = !capabilities.canWriteInput && !capabilities.canResizeViewport;
+  const isHistorical = isTaskStatusTerminal(task.status);
+  const category = inferTaskCategory(task);
+  const logFormat = inferTaskLogFormat(task);
   const ownsViewport = Boolean(clientId && owner === clientId);
-  const agent = task.scope === 'TASK_SCOPE_SESSION';
+  const agent = category === 'TASK_CATEGORY_AGENT_PTY';
   const running = task.status === 'TASK_STATUS_RUNNING';
+  const canInput =
+    canAttach &&
+    running &&
+    capabilities.canWriteInput &&
+    ownsViewport &&
+    (!agent || unlocked);
+
+  const hasMoreBefore = hasMoreBeforeProp ?? Boolean(historyState?.hasMoreBefore);
+  const loadingEarlier = loadingEarlierProp ?? Boolean(historyState?.loadingEarlier);
+  const effectiveLogTruncated =
+    logTruncatedProp ??
+    Boolean(
+      task.logTruncated ||
+        (historyState?.loaded &&
+          historyState.earliestAvailableOffset &&
+          historyState.earliestAvailableOffset !== '0'),
+    );
+
   const terminal = useKeepAliveXterm({
     taskId,
     visible,
@@ -59,7 +127,13 @@ export function XtermViewport({ task, visible, canAttach, onMountHandle }: Xterm
     fontRevision: codeFontRevision,
     cols: task.cols,
     rows: task.rows,
-    canInput: canAttach && running && ownsViewport && (!agent || unlocked),
+    canInput,
+    canWriteInput: capabilities.canWriteInput,
+    canResizeViewport: capabilities.canResizeViewport,
+    isReadOnly,
+    taskStatus: task.status,
+    taskLogFormat: logFormat,
+    logSizeBytes: task.logSizeBytes,
     onInputError: setError,
   });
 
@@ -83,7 +157,22 @@ export function XtermViewport({ task, visible, canAttach, onMountHandle }: Xterm
     };
   }, [onMountHandle, taskId, terminal.clear, terminal.readTailLines]);
 
-  const find = (value: string, direction: 'next' | 'prev', matchCase = caseSensitive, useRegex = regex, incremental = false) => {
+  const handleLoadEarlier = () => {
+    if (loadingEarlier) return;
+    if (onLoadEarlierLogs) {
+      void onLoadEarlierLogs(taskId);
+    } else {
+      void useTerminalStore.getState().loadEarlierHistory(taskId);
+    }
+  };
+
+  const find = (
+    value: string,
+    direction: 'next' | 'prev',
+    matchCase = caseSensitive,
+    useRegex = regex,
+    incremental = false,
+  ) => {
     if (useRegex && value) {
       try {
         new RegExp(value);
@@ -93,7 +182,11 @@ export function XtermViewport({ task, visible, canAttach, onMountHandle }: Xterm
         return;
       }
     }
-    const found = terminal.search(value, direction, { caseSensitive: matchCase, regex: useRegex, incremental });
+    const found = terminal.search(value, direction, {
+      caseSensitive: matchCase,
+      regex: useRegex,
+      incremental,
+    });
     setSearchMessage(value && !found ? t('terminal.xterm.noMatches') : '');
   };
 
@@ -103,43 +196,125 @@ export function XtermViewport({ task, visible, canAttach, onMountHandle }: Xterm
     terminal.focus();
   };
 
+  const showEmptyHistoryNotice =
+    isHistorical &&
+    Boolean(historyState?.loaded) &&
+    (historyState?.chunks.length ?? 0) === 0 &&
+    !terminal.hasOutput();
+
   return (
-    <div data-terminal-task={taskId} className="relative h-full min-h-0 flex-col"
-      style={{ display: visible ? 'flex' : 'none', background: VERDOR_XTERM_THEMES[theme].background }}
+    <div
+      data-terminal-task={taskId}
+      data-readonly={isReadOnly ? 'true' : 'false'}
+      className="relative h-full min-h-0 flex-col"
+      style={{
+        display: visible ? 'flex' : 'none',
+        background: VERDOR_XTERM_THEMES[theme].background,
+      }}
       onKeyDown={(event) => {
-        if (!searchOpen || event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (!searchOpen || event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) {
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         closeSearch();
-      }}>
-      {canAttach && running && (
-        <ViewportClaimBar taskId={taskId} ownsViewport={ownsViewport} agent={agent} unlocked={unlocked}
-          dimensions={terminal.dimensions} />
-      )}
-      {!running && (
-        <p className="shrink-0 border-b border-border bg-muted px-2 py-1 text-xs text-muted-foreground">
-          {t('terminal.xterm.exitStatus', {
-            status:
-              task.status === 'TASK_STATUS_FAILED'
-                ? t('terminal.xterm.taskFailed')
-                : t('terminal.xterm.processExited'),
-            code: task.exitCode,
-          })}
-        </p>
-      )}
-      {error && (
-        <div role="alert" className="flex items-center gap-2 bg-muted px-2 text-xs text-destructive">
-          <span className="min-w-0 flex-1">{presentError(error).message}</span>
-          <Button variant="ghost" size="icon-sm" aria-label={t('terminal.xterm.dismissInputError')} onClick={() => setError('')}><X /></Button>
+      }}
+    >
+      {(isReadOnly || (canAttach && running)) ? (
+        <ViewportClaimBar
+          taskId={taskId}
+          ownsViewport={ownsViewport}
+          agent={agent}
+          unlocked={unlocked}
+          dimensions={terminal.dimensions}
+          capabilities={capabilities}
+          sourceLabel={sourceLabel}
+          isHistorical={isHistorical}
+          statusReason={task.statusReason}
+          logTruncated={effectiveLogTruncated}
+        />
+      ) : null}
+
+      {hasMoreBefore ? (
+        <div
+          data-slot="terminal-load-earlier"
+          className="flex shrink-0 items-center justify-center border-b border-border/70 bg-muted/35 px-2.5 py-0.5 select-none"
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={loadingEarlier}
+            onClick={handleLoadEarlier}
+            className="h-6 gap-1.5 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            <History className="size-3" strokeWidth={1.75} aria-hidden="true" />
+            <span>
+              {loadingEarlier
+                ? t('terminal.tab.loadingEarlierLogs')
+                : t('terminal.tab.loadEarlierLogs')}
+            </span>
+          </Button>
         </div>
-      )}
+      ) : effectiveLogTruncated ? (
+        <p
+          data-slot="terminal-log-truncated"
+          className="shrink-0 border-b border-border/70 bg-muted/35 px-2.5 py-1 text-[11px] text-muted-foreground select-none"
+        >
+          {t('terminal.tab.logTruncatedNotice')}
+        </p>
+      ) : null}
+
+      {!running ? (
+        <p
+          data-slot="terminal-status-banner"
+          className="shrink-0 border-b border-border bg-muted px-2.5 py-1 text-xs text-muted-foreground select-none"
+        >
+          {formatXtermNonRunningBanner(task, t)}
+        </p>
+      ) : null}
+
+      {error ? (
+        <div role="alert" className="flex items-center gap-2 bg-muted px-2 text-xs text-destructive select-none">
+          <span className="min-w-0 flex-1 select-text">{presentError(error).message}</span>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('terminal.xterm.dismissInputError')}
+            onClick={() => setError('')}
+          >
+            <X />
+          </Button>
+        </div>
+      ) : null}
+
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div ref={terminal.host} className="min-h-0 flex-1 overflow-hidden p-1.5" />
-        {searchOpen && (
-          <div role="search" aria-label={t('terminal.xterm.searchRegionAria')}
-            className="absolute right-1 top-1 z-10 flex max-w-[calc(100%_-_0.5rem)] flex-wrap items-center gap-0.5 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-sm">
-            <input ref={searchInput} data-terminal-search aria-label={t('terminal.xterm.searchInputAria')} placeholder={t('terminal.xterm.searchPlaceholder')}
-              value={query} className="h-7 w-24 min-w-12 flex-1 rounded-md bg-muted px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-primary"
+        <div ref={terminal.host} className="min-h-0 flex-1 overflow-hidden p-1.5 select-text" />
+        {showEmptyHistoryNotice ? (
+          <div
+            data-slot="terminal-empty-history"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center px-4 text-center text-xs text-muted-foreground select-none"
+          >
+            <span className="rounded-md border border-border/70 bg-card/85 px-3 py-1.5">
+              {task.statusReason === 'log_evicted'
+                ? t('terminal.tab.logEvictedNotice')
+                : t('terminal.tab.noHistoryLogs')}
+            </span>
+          </div>
+        ) : null}
+        {searchOpen ? (
+          <div
+            role="search"
+            aria-label={t('terminal.xterm.searchRegionAria')}
+            className="absolute right-1 top-1 z-[2] flex max-w-[calc(100%_-_0.5rem)] flex-wrap items-center gap-0.5 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-sm select-none"
+          >
+            <input
+              ref={searchInput}
+              data-terminal-search
+              aria-label={t('terminal.xterm.searchInputAria')}
+              placeholder={t('terminal.xterm.searchPlaceholder')}
+              value={query}
+              className="h-7 w-24 min-w-12 flex-1 rounded-md bg-muted px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-primary"
               onChange={(event) => {
                 setQuery(event.target.value);
                 find(event.target.value, 'next', caseSensitive, regex, true);
@@ -148,23 +323,68 @@ export function XtermViewport({ task, visible, canAttach, onMountHandle }: Xterm
                 if (event.key !== 'Enter') return;
                 event.preventDefault();
                 find(query, event.shiftKey ? 'prev' : 'next');
-              }} />
-            {searchMessage && <span role="status" className="px-1 text-[11px] text-muted-foreground">{searchMessage}</span>}
-            <Button size="icon-sm" variant={caseSensitive ? 'secondary' : 'ghost'} aria-label={t('terminal.xterm.caseSensitive')} title={t('terminal.xterm.caseSensitive')}
-              aria-pressed={caseSensitive} onClick={() => {
+              }}
+            />
+            {searchMessage ? (
+              <span role="status" className="px-1 text-[11px] text-muted-foreground">
+                {searchMessage}
+              </span>
+            ) : null}
+            <Button
+              size="icon-sm"
+              variant={caseSensitive ? 'secondary' : 'ghost'}
+              aria-label={t('terminal.xterm.caseSensitive')}
+              title={t('terminal.xterm.caseSensitive')}
+              aria-pressed={caseSensitive}
+              onClick={() => {
                 setCaseSensitive(!caseSensitive);
                 find(query, 'next', !caseSensitive, regex, true);
-              }}>Aa</Button>
-            <Button size="icon-sm" variant={regex ? 'secondary' : 'ghost'} aria-label={t('terminal.xterm.regex')} title={t('terminal.xterm.regex')}
-              aria-pressed={regex} onClick={() => {
+              }}
+            >
+              Aa
+            </Button>
+            <Button
+              size="icon-sm"
+              variant={regex ? 'secondary' : 'ghost'}
+              aria-label={t('terminal.xterm.regex')}
+              title={t('terminal.xterm.regex')}
+              aria-pressed={regex}
+              onClick={() => {
                 setRegex(!regex);
                 find(query, 'next', caseSensitive, !regex, true);
-              }}>.*</Button>
-            <Button size="icon-sm" variant="ghost" aria-label={t('terminal.xterm.prevMatch')} title={t('terminal.xterm.prevMatch')} onClick={() => find(query, 'prev')}><ChevronUp /></Button>
-            <Button size="icon-sm" variant="ghost" aria-label={t('terminal.xterm.nextMatch')} title={t('terminal.xterm.nextMatch')} onClick={() => find(query, 'next')}><ChevronDown /></Button>
-            <Button size="icon-sm" variant="ghost" aria-label={t('terminal.xterm.closeSearch')} title={t('terminal.xterm.closeSearch')} onClick={closeSearch}><X /></Button>
+              }}
+            >
+              .*
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t('terminal.xterm.prevMatch')}
+              title={t('terminal.xterm.prevMatch')}
+              onClick={() => find(query, 'prev')}
+            >
+              <ChevronUp />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t('terminal.xterm.nextMatch')}
+              title={t('terminal.xterm.nextMatch')}
+              onClick={() => find(query, 'next')}
+            >
+              <ChevronDown />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t('terminal.xterm.closeSearch')}
+              title={t('terminal.xterm.closeSearch')}
+              onClick={closeSearch}
+            >
+              <X />
+            </Button>
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );

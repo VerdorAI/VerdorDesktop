@@ -5,10 +5,18 @@
  * 对应设计见 `design/0011`、`design/0019`、`design/0022`、`design/0038` 与 `incidents/0011`。
  */
 
-import type {
-  BackgroundTaskSummary__Output,
-  GetGitStatusResponse__Output,
-  SessionSummary__Output,
+import {
+  inferTaskCategory,
+  inferTaskLogFormat,
+  isTaskStatusActive,
+  isTaskStatusTerminal,
+  resolveTaskCapabilities,
+  type BackgroundTaskSummary__Output,
+  type GetGitStatusResponse__Output,
+  type SessionSummary__Output,
+  type TaskCapabilities__Output,
+  type TaskCategory__Output,
+  type TaskLogFormat__Output,
 } from '@shared/types/index';
 import type { PluginBoardStatusItemDto } from '@shared/types/plugin';
 import type {
@@ -16,6 +24,7 @@ import type {
   SessionViewState,
   ToolCallTimelineItem,
 } from '@/entities/timeline/types';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { extractProjectName } from '@/lib/format';
 
 export interface LiveDeliverableItem {
@@ -27,6 +36,15 @@ export interface LiveDeliverableItem {
   readonly createdAtLabel: string;
 }
 
+/** 实况看板「终端」分组单条记录的归一化状态（对齐 `design/0081`）。 */
+export type LiveTerminalOutcome =
+  | 'running'
+  | 'scheduled'
+  | 'done'
+  | 'cancelled'
+  | 'failed'
+  | 'unknown';
+
 export interface LiveTerminalItem {
   readonly taskId: string;
   readonly scope: 'agent' | 'user';
@@ -36,10 +54,32 @@ export interface LiveTerminalItem {
   readonly createdUnixMs?: number;
   readonly running: boolean;
   readonly projectName?: string;
-  readonly outcome?: 'done' | 'failed' | 'cancelled';
+  readonly outcome?: LiveTerminalOutcome;
   readonly exitCode?: number;
   readonly previewPort?: string;
   readonly previewUrl?: string;
+  /** 后台任务规范分类（`USER_PTY` / `AGENT_PTY` / `ACP_HOSTED_TERMINAL` / `EXTERNAL_ASYNC_COMMAND` / `SCHEDULE_OR_TIMER`）。 */
+  readonly category?: TaskCategory__Output;
+  /** 后台任务日志展现格式（字节流或结构化时间线）。 */
+  readonly logFormat?: TaskLogFormat__Output;
+  /** 经会话可写门控后的有效交互能力矩阵。 */
+  readonly capabilities?: TaskCapabilities__Output;
+  /** 是否为强只读记录（不可写输入且不可调整视口尺寸）。 */
+  readonly readOnly?: boolean;
+  /** 当前是否允许直接点击停止按钮终止（`capabilities.canStopDirectly && active`）。 */
+  readonly canStopDirectly?: boolean;
+  /** 是否处于活动态（`RUNNING` 或 `SCHEDULED`）。 */
+  readonly active?: boolean;
+  /** 面向用户的自然来源显示名（`USER_PTY` 为空串；严禁裸露协议缩写）。 */
+  readonly sourceLabel?: string;
+  /** 定时与调度任务的可读规则摘要（来自 `scheduleMeta.expression`）。 */
+  readonly scheduleSummary?: string;
+  /** 可选状态原因码（如 `daemon_restarted` / `harness_closed` / `paused`）。 */
+  readonly statusReason?: string;
+  /** 是否具备有效退出码语义（未知态与无退出码定时计划为 `false`）。 */
+  readonly hasExitCode?: boolean;
+  /** 是否为后台监听类外部异步任务（`kind === 'monitor'`）。 */
+  readonly isMonitor?: boolean;
 }
 
 export interface LiveSubAgentItem {
@@ -125,6 +165,14 @@ export interface LiveOverviewInput {
   /** 当前活跃父会话派生的真实 `SubSession` 列表（优先于平铺 `sessions` 推导）。 */
   readonly subSessions?: readonly SessionSummary__Output[];
   readonly tasks?: readonly BackgroundTaskSummary__Output[];
+  /** 当前会话独立分桶的后台任务、外部异步命令与定时/自动化投影列表（按 `taskId` 与 `tasks` 去重合并）。 */
+  readonly sessionTasks?: readonly BackgroundTaskSummary__Output[];
+  /** 当前会话 ID（当 `view.session` 尚未水合时的回退标识）。 */
+  readonly sessionId?: string;
+  /** 当前会话是否允许向助手投递停止/取消引导指令（非归档 && 非 `AI_MANAGED` && 非 `reconcile_required`）。 */
+  readonly sessionWritable?: boolean;
+  /** 当前会话关联助手的可读展示名（供 `sourceEngine === 'acp'` 时自然署名）。 */
+  readonly sessionProviderLabel?: string;
   readonly pendingApprovalBySession?: Readonly<Record<string, number>>;
   readonly boardStatusItems?: readonly LiveBoardStatusItem[];
   readonly detectedLocalUrls?: Readonly<Record<string, string>>;
@@ -200,6 +248,127 @@ function artifactPaths(item: ToolCallTimelineItem, name: string): string[] {
 function dateLabel(timestamp: number): string {
   const date = new Date(timestamp);
   return timestamp > 0 && Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : '';
+}
+
+function tRightSide(key: string, options?: Record<string, unknown>): string {
+  return String(
+    rendererI18n.t(key, {
+      ns: 'rightSide',
+      lng: getActiveRendererLocale(),
+      ...(options ?? {}),
+    }),
+  );
+}
+
+const KNOWN_SOURCE_ENGINE_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  antigravity: 'Antigravity',
+  'claude-code': 'Claude Code',
+  claude_code: 'Claude Code',
+  claude: 'Claude Code',
+  codex: 'Codex',
+  pi: 'Pi',
+  bamboo: 'Bamboo',
+  gemini: 'Gemini',
+  'gemini-cli': 'Gemini CLI',
+  gemini_cli: 'Gemini CLI',
+  cursor: 'Cursor',
+  copilot: 'GitHub Copilot',
+  kiro: 'Kiro CLI',
+  junie: 'JetBrains Junie',
+  devin: 'Devin CLI',
+});
+
+function isRawAcpEngineTag(value: string): boolean {
+  const normalized = value.trim().toLowerCase().replace(/^harness_kind_/, '');
+  return (
+    normalized === 'acp' ||
+    normalized === 'acp_hosted_terminal' ||
+    normalized === 'acp-hosted-terminal' ||
+    normalized === 'acp_terminal'
+  );
+}
+
+function sanitizeProviderDisplayLabel(label?: string): string {
+  const trimmed = (label ?? '').trim();
+  if (!trimmed || isRawAcpEngineTag(trimmed)) return '';
+  return trimmed;
+}
+
+function formatReadableEngineName(raw: string): string {
+  const trimmed = raw.trim().replace(/^custom:/i, '');
+  if (!trimmed || isRawAcpEngineTag(trimmed)) return '';
+  const lower = trimmed.toLowerCase();
+  if (KNOWN_SOURCE_ENGINE_LABELS[lower]) {
+    return KNOWN_SOURCE_ENGINE_LABELS[lower];
+  }
+  return trimmed
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((part) => (part.length > 0 ? part[0].toUpperCase() + part.slice(1) : ''))
+    .join(' ');
+}
+
+function resolveTerminalSourceLabel(
+  task: BackgroundTaskSummary__Output,
+  category: TaskCategory__Output,
+  sessionProviderLabel?: string,
+): string {
+  if (category === 'TASK_CATEGORY_USER_PTY') {
+    return '';
+  }
+  const rawEngine = (task.sourceEngine || '').trim();
+  const normalizedEngine = rawEngine.toLowerCase();
+  const isAutomation =
+    normalizedEngine === 'automation' ||
+    Boolean(task.scheduleMeta?.automationId?.trim()) ||
+    task.kind === 'automation';
+  if (isAutomation) {
+    return tRightSide('board.terminals.automationLabel');
+  }
+  if (normalizedEngine && !isRawAcpEngineTag(normalizedEngine)) {
+    const known = KNOWN_SOURCE_ENGINE_LABELS[normalizedEngine];
+    if (known) return known;
+    const formatted = formatReadableEngineName(rawEngine);
+    if (formatted) return formatted;
+  }
+  const safeSessionLabel = sanitizeProviderDisplayLabel(sessionProviderLabel);
+  if (safeSessionLabel) {
+    return safeSessionLabel;
+  }
+  return tRightSide('board.terminals.agentFallback');
+}
+
+function parseTaskTimestamp(raw: string | number | undefined): bigint {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? BigInt(Math.floor(raw)) : 0n;
+  }
+  const text = (raw ?? '').trim();
+  if (!text) return 0n;
+  try {
+    return BigInt(text);
+  } catch {
+    const num = Number(text);
+    return Number.isFinite(num) && num > 0 ? BigInt(Math.floor(num)) : 0n;
+  }
+}
+
+function resolveTerminalOutcome(task: BackgroundTaskSummary__Output): LiveTerminalOutcome {
+  switch (task.status) {
+    case 'TASK_STATUS_RUNNING':
+      return 'running';
+    case 'TASK_STATUS_SCHEDULED':
+      return 'scheduled';
+    case 'TASK_STATUS_EXITED':
+      return task.exitCode !== 0 ? 'failed' : 'done';
+    case 'TASK_STATUS_KILLED':
+    case 'TASK_STATUS_CANCELLED':
+      return 'cancelled';
+    case 'TASK_STATUS_FAILED':
+      return 'failed';
+    case 'TASK_STATUS_UNKNOWN':
+    default:
+      return 'unknown';
+  }
 }
 
 /** 汇总当前会话与工作区的看板数据。调用方负责提供一致的时钟与 store 快照。 */
@@ -530,31 +699,103 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     }
   }
 
-  const terminals = (input.tasks ?? []).flatMap((task): LiveTerminalItem[] => {
-    const running = task.status === 'TASK_STATUS_RUNNING';
-    if (!running && task.status !== 'TASK_STATUS_EXITED' && task.status !== 'TASK_STATUS_KILLED' && task.status !== 'TASK_STATUS_FAILED') return [];
-    if (task.scope !== 'TASK_SCOPE_WORKSPACE' && task.scope !== 'TASK_SCOPE_SESSION') return [];
+  const effectiveSessionId = (activeSessionId || input.sessionId || '').trim();
+  const targetWorkspaceRoot = input.taskWorkspaceRoot ?? workspaceRoot;
+  const sessionWritable = input.sessionWritable ?? true;
+  const mergedTasksById = new Map<string, BackgroundTaskSummary__Output>();
+
+  const upsertVisibleTask = (candidate: BackgroundTaskSummary__Output, preferOnTie: boolean) => {
+    if (!candidate.taskId) return;
+    if (!isTaskStatusActive(candidate.status) && !isTaskStatusTerminal(candidate.status)) return;
+    const existing = mergedTasksById.get(candidate.taskId);
+    if (!existing) {
+      mergedTasksById.set(candidate.taskId, candidate);
+      return;
+    }
+    const prevTs = parseTaskTimestamp(existing.updatedUnixMs);
+    const nextTs = parseTaskTimestamp(candidate.updatedUnixMs);
+    if (nextTs > prevTs || (preferOnTie && nextTs === prevTs)) {
+      mergedTasksById.set(candidate.taskId, candidate);
+    }
+  };
+
+  for (const task of input.tasks ?? []) {
+    if (task.scope !== 'TASK_SCOPE_WORKSPACE' && task.scope !== 'TASK_SCOPE_SESSION') continue;
+    if (task.scope === 'TASK_SCOPE_WORKSPACE') {
+      if (task.workspaceRoot !== targetWorkspaceRoot) continue;
+    } else if (!effectiveSessionId || task.sessionId !== effectiveSessionId) {
+      continue;
+    }
+    upsertVisibleTask(task, false);
+  }
+
+  for (const task of input.sessionTasks ?? []) {
+    if (task.scope === 'TASK_SCOPE_WORKSPACE') {
+      if (task.workspaceRoot !== targetWorkspaceRoot) continue;
+    } else if (effectiveSessionId && task.sessionId && task.sessionId !== effectiveSessionId) {
+      continue;
+    }
+    upsertVisibleTask(task, true);
+  }
+
+  const terminals = Array.from(mergedTasksById.values()).map((task): LiveTerminalItem => {
     const user = task.scope === 'TASK_SCOPE_WORKSPACE';
-    if (user ? task.workspaceRoot !== (input.taskWorkspaceRoot ?? workspaceRoot) : !activeSessionId || task.sessionId !== activeSessionId) return [];
-    const detected = input.detectedLocalUrls?.[task.taskId];
-    const previewPort = running ? extractPreviewPortFromCommand(detected || task.command) : undefined;
+    const category = inferTaskCategory(task);
+    const logFormat = inferTaskLogFormat(task);
+    const capabilities = resolveTaskCapabilities(task, sessionWritable);
+    const active = isTaskStatusActive(task.status);
+    const isRunning = task.status === 'TASK_STATUS_RUNNING';
+    const isScheduled = task.status === 'TASK_STATUS_SCHEDULED';
+    const outcome = resolveTerminalOutcome(task);
+    const readOnly = !capabilities.canWriteInput && !capabilities.canResizeViewport;
+    const canStopDirectly = Boolean(capabilities.canStopDirectly && active);
+    const isMonitor = (task.kind || '').trim().toLowerCase() === 'monitor';
+    const hasExitCode = Boolean(
+      task.hasExitCode ||
+        (category !== 'TASK_CATEGORY_SCHEDULE_OR_TIMER' &&
+          (task.status === 'TASK_STATUS_EXITED' || task.status === 'TASK_STATUS_FAILED')),
+    );
+    const detected =
+      (task.detectedLocalUrl || '').trim() || input.detectedLocalUrls?.[task.taskId] || '';
+    const previewPort = isRunning ? extractPreviewPortFromCommand(detected || task.command) : undefined;
+    const previewUrl =
+      isRunning && previewPort ? detected || `http://localhost:${previewPort}` : undefined;
     const created = Number(task.createdUnixMs);
-    const end = running ? now : Number(task.updatedUnixMs);
-    return [{
+    const finished = Number(task.finishedUnixMs);
+    const updated = Number(task.updatedUnixMs);
+    const end = isRunning ? now : finished > 0 ? finished : updated;
+    const scheduleSummary = (task.scheduleMeta?.expression || '').trim() || undefined;
+    const statusReason = (task.statusReason || '').trim() || undefined;
+    return {
       taskId: task.taskId,
       scope: user ? 'user' : 'agent',
-      title: task.title || task.command || 'Shell',
+      title:
+        task.title ||
+        task.command ||
+        task.scheduleMeta?.promptSummary ||
+        scheduleSummary ||
+        'Shell',
       command: task.command,
       projectName: extractProjectName(task.workspaceRoot || workspaceRoot),
-      uptimeLabel: created > 0 ? durationLabel(end - created) : '',
-      createdUnixMs: created || undefined,
-      running,
-      outcome: running ? undefined : task.status === 'TASK_STATUS_KILLED' ? 'cancelled'
-        : task.status === 'TASK_STATUS_FAILED' || task.exitCode !== 0 ? 'failed' : 'done',
-      exitCode: task.status === 'TASK_STATUS_EXITED' ? task.exitCode : undefined,
+      uptimeLabel: !isScheduled && created > 0 ? durationLabel(end - created) : '',
+      createdUnixMs: created > 0 ? created : undefined,
+      running: active,
+      active,
+      outcome,
+      exitCode: hasExitCode ? task.exitCode : undefined,
+      hasExitCode,
       previewPort,
-      previewUrl: previewPort ? detected || `http://localhost:${previewPort}` : undefined,
-    }];
+      previewUrl,
+      category,
+      logFormat,
+      capabilities,
+      readOnly,
+      canStopDirectly,
+      sourceLabel: resolveTerminalSourceLabel(task, category, input.sessionProviderLabel),
+      scheduleSummary,
+      statusReason,
+      isMonitor,
+    };
   });
 
   const dirtyCount = new Set(gitStatus?.changes.map((change) => change.path)).size;

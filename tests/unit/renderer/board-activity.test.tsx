@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { normalizeBackgroundTaskSummary } from '@shared/types/index';
 import { selectLiveOverviewSnapshot, type LiveBoardStatusItem } from '@/entities/live-overview';
 import { createEmptySessionViewState } from '@/entities/timeline/types';
 import { AgentsCard } from '@/features/right-side/board/AgentsCard';
@@ -40,11 +41,11 @@ describe('看板活动分组', () => {
   });
 
   it('保留同工作区历史终端，冻结耗时并移除旧端口', () => {
-    const task = {
+    const task = normalizeBackgroundTaskSummary({
       taskId: 'dev', title: '启动预览', command: 'vite --port 5173', scope: 'TASK_SCOPE_WORKSPACE',
       status: 'TASK_STATUS_RUNNING', workspaceRoot: '/repo', sessionId: '', kind: '', cols: 80, rows: 24,
       createdUnixMs: '1000', updatedUnixMs: '4000', exitCode: 0, viewportOwnerClientId: '',
-    } as const;
+    });
     const { terminals } = selectLiveOverviewSnapshot({ ...input, tasks: [task,
       { ...task, taskId: 'old', title: '旧任务', status: 'TASK_STATUS_EXITED' },
       { ...task, taskId: 'other', workspaceRoot: '/elsewhere' },
