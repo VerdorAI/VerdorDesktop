@@ -335,6 +335,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
         turnSettled: {
           status: 'TURN_STATUS_COMPLETED',
           errorMessage: '',
+          errorReason: '',
+          errorMetadata: {},
           undoCount: 2,
           turnUsage: null,
           contextWindow: null,
@@ -590,6 +592,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           level: 'info',
           code: 'mode_changed',
           message: 'mode switched to accept-edits',
+          params: {},
         },
       }),
     );
@@ -609,6 +612,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           level: 'info',
           code: 'permission_mode_switched',
           message: '已切换为全自动模式，后续常规工具调用将自动放行',
+          params: {},
         },
       }),
     );
@@ -628,6 +632,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           level: 'info',
           code: 'subsession_completed',
           message: '派生任务已完成',
+          params: {},
         },
       }),
     );
@@ -679,6 +684,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           level: 'info',
           code: 'permission_mode_pending',
           message: '已预约切换为全自动模式，将在当前工具执行完成后重启会话并自动继续',
+          params: {},
         },
       }),
     ]);
@@ -767,6 +773,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnSettled: {
             status: 'TURN_STATUS_COMPLETED',
             errorMessage: '',
+            errorReason: '',
+            errorMetadata: {},
             undoCount: 0,
             turnUsage: null,
             contextWindow: null,

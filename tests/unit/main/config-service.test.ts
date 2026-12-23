@@ -116,6 +116,7 @@ describe('ConfigRpcService Write-Only 配置与归一化', () => {
       modelId: 'gpt-4o-mini',
       thinkingLevel: '',
       features: {},
+      outputLocale: '',
     });
   });
 

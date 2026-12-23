@@ -3,7 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import {
-  consumeDraft, readDraft, sessionDraftKey, updateDraft, useComposerDraft, welcomeDraftKey,
+  consumeDraft,
+  readDraft,
+  releaseDraftFilesPreviewUrls,
+  restoreDraftIfEmpty,
+  sessionDraftKey,
+  updateDraft,
+  useComposerDraft,
+  welcomeDraftKey,
 } from '@/features/composer/composerDraft';
 import { useComposerSubmit } from '@/features/composer/useComposerSubmit';
 import { useSessionStore } from '@/stores/session.store';
@@ -42,6 +49,9 @@ function composer(key: string, id: string | null, current = () => true) {
       isDraftCurrent: () => current() && readDraft(key) === snapshot,
       setDraftWithSync: (markup) => updateDraft(key, { markup }),
       onClearExternalFiles: () => consumeDraft(key, snapshot),
+      onOptimisticConsumeDraft: () => consumeDraft(key, snapshot, { keepPreviewUrls: true }),
+      onFinalizeSubmittedDraft: (files) => releaseDraftFilesPreviewUrls(key, files),
+      onRestoreSubmittedDraft: (backup) => restoreDraftIfEmpty(key, backup),
       closePopovers: vi.fn(), onSubmitDraft: firstTurn,
     }).handleSubmit;
     return <span>{snapshot.markup}:{snapshot.files.map((file) => file.name).join(',')}</span>;
@@ -111,21 +121,39 @@ describe('0073 / 0084 · 窗口内未发送草稿隔离与欢迎态整体保留'
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('发送失败保留图文；迟到的成功回执只释放已发送的附件', async () => {
+  it('异步乐观发送失败无损恢复图文；迟到的成功回执只释放已发送附件且不覆写新输入', async () => {
     const revoke = vi.spyOn(URL, 'revokeObjectURL');
     const old = image(1);
     updateDraft(a, { markup: 'old', files: [old] });
     updateDraft(b, { files: [image(2)] });
-    const snapshot = readDraft(a);
     send.mockRejectedValueOnce(new Error('offline'));
-    expect(await composer(a, 'a').submit()).toBe('failed');
-    expect(readDraft(a)).toBe(snapshot);
-    expect(revoke).not.toHaveBeenCalled();
-    send.mockImplementationOnce(async () => updateDraft(a, { markup: 'new', files: [old, image(3)] }));
     expect(await composer(a, 'a').submit()).toBe('sent');
+    // 0ms 乐观消费草稿，但预览 URL 延后保留直至后台结果落定
+    expect(readDraft(a)).toEqual({ markup: '', files: [] });
+    expect(revoke).not.toHaveBeenCalled();
+    // 后台异步失败且对账确认未落库：自动无损恢复原图文，预览 URL 依然完好
+    await vi.waitFor(() => {
+      expect(readDraft(a).markup).toBe('old');
+      expect(readDraft(a).files).toEqual([old]);
+    });
+    expect(revoke).not.toHaveBeenCalled();
+
+    let resolveSecond!: (ack: unknown) => void;
+    send.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSecond = resolve;
+        }),
+    );
+    expect(await composer(a, 'a').submit()).toBe('sent');
+    // 后台发送期间用户在清空后的输入框写入新图文，迟到的成功回执绝不覆写，且只释放旧附件 blob:1
+    updateDraft(a, { markup: 'new', files: [image(3)] });
+    resolveSecond({ status: 'COMMAND_ACK_STATUS_ACCEPTED', disposition: 'DELIVERY_DISPOSITION_STARTED' });
+    await vi.waitFor(() => {
+      expect(revoke.mock.calls).toEqual([['blob:1']]);
+    });
     expect(composer(a, 'a').html).toContain('new:3.png');
     expect(composer(b, 'b').html).toContain('2.png');
-    expect(revoke.mock.calls).toEqual([['blob:1']]);
   });
 
   it('/clear-draft 仅删除当前草稿，重复清理不重复释放', async () => {

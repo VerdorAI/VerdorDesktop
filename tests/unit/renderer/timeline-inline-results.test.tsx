@@ -62,7 +62,7 @@ function approval(seq: string, key: string) {
 
 function notice(seq: string, key: string, level = 'info') {
   return makeFrame({ seq, event: 'systemNotice', systemNotice: {
-    level, code: 'subsession_completed', message: `SubSession 同名 (sess_${key}) completed: 详情\n结果`,
+    level, code: 'subsession_completed', message: `SubSession 同名 (sess_${key}) completed: 详情\n结果`, params: {},
   } });
 }
 
@@ -202,7 +202,7 @@ describe('时间线原位结果', () => {
     const title = JSON.stringify('分析 "引号" \\ (sess_a) completed: 🐾\n换行');
     const message = `SubSession ${title} (sess_b) completed${suffix}`;
     const frame = makeFrame({ seq: '11', event: 'systemNotice', systemNotice: {
-      level: 'info', code: 'subsession_completed', message,
+      level: 'info', code: 'subsession_completed', message, params: {},
     } });
     for (const view of [
       applySessionFrame(hydrateSessionSnapshot(snapshot()), frame),
@@ -216,7 +216,7 @@ describe('时间线原位结果', () => {
   it('0067：失败通知即使标题带伪完成状态也不隐藏', () => {
     const message = 'SubSession "任务 (sess_a) completed: 结果" (sess_b) failed: 超时';
     const frame = makeFrame({ seq: '11', event: 'systemNotice', systemNotice: {
-      level: 'error', code: 'subsession_failed', message,
+      level: 'error', code: 'subsession_failed', message, params: {},
     } });
     const view = hydrateSessionSnapshot({ ...snapshot(), recentEvents: [frame] });
     expect(view.items.at(-1)).toMatchObject({ kind: 'system', isError: true, text: `[error] ${message}` });

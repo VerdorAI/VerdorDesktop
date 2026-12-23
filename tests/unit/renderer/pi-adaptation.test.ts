@@ -300,48 +300,6 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
     ]);
     expect(restored[0]?.currentValue).toBe(model.currentValue);
     expect(restored[0]?.choices).toHaveLength(2);
-    const visitTree = (
-      node: React.ReactNode,
-      inspect: (props: Record<string, unknown>) => void,
-    ) => {
-      React.Children.forEach(node, (child) => {
-        if (!React.isValidElement<Record<string, unknown>>(child)) return;
-        inspect(child.props);
-        visitTree(child.props.children as React.ReactNode, inspect);
-      });
-    };
-
-    let effortLabels: string[] = [];
-    let step = 0;
-    function PiProbe() {
-      const tree = ModelConfigPopover({
-        mode: 'chat',
-        sessionId: 'sess-pi-1',
-        provider: piProvider,
-        configOptions: restored,
-        defaultOpen: true,
-      });
-      let triggerOnClick: (() => void) | undefined;
-      const foundLabels: string[] = [];
-      visitTree(tree as React.ReactNode, (props) => {
-        if (props['data-slot'] === 'effort-cycle-trigger') {
-          triggerOnClick = props.onClick as (() => void) | undefined;
-        }
-        if (props['data-slot'] === 'effort-choice-btn' && typeof props.children === 'string') {
-          foundLabels.push(props.children);
-        }
-      });
-      if (step === 0 && triggerOnClick) {
-        triggerOnClick();
-      } else if (step === 1) {
-        effortLabels = foundLabels;
-      }
-      step += 1;
-      return null;
-    }
-    renderToStaticMarkup(React.createElement(PiProbe));
-    expect(effortLabels).toEqual(expect.arrayContaining(['Minimal', 'XHigh', 'Max']));
-
     const html = renderToStaticMarkup(
       React.createElement(ModelConfigPopover, {
         mode: 'chat',
@@ -352,7 +310,12 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
       }),
     );
 
-    expect(html).toContain('data-slot="effort-cycle-trigger"');
+    expect(html).not.toContain('data-slot="effort-cycle-trigger"');
+    expect(html).toContain('data-slot="effort-choices-panel"');
+    expect(html).toContain('data-slot="effort-choice-btn"');
+    expect(html).toContain('Minimal');
+    expect(html).toContain('XHigh');
+    expect(html).toContain('Max');
     expect(html).toContain('Other Model');
     expect(html).not.toContain('data-slot="model-config-section-custom-selects"');
     expect(html).not.toContain('引导队列');

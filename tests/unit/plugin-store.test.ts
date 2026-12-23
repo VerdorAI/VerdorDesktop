@@ -310,6 +310,7 @@ describe('usePluginStore Notice & NOT_MODIFIED cache lifecycle', () => {
         approveExecution: true,
       });
       expect(installRes.plugin.pluginId).toBe('codex-helper');
+      await Promise.resolve();
       expect(usePluginStore.getState().plugins.map((p) => p.pluginId)).toEqual(['codex-helper']);
 
       const updateRes = await usePluginStore.getState().updateImportedPlugin({
@@ -317,12 +318,14 @@ describe('usePluginStore Notice & NOT_MODIFIED cache lifecycle', () => {
         approveExecution: true,
       });
       expect(updateRes.updated).toBe(true);
+      await Promise.resolve();
       expect(usePluginStore.getState().plugins[0]?.version).toBe('1.3.0');
 
       const uninstallRes = await usePluginStore.getState().uninstallPlugin({
         pluginId: 'codex-helper',
       });
       expect(uninstallRes.removed).toBe(true);
+      await Promise.resolve();
       expect(usePluginStore.getState().plugins).toEqual([]);
     } finally {
       resetVerdorClientForTests();

@@ -80,6 +80,7 @@ describe('BUG 0162: Electron IPC ErrorInfo round-trip, actionable archive copy &
     expect(presentError(caught)).toEqual({
       message: '保存工作区快照失败：「switchboard」中存在无法备份的嵌套 Git 仓库（reports/.miaoda-app_17hz9dyp0ub/），请移出或忽略后重试',
       detail: 'gRPC FAILED_PRECONDITION · ARCHIVE_SNAPSHOT_NESTED_REPO',
+      reason: 'ARCHIVE_SNAPSHOT_NESTED_REPO',
     });
   });
 

@@ -118,6 +118,7 @@ function makeSummary(
     defaultProvider: overrides.defaultProvider ?? '',
     defaultModel: overrides.defaultModel ?? '',
     defaultThinkingLevel: overrides.defaultThinkingLevel ?? 'medium',
+    locale: overrides.locale ?? '',
     directListenAddr: '',
     directEnabled: false,
     directCertSha256: '',
@@ -135,6 +136,7 @@ function makeSummary(
       providerId: '',
       modelId: '',
       thinkingLevel: 'off',
+      outputLocale: '',
       features: {
         auto_title: true,
         auto_tag: false,
@@ -734,6 +736,7 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
           providerId: configured ? 'openai' : '',
           modelId: configured ? 'gpt-4o-mini' : '',
           thinkingLevel: '',
+          outputLocale: '',
           features: { session_recap: true },
         },
       });
@@ -797,6 +800,7 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
         providerId: 'openai',
         modelId: 'gpt-4o-mini',
         thinkingLevel: '',
+        outputLocale: '',
         features: { auto_title: true, auto_tag: true },
       },
     });
@@ -832,6 +836,7 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
         providerId: '',
         modelId: '',
         thinkingLevel: '',
+        outputLocale: '',
         features: { auto_title: true, auto_tag: false },
       },
     });
@@ -886,6 +891,7 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
           providerId: 'openai',
           modelId: 'gpt-4o-mini',
           thinkingLevel: '',
+          outputLocale: '',
           features: { auto_title: true, auto_tag: false },
         },
       }),
@@ -1000,6 +1006,7 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
         providerId: 'openai',
         modelId: 'gpt-4o-mini',
         thinkingLevel: '',
+        outputLocale: '',
         features: { auto_title: true, session_recap: true },
       },
     });

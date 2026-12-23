@@ -64,6 +64,7 @@ describe('BUG 0165 · Web 归档超时预算、ARCHIVE_BATCH_TIMEOUT 文案与 W
     expect(presentError(batchErr)).toEqual({
       message: '归档耗时过长已超时，请稍后重试',
       detail: 'gRPC DEADLINE_EXCEEDED · ARCHIVE_BATCH_TIMEOUT',
+      reason: 'ARCHIVE_BATCH_TIMEOUT',
     });
 
     const singleErr = Object.assign(new Error('snapshot VerdorDocument timed out'), {

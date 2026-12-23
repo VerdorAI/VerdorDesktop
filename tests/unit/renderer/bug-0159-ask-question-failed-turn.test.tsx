@@ -174,6 +174,8 @@ describe('BUG 0159 · 提问等待态未送达失败轮次保活问答卡与失�
       turnSettled: {
         status: 'TURN_STATUS_FAILED',
         errorMessage: AGY_MEDIA_ERR,
+        errorReason: '',
+        errorMetadata: {},
         undoCount: 0,
         turnUsage: null,
         contextWindow: null,

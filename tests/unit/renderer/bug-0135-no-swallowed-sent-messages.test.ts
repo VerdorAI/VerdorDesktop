@@ -7,10 +7,13 @@ import { applySessionFrame, createEmptySessionViewState } from '@/entities/timel
 import {
   consumeDraft,
   readDraft,
+  releaseDraftFilesPreviewUrls,
   resetComposerDraftStoreForTests,
+  restoreDraftIfEmpty,
   sessionDraftKey,
   updateDraft,
 } from '@/features/composer/composerDraft';
+import { isOptimisticTurnId } from '@/entities/timeline/index';
 import { useComposerSubmit, type UseComposerSubmitResult } from '@/features/composer/useComposerSubmit';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -39,9 +42,11 @@ afterEach(() => {
 });
 
 describe('BUG 0135: sent user messages are never silently swallowed across session switches or races', () => {
-  it('preserves original session draft untouched when user switches session mid-flight and RPC fails', async () => {
+  it('restores original session draft losslessly when user switches session mid-flight and async RPC fails', async () => {
     const keyA = sessionDraftKey('node-1', 'sess-A');
+    const keyB = sessionDraftKey('node-1', 'sess-B');
     updateDraft(keyA, { markup: '千万不能丢的休眠会话消息' });
+    updateDraft(keyB, { markup: '会话 B 正在输入' });
     const submittedSnapshot = readDraft(keyA);
 
     let rejectSend!: (err: Error) => void;
@@ -68,7 +73,9 @@ describe('BUG 0135: sent user messages are never silently swallowed across sessi
       hook = useComposerSubmit({
         draftMarkup,
         setDraftWithSync,
-        onConsumeSubmittedDraft: () => consumeDraft(keyA, submittedSnapshot),
+        onOptimisticConsumeDraft: () => consumeDraft(keyA, submittedSnapshot, { keepPreviewUrls: true }),
+        onFinalizeSubmittedDraft: (files) => releaseDraftFilesPreviewUrls(keyA, files),
+        onRestoreSubmittedDraft: (backup) => restoreDraftIfEmpty(keyA, backup),
         effectiveSessionId: sessionId,
         effectiveWorkspaceRoot: '/repo',
         effectiveHarnessKind: 'HARNESS_KIND_BAMBOO',
@@ -80,23 +87,26 @@ describe('BUG 0135: sent user messages are never silently swallowed across sessi
     }
 
     renderToStaticMarkup(createElement(Harness, { sessionId: 'sess-A', draftMarkup: submittedSnapshot.markup }));
-    const submitPromise = hook.handleSubmit();
+    // 0ms 立即乐观发送：马上返回 sent、清稿并上屏乐观占位，不阻塞等待后端唤醒
+    expect(await hook.handleSubmit()).toBe('sent');
+    expect(readDraft(keyA).markup).toBe('');
+    expect(useSessionStore.getState().view.activeTurn?.items[0]).toMatchObject({
+      kind: 'user',
+      text: '千万不能丢的休眠会话消息',
+    });
 
-    // 发包尚在等待后端唤醒时：原会话草稿绝对不能被提前清空。
-    expect(setDraftWithSync).not.toHaveBeenCalled();
-    expect(readDraft(keyA).markup).toBe('千万不能丢的休眠会话消息');
-
-    // 用户中途切去会话 B，随后会话 A 后端唤醒失败。
+    // 用户中途切去会话 B，随后会话 A 后端唤醒失败
     useSessionStore.setState({ activeSessionId: 'sess-B' });
     rejectSend(new Error('harness wake timeout'));
-    expect(await submitPromise).toBe('failed');
 
-    // 会话 A 草稿仍 100% 完好保存，切回即可重试！
-    expect(readDraft(keyA).markup).toBe('千万不能丢的休眠会话消息');
-    expect(setDraftWithSync).not.toHaveBeenCalled();
+    // 后台失败对账未落库：精准无损恢复回会话 A 草稿槽位，绝不污染会话 B！
+    await vi.waitFor(() => {
+      expect(readDraft(keyA).markup).toBe('千万不能丢的休眠会话消息');
+    });
+    expect(readDraft(keyB).markup).toBe('会话 B 正在输入');
   });
 
-  it('consumes only the original session draft when user switches session mid-flight and RPC succeeds', async () => {
+  it('keeps original session draft cleared and isolates switched session when async RPC succeeds', async () => {
     const keyA = sessionDraftKey('node-1', 'sess-A');
     const keyB = sessionDraftKey('node-1', 'sess-B');
     updateDraft(keyA, { markup: '发往会话 A 的消息' });
@@ -124,7 +134,9 @@ describe('BUG 0135: sent user messages are never silently swallowed across sessi
         draftMarkup: submittedA.markup,
         setDraftWithSync,
         isDraftCurrent: () => currentSessionId === 'sess-A',
-        onConsumeSubmittedDraft: () => consumeDraft(keyA, submittedA),
+        onOptimisticConsumeDraft: () => consumeDraft(keyA, submittedA, { keepPreviewUrls: true }),
+        onFinalizeSubmittedDraft: (files) => releaseDraftFilesPreviewUrls(keyA, files),
+        onRestoreSubmittedDraft: (backup) => restoreDraftIfEmpty(keyA, backup),
         effectiveSessionId: 'sess-A',
         effectiveWorkspaceRoot: '/repo',
         effectiveHarnessKind: 'HARNESS_KIND_BAMBOO',
@@ -136,18 +148,21 @@ describe('BUG 0135: sent user messages are never silently swallowed across sessi
     }
 
     renderToStaticMarkup(createElement(Harness));
-    const submitPromise = hook.handleSubmit();
+    expect(await hook.handleSubmit()).toBe('sent');
+    expect(readDraft(keyA).markup).toBe('');
+    expect(readDraft(keyB).markup).toBe('会话 B 正在写的草稿');
 
-    // 用户切到会话 B，随后会话 A 的发送成功返回。
+    // 用户切到会话 B，随后会话 A 的后台异步发送成功返回
     currentSessionId = 'sess-B';
     resolveSend({
       status: 'COMMAND_ACK_STATUS_ACCEPTED',
       disposition: 'DELIVERY_DISPOSITION_STARTED',
       turnId: 'turn-A-1',
     });
-    expect(await submitPromise).toBe('sent');
+    await Promise.resolve();
+    await Promise.resolve();
 
-    // 通过 onConsumeSubmittedDraft 精准清空会话 A 的草稿，且完全不触碰会话 B！
+    // 会话 A 草稿保持清空，会话 B 完全不受影响
     expect(readDraft(keyA).markup).toBe('');
     expect(readDraft(keyB).markup).toBe('会话 B 正在写的草稿');
     expect(setDraftWithSync).not.toHaveBeenCalled();
@@ -201,12 +216,14 @@ describe('BUG 0135: sent user messages are never silently swallowed across sessi
     });
   });
 
-  it('renders optimistic user turn on ACK and seamlessly replaces it when userTurnCommitted arrives', async () => {
-    const sendCommand = vi.fn().mockResolvedValue({
-      status: 'COMMAND_ACK_STATUS_ACCEPTED',
-      disposition: 'DELIVERY_DISPOSITION_STARTED',
-      turnId: 'turn-opt-1',
-    });
+  it('renders optimistic user turn immediately at 0ms, upgrades turnId on async ACK, and replaces in-place on userTurnCommitted', async () => {
+    let resolveAck!: (ack: unknown) => void;
+    const sendCommand = vi.fn(
+      (_req: { clientCmdId?: string }) =>
+        new Promise((resolve) => {
+          resolveAck = resolve;
+        }),
+    );
     useSessionStore.setState({
       activeSessionId: 'sess-opt',
       sendCommand: sendCommand as never,
@@ -232,16 +249,29 @@ describe('BUG 0135: sent user messages are never silently swallowed across sessi
     renderToStaticMarkup(createElement(Harness));
     expect(await hook.handleSubmit()).toBe('sent');
 
+    // 0ms 尚未收到 Daemon ACK 时，乐观消息与临时回合 ID 已立即上屏
     const cmdId = sendCommand.mock.calls[0]![0].clientCmdId as string;
-    const optimisticView = useSessionStore.getState().view;
-    expect(optimisticView.activeTurn?.turnId).toBe('turn-opt-1');
-    expect(optimisticView.activeTurn?.items).toHaveLength(1);
-    expect(optimisticView.activeTurn?.items[0]).toMatchObject({
+    const immediateView = useSessionStore.getState().view;
+    expect(isOptimisticTurnId(immediateView.activeTurn?.turnId)).toBe(true);
+    expect(immediateView.activeTurn?.items).toHaveLength(1);
+    expect(immediateView.activeTurn?.items[0]).toMatchObject({
       kind: 'user',
       text: '乐观立即呈现的消息',
       clientCmdId: cmdId,
       optimistic: true,
     });
+
+    // 异步 ACK 到达后原位绑定权威 turnId，不产生双气泡
+    resolveAck({
+      status: 'COMMAND_ACK_STATUS_ACCEPTED',
+      disposition: 'DELIVERY_DISPOSITION_STARTED',
+      turnId: 'turn-opt-1',
+    });
+    await vi.waitFor(() => {
+      expect(useSessionStore.getState().view.activeTurn?.turnId).toBe('turn-opt-1');
+    });
+    const optimisticView = useSessionStore.getState().view;
+    expect(optimisticView.activeTurn?.items).toHaveLength(1);
 
     // 真实 userTurnCommitted 到达：原位替换，绝不产生双气泡。
     const converged = applySessionFrame(optimisticView, {
@@ -271,7 +301,7 @@ describe('BUG 0135: sent user messages are never silently swallowed across sessi
     expect((converged.activeTurn?.items[0] as { optimistic?: boolean }).optimistic).toBeUndefined();
   });
 
-  it('clears draft without duplicate resend when reconciliation confirms persisted FAILED turn', async () => {
+  it('keeps draft cleared without duplicate resend when async reconciliation confirms persisted FAILED turn', async () => {
     const sendCommand = vi.fn().mockRejectedValue(new Error('provider upstream unavailable'));
     const getCommandResult = vi.fn().mockResolvedValue({
       found: true,
@@ -304,7 +334,13 @@ describe('BUG 0135: sent user messages are never silently swallowed across sessi
     }
 
     renderToStaticMarkup(createElement(Harness));
-    expect(await hook.handleSubmit()).toBe('failed');
+    expect(await hook.handleSubmit()).toBe('sent');
+    await vi.waitFor(() => {
+      expect(getCommandResult).toHaveBeenCalledTimes(1);
+      expect(useSessionStore.getState().view.activeTurn).toBeNull();
+    });
+    // 草稿仅被立即清空一次，后台确认已落库 FAILED 后绝不回填诱导重复发送
+    expect(setDraftWithSync).toHaveBeenCalledTimes(1);
     expect(setDraftWithSync).toHaveBeenCalledWith('', 'sess-reconcile-fail');
   });
 });

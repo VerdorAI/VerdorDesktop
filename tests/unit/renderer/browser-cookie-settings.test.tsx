@@ -62,6 +62,7 @@ function makeSummary(
     defaultProvider: '',
     defaultModel: '',
     defaultThinkingLevel: 'medium',
+    locale: '',
     directListenAddr: '',
     directEnabled: false,
     directCertSha256: '',

@@ -111,6 +111,7 @@ function makeConfigSummary(instructionPath: string): GetConfigSummaryResponse__O
     defaultProvider: 'google',
     defaultModel: 'gemini-4',
     defaultThinkingLevel: 'auto',
+    locale: '',
     directListenAddr: '',
     directEnabled: false,
     directCertSha256: '',

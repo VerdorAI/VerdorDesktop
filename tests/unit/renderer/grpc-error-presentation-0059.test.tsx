@@ -36,7 +36,11 @@ describe('0059 · 普通调用和流错误的展示边界', () => {
     expect(presentError(error).message).toContain('不支持');
     expect(isBootstrapStreamUnimplementedError(undefined, error.message)).toBe(true);
     expect(error.grpcCode).toBe(12);
-    expect(presentError('[gRPC FAILED_PRECONDITION] 当前对话正在修改文件，请稍后重试').message)
+    const localizedErr = Object.assign(new Error('[gRPC FAILED_PRECONDITION] raw english text'), {
+      grpcCode: 9,
+      localizedMessage: '当前对话正在修改文件，请稍后重试',
+    });
+    expect(presentError(localizedErr).message)
       .toBe('当前对话正在修改文件，请稍后重试');
     expect(presentError('物理路径不能为空', '添加项目失败').message).toBe('物理路径不能为空');
   });

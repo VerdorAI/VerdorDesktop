@@ -632,6 +632,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           },
         ],
         customAcpProviders: [],
+        locale: '',
       });
 
       // 仅修改 speed，确认 model / thought_level / mode / bool 均不受影响
@@ -1203,6 +1204,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           },
         ],
         customAcpProviders: [],
+        locale: '',
       });
 
       // 1. 绑定已有会话模型 openai/gpt-5-1，不应被节点默认 claude-sonnet-4-5 覆盖
@@ -1323,13 +1325,19 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       useSessionStore.setState({ sendingCommand: false });
     });
 
-    it('H06 & H08 & BUG 0135：RPC 失败绝不提前清空原草稿、并发重复提交返回 skipped 且严禁清稿', async () => {
+    it('H06 & H08 & BUG 0135：异步乐观发送失败无损回滚原草稿、并发重复提交返回 skipped 且严禁清稿', async () => {
       const sendCommandFail = vi.fn(async () => {
         throw new Error('network reset');
       });
-      useSessionStore.setState({ sendCommand: sendCommandFail as never, sendingCommand: false });
+      useSessionStore.setState({
+        activeSessionId: 'sess-fail-1',
+        sendCommand: sendCommandFail as never,
+        getCommandResult: vi.fn().mockResolvedValue({ found: false }) as never,
+        sendingCommand: false,
+      });
 
       const syncCalls: Array<{ markup: string; sid?: string | null }> = [];
+      let currentDraft = '待恢复的草稿 {{ref:file:a.ts|a.ts}}';
       let submitHandle: UseComposerSubmitResult | null = null;
       function SubmitProbe(props: {
         draftMarkup: string;
@@ -1338,7 +1346,16 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       }) {
         submitHandle = useComposerSubmit({
           draftMarkup: props.draftMarkup,
-          setDraftWithSync: (next, sid) => syncCalls.push({ markup: next, sid }),
+          setDraftWithSync: (next, sid) => {
+            currentDraft = next;
+            syncCalls.push({ markup: next, sid });
+          },
+          onRestoreSubmittedDraft: (backup) => {
+            if (currentDraft.trim().length > 0) return false;
+            currentDraft = backup.markup;
+            syncCalls.push({ markup: backup.markup, sid: props.sessionId });
+            return true;
+          },
           effectiveSessionId: props.sessionId,
           effectiveWorkspaceRoot: '/repo',
           effectiveHarnessKind: 'HARNESS_KIND_BAMBOO',
@@ -1352,13 +1369,18 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
 
       renderToStaticMarkup(
         React.createElement(SubmitProbe, {
-          draftMarkup: '待恢复的草稿 {{ref:file:a.ts|a.ts}}',
+          draftMarkup: currentDraft,
           sessionId: 'sess-fail-1',
         }),
       );
       const failOutcome = await submitHandle!.handleSubmit();
-      expect(failOutcome).toBe('failed');
-      expect(syncCalls).toEqual([]);
+      expect(failOutcome).toBe('sent');
+      await vi.waitFor(() => {
+        expect(syncCalls).toEqual([
+          { markup: '', sid: 'sess-fail-1' },
+          { markup: '待恢复的草稿 {{ref:file:a.ts|a.ts}}', sid: 'sess-fail-1' },
+        ]);
+      });
 
       // H08：并发重复按 Enter 时第二次命中提交锁返回 'skipped'，且 onSubmitDraft 返回 'skipped' 时严禁清稿
       syncCalls.length = 0;

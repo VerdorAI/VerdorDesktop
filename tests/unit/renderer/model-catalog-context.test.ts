@@ -139,6 +139,8 @@ describe('Model Catalog Resolution & Context Window Accuracy', () => {
       turnSettled: {
         status: 'TURN_STATUS_COMPLETED',
         errorMessage: '',
+        errorReason: '',
+        errorMetadata: {},
         undoCount: 0,
         contextWindow: null,
         turnUsage: {

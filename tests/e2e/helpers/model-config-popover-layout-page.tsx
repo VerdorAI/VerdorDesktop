@@ -13,16 +13,27 @@ export interface ModelPickerLayoutSnapshot {
   readonly railW: number;
   readonly rowCount: number;
   readonly hasMoreBtn: boolean;
+  readonly submenuOpen: boolean;
+  readonly submenuRowCount: number;
+  readonly submenuOverflowX: number;
+  readonly submenuRightOfPopup: boolean;
   readonly hasEffortTrigger: boolean;
   readonly effortChoiceCount: number;
+  readonly effortPanelWidth: number;
+  readonly effortContainerContentWidth: number;
+  readonly effortBtnMinHeight: number;
+  readonly effortBtnTotalWidth: number;
   readonly hasFooterBar: boolean;
+  readonly currentModelLabel: string;
 }
 
 declare global {
   interface Window {
     modelPickerLayoutTest?: {
       setTheme: (theme: 'dark' | 'light') => Promise<ModelPickerLayoutSnapshot>;
-      expandAll: () => Promise<ModelPickerLayoutSnapshot>;
+      openMoreSubmenu: () => Promise<ModelPickerLayoutSnapshot>;
+      selectSubmenuModel: (index: number) => Promise<ModelPickerLayoutSnapshot>;
+      switchProvider: (providerId: string) => Promise<ModelPickerLayoutSnapshot>;
       measure: () => ModelPickerLayoutSnapshot;
     };
   }
@@ -228,25 +239,62 @@ useUsageStore.setState({
 function measureLayout(): ModelPickerLayoutSnapshot {
   const popup = document.querySelector<HTMLElement>('[data-slot="model-config-popover"]');
   const rail = document.querySelector<HTMLElement>('[data-slot="unified-provider-section"]');
-  const rows = document.querySelectorAll('[data-slot="model-choice-row"]');
-  const effortChoices = document.querySelectorAll('[data-slot="effort-choice-btn"]');
-  const rect = popup?.getBoundingClientRect();
+  const rows = popup?.querySelectorAll('[data-slot="model-choice-row"]') ?? [];
+  const submenu = document.querySelector<HTMLElement>('[data-slot="model-config-more-submenu"]');
+  const submenuRows = submenu?.querySelectorAll('[data-slot="model-choice-row"]') ?? [];
+  const effortPanel = popup?.querySelector<HTMLElement>('[data-slot="effort-choices-panel"]');
+  const effortSection = popup?.querySelector<HTMLElement>(
+    '[data-slot="model-config-section-effort-speed"]',
+  );
+  const effortChoices = Array.from(
+    popup?.querySelectorAll<HTMLElement>('[data-slot="effort-choice-btn"]') ?? [],
+  );
+  const popupRect = popup?.getBoundingClientRect();
+  const submenuRect = submenu?.getBoundingClientRect();
+  const effortSectionStyle = effortSection ? getComputedStyle(effortSection) : null;
+  const effortContainerContentWidth = effortSection
+    ? Math.round(
+        effortSection.getBoundingClientRect().width -
+          parseFloat(effortSectionStyle?.paddingLeft || '0') -
+          parseFloat(effortSectionStyle?.paddingRight || '0'),
+      )
+    : 0;
+  const effortBtnHeights = effortChoices.map((el) => Math.round(el.getBoundingClientRect().height));
+  const effortBtnTotalWidth = Math.round(
+    effortChoices.reduce((sum, el) => sum + el.getBoundingClientRect().width, 0),
+  );
+  const selectedModel = popup?.querySelector<HTMLElement>(
+    '[data-slot="model-choice-row"][data-selected="true"]',
+  );
   return {
-    popupW: Math.round(rect?.width ?? 0),
-    popupH: Math.round(rect?.height ?? 0),
+    popupW: Math.round(popupRect?.width ?? 0),
+    popupH: Math.round(popupRect?.height ?? 0),
     scrollOverflowX: popup ? Math.max(0, Math.round(popup.scrollWidth - popup.clientWidth)) : -1,
     railW: Math.round(rail?.getBoundingClientRect().width ?? 0),
     rowCount: rows.length,
-    hasMoreBtn: Boolean(document.querySelector('[data-slot="model-config-more-models-btn"]')),
-    hasEffortTrigger: Boolean(document.querySelector('[data-slot="effort-cycle-trigger"]')),
+    hasMoreBtn: Boolean(popup?.querySelector('[data-slot="model-config-more-models-btn"]')),
+    submenuOpen: Boolean(submenu),
+    submenuRowCount: submenuRows.length,
+    submenuOverflowX: submenu
+      ? Math.max(0, Math.round(submenu.scrollWidth - submenu.clientWidth))
+      : 0,
+    submenuRightOfPopup: Boolean(
+      popupRect && submenuRect && submenuRect.left >= popupRect.right - 2,
+    ),
+    hasEffortTrigger: Boolean(popup?.querySelector('[data-slot="effort-cycle-trigger"]')),
     effortChoiceCount: effortChoices.length,
-    hasFooterBar: Boolean(document.querySelector('[data-slot="model-config-footer-bar"]')),
+    effortPanelWidth: Math.round(effortPanel?.getBoundingClientRect().width ?? 0),
+    effortContainerContentWidth,
+    effortBtnMinHeight: effortBtnHeights.length > 0 ? Math.min(...effortBtnHeights) : 0,
+    effortBtnTotalWidth,
+    hasFooterBar: Boolean(popup?.querySelector('[data-slot="model-config-footer-bar"]')),
+    currentModelLabel: (selectedModel?.textContent ?? '').trim(),
   };
 }
 
 function waitFrames(): Promise<void> {
   return new Promise((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 60)));
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 90)));
   });
 }
 
@@ -255,7 +303,7 @@ function Harness() {
 
   return (
     <LazyMotion features={domAnimation} strict>
-      <div className="flex h-screen w-screen items-end justify-end bg-background p-6 pb-8">
+      <div className="flex h-screen w-screen items-end justify-start bg-background p-6 pb-8 pl-28">
         <ModelConfigPopover
           mode="chat"
           sessionId="sess-preview"
@@ -290,9 +338,23 @@ window.modelPickerLayoutTest = {
     await waitFrames();
     return measureLayout();
   },
-  expandAll: async () => {
-    document.querySelector<HTMLButtonElement>('[data-slot="effort-cycle-trigger"]')?.click();
+  openMoreSubmenu: async () => {
     document.querySelector<HTMLButtonElement>('[data-slot="model-config-more-models-btn"]')?.click();
+    await waitFrames();
+    return measureLayout();
+  },
+  selectSubmenuModel: async (index) => {
+    const rows = document.querySelectorAll<HTMLButtonElement>(
+      '[data-slot="model-config-more-submenu"] [data-slot="model-choice-row"]',
+    );
+    rows[index]?.click();
+    await waitFrames();
+    return measureLayout();
+  },
+  switchProvider: async (providerId) => {
+    document
+      .querySelector<HTMLButtonElement>(`[data-slot="provider-option"][data-provider-id="${providerId}"]`)
+      ?.click();
     await waitFrames();
     return measureLayout();
   },

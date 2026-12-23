@@ -85,30 +85,26 @@ it('0052/0053: separates the read-only preview from the current model and effort
     });
     const slots = new Map<string, Record<string, any>[]>();
     visit(tree as React.ReactNode, (props) => {
-      const key = props['data-slot'];
+      const key = props['data-slot'] ?? props.dataSlot;
       if (key) slots.set(key, [...(slots.get(key) ?? []), props]);
     });
     const rows = slots.get('model-choice-row')!;
     const effortTrigger = slots.get('effort-cycle-trigger')?.[0];
-    const effortButtons = slots.get('effort-choice-btn') ?? [];
+    const effortPanel = slots.get('effort-choices-panel')?.[0];
     const rail = slots.get('provider-option')!;
     if (step === 0) {
       expect(rows.map((row) => row['data-selected'])).toEqual(['true', 'false']);
-      expect(effortTrigger).toBeDefined();
-      expect(effortTrigger?.['aria-label']).toContain('Medium');
-      expect(effortButtons).toHaveLength(0);
-      effortTrigger!.onClick();
-    } else if (step === 1) {
-      expect(effortButtons).toHaveLength(7);
-      expect(effortButtons[1]!['data-selected']).toBe('true');
-      expect(effortButtons[1]!.className).toContain('bg-primary');
-      expect(effortButtons[6]!.children).toBe('Persistent');
-      expect(effortButtons[6]!.className ?? '').not.toMatch(/truncate|flex-1/);
-      rail.find((p) => p['data-provider-id'] === 'pi')!.onClick();
-    } else if (step === 2) {
-      expect(slots.has('provider-readonly-card')).toBe(true);
       expect(effortTrigger).toBeUndefined();
-      expect(effortButtons).toHaveLength(0);
+      expect(effortPanel).toBeDefined();
+      expect(effortPanel!.value).toBe('medium');
+      expect(effortPanel!.activeIndicatorClassName).toContain('bg-primary');
+      expect(effortPanel!.options).toHaveLength(7);
+      expect(effortPanel!.options[6]!.label).toBe('Persistent');
+      expect(effortPanel!.itemClassName ?? '').not.toMatch(/truncate|flex-1/);
+      rail.find((p) => p['data-provider-id'] === 'pi')!.onClick();
+    } else if (step === 1) {
+      expect(slots.has('provider-readonly-card')).toBe(true);
+      expect(effortPanel).toBeUndefined();
       expect(rows.every((row) => row.disabled && row['data-selected'] === 'false')).toBe(true);
       const ids: string[] = [];
       visit(rows[1]!.children, (props) => { if (props.modelId) ids.push(props.modelId); });
@@ -117,14 +113,103 @@ it('0052/0053: separates the read-only preview from the current model and effort
       rail.find((p) => p['data-provider-id'] === 'codex')!.onClick();
     } else {
       expect(rows.map((row) => row['data-selected'])).toEqual(['true', 'false']);
-      expect(effortTrigger).toBeDefined();
+      expect(effortPanel).toBeDefined();
     }
     step++;
     return null;
   }
   renderToStaticMarkup(<Probe />);
-  expect(step).toBe(4);
+  expect(step).toBe(3);
   expect(onChangeOption).not.toHaveBeenCalled();
+});
+
+it('always expands full-width effort group and routes overflow models into a submenu without growing main list', () => {
+  const onChangeOption = vi.fn();
+  const manyModels: SessionConfigOption = {
+    id: 'model',
+    name: 'Model',
+    category: 'model',
+    kind: 'select',
+    currentValue: 'x::M1',
+    choices: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6'].map((label) => ({
+      label,
+      value: `x::${label}`,
+      providerId: 'x',
+    })),
+  };
+  const standardEffort: SessionConfigOption = {
+    id: 'effort',
+    name: 'Effort',
+    category: 'thought_level',
+    kind: 'select',
+    currentValue: 'high',
+    choices: [
+      { value: 'low', label: 'Low' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'high', label: 'High' },
+      { value: 'max', label: 'Max' },
+    ],
+  };
+
+  let step = 0;
+  function Probe() {
+    const tree = ModelConfigPopover({
+      mode: 'chat',
+      provider,
+      providers: [provider],
+      configOptions: [manyModels, standardEffort],
+      defaultOpen: true,
+      onChangeOption,
+    });
+    const slots = new Map<string, Record<string, any>[]>();
+    visit(tree as React.ReactNode, (props) => {
+      const key = props['data-slot'] ?? props.dataSlot;
+      if (key) slots.set(key, [...(slots.get(key) ?? []), props]);
+    });
+
+    if (step === 0) {
+      const layout = slots.get('model-config-layout')?.[0];
+      expect(layout?.className).toContain('h-[min(420px,calc(100vh-120px))]');
+
+      // Effort 不可折叠，常驻全宽加高分段按钮组
+      expect(slots.get('effort-cycle-trigger')).toBeUndefined();
+      const effortPanel = slots.get('effort-choices-panel')?.[0];
+      expect(effortPanel).toBeDefined();
+      expect(effortPanel!.className).toContain('w-full');
+      expect(effortPanel!.itemClassName).toContain('h-9');
+      expect(effortPanel!.itemClassName).toContain('flex-1');
+      expect(effortPanel!.options.map((o: { label: string }) => o.label)).toEqual([
+        'Low',
+        'Medium',
+        'High',
+        'Max',
+      ]);
+
+      // 主列表仅保留 4 项主力模型，剩余 2 项放入「更多模型」二级菜单
+      const allRows = slots.get('model-choice-row') ?? [];
+      const mainRows = allRows.filter((row) => !row['data-in-submenu']);
+      const submenuRows = allRows.filter((row) => row['data-in-submenu'] === 'true');
+      expect(mainRows).toHaveLength(4);
+      expect(submenuRows).toHaveLength(2);
+      expect(slots.get('model-config-more-models-btn')).toHaveLength(1);
+      expect(slots.get('model-config-more-submenu')).toHaveLength(1);
+
+      // 点击二级菜单中的第 1 项（M5）应触发单项局部补丁
+      submenuRows[0]!.onClick();
+    }
+    step += 1;
+    return null;
+  }
+
+  renderToStaticMarkup(<Probe />);
+  expect(onChangeOption).toHaveBeenCalledTimes(1);
+  expect(onChangeOption).toHaveBeenCalledWith({
+    providerId: 'codex',
+    optionId: 'model',
+    category: 'model',
+    value: 'x::M5',
+    modelProvider: 'x',
+  });
 });
 
 it('0057: restores the last explicit choice for the next draft and its create payload only if available', () => {

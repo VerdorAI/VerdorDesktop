@@ -188,6 +188,8 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
       turnSettled: {
         status: 'TURN_STATUS_COMPLETED',
         errorMessage: '',
+        errorReason: '',
+        errorMetadata: {},
         turnUsage: null,
         undoCount: 0,
         contextWindow: null,
