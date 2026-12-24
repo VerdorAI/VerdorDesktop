@@ -19,8 +19,10 @@ import { resolveEffectiveMotionMode, type ResolvedMotionMode } from '@/lib/motio
 import { useUiStore } from '@/stores/ui.store';
 import {
   buildGenieFrame,
+  computeGenieHandoffState,
   GENIE_CROSSFADE_START,
   GENIE_MASK_FADE,
+  parseCssColorAlpha,
 } from './magic-send-genie-geometry';
 
 // ==============================
@@ -29,12 +31,6 @@ import {
 
 /** macOS Genie 飞行标准时长（单位：`ms`，`full` 动效档位）。 */
 export const MAGIC_SEND_GENIE_DURATION_MS = 460;
-
-/** 真实对话气泡开始顺势淡入浮现的进度起点。 */
-const TARGET_ENTER_START = 0.66;
-
-/** 真实对话气泡淡入承接动势的轻微垂直上浮像素（`6px -> 0px`，绝不过冲）。 */
-const TARGET_ENTER_OFFSET_PX = 6;
 
 /** `'reduced'` 减弱动效档位的纯淡入时长（单位：`ms`）。 */
 export const MAGIC_SEND_GENIE_REDUCED_DURATION_MS = 120;
@@ -68,6 +64,8 @@ export interface MessageGenieLaunchOptions {
   readonly targetEl: HTMLElement;
   /** 可选所属会话 ID（用于 `FirstMessage` → `UserMessageBlock` 飞行中途无缝目标接力）。 */
   readonly sessionId?: string | null;
+  /** 可选消息 ID（用于纯附件消息或精确匹配中途替换接力）。 */
+  readonly messageId?: string | null;
   /** 可选发射起点元素；缺省时自动定位当前可见的发送/停止按钮。 */
   readonly sourceEl?: HTMLElement | null;
   /** 可选预先捕获的发射起点矩形（队列托盘已于同一渲染帧卸载时仍可精准起飞）。 */
@@ -100,6 +98,7 @@ const RECENT_ORIGIN_TTL_MS = 2500;
 interface ActiveGenieFlight {
   readonly sessionId: string;
   readonly normalizedText: string;
+  readonly messageId: string;
   /** 将正在飞行的动画目标无缝移交至新挂载的真实气泡 DOM（返回解除绑定函数）。 */
   readonly attachTarget: (newTargetEl: HTMLElement) => () => void;
   /** 彻底中止并清理飞行 DOM。 */
@@ -133,21 +132,27 @@ function pruneExpiredPendingEntries(nowMs: number): void {
 }
 
 /**
- * 查找同会话、同文本且仍在进行中的飞行动画，供 `FirstMessage` → `UserMessageBlock` 接力。
+ * 查找同会话、同文本（或同 `messageId`）且仍在进行中的飞行动画，供 `FirstMessage` / 乐观气泡 → 真实 `UserMessageBlock` 接力。
  */
 function findMatchingActiveFlight(
   sessionId: string | null | undefined,
   rawText: string,
+  messageId?: string | null,
 ): ActiveGenieFlight | null {
   if (activeFlights.size === 0) return null;
   const cleanSessionId = (sessionId ?? '').trim();
   const normalizedText = normalizeGenieText(rawText);
-  if (!cleanSessionId || !normalizedText) return null;
+  const cleanMessageId = (messageId ?? '').trim();
+  if (!cleanSessionId || (!normalizedText && !cleanMessageId)) return null;
   for (const flight of activeFlights) {
-    if (
-      flight.sessionId === cleanSessionId &&
-      textsMatchForGenie(flight.normalizedText, normalizedText)
-    ) {
+    if (flight.sessionId !== cleanSessionId) continue;
+    if (cleanMessageId && flight.messageId && flight.messageId === cleanMessageId) {
+      return flight;
+    }
+    if (normalizedText && flight.normalizedText && textsMatchForGenie(flight.normalizedText, normalizedText)) {
+      return flight;
+    }
+    if (!normalizedText && !flight.normalizedText) {
       return flight;
     }
   }
@@ -339,7 +344,7 @@ export function useMagicSendGenieTarget(
     if (!enabled) {
       initActionRef.current = { kind: 'none' };
     } else {
-      const existingFlight = findMatchingActiveFlight(sessionId, rawText);
+      const existingFlight = findMatchingActiveFlight(sessionId, rawText, messageId);
       if (existingFlight) {
         initActionRef.current = { kind: 'handoff', flight: existingFlight };
       } else {
@@ -359,13 +364,13 @@ export function useMagicSendGenieTarget(
     const el = targetRef.current;
     if (!el) return undefined;
     if (action.kind === 'none') {
-      return findMatchingActiveFlight(sessionId, rawText)?.attachTarget(el);
+      return findMatchingActiveFlight(sessionId, rawText, messageId)?.attachTarget(el);
     }
 
     // StrictMode 重放布局效果时接回原飞行，后续更新不能再次触发 launch。
     const flight = action.kind === 'handoff'
       ? action.flight
-      : findMatchingActiveFlight(sessionId, rawText);
+      : findMatchingActiveFlight(sessionId, rawText, messageId);
     initActionRef.current = { kind: 'none' };
     if (flight) return flight.attachTarget(el);
 
@@ -373,6 +378,7 @@ export function useMagicSendGenieTarget(
       text: rawText,
       targetEl: el,
       sessionId,
+      messageId,
       ...(action.kind === 'launch'
         ? {
             sourceRect: action.entry.sourceRect,
@@ -380,7 +386,7 @@ export function useMagicSendGenieTarget(
           }
         : {}),
     });
-  }, [enabled, rawText, sessionId, targetRef]);
+  }, [enabled, messageId, rawText, sessionId, targetRef]);
 
   return initActionRef.current !== null && initActionRef.current.kind !== 'none';
 }
@@ -394,6 +400,7 @@ export function triggerMessageGenieLaunch({
   text,
   targetEl,
   sessionId,
+  messageId,
   sourceEl,
   sourceRect,
   pulseEl,
@@ -473,13 +480,12 @@ export function triggerMessageGenieLaunch({
     triggerSendButtonPulse(resolvedPulseEl);
   }
 
-  // 动态目标引用：支持飞行中途由 FirstMessage 无缝交接给 UserMessageBlock，绝不半空闪断
+  // 动态目标引用：支持飞行中途由 FirstMessage / 乐观回合无缝交接给真实 UserMessageBlock，绝不半空闪断
   let currentTargetEl: HTMLElement | null = targetEl;
   let savedTargetOpacity = targetEl.style.opacity;
-  let savedTargetTransform = targetEl.style.transform;
-  let appliedOffsetY = 0;
+  let activeTargetOpacity = '0';
   let detachedAtMs: number | null = null;
-  targetEl.style.opacity = '0';
+  targetEl.style.opacity = activeTargetOpacity;
 
   let lastRect = {
     left: initialTargetRect.left,
@@ -496,6 +502,8 @@ export function triggerMessageGenieLaunch({
     y: srcRect.top + srcRect.height / 2,
   };
   let borderRadiusPx = 12;
+  let isOpaqueBackground = true;
+  let hasBorder = false;
 
   const clipId = `verdor-genie-clip-${++genieClipSeed}`;
   const svgNS = 'http://www.w3.org/2000/svg';
@@ -533,29 +541,72 @@ export function triggerMessageGenieLaunch({
   foText.className = 'verdor-genie-text';
   foText.inert = true;
 
-  // 沿用已经排版的 Markdown 子树（含段落、换行与行内标签），不重新解析用户输入。
-  // 以真实内容盒相对气泡的偏移代替外层 padding，包含边框占位及附件等前置内容。
+  // 内缩 1px 精确边框层：以 2x 线宽配合 clipPath 裁掉外半边，落位瞬间与 CSS box-sizing: border-box 1px 边框逐像素贴合
+  const borderPath = document.createElementNS(svgNS, 'path');
+  borderPath.setAttribute('class', 'verdor-genie-border');
+  borderPath.setAttribute('clip-path', `url(#${clipId})`);
+  borderPath.style.opacity = '0';
+
+  // 克隆完整气泡壳体（保留原有全部 className 与子节点，支持单/多子节点及 Steer 标题+正文，
+  // 仅将背景与边框色置透明交由外层 SVG 动态形变路径绘制），保证交接前后排版与字距 0px 偏差。
   const syncPreview = (bubble: HTMLElement, rect: DOMRect) => {
     const style = window.getComputedStyle(bubble);
-    foText.style.font = style.font;
-    foText.style.letterSpacing = style.letterSpacing;
     borderRadiusPx = parseFloat(style.borderRadius) || 12;
-    // UserMessageContent 的附件与 Markdown 是兄弟节点，复制整个内容盒以保持原排版。
-    const body = bubble.firstElementChild;
-    const content = body?.getBoundingClientRect();
-    if (body && content && content.width > 0) {
-      const preview = body.cloneNode(true) as Element;
-      preview.removeAttribute('id');
-      preview.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
-      foText.replaceChildren(preview);
-      foText.style.width = `${content.width}px`;
-      foText.style.left = `${content.left - rect.left}px`;
-      foText.style.top = `${content.top - rect.top}px`;
+
+    const bgColor = (style.backgroundColor || '').trim();
+    const bgAlpha = parseCssColorAlpha(bgColor);
+    if (bgColor && bgAlpha > 0) {
+      shapePath.style.fill = bgColor;
+      isOpaqueBackground = bgAlpha >= 0.99;
+    } else {
+      shapePath.style.fill = '';
+      isOpaqueBackground = true;
+    }
+
+    const borderWidth = parseFloat(style.borderTopWidth) || 0;
+    const borderColor = (style.borderTopColor || '').trim();
+    if (borderWidth > 0 && borderColor && parseCssColorAlpha(borderColor) > 0) {
+      borderPath.style.stroke = borderColor;
+      borderPath.style.strokeWidth = `${borderWidth * 2}px`;
+      hasBorder = true;
+    } else {
+      borderPath.style.stroke = 'none';
+      borderPath.style.strokeWidth = '0px';
+      hasBorder = false;
+    }
+
+    if (bubble.childNodes.length > 0 && rect.width > 0) {
+      const clonedBubble = bubble.cloneNode(true) as HTMLElement;
+      sanitizeClonedPreviewTree(clonedBubble);
+      clonedBubble.style.margin = '0';
+      clonedBubble.style.width = `${rect.width}px`;
+      clonedBubble.style.height = `${rect.height}px`;
+      clonedBubble.style.maxWidth = 'none';
+      clonedBubble.style.minWidth = '0';
+      clonedBubble.style.boxSizing = 'border-box';
+      clonedBubble.style.overflow = 'hidden';
+      clonedBubble.style.background = 'transparent';
+      clonedBubble.style.backgroundColor = 'transparent';
+      clonedBubble.style.borderColor = 'transparent';
+      clonedBubble.style.boxShadow = 'none';
+      clonedBubble.style.opacity = '1';
+      clonedBubble.style.transform = 'none';
+      clonedBubble.style.transition = 'none';
+      clonedBubble.style.animation = 'none';
+      clonedBubble.style.pointerEvents = 'none';
+      foText.replaceChildren(clonedBubble);
+      foText.style.width = `${rect.width}px`;
+      foText.style.height = `${rect.height}px`;
+      foText.style.left = '0';
+      foText.style.top = '0';
       foText.style.padding = '0';
       foText.style.whiteSpace = 'normal';
     } else {
+      foText.style.font = style.font;
+      foText.style.letterSpacing = style.letterSpacing;
       foText.textContent = text;
       foText.style.width = `${rect.width}px`;
+      foText.style.height = '';
       foText.style.left = '0';
       foText.style.top = '0';
       foText.style.padding = [
@@ -571,6 +622,7 @@ export function triggerMessageGenieLaunch({
   syncPreview(targetEl, initialTargetRect);
   foreignObject.appendChild(textLayer);
   svg.appendChild(foreignObject);
+  svg.appendChild(borderPath);
   host.appendChild(svg);
 
   const startTime = performance.now();
@@ -580,8 +632,6 @@ export function triggerMessageGenieLaunch({
   const restoreCurrentTarget = () => {
     if (currentTargetEl) {
       currentTargetEl.style.opacity = savedTargetOpacity;
-      currentTargetEl.style.transform = savedTargetTransform;
-      appliedOffsetY = 0;
       currentTargetEl = null;
     }
   };
@@ -589,6 +639,7 @@ export function triggerMessageGenieLaunch({
   const finishFlight = (invokeCallback: boolean) => {
     if (finished) return;
     finished = true;
+    activeTargetOpacity = '';
     activeFlights.delete(flightHandle);
     if (rafId) {
       window.cancelAnimationFrame(rafId);
@@ -607,17 +658,15 @@ export function triggerMessageGenieLaunch({
       newTargetEl.style.opacity = '';
       return () => {};
     }
-    // 若先前绑定了旧元素（如 FirstMessage），安全恢复其样式后无缝接管新元素
+    // 若先前绑定了旧元素（如 FirstMessage 或乐观回合），安全恢复其样式后无缝接管新元素
     if (currentTargetEl && currentTargetEl !== newTargetEl) {
       currentTargetEl.style.opacity = savedTargetOpacity;
-      currentTargetEl.style.transform = savedTargetTransform;
     }
     currentTargetEl = newTargetEl;
     detachedAtMs = null;
     savedTargetOpacity = newTargetEl.style.opacity;
-    savedTargetTransform = newTargetEl.style.transform;
-    appliedOffsetY = 0;
-    newTargetEl.style.opacity = '0';
+    // 继承当前飞行帧的真实目标透明度：若已进入交接段，新挂载的真实气泡保持可见，杜绝中途替换闪黑 1 帧
+    newTargetEl.style.opacity = activeTargetOpacity;
 
     const nextRect = newTargetEl.getBoundingClientRect();
     if (nextRect.width >= 4 && nextRect.height >= 4) {
@@ -635,8 +684,6 @@ export function triggerMessageGenieLaunch({
     return () => {
       if (currentTargetEl === newTargetEl) {
         newTargetEl.style.opacity = savedTargetOpacity;
-        newTargetEl.style.transform = savedTargetTransform;
-        appliedOffsetY = 0;
         currentTargetEl = null;
         detachedAtMs = performance.now();
       }
@@ -646,6 +693,7 @@ export function triggerMessageGenieLaunch({
   const flightHandle: ActiveGenieFlight = {
     sessionId: (sessionId ?? '').trim(),
     normalizedText: normalizeGenieText(text),
+    messageId: (messageId ?? '').trim(),
     attachTarget,
     cancel: () => finishFlight(false),
   };
@@ -661,20 +709,21 @@ export function triggerMessageGenieLaunch({
       return;
     }
 
-    // 每帧实时读取最新目标矩形（扣除本帧淡入上浮位移，避免自反馈循环）
+    // 每帧实时读取最新目标矩形，仅当尺寸实质变化（>0.5px）时才重克隆预览，避免亚像素抖动触发重绘闪烁
     if (currentTargetEl && currentTargetEl.isConnected) {
       const liveRect = currentTargetEl.getBoundingClientRect();
       if (liveRect.width >= 4 && liveRect.height >= 4) {
-        const trueTop = liveRect.top - appliedOffsetY;
-        const trueBottom = liveRect.bottom - appliedOffsetY;
-        if (liveRect.width !== lastRect.width || liveRect.height !== lastRect.height) {
+        if (
+          Math.abs(liveRect.width - lastRect.width) > 0.5 ||
+          Math.abs(liveRect.height - lastRect.height) > 0.5
+        ) {
           syncPreview(currentTargetEl, liveRect);
         }
         lastRect = {
           left: liveRect.left,
-          top: trueTop,
+          top: liveRect.top,
           right: liveRect.right,
-          bottom: trueBottom,
+          bottom: liveRect.bottom,
           width: liveRect.width,
           height: liveRect.height,
         };
@@ -682,45 +731,45 @@ export function triggerMessageGenieLaunch({
     }
 
     const rawT = Math.max(0, Math.min(1, (now - startTime) / MAGIC_SEND_GENIE_DURATION_MS));
+    const handoff = computeGenieHandoffState(rawT, isOpaqueBackground);
+
+    if (handoff.shouldFinish) {
+      finishFlight(true);
+      return;
+    }
 
     const { d, preview, topY } = buildGenieFrame(neck, lastRect, borderRadiusPx, rawT);
 
     shapePath.setAttribute('d', d);
     clipShape.setAttribute('d', d);
-    shapePath.style.opacity = '0.96';
+    shapePath.style.opacity = String(handoff.shapeOpacity);
 
-    // 等比缩放且与轮廓共用裁切路径，颈部未舒展前不显示预览。
-    textLayer.style.transform = `translate(${preview.x}px, ${topY}px) scale(${preview.scale})`;
+    if (hasBorder) {
+      borderPath.setAttribute('d', d);
+      borderPath.style.opacity = String(handoff.borderOpacity);
+    }
+
     textLayer.style.width = `${lastRect.width}px`;
     textLayer.style.height = `${lastRect.height}px`;
-    textLayer.style.maskImage = `linear-gradient(black ${preview.reveal - GENIE_MASK_FADE}px, transparent ${preview.reveal}px)`;
-    textLayer.style.opacity = String(preview.opacity);
-
-    // 末段交叉溶解：快抵达目标时整层 SVG 飞行幻影柔和渐出，真实对话气泡同步顺势轻浮进入，彻底消除硬切与亚像素闪动
-    const fadeOutRaw = Math.max(0, Math.min(1, (rawT - GENIE_CROSSFADE_START) / (1 - GENIE_CROSSFADE_START)));
-    const fadeOutEase = 1 - Math.pow(1 - fadeOutRaw, 2.4);
-    svg.style.opacity = String(Math.max(0, 1 - fadeOutEase));
-
-    if (currentTargetEl) {
-      if (rawT >= TARGET_ENTER_START) {
-        const enterRaw = Math.max(0, Math.min(1, (rawT - TARGET_ENTER_START) / (1 - TARGET_ENTER_START)));
-        const enterEase = 1 - Math.pow(1 - enterRaw, 3);
-        appliedOffsetY = (1 - enterEase) * TARGET_ENTER_OFFSET_PX;
-        currentTargetEl.style.opacity = String(enterEase);
-        currentTargetEl.style.transform =
-          appliedOffsetY > 0.05 ? `translate3d(0, ${appliedOffsetY.toFixed(2)}px, 0)` : savedTargetTransform;
-      } else {
-        appliedOffsetY = 0;
-        currentTargetEl.style.opacity = '0';
-        currentTargetEl.style.transform = savedTargetTransform;
-      }
-    }
-
-    if (rawT < 1) {
-      rafId = window.requestAnimationFrame(step);
+    if (rawT >= GENIE_CROSSFADE_START) {
+      // 已完全贴合目标：移除 scale 与 mask 合成，保持与真实气泡 0px 对齐并仅由顶层平滑淡出
+      textLayer.style.transform = `translate3d(${lastRect.left}px, ${lastRect.top}px, 0)`;
+      textLayer.style.maskImage = 'none';
+      textLayer.style.opacity = '1';
     } else {
-      finishFlight(true);
+      // 等比缩放且与轮廓共用裁切路径，颈部未舒展前不显示预览。
+      textLayer.style.transform = `translate3d(${preview.x}px, ${topY}px, 0) scale(${preview.scale})`;
+      textLayer.style.maskImage = `linear-gradient(black ${preview.reveal - GENIE_MASK_FADE}px, transparent ${preview.reveal}px)`;
+      textLayer.style.opacity = String(preview.opacity);
     }
+
+    svg.style.opacity = String(handoff.svgOpacity);
+    activeTargetOpacity = handoff.targetOpacity >= 1 ? '1' : String(handoff.targetOpacity);
+    if (currentTargetEl) {
+      currentTargetEl.style.opacity = activeTargetOpacity;
+    }
+
+    rafId = window.requestAnimationFrame(step);
   };
 
   rafId = window.requestAnimationFrame(step);
@@ -729,8 +778,6 @@ export function triggerMessageGenieLaunch({
   return () => {
     if (currentTargetEl === targetEl) {
       targetEl.style.opacity = savedTargetOpacity;
-      targetEl.style.transform = savedTargetTransform;
-      appliedOffsetY = 0;
       currentTargetEl = null;
       detachedAtMs = performance.now();
     }
@@ -865,4 +912,14 @@ function triggerSendButtonPulse(btn: HTMLElement): void {
   window.setTimeout(() => {
     btn.classList.remove('verdor-send-btn-launching');
   }, SEND_BTN_LAUNCH_CLASS_MS);
+}
+
+/** 清理克隆预览子树中的唯一标识与测试定位槽位，避免与真实消息 DOM 冲突。 */
+function sanitizeClonedPreviewTree(root: Element): void {
+  root.removeAttribute('id');
+  root.removeAttribute('data-slot');
+  root.querySelectorAll('[id],[data-slot]').forEach((node) => {
+    node.removeAttribute('id');
+    node.removeAttribute('data-slot');
+  });
 }

@@ -2566,10 +2566,16 @@ html[data-motion='off'] .session-row-actions {
   height: 100vh;
   overflow: visible;
   pointer-events: none;
+  will-change: opacity;
 }
 
 .verdor-genie-shape {
   fill: var(--secondary);
+  stroke: none;
+}
+
+.verdor-genie-border {
+  fill: none;
   stroke: none;
 }
 

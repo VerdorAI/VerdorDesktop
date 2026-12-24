@@ -1,11 +1,127 @@
 /** BUG 0155：发送动画的视口坐标几何，不依赖 DOM 或动画时钟。 */
 type Bubble = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom' | 'width' | 'height'>;
 
-/** 轮廓完整贴合并开始向真实气泡交叉溶解的时刻。 */
+/** 轮廓完整贴合并开始向真实气泡交接的时刻。 */
 export const GENIE_CROSSFADE_START = 0.62;
+
+/** 不透明气泡顶层幻影在原位丝滑淡出完毕并卸除的时刻（约 110ms 交接窗口，零暗坑零重影）。 */
+export const GENIE_HANDOFF_END = 0.86;
 
 /** 预览肩部的渐隐宽度（px）。 */
 export const GENIE_MASK_FADE = 24;
+
+/** 单帧交接状态的无闪烁渲染参数。 */
+export interface GenieHandoffState {
+  /** 飞行轮廓填充层不透明度（飞行段由 0.94 平滑升至 1，抵达交接点时与真实气泡完全一致）。 */
+  readonly shapeOpacity: number;
+  /** 飞行内边框描边层不透明度（细颈段为 0，收口落位时随 `settle` 渐现至 1 贴合真实边框）。 */
+  readonly borderOpacity: number;
+  /** 顶层 SVG 覆盖层整体不透明度。 */
+  readonly svgOpacity: number;
+  /** 底层真实气泡不透明度（进入交接点立刻 100% 原位显现，杜绝双半透明暗坑）。 */
+  readonly targetOpacity: number;
+  /** 是否已在当前帧完成无缝交接并可安全移除 SVG 覆盖层。 */
+  readonly shouldFinish: boolean;
+}
+
+/**
+ * 解析 CSS `getComputedStyle(...).backgroundColor` / `borderColor` 中的不透明度通道（`0..1`），
+ * 兼容 `rgb()`、`rgba()`、CSS Color 4 斜杠语法（`rgb(... / 0.75)`、`oklab(... / 75%)`、`color(srgb ... / 0.8)`）、
+ * `transparent` 与 4/8 位十六进制色值。
+ */
+export function parseCssColorAlpha(color: string | null | undefined): number {
+  const trimmed = (color ?? '').trim().toLowerCase();
+  if (!trimmed || trimmed === 'transparent' || trimmed === 'none') {
+    return 0;
+  }
+  const slashMatch = /\/\s*([\d.]+)(%?)\s*\)$/.exec(trimmed);
+  if (slashMatch) {
+    const raw = Number.parseFloat(slashMatch[1]!);
+    if (!Number.isFinite(raw)) return 1;
+    const normalized = slashMatch[2] === '%' ? raw / 100 : raw;
+    return Math.max(0, Math.min(1, normalized));
+  }
+  const commaArgs = trimmed.match(/,/g);
+  if (commaArgs && commaArgs.length === 3) {
+    const legacyMatch = /,\s*([\d.]+)(%?)\s*\)$/.exec(trimmed);
+    if (legacyMatch) {
+      const raw = Number.parseFloat(legacyMatch[1]!);
+      if (!Number.isFinite(raw)) return 1;
+      const normalized = legacyMatch[2] === '%' ? raw / 100 : raw;
+      return Math.max(0, Math.min(1, normalized));
+    }
+  }
+  if (trimmed.startsWith('#')) {
+    if (trimmed.length === 5) {
+      const hex = Number.parseInt(trimmed[4]! + trimmed[4]!, 16);
+      return Number.isFinite(hex) ? hex / 255 : 1;
+    }
+    if (trimmed.length === 9) {
+      const hex = Number.parseInt(trimmed.slice(7, 9), 16);
+      return Number.isFinite(hex) ? hex / 255 : 1;
+    }
+  }
+  return 1;
+}
+
+/**
+ * 计算 Genie 飞行与落位交接帧的各层不透明度，保证交接全程零透明暗坑、零位移重影：
+ * - 飞行段（`t < GENIE_CROSSFADE_START`）：真实气泡隐藏，SVG 填充由 `0.94 -> 1`、内边框由 `0 -> 1` 随 `settle` 收口；
+ * - 交接段（`t >= GENIE_CROSSFADE_START`）：
+ *   - 不透明气泡（`isOpaqueBackground === true`）：底层真实气泡于原位立刻 `opacity = 1`，
+ *     顶层 SVG 幻影在 `[GENIE_CROSSFADE_START, GENIE_HANDOFF_END]` 内平滑 `1 -> 0` 溶解，
+ *     按 Porter-Duff `source-over` 合成总透明度恒等于 `1.0`；
+ *   - 半透明气泡（`isOpaqueBackground === false`，如 Steer `bg-secondary/75`）：抵达即同帧原子切换，
+ *     避免两层半透明背景叠加产生变深跳变。
+ */
+export function computeGenieHandoffState(
+  rawT: number,
+  isOpaqueBackground: boolean,
+): GenieHandoffState {
+  const t = Math.max(0, Math.min(1, rawT));
+  if (t < GENIE_CROSSFADE_START) {
+    const settle = smootherstep((t - 0.42) / (GENIE_CROSSFADE_START - 0.42));
+    return {
+      shapeOpacity: mix(0.94, 1, settle),
+      borderOpacity: settle,
+      svgOpacity: 1,
+      targetOpacity: 0,
+      shouldFinish: false,
+    };
+  }
+
+  if (!isOpaqueBackground) {
+    return {
+      shapeOpacity: 1,
+      borderOpacity: 1,
+      svgOpacity: 0,
+      targetOpacity: 1,
+      shouldFinish: true,
+    };
+  }
+
+  const progress = Math.max(
+    0,
+    Math.min(1, (t - GENIE_CROSSFADE_START) / (GENIE_HANDOFF_END - GENIE_CROSSFADE_START)),
+  );
+  if (progress >= 1) {
+    return {
+      shapeOpacity: 1,
+      borderOpacity: 1,
+      svgOpacity: 0,
+      targetOpacity: 1,
+      shouldFinish: true,
+    };
+  }
+
+  return {
+    shapeOpacity: 1,
+    borderOpacity: 1,
+    svgOpacity: 1 - smootherstep(progress),
+    targetOpacity: 1,
+    shouldFinish: false,
+  };
+}
 
 interface Neck {
   readonly right: number;
