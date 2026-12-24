@@ -217,19 +217,25 @@ export function createInlineChipElement(
   }
   chip.appendChild(leadSpan);
 
+  const textGroup = doc.createElement('span');
+  textGroup.className = 'composer-chip-text inline-flex items-baseline min-w-0';
+
   const nameSpan = doc.createElement('span');
   nameSpan.className = 'composer-chip-name truncate max-w-[180px]';
   nameSpan.textContent = presentation.displayName;
-  chip.appendChild(nameSpan);
+  textGroup.appendChild(nameSpan);
 
   const resolvedLineRange = presentation.lineRange?.trim();
   if (resolvedLineRange) {
     const lineRangeSpan = doc.createElement('span');
     lineRangeSpan.className = 'composer-chip-line-range';
     lineRangeSpan.dataset.slot = 'composer-chip-line-range';
-    lineRangeSpan.textContent = resolvedLineRange;
-    chip.appendChild(lineRangeSpan);
+    lineRangeSpan.textContent = resolvedLineRange.startsWith(':')
+      ? resolvedLineRange
+      : `:${resolvedLineRange}`;
+    textGroup.appendChild(lineRangeSpan);
   }
+  chip.appendChild(textGroup);
 
   if (presentation.trailing) {
     const trailSpan = doc.createElement('span');

@@ -445,7 +445,8 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       );
       expect(fileHtml).toContain('verdor-inline-label--file');
       expect(fileHtml).toContain('data-slot="inline-label-leading"');
-      expect(fileHtml).toContain('WelcomeStage.tsx:L7');
+      expect(fileHtml).toContain('>WelcomeStage.tsx<');
+      expect(fileHtml).toContain('class="verdor-inline-label__line-range">:L7<');
       expect(fileHtml).not.toContain('data-slot="inline-label-trailing"');
 
       // 4. 外链：幽篁竹绿 + 外部跳转图标
@@ -807,12 +808,12 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
         React.createElement(SmartThreadLink, { href: rangeHref }, 'BrowserUseRimContent.tsx'),
       );
       expect(smartHtml).toContain('data-slot="inline-label-name"');
-      expect(smartHtml).toContain('BrowserUseRimContent.tsx');
+      expect(smartHtml).toContain('>BrowserUseRimContent.tsx<');
       expect(smartHtml).toContain('data-slot="inline-label-line-range"');
-      expect(smartHtml).toContain('L304–L315');
+      expect(smartHtml).toContain('>:L304–L315<');
       expect(smartHtml).not.toContain('data-slot="inline-label-trailing"');
 
-      // 2. 嵌套行内代码子节点（如 [`BrowserUseRimContent.tsx`](...#L304-L315)）同样保留子节点并补显行号范围
+      // 2. 嵌套行内代码子节点（如 [`BrowserUseRimContent.tsx`](...#L304-L315)）同样保留子节点并补显灰化冒号行号后缀
       const codeChildHtml = renderToStaticMarkup(
         React.createElement(
           SmartThreadLink,
@@ -822,7 +823,7 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       );
       expect(codeChildHtml).toContain('<code>BrowserUseRimContent.tsx</code>');
       expect(codeChildHtml).toContain('data-slot="inline-label-line-range"');
-      expect(codeChildHtml).toContain('L304–L315');
+      expect(codeChildHtml).toContain('>:L304–L315<');
 
       // 3. 单行或起止同行仅显示 L304，不出现 L304–L304
       const singleLineRoute = classifyLinkTarget('src/App.tsx#L304-L304');
@@ -889,12 +890,19 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
         );
       }
 
+      // 显式 file.tsx:L304-L315 文本虽不重复追加 inline-label-line-range，但仍将尾部 :L304-L315 灰化染色
+      const explicitColonHtml = renderToStaticMarkup(
+        React.createElement(SmartThreadLink, { href: rangeHref }, 'BrowserUseRimContent.tsx:L304-L315'),
+      );
+      expect(explicitColonHtml).toContain('>BrowserUseRimContent.tsx<');
+      expect(explicitColonHtml).toContain('class="verdor-inline-label__line-range">:L304-L315<');
+
       // 空别名回退 formatShortFileDisplayName 已含 :L304-315，不重复输出 lineRange
       const fallbackPres = resolveLabelPresentation({ route: rangeRoute });
       expect(fallbackPres.displayName).toBe('BrowserUseRimContent.tsx:L304-315');
       expect(fallbackPres.lineRange).toBeUndefined();
 
-      // 已发送用户消息中的 {{ref:file:...:L304-315|文件名}} 芯片同样补显行号范围且无外跳尾标
+      // 已发送用户消息中的 {{ref:file:...:L304-315|文件名}} 芯片同样补显冒号灰化行号且无外跳尾标
       const sentChipHtml = renderToStaticMarkup(
         React.createElement(InlineRefChipLink, {
           targetKey: 'file:src/renderer/features/composer/BrowserUseRimContent.tsx:L304-315',
@@ -903,10 +911,10 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       );
       expect(sentChipHtml).toContain('BrowserUseRimContent.tsx');
       expect(sentChipHtml).toContain('data-slot="inline-label-line-range"');
-      expect(sentChipHtml).toContain('L304–L315');
+      expect(sentChipHtml).toContain('>:L304–L315<');
       expect(sentChipHtml).not.toContain('data-slot="inline-label-trailing"');
 
-      // chat-thinking / file-hover（smart-no-prefetch）场景的文件链接同样补充行号范围徽标
+      // chat-thinking / file-hover（smart-no-prefetch）场景的文件链接同样补充去套娃冒号灰化行号后缀
       const thinkingHtml = renderToStaticMarkup(
         React.createElement(VerdorMarkdown, {
           profile: 'chat-thinking',
@@ -915,7 +923,8 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       );
       expect(thinkingHtml).toContain('BrowserUseRimContent.tsx');
       expect(thinkingHtml).toContain('data-slot="inline-label-line-range"');
-      expect(thinkingHtml).toContain('L304–L315');
+      expect(thinkingHtml).toContain('>:L304–L315<');
+      expect(thinkingHtml).not.toContain('bg-primary/12');
 
       // openRightSideForFile 自动剥离路径行号后缀并下发源码行定位请求
       useWorkspaceStore.getState().openRightSideForFile(

@@ -536,20 +536,22 @@ function QuoteTray({
             ) : (
               <FileTypeColorIcon filePath={quote.filePath} size={13} className="block shrink-0" />
             )}
-            <span
-              data-slot={isBrowserAnnotation ? undefined : 'composer-quote-name'}
-              className="max-w-[180px] truncate leading-[1.35]"
-            >
-              {quoteDisplayName}
-            </span>
-            {quoteLineRange ? (
+            <span className="inline-flex min-w-0 items-baseline">
               <span
-                data-slot="composer-quote-line-range"
-                className="shrink-0 rounded-sm bg-foreground/[0.08] px-1 text-[10px] font-medium tabular leading-[1.45] text-foreground/85"
+                data-slot={isBrowserAnnotation ? undefined : 'composer-quote-name'}
+                className="max-w-[180px] truncate leading-[1.35]"
               >
-                {quoteLineRange}
+                {quoteDisplayName}
               </span>
-            ) : null}
+              {quoteLineRange ? (
+                <span
+                  data-slot="composer-quote-line-range"
+                  className="shrink-0 font-normal tabular leading-[1.35] text-muted-foreground"
+                >
+                  :{quoteLineRange}
+                </span>
+              ) : null}
+            </span>
             {onRemoveQuote ? (
               <button
                 type="button"

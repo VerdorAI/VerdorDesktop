@@ -128,6 +128,13 @@ html[data-theme="dark"] .verdor-drag-label-card--image {
   display: block;
 }
 
+.verdor-drag-label-card__text {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: 0;
+}
+
 .verdor-drag-label-card__name {
   display: inline-flex;
   align-items: center;
@@ -138,25 +145,22 @@ html[data-theme="dark"] .verdor-drag-label-card--image {
   line-height: 1.35;
 }
 
+/* 拖拽纸签行号后缀（含冒号）紧贴文件名并转灰，零内嵌胶囊套娃 */
 .verdor-drag-label-card__line-range {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   flex-shrink: 0;
-  border-radius: var(--verdor-radius-sm, 4px);
-  background-color: color-mix(in srgb, var(--drag-fg) 14%, transparent);
-  padding: 0 4px;
+  color: color-mix(in srgb, var(--muted-foreground) 82%, transparent);
   font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
-  font-size: 10.5px;
-  font-weight: 500;
+  font-size: inherit;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
-  line-height: 1.45;
-  letter-spacing: -0.01em;
-  opacity: 0.92;
+  line-height: 1.35;
 }
 
-.verdor-drag-label-card--compact .verdor-drag-label-card__line-range {
-  padding: 0 3.5px;
-  font-size: 10px;
+.dark .verdor-drag-label-card__line-range,
+html[data-theme="dark"] .verdor-drag-label-card__line-range {
+  color: color-mix(in srgb, var(--muted-foreground) 88%, transparent);
 }
 
 /* 对话输入舱可投放高亮呼吸环（严格仅 border-color / box-shadow 轻过渡） */

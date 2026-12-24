@@ -448,7 +448,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       ) as unknown as FakeElement;
       const rangeDesc = walkFakeElements(rangeFileChip);
       const lineRangeNode = rangeDesc.find((el) => el.dataset.slot === 'composer-chip-line-range');
-      expect(lineRangeNode?.textContent).toBe('L304–L315');
+      expect(lineRangeNode?.textContent).toBe(':L304–L315');
       expect(rangeDesc.some((el) => Boolean(el.dataset.chipTrailing))).toBe(false);
       expect(rangeDesc.some((el) => el.tagName === 'BUTTON')).toBe(false);
 
@@ -501,10 +501,11 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(quoteTrayHtml).toContain('data-slot="composer-quote-name"');
       expect(quoteTrayHtml).toContain('>BrowserUseRimContent.tsx<');
       expect(quoteTrayHtml).toContain('data-slot="composer-quote-line-range"');
-      expect(quoteTrayHtml).toContain('>L304–L315<');
+      expect(quoteTrayHtml).toContain('>:L304–L315<');
       expect(quoteTrayHtml).toContain('>App.tsx<');
-      expect(quoteTrayHtml).toContain('>L42<');
+      expect(quoteTrayHtml).toContain('>:L42<');
       expect(quoteTrayHtml).not.toContain('L42–L42');
+      expect(quoteTrayHtml).not.toContain('bg-foreground/[0.08]');
     });
 
     it('支持 render/serialize 往返，并在 Backspace 与 Delete 触及芯片时整块原子删除', () => {

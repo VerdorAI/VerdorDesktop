@@ -794,9 +794,9 @@ function NoPrefetchSmartLink({
       {lineRange ? (
         <span
           data-slot="inline-label-line-range"
-          className="ml-1 inline-flex items-center rounded-sm bg-primary/12 px-1 font-mono text-[10.5px] font-medium tabular leading-[1.45] no-underline"
+          className="font-mono font-normal tabular text-muted-foreground no-underline"
         >
-          {lineRange}
+          :{lineRange}
         </span>
       ) : null}
     </a>

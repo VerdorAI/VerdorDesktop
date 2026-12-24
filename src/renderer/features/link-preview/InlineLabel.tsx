@@ -142,6 +142,23 @@ function renderIconByName(iconName: string, className: string): React.ReactNode 
   }
 }
 
+/** 为行号范围补齐紧贴文件名的前导冒号（如 `L581–L716` → `:L581–L716`），避免重复冒号。 */
+function formatLineRangeSuffix(lineRange: string): string {
+  return lineRange.startsWith(':') || lineRange.startsWith('#') ? lineRange : `:${lineRange}`;
+}
+
+/** 仅对纯文本文件名末尾已自带的 `:Lxx-Lyy` / `:304-315` / `#Lxx-Lyy` 拆分灰化后缀，保持单层无缝展示。 */
+const INLINE_FILE_LINE_SUFFIX_RE =
+  /^(.+[./\\][^\s:/\\]+)(:(?:L?\d+(?:[-–]L?\d+|:\d+)?)|#L\d+(?:C\d+)?(?:[-–]L?\d+(?:C\d+)?)?)$/i;
+
+function splitTrailingFileLineSuffix(
+  text: string,
+): { readonly base: string; readonly suffix: string } | null {
+  const match = INLINE_FILE_LINE_SUFFIX_RE.exec(text);
+  if (!match) return null;
+  return { base: match[1]!, suffix: match[2]! };
+}
+
 function renderLeadingIcon(presentation: InlineLabelPresentation): React.ReactNode {
   const lookupPath = extractSymbolLookupPath(presentation.targetKey, presentation.displayName);
   if (presentation.kind === 'folder') {
@@ -231,6 +248,17 @@ export const InlineLabel = React.memo(function InlineLabel({
   }, []);
 
   const resolvedTitle = title === null ? undefined : title;
+  const rawNameNode =
+    children !== undefined && children !== null ? children : presentation.displayName;
+  const splitInlineSuffix =
+    !resolvedLineRange &&
+    (presentation.kind === 'file' || presentation.kind === 'diff') &&
+    typeof rawNameNode === 'string'
+      ? splitTrailingFileLineSuffix(rawNameNode)
+      : null;
+  const formattedLineRangeSuffix = resolvedLineRange
+    ? formatLineRangeSuffix(resolvedLineRange)
+    : undefined;
 
   return (
     <span
@@ -257,15 +285,21 @@ export const InlineLabel = React.memo(function InlineLabel({
         {renderLeadingIcon(presentation)}
       </span>
 
-      <span data-slot="inline-label-name" className="verdor-inline-label__name">
-        {children !== undefined && children !== null ? children : presentation.displayName}
-      </span>
-
-      {resolvedLineRange ? (
-        <span data-slot="inline-label-line-range" className="verdor-inline-label__line-range">
-          {resolvedLineRange}
+      <span className="verdor-inline-label__text">
+        <span data-slot="inline-label-name" className="verdor-inline-label__name">
+          {splitInlineSuffix ? splitInlineSuffix.base : rawNameNode}
         </span>
-      ) : null}
+
+        {formattedLineRangeSuffix ? (
+          <span data-slot="inline-label-line-range" className="verdor-inline-label__line-range">
+            {formattedLineRangeSuffix}
+          </span>
+        ) : splitInlineSuffix ? (
+          <span className="verdor-inline-label__line-range">
+            {splitInlineSuffix.suffix}
+          </span>
+        ) : null}
+      </span>
 
       {safeTrailing ? (
         <span
@@ -291,7 +325,7 @@ export const InlineLabel = React.memo(function InlineLabel({
         <button
           type="button"
           data-slot="inline-label-remove"
-          aria-label={`移除 ${resolvedLineRange ? `${presentation.displayName} ${resolvedLineRange}` : presentation.displayName}`}
+          aria-label={`移除 ${formattedLineRangeSuffix ? `${presentation.displayName}${formattedLineRangeSuffix}` : presentation.displayName}`}
           onClick={handleRemove}
           className="ml-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-sm opacity-65 transition-opacity hover:opacity-100 cursor-pointer"
         >

@@ -200,6 +200,13 @@ html[data-theme="dark"] .verdor-inline-label--plugin-indigo {
   display: block;
 }
 
+.verdor-inline-label__text {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: 0;
+}
+
 .verdor-inline-label__name {
   display: inline-flex;
   align-items: center;
@@ -210,30 +217,22 @@ html[data-theme="dark"] .verdor-inline-label--plugin-indigo {
   line-height: 1.35;
 }
 
+/* 行号后缀（含冒号）直接紧贴文件名末尾并转灰，零内嵌胶囊套娃 */
 .verdor-inline-label__line-range {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   flex-shrink: 0;
-  border-radius: var(--verdor-radius-sm, 4px);
-  background-color: color-mix(in srgb, var(--label-fg) 12%, transparent);
-  padding: 0 4px;
+  color: color-mix(in srgb, var(--muted-foreground) 82%, transparent);
   font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
-  font-size: 10.5px;
-  font-weight: 500;
+  font-size: inherit;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
-  line-height: 1.45;
-  letter-spacing: -0.01em;
-  opacity: 0.92;
+  line-height: 1.35;
 }
 
 .dark .verdor-inline-label__line-range,
 html[data-theme="dark"] .verdor-inline-label__line-range {
-  background-color: color-mix(in srgb, var(--label-fg) 15%, transparent);
-}
-
-.verdor-inline-label--compact .verdor-inline-label__line-range {
-  padding: 0 3.5px;
-  font-size: 10px;
+  color: color-mix(in srgb, var(--muted-foreground) 88%, transparent);
 }
 
 .verdor-inline-label__trailing {

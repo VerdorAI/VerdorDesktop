@@ -275,17 +275,21 @@ const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode 
         <span className="verdor-drag-label-card__leading" aria-hidden="true">
           {renderDragCardLeadingIcon(source.presentation)}
         </span>
-        <span className="verdor-drag-label-card__name">
-          {source.presentation.displayName}
-        </span>
-        {source.presentation.lineRange?.trim() ? (
-          <span
-            data-slot="label-drag-line-range"
-            className="verdor-drag-label-card__line-range"
-          >
-            {source.presentation.lineRange.trim()}
+        <span className="verdor-drag-label-card__text">
+          <span className="verdor-drag-label-card__name">
+            {source.presentation.displayName}
           </span>
-        ) : null}
+          {source.presentation.lineRange?.trim() ? (
+            <span
+              data-slot="label-drag-line-range"
+              className="verdor-drag-label-card__line-range"
+            >
+              {source.presentation.lineRange.trim().startsWith(':')
+                ? source.presentation.lineRange.trim()
+                : `:${source.presentation.lineRange.trim()}`}
+            </span>
+          ) : null}
+        </span>
       </m.div>
     </m.div>
   );
