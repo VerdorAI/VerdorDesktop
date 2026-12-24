@@ -488,13 +488,19 @@ export interface TestCapabilityModelInput {
   readonly modelId?: string;
 }
 
-/** 局部更新仅发送显式指定的归档策略；0 表示关闭，不能按真值过滤。 */
+/** 局部更新仅发送显式指定的归档策略；0 表示关闭/暂不自动释放，不能按真值过滤。 */
 export function archiveSettingsPatch(req: UpdateSettingsInput) {
-  const { autoArchiveIdleDays, archivedWorktreeMaxCount, archivedWorktreeTtlDays } = req;
+  const {
+    autoArchiveIdleDays,
+    archivedWorktreeMaxCount,
+    archivedWorktreeTtlDays,
+    archiveSnapshotRetentionDays,
+  } = req;
   return {
     ...(autoArchiveIdleDays !== undefined ? { autoArchiveIdleDays } : {}),
     ...(archivedWorktreeMaxCount !== undefined ? { archivedWorktreeMaxCount } : {}),
     ...(archivedWorktreeTtlDays !== undefined ? { archivedWorktreeTtlDays } : {}),
+    ...(archiveSnapshotRetentionDays !== undefined ? { archiveSnapshotRetentionDays } : {}),
   };
 }
 
@@ -521,6 +527,8 @@ export interface UpdateSettingsInput {
   readonly autoArchiveIdleDays?: 0 | 7 | 14 | 30;
   readonly archivedWorktreeMaxCount?: number;
   readonly archivedWorktreeTtlDays?: number;
+  /** 已归档受管工作树代码快照保留天数（`0` 表示暂不自动释放，`1..365` 为自动释放天数，默认 `30`）。 */
+  readonly archiveSnapshotRetentionDays?: number;
   readonly maxRollbackCheckpoints?: number;
   /** 是否允许网页预览按精确域名复用内置浏览器 Cookie（默认 `false`）。 */
   readonly allowBrowserInternalCookies?: boolean;
@@ -779,6 +787,19 @@ export function normalizeConfigSummaryResponse(
     updateChannel: raw?.updateChannel ?? '',
     allowRemoteUpdate: Boolean(raw?.allowRemoteUpdate),
     archiveSupported: (raw?.archiveSupported ?? rawRecord?.archive_supported) === true,
+    archivePreviewSupported:
+      (raw?.archivePreviewSupported ?? rawRecord?.archive_preview_supported) === true,
+    archiveSnapshotRetentionDays: (() => {
+      const previewSupported =
+        (raw?.archivePreviewSupported ?? rawRecord?.archive_preview_supported) === true;
+      const rawRetention =
+        raw?.archiveSnapshotRetentionDays ?? rawRecord?.archive_snapshot_retention_days;
+      if (rawRetention !== undefined && rawRetention !== null && rawRetention !== '') {
+        return Number(rawRetention) || 0;
+      }
+      // 新版 Daemon 若经 Connect-Web Proto3 JSON 返回，uint32 零值（暂不自动释放）会被省略，此时应归一化为 0；旧版未知该字段时回退默认 30。
+      return previewSupported ? 0 : 30;
+    })(),
     autoArchiveIdleDays: Number(raw?.autoArchiveIdleDays ?? rawRecord?.auto_archive_idle_days ?? 0),
     archivedWorktreeMaxCount: Number(raw?.archivedWorktreeMaxCount ?? rawRecord?.archived_worktree_max_count ?? 0),
     archivedWorktreeTtlDays: Number(raw?.archivedWorktreeTtlDays ?? rawRecord?.archived_worktree_ttl_days ?? 0),

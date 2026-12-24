@@ -391,6 +391,11 @@
         "description": "配置闲置非置顶对话的自动归档周期与已归档对话入口",
         "keywords": "归档 自动归档 闲置对话自动归档 已归档 archive archived auto lifecycle"
       },
+      "conversations-snapshot-retention": {
+        "title": "已归档代码快照保留期",
+        "description": "设置归档后工作树代码快照的自动释放周期（默认 30 天，对话记录永久保留）",
+        "keywords": "归档 快照 保留期 自动释放 30 天 代码快照 磁盘 archive snapshot retention expiry"
+      },
       "appearance-web-preview": {
         "title": "自动预览公网链接",
         "description": "悬停或展示对话中的公网链接时自动获取网页摘要卡片（本机生效）",
@@ -657,6 +662,21 @@
         "days14": "闲置 14 天",
         "days30": "闲置 30 天"
       },
+      "snapshotRetentionTitle": "已归档代码快照保留期",
+      "snapshotRetentionAriaLabel": "已归档代码快照保留期",
+      "snapshotRetentionDescEnabled": "工作树归档后按此期限保留代码快照，到期自动释放快照与磁盘占用，对话正文永久保留",
+      "snapshotRetentionDescDisconnected": "连接设备后可设置",
+      "snapshotRetentionDescLoading": "正在读取设备设置",
+      "snapshotRetentionDescLoadError": "读取设备设置失败",
+      "snapshotRetentionDescUnsupported": "当前设备服务暂不支持设置快照保留期，请更新服务",
+      "snapshotRetentionPlaceholder": "暂不可用",
+      "snapshotRetentionOptions": {
+        "days7": "7 天",
+        "days14": "14 天",
+        "days30": "30 天（默认）",
+        "days90": "90 天",
+        "never": "暂不自动释放"
+      },
       "archivedListTitle": "已归档对话清单",
       "archivedListDescDisconnected": "请先连接设备",
       "archivedListDescSupported": "查看并恢复当前设备已归档的历史对话",
@@ -664,6 +684,8 @@
       "viewArchivedButton": "查看已归档对话",
       "toasts": {
         "autoArchiveFailed": "更新自动归档失败：{{error}}",
+        "snapshotRetentionFailed": "更新代码快照保留期失败：{{error}}",
+        "snapshotRetentionSaved": "已将代码快照保留期更新为 {{label}}",
         "refreshArchiveFailed": "刷新归档失败：{{error}}"
       }
     },

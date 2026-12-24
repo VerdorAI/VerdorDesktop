@@ -18,8 +18,17 @@
  */
 
 import * as React from 'react';
+import { AlertTriangle, Archive, X } from 'lucide-react';
 import { AnimatePresence, m } from 'motion/react';
-import { dockedRimVariants } from '@/components/ui/docked-rim';
+import type {
+  ArchiveWorktreeAction__Output,
+  SessionSummary__Output,
+} from '@shared/types/index';
+import { Button } from '@/components/ui/button';
+import { DockedRimRow, dockedRimVariants } from '@/components/ui/docked-rim';
+import type { MessageTimelineItem, TimelineItem, TimelineTurn } from '@/entities/timeline/index';
+import { useArchiveActions } from '@/features/archive/ArchiveProvider';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   SPRING_VELVET_CARD,
   SPRING_VELVET_DISMISS,
@@ -27,7 +36,11 @@ import {
   resolveVelvetTransition,
   type ResolvedMotionMode,
 } from '@/lib/motion';
+import { presentError, resolveSystemNoticeMessage } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
+import { useArchiveStore } from '@/stores/archive.store';
+import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
 // 导出优先级常量、配置契约与标准化分层辅助
@@ -45,6 +58,8 @@ export const DOCKED_RIM_PRIORITY = {
   PENDING_FIRST: 25,
   /** 权限审批与子会话审批汇聚提示。 */
   APPROVAL: 30,
+  /** 本轮结束后预约自动归档状态条与工作树异常取消回链提示（`design/0042` §6.2）。 */
+  TURN_END_ARCHIVE: 32,
   /** 内置浏览器智能体占用与人机共驾状态条。 */
   BROWSER_CONTROL: 33,
   /** 本地电脑控制活跃态、软件首次授权确认与 120 秒交还条（紧贴输入舱顶沿）。 */
@@ -406,6 +421,215 @@ const UnifiedRimSections: React.FC<UnifiedRimSectionsProps> = ({
 };
 
 // ==============================
+// 私有本轮结束预约归档与异常回链顶沿内容（design/0042 §6.2）
+// ==============================
+
+const TURN_END_ARCHIVE_ABORTED_WORKTREE_CODE = 'turn_end_archive_aborted_worktree';
+
+function selectActiveSessionId() {
+  return useSessionStore.getState().activeSessionId;
+}
+
+function selectSessionRuntimeState() {
+  return useSessionStore.getState().view.runtimeState;
+}
+
+function selectViewSession() {
+  return useSessionStore.getState().view.session;
+}
+
+function selectSessionList() {
+  return useSessionStore.getState().sessions;
+}
+
+function selectViewItems() {
+  return useSessionStore.getState().view.items;
+}
+
+function selectViewCommittedTurns() {
+  return useSessionStore.getState().view.committedTurns;
+}
+
+function selectViewActiveTurn() {
+  return useSessionStore.getState().view.activeTurn;
+}
+
+function selectArchiveSnapshotRetentionDays() {
+  return useArchiveStore.getState().snapshotRetentionDays;
+}
+
+/**
+ * 扫描当前会话最新时间线条目，定位最近一条尚未被新一轮用户发言覆盖的
+ * `turn_end_archive_aborted_worktree` 系统提醒（E6 闭环）。
+ */
+function findLatestWorktreeAbortedArchiveNotice(
+  items: readonly TimelineItem[],
+  committedTurns: readonly TimelineTurn[],
+  activeTurn: TimelineTurn | null,
+): MessageTimelineItem | null {
+  const effectiveItems: readonly TimelineItem[] =
+    items.length > 0
+      ? items
+      : [
+          ...committedTurns.flatMap((turn) => turn.items),
+          ...(activeTurn?.items ?? []),
+        ];
+
+  for (let i = effectiveItems.length - 1; i >= 0; i -= 1) {
+    const item = effectiveItems[i];
+    if (!item) continue;
+    if (item.kind === 'user') {
+      return null;
+    }
+    if (item.kind === 'system' && item.noticeCode) {
+      if (item.noticeCode === TURN_END_ARCHIVE_ABORTED_WORKTREE_CODE) {
+        return item;
+      }
+      if (item.noticeCode.startsWith('turn_end_archive_')) {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+interface TurnEndArchivePendingRimContentProps {
+  readonly sessionId: string;
+  readonly action: ArchiveWorktreeAction__Output;
+  readonly snapshotRetentionDays: number;
+}
+
+const TurnEndArchivePendingRimContent: React.FC<TurnEndArchivePendingRimContentProps> = ({
+  sessionId,
+  action,
+  snapshotRetentionDays,
+}) => {
+  const { t } = useAppTranslation('chat');
+  const [canceling, setCanceling] = React.useState(false);
+  const cancelingRef = React.useRef(false);
+
+  const actionHint =
+    action === 'ARCHIVE_WORKTREE_ACTION_KEEP_WORKTREE'
+      ? t('archive.mcp.rimPendingKeepHint')
+      : snapshotRetentionDays > 0
+        ? t('archive.mcp.rimPendingRemoveHint', { days: snapshotRetentionDays })
+        : t('archive.modal.stage4.optionSnapshotAndRemoveTitleForever');
+
+  const handleCancel = React.useCallback(async () => {
+    if (cancelingRef.current || !sessionId) return;
+    cancelingRef.current = true;
+    setCanceling(true);
+    try {
+      await useSessionStore.getState().cancelPendingArchive(sessionId);
+      useUiStore.getState().pushToast(t('archive.mcp.rimCanceledToast'));
+    } catch (err) {
+      useUiStore
+        .getState()
+        .pushToast(presentError(err, t('archive.mcp.rimCancelFailedAction')).message, 'error');
+    } finally {
+      cancelingRef.current = false;
+      setCanceling(false);
+    }
+  }, [sessionId, t]);
+
+  return (
+    <DockedRimRow className="py-1.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <span
+          aria-hidden="true"
+          className="size-2 shrink-0 animate-pulse rounded-full bg-amber"
+        />
+        <Archive className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} aria-hidden="true" />
+        <span className="truncate text-[12px] font-medium text-foreground">
+          {t('archive.mcp.rimPendingLabel')}
+        </span>
+        <span className="hidden truncate text-[11.5px] text-muted-foreground sm:inline">
+          · {actionHint}
+        </span>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-slot="turn-end-archive-cancel-btn"
+          aria-busy={canceling || undefined}
+          disabled={canceling}
+          onClick={() => void handleCancel()}
+          className="h-6 px-2 text-[11.5px]"
+        >
+          {canceling ? t('archive.mcp.rimCanceling') : t('archive.mcp.rimCancelAction')}
+        </Button>
+      </div>
+    </DockedRimRow>
+  );
+};
+
+interface TurnEndArchiveAbortedRimContentProps {
+  readonly notice: MessageTimelineItem;
+  readonly activeSession: SessionSummary__Output | null;
+  readonly onDismiss: () => void;
+}
+
+const TurnEndArchiveAbortedRimContent: React.FC<TurnEndArchiveAbortedRimContentProps> = ({
+  notice,
+  activeSession,
+  onDismiss,
+}) => {
+  const { t } = useAppTranslation(['chat', 'common']);
+  const archiveActions = useArchiveActions();
+
+  const message =
+    resolveSystemNoticeMessage({
+      code: notice.noticeCode,
+      params: notice.noticeParams,
+      fallbackMessage: notice.noticeFallbackMessage,
+    }) || t('archive.notices.turn_end_archive_aborted_worktree');
+
+  const handleOpenArchiveModal = React.useCallback(() => {
+    if (!activeSession || !archiveActions) return;
+    void archiveActions.archive([activeSession]);
+  }, [activeSession, archiveActions]);
+
+  return (
+    <DockedRimRow className="py-1.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <AlertTriangle
+          className="size-3.5 shrink-0 text-amber"
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
+        <span className="truncate text-[12px] text-foreground">{message}</span>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-slot="turn-end-archive-open-modal-btn"
+          disabled={!activeSession}
+          onClick={handleOpenArchiveModal}
+          className="h-6 px-2 text-[11.5px]"
+        >
+          {t('archive.mcp.rimAbortedOpenModal')}
+        </Button>
+        <button
+          type="button"
+          data-slot="turn-end-archive-aborted-dismiss-btn"
+          aria-label={t('common:actions.close')}
+          onClick={onDismiss}
+          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+        >
+          <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </div>
+    </DockedRimRow>
+  );
+};
+
+// ==============================
 // 导出一体化唯一顶沿托盘壳体组件
 // ==============================
 
@@ -425,13 +649,169 @@ export interface ComposerDockedRimProps {
  * `[Renderer]` 输入舱内建的唯一权威「顶沿托盘（DockedRim）」悬浮单壳体容器。
  *
  * @remarks
- * 所有顶沿托盘（权限/挂载审批、Ask 交互确认、待发队列、执行计划、跨渠道切换接续、浏览器与电脑控制等）
- * 一律统一由唯一的 `FloatingRimLayer`（`bottom-full`）承载，彻底取消常规文档流占位策略，
- * 避免挤压 `ChatTimeline` 视口高度；最小单行紧凑/收起态自动落入时间轴内部永久预留的【伪占位】空间。
+ * 所有顶沿托盘（权限/挂载审批、Ask 交互确认、待发队列、执行计划、跨渠道切换接续、浏览器与电脑控制、
+ * 以及 AI 预约本轮结束后自动归档与工作树异常取消回链提示等）一律统一由唯一的 `FloatingRimLayer`
+ * （`bottom-full`）承载，彻底取消常规文档流占位策略，避免挤压 `ChatTimeline` 视口高度；
+ * 最小单行紧凑/收起态自动落入时间轴内部永久预留的【伪占位】空间。
  */
 export const ComposerDockedRim: React.FC<ComposerDockedRimProps> = React.memo(
   function ComposerDockedRim({ config, layer = 'all', motionMode }) {
-    const { floatingItems } = React.useMemo(() => resolveDockedRimLayers(config), [config]);
+    // 直接基于 React.useSyncExternalStore 订阅 store 切片，保持与精简 Hook 支架的零兼容阻力。
+    const activeSessionId = React.useSyncExternalStore(
+      useSessionStore.subscribe,
+      selectActiveSessionId,
+      selectActiveSessionId,
+    );
+    const runtimeState = React.useSyncExternalStore(
+      useSessionStore.subscribe,
+      selectSessionRuntimeState,
+      selectSessionRuntimeState,
+    );
+    const viewSession = React.useSyncExternalStore(
+      useSessionStore.subscribe,
+      selectViewSession,
+      selectViewSession,
+    );
+    const sessions = React.useSyncExternalStore(
+      useSessionStore.subscribe,
+      selectSessionList,
+      selectSessionList,
+    );
+    const viewItems = React.useSyncExternalStore(
+      useSessionStore.subscribe,
+      selectViewItems,
+      selectViewItems,
+    );
+    const viewCommittedTurns = React.useSyncExternalStore(
+      useSessionStore.subscribe,
+      selectViewCommittedTurns,
+      selectViewCommittedTurns,
+    );
+    const viewActiveTurn = React.useSyncExternalStore(
+      useSessionStore.subscribe,
+      selectViewActiveTurn,
+      selectViewActiveTurn,
+    );
+    const snapshotRetentionDays = React.useSyncExternalStore(
+      useArchiveStore.subscribe,
+      selectArchiveSnapshotRetentionDays,
+      selectArchiveSnapshotRetentionDays,
+    );
+
+    const [dismissedAbortedKeys, setDismissedAbortedKeys] = React.useState<
+      Readonly<Record<string, true>>
+    >({});
+
+    const activeSession = React.useMemo<SessionSummary__Output | null>(() => {
+      if (!activeSessionId) return null;
+      if (viewSession && viewSession.sessionId === activeSessionId) {
+        return viewSession;
+      }
+      return sessions.find((s) => s.sessionId === activeSessionId) ?? viewSession ?? null;
+    }, [activeSessionId, sessions, viewSession]);
+
+    const isArchivedSession = Boolean(activeSession && Number(activeSession.archivedUnixMs || 0) > 0);
+    const isTurnEndArchivePending = Boolean(
+      activeSessionId && !isArchivedSession && runtimeState?.turnEndArchivePending === true,
+    );
+
+    const latestAbortedNotice = React.useMemo<MessageTimelineItem | null>(() => {
+      if (!activeSessionId || isArchivedSession || isTurnEndArchivePending) {
+        return null;
+      }
+      return findLatestWorktreeAbortedArchiveNotice(
+        viewItems,
+        viewCommittedTurns,
+        viewActiveTurn,
+      );
+    }, [
+      activeSessionId,
+      isArchivedSession,
+      isTurnEndArchivePending,
+      viewActiveTurn,
+      viewCommittedTurns,
+      viewItems,
+    ]);
+
+    const abortedNoticeKey =
+      activeSessionId && latestAbortedNotice
+        ? `${activeSessionId}:${latestAbortedNotice.id}`
+        : '';
+
+    const handleDismissAbortedNotice = React.useCallback(() => {
+      if (!abortedNoticeKey) return;
+      setDismissedAbortedKeys((prev) =>
+        prev[abortedNoticeKey] ? prev : { ...prev, [abortedNoticeKey]: true },
+      );
+    }, [abortedNoticeKey]);
+
+    const archiveRimConfig = React.useMemo<ComposerDockedRimConfig | null>(() => {
+      if (isTurnEndArchivePending && activeSessionId) {
+        return {
+          key: `turn-end-archive-pending:${activeSessionId}`,
+          priority: DOCKED_RIM_PRIORITY.TURN_END_ARCHIVE,
+          presentation: 'floating-glass',
+          floatingAnchor: 'stack-top',
+          compact: true,
+          tone: 'amber',
+          role: 'status',
+          dataSlot: 'turn-end-archive-rim',
+          content: (
+            <TurnEndArchivePendingRimContent
+              sessionId={activeSessionId}
+              action={
+                runtimeState?.turnEndArchiveAction ??
+                'ARCHIVE_WORKTREE_ACTION_SNAPSHOT_AND_REMOVE'
+              }
+              snapshotRetentionDays={snapshotRetentionDays}
+            />
+          ),
+        };
+      }
+
+      if (latestAbortedNotice && abortedNoticeKey && !dismissedAbortedKeys[abortedNoticeKey]) {
+        return {
+          key: `turn-end-archive-aborted:${abortedNoticeKey}`,
+          priority: DOCKED_RIM_PRIORITY.TURN_END_ARCHIVE,
+          presentation: 'floating-glass',
+          floatingAnchor: 'stack-top',
+          compact: true,
+          tone: 'amber',
+          role: 'status',
+          dataSlot: 'turn-end-archive-aborted-rim',
+          content: (
+            <TurnEndArchiveAbortedRimContent
+              notice={latestAbortedNotice}
+              activeSession={activeSession}
+              onDismiss={handleDismissAbortedNotice}
+            />
+          ),
+        };
+      }
+
+      return null;
+    }, [
+      abortedNoticeKey,
+      activeSession,
+      activeSessionId,
+      dismissedAbortedKeys,
+      handleDismissAbortedNotice,
+      isTurnEndArchivePending,
+      latestAbortedNotice,
+      runtimeState?.turnEndArchiveAction,
+      snapshotRetentionDays,
+    ]);
+
+    const mergedConfig = React.useMemo<ComposerDockedRimInput>(() => {
+      if (!archiveRimConfig) return config;
+      if (!config) return [archiveRimConfig];
+      return Array.isArray(config) ? [...config, archiveRimConfig] : [config, archiveRimConfig];
+    }, [archiveRimConfig, config]);
+
+    const { floatingItems } = React.useMemo(
+      () => resolveDockedRimLayers(mergedConfig),
+      [mergedConfig],
+    );
 
     // 常规文档流 docked 占位层已彻底废除；仅保留 layer='floating-glass' | 'all' 的唯一权威悬浮层。
     if (layer === 'docked') {

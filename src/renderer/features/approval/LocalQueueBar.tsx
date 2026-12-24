@@ -724,7 +724,12 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
 
   const innerContent = (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+      <div
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-2 text-[11.5px]',
+          variant === 'rim' && 'px-1',
+        )}
+      >
         <span
           data-slot="local-queue-status"
           onClick={items.length > 1 ? () => setExpanded((prev) => !prev) : undefined}
@@ -900,7 +905,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
           data-stacked={isStacked ? 'true' : 'false'}
           data-paused={isPaused ? 'true' : 'false'}
           data-paused-reason={pausedReason ?? undefined}
-          className={cn('space-y-1.5 px-3 py-2', className)}
+          className={cn('space-y-1.5 p-2', className)}
         >
           {innerContent}
         </div>
@@ -915,7 +920,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
         data-paused={isPaused ? 'true' : 'false'}
         data-paused-reason={pausedReason ?? undefined}
         tone={isPaused ? 'amber' : 'default'}
-        className={cn('space-y-1.5 px-3 py-2', className)}
+        className={cn('space-y-1.5 p-2', className)}
       >
         {innerContent}
       </DockedRim>

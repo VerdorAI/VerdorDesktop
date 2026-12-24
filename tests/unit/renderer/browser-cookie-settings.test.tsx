@@ -81,6 +81,8 @@ function makeSummary(
     mergeSteering: overrides.mergeSteering ?? false,
     mergeFollowUp: overrides.mergeFollowUp ?? false,
     archiveSupported: false,
+    archivePreviewSupported: false,
+    archiveSnapshotRetentionDays: 30,
     autoArchiveIdleDays: 0,
     archivedWorktreeMaxCount: 0,
     archivedWorktreeTtlDays: 0,

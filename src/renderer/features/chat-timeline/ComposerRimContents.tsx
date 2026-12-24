@@ -289,7 +289,7 @@ export const RemoteQueueItemActions: React.FC<RemoteQueueItemActionsProps> = Rea
             title={sendTitle}
             disabled={sendDisabled}
             onClick={() => onAction(send.action, deliveryId)}
-            className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-primary/14 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
+            className="flex size-6 items-center justify-center rounded-sm tx-fast cursor-pointer hover:bg-primary/14 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
           >
             <SendIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
           </button>
@@ -301,7 +301,7 @@ export const RemoteQueueItemActions: React.FC<RemoteQueueItemActionsProps> = Rea
           title={t('rim.itemActions.withdrawToComposer')}
           disabled={busy}
           onClick={() => onAction('withdraw', deliveryId)}
-          className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+          className="flex size-6 items-center justify-center rounded-sm tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
         >
           <Pencil className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
         </button>
@@ -312,7 +312,7 @@ export const RemoteQueueItemActions: React.FC<RemoteQueueItemActionsProps> = Rea
           title={canInsertInTurn ? t('rim.itemActions.deleteQueued') : t('rim.itemActions.deleteInserted')}
           disabled={busy}
           onClick={() => onAction('delete', deliveryId)}
-          className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-40"
+          className="flex size-6 items-center justify-center rounded-sm tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-40"
         >
           <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
         </button>
@@ -431,18 +431,18 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
           data-slot="remote-queue-item"
           data-delivery-id={id || undefined}
           data-delivery-kind={isSteering ? 'steer' : 'follow_up'}
-          className="flex min-w-0 items-center gap-1.5 rounded-lg bg-background/80 px-2.5 py-1"
+          className="flex min-w-0 items-center gap-1.5 rounded-lg bg-background/80 p-1"
         >
           {isSteering ? (
-            <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">
+            <span className="shrink-0 rounded-sm bg-amber/12 px-1.5 py-0.5 text-[10px] font-medium text-amber">
               {t('rim.remoteQueue.steerBadge')}
             </span>
           ) : (
-            <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">
+            <span className="shrink-0 rounded-sm bg-primary/12 px-1.5 py-0.5 text-[10px] font-medium text-primary">
               {t('rim.remoteQueue.followUpBadge')}
             </span>
           )}
-          <span className="min-w-0 flex-1 truncate text-foreground/85 select-text">
+          <span className="min-w-0 flex-1 truncate pr-1.5 text-foreground/85 select-text">
             {attachmentSummary ? (
               <span className="mr-1 text-muted-foreground">{attachmentSummary} ·</span>
             ) : null}
@@ -472,9 +472,9 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
         aria-label={t('rim.remoteQueue.regionAria')}
         data-slot="remote-queue-bar"
         data-stacked={stacked}
-        className="space-y-1.5 px-3 py-2"
+        className="space-y-1.5 p-2"
       >
-        <div className="flex items-center justify-between gap-2 text-[11.5px]">
+        <div className="flex items-center justify-between gap-2 px-1 text-[11.5px]">
           {count > 1 ? (
             <button
               type="button"

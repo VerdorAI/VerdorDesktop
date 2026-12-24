@@ -135,6 +135,8 @@ function makeConfigSummary(instructionPath: string): GetConfigSummaryResponse__O
     mergeSteering: false,
     mergeFollowUp: false,
     archiveSupported: false,
+    archivePreviewSupported: false,
+    archiveSnapshotRetentionDays: 30,
     autoArchiveIdleDays: 0,
     archivedWorktreeMaxCount: 0,
     archivedWorktreeTtlDays: 0,

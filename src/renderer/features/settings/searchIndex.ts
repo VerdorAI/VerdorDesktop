@@ -189,6 +189,11 @@ const SEARCH_ITEM_BLUEPRINTS: readonly SettingsSearchItemBlueprint[] = Object.fr
   { id: 'conversations-running-send-mode', sectionId: 'conversations', rowId: 'settings-row-running-send-mode' },
   { id: 'harnesses-rollback-retention', sectionId: 'conversations', rowId: 'settings-row-rollback-retention' },
   { id: 'conversations-archiving', sectionId: 'conversations', rowId: 'settings-row-archiving' },
+  {
+    id: 'conversations-snapshot-retention',
+    sectionId: 'conversations',
+    rowId: 'settings-row-snapshot-retention',
+  },
   { id: 'appearance-web-preview', sectionId: 'browser', rowId: 'settings-row-web-preview' },
   {
     id: 'appearance-browser-internal-cookies',

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {
+  Archive,
   Bot,
   Check,
   ChevronDown,
@@ -34,6 +35,7 @@ import {
   extractApprovalPreview,
   isComputerUseApproval,
   parseProjectMountApproval,
+  parseSessionArchiveApproval,
 } from './approvalPreview';
 import {
   buildBlankAskUserQuestionSubmission,
@@ -133,6 +135,10 @@ export function ApprovalItem({
   const mountApproval = React.useMemo(
     () => parseProjectMountApproval(approval, registeredRepos, currentMounts),
     [approval, currentMounts, locale, registeredRepos],
+  );
+  const archiveApproval = React.useMemo(
+    () => parseSessionArchiveApproval(approval),
+    [approval, locale],
   );
   const askQuestionMeta = React.useMemo(
     () => parseAskUserQuestionApproval(approval),
@@ -242,7 +248,8 @@ export function ApprovalItem({
     t,
   ]);
 
-  const commandPreviewText = !mountApproval && !askQuestionMeta ? preview.commandOrTarget.trim() : '';
+  const commandPreviewText =
+    !mountApproval && !archiveApproval && !askQuestionMeta ? preview.commandOrTarget.trim() : '';
   const commandLines = React.useMemo(
     () => (commandPreviewText ? commandPreviewText.split('\n') : []),
     [commandPreviewText],
@@ -263,24 +270,29 @@ export function ApprovalItem({
       : t('approval.item.expandsScopeTitle')
     : mountApproval
       ? mountApproval.actionTitle
-      : askQuestionMeta
-        ? t('approval.item.waitingQuestionTitle')
-        : fallbackActionTitle;
+      : archiveApproval
+        ? t('archive.mcp.cardTitle')
+        : askQuestionMeta
+          ? t('approval.item.waitingQuestionTitle')
+          : fallbackActionTitle;
   const headerTarget = mountApproval
     ? mountApproval.repoDisplayName
-    : askQuestionMeta
-      ? askQuestionMeta.questions[0]?.header ||
-        t('approval.item.questionCountFallback', { count: askQuestionMeta.questions.length })
-      : preview.commandOrTarget;
+    : archiveApproval
+      ? t('archive.mcp.toolDisplayName')
+      : askQuestionMeta
+        ? askQuestionMeta.questions[0]?.header ||
+          t('approval.item.questionCountFallback', { count: askQuestionMeta.questions.length })
+        : preview.commandOrTarget;
 
   const interactionKind = (approval.interactionKind || '').trim().toLowerCase();
   const promptOptions = approval.options ?? [];
   const promptPlaceholder = approval.placeholder || '';
   const promptPrefill = approval.prefill || '';
-  const isStructuredSelect = !mountApproval && !askQuestionMeta && interactionKind === 'select' && promptOptions.length > 0;
-  const isStructuredInput = !mountApproval && !askQuestionMeta && interactionKind === 'input';
-  const isStructuredEditor = !mountApproval && !askQuestionMeta && interactionKind === 'editor';
-  const isStructuredConfirm = !mountApproval && !askQuestionMeta && interactionKind === 'confirm';
+  const isStructuredSelect =
+    !mountApproval && !archiveApproval && !askQuestionMeta && interactionKind === 'select' && promptOptions.length > 0;
+  const isStructuredInput = !mountApproval && !archiveApproval && !askQuestionMeta && interactionKind === 'input';
+  const isStructuredEditor = !mountApproval && !archiveApproval && !askQuestionMeta && interactionKind === 'editor';
+  const isStructuredConfirm = !mountApproval && !archiveApproval && !askQuestionMeta && interactionKind === 'confirm';
 
   const submitUnlockTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearSubmitUnlockTimer = React.useCallback(() => {
@@ -375,6 +387,7 @@ export function ApprovalItem({
       turnId: approval.turnId,
       approvalId: approval.approvalId,
       toolCallId: approval.toolCallId,
+      toolName: approval.toolName,
       decision: converging.decision,
       resolvedByClientId: converging.resolvedByClientId,
       reason: converging.reason,
@@ -419,6 +432,81 @@ export function ApprovalItem({
     ? Math.max(0, mountApproval!.items.length - visibleMountItems.length)
     : 0;
 
+  const archiveStageSummaries = React.useMemo(() => {
+    if (!archiveApproval) return null;
+    const sep = t('archive.listSeparator');
+    const chatDesc =
+      archiveApproval.sessionBackgroundTaskCount > 0
+        ? t('archive.mcp.stageSummaryChatDesc', {
+            tasks: archiveApproval.sessionBackgroundTaskCount,
+          })
+        : t('archive.mcp.stageSummaryChatDescNoTasks');
+
+    const dirtyMainRepos = archiveApproval.mainRepos.filter(
+      (repo) => repo.isDirty || repo.changedFileCount > 0 || repo.untrackedFileCount > 0,
+    );
+    const unavailableMainRepos = archiveApproval.mainRepos.filter((repo) => repo.statusUnavailable);
+    let mainDesc = t('archive.mcp.stageSummaryMainClean');
+    if (dirtyMainRepos.length > 0) {
+      const summary = dirtyMainRepos
+        .map((repo) => {
+          const name = repo.mountAlias || repo.mountKey;
+          const totalChanges = repo.changedFileCount + repo.untrackedFileCount;
+          if (repo.changedFileCount > 0 && repo.untrackedFileCount > 0) {
+            return `${name} (${t('archive.modal.stage3.dirtyAndUntrackedChip', {
+              changed: repo.changedFileCount,
+              untracked: repo.untrackedFileCount,
+            })})`;
+          }
+          if (totalChanges > 0) {
+            return `${name} (${t('archive.modal.stage3.dirtyChangesChip', {
+              count: totalChanges,
+            })})`;
+          }
+          return name;
+        })
+        .join(sep);
+      mainDesc = t('archive.mcp.stageSummaryMainDirty', { summary });
+    } else if (unavailableMainRepos.length > 0) {
+      const summary = unavailableMainRepos
+        .map((repo) => `${repo.mountAlias || repo.mountKey} (${t('archive.modal.stage3.statusUnavailableChip')})`)
+        .join(sep);
+      mainDesc = t('archive.mcp.stageSummaryMainDirty', { summary });
+    }
+
+    let worktreeDesc: string;
+    if (archiveApproval.worktrees.length > 0) {
+      const summary = archiveApproval.worktrees
+        .map((wt) => {
+          const name = wt.mountAlias || wt.mountKey;
+          return wt.worktreeBranch ? `${name} (${wt.worktreeBranch})` : name;
+        })
+        .join(sep);
+      if (archiveApproval.worktreeAction === 'keep_worktree') {
+        worktreeDesc = t('archive.mcp.stageSummaryWorktreeKeep', { summary });
+      } else if (archiveApproval.snapshotRetentionDays > 0) {
+        worktreeDesc = t('archive.mcp.stageSummaryWorktreeRemove', {
+          summary,
+          days: archiveApproval.snapshotRetentionDays,
+        });
+      } else {
+        worktreeDesc = `${summary} · ${t('archive.modal.stage4.optionSnapshotAndRemoveTitleForever')}`;
+      }
+    } else if (archiveApproval.previewAvailable) {
+      worktreeDesc = t('archive.mcp.stageSummaryWorktreeNone');
+    } else if (archiveApproval.worktreeAction === 'keep_worktree') {
+      worktreeDesc = t('archive.mcp.rimPendingKeepHint');
+    } else if (archiveApproval.snapshotRetentionDays > 0) {
+      worktreeDesc = t('archive.mcp.rimPendingRemoveHint', {
+        days: archiveApproval.snapshotRetentionDays,
+      });
+    } else {
+      worktreeDesc = t('archive.modal.stage4.optionSnapshotAndRemoveTitleForever');
+    }
+
+    return { chatDesc, mainDesc, worktreeDesc };
+  }, [archiveApproval, t]);
+
   const actionBodyContent = askQuestionMeta ? (
     <AskUserQuestionCard
       parsed={askQuestionMeta}
@@ -438,6 +526,119 @@ export function ApprovalItem({
         isRim ? 'min-h-0 flex-1' : 'p-0',
       )}
     />
+  ) : archiveApproval && archiveStageSummaries ? (
+    <div
+      data-slot="session-archive-approval-card"
+      className={cn(isRim ? 'space-y-2' : 'space-y-2.5')}
+    >
+      {!isRim ? (
+        <div className="flex flex-wrap items-center gap-2 text-[13.5px] font-semibold text-foreground">
+          <span
+            aria-hidden="true"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-amber/12 text-amber"
+          >
+            <Archive className="size-3.5" strokeWidth={1.75} />
+          </span>
+          <span>{headerTitle}</span>
+          <StatusMicroBadge tone="amber">
+            {t('archive.mcp.manualApprovalBadge')}
+          </StatusMicroBadge>
+        </div>
+      ) : null}
+
+      <div
+        data-slot="session-archive-approval-reason"
+        className="rounded-lg border border-border/75 bg-muted/45 px-2.5 py-2 text-[12px] leading-relaxed text-foreground select-text"
+      >
+        <span className="font-medium text-muted-foreground">
+          {t('archive.mcp.reasonLabel')}
+        </span>
+        <span>{archiveApproval.reason || t('archive.mcp.defaultReason')}</span>
+      </div>
+
+      <div
+        data-slot="session-archive-approval-summary"
+        className="grid grid-cols-1 gap-1.5 sm:grid-cols-2"
+      >
+        <div className="rounded-lg border border-border/70 bg-muted/35 px-2.5 py-1.5 text-[11.5px]">
+          <p className="font-medium text-foreground">
+            {t('archive.mcp.stageSummaryChatTitle')}
+          </p>
+          <p className="mt-0.5 leading-relaxed text-muted-foreground">
+            {archiveStageSummaries.chatDesc}
+          </p>
+        </div>
+        <div className="rounded-lg border border-border/70 bg-muted/35 px-2.5 py-1.5 text-[11.5px]">
+          <p className="font-medium text-foreground">
+            {t('archive.mcp.stageSummaryMainTitle')}
+          </p>
+          <p className="mt-0.5 leading-relaxed text-muted-foreground">
+            {archiveStageSummaries.mainDesc}
+          </p>
+        </div>
+        <div className="rounded-lg border border-border/70 bg-muted/35 px-2.5 py-1.5 text-[11.5px]">
+          <p className="font-medium text-foreground">
+            {t('archive.mcp.stageSummaryWorktreeTitle')}
+          </p>
+          <p className="mt-0.5 leading-relaxed text-muted-foreground">
+            {archiveStageSummaries.worktreeDesc}
+          </p>
+        </div>
+        <div className="rounded-lg border border-border/70 bg-muted/35 px-2.5 py-1.5 text-[11.5px]">
+          <p className="font-medium text-foreground">
+            {t('archive.mcp.stageSummaryGuardTitle')}
+          </p>
+          <p className="mt-0.5 leading-relaxed text-muted-foreground">
+            {t('archive.mcp.stageSummaryGuardDesc')}
+          </p>
+        </div>
+      </div>
+
+      <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+        {t('archive.mcp.footerHint')}
+      </p>
+
+      {errorMsg ? (
+        <p className="text-[12px] text-destructive" role="alert">
+          <ErrorMessage error={errorMsg} action={t('approval.item.submitErrorAction')} />
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+        <AsyncActionButton
+          size="sm"
+          variant="outline"
+          data-decision="deny"
+          loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
+          disabled={Boolean(submittingDecision) || isCollapsing}
+          onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
+          className={cn(isRim ? 'h-7 px-3 text-[12px]' : 'h-8 px-3.5 text-[13px]')}
+        >
+          <X className="size-3.5" strokeWidth={1.75} />
+          <span>{t('archive.mcp.denyButton')}</span>
+          {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
+        </AsyncActionButton>
+
+        <AsyncActionButton
+          size="sm"
+          variant="default"
+          data-decision="allow"
+          loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
+          disabled={Boolean(submittingDecision) || isCollapsing}
+          onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW')}
+          className={cn(isRim ? 'h-7 px-3 text-[12px]' : 'h-8 px-3.5 text-[13px]')}
+        >
+          <Check className="size-3.5" strokeWidth={1.75} />
+          <span>{t('archive.mcp.allowButton')}</span>
+          {isPrimaryShortcutTarget ? (
+            <ShortcutBadge
+              keys="Mod+Enter"
+              className="ml-0.5 opacity-80 [&>kbd]:border-primary-foreground/25 [&>kbd]:bg-primary-foreground/15 [&>kbd]:text-primary-foreground"
+            />
+          ) : null}
+        </AsyncActionButton>
+      </div>
+    </div>
   ) : (
     <>
       <div className={cn(isRim ? 'space-y-1.5' : 'space-y-2')}>
@@ -820,9 +1021,11 @@ export function ApprovalItem({
             ? 'subsession_scope_expansion'
             : mountApproval
               ? 'project_mount'
-              : askQuestionMeta
-                ? 'ask_question'
-                : 'tool'
+              : archiveApproval
+                ? 'session_archive'
+                : askQuestionMeta
+                  ? 'ask_question'
+                  : 'tool'
         }
         data-expands-parent-scope={expandsParentScope ? 'true' : 'false'}
         className={cn(
@@ -844,6 +1047,8 @@ export function ApprovalItem({
               ) : (
                 <FolderPlus className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
               )
+            ) : archiveApproval ? (
+              <Archive className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} aria-hidden="true" />
             ) : (
               <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.85} aria-hidden="true" />
             )}
@@ -898,7 +1103,9 @@ export function ApprovalItem({
               </span>
             ) : null}
             <span className="truncate font-medium text-foreground">{headerTitle}</span>
-            {!isSubSessionApproval && !isExternalSubagentApproval && !mountApproval && !askQuestionMeta ? (
+            {archiveApproval ? (
+              <StatusMicroBadge tone="amber">{t('archive.mcp.manualApprovalBadge')}</StatusMicroBadge>
+            ) : !isSubSessionApproval && !isExternalSubagentApproval && !mountApproval && !askQuestionMeta ? (
               <StatusMicroBadge tone="amber">{t('approval.item.pendingBadge')}</StatusMicroBadge>
             ) : null}
           </div>
@@ -972,9 +1179,11 @@ export function ApprovalItem({
           ? 'subsession_scope_expansion'
           : mountApproval
             ? 'project_mount'
-            : askQuestionMeta
-              ? 'ask_question'
-              : 'tool'
+            : archiveApproval
+              ? 'session_archive'
+              : askQuestionMeta
+                ? 'ask_question'
+                : 'tool'
       }
       data-expands-parent-scope={expandsParentScope ? 'true' : 'false'}
       className={cn(

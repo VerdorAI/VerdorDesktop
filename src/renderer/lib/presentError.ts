@@ -114,6 +114,7 @@ function hasReasonTranslation(reason: string): boolean {
 
 function buildReasonInterpolationParams(
   meta?: Readonly<Record<string, string>>,
+  reason?: string,
 ): Record<string, string> {
   const isZh = getActiveRendererLocale() === 'zh-CN';
   const wrapQuote = (val: string) => (isZh ? `「${val}」` : `"${val}"`);
@@ -129,6 +130,7 @@ function buildReasonInterpolationParams(
   const pluginRaw = meta?.plugin_name?.trim() ?? '';
   const skippedCountRaw = meta?.skipped_count?.trim() ?? '';
   const limitRaw = meta?.limit?.trim() ?? '';
+  const defaultLimit = reason === 'CONFIG_ARCHIVE_RETENTION_OUT_OF_RANGE' ? '365' : '50';
 
   return {
     ...(meta ?? {}),
@@ -143,7 +145,7 @@ function buildReasonInterpolationParams(
     project_count: meta?.project_count?.trim() || '1',
     skipped_count: skippedCountRaw,
     skipped_count_prefix: skippedCountRaw ? (isZh ? `${skippedCountRaw} 个` : `${skippedCountRaw} `) : '',
-    limit: limitRaw || '50',
+    limit: limitRaw || defaultLimit,
   };
 }
 
@@ -268,7 +270,10 @@ export function presentError(
     hasReasonTranslation(safeReasonCode) &&
     !(GENERIC_STATUS_REASONS.has(safeReasonCode) && structuredInfo?.localizedMessage)
   ) {
-    const mapped = tErr(`reasons.${safeReasonCode}`, buildReasonInterpolationParams(structuredInfo?.metadata));
+    const mapped = tErr(
+      `reasons.${safeReasonCode}`,
+      buildReasonInterpolationParams(structuredInfo?.metadata, safeReasonCode),
+    );
     const status = code ?? 'FAILED_PRECONDITION';
     const detail = buildDetailLine(
       [`gRPC ${status}`, http && `HTTP ${http}`, safeReasonCode, diagnosticCodes.exec(text)?.[0]],
@@ -376,13 +381,23 @@ export function resolveSystemNoticeMessage(input: {
 
   if (code) {
     if (hasReasonTranslation(code)) {
-      return tErr(`reasons.${code}`, buildReasonInterpolationParams(input.params ?? undefined));
+      return tErr(`reasons.${code}`, buildReasonInterpolationParams(input.params ?? undefined, code));
     }
     const noticeKey = `notifications:notices.${code}`;
     if (rendererI18n.exists(noticeKey, { lng })) {
       const rendered = rendererI18n.t(noticeKey, {
         lng,
-        ...buildReasonInterpolationParams(input.params ?? undefined),
+        ...buildReasonInterpolationParams(input.params ?? undefined, code),
+      });
+      if (typeof rendered === 'string' && rendered.trim()) {
+        return rendered.trim();
+      }
+    }
+    const archiveNoticeKey = `chat:archive.notices.${code}`;
+    if (rendererI18n.exists(archiveNoticeKey, { lng })) {
+      const rendered = rendererI18n.t(archiveNoticeKey, {
+        lng,
+        ...buildReasonInterpolationParams(input.params ?? undefined, code),
       });
       if (typeof rendered === 'string' && rendered.trim()) {
         return rendered.trim();

@@ -391,6 +391,11 @@
         "description": "Configure automatic archiving for idle unpinned chats and access archived history",
         "keywords": "归档 自动归档 闲置对话自动归档 已归档 archive archived auto lifecycle"
       },
+      "conversations-snapshot-retention": {
+        "title": "Archived Code Snapshot Retention",
+        "description": "Choose how long archived code snapshots are kept before automatic cleanup (30 days by default; chat history is kept permanently)",
+        "keywords": "归档 快照 保留期 自动释放 30 天 代码快照 磁盘 archive snapshot retention expiry"
+      },
       "appearance-web-preview": {
         "title": "Auto-Preview Public Links",
         "description": "Automatically fetch webpage summary cards for public links in chat (this device only)",
@@ -657,6 +662,21 @@
         "days14": "After 14 days",
         "days30": "After 30 days"
       },
+      "snapshotRetentionTitle": "Archived Code Snapshot Retention",
+      "snapshotRetentionAriaLabel": "Archived Code Snapshot Retention",
+      "snapshotRetentionDescEnabled": "Keeps archived working directory snapshots for this period before freeing them automatically; chat history is preserved permanently",
+      "snapshotRetentionDescDisconnected": "Connect a device to configure",
+      "snapshotRetentionDescLoading": "Loading device settings",
+      "snapshotRetentionDescLoadError": "Failed to load device settings",
+      "snapshotRetentionDescUnsupported": "Snapshot retention settings aren't supported by this service version—please update",
+      "snapshotRetentionPlaceholder": "Unavailable",
+      "snapshotRetentionOptions": {
+        "days7": "7 days",
+        "days14": "14 days",
+        "days30": "30 days (Default)",
+        "days90": "90 days",
+        "never": "Keep indefinitely"
+      },
       "archivedListTitle": "Archived Chats",
       "archivedListDescDisconnected": "Connect a device first",
       "archivedListDescSupported": "Browse and restore archived conversations on this device",
@@ -664,6 +684,8 @@
       "viewArchivedButton": "View Archived",
       "toasts": {
         "autoArchiveFailed": "Failed to update auto-archive: {{error}}",
+        "snapshotRetentionFailed": "Failed to update snapshot retention: {{error}}",
+        "snapshotRetentionSaved": "Updated code snapshot retention to {{label}}",
         "refreshArchiveFailed": "Failed to refresh archive: {{error}}"
       }
     },

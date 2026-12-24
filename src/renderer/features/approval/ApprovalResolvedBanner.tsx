@@ -6,6 +6,7 @@ import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useConnectionStore } from '@/stores/connection.store';
 import { cn } from '@/lib/utils';
+import { isSessionArchiveApprovalTool } from './approvalPreview';
 
 // ==============================
 // 导出属性契约与裁决判定辅助
@@ -177,6 +178,7 @@ export function formatReadableApprovalToolName(rawToolName?: string): string {
   const lower = trimmed.toLowerCase();
   if (lower === 'request_project_mount') return tResolved('toolProjectMount');
   if (lower === 'spawn_subsession') return tResolved('toolSpawnSubsession');
+  if (isSessionArchiveApprovalTool(trimmed)) return tResolved('toolRequestSessionArchive');
   if (lower.startsWith('mcp__')) {
     const parts = trimmed.slice(5).split('__').filter(Boolean);
     if (parts.length >= 2) {
@@ -201,8 +203,30 @@ export function resolveApprovalAuditDetailText(
   targetLabel?: string,
   remoteClientTag?: string | null,
 ): string {
+  const trimmedTarget = targetLabel?.trim() ?? '';
+  const formattedTarget = trimmedTarget
+    ? isSessionArchiveApprovalTool(trimmedTarget)
+      ? formatReadableApprovalToolName(trimmedTarget)
+      : trimmedTarget
+    : '';
+  if (formattedTarget && !INTERNAL_APPROVAL_ID_PATTERN.test(formattedTarget)) {
+    return formattedTarget;
+  }
+
+  if (isSessionArchiveApprovalTool(item.toolName)) {
+    const toolLabel = formatReadableApprovalToolName(item.toolName);
+    const reasonText = item.reason?.trim() ?? '';
+    if (
+      reasonText &&
+      !INTERNAL_APPROVAL_ID_PATTERN.test(reasonText) &&
+      reasonText !== toolLabel
+    ) {
+      return `${toolLabel} · ${reasonText}`;
+    }
+    return toolLabel;
+  }
+
   const candidates = [
-    targetLabel?.trim(),
     item.reason?.trim(),
     formatReadableApprovalToolName(item.toolName),
   ];

@@ -87,7 +87,8 @@ export interface ProjectMountApprovalMeta {
   readonly sanitizedPrettyInput: string | null;
 }
 
-const VIRTUAL_PROJECTION_PATTERN = /[^\s"'`]*[\\/]\.verdor[\\/]daemon[\\/]p[\\/][a-f0-9]+(?:[\\/][^\s"'`]*)?/gi;
+const VIRTUAL_PROJECTION_PATTERN =
+  /(?:[^\s"'`（(「【《,，;；:：]*[\\/])?\.verdor[^\\/\s"'`]*[\\/]daemon[\\/]p[\\/][a-f0-9]+(?:[\\/][^\s"'`）)」】》,，;；。]*)?/gi;
 
 const KNOWN_MOUNT_ACTIONS = new Set<ProjectMountApprovalMeta['action']>([
   'attach',
@@ -413,4 +414,288 @@ export function extractApprovalPreview(approval: PendingApproval__Output): Appro
  */
 export function isComputerUseApproval(toolName?: string | null): boolean {
   return typeof toolName === 'string' && toolName.trim().toLowerCase().startsWith('verdor_computer_');
+}
+
+// ==============================
+// 导出 AI 受控归档审批解析契约（design/0042 §6）
+// ==============================
+
+/** AI 受控归档审批载荷中的预检风险等级。 */
+export type SessionArchiveApprovalRiskLevel = 'safe' | 'notice' | 'warning' | 'danger';
+
+/** AI 受控归档通道允许的工作树处置动作（严禁无快照强制删树）。 */
+export type SessionArchiveApprovalWorktreeAction = 'snapshot_and_remove' | 'keep_worktree';
+
+/** AI 受控归档审批载荷中的单条直挂主项目提醒摘要（仅提醒不托管）。 */
+export interface SessionArchiveApprovalMainRepo {
+  /** 挂载唯一键。 */
+  readonly mountKey: string;
+  /** 脱敏后的主项目展示名。 */
+  readonly mountAlias: string;
+  /** 当前所处分支名。 */
+  readonly currentBranch: string;
+  /** 是否存在未提交改动。 */
+  readonly isDirty: boolean;
+  /** 已跟踪修改文件数。 */
+  readonly changedFileCount: number;
+  /** 未跟踪文件数。 */
+  readonly untrackedFileCount: number;
+  /** Git 状态是否读取失败。 */
+  readonly statusUnavailable: boolean;
+}
+
+/** AI 受控归档审批载荷中的单条受管工作树预检摘要。 */
+export interface SessionArchiveApprovalWorktree {
+  /** 挂载唯一键。 */
+  readonly mountKey: string;
+  /** 脱敏后的项目展示名。 */
+  readonly mountAlias: string;
+  /** 工作树分支名。 */
+  readonly worktreeBranch: string;
+  /** 对应主分支名。 */
+  readonly mainBranch: string;
+  /** 领先主分支的提交数。 */
+  readonly aheadCount: number;
+  /** 落后主分支的提交数。 */
+  readonly behindCount: number;
+  /** 是否存在未提交改动。 */
+  readonly isDirty: boolean;
+  /** 已跟踪修改文件数。 */
+  readonly changedFileCount: number;
+  /** 未跟踪文件数。 */
+  readonly untrackedFileCount: number;
+  /** 是否仍被其他活跃对话共享。 */
+  readonly isShared: boolean;
+  /** 工作树物理目录是否已缺失。 */
+  readonly dirMissing: boolean;
+  /** 是否满足完整快照拍摄条件。 */
+  readonly canSnapshot: boolean;
+  /** 该工作树的归档风险等级。 */
+  readonly riskLevel: SessionArchiveApprovalRiskLevel;
+  /** 无法拍快照或告警原因码（若存在）。 */
+  readonly riskReasonCode: string;
+  /** 脱敏后的风险补充详情。 */
+  readonly riskDetail: string;
+  /** 服务端建议处置动作标识。 */
+  readonly recommendedAction: string;
+}
+
+/**
+ * `request_session_archive` 审批请求的语义化解析结果（`design/0042` §6.1）。
+ */
+export interface SessionArchiveApprovalPreview {
+  /** 脱敏后的 AI 归档申请理由（缺失时为空字符串，由视图层回退默认文案）。 */
+  readonly reason: string;
+  /** AI 建议的受管工作树处置动作（仅限拍快照移树或保留目录）。 */
+  readonly worktreeAction: SessionArchiveApprovalWorktreeAction;
+  /** 服务端是否成功完成四阶段预检快照采集。 */
+  readonly previewAvailable: boolean;
+  /** 生效中的已归档代码快照保留天数（`0` 表示长期保留不自动释放）。 */
+  readonly snapshotRetentionDays: number;
+  /** 本次预检综合最高风险等级。 */
+  readonly highestRisk: SessionArchiveApprovalRiskLevel;
+  /** 审批发起时刻会话是否处于运行中。 */
+  readonly isRunning: boolean;
+  /** 仍在运行的活跃子会话数量。 */
+  readonly activeSubsessionCount: number;
+  /** 待处理的未决审批数量。 */
+  readonly pendingApprovalCount: number;
+  /** 待发送排队消息数量。 */
+  readonly pendingDeliveryCount: number;
+  /** 归档将一并终止的会话级后台任务数。 */
+  readonly sessionBackgroundTaskCount: number;
+  /** 关联子会话总数。 */
+  readonly totalSubsessionCount: number;
+  /** 是否持有受控内置浏览器会话。 */
+  readonly hasBrowserSession: boolean;
+  /** 直挂主项目只读提醒清单（所有展示文本已执行投影路径脱敏）。 */
+  readonly mainRepos: readonly SessionArchiveApprovalMainRepo[];
+  /** 受管独立工作树预检清单（所有展示文本已执行投影路径脱敏）。 */
+  readonly worktrees: readonly SessionArchiveApprovalWorktree[];
+}
+
+function toNonNegativeInt(raw: unknown, fallback = 0): number {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+}
+
+function normalizeArchiveApprovalRisk(raw: unknown): SessionArchiveApprovalRiskLevel {
+  const value = String(raw ?? '').trim().toLowerCase();
+  if (value === 'danger' || value === 'archive_risk_level_danger') return 'danger';
+  if (value === 'warning' || value === 'archive_risk_level_warning') return 'warning';
+  if (value === 'notice' || value === 'archive_risk_level_notice') return 'notice';
+  return 'safe';
+}
+
+function normalizeArchiveApprovalAction(raw: unknown): SessionArchiveApprovalWorktreeAction {
+  const value = String(raw ?? '').trim().toLowerCase();
+  if (value === 'keep_worktree' || value === 'archive_worktree_action_keep_worktree') {
+    return 'keep_worktree';
+  }
+  return 'snapshot_and_remove';
+}
+
+/**
+ * 判断工具名是否属于 AI 受控归档工具 `request_session_archive`（兼容 MCP / 命名空间前缀，
+ * 如 `verdor-core__request_session_archive`、`mcp__verdor-core__request_session_archive`）。
+ */
+export function isSessionArchiveApprovalTool(toolName?: string | null): boolean {
+  const normalized = (toolName || '').trim().toLowerCase();
+  if (!normalized) return false;
+  if (normalized === 'request_session_archive') return true;
+  const tail = normalized.split(/(?:__|[:./])/).filter(Boolean).at(-1) ?? normalized;
+  return tail === 'request_session_archive';
+}
+
+/**
+ * 解析 `request_session_archive` 审批载荷，并对其中任何残留的 `p/<hash>` 投影路径执行前端二次脱敏防御。
+ *
+ * @remarks
+ * 当 `approval.inputJson` 为空、非 JSON 或缺少 `preview` 字段时安全降级为 `previewAvailable: false`，
+ * 绝不抛出异常阻断审批卡片渲染；同时强制收窄 `worktreeAction` 为 `snapshot_and_remove` / `keep_worktree`。
+ */
+export function parseSessionArchiveApproval(
+  approval: PendingApproval__Output,
+): SessionArchiveApprovalPreview | null {
+  if (!isSessionArchiveApprovalTool(approval.toolName)) {
+    return null;
+  }
+
+  let rec: Record<string, unknown> = {};
+  const raw = (approval.inputJson || '').trim();
+  if (raw) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        rec = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // 非 JSON 入参按降级空对象兜底。
+    }
+  }
+
+  const rawPreview = rec.preview;
+  const previewRec =
+    rawPreview && typeof rawPreview === 'object' && !Array.isArray(rawPreview)
+      ? (rawPreview as Record<string, unknown>)
+      : null;
+
+  const reason = sanitizeProjectionPath(
+    String(rec.reason ?? '').trim() || (approval.reason || '').trim(),
+  ).trim();
+  const worktreeAction = normalizeArchiveApprovalAction(
+    rec.worktree_action ?? rec.worktreeAction,
+  );
+  const previewAvailable = Boolean(previewRec?.available);
+  const snapshotRetentionDays = toNonNegativeInt(
+    previewRec?.snapshot_retention_days ?? previewRec?.snapshotRetentionDays,
+    30,
+  );
+  const highestRisk = normalizeArchiveApprovalRisk(
+    previewRec?.highest_risk ?? previewRec?.highestRisk,
+  );
+
+  const rawMainRepos = previewRec?.main_repos ?? previewRec?.mainRepos;
+  const mainRepos: SessionArchiveApprovalMainRepo[] = [];
+  if (Array.isArray(rawMainRepos)) {
+    for (const entry of rawMainRepos) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const item = entry as Record<string, unknown>;
+      const mountKey = String(item.mount_key ?? item.mountKey ?? '').trim();
+      const mountAlias = sanitizeProjectionPath(
+        String(item.mount_alias ?? item.mountAlias ?? '').trim(),
+      ).trim();
+      const currentBranch = sanitizeProjectionPath(
+        String(item.current_branch ?? item.currentBranch ?? '').trim(),
+      ).trim();
+      mainRepos.push({
+        mountKey,
+        mountAlias: mountAlias || mountKey,
+        currentBranch,
+        isDirty: Boolean(item.is_dirty ?? item.isDirty),
+        changedFileCount: toNonNegativeInt(item.changed_file_count ?? item.changedFileCount, 0),
+        untrackedFileCount: toNonNegativeInt(
+          item.untracked_file_count ?? item.untrackedFileCount,
+          0,
+        ),
+        statusUnavailable: Boolean(item.status_unavailable ?? item.statusUnavailable),
+      });
+    }
+  }
+
+  const rawWorktrees = previewRec?.worktrees;
+  const worktrees: SessionArchiveApprovalWorktree[] = [];
+  if (Array.isArray(rawWorktrees)) {
+    for (const entry of rawWorktrees) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const item = entry as Record<string, unknown>;
+      const mountKey = String(item.mount_key ?? item.mountKey ?? '').trim();
+      const mountAlias = sanitizeProjectionPath(
+        String(item.mount_alias ?? item.mountAlias ?? '').trim(),
+      ).trim();
+      const worktreeBranch = sanitizeProjectionPath(
+        String(item.worktree_branch ?? item.worktreeBranch ?? '').trim(),
+      ).trim();
+      const mainBranch = sanitizeProjectionPath(
+        String(item.main_branch ?? item.mainBranch ?? '').trim(),
+      ).trim();
+      const riskDetail = sanitizeProjectionPath(
+        String(item.risk_detail ?? item.riskDetail ?? '').trim(),
+      ).trim();
+      worktrees.push({
+        mountKey,
+        mountAlias: mountAlias || mountKey,
+        worktreeBranch,
+        mainBranch,
+        aheadCount: toNonNegativeInt(item.ahead_count ?? item.aheadCount, 0),
+        behindCount: toNonNegativeInt(item.behind_count ?? item.behindCount, 0),
+        isDirty: Boolean(item.is_dirty ?? item.isDirty),
+        changedFileCount: toNonNegativeInt(item.changed_file_count ?? item.changedFileCount, 0),
+        untrackedFileCount: toNonNegativeInt(
+          item.untracked_file_count ?? item.untrackedFileCount,
+          0,
+        ),
+        isShared: Boolean(item.is_shared ?? item.isShared),
+        dirMissing: Boolean(item.dir_missing ?? item.dirMissing),
+        canSnapshot: Boolean(item.can_snapshot ?? item.canSnapshot),
+        riskLevel: normalizeArchiveApprovalRisk(item.risk_level ?? item.riskLevel),
+        riskReasonCode: String(item.risk_reason_code ?? item.riskReasonCode ?? '').trim(),
+        riskDetail,
+        recommendedAction: String(item.recommended_action ?? item.recommendedAction ?? '').trim(),
+      });
+    }
+  }
+
+  return {
+    reason,
+    worktreeAction,
+    previewAvailable,
+    snapshotRetentionDays,
+    highestRisk,
+    isRunning: Boolean(previewRec?.is_running ?? previewRec?.isRunning),
+    activeSubsessionCount: toNonNegativeInt(
+      previewRec?.active_subsession_count ?? previewRec?.activeSubsessionCount,
+      0,
+    ),
+    pendingApprovalCount: toNonNegativeInt(
+      previewRec?.pending_approval_count ?? previewRec?.pendingApprovalCount,
+      0,
+    ),
+    pendingDeliveryCount: toNonNegativeInt(
+      previewRec?.pending_delivery_count ?? previewRec?.pendingDeliveryCount,
+      0,
+    ),
+    sessionBackgroundTaskCount: toNonNegativeInt(
+      previewRec?.session_background_task_count ?? previewRec?.sessionBackgroundTaskCount,
+      0,
+    ),
+    totalSubsessionCount: toNonNegativeInt(
+      previewRec?.total_subsession_count ?? previewRec?.totalSubsessionCount,
+      0,
+    ),
+    hasBrowserSession: Boolean(previewRec?.has_browser_session ?? previewRec?.hasBrowserSession),
+    mainRepos,
+    worktrees,
+  };
 }

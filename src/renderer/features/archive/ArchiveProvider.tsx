@@ -1,21 +1,90 @@
+/**
+ * `[Renderer]` 工作台归档动作上下文、四阶段确认弹窗编排、恢复向导与快捷撤销栏（`design/0042`）。
+ *
+ * @remarks
+ * - 保持 {@link useArchiveActions} 导出签名 `{ archive, restore, reclaim }` 不变，确保侧栏菜单、
+ *   快捷键 `⌘⇧A`、「更早」批量归档与 AI MCP 入口零改造无缝接入四阶段确认弹窗；
+ * - 所有手动归档均先调用只读 `preview` 拉起 {@link ArchiveConfirmModal}，旧版 Daemon 自动降级；
+ * - 归档提交期遇 TOCTOU 状态漂移时绝不关闭弹窗、绝不踢出当前会话，原地展示漂移横幅并自动重拉预检；
+ * - 恢复向导按现场收敛为零弹窗原位恢复（主项目直挂/`PRESENT`）、三模恢复（`RECLAIMED` 快照有效）与
+ *   二模恢复（`SNAPSHOT_EXPIRED`/`REMOVED_WITHOUT_SNAPSHOT` 严禁提供 1:1 还原快照选项）。
+ */
+
 import * as React from 'react';
+import { Radio } from '@base-ui/react/radio';
+import { RadioGroup } from '@base-ui/react/radio-group';
 import { useNavigate } from '@tanstack/react-router';
+import { RotateCcw } from 'lucide-react';
 import {
   extractStructuredErrorReason,
   isSubSessionActive,
+  type ArchiveSessionPreviewItem__Output,
   type SessionSummary__Output as Session,
 } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { sessionQueue } from '@/features/approval/sessionQueue';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { registerKeybindings } from '@/lib/keybindings';
 import { presentError } from '@/lib/presentError';
+import { cn } from '@/lib/utils';
 import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
+import {
+  ArchiveConfirmModal,
+  type ArchiveConfirmDecision,
+} from './ArchiveConfirmModal';
+import {
+  buildLegacyPreviewItem,
+  clearLocalSessionQueues,
+  isArchiveDriftError,
+  isThreeModeRestoreState,
+  isTwoModeRestoreState,
+  isUnimplementedPreviewError,
+  resolveArchiveOutcomeToast,
+} from './archiveHelpers';
+
+// ==============================
+// 导出上下文与外部类型契约
+// ==============================
+
+type QuestionChoice = readonly [value: string, title: string, description?: string];
+
+type Question = {
+  readonly title: string;
+  readonly detail: string;
+  readonly choices: readonly QuestionChoice[];
+  readonly confirmLabel?: string;
+  readonly hint?: string;
+};
+
+type Actions = {
+  archive: (sessions: Session[], batch?: boolean) => Promise<void>;
+  restore: (session: Session, beforeSend?: boolean) => Promise<boolean>;
+  reclaim: (session: Session) => Promise<void>;
+};
+
+const Context = React.createContext<Actions>({
+  archive: async () => {},
+  restore: async () => false,
+  reclaim: async () => {},
+});
+
+export const useArchiveActions = () => React.useContext(Context);
+
+// ==============================
+// 私有国际化与恢复向导选项辅助
+// ==============================
 
 function tArchive(key: string, options?: Record<string, unknown>): string {
   return String(
@@ -27,7 +96,7 @@ function tArchive(key: string, options?: Record<string, unknown>): string {
   );
 }
 
-function getRecoveryChoices(): readonly (readonly [string, string])[] {
+function getThreeModeRecoveryChoices(): readonly QuestionChoice[] {
   return [
     ['ARCHIVE_RECOVERY_MODE_RECREATE_ON_MAIN_WITH_SNAPSHOT', tArchive('recoveryRecreateOnMain')],
     ['ARCHIVE_RECOVERY_MODE_ATTACH_MAIN_BRANCH_DIRECTLY', tArchive('recoveryAttachMain')],
@@ -35,84 +104,409 @@ function getRecoveryChoices(): readonly (readonly [string, string])[] {
   ];
 }
 
-type Question = {
-  title: string;
-  detail: string;
-  choices: readonly (readonly [string, string])[];
-};
+function getTwoModeRecoveryChoices(isExpired: boolean, mainBranch: string): readonly QuestionChoice[] {
+  return [
+    [
+      'ARCHIVE_RECOVERY_MODE_RECREATE_ON_MAIN_WITH_SNAPSHOT',
+      tArchive('box.restoreTwoModeCleanTitle'),
+      isExpired
+        ? tArchive('box.restoreTwoModeCleanExpiredDesc', { branch: mainBranch })
+        : tArchive('box.restoreTwoModeCleanNoSnapDesc', { branch: mainBranch }),
+    ],
+    [
+      'ARCHIVE_RECOVERY_MODE_ATTACH_MAIN_BRANCH_DIRECTLY',
+      tArchive('box.restoreTwoModeMainTitle'),
+      tArchive('box.restoreTwoModeMainDesc'),
+    ],
+  ];
+}
 
-type Actions = {
-  archive: (sessions: Session[], batch?: boolean) => Promise<void>;
-  restore: (session: Session, beforeSend?: boolean) => Promise<boolean>;
-  reclaim: (session: Session) => Promise<void>;
-};
-
-const Context = React.createContext<Actions>({
-  archive: async () => {}, restore: async () => false, reclaim: async () => {},
-});
-
-export const useArchiveActions = () => React.useContext(Context);
+function resolveRestoreMountLabel(session: Session): string {
+  const wtMount = session.mountedRepos.find((m) => m.isWorktree);
+  return wtMount?.mountAlias || session.title || tArchive('untitled');
+}
 
 function archiveGuard(session: Session) {
   const state = useSessionStore.getState();
   const family = [session, ...(state.subSessionsByParentId[session.sessionId] ?? [])];
   const queue = state.view.remoteQueue;
-  if (family.some(({ sessionId }) => sessionQueue(sessionId).snapshot().length ||
-    (state.activeSessionId === sessionId && (queue?.steering.length || queue?.followUp.length)))) return 'queued';
-  if (family.some((item) => item.turnStatus === 'TURN_STATUS_RUNNING' || isSubSessionActive(item) ||
-    state.pendingApprovalBySession[item.sessionId] > 0 || (item.sessionId === state.activeSessionId &&
-      (state.activeTurn?.status === 'running' || state.view.pendingApprovals.length)))) return 'confirm';
+  if (
+    family.some(
+      ({ sessionId }) =>
+        sessionQueue(sessionId).snapshot().length ||
+        (state.activeSessionId === sessionId && (queue?.steering.length || queue?.followUp.length)),
+    )
+  ) {
+    return 'queued';
+  }
+  if (
+    family.some(
+      (item) =>
+        item.turnStatus === 'TURN_STATUS_RUNNING' ||
+        isSubSessionActive(item) ||
+        state.pendingApprovalBySession[item.sessionId] > 0 ||
+        (item.sessionId === state.activeSessionId &&
+          (state.activeTurn?.status === 'running' || state.view.pendingApprovals.length)),
+    )
+  ) {
+    return 'confirm';
+  }
   return 'idle';
 }
 
-const toast = (text: string) => useUiStore.getState().pushToast(text);
+const toast = (text: string, level?: 'info' | 'warning' | 'error') =>
+  level ? useUiStore.getState().pushToast(text, level) : useUiStore.getState().pushToast(text);
 const fail = (error: unknown) => useUiStore.getState().pushToast(presentError(error).message, 'error');
 
-/** 工作台持有确认与撤销；切换设备时取消未决选择，禁止向新设备续发旧操作。 */
+function pushOutcomeToast(
+  decision: ArchiveConfirmDecision,
+  response?: Awaited<ReturnType<ReturnType<typeof useArchiveStore.getState>['archive']>>,
+) {
+  const outcome = resolveArchiveOutcomeToast({
+    request: decision.request,
+    response,
+    selectedActions: decision.selectedActions,
+    hasWorktrees: decision.hasWorktrees,
+    snapshotRetentionDays: decision.snapshotRetentionDays,
+  });
+
+  switch (outcome.kind) {
+    case 'removed':
+      toast(tArchive('box.archivedRemovedToast', { days: decision.snapshotRetentionDays }));
+      return;
+    case 'removed_forever':
+      toast(tArchive('box.archivedRemovedForeverToast'));
+      return;
+    case 'kept':
+      toast(tArchive('box.archivedKeptToast'));
+      return;
+    case 'forced':
+      toast(tArchive('box.archivedForcedToast'));
+      return;
+    case 'remove_busy':
+      toast(tArchive('box.archivedRemoveBusyToast'), 'warning');
+      return;
+    default:
+      return;
+  }
+}
+
+interface ArchiveModalState {
+  readonly open: boolean;
+  readonly batch: boolean;
+  readonly sessions: readonly Session[];
+  readonly loading: boolean;
+  readonly submitting: boolean;
+  readonly legacyMode: boolean;
+  readonly previewItems: readonly ArchiveSessionPreviewItem__Output[];
+  readonly snapshotRetentionDays: number;
+  readonly driftError: string | null;
+  readonly submitError: string | null;
+}
+
+const INITIAL_MODAL_STATE: ArchiveModalState = {
+  open: false,
+  batch: false,
+  sessions: [],
+  loading: false,
+  submitting: false,
+  legacyMode: false,
+  previewItems: [],
+  snapshotRetentionDays: 30,
+  driftError: null,
+  submitError: null,
+};
+
+// ==============================
+// 导出工作台归档 Provider 组件
+// ==============================
+
+/** 工作台持有四阶段归档确认、恢复向导与快捷撤销栏；切换设备时取消未决弹窗，禁止向新设备续发旧操作。 */
 export function ArchiveProvider({ children }: React.PropsWithChildren) {
   const { t } = useAppTranslation('chat');
   const navigate = useNavigate();
   const node = useConnectionStore((s) => s.activeNodeId);
-  const endpoint = useConnectionStore((s) => s.activeNodeId ? null : s.connection.endpointAddress);
+  const endpoint = useConnectionStore((s) => (s.activeNodeId ? null : s.connection.endpointAddress));
   const status = useConnectionStore((s) => s.connection.status);
   const supported = useArchiveStore((s) => s.supported);
   const shortcut = useUiStore((s) => s.customKeybindings['archive-session']);
+
   const [question, setQuestion] = React.useState<Question | null>(null);
+  const [selectedChoice, setSelectedChoice] = React.useState<string>('');
   const [undo, setUndo] = React.useState<Session | null>(null);
-  const resolve = React.useRef<((answer?: string) => void) | null>(null);
+  const [modal, setModal] = React.useState<ArchiveModalState>(INITIAL_MODAL_STATE);
+
+  const resolveQuestionRef = React.useRef<((answer?: string) => void) | null>(null);
+  const resolveModalRef = React.useRef<(() => void) | null>(null);
+  const modalGenRef = React.useRef(0);
+  const modalStateRef = React.useRef<ArchiveModalState>(modal);
+  modalStateRef.current = modal;
+
   const answer = React.useCallback((value?: string) => {
-    resolve.current?.(value);
-    resolve.current = null;
+    resolveQuestionRef.current?.(value);
+    resolveQuestionRef.current = null;
     setQuestion(null);
+    setSelectedChoice('');
   }, []);
-  const ask = React.useCallback((prompt: Question) => new Promise<string | undefined>((done) => {
-    setQuestion(prompt);
-    resolve.current = done;
-  }), []);
-  const exitActiveSession = React.useCallback((sessionId: string) => {
-    const sessionState = useSessionStore.getState();
-    const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
-    const routeMatch = /\/nodes\/([^/]+)\/sessions\/([^/]+)/.exec(pathname);
-    const routeNodeId = routeMatch ? decodeURIComponent(routeMatch[1]) : null;
-    const routeSessionId = routeMatch ? decodeURIComponent(routeMatch[2]) : null;
-    if (sessionState.activeSessionId !== sessionId && routeSessionId !== sessionId) return;
-    if (sessionState.activeSessionId === sessionId) {
-      sessionState.openNewSessionDraft();
-    }
-    const targetNodeId = node ?? routeNodeId;
-    if (targetNodeId) {
-      void navigate({
-        to: '/nodes/$nodeId',
-        params: { nodeId: targetNodeId },
-        replace: true,
-      });
-    }
-  }, [navigate, node]);
+
+  const ask = React.useCallback(
+    (prompt: Question) =>
+      new Promise<string | undefined>((done) => {
+        setQuestion(prompt);
+        setSelectedChoice(prompt.choices[0]?.[0] ?? '');
+        resolveQuestionRef.current = done;
+      }),
+    [],
+  );
+
+  const closeArchiveModal = React.useCallback(() => {
+    modalGenRef.current += 1;
+    setModal(INITIAL_MODAL_STATE);
+    resolveModalRef.current?.();
+    resolveModalRef.current = null;
+  }, []);
+
+  const exitActiveSession = React.useCallback(
+    (sessionId: string) => {
+      const sessionState = useSessionStore.getState();
+      const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
+      const routeMatch = /\/nodes\/([^/]+)\/sessions\/([^/]+)/.exec(pathname);
+      const routeNodeId = routeMatch ? decodeURIComponent(routeMatch[1]) : null;
+      const routeSessionId = routeMatch ? decodeURIComponent(routeMatch[2]) : null;
+      if (sessionState.activeSessionId !== sessionId && routeSessionId !== sessionId) return;
+      if (sessionState.activeSessionId === sessionId) {
+        sessionState.openNewSessionDraft();
+      }
+      const targetNodeId = node ?? routeNodeId;
+      if (targetNodeId) {
+        void navigate({
+          to: '/nodes/$nodeId',
+          params: { nodeId: targetNodeId },
+          replace: true,
+        });
+      }
+    },
+    [navigate, node],
+  );
+
+  const loadModalPreview = React.useCallback(
+    async (
+      targetSessions: readonly Session[],
+      gen: number,
+      opts?: { readonly preserveDriftBanner?: boolean },
+    ) => {
+      const archiveStore = useArchiveStore.getState();
+      if (!archiveStore.previewSupported) {
+        if (modalGenRef.current !== gen) return;
+        setModal((prev) => ({
+          ...prev,
+          loading: false,
+          legacyMode: true,
+          previewItems: targetSessions.map(buildLegacyPreviewItem),
+          snapshotRetentionDays: archiveStore.snapshotRetentionDays,
+          ...(opts?.preserveDriftBanner ? {} : { driftError: null }),
+        }));
+        return;
+      }
+
+      try {
+        const resp = await archiveStore.preview(targetSessions.map((s) => s.sessionId));
+        if (modalGenRef.current !== gen) return;
+        const items =
+          resp.items.length > 0 ? resp.items : targetSessions.map(buildLegacyPreviewItem);
+        setModal((prev) => ({
+          ...prev,
+          loading: false,
+          legacyMode: false,
+          previewItems: items,
+          snapshotRetentionDays: resp.snapshotRetentionDays,
+          submitError: null,
+          ...(opts?.preserveDriftBanner ? {} : { driftError: null }),
+        }));
+      } catch (error) {
+        if (modalGenRef.current !== gen) return;
+        if (isUnimplementedPreviewError(error)) {
+          setModal((prev) => ({
+            ...prev,
+            loading: false,
+            legacyMode: true,
+            previewItems: targetSessions.map(buildLegacyPreviewItem),
+            snapshotRetentionDays: useArchiveStore.getState().snapshotRetentionDays,
+            submitError: null,
+          }));
+          return;
+        }
+        setModal((prev) => ({
+          ...prev,
+          loading: false,
+          previewItems:
+            prev.previewItems.length > 0
+              ? prev.previewItems
+              : targetSessions.map(buildLegacyPreviewItem),
+          submitError: presentError(error).message,
+        }));
+      }
+    },
+    [],
+  );
+
+  const openArchiveModal = React.useCallback(
+    (inputSessions: Session[], batch: boolean) =>
+      new Promise<void>((done) => {
+        if (!useArchiveStore.getState().supported || inputSessions.length === 0) {
+          done();
+          return;
+        }
+
+        // 若已有前序确认弹窗未关闭，先安全结束其等待态避免悬挂 Promise。
+        if (resolveModalRef.current) {
+          resolveModalRef.current();
+          resolveModalRef.current = null;
+        }
+
+        const latestById = new Map(
+          useSessionStore.getState().sessions.map((item) => [item.sessionId, item]),
+        );
+        const deduped: Session[] = [];
+        const seen = new Set<string>();
+        for (const raw of inputSessions) {
+          if (!raw.sessionId || seen.has(raw.sessionId)) continue;
+          seen.add(raw.sessionId);
+          deduped.push(latestById.get(raw.sessionId) ?? raw);
+        }
+        if (deduped.length === 0) {
+          done();
+          return;
+        }
+
+        const gen = ++modalGenRef.current;
+        resolveModalRef.current = done;
+        setModal({
+          open: true,
+          batch,
+          sessions: deduped,
+          loading: true,
+          submitting: false,
+          legacyMode: false,
+          previewItems: [],
+          snapshotRetentionDays: useArchiveStore.getState().snapshotRetentionDays,
+          driftError: null,
+          submitError: null,
+        });
+
+        void loadModalPreview(deduped, gen);
+      }),
+    [loadModalPreview],
+  );
+
+  const handleRefreshModalPreview = React.useCallback(() => {
+    const currentModal = modalStateRef.current;
+    if (!currentModal.open || currentModal.submitting || currentModal.sessions.length === 0) return;
+    const gen = ++modalGenRef.current;
+    setModal((prev) => ({ ...prev, loading: true, submitError: null }));
+    void loadModalPreview(currentModal.sessions, gen);
+  }, [loadModalPreview]);
+
+  const handleConfirmArchiveModal = React.useCallback(
+    async (decision: ArchiveConfirmDecision) => {
+      const currentModal = modalStateRef.current;
+      if (!currentModal.open || currentModal.submitting) return;
+      const submitGen = modalGenRef.current;
+      setModal((prev) => ({ ...prev, submitting: true, submitError: null }));
+
+      const archiveStore = useArchiveStore.getState();
+
+      if (!currentModal.batch) {
+        const target = currentModal.sessions[0];
+        if (!target || !decision.request) {
+          closeArchiveModal();
+          return;
+        }
+        try {
+          const response = decision.legacyMode
+            ? await archiveStore.archive(target.sessionId, Boolean(decision.request.force))
+            : await archiveStore.archive(decision.request);
+          if (modalGenRef.current !== submitGen) return;
+
+          for (const queuedSession of decision.clearLocalQueues) {
+            clearLocalSessionQueues(queuedSession);
+          }
+          closeArchiveModal();
+          exitActiveSession(target.sessionId);
+          pushOutcomeToast(decision, response);
+          setUndo(target);
+        } catch (error) {
+          if (modalGenRef.current !== submitGen) return;
+          const message = presentError(error).message;
+          // 严禁关闭弹窗或踢出当前对话：TOCTOU 漂移原地刷新四阶段预检供重新选择。
+          if (isArchiveDriftError(error)) {
+            const refreshGen = ++modalGenRef.current;
+            setModal((prev) => ({
+              ...prev,
+              submitting: false,
+              loading: true,
+              driftError: message,
+              submitError: null,
+            }));
+            void loadModalPreview(currentModal.sessions, refreshGen, {
+              preserveDriftBanner: true,
+            });
+            return;
+          }
+          setModal((prev) => ({
+            ...prev,
+            submitting: false,
+            submitError: message,
+          }));
+        }
+        return;
+      }
+
+      // 批量归档执行：逐条按安全计划提交，仅成功后退出对应活跃会话并清理已确认队列。
+      const plan = decision.batchPlan ?? [];
+      let success = 0;
+      let failed = 0;
+      await Promise.all(
+        plan.map(async (entry) => {
+          try {
+            if (decision.legacyMode) {
+              await archiveStore.archive(entry.session.sessionId, Boolean(entry.request.force));
+            } else {
+              await archiveStore.archive(entry.request);
+            }
+            if (entry.clearLocalQueue) {
+              clearLocalSessionQueues(entry.session);
+            }
+            exitActiveSession(entry.session.sessionId);
+            success += 1;
+          } catch {
+            failed += 1;
+          }
+        }),
+      );
+      if (modalGenRef.current !== submitGen) return;
+      closeArchiveModal();
+      toast(
+        tArchive('modal.batch.resultToast', {
+          success,
+          pinned: decision.batchPinnedCount ?? 0,
+          skipped: decision.batchSkippedRiskyCount ?? 0,
+          failed,
+        }),
+      );
+    },
+    [closeArchiveModal, exitActiveSession, loadModalPreview],
+  );
 
   React.useEffect(() => {
     void useArchiveStore.getState().load().catch(fail);
-    return () => { answer(); setUndo(null); };
-  }, [node, endpoint, status, answer]);
+    return () => {
+      answer();
+      closeArchiveModal();
+      setUndo(null);
+    };
+  }, [node, endpoint, status, answer, closeArchiveModal]);
+
   React.useEffect(() => {
     if (!undo) return;
     const timer = window.setTimeout(() => setUndo(null), 8000);
@@ -120,167 +514,390 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
   }, [undo]);
 
   const actions = React.useMemo(
-    () => createArchiveActions(node, ask, setUndo, exitActiveSession),
-    [ask, exitActiveSession, node, endpoint, status],
+    () => createArchiveActions(node, ask, setUndo, exitActiveSession, openArchiveModal),
+    [ask, exitActiveSession, openArchiveModal, node, endpoint, status],
   );
 
   React.useEffect(() => {
     if (!supported) return;
-    return registerKeybindings([{
-      id: 'workbench.archiveSession', combo: shortcut || 'mod+shift+a', description: t('archive.shortcutDesc'), allowInInput: true,
-      handler: () => {
-        const state = useSessionStore.getState();
-        const session = state.sessions.find((s) => s.sessionId === state.activeSessionId);
-        if (session && !session.parentSessionId && !Number(session.archivedUnixMs) && !document.querySelector('[role="dialog"], [role="menu"]')) {
-          void actions.archive([session]);
-        }
+    return registerKeybindings([
+      {
+        id: 'workbench.archiveSession',
+        combo: shortcut || 'mod+shift+a',
+        description: t('archive.shortcutDesc'),
+        allowInInput: true,
+        handler: () => {
+          const state = useSessionStore.getState();
+          const session = state.sessions.find((s) => s.sessionId === state.activeSessionId);
+          if (
+            session &&
+            !session.parentSessionId &&
+            !Number(session.archivedUnixMs) &&
+            !document.querySelector('[role="dialog"], [role="menu"]')
+          ) {
+            void actions.archive([session]);
+          }
+        },
       },
-    }]);
+    ]);
   }, [actions, shortcut, supported, t]);
 
-  return <Context.Provider value={actions}>
-    {children}
-    {undo && <div role="status" className="fixed bottom-6 left-1/2 z-[var(--z-modal)] flex max-w-[80vw] -translate-x-1/2 items-center gap-3 rounded-xl border border-border bg-popover px-4 py-2 text-sm shadow-lg">
-      <span className="truncate">{t('archive.archivedToastTitle', { title: undo.title || t('archive.untitled') })}</span>
-      <Button variant="ghost" size="sm" onClick={() => void actions.restore(undo)}>{t('archive.undo')}</Button>
-    </div>}
-    <Dialog open={!!question} onOpenChange={(open) => { if (!open) answer(); }}>
-      <DialogContent className="max-w-md">
-        <DialogHeader><DialogTitle>{question?.title}</DialogTitle><DialogDescription>{question?.detail}</DialogDescription></DialogHeader>
-        {question?.choices.map(([value, text]) => <Button key={value} variant="outline" onClick={() => answer(value)}>{text}</Button>)}
-        <DialogFooter><Button variant="ghost" onClick={() => answer()}>{t('archive.cancel')}</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
-  </Context.Provider>;
+  return (
+    <Context.Provider value={actions}>
+      {children}
+      {undo ? (
+        <div
+          role="status"
+          data-slot="archive-undo-toast"
+          className="fixed bottom-6 left-1/2 z-[var(--z-toast)] flex max-w-[80vw] -translate-x-1/2 items-center gap-3 rounded-xl border border-border bg-popover px-4 py-2 text-sm shadow-lg select-none"
+        >
+          <span className="truncate">
+            {t('archive.archivedToastTitle', { title: undo.title || t('archive.untitled') })}
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => void actions.restore(undo)}>
+            {t('archive.undo')}
+          </Button>
+        </div>
+      ) : null}
+
+      <ArchiveConfirmModal
+        open={modal.open}
+        batch={modal.batch}
+        sessions={modal.sessions}
+        loading={modal.loading}
+        submitting={modal.submitting}
+        legacyMode={modal.legacyMode}
+        previewItems={modal.previewItems}
+        snapshotRetentionDays={modal.snapshotRetentionDays}
+        driftError={modal.driftError}
+        submitError={modal.submitError}
+        onRefreshPreview={handleRefreshModalPreview}
+        onCancel={closeArchiveModal}
+        onConfirm={(decision) => void handleConfirmArchiveModal(decision)}
+      />
+
+      <Dialog
+        open={!!question}
+        onOpenChange={(open) => {
+          if (!open) answer();
+        }}
+      >
+        <DialogContent
+          data-slot="archive-question-dialog"
+          className="max-w-lg bg-popover select-none"
+        >
+          <DialogHeader className="pr-7">
+            <DialogTitle>{question?.title}</DialogTitle>
+            <DialogDescription>{question?.detail}</DialogDescription>
+          </DialogHeader>
+
+          {question?.confirmLabel ? (
+            <RadioGroup
+              value={selectedChoice}
+              onValueChange={(next) => setSelectedChoice(String(next))}
+              className="flex flex-col gap-2"
+            >
+              {question.choices.map(([value, title, description]) => {
+                const isSelected = selectedChoice === value;
+                return (
+                  <label
+                    key={value}
+                    data-slot={`archive-restore-choice-${value}`}
+                    className={cn(
+                      'flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 tx-fast',
+                      isSelected
+                        ? 'border-primary bg-primary/10'
+                        : 'border-border bg-card hover:bg-accent/50',
+                    )}
+                  >
+                    <Radio.Root
+                      value={value}
+                      className={cn(
+                        'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border tx-fast focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                        isSelected
+                          ? 'border-primary text-primary'
+                          : 'border-input text-transparent',
+                      )}
+                    >
+                      <Radio.Indicator className="size-2 rounded-full bg-current" />
+                    </Radio.Root>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium text-foreground">{title}</span>
+                      {description ? (
+                        <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">
+                          {description}
+                        </span>
+                      ) : null}
+                    </span>
+                  </label>
+                );
+              })}
+            </RadioGroup>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {question?.choices.map(([value, text]) => (
+                <Button key={value} variant="outline" onClick={() => answer(value)}>
+                  {text}
+                </Button>
+              ))}
+            </div>
+          )}
+
+          <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
+            {question?.hint ? (
+              <span className="text-[11.5px] text-muted-foreground">{question.hint}</span>
+            ) : (
+              <span />
+            )}
+            <div className="flex shrink-0 items-center gap-2">
+              <Button variant="ghost" size="sm" onClick={() => answer()}>
+                {t('archive.cancel')}
+              </Button>
+              {question?.confirmLabel ? (
+                <Button
+                  variant="default"
+                  size="sm"
+                  disabled={!selectedChoice}
+                  onClick={() => answer(selectedChoice)}
+                  data-slot="archive-restore-confirm-btn"
+                >
+                  <RotateCcw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{question.confirmLabel}</span>
+                </Button>
+              ) : null}
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Context.Provider>
+  );
 }
+
+// ==============================
+// 导出可测试归档动作工厂
+// ==============================
 
 /**
  * 每个设备按会话粒度防重入，并串行化确认弹窗；不同会话归档可并发推进，
  * 且仅在归档 RPC 成功确认后才退出当前活跃会话（BUG 0115 / BUG 0162）。
+ *
+ * @remarks
+ * 当宿主注入 `openArchiveModal`（{@link ArchiveProvider} 默认行为）时，所有手动归档统一拉起
+ * 四阶段风险确认弹窗；未注入时保留轻量直调兼容路径以兼容既有底层回退单测。
  */
 export function createArchiveActions(
   node: string | null,
   ask: (prompt: Question) => Promise<string | undefined>,
   setUndo: React.Dispatch<React.SetStateAction<Session | null>>,
   onExitActiveSession?: (sessionId: string) => void,
+  openArchiveModal?: (sessions: Session[], batch: boolean) => Promise<void>,
 ): Actions {
-    const inFlightSessions = new Set<string>();
-    let promptChain: Promise<unknown> = Promise.resolve();
-    const current = () => useConnectionStore.getState().activeNodeId === node && useArchiveStore.getState().supported;
+  const inFlightSessions = new Set<string>();
+  let promptChain: Promise<unknown> = Promise.resolve();
+  const current = () =>
+    useConnectionStore.getState().activeNodeId === node && useArchiveStore.getState().supported;
 
-    // 确认对话框全局串行，防止同时弹多个对话框覆盖 resolve 回调；无弹窗的归档 RPC 不受阻塞。
-    const askSerial = (prompt: Question): Promise<string | undefined> => {
-      const next = promptChain.then(() => (current() ? ask(prompt) : undefined));
-      promptChain = next.catch(() => undefined);
-      return next;
-    };
+  // 确认对话框全局串行，防止同时弹多个对话框覆盖 resolve 回调；无弹窗的归档 RPC 不受阻塞。
+  const askSerial = (prompt: Question): Promise<string | undefined> => {
+    const next = promptChain.then(() => (current() ? ask(prompt) : undefined));
+    promptChain = next.catch(() => undefined);
+    return next;
+  };
 
-    const runSessionTask = async (sessionId: string, task: () => Promise<boolean>): Promise<boolean> => {
-      if (!current() || inFlightSessions.has(sessionId)) return false;
-      inFlightSessions.add(sessionId);
-      try {
-        return (await task()) && current();
-      } catch (error) {
-        if (current()) fail(error);
-        return false;
-      } finally {
-        inFlightSessions.delete(sessionId);
-      }
-    };
+  const runSessionTask = async (
+    sessionId: string,
+    task: () => Promise<boolean>,
+  ): Promise<boolean> => {
+    if (!current() || inFlightSessions.has(sessionId)) return false;
+    inFlightSessions.add(sessionId);
+    try {
+      return (await task()) && current();
+    } catch (error) {
+      if (current()) fail(error);
+      return false;
+    } finally {
+      inFlightSessions.delete(sessionId);
+    }
+  };
 
-    const archiveOne = async (original: Session, batch: boolean): Promise<'ok' | 'skipped' | 'failed' | 'aborted'> => {
-      if (!current()) return 'aborted';
-      const id = original.sessionId;
-      if (inFlightSessions.has(id) || useArchiveStore.getState().archivingSessionIds?.[id]) {
-        return batch ? 'skipped' : 'aborted';
-      }
-      const session = useSessionStore.getState().sessions.find((s) => s.sessionId === id) ?? original;
-      const guard = archiveGuard(session);
-      if (batch && guard !== 'idle') return 'skipped';
-      if (guard === 'queued') {
-        toast(tArchive('handleQueueFirst'));
-        return 'aborted';
-      }
+  const promptTwoModeRestore = (session: Session, beforeSend: boolean | undefined, isExpired: boolean) =>
+    askSerial({
+      title: beforeSend ? tArchive('restoreBeforeSendTitle') : tArchive('box.restoreWizardTitle'),
+      detail: tArchive('box.restoreWizardSubtitle', {
+        mount: resolveRestoreMountLabel(session),
+      }),
+      choices: getTwoModeRecoveryChoices(isExpired, 'main'),
+      confirmLabel: tArchive('box.restoreConfirmButton'),
+      hint: tArchive('box.restoreWizardHint'),
+    });
 
-      inFlightSessions.add(id);
-      try {
-        const confirm = () => askSerial({
+  const promptThreeModeRestore = (session: Session, beforeSend: boolean | undefined) =>
+    askSerial({
+      title: beforeSend ? tArchive('restoreBeforeSendTitle') : tArchive('box.restoreWizardTitle'),
+      detail: beforeSend
+        ? tArchive('restoreMissingDetail')
+        : tArchive('box.restoreWizardSubtitle', {
+            mount: resolveRestoreMountLabel(session),
+          }),
+      choices: getThreeModeRecoveryChoices(),
+      confirmLabel: tArchive('box.restoreConfirmButton'),
+      hint: tArchive('box.restoreWizardHint'),
+    });
+
+  const archiveOneLegacy = async (
+    original: Session,
+    batch: boolean,
+  ): Promise<'ok' | 'skipped' | 'failed' | 'aborted'> => {
+    if (!current()) return 'aborted';
+    const id = original.sessionId;
+    if (inFlightSessions.has(id) || useArchiveStore.getState().archivingSessionIds?.[id]) {
+      return batch ? 'skipped' : 'aborted';
+    }
+    const session = useSessionStore.getState().sessions.find((s) => s.sessionId === id) ?? original;
+    const guard = archiveGuard(session);
+    if (batch && guard !== 'idle') return 'skipped';
+    if (guard === 'queued') {
+      toast(tArchive('handleQueueFirst'));
+      return 'aborted';
+    }
+
+    inFlightSessions.add(id);
+    try {
+      const confirm = () =>
+        askSerial({
           title: tArchive('confirmAbortTitle'),
-          detail: tArchive('confirmAbortDetail', { title: session.title || tArchive('untitled') }),
+          detail: tArchive('confirmAbortDetail', {
+            title: session.title || tArchive('untitled'),
+          }),
           choices: [['force', tArchive('confirmAbortChoice')]],
         });
-        const force = guard === 'confirm';
-        if (force && (!(await confirm()) || !current())) return 'aborted';
+      const force = guard === 'confirm';
+      if (force && (!(await confirm()) || !current())) return 'aborted';
 
-        // BUG 0115：严禁在归档 RPC 成功前乐观踢出当前活跃会话；等待 Daemon 确认后再退出，避免失败或取消确认后丢失原视图。
+      try {
+        await useArchiveStore.getState().archive(id, force);
+      } catch (error) {
+        const reason = extractStructuredErrorReason(error);
+        const needsBusyConfirm =
+          reason === 'SESSION_BUSY_CONFIRM_REQUIRED' ||
+          (!reason && /running|pending approval|正在运行|待审批/i.test(String(error)));
+        if (!needsBusyConfirm || force) {
+          if (!batch && current()) fail(error);
+          return 'failed';
+        }
+        if (batch) return 'skipped';
+        if (!current() || !(await confirm()) || !current()) return 'aborted';
         try {
-          await useArchiveStore.getState().archive(id, force);
-        } catch (error) {
-          const reason = extractStructuredErrorReason(error);
-          const needsBusyConfirm =
-            reason === 'SESSION_BUSY_CONFIRM_REQUIRED' ||
-            (!reason && /running|pending approval|正在运行|待审批/i.test(String(error)));
-          if (!needsBusyConfirm || force) {
-            if (!batch) {
-              if (current()) fail(error);
-              return 'failed';
-            }
-            return 'failed';
-          }
-          if (batch) return 'skipped';
-          if (!current() || !(await confirm()) || !current()) return 'aborted';
-          try {
-            await useArchiveStore.getState().archive(id, true);
-          } catch (retryError) {
-            if (current()) fail(retryError);
-            return 'failed';
-          }
+          await useArchiveStore.getState().archive(id, true);
+        } catch (retryError) {
+          if (current()) fail(retryError);
+          return 'failed';
         }
-        onExitActiveSession?.(id);
-        if (!batch && current()) setUndo(session);
-        return 'ok';
-      } finally {
-        inFlightSessions.delete(id);
       }
-    };
+      onExitActiveSession?.(id);
+      if (!batch && current()) setUndo(session);
+      return 'ok';
+    } finally {
+      inFlightSessions.delete(id);
+    }
+  };
 
-    return {
-      async archive(sessions, batch = false) {
-        if (!current()) return;
-        if (!batch) {
-          for (const original of sessions) {
-            if (!current()) return;
-            await archiveOne(original, false);
-          }
-          return;
-        }
-        let success = 0, pinned = 0, skipped = 0, failed = 0;
-        const candidates: Session[] = [];
+  return {
+    async archive(sessions, batch = false) {
+      if (!current() || sessions.length === 0) return;
+      if (openArchiveModal) {
+        await openArchiveModal(sessions, batch);
+        return;
+      }
+
+      if (!batch) {
         for (const original of sessions) {
-          const id = original.sessionId;
-          const session = useSessionStore.getState().sessions.find((s) => s.sessionId === id) ?? original;
-          if (session.pinned || useUiStore.getState().pinnedSessionIds.includes(id)) {
-            pinned++;
-            continue;
-          }
-          candidates.push(session);
+          if (!current()) return;
+          await archiveOneLegacy(original, false);
         }
-        const results = await Promise.all(candidates.map((session) => archiveOne(session, true)));
-        for (const res of results) {
-          if (res === 'ok') success++;
-          else if (res === 'skipped') skipped++;
-          else if (res === 'failed') failed++;
+        return;
+      }
+
+      let success = 0;
+      let pinned = 0;
+      let skipped = 0;
+      let failed = 0;
+      const candidates: Session[] = [];
+      for (const original of sessions) {
+        const id = original.sessionId;
+        const session =
+          useSessionStore.getState().sessions.find((s) => s.sessionId === id) ?? original;
+        if (session.pinned || useUiStore.getState().pinnedSessionIds.includes(id)) {
+          pinned += 1;
+          continue;
         }
-        if (current()) toast(tArchive('batchSummary', { success, pinned, skipped, failed }));
-      },
-      restore: (session, beforeSend) => runSessionTask(session.sessionId, async () => {
+        candidates.push(session);
+      }
+      const results = await Promise.all(candidates.map((session) => archiveOneLegacy(session, true)));
+      for (const res of results) {
+        if (res === 'ok') success += 1;
+        else if (res === 'skipped') skipped += 1;
+        else if (res === 'failed') failed += 1;
+      }
+      if (current()) toast(tArchive('batchSummary', { success, pinned, skipped, failed }));
+    },
+
+    restore: (session, beforeSend) =>
+      runSessionTask(session.sessionId, async () => {
         const id = session.sessionId;
-        if (!current() || (beforeSend && useSessionStore.getState().activeSessionId !== id)) return false;
+        if (!current() || (beforeSend && useSessionStore.getState().activeSessionId !== id)) {
+          return false;
+        }
         const store = useArchiveStore.getState();
-        let missing = session.archiveWorktreeState === 'ARCHIVE_WORKTREE_STATE_RECLAIMED';
-        if (!missing) {
-          try { await store.unarchive(id, 'ARCHIVE_RECOVERY_MODE_KEEP_EXISTING'); }
-          catch (error) {
+        const worktreeState = session.archiveWorktreeState;
+
+        let usedRecoveryWizard = false;
+
+        if (isTwoModeRestoreState(worktreeState)) {
+          usedRecoveryWizard = true;
+          const isExpired = worktreeState === 'ARCHIVE_WORKTREE_STATE_SNAPSHOT_EXPIRED';
+          const mode = await promptTwoModeRestore(session, beforeSend, isExpired);
+          if (
+            !mode ||
+            !current() ||
+            (beforeSend && useSessionStore.getState().activeSessionId !== id)
+          ) {
+            return false;
+          }
+          await store.unarchive(id, mode);
+        } else if (isThreeModeRestoreState(worktreeState)) {
+          usedRecoveryWizard = true;
+          const mode = await promptThreeModeRestore(session, beforeSend);
+          if (
+            !mode ||
+            !current() ||
+            (beforeSend && useSessionStore.getState().activeSessionId !== id)
+          ) {
+            return false;
+          }
+          try {
+            await store.unarchive(id, mode);
+          } catch (error) {
+            // 若在用户犹豫期间 30 天快照恰好过期，无缝降级为二模恢复向导。
+            if (extractStructuredErrorReason(error) !== 'ARCHIVE_SNAPSHOT_EXPIRED') {
+              throw error;
+            }
+            const fallbackMode = await promptTwoModeRestore(session, beforeSend, true);
+            if (
+              !fallbackMode ||
+              !current() ||
+              (beforeSend && useSessionStore.getState().activeSessionId !== id)
+            ) {
+              return false;
+            }
+            await store.unarchive(id, fallbackMode);
+          }
+        } else {
+          // 无受管工作树（UNSPECIFIED）或目录仍在磁盘（PRESENT）：零弹窗直接原位恢复。
+          let missing = false;
+          try {
+            await store.unarchive(id, 'ARCHIVE_RECOVERY_MODE_KEEP_EXISTING');
+          } catch (error) {
             const reason = extractStructuredErrorReason(error);
             const isMissingWorktree =
               reason === 'WORKTREE_MISSING' ||
@@ -288,30 +905,54 @@ export function createArchiveActions(
             if (!isMissingWorktree) throw error;
             missing = true;
           }
+          if (missing && current()) {
+            usedRecoveryWizard = true;
+            const mode = session.hasArchiveSnapshot
+              ? await promptThreeModeRestore(session, beforeSend)
+              : await promptTwoModeRestore(session, beforeSend, false);
+            if (
+              !mode ||
+              !current() ||
+              (beforeSend && useSessionStore.getState().activeSessionId !== id)
+            ) {
+              return false;
+            }
+            await store.unarchive(id, mode);
+          }
         }
-        if (missing && current()) {
-          const mode = await askSerial({
-            title: beforeSend ? tArchive('restoreBeforeSendTitle') : tArchive('restoreTitle'),
-            detail: tArchive('restoreMissingDetail'), choices: getRecoveryChoices(),
-          });
-          if (!mode || !current() || (beforeSend && useSessionStore.getState().activeSessionId !== id)) return false;
-          await store.unarchive(id, mode);
-        }
+
         if (!current()) return false;
-        setUndo((prev) => prev?.sessionId === id ? null : prev);
+        setUndo((prev) => (prev?.sessionId === id ? null : prev));
         store.setViewing(false);
-        const sessions = useSessionStore.getState();
-        if (sessions.activeSessionId === id) await sessions.selectSession(id);
-        toast(tArchive('restoredToast'));
+        const sessionsState = useSessionStore.getState();
+        if (sessionsState.activeSessionId === id) await sessionsState.selectSession(id);
+        if (
+          !usedRecoveryWizard &&
+          worktreeState === 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED' &&
+          session.mountedRepos.length > 0
+        ) {
+          toast(
+            tArchive('box.restoredMainOnlyToast', {
+              title: session.title || tArchive('untitled'),
+            }),
+          );
+        } else {
+          toast(tArchive('restoredToast'));
+        }
         return true;
       }),
-      async reclaim(session) {
-        await runSessionTask(session.sessionId, async () => {
-          const ok = await askSerial({ title: tArchive('reclaimTitle'), detail: tArchive('reclaimDetail'), choices: [['release', tArchive('reclaimAction')]] });
-          if (!ok || !current()) return false;
-          await useArchiveStore.getState().reclaim(session.sessionId);
-          return true;
+
+    async reclaim(session) {
+      await runSessionTask(session.sessionId, async () => {
+        const ok = await askSerial({
+          title: tArchive('reclaimTitle'),
+          detail: tArchive('reclaimDetail'),
+          choices: [['release', tArchive('reclaimAction')]],
         });
-      },
-    };
+        if (!ok || !current()) return false;
+        await useArchiveStore.getState().reclaim(session.sessionId);
+        return true;
+      });
+    },
+  };
 }

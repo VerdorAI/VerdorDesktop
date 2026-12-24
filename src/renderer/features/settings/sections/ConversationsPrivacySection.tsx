@@ -13,6 +13,7 @@ import * as React from 'react';
 import { Archive, ArrowRight } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { presentError } from '@/lib/presentError';
 import { getVerdorClient } from '@/platform';
 import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -59,6 +60,7 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
   const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);
   const [summaryLoading, setSummaryLoading] = React.useState(false);
   const [archiveSaving, setArchiveSaving] = React.useState(false);
+  const [snapshotRetentionSaving, setSnapshotRetentionSaving] = React.useState(false);
   const archiveSupported = useArchiveStore((s) => s.supported);
 
   const requestGenRef = React.useRef(0);
@@ -88,6 +90,7 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
   React.useEffect(() => {
     activeNodeKeyRef.current = nodeKey;
     setArchiveSaving(false);
+    setSnapshotRetentionSaving(false);
     requestGenRef.current += 1;
     setSummary(null);
     void fetchSummary();
@@ -106,8 +109,21 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     [t],
   );
 
+  const snapshotRetentionOptions = React.useMemo<readonly SettingsSelectOption[]>(
+    () => [
+      { value: '7', label: t('sections.conversations.snapshotRetentionOptions.days7') },
+      { value: '14', label: t('sections.conversations.snapshotRetentionOptions.days14') },
+      { value: '30', label: t('sections.conversations.snapshotRetentionOptions.days30') },
+      { value: '90', label: t('sections.conversations.snapshotRetentionOptions.days90') },
+      { value: '0', label: t('sections.conversations.snapshotRetentionOptions.never') },
+    ],
+    [t],
+  );
+
   const canConfigureArchive =
     isConnected && summary?.archiveSupported && activeNodeKeyRef.current === nodeKey;
+  const canConfigureSnapshotRetention =
+    Boolean(canConfigureArchive) && summary?.archivePreviewSupported === true;
 
   const handleAutoArchive = async (days: number) => {
     if (!canConfigureArchive || archiveSaving) return;
@@ -120,12 +136,45 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     } catch (error) {
       if (generation === requestGenRef.current) {
         pushToast(
-          t('sections.conversations.toasts.autoArchiveFailed', { error: String(error) }),
+          t('sections.conversations.toasts.autoArchiveFailed', {
+            error: presentError(error).message,
+          }),
           'error',
         );
       }
     } finally {
       if (generation === requestGenRef.current) setArchiveSaving(false);
+    }
+  };
+
+  const handleSnapshotRetention = async (days: number) => {
+    if (!canConfigureSnapshotRetention || snapshotRetentionSaving) return;
+    if (days !== 0 && days !== 7 && days !== 14 && days !== 30 && days !== 90) return;
+    const generation = requestGenRef.current;
+    setSnapshotRetentionSaving(true);
+    try {
+      const updated = await getVerdorClient().updateSettings({
+        archiveSnapshotRetentionDays: days,
+      });
+      if (generation === requestGenRef.current) {
+        setSummary(updated);
+        useArchiveStore.getState().syncCapabilities(updated);
+        const label =
+          snapshotRetentionOptions.find((option) => option.value === String(days))?.label ??
+          String(days);
+        pushToast(t('sections.conversations.toasts.snapshotRetentionSaved', { label }));
+      }
+    } catch (error) {
+      if (generation === requestGenRef.current) {
+        pushToast(
+          t('sections.conversations.toasts.snapshotRetentionFailed', {
+            error: presentError(error).message,
+          }),
+          'error',
+        );
+      }
+    } finally {
+      if (generation === requestGenRef.current) setSnapshotRetentionSaving(false);
     }
   };
 
@@ -241,6 +290,37 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
             placeholder={t('sections.conversations.autoArchivePlaceholder')}
             options={autoArchiveOptions}
             onValueChange={(next) => void handleAutoArchive(Number(next))}
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          rowId="settings-row-snapshot-retention"
+          focused={focusRowId === 'settings-row-snapshot-retention'}
+          title={t('sections.conversations.snapshotRetentionTitle')}
+          description={
+            canConfigureSnapshotRetention
+              ? t('sections.conversations.snapshotRetentionDescEnabled')
+              : !isConnected
+                ? t('sections.conversations.snapshotRetentionDescDisconnected')
+                : summaryLoading
+                  ? t('sections.conversations.snapshotRetentionDescLoading')
+                  : !summary
+                    ? t('sections.conversations.snapshotRetentionDescLoadError')
+                    : t('sections.conversations.snapshotRetentionDescUnsupported')
+          }
+        >
+          <SettingsSelect
+            ariaLabel={t('sections.conversations.snapshotRetentionAriaLabel')}
+            dataSlot="settings-snapshot-retention-select"
+            disabled={!canConfigureSnapshotRetention || snapshotRetentionSaving}
+            value={
+              canConfigureSnapshotRetention
+                ? String(summary?.archiveSnapshotRetentionDays ?? 30)
+                : ''
+            }
+            placeholder={t('sections.conversations.snapshotRetentionPlaceholder')}
+            options={snapshotRetentionOptions}
+            onValueChange={(next) => void handleSnapshotRetention(Number(next))}
           />
         </SettingsRow>
 

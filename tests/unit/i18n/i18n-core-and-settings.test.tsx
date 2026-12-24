@@ -168,6 +168,8 @@ describe('Stage 1B · i18n 语言归一化、11 命名空间对称性与双语�
       updateChannel: 'stable',
       allowRemoteUpdate: false,
       archiveSupported: false,
+      archivePreviewSupported: false,
+      archiveSnapshotRetentionDays: 30,
       autoArchiveIdleDays: 0,
       archivedWorktreeMaxCount: 0,
       archivedWorktreeTtlDays: 0,
