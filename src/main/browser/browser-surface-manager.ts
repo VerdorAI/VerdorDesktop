@@ -7,6 +7,7 @@
 
 import {
   BaseWindow,
+  nativeImage,
   session,
   shell,
   WebContentsView,
@@ -23,6 +24,7 @@ import {
   type BrowserNavigationState,
   type BrowserOccludedOptions,
   type BrowserOccludedResult,
+  type BrowserOpenLinkInTabEvent,
   type BrowserSurfaceKey,
   type BrowserViewportBounds,
   type DaemonBrowserCookieEntry,
@@ -64,6 +66,17 @@ export interface EnsureIsolatedSurfaceOptions {
    * 绝不挂载至主窗口 `contentView` 也绝不激活透明景深光幕（`design/0063`）。
    */
   readonly hiddenOffscreen?: boolean;
+}
+
+/** [Main] 当前存活原生浏览器表面的只读元数据快照（供自动化控制器列举与免交接控制）。 */
+export interface LiveBrowserSurfaceInfo {
+  readonly paneKey: BrowserSurfaceKey;
+  readonly url: string;
+  readonly title: string;
+  readonly faviconUrl?: string;
+  readonly ownerSessionId?: string;
+  readonly ownerSessionSafeKey: string | null;
+  readonly isolatedSessionId?: string;
 }
 
 /** [Main] 触发原生浏览器表面销毁的原因分类（便于主进程追踪与单测断言）。 */
@@ -123,12 +136,18 @@ export interface BrowserSurfaceManagerHooks {
 const MAX_BROWSER_SURFACES = 16;
 const DEFAULT_OFFSCREEN_VIEWPORT_WIDTH = 1280;
 const DEFAULT_OFFSCREEN_VIEWPORT_HEIGHT = 800;
+const MAX_FAVICON_FETCH_BYTES = 64 * 1024;
+const MAX_FAVICON_SVG_BYTES = 32 * 1024;
+const MAX_FAVICON_DATA_URL_CHARS = 16 * 1024;
+const FAVICON_FETCH_TIMEOUT_MS = 4_000;
+const MAX_FAVICON_CACHE_ENTRIES = 128;
 
 /** [Main] 托管主窗口内嵌浏览器多标签预览表面及其 Chromium 导航、折叠保活、遮挡与资源生命周期。 */
 export class BrowserSurfaceManager {
   private readonly surfaces = new Map<BrowserSurfaceKey, BrowserSurface>();
   private readonly occludedPanes = new Set<BrowserSurfaceKey>();
   private readonly dofOverlays = new NativeDofOverlayManager();
+  private readonly faviconCache = new Map<string, string>();
   private activeSessionId: string | null = null;
   private activeSessionSafeKey: string | null = null;
   private offscreenHost: OffscreenSurfaceHost | null = null;
@@ -143,6 +162,7 @@ export class BrowserSurfaceManager {
     private readonly host: BrowserSurfaceHost = electronHost,
     private readonly onCookiesChanged?: () => void,
     hooks?: BrowserSurfaceManagerHooks,
+    private readonly onOpenLinkInTab?: (event: BrowserOpenLinkInTabEvent) => void,
   ) {
     if (hooks) this.hooks = hooks;
     this.installCookieChangeWatcher();
@@ -208,6 +228,89 @@ export class BrowserSurfaceManager {
   /** 判断指定表面当前是否暂驻在专用离屏合成宿主 `BaseWindow` 内。 */
   public isSurfaceInOffscreenHost(paneKey: BrowserSurfaceKey): boolean {
     return this.surfaces.get(paneKey)?.hostKind === 'offscreen';
+  }
+
+  /** 列举当前全部未销毁原生浏览器表面的实时只读元数据快照。 */
+  public listSurfaces(): LiveBrowserSurfaceInfo[] {
+    const out: LiveBrowserSurfaceInfo[] = [];
+    for (const [paneKey, surface] of this.surfaces.entries()) {
+      const contents = surface.view.webContents;
+      if (contents.isDestroyed()) continue;
+      out.push({
+        paneKey,
+        url: contents.getURL(),
+        title: contents.getTitle(),
+        faviconUrl: surface.faviconUrl,
+        ownerSessionId: surface.ownerSessionId,
+        ownerSessionSafeKey: surface.ownerSessionSafeKey,
+        isolatedSessionId: surface.isolatedSessionId,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * 按用户默认预览分区（`persist:verdor-preview`）确保目标表面存在（供智能体免交接自动拉起懒加载用户标签页）。
+   */
+  public ensureUserSurface(
+    paneKey: BrowserSurfaceKey,
+    sessionId: string,
+    bounds?: BrowserViewportBounds,
+    options?: EnsureIsolatedSurfaceOptions,
+  ): Electron.WebContents {
+    validatePaneKey(paneKey);
+    const hiddenOffscreen = Boolean(options?.hiddenOffscreen);
+    const trimmedSessionId = sessionId.trim();
+    const parsedSessionKey = parseBrowserSurfaceKey(paneKey)?.sessionKey ?? null;
+    const ownerSessionSafeKey =
+      parsedSessionKey ?? (trimmedSessionId ? toSafeBrowserSessionKey(trimmedSessionId) : null);
+
+    const existing = this.surfaces.get(paneKey);
+    if (existing && !existing.view.webContents.isDestroyed()) {
+      this.touchSurface(paneKey, existing);
+      if (trimmedSessionId) existing.ownerSessionId = trimmedSessionId;
+      if (ownerSessionSafeKey) existing.ownerSessionSafeKey = ownerSessionSafeKey;
+      if (hiddenOffscreen) {
+        this.occludedPanes.add(paneKey);
+        this.setSurfaceDofMode(paneKey, 'idle');
+        if (bounds) {
+          validateBounds(bounds);
+          existing.bounds = computeInsetBrowserBounds(bounds, bounds.insetPx ?? 0);
+        }
+        this.attachViewToOffscreenHost(existing, existing.bounds);
+      } else if (bounds) {
+        this.syncBounds(paneKey, bounds);
+      }
+      return existing.view.webContents;
+    }
+
+    if (hiddenOffscreen) {
+      this.occludedPanes.add(paneKey);
+    }
+    const surface = this.createSurface(paneKey, 'persist:verdor-preview', {
+      hiddenOffscreen,
+      ownerSessionId: trimmedSessionId || undefined,
+      ownerSessionSafeKey,
+      initialBounds: bounds,
+    });
+    if (!hiddenOffscreen && bounds) {
+      this.syncBounds(paneKey, bounds);
+    }
+    return surface.view.webContents;
+  }
+
+  /**
+   * 若既有表面当前处于主窗口隐藏/遮挡态，将其无损迁入离屏宿主以保证后台 CDP 与截图可渲染。
+   */
+  public ensureSurfaceRenderableOffscreen(
+    paneKey: BrowserSurfaceKey,
+    bounds?: BrowserViewportBounds,
+  ): void {
+    const surface = this.surfaces.get(paneKey);
+    if (!surface || surface.view.webContents.isDestroyed()) return;
+    if (this.occludedPanes.has(paneKey) && surface.hostKind === 'main') {
+      this.attachViewToOffscreenHost(surface, bounds ?? surface.bounds);
+    }
   }
 
   /** 同步穿透式景深光幕；Linux 的原生滚动条槽位由外围景深框包围。 */
@@ -1029,6 +1132,7 @@ export class BrowserSurfaceManager {
       desiredDofMode: 'idle',
       bounds: initialBounds,
       consoleIssues: [],
+      faviconFetchSeq: 0,
       disposeMenu: this.installSurfaceContextMenu(paneKey, contents),
     };
     this.surfaces.set(paneKey, surface);
@@ -1039,6 +1143,7 @@ export class BrowserSurfaceManager {
         paneKey,
         url: contents.getURL(),
         title: contents.getTitle(),
+        ...(surface.faviconUrl ? { faviconUrl: surface.faviconUrl } : {}),
         isLoading: contents.isLoading(),
         canGoBack: contents.navigationHistory.canGoBack(),
         canGoForward: contents.navigationHistory.canGoForward(),
@@ -1077,13 +1182,26 @@ export class BrowserSurfaceManager {
         event.preventDefault();
       }
     });
-    contents.setWindowOpenHandler(({ url }) => {
-      // 智能体受控标签页禁止弹窗静默唤起外部系统应用，防止钓鱼页面逃逸。
+    contents.setWindowOpenHandler(({ url, disposition }) => {
+      // 智能体受控标签页禁止弹窗静默唤起外部系统应用或新建标签页，防止钓鱼页面逃逸。
       if (this.hooks.isSurfaceControlled?.(paneKey)) {
         return { action: 'deny' };
       }
       const safeUrl = allowedUrl(url);
       if (safeUrl) {
+        // 鼠标中键（background-tab）、修饰键新标签（foreground-tab）与常规新标签页统一在内置浏览器新建 Tab，不再跳出外部浏览器。
+        const shouldOpenInInternalTab =
+          disposition === 'background-tab' ||
+          disposition === 'foreground-tab' ||
+          disposition === 'new-window';
+        if (this.onOpenLinkInTab && shouldOpenInInternalTab) {
+          this.onOpenLinkInTab({
+            sourceSurfaceKey: paneKey,
+            url: safeUrl,
+            activate: disposition !== 'background-tab',
+          });
+          return { action: 'deny' };
+        }
         void this.host.openExternal(safeUrl).catch((error: unknown) => {
           surface.lastError = tMain('notifications:shell.browserErrors.openExternalFailed', {
             detail: String(error),
@@ -1099,9 +1217,21 @@ export class BrowserSurfaceManager {
       emit();
     });
     contents.on('did-stop-loading', emit);
-    contents.on('did-navigate', emit);
+    contents.on('did-navigate', (_event, navUrl) => {
+      const nextOrigin = extractOriginSafe(typeof navUrl === 'string' && navUrl ? navUrl : contents.getURL());
+      if (!nextOrigin || nextOrigin !== surface.faviconOrigin) {
+        surface.faviconFetchSeq += 1;
+        surface.faviconUrl = undefined;
+        surface.faviconSourceUrl = undefined;
+        surface.faviconOrigin = nextOrigin;
+      }
+      emit();
+    });
     contents.on('did-navigate-in-page', emit);
     contents.on('page-title-updated', emit);
+    contents.on('page-favicon-updated', (_event, favicons) => {
+      void this.handlePageFaviconUpdated(paneKey, surface, contents, favicons, emit);
+    });
     contents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
       // Chromium 的 ERR_ABORTED 表示导航被替换或取消。
       if (!isMainFrame || code === -3) return;
@@ -1125,6 +1255,64 @@ export class BrowserSurfaceManager {
     }
     return surface;
   }
+
+  private async handlePageFaviconUpdated(
+    paneKey: BrowserSurfaceKey,
+    surface: BrowserSurface,
+    contents: Electron.WebContents,
+    favicons: readonly string[],
+    emit: () => void,
+  ): Promise<void> {
+    const candidate = pickBestFaviconCandidate(favicons);
+    if (!candidate) return;
+    if (surface.faviconSourceUrl === candidate && surface.faviconUrl) return;
+
+    const currentOrigin = extractOriginSafe(contents.getURL());
+    const cached = this.getCachedFavicon(candidate);
+    if (cached) {
+      if (this.surfaces.get(paneKey) !== surface || contents.isDestroyed()) return;
+      surface.faviconUrl = cached;
+      surface.faviconSourceUrl = candidate;
+      surface.faviconOrigin = currentOrigin;
+      emit();
+      return;
+    }
+
+    const seq = ++surface.faviconFetchSeq;
+    const dataUrl = await resolveFaviconToDataUrl(contents, candidate);
+    if (!dataUrl) return;
+    if (
+      this.surfaces.get(paneKey) !== surface ||
+      contents.isDestroyed() ||
+      surface.faviconFetchSeq !== seq
+    ) {
+      return;
+    }
+    this.setCachedFavicon(candidate, dataUrl);
+    surface.faviconUrl = dataUrl;
+    surface.faviconSourceUrl = candidate;
+    surface.faviconOrigin = extractOriginSafe(contents.getURL()) ?? currentOrigin;
+    emit();
+  }
+
+  private getCachedFavicon(sourceUrl: string): string | undefined {
+    const hit = this.faviconCache.get(sourceUrl);
+    if (!hit) return undefined;
+    this.faviconCache.delete(sourceUrl);
+    this.faviconCache.set(sourceUrl, hit);
+    return hit;
+  }
+
+  private setCachedFavicon(sourceUrl: string, dataUrl: string): void {
+    this.faviconCache.delete(sourceUrl);
+    this.faviconCache.set(sourceUrl, dataUrl);
+    if (this.faviconCache.size > MAX_FAVICON_CACHE_ENTRIES) {
+      const oldestKey = this.faviconCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.faviconCache.delete(oldestKey);
+      }
+    }
+  }
 }
 
 // ==============================
@@ -1146,6 +1334,10 @@ interface BrowserSurface {
   pendingFreezeToken?: number;
   pendingFreezeTimer?: ReturnType<typeof setTimeout>;
   lastError?: string;
+  faviconUrl?: string;
+  faviconSourceUrl?: string;
+  faviconOrigin?: string;
+  faviconFetchSeq: number;
 }
 
 function encodeCapturedSnapshot(image: Electron.NativeImage): BrowserOccludedResult {
@@ -1225,5 +1417,192 @@ function allowedUrl(raw: string): string | undefined {
     return validateAllowedBrowserUrl(raw);
   } catch {
     return undefined;
+  }
+}
+
+function extractOriginSafe(rawUrl: string): string | undefined {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+    return parsed.origin;
+  } catch {
+    return undefined;
+  }
+}
+
+function pickBestFaviconCandidate(favicons: readonly string[]): string | undefined {
+  if (!Array.isArray(favicons) || favicons.length === 0) return undefined;
+  let bestUrl: string | undefined;
+  let bestScore = -1;
+  for (const raw of favicons) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLowerCase();
+    const isHttp = lower.startsWith('http://') || lower.startsWith('https://');
+    const isDataImg = lower.startsWith('data:image/');
+    if (!isHttp && !isDataImg) continue;
+    let score = 1;
+    if (lower.includes('.svg') || lower.startsWith('data:image/svg+xml')) score = 4;
+    else if (lower.includes('.png') || lower.startsWith('data:image/png')) score = 3;
+    else if (lower.includes('.webp') || lower.startsWith('data:image/webp')) score = 2;
+    if (score > bestScore) {
+      bestScore = score;
+      bestUrl = trimmed;
+    }
+  }
+  return bestUrl;
+}
+
+function normalizeSvgBufferToDataUrl(buf: Buffer): string | undefined {
+  if (buf.byteLength === 0 || buf.byteLength > MAX_FAVICON_SVG_BYTES) return undefined;
+  const text = buf.toString('utf8').trim();
+  const lower = text.toLowerCase();
+  if (!lower.includes('<svg') || lower.includes('<script') || lower.includes('javascript:')) {
+    return undefined;
+  }
+  if (/\son[a-z]+\s*=/i.test(text)) {
+    return undefined;
+  }
+  const dataUrl = `data:image/svg+xml;base64,${buf.toString('base64')}`;
+  return dataUrl.length <= MAX_FAVICON_DATA_URL_CHARS ? dataUrl : undefined;
+}
+
+function normalizeRasterBufferToDataUrl(buf: Buffer, contentType: string): string | undefined {
+  if (buf.byteLength === 0 || buf.byteLength > MAX_FAVICON_FETCH_BYTES) return undefined;
+  if (typeof nativeImage?.createFromBuffer === 'function') {
+    try {
+      let img = nativeImage.createFromBuffer(buf);
+      if (!img.isEmpty()) {
+        const size = img.getSize();
+        const maxSide = Math.max(size.width, size.height);
+        if (maxSide > 32 && size.width > 0 && size.height > 0) {
+          const scale = 32 / maxSide;
+          img = img.resize({
+            width: Math.max(1, Math.round(size.width * scale)),
+            height: Math.max(1, Math.round(size.height * scale)),
+            quality: 'good',
+          });
+        }
+        const pngBuf = img.toPNG();
+        if (pngBuf && pngBuf.byteLength > 0) {
+          const dataUrl = `data:image/png;base64,${pngBuf.toString('base64')}`;
+          if (dataUrl.length <= MAX_FAVICON_DATA_URL_CHARS) return dataUrl;
+        }
+      }
+    } catch {
+      // 解码失败时回落至安全 MIME 兜底
+    }
+  }
+  const normalizedMime = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (
+    /^image\/(?:png|jpeg|jpg|webp|gif|x-icon|vnd\.microsoft\.icon)$/.test(normalizedMime) &&
+    buf.byteLength <= 12 * 1024
+  ) {
+    const dataUrl = `data:${normalizedMime};base64,${buf.toString('base64')}`;
+    return dataUrl.length <= MAX_FAVICON_DATA_URL_CHARS ? dataUrl : undefined;
+  }
+  return undefined;
+}
+
+function normalizeInlineFaviconDataUrl(raw: string): string | undefined {
+  const match = /^data:(image\/[a-z0-9.+-]+)(;base64)?,(.*)$/i.exec(raw.trim());
+  if (!match) return undefined;
+  const mime = match[1].toLowerCase();
+  const isBase64 = Boolean(match[2]);
+  const payload = match[3] ?? '';
+  let buf: Buffer;
+  try {
+    buf = isBase64
+      ? Buffer.from(payload, 'base64')
+      : Buffer.from(decodeURIComponent(payload), 'utf8');
+  } catch {
+    return undefined;
+  }
+  if (buf.byteLength === 0 || buf.byteLength > MAX_FAVICON_FETCH_BYTES) return undefined;
+  if (mime === 'image/svg+xml') {
+    return normalizeSvgBufferToDataUrl(buf);
+  }
+  return normalizeRasterBufferToDataUrl(buf, mime);
+}
+
+async function readResponseWithByteCap(
+  response: Response,
+  maxBytes: number,
+): Promise<Buffer | undefined> {
+  const contentLength = Number(response.headers?.get?.('content-length') ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    return undefined;
+  }
+  const reader = response.body?.getReader?.();
+  if (reader) {
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          void reader.cancel().catch(() => {});
+          return undefined;
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks);
+  }
+  if (typeof response.arrayBuffer === 'function') {
+    const ab = await response.arrayBuffer();
+    if (ab.byteLength > maxBytes) return undefined;
+    return Buffer.from(ab);
+  }
+  return undefined;
+}
+
+async function resolveFaviconToDataUrl(
+  contents: Electron.WebContents,
+  candidate: string,
+): Promise<string | undefined> {
+  if (candidate.toLowerCase().startsWith('data:image/')) {
+    return normalizeInlineFaviconDataUrl(candidate);
+  }
+  const safeUrl = allowedUrl(candidate);
+  if (!safeUrl) return undefined;
+
+  const sessionFetch =
+    contents.session && typeof contents.session.fetch === 'function'
+      ? (url: string, init?: RequestInit) => contents.session.fetch(url, init)
+      : null;
+  if (!sessionFetch) return undefined;
+
+  const abort = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = setTimeout(() => abort?.abort(), FAVICON_FETCH_TIMEOUT_MS);
+  try {
+    const response = await sessionFetch(safeUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: abort?.signal,
+    });
+    if (!response || !response.ok) return undefined;
+    const buf = await readResponseWithByteCap(response, MAX_FAVICON_FETCH_BYTES);
+    if (!buf || buf.byteLength === 0) return undefined;
+    const contentType = response.headers?.get?.('content-type') ?? '';
+    const lowerType = contentType.toLowerCase();
+    const looksSvg =
+      lowerType.includes('image/svg+xml') ||
+      safeUrl.toLowerCase().includes('.svg') ||
+      buf.subarray(0, 64).toString('utf8').trimStart().toLowerCase().startsWith('<svg');
+    if (looksSvg) {
+      return normalizeSvgBufferToDataUrl(buf);
+    }
+    return normalizeRasterBufferToDataUrl(buf, contentType);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
   }
 }

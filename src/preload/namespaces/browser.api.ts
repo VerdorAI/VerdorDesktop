@@ -25,6 +25,12 @@ export const browserApi: DesktopBrowserBridge = {
     ipcRenderer.invoke(IPC_INVOKE.browserOverlayPortalSync, bounds),
   hideOverlayPortal: () =>
     ipcRenderer.invoke(IPC_INVOKE.browserOverlayPortalHide),
+  syncBrowserPillPortal: (bounds) =>
+    ipcRenderer.invoke(IPC_INVOKE.browserPillPortalSync, bounds),
+  hideBrowserPillPortal: () =>
+    ipcRenderer.invoke(IPC_INVOKE.browserPillPortalHide),
+  syncSessionTabs: (sessionId, tabs) =>
+    ipcRenderer.invoke(IPC_INVOKE.browserSyncSessionTabs, sessionId, tabs),
   disposeView: (paneKey) => ipcRenderer.invoke(IPC_INVOKE.browserDisposeView, paneKey),
   onNavigationState: (cb) => subscribeIpcEvent(IPC_EVENTS.browserNavigationState, cb),
   exportLegacyCookies: () => ipcRenderer.invoke(IPC_INVOKE.browserExportLegacyCookies),
@@ -47,4 +53,5 @@ export const browserApi: DesktopBrowserBridge = {
   onControlStateChanged: (cb) => subscribeIpcEvent(IPC_EVENTS.browserControlStateChanged, cb),
   onTabMaterializeRequest: (cb) => subscribeIpcEvent(IPC_EVENTS.browserTabMaterialize, cb),
   onElementAnnotated: (cb) => subscribeIpcEvent(IPC_EVENTS.browserElementAnnotated, cb),
+  onOpenLinkInTab: (cb) => subscribeIpcEvent(IPC_EVENTS.browserOpenLinkInTab, cb),
 };

@@ -235,6 +235,8 @@ if (hasSingleInstanceLock) {
       (state) => broadcastToWindows(IPC_EVENTS.browserNavigationState, state),
       undefined,
       () => broadcastToWindows(IPC_EVENTS.browserCookiesChanged, undefined),
+      undefined,
+      (event) => broadcastToWindows(IPC_EVENTS.browserOpenLinkInTab, event),
     );
     const browserAutomation = new BrowserAutomationController({
       surfaces: browserSurfaces,
@@ -245,6 +247,9 @@ if (hasSingleInstanceLock) {
       onControlStateChanged: (event) => {
         connectionManager.publishBrowserTabState(event);
         broadcastToWindows(IPC_EVENTS.browserControlStateChanged, event);
+      },
+      onTabListChanged: () => {
+        connectionManager.notifyBrowserTabsChanged();
       },
       onTabMaterializeRequest: (event) => {
         broadcastToWindows(IPC_EVENTS.browserTabMaterialize, event);

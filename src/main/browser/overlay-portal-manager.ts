@@ -31,22 +31,33 @@ import {
 // 导出白名单判定、坐标换算与管理器
 // ==============================
 
-/** [Main] {@link OverlayPortalManager} 可替换宿主依赖（便于无头单元测试）。 */
+/** [Main] {@link OverlayPortalManager} 可替换宿主依赖与窗口行为配置（便于复用与无头单元测试）。 */
 export interface OverlayPortalManagerHost {
   readonly openExternal?: (url: string) => Promise<void>;
+  /** 放行的同进程透明子窗口名称，默认 {@link OVERLAY_PORTAL_WINDOW_NAME}。 */
+  readonly windowName?: string;
+  /** 父窗口失焦（`blur`）时是否自动隐藏子窗口，默认 `true`（悬浮卡片开启，常驻控制条设为 `false`）。 */
+  readonly hideOnBlur?: boolean;
+  /** 是否在 Linux 下禁用独立透明子窗口（防 Wayland/X11 游离错位，见 `bugs/0170`），默认 `false`。 */
+  readonly disableOnLinux?: boolean;
+  /** 可选平台覆写（默认 `process.platform`，便于跨平台单元测试）。 */
+  readonly platform?: NodeJS.Platform;
 }
 
 /**
  * 校验主窗口 `window.open` 请求是否命中同进程透明子窗口 Portal 白名单。
  *
  * @remarks
- * 仅接受精确 `frameName === 'verdor-overlay-portal'` 且目标地址为空字符串或 `about:blank`。
+ * 仅接受精确匹配 `expectedWindowName`（默认 `'verdor-overlay-portal'`）且目标地址为空字符串或 `about:blank`。
  */
-export function isOverlayPortalWindowOpen(details: {
-  readonly url?: string;
-  readonly frameName?: string;
-}): boolean {
-  if (details.frameName !== OVERLAY_PORTAL_WINDOW_NAME) {
+export function isOverlayPortalWindowOpen(
+  details: {
+    readonly url?: string;
+    readonly frameName?: string;
+  },
+  expectedWindowName = OVERLAY_PORTAL_WINDOW_NAME,
+): boolean {
+  if (details.frameName !== expectedWindowName) {
     return false;
   }
   const normalizedUrl = typeof details.url === 'string' ? details.url.trim() : '';
@@ -102,10 +113,19 @@ export class OverlayPortalManager {
   private detachParentListeners: (() => void) | null = null;
   private lastClientBounds: OverlayPortalBounds | null = null;
   private desiredVisible = false;
+  private suspendedByParent = false;
   private readonly openExternal: (url: string) => Promise<void>;
+  private readonly windowName: string;
+  private readonly hideOnBlur: boolean;
+  private readonly disableOnLinux: boolean;
+  private readonly platform: NodeJS.Platform;
 
   public constructor(host?: OverlayPortalManagerHost) {
     this.openExternal = host?.openExternal ?? ((url) => shell.openExternal(url));
+    this.windowName = host?.windowName ?? OVERLAY_PORTAL_WINDOW_NAME;
+    this.hideOnBlur = host?.hideOnBlur ?? true;
+    this.disableOnLinux = host?.disableOnLinux ?? false;
+    this.platform = host?.platform ?? process.platform;
   }
 
   /**
@@ -115,10 +135,10 @@ export class OverlayPortalManager {
     parent: BrowserWindow,
     details: { readonly url?: string; readonly frameName?: string },
   ): WindowOpenHandlerResponse | null {
-    if (!isOverlayPortalWindowOpen(details)) {
+    if (!isOverlayPortalWindowOpen(details, this.windowName)) {
       return null;
     }
-    if (parent.isDestroyed()) {
+    if ((this.disableOnLinux && this.platform === 'linux') || parent.isDestroyed()) {
       return { action: 'deny' };
     }
     const contentBounds =
@@ -141,7 +161,10 @@ export class OverlayPortalManager {
         maximizable: false,
         closable: false,
         roundedCorners: false,
-        useContentSize: true,
+        // Windows 无边框窗口在非 100% DPI 下启用 useContentSize 易产生 1~2px 偏移，关闭后 setBounds 直接精确对齐外框。
+        useContentSize: this.platform !== 'win32',
+        minWidth: 1,
+        minHeight: 1,
         show: false,
         backgroundColor: '#00000000',
         x: Math.round(contentBounds.x),
@@ -200,6 +223,10 @@ export class OverlayPortalManager {
    */
   public syncBounds(bounds: OverlayPortalBounds): OverlayPortalSyncResult {
     const paddingPx = normalizeShadowPadding(bounds.paddingPx);
+    if (this.disableOnLinux && this.platform === 'linux') {
+      this.hide();
+      return { visible: false, offsetX: paddingPx, offsetY: paddingPx };
+    }
     const parent = this.parent;
     const portal = this.portalWindow;
     if (
@@ -207,10 +234,20 @@ export class OverlayPortalManager {
       parent.isDestroyed() ||
       !portal ||
       portal.isDestroyed() ||
-      !isParentWindowVisible(parent) ||
       typeof parent.getContentBounds !== 'function'
     ) {
       this.hide();
+      return { visible: false, offsetX: paddingPx, offsetY: paddingPx };
+    }
+
+    if (!isParentWindowVisible(parent)) {
+      if (!this.hideOnBlur) {
+        this.lastClientBounds = bounds;
+        this.desiredVisible = true;
+        this.suspendForParent();
+      } else {
+        this.hide();
+      }
       return { visible: false, offsetX: paddingPx, offsetY: paddingPx };
     }
 
@@ -222,6 +259,7 @@ export class OverlayPortalManager {
 
     this.lastClientBounds = bounds;
     this.desiredVisible = true;
+    this.suspendedByParent = false;
 
     if (
       typeof portal.getParentWindow === 'function' &&
@@ -232,6 +270,15 @@ export class OverlayPortalManager {
     }
 
     portal.setBounds(computed.rect, false);
+    if (this.platform === 'win32' && typeof portal.getBounds === 'function') {
+      const applied = portal.getBounds();
+      if (applied.width !== computed.rect.width || applied.height !== computed.rect.height) {
+        if (typeof portal.setMinimumSize === 'function') {
+          portal.setMinimumSize(1, 1);
+        }
+        portal.setBounds(computed.rect, false);
+      }
+    }
     if (typeof portal.isVisible !== 'function' || !portal.isVisible()) {
       portal.showInactive();
     }
@@ -247,6 +294,7 @@ export class OverlayPortalManager {
   /** 隐藏透明子窗口但不销毁实例，保留预热状态供下次复用。 */
   public hide(): void {
     this.desiredVisible = false;
+    this.suspendedByParent = false;
     const portal = this.portalWindow;
     if (portal && !portal.isDestroyed()) {
       if (typeof portal.isVisible !== 'function' || portal.isVisible()) {
@@ -258,6 +306,7 @@ export class OverlayPortalManager {
   /** 彻底销毁透明子窗口并注销父窗口监听（供主窗口关闭、整页重载或应用退出时调用）。 */
   public dispose(): void {
     this.desiredVisible = false;
+    this.suspendedByParent = false;
     this.lastClientBounds = null;
     this.detachParentListeners?.();
     this.detachParentListeners = null;
@@ -268,6 +317,16 @@ export class OverlayPortalManager {
   // ==============================
   // 私有安全锁死与父窗口生命周期跟随
   // ==============================
+
+  private suspendForParent(): void {
+    this.suspendedByParent = true;
+    const portal = this.portalWindow;
+    if (portal && !portal.isDestroyed()) {
+      if (typeof portal.isVisible !== 'function' || portal.isVisible()) {
+        portal.hide();
+      }
+    }
+  }
 
   private destroyPortalWindowOnly(): void {
     const portal = this.portalWindow;
@@ -315,6 +374,20 @@ export class OverlayPortalManager {
       if (!this.desiredVisible || !this.lastClientBounds) return;
       this.syncBounds(this.lastClientBounds);
     };
+    const restoreIfSuspended = () => {
+      if (!this.desiredVisible || !this.lastClientBounds) return;
+      if (this.suspendedByParent || !this.hideOnBlur) {
+        this.syncBounds(this.lastClientBounds);
+      }
+    };
+    const handleParentHidden = () => {
+      if (!this.hideOnBlur) {
+        // 常驻控制条（如浏览器悬浮条）在父窗最小化或隐藏至 Windows 托盘时仅暂隐，恢复主窗后自动重现。
+        this.suspendForParent();
+      } else {
+        this.hide();
+      }
+    };
     const hidePortal = () => {
       this.hide();
     };
@@ -326,11 +399,17 @@ export class OverlayPortalManager {
     parent.on('moved', syncIfVisible);
     parent.on('resize', syncIfVisible);
     parent.on('resized', syncIfVisible);
+    parent.on('maximize', syncIfVisible);
+    parent.on('unmaximize', syncIfVisible);
     parent.on('enter-full-screen', syncIfVisible);
     parent.on('leave-full-screen', syncIfVisible);
-    parent.on('blur', hidePortal);
-    parent.on('minimize', hidePortal);
-    parent.on('hide', hidePortal);
+    parent.on('restore', restoreIfSuspended);
+    parent.on('show', restoreIfSuspended);
+    if (this.hideOnBlur) {
+      parent.on('blur', hidePortal);
+    }
+    parent.on('minimize', handleParentHidden);
+    parent.on('hide', handleParentHidden);
     parent.on('closed', handleClosed);
 
     this.detachParentListeners = () => {
@@ -339,11 +418,17 @@ export class OverlayPortalManager {
         parent.removeListener('moved', syncIfVisible);
         parent.removeListener('resize', syncIfVisible);
         parent.removeListener('resized', syncIfVisible);
+        parent.removeListener('maximize', syncIfVisible);
+        parent.removeListener('unmaximize', syncIfVisible);
         parent.removeListener('enter-full-screen', syncIfVisible);
         parent.removeListener('leave-full-screen', syncIfVisible);
-        parent.removeListener('blur', hidePortal);
-        parent.removeListener('minimize', hidePortal);
-        parent.removeListener('hide', hidePortal);
+        parent.removeListener('restore', restoreIfSuspended);
+        parent.removeListener('show', restoreIfSuspended);
+        if (this.hideOnBlur) {
+          parent.removeListener('blur', hidePortal);
+        }
+        parent.removeListener('minimize', handleParentHidden);
+        parent.removeListener('hide', handleParentHidden);
         parent.removeListener('closed', handleClosed);
       }
     };

@@ -23,7 +23,10 @@ import type {
 } from '../../shared/contracts/desktop-api';
 import type { BrowserSurfaceManager } from '../browser';
 import { OverlayPortalManager } from '../browser/overlay-portal-manager';
-import { OVERLAY_PORTAL_WINDOW_NAME } from '../../shared/types/browser';
+import {
+  BROWSER_PILL_PORTAL_WINDOW_NAME,
+  OVERLAY_PORTAL_WINDOW_NAME,
+} from '../../shared/types/browser';
 import {
   DEFAULT_COLOR_PALETTE,
   isColorPalette,
@@ -51,6 +54,9 @@ export interface WindowManagerOptions {
 
   /** 可选自定义同进程透明子窗口 Portal 管理器（省略时自动内置单实例）。 */
   overlayPortal?: OverlayPortalManager;
+
+  /** 可选自定义内置浏览器悬浮控制条透明子窗口管理器（省略时自动内置独立单实例）。 */
+  browserPillPortal?: OverlayPortalManager;
 
   /** 当前桌面实例运行态档位（`'production' | 'isolated'`），以只读启动参数注入 Preload 快照。 */
   runtimeProfile?: DesktopRuntimeProfile;
@@ -125,6 +131,7 @@ export class WindowManager {
 
   private readonly browserSurfaces?: BrowserSurfaceManager;
   private readonly overlayPortal: OverlayPortalManager;
+  private readonly browserPillPortal: OverlayPortalManager;
   private readonly runtimeProfile: DesktopRuntimeProfile;
   private readonly onMainWindowDetached?: () => void;
   private readonly onMainWindowForegroundChanged?: (foreground: boolean) => void;
@@ -142,6 +149,13 @@ export class WindowManager {
     this.store = options.store;
     this.browserSurfaces = options.browserSurfaces;
     this.overlayPortal = options.overlayPortal ?? new OverlayPortalManager();
+    this.browserPillPortal =
+      options.browserPillPortal ??
+      new OverlayPortalManager({
+        windowName: BROWSER_PILL_PORTAL_WINDOW_NAME,
+        hideOnBlur: false,
+        disableOnLinux: true,
+      });
     this.runtimeProfile = options.runtimeProfile ?? 'production';
     this.onMainWindowDetached = options.onMainWindowDetached;
     this.onMainWindowForegroundChanged = options.onMainWindowForegroundChanged;
@@ -169,6 +183,13 @@ export class WindowManager {
    */
   public getOverlayPortalManager(): OverlayPortalManager {
     return this.overlayPortal;
+  }
+
+  /**
+   * 获取主窗口关联的内嵌浏览器悬浮控制条专用透明子窗口管理器。
+   */
+  public getBrowserPillPortalManager(): OverlayPortalManager {
+    return this.browserPillPortal;
   }
 
   /**
@@ -331,7 +352,9 @@ export class WindowManager {
     // 严格仅白名单放行同进程透明子窗口 Overlay Portal（bugs/0156），其余 HTTP(S) 外链转交系统默认浏览器。
     if (typeof win.webContents?.setWindowOpenHandler === 'function') {
       win.webContents.setWindowOpenHandler((details) => {
-        const portalResponse = this.overlayPortal.handleWindowOpen(win, details);
+        const portalResponse =
+          this.overlayPortal.handleWindowOpen(win, details) ??
+          this.browserPillPortal.handleWindowOpen(win, details);
         if (portalResponse) {
           return portalResponse;
         }
@@ -353,6 +376,8 @@ export class WindowManager {
       win.webContents.on('did-create-window', (childWindow, details) => {
         if (details.frameName === OVERLAY_PORTAL_WINDOW_NAME) {
           this.overlayPortal.attachPortalWindow(win, childWindow);
+        } else if (details.frameName === BROWSER_PILL_PORTAL_WINDOW_NAME) {
+          this.browserPillPortal.attachPortalWindow(win, childWindow);
         }
       });
     }
@@ -404,6 +429,7 @@ export class WindowManager {
       win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
         if (isMainFrame && !isInPlace) {
           this.overlayPortal.dispose();
+          this.browserPillPortal.dispose();
           this.onMainWindowDetached?.();
         }
       });
@@ -420,6 +446,7 @@ export class WindowManager {
           exitCode: details.exitCode,
         });
         this.overlayPortal.dispose();
+        this.browserPillPortal.dispose();
         this.onMainWindowDetached?.();
         if (details.reason === 'clean-exit' || win.isDestroyed()) {
           return;
@@ -560,6 +587,7 @@ export class WindowManager {
   /** 释放主窗口的原生浏览器视图与透明子窗口 Portal，重复调用安全。 */
   public disposeBrowserSurfaces(): void {
     this.overlayPortal.dispose();
+    this.browserPillPortal.dispose();
     this.browserSurfaces?.disposeAll();
   }
 

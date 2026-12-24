@@ -252,6 +252,12 @@ export const IPC_INVOKE = {
   browserOverlayPortalSync: 'verdor:browser:overlay-portal-sync',
   /** OverlayPortalManager：隐藏同进程透明子窗口 Portal。 */
   browserOverlayPortalHide: 'verdor:browser:overlay-portal-hide',
+  /** OverlayPortalManager：同步内置浏览器悬浮控制条专用透明子窗口边界并以非激活态展示。 */
+  browserPillPortalSync: 'verdor:browser:pill-portal-sync',
+  /** OverlayPortalManager：隐藏内置浏览器悬浮控制条专用透明子窗口。 */
+  browserPillPortalHide: 'verdor:browser:pill-portal-hide',
+  /** BrowserUse：将渲染层某会话的全部已打开浏览器标签页摘要同步至主进程（供 AI 自动列举与免交接控制）。 */
+  browserSyncSessionTabs: 'verdor:browser:sync-session-tabs',
   /** BrowserSurfaceManager：销毁指定槽位原生浏览器视图。 */
   browserDisposeView: 'verdor:browser:dispose-view',
   /** BrowserSurfaceManager：导出旧版 persist:verdor-preview 分区 Cookie 供一次性迁移。 */
@@ -637,6 +643,8 @@ export const IPC_EVENTS = {
   browserTabMaterialize: 'verdor:event:browser-tab-materialize',
   /** 用户完成页面元素圈选标注后由主进程推送的结构化标注事件。 */
   browserElementAnnotated: 'verdor:event:browser-element-annotated',
+  /** 内嵌原生浏览器内鼠标中键或新标签打开链接时由主进程推送至渲染层的建页事件。 */
+  browserOpenLinkInTab: 'verdor:event:browser-open-link-in-tab',
   /** 桌面与外部服务联合更新状态变化推送事件。 */
   updaterStateChanged: 'verdor:event:updater-state-changed',
   /** 快捷键退出防误触（双击或长按确认）状态变化推送事件。 */

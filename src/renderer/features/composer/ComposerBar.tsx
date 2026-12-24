@@ -2029,6 +2029,8 @@ const DraftComposer = React.memo(function DraftComposer({
         openRightSideForFile(targetKey.slice(4));
       } else if (targetKey.startsWith('image:')) {
         openRightSideForFile(targetKey.slice(6));
+      } else if (/^https?:\/\//i.test(targetKey)) {
+        useBrowserStore.getState().openUrlInRightBrowser(targetKey);
       }
     },
     [openRightSideForFile, openRightSideForFolder],
@@ -2041,6 +2043,7 @@ const DraftComposer = React.memo(function DraftComposer({
     priority: 0,
     elementRef: floatingCardRef,
     disabled: isDisconnected || isContinuationSending,
+    accepts: (payload) => !payload.browserTab || /^https?:\/\//i.test(payload.targetKey),
     onDrop: (payload, point) => {
       if (!editorRef.current) return false;
       if (payload.pluginMeta) {

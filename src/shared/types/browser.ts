@@ -156,6 +156,8 @@ export interface BrowserNavigationState {
   readonly url: string;
   /** 当前页面标题。 */
   readonly title: string;
+  /** 当前页面经主进程安全抓取并压缩后的网站图标 Data URL（`data:image/*`），未获取或跨源重置时省略。 */
+  readonly faviconUrl?: string;
   /** 页面是否处于加载中。 */
   readonly isLoading: boolean;
   /** 历史栈是否可后退。 */
@@ -166,6 +168,28 @@ export interface BrowserNavigationState {
   readonly lastError?: string;
   /** 最近捕获的控制台警告与错误队列（最多 20 条）。 */
   readonly recentConsoleErrors: readonly BrowserConsoleIssue[];
+}
+
+/**
+ * 渲染层同步至主进程的会话级已打开浏览器标签页摘要（供智能体自动列举与按需接管，无需手动移交）。
+ */
+export interface BrowserSessionTabSummary {
+  /** 标签页唯一 ID。 */
+  readonly tabId: string;
+  /** 对应的原生浏览器表面标识键。 */
+  readonly surfaceKey: BrowserSurfaceKey;
+  /** 所属右侧分栏槽位键。 */
+  readonly paneKey: BrowserPaneKey;
+  /** 标签页当前 URL（新建空白页可为空串）。 */
+  readonly url: string;
+  /** 标签页可读标题。 */
+  readonly title: string;
+  /** 标签页视口预设。 */
+  readonly preset: BrowserViewportPreset;
+  /** 是否为当前分栏选中的活跃标签页。 */
+  readonly active: boolean;
+  /** 是否处于尚未创建原生 `WebContentsView` 的持久化懒加载态。 */
+  readonly hydratedLazy?: boolean;
 }
 
 /**
@@ -201,8 +225,11 @@ export interface BrowserOccludedResult {
 // 同进程透明子窗口 Overlay Portal 契约（bugs/0156）
 // ==============================
 
-/** 主窗口 `window.open` 白名单放行的同进程透明子窗口名称。 */
+/** 主窗口 `window.open` 白名单放行的同进程透明子窗口名称（HoverCard / 通用浮层）。 */
 export const OVERLAY_PORTAL_WINDOW_NAME = 'verdor-overlay-portal';
+
+/** 主窗口 `window.open` 白名单放行的内嵌浏览器悬浮控制条专用透明子窗口名称。 */
+export const BROWSER_PILL_PORTAL_WINDOW_NAME = 'verdor-browser-pill-portal';
 
 /** 透明子窗口四周为投影扩散预留的默认外扩安全边距（CSS 像素）。 */
 export const OVERLAY_PORTAL_SHADOW_MARGIN_PX = 16;
@@ -300,6 +327,8 @@ export interface BrowserTabMaterializeEvent {
   readonly controlled?: boolean;
   /** 为 `true` 表示主进程已以离屏视口完成后台物化，渲染层仅写入后台会话桶且不得改动前台 UI 或回执。 */
   readonly background?: boolean;
+  /** 为 `true` 表示复用并聚焦已有用户标签页，不得覆写其当前 URL 或重新触发导航。 */
+  readonly preserveExistingUrl?: boolean;
 }
 
 /** 页面元素可视化圈选标注采集的结构化上下文（回填左侧输入舱 `BrowserAnnotationQuote`）。 */
@@ -325,4 +354,14 @@ export interface BrowserElementAnnotation {
   readonly elementSnapshotDataUrl?: string;
   /** 为 `true` 表示标注模式因按 Esc、页面导航或外部关闭而结束（渲染层据此复位高亮态）。 */
   readonly cancelled?: boolean;
+}
+
+/** 内嵌原生浏览器内触发中键点击/新标签页打开链接时由主进程推送给渲染层的载荷。 */
+export interface BrowserOpenLinkInTabEvent {
+  /** 触发该请求的源浏览器表面标识键（用于确定目标会话、分栏与插入位置）。 */
+  readonly sourceSurfaceKey: BrowserSurfaceKey;
+  /** 经 HTTP(S) 白名单校验的规范目标 URL。 */
+  readonly url: string;
+  /** 为 `false` 表示中键/后台新建标签页不打断当前阅读；为 `true` 表示新建并立即切换激活。 */
+  readonly activate: boolean;
 }

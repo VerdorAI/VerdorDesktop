@@ -50,18 +50,28 @@ function isPaneOccluded(
 export function useBrowserOcclusion(
   paneIdx: 0 | 1,
   bridge?: DesktopBrowserBridge,
-  options?: { readonly isSheetExpanding?: boolean; readonly inlineDetail?: boolean },
+  options?: {
+    readonly isSheetExpanding?: boolean;
+    readonly inlineDetail?: boolean;
+    readonly forceOccluded?: boolean;
+  },
 ) {
   const paneKey = paneIdx === 0 ? 'pane-0' : 'pane-1';
   const isSheetExpanding = Boolean(options?.isSheetExpanding);
+  const forceOccluded = Boolean(options?.forceOccluded);
   const isExpandingRef = React.useRef(isSheetExpanding);
   isExpandingRef.current = isSheetExpanding;
+  const forceOccludedRef = React.useRef(forceOccluded);
+  forceOccludedRef.current = forceOccluded;
   const inlineDetailRef = React.useRef<boolean | undefined>(options?.inlineDetail);
   inlineDetailRef.current = options?.inlineDetail;
   const syncOcclusionRef = React.useRef<(() => void) | null>(null);
   const hostRef = React.useRef<HTMLDivElement>(null);
   const [isOccluded, setIsOccluded] = React.useState(
-    () => isSheetExpanding || isPaneOccluded(useUiStore.getState(), paneIdx, options?.inlineDetail),
+    () =>
+      isSheetExpanding ||
+      forceOccluded ||
+      isPaneOccluded(useUiStore.getState(), paneIdx, options?.inlineDetail),
   );
   const [viewport, setViewport] = React.useState<{ width: number; height: number }>();
 
@@ -71,6 +81,7 @@ export function useBrowserOcclusion(
     let rafId: number | null = null;
     const readOcclusion = () =>
       isExpandingRef.current
+      || forceOccludedRef.current
       || isPaneOccluded(useUiStore.getState(), paneIdx, inlineDetailRef.current);
     const readRect = () => {
       const rect = host.getBoundingClientRect();
@@ -220,9 +231,10 @@ export function useBrowserOcclusion(
 
   React.useLayoutEffect(() => {
     isExpandingRef.current = isSheetExpanding;
+    forceOccludedRef.current = forceOccluded;
     inlineDetailRef.current = options?.inlineDetail;
     syncOcclusionRef.current?.();
-  }, [isSheetExpanding, options?.inlineDetail]);
+  }, [isSheetExpanding, forceOccluded, options?.inlineDetail]);
 
   return { hostRef, isOccluded, viewport };
 }

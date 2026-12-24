@@ -12,6 +12,7 @@ import {
   MAX_PERSISTED_BROWSER_TABS_PER_PANE,
   MAX_PERSISTED_FILE_TABS_PER_PANE,
   MAX_PERSISTED_FS_FILTER_BYTES,
+  isPersistableBrowserFaviconUrl,
   isPersistableBrowserUrl,
   type PersistedBrowserPaneState,
   type PersistedBrowserTabEntry,
@@ -592,11 +593,15 @@ function sanitizeBrowserPane(
       continue;
     }
     seenIds.add(id);
+    const faviconUrl = isPersistableBrowserFaviconUrl(tab.favicon_url)
+      ? tab.favicon_url.trim()
+      : undefined;
     tabs.push({
       id,
       url,
       title: typeof tab.title === 'string' ? tab.title.slice(0, 256) : '',
       preset: tab.preset === 'mobile_390' ? 'mobile_390' : 'fill',
+      ...(faviconUrl ? { favicon_url: faviconUrl } : {}),
     });
   }
 

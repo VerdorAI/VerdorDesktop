@@ -32,6 +32,9 @@ export const MAX_PERSISTED_FS_FILTER_BYTES = 256;
 /** 单个持久化浏览器标签 URL 最大字节长度。 */
 export const MAX_PERSISTED_BROWSER_URL_BYTES = 4096;
 
+/** 单个持久化浏览器标签图标 Data URL 最大字符长度（8 KiB）。 */
+export const MAX_PERSISTED_BROWSER_FAVICON_BYTES = 8192;
+
 // ==============================
 // 持久化 JSON 载荷结构（schema_version = 1）
 // ==============================
@@ -108,6 +111,8 @@ export interface PersistedBrowserTabEntry {
   readonly title: string;
   /** 标签记忆的视口预设。 */
   readonly preset: BrowserViewportPreset;
+  /** 可选最近缓存的网站图标 Data URL（仅放行 `data:image/` 且 `<= 8 KiB`）。 */
+  readonly favicon_url?: string;
 }
 
 /** 单个分栏内的手动浏览器标签持久化快照。 */
@@ -212,6 +217,18 @@ export function isPersistableBrowserUrl(rawUrl: string): boolean {
     return false;
   }
   return lower.startsWith('http://') || lower.startsWith('https://');
+}
+
+/** 校验持久化浏览器标签图标是否为合规且体积受限的 `data:image/` Data URL。 */
+export function isPersistableBrowserFaviconUrl(rawUrl: unknown): rawUrl is string {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > MAX_PERSISTED_BROWSER_FAVICON_BYTES) {
+    return false;
+  }
+  return /^data:image\/(?:png|jpeg|jpg|webp|gif|x-icon|vnd\.microsoft\.icon|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(
+    trimmed,
+  );
 }
 
 /**
@@ -418,7 +435,14 @@ function normalizePersistedBrowserPane(raw: unknown): PersistedBrowserPaneState 
       seenIds.add(id);
       const title = typeof t.title === 'string' ? t.title.slice(0, 256) : '';
       const tabPreset: BrowserViewportPreset = t.preset === 'mobile_390' ? 'mobile_390' : 'fill';
-      tabs.push({ id, url, title, preset: tabPreset });
+      const faviconUrl = isPersistableBrowserFaviconUrl(t.favicon_url) ? t.favicon_url.trim() : undefined;
+      tabs.push({
+        id,
+        url,
+        title,
+        preset: tabPreset,
+        ...(faviconUrl ? { favicon_url: faviconUrl } : {}),
+      });
     }
   }
   const activeTabIdRaw = typeof obj.active_tab_id === 'string' ? obj.active_tab_id.trim() : '';

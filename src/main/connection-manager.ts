@@ -1715,6 +1715,11 @@ export class ConnectionManager extends EventEmitter {
     this.rpc.publishBrowserTabState(event);
   }
 
+  /** 当会话已打开的内置浏览器标签页列表变化时触发防抖心跳同步至 Daemon。 */
+  public notifyBrowserTabsChanged(): void {
+    this.rpc.notifyBrowserTabsChanged();
+  }
+
   /** 绑定主进程电脑控制协调器至 `ComputerBridgeService` 与通知分发链路。 */
   public attachComputerController(controller: ComputerController | null): void {
     this.computerController = controller;

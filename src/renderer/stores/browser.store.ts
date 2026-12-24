@@ -24,6 +24,7 @@ import {
 } from '@shared/types/browser';
 import {
   MAX_PERSISTED_BROWSER_TABS_PER_PANE,
+  isPersistableBrowserFaviconUrl,
   isPersistableBrowserUrl,
   type PersistedBrowserPaneState,
   type PersistedBrowserTabEntry,
@@ -52,6 +53,8 @@ export interface BrowserTabRecord {
   readonly inputValue: string;
   /** 标签页可读标题（优先取页面标题，缺省时由主机名/路径推导）。 */
   readonly title: string;
+  /** 最近已知的合规网站图标 Data URL（`data:image/*`），用于单行垂直标签与图标轨显示。 */
+  readonly faviconUrl?: string;
   /** 视口尺寸预设（自适应填充或 390×844 手机预览）。 */
   readonly preset: BrowserViewportPreset;
   /** 遮挡冻结期由主进程 `capturePage()` 生成的末帧 PNG Data URL；活跃态为 `null`。 */
@@ -185,6 +188,21 @@ export interface BrowserStoreState {
     initialUrl?: string,
     options?: OpenRightBrowserOptions,
   ) => BrowserTabRecord;
+  /** 在指定下标插入并新建一个浏览器标签页（用于拖拽链接定向插入或后台新建），默认激活并展开。 */
+  insertTabAt: (
+    paneKey: BrowserPaneKey,
+    initialUrl?: string,
+    insertIndex?: number,
+    options?: OpenRightBrowserOptions & { readonly activate?: boolean },
+  ) => BrowserTabRecord;
+  /** 响应原生浏览器页面内鼠标中键或新标签页打开链接，在源标签紧邻下方新建标签（绝不刷新源页面）。 */
+  openLinkInNewTabFromSurface: (
+    sourceSurfaceKey: BrowserSurfaceKey,
+    url: string,
+    options?: { readonly activate?: boolean },
+  ) => BrowserTabRecord | null;
+  /** 同分栏内拖拽重排标签顺序（保持各标签 `surfaceKey` 与活跃态不变，零重载）。 */
+  reorderTab: (paneKey: BrowserPaneKey, tabId: string, targetInsertIndex: number) => void;
   /** 选中并激活已有标签页（保留其页面状态与滚动定位，不触发重新加载），按需展开网页 Sheet。 */
   selectTab: (
     paneKey: BrowserPaneKey,
@@ -621,12 +639,25 @@ function discardClearedIssues(state: BrowserNavigationState): BrowserNavigationS
   return { ...state, lastError, recentConsoleErrors: incoming.slice(overlap) };
 }
 
+function extractOriginSafe(rawUrl: string): string | null {
+  if (!rawUrl) return null;
+  try {
+    return new URL(rawUrl).origin;
+  } catch {
+    return null;
+  }
+}
+
 function updateTabNavigation(tab: BrowserTabRecord, url: string): BrowserTabRecord {
+  const prevOrigin = extractOriginSafe(tab.url);
+  const nextOrigin = extractOriginSafe(url);
+  const keepFavicon = Boolean(url && prevOrigin && nextOrigin && prevOrigin === nextOrigin);
   return {
     ...tab,
     url,
     inputValue: url,
     title: deriveBrowserTabTitle(url),
+    faviconUrl: keepFavicon ? tab.faviconUrl : undefined,
     snapshotDataUrl: url ? tab.snapshotDataUrl : null,
     navState: null,
     hydratedLazy: false,
@@ -763,6 +794,9 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
                 url,
                 inputValue: url,
                 title: deriveBrowserTabTitle(url, entry.title),
+                ...(isPersistableBrowserFaviconUrl(entry.favicon_url)
+                  ? { faviconUrl: entry.favicon_url.trim() }
+                  : {}),
                 preset: entry.preset === 'mobile_390' ? 'mobile_390' : 'fill',
                 snapshotDataUrl: null,
                 navState: null,
@@ -842,11 +876,16 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
         if (!url || !isPersistableBrowserUrl(url) || seenIds.has(tab.id)) continue;
         seenIds.add(tab.id);
         // 移交过的手动标签自动剥离所有受控态字段，仅保留稳定手动元数据
+        const candidateFavicon = tab.navState?.faviconUrl ?? tab.faviconUrl;
+        const persistableFavicon = isPersistableBrowserFaviconUrl(candidateFavicon)
+          ? candidateFavicon.trim()
+          : undefined;
         tabs.push({
           id: tab.id,
           url,
           title: (tab.navState?.title || tab.title || '').slice(0, 256),
           preset: tab.preset === 'mobile_390' ? 'mobile_390' : 'fill',
+          ...(persistableFavicon ? { favicon_url: persistableFavicon } : {}),
         });
       }
       const activeTabId =
@@ -1099,25 +1138,45 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
   },
 
   createTab: (paneKey, initialUrl = '', options) => {
+    return get().insertTabAt(paneKey, initialUrl, undefined, { ...options, activate: true });
+  },
+
+  insertTabAt: (paneKey, initialUrl = '', insertIndex, options) => {
     const normalized = initialUrl ? normalizeAllowedBrowserUrl(initialUrl) ?? '' : '';
     const state = get();
     const sid = state.activeSessionId;
     const currentPane = state.byPane[paneKey];
     const newTab = createTabRecord(sid, paneKey, normalized, options?.title, currentPane.preset);
+    const shouldActivate = options?.activate !== false;
+
     set((prev) => {
       const bucket = getSessionBucket(prev.bySession, sid);
       const pane = bucket.byPane[paneKey];
-      const nextTabs = [...pane.tabs, newTab];
+      const clampedIndex =
+        typeof insertIndex === 'number' && Number.isFinite(insertIndex)
+          ? Math.max(0, Math.min(pane.tabs.length, Math.round(insertIndex)))
+          : pane.tabs.length;
+      const nextTabs = [
+        ...pane.tabs.slice(0, clampedIndex),
+        newTab,
+        ...pane.tabs.slice(clampedIndex),
+      ];
+      const nextActiveId = shouldActivate || !pane.activeTabId ? newTab.id : pane.activeTabId;
       const nextBucket: SessionBrowserState = {
         ...bucket,
         byPane: {
           ...bucket.byPane,
-          [paneKey]: buildPaneRecord(nextTabs, newTab.id, pane.preset),
+          [paneKey]: buildPaneRecord(nextTabs, nextActiveId, pane.preset),
         },
       };
       return commitSessionBucket(prev, sid, nextBucket);
     });
-    if (options?.openSheet !== false) {
+
+    if (normalized) {
+      get().recordDetectedLocalUrl(normalized);
+    }
+
+    if (shouldActivate && options?.openSheet !== false) {
       const paneIdx: 0 | 1 = paneKey === 'pane-1' ? 1 : 0;
       const ui = useUiStore.getState();
       if (ui.panes[paneIdx].activeTab === 'browser' && !ui.panes[paneIdx].activePluginTabId) {
@@ -1125,6 +1184,84 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
       }
     }
     return newTab;
+  },
+
+  openLinkInNewTabFromSurface: (sourceSurfaceKey, rawUrl, options) => {
+    const normalized = normalizeAllowedBrowserUrl(rawUrl);
+    if (!normalized) return null;
+    const parsed = parseBrowserSurfaceKey(sourceSurfaceKey);
+    const state = get();
+    const targetSessionId =
+      resolveSessionIdForSurfaceKey(state, sourceSurfaceKey) ?? state.activeSessionId;
+    const paneKey = parsed.paneKey;
+    const targetBucket = getSessionBucket(state.bySession, targetSessionId);
+    const currentPane = targetBucket.byPane[paneKey];
+    const newTab = createTabRecord(targetSessionId, paneKey, normalized, undefined, currentPane.preset);
+    const shouldActivate = Boolean(options?.activate);
+
+    set((prev) => {
+      const bucket = getSessionBucket(prev.bySession, targetSessionId);
+      const pane = bucket.byPane[paneKey];
+      const sourceIdx = pane.tabs.findIndex(
+        (tab) => tab.surfaceKey === sourceSurfaceKey || (parsed.tabId && tab.id === parsed.tabId),
+      );
+      const insertIdx = sourceIdx >= 0 ? sourceIdx + 1 : pane.tabs.length;
+      const nextTabs = [
+        ...pane.tabs.slice(0, insertIdx),
+        newTab,
+        ...pane.tabs.slice(insertIdx),
+      ];
+      const nextActiveId = shouldActivate || !pane.activeTabId ? newTab.id : pane.activeTabId;
+      const nextBucket: SessionBrowserState = {
+        ...bucket,
+        byPane: {
+          ...bucket.byPane,
+          [paneKey]: buildPaneRecord(nextTabs, nextActiveId, pane.preset),
+        },
+      };
+      return commitSessionBucket(prev, targetSessionId, nextBucket);
+    });
+
+    if (shouldActivate && targetSessionId === get().activeSessionId) {
+      const paneIdx: 0 | 1 = paneKey === 'pane-1' ? 1 : 0;
+      const ui = useUiStore.getState();
+      if (ui.panes[paneIdx].activeTab !== 'browser' || ui.panes[paneIdx].activePluginTabId) {
+        ui.openModuleInPane(paneIdx, 'browser');
+      }
+      ui.selectItemForSheet(paneIdx, newTab.id);
+    }
+    return newTab;
+  },
+
+  reorderTab: (paneKey, tabId, targetInsertIndex) => {
+    if (!tabId) return;
+    set((prev) => {
+      const sid = prev.activeSessionId;
+      const bucket = getSessionBucket(prev.bySession, sid);
+      const pane = bucket.byPane[paneKey];
+      const fromIdx = pane.tabs.findIndex((tab) => tab.id === tabId);
+      if (fromIdx < 0) return prev;
+      const clampedInsert = Math.max(
+        0,
+        Math.min(pane.tabs.length, Math.round(targetInsertIndex)),
+      );
+      const destIdx = fromIdx < clampedInsert ? clampedInsert - 1 : clampedInsert;
+      if (destIdx === fromIdx) return prev;
+
+      const nextTabs = [...pane.tabs];
+      const [moved] = nextTabs.splice(fromIdx, 1);
+      if (!moved) return prev;
+      nextTabs.splice(destIdx, 0, moved);
+
+      const nextBucket: SessionBrowserState = {
+        ...bucket,
+        byPane: {
+          ...bucket.byPane,
+          [paneKey]: buildPaneRecord(nextTabs, pane.activeTabId, pane.preset),
+        },
+      };
+      return commitSessionBucket(prev, sid, nextBucket);
+    });
   },
 
   selectTab: (paneKey, tabId, options) => {
@@ -1360,10 +1497,20 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
         const title =
           incoming.title?.trim() ||
           deriveBrowserTabTitle(url, tab.title !== '新标签页' ? tab.title : undefined);
+        const prevOrigin = extractOriginSafe(tab.url);
+        const nextOrigin = extractOriginSafe(url);
+        const sameOrigin = Boolean(prevOrigin && nextOrigin && prevOrigin === nextOrigin);
+        const nextFaviconUrl =
+          incoming.faviconUrl !== undefined
+            ? incoming.faviconUrl
+            : sameOrigin
+              ? tab.faviconUrl
+              : undefined;
         return {
           ...tab,
           url,
           title,
+          faviconUrl: nextFaviconUrl,
           inputValue: tab.inputValue === tab.url ? url : tab.inputValue,
           navState,
         };
@@ -1660,6 +1807,7 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
     };
 
     const isControlled = event.controlled !== false;
+    const preserveExistingUrl = Boolean(event.preserveExistingUrl);
     set((prev) => {
       const bucket = getSessionBucket(prev.bySession, targetSessionId);
       const pane = bucket.byPane[paneKey];
@@ -1667,17 +1815,30 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
         (t) => t.id === tabId || t.surfaceKey === effectiveSurfaceKey,
       );
       const nextTab: BrowserTabRecord = existing
-        ? {
-            ...existing,
-            surfaceKey: effectiveSurfaceKey,
-            url: event.url,
-            inputValue: event.url,
-            ownerSessionId: isControlled ? event.sessionId : undefined,
-            controlState: isControlled ? 'agent_controlled' : 'idle',
-            managedByAgent: isControlled,
-            initialNavHandledByMain: !isControlled && !isBackground,
-            hydratedLazy: !isControlled && isBackground,
-          }
+        ? preserveExistingUrl
+          ? {
+              ...existing,
+              surfaceKey: effectiveSurfaceKey,
+              ownerSessionId: isControlled ? event.sessionId : existing.ownerSessionId,
+              handedOffFromUser: existing.managedByAgent ? false : true,
+              controlState: isControlled ? 'agent_controlled' : (existing.controlState ?? 'idle'),
+              controlEpoch: isControlled ? Math.max(1, existing.controlEpoch ?? 0) : existing.controlEpoch,
+              hydratedLazy: isBackground ? existing.hydratedLazy : false,
+              ...(existing.hydratedLazy
+                ? { initialNavHandledByMain: true, navigationRequest: undefined }
+                : {}),
+            }
+          : {
+              ...existing,
+              surfaceKey: effectiveSurfaceKey,
+              url: event.url,
+              inputValue: event.url,
+              ownerSessionId: isControlled ? event.sessionId : undefined,
+              controlState: isControlled ? 'agent_controlled' : 'idle',
+              managedByAgent: isControlled,
+              initialNavHandledByMain: !isControlled && !isBackground,
+              hydratedLazy: !isControlled && isBackground,
+            }
         : {
             id: tabId,
             surfaceKey: effectiveSurfaceKey,

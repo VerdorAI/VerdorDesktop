@@ -240,6 +240,13 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         browserStore.setPendingAnnotation(annotation);
       }
     });
+    const unsubOpenLinkInTab = nativeBrowser.onOpenLinkInTab?.((event) => {
+      useBrowserStore
+        .getState()
+        .openLinkInNewTabFromSurface(event.sourceSurfaceKey, event.url, {
+          activate: event.activate,
+        });
+    });
 
     const reportCurrentSession = (sessionId: string | null) => {
       void nativeBrowser.reportActiveSession?.(sessionId ?? '').catch(() => {});
@@ -251,11 +258,60 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       }
     });
 
+    // 将各会话已打开的全部内置浏览器标签页增量同步给主进程，供智能体自动列举与免交接控制。
+    const syncedFingerprints = new Map<string, string>();
+    const syncAllSessionTabs = () => {
+      if (typeof nativeBrowser.syncSessionTabs !== 'function') return;
+      const { bySession } = useBrowserStore.getState();
+      const aliveSessionIds = new Set<string>();
+      for (const [sid, bucket] of Object.entries(bySession)) {
+        if (!sid || sid === '__default__') continue;
+        aliveSessionIds.add(sid);
+        const summaries = (['pane-0', 'pane-1'] as const).flatMap((paneKey) => {
+          const pane = bucket.byPane[paneKey];
+          return pane.tabs.map((tab) => ({
+            tabId: tab.id,
+            surfaceKey: tab.surfaceKey,
+            paneKey,
+            url: tab.url,
+            title: tab.navState?.title || tab.title,
+            preset: tab.preset,
+            active: tab.id === pane.activeTabId,
+            hydratedLazy: Boolean(tab.hydratedLazy),
+          }));
+        });
+        const fp = summaries
+          .map(
+            (item) =>
+              `${item.tabId}\0${item.surfaceKey}\0${item.paneKey}\0${item.url}\0${item.title}\0${item.active ? '1' : '0'}\0${item.hydratedLazy ? '1' : '0'}`,
+          )
+          .join('\n');
+        if (syncedFingerprints.get(sid) !== fp) {
+          syncedFingerprints.set(sid, fp);
+          void nativeBrowser.syncSessionTabs(sid, summaries).catch(() => {});
+        }
+      }
+      for (const prevSid of [...syncedFingerprints.keys()]) {
+        if (!aliveSessionIds.has(prevSid)) {
+          syncedFingerprints.delete(prevSid);
+          void nativeBrowser.syncSessionTabs(prevSid, []).catch(() => {});
+        }
+      }
+    };
+    syncAllSessionTabs();
+    const unsubBrowserTabs = useBrowserStore.subscribe((state, prev) => {
+      if (state.bySession !== prev.bySession) {
+        syncAllSessionTabs();
+      }
+    });
+
     return () => {
       unsubControl?.();
       unsubMaterialize?.();
       unsubAnnotated?.();
+      unsubOpenLinkInTab?.();
       unsubSession();
+      unsubBrowserTabs();
     };
   }, [activeNodeKey, connectionStatus]);
 

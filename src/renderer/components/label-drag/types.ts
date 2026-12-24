@@ -33,6 +33,13 @@ export interface DraggableLabelChipPayload {
     readonly root: string;
     readonly paths: readonly string[];
   };
+  /** 可选：右侧内置浏览器标签拖拽元信息（同时支撑标签轨内纵向排序与拖入对话区引用）。 */
+  readonly browserTab?: {
+    readonly paneKey: 'pane-0' | 'pane-1';
+    readonly tabId: string;
+    readonly url: string;
+    readonly compactRail?: boolean;
+  };
   /** 可选插件扩展视觉元信息。 */
   readonly pluginMeta?: {
     readonly tone?: InlineLabelTone;
@@ -104,7 +111,7 @@ export interface ActiveLabelDragSession {
 }
 
 /** 投放区语义分类（用于覆盖式 Sheet 自动收起决策与重叠区消歧）。 */
-export type LabelDropZoneKind = 'composer' | 'editor' | 'git-stage' | 'custom';
+export type LabelDropZoneKind = 'composer' | 'editor' | 'git-stage' | 'browser-tab-list' | 'custom';
 
 /**
  * 可承接物理 Label 投放的目标区域注册项（如对话输入框卡片、代码/Markdown 编辑器或 Git 暂存分组）。

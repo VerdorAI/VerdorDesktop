@@ -17,6 +17,8 @@ import {
   type BrowserControlState,
   type BrowserControlStateEvent,
   type BrowserElementAnnotation,
+  type BrowserPaneKey,
+  type BrowserSessionTabSummary,
   type BrowserSurfaceKey,
   type BrowserTabControlAction,
   type BrowserTabMaterializeEvent,
@@ -85,6 +87,8 @@ export interface BrowserAutomationControllerDeps {
   readonly onControlStateChanged: (event: BrowserControlStateEvent) => void;
   readonly onTabMaterializeRequest: (event: BrowserTabMaterializeEvent) => void;
   readonly onElementAnnotated: (annotation: BrowserElementAnnotation) => void;
+  /** 可选回调：会话已打开标签页列表变更时触发，用于防抖推送心跳给 Daemon。 */
+  readonly onTabListChanged?: () => void;
   /** 可选主窗口可见性探测回调；省略时回落至 `surfaces.isMainWindowVisible?.() ?? true`。 */
   readonly isMainWindowVisible?: () => boolean;
 }
@@ -169,6 +173,20 @@ interface PendingMaterialization {
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
+interface SessionOpenTabDescriptor {
+  readonly tabId: string;
+  readonly surfaceKey: BrowserSurfaceKey;
+  readonly paneKey: BrowserPaneKey;
+  readonly url: string;
+  readonly title: string;
+  readonly preset: BrowserViewportPreset;
+  readonly active: boolean;
+  readonly hydratedLazy: boolean;
+  readonly controlState: BrowserControlState;
+  readonly controlEpoch: number;
+  readonly handedOffFromUser: boolean;
+}
+
 const MAX_DIAGNOSTIC_RING = 50;
 const MAX_CONTROLLED_TABS_PER_SESSION = 4;
 const SCREENSHOT_TIMEOUT_MS = 2_500;
@@ -191,6 +209,8 @@ export class BrowserAutomationController {
   private readonly entriesBySurface = new Map<BrowserSurfaceKey, ControlledSurfaceState>();
   private readonly surfaceByTabId = new Map<string, BrowserSurfaceKey>();
   private readonly surfaceBySessionTab = new Map<string, BrowserSurfaceKey>();
+  private readonly sessionTabsBySession = new Map<string, readonly BrowserSessionTabSummary[]>();
+  private readonly sessionTabFingerprints = new Map<string, string>();
   private readonly pendingMaterializations = new Map<string, PendingMaterialization>();
   private readonly surfaceQueues = new Map<BrowserSurfaceKey, Promise<void>>();
   private readonly inflightCommands = new Map<
@@ -283,13 +303,117 @@ export class BrowserAutomationController {
     return this.allowedDomains.has(host) || entry.approvedHosts.has(host);
   }
 
-  /** 返回当前所有受控/暂停态的标签页状态快照（用于 gRPC 心跳对账）。 */
+  /** 返回当前所有受控/暂停态的标签页状态快照（用于受控租约状态检查）。 */
   public listBoundStates(): BrowserControlStateEvent[] {
     const out: BrowserControlStateEvent[] = [];
     for (const entry of this.entriesBySurface.values()) {
       if (entry.controlState === 'idle') continue;
       out.push(this.buildStateEvent(entry));
     }
+    return out;
+  }
+
+  /**
+   * 同步渲染层指定会话当前已打开的全部浏览器标签页摘要（含懒加载与普通手动标签），
+   * 供智能体通过 `list_tabs` 直接查看并在需要时免交接自动接管控制。
+   */
+  public syncSessionTabs(sessionId: string, tabs: readonly BrowserSessionTabSummary[]): void {
+    const sid = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!sid) return;
+
+    const normalized: BrowserSessionTabSummary[] = [];
+    const seen = new Set<string>();
+    for (const raw of tabs) {
+      if (!raw || typeof raw !== 'object') continue;
+      const tabId = typeof raw.tabId === 'string' ? raw.tabId.trim() : '';
+      const surfaceKey = typeof raw.surfaceKey === 'string' ? raw.surfaceKey.trim() : '';
+      if (!tabId || !surfaceKey || seen.has(tabId)) continue;
+      seen.add(tabId);
+      const paneKey: BrowserPaneKey = raw.paneKey === 'pane-1' ? 'pane-1' : 'pane-0';
+      const preset: BrowserViewportPreset = raw.preset === 'mobile_390' ? 'mobile_390' : 'fill';
+      normalized.push({
+        tabId,
+        surfaceKey: surfaceKey as BrowserSurfaceKey,
+        paneKey,
+        url: typeof raw.url === 'string' ? raw.url.trim() : '',
+        title: typeof raw.title === 'string' ? raw.title.slice(0, 256) : '',
+        preset,
+        active: Boolean(raw.active),
+        hydratedLazy: Boolean(raw.hydratedLazy),
+      });
+    }
+
+    const fingerprint = normalized
+      .map(
+        (t) =>
+          `${t.tabId}\0${t.surfaceKey}\0${t.paneKey}\0${t.url}\0${t.title}\0${t.active ? '1' : '0'}\0${t.hydratedLazy ? '1' : '0'}`,
+      )
+      .join('\n');
+    if (this.sessionTabFingerprints.get(sid) === fingerprint) {
+      return;
+    }
+
+    if (normalized.length === 0) {
+      this.sessionTabsBySession.delete(sid);
+      this.sessionTabFingerprints.delete(sid);
+    } else {
+      this.sessionTabsBySession.set(sid, normalized);
+      this.sessionTabFingerprints.set(sid, fingerprint);
+    }
+    this.deps.onTabListChanged?.();
+  }
+
+  /**
+   * 返回上报给 Daemon 心跳的全部标签页快照：包含所有受控/暂停态标签，以及各会话当前已打开的空闲标签
+   * （`controlState: 'idle'`），以便 Daemon 在 AI 选定任意用户标签时将其准确路由至本桌面端并走审批校验。
+   */
+  public listReportedStates(): BrowserControlStateEvent[] {
+    const out = this.listBoundStates();
+    const seen = new Set<string>(out.map((item) => sessionTabKey(item.ownerSessionId, item.tabId)));
+
+    for (const [sid, tabs] of this.sessionTabsBySession.entries()) {
+      for (const tab of tabs) {
+        const key = sessionTabKey(sid, tab.tabId);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const contents = this.deps.surfaces.getWebContents(tab.surfaceKey);
+        const liveUrl = contents?.getURL() || tab.url;
+        const liveTitle = contents?.getTitle() || tab.title;
+        out.push({
+          surfaceKey: tab.surfaceKey,
+          tabId: tab.tabId,
+          ownerSessionId: sid,
+          handedOffFromUser: true,
+          controlState: 'idle',
+          controlEpoch: 0,
+          stateRevision: 0,
+          displayHost: extractDisplayHost(liveUrl),
+          title: liveTitle || undefined,
+        });
+      }
+    }
+
+    const liveSurfaces = this.deps.surfaces.listSurfaces?.() ?? [];
+    for (const info of liveSurfaces) {
+      const sid = info.ownerSessionId?.trim();
+      if (!sid) continue;
+      const tabId = extractTabIdFromSurfaceKey(info.paneKey);
+      const key = sessionTabKey(sid, tabId);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        surfaceKey: info.paneKey,
+        tabId,
+        ownerSessionId: sid,
+        handedOffFromUser: !info.isolatedSessionId,
+        controlState: 'idle',
+        controlEpoch: 0,
+        stateRevision: 0,
+        displayHost: extractDisplayHost(info.url),
+        title: info.title || undefined,
+      });
+    }
+
     return out;
   }
 
@@ -508,7 +632,11 @@ export class BrowserAutomationController {
     // 同步来自 Daemon 侧的最新信任主机配置（用于受控页内部导航守卫）。
     this.syncAllowedDomainsFromPayload(args);
 
-    const surfaceKeyHint = this.resolveSurfaceKeyHint(cmd.sessionId, cmd.tabId);
+    const action = cmd.action.trim();
+    const surfaceKeyHint =
+      action === 'list_tabs' || action === 'open' || action === 'open_tab'
+        ? undefined
+        : this.resolveSurfaceKeyHint(cmd.sessionId, cmd.tabId);
     const run = () => this.executeCommandCore(cmd, args, surfaceKeyHint);
 
     if (!surfaceKeyHint) {
@@ -540,6 +668,10 @@ export class BrowserAutomationController {
     const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
     if (!trimmed) return;
     const targetSafeKey = toSafeBrowserSessionKey(trimmed);
+
+    this.sessionTabsBySession.delete(trimmed);
+    this.sessionTabFingerprints.delete(trimmed);
+    this.deps.onTabListChanged?.();
 
     for (const [reqId, pending] of this.pendingMaterializations.entries()) {
       if (pending.sessionId !== trimmed) continue;
@@ -653,17 +785,59 @@ export class BrowserAutomationController {
     args: Record<string, unknown>,
   ): Promise<{ resultJson: string; imagePng?: Uint8Array }> {
     const action = cmd.action.trim();
+    if (action === 'list_tabs') {
+      return this.actionListTabs(cmd.sessionId);
+    }
     if (action === 'open' || action === 'open_tab') {
       return this.actionOpenTab(cmd, args);
     }
 
-    const entry = this.requireControlledEntry(cmd.sessionId, cmd.tabId, cmd.expectedControlEpoch);
+    // 对尚未受控的普通用户标签执行 close_tab 时仅返回已释放，绝不关闭或销毁用户页面。
+    if (action === 'close_tab') {
+      const existingControlled = this.findExistingControlledEntry(cmd.sessionId, cmd.tabId);
+      if (!existingControlled) {
+        const openTabs = this.collectOpenTabsForSession(cmd.sessionId);
+        const trimmedTabId = cmd.tabId.trim();
+        const candidate = trimmedTabId
+          ? openTabs.find((t) => t.tabId === trimmedTabId)
+          : openTabs.length === 1
+            ? openTabs[0]
+            : undefined;
+        if (!candidate) {
+          throw new BrowserActionError('TAB_NOT_FOUND', `未找到标签页 ${cmd.tabId}`);
+        }
+        return {
+          resultJson: JSON.stringify({ closed: false, released: true, tab_id: candidate.tabId }),
+        };
+      }
+    }
+
+    const entry = await this.ensureControlledEntryForAction(cmd, args);
     try {
       return await this.dispatchControlledTabAction(cmd, args, entry);
     } finally {
       entry.syntheticMouseQueue.length = 0;
       entry.syntheticKeyQueue.length = 0;
     }
+  }
+
+  private actionListTabs(sessionId: string): { resultJson: string } {
+    const tabs = this.collectOpenTabsForSession(sessionId).map((tab) => ({
+      tab_id: tab.tabId,
+      surface_key: tab.surfaceKey,
+      pane_key: tab.paneKey,
+      url: tab.url,
+      title: tab.title,
+      display_host: extractDisplayHost(tab.url),
+      control_state: tab.controlState,
+      control_epoch: tab.controlEpoch,
+      active: tab.active,
+      hydrated_lazy: tab.hydratedLazy,
+      handed_off_from_user: tab.handedOffFromUser,
+    }));
+    return {
+      resultJson: JSON.stringify({ tabs }),
+    };
   }
 
   private async dispatchControlledTabAction(
@@ -1362,16 +1536,155 @@ export class BrowserAutomationController {
     }
   }
 
+  private ensureSessionTabCapacityWithStandbyEviction(sessionId: string): void {
+    const controlled: ControlledSurfaceState[] = [];
+    for (const entry of this.entriesBySurface.values()) {
+      if (entry.ownerSessionId === sessionId && entry.controlState !== 'idle') {
+        controlled.push(entry);
+      }
+    }
+    if (controlled.length >= MAX_CONTROLLED_TABS_PER_SESSION) {
+      const oldestStandby = controlled.find((item) => item.controlState === 'agent_standby');
+      if (oldestStandby) {
+        this.reclaimEntry(oldestStandby, 'auto_released_for_capacity', false);
+      }
+    }
+    this.assertSessionTabCapacity(sessionId);
+  }
+
+  private collectOpenTabsForSession(sessionId: string): SessionOpenTabDescriptor[] {
+    const sid = sessionId.trim();
+    const safeSessionKey = sid ? toSafeBrowserSessionKey(sid) : null;
+    const byTabId = new Map<string, SessionOpenTabDescriptor>();
+    const order: string[] = [];
+
+    const upsert = (item: SessionOpenTabDescriptor) => {
+      if (!byTabId.has(item.tabId)) {
+        order.push(item.tabId);
+      }
+      byTabId.set(item.tabId, item);
+    };
+
+    // 1. 渲染层同步的会话全量标签（保持用户标签顺序与懒加载/激活标记）
+    const syncedTabs = sid ? (this.sessionTabsBySession.get(sid) ?? []) : [];
+    for (const tab of syncedTabs) {
+      const contents = this.deps.surfaces.getWebContents(tab.surfaceKey);
+      const liveUrl = contents?.getURL() || tab.url;
+      const liveTitle = contents?.getTitle() || tab.title;
+      upsert({
+        tabId: tab.tabId,
+        surfaceKey: tab.surfaceKey,
+        paneKey: tab.paneKey,
+        url: liveUrl,
+        title: liveTitle,
+        preset: tab.preset,
+        active: tab.active,
+        hydratedLazy: contents ? false : Boolean(tab.hydratedLazy),
+        controlState: 'idle',
+        controlEpoch: 0,
+        handedOffFromUser: true,
+      });
+    }
+
+    // 2. 主进程存活表面实时补齐与刷新（防御渲染层同步延迟与旧格式表面）
+    const liveSurfaces = this.deps.surfaces.listSurfaces?.() ?? [];
+    for (const info of liveSurfaces) {
+      const parsed = parseBrowserSurfaceKey(info.paneKey);
+      const belongs =
+        !sid ||
+        info.ownerSessionId === sid ||
+        (safeSessionKey !== null &&
+          (info.ownerSessionSafeKey === safeSessionKey || parsed?.sessionKey === safeSessionKey)) ||
+        (!info.ownerSessionId &&
+          !info.ownerSessionSafeKey &&
+          parsed?.sessionKey === null &&
+          (!this.activeSessionSet || this.activeSessionId === sid));
+      if (!belongs) continue;
+
+      const tabId = extractTabIdFromSurfaceKey(info.paneKey);
+      const existing = byTabId.get(tabId);
+      upsert({
+        tabId,
+        surfaceKey: info.paneKey,
+        paneKey: parsed?.paneKey ?? existing?.paneKey ?? 'pane-0',
+        url: info.url || existing?.url || '',
+        title: info.title || existing?.title || '',
+        preset: existing?.preset ?? 'fill',
+        active: existing?.active ?? false,
+        hydratedLazy: false,
+        controlState: existing?.controlState ?? 'idle',
+        controlEpoch: existing?.controlEpoch ?? 0,
+        handedOffFromUser: existing?.handedOffFromUser ?? !info.isolatedSessionId,
+      });
+    }
+
+    // 3. 叠加受控/暂停态权威控制字段
+    for (const entry of this.entriesBySurface.values()) {
+      if (entry.controlState === 'idle') continue;
+      if (sid && entry.ownerSessionId !== sid) continue;
+      const existing = byTabId.get(entry.tabId);
+      const contents = this.deps.surfaces.getWebContents(entry.surfaceKey);
+      const parsed = parseBrowserSurfaceKey(entry.surfaceKey);
+      upsert({
+        tabId: entry.tabId,
+        surfaceKey: entry.surfaceKey,
+        paneKey: parsed?.paneKey ?? existing?.paneKey ?? 'pane-0',
+        url: contents?.getURL() || existing?.url || '',
+        title: contents?.getTitle() || entry.title || existing?.title || '',
+        preset: existing?.preset ?? 'fill',
+        active: existing?.active ?? false,
+        hydratedLazy: contents ? false : (existing?.hydratedLazy ?? false),
+        controlState: entry.controlState,
+        controlEpoch: entry.controlEpoch,
+        handedOffFromUser: entry.handedOffFromUser,
+      });
+    }
+
+    return order.map((id) => byTabId.get(id)!).filter(Boolean);
+  }
+
+  private findExistingControlledEntry(
+    sessionId: string,
+    tabId: string,
+  ): ControlledSurfaceState | undefined {
+    const trimmed = tabId.trim();
+    if (trimmed) {
+      const surfaceKey = this.lookupSurfaceByTab(sessionId, trimmed);
+      const entry = surfaceKey ? this.entriesBySurface.get(surfaceKey) : undefined;
+      if (entry && entry.ownerSessionId === sessionId && entry.controlState !== 'idle') {
+        return entry;
+      }
+      return undefined;
+    }
+    const owned: ControlledSurfaceState[] = [];
+    for (const candidate of this.entriesBySurface.values()) {
+      if (candidate.ownerSessionId === sessionId && candidate.controlState !== 'idle') {
+        owned.push(candidate);
+      }
+    }
+    return owned.length === 1 ? owned[0] : undefined;
+  }
+
   private resolveSurfaceKeyHint(sessionId: string, tabId: string): BrowserSurfaceKey | undefined {
     const trimmed = tabId.trim();
-    if (trimmed) return this.lookupSurfaceByTab(sessionId, trimmed);
+    if (trimmed) {
+      const controlled = this.lookupSurfaceByTab(sessionId, trimmed);
+      if (controlled) return controlled;
+      const openHit = this.collectOpenTabsForSession(sessionId).find((t) => t.tabId === trimmed);
+      return openHit?.surfaceKey;
+    }
     const matches: BrowserSurfaceKey[] = [];
     for (const entry of this.entriesBySurface.values()) {
       if (entry.ownerSessionId === sessionId && entry.controlState !== 'idle') {
         matches.push(entry.surfaceKey);
       }
     }
-    return matches.length === 1 ? matches[0] : undefined;
+    if (matches.length === 1) return matches[0];
+    if (matches.length === 0) {
+      const openTabs = this.collectOpenTabsForSession(sessionId);
+      if (openTabs.length === 1) return openTabs[0].surfaceKey;
+    }
+    return undefined;
   }
 
   private createEntry(
@@ -1414,14 +1727,24 @@ export class BrowserAutomationController {
     return entry;
   }
 
-  private requireControlledEntry(
-    sessionId: string,
-    tabId: string,
-    expectedEpoch: number,
-  ): ControlledSurfaceState {
-    const trimmed = tabId.trim();
-    let surfaceKey = trimmed ? this.lookupSurfaceByTab(sessionId, trimmed) : undefined;
-    if (!trimmed) {
+  private async ensureControlledEntryForAction(
+    cmd: IncomingBrowserCommand,
+    args: Record<string, unknown>,
+  ): Promise<ControlledSurfaceState> {
+    const sessionId = cmd.sessionId;
+    const trimmed = cmd.tabId.trim();
+
+    // 1. 优先命中已处于受控/暂停态的标签页（严格执行人工接管、DevTools 互斥与 controlEpoch 守卫）
+    if (trimmed) {
+      const surfaceKey = this.lookupSurfaceByTab(sessionId, trimmed);
+      if (surfaceKey) {
+        const existing = this.entriesBySurface.get(surfaceKey);
+        if (existing && existing.ownerSessionId === sessionId) {
+          this.assertStillActive(existing, cmd.expectedControlEpoch);
+          return existing;
+        }
+      }
+    } else {
       const owned: ControlledSurfaceState[] = [];
       for (const candidate of this.entriesBySurface.values()) {
         if (candidate.ownerSessionId === sessionId && candidate.controlState !== 'idle') {
@@ -1429,22 +1752,172 @@ export class BrowserAutomationController {
         }
       }
       if (owned.length === 1) {
-        surfaceKey = owned[0].surfaceKey;
-      } else if (owned.length > 1) {
+        this.assertStillActive(owned[0], cmd.expectedControlEpoch);
+        return owned[0];
+      }
+      if (owned.length > 1) {
         throw new BrowserActionError(
           'INVALID_ARGUMENT',
           '当前会话存在多个受控标签页，请显式指定 tab_id',
         );
       }
     }
-    if (!surfaceKey) {
-      throw new BrowserActionError('TAB_NOT_FOUND', `未找到受控标签页 ${tabId}`);
+
+    // 2. 免手动交接自动接管：从当前会话已打开的空闲标签页中匹配目标并自动附着控制
+    const openTabs = this.collectOpenTabsForSession(sessionId);
+    let candidate: SessionOpenTabDescriptor | undefined;
+    if (trimmed) {
+      candidate = openTabs.find((t) => t.tabId === trimmed);
+    } else if (openTabs.length === 1) {
+      candidate = openTabs[0];
+    } else if (openTabs.length > 1) {
+      throw new BrowserActionError(
+        'INVALID_ARGUMENT',
+        '当前会话存在多个已打开标签页，请先调用 verdor_browser_list_tabs 并显式指定 tab_id',
+      );
     }
-    const entry = this.entriesBySurface.get(surfaceKey);
-    if (!entry || entry.ownerSessionId !== sessionId) {
-      throw new BrowserActionError('TAB_NOT_FOUND', `标签页 ${tabId} 未绑定至当前会话`);
+
+    if (!candidate) {
+      throw new BrowserActionError('TAB_NOT_FOUND', `未找到受控或已打开的标签页 ${cmd.tabId}`);
     }
-    this.assertStillActive(entry, expectedEpoch);
+
+    return this.autoAttachOpenTab(cmd, args, candidate);
+  }
+
+  private async autoAttachOpenTab(
+    cmd: IncomingBrowserCommand,
+    args: Record<string, unknown>,
+    candidate: SessionOpenTabDescriptor,
+  ): Promise<ControlledSurfaceState> {
+    const action = cmd.action.trim();
+    const sid = cmd.sessionId.trim();
+    if (!sid) {
+      throw new BrowserActionError('INVALID_ARGUMENT', '接管浏览器标签页需要有效的 sessionId');
+    }
+
+    this.ensureSessionTabCapacityWithStandbyEviction(sid);
+
+    let surfaceKey = candidate.surfaceKey;
+    let contents = this.deps.surfaces.getWebContents(surfaceKey);
+    const isForeground = this.isForegroundSession(sid);
+
+    if (!contents) {
+      const targetUrl = candidate.url.trim();
+      if (!targetUrl && action !== 'navigate') {
+        throw new BrowserActionError(
+          'TAB_EMPTY_URL',
+          '目标标签页尚未加载网页地址，请先调用 verdor_browser_navigate 打开网址',
+        );
+      }
+      const materializeRequestId = `attach_${randomUUID().slice(0, 10)}`;
+      const offscreenBounds: BrowserViewportBounds =
+        candidate.preset === 'mobile_390'
+          ? { x: 0, y: 0, width: 390, height: 844, insetPx: 0 }
+          : { x: 0, y: 0, width: 1280, height: 800, insetPx: 0 };
+
+      let targetBounds: BrowserViewportBounds = offscreenBounds;
+      if (isForeground) {
+        const ack = await new Promise<{ surfaceKey: BrowserSurfaceKey; bounds: BrowserViewportBounds }>(
+          (resolve, reject) => {
+            const timer = setTimeout(() => {
+              this.pendingMaterializations.delete(materializeRequestId);
+              reject(new BrowserActionError('MATERIALIZE_TIMEOUT', '等待桌面端激活目标浏览器标签超时'));
+            }, MATERIALIZE_TIMEOUT_MS);
+            this.pendingMaterializations.set(materializeRequestId, {
+              sessionId: sid,
+              tabId: candidate.tabId,
+              resolve,
+              reject,
+              timer,
+            });
+            this.deps.onTabMaterializeRequest({
+              requestId: materializeRequestId,
+              sessionId: sid,
+              tabId: candidate.tabId,
+              surfaceKey,
+              url: targetUrl,
+              viewport: candidate.preset,
+              controlled: true,
+              background: false,
+              preserveExistingUrl: true,
+            });
+          },
+        );
+        surfaceKey = ack.surfaceKey;
+        targetBounds = ack.bounds;
+      } else {
+        this.deps.onTabMaterializeRequest({
+          requestId: materializeRequestId,
+          sessionId: sid,
+          tabId: candidate.tabId,
+          surfaceKey,
+          url: targetUrl,
+          viewport: candidate.preset,
+          controlled: true,
+          background: true,
+          preserveExistingUrl: true,
+        });
+      }
+
+      if (typeof this.deps.surfaces.ensureUserSurface === 'function') {
+        contents = this.deps.surfaces.ensureUserSurface(surfaceKey, sid, targetBounds, {
+          hiddenOffscreen: !isForeground,
+        });
+      } else {
+        contents = this.deps.surfaces.ensureIsolatedSurface(surfaceKey, sid, targetBounds, {
+          hiddenOffscreen: !isForeground,
+        });
+      }
+
+      if (targetUrl) {
+        const currentLoadedUrl = contents.getURL();
+        if (!currentLoadedUrl || currentLoadedUrl === 'about:blank') {
+          const safeUrl = validateAllowedBrowserUrl(targetUrl);
+          await contents.loadURL(safeUrl);
+        }
+      }
+    } else if (isForeground) {
+      // 表面已存活且处于当前活跃会话：异步聚焦到该标签页，保留原有页面与滚动位置，不阻断指令执行。
+      this.deps.onTabMaterializeRequest({
+        requestId: `focus_${randomUUID().slice(0, 10)}`,
+        sessionId: sid,
+        tabId: candidate.tabId,
+        surfaceKey,
+        url: contents.getURL() || candidate.url,
+        viewport: candidate.preset,
+        controlled: true,
+        background: false,
+        preserveExistingUrl: true,
+      });
+    } else {
+      this.deps.surfaces.ensureSurfaceRenderableOffscreen?.(surfaceKey);
+    }
+
+    const entry = this.createEntry(surfaceKey, candidate.tabId, sid, true);
+    const currentUrl = contents.getURL() || candidate.url;
+    const host = normalizeHostname(currentUrl);
+    if (host) entry.approvedHosts.add(host);
+    this.recordApprovedHostFromPayload(entry, args);
+
+    entry.controlEpoch = 1;
+    entry.pauseReason = '';
+    entry.displayHost = extractDisplayHost(currentUrl);
+    entry.title = contents.getTitle() || candidate.title;
+    this.bindWebContentsListeners(entry, contents);
+
+    if (contents.isDevToolsOpened()) {
+      entry.devtoolsOpened = true;
+      entry.controlState = 'paused_by_devtools';
+      entry.pauseReason = 'devtools_attached';
+      this.emitState(entry);
+      throw new BrowserActionError('DEVTOOLS_ATTACHED', '开发者工具已打开，智能体操作已暂停');
+    }
+
+    entry.controlState = 'agent_controlled';
+    this.emitState(entry);
+    if (currentUrl && currentUrl !== 'about:blank') {
+      await this.ensureDebuggerAttached(entry, contents);
+    }
     return entry;
   }
 

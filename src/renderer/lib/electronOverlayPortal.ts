@@ -10,6 +10,7 @@
  */
 
 import {
+  BROWSER_PILL_PORTAL_WINDOW_NAME,
   OVERLAY_PORTAL_SHADOW_MARGIN_PX,
   OVERLAY_PORTAL_WINDOW_NAME,
   type OverlayPortalBounds,
@@ -17,6 +18,7 @@ import {
 } from '@shared/types/browser';
 import { installGlobalNativeTooltipSuppressor } from '@/components/ui/custom-hover-context';
 import { getNativeBrowserBridge } from '@/features/right-side/browser/browserSurface';
+import { detectHostPlatform } from '@/lib/localFileActions';
 
 // ==============================
 // 导出租约句柄、纯样式同步与单实例 Portal 控制接口
@@ -220,6 +222,7 @@ interface PortalRuntimeState {
 }
 
 let runtimeState: PortalRuntimeState | null = null;
+let browserPillRuntimeState: PortalRuntimeState | null = null;
 
 /** 检测当前运行时是否具备 Electron 同进程透明子窗口 Portal 能力。 */
 export function isElectronOverlayPortalAvailable(): boolean {
@@ -331,6 +334,103 @@ export function releaseOverlayPortalHost(ownerId: string): void {
  */
 export function disposeElectronOverlayPortalForTests(): void {
   teardownPortalRuntime(true);
+  teardownBrowserPillPortalRuntime(true);
+}
+
+// ==============================
+// 导出内嵌浏览器悬浮控制条专用透明子窗口 Portal 控制接口
+// ==============================
+
+/** 检测当前运行时是否具备内嵌浏览器悬浮控制条专用透明子窗口 Portal 能力（Linux 统一降级防 Wayland/X11 游离窗口，见 `bugs/0170`）。 */
+export function isElectronBrowserPillPortalAvailable(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return false;
+  }
+  if (typeof window.open !== 'function') {
+    return false;
+  }
+  if (detectHostPlatform() === 'linux') {
+    return false;
+  }
+  const bridge = getNativeBrowserBridge();
+  return Boolean(bridge?.syncBrowserPillPortal && bridge?.hideBrowserPillPortal);
+}
+
+/** 为内嵌浏览器悬浮控制条申请独立透明子窗口挂载槽（与 HoverCard Portal 彻底隔离互不抢占）。 */
+export function acquireBrowserPillPortalHost(ownerId: string): OverlayPortalSlotHandle | null {
+  const state = ensureBrowserPillPortalRuntime();
+  if (!state) return null;
+  state.activeOwnerId = ownerId;
+  state.lastBoundsKey = null;
+  return {
+    portalWindow: state.portalWindow,
+    slotElement: state.slotElement,
+  };
+}
+
+/** 同步内嵌浏览器悬浮控制条专用透明子窗口相对主窗口客户区的矩形边界并以非激活态展示。 */
+export async function syncBrowserPillPortalBounds(
+  ownerId: string,
+  bounds: OverlayPortalBounds,
+): Promise<OverlayPortalSyncResult | null> {
+  const state = browserPillRuntimeState;
+  if (!state || state.activeOwnerId !== ownerId || state.portalWindow.closed) {
+    return null;
+  }
+  const bridge = getNativeBrowserBridge();
+  if (!bridge?.syncBrowserPillPortal) {
+    return null;
+  }
+
+  const paddingPx = bounds.paddingPx ?? OVERLAY_PORTAL_SHADOW_MARGIN_PX;
+  const normalized: OverlayPortalBounds = {
+    x: Math.round(bounds.x),
+    y: Math.round(bounds.y),
+    width: Math.max(1, Math.round(bounds.width)),
+    height: Math.max(1, Math.round(bounds.height)),
+    paddingPx,
+  };
+  const boundsKey = `${normalized.x},${normalized.y},${normalized.width},${normalized.height},${paddingPx}`;
+  if (state.lastBoundsKey === boundsKey) {
+    return null;
+  }
+  state.lastBoundsKey = boundsKey;
+  const seq = ++state.syncSeq;
+
+  applySlotOffset(state.slotElement, paddingPx, paddingPx);
+
+  try {
+    const result = await bridge.syncBrowserPillPortal(normalized);
+    if (
+      browserPillRuntimeState === state &&
+      state.activeOwnerId === ownerId &&
+      state.syncSeq === seq &&
+      !state.portalWindow.closed
+    ) {
+      applySlotOffset(state.slotElement, result.offsetX, result.offsetY);
+    }
+    return result;
+  } catch {
+    if (browserPillRuntimeState === state && state.activeOwnerId === ownerId) {
+      state.lastBoundsKey = null;
+    }
+    return null;
+  }
+}
+
+/** 释放内嵌浏览器悬浮控制条透明子窗口占用并在仍为当前持有者时隐藏子窗口。 */
+export function releaseBrowserPillPortalHost(ownerId: string): void {
+  const state = browserPillRuntimeState;
+  if (!state || state.activeOwnerId !== ownerId) {
+    return;
+  }
+  state.activeOwnerId = null;
+  state.lastBoundsKey = null;
+  state.syncSeq += 1;
+  const bridge = getNativeBrowserBridge();
+  if (bridge?.hideBrowserPillPortal) {
+    void bridge.hideBrowserPillPortal().catch(() => {});
+  }
 }
 
 // ==============================
@@ -409,6 +509,90 @@ function ensurePortalRuntime(): PortalRuntimeState | null {
 function teardownPortalRuntime(closeWindow: boolean): void {
   const state = runtimeState;
   runtimeState = null;
+  if (!state) return;
+  state.cleanupStyles();
+  state.cleanupBeforeUnload();
+  if (closeWindow && !state.portalWindow.closed) {
+    try {
+      state.portalWindow.close();
+    } catch {
+      // 忽略关闭竞争异常
+    }
+  }
+}
+
+function ensureBrowserPillPortalRuntime(): PortalRuntimeState | null {
+  if (!isElectronBrowserPillPortalAvailable()) {
+    return null;
+  }
+  if (browserPillRuntimeState) {
+    if (!browserPillRuntimeState.portalWindow.closed) {
+      return browserPillRuntimeState;
+    }
+    teardownBrowserPillPortalRuntime(false);
+  }
+
+  let portalWindow: Window | null = null;
+  try {
+    portalWindow = window.open('', BROWSER_PILL_PORTAL_WINDOW_NAME);
+  } catch {
+    return null;
+  }
+  if (!portalWindow || portalWindow.closed || !portalWindow.document) {
+    return null;
+  }
+
+  const portalDoc = portalWindow.document;
+  portalDoc.title = '';
+  if (!portalDoc.body) {
+    const body = portalDoc.createElement('body');
+    portalDoc.documentElement.appendChild(body);
+  }
+
+  const cleanupStyles = mirrorPortalDocumentStyles(document, portalDoc);
+  const cleanupTooltipSuppressor = installGlobalNativeTooltipSuppressor(portalDoc);
+
+  let slotElement = portalDoc.getElementById('verdor-browser-pill-portal-root');
+  if (!slotElement) {
+    slotElement = portalDoc.createElement('div');
+    slotElement.id = 'verdor-browser-pill-portal-root';
+    slotElement.setAttribute('data-browser-pill-portal-host', 'true');
+    slotElement.style.position = 'fixed';
+    slotElement.style.left = `${OVERLAY_PORTAL_SHADOW_MARGIN_PX}px`;
+    slotElement.style.top = `${OVERLAY_PORTAL_SHADOW_MARGIN_PX}px`;
+    slotElement.style.margin = '0';
+    slotElement.style.padding = '0';
+    slotElement.style.background = 'transparent';
+    portalDoc.body.appendChild(slotElement);
+  }
+
+  const handleBeforeUnload = () => {
+    teardownBrowserPillPortalRuntime(true);
+  };
+  window.addEventListener('beforeunload', handleBeforeUnload);
+
+  browserPillRuntimeState = {
+    portalWindow,
+    slotElement,
+    cleanupStyles: () => {
+      cleanupTooltipSuppressor();
+      cleanupStyles();
+    },
+    cleanupBeforeUnload: () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('beforeunload', handleBeforeUnload);
+      }
+    },
+    activeOwnerId: null,
+    lastBoundsKey: null,
+    syncSeq: 0,
+  };
+  return browserPillRuntimeState;
+}
+
+function teardownBrowserPillPortalRuntime(closeWindow: boolean): void {
+  const state = browserPillRuntimeState;
+  browserPillRuntimeState = null;
   if (!state) return;
   state.cleanupStyles();
   state.cleanupBeforeUnload();

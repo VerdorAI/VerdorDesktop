@@ -2,6 +2,7 @@ import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
   BrowserOccludedOptions,
+  BrowserSessionTabSummary,
   BrowserSurfaceKey,
   BrowserTabControlAction,
   BrowserViewportBounds,
@@ -69,6 +70,19 @@ export function registerBrowserIpc(
       windows.getOverlayPortalManager().syncBounds(bounds)) as (...args: never[]) => unknown,
     [IPC_INVOKE.browserOverlayPortalHide]: (() => {
       windows.getOverlayPortalManager().hide();
+    }) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserPillPortalSync]: ((bounds: OverlayPortalBounds) =>
+      windows.getBrowserPillPortalManager().syncBounds(bounds)) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserPillPortalHide]: (() => {
+      windows.getBrowserPillPortalManager().hide();
+    }) as (...args: never[]) => unknown,
+    [IPC_INVOKE.browserSyncSessionTabs]: ((
+      sessionId: string,
+      tabs: readonly BrowserSessionTabSummary[],
+    ) => {
+      if (typeof sessionId === 'string' && Array.isArray(tabs)) {
+        automation?.syncSessionTabs(sessionId, tabs);
+      }
     }) as (...args: never[]) => unknown,
     [IPC_INVOKE.browserDisposeView]: ((paneKey: BrowserSurfaceKey) =>
       manager.disposeView(paneKey)) as (...args: never[]) => unknown,

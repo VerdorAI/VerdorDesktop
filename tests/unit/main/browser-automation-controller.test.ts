@@ -775,4 +775,197 @@ describe('BrowserAutomationController', () => {
     expect(disposeView).not.toHaveBeenCalledWith(ctrlSurface);
     expect(controller.isSurfaceControlled(ctrlSurface)).toBe(false);
   });
+
+  it('lists all open session tabs and auto-attaches idle or hydratedLazy user tabs without manual handoff while preserving pause guard', async () => {
+    const wcMap = new Map<BrowserSurfaceKey, ReturnType<typeof createMockWebContents>>();
+    const stateEvents: BrowserControlStateEvent[] = [];
+    const materializeEvents: BrowserTabMaterializeEvent[] = [];
+    const onTabListChanged = vi.fn();
+    const disposeView = vi.fn((k: BrowserSurfaceKey) => {
+      wcMap.delete(k);
+    });
+    const ensureUserSurface = vi.fn((k: BrowserSurfaceKey) => {
+      const existing = wcMap.get(k);
+      if (existing) return existing;
+      const wc = createMockWebContents('');
+      wcMap.set(k, wc);
+      return wc;
+    });
+
+    const surfaces = {
+      setHooks: vi.fn(),
+      getWebContents: (k: BrowserSurfaceKey) => wcMap.get(k) ?? null,
+      getSurfaceBounds: () => ({ x: 0, y: 0, width: 1024, height: 720 }),
+      listSurfaces: () =>
+        Array.from(wcMap.entries()).map(([paneKey, wc]) => ({
+          paneKey,
+          url: wc.getURL(),
+          title: wc.getTitle(),
+          ownerSessionSafeKey: null,
+        })),
+      ensureIsolatedSurface: (k: BrowserSurfaceKey) => {
+        const wc = createMockWebContents();
+        wcMap.set(k, wc);
+        return wc;
+      },
+      ensureUserSurface,
+      ensureSurfaceRenderableOffscreen: vi.fn(),
+      disposeView,
+      setSurfaceDofMode: vi.fn(),
+    } as unknown as BrowserSurfaceManager;
+
+    const controller = new BrowserAutomationController({
+      surfaces,
+      onControlStateChanged: (ev) => stateEvents.push(ev),
+      onTabMaterializeRequest: (ev) => {
+        materializeEvents.push(ev);
+        queueMicrotask(() => {
+          controller.ackTabMaterialized(ev.requestId, ev.surfaceKey, {
+            x: 0,
+            y: 0,
+            width: 1024,
+            height: 720,
+            insetPx: 0,
+          });
+        });
+      },
+      onElementAnnotated: vi.fn(),
+      onTabListChanged,
+    });
+    controller.setActiveSession('sess-auto');
+
+    const liveKey = 's:sess-auto::pane-0::tab-1' as BrowserSurfaceKey;
+    const lazyKey = 's:sess-auto::pane-0::tab-2' as BrowserSurfaceKey;
+    const otherSessionKey = 's:sess-other::pane-0::tab-1' as BrowserSurfaceKey;
+    wcMap.set(liveKey, createMockWebContents('http://localhost:5173/orders'));
+
+    controller.syncSessionTabs('sess-auto', [
+      {
+        tabId: 'tab-1',
+        surfaceKey: liveKey,
+        paneKey: 'pane-0',
+        url: 'http://localhost:5173/orders',
+        title: '订单页',
+        preset: 'fill',
+        active: true,
+        hydratedLazy: false,
+      },
+      {
+        tabId: 'tab-2',
+        surfaceKey: lazyKey,
+        paneKey: 'pane-0',
+        url: 'http://localhost:5173/settings',
+        title: '设置页',
+        preset: 'fill',
+        active: false,
+        hydratedLazy: true,
+      },
+    ]);
+    controller.syncSessionTabs('sess-other', [
+      {
+        tabId: 'tab-1',
+        surfaceKey: otherSessionKey,
+        paneKey: 'pane-0',
+        url: 'http://localhost:3000/other',
+        title: '其他会话页',
+        preset: 'fill',
+        active: true,
+      },
+    ]);
+    expect(onTabListChanged).toHaveBeenCalledTimes(2);
+    expect(controller.listReportedStates().some((item) => item.tabId === 'tab-2' && item.controlState === 'idle')).toBe(true);
+
+    // 1. list_tabs 仅返回当前会话的两个已打开标签（零跨会话串味）
+    const listRes = await controller.executeCommand({
+      requestId: 'list-1',
+      sessionId: 'sess-auto',
+      tabId: '',
+      action: 'list_tabs',
+      payloadJson: '{}',
+      timeoutMs: 5000,
+      expectedControlEpoch: 0,
+    });
+    expect(listRes.ok).toBe(true);
+    const listedTabs = JSON.parse(listRes.resultJson!).tabs as Array<Record<string, unknown>>;
+    expect(listedTabs).toHaveLength(2);
+    expect(listedTabs[0]).toMatchObject({
+      tab_id: 'tab-1',
+      url: 'http://localhost:5173/orders',
+      control_state: 'idle',
+      active: true,
+      hydrated_lazy: false,
+    });
+    expect(listedTabs[1]).toMatchObject({
+      tab_id: 'tab-2',
+      url: 'http://localhost:5173/settings',
+      control_state: 'idle',
+      hydrated_lazy: true,
+    });
+
+    // 2. 直接对 idle 的已加载用户标签 tab-1 发起 snapshot（无需人工 handoff）
+    const snapLive = await controller.executeCommand({
+      requestId: 'snap-live',
+      sessionId: 'sess-auto',
+      tabId: 'tab-1',
+      action: 'snapshot',
+      payloadJson: '{}',
+      timeoutMs: 5000,
+      expectedControlEpoch: 0,
+    });
+    expect(snapLive.ok).toBe(true);
+    expect(controller.isSurfaceControlled(liveKey)).toBe(true);
+    expect(stateEvents.at(-1)).toMatchObject({
+      tabId: 'tab-1',
+      handedOffFromUser: true,
+      controlState: 'agent_controlled',
+    });
+    expect(materializeEvents.some((ev) => ev.tabId === 'tab-1' && ev.preserveExistingUrl === true)).toBe(true);
+
+    // 3. 用户点击暂停后，仍严格遵循 PAUSED_BY_HUMAN，不会静默重新接管
+    await controller.setTabControlState(liveKey, 'pause', 'sess-auto');
+    const blockedAfterPause = await controller.executeCommand({
+      requestId: 'snap-blocked',
+      sessionId: 'sess-auto',
+      tabId: 'tab-1',
+      action: 'snapshot',
+      payloadJson: '{}',
+      timeoutMs: 5000,
+      expectedControlEpoch: 0,
+    });
+    expect(blockedAfterPause.ok).toBe(false);
+    expect(blockedAfterPause.errorCode).toBe('PAUSED_BY_HUMAN');
+
+    // 4. 直接对 hydratedLazy 用户标签 tab-2 发起 snapshot：自动按用户分区拉起表面、加载 URL 并附着控制
+    const snapLazy = await controller.executeCommand({
+      requestId: 'snap-lazy',
+      sessionId: 'sess-auto',
+      tabId: 'tab-2',
+      action: 'snapshot',
+      payloadJson: '{}',
+      timeoutMs: 5000,
+      expectedControlEpoch: 0,
+    });
+    expect(snapLazy.ok).toBe(true);
+    expect(ensureUserSurface).toHaveBeenCalledWith(
+      lazyKey,
+      'sess-auto',
+      expect.objectContaining({ width: 1024, height: 720 }),
+      { hiddenOffscreen: false },
+    );
+    expect(wcMap.get(lazyKey)?.getURL()).toBe('http://localhost:5173/settings');
+
+    // 5. close_tab 仅释放控制权，绝不销毁用户的 tab-2 页面
+    const closeUserTab = await controller.executeCommand({
+      requestId: 'close-user-tab',
+      sessionId: 'sess-auto',
+      tabId: 'tab-2',
+      action: 'close_tab',
+      payloadJson: '{}',
+      timeoutMs: 5000,
+      expectedControlEpoch: 0,
+    });
+    expect(closeUserTab.ok).toBe(true);
+    expect(JSON.parse(closeUserTab.resultJson!)).toMatchObject({ closed: false, released: true });
+    expect(disposeView).not.toHaveBeenCalledWith(lazyKey);
+  });
 });

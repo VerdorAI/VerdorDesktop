@@ -74,7 +74,8 @@ class PreviewContents extends EventEmitter {
   title = '预览文档';
   loading = false;
   destroyed = false;
-  windowOpen?: (details: { url: string }) => WindowOpenHandlerResponse;
+  session?: { fetch: ReturnType<typeof vi.fn> };
+  windowOpen?: (details: { url: string; disposition?: string }) => WindowOpenHandlerResponse;
   readonly capturePage = vi.fn(async () => ({
     isEmpty: () => false,
     toDataURL: () => snapshotDataUrl,
@@ -127,7 +128,9 @@ function createHarness(options?: {
   allowCustomWebPrefs?: boolean;
   nullWindow?: boolean;
   isSurfaceBusy?: (key: BrowserSurfaceKey) => boolean;
+  isSurfaceControlled?: (key: BrowserSurfaceKey) => boolean;
   onSurfaceDisposed?: (key: BrowserSurfaceKey, reason: BrowserSurfaceDisposeReason) => void;
+  onOpenLinkInTab?: (event: { sourceSurfaceKey: BrowserSurfaceKey; url: string; activate: boolean }) => void;
 }) {
   overlayState.createdOverlays.length = 0;
   const attached = new Set<PreviewView>();
@@ -194,12 +197,14 @@ function createHarness(options?: {
       createOffscreenHost,
     },
     undefined,
-    options?.isSurfaceBusy || options?.onSurfaceDisposed
+    options?.isSurfaceBusy || options?.isSurfaceControlled || options?.onSurfaceDisposed
       ? {
           isSurfaceBusy: options.isSurfaceBusy,
+          isSurfaceControlled: options.isSurfaceControlled,
           onSurfaceDisposed: options.onSurfaceDisposed,
         }
       : undefined,
+    options?.onOpenLinkInTab,
   );
   return {
     manager,
@@ -562,6 +567,125 @@ describe('BrowserSurfaceManager', () => {
     expect(manager.isSurfaceInOffscreenHost(aiKey)).toBe(true);
     expect(offscreenAttached.has(aiView)).toBe(true);
     expect(aiView.visible).toBe(true);
+
+    manager.disposeAll();
+  });
+
+  it('抓取页面 Favicon 转为安全 Data URL、复用 LRU 缓存、拒绝含脚本 SVG 并在跨源导航时清空', async () => {
+    const { manager, created, states } = createHarness({ allowCustomWebPrefs: true });
+    const surfaceKey = formatSessionBrowserSurfaceKey('sess-fav', 'pane-0', 'tab-1');
+    manager.setActiveSession('sess-fav');
+    await manager.navigate(surfaceKey, 'https://docs.example.test/start', bounds);
+
+    const wc = created[0].webContents;
+    const svgBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>');
+    const evilSvgBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    const sessionFetch = vi.fn(async (url: string) => {
+      if (url.includes('evil.svg')) {
+        return new Response(evilSvgBytes, {
+          status: 200,
+          headers: { 'content-type': 'image/svg+xml' },
+        });
+      }
+      return new Response(svgBytes, {
+        status: 200,
+        headers: { 'content-type': 'image/svg+xml' },
+      });
+    });
+    wc.session = { fetch: sessionFetch };
+
+    // 1. 抓取合法 SVG 图标并随导航快照广播
+    wc.emit('page-favicon-updated', {}, ['https://docs.example.test/favicon.ico', 'https://docs.example.test/icon.svg']);
+    await vi.waitFor(() => {
+      expect(states.at(-1)?.faviconUrl).toMatch(/^data:image\/svg\+xml;base64,/);
+    });
+    const firstFavicon = states.at(-1)?.faviconUrl;
+    expect(sessionFetch).toHaveBeenCalledTimes(1);
+    expect(sessionFetch).toHaveBeenCalledWith(
+      'https://docs.example.test/icon.svg',
+      expect.objectContaining({ method: 'GET' }),
+    );
+
+    // 2. 同源站内导航保留已有 Favicon
+    wc.url = 'https://docs.example.test/guide';
+    wc.emit('did-navigate', {}, 'https://docs.example.test/guide');
+    expect(states.at(-1)?.faviconUrl).toBe(firstFavicon);
+
+    // 3. 跨源导航自动清空旧站 Favicon
+    wc.url = 'https://other.example.test/';
+    wc.emit('did-navigate', {}, 'https://other.example.test/');
+    expect(states.at(-1)?.faviconUrl).toBeUndefined();
+
+    // 4. 含 <script> 的 SVG 必须被拦截拒绝
+    wc.emit('page-favicon-updated', {}, ['https://other.example.test/evil.svg']);
+    await vi.waitFor(() => expect(sessionFetch).toHaveBeenCalledTimes(2));
+    expect(states.at(-1)?.faviconUrl).toBeUndefined();
+
+    // 5. 第二个标签页访问相同图标地址直接命中 LRU 缓存，不重复 fetch
+    const surfaceKey2 = formatSessionBrowserSurfaceKey('sess-fav', 'pane-0', 'tab-2');
+    manager.ensureUserSurface(surfaceKey2, 'sess-fav', bounds);
+    const wc2 = created[1].webContents;
+    wc2.url = 'https://docs.example.test/api';
+    wc2.session = { fetch: sessionFetch };
+    wc2.emit('page-favicon-updated', {}, ['https://docs.example.test/icon.svg']);
+    await vi.waitFor(() => {
+      expect(states.at(-1)?.paneKey).toBe(surfaceKey2);
+      expect(states.at(-1)?.faviconUrl).toBe(firstFavicon);
+    });
+    expect(sessionFetch).toHaveBeenCalledTimes(2);
+
+    // 6. listSurfaces 实时返回两个存活表面元数据
+    const listed = manager.listSurfaces();
+    expect(listed).toHaveLength(2);
+    expect(listed.find((item) => item.paneKey === surfaceKey2)?.faviconUrl).toBe(firstFavicon);
+
+    manager.disposeAll();
+  });
+
+  it('鼠标中键或新标签打开链接时优先在内置浏览器新建 Tab 而非唤起外部浏览器，受控态仍拒绝逃逸', async () => {
+    let controlled = false;
+    const openedInTab: Array<{ sourceSurfaceKey: BrowserSurfaceKey; url: string; activate: boolean }> = [];
+    const { manager, created, external } = createHarness({
+      allowCustomWebPrefs: true,
+      isSurfaceControlled: () => controlled,
+      onOpenLinkInTab: (ev) => openedInTab.push(ev),
+    });
+    const surfaceKey = formatSessionBrowserSurfaceKey('sess-mid', 'pane-0', 'tab-1');
+    manager.setActiveSession('sess-mid');
+    await manager.navigate(surfaceKey, 'https://github.com/verdor/app', bounds);
+    const wc = created[0].webContents;
+
+    // 1. 鼠标中键（background-tab）在内置浏览器后台新建 Tab，绝不调用 openExternal
+    expect(
+      wc.windowOpen?.({ url: 'https://github.com/verdor/app/issues/1', disposition: 'background-tab' }),
+    ).toEqual({ action: 'deny' });
+    expect(openedInTab).toEqual([
+      {
+        sourceSurfaceKey: surfaceKey,
+        url: 'https://github.com/verdor/app/issues/1',
+        activate: false,
+      },
+    ]);
+    expect(external).toEqual([]);
+
+    // 2. 前台新标签（foreground-tab）激活新建 Tab
+    expect(
+      wc.windowOpen?.({ url: 'https://github.com/verdor/app/pulls', disposition: 'foreground-tab' }),
+    ).toEqual({ action: 'deny' });
+    expect(openedInTab.at(-1)).toEqual({
+      sourceSurfaceKey: surfaceKey,
+      url: 'https://github.com/verdor/app/pulls',
+      activate: true,
+    });
+    expect(external).toEqual([]);
+
+    // 3. 智能体受控态禁止页面静默建新 Tab
+    controlled = true;
+    expect(
+      wc.windowOpen?.({ url: 'https://evil.example.test', disposition: 'background-tab' }),
+    ).toEqual({ action: 'deny' });
+    expect(openedInTab).toHaveLength(2);
+    expect(external).toEqual([]);
 
     manager.disposeAll();
   });

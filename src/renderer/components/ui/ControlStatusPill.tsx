@@ -29,6 +29,8 @@ export interface ControlStatusPillAction {
   readonly variant?: 'default' | 'primary';
   readonly disabled?: boolean;
   readonly dataSlot?: string;
+  /** 为 `true` 时渲染为 24×24 紧凑纯图标按钮，文案放入 `aria-label` 与 `title`。 */
+  readonly iconOnly?: boolean;
   readonly onClick?: () => void;
 }
 
@@ -41,6 +43,8 @@ export interface ControlStatusPillProps {
   readonly leadingIcon?: React.ReactNode;
   /** 右侧按钮组列表。 */
   readonly actions?: readonly ControlStatusPillAction[];
+  /** 为 `true` 时统一将右侧动作渲染为紧凑纯图标按钮，并展示纤细分隔线。 */
+  readonly iconOnlyActions?: boolean;
   /** 自定义容器 `data-slot` 标识，默认 `'control-status-pill'`。 */
   readonly dataSlot?: string;
   /** 是否在 `agent_controlled` 状态下显示呼吸脉冲（默认 `true`）。 */
@@ -50,19 +54,26 @@ export interface ControlStatusPillProps {
 }
 
 const pillActionButton =
-  'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-border/80 bg-background/85 px-2.5 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:cursor-not-allowed';
+  'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border/80 bg-background/85 px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:cursor-not-allowed';
 
 const pillPrimaryButton =
-  'inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-primary px-2.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:cursor-not-allowed';
+  'inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-primary px-2 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:cursor-not-allowed';
+
+const pillIconActionButton =
+  'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:cursor-not-allowed';
+
+const pillIconPrimaryButton =
+  'inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:cursor-not-allowed';
 
 /**
- * `[Renderer]` 零业务耦合的通用毛玻璃状态胶囊组件。
+ * `[Renderer]` 零业务耦合的通用毛玻璃状态控制条组件（遵守 `spec/0015` 8px/6px 同心圆角规范）。
  */
 export const ControlStatusPill: React.FC<ControlStatusPillProps> = ({
   tone,
   statusText,
   leadingIcon,
   actions = [],
+  iconOnlyActions = false,
   dataSlot = 'control-status-pill',
   pulseDot = true,
   className,
@@ -72,6 +83,7 @@ export const ControlStatusPill: React.FC<ControlStatusPillProps> = ({
   const isHuman = tone === 'paused_by_human';
   const isDevTools = tone === 'paused_by_devtools';
   const isAnnotating = tone === 'annotating';
+  const compactIconMode = iconOnlyActions || (actions.length > 0 && actions.every((a) => a.iconOnly));
 
   return (
     <div
@@ -80,7 +92,8 @@ export const ControlStatusPill: React.FC<ControlStatusPillProps> = ({
       data-slot={dataSlot}
       data-pill-tone={tone}
       className={cn(
-        'verdor-browser-dof-pill flex max-w-full items-center gap-2.5 rounded-full py-1.5 pr-2 pl-3.5 text-foreground backdrop-blur-md select-none',
+        'verdor-browser-dof-pill flex max-w-full items-center rounded-lg text-foreground backdrop-blur-md select-none',
+        compactIconMode ? 'gap-2 py-1 pr-1.5 pl-2.5' : 'gap-2.5 py-1.5 pr-2 pl-3',
         className,
       )}
     >
@@ -101,21 +114,38 @@ export const ControlStatusPill: React.FC<ControlStatusPillProps> = ({
       <span className="truncate text-[11.5px] font-medium text-foreground">{statusText}</span>
 
       {actions.length > 0 ? (
-        <div className="flex shrink-0 items-center gap-1.5">
-          {actions.map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              data-slot={action.dataSlot}
-              disabled={action.disabled}
-              onClick={action.onClick}
-              className={action.variant === 'primary' ? pillPrimaryButton : pillActionButton}
-            >
-              {action.icon ?? null}
-              <span>{action.label}</span>
-            </button>
-          ))}
-        </div>
+        <>
+          {compactIconMode ? (
+            <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border/80" />
+          ) : null}
+          <div className={cn('flex shrink-0 items-center', compactIconMode ? 'gap-1' : 'gap-1.5')}>
+            {actions.map((action) => {
+              const isIconOnly = Boolean(iconOnlyActions || action.iconOnly);
+              const buttonClass = isIconOnly
+                ? action.variant === 'primary'
+                  ? pillIconPrimaryButton
+                  : pillIconActionButton
+                : action.variant === 'primary'
+                  ? pillPrimaryButton
+                  : pillActionButton;
+              return (
+                <button
+                  key={action.id}
+                  type="button"
+                  data-slot={action.dataSlot}
+                  disabled={action.disabled}
+                  onClick={action.onClick}
+                  aria-label={isIconOnly ? action.label : undefined}
+                  title={isIconOnly ? action.label : undefined}
+                  className={buttonClass}
+                >
+                  {action.icon ?? null}
+                  {isIconOnly ? null : <span>{action.label}</span>}
+                </button>
+              );
+            })}
+          </div>
+        </>
       ) : null}
     </div>
   );

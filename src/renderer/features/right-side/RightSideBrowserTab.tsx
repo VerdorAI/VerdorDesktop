@@ -1,15 +1,17 @@
 /**
- * `[Renderer]` 右侧协作面板内置浏览器标签页，协同主进程原生 `WebContentsView` 与遮挡协调信号渲染网页视图。
+ * `[Renderer]` 右侧协作面板内置浏览器标签页，协同主进程原生 `WebContentsView`、
+ * Chrome 风格单行垂直标签轨、真实网站图标、Sidebar 同款 Hover 滑板、拖拽排序与链接拖入建页、
+ * 悬浮纯图标控制条与终端开放端口快捷入口渲染网页视图。
  *
  * @remarks
- * 对应设计见 `design/0013`、`design/0008` 与 `spec/0008`。
+ * 对应设计见 `design/0013`、`design/0061`、`spec/0007`、`spec/0008` 与 `spec/0015`。
  */
 
 import * as React from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Bot,
+  ArrowUpRight,
   ChevronsRight,
   ExternalLink,
   Globe,
@@ -17,32 +19,54 @@ import {
   MessageSquareQuote,
   Monitor,
   MousePointerClick,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   RotateCw,
   Send,
   ShieldAlert,
   Smartphone,
+  Terminal,
   Wrench,
   X,
 } from 'lucide-react';
-import type { BrowserTabControlAction } from '@shared/types/browser';
+import type { BrowserControlState, BrowserTabControlAction } from '@shared/types/browser';
+import {
+  buildBrowserTabLabelDragDescriptor,
+  shouldSuppressLabelDragClick,
+  startPendingLabelDrag,
+  useActiveLabelDrag,
+  useLabelDropZone,
+} from '@/components/label-drag';
+import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useDeferredMount, useSafeDeferredValue } from '@/lib/asyncRender';
+import { detectHostPlatform } from '@/lib/localFileActions';
 import { cn } from '@/lib/utils';
 import {
-  BROWSER_LOCAL_URL_PRESETS,
   formatBrowserIssuesForQuote,
   parseBrowserSurfaceKey,
   useBrowserStore,
   type BrowserTabRecord,
 } from '@/stores/browser.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { BrowserControlPill } from './browser/BrowserControlPill';
 import { BrowserDepthFrame, resolveBrowserDepthMode } from './browser/BrowserDepthFrame';
 import { validateBrowserInputUrl } from './browser/browserHelpers';
 import { getNativeBrowserBridge } from './browser/browserSurface';
+import {
+  computeVerticalInsertIndex,
+  extractDroppedBrowserUrl,
+  hasBrowserLinkDragTypes,
+  isNoopTabReorder,
+} from './browser/browserTabDnd';
+import {
+  selectRunningTerminalOpenPorts,
+  type TerminalOpenPortEntry,
+} from './browser/terminalOpenPorts';
 import { useBrowserOcclusion } from './browser/useBrowserOcclusion';
 import { SheetContentLoading } from './SheetContentLoading';
 import { useSheetExpandPhaseContext } from './sheetExpandPhase';
@@ -64,14 +88,102 @@ function formatCompactHost(rawUrl: string, waitingLabel: string): string {
   }
 }
 
+/** 拖拽排序或拖入外部链接时展示的零抖动插入位置指示线。 */
+const BrowserTabDropIndicator: React.FC<{
+  readonly kind: 'tab' | 'link';
+  readonly index: number;
+  readonly edge: 'top' | 'bottom';
+  readonly compact?: boolean;
+}> = ({ kind, index, edge, compact = false }) => (
+  <div
+    data-slot="right-browser-drop-indicator"
+    data-drop-kind={kind}
+    data-insert-index={index}
+    aria-hidden="true"
+    className={cn(
+      'pointer-events-none absolute z-[var(--z-local-float)] flex items-center',
+      compact ? 'right-0.5 left-0.5' : 'right-1 left-1',
+      edge === 'top' ? '-top-[2px]' : '-bottom-[2px]',
+    )}
+  >
+    <span className="size-1.5 shrink-0 rounded-full bg-primary" />
+    <span className="h-[2px] flex-1 rounded-xs bg-primary" />
+  </div>
+);
+
 /**
- * 右侧协作浏览器面板（`sheet-on-select` + 多标签折叠保活）。
+ * 单行标签与紧凑图标轨共用的网站图标渲染器：优先展示主进程抓取的真实 Favicon，
+ * 加载中显示旋转指示，缺失或解码失败时平滑降级为 `Globe`；若受 AI 托管则在右下角叠加语义圆点。
+ */
+const BrowserTabFavicon: React.FC<{
+  readonly faviconUrl?: string;
+  readonly isLoading: boolean;
+  readonly controlState?: BrowserControlState;
+  readonly size?: 'sm' | 'md';
+}> = ({ faviconUrl, isLoading, controlState, size = 'sm' }) => {
+  const [imgFailed, setImgFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setImgFailed(false);
+  }, [faviconUrl]);
+
+  const showImage = Boolean(faviconUrl) && !imgFailed;
+  const isControlled = Boolean(controlState && controlState !== 'idle');
+  const iconBoxClass = size === 'md' ? 'size-[18px]' : 'size-4';
+  const fallbackIconClass = size === 'md' ? 'size-4' : 'size-3.5';
+
+  return (
+    <span
+      data-slot="right-browser-tab-favicon"
+      className={cn('relative flex shrink-0 items-center justify-center text-muted-foreground', iconBoxClass)}
+    >
+      {isLoading ? (
+        <Loader2
+          className={cn(fallbackIconClass, 'animate-spin text-primary')}
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
+      ) : showImage ? (
+        <img
+          src={faviconUrl}
+          alt=""
+          aria-hidden="true"
+          data-slot="right-browser-tab-favicon-img"
+          onError={() => setImgFailed(true)}
+          className={cn(iconBoxClass, 'rounded-xs object-contain select-none')}
+        />
+      ) : (
+        <Globe className={fallbackIconClass} strokeWidth={1.75} aria-hidden="true" />
+      )}
+
+      {isControlled ? (
+        <span
+          aria-hidden="true"
+          data-slot="right-browser-tab-ai-dot"
+          className={cn(
+            'absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1 ring-card',
+            controlState === 'agent_controlled' && 'bg-primary animate-pulse',
+            controlState === 'agent_standby' && 'bg-muted-foreground',
+            controlState === 'paused_by_human' && 'bg-amber',
+            controlState === 'paused_by_devtools' && 'bg-destructive',
+          )}
+        />
+      ) : null}
+    </span>
+  );
+};
+
+/**
+ * 右侧协作浏览器面板（`sheet-on-select` + Chrome 风格单行垂直标签 + 可收起图标轨 + 实时终端开放端口）。
  *
  * @remarks
- * - 默认合上态（`sheetOpen: false`）在右侧栏展示已打开的浏览器标签页列表；
- * - 点击任意标签页或外部链接时向左展开全高 Sheet 显示网页视图，同时在右侧保留标签页列表便于无刷新快切；
- * - 折叠 Sheet、切换标签页或切换其他右侧模块时，原生 `WebContentsView` 与 Web `<iframe>` 均保持存活，
- *   再次展开时直接恢复页面实例与滚动定位，绝不重新刷新。
+ * - 默认合上态（`sheetOpen: false`）在右侧栏展示已打开网页单行标签列表与底部新增 `+` 按钮；
+ * - 展开浏览态（`showBrowserView`）左侧展示全高网页视口与底部居中悬浮纯图标控制条，
+ *   右侧为 260px 垂直标签栏（可一键收起为 50px 仅图标轨）；
+ * - 复用侧边栏同款 {@link useHoverPlate} GPU 滑动高亮底板，支持拖拽标签排序、拖拽链接定向插入新标签、
+ *   以及网页中键新建后台标签与标签中键快速关闭；
+ * - 智能体可直接读取当前会话全部已打开标签并按需控制，无需任何人工「交给智能体」按钮；
+ * - 当当前会话/工作区存在运行中且监听端口的终端任务时，在展开标签栏底部以全宽单行形式展示「终端开放端口」快捷入口。
  */
 export const RightSideBrowserTab: React.FC<{
   paneIdx: 0 | 1;
@@ -85,18 +197,42 @@ export const RightSideBrowserTab: React.FC<{
   const { t } = useAppTranslation(['rightSide', 'common']);
   const paneKey = paneIdx === 0 ? 'pane-0' : 'pane-1';
   const paneRecord = useBrowserStore((s) => s.byPane[paneKey]);
-  const detectedLocalUrls = useBrowserStore((s) => s.detectedLocalUrls);
   const annotatingSurfaceKey = useBrowserStore((s) => s.annotatingSurfaceKey);
   const pendingAnnotation = useBrowserStore((s) => s.pendingAnnotation);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const terminalTasks = useTerminalStore((s) => s.tasks);
+  const terminalSessionTasks = useTerminalStore((s) => s.sessionTasksBySessionId);
+  const terminalDetectedUrls = useTerminalStore((s) => s.detectedLocalUrls);
   const sheetOpen = useUiStore((s) => s.panes[paneIdx].sheetOpen);
   const isOverlaySheet = sheetOpen && !inlineDetail;
   const showBrowserView = isOverlaySheet || inlineDetail;
   const urlInputRef = React.useRef<HTMLInputElement>(null);
+  const tabListAsideRef = React.useRef<HTMLElement>(null);
+  const tabListItemsRef = React.useRef<HTMLDivElement>(null);
   const [annotationNote, setAnnotationNote] = React.useState('');
-  const [pendingHandoffSurfaceKey, setPendingHandoffSurfaceKey] = React.useState<
-    BrowserTabRecord['surfaceKey'] | null
-  >(null);
+  const [tabRailCompact, setTabRailCompact] = React.useState(false);
+  const [linkDropIndicator, setLinkDropIndicator] = React.useState<{
+    readonly kind: 'link';
+    readonly insertIndex: number;
+  } | null>(null);
+
+  const tabHoverPlate = useHoverPlate();
+  const portHoverPlate = useHoverPlate();
+  const activeLabelDrag = useActiveLabelDrag();
+  const browserTabDropZoneId = `browser-tab-list-${paneKey}`;
+  const activeBrowserDragTabId =
+    activeLabelDrag?.phase === 'dragging' &&
+    activeLabelDrag.source.chipPayload.browserTab?.paneKey === paneKey
+      ? activeLabelDrag.source.chipPayload.browserTab.tabId
+      : null;
+  const isLabelDraggingAcrossViewport = Boolean(
+    activeLabelDrag &&
+      activeLabelDrag.phase === 'dragging' &&
+      activeLabelDrag.hoveredZoneId !== browserTabDropZoneId,
+  );
+
+  const isCompactRail = showBrowserView && tabRailCompact;
 
   const activeTab: BrowserTabRecord | null = React.useMemo(() => {
     if (!paneRecord.activeTabId) return paneRecord.tabs[0] ?? null;
@@ -122,23 +258,94 @@ export const RightSideBrowserTab: React.FC<{
   const sessionScopedTabs = React.useMemo(
     () =>
       paneRecord.tabs.filter(
-        (t) => !activeSessionId || !t.ownerSessionId || t.ownerSessionId === activeSessionId,
+        (tab) => !activeSessionId || !tab.ownerSessionId || tab.ownerSessionId === activeSessionId,
       ),
     [paneRecord.tabs, activeSessionId],
   );
   const deferredSessionScopedTabs = useSafeDeferredValue(sessionScopedTabs);
-  const controlledTabs = React.useMemo(
-    () => deferredSessionScopedTabs.filter((t) => Boolean(t.controlState && t.controlState !== 'idle')),
-    [deferredSessionScopedTabs],
+
+  const terminalOpenPorts: readonly TerminalOpenPortEntry[] = React.useMemo(
+    () =>
+      selectRunningTerminalOpenPorts({
+        tasks: terminalTasks,
+        sessionTasksBySessionId: terminalSessionTasks,
+        detectedLocalUrls: terminalDetectedUrls,
+        sessionId: activeSessionId,
+        workspaceRoot,
+      }),
+    [terminalTasks, terminalSessionTasks, terminalDetectedUrls, activeSessionId, workspaceRoot],
   );
-  const manualTabs = React.useMemo(
-    () => deferredSessionScopedTabs.filter((t) => !t.controlState || t.controlState === 'idle'),
-    [deferredSessionScopedTabs],
+
+  const resolveInsertIndex = React.useCallback(
+    (clientY: number): number => {
+      const listRoot = tabListItemsRef.current;
+      if (!listRoot) return deferredSessionScopedTabs.length;
+      const nodes = listRoot.querySelectorAll<HTMLElement>('[data-slot="right-browser-tab-item"]');
+      const rects = Array.from(nodes).map((node) => {
+        const box = node.getBoundingClientRect();
+        return { top: box.top, height: box.height };
+      });
+      return computeVerticalInsertIndex(clientY, rects);
+    },
+    [deferredSessionScopedTabs.length],
   );
+
+  useLabelDropZone({
+    id: browserTabDropZoneId,
+    kind: 'browser-tab-list',
+    priority: 30,
+    elementRef: tabListAsideRef,
+    disabled: !visible,
+    accepts: (payload) => payload.browserTab?.paneKey === paneKey,
+    onDrop: (payload, point) => {
+      if (!payload.browserTab || payload.browserTab.paneKey !== paneKey) return false;
+      const insertIndex = resolveInsertIndex(point.y);
+      useBrowserStore.getState().reorderTab(paneKey, payload.browserTab.tabId, insertIndex);
+      return true;
+    },
+  });
+
+  const tabLabelDropIndicator = React.useMemo<{
+    readonly kind: 'tab';
+    readonly insertIndex: number;
+  } | null>(() => {
+    if (
+      !activeBrowserDragTabId ||
+      !activeLabelDrag ||
+      activeLabelDrag.phase !== 'dragging' ||
+      activeLabelDrag.hoveredZoneId !== browserTabDropZoneId
+    ) {
+      return null;
+    }
+    const insertIndex = resolveInsertIndex(activeLabelDrag.pointer.y);
+    const fromIndex = deferredSessionScopedTabs.findIndex(
+      (tab) => tab.id === activeBrowserDragTabId,
+    );
+    if (isNoopTabReorder(fromIndex, insertIndex)) {
+      return null;
+    }
+    return { kind: 'tab', insertIndex };
+  }, [
+    activeBrowserDragTabId,
+    activeLabelDrag,
+    browserTabDropZoneId,
+    deferredSessionScopedTabs,
+    resolveInsertIndex,
+  ]);
+
+  const dropIndicator = tabLabelDropIndicator ?? linkDropIndicator;
+
+  // 布局形态切换、标签集合变化或进入拖拽时及时收起滑板，避免停留在陈旧几何位置。
+  React.useEffect(() => {
+    tabHoverPlate.hide();
+  }, [isCompactRail, deferredSessionScopedTabs, activeBrowserDragTabId, tabHoverPlate.hide]);
+
+  React.useEffect(() => {
+    portHoverPlate.hide();
+  }, [isCompactRail, terminalOpenPorts.length, portHoverPlate.hide]);
 
   const bridge = getNativeBrowserBridge();
   const { contentReady: expandContentReady, isExpanding } = useSheetExpandPhaseContext();
-  // 首次挂载尚未缓存的新 Web 网页标签时先让出首帧绘制地址栏与标签切换高亮，再经 rAF 挂载 iframe；已挂载保活标签立即直出。
   const activeFrameKey = activeTab ? `${activeTab.surfaceKey}::${activeTab.reloadToken}` : '';
   const mountedFramesRef = React.useRef<Set<string>>(new Set());
   const isAlreadyMountedFrame = Boolean(activeFrameKey && mountedFramesRef.current.has(activeFrameKey));
@@ -149,11 +356,10 @@ export const RightSideBrowserTab: React.FC<{
   const { hostRef, isOccluded, viewport } = useBrowserOcclusion(paneIdx, bridge, {
     isSheetExpanding: isOverlaySheet && isExpanding,
     inlineDetail,
+    forceOccluded: isLabelDraggingAcrossViewport,
   });
 
-  // 记录已加载完成的 Web iframe 键（仅用于加载态微标，绝不作为卸载或重置依据）。
   const [loadedFrames, setLoadedFrames] = React.useState<Record<string, boolean>>({});
-  // 记录已创建并保活的 Web iframe 键：展开动画期间与懒加载未激活标签推迟首次挂载，已存在的 iframe 仅切 hidden 绝不卸载刷新。
   if (!bridge) {
     const liveKeys = new Set<string>();
     for (const tab of sessionScopedTabs) {
@@ -177,6 +383,7 @@ export const RightSideBrowserTab: React.FC<{
       useBrowserStore.getState().markTabActivated(paneKey, activeTab.id);
     }
   }, [bridge, visible, showBrowserView, contentReady, activeTab?.id, activeTab?.hydratedLazy, paneKey]);
+
   const showExpandingLoading =
     isOverlaySheet &&
     isExpanding &&
@@ -188,11 +395,17 @@ export const RightSideBrowserTab: React.FC<{
   const isLoading = bridge
     ? Boolean(navState?.isLoading)
     : Boolean(url) && !loadedFrames[activeFrameKey];
-
-  const quickUrls = React.useMemo(() => {
-    const merged = [...detectedLocalUrls, ...BROWSER_LOCAL_URL_PRESETS];
-    return [...new Set(merged)].slice(0, 6);
-  }, [detectedLocalUrls]);
+  const nativeViewportLive = Boolean(
+    bridge &&
+      visible &&
+      showBrowserView &&
+      !isOccluded &&
+      Boolean(url) &&
+      !navState?.lastError &&
+      !showExpandingLoading,
+  );
+  // Linux 下 Wayland/X11 不支持独立透明子窗口精确跟随（bugs/0170），原生浏览器活跃时停靠到视口正下方防 WebContentsView 遮挡。
+  const dockPillBelowViewport = Boolean(bridge && detectHostPlatform() === 'linux');
 
   function runNative(operation: () => Promise<void>) {
     void operation().catch((error: unknown) => {
@@ -244,9 +457,16 @@ export const RightSideBrowserTab: React.FC<{
     }
   }
 
-  function handleOpenQuickUrl(targetUrl: string) {
+  function handleOpenTerminalPort(targetUrl: string, background = false) {
     React.startTransition(() => {
-      useBrowserStore.getState().openUrlInRightBrowser(targetUrl, paneKey, { openSheet: true });
+      if (background) {
+        useBrowserStore.getState().insertTabAt(paneKey, targetUrl, undefined, {
+          activate: false,
+          openSheet: false,
+        });
+      } else {
+        useBrowserStore.getState().openUrlInRightBrowser(targetUrl, paneKey, { openSheet: true });
+      }
     });
   }
 
@@ -265,6 +485,78 @@ export const RightSideBrowserTab: React.FC<{
     useUiStore.getState().collapsePaneSheet(paneIdx);
   }
 
+  function handleTabPointerDown(
+    event: React.PointerEvent<HTMLElement>,
+    tab: BrowserTabRecord,
+    displayTitle: string,
+  ) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('[data-slot="right-browser-close-tab"]')) {
+      return;
+    }
+    startPendingLabelDrag(event, {
+      ...buildBrowserTabLabelDragDescriptor({
+        sourceId: `browser-tab:${paneIdx}:${tab.id}`,
+        paneKey,
+        tabId: tab.id,
+        url: tab.url,
+        title: displayTitle,
+        compactRail: isCompactRail,
+      }),
+      onActivate: () => {
+        tabHoverPlate.hide();
+      },
+    });
+  }
+
+  function handleTabListDragOver(event: React.DragEvent<HTMLElement>) {
+    const types = event.dataTransfer.types;
+    const hasFilesOnly =
+      Array.from(types).includes('Files') &&
+      !Array.from(types).includes('text/uri-list');
+    if (hasFilesOnly || !hasBrowserLinkDragTypes(types)) {
+      return;
+    }
+
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+
+    const insertIndex = resolveInsertIndex(event.clientY);
+    setLinkDropIndicator((prev) =>
+      prev?.kind === 'link' && prev.insertIndex === insertIndex
+        ? prev
+        : { kind: 'link', insertIndex },
+    );
+  }
+
+  function handleTabListDragLeave(event: React.DragEvent<HTMLElement>) {
+    if (
+      event.relatedTarget instanceof Node &&
+      event.currentTarget.contains(event.relatedTarget)
+    ) {
+      return;
+    }
+    setLinkDropIndicator(null);
+  }
+
+  function handleTabListDrop(event: React.DragEvent<HTMLElement>) {
+    const insertIndex = resolveInsertIndex(event.clientY);
+    setLinkDropIndicator(null);
+
+    const droppedUrl = extractDroppedBrowserUrl(event.dataTransfer);
+    if (!droppedUrl) return;
+    event.preventDefault();
+    const created = useBrowserStore.getState().insertTabAt(paneKey, droppedUrl, insertIndex, {
+      openSheet: true,
+      activate: true,
+    });
+    const ui = useUiStore.getState();
+    if (ui.panes[paneIdx].activeTab !== 'browser' || ui.panes[paneIdx].activePluginTabId) {
+      ui.openModuleInPane(paneIdx, 'browser');
+    }
+    ui.selectItemForSheet(paneIdx, created.id);
+  }
+
   function quoteErrors() {
     if (!url || !issueCount) return;
     const quote = formatBrowserIssuesForQuote(
@@ -276,26 +568,6 @@ export const RightSideBrowserTab: React.FC<{
     useUiStore.getState().pushToast(t('browser.quotedIssuesToast'), 'info');
   }
 
-  function requestTabControlAction(
-    surfaceKey: BrowserTabRecord['surfaceKey'],
-    action: BrowserTabControlAction,
-  ) {
-    if (action === 'handoff') {
-      if (!bridge?.setTabControlState) {
-        useUiStore.getState().pushToast(t('browser.handoffUnsupported'), 'warning');
-        return;
-      }
-      if (!activeSessionId) {
-        useUiStore.getState().pushToast(t('browser.handoffNeedsSession'), 'warning');
-        return;
-      }
-      setPendingHandoffSurfaceKey(surfaceKey);
-      return;
-    }
-    setPendingHandoffSurfaceKey(null);
-    handleTabControlAction(surfaceKey, action);
-  }
-
   function handleTabControlAction(
     surfaceKey: BrowserTabRecord['surfaceKey'],
     action: BrowserTabControlAction,
@@ -304,17 +576,10 @@ export const RightSideBrowserTab: React.FC<{
       useUiStore.getState().pushToast(t('browser.handoffUnsupported'), 'warning');
       return;
     }
-    if (action === 'handoff' && !activeSessionId) {
-      useUiStore.getState().pushToast(t('browser.handoffNeedsSession'), 'warning');
-      return;
-    }
     void bridge
       .setTabControlState(surfaceKey, action, activeSessionId ?? undefined)
       .then((event) => {
         useBrowserStore.getState().applyControlStateEvent(event);
-        if (action === 'handoff') {
-          useUiStore.getState().pushToast(t('browser.handoffSuccessToast'), 'info');
-        }
       })
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
@@ -373,7 +638,7 @@ export const RightSideBrowserTab: React.FC<{
       data-inline-detail={inlineDetail ? 'true' : 'false'}
       data-occluded={isOccluded ? 'true' : 'false'}
       className={cn(
-        visible ? 'flex min-h-0 flex-1 overflow-hidden' : 'hidden',
+        visible ? 'flex min-h-0 flex-1 overflow-hidden select-none' : 'hidden',
       )}
     >
       {/* 左侧全高网页视口：折叠态以 hidden 保持 DOM 与所有保活 iframe 挂载，绝不销毁刷新 */}
@@ -386,7 +651,7 @@ export const RightSideBrowserTab: React.FC<{
             : 'hidden',
         )}
       >
-        {/* 网页控制工具栏（40px） */}
+        {/* 网页控制工具栏（40px，移除机器人手动交接按钮并将收起网页按钮移至右侧标签栏） */}
         <form
           data-slot="right-browser-toolbar"
           onSubmit={(event) => {
@@ -442,7 +707,7 @@ export const RightSideBrowserTab: React.FC<{
             placeholder={t('browser.urlPlaceholder')}
             aria-label={t('browser.urlAria')}
             data-slot="right-browser-url-input"
-            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background/80 px-2.5 font-mono text-[11.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-ring focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background/80 px-2.5 font-mono text-[11.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-ring focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 select-text"
           />
 
           <button
@@ -488,40 +753,6 @@ export const RightSideBrowserTab: React.FC<{
 
               <button
                 type="button"
-                aria-label={
-                  activeTab?.controlState && activeTab.controlState !== 'idle'
-                    ? t('browser.reclaimControl')
-                    : t('browser.handoffTab')
-                }
-                title={
-                  activeTab?.controlState && activeTab.controlState !== 'idle'
-                    ? t('browser.reclaimControl')
-                    : t('browser.handoffTabWithLogin')
-                }
-                disabled={!url}
-                data-slot="right-browser-handoff-toggle"
-                onClick={() =>
-                  requestTabControlAction(
-                    activeSurfaceKey,
-                    activeTab?.controlState && activeTab.controlState !== 'idle'
-                      ? 'reclaim'
-                      : 'handoff',
-                  )
-                }
-                className={cn(
-                  toolbarIconButton,
-                  activeTab?.controlState === 'agent_standby'
-                    ? 'bg-muted text-foreground'
-                    : activeTab?.controlState &&
-                        activeTab.controlState !== 'idle' &&
-                        'bg-primary/15 text-primary',
-                )}
-              >
-                <Bot className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
                 aria-label={t('browser.openDevTools')}
                 title={t('browser.openDevTools')}
                 disabled={!url}
@@ -553,28 +784,15 @@ export const RightSideBrowserTab: React.FC<{
               title={t('browser.quoteErrorsTitle')}
               data-slot="right-browser-quote-errors"
               onClick={quoteErrors}
-              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-destructive/12 px-1.5 text-[11px] font-medium text-destructive tx-fast cursor-pointer hover:bg-destructive/20"
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-destructive/12 px-1.5 text-[11px] font-medium tabular-nums text-destructive tx-fast cursor-pointer hover:bg-destructive/20"
             >
               <MessageSquareQuote className="size-3" strokeWidth={1.75} aria-hidden="true" />
               <span>{issueCount}</span>
             </button>
           ) : null}
-
-          {isOverlaySheet ? (
-            <button
-              type="button"
-              aria-label={t('browser.collapseToTabsAria')}
-              title={t('browser.collapseToTabsTitle')}
-              data-slot="right-browser-collapse-sheet"
-              onClick={handleCollapseSheet}
-              className={toolbarIconButton}
-            >
-              <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          ) : null}
         </form>
 
-        {/* 网页视口宿主区（受控/标注态展示四层光学景深边框，底部为独立零遮挡状态胶囊槽） */}
+        {/* 网页视口宿主区（满高铺满 + 四层光学景深边框 + 底部居中悬浮纯图标控制条） */}
         <BrowserDepthFrame mode={depthMode}>
           <div
             ref={hostRef}
@@ -582,7 +800,7 @@ export const RightSideBrowserTab: React.FC<{
             data-preset={preset}
             className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg bg-muted/20"
           >
-            {/* 无 URL 时的空标签页快捷入口 */}
+            {/* 无 URL 时的空标签页提示（仅当终端存在真实运行端口时展示快捷入口，彻底移除静态假推荐） */}
             {!url ? (
               <div
                 data-slot="right-browser-empty"
@@ -597,18 +815,32 @@ export const RightSideBrowserTab: React.FC<{
                     {t('browser.emptyDesc')}
                   </div>
                 </div>
-                <div className="flex flex-wrap justify-center gap-1.5">
-                  {quickUrls.map((candidate) => (
-                    <button
-                      key={candidate}
-                      type="button"
-                      onClick={() => submitUrl(candidate)}
-                      className={recoveryButton}
-                    >
-                      {formatCompactHost(candidate, t('browser.waitingForUrl'))}
-                    </button>
-                  ))}
-                </div>
+                {terminalOpenPorts.length > 0 ? (
+                  <div className="flex w-full max-w-[260px] flex-col gap-1 pt-1">
+                    {terminalOpenPorts.map((entry) => (
+                      <button
+                        key={`empty-port-${entry.port}`}
+                        type="button"
+                        onClick={() => submitUrl(entry.url)}
+                        aria-label={t('browser.openTerminalPortAria', { port: entry.port })}
+                        className="group flex h-[30px] w-full items-center gap-2 rounded-md border border-border/70 bg-card/80 px-2.5 text-left tx-fast cursor-pointer hover:bg-accent"
+                      >
+                        <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+                        <span className="shrink-0 font-mono text-[11.5px] font-medium tabular-nums text-foreground">
+                          :{entry.port}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+                          {entry.label}
+                        </span>
+                        <ArrowUpRight
+                          className="size-3 shrink-0 text-muted-foreground/70 tx-fast group-hover:text-foreground"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
@@ -616,12 +848,12 @@ export const RightSideBrowserTab: React.FC<{
             {url && navState?.lastError ? (
               <div
                 data-slot="right-browser-error-card"
-                className="z-10 flex max-w-sm flex-col items-center gap-3 rounded-lg border border-border bg-card/95 p-5 text-center shadow-sm"
+                className="z-[var(--z-local-float)] flex max-w-sm flex-col items-center gap-3 rounded-lg border border-border bg-card/95 p-5 text-center shadow-sm"
               >
                 <ShieldAlert className="size-6 text-destructive" strokeWidth={1.6} aria-hidden="true" />
                 <div className="space-y-1">
                   <div className="text-[13px] font-medium text-foreground">{t('browser.loadFailedTitle')}</div>
-                  <div className="break-all font-mono text-[11px] text-muted-foreground">
+                  <div className="break-all font-mono text-[11px] text-muted-foreground select-text">
                     {navState.lastError}
                   </div>
                 </div>
@@ -643,7 +875,7 @@ export const RightSideBrowserTab: React.FC<{
               </div>
             ) : null}
 
-            {/* 遮挡态静帧快照垫底（双缓冲倒序收口：仅依赖 snapshotDataUrl，待原生视图恢复落屏后再释放，零空底闪帧） */}
+            {/* 遮挡态静帧快照垫底 */}
             {bridge && url && !navState?.lastError && Boolean(snapshotDataUrl) ? (
               <div
                 data-slot="right-browser-snapshot"
@@ -668,7 +900,7 @@ export const RightSideBrowserTab: React.FC<{
               </div>
             ) : null}
 
-            {/* 展开动画期轻量占位（原生层无静帧快照或纯 Web 运行时使用，避免首帧同步加载拖慢 Sheet 展开） */}
+            {/* 展开动画期轻量占位 */}
             {showExpandingLoading ? (
               <SheetContentLoading
                 variant="browser"
@@ -677,7 +909,7 @@ export const RightSideBrowserTab: React.FC<{
               />
             ) : null}
 
-            {/* 纯 Web 运行时多标签保活 iframe 池（按会话隔离且遵守 hydratedLazy 懒加载边界） */}
+            {/* 纯 Web 运行时多标签保活 iframe 池 */}
             {!bridge
               ? sessionScopedTabs.map((tab) => {
                   if (!tab.url) return null;
@@ -732,7 +964,34 @@ export const RightSideBrowserTab: React.FC<{
                 })
               : null}
           </div>
+
+          {/* 视口底部居中悬浮纯图标人机共驾控制条（macOS/Windows 走透明子窗口浮于原生层之上；Web/快照走视口内 absolute 浮层） */}
+          {!dockPillBelowViewport ? (
+            <BrowserControlPill
+              mode={depthMode}
+              devtoolsOpened={Boolean(activeTab?.devtoolsOpened)}
+              handedOffFromUser={Boolean(activeTab?.handedOffFromUser)}
+              hostRef={hostRef}
+              useNativePortal={nativeViewportLive}
+              ownerId={`browser-pill-${paneKey}`}
+              onAction={(action) => handleTabControlAction(activeSurfaceKey, action)}
+              onCancelAnnotation={handleToggleAnnotation}
+            />
+          ) : null}
         </BrowserDepthFrame>
+
+        {/* Linux 原生浏览器降级停靠槽：紧贴视口底部外沿零遮挡、随主窗原子移动且绝不产生游离独立窗口 */}
+        {dockPillBelowViewport ? (
+          <BrowserControlPill
+            mode={depthMode}
+            devtoolsOpened={Boolean(activeTab?.devtoolsOpened)}
+            handedOffFromUser={Boolean(activeTab?.handedOffFromUser)}
+            dockedBelowViewport
+            ownerId={`browser-pill-${paneKey}`}
+            onAction={(action) => handleTabControlAction(activeSurfaceKey, action)}
+            onCancelAnnotation={handleToggleAnnotation}
+          />
+        ) : null}
 
         {/* 圈选元素后的零遮挡快捷批注确认条 */}
         {activePendingAnnotation ? (
@@ -777,150 +1036,332 @@ export const RightSideBrowserTab: React.FC<{
             </button>
           </form>
         ) : null}
-
-        {/* 移交手工标签页前的登录态确认提示条（事前确认，零原生视图遮挡） */}
-        {pendingHandoffSurfaceKey ? (
-          <div
-            role="alertdialog"
-            aria-label={t('browser.handoffConfirmAria')}
-            data-slot="right-browser-handoff-confirm"
-            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-amber/35 bg-amber-soft px-3 py-2 text-[11.5px] text-foreground"
-          >
-            <span className="min-w-0 flex-1 leading-snug">
-              {t('browser.handoffConfirmBody')}
-            </span>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                data-slot="right-browser-handoff-confirm-cancel"
-                onClick={() => setPendingHandoffSurfaceKey(null)}
-                className={recoveryButton}
-              >
-                {t('common:actions.cancel')}
-              </button>
-              <button
-                type="button"
-                data-slot="right-browser-handoff-confirm-ok"
-                onClick={() => {
-                  const target = pendingHandoffSurfaceKey;
-                  setPendingHandoffSurfaceKey(null);
-                  handleTabControlAction(target, 'handoff');
-                }}
-                className="inline-flex h-6 items-center rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
-              >
-                {t('browser.confirmHandoff')}
-              </button>
-            </div>
-          </div>
-        ) : null}
-
-        {/* 底部零遮挡人机共驾状态胶囊 */}
-        <BrowserControlPill
-          mode={depthMode}
-          devtoolsOpened={Boolean(activeTab?.devtoolsOpened)}
-          handedOffFromUser={Boolean(activeTab?.handedOffFromUser)}
-          onAction={(action) => handleTabControlAction(activeSurfaceKey, action)}
-          onCancelAnnotation={handleToggleAnnotation}
-        />
       </section>
 
-      {/* 右侧锚定列：浏览器标签页列表（窄态占满全宽；展开或宽屏内嵌态缩为右侧 260px 列表便于秒切） */}
+      {/* 右侧锚定列：Chrome 风格单行垂直标签轨（可像文件系统般收起为 50px 仅图标轨，支持物理 Label 拖拽排序与拖入对话区引用，以及外链拖入建页） */}
       <aside
+        ref={tabListAsideRef}
         data-slot="right-browser-list"
+        data-compact-rail={isCompactRail ? 'true' : 'false'}
+        data-link-drop-active={dropIndicator?.kind === 'link' ? 'true' : 'false'}
         aria-label={t('browser.tabListAria')}
+        onDragOver={handleTabListDragOver}
+        onDragLeave={handleTabListDragLeave}
+        onDrop={handleTabListDrop}
         className={cn(
-          'flex min-h-0 flex-col overflow-hidden bg-card/50',
-          showBrowserView ? 'w-[260px] shrink-0 border-l border-border' : 'min-w-0 flex-1',
+          'flex min-h-0 flex-col overflow-hidden bg-card/50 transition-[width] duration-150 ease-out',
+          dropIndicator?.kind === 'link' && 'bg-primary/5 ring-1 ring-inset ring-primary/35',
+          showBrowserView
+            ? isCompactRail
+              ? 'w-[50px] shrink-0 border-l border-border'
+              : 'w-[260px] shrink-0 border-l border-border'
+            : 'min-w-0 flex-1',
         )}
       >
-        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/80 px-3">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <Globe className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate text-[12px] font-medium text-foreground">
-              {t('browser.openPagesHeading')}
-            </span>
-            {sessionScopedTabs.length > 0 ? (
-              <span className="rounded-full bg-muted px-1.5 py-0.2 text-[10px] font-medium text-muted-foreground">
-                {sessionScopedTabs.length}
-              </span>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            data-slot="right-browser-new-tab"
-            onClick={handleCreateBlankTab}
-            aria-label={t('browser.newTabBtn')}
-            title={t('browser.newTabBtn')}
-            className="inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-background/70 px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
-          >
-            <Plus className="size-3" strokeWidth={1.9} aria-hidden="true" />
-            <span>{t('common:actions.create')}</span>
-          </button>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
-          {sessionScopedTabs.length === 0 ? (
-            <div
-              data-slot="right-browser-list-empty"
-              className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border/80 bg-background/40 px-4 py-6 text-center"
-            >
-              <div className="flex size-9 items-center justify-center rounded-md bg-accent/60 text-muted-foreground">
-                <Globe className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              </div>
-              <div className="space-y-1">
-                <div className="text-[12.5px] font-medium text-foreground">
-                  {t('browser.noOpenPagesTitle')}
-                </div>
-                <div className="text-[11px] leading-relaxed text-muted-foreground">
-                  {t('browser.noOpenPagesDesc')}
-                </div>
-              </div>
+        {isCompactRail ? (
+          <>
+            {/* 紧凑 50px 图标轨顶栏：居中展开按钮 */}
+            <div className="flex h-10 shrink-0 items-center justify-center border-b border-border/80">
               <button
                 type="button"
-                onClick={handleCreateBlankTab}
-                className={recoveryButton}
+                data-slot="right-browser-rail-toggle"
+                aria-label={t('browser.expandTabRail')}
+                title={t('browser.expandTabRail')}
+                onClick={() => setTabRailCompact(false)}
+                className={toolbarIconButton}
               >
-                {t('browser.newTabBtn')}
+                <PanelRightOpen className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               </button>
             </div>
-          ) : (
-            <div className="space-y-3">
-              {[
-                { key: 'controlled', heading: t('browser.groupControlled'), items: controlledTabs },
-                {
-                  key: 'manual',
-                  heading: controlledTabs.length > 0 ? t('browser.groupManual') : '',
-                  items: manualTabs,
-                },
-              ]
-                .filter((group) => group.items.length > 0)
-                .map((group) => (
-                  <div key={group.key} className="space-y-1">
-                    {group.heading ? (
-                      <div className="px-1 text-[10.5px] font-medium text-muted-foreground">
-                        {group.heading}
-                      </div>
-                    ) : null}
-                    <div className="space-y-1" role="list">
-                      {group.items.map((tab) => {
-                        const isSelected = tab.id === activeTab?.id;
-                        const tabIssues =
-                          (tab.navState?.recentConsoleErrors.length ?? 0) +
-                          Number(Boolean(tab.navState?.lastError));
-                        const tabLoading = Boolean(tab.navState?.isLoading);
-                        const displayTitle = tab.navState?.title || tab.title || t('browser.newTab');
-                        const displaySub = formatCompactHost(tab.url, t('browser.waitingForUrl'));
-                        const tabControlled = Boolean(tab.controlState && tab.controlState !== 'idle');
 
-                        return (
+            {/* 紧凑 50px 图标轨主区：Sidebar 同款滑板 + 34×34 rounded-lg 图标瓷砖 + 下方 + 按钮 */}
+            <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
+              <div
+                ref={tabHoverPlate.containerRef}
+                onMouseLeave={tabHoverPlate.hide}
+                className="relative flex flex-col items-center gap-1.5"
+              >
+                <div
+                  ref={tabHoverPlate.plateRef}
+                  data-slot="right-browser-tab-hover-plate"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 left-0 rounded-lg bg-accent/70 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
+                />
+
+                <div
+                  ref={tabListItemsRef}
+                  className="relative flex flex-col items-center gap-1.5"
+                  role="list"
+                >
+                  {deferredSessionScopedTabs.map((tab, idx) => {
+                    const isSelected = tab.id === activeTab?.id;
+                    const tabLoading = Boolean(tab.navState?.isLoading);
+                    const displayTitle = tab.navState?.title || tab.title || t('browser.newTab');
+                    const displaySub = formatCompactHost(tab.url, t('browser.waitingForUrl'));
+                    const tooltip = tab.url ? `${displayTitle}\n${displaySub}` : displayTitle;
+                    const faviconSrc = tab.navState?.faviconUrl ?? tab.faviconUrl;
+                    const showTopDrop = dropIndicator?.insertIndex === idx;
+                    const showBottomDrop =
+                      idx === deferredSessionScopedTabs.length - 1 &&
+                      dropIndicator?.insertIndex === deferredSessionScopedTabs.length;
+
+                    return (
+                      <div key={tab.id} className="relative">
+                        {showTopDrop && dropIndicator ? (
+                          <BrowserTabDropIndicator
+                            kind={dropIndicator.kind}
+                            index={dropIndicator.insertIndex}
+                            edge="top"
+                            compact
+                          />
+                        ) : null}
+                        <button
+                          type="button"
+                          role="listitem"
+                          data-slot="right-browser-tab-item"
+                          data-tab-id={tab.id}
+                          data-control-state={tab.controlState ?? 'idle'}
+                          data-active={isSelected && showBrowserView ? 'true' : 'false'}
+                          data-label-draggable="true"
+                          data-label-dragging-source={activeBrowserDragTabId === tab.id ? 'true' : undefined}
+                          aria-label={displayTitle}
+                          title={tooltip}
+                          onPointerDown={(event) => handleTabPointerDown(event, tab, displayTitle)}
+                          onClick={(event) => {
+                            if (shouldSuppressLabelDragClick()) {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              return;
+                            }
+                            handleSelectTab(tab.id);
+                          }}
+                          onMouseDown={(event) => {
+                            if (event.button === 1) event.preventDefault();
+                          }}
+                          onAuxClick={(event) => {
+                            if (event.button === 1) {
+                              event.preventDefault();
+                              handleCloseTab(event, tab.id);
+                            }
+                          }}
+                          onMouseEnter={(event) => {
+                            if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
+                          }}
+                          onFocus={(event) => {
+                            if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
+                          }}
+                          className={cn(
+                            'relative z-[1] flex size-[34px] shrink-0 items-center justify-center rounded-lg tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                            isSelected
+                              ? 'bg-accent text-foreground'
+                              : 'text-muted-foreground hover:text-foreground',
+                            activeBrowserDragTabId === tab.id && 'opacity-45',
+                          )}
+                        >
+                          <BrowserTabFavicon
+                            faviconUrl={faviconSrc}
+                            isLoading={tabLoading}
+                            controlState={tab.controlState}
+                            size="md"
+                          />
+                        </button>
+                        {showBottomDrop && dropIndicator ? (
+                          <BrowserTabDropIndicator
+                            kind={dropIndicator.kind}
+                            index={dropIndicator.insertIndex}
+                            edge="bottom"
+                            compact
+                          />
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  data-slot="right-browser-new-tab"
+                  aria-label={t('browser.newTabBtn')}
+                  title={t('browser.newTabBtn')}
+                  onClick={handleCreateBlankTab}
+                  onMouseEnter={(event) => {
+                    if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
+                  }}
+                  onFocus={(event) => {
+                    if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
+                  }}
+                  className="relative z-[1] flex size-[34px] shrink-0 items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {/* 紧凑 50px 图标轨底栏：收起网页回到标签列表（>>） */}
+            {isOverlaySheet ? (
+              <div className="flex h-9 shrink-0 items-center justify-center border-t border-border/70">
+                <button
+                  type="button"
+                  data-slot="right-browser-collapse-sheet"
+                  aria-label={t('browser.collapseToTabsAria')}
+                  title={t('browser.collapseToTabsTitle')}
+                  onClick={handleCollapseSheet}
+                  className={toolbarIconButton}
+                >
+                  <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {/* 展开态右侧标签栏顶栏：左侧图标+标题+计数，右侧放置收起标签栏与 >> 收起网页按钮 */}
+            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/80 px-3">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Globe className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                <span className="truncate text-[12px] font-medium text-foreground">
+                  {t('browser.openPagesHeading')}
+                </span>
+                {sessionScopedTabs.length > 0 ? (
+                  <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
+                    {sessionScopedTabs.length}
+                  </span>
+                ) : null}
+              </div>
+              {showBrowserView ? (
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    data-slot="right-browser-rail-toggle"
+                    aria-label={t('browser.collapseTabRail')}
+                    title={t('browser.collapseTabRail')}
+                    onClick={() => setTabRailCompact(true)}
+                    className={toolbarIconButton}
+                  >
+                    <PanelRightClose className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                  {isOverlaySheet ? (
+                    <button
+                      type="button"
+                      data-slot="right-browser-collapse-sheet"
+                      aria-label={t('browser.collapseToTabsAria')}
+                      title={t('browser.collapseToTabsTitle')}
+                      onClick={handleCollapseSheet}
+                      className={toolbarIconButton}
+                    >
+                      <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
+            {/* 单行 Chrome 风格垂直标签列表（Sidebar 同款 Hover 滑板 + 拖拽排序/链接拖入指示线）+ 下方全宽 + 按钮 */}
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
+              {sessionScopedTabs.length === 0 ? (
+                <div
+                  data-slot="right-browser-list-empty"
+                  className={cn(
+                    'flex flex-col items-center gap-3 rounded-lg border border-dashed px-4 py-6 text-center tx-fast',
+                    dropIndicator?.kind === 'link'
+                      ? 'border-primary/60 bg-primary/8'
+                      : 'border-border/80 bg-background/40',
+                  )}
+                >
+                  <div className="flex size-9 items-center justify-center rounded-md bg-accent/60 text-muted-foreground">
+                    <Globe className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-[12.5px] font-medium text-foreground">
+                      {t('browser.noOpenPagesTitle')}
+                    </div>
+                    <div className="text-[11px] leading-relaxed text-muted-foreground">
+                      {t('browser.noOpenPagesDesc')}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-slot="right-browser-new-tab"
+                    onClick={handleCreateBlankTab}
+                    aria-label={t('browser.newTabBtn')}
+                    title={t('browser.newTabBtn')}
+                    className="flex h-[34px] w-full items-center justify-center gap-1.5 rounded-md bg-accent/70 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Plus className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
+                    <span>{t('browser.newTabBtn')}</span>
+                  </button>
+                </div>
+              ) : (
+                <div
+                  ref={tabHoverPlate.containerRef}
+                  onMouseLeave={tabHoverPlate.hide}
+                  className="relative flex flex-col"
+                >
+                  <div
+                    ref={tabHoverPlate.plateRef}
+                    data-slot="right-browser-tab-hover-plate"
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0 left-0 rounded-md bg-accent/70 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
+                  />
+
+                  <div ref={tabListItemsRef} className="space-y-0.5" role="list">
+                    {deferredSessionScopedTabs.map((tab, idx) => {
+                      const isSelected = tab.id === activeTab?.id;
+                      const tabIssues =
+                        (tab.navState?.recentConsoleErrors.length ?? 0) +
+                        Number(Boolean(tab.navState?.lastError));
+                      const tabLoading = Boolean(tab.navState?.isLoading);
+                      const displayTitle = tab.navState?.title || tab.title || t('browser.newTab');
+                      const displaySub = formatCompactHost(tab.url, t('browser.waitingForUrl'));
+                      const tooltip = tab.url ? `${displayTitle}\n${displaySub}` : displayTitle;
+                      const faviconSrc = tab.navState?.faviconUrl ?? tab.faviconUrl;
+                      const showTopDrop = dropIndicator?.insertIndex === idx;
+                      const showBottomDrop =
+                        idx === deferredSessionScopedTabs.length - 1 &&
+                        dropIndicator?.insertIndex === deferredSessionScopedTabs.length;
+
+                      return (
+                        <div key={tab.id} className="relative">
+                          {showTopDrop && dropIndicator ? (
+                            <BrowserTabDropIndicator
+                              kind={dropIndicator.kind}
+                              index={dropIndicator.insertIndex}
+                              edge="top"
+                            />
+                          ) : null}
                           <div
-                            key={tab.id}
                             role="listitem"
                             data-slot="right-browser-tab-item"
                             data-tab-id={tab.id}
                             data-control-state={tab.controlState ?? 'idle'}
                             data-active={isSelected && showBrowserView ? 'true' : 'false'}
-                            onClick={() => handleSelectTab(tab.id)}
+                            data-label-draggable="true"
+                            data-label-dragging-source={activeBrowserDragTabId === tab.id ? 'true' : undefined}
+                            title={tooltip}
+                            onPointerDown={(event) => handleTabPointerDown(event, tab, displayTitle)}
+                            onClick={(event) => {
+                              if (shouldSuppressLabelDragClick()) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                return;
+                              }
+                              handleSelectTab(tab.id);
+                            }}
+                            onMouseDown={(event) => {
+                              if (event.button === 1) event.preventDefault();
+                            }}
+                            onAuxClick={(event) => {
+                              if (event.button === 1) {
+                                event.preventDefault();
+                                handleCloseTab(event, tab.id);
+                              }
+                            }}
+                            onMouseEnter={(event) => {
+                              if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
+                            }}
+                            onFocus={(event) => {
+                              if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
+                            }}
                             onKeyDown={(event) => {
                               if (event.key === 'Enter' || event.key === ' ') {
                                 event.preventDefault();
@@ -929,65 +1370,34 @@ export const RightSideBrowserTab: React.FC<{
                             }}
                             tabIndex={0}
                             className={cn(
-                              'group flex items-start gap-2 rounded-md border px-2.5 py-2 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                              'group relative z-[1] flex h-[34px] items-center gap-2 rounded-md px-2 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                               isSelected && showBrowserView
-                                ? 'border-primary/40 bg-primary/8 text-foreground'
+                                ? 'bg-accent text-foreground font-medium'
                                 : isSelected
-                                  ? 'border-border bg-accent/50 text-foreground hover:bg-accent/70'
-                                  : 'border-transparent bg-background/50 text-foreground hover:border-border/70 hover:bg-accent/45',
+                                  ? 'bg-accent/65 text-foreground'
+                                  : 'text-foreground/90 hover:text-foreground',
+                              activeBrowserDragTabId === tab.id && 'opacity-45',
                             )}
                           >
-                            <div className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">
-                              {tabLoading ? (
-                                <Loader2 className="size-3.5 animate-spin text-primary" strokeWidth={1.8} aria-hidden="true" />
-                              ) : tabControlled ? (
-                                <span
-                                  aria-hidden="true"
-                                  className={cn(
-                                    'size-2 rounded-full',
-                                    tab.controlState === 'agent_controlled' && 'bg-primary animate-pulse',
-                                    tab.controlState === 'agent_standby' && 'bg-muted-foreground',
-                                    tab.controlState === 'paused_by_human' && 'bg-amber',
-                                    tab.controlState === 'paused_by_devtools' && 'bg-destructive',
-                                  )}
-                                />
-                              ) : (
-                                <Globe className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                              )}
-                            </div>
+                            <BrowserTabFavicon
+                              faviconUrl={faviconSrc}
+                              isLoading={tabLoading}
+                              controlState={tab.controlState}
+                              size="sm"
+                            />
 
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="truncate text-[12px] font-medium leading-tight">
-                                  {displayTitle}
-                                </span>
-                                {tabIssues > 0 ? (
-                                  <span
-                                    title={t('browser.tabIssuesTitle', { count: tabIssues })}
-                                    className="shrink-0 rounded-full bg-destructive/15 px-1.5 text-[10px] font-medium text-destructive"
-                                  >
-                                    {tabIssues}
-                                  </span>
-                                ) : null}
-                              </div>
-                              <div className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">
-                                {displaySub}
-                              </div>
-                              {bridge && tab.url && !tabControlled ? (
-                                <button
-                                  type="button"
-                                  data-slot="right-browser-tab-handoff"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    requestTabControlAction(tab.surfaceKey, 'handoff');
-                                  }}
-                                  className="mt-1 inline-flex items-center gap-1 rounded border border-border/80 bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tx-fast cursor-pointer hover:border-primary/40 hover:text-primary"
-                                >
-                                  <Bot className="size-2.5" strokeWidth={1.8} aria-hidden="true" />
-                                  <span>{t('browser.handOffShort')}</span>
-                                </button>
-                              ) : null}
-                            </div>
+                            <span className="min-w-0 flex-1 truncate text-[12.5px] leading-none">
+                              {displayTitle}
+                            </span>
+
+                            {tabIssues > 0 ? (
+                              <span
+                                title={t('browser.tabIssuesTitle', { count: tabIssues })}
+                                className="shrink-0 rounded-sm bg-destructive/15 px-1 py-0.5 text-[10px] font-medium leading-none tabular-nums text-destructive"
+                              >
+                                {tabIssues}
+                              </span>
+                            ) : null}
 
                             <button
                               type="button"
@@ -995,38 +1405,131 @@ export const RightSideBrowserTab: React.FC<{
                               title={t('browser.closeTabTitle')}
                               data-slot="right-browser-close-tab"
                               onClick={(event) => handleCloseTab(event, tab.id)}
-                              className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-65 tx-fast cursor-pointer hover:bg-accent hover:text-foreground group-hover:opacity-100"
+                              className={cn(
+                                'flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/70 hover:text-foreground focus-visible:opacity-100',
+                                isSelected
+                                  ? 'opacity-75 group-hover:opacity-100'
+                                  : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+                              )}
                             >
                               <X className="size-3" strokeWidth={1.8} aria-hidden="true" />
                             </button>
                           </div>
-                        );
-                      })}
-                    </div>
+                          {showBottomDrop && dropIndicator ? (
+                            <BrowserTabDropIndicator
+                              kind={dropIndicator.kind}
+                              index={dropIndicator.insertIndex}
+                              edge="bottom"
+                            />
+                          ) : null}
+                        </div>
+                      );
+                    })}
                   </div>
-                ))}
-            </div>
-          )}
 
-          {/* 快捷开发服务入口 */}
-          <div className="mt-4 space-y-1.5 border-t border-border/60 pt-3">
-            <div className="px-1 text-[10.5px] font-medium text-muted-foreground">
-              {t('browser.commonLocalPreviews')}
+                  {/* Chrome 风格：全宽 + 按钮紧贴最后一个标签正下方（与标签共用滑板，滚动溢出时吸底） */}
+                  <div className="sticky bottom-0 mt-1 pt-0.5">
+                    <button
+                      type="button"
+                      data-slot="right-browser-new-tab"
+                      aria-label={t('browser.newTabBtn')}
+                      title={t('browser.newTabBtn')}
+                      onClick={handleCreateBlankTab}
+                      onMouseEnter={(event) => {
+                        if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
+                      }}
+                      onFocus={(event) => {
+                        if (!activeBrowserDragTabId) tabHoverPlate.moveTo(event.currentTarget);
+                      }}
+                      className="relative z-[1] flex h-[34px] w-full items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {quickUrls.map((candidate) => (
-                <button
-                  key={candidate}
-                  type="button"
-                  onClick={() => handleOpenQuickUrl(candidate)}
-                  className={recoveryButton}
+
+            {/* 底部实时「终端开放端口」区：仅识别到运行中终端端口时显示，全宽无边框单行 + Sidebar 同款滑板 + 支持拖拽与中键开页 */}
+            {terminalOpenPorts.length > 0 ? (
+              <section
+                data-slot="right-browser-terminal-ports"
+                aria-label={t('browser.terminalOpenPorts')}
+                className="shrink-0 border-t border-border/70 px-2 py-2"
+              >
+                <div className="mb-1 flex items-center justify-between px-1.5">
+                  <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-muted-foreground">
+                    <Terminal className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{t('browser.terminalOpenPorts')}</span>
+                  </span>
+                  <span className="text-[10px] font-medium tabular-nums text-muted-foreground">
+                    {terminalOpenPorts.length}
+                  </span>
+                </div>
+                <div
+                  ref={portHoverPlate.containerRef}
+                  onMouseLeave={portHoverPlate.hide}
+                  className="relative space-y-0.5"
+                  role="list"
                 >
-                  {formatCompactHost(candidate, t('browser.waitingForUrl'))}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
+                  <div
+                    ref={portHoverPlate.plateRef}
+                    data-slot="right-browser-port-hover-plate"
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0 left-0 rounded-md bg-accent/70 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
+                  />
+                  {terminalOpenPorts.map((entry) => (
+                    <button
+                      key={entry.port}
+                      type="button"
+                      role="listitem"
+                      draggable
+                      data-slot="right-browser-terminal-port-item"
+                      data-port={entry.port}
+                      aria-label={t('browser.openTerminalPortAria', { port: entry.port })}
+                      title={`${entry.url} · ${entry.label}`}
+                      onClick={() => handleOpenTerminalPort(entry.url)}
+                      onMouseDown={(event) => {
+                        if (event.button === 1) event.preventDefault();
+                      }}
+                      onAuxClick={(event) => {
+                        if (event.button === 1) {
+                          event.preventDefault();
+                          handleOpenTerminalPort(entry.url, true);
+                        }
+                      }}
+                      onMouseEnter={(event) => portHoverPlate.moveTo(event.currentTarget)}
+                      onFocus={(event) => portHoverPlate.moveTo(event.currentTarget)}
+                      onDragStart={(event) => {
+                        event.dataTransfer.effectAllowed = 'copy';
+                        event.dataTransfer.setData('text/uri-list', entry.url);
+                        event.dataTransfer.setData('text/plain', entry.url);
+                        portHoverPlate.hide();
+                      }}
+                      className="group relative z-[1] flex h-[30px] w-full items-center gap-2 rounded-md px-2 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="size-1.5 shrink-0 rounded-full bg-primary"
+                      />
+                      <span className="shrink-0 font-mono text-[11.5px] font-medium tabular-nums text-foreground">
+                        :{entry.port}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+                        {entry.label}
+                      </span>
+                      <ArrowUpRight
+                        className="size-3 shrink-0 text-muted-foreground/70 tx-fast group-hover:text-foreground"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+          </>
+        )}
       </aside>
     </div>
   );

@@ -12,6 +12,8 @@ import type {
   BrowserNavigationState,
   BrowserOccludedOptions,
   BrowserOccludedResult,
+  BrowserOpenLinkInTabEvent,
+  BrowserSessionTabSummary,
   BrowserSurfaceKey,
   BrowserTabControlAction,
   BrowserTabMaterializeEvent,
@@ -81,6 +83,21 @@ export interface DesktopBrowserBridge {
    */
   hideOverlayPortal?(): Promise<void>;
 
+  /**
+   * 同步内置浏览器悬浮控制条专用透明子窗口（`verdor-browser-pill-portal`）边界并以非激活态展示。
+   */
+  syncBrowserPillPortal?(bounds: OverlayPortalBounds): Promise<OverlayPortalSyncResult>;
+
+  /**
+   * 隐藏内置浏览器悬浮控制条专用透明子窗口。
+   */
+  hideBrowserPillPortal?(): Promise<void>;
+
+  /**
+   * 将指定会话当前已打开的全部浏览器标签页摘要同步至主进程，供智能体自动列举并按需控制。
+   */
+  syncSessionTabs?(sessionId: string, tabs: readonly BrowserSessionTabSummary[]): Promise<void>;
+
   /** 销毁指定分栏或标签页的 `WebContentsView` 实例并释放 Chromium 渲染资源。 */
   disposeView(paneKey: BrowserSurfaceKey): Promise<void>;
 
@@ -133,4 +150,7 @@ export interface DesktopBrowserBridge {
 
   /** 订阅用户在内置浏览器页完成圈选并采集的元素标注事件。 */
   onElementAnnotated?(cb: (annotation: BrowserElementAnnotation) => void): () => void;
+
+  /** 订阅内嵌原生浏览器内鼠标中键或新标签页打开链接的事件，返回幂等注销函数。 */
+  onOpenLinkInTab?(cb: (event: BrowserOpenLinkInTabEvent) => void): () => void;
 }

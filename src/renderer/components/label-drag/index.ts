@@ -8,6 +8,7 @@ export { LabelDragOverlay } from './LabelDragOverlay';
 export {
   OVERLAY_SHEET_BOTTOM_ESCAPE_MARGIN_PX,
   OVERLAY_SHEET_LEFT_ESCAPE_MARGIN_PX,
+  buildBrowserTabLabelDragDescriptor,
   buildFileLabelDragDescriptor,
   getDragFileBasename,
   isDraggableImageFilePath,
@@ -15,6 +16,8 @@ export {
   lookupCachedMarkdownContentForDrop,
   prefetchMarkdownTitleForDrag,
   shouldAutoCollapseOverlaySheetOnDrag,
+  type BrowserTabLabelDragDescriptor,
+  type BuildBrowserTabLabelDragParams,
   type BuildFileLabelDragParams,
   type FileLabelDragDescriptor,
 } from './fileDragAdapter';

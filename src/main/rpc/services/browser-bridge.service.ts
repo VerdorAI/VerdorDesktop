@@ -37,6 +37,7 @@ export class BrowserBridgeService {
   private stream: grpc.ClientDuplexStream<BrowserClientFrame, BrowserDaemonFrame__Output> | null =
     null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private tabSyncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private writeQueue: BrowserClientFrame[] = [];
@@ -62,6 +63,18 @@ export class BrowserBridgeService {
     this.enqueueFrame({
       tabStateChanged: toProtoBinding(event),
     });
+  }
+
+  /** 当用户打开、关闭或导航浏览器标签页时防抖推送心跳，确保 Daemon 及时感知全部空闲与受控标签。 */
+  public notifyTabsChanged(): void {
+    if (!this.stream || !this.running) return;
+    if (this.tabSyncDebounceTimer !== null) {
+      clearTimeout(this.tabSyncDebounceTimer);
+    }
+    this.tabSyncDebounceTimer = setTimeout(() => {
+      this.tabSyncDebounceTimer = null;
+      this.sendHeartbeat();
+    }, 150);
   }
 
   /** 启动与目标节点 Daemon 的 `AttachBrowserClient` 双向控制流（重复调用先清理旧流）。 */
@@ -230,7 +243,11 @@ export class BrowserBridgeService {
 
   private sendHeartbeat(): void {
     if (!this.stream || !this.running) return;
-    const tabs = (this.controller?.listBoundStates() ?? []).map(toProtoBinding);
+    const states =
+      typeof this.controller?.listReportedStates === 'function'
+        ? this.controller.listReportedStates()
+        : (this.controller?.listBoundStates() ?? []);
+    const tabs = states.map(toProtoBinding);
     this.enqueueFrame({
       heartbeat: {
         activeSessionId: this.activeSessionId,
@@ -284,6 +301,10 @@ export class BrowserBridgeService {
     if (this.heartbeatTimer !== null) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
+    }
+    if (this.tabSyncDebounceTimer !== null) {
+      clearTimeout(this.tabSyncDebounceTimer);
+      this.tabSyncDebounceTimer = null;
     }
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);

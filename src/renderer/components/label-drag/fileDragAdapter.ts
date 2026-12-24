@@ -187,6 +187,97 @@ export function prefetchMarkdownTitleForDrag(payload: DraggableLabelChipPayload)
 }
 
 /**
+ * 构造浏览器标签页拖拽源描述符的输入参数。
+ */
+export interface BuildBrowserTabLabelDragParams {
+  /** 唯一拖拽源实例 ID（供原位标签淡化占位判断）。 */
+  readonly sourceId: string;
+  /** 所属右侧分栏键（`'pane-0' | 'pane-1'`）。 */
+  readonly paneKey: 'pane-0' | 'pane-1';
+  /** 标签页唯一 ID。 */
+  readonly tabId: string;
+  /** 当前标签页完整 URL（空白新标签页为空字符串）。 */
+  readonly url: string;
+  /** 可选标签页标题（优先使用页面标题，缺失时回退主机名或默认标题）。 */
+  readonly title?: string;
+  /** 当前是否处于 50px 紧凑图标轨（用于覆盖式 Sheet 自动收起边界判定）。 */
+  readonly compactRail?: boolean;
+}
+
+/**
+ * `buildBrowserTabLabelDragDescriptor` 的返回结构，可直接解构透传给 `startPendingLabelDrag`。
+ */
+export interface BrowserTabLabelDragDescriptor {
+  readonly sourceId: string;
+  readonly presentation: InlineLabelPresentation;
+  readonly chipPayload: DraggableLabelChipPayload;
+  readonly compact: boolean;
+}
+
+const HTTP_URL_RE = /^https?:\/\//i;
+const MAX_BROWSER_TAB_DRAG_LABEL_LEN = 48;
+
+function normalizeBrowserTabDragTitle(rawTitle: string | undefined, url: string): string {
+  const collapsed = (rawTitle ?? '').replace(/\s+/g, ' ').trim();
+  let candidate = collapsed;
+  if (!candidate && url) {
+    try {
+      const parsed = new URL(url);
+      const suffix = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '';
+      candidate = `${parsed.host}${suffix}`;
+    } catch {
+      candidate = url;
+    }
+  }
+  if (!candidate) {
+    candidate = '新标签页';
+  }
+  if (candidate.length > MAX_BROWSER_TAB_DRAG_LABEL_LEN) {
+    return `${candidate.slice(0, MAX_BROWSER_TAB_DRAG_LABEL_LEN - 1)}…`;
+  }
+  return candidate;
+}
+
+/**
+ * 将右侧浏览器标签页封装为物理 Label 拖拽源快照，同时承载轨内排序与对话区网页引用语义。
+ */
+export function buildBrowserTabLabelDragDescriptor(
+  params: BuildBrowserTabLabelDragParams,
+): BrowserTabLabelDragDescriptor {
+  const trimmedUrl = params.url.trim();
+  const hasHttpUrl = HTTP_URL_RE.test(trimmedUrl);
+  const targetKey = hasHttpUrl ? trimmedUrl : '';
+  const displayName = normalizeBrowserTabDragTitle(params.title, trimmedUrl);
+
+  const presentation: InlineLabelPresentation = {
+    kind: 'link',
+    leadingIcon: 'globe',
+    displayName,
+    trailing: hasHttpUrl ? { kind: 'icon', icon: 'external-link' } : null,
+    tone: 'link',
+    targetKey,
+  };
+
+  const chipPayload: DraggableLabelChipPayload = {
+    targetKey,
+    displayName,
+    browserTab: {
+      paneKey: params.paneKey,
+      tabId: params.tabId,
+      url: trimmedUrl,
+      compactRail: Boolean(params.compactRail),
+    },
+  };
+
+  return {
+    sourceId: params.sourceId,
+    presentation,
+    chipPayload,
+    compact: true,
+  };
+}
+
+/**
  * 判断物理拖拽载荷是否携带本地文件或目录路径（供代码/Markdown 编辑器投放区准入过滤）。
  */
 export function isFileOrFolderDragPayload(payload: DraggableLabelChipPayload): boolean {
@@ -241,8 +332,27 @@ export function shouldAutoCollapseOverlaySheetOnDrag(params: {
     return false;
   }
 
-  // 非编辑器 Sheet（如 Diff 视图 / 只读视图 / 图片视图）：只要不是正在 Git 列表内部拖拽排序，起拖即自动收起露底
+  // 非编辑器 Sheet（如 Diff 视图 / 只读视图 / 图片视图 / 浏览器）：只要不是正在右栏内部拖拽排序，起拖即自动收起露底
   if (!hasActiveEditorDropZone) {
+    // 浏览器标签拖拽：空白标签无法投放到对话区不收起；指针仍在右侧标签轨内时保持展开以支持纵向排序；
+    // 一旦携有效 URL 向左滑出标签轨，立即收起覆盖式 Sheet（同时释放原生 WebContentsView 遮挡）露出主对话框。
+    if (dragSession.source.chipPayload.browserTab) {
+      if (!HTTP_URL_RE.test(dragSession.source.chipPayload.targetKey)) {
+        return false;
+      }
+      if (dragSession.hoveredZoneId?.startsWith('browser-tab-list-')) {
+        return false;
+      }
+      if (sheetRect) {
+        const railWidth = dragSession.source.chipPayload.browserTab.compactRail ? 64 : 260;
+        const tabRailLeft = sheetRect.left + sheetRect.width - railWidth;
+        if (dragSession.pointer.x >= tabRailLeft) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     // 若用户刚在右侧 Git 列表列内部短距离垂直拖动（企图暂存/取消暂存），且指针仍在列表右栏内，则暂不强制收起；
     // 一旦指针滑离右栏或为非 gitBatch 拖拽，立即收起覆盖式 Sheet。
     if (dragSession.source.chipPayload.gitBatch && sheetRect) {

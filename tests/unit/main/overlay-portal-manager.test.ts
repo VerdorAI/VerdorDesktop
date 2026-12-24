@@ -7,6 +7,7 @@ import {
   isOverlayPortalWindowOpen,
 } from '../../../src/main/browser/overlay-portal-manager';
 import {
+  BROWSER_PILL_PORTAL_WINDOW_NAME,
   OVERLAY_PORTAL_SHADOW_MARGIN_PX,
   OVERLAY_PORTAL_WINDOW_NAME,
 } from '../../../src/shared/types/browser';
@@ -206,5 +207,96 @@ describe('OverlayPortalManager (bugs/0156)', () => {
     parent.emit('closed');
     expect(portal.destroy).toHaveBeenCalledOnce();
     expect(manager.hasPortalWindow()).toBe(false);
+  });
+
+  it('Windows 常驻控制条关闭 useContentSize、失焦不消失，且最小化/托盘隐藏后恢复主窗时自动重现并跟随最大化', () => {
+    const parent = new MockParentWindow();
+    const portal = new MockPortalWindow();
+    portal.parent = parent;
+    const manager = new OverlayPortalManager({
+      windowName: BROWSER_PILL_PORTAL_WINDOW_NAME,
+      hideOnBlur: false,
+      disableOnLinux: true,
+      platform: 'win32',
+    });
+
+    const openResp = manager.handleWindowOpen(parent as unknown as BrowserWindow, {
+      frameName: BROWSER_PILL_PORTAL_WINDOW_NAME,
+      url: '',
+    });
+    expect(openResp).toMatchObject({
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        useContentSize: false,
+        minWidth: 1,
+        minHeight: 1,
+        focusable: false,
+      },
+    });
+
+    manager.attachPortalWindow(
+      parent as unknown as BrowserWindow,
+      portal as unknown as BrowserWindow,
+    );
+    const res = manager.syncBounds({ x: 300, y: 760, width: 280, height: 36, paddingPx: 14 });
+    expect(res.visible).toBe(true);
+    expect(portal.visible).toBe(true);
+
+    // 1. 失焦（hideOnBlur: false）不隐藏常驻悬浮控制条
+    parent.emit('blur');
+    expect(portal.visible).toBe(true);
+
+    // 2. 最小化 / 隐藏至托盘仅暂隐，恢复主窗口（restore / show）时自动按最新坐标重现
+    parent.minimized = true;
+    parent.emit('minimize');
+    expect(portal.visible).toBe(false);
+
+    parent.minimized = false;
+    parent.contentBounds = { x: 0, y: 0, width: 1920, height: 1080 };
+    parent.emit('restore');
+    expect(portal.visible).toBe(true);
+    expect(portal.bounds).toEqual({
+      x: 300 - 14,
+      y: 760 - 14,
+      width: 308,
+      height: 64,
+    });
+
+    // 3. 隐藏到系统托盘再重新展示同样自动恢复
+    parent.visible = false;
+    parent.emit('hide');
+    expect(portal.visible).toBe(false);
+    parent.visible = true;
+    parent.emit('show');
+    expect(portal.visible).toBe(true);
+
+    // 4. 最大化/还原事件同步坐标
+    parent.contentBounds = { x: 40, y: 20, width: 1600, height: 960 };
+    parent.emit('unmaximize');
+    expect(portal.bounds).toEqual({
+      x: 40 + 300 - 14,
+      y: 20 + 760 - 14,
+      width: 308,
+      height: 64,
+    });
+  });
+
+  it('Linux 启用 disableOnLinux 时拒绝弹出独立悬浮控制条透明子窗口（防 Wayland/X11 游离窗口）', () => {
+    const parent = new MockParentWindow();
+    const manager = new OverlayPortalManager({
+      windowName: BROWSER_PILL_PORTAL_WINDOW_NAME,
+      hideOnBlur: false,
+      disableOnLinux: true,
+      platform: 'linux',
+    });
+
+    const resp = manager.handleWindowOpen(parent as unknown as BrowserWindow, {
+      frameName: BROWSER_PILL_PORTAL_WINDOW_NAME,
+      url: '',
+    });
+    expect(resp).toEqual({ action: 'deny' });
+    expect(
+      manager.syncBounds({ x: 300, y: 760, width: 280, height: 36, paddingPx: 14 }),
+    ).toEqual({ visible: false, offsetX: 14, offsetY: 14 });
   });
 });

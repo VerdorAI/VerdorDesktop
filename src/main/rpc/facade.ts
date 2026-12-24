@@ -600,6 +600,11 @@ export class VerdorRpcFacade extends EventEmitter {
     this.browserBridgeService.publishTabState(event);
   }
 
+  /** 当会话已打开标签页列表变更时触发防抖心跳同步给 Daemon。 */
+  public notifyBrowserTabsChanged(): void {
+    this.browserBridgeService.notifyTabsChanged();
+  }
+
   /** 判断当前活跃节点的底层传输是否为本机直连 `uds` / Named Pipe（非 SSH / Direct TLS / Hub 中继）。 */
   public isLocalUdsTransport(nodeId = DEFAULT_NODE_ID): boolean {
     const conn = this.pool.get(nodeId);
