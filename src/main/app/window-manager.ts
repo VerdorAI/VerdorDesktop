@@ -24,6 +24,11 @@ import type {
 import type { BrowserSurfaceManager } from '../browser';
 import { OverlayPortalManager } from '../browser/overlay-portal-manager';
 import { OVERLAY_PORTAL_WINDOW_NAME } from '../../shared/types/browser';
+import {
+  DEFAULT_COLOR_PALETTE,
+  isColorPalette,
+  type ColorPalette,
+} from '../../shared/types/preferences';
 import type { DesktopStore, WindowBoundsState } from '../storage/desktop-store';
 import type { DesktopRuntimeProfile } from './runtime-isolation';
 import { tMain } from '../i18n';
@@ -182,16 +187,19 @@ export class WindowManager {
     try {
       const prefs =
         typeof this.store.loadPreferences === 'function' ? this.store.loadPreferences() : undefined;
+      const storedPalette = prefs?.colorPalette;
+      const palette = isColorPalette(storedPalette) ? storedPalette : DEFAULT_COLOR_PALETTE;
+      const backgrounds = INITIAL_WINDOW_BACKGROUNDS[palette];
       const theme = prefs?.theme;
-      if (theme === 'light') return '#faf9f5';
-      if (theme === 'dark') return '#141518';
+      if (theme === 'light') return backgrounds.light;
+      if (theme === 'dark') return backgrounds.dark;
       if (typeof nativeTheme?.shouldUseDarkColors === 'boolean') {
-        return nativeTheme.shouldUseDarkColors ? '#141518' : '#faf9f5';
+        return nativeTheme.shouldUseDarkColors ? backgrounds.dark : backgrounds.light;
       }
     } catch {
-      // 读取偏好失败时回落默认暗底色，不阻断建窗
+      // 读取偏好失败时回落默认配色暗底色，不阻断建窗
     }
-    return '#141518';
+    return INITIAL_WINDOW_BACKGROUNDS[DEFAULT_COLOR_PALETTE].dark;
   }
 
   private createStrictWebPreferences(): NonNullable<BrowserWindowConstructorOptions['webPreferences']> {
@@ -585,6 +593,15 @@ const DEFAULT_MAIN_WIDTH = 1440;
 const DEFAULT_MAIN_HEIGHT = 920;
 const MIN_MAIN_WIDTH = 1024;
 const MIN_MAIN_HEIGHT = 680;
+
+/**
+ * 各配色方案在浅色 / 深色下的窗口初始底色，须与渲染层 `--background` 语义 Token 保持一致，
+ * 避免首帧绘制前出现异色闪烁。
+ */
+const INITIAL_WINDOW_BACKGROUNDS: Readonly<Record<ColorPalette, { light: string; dark: string }>> = {
+  moon: { light: '#f6f5f1', dark: '#121419' },
+  qinqi: { light: '#f7f6f3', dark: '#141413' },
+};
 
 function isBoundsVisibleOnAnyDisplay(bounds: WindowBoundsState): boolean {
   if (bounds.x === undefined || bounds.y === undefined) {

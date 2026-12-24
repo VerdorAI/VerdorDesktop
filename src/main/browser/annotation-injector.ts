@@ -125,8 +125,8 @@ const PICKER_INJECTION_SCRIPT = `(() => {
     box.style.cssText = [
       'position:fixed',
       'pointer-events:none',
-      'border:2px solid #2F7A52',
-      'background:rgba(47,122,82,0.14)',
+      'border:2px solid #B8893A',
+      'background:rgba(212,172,98,0.16)',
       'border-radius:6px',
       'box-shadow:0 0 0 1px rgba(255,255,255,0.65),0 6px 18px rgba(15,23,42,0.18)',
       'transition:left 60ms ease-out,top 60ms ease-out,width 60ms ease-out,height 60ms ease-out',

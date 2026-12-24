@@ -1,7 +1,7 @@
 /* ==========================================================================
- * 幽篁（Verdor）纸墨轩统一 Markdown 排版与流式揭示样式系统（design/0023）
+ * 幽篁（Verdor）统一 Markdown 排版与流式揭示样式系统（design/0023）
  *
- * 100% 语义 Token 驱动，兼容日和竹影（Light）与墨竹夜露（Dark）双主题，
+ * 100% 语义 Token 驱动，兼容双配色（月下竹影 / 琴漆朱批）明暗主题，
  * 零硬编码 Hex、零 transition: all、零入场 ease-in、兼容 inline-label 五色。
  * ========================================================================== */
 
@@ -462,7 +462,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
   margin-bottom: 0.45em;
 }
 
-/* 任务列表：纸墨轩 15px / 4px 定制复选框（悬挂缩进；严禁对 <li> 使用 display: flex 导致行内节点分列换行，BUG 0140） */
+/* 任务列表：幽篁 15px / 4px 定制复选框（悬挂缩进；严禁对 <li> 使用 display: flex 导致行内节点分列换行，BUG 0140） */
 .verdor-markdown ul.contains-task-list {
   padding-inline-start: 0.15em;
   list-style-type: none;

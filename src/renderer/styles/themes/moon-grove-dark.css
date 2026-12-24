@@ -1,0 +1,165 @@
+/*
+ * 月下竹影 · 夜黛（Moonlit Grove Dark · 夜色 × 月魄 × 竹黄）
+ * 意象：被竹叶筛过的月光——带一点蓝调的夜色画布，主色为清冷月魄蓝，副色为暖竹黄。
+ * 规范与设计溯源：DESIGN_PHILOSOPHY §三、spec/0005（插件主题兼容锚点 --radius）、spec/0008、design/0006
+ */
+.dark,
+html[data-theme="dark"],
+.theme-preview-dark {
+  color-scheme: dark;
+
+  --background: #121419;
+  --foreground: #e6e7ea;
+
+  --sidebar: #0d0e12;
+  --sidebar-foreground: #c7c9ce;
+  --sidebar-accent: #1a1c22;
+  --sidebar-border: #1e2026;
+
+  --card: #181a20;
+  --card-foreground: #e6e7ea;
+
+  --popover: #1c1e25;
+  --popover-foreground: #e6e7ea;
+  --popover-border: rgba(255, 255, 255, 0.10);
+
+  --primary: #a3b8da;
+  --primary-foreground: #10151f;
+
+  --secondary: #20232a;
+  --secondary-foreground: #e6e7ea;
+
+  --muted: #1e2128;
+  --muted-foreground: #8f939c;
+
+  --accent: #262931;
+  --accent-foreground: #e6e7ea;
+
+  --destructive: #e46c6c;
+  --destructive-foreground: #200d0d;
+
+  --border: #272a32;
+  --input: #30343d;
+  --ring: #a3b8da;
+  --radius: 0.5rem; /* 开放插件兼容锚点（spec/0005）；渲染层圆角一律走 --verdor-radius-* 七档阶梯 */
+
+  --verdor-amber: #e3905f;
+  --verdor-lapis: #d4af6e;
+  --verdor-plum: #c4a3d6;
+  --verdor-lapis-foreground: #1c1407;
+  --review: var(--verdor-lapis);
+  --review-soft: rgba(212, 175, 110, 0.13);
+
+  --diff-add-bg: rgba(163, 184, 218, 0.13);
+  --diff-add-fg: #b9cbe8;
+  --diff-del-bg: rgba(228, 108, 108, 0.14);
+  --diff-del-fg: #f0a3a3;
+  --diff-mod-fg: var(--verdor-lapis);
+
+  /* Git 提交历史泳道语义色板（夜黛 · 夜色深底清晰对比色系，零绿色，design/0070） */
+  --git-lane-0: #a3b8da;
+  --git-lane-1: #d4af6e;
+  --git-lane-2: #e46c6c;
+  --git-lane-3: #c4a3d6;
+  --git-lane-4: #7fbfd4;
+  --git-lane-5: #e3905f;
+  --git-lane-6: #a9aee8;
+  --git-lane-7: #8f939c;
+
+  /* 行内标签（Inline Label）语义色板（确保在夜色页面/卡片/悬停底色均满足 WCAG AA >= 4.5:1） */
+  --label-file: #d9b779;
+  --label-folder: #7fc0d4;
+  --label-image: #b8a3f0;
+  --label-session: var(--verdor-amber);
+  --label-link: #b4c6e4;
+  --label-plugin: #a9b4f5;
+  --label-plugin-indigo: #a9b4f5;
+
+  /* 全局统一环境画布与对话动态光晕（夜黛 · 清冷月光，严禁绿色底光） */
+  --verdor-ambient-orb-primary: radial-gradient(
+    ellipse 68% 58% at 50% 42%,
+    rgba(163, 184, 218, 0.13) 0%,
+    rgba(110, 135, 180, 0.05) 45%,
+    rgba(18, 20, 25, 0) 75%
+  );
+  --verdor-ambient-orb-secondary: radial-gradient(
+    ellipse 60% 56% at 50% 50%,
+    rgba(110, 135, 180, 0.11) 0%,
+    rgba(163, 184, 218, 0.04) 48%,
+    rgba(18, 20, 25, 0) 76%
+  );
+  --verdor-ambient-composer: radial-gradient(
+    ellipse 64% 72% at 50% 58%,
+    rgba(163, 184, 218, 0.12) 0%,
+    rgba(110, 135, 180, 0.045) 52%,
+    transparent 78%
+  );
+
+  /* 启卷冷启动光晕、强减速涟漪、落印轻漪与丝绸流光进度轨（夜黛 · 月魄） */
+  --verdor-splash-emblem-aura: radial-gradient(
+    circle,
+    rgba(163, 184, 218, 0.24) 0%,
+    rgba(110, 135, 180, 0.08) 48%,
+    transparent 74%
+  );
+  --verdor-splash-ring-1: rgba(163, 184, 218, 0.26);
+  --verdor-splash-ring-2: rgba(163, 184, 218, 0.11);
+  --verdor-splash-settle-ring: rgba(163, 184, 218, 0.32);
+  --verdor-splash-progress-sheen: linear-gradient(
+    90deg,
+    #6f87ad 0%,
+    #a3b8da 64%,
+    #d2def0 100%
+  );
+  --verdor-splash-progress-sheen-glint: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 100%
+  );
+  --verdor-splash-progress-complete-glow: 0 0 14px rgba(163, 184, 218, 0.42);
+
+  /* 对话时间线语义左轨令牌（夜黛 · 对齐 design/0052 §2.1B；--rail-bamboo 承载主色、--rail-lapis 承载副色） */
+  --rail-bamboo: #a3b8da;
+  --rail-bamboo-line: rgba(163, 184, 218, 0.48);
+  --rail-bamboo-glow: rgba(163, 184, 218, 0.22);
+  --rail-cinnabar: #e46c6c;
+  --rail-cinnabar-line: rgba(228, 108, 108, 0.62);
+  --rail-lapis: #d4af6e;
+  --rail-lapis-line: rgba(212, 175, 110, 0.50);
+  --rail-amber: #e3905f;
+  --rail-amber-line: rgba(227, 144, 95, 0.56);
+  --rail-neutral: #7b7f89;
+  --rail-neutral-line: rgba(123, 127, 137, 0.44);
+  --rail-halo: #121419;
+  --sheen-gradient: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(163, 184, 218, 0.16) 48%,
+    transparent 100%
+  );
+  --beam-color: rgba(163, 184, 218, 0.92);
+  /* 进行中步骤文字扫光令牌（夜黛 · 月魄基底 + 月白亮锋划过文字，BUG 0150） */
+  --step-text-shimmer-base: #a3b8da;
+  --step-text-shimmer-gradient: linear-gradient(
+    105deg,
+    #a3b8da 0%,
+    #a3b8da 37%,
+    #c5d3ea 46%,
+    #eef3fb 50%,
+    #c5d3ea 54%,
+    #a3b8da 63%,
+    #a3b8da 100%
+  );
+  --step-text-shimmer-muted-base: #8197bb;
+  --step-text-shimmer-muted-gradient: linear-gradient(
+    105deg,
+    #8197bb 0%,
+    #8197bb 37%,
+    #a9bcdb 46%,
+    #d6e0f0 50%,
+    #a9bcdb 54%,
+    #8197bb 63%,
+    #8197bb 100%
+  );
+}

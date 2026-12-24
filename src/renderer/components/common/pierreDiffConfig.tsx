@@ -40,7 +40,7 @@ export interface BuildPierreThemeCssOptions {
  * `[Renderer]` 生成 `@pierre/diffs` Shadow DOM 的 Verdor 双主题语义配色与排版 CSS。
  *
  * @remarks
- * 覆盖 `@pierre/diffs` 默认的高饱和荧光绿/红/蓝锚点，改为纸墨轩克制语义色（古砚墨绿 / 辰砂红 / 青金石藏蓝），
+ * 覆盖 `@pierre/diffs` 默认的高饱和荧光绿/红/蓝锚点，改为随配色切换的克制语义色（新增 `--diff-add-fg` 黛蓝系 / 删除朱砂系 / 修改 `--diff-mod-fg`），
  * 并确保行背景、词级行内强调、行号、分隔条、双栏斜纹补齐区、选区、合并冲突与悬浮查找在深浅双主题下均清晰和谐。
  */
 export function buildPierreThemeUnsafeCSS({
@@ -51,8 +51,8 @@ export function buildPierreThemeUnsafeCSS({
 }: BuildPierreThemeCssOptions): string {
   const addEmphasis =
     themeType === 'dark'
-      ? 'color-mix(in oklch, var(--primary) 34%, transparent)'
-      : 'color-mix(in oklch, var(--primary) 20%, transparent)';
+      ? 'color-mix(in oklch, var(--diff-add-fg) 34%, transparent)'
+      : 'color-mix(in oklch, var(--diff-add-fg) 20%, transparent)';
   const delEmphasis =
     themeType === 'dark'
       ? 'color-mix(in oklch, var(--destructive) 34%, transparent)'
@@ -69,9 +69,9 @@ export function buildPierreThemeUnsafeCSS({
       --diffs-light: var(--syn-fg, var(--foreground));
       --diffs-dark: var(--syn-fg, var(--foreground));
 
-      --diffs-addition-color-override: var(--primary);
+      --diffs-addition-color-override: var(--diff-add-fg);
       --diffs-deletion-color-override: var(--destructive);
-      --diffs-modified-color-override: var(--verdor-lapis);
+      --diffs-modified-color-override: var(--diff-mod-fg, var(--verdor-lapis));
       --diffs-bg-addition-emphasis-override: ${addEmphasis};
       --diffs-bg-deletion-emphasis-override: ${delEmphasis};
 

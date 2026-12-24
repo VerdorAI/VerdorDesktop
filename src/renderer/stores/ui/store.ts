@@ -15,6 +15,7 @@ import {
   INITIAL_ARTIFACT_WEB_OFFLINE_ONLY,
   INITIAL_TIMELINE_PREFERENCES,
   INITIAL_CODE_WRAP,
+  INITIAL_COLOR_PALETTE,
   INITIAL_FILES_TREE_COLLAPSED,
   INITIAL_FONT_PREFERENCES,
   INITIAL_LOCAL_LAUNCH_MODE,
@@ -62,6 +63,7 @@ import type { UiStoreState } from './types';
 export const useUiStore = create<UiStoreState>((set, get, api) => ({
   theme: INITIAL_THEME_MODE,
   resolvedTheme: resolveTheme(INITIAL_THEME_MODE),
+  colorPalette: INITIAL_COLOR_PALETTE,
   uiLanguage: INITIAL_UI_LANGUAGE,
   resolvedLocale: getActiveRendererLocale(),
   localeChangeSeq: 0,
@@ -167,6 +169,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
     set({
       theme: INITIAL_THEME_MODE,
       resolvedTheme,
+      colorPalette: INITIAL_COLOR_PALETTE,
       uiLanguage: INITIAL_UI_LANGUAGE,
       resolvedLocale: getActiveRendererLocale(),
       localeChangeSeq: 0,
@@ -244,6 +247,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
     });
     syncDocumentThemeAndMotion({
       resolvedTheme,
+      colorPalette: INITIAL_COLOR_PALETTE,
       resolvedMotionMode,
       isWindowVisible: true,
     });

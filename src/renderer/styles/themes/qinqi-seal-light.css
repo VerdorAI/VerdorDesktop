@@ -1,0 +1,168 @@
+/*
+ * 琴漆朱批 · 素笺（Lacquer & Seal Light · 素笺 × 浓墨 × 朱批）
+ * 意象：「弹琴复长啸」——古琴通体黑漆，只有丝弦与金徽；日间主色即浓墨，全界面唯一彩色是一方朱批。
+ * 规范与设计溯源：DESIGN_PHILOSOPHY §三、spec/0005（插件主题兼容锚点 --radius）、spec/0008、design/0006
+ *
+ * 仅在 `html[data-palette="qinqi"]` 或设置预览 `[data-palette-preview="qinqi"]` 下生效；
+ * `--verdor-lapis` 语义为「副强调色」，本配色取朱批；`--syntax-anchor-primary` 为语法色盘提供彩色锚点（主色为无彩浓墨）。
+ */
+html[data-palette="qinqi"][data-theme="light"],
+.theme-preview-light[data-palette-preview="qinqi"] {
+  color-scheme: light;
+
+  --background: #f7f6f3;
+  --foreground: #1c1b19;
+
+  --sidebar: #efeeea;
+  --sidebar-foreground: #3a3936;
+  --sidebar-accent: #e5e3dd;
+  --sidebar-border: #e3e1db;
+
+  --card: #fdfdfb;
+  --card-foreground: #1c1b19;
+
+  --popover: #ffffff;
+  --popover-foreground: #1c1b19;
+  --popover-border: #dddbd4;
+
+  --primary: #23211e;
+  --primary-foreground: #f7f6f3;
+
+  --secondary: #ebeae5;
+  --secondary-foreground: #1c1b19;
+
+  --muted: #ebeae5;
+  --muted-foreground: #5f5d58;
+
+  --accent: #e4e2dc;
+  --accent-foreground: #1c1b19;
+
+  --destructive: #a3303f;
+  --destructive-foreground: #f7f6f3;
+
+  --border: #e3e1db;
+  --input: #d6d4cd;
+  --ring: #23211e;
+  --radius: 0.5rem; /* 开放插件兼容锚点（spec/0005）；渲染层圆角一律走 --verdor-radius-* 七档阶梯 */
+
+  --verdor-amber: #855712;
+  --verdor-lapis: #a43e28;
+  --verdor-plum: #6a4f7c;
+  --verdor-lapis-foreground: #f7f6f3;
+  --review: var(--verdor-lapis);
+  --review-soft: rgba(164, 62, 40, 0.09);
+  --syntax-anchor-primary: #3c6194;
+
+  --diff-add-bg: rgba(60, 97, 148, 0.08);
+  --diff-add-fg: #3c6194;
+  --diff-del-bg: rgba(163, 48, 63, 0.08);
+  --diff-del-fg: #93293a;
+  --diff-mod-fg: var(--verdor-amber);
+
+  /* Git 提交历史泳道语义色板（素笺 · 墨 / 黛 / 朱批 / 金徽，零绿色，design/0070） */
+  --git-lane-0: #23211e;
+  --git-lane-1: #3c6194;
+  --git-lane-2: #a43e28;
+  --git-lane-3: #855712;
+  --git-lane-4: #6a4f7c;
+  --git-lane-5: #2f6378;
+  --git-lane-6: #a3303f;
+  --git-lane-7: #5f5d58;
+
+  /* 行内标签（Inline Label）语义色板（确保在页面/卡片/悬停底色均满足 WCAG AA >= 4.5:1） */
+  --label-file: #983a26;
+  --label-folder: #2f6378;
+  --label-image: #5f4b9e;
+  --label-session: #7f5212;
+  --label-link: #3c6194;
+  --label-plugin: #4552a8;
+  --label-plugin-indigo: #4552a8;
+
+  /* 全局统一环境画布与对话动态光晕（素笺 · 极淡墨晕，几乎无彩） */
+  --verdor-ambient-orb-primary: radial-gradient(
+    ellipse 68% 58% at 50% 42%,
+    rgba(35, 33, 30, 0.045) 0%,
+    rgba(35, 33, 30, 0.018) 45%,
+    rgba(247, 246, 243, 0) 75%
+  );
+  --verdor-ambient-orb-secondary: radial-gradient(
+    ellipse 60% 56% at 50% 50%,
+    rgba(35, 33, 30, 0.038) 0%,
+    rgba(35, 33, 30, 0.014) 48%,
+    rgba(247, 246, 243, 0) 76%
+  );
+  --verdor-ambient-composer: radial-gradient(
+    ellipse 64% 72% at 50% 58%,
+    rgba(35, 33, 30, 0.05) 0%,
+    rgba(35, 33, 30, 0.018) 52%,
+    transparent 78%
+  );
+
+  /* 启卷冷启动光晕、强减速涟漪、落印轻漪与丝绸流光进度轨（素笺 · 朱印落款 + 墨色进度） */
+  --verdor-splash-emblem-aura: radial-gradient(
+    circle,
+    rgba(164, 62, 40, 0.14) 0%,
+    rgba(164, 62, 40, 0.04) 48%,
+    transparent 74%
+  );
+  --verdor-splash-ring-1: rgba(35, 33, 30, 0.16);
+  --verdor-splash-ring-2: rgba(35, 33, 30, 0.08);
+  --verdor-splash-settle-ring: rgba(164, 62, 40, 0.24);
+  --verdor-splash-progress-sheen: linear-gradient(
+    90deg,
+    rgba(35, 33, 30, 0.85) 0%,
+    #4a4740 68%,
+    #8a867d 100%
+  );
+  --verdor-splash-progress-sheen-glint: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    transparent 100%
+  );
+  --verdor-splash-progress-complete-glow: 0 0 12px rgba(35, 33, 30, 0.22);
+
+  /* 对话时间线语义左轨令牌（素笺 · 对齐 design/0052 §2.1B；--rail-bamboo 承载主色、--rail-lapis 承载副色） */
+  --rail-bamboo: #23211e;
+  --rail-bamboo-line: rgba(35, 33, 30, 0.40);
+  --rail-bamboo-glow: rgba(35, 33, 30, 0.12);
+  --rail-cinnabar: #a3303f;
+  --rail-cinnabar-line: rgba(163, 48, 63, 0.56);
+  --rail-lapis: #a43e28;
+  --rail-lapis-line: rgba(164, 62, 40, 0.44);
+  --rail-amber: #855712;
+  --rail-amber-line: rgba(133, 87, 18, 0.50);
+  --rail-neutral: #94928b;
+  --rail-neutral-line: rgba(148, 146, 139, 0.42);
+  --rail-halo: #f7f6f3;
+  --sheen-gradient: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(35, 33, 30, 0.07) 48%,
+    transparent 100%
+  );
+  --beam-color: rgba(35, 33, 30, 0.80);
+  /* 进行中步骤文字扫光令牌（素笺 · 浓墨基底 + 淡墨亮锋划过文字，BUG 0150） */
+  --step-text-shimmer-base: #2b2925;
+  --step-text-shimmer-gradient: linear-gradient(
+    105deg,
+    #2b2925 0%,
+    #2b2925 37%,
+    #5e5a53 46%,
+    #a29d93 50%,
+    #5e5a53 54%,
+    #2b2925 63%,
+    #2b2925 100%
+  );
+  --step-text-shimmer-muted-base: #55524c;
+  --step-text-shimmer-muted-gradient: linear-gradient(
+    105deg,
+    #55524c 0%,
+    #55524c 37%,
+    #7d7972 46%,
+    #b8b3a9 50%,
+    #7d7972 54%,
+    #55524c 63%,
+    #55524c 100%
+  );
+}

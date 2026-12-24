@@ -48,7 +48,7 @@ export interface IconBaseProps
  * @example
  * ```tsx
  * <IconBase size={20} label="状态徽标">
- *   <circle cx="12" cy="12" r="9" fill="#4da67e" />
+ *   <circle cx="12" cy="12" r="9" fill="#2d4a6b" />
  * </IconBase>
  * ```
  */

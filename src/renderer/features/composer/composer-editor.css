@@ -138,7 +138,7 @@ html[data-theme="dark"] .label-image {
   border-color: color-mix(in srgb, var(--label-link) 28%, transparent);
 }
 
-/* 插件扩展实体 Label（纸墨轩墨绿 / 青金石藏蓝无框柔底） */
+/* 插件扩展实体 Label（主色 / 副色无框柔底） */
 .label-plugin {
   background-color: color-mix(in srgb, var(--label-plugin) 11%, transparent);
   border-color: transparent;

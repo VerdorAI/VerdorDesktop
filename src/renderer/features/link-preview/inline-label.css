@@ -153,7 +153,7 @@ a:hover > .verdor-external-link .verdor-external-link__icon {
   opacity: 1;
 }
 
-/* 5. 插件实体（纸墨轩墨绿主色无框柔底） */
+/* 5. 插件实体（主色无框柔底） */
 .verdor-inline-label--plugin {
   --label-fg: var(--label-plugin);
   --label-bg: color-mix(in srgb, var(--label-plugin) 11%, transparent);

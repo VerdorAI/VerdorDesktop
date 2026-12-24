@@ -529,33 +529,33 @@ function buildControlWindowHtml(): string {
 <style>
   :root {
     color-scheme: light;
-    --surface: rgba(251, 250, 246, 0.94);
-    --surface-sub: rgba(242, 240, 233, 0.92);
-    --border: rgba(31, 41, 36, 0.14);
-    --text: #1c2420;
-    --text-muted: #5a665f;
-    --shadow: 0 12px 32px -12px rgba(18, 28, 22, 0.28);
-    --accent: #24996c;
-    --accent-soft: rgba(36, 153, 108, 0.14);
-    --warn: #d99124;
-    --warn-soft: rgba(217, 145, 36, 0.15);
-    --danger: #d04c4c;
-    --danger-soft: rgba(208, 76, 76, 0.14);
+    --surface: rgba(252, 251, 249, 0.94);
+    --surface-sub: rgba(234, 232, 226, 0.92);
+    --border: rgba(29, 30, 34, 0.14);
+    --text: #1d1e22;
+    --text-muted: #5d5e64;
+    --shadow: 0 12px 32px -12px rgba(18, 20, 28, 0.28);
+    --accent: #2d4a6b;
+    --accent-soft: rgba(45, 74, 107, 0.12);
+    --warn: #944a22;
+    --warn-soft: rgba(148, 74, 34, 0.13);
+    --danger: #ae3a3a;
+    --danger-soft: rgba(174, 58, 58, 0.12);
   }
   html[data-theme="dark"] {
     color-scheme: dark;
-    --surface: rgba(23, 27, 25, 0.94);
-    --surface-sub: rgba(32, 37, 34, 0.94);
-    --border: rgba(236, 244, 239, 0.14);
-    --text: #edf3ef;
-    --text-muted: #9aa7a0;
+    --surface: rgba(24, 26, 32, 0.94);
+    --surface-sub: rgba(32, 35, 42, 0.94);
+    --border: rgba(230, 231, 234, 0.14);
+    --text: #e6e7ea;
+    --text-muted: #8f939c;
     --shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.56);
-    --accent: #36b886;
-    --accent-soft: rgba(54, 184, 134, 0.18);
-    --warn: #e8a434;
-    --warn-soft: rgba(232, 164, 52, 0.2);
-    --danger: #e25e5e;
-    --danger-soft: rgba(226, 94, 94, 0.2);
+    --accent: #a3b8da;
+    --accent-soft: rgba(163, 184, 218, 0.18);
+    --warn: #e3905f;
+    --warn-soft: rgba(227, 144, 95, 0.18);
+    --danger: #e46c6c;
+    --danger-soft: rgba(228, 108, 108, 0.18);
   }
   * {
     box-sizing: border-box;

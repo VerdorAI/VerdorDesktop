@@ -86,6 +86,7 @@ const NAV_SECTION_BLUEPRINTS: readonly SettingsNavSectionBlueprint[] = Object.fr
 const SEARCH_ITEM_BLUEPRINTS: readonly SettingsSearchItemBlueprint[] = Object.freeze([
   // 01. 外观与布局
   { id: 'appearance-theme', sectionId: 'appearance', rowId: 'settings-row-theme' },
+  { id: 'appearance-color-palette', sectionId: 'appearance', rowId: 'settings-row-color-palette' },
   { id: 'appearance-ui-language', sectionId: 'appearance', rowId: 'settings-row-ui-language' },
   { id: 'appearance-chat-timeline', sectionId: 'appearance', rowId: 'settings-row-chat-timeline' },
   { id: 'appearance-board-placement', sectionId: 'appearance', rowId: 'settings-row-board-placement' },

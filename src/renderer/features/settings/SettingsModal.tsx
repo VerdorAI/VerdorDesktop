@@ -8,7 +8,7 @@
  * - 实现严格单层 `Escape` 拦截：依次优先放行更高层诊断/确认弹窗、收起内嵌 Popover、
  *   关闭内联注册层、清空搜索关键词，最后才关闭设置大卡片并阻止冒泡穿透；
  * - 内置跨分类即时搜索面板、按运行时能力动态裁剪的检索索引，以及跳转后的
- *   `requestAnimationFrame` 滚动定位与 `900ms` 温和墨绿脉冲高亮。
+ *   `requestAnimationFrame` 滚动定位与 `900ms` 温和主色脉冲高亮。
  */
 
 import * as React from 'react';

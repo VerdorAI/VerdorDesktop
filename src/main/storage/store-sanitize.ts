@@ -14,7 +14,12 @@ import type {
   RemoteTransportKind,
   RightSideModuleId,
 } from '../../shared/types';
-import { isAmbientBackgroundMode, resolveTimelinePreferences } from '../../shared/types/preferences';
+import {
+  DEFAULT_COLOR_PALETTE,
+  isAmbientBackgroundMode,
+  isColorPalette,
+  resolveTimelinePreferences,
+} from '../../shared/types/preferences';
 import { isUiLanguagePreference } from '../../shared/i18n/index';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -266,6 +271,11 @@ export function sanitizePreferences(
     ambientBackgroundMode: isAmbientBackgroundMode(input.ambientBackgroundMode)
       ? input.ambientBackgroundMode
       : defaults.ambientBackgroundMode ?? 'dynamic',
+    colorPalette: isColorPalette(input.colorPalette)
+      ? input.colorPalette
+      : isColorPalette(defaults.colorPalette)
+        ? defaults.colorPalette
+        : DEFAULT_COLOR_PALETTE,
     clientId:
       typeof input.clientId === 'string' && input.clientId.trim().length > 0
         ? input.clientId.trim()

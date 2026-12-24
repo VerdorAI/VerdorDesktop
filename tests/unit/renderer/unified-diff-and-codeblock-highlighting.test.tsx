@@ -58,11 +58,12 @@ describe('代码高亮与 Diff 渲染分层：CodeBlock（CM6/Lezer）与 DiffVi
       });
       // 零硬编码静态 Hex 色值
       expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
-      // 绑定纸墨轩增/删/改语义锚点、行号色、词级强调、选区与查找高亮
+      // 绑定随配色切换的增/删/改语义锚点（新增走 --diff-add-fg，避免无彩主色配色下新增行变灰）、行号色、词级强调、选区与查找高亮
       expect(css).toContain(`color-scheme: ${themeType}`);
-      expect(css).toContain('--diffs-addition-color-override: var(--primary)');
+      expect(css).toContain('--diffs-addition-color-override: var(--diff-add-fg)');
       expect(css).toContain('--diffs-deletion-color-override: var(--destructive)');
-      expect(css).toContain('--diffs-modified-color-override: var(--verdor-lapis)');
+      expect(css).toContain('--diffs-modified-color-override: var(--diff-mod-fg, var(--verdor-lapis))');
+      expect(css).toContain('color-mix(in oklch, var(--diff-add-fg)');
       expect(css).toContain('--diffs-fg-number-addition-override: var(--diff-add-fg)');
       expect(css).toContain('--diffs-fg-number-deletion-override: var(--diff-del-fg)');
       expect(css).toContain('--diffs-bg-addition-emphasis-override:');

@@ -4,7 +4,7 @@
  * @remarks
  * - 全仓仅允许本文件直接导入 `recharts`；所有数据可视化画布（如 `/nodes/$nodeId/usage`）必须通过
  *   本模块消费图表原语，并经由路由级 `React.lazy()` 独立分包，确保主对话工作台首屏 0 KB 增量；
- * - 所有颜色均通过幽篁「纸墨轩」语义 CSS 变量绑定，日和浅色 / 墨竹暗色双主题实时切换零闪烁；
+ * - 所有颜色均通过幽篁语义 CSS 变量绑定，双配色明暗主题实时切换零闪烁；
  * - 内置 {@link ChartGlideCursor} 与 {@link ChartGlideDot} 合成层丝绒滑行原语，配合
  *   {@link ChartContainer} 的 `gliding` 状态遵循 `spec/0008` 首入瞬移零飞出、图内丝滑跟随；
  * - 严禁在主对话首屏、`SessionContextStrip` 或窄实况看板中导入本文件。
@@ -43,7 +43,7 @@ export interface ChartSeriesConfig {
 /** 键值映射到系列配置的图表主题表。 */
 export type ChartConfig = Readonly<Record<string, ChartSeriesConfig>>;
 
-/** 幽篁「纸墨轩」低饱和多系列图表语义色盘（日和浅色 × 墨竹暗色双主题自适应）。 */
+/** 幽篁低饱和多系列图表语义色盘（双配色明暗主题自适应）。 */
 export const VERDOR_CHART_SERIES_COLORS: readonly string[] = [
   'var(--primary)',
   'var(--verdor-lapis)',
@@ -276,7 +276,7 @@ export interface ChartTooltipContentProps {
 }
 
 /**
- * `[Renderer]` 纸墨轩风格磨砂图表悬浮提示卡（供 Recharts `<Tooltip content={...} />` 消费）。
+ * `[Renderer]` 幽篁风格磨砂图表悬浮提示卡（供 Recharts `<Tooltip content={...} />` 消费）。
  */
 export const ChartTooltipContent: React.FC<ChartTooltipContentProps> = ({
   active,

@@ -159,19 +159,17 @@ describe('BUG 0150 · Timeline 进行中操作改为双主题文字级绿色扫�
     }
   });
 
-  it('globals.css 与双主题文件定义完整绿系文字扫光令牌与 background-clip: text 顺序（无整行扫光残留）', () => {
+  it('globals.css 与四套配色主题文件定义完整文字扫光令牌与 background-clip: text 顺序（无整行扫光残留）', () => {
     const globalsCss = readFileSync(
       resolve(process.cwd(), 'src/renderer/styles/globals.css'),
       'utf8',
     );
-    const darkThemeCss = readFileSync(
-      resolve(process.cwd(), 'src/renderer/styles/themes/ink-bamboo-dark.css'),
-      'utf8',
-    );
-    const lightThemeCss = readFileSync(
-      resolve(process.cwd(), 'src/renderer/styles/themes/biyori-bamboo-light.css'),
-      'utf8',
-    );
+    const themeCssList = [
+      'moon-grove-light.css',
+      'moon-grove-dark.css',
+      'qinqi-seal-light.css',
+      'qinqi-seal-dark.css',
+    ].map((file) => readFileSync(resolve(process.cwd(), 'src/renderer/styles/themes', file), 'utf8'));
 
     expect(globalsCss).not.toContain('.verdor-step-row-shimmer');
     expect(globalsCss).not.toContain('--step-row-shimmer');
@@ -196,8 +194,9 @@ describe('BUG 0150 · Timeline 进行中操作改为双主题文字级绿色扫�
       '--step-text-shimmer-muted-base:',
       '--step-text-shimmer-muted-gradient:',
     ]) {
-      expect(darkThemeCss).toContain(token);
-      expect(lightThemeCss).toContain(token);
+      for (const themeCss of themeCssList) {
+        expect(themeCss).toContain(token);
+      }
     }
   });
 });

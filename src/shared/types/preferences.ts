@@ -1208,6 +1208,24 @@ export function isAmbientBackgroundMode(value: unknown): value is AmbientBackgro
 }
 
 /**
+ * 界面配色方案（与浅色 / 深色 / 跟随系统的 `theme` 正交）：
+ * - `'moon'`（默认，「月下竹影」）：浅色为「月白」，深色为「夜黛」；
+ * - `'qinqi'`（「琴漆朱批」）：浅色为「素笺」，深色为「漆夜」。
+ *
+ * @remarks
+ * 历史遗留或未知取值一律回落 {@link DEFAULT_COLOR_PALETTE}。
+ */
+export type ColorPalette = 'moon' | 'qinqi';
+
+/** 默认界面配色方案：「月下竹影」。 */
+export const DEFAULT_COLOR_PALETTE: ColorPalette = 'moon';
+
+/** 判断输入值是否为合法的 {@link ColorPalette} 枚举值。 */
+export function isColorPalette(value: unknown): value is ColorPalette {
+  return value === 'moon' || value === 'qinqi';
+}
+
+/**
  * 单个字体槽位的持久化选择值（`design/0024`）：
  * - `'default'`：使用该域默认字体栈（代码域默认优先内置 `JetBrains Mono` 拉丁子集 + 系统 CJK）；
  * - `'inherit-ui'`：仅 `prose` 槽位有效，表示跟随「软件界面字体」；
@@ -1330,6 +1348,8 @@ export interface DesktopPreferences {
   renderFrameRateMode?: RenderFrameRateMode;
   /** 工作台背景光影模式：`'dynamic'`（动态光影，默认）、`'static'`（静态柔光）或 `'off'`（完全关闭）。 */
   ambientBackgroundMode?: AmbientBackgroundMode;
+  /** 界面配色方案：`'moon'`（月下竹影，默认）或 `'qinqi'`（琴漆朱批），与 `theme` 正交组合。 */
+  colorPalette?: ColorPalette;
   timelineDisplayMode?: TimelineDisplayMode;
   /** 上次有效的最近条数，切换展示方式时保留。 */
   timelineRecentCount?: number;

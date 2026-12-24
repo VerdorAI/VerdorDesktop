@@ -603,7 +603,7 @@ export class NativeDofOverlayManager {
     return this.core.moveVirtualCursor(paneKey, targetX, targetY);
   }
 
-  /** 在虚拟鼠标落点播放按下弹起与竹青水波涟漪动效。 */
+  /** 在虚拟鼠标落点播放按下弹起与黛蓝水波涟漪动效。 */
   public pulseVirtualCursorClick(paneKey: BrowserSurfaceKey, x: number, y: number): void {
     this.core.pulseVirtualCursorClick(paneKey, x, y);
   }
@@ -1032,6 +1032,9 @@ export async function captureWithoutEmbeddedDof<T>(
 // 私有光学调色板与覆盖层骨架 HTML
 // ==============================
 
+// 状态色对齐月下竹影：智能体操控 = 黛蓝（呼吸脉冲）、待命 = 石灰、人工接管 = 柿漆、
+// DevTools 暂停 = 朱砂、圈选批注 = 竹黄；全体系不再使用绿色状态光（DESIGN_PHILOSOPHY §三）。
+
 interface DofPalette {
   readonly rimStroke: string;
   readonly rimHalo: string;
@@ -1053,21 +1056,21 @@ interface DofPalette {
 
 const PALETTES: Record<Exclude<InwardDofOverlayMode, 'idle'>, DofPalette> = {
   agent_controlled: {
-    rimStroke: 'rgba(54, 184, 134, 0.90)',
-    rimHalo: 'rgba(54, 184, 134, 0.30)',
-    glowNear: 'rgba(48, 178, 128, 0.46)',
-    glowMid: 'rgba(38, 154, 110, 0.32)',
-    glowFar: 'rgba(28, 126, 90, 0.22)',
-    recessShadow: 'rgba(12, 60, 44, 0.30)',
-    cornerMid: 'rgba(18, 86, 62, 0.12)',
-    cornerEdge: 'rgba(12, 62, 46, 0.34)',
-    specPeak: 'rgba(186, 252, 222, 0.96)',
-    specSoft: 'rgba(120, 228, 182, 0.58)',
-    cursorFill: '#24996c',
-    cursorRing: 'rgba(54, 198, 144, 0.72)',
-    wavePeak: 'rgba(204, 255, 234, 0.94)',
-    waveBody: 'rgba(52, 196, 142, 0.34)',
-    waveTail: 'rgba(28, 146, 104, 0.08)',
+    rimStroke: 'rgba(92, 128, 186, 0.90)',
+    rimHalo: 'rgba(92, 128, 186, 0.30)',
+    glowNear: 'rgba(86, 122, 182, 0.46)',
+    glowMid: 'rgba(68, 102, 160, 0.32)',
+    glowFar: 'rgba(48, 80, 134, 0.22)',
+    recessShadow: 'rgba(16, 30, 56, 0.30)',
+    cornerMid: 'rgba(30, 52, 92, 0.12)',
+    cornerEdge: 'rgba(18, 34, 64, 0.34)',
+    specPeak: 'rgba(214, 226, 246, 0.96)',
+    specSoft: 'rgba(163, 184, 218, 0.58)',
+    cursorFill: '#3f6299',
+    cursorRing: 'rgba(110, 146, 204, 0.72)',
+    wavePeak: 'rgba(222, 232, 248, 0.94)',
+    waveBody: 'rgba(96, 132, 192, 0.34)',
+    waveTail: 'rgba(52, 84, 140, 0.08)',
     pulse: true,
   },
   agent_standby: {
@@ -1089,21 +1092,21 @@ const PALETTES: Record<Exclude<InwardDofOverlayMode, 'idle'>, DofPalette> = {
     pulse: false,
   },
   paused_by_human: {
-    rimStroke: 'rgba(232, 164, 52, 0.92)',
-    rimHalo: 'rgba(232, 164, 52, 0.30)',
-    glowNear: 'rgba(234, 166, 54, 0.44)',
-    glowMid: 'rgba(214, 140, 34, 0.30)',
-    glowFar: 'rgba(190, 114, 22, 0.20)',
-    recessShadow: 'rgba(104, 62, 10, 0.24)',
-    cornerMid: 'rgba(146, 88, 16, 0.11)',
-    cornerEdge: 'rgba(112, 66, 12, 0.30)',
-    specPeak: 'rgba(255, 232, 168, 0.96)',
-    specSoft: 'rgba(248, 196, 104, 0.56)',
-    cursorFill: '#d99124',
-    cursorRing: 'rgba(236, 170, 56, 0.72)',
-    wavePeak: 'rgba(255, 236, 180, 0.92)',
-    waveBody: 'rgba(234, 168, 56, 0.30)',
-    waveTail: 'rgba(196, 126, 28, 0.08)',
+    rimStroke: 'rgba(227, 136, 86, 0.92)',
+    rimHalo: 'rgba(227, 136, 86, 0.30)',
+    glowNear: 'rgba(228, 138, 88, 0.44)',
+    glowMid: 'rgba(204, 112, 64, 0.30)',
+    glowFar: 'rgba(176, 88, 44, 0.20)',
+    recessShadow: 'rgba(96, 42, 14, 0.24)',
+    cornerMid: 'rgba(140, 62, 22, 0.11)',
+    cornerEdge: 'rgba(106, 46, 16, 0.30)',
+    specPeak: 'rgba(255, 218, 190, 0.96)',
+    specSoft: 'rgba(242, 170, 126, 0.56)',
+    cursorFill: '#c9683a',
+    cursorRing: 'rgba(230, 140, 90, 0.72)',
+    wavePeak: 'rgba(255, 224, 200, 0.92)',
+    waveBody: 'rgba(228, 138, 88, 0.30)',
+    waveTail: 'rgba(184, 92, 46, 0.08)',
     pulse: false,
   },
   paused_by_devtools: {
@@ -1125,21 +1128,21 @@ const PALETTES: Record<Exclude<InwardDofOverlayMode, 'idle'>, DofPalette> = {
     pulse: false,
   },
   annotating: {
-    rimStroke: 'rgba(84, 146, 232, 0.92)',
-    rimHalo: 'rgba(84, 146, 232, 0.30)',
-    glowNear: 'rgba(84, 146, 232, 0.46)',
-    glowMid: 'rgba(56, 118, 206, 0.32)',
-    glowFar: 'rgba(38, 90, 174, 0.22)',
-    recessShadow: 'rgba(18, 42, 86, 0.28)',
-    cornerMid: 'rgba(28, 60, 122, 0.12)',
-    cornerEdge: 'rgba(18, 44, 92, 0.34)',
-    specPeak: 'rgba(196, 226, 255, 0.96)',
-    specSoft: 'rgba(138, 188, 252, 0.56)',
-    cursorFill: '#3b78d8',
-    cursorRing: 'rgba(84, 146, 232, 0.72)',
-    wavePeak: 'rgba(208, 232, 255, 0.94)',
-    waveBody: 'rgba(84, 146, 232, 0.32)',
-    waveTail: 'rgba(44, 96, 182, 0.08)',
+    rimStroke: 'rgba(212, 172, 98, 0.92)',
+    rimHalo: 'rgba(212, 172, 98, 0.30)',
+    glowNear: 'rgba(212, 172, 98, 0.46)',
+    glowMid: 'rgba(184, 142, 70, 0.32)',
+    glowFar: 'rgba(150, 110, 46, 0.22)',
+    recessShadow: 'rgba(72, 50, 14, 0.26)',
+    cornerMid: 'rgba(110, 78, 24, 0.12)',
+    cornerEdge: 'rgba(84, 58, 16, 0.32)',
+    specPeak: 'rgba(250, 234, 196, 0.96)',
+    specSoft: 'rgba(232, 200, 138, 0.56)',
+    cursorFill: '#b8893a',
+    cursorRing: 'rgba(212, 172, 98, 0.72)',
+    wavePeak: 'rgba(252, 238, 204, 0.94)',
+    waveBody: 'rgba(212, 172, 98, 0.32)',
+    waveTail: 'rgba(150, 110, 46, 0.08)',
     pulse: false,
   },
 };
@@ -1232,7 +1235,7 @@ const OVERLAY_CSS = `
     opacity: 0;
     transform: translate3d(-100px, -100px, 0);
     transform-origin: 4.5px 4px;
-    filter: drop-shadow(0 3px 8px rgba(10, 42, 30, 0.22)) drop-shadow(0 0 6px rgba(54, 198, 144, 0.28));
+    filter: drop-shadow(0 3px 8px rgba(12, 22, 44, 0.22)) drop-shadow(0 0 6px rgba(110, 146, 204, 0.28));
     transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
     will-change: transform, opacity;
   }
@@ -1262,8 +1265,8 @@ const OVERLAY_CSS = `
     border-radius: 9999px;
     pointer-events: none;
     box-sizing: border-box;
-    border: 1px solid rgba(54, 198, 144, 0.52);
-    background: radial-gradient(circle, rgba(168, 250, 218, 0.36) 0%, rgba(54, 198, 144, 0.12) 56%, transparent 78%);
+    border: 1px solid rgba(110, 146, 204, 0.52);
+    background: radial-gradient(circle, rgba(196, 214, 242, 0.36) 0%, rgba(110, 146, 204, 0.12) 56%, transparent 78%);
   }
   .cursor-click-core {
     position: fixed;
@@ -1273,7 +1276,7 @@ const OVERLAY_CSS = `
     margin-top: -3.5px;
     border-radius: 9999px;
     pointer-events: none;
-    background: rgba(226, 255, 244, 0.78);
+    background: rgba(232, 240, 252, 0.78);
     filter: blur(0.6px);
   }
   .cursor-trail-dot {
@@ -1284,7 +1287,7 @@ const OVERLAY_CSS = `
     margin-top: -2px;
     border-radius: 9999px;
     pointer-events: none;
-    background: rgba(114, 236, 186, 0.32);
+    background: rgba(150, 180, 232, 0.32);
     filter: blur(1px);
   }
 
@@ -1303,10 +1306,10 @@ const OVERLAY_CSS = `
     max-width: min(320px, calc(100% - 28px));
     padding: 6px 12px;
     border-radius: 9999px;
-    background: rgba(20, 26, 23, 0.88);
-    border: 1px solid rgba(54, 184, 134, 0.45);
-    box-shadow: 0 10px 26px -10px rgba(8, 22, 16, 0.56);
-    color: #eef6f2;
+    background: rgba(18, 20, 26, 0.88);
+    border: 1px solid rgba(92, 128, 186, 0.45);
+    box-shadow: 0 10px 26px -10px rgba(8, 12, 24, 0.56);
+    color: #eef1f6;
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
     font-size: 12px;
     font-weight: 500;
@@ -1323,8 +1326,8 @@ const OVERLAY_CSS = `
     height: 7px;
     border-radius: 9999px;
     flex-shrink: 0;
-    background: #36b886;
-    box-shadow: 0 0 8px rgba(54, 184, 134, 0.8);
+    background: #7f9cc4;
+    box-shadow: 0 0 8px rgba(110, 146, 204, 0.8);
   }
   @media (prefers-reduced-motion: reduce) {
     #takeover-hint {
@@ -1353,7 +1356,7 @@ const OVERLAY_BODY = `
             <path
               id="cursor-shape"
               d="M4.2 5.4 C3.7 3.7 5.4 2.4 7.0 3.2 L19.4 9.5 C21.1 10.4 20.9 12.9 19.0 13.5 L14.4 14.9 C13.8 15.1 13.3 15.5 13.0 16.1 L10.9 19.9 C9.9 21.6 7.4 21.2 6.9 19.3 L4.2 5.4 Z"
-              fill="rgba(36, 166, 118, 0.72)"
+              fill="rgba(63, 98, 153, 0.72)"
               stroke="rgba(255,255,255,0.88)"
               stroke-width="1.35"
               stroke-linecap="round"
@@ -1662,8 +1665,8 @@ const OVERLAY_SCRIPT = `
 
       if (surge) {
         surge.style.boxShadow = [
-          'inset 0 0 0 2.5px rgba(154, 246, 255, 0.92)',
-          'inset 0 0 26px 5px rgba(72, 212, 186, 0.54)',
+          'inset 0 0 0 2.5px rgba(176, 202, 246, 0.92)',
+          'inset 0 0 26px 5px rgba(98, 132, 196, 0.54)',
           'inset 0 0 56px 10px rgba(128, 146, 255, 0.34)',
         ].join(',');
         surge.getAnimations().forEach((a) => a.cancel());
@@ -1724,16 +1727,16 @@ const OVERLAY_SCRIPT = `
 
         const prismGrad = bctx.createLinearGradient(-spanX * 0.62, frontY - waveDepth * 0.3, spanX * 0.62, frontY);
         if (isFront) {
-          prismGrad.addColorStop(0.0, 'rgba(38, 232, 168, 0.84)');
+          prismGrad.addColorStop(0.0, 'rgba(120, 156, 214, 0.84)');
           prismGrad.addColorStop(0.24, 'rgba(42, 224, 255, 0.88)');
           prismGrad.addColorStop(0.48, 'rgba(98, 146, 255, 0.84)');
           prismGrad.addColorStop(0.72, 'rgba(182, 122, 255, 0.80)');
           prismGrad.addColorStop(0.88, 'rgba(248, 146, 224, 0.76)');
-          prismGrad.addColorStop(1.0, 'rgba(52, 236, 176, 0.84)');
+          prismGrad.addColorStop(1.0, 'rgba(120, 156, 214, 0.84)');
         } else {
           prismGrad.addColorStop(0.0, 'rgba(56, 212, 248, 0.58)');
           prismGrad.addColorStop(0.38, 'rgba(134, 128, 255, 0.56)');
-          prismGrad.addColorStop(0.72, 'rgba(48, 224, 186, 0.58)');
+          prismGrad.addColorStop(0.72, 'rgba(110, 146, 204, 0.58)');
           prismGrad.addColorStop(1.0, 'rgba(188, 134, 255, 0.54)');
         }
         bctx.fillStyle = prismGrad;
@@ -1770,17 +1773,17 @@ const OVERLAY_SCRIPT = `
             else ctx.lineTo(pts[i][0], pts[i][1]);
           }
           const crestGrad = ctx.createLinearGradient(-spanX * 0.58, frontY, spanX * 0.58, frontY);
-          crestGrad.addColorStop(0.0, 'rgba(148, 255, 220, 0.96)');
-          crestGrad.addColorStop(0.28, 'rgba(154, 246, 255, 0.98)');
+          crestGrad.addColorStop(0.0, 'rgba(186, 206, 242, 0.96)');
+          crestGrad.addColorStop(0.28, 'rgba(176, 202, 246, 0.98)');
           crestGrad.addColorStop(0.55, 'rgba(198, 196, 255, 0.96)');
           crestGrad.addColorStop(0.80, 'rgba(255, 194, 242, 0.95)');
-          crestGrad.addColorStop(1.0, 'rgba(164, 255, 226, 0.96)');
+          crestGrad.addColorStop(1.0, 'rgba(186, 206, 242, 0.96)');
           ctx.globalAlpha = alpha;
           ctx.strokeStyle = crestGrad;
           ctx.lineWidth = 2.8;
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
-          ctx.shadowColor = 'rgba(126, 242, 255, 0.92)';
+          ctx.shadowColor = 'rgba(150, 180, 235, 0.92)';
           ctx.shadowBlur = 14;
           ctx.stroke();
           ctx.restore();
@@ -1915,7 +1918,7 @@ const INSTALL_EMBEDDED = `((mode, palette) => {
   const cursorPath = document.createElementNS(svgNS, 'path');
   cursorPath.setAttribute('id', 'cursor-shape');
   cursorPath.setAttribute('d', 'M4.2 5.4 C3.7 3.7 5.4 2.4 7.0 3.2 L19.4 9.5 C21.1 10.4 20.9 12.9 19.0 13.5 L14.4 14.9 C13.8 15.1 13.3 15.5 13.0 16.1 L10.9 19.9 C9.9 21.6 7.4 21.2 6.9 19.3 L4.2 5.4 Z');
-  cursorPath.setAttribute('fill', 'rgba(36, 166, 118, 0.72)');
+  cursorPath.setAttribute('fill', 'rgba(63, 98, 153, 0.72)');
   cursorPath.setAttribute('stroke', 'rgba(255,255,255,0.88)');
   cursorPath.setAttribute('stroke-width', '1.35');
   cursorPath.setAttribute('stroke-linecap', 'round');

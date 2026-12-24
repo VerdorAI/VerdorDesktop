@@ -10,6 +10,7 @@
       "en-US": "English"
     },
     "themeSectionTitle": "界面主题",
+    "colorPaletteTitle": "配色",
     "chatLayoutSectionTitle": "对话与布局",
     "boardSectionTitle": "实况看板",
     "boardPlacementTitle": "显示形态",
@@ -182,8 +183,13 @@
     "items": {
       "appearance-theme": {
         "title": "界面主题",
-        "description": "日和浅色 / 墨竹暗色 / 跟随系统",
-        "keywords": "主题 界面主题 暗色 浅色 墨竹 日和 外观 dark light system theme appearance"
+        "description": "浅色 / 深色 / 跟随系统",
+        "keywords": "主题 界面主题 暗色 深色 浅色 外观 dark light system theme appearance"
+      },
+      "appearance-color-palette": {
+        "title": "配色",
+        "description": "月下竹影 / 琴漆朱批",
+        "keywords": "配色 配色方案 颜色 色彩 月下竹影 琴漆朱批 月白 夜黛 素笺 漆夜 朱红 color palette colors scheme moonlit grove lacquer seal"
       },
       "appearance-ui-language": {
         "title": "界面语言",
@@ -1853,7 +1859,7 @@
         "demoTitle": "Verdor 幽篁 · 架构设计中心",
         "minimalLabel": "轻量域名芯片",
         "noAutoSummary": "（不自动获取摘要）",
-        "richLabel": "青金石摘要卡片",
+        "richLabel": "摘要卡片",
         "title": "当前效果预览"
       },
       "motion": {
@@ -2217,9 +2223,18 @@
       },
       "boardAria": "实况看板形态",
       "theme": {
-        "dark": "墨竹暗色",
-        "light": "日和浅色",
+        "dark": "深色",
+        "light": "浅色",
         "system": "跟随系统"
+      },
+      "colorPalette": {
+        "moon": "月下竹影",
+        "qinqi": "琴漆朱批"
+      },
+      "colorPaletteAria": "选择配色",
+      "colorPaletteDescription": {
+        "moon": "沉静的黛蓝与月光，夜里最舒服",
+        "qinqi": "墨与月白为主，只留一点朱红"
       },
       "themeAria": "界面主题"
     }

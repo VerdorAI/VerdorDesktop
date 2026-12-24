@@ -244,12 +244,12 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     await browser.page.evalJs(`window.dispatchEvent(new Event('focus'));`);
     await sleep(60);
 
-    // 3. 切换「日和浅色」(#faf9f5) 与「墨竹暗色」(#141518) 主题并校验 CSS 变量
+    // 3. 默认「月下竹影」配色下切换「浅色」(#f6f5f1) 与「深色」(#121419) 主题并校验 CSS 变量
     await browser.page.evalJs(`
       const lightBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-        (b.textContent || '').trim() === '日和浅色',
+        (b.textContent || '').trim() === '浅色',
       );
-      if (!lightBtn) throw new Error('Missing 日和浅色 button');
+      if (!lightBtn) throw new Error('Missing 浅色 button');
       lightBtn.click();
     `);
     await sleep(60);
@@ -269,14 +269,14 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     `);
     expect(lightCheck.dataTheme).toBe('light');
     expect(lightCheck.hasDarkClass).toBe(false);
-    expect(lightCheck.bgVar).toBe('#faf9f5');
-    expect(lightCheck.bodyBg).toBe('rgb(250, 249, 245)');
+    expect(lightCheck.bgVar).toBe('#f6f5f1');
+    expect(lightCheck.bodyBg).toBe('rgb(246, 245, 241)');
 
     await browser.page.evalJs(`
       const darkBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-        (b.textContent || '').trim() === '墨竹暗色',
+        (b.textContent || '').trim() === '深色',
       );
-      if (!darkBtn) throw new Error('Missing 墨竹暗色 button');
+      if (!darkBtn) throw new Error('Missing 深色 button');
       darkBtn.click();
     `);
     await sleep(60);
@@ -296,8 +296,8 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     `);
     expect(darkCheck.dataTheme).toBe('dark');
     expect(darkCheck.hasDarkClass).toBe(true);
-    expect(darkCheck.bgVar).toBe('#141518');
-    expect(darkCheck.bodyBg).toBe('rgb(20, 21, 24)');
+    expect(darkCheck.bgVar).toBe('#121419');
+    expect(darkCheck.bodyBg).toBe('rgb(18, 20, 25)');
 
     // 4. 切换动效模式至 reduced 与 off，并校验实际计算样式收敛至无动画/无滤镜
     await browser.page.evalJs(`

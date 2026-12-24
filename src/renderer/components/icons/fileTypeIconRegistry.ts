@@ -8,7 +8,7 @@
  * - **Tier 2（长尾全集）**：通过动态 `import('@react-symbols/icons/files')` /
  *   `import('@react-symbols/icons/folders')` 按需加载并写入模块级缓存与去重在途表；
  * - **浅色主题对比度保护**：对浅黄/含白底高亮度图标维护 `LIGHT_CONTRAST_KEYS` 白名单，
- *   在「日和竹影」暖白纸面上自动施加轻柔轮廓阴影以维持高辨识度。
+ *   在浅色纸面上自动施加轻柔轮廓阴影以维持高辨识度。
  *
  * @packageDocumentation
  */
@@ -93,7 +93,7 @@ export interface ResolvedSymbolIconEntry {
 // Tier 1 高频静态表与浅色对比度白名单
 // ==============================
 
-/** 在暖白浅色主题（「日和竹影」）下偏浅、需要轻微光学轮廓保护的图标键名集合。 */
+/** 在暖白浅色主题下偏浅、需要轻微光学轮廓保护的图标键名集合。 */
 const LIGHT_CONTRAST_KEYS = new Set<string>([
   'js',
   'json',

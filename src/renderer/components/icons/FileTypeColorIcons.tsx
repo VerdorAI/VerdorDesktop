@@ -70,7 +70,7 @@ export type FolderTypeColorIconProps = Omit<IconBaseProps, 'children' | 'viewBox
   readonly open?: boolean;
 };
 
-/** 浅色主题（「日和竹影」暖白底）下用于增强浅色徽标边缘清晰度的微光学阴影类。 */
+/** 浅色主题（暖白底）下用于增强浅色徽标边缘清晰度的微光学阴影类。 */
 const LIGHT_CONTRAST_CLASS =
   'drop-shadow-[0_0_0.5px_rgba(0,0,0,0.24)] dark:drop-shadow-none';
 

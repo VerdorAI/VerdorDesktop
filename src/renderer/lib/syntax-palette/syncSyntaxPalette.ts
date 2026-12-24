@@ -2,8 +2,9 @@
  * `[Renderer]` 将 OKLCH 动态推导的 `--syn-*` 语法色盘同步写入 `document.documentElement`（`:root`）。
  *
  * @remarks
- * 由 `syncDocumentThemeAndMotion()` 在每次主题切换时同步调用（零 `MutationObserver`），
+ * 由 `syncDocumentThemeAndMotion()` 在每次主题或配色切换时同步调用（零 `MutationObserver`），
  * 供 `<UnifiedCodeEditor />`、`<CodeSourcePreview />`、`<CodeBlock />`、`<DiffViewer />` 与 18 家族 CSS 渲染器 0ms 实时共享。
+ * 主色为无彩色的配色（如琴漆朱批的浓墨 / 月白）通过 `--syntax-anchor-primary` 提供彩色锚点，缺省时回落 `--primary`。
  */
 
 import {
@@ -55,7 +56,7 @@ function readThemeAnchorsFromRoot(
     foreground: readVar('--foreground') || defaults.foreground,
     muted: readVar('--muted') || defaults.muted,
     mutedForeground: readVar('--muted-foreground') || defaults.mutedForeground,
-    primary: readVar('--primary') || defaults.primary,
+    primary: readVar('--syntax-anchor-primary') || readVar('--primary') || defaults.primary,
     lapis: readVar('--verdor-lapis') || defaults.lapis,
     amber: readVar('--verdor-amber') || defaults.amber,
     plum: readVar('--verdor-plum') || defaults.plum,
@@ -67,27 +68,27 @@ function buildDefaultAnchors(mode: 'light' | 'dark'): ThemeAnchorColors {
   if (mode === 'light') {
     return {
       mode: 'light',
-      background: 'oklch(0.982 0.006 95)',
-      foreground: 'oklch(0.23 0.006 85)',
-      muted: 'oklch(0.935 0.01 92)',
-      mutedForeground: 'oklch(0.52 0.012 88)',
-      primary: 'oklch(0.39 0.068 162)',
-      lapis: 'oklch(0.36 0.088 258)',
-      amber: 'oklch(0.57 0.115 72)',
-      plum: 'oklch(0.45 0.072 325)',
-      destructive: 'oklch(0.52 0.135 24)',
+      background: 'oklch(0.97 0.005 95)',
+      foreground: 'oklch(0.23 0.008 270)',
+      muted: 'oklch(0.93 0.008 95)',
+      mutedForeground: 'oklch(0.49 0.008 270)',
+      primary: 'oklch(0.40 0.065 255)',
+      lapis: 'oklch(0.48 0.085 75)',
+      amber: 'oklch(0.48 0.115 45)',
+      plum: 'oklch(0.45 0.072 315)',
+      destructive: 'oklch(0.50 0.14 25)',
     };
   }
   return {
     mode: 'dark',
-    background: 'oklch(0.195 0.006 260)',
-    foreground: 'oklch(0.94 0.005 95)',
-    muted: 'oklch(0.26 0.01 260)',
+    background: 'oklch(0.19 0.012 265)',
+    foreground: 'oklch(0.93 0.004 265)',
+    muted: 'oklch(0.25 0.012 265)',
     mutedForeground: 'oklch(0.67 0.014 265)',
-    primary: 'oklch(0.63 0.095 162)',
-    lapis: 'oklch(0.62 0.105 256)',
-    amber: 'oklch(0.73 0.118 76)',
-    plum: 'oklch(0.69 0.085 322)',
-    destructive: 'oklch(0.62 0.145 24)',
+    primary: 'oklch(0.77 0.06 260)',
+    lapis: 'oklch(0.77 0.09 80)',
+    amber: 'oklch(0.72 0.11 50)',
+    plum: 'oklch(0.75 0.08 315)',
+    destructive: 'oklch(0.66 0.15 23)',
   };
 }

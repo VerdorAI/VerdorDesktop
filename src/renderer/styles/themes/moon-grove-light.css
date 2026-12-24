@@ -1,0 +1,167 @@
+/*
+ * 月下竹影 · 月白（Moonlit Grove Light · 月白纸 × 黛 × 竹黄）
+ * 意象：「深林人不知，明月来相照」——日间主色收为远山与夜空的黛色，副色取竹子劈开后内壁的竹黄。
+ * 规范与设计溯源：DESIGN_PHILOSOPHY §三、spec/0005（插件主题兼容锚点 --radius）、spec/0008、design/0006
+ *
+ * 默认配色（`html[data-palette="moon"]` 或未声明配色时）；`--verdor-lapis` 语义为「副强调色」，本配色取竹黄。
+ */
+:root,
+html[data-theme="light"],
+.theme-preview-light {
+  color-scheme: light;
+
+  --background: #f6f5f1;
+  --foreground: #1d1e22;
+
+  --sidebar: #eeede8;
+  --sidebar-foreground: #3a3b40;
+  --sidebar-accent: #e4e2dc;
+  --sidebar-border: #e2e0d9;
+
+  --card: #fcfbf9;
+  --card-foreground: #1d1e22;
+
+  --popover: #ffffff;
+  --popover-foreground: #1d1e22;
+  --popover-border: #dcdad2;
+
+  --primary: #2d4a6b;
+  --primary-foreground: #f6f5f1;
+
+  --secondary: #eae8e2;
+  --secondary-foreground: #1d1e22;
+
+  --muted: #eae8e2;
+  --muted-foreground: #5d5e64;
+
+  --accent: #e3e1da;
+  --accent-foreground: #1d1e22;
+
+  --destructive: #ae3a3a;
+  --destructive-foreground: #f6f5f1;
+
+  --border: #e2e0d9;
+  --input: #d6d3ca;
+  --ring: #2d4a6b;
+  --radius: 0.5rem; /* 开放插件兼容锚点（spec/0005）；渲染层圆角一律走 --verdor-radius-* 七档阶梯 */
+
+  --verdor-amber: #944a22;
+  --verdor-lapis: #7f5a20;
+  --verdor-plum: #6a4f7c;
+  --verdor-lapis-foreground: #f6f5f1;
+  --review: var(--verdor-lapis);
+  --review-soft: rgba(127, 90, 32, 0.11);
+
+  --diff-add-bg: rgba(45, 74, 107, 0.08);
+  --diff-add-fg: #2d4a6b;
+  --diff-del-bg: rgba(174, 58, 58, 0.08);
+  --diff-del-fg: #9c3030;
+  --diff-mod-fg: var(--verdor-lapis);
+
+  /* Git 提交历史泳道语义色板（月白 · 黛 / 竹黄 / 朱砂等低饱和东方色系，零绿色，design/0070） */
+  --git-lane-0: #2d4a6b;
+  --git-lane-1: #7f5a20;
+  --git-lane-2: #ae3a3a;
+  --git-lane-3: #6a4f7c;
+  --git-lane-4: #2f6378;
+  --git-lane-5: #944a22;
+  --git-lane-6: #535a8e;
+  --git-lane-7: #5d5e64;
+
+  /* 行内标签（Inline Label）语义色板（确保在页面/卡片/悬停底色均满足 WCAG AA >= 4.5:1） */
+  --label-file: #7a561f;
+  --label-folder: #2f6378;
+  --label-image: #5f4b9e;
+  --label-session: #8a4520;
+  --label-link: var(--primary);
+  --label-plugin: #4552a8;
+  --label-plugin-indigo: #4552a8;
+
+  /* 全局统一环境画布与对话动态光晕（月白 · 极淡黛色月晕） */
+  --verdor-ambient-orb-primary: radial-gradient(
+    ellipse 68% 58% at 50% 42%,
+    rgba(45, 74, 107, 0.07) 0%,
+    rgba(90, 120, 160, 0.032) 45%,
+    rgba(246, 245, 241, 0) 75%
+  );
+  --verdor-ambient-orb-secondary: radial-gradient(
+    ellipse 60% 56% at 50% 50%,
+    rgba(90, 120, 160, 0.06) 0%,
+    rgba(45, 74, 107, 0.024) 48%,
+    rgba(246, 245, 241, 0) 76%
+  );
+  --verdor-ambient-composer: radial-gradient(
+    ellipse 64% 72% at 50% 58%,
+    rgba(45, 74, 107, 0.075) 0%,
+    rgba(90, 120, 160, 0.03) 52%,
+    transparent 78%
+  );
+
+  /* 启卷冷启动光晕、强减速涟漪、落印轻漪与丝绸流光进度轨（月白 · 黛） */
+  --verdor-splash-emblem-aura: radial-gradient(
+    circle,
+    rgba(45, 74, 107, 0.18) 0%,
+    rgba(45, 74, 107, 0.05) 48%,
+    transparent 74%
+  );
+  --verdor-splash-ring-1: rgba(45, 74, 107, 0.20);
+  --verdor-splash-ring-2: rgba(45, 74, 107, 0.10);
+  --verdor-splash-settle-ring: rgba(45, 74, 107, 0.26);
+  --verdor-splash-progress-sheen: linear-gradient(
+    90deg,
+    rgba(45, 74, 107, 0.85) 0%,
+    #3f6189 68%,
+    #7f9cc4 100%
+  );
+  --verdor-splash-progress-sheen-glint: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    transparent 100%
+  );
+  --verdor-splash-progress-complete-glow: 0 0 12px rgba(63, 97, 137, 0.38);
+
+  /* 对话时间线语义左轨令牌（月白 · 对齐 design/0052 §2.1B；--rail-bamboo 承载主色、--rail-lapis 承载副色） */
+  --rail-bamboo: #2d4a6b;
+  --rail-bamboo-line: rgba(45, 74, 107, 0.44);
+  --rail-bamboo-glow: rgba(45, 74, 107, 0.16);
+  --rail-cinnabar: #ae3a3a;
+  --rail-cinnabar-line: rgba(174, 58, 58, 0.56);
+  --rail-lapis: #7f5a20;
+  --rail-lapis-line: rgba(127, 90, 32, 0.44);
+  --rail-amber: #944a22;
+  --rail-amber-line: rgba(148, 74, 34, 0.50);
+  --rail-neutral: #8f8e88;
+  --rail-neutral-line: rgba(143, 142, 136, 0.42);
+  --rail-halo: #f6f5f1;
+  --sheen-gradient: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(45, 74, 107, 0.09) 48%,
+    transparent 100%
+  );
+  --beam-color: rgba(45, 74, 107, 0.85);
+  /* 进行中步骤文字扫光令牌（月白 · 黛色基底 + 月光亮锋划过文字，BUG 0150） */
+  --step-text-shimmer-base: #2d4a6b;
+  --step-text-shimmer-gradient: linear-gradient(
+    105deg,
+    #2d4a6b 0%,
+    #2d4a6b 37%,
+    #4b6d96 46%,
+    #86a5cc 50%,
+    #4b6d96 54%,
+    #2d4a6b 63%,
+    #2d4a6b 100%
+  );
+  --step-text-shimmer-muted-base: #4a6280;
+  --step-text-shimmer-muted-gradient: linear-gradient(
+    105deg,
+    #4a6280 0%,
+    #4a6280 37%,
+    #6a85a8 46%,
+    #9db4d3 50%,
+    #6a85a8 54%,
+    #4a6280 63%,
+    #4a6280 100%
+  );
+}

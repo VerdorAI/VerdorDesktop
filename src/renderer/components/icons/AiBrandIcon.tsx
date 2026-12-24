@@ -7,7 +7,7 @@
  * - **多色标（`*-color.svg`）**：使用 `<img>` 独立 SVG 文档上下文渲染，100% 免疫同屏多实例
  *   `<linearGradient>` / `<mask>` DOM ID 碰撞，且零脚本解析风险；
  * - **单色标（`*.svg`）**：使用 CSS `mask-image` + `background-color: currentColor` 渲染，
- *   在「日和竹影」与「墨竹夜露」双主题下自动跟随前景语义色；
+ *   在各配色明暗主题下自动跟随前景语义色；
  * - **Tier 2 长尾按需**：同步展示轻量兜底占位，异步加载就绪后原地切入并带防串台取消守卫。
  *
  * @packageDocumentation

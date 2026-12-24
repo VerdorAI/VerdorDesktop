@@ -8,8 +8,10 @@
 
 import { DEFAULT_FONT_PREFERENCES } from '@shared/font-sanitize';
 import type { UiLanguagePreference } from '@shared/i18n/index';
+import { DEFAULT_COLOR_PALETTE } from '@shared/types/preferences';
 import type {
   AmbientBackgroundMode,
+  ColorPalette,
   DesktopFontPreferences,
   LocalRuntimeLaunchMode,
   MarkdownReadingScale,
@@ -215,6 +217,13 @@ export const MODULE_META_MAP: Record<RightSideModuleId, RightSideModuleMeta> = {
  * @internal
  */
 export const INITIAL_THEME_MODE: ThemeMode = 'dark';
+
+/**
+ * 渲染层首次启动及重置时采用的默认配色方案（「月下竹影」），仅供同目录 Store 初始化使用。
+ *
+ * @internal
+ */
+export const INITIAL_COLOR_PALETTE: ColorPalette = DEFAULT_COLOR_PALETTE;
 
 /**
  * 渲染层首次启动及重置时采用的默认界面语言偏好（跟随系统），仅供同目录 Store 初始化使用。

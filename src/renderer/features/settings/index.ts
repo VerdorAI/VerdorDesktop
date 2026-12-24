@@ -73,8 +73,10 @@ export {
 } from './components/ContextualDeviceScopePill';
 export {
   ThemePickerGrid,
+  ColorPalettePickerGrid,
   BoardPlacementPickerGrid,
   type ThemePickerGridProps,
+  type ColorPalettePickerGridProps,
   type BoardPlacementPickerGridProps,
 } from './components/VisualPickerCards';
 export { MotionMicroDemo, type MotionMicroDemoProps } from './components/MotionMicroDemo';

@@ -17,7 +17,8 @@ import {
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useTerminalStore, type TerminalStoreState } from '@/stores/terminal.store';
-import { VERDOR_XTERM_SEARCH, VERDOR_XTERM_THEMES } from './xtermThemes';
+import { VERDOR_XTERM_SEARCH, VERDOR_XTERM_THEMES, type XtermTone } from './xtermThemes';
+import { DEFAULT_COLOR_PALETTE, type ColorPalette } from '@shared/types/preferences';
 import {
   acquireTerminalWebgl,
   clearActiveTerminalWebglAtlas,
@@ -61,6 +62,8 @@ export interface KeepAliveOptions {
   ownsViewport: boolean;
   paused: boolean;
   theme: 'dark' | 'light';
+  /** 当前配色（缺省为 `moon` 月下竹影）。 */
+  palette?: ColorPalette;
   fontFamily?: string;
   fontSize?: number;
   fontRevision?: number;
@@ -114,8 +117,8 @@ function findTaskInStore(
   return found;
 }
 
-function resolveXtermTheme(theme: 'dark' | 'light', canInput: boolean): ITheme {
-  const base = VERDOR_XTERM_THEMES[theme];
+function resolveXtermTheme(palette: ColorPalette, theme: XtermTone, canInput: boolean): ITheme {
+  const base = VERDOR_XTERM_THEMES[palette][theme];
   if (canInput) return base;
   return {
     ...base,
@@ -133,6 +136,7 @@ function resolveXtermTheme(theme: 'dark' | 'light', canInput: boolean): ITheme {
  */
 export function useKeepAliveXterm(options: KeepAliveOptions) {
   const { taskId, visible, canAttach, canInput, ownsViewport, paused, theme } = options;
+  const palette = options.palette ?? DEFAULT_COLOR_PALETTE;
   const effectiveCanWriteInput = options.canWriteInput ?? canInput;
   const effectiveCanResizeViewport = options.canResizeViewport ?? ownsViewport;
   const effectiveIsReadOnly =
@@ -213,7 +217,7 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
       cursorBlink: initial.canInput,
       disableStdin: !initial.canInput,
       scrollOnUserInput: !initial.paused,
-      theme: resolveXtermTheme(initial.theme, initial.canInput),
+      theme: resolveXtermTheme(initial.palette ?? DEFAULT_COLOR_PALETTE, initial.theme, initial.canInput),
     });
     const fit = new FitAddon();
     const search = new SearchAddon();
@@ -470,12 +474,12 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
   useLayoutEffect(() => {
     const term = instance.current?.term;
     if (!term) return;
-    term.options.theme = resolveXtermTheme(theme, canInput);
+    term.options.theme = resolveXtermTheme(palette, theme, canInput);
     term.options.disableStdin = !canInput;
     term.options.cursorBlink = canInput;
     term.options.scrollOnUserInput = !paused;
     term.options.scrollback = effectiveIsReadOnly ? READONLY_SCROLLBACK : INTERACTIVE_SCROLLBACK;
-  }, [taskId, theme, canInput, paused, effectiveIsReadOnly]);
+  }, [taskId, palette, theme, canInput, paused, effectiveIsReadOnly]);
 
   useLayoutEffect(() => {
     const term = instance.current?.term;
@@ -650,7 +654,7 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
       const search = direction === 'next' ? terminal.search.findNext : terminal.search.findPrevious;
       return search.call(terminal.search, query, {
         ...searchOptions,
-        decorations: VERDOR_XTERM_SEARCH[theme],
+        decorations: VERDOR_XTERM_SEARCH[palette][theme],
       });
     },
     clearSearch: () => instance.current?.clearSearch(),

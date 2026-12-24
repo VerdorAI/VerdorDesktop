@@ -9,8 +9,10 @@
  */
 
 import {
+  DEFAULT_COLOR_PALETTE,
   DEFAULT_TIMELINE_PREFERENCES,
   isAmbientBackgroundMode,
+  isColorPalette,
   resolveTimelinePreferences,
 } from '@shared/types/preferences';
 import { isUiLanguagePreference } from '@shared/i18n/index';
@@ -89,6 +91,7 @@ function createDefaultPreferences(): DesktopPreferences {
     artifactWebOfflineOnly: false,
     renderFrameRateMode: 'native',
     ambientBackgroundMode: 'dynamic',
+    colorPalette: DEFAULT_COLOR_PALETTE,
     notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
     ...DEFAULT_TIMELINE_PREFERENCES,
   };
@@ -222,6 +225,11 @@ export function readPreferencesFromStorage(): DesktopPreferences {
       ambientBackgroundMode: isAmbientBackgroundMode(candidate.ambientBackgroundMode)
         ? candidate.ambientBackgroundMode
         : (fallback.ambientBackgroundMode ?? 'dynamic'),
+      colorPalette: isColorPalette(candidate.colorPalette)
+        ? candidate.colorPalette
+        : isColorPalette(fallback.colorPalette)
+          ? fallback.colorPalette
+          : DEFAULT_COLOR_PALETTE,
       uiLanguage: isUiLanguagePreference(candidate.uiLanguage)
         ? candidate.uiLanguage
         : (fallback.uiLanguage ?? 'system'),
@@ -435,6 +443,13 @@ export function patchPreferencesInStorage(
     merged.ambientBackgroundMode = isAmbientBackgroundMode(patch.ambientBackgroundMode)
       ? patch.ambientBackgroundMode
       : (current.ambientBackgroundMode ?? 'dynamic');
+  }
+  if ('colorPalette' in patch) {
+    merged.colorPalette = isColorPalette(patch.colorPalette)
+      ? patch.colorPalette
+      : isColorPalette(current.colorPalette)
+        ? current.colorPalette
+        : DEFAULT_COLOR_PALETTE;
   }
   if ('uiLanguage' in patch) {
     merged.uiLanguage = isUiLanguagePreference(patch.uiLanguage)

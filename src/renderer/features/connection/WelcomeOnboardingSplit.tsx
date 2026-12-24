@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 幽篁首次启动双栏欢迎引导组件（日和竹影宣纸手卷）。
+ * `[Renderer]` 幽篁首次启动双栏欢迎引导组件（宣纸手卷 · 青花墨竹）。
  *
  * @remarks
  * 对应设计与规范见 `design/0034`、`design/0007`、`spec/0007` 与 `spec/0008`。
@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 import { DaemonBootstrapBanner } from './DaemonBootstrapBanner';
 
 // ==============================
-// 导出属性契约与日和竹影欢迎分栏组件
+// 导出属性契约与宣纸手卷欢迎分栏组件
 // ==============================
 
 /**
@@ -51,7 +51,7 @@ export interface WelcomeOnboardingSplitProps {
 }
 
 /**
- * `[Renderer]` 幽篁首次启动欢迎引导双栏视图（方向三：纸墨轩「日和竹影宣纸手卷」）。
+ * `[Renderer]` 幽篁首次启动欢迎引导双栏视图（宣纸手卷 · 青花墨竹画屏）。
  *
  * @remarks
  * - 左侧（44%）：衬线标题、本机服务探测状态条、「随应用启动与退出」与「后台常驻运行」
@@ -324,7 +324,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
         </div>
       </div>
 
-      {/* 右侧 56%：日和竹影障子门画屏 */}
+      {/* 右侧 56%：青花墨竹障子门画屏 */}
       <aside
         aria-label={t('connection.onboarding.shojiAsideAria')}
         className="relative m-1.5 mb-5 mr-5 hidden min-h-[560px] flex-col justify-between overflow-hidden rounded-2xl border border-border p-7 shadow-[var(--shadow-float-panel)] md:mx-7 md:mb-6 md:flex lg:m-1 lg:mb-5 lg:mr-5"
@@ -515,7 +515,7 @@ interface LeafSpec {
   width: number;
   /** 叶尖受重力或微风产生的弧线垂弯量（正数顺时针垂弧，负数逆时针轻扬）。 */
   arch: number;
-  /** 墨绿浓淡色阶。 */
+  /** 黛墨浓淡色阶。 */
   tone: 'deep' | 'ink' | 'mid' | 'fresh' | 'mist' | 'shadow';
   /** 透明度（营造水墨层叠通透感）。 */
   opacity?: number;
@@ -533,12 +533,12 @@ interface ComputedLeafGeometry {
 }
 
 const LEAF_TONE_PALETTE: Record<LeafSpec['tone'], string> = {
-  deep: '#153b2c',
-  ink: '#1e4d3b',
-  mid: '#2b674f',
-  fresh: '#3c7b60',
-  mist: '#518b71',
-  shadow: '#5b685e',
+  deep: '#172639',
+  ink: '#20334b',
+  mid: '#2e4664',
+  fresh: '#3f5978',
+  mist: '#546b88',
+  shadow: '#5c6167',
 };
 
 function fmt(n: number): string {
@@ -873,20 +873,20 @@ function ShojiBambooScrollSvg() {
           <stop offset="100%" stopColor="#ebe4ce" stopOpacity="0" />
         </linearGradient>
 
-        {/* 前景主竹竿立体柱面明暗渐变（右上暖阳受光 -> 古砚墨绿 -> 背光浓黛） */}
+        {/* 前景主竹竿立体柱面明暗渐变（右上暖阳受光 -> 黛墨 -> 背光浓黛） */}
         <linearGradient id="culm-grad-main" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#143829" />
-          <stop offset="42%" stopColor="#1e4d3b" />
-          <stop offset="78%" stopColor="#326f55" />
-          <stop offset="100%" stopColor="#1b4434" />
+          <stop offset="0%" stopColor="#162436" />
+          <stop offset="42%" stopColor="#20334b" />
+          <stop offset="78%" stopColor="#354e6c" />
+          <stop offset="100%" stopColor="#1d2e42" />
         </linearGradient>
 
         {/* 中景副竹竿清墨渐变 */}
         <linearGradient id="culm-grad-mid" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#21523e" />
-          <stop offset="55%" stopColor="#2f6c53" />
-          <stop offset="85%" stopColor="#438469" />
-          <stop offset="100%" stopColor="#275c47" />
+          <stop offset="0%" stopColor="#233750" />
+          <stop offset="55%" stopColor="#324b69" />
+          <stop offset="85%" stopColor="#466181" />
+          <stop offset="100%" stopColor="#2a3f59" />
         </linearGradient>
 
         {/* 障子底部腰板温润托底暗影 */}
@@ -899,19 +899,19 @@ function ShojiBambooScrollSvg() {
       {/* 层次 1：障子纸背投射的远景淡墨竹影（隔纸散射水墨意境） */}
       <g opacity="0.15">
         {DISTANT_CULM_MID.map((seg) => (
-          <path key={seg.key} d={seg.bodyPath} fill="#6b776d" fillOpacity="0.58" />
+          <path key={seg.key} d={seg.bodyPath} fill="#6c7076" fillOpacity="0.58" />
         ))}
         {DISTANT_CULM_LEFT.map((seg) => (
           <g key={seg.key}>
-            <path d={seg.bodyPath} fill="#56635a" />
+            <path d={seg.bodyPath} fill="#575c62" />
             {seg.nodeFrostArc ? (
-              <path d={seg.nodeFrostArc} stroke="#dde2dc" strokeWidth="1.2" strokeOpacity="0.65" />
+              <path d={seg.nodeFrostArc} stroke="#dcdfe2" strokeWidth="1.2" strokeOpacity="0.65" />
             ) : null}
           </g>
         ))}
         <path
           d="M252 422 Q264 412 276 404 M234 594 Q222 582 208 570 M276 252 Q266 240 252 230"
-          stroke="#56635a"
+          stroke="#575c62"
           strokeWidth="1.7"
           strokeLinecap="round"
         />
@@ -989,15 +989,15 @@ function ShojiBambooScrollSvg() {
         {MID_CULM_B.map((seg) => (
           <g key={seg.key}>
             <path d={seg.bodyPath} fill="url(#culm-grad-mid)" fillOpacity="0.88" />
-            <path d={seg.highlightPath} stroke="#cbe0d3" strokeOpacity="0.26" strokeWidth="1" />
+            <path d={seg.highlightPath} stroke="#ccd5df" strokeOpacity="0.26" strokeWidth="1" />
             {seg.nodeLowerArc ? (
-              <path d={seg.nodeLowerArc} stroke="#1a4433" strokeOpacity="0.72" strokeWidth="1.2" strokeLinecap="round" />
+              <path d={seg.nodeLowerArc} stroke="#1c2d42" strokeOpacity="0.72" strokeWidth="1.2" strokeLinecap="round" />
             ) : null}
             {seg.nodeFrostArc ? (
-              <path d={seg.nodeFrostArc} stroke="#dce8df" strokeOpacity="0.82" strokeWidth="1.4" strokeLinecap="round" />
+              <path d={seg.nodeFrostArc} stroke="#dde1e7" strokeOpacity="0.82" strokeWidth="1.4" strokeLinecap="round" />
             ) : null}
             {seg.nodeUpperArc ? (
-              <path d={seg.nodeUpperArc} stroke="#245743" strokeOpacity="0.58" strokeWidth="0.9" strokeLinecap="round" />
+              <path d={seg.nodeUpperArc} stroke="#273b54" strokeOpacity="0.58" strokeWidth="0.9" strokeLinecap="round" />
             ) : null}
           </g>
         ))}
@@ -1006,15 +1006,15 @@ function ShojiBambooScrollSvg() {
         {FORE_YOUNG_CULM.map((seg) => (
           <g key={seg.key}>
             <path d={seg.bodyPath} fill="url(#culm-grad-mid)" fillOpacity="0.92" />
-            <path d={seg.highlightPath} stroke="#d4e6da" strokeOpacity="0.28" strokeWidth="0.9" />
+            <path d={seg.highlightPath} stroke="#d5dce5" strokeOpacity="0.28" strokeWidth="0.9" />
             {seg.nodeFrostArc ? (
-              <path d={seg.nodeFrostArc} stroke="#dce8df" strokeOpacity="0.82" strokeWidth="1.3" strokeLinecap="round" />
+              <path d={seg.nodeFrostArc} stroke="#dde1e7" strokeOpacity="0.82" strokeWidth="1.3" strokeLinecap="round" />
             ) : null}
           </g>
         ))}
 
         {/* 副竿纤秀顶梢与幼篁雀爪细枝 */}
-        <g stroke="#29614a" strokeLinecap="round" strokeLinejoin="round">
+        <g stroke="#2c425e" strokeLinecap="round" strokeLinejoin="round">
           {/* 副竿 y=176 顶梢扶疏分叉 */}
           <path d="M500 176 Q494 146 484 118" strokeWidth="2.4" />
           <path d="M495 156 Q478 146 462 138" strokeWidth="1.5" />
@@ -1033,7 +1033,7 @@ function ShojiBambooScrollSvg() {
             <path d={leaf.stemPath} stroke={leaf.fill} strokeOpacity={leaf.opacity} strokeWidth="1.15" strokeLinecap="round" />
             <path d={leaf.bodyPath} fill={leaf.fill} fillOpacity={leaf.opacity} />
             {leaf.veinPath ? (
-              <path d={leaf.veinPath} stroke="#8ec0a8" strokeOpacity="0.28" strokeWidth="0.65" strokeLinecap="round" />
+              <path d={leaf.veinPath} stroke="#90a5be" strokeOpacity="0.28" strokeWidth="0.65" strokeLinecap="round" />
             ) : null}
           </g>
         ))}
@@ -1044,35 +1044,35 @@ function ShojiBambooScrollSvg() {
         {MAIN_CULM_A.map((seg) => (
           <g key={seg.key}>
             <path d={seg.bodyPath} fill="url(#culm-grad-main)" fillOpacity="0.96" />
-            <path d={seg.highlightPath} stroke="#d7e7dc" strokeOpacity="0.32" strokeWidth="1.35" />
+            <path d={seg.highlightPath} stroke="#d8dee6" strokeOpacity="0.32" strokeWidth="1.35" />
             {seg.nodeLowerArc ? (
-              <path d={seg.nodeLowerArc} stroke="#0f2c20" strokeOpacity="0.88" strokeWidth="1.6" strokeLinecap="round" />
+              <path d={seg.nodeLowerArc} stroke="#101c2b" strokeOpacity="0.88" strokeWidth="1.6" strokeLinecap="round" />
             ) : null}
             {seg.nodeFrostArc ? (
-              <path d={seg.nodeFrostArc} stroke="#dfeae1" strokeOpacity="0.9" strokeWidth="1.8" strokeLinecap="round" />
+              <path d={seg.nodeFrostArc} stroke="#e0e4e9" strokeOpacity="0.9" strokeWidth="1.8" strokeLinecap="round" />
             ) : null}
             {seg.nodeUpperArc ? (
-              <path d={seg.nodeUpperArc} stroke="#174130" strokeOpacity="0.76" strokeWidth="1.15" strokeLinecap="round" />
+              <path d={seg.nodeUpperArc} stroke="#192a3f" strokeOpacity="0.76" strokeWidth="1.15" strokeLinecap="round" />
             ) : null}
           </g>
         ))}
 
         {/* 从主竿各竹节左右互生抽出的多级雀爪细枝 */}
-        <g stroke="#1b4635" strokeLinecap="round" strokeLinejoin="round">
+        <g stroke="#1d2f44" strokeLinecap="round" strokeLinejoin="round">
           {/* y=496 左向长枝（二级分梢至 336,470 与 284,490） */}
           <path d="M401 495 C380 481, 358 473, 336 470" strokeWidth="2.4" />
           <path d="M364 476 C338 480, 310 484, 284 490" strokeWidth="1.6" />
-          <circle cx="364" cy="476" r="1.45" fill="#173e2f" />
+          <circle cx="364" cy="476" r="1.45" fill="#19293c" />
 
           {/* y=362 右上斜挑枝（二级分梢至 464,322 与 508,306） */}
           <path d="M402 361 C424 345, 444 332, 464 322" strokeWidth="2.3" />
           <path d="M444 332 C466 320, 488 312, 508 306" strokeWidth="1.55" />
-          <circle cx="444" cy="332" r="1.4" fill="#173e2f" />
+          <circle cx="444" cy="332" r="1.4" fill="#19293c" />
 
           {/* y=228 左上清枝（二级分梢至 328,192 与 276,178） */}
           <path d="M389 227 C368 212, 348 200, 328 192" strokeWidth="2.2" />
           <path d="M348 200 C324 190, 300 183, 276 178" strokeWidth="1.45" />
-          <circle cx="348" cy="200" r="1.35" fill="#173e2f" />
+          <circle cx="348" cy="200" r="1.35" fill="#19293c" />
 
           {/* y=98 高处左上轻梢（至 344,66，让出右上题字暖阳净空） */}
           <path d="M395 97 C378 84, 360 73, 344 66" strokeWidth="1.9" />
@@ -1089,7 +1089,7 @@ function ShojiBambooScrollSvg() {
             {leaf.veinPath ? (
               <path
                 d={leaf.veinPath}
-                stroke="#86baa1"
+                stroke="#899eb7"
                 strokeOpacity="0.3"
                 strokeWidth="0.7"
                 strokeLinecap="round"

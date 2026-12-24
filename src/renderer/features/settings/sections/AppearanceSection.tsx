@@ -3,7 +3,9 @@
  *
  * @remarks
  * 本分区采用开放式章节排布（零套娃边框）：
- * 1. 「界面主题」：无外层卡片包裹，3 张高保真桌面缩略图卡直铺于暖纸/玄墨底面；
+ * 1. 「界面主题」：无外层卡片包裹，3 张浅色 / 深色 / 跟随系统桌面缩略图卡直铺于页面底面，
+ *    其下「配色」以 {@link ColorPalettePickerGrid} 双卡切换「月下竹影」/「琴漆朱批」，
+ *    两组缩略图均随当前配色与生效基调实时预览；
  * 2. 「对话与布局」：对话时间线展示偏好；
  * 3. 「实况看板形态与尺寸」：统一分组卡承载双栏空间示意图，悬浮态平滑展开单行横向 `.verdor-slider` 控制条；
  * 4. 「动效与交互节奏」：统一分组卡承载 4 档动效分段控制、水平物理示范滑轨 {@link MotionMicroDemo}、背景光影三档切换与渲染流畅度。
@@ -40,6 +42,7 @@ import {
 import { SettingsSelect, type SettingsSelectOption } from '../components/SettingsSelect';
 import {
   BoardPlacementPickerGrid,
+  ColorPalettePickerGrid,
   ThemePickerGrid,
 } from '../components/VisualPickerCards';
 
@@ -60,6 +63,9 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
   const { t } = useAppTranslation('settings');
   const theme = useUiStore((s) => s.theme);
   const setTheme = useUiStore((s) => s.setTheme);
+  const resolvedTheme = useUiStore((s) => s.resolvedTheme);
+  const colorPalette = useUiStore((s) => s.colorPalette);
+  const setColorPalette = useUiStore((s) => s.setColorPalette);
   const uiLanguage = useUiStore((s) => s.uiLanguage);
   const setUiLanguage = useUiStore((s) => s.setUiLanguage);
   const motionMode = useUiStore((s) => s.motionMode);
@@ -179,7 +185,24 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
         <h2 className="text-[15.5px] font-semibold leading-6 tracking-[-0.015em] text-foreground">
           {t('appearance.themeSectionTitle')}
         </h2>
-        <ThemePickerGrid value={theme} onChange={setTheme} />
+        <ThemePickerGrid value={theme} onChange={setTheme} colorPalette={colorPalette} />
+        <div
+          data-slot="settings-color-palette"
+          data-settings-row-id="settings-row-color-palette"
+          className={cn(
+            'space-y-3 rounded-lg pt-3',
+            focusRowId === 'settings-row-color-palette' && 'settings-row-focus-pulse',
+          )}
+        >
+          <h3 className="text-[13.5px] font-medium leading-5 tracking-[-0.01em] text-foreground">
+            {t('appearance.colorPaletteTitle')}
+          </h3>
+          <ColorPalettePickerGrid
+            value={colorPalette}
+            onChange={setColorPalette}
+            tone={resolvedTheme}
+          />
+        </div>
       </section>
 
       <SettingsSectionDivider />

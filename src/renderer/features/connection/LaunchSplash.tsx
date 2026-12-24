@@ -73,7 +73,7 @@ const UPDATE_SYNC_STEP_IDS = ['update', 'reconnect', 'workbench'] as const;
  *
  * @remarks
  * - **全视口昼夜氛围底布**：与 `WorkbenchAmbientCanvas` 同源定位并叠加互质轻澜呼吸层
- *   （浅色日和竹影清竹亮绿、暗色墨竹夜露青金石冷蓝），切入工作台零跳变；
+ *   （随当前配色与明暗主题切换），切入工作台零跳变；
  * - **纯 GPU 呼吸光晕与同心强减速涟漪**：品牌印记经 {@link SPRING_VELVET_HERO} 微落定焦，
  *   光晕底座、双层同心强减速发散环与无畸变 `translateX` 丝绸流光轨全部由纯 GPU 合成层驱动，
  *   均衡节能 / 减弱 / 关闭 / 离屏自动零消耗停帧；

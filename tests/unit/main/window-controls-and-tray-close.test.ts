@@ -66,11 +66,11 @@ import { IPC_EVENTS } from '../../../src/shared/contracts/channels';
 import { WindowManager } from '../../../src/main/app/window-manager';
 import type { DesktopStore } from '../../../src/main/storage/desktop-store';
 
-function createStubStore(): DesktopStore {
+function createStubStore(prefs: Record<string, unknown> = { theme: 'dark' }): DesktopStore {
   return {
     loadWindowBounds: () => null,
     saveWindowBounds: vi.fn(),
-    loadPreferences: () => ({ theme: 'dark' }),
+    loadPreferences: () => prefs,
   } as unknown as DesktopStore;
 }
 
@@ -109,6 +109,29 @@ describe('WindowManager 跨平台无边框标题栏与关闭隐藏至托盘策�
     expect(electronMock.createdOptions.at(-1)?.frame).toBe(true);
     expect(electronMock.createdOptions.at(-1)?.titleBarStyle).toBe('hiddenInset');
     expect(electronMock.createdOptions.at(-1)?.trafficLightPosition).toEqual({ x: 20, y: 19 });
+  });
+
+  it('首帧窗口底色按配色方案与浅深基调匹配，未知配色与读取失败回落月下竹影深色', () => {
+    const backgroundFor = (prefs: Record<string, unknown>): unknown => {
+      new WindowManager({ store: createStubStore(prefs) }).createMainWindow();
+      return electronMock.createdOptions.at(-1)?.backgroundColor;
+    };
+    expect(backgroundFor({ theme: 'light' })).toBe('#f6f5f1');
+    expect(backgroundFor({ theme: 'dark' })).toBe('#121419');
+    expect(backgroundFor({ theme: 'light', colorPalette: 'qinqi' })).toBe('#f7f6f3');
+    expect(backgroundFor({ theme: 'dark', colorPalette: 'qinqi' })).toBe('#141413');
+    // 跟随系统：mock 的 nativeTheme 为深色
+    expect(backgroundFor({ theme: 'system', colorPalette: 'qinqi' })).toBe('#141413');
+    expect(backgroundFor({ theme: 'light', colorPalette: 'paper' })).toBe('#f6f5f1');
+
+    const brokenStore = {
+      ...createStubStore(),
+      loadPreferences: () => {
+        throw new Error('corrupted');
+      },
+    } as unknown as DesktopStore;
+    new WindowManager({ store: brokenStore }).createMainWindow();
+    expect(electronMock.createdOptions.at(-1)?.backgroundColor).toBe('#121419');
   });
 
   it('关闭窗口时按策略执行隐藏至托盘、无托盘降级最小化或显式退出放行，并同步最大化事件', () => {

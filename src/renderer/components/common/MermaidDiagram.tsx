@@ -118,7 +118,7 @@ function triggerSvgDownload(svgMarkup: string, filenameBase: string): void {
  * `[Renderer]` 基于 Pele 的双主题离线 Mermaid 图表渲染器（供对话区与文件系统 Markdown 共享）。
  *
  * @remarks
- * - 配色完全由 `.pele` CSS 变量驱动，切换「墨竹夜露 / 日和竹影」主题时零重绘瞬时同步；
+ * - 配色完全由 `.pele` CSS 变量驱动，切换配色或明暗主题时零重绘瞬时同步；
  * - 流式未闭合期间采用两段机：静默等待 600ms 停顿且识别到合法图头后再预渲染，绝不闪烁报错；
  * - 顶栏提供「图表 / 源码」切换、全屏缩放平移弹窗、导出 SVG 与一键复制源码动作。
  */

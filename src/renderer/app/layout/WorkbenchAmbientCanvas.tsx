@@ -6,9 +6,9 @@
  * - **全视口无缝底布**：挂于 {@link WorkbenchShell} 根容器最底层（`z-0`、`pointer-events-none`），
  *   自然穿透顶部 `TitleBar`、居中阅读廊以及左右悬浮 `Sidebar` / `RightSide` 四周的 `10px` 外隙，
  *   消除历史上仅对话区局部着色的矩形割裂感；
- * - **昼夜双主题分治**：色彩全部经语义 CSS 变量 `--verdor-ambient-orb-primary` /
- *   `--verdor-ambient-orb-secondary` 注入（浅色日和竹影采用极轻清竹亮绿，暗色墨竹夜露严禁绿底、
- *   切换为副色系青金石冷蓝）；
+ * - **双配色 × 明暗分治**：色彩全部经语义 CSS 变量 `--verdor-ambient-orb-primary` /
+ *   `--verdor-ambient-orb-secondary` 注入（月下竹影取黛色月晕与月魄冷光，琴漆朱批取近无彩墨晕，
+ *   全体系严禁绿色底光）；
  * - **永不重建节点 + 物理弹簧连续接力**：双层光斑 `<m.div>` 在整个工作台生命周期内**严禁切换 `key`**，
  *   所有状态迁移（`idle` ↔ `starting` ↔ `streaming` 航点漫游 ↔ `completed` 收尾落定）统一通过
  *   `motion/react` 单点标量目标与真实物理弹簧（`type: 'spring'`）连续插值，始终保留当前位置与速度动量，

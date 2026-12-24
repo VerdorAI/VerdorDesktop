@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import {
+  DEFAULT_COLOR_PALETTE,
   DEFAULT_TIMELINE_PREFERENCES,
   isAmbientBackgroundMode,
+  isColorPalette,
   resolveTimelinePreferences,
 } from '../../shared/types/preferences';
 import { isUiLanguagePreference } from '../../shared/i18n/index';
@@ -92,6 +94,7 @@ export class DesktopStore {
       filesTreeCollapsed: false,
       renderFrameRateMode: 'native',
       ambientBackgroundMode: 'dynamic',
+      colorPalette: DEFAULT_COLOR_PALETTE,
       uiLanguage: 'system',
       artifactWebOfflineOnly: false,
       notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
@@ -190,6 +193,13 @@ export class DesktopStore {
       merged.ambientBackgroundMode = isAmbientBackgroundMode(patch.ambientBackgroundMode)
         ? patch.ambientBackgroundMode
         : (current.ambientBackgroundMode ?? 'dynamic');
+    }
+    if ('colorPalette' in patch) {
+      merged.colorPalette = isColorPalette(patch.colorPalette)
+        ? patch.colorPalette
+        : isColorPalette(current.colorPalette)
+          ? current.colorPalette
+          : DEFAULT_COLOR_PALETTE;
     }
     if ('uiLanguage' in patch) {
       merged.uiLanguage = isUiLanguagePreference(patch.uiLanguage)

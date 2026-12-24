@@ -6,6 +6,7 @@ import { normalizeBoardLimit, normalizeBoardOrder } from '@shared/board-preferen
 import type { StateCreator } from 'zustand';
 import {
   isAmbientBackgroundMode,
+  isColorPalette,
   isTimelineDisplayMode,
   isTimelineRecentCount,
   resolveTimelinePreferences,
@@ -45,6 +46,7 @@ import {
   INITIAL_AMBIENT_BACKGROUND_MODE,
   INITIAL_ARTIFACT_WEB_OFFLINE_ONLY,
   INITIAL_CODE_WRAP,
+  INITIAL_COLOR_PALETTE,
   INITIAL_FILES_TREE_COLLAPSED,
   INITIAL_FONT_PREFERENCES,
   INITIAL_LOCAL_LAUNCH_MODE,
@@ -225,6 +227,7 @@ type PreferencesSidebarActions = Pick<
   UiStoreState,
   | 'hydrateFromPreferences'
   | 'setTheme'
+  | 'setColorPalette'
   | 'setUiLanguage'
   | 'setMotionMode'
   | 'setCodeWrap'
@@ -319,6 +322,9 @@ export const createPreferencesSidebarSlice: StateCreator<
         : INITIAL_UI_LANGUAGE;
       const motionMode: MotionMode = prefs.motionMode ?? get().motionMode;
       const resolvedTheme = resolveTheme(theme);
+      const colorPalette = isColorPalette(prefs.colorPalette)
+        ? prefs.colorPalette
+        : INITIAL_COLOR_PALETTE;
       const resolvedMotionMode = resolveMotionMode(motionMode);
       const client = getVerdorClient();
       const systemLocale =
@@ -388,6 +394,7 @@ export const createPreferencesSidebarSlice: StateCreator<
       const nextState = {
         theme,
         resolvedTheme,
+        colorPalette,
         uiLanguage,
         resolvedLocale,
         motionMode,
@@ -476,6 +483,7 @@ export const createPreferencesSidebarSlice: StateCreator<
       set(nextState);
       syncDocumentThemeAndMotion({
         resolvedTheme,
+        colorPalette,
         resolvedMotionMode,
         isWindowVisible: get().isWindowVisible,
       });
@@ -484,6 +492,7 @@ export const createPreferencesSidebarSlice: StateCreator<
     } catch {
       syncDocumentThemeAndMotion({
         resolvedTheme: get().resolvedTheme,
+        colorPalette: get().colorPalette,
         resolvedMotionMode: get().resolvedMotionMode,
         isWindowVisible: get().isWindowVisible,
       });
@@ -497,11 +506,26 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ theme, resolvedTheme });
     syncDocumentThemeAndMotion({
       resolvedTheme,
+      colorPalette: get().colorPalette,
       resolvedMotionMode: get().resolvedMotionMode,
       isWindowVisible: get().isWindowVisible,
     });
     void getVerdorClient()
       .updatePreferences({ theme })
+      .catch(() => {});
+  },
+
+  setColorPalette: (colorPalette) => {
+    if (!isColorPalette(colorPalette)) return;
+    set({ colorPalette });
+    syncDocumentThemeAndMotion({
+      resolvedTheme: get().resolvedTheme,
+      colorPalette,
+      resolvedMotionMode: get().resolvedMotionMode,
+      isWindowVisible: get().isWindowVisible,
+    });
+    void getVerdorClient()
+      .updatePreferences({ colorPalette })
       .catch(() => {});
   },
 
@@ -544,6 +568,7 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ motionMode, resolvedMotionMode });
     syncDocumentThemeAndMotion({
       resolvedTheme: get().resolvedTheme,
+      colorPalette: get().colorPalette,
       resolvedMotionMode,
       isWindowVisible: get().isWindowVisible,
     });
@@ -1138,6 +1163,7 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ isWindowVisible });
     syncDocumentThemeAndMotion({
       resolvedTheme: get().resolvedTheme,
+      colorPalette: get().colorPalette,
       resolvedMotionMode: get().resolvedMotionMode,
       isWindowVisible,
     });
@@ -1154,11 +1180,11 @@ export const createPreferencesSidebarSlice: StateCreator<
   },
 
   syncSystemMediaQueries: () => {
-    const { theme, motionMode, isWindowVisible } = get();
+    const { theme, colorPalette, motionMode, isWindowVisible } = get();
     const resolvedTheme = resolveTheme(theme);
     const resolvedMotionMode = resolveMotionMode(motionMode);
     set({ resolvedTheme, resolvedMotionMode });
-    syncDocumentThemeAndMotion({ resolvedTheme, resolvedMotionMode, isWindowVisible });
+    syncDocumentThemeAndMotion({ resolvedTheme, colorPalette, resolvedMotionMode, isWindowVisible });
   },
 
   pushToast: (message, level = 'info', action) => {

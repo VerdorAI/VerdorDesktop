@@ -812,7 +812,7 @@ export function buildRateLimitNotice(cooldownUntilUnixMs: number, nowMs = Date.n
 
 /**
  * 根据已用百分比返回三段语义色阶元数据：
- * `< 70%` 纸墨绿（`--primary`）、`70%–89%` 熟琥珀（`--verdor-amber`）、`>= 90%` 朱砂红（`--destructive`）。
+ * `< 70%` 主色（`--primary`）、`70%–89%` 熟琥珀（`--verdor-amber`）、`>= 90%` 朱砂红（`--destructive`）。
  */
 export function getQuotaSeverityMeta(usedPercent: number): QuotaSeverityMeta {
   const pct = clampPercent(usedPercent);

@@ -27,6 +27,7 @@ import {
   SPLIT_RATIO_DEFAULT,
 } from './constants';
 import type {
+  ColorPalette,
   MotionMode,
   OverlayOcclusionSnapshot,
   ResolvedMotionMode,
@@ -390,16 +391,19 @@ export function resolveMotionMode(motionMode: MotionMode): ResolvedMotionMode {
 }
 
 /**
- * 将解析后的主题、动效等级与窗口离屏可见性同步写入 `document.documentElement` 属性。
+ * 将解析后的主题、配色方案、动效等级与窗口离屏可见性同步写入 `document.documentElement` 属性。
  *
  * @remarks
- * 当 `isWindowVisible` 为 `false` 时，强制将 `html[data-motion]` 设为 `'off'` 以暂停耗电 CSS 动画；
- * 在无 DOM 的 Node / Vitest 环境中安全空操作。
+ * - `html[data-palette]` 必须先于 `syncSyntaxPalette()` 写入：代码高亮色板读取的是计算后的
+ *   CSS 变量，顺序颠倒会取到上一套配色的旧值；
+ * - 当 `isWindowVisible` 为 `false` 时，强制将 `html[data-motion]` 设为 `'off'` 以暂停耗电 CSS 动画；
+ * - 在无 DOM 的 Node / Vitest 环境中安全空操作。
  *
- * @param state - 包含有效主题、动效等级与窗口可见性的对象
+ * @param state - 包含有效主题、配色方案、动效等级与窗口可见性的对象
  */
 export function syncDocumentThemeAndMotion(state: {
   resolvedTheme: ResolvedTheme;
+  colorPalette: ColorPalette;
   resolvedMotionMode: ResolvedMotionMode;
   isWindowVisible: boolean;
 }): void {
@@ -407,6 +411,7 @@ export function syncDocumentThemeAndMotion(state: {
   const root = document.documentElement;
   root.classList.toggle('dark', state.resolvedTheme === 'dark');
   root.dataset.theme = state.resolvedTheme;
+  root.dataset.palette = state.colorPalette;
   root.dataset.motion = state.isWindowVisible ? state.resolvedMotionMode : 'off';
   root.dataset.windowVisible = state.isWindowVisible ? 'true' : 'false';
   syncSyntaxPalette(state.resolvedTheme, root);

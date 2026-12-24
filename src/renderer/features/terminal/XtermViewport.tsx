@@ -78,6 +78,7 @@ export function XtermViewport({
   const historyState = useTerminalStore((state) => state.historyByTaskId[taskId]);
   const clientId = useConnectionStore((state) => state.connection.clientId);
   const theme = useUiStore((state) => state.resolvedTheme);
+  const palette = useUiStore((state) => state.colorPalette);
   const codeFontFamily = useUiStore((state) => state.resolvedFonts.code);
   const codeFontSize = useUiStore((state) => state.resolvedFonts.codeFontSizePx);
   const codeFontRevision = useUiStore((state) => state.resolvedFonts.codeRevision);
@@ -122,6 +123,7 @@ export function XtermViewport({
     ownsViewport,
     paused,
     theme,
+    palette,
     fontFamily: codeFontFamily,
     fontSize: codeFontSize,
     fontRevision: codeFontRevision,
@@ -209,7 +211,7 @@ export function XtermViewport({
       className="relative h-full min-h-0 flex-col"
       style={{
         display: visible ? 'flex' : 'none',
-        background: VERDOR_XTERM_THEMES[theme].background,
+        background: VERDOR_XTERM_THEMES[palette][theme].background,
       }}
       onKeyDown={(event) => {
         if (!searchOpen || event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) {

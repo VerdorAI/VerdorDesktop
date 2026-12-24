@@ -40,7 +40,7 @@ export interface StatusIndicatorProps extends React.HTMLAttributes<HTMLSpanEleme
 
 // 各状态枚举对应的指示圆点背景色类名。
 const STATUS_DOT_CLASS: Record<StatusKind, string> = {
-  connected: 'bg-primary',             // 已连接（竹青主色）
+  connected: 'bg-primary',             // 已连接（主色）
   connecting: 'bg-amber',              // 连接建立中（琥珀色）
   warning: 'bg-amber',                 // 降级或需要注意状态
   error: 'bg-destructive',             // 错误或连接中断

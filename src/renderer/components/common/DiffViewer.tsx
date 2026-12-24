@@ -1446,7 +1446,7 @@ export const DiffViewer = React.memo(function DiffViewer({
           </span>
           <div className="flex shrink-0 items-center gap-2">
             <span className="inline-flex items-center gap-1.5 font-mono text-[12px] font-medium tabular">
-              <span className="text-primary">+{additions}</span>
+              <span className="text-[var(--diff-add-fg)]">+{additions}</span>
               <span className="text-destructive">-{deletions}</span>
             </span>
             {showModeToggle ? (

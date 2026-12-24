@@ -55,15 +55,15 @@ export const BambooHarnessIcon = React.forwardRef<SVGSVGElement, HarnessIconProp
       <IconBase ref={ref} size={size} viewBox="0 0 24 24" {...props}>
         <defs>
           <linearGradient id={gradId} x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#52b788" />
-            <stop offset="100%" stopColor="#2d6a4f" />
+            <stop offset="0%" stopColor="#7f9cc4" />
+            <stop offset="100%" stopColor="#2d4a6b" />
           </linearGradient>
         </defs>
         <rect x="2" y="2" width="20" height="20" rx="6" fill={`url(#${gradId})`} />
-        <path d="M12 5.5V18.5" stroke="#faf9f5" strokeWidth="1.8" strokeLinecap="round" />
-        <path d="M9.6 9.5H14.4M9.6 14.5H14.4" stroke="#d8f3dc" strokeWidth="1.35" strokeLinecap="round" />
-        <path d="M12 9.4C14.4 8.6 16.1 7.3 17 5.9C15 6.2 13.2 7.4 12 9.4Z" fill="#faf9f5" />
-        <path d="M12 14.4C9.6 13.6 7.9 12.3 7 10.9C9 11.2 10.8 12.4 12 14.4Z" fill="#d8f3dc" />
+        <path d="M12 5.5V18.5" stroke="#f6f5f1" strokeWidth="1.8" strokeLinecap="round" />
+        <path d="M9.6 9.5H14.4M9.6 14.5H14.4" stroke="#dbe4f1" strokeWidth="1.35" strokeLinecap="round" />
+        <path d="M12 9.4C14.4 8.6 16.1 7.3 17 5.9C15 6.2 13.2 7.4 12 9.4Z" fill="#f6f5f1" />
+        <path d="M12 14.4C9.6 13.6 7.9 12.3 7 10.9C9 11.2 10.8 12.4 12 14.4Z" fill="#dbe4f1" />
       </IconBase>
     );
   },

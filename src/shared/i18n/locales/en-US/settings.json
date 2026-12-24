@@ -10,6 +10,7 @@
       "en-US": "English"
     },
     "themeSectionTitle": "Theme",
+    "colorPaletteTitle": "Color palette",
     "chatLayoutSectionTitle": "Chat & Layout",
     "boardSectionTitle": "Live Board",
     "boardPlacementTitle": "Display Mode",
@@ -182,8 +183,13 @@
     "items": {
       "appearance-theme": {
         "title": "Theme",
-        "description": "Daylight / Dark Bamboo / Follow system",
-        "keywords": "主题 界面主题 暗色 浅色 墨竹 日和 外观 dark light system theme appearance"
+        "description": "Light / Dark / Follow system",
+        "keywords": "主题 界面主题 暗色 深色 浅色 外观 dark light system theme appearance"
+      },
+      "appearance-color-palette": {
+        "title": "Color palette",
+        "description": "Moonlit Grove / Lacquer & Seal",
+        "keywords": "配色 配色方案 颜色 色彩 月下竹影 琴漆朱批 月白 夜黛 素笺 漆夜 朱红 color palette colors scheme moonlit grove lacquer seal"
       },
       "appearance-ui-language": {
         "title": "Interface Language",
@@ -2217,9 +2223,18 @@
       },
       "boardAria": "Live Board Layout",
       "theme": {
-        "dark": "Dark Bamboo",
-        "light": "Light Paper",
+        "dark": "Dark",
+        "light": "Light",
         "system": "System"
+      },
+      "colorPalette": {
+        "moon": "Moonlit Grove",
+        "qinqi": "Lacquer & Seal"
+      },
+      "colorPaletteAria": "Choose a color palette",
+      "colorPaletteDescription": {
+        "moon": "Calm indigo and moonlight, easiest on the eyes at night",
+        "qinqi": "Ink and moon-white, with a single touch of vermilion"
       },
       "themeAria": "Interface Theme"
     }

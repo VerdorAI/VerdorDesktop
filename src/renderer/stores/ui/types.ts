@@ -13,6 +13,7 @@ import type { TimelineDisplayMode } from '@shared/types/preferences';
 import type {
   AmbientBackgroundMode,
   CodeFontScale,
+  ColorPalette,
   DesktopFontPreferences,
   DesktopPreferences,
   FontPreferenceValue,
@@ -35,6 +36,7 @@ export type {
   AiOutputLocalePreference,
   AmbientBackgroundMode,
   CodeFontScale,
+  ColorPalette,
   DesktopFontPreferences,
   FontDomain,
   FontPreferenceValue,
@@ -293,6 +295,8 @@ export interface UiStoreState {
   theme: ThemeMode;
   /** 经系统偏好解析后的当前有效主题。 */
   resolvedTheme: ResolvedTheme;
+  /** 当前界面配色方案（`'moon'` 月下竹影 / `'qinqi'` 琴漆朱批），与 {@link theme} 正交组合。 */
+  colorPalette: ColorPalette;
   /** 当前配置的界面显示语言偏好（`'system' | 'zh-CN' | 'en-US'`）。 */
   uiLanguage: UiLanguagePreference;
   /** 解析系统偏好后当前实际生效的规范语言标识（`'zh-CN' | 'en-US'`）。 */
@@ -457,6 +461,8 @@ export interface UiStoreState {
   hydrateFromPreferences: () => Promise<DesktopPreferences | null>;
   /** 切换主题模式，同步更新 `document.documentElement` 属性并异步持久化。 */
   setTheme: (theme: ThemeMode) => void;
+  /** 切换界面配色方案，同步更新 `html[data-palette]` 与代码高亮色板并异步持久化。 */
+  setColorPalette: (palette: ColorPalette) => void;
   /** 热切换界面显示语言：更新 i18next、DOM 语言与标题、主进程菜单/托盘与出站请求头、触发插件视图重载，且仅在本机受管节点写回 Daemon `locale`。 */
   setUiLanguage: (next: UiLanguagePreference) => Promise<void>;
   /** 切换动效模式，同步更新 `document.documentElement` 属性并异步持久化。 */

@@ -191,7 +191,7 @@ export const GitChangesTab: React.FC<GitChangesTabProps> = ({ className }) => {
                   <span className="flex shrink-0 items-center gap-2 font-mono text-[11.5px] tabular">
                     {hasStats ? (
                       <span className="inline-flex items-center gap-1">
-                        <span className="text-primary">+{file.added ?? 0}</span>
+                        <span className="text-[var(--diff-add-fg)]">+{file.added ?? 0}</span>
                         <span className="text-destructive">-{file.removed ?? 0}</span>
                       </span>
                     ) : null}
