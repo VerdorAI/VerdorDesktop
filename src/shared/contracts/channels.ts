@@ -92,6 +92,7 @@ export const IPC_INVOKE = {
   /** SessionService：查询当前节点或指定工作区下的会话摘要列表。 */
   sessionList: 'verdor:session:list',
   sessionListPage: 'verdor:session:list-page',
+  sessionPreviewArchive: 'verdor:session:preview-archive',
   sessionArchive: 'verdor:session:archive',
   sessionUnarchive: 'verdor:session:unarchive',
   sessionArchiveSnapshot: 'verdor:session:archive-snapshot',
@@ -133,6 +134,12 @@ export const IPC_INVOKE = {
   sessionUpsertTagDefinition: 'verdor:session:upsert-tag-definition',
   /** SessionService：删除全局会话标签定义并级联解绑。 */
   sessionDeleteTagDefinition: 'verdor:session:delete-tag-definition',
+  /** SessionService：单事务批量删除全局标签定义并级联解绑对话与项目（design/0082）。 */
+  sessionBatchDeleteTagDefinitions: 'verdor:session:batch-delete-tag-definitions',
+  /** SessionService：将多个源全局标签合并至目标保留标签（design/0082）。 */
+  sessionMergeTagDefinitions: 'verdor:session:merge-tag-definitions',
+  /** SessionService：批量为多个会话追加或移除全局标签绑定（design/0082）。 */
+  sessionBatchUpdateSessionTags: 'verdor:session:batch-update-session-tags',
   /** SessionService：查询指定会话在底层引擎中的可分叉历史消息锚点列表。 */
   sessionListForkPoints: 'verdor:session:list-fork-points',
   /** SessionService：从指定历史锚点或分支末梢分叉出平行顶层新会话。 */
@@ -426,6 +433,8 @@ export const IPC_INVOKE = {
   projectAddWorkspaceToSession: 'verdor:project:add-workspace-to-session',
   /** ProjectService：更新项目库元信息或重定位物理目录。 */
   projectUpdateRegisteredRepo: 'verdor:project:update-registered-repo',
+  /** ProjectService：批量为多个已登记项目追加或移除全局标签（design/0082）。 */
+  projectBatchUpdateRepoTags: 'verdor:project:batch-update-repo-tags',
   /** ProjectService：从项目库移除登记条目。 */
   projectUnregisterRepo: 'verdor:project:unregister-repo',
   /** ProjectService：创建虚拟项目空间（支持 0 挂载）。 */

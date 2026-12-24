@@ -1,6 +1,8 @@
 import type { CallOptions, ClientUnaryCall, Metadata, requestCallback } from '@grpc/grpc-js';
 import type { AttachProjectMountRequest } from '../../../shared/gen/verdor/core/v1/AttachProjectMountRequest';
 import type { AttachProjectMountResponse__Output } from '../../../shared/gen/verdor/core/v1/AttachProjectMountResponse';
+import type { BatchUpdateRepoTagsRequest } from '../../../shared/gen/verdor/core/v1/BatchUpdateRepoTagsRequest';
+import type { BatchUpdateRepoTagsResponse__Output } from '../../../shared/gen/verdor/core/v1/BatchUpdateRepoTagsResponse';
 import type { CreateProjectRequest } from '../../../shared/gen/verdor/core/v1/CreateProjectRequest';
 import type { CreateProjectResponse__Output } from '../../../shared/gen/verdor/core/v1/CreateProjectResponse';
 import type { DeleteProjectRequest } from '../../../shared/gen/verdor/core/v1/DeleteProjectRequest';
@@ -41,9 +43,13 @@ import type { SuggestRepoNameRequest } from '../../../shared/gen/verdor/core/v1/
 import type { UpdateRegisteredRepoRequest } from '../../../shared/gen/verdor/core/v1/UpdateRegisteredRepoRequest';
 import type { UpdateRegisteredRepoResponse__Output } from '../../../shared/gen/verdor/core/v1/UpdateRegisteredRepoResponse';
 import {
+  normalizeBatchUpdateRepoTagsResult,
+  normalizeRegisteredRepo,
   normalizeWorkspacePreset,
   type AttachProjectMountInput,
   type AttachProjectMountResult,
+  type BatchUpdateRepoTagsInput,
+  type BatchUpdateRepoTagsResult,
   type CreateProjectInput,
   type DeleteProjectInput,
   type DetachProjectMountInput,
@@ -108,13 +114,14 @@ export class ProjectRpcService {
         displayName: req.displayName ?? '',
         description: req.description ?? '',
         tags: req.tags ? [...req.tags] : [],
+        ...(req.tagIds ? { tagIds: [...req.tagIds] } : {}),
       },
       nodeId,
     );
     if (!res.repo) {
       throw new Error('RegisterRepo returned empty repo');
     }
-    return { ...res.repo, descriptionPending: res.descriptionPending };
+    return { ...normalizeRegisteredRepo(res.repo), descriptionPending: res.descriptionPending };
   }
 
   /** 按已登记信息请求建议，不保存。 */
@@ -158,7 +165,7 @@ export class ProjectRpcService {
       throw new Error('InspectRegisteredRepo returned empty repo');
     }
     return {
-      repo: res.repo,
+      repo: normalizeRegisteredRepo(res.repo, req.repoId),
       pathExists: Boolean(res.pathExists),
       ruleFiles: res.ruleFiles ?? [],
       projectSkills: res.projectSkills ?? [],
@@ -173,7 +180,7 @@ export class ProjectRpcService {
       nodeId,
     );
     if (!res.repo) throw new Error('ApplyRepoName returned empty repo');
-    return res.repo;
+    return normalizeRegisteredRepo(res.repo, req.repoId);
   }
 
   /** 按可选关键字过滤列举已登记项目库条目。 */
@@ -186,7 +193,7 @@ export class ProjectRpcService {
       { query },
       nodeId,
     );
-    return res.repos ?? [];
+    return (res.repos ?? []).map((item) => normalizeRegisteredRepo(item));
   }
 
   /** 更新已登记项目库元信息或重定位物理目录路径。 */
@@ -204,13 +211,36 @@ export class ProjectRpcService {
         tags: req.tags ? [...req.tags] : [],
         expectedRevision: req.expectedRevision,
         updateTags: Boolean(req.updateTags),
+        ...(req.updateTagIds || req.tagIds !== undefined
+          ? {
+              tagIds: req.tagIds ? [...req.tagIds] : [],
+              updateTagIds: Boolean(req.updateTagIds),
+            }
+          : {}),
       },
       nodeId,
     );
     if (!res.repo) {
       throw new Error('UpdateRegisteredRepo returned empty repo');
     }
-    return res.repo;
+    return normalizeRegisteredRepo(res.repo, req.repoId);
+  }
+
+  /** 批量为多个已登记项目追加或移除全局标签绑定（`design/0082`）。 */
+  public async batchUpdateRepoTags(
+    req: BatchUpdateRepoTagsInput,
+    nodeId?: string,
+  ): Promise<BatchUpdateRepoTagsResult> {
+    const res = await this.invoke<BatchUpdateRepoTagsRequest, BatchUpdateRepoTagsResponse__Output>(
+      (project) => project.batchUpdateRepoTags,
+      {
+        repoIds: req.repoIds ? [...req.repoIds] : [],
+        addTagIds: req.addTagIds ? [...req.addTagIds] : [],
+        removeTagIds: req.removeTagIds ? [...req.removeTagIds] : [],
+      },
+      nodeId,
+    );
+    return normalizeBatchUpdateRepoTagsResult(res);
   }
 
   /** 从项目库移除登记条目（不影响既有虚拟项目与历史路径回放）。 */

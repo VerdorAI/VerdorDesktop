@@ -15,6 +15,8 @@ import { create } from 'zustand';
 import type {
   AttachProjectMountInput,
   AttachProjectMountResult,
+  BatchUpdateRepoTagsInput,
+  BatchUpdateRepoTagsResult,
   CreateProjectInput,
   DeleteProjectInput,
   DetachProjectMountInput,
@@ -27,7 +29,9 @@ import type {
   RegisteredRepo__Output,
   RegisterRepoInput,
   RegisterRepoResult,
+  RepoTagRef__Output,
   SessionSummary__Output,
+  SessionTagDefinition__Output,
   SwitchMountWorktreeInput,
   SwitchMountWorktreeResult,
   TranslatedPathEntry__Output,
@@ -65,6 +69,58 @@ export function isProjectServiceUnimplemented(error: unknown): boolean {
     /ProjectService.*unavailable/i.test(message) ||
     /unknown service verdor\.core\.v1\.ProjectService/i.test(message)
   );
+}
+
+/**
+ * 解析单条已登记项目的展示用统一标签引用列表（`design/0082` 新旧双兼容）。
+ *
+ * @remarks
+ * - 当后端下发结构化 `repo.tagRefs` 时优先使用（并按最新 `tagDefinitions` 校准图标与色系）；
+ * - 连接旧版 Daemon（仅下发纯字符串 `repo.tags`）时，按不区分大小写的标签名自动匹配全局标签定义着色，
+ *   未命中者回退为 `icon: 'tag'`、`colorToken: 'neutral'` 胶囊。
+ */
+export function resolveRepoTags(
+  repo: RegisteredRepo__Output | null | undefined,
+  tagDefinitions: readonly SessionTagDefinition__Output[] = [],
+): RepoTagRef__Output[] {
+  if (!repo) return [];
+  const defById = new Map<string, SessionTagDefinition__Output>();
+  const defByNorm = new Map<string, SessionTagDefinition__Output>();
+  for (const def of tagDefinitions) {
+    if (def.tagId) defById.set(def.tagId, def);
+    const norm = def.name.trim().toLowerCase();
+    if (norm) defByNorm.set(norm, def);
+  }
+
+  if (Array.isArray(repo.tagRefs) && repo.tagRefs.length > 0) {
+    return repo.tagRefs.map((ref) => {
+      const live = ref.tagId ? defById.get(ref.tagId) : undefined;
+      return {
+        tagId: ref.tagId,
+        name: live?.name || ref.name,
+        icon: live?.icon || ref.icon || 'tag',
+        colorToken: live?.colorToken || ref.colorToken || 'neutral',
+      };
+    });
+  }
+
+  const out: RepoTagRef__Output[] = [];
+  const seen = new Set<string>();
+  for (const raw of repo.tags ?? []) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const norm = trimmed.toLowerCase();
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    const matched = defByNorm.get(norm);
+    out.push({
+      tagId: matched?.tagId ?? '',
+      name: matched?.name ?? trimmed,
+      icon: matched?.icon ?? 'tag',
+      colorToken: matched?.colorToken ?? 'neutral',
+    });
+  }
+  return out;
 }
 
 /**
@@ -203,6 +259,8 @@ export interface ProjectStoreState extends WorkspacePresetSlice {
   registerRepo: (req: RegisterRepoInput) => Promise<RegisterRepoResult>;
   /** 更新已登记项目库元信息或重定位物理目录。 */
   updateRegisteredRepo: (req: UpdateRegisteredRepoInput) => Promise<RegisteredRepo__Output>;
+  /** 批量对多个已登记项目追加/移除全局标签，并同步刷新项目库与全局标签计数（`design/0082`）。 */
+  batchUpdateRepoTags: (req: BatchUpdateRepoTagsInput) => Promise<BatchUpdateRepoTagsResult>;
   /** 从项目库移出条目（不影响历史会话回放）。 */
   unregisterRepo: (repoId: string) => Promise<boolean>;
 
@@ -432,6 +490,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
   let loadReposGen = 0;
   // 失败提示只属于发起登记的窗口，其他窗口仍按通知刷新列表。
   const pendingDescriptions = new Map<string, string>();
+  let tagNoticeReposTimer: ReturnType<typeof setTimeout> | null = null;
   let registryRequest: Promise<RegisteredRepo__Output[]> | undefined;
   const projectRequests = new Map<string, symbol>();
   const topologyRefreshes = new Map<string, Promise<void>>();
@@ -553,6 +612,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
               : [repo, ...prev.registeredRepos],
           };
         });
+        if ((req.tagIds && req.tagIds.length > 0) || (req.tags && req.tags.length > 0)) {
+          void useSessionStore.getState().loadTagDefinitions();
+        }
         return { ...repo, descriptionPending };
       } catch (err) {
         if (epoch !== start) throw err;
@@ -580,12 +642,45 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
             item.repoId === repo.repoId ? repo : item,
           ),
         }));
+        if (req.updateTagIds || req.updateTags) {
+          void useSessionStore.getState().loadTagDefinitions();
+        }
         return repo;
       } catch (err) {
         if (epoch !== start) throw err;
         if (isProjectServiceUnimplemented(err)) {
           markNodeUnsupported(nodeKey);
         }
+        const message = err instanceof Error ? err.message : String(err);
+        set({ lastError: message });
+        throw err;
+      }
+    },
+
+    batchUpdateRepoTags: async (req) => {
+      const start = epoch;
+      const nodeKey = resolveCurrentNodeKey();
+      set({ lastError: null });
+      try {
+        const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey));
+        if (typeof bridge.batchUpdateRepoTags !== 'function') {
+          throw new Error('UNIMPLEMENTED: ProjectService.BatchUpdateRepoTags is unavailable');
+        }
+        const result = await bridge.batchUpdateRepoTags(req);
+        if (resolveCurrentNodeKey() !== nodeKey) return result;
+        acceptRegistryWrite(start);
+        markNodeSupported(nodeKey);
+        if (registryRequest) {
+          ++loadReposGen;
+          registryRequest = undefined;
+        }
+        await Promise.all([
+          get().loadRegisteredRepos(),
+          useSessionStore.getState().loadTagDefinitions(),
+        ]);
+        return result;
+      } catch (err) {
+        if (epoch !== start) throw err;
         const message = err instanceof Error ? err.message : String(err);
         set({ lastError: message });
         throw err;
@@ -608,6 +703,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
               prev.selectedFilterRepoId === repoId ? null : prev.selectedFilterRepoId,
             ...reconcileDraft(prev, new Set(prev.draftRepoIds.filter((id) => id !== repoId))),
           }));
+          void useSessionStore.getState().loadTagDefinitions();
         }
         return removed;
       } catch (err) {
@@ -1002,6 +1098,23 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       } else if (
         frame.payload === 'sessionChanged' &&
         frame.sessionChanged &&
+        (frame.sessionChanged.action === 'tag_definition_upserted' ||
+          frame.sessionChanged.action === 'tag_definition_deleted' ||
+          frame.sessionChanged.action === 'tag_definitions_changed')
+      ) {
+        // 全局标签重命名、换色、合并或删除时同步刷新项目库，保持「全部项目」与详情标签胶囊零漂移（design/0082）。
+        if (tagNoticeReposTimer) clearTimeout(tagNoticeReposTimer);
+        tagNoticeReposTimer = setTimeout(() => {
+          tagNoticeReposTimer = null;
+          if (registryRequest) {
+            ++loadReposGen;
+            registryRequest = undefined;
+          }
+          void get().loadRegisteredRepos();
+        }, 180);
+      } else if (
+        frame.payload === 'sessionChanged' &&
+        frame.sessionChanged &&
         (frame.sessionChanged.action === 'updated' ||
           frame.sessionChanged.action === 'metadata_updated')
       ) {
@@ -1056,6 +1169,10 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
     reset: () => {
       pendingDescriptions.clear();
+      if (tagNoticeReposTimer) {
+        clearTimeout(tagNoticeReposTimer);
+        tagNoticeReposTimer = null;
+      }
       ++epoch;
       ++loadReposGen;
       registryRequest = undefined;

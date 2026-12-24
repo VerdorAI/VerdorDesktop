@@ -61,7 +61,7 @@ export function buildWorkdirSelectionKey(workspaceId: string, repoId: string): s
 
 /** 单节点「项目」板块上次停留的一级视图记忆。 */
 export interface LastProjectsViewMemory {
-  readonly view: 'library' | 'workspace';
+  readonly view: 'library' | 'tags' | 'workspace';
   readonly workspaceId?: string;
 }
 

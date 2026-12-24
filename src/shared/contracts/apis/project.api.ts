@@ -10,6 +10,8 @@ import type { IPC_INVOKE } from '../channels';
 import type {
   AttachProjectMountInput,
   AttachProjectMountResult,
+  BatchUpdateRepoTagsInput,
+  BatchUpdateRepoTagsResult,
   CreateProjectInput,
   DeleteProjectInput,
   DetachProjectMountInput,
@@ -73,6 +75,12 @@ export interface DesktopProjectBridge {
    * 对应通道 {@link IPC_INVOKE.projectUpdateRegisteredRepo}。
    */
   updateRegisteredRepo(req: UpdateRegisteredRepoInput): Promise<RegisteredRepo__Output>;
+
+  /**
+   * 批量为多个已登记项目追加或移除全局标签绑定（`design/0082`）。
+   * 对应通道 {@link IPC_INVOKE.projectBatchUpdateRepoTags}；兼容旧版预加载与守护进程缺省场景。
+   */
+  batchUpdateRepoTags?(req: BatchUpdateRepoTagsInput): Promise<BatchUpdateRepoTagsResult>;
 
   /**
    * 从项目库移除登记条目（不影响既有虚拟项目与历史路径回放）。

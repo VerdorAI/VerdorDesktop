@@ -1,15 +1,16 @@
 /**
- * `[Renderer]` 单项目「详情」下钻视图（严格对齐设置中心无框通透工艺，`design/0076`）。
+ * `[Renderer]` 单项目「详情」下钻视图（严格对齐设置中心无框通透工艺，`design/0076`、`design/0082`）。
  *
  * @remarks
  * - 复用 `@/components/ui/setting-row`（`SettingsGroupCard` / `SettingsRow` / `SettingsSectionDivider`）与 `840px` 居中宽轴；
  * - 物理绝对路径严格只读锁定（支持复制与桌面端在文件管理器中显示，禁止修改路径）；
- * - 标签采用 {@link TagChipsInput} 直接添加，简介支持点击直接生成，名称支持 AI 建议；
+ * - 标签采用全局共享原语 {@link UnifiedTagPicker} 点选或原地新建全局标签，简介支持点击直接生成，名称支持 AI 建议；
  * - 集成 `.git` 识别、GitHub 组织图标刷新、Worktree 列表、规则文件（`AGENTS.md`/`CLAUDE.md`/`README.md`）、
  *   项目自带技能、所属虚拟工作区切换、近期关联对话及底部独立危险移出区。
  */
 
 import * as React from 'react';
+import { useRouter } from '@tanstack/react-router';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -39,7 +40,8 @@ import {
   SettingsRow,
   SettingsSectionDivider,
 } from '@/components/ui/setting-row';
-import { TagChipsInput } from '@/components/ui/tag-chips-input';
+import { TagPill } from '@/components/ui/tag-pill';
+import { UnifiedTagPicker } from '@/components/ui/unified-tag-picker';
 import {
   isConfigRpcUnimplemented,
   isProviderReady,
@@ -57,7 +59,8 @@ import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
-import { useProjectStore } from '@/stores/project.store';
+import { resolveRepoTags, useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
 import { RepoAvatar } from './RepoAvatar';
@@ -66,10 +69,19 @@ import { RepoAvatar } from './RepoAvatar';
 // 导出属性契约与私有辅助
 // ==============================
 
+function useSafeRouter() {
+  try {
+    return useRouter({ warn: false });
+  } catch {
+    return undefined;
+  }
+}
+
 /** {@link ProjectDetailView} 组件输入属性。 */
 export interface ProjectDetailViewProps {
   readonly repo: RegisteredRepo__Output;
-  readonly existingTags: readonly string[];
+  /** 兼容保留的既有项目字符串标签池（升级为全局标签库后可选）。 */
+  readonly existingTags?: readonly string[];
   readonly workspaces: readonly WorkspacePreset__Output[];
   readonly sessions: readonly SessionSummary__Output[];
   readonly projectsById: Readonly<Record<string, ProjectSummary__Output>>;
@@ -84,6 +96,10 @@ export interface ProjectDetailViewProps {
   readonly onCreateWorkspaceWithRepo: (repoId: string) => void;
   readonly onOpenCreateWorkdir: (repo: RegisteredRepo__Output) => void;
   readonly onRequestRemove: (repo: RegisteredRepo__Output) => void;
+  /** 可选点击「管理全部标签 ↗」跳转至「标签管理」的回调。 */
+  readonly onManageAllTags?: () => void;
+  /** 可选点击关联对话内标签胶囊跳转至「标签管理」对应标签的回调。 */
+  readonly onOpenTagDetail?: (tagId: string) => void;
 }
 
 function isRpcUnimplemented(error: unknown): boolean {
@@ -148,7 +164,6 @@ function isSafeHttpsUrl(raw?: string | null): boolean {
  */
 export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   repo,
-  existingTags,
   workspaces,
   sessions,
   projectsById,
@@ -163,7 +178,10 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   onCreateWorkspaceWithRepo,
   onOpenCreateWorkdir,
   onRequestRemove,
+  onManageAllTags,
+  onOpenTagDetail,
 }) => {
+  const router = useSafeRouter();
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const nodeKey = activeNodeId || endpointAddress || 'default';
@@ -175,21 +193,48 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   const updateRegisteredRepo = useProjectStore((s) => s.updateRegisteredRepo);
   const loadRegisteredRepos = useProjectStore((s) => s.loadRegisteredRepos);
   const saveWorkspacePreset = useProjectStore((s) => s.saveWorkspacePreset);
+  const tagDefinitions = useSessionStore((s) => s.tagDefinitions);
+  const loadTagDefinitions = useSessionStore((s) => s.loadTagDefinitions);
+  const upsertTagDefinition = useSessionStore((s) => s.upsertTagDefinition);
   const pushToast = useUiStore((s) => s.pushToast);
   const localSessionAliases = useUiStore((s) => s.localSessionAliases);
 
   const repoGitByPath = useWorkspaceCanvasStore((s) => s.repoGitByPath);
   const repoWorktreesByPath = useWorkspaceCanvasStore((s) => s.repoWorktreesByPath);
   const refreshRepoPaths = useWorkspaceCanvasStore((s) => s.refreshRepoPaths);
+  const setLastProjectsView = useWorkspaceCanvasStore((s) => s.setLastProjectsView);
 
   const canOpenLocalFiles = useCanOpenLocalFiles();
 
   const { t, i18n, locale } = useAppTranslation(['projects', 'errors']);
 
+  const baselineResolvedTags = React.useMemo(
+    () => resolveRepoTags(repo, tagDefinitions),
+    [repo, tagDefinitions],
+  );
+  const baselineTagIds = React.useMemo(
+    () => Array.from(new Set(baselineResolvedTags.map((item) => item.tagId).filter(Boolean))),
+    [baselineResolvedTags],
+  );
+  const baselineLegacyTagNames = React.useMemo(
+    () =>
+      Array.from(
+        new Set(
+          baselineResolvedTags
+            .filter((item) => !item.tagId)
+            .map((item) => item.name.trim())
+            .filter(Boolean),
+        ),
+      ),
+    [baselineResolvedTags],
+  );
+
   // ---- 可编辑元数据草稿 ----
   const [nameDraft, setNameDraft] = React.useState(repo.displayName);
   const [descDraft, setDescDraft] = React.useState(repo.description ?? '');
-  const [tagsDraft, setTagsDraft] = React.useState<string[]>(() => [...(repo.tags ?? [])]);
+  const [selectedTagIds, setSelectedTagIds] = React.useState<string[]>(() => baselineTagIds);
+  const [legacyTagNames, setLegacyTagNames] = React.useState<string[]>(() => baselineLegacyTagNames);
+  const [tagsTouched, setTagsTouched] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [formError, setFormError] = React.useState<unknown>(null);
 
@@ -223,9 +268,16 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   React.useEffect(() => {
     setNameDraft(repo.displayName);
     setDescDraft(repo.description ?? '');
-    setTagsDraft([...(repo.tags ?? [])]);
+    setTagsTouched(false);
     setFormError(null);
-  }, [repo.repoId, repo.revision, repo.displayName, repo.description, repo.tags]);
+  }, [repo.repoId, repo.revision, repo.displayName, repo.description]);
+
+  // 全局标签定义异步加载或项目标签版本变更时，若用户尚未手工改标则同步基线
+  React.useEffect(() => {
+    if (tagsTouched) return;
+    setSelectedTagIds(baselineTagIds);
+    setLegacyTagNames(baselineLegacyTagNames);
+  }, [baselineLegacyTagNames, baselineTagIds, tagsTouched]);
 
   const runInspect = React.useCallback(
     async (refreshIcon = false) => {
@@ -277,6 +329,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
     setTogglingWsId(null);
     setFormError(null);
     void refreshConfigSummary();
+    void loadTagDefinitions();
     void runInspect(false);
     if (repo.originRootPath) {
       void refreshRepoPaths([repo.originRootPath]);
@@ -288,7 +341,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       saveGenRef.current += 1;
       wsToggleGenRef.current += 1;
     };
-  }, [repo.repoId, repo.originRootPath, refreshConfigSummary, refreshRepoPaths, runInspect]);
+  }, [loadTagDefinitions, repo.repoId, repo.originRootPath, refreshConfigSummary, refreshRepoPaths, runInspect]);
 
   const effectiveRepo = inspection?.repo ?? repo;
   const gitStatus = repoGitByPath[repo.originRootPath]?.status ?? null;
@@ -327,7 +380,40 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   const isDirty =
     nameDraft.trim() !== repo.displayName ||
     descDraft.trim() !== (repo.description ?? '').trim() ||
-    !tagsEqual(tagsDraft, repo.tags ?? []);
+    !tagsEqual(selectedTagIds, baselineTagIds) ||
+    !tagsEqual(legacyTagNames, baselineLegacyTagNames);
+
+  const handleManageAllTags = React.useCallback(() => {
+    if (onManageAllTags) {
+      onManageAllTags();
+      return;
+    }
+    if (!router || !activeNodeId) return;
+    setLastProjectsView(nodeKey, { view: 'tags' });
+    void router.navigate({
+      to: '/nodes/$nodeId/projects' as never,
+      params: { nodeId: activeNodeId } as never,
+      search: { view: 'tags' } as never,
+    });
+  }, [activeNodeId, nodeKey, onManageAllTags, router, setLastProjectsView]);
+
+  const handleOpenTagDetail = React.useCallback(
+    (tagId: string) => {
+      if (!tagId) return;
+      if (onOpenTagDetail) {
+        onOpenTagDetail(tagId);
+        return;
+      }
+      if (!router || !activeNodeId) return;
+      setLastProjectsView(nodeKey, { view: 'tags' });
+      void router.navigate({
+        to: '/nodes/$nodeId/projects' as never,
+        params: { nodeId: activeNodeId } as never,
+        search: { view: 'tags', tag: tagId, tagTab: 'sessions' } as never,
+      });
+    },
+    [activeNodeId, nodeKey, onOpenTagDetail, router, setLastProjectsView],
+  );
 
   const linkedWorkspaces = React.useMemo(
     () => workspaces.filter((w) => w.repoIds.includes(repo.repoId)),
@@ -365,15 +451,35 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
     setSaving(true);
     setFormError(null);
     try {
+      const defNameById = new Map<string, string>();
+      for (const def of tagDefinitions) {
+        if (def.tagId && def.name) defNameById.set(def.tagId, def.name);
+      }
+      for (const ref of repo.tagRefs ?? []) {
+        if (ref.tagId && ref.name && !defNameById.has(ref.tagId)) {
+          defNameById.set(ref.tagId, ref.name);
+        }
+      }
+      const selectedTagNames = selectedTagIds
+        .map((id) => defNameById.get(id)?.trim() ?? '')
+        .filter(Boolean);
+      const mergedTagNames = Array.from(new Set([...selectedTagNames, ...legacyTagNames]));
+
       const updated = await updateRegisteredRepo({
         repoId: repo.repoId,
         expectedRevision: repo.revision,
         displayName: trimmedName,
         description: descDraft.trim(),
-        tags: tagsDraft,
+        // 新版服务优先消费 tagIds + updateTagIds；旧版服务忽略未知字段平滑回退至 tags + updateTags；
+        // 当存在旧版未匹配到全局库的遗留纯字符串标签时，保留 tags 写路径避免误清空。
+        ...(legacyTagNames.length === 0
+          ? { tagIds: selectedTagIds, updateTagIds: true }
+          : {}),
+        tags: mergedTagNames,
         updateTags: true,
       });
       if (saveGenRef.current !== gen) return;
+      setTagsTouched(false);
       pushToast(t('detail.savedToast', { name: updated.displayName }));
     } catch (err) {
       if (saveGenRef.current !== gen) return;
@@ -803,15 +909,55 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
             <SettingsRow
               vertical
               title={t('detail.tagsTitle')}
-              description={t('detail.tagsDesc')}
+              description="从全软件统一全局标签库点选或原地新建标签，项目与对话共享同一套图标与配色。"
             >
-              <TagChipsInput
-                value={tagsDraft}
-                onChange={setTagsDraft}
-                suggestions={existingTags}
-                disabled={saving}
-                ariaLabel={t('detail.tagsTitle')}
-              />
+              <div className="space-y-2">
+                <UnifiedTagPicker
+                  tagDefinitions={tagDefinitions}
+                  selectedTagIds={selectedTagIds}
+                  onChange={(nextIds) => {
+                    setTagsTouched(true);
+                    setSelectedTagIds(nextIds);
+                    if (formError) setFormError(null);
+                  }}
+                  onCreateTag={async (payload) => {
+                    const created = await upsertTagDefinition({
+                      name: payload.name,
+                      icon: payload.icon,
+                      colorToken: payload.colorToken,
+                    });
+                    setTagsTouched(true);
+                    pushToast(`已新建标签「${created.name || payload.name}」`);
+                    return created;
+                  }}
+                  onManageAllTags={handleManageAllTags}
+                  maxTags={12}
+                  disabled={saving}
+                  dataSlot="project-detail-tag-picker"
+                />
+                {legacyTagNames.length > 0 ? (
+                  <div
+                    data-slot="project-detail-legacy-tags"
+                    className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/65 bg-muted/35 px-2.5 py-2"
+                  >
+                    <span className="text-[11px] text-muted-foreground">历史文本标签：</span>
+                    {legacyTagNames.map((name) => (
+                      <TagPill
+                        key={name}
+                        name={name}
+                        icon="tag"
+                        colorToken="neutral"
+                        size="sm"
+                        disabled={saving}
+                        onRemove={() => {
+                          setTagsTouched(true);
+                          setLegacyTagNames((prev) => prev.filter((item) => item !== name));
+                        }}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+              </div>
             </SettingsRow>
 
             <SettingsRow
@@ -1149,16 +1295,34 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                       locale === 'zh-CN'
                         ? formatRelativeTime(updatedMs)
                         : formatRelativeTimeIntl(updatedMs, { locale }) || t('common.justNow');
+                    const sessionTags = (session.tags ?? []).slice(0, 3);
                     return (
                       <div
                         key={session.sessionId}
                         className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2"
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-[13px] font-medium text-foreground">
-                            {localSessionAliases[session.sessionId]?.trim() ||
-                              session.title ||
-                              t('common.untitledSession')}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-[13px] font-medium text-foreground">
+                              {localSessionAliases[session.sessionId]?.trim() ||
+                                session.title ||
+                                t('common.untitledSession')}
+                            </span>
+                            {sessionTags.map((tb) => {
+                              const live = tagDefinitions.find((def) => def.tagId === tb.tagId);
+                              return (
+                                <TagPill
+                                  key={tb.tagId || tb.name}
+                                  name={live?.name || tb.name}
+                                  icon={live?.icon || tb.icon}
+                                  colorToken={live?.colorToken || tb.colorToken}
+                                  size="sm"
+                                  onClick={
+                                    tb.tagId ? () => handleOpenTagDetail(tb.tagId) : undefined
+                                  }
+                                />
+                              );
+                            })}
                           </div>
                           <div className="mt-0.5 text-[11.5px] text-muted-foreground">
                             {relativeTime}

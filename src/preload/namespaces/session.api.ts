@@ -13,6 +13,8 @@ import { ipcRenderer } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 import type {
+  BatchDeleteTagDefinitionsInput,
+  BatchUpdateSessionTagsInput,
   CancelContinuationInput,
   CommitContinuationInput,
   ComposerDraftInput,
@@ -26,6 +28,7 @@ import type {
   GetTurnCheckpointDiffInput,
   ListSessionsInput,
   ListTurnCheckpointsInput,
+  MergeTagDefinitionsInput,
   PrepareContinuationInput,
   ReadContinuationPreviewInput,
   RedoSessionInput,
@@ -53,6 +56,7 @@ export type SessionPreloadApi = Pick<
   | 'createSessionStreamCancel'
   | 'listSessions'
   | 'listSessionsPage'
+  | 'previewArchiveSession'
   | 'archiveSession'
   | 'unarchiveSession'
   | 'getSessionArchiveSnapshot'
@@ -78,6 +82,9 @@ export type SessionPreloadApi = Pick<
   | 'listTagDefinitions'
   | 'upsertTagDefinition'
   | 'deleteTagDefinition'
+  | 'batchDeleteTagDefinitions'
+  | 'mergeTagDefinitions'
+  | 'batchUpdateSessionTags'
   | 'listSessionForkPoints'
   | 'forkSession'
   | 'rollbackSession'
@@ -112,6 +119,7 @@ export const sessionApi: SessionPreloadApi = {
   createSessionStreamCancel: (requestId: string) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionCreateStreamCancel, requestId),
   listSessionsPage: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionListPage, req),
+  previewArchiveSession: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionPreviewArchive, req),
   archiveSession: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionArchive, req),
   unarchiveSession: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionUnarchive, req),
   getSessionArchiveSnapshot: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionArchiveSnapshot, req),
@@ -161,6 +169,12 @@ export const sessionApi: SessionPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.sessionUpsertTagDefinition, req),
   deleteTagDefinition: (tagId: string) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionDeleteTagDefinition, tagId),
+  batchDeleteTagDefinitions: (req: BatchDeleteTagDefinitionsInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionBatchDeleteTagDefinitions, req),
+  mergeTagDefinitions: (req: MergeTagDefinitionsInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionMergeTagDefinitions, req),
+  batchUpdateSessionTags: (req: BatchUpdateSessionTagsInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionBatchUpdateSessionTags, req),
   listSessionForkPoints: (sessionId: string) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionListForkPoints, sessionId),
   forkSession: (req: ForkSessionInput) =>

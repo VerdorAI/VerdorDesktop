@@ -1,23 +1,28 @@
 /**
- * `[Renderer]` 「编辑对话」一站式居中模态弹窗（`Z-40`，对应 `design/0027`、`design/0067`）。
+ * `[Renderer]` 「编辑对话」一站式居中模态弹窗（`Z-40`，对应 `design/0027`、`design/0067`、`design/0082`）。
  *
  * @remarks
  * 承接侧边栏右键菜单「编辑对话… / 管理与新建标签…」及悬浮卡编辑入口，一站式支持：
  * 1. **重命名对话标题**（优先写入服务端元数据；旧版服务端不支持时优雅回退至本机别名；
  *    开启 `auto_title` 且高阶能力模型就绪时支持按需重新生成候选标题，仅回填草稿不越权保存）；
  * 2. **多选关联项目**（从项目库已登记仓库多选挂载，全部取消勾选时实时提示转为自由对话）；
- * 3. **会话标签勾选、按需智能建议标签与内联「+ 新建标签」**（12 枚 Lucide 白名单图标 + 6 档纸墨语义色，不套二级弹窗；
+ * 3. **会话标签勾选、按需智能建议标签、直达「管理全部标签 ↗」与内联「+ 新建标签」**
+ *    （支持常用 12 枚精选与展开全套 Lucide 动态图标检索 + 6 档纸墨语义色，不套二级弹窗；
  *    开启 `auto_tag` 时支持展示最多 3 枚已有标签的添加/移除建议芯片（绝不自动新建、修改或删除全局标签，BUG 0157）；
  *    已绑定且 `origin === 'TAG_ORIGIN_AI'` 的标签温和展示低对比度 `AI 标注` 小标）。
  */
 
 import * as React from 'react';
+import { useRouter } from '@tanstack/react-router';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import {
+  ArrowUpRight,
   Check,
+  ChevronDown,
+  ChevronUp,
   FolderGit2,
   Loader2,
   MessageSquare,
@@ -33,24 +38,27 @@ import type {
   SessionTagSuggestion__Output,
 } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
+import { LucideIconPicker } from '@/components/ui/lucide-icon-picker';
 import { ModalLayerContext, ModalOcclusionTracker } from '@/components/ui/modal-layer-context';
+import {
+  DEFAULT_TAG_ICON,
+  TAG_COLOR_OPTIONS,
+  TAG_ICON_OPTIONS,
+  TagLucideIcon,
+  resolveTagColorOption,
+  type TagColorToken,
+} from '@/components/ui/tag-registry';
 import { isProviderReady } from '@/features/settings/components/modelProviderUtils';
 import { truncatePath } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
+import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useOpenProjectsHub } from '@/features/projects';
 import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import {
-  TAG_COLOR_OPTIONS,
-  TAG_ICON_OPTIONS,
-  resolveTagColorOption,
-  resolveTagIcon,
-  type TagColorToken,
-  type TagIconId,
-} from './tagRegistry';
+import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
 
 // ==============================
 // 私有辅助函数
@@ -149,6 +157,14 @@ interface MergedTagOption {
   readonly aiBinding?: SessionTagBinding__Output;
 }
 
+function useSafeRouter() {
+  try {
+    return useRouter({ warn: false });
+  } catch {
+    return undefined;
+  }
+}
+
 // ==============================
 // 导出组件实现
 // ==============================
@@ -158,6 +174,7 @@ interface MergedTagOption {
  */
 export function EditSessionModal(): React.JSX.Element | null {
   const { t } = useAppTranslation('nav');
+  const router = useSafeRouter();
   const editSessionModalId = useUiStore((s) => s.editSessionModalId);
   const focusCreateTag = useUiStore((s) => s.editSessionModalFocusCreateTag);
   const closeEditSessionModal = useUiStore((s) => s.closeEditSessionModal);
@@ -239,11 +256,12 @@ export function EditSessionModal(): React.JSX.Element | null {
   const [tagSuggestError, setTagSuggestError] = React.useState<string | null>(null);
   const tagSuggestReqRef = React.useRef(0);
 
-  // 内联「+ 新建标签」表单状态
+  // 内联「+ 新建标签」表单状态（支持全套 Lucide 图标检索）
   const [createTagOpen, setCreateTagOpen] = React.useState(false);
   const [newTagName, setNewTagName] = React.useState('');
-  const [newTagIcon, setNewTagIcon] = React.useState<TagIconId>('tag');
+  const [newTagIcon, setNewTagIcon] = React.useState<string>(DEFAULT_TAG_ICON);
   const [newTagColor, setNewTagColor] = React.useState<TagColorToken>('neutral');
+  const [showAllIcons, setShowAllIcons] = React.useState(false);
   const [creatingTag, setCreatingTag] = React.useState(false);
   const [createTagError, setCreateTagError] = React.useState<string | null>(null);
 
@@ -312,8 +330,9 @@ export function EditSessionModal(): React.JSX.Element | null {
       setSaveError(null);
       setCreateTagError(null);
       setNewTagName('');
-      setNewTagIcon('tag');
+      setNewTagIcon(DEFAULT_TAG_ICON);
       setNewTagColor('neutral');
+      setShowAllIcons(false);
       setCreateTagOpen(Boolean(focusCreateTag));
 
       void useSessionStore.getState().loadTagDefinitions();
@@ -512,6 +531,28 @@ export function EditSessionModal(): React.JSX.Element | null {
     [resolveMatchedTag, saving],
   );
 
+  const handleManageAllTags = React.useCallback(() => {
+    closeEditSessionModal();
+    const ui = useUiStore.getState();
+    if (ui.settingsModalOpen) {
+      ui.closeSettingsModal();
+    }
+    useArchiveStore.getState().setViewing(false);
+
+    const nodeId = useConnectionStore.getState().activeNodeId;
+    if (!router) return;
+    if (!nodeId) {
+      void router.navigate({ to: '/connect' as never });
+      return;
+    }
+    useWorkspaceCanvasStore.getState().setLastProjectsView(nodeId, { view: 'tags' });
+    void router.navigate({
+      to: '/nodes/$nodeId/projects' as never,
+      params: { nodeId } as never,
+      search: { view: 'tags' } as never,
+    });
+  }, [closeEditSessionModal, router]);
+
   const handleCreateTag = React.useCallback(async () => {
     const trimmed = newTagName.trim();
     if (!trimmed) {
@@ -536,8 +577,9 @@ export function EditSessionModal(): React.JSX.Element | null {
         setSelectedTagIds((prev) => (prev.includes(created.tagId) ? prev : [...prev, created.tagId]));
       }
       setNewTagName('');
-      setNewTagIcon('tag');
+      setNewTagIcon(DEFAULT_TAG_ICON);
       setNewTagColor('neutral');
+      setShowAllIcons(false);
       setCreateTagOpen(false);
       pushToast(t('sidebar.editModal.toastTagCreated', { name: created.name || trimmed }));
     } catch (err) {
@@ -622,7 +664,6 @@ export function EditSessionModal(): React.JSX.Element | null {
     return null;
   }
 
-  const PreviewIcon = resolveTagIcon(newTagIcon);
   const previewColorOpt = resolveTagColorOption(newTagColor);
 
   return (
@@ -851,7 +892,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                           </span>
                         ) : null}
                       </div>
-                      <div className="flex items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-1">
                         {canSuggestTags ? (
                           <button
                             type="button"
@@ -888,6 +929,15 @@ export function EditSessionModal(): React.JSX.Element | null {
                               : t('sidebar.editModal.newTag')}
                           </span>
                         </button>
+                        <button
+                          type="button"
+                          data-slot="edit-session-manage-all-tags-btn"
+                          onClick={handleManageAllTags}
+                          className="inline-flex items-center gap-0.5 rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                        >
+                          <span>管理全部标签</span>
+                          <ArrowUpRight className="size-3" strokeWidth={1.85} aria-hidden="true" />
+                        </button>
                       </div>
                     </div>
 
@@ -918,7 +968,6 @@ export function EditSessionModal(): React.JSX.Element | null {
                             const key = tagSuggestionKey(suggestion, index);
                             const isRemove = action === 'remove';
                             const alreadySelected = selectedTagIds.includes(matched.tagId);
-                            const Icon = resolveTagIcon(matched.icon);
                             const colorOpt = resolveTagColorOption(matched.colorToken);
                             const reason = (suggestion.reason ?? '').trim();
                             const actionLabel = isRemove
@@ -939,7 +988,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                                 title={reason || matched.name}
                                 disabled={saving}
                                 onClick={() => handleApplyTagSuggestion(suggestion, index)}
-                                className="flex w-full items-start justify-between gap-2 rounded-md border border-border bg-background/85 px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/55 disabled:cursor-not-allowed disabled:opacity-55"
+                                className="flex w-full items-start justify-between gap-2 rounded-md border border-border bg-background/85 p-1.5 pr-2.5 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/55 disabled:cursor-not-allowed disabled:opacity-55"
                               >
                                 <div className="min-w-0 flex-1 space-y-0.5">
                                   <div className="flex flex-wrap items-center gap-1.5">
@@ -949,12 +998,17 @@ export function EditSessionModal(): React.JSX.Element | null {
                                         colorOpt.pillClassName,
                                       )}
                                     >
-                                      <Icon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                                      <TagLucideIcon
+                                        name={matched.icon}
+                                        className="size-3 shrink-0"
+                                        strokeWidth={1.75}
+                                        aria-hidden="true"
+                                      />
                                       <span>{matched.name}</span>
                                     </span>
                                     <span
                                       className={cn(
-                                        'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                                        'rounded-sm px-1.5 py-0.5 text-[10px] font-medium',
                                         isRemove
                                           ? 'bg-destructive/10 text-destructive'
                                           : 'bg-muted text-muted-foreground',
@@ -1001,7 +1055,6 @@ export function EditSessionModal(): React.JSX.Element | null {
                       <div data-slot="edit-session-tag-list" className="flex flex-wrap gap-1.5">
                         {mergedTags.map((tag) => {
                           const selected = selectedTagIds.includes(tag.tagId);
-                          const Icon = resolveTagIcon(tag.icon);
                           const colorOpt = resolveTagColorOption(tag.colorToken);
                           const isAi = Boolean(tag.aiBinding);
                           const aiTitle = isAi
@@ -1025,18 +1078,24 @@ export function EditSessionModal(): React.JSX.Element | null {
                               disabled={saving}
                               onClick={() => toggleTag(tag.tagId)}
                               className={cn(
-                                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium tx-fast cursor-pointer',
+                                'inline-flex items-center gap-1.5 rounded-md py-1 pl-2.5 text-[12px] font-medium tx-fast cursor-pointer',
+                                isAi && !selected ? 'pr-1' : 'pr-2.5',
                                 selected
                                   ? cn(colorOpt.pillClassName, 'ring-1 ring-inset ring-current/25')
                                   : 'border border-border bg-background/70 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
                               )}
                             >
-                              <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                              <TagLucideIcon
+                                name={tag.icon}
+                                className="size-3.5 shrink-0"
+                                strokeWidth={1.75}
+                                aria-hidden="true"
+                              />
                               <span>{tag.name}</span>
                               {isAi ? (
                                 <span
                                   data-slot="edit-session-tag-ai-badge"
-                                  className="rounded bg-background/80 px-1 py-px text-[9.5px] font-normal text-muted-foreground"
+                                  className="rounded-xs bg-background/80 px-1 py-px text-[9.5px] font-normal leading-tight text-muted-foreground"
                                 >
                                   {t('sidebar.editModal.aiTagBadge')}
                                 </span>
@@ -1072,11 +1131,16 @@ export function EditSessionModal(): React.JSX.Element | null {
                           <span
                             data-slot="create-tag-preview"
                             className={cn(
-                              'inline-flex max-w-[160px] items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium',
+                              'inline-flex max-w-[160px] items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-medium',
                               previewColorOpt.pillClassName,
                             )}
                           >
-                            <PreviewIcon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                            <TagLucideIcon
+                              name={newTagIcon}
+                              className="size-3 shrink-0"
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
                             <span className="truncate">
                               {newTagName.trim() || t('sidebar.editModal.tagPreviewFallback')}
                             </span>
@@ -1102,17 +1166,32 @@ export function EditSessionModal(): React.JSX.Element | null {
                           placeholder={t('sidebar.editModal.tagNamePlaceholder')}
                           maxLength={MAX_TAG_NAME_LENGTH}
                           disabled={creatingTag}
-                          className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
+                          className="flex h-8 w-full select-text rounded-md border border-input bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
                         />
 
-                        {/* 12 枚精选图标网格 */}
-                        <div className="space-y-1">
-                          <span className="text-[11px] text-muted-foreground">
-                            {t('sidebar.editModal.chooseIcon')}
-                          </span>
+                        {/* 12 枚精选快捷图标网格 + 展开全套 Lucide 动态图标检索 */}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-muted-foreground">
+                              {t('sidebar.editModal.chooseIcon')}
+                            </span>
+                            <button
+                              type="button"
+                              data-slot="edit-session-toggle-all-icons"
+                              disabled={creatingTag}
+                              onClick={() => setShowAllIcons((prev) => !prev)}
+                              className="inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/10 disabled:opacity-50"
+                            >
+                              <span>{showAllIcons ? '收起图标库' : '更多图标'}</span>
+                              {showAllIcons ? (
+                                <ChevronUp className="size-3" strokeWidth={2} aria-hidden="true" />
+                              ) : (
+                                <ChevronDown className="size-3" strokeWidth={2} aria-hidden="true" />
+                              )}
+                            </button>
+                          </div>
                           <div className="grid grid-cols-6 gap-1.5">
                             {TAG_ICON_OPTIONS.map((opt) => {
-                              const OptIcon = opt.icon;
                               const active = newTagIcon === opt.id;
                               return (
                                 <button
@@ -1131,11 +1210,25 @@ export function EditSessionModal(): React.JSX.Element | null {
                                       : 'border-border bg-background/75 text-muted-foreground hover:bg-accent hover:text-foreground',
                                   )}
                                 >
-                                  <OptIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                                  <TagLucideIcon
+                                    name={opt.id}
+                                    className="size-3.5"
+                                    strokeWidth={1.75}
+                                    aria-hidden="true"
+                                  />
                                 </button>
                               );
                             })}
                           </div>
+                          {showAllIcons ? (
+                            <LucideIconPicker
+                              compact
+                              value={newTagIcon}
+                              disabled={creatingTag}
+                              onChange={setNewTagIcon}
+                              dataSlot="edit-session-lucide-icon-picker"
+                            />
+                          ) : null}
                         </div>
 
                         {/* 6 档纸墨语义色圆点 */}

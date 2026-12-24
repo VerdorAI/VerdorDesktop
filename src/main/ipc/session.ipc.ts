@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import { ipcMain } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import {
+  type BatchDeleteTagDefinitionsInput,
+  type BatchUpdateSessionTagsInput,
   type CancelContinuationInput,
   CommitContinuationInput,
   ComposerDraftInput,
@@ -16,6 +18,7 @@ import {
   ArchiveRequest,
   ListSessionsInput,
   ListTurnCheckpointsInput,
+  type MergeTagDefinitionsInput,
   PrepareContinuationInput,
   ReadContinuationPreviewInput,
   RedoSessionInput,
@@ -106,6 +109,9 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     },
   );
   ipcMain.handle(IPC_INVOKE.sessionListPage, (_evt, req: ListSessionsInput) => bridge.listSessionsPage(req));
+  ipcMain.handle(IPC_INVOKE.sessionPreviewArchive, (_evt, req: ArchiveRequest['preview']) =>
+    bridge.previewArchiveSession(req),
+  );
   ipcMain.handle(IPC_INVOKE.sessionArchive, (_evt, req: ArchiveRequest['archive']) =>
     bridge.archiveSession(req),
   );
@@ -196,6 +202,17 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(IPC_INVOKE.sessionDeleteTagDefinition, (_evt, tagId: string) =>
     bridge.deleteTagDefinition(tagId),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.sessionBatchDeleteTagDefinitions,
+    (_evt, req: BatchDeleteTagDefinitionsInput) => bridge.batchDeleteTagDefinitions(req),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionMergeTagDefinitions, (_evt, req: MergeTagDefinitionsInput) =>
+    bridge.mergeTagDefinitions(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.sessionBatchUpdateSessionTags,
+    (_evt, req: BatchUpdateSessionTagsInput) => bridge.batchUpdateSessionTags(req),
   );
   ipcMain.handle(IPC_INVOKE.sessionListForkPoints, (_evt, sessionId: string) =>
     bridge.listSessionForkPoints(sessionId),
@@ -292,6 +309,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionCreateStreamCancel,
     IPC_INVOKE.sessionList,
     IPC_INVOKE.sessionListPage,
+    IPC_INVOKE.sessionPreviewArchive,
     IPC_INVOKE.sessionArchive,
     IPC_INVOKE.sessionUnarchive,
     IPC_INVOKE.sessionArchiveSnapshot,
@@ -317,6 +335,9 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionListTagDefinitions,
     IPC_INVOKE.sessionUpsertTagDefinition,
     IPC_INVOKE.sessionDeleteTagDefinition,
+    IPC_INVOKE.sessionBatchDeleteTagDefinitions,
+    IPC_INVOKE.sessionMergeTagDefinitions,
+    IPC_INVOKE.sessionBatchUpdateSessionTags,
     IPC_INVOKE.sessionListForkPoints,
     IPC_INVOKE.sessionFork,
     IPC_INVOKE.sessionRollback,

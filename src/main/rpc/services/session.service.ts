@@ -4,6 +4,9 @@ import type { SessionRightSideState__Output } from '../../../shared/gen/verdor/c
 import type { SendSessionCommandRequest } from '../../../shared/proto-types';
 import {
   SESSION_RIGHT_SIDE_SCHEMA_VERSION,
+  normalizeArchiveSnapshot,
+  normalizeBatchDeleteTagDefinitionsResult,
+  normalizeBatchUpdateSessionTagsResult,
   normalizeCancelContinuationResponse,
   normalizeCommitContinuationResponse,
   normalizeContinuationMarkerProto,
@@ -12,11 +15,14 @@ import {
   normalizeCreateSessionStreamFrame,
   normalizeGetContinuationResponse,
   normalizeGetSessionCommandResultResponse,
+  normalizeMergeTagDefinitionsResult,
   normalizePendingApproval,
   normalizePrepareContinuationResponse,
+  normalizePreviewArchiveSessionResponse,
   normalizeReadContinuationPreviewResponse,
   normalizeSendSessionCommandResponse,
   normalizeSessionForkPoint,
+  normalizeSessionRuntimeState,
   normalizeSessionSummary,
   normalizeSessionTagDefinition,
   normalizeStoredMessage,
@@ -46,9 +52,15 @@ import {
   type ListSessionMessagesResponse__Output,
   type ArchiveRequest,
   type ArchiveResponse,
+  type BatchDeleteTagDefinitionsInput,
+  type BatchDeleteTagDefinitionsResult,
+  type BatchUpdateSessionTagsInput,
+  type BatchUpdateSessionTagsResult,
   type ListSessionsInput,
   type ListTurnCheckpointsInput,
   type ListTurnCheckpointsResponse__Output,
+  type MergeTagDefinitionsInput,
+  type MergeTagDefinitionsResult,
   type PrepareContinuationInput,
   type PrepareContinuationResponse__Output,
   type ReadContinuationPreviewInput,
@@ -143,6 +155,9 @@ function buildCreateSessionPayload(req: CreateSessionInput) {
     ...(req.accountId ? { accountId: req.accountId } : {}),
     ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
     ...(req.deferHarnessOpen ? { deferHarnessOpen: true } : {}),
+    ...(req.initialTagIds && req.initialTagIds.length > 0
+      ? { initialTagIds: [...req.initialTagIds] }
+      : {}),
   };
 }
 
@@ -357,10 +372,30 @@ export class SessionRpcService {
     });
   }
 
+  /** 四阶段归档只读预检（支持单条与批量会话）RPC 超时预算（30s）。 */
+  private static readonly ARCHIVE_PREVIEW_TIMEOUT_MS = 30_000;
   /** 归档、恢复与工作树回收等涉及多仓库 Git 快照的 RPC 超时预算（120s，BUG 0165）。 */
   private static readonly ARCHIVE_RPC_TIMEOUT_MS = 120_000;
   /** 读取归档快照元数据与补丁内容（上限 16 MiB）的 RPC 超时预算（60s，BUG 0165）。 */
   private static readonly ARCHIVE_SNAPSHOT_READ_TIMEOUT_MS = 60_000;
+
+  public previewArchiveSession(
+    req: ArchiveRequest['preview'],
+    nodeId?: string,
+  ): Promise<ArchiveResponse['preview']> {
+    const conn = this.pool.require('SessionService', nodeId);
+    const sessionIds = Array.isArray(req.sessionIds) ? [...req.sessionIds] : [];
+    return this.invokeArchive<ArchiveResponse['preview']>(
+      { op: 'previewArchiveSession', sessionId: sessionIds.join(',') },
+      (done) =>
+        conn.session.previewArchiveSession(
+          { sessionIds },
+          conn.buildMetadata(),
+          conn.buildCallOptions(SessionRpcService.ARCHIVE_PREVIEW_TIMEOUT_MS),
+          done,
+        ),
+    ).then((res) => normalizePreviewArchiveSessionResponse(res));
+  }
 
   public archiveSession(req: ArchiveRequest['archive'], nodeId?: string) {
     const conn = this.pool.require('SessionService', nodeId);
@@ -373,6 +408,8 @@ export class SessionRpcService {
           conn.buildCallOptions(SessionRpcService.ARCHIVE_RPC_TIMEOUT_MS),
           done,
         ),
+    ).then((res) =>
+      res.snapshot ? { ...res, snapshot: normalizeArchiveSnapshot(res.snapshot) } : res,
     );
   }
 
@@ -401,6 +438,8 @@ export class SessionRpcService {
           conn.buildCallOptions(SessionRpcService.ARCHIVE_SNAPSHOT_READ_TIMEOUT_MS),
           done,
         ),
+    ).then((res) =>
+      res.snapshot ? { ...res, snapshot: normalizeArchiveSnapshot(res.snapshot) } : res,
     );
   }
 
@@ -471,6 +510,7 @@ export class SessionRpcService {
             activeContinuation: res.activeContinuation
               ? normalizeContinuationOperationProto(res.activeContinuation)
               : null,
+            runtimeState: res.runtimeState ? normalizeSessionRuntimeState(res.runtimeState) : null,
             composerDraft: res.composerDraft ?? null,
             rightSideState: res.rightSideState ?? null,
           });
@@ -917,6 +957,8 @@ export class SessionRpcService {
         interruptIfRunning: Boolean(req.releaseSessionControl.interruptIfRunning),
         handbackNote: req.releaseSessionControl.handbackNote ?? '',
       };
+    } else if (req.cancelPendingArchive) {
+      payload.cancelPendingArchive = {};
     }
 
     return new Promise((resolve, reject) => {
@@ -1076,6 +1118,85 @@ export class SessionRpcService {
             return;
           }
           resolve();
+        },
+      );
+    });
+  }
+
+  /**
+   * 单事务批量删除多条全局标签定义并级联解绑对话与项目（`design/0082`）。
+   */
+  public batchDeleteTagDefinitions(
+    req: BatchDeleteTagDefinitionsInput,
+    nodeId?: string,
+  ): Promise<BatchDeleteTagDefinitionsResult> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.batchDeleteTagDefinitions(
+        { tagIds: req.tagIds ? [...req.tagIds] : [] },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeBatchDeleteTagDefinitionsResult(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 将一个或多个源全局标签原子合并至目标保留标签（`design/0082`）。
+   */
+  public mergeTagDefinitions(
+    req: MergeTagDefinitionsInput,
+    nodeId?: string,
+  ): Promise<MergeTagDefinitionsResult> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.mergeTagDefinitions(
+        {
+          sourceTagIds: req.sourceTagIds ? [...req.sourceTagIds] : [],
+          targetTagId: req.targetTagId,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeMergeTagDefinitionsResult(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 批量为多个会话追加或移除全局标签绑定（`design/0082`）。
+   */
+  public batchUpdateSessionTags(
+    req: BatchUpdateSessionTagsInput,
+    nodeId?: string,
+  ): Promise<BatchUpdateSessionTagsResult> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.batchUpdateSessionTags(
+        {
+          sessionIds: req.sessionIds ? [...req.sessionIds] : [],
+          addTagIds: req.addTagIds ? [...req.addTagIds] : [],
+          removeTagIds: req.removeTagIds ? [...req.removeTagIds] : [],
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeBatchUpdateSessionTagsResult(res));
         },
       );
     });

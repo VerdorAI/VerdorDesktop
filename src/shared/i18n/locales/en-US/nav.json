@@ -337,6 +337,7 @@
       "moreCount": "{{count}} more working directories…"
     },
     "tags": {
+      "manageAllTags": "Manage All Tags",
       "icons": {
         "bug": "Debug",
         "wrench": "Refactor",
@@ -429,6 +430,8 @@
     },
     "welcome": {
       "authReasonFallback": "Agent credentials are not ready or have expired",
+      "draftTagsLabel": "Pre-attached tags:",
+      "clearDraftTags": "Clear",
       "chooseWorkspace": "Choose Workspace",
       "sendFailed": "Failed to send message",
       "messageSendFailed": "Failed to send message",

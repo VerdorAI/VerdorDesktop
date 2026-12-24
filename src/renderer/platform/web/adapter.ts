@@ -26,6 +26,10 @@ import type {
   AutomationScheduleInputDto,
   BackgroundTaskHistoryQuery,
   BackgroundTaskSummary__Output,
+  BatchDeleteTagDefinitionsInput,
+  BatchDeleteTagDefinitionsResult,
+  BatchUpdateSessionTagsInput,
+  BatchUpdateSessionTagsResult,
   CallbackFrame__Output,
   CancelContinuationInput,
   CancelContinuationResponse__Output,
@@ -161,6 +165,8 @@ import type {
   ListSkillsInput,
   LocalDaemonProbeResult,
   MentionCandidate__Output,
+  MergeTagDefinitionsInput,
+  MergeTagDefinitionsResult,
   ModelProviderSummary__Output,
   NoticeFrame__Output,
   PluginBoardStatusItemDto,
@@ -590,6 +596,8 @@ export class WebConnectAdapter implements VerdorClient {
         serviceRpc.applyRepoNameViaConnect(this.getEndpointConfig(), req),
       updateRegisteredRepo: (req) =>
         serviceRpc.updateRegisteredRepoViaConnect(this.getEndpointConfig(), req),
+      batchUpdateRepoTags: (req) =>
+        serviceRpc.batchUpdateRepoTagsViaConnect(this.getEndpointConfig(), req),
       unregisterRepo: (repoId) =>
         serviceRpc.unregisterRepoViaConnect(this.getEndpointConfig(), repoId),
       listWorkspacePresets: () => serviceRpc.listWorkspacePresetsViaConnect(this.getEndpointConfig()),
@@ -1028,6 +1036,11 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.listSessionsPageViaConnect(this.getEndpointConfig(), req);
   }
 
+  /** 只读预检单条或批量会话的四阶段归档风险与工作树处置建议（`design/0042`）。 */
+  previewArchiveSession(req: ArchiveRequest['preview']) {
+    return serviceRpc.previewArchiveSessionViaConnect(this.getEndpointConfig(), req);
+  }
+
   archiveSession(req: ArchiveRequest['archive']) {
     return serviceRpc.archiveSessionViaConnect(this.getEndpointConfig(), req);
   }
@@ -1170,6 +1183,25 @@ export class WebConnectAdapter implements VerdorClient {
   /** 删除远端全局会话标签定义。 */
   deleteTagDefinition(tagId: string): Promise<void> {
     return serviceRpc.deleteTagDefinitionViaConnect(this.getEndpointConfig(), tagId);
+  }
+
+  /** 单事务批量删除远端全局标签定义并级联解绑对话与项目（`design/0082`）。 */
+  batchDeleteTagDefinitions(
+    req: BatchDeleteTagDefinitionsInput,
+  ): Promise<BatchDeleteTagDefinitionsResult> {
+    return serviceRpc.batchDeleteTagDefinitionsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 将一个或多个远端源全局标签原子合并至目标保留标签（`design/0082`）。 */
+  mergeTagDefinitions(req: MergeTagDefinitionsInput): Promise<MergeTagDefinitionsResult> {
+    return serviceRpc.mergeTagDefinitionsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 批量为远端多个会话追加或移除全局标签绑定（`design/0082`）。 */
+  batchUpdateSessionTags(
+    req: BatchUpdateSessionTagsInput,
+  ): Promise<BatchUpdateSessionTagsResult> {
+    return serviceRpc.batchUpdateSessionTagsViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 查询远端会话当前可分叉的历史消息锚点列表。 */

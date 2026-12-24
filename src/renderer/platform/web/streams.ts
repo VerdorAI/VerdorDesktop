@@ -25,6 +25,7 @@ import {
   normalizeInstallHarnessResponse,
   normalizePendingApproval,
   normalizeSessionConfigOptions,
+  normalizeSessionRuntimeState,
   normalizeSessionSummary,
   normalizeSlashCommands,
   normalizeStartHarnessAuthResponse,
@@ -1241,6 +1242,9 @@ export class WebStreamHub {
       ...(req.accountId ? { accountId: req.accountId } : {}),
       ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
       ...(req.deferHarnessOpen ? { deferHarnessOpen: true } : {}),
+      ...(req.initialTagIds && req.initialTagIds.length > 0
+        ? { initialTagIds: [...req.initialTagIds] }
+        : {}),
     });
 
     try {
@@ -2170,6 +2174,7 @@ export function normalizeSessionServerFrame(
           ),
           controlMode: wa.controlMode ?? wa.control_mode ?? 'SESSION_CONTROL_MODE_UNSPECIFIED',
           providerId: String(wa.providerId ?? wa.provider_id ?? ''),
+          runtimeState: normalizeSessionRuntimeState(wa.runtimeState ?? wa.runtime_state),
           sessionTasks: Array.isArray(wa.sessionTasks ?? wa.session_tasks)
             ? ((wa.sessionTasks ?? wa.session_tasks) as unknown[]).map((item) =>
                 normalizeBackgroundTaskSummary(item),
@@ -2319,6 +2324,11 @@ export function normalizeSessionServerFrame(
         const aec = val as Record<string, unknown>;
         normalized.approvalExecutionChanged = {
           execution: normalizeApprovalExecution(aec.execution),
+        };
+      } else if (camelKey === 'runtimeStateChanged') {
+        const rsc = val as Record<string, unknown>;
+        normalized.runtimeStateChanged = {
+          runtimeState: normalizeSessionRuntimeState(rsc.runtimeState ?? rsc.runtime_state),
         };
       } else if (camelKey === 'configOptionsUpdated') {
         const updatedObj = val as Record<string, unknown>;

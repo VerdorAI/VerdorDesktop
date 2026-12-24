@@ -44,6 +44,10 @@ export * from './magic-send-genie';
 export * from './separator';
 export * from './semantic-timeline-rail';
 export * from './status-badge';
+export * from './tag-pill';
+export * from './tag-registry';
+export * from './lucide-icon-picker';
+export * from './unified-tag-picker';
 export * from './timeline-rail';
 export * from './velvet-collapse';
 

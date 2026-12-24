@@ -17,6 +17,9 @@ import {
   normalizeSessionSummary,
   normalizeSessionTagDefinition,
   turnAttachmentOutputToInput,
+  type BatchDeleteTagDefinitionsResult,
+  type BatchUpdateSessionTagsResult,
+  type MergeTagDefinitionsResult,
   type PendingApproval__Output,
   type SessionSummary__Output,
   type SessionTagDefinition__Output,
@@ -151,6 +154,15 @@ interface ScopedRefreshFlight {
 const inFlightRefreshByScope = new Map<string, ScopedRefreshFlight>();
 const scheduledRefreshTimerByScope = new Map<string, ReturnType<typeof setTimeout>>();
 const consecutiveRefreshFailuresByScope = new Map<string, number>();
+let tagNoticeRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleTagNoticeRefresh(callback: () => void): void {
+  if (tagNoticeRefreshTimer) clearTimeout(tagNoticeRefreshTimer);
+  tagNoticeRefreshTimer = setTimeout(() => {
+    tagNoticeRefreshTimer = null;
+    callback();
+  }, 180);
+}
 
 function clearRefreshCoordinators(): void {
   inFlightRefreshByScope.clear();
@@ -160,6 +172,10 @@ function clearRefreshCoordinators(): void {
   scheduledRefreshTimerByScope.clear();
   consecutiveRefreshFailuresByScope.clear();
   inFlightSubSessionLoadByParent.clear();
+  if (tagNoticeRefreshTimer) {
+    clearTimeout(tagNoticeRefreshTimer);
+    tagNoticeRefreshTimer = null;
+  }
 }
 
 function addApprovalIdToMap(
@@ -1050,6 +1066,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   activeSubagentId: null,
   draftWorkspaceRoot: '',
   draftSkillNames: [],
+  draftTagIds: [],
   view: createEmptySessionViewState(),
   committedTurns: [],
   activeTurn: null,
@@ -1094,6 +1111,31 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       next.push(normalized);
     }
     set({ draftSkillNames: next });
+  },
+
+  toggleDraftTagId: (tagId) => {
+    const normalized = tagId.trim();
+    if (!normalized) return;
+    set((prev) => ({
+      draftTagIds: prev.draftTagIds.includes(normalized)
+        ? prev.draftTagIds.filter((item) => item !== normalized)
+        : prev.draftTagIds.length < 8
+          ? [...prev.draftTagIds, normalized]
+          : prev.draftTagIds,
+    }));
+  },
+
+  setDraftTagIds: (tagIds) => {
+    const next: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of tagIds) {
+      const normalized = raw.trim();
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      next.push(normalized);
+      if (next.length >= 8) break;
+    }
+    set({ draftTagIds: next });
   },
 
   refreshSessions: async (workspaceRoot = '', projectId = '') => {
@@ -1379,6 +1421,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     await client.deleteTagDefinition(id);
     set((prev) => ({
       tagDefinitions: prev.tagDefinitions.filter((t) => t.tagId !== id),
+      draftTagIds: prev.draftTagIds.filter((item) => item !== id),
       sessions: prev.sessions.map((s) => ({
         ...s,
         tags: (s.tags ?? []).filter((b) => b.tagId !== id),
@@ -1393,6 +1436,109 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           }
         : prev.view,
     }));
+  },
+
+  batchDeleteTagDefinitions: async (tagIds) => {
+    const uniqueIds = Array.from(
+      new Set(tagIds.map((id) => id.trim()).filter((id) => id.length > 0)),
+    );
+    if (uniqueIds.length === 0) {
+      return {
+        deletedCount: 0,
+        affectedSessionCount: 0,
+        affectedRepoCount: 0,
+      };
+    }
+    const client = getVerdorClient();
+    let result: BatchDeleteTagDefinitionsResult;
+    const isUnimplementedErr = (err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      return /UNIMPLEMENTED/i.test(msg) || /\bHTTP\s+(404|501)\b/i.test(msg);
+    };
+
+    if (typeof client.batchDeleteTagDefinitions === 'function') {
+      try {
+        result = await client.batchDeleteTagDefinitions({ tagIds: uniqueIds });
+      } catch (err) {
+        if (!isUnimplementedErr(err)) throw err;
+        // 旧版 Daemon 温和退化为串行删除单条标签定义（design/0082 §四）
+        let deletedCount = 0;
+        for (const id of uniqueIds) {
+          await client.deleteTagDefinition(id);
+          deletedCount += 1;
+        }
+        result = {
+          deletedCount,
+          affectedSessionCount: 0,
+          affectedRepoCount: 0,
+        };
+      }
+    } else {
+      let deletedCount = 0;
+      for (const id of uniqueIds) {
+        await client.deleteTagDefinition(id);
+        deletedCount += 1;
+      }
+      result = {
+        deletedCount,
+        affectedSessionCount: 0,
+        affectedRepoCount: 0,
+      };
+    }
+
+    const removedSet = new Set(uniqueIds);
+    set((prev) => ({
+      tagDefinitions: prev.tagDefinitions.filter((t) => !removedSet.has(t.tagId)),
+      draftTagIds: prev.draftTagIds.filter((item) => !removedSet.has(item)),
+      sessions: prev.sessions.map((s) => ({
+        ...s,
+        tags: (s.tags ?? []).filter((b) => !removedSet.has(b.tagId)),
+      })),
+      view: prev.view.session
+        ? {
+            ...prev.view,
+            session: {
+              ...prev.view.session,
+              tags: (prev.view.session.tags ?? []).filter((b) => !removedSet.has(b.tagId)),
+            },
+          }
+        : prev.view,
+    }));
+    void get().loadTagDefinitions();
+    return result;
+  },
+
+  mergeTagDefinitions: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.mergeTagDefinitions !== 'function') {
+      throw new Error('UNIMPLEMENTED: SessionService.MergeTagDefinitions is unavailable');
+    }
+    const result: MergeTagDefinitionsResult = await client.mergeTagDefinitions(req);
+    const mergedSourceSet = new Set(
+      (req.sourceTagIds ?? []).map((id) => id.trim()).filter((id) => id && id !== req.targetTagId),
+    );
+    set((prev) => ({
+      tagDefinitions: prev.tagDefinitions
+        .filter((t) => !mergedSourceSet.has(t.tagId))
+        .map((t) => (result.targetTag && t.tagId === result.targetTag.tagId ? result.targetTag : t)),
+      draftTagIds: Array.from(
+        new Set(
+          prev.draftTagIds.map((id) => (mergedSourceSet.has(id) ? req.targetTagId : id)),
+        ),
+      ),
+    }));
+    await Promise.all([get().loadTagDefinitions(), get().refreshSessions()]);
+    return result;
+  },
+
+  batchUpdateSessionTags: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.batchUpdateSessionTags !== 'function') {
+      throw new Error('UNIMPLEMENTED: SessionService.BatchUpdateSessionTags is unavailable');
+    }
+    const result: BatchUpdateSessionTagsResult = await client.batchUpdateSessionTags(req);
+    await Promise.all([get().loadTagDefinitions(), get().refreshSessions()]);
+    return result;
   },
 
   updateSessionMetadata: async (req) => {
@@ -3404,6 +3550,39 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     return { steering, followUp, attachments };
   },
 
+  cancelPendingArchive: async (targetSessionId) => {
+    const sessionId = (targetSessionId ?? get().activeSessionId ?? '').trim();
+    if (!sessionId) return null;
+    const expectedSegmentId = resolveExpectedSegmentId(sessionId, get());
+    const res = await getVerdorClient().sendSessionCommand({
+      sessionId,
+      ...(expectedSegmentId !== undefined ? { expectedSegmentId } : {}),
+      cancelPendingArchive: {},
+    });
+    if (res.status === 'COMMAND_ACK_STATUS_REJECTED') {
+      throw new Error(res.message || '取消预约归档失败');
+    }
+    set((prev) => {
+      if (
+        prev.activeSessionId !== sessionId ||
+        !prev.view.runtimeState?.turnEndArchivePending
+      ) {
+        return prev;
+      }
+      return {
+        view: {
+          ...prev.view,
+          runtimeState: {
+            ...prev.view.runtimeState,
+            turnEndArchivePending: false,
+            turnEndArchiveAction: 'ARCHIVE_WORKTREE_ACTION_UNSPECIFIED',
+          },
+        },
+      };
+    });
+    return res;
+  },
+
   forkFromSession: async (req) => {
     const originSessionId = get().activeSessionId;
     const client = getVerdorClient();
@@ -4092,6 +4271,19 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         // 仅推进已读位点的轻量通知，绝不触发全量 refreshSessions() 回声风暴。
         return;
       }
+      if (
+        changed?.action === 'tag_definition_upserted' ||
+        changed?.action === 'tag_definition_deleted' ||
+        changed?.action === 'tag_definitions_changed' ||
+        changed?.action === 'tags_updated'
+      ) {
+        // 全局标签定义或批量打标变更：防抖拉齐全局标签计数与活跃会话列表，保障多窗口零漂移（design/0082）。
+        scheduleTagNoticeRefresh(() => {
+          void get().loadTagDefinitions();
+          void get().refreshSessions();
+        });
+        return;
+      }
       if (changed?.action === 'deleted' && changed.sessionId) {
         refreshVisibleRecap(changed.sessionId, 'deleted');
         const deletedId = changed.sessionId;
@@ -4710,6 +4902,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       pendingInitialRevealSessionId: null,
       welcomeDraftMarkup: '',
       draftSkillNames: [],
+      draftTagIds: [],
       pendingForkDraftBySession: {},
     });
   },

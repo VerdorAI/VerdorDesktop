@@ -6,6 +6,10 @@
  * 严禁引入 Node、Electron、DOM 或 `@grpc/*` 运行时依赖。
  */
 
+import type {
+  BatchUpdateRepoTagsResponse,
+  BatchUpdateRepoTagsResponse__Output,
+} from '../gen/verdor/core/v1/BatchUpdateRepoTagsResponse';
 import type { PathTranslateDirection, PathTranslateDirection__Output } from '../gen/verdor/core/v1/PathTranslateDirection';
 import type { ProjectMount, ProjectMount__Output } from '../gen/verdor/core/v1/ProjectMount';
 import type { ProjectSummary, ProjectSummary__Output } from '../gen/verdor/core/v1/ProjectSummary';
@@ -19,6 +23,7 @@ import type {
 } from '../gen/verdor/core/v1/RegisteredRepo';
 import type { RepoContextFile, RepoContextFile__Output } from '../gen/verdor/core/v1/RepoContextFile';
 import type { RepoGitMeta, RepoGitMeta__Output } from '../gen/verdor/core/v1/RepoGitMeta';
+import type { RepoTagRef, RepoTagRef__Output } from '../gen/verdor/core/v1/RepoTagRef';
 import type { TranslatedPathEntry, TranslatedPathEntry__Output } from '../gen/verdor/core/v1/TranslatedPathEntry';
 import type { WorkspacePreset__Output } from '../gen/verdor/core/v1/WorkspacePreset';
 
@@ -82,18 +87,85 @@ export interface AddWorkspaceToSessionResult {
 }
 
 /**
- * 已登记项目库条目输出契约（对 `design/0076` 新增的 `.git` 与图标缓存字段保留可选，兼容旧版 Daemon 响应）。
+ * 已登记项目库条目输出契约（对 `design/0076` 的 `.git`/图标缓存字段及 `design/0082` 的全局标签引用 `tagRefs` 保留可选，兼容旧版 Daemon 响应）。
  */
 export type RegisteredRepo__Output = Omit<
   ProtoRegisteredRepo__Output,
-  'gitMeta' | 'iconDataUrl' | 'iconSource'
+  'gitMeta' | 'iconDataUrl' | 'iconSource' | 'tagRefs'
 > & {
   gitMeta?: RepoGitMeta__Output | null;
   iconDataUrl?: string;
   iconSource?: string;
+  /** 绑定的全局标签结构化引用列表（`design/0082`）。 */
+  tagRefs?: RepoTagRef__Output[];
 };
 
+/**
+ * 归一化单条项目全局标签引用（兼容 gRPC-JS 与 Connect-Web camelCase/snake_case，`design/0082`）。
+ */
+export function normalizeRepoTagRef(
+  raw: Partial<RepoTagRef> | Partial<RepoTagRef__Output> | Record<string, unknown> | null | undefined,
+): RepoTagRef__Output {
+  const item = (raw ?? {}) as Record<string, unknown>;
+  return {
+    tagId: String(item.tagId ?? item.tag_id ?? ''),
+    name: String(item.name ?? ''),
+    icon: String(item.icon ?? 'tag') || 'tag',
+    colorToken: String(item.colorToken ?? item.color_token ?? 'neutral') || 'neutral',
+  };
+}
+
+/**
+ * 归一化项目全局标签引用列表（Connect-Web 省略空数组时回退为空数组，`design/0082`）。
+ */
+export function normalizeRepoTagRefs(raw: unknown): RepoTagRef__Output[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RepoTagRef__Output[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    out.push(normalizeRepoTagRef(entry as Record<string, unknown>));
+  }
+  return out;
+}
+
+/**
+ * 归一化单条已登记项目库条目（兼容 gRPC-JS 与 Connect-Web Proto3 JSON 省略空数组与默认字段，`design/0082`）。
+ */
+export function normalizeRegisteredRepo(
+  raw: Partial<RegisteredRepo> | Partial<RegisteredRepo__Output> | Record<string, unknown> | null | undefined,
+  fallbackRepoId = '',
+): RegisteredRepo__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawGit = (rec.gitMeta ?? rec.git_meta ?? null) as Record<string, unknown> | null;
+  const rawTagRefs = rec.tagRefs ?? rec.tag_refs;
+  return {
+    repoId: String(rec.repoId ?? rec.repo_id ?? fallbackRepoId),
+    displayName: String(rec.displayName ?? rec.display_name ?? ''),
+    originRootPath: String(rec.originRootPath ?? rec.origin_root_path ?? ''),
+    description: String(rec.description ?? ''),
+    tags: Array.isArray(rec.tags) ? rec.tags.map(String) : [],
+    createdUnixMs: String(rec.createdUnixMs ?? rec.created_unix_ms ?? '0'),
+    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+    revision: String(rec.revision ?? '0'),
+    gitMeta: rawGit
+      ? {
+          isGitRepo: Boolean(rawGit.isGitRepo ?? rawGit.is_git_repo),
+          hostKind: String(rawGit.hostKind ?? rawGit.host_kind ?? ''),
+          remoteOwner: String(rawGit.remoteOwner ?? rawGit.remote_owner ?? ''),
+          remoteRepo: String(rawGit.remoteRepo ?? rawGit.remote_repo ?? ''),
+          remoteWebUrl: String(rawGit.remoteWebUrl ?? rawGit.remote_web_url ?? ''),
+          currentBranch: String(rawGit.currentBranch ?? rawGit.current_branch ?? ''),
+        }
+      : null,
+    iconDataUrl: String(rec.iconDataUrl ?? rec.icon_data_url ?? ''),
+    iconSource: String(rec.iconSource ?? rec.icon_source ?? ''),
+    tagRefs: normalizeRepoTagRefs(rawTagRefs),
+  };
+}
+
 export type {
+  BatchUpdateRepoTagsResponse,
+  BatchUpdateRepoTagsResponse__Output,
   PathTranslateDirection,
   PathTranslateDirection__Output,
   ProjectMount,
@@ -107,6 +179,8 @@ export type {
   RepoContextFile__Output,
   RepoGitMeta,
   RepoGitMeta__Output,
+  RepoTagRef,
+  RepoTagRef__Output,
   TranslatedPathEntry,
   TranslatedPathEntry__Output,
 };
@@ -136,8 +210,10 @@ export interface RegisterRepoInput {
   displayName?: string;
   /** 可选仓库说明（供 AI 感知项目库职责）。 */
   description?: string;
-  /** 可选语义标签数组。 */
+  /** 可选语义标签名称数组（兼容旧版客户端）。 */
   tags?: string[];
+  /** 可选全局标签 ID 列表（`design/0082`，非空时优先按全局标签 ID 绑定）。 */
+  tagIds?: string[];
 }
 
 /** 保留登记结果的平铺结构，生成状态不属于持久化仓库字段。 */
@@ -191,6 +267,50 @@ export interface UpdateRegisteredRepoInput {
   tags?: string[];
   /** 显式区分未传标签与主动清空标签数组。 */
   updateTags?: boolean;
+  /** 更新后的全局标签 ID 列表（`design/0082`，需同时置 `updateTagIds: true` 才会替换项目绑定）。 */
+  tagIds?: string[];
+  /** 为 `true` 时以 `tagIds` 替换项目全局标签绑定并同步 `tags` 镜像（`design/0082`）。 */
+  updateTagIds?: boolean;
+}
+
+/**
+ * 批量为多个已登记项目追加或移除全局标签的请求载荷（`ProjectService.BatchUpdateRepoTags`，`design/0082`）。
+ */
+export interface BatchUpdateRepoTagsInput {
+  /** 目标已登记项目 ID 列表（1..200 项）。 */
+  repoIds: string[];
+  /** 待批量追加的全局标签 ID 列表。 */
+  addTagIds?: string[];
+  /** 待批量移除的全局标签 ID 列表。 */
+  removeTagIds?: string[];
+}
+
+/**
+ * 批量更新已登记项目全局标签绑定的响应结果（`design/0082`）。
+ */
+export interface BatchUpdateRepoTagsResult {
+  /** 实际发生标签变更的项目数。 */
+  updatedCount: number;
+  /** 因超过单项目 12 标签上限而未能全部追加的项目数。 */
+  skippedLimitCount: number;
+}
+
+/**
+ * 归一化批量更新项目标签响应（补齐 Connect-Web Proto3 JSON 省略的零值计数，`design/0082`）。
+ */
+export function normalizeBatchUpdateRepoTagsResult(
+  raw:
+    | Partial<BatchUpdateRepoTagsResponse>
+    | Partial<BatchUpdateRepoTagsResponse__Output>
+    | Record<string, unknown>
+    | null
+    | undefined,
+): BatchUpdateRepoTagsResult {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    updatedCount: Number(rec.updatedCount ?? rec.updated_count ?? 0) || 0,
+    skippedLimitCount: Number(rec.skippedLimitCount ?? rec.skipped_limit_count ?? 0) || 0,
+  };
 }
 
 /**

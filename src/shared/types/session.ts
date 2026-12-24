@@ -14,6 +14,16 @@ import type { ApprovalExecutionState, ApprovalExecutionState__Output } from '../
 import type { ApprovalPendingNotice, ApprovalPendingNotice__Output } from '../gen/verdor/core/v1/ApprovalPendingNotice';
 import type { AttachmentContentBlock, AttachmentContentBlock__Output } from '../gen/verdor/core/v1/AttachmentContentBlock';
 import type { AttachmentKind, AttachmentKind__Output } from '../gen/verdor/core/v1/AttachmentKind';
+import type { BatchDeleteTagDefinitionsRequest } from '../gen/verdor/core/v1/BatchDeleteTagDefinitionsRequest';
+import type {
+  BatchDeleteTagDefinitionsResponse,
+  BatchDeleteTagDefinitionsResponse__Output,
+} from '../gen/verdor/core/v1/BatchDeleteTagDefinitionsResponse';
+import type { BatchUpdateSessionTagsRequest } from '../gen/verdor/core/v1/BatchUpdateSessionTagsRequest';
+import type {
+  BatchUpdateSessionTagsResponse,
+  BatchUpdateSessionTagsResponse__Output,
+} from '../gen/verdor/core/v1/BatchUpdateSessionTagsResponse';
 import type { BootstrapAuthRequiredEvent, BootstrapAuthRequiredEvent__Output } from '../gen/verdor/core/v1/BootstrapAuthRequiredEvent';
 import type { BootstrapReadyEvent, BootstrapReadyEvent__Output } from '../gen/verdor/core/v1/BootstrapReadyEvent';
 import type { BootstrapStepEvent, BootstrapStepEvent__Output } from '../gen/verdor/core/v1/BootstrapStepEvent';
@@ -63,6 +73,11 @@ import type { ListSessionForkPointsResponse, ListSessionForkPointsResponse__Outp
 import type { ListSessionMessagesResponse__Output } from '../gen/verdor/core/v1/ListSessionMessagesResponse';
 import type { ListTurnCheckpointsRequest } from '../gen/verdor/core/v1/ListTurnCheckpointsRequest';
 import type { ListTurnCheckpointsResponse, ListTurnCheckpointsResponse__Output } from '../gen/verdor/core/v1/ListTurnCheckpointsResponse';
+import type { MergeTagDefinitionsRequest } from '../gen/verdor/core/v1/MergeTagDefinitionsRequest';
+import type {
+  MergeTagDefinitionsResponse,
+  MergeTagDefinitionsResponse__Output,
+} from '../gen/verdor/core/v1/MergeTagDefinitionsResponse';
 import type { MessageRole__Output } from '../gen/verdor/core/v1/MessageRole';
 import type { PendingApproval, PendingApproval__Output } from '../gen/verdor/core/v1/PendingApproval';
 import type { PrepareContinuationRequest, PrepareContinuationRequest__Output } from '../gen/verdor/core/v1/PrepareContinuationRequest';
@@ -89,11 +104,15 @@ import type { SessionRedoneEvent, SessionRedoneEvent__Output } from '../gen/verd
 import type { SessionRightSideChangedNotice, SessionRightSideChangedNotice__Output } from '../gen/verdor/core/v1/SessionRightSideChangedNotice';
 import type { SessionRightSideState, SessionRightSideState__Output } from '../gen/verdor/core/v1/SessionRightSideState';
 import type { SessionRolledBackEvent, SessionRolledBackEvent__Output } from '../gen/verdor/core/v1/SessionRolledBackEvent';
+import { normalizeArchiveWorktreeAction } from './archive';
 import type { SessionRuntimeState, SessionRuntimeState__Output } from '../gen/verdor/core/v1/SessionRuntimeState';
 import type { SessionServerFrame__Output } from '../gen/verdor/core/v1/SessionServerFrame';
 import type { SessionSummary, SessionSummary__Output } from '../gen/verdor/core/v1/SessionSummary';
 import type { SessionTagBinding, SessionTagBinding__Output } from '../gen/verdor/core/v1/SessionTagBinding';
-import type { SessionTagDefinition, SessionTagDefinition__Output } from '../gen/verdor/core/v1/SessionTagDefinition';
+import type {
+  SessionTagDefinition,
+  SessionTagDefinition__Output as ProtoSessionTagDefinition__Output,
+} from '../gen/verdor/core/v1/SessionTagDefinition';
 import type { SessionTagSuggestion, SessionTagSuggestion__Output } from '../gen/verdor/core/v1/SessionTagSuggestion';
 import type { SuggestSessionTagsResponse__Output } from '../gen/verdor/core/v1/SuggestSessionTagsResponse';
 import type { SetSessionConfigOptionCommand, SetSessionConfigOptionCommand__Output } from '../gen/verdor/core/v1/SetSessionConfigOptionCommand';
@@ -127,6 +146,12 @@ export type {
   AttachmentContentBlock__Output,
   AttachmentKind,
   AttachmentKind__Output,
+  BatchDeleteTagDefinitionsRequest,
+  BatchDeleteTagDefinitionsResponse,
+  BatchDeleteTagDefinitionsResponse__Output,
+  BatchUpdateSessionTagsRequest,
+  BatchUpdateSessionTagsResponse,
+  BatchUpdateSessionTagsResponse__Output,
   BootstrapAuthRequiredEvent,
   BootstrapAuthRequiredEvent__Output,
   ComposerDraft,
@@ -261,10 +286,12 @@ export type {
   SessionServerFrame__Output,
   SessionSummary,
   SessionSummary__Output,
+  MergeTagDefinitionsRequest,
+  MergeTagDefinitionsResponse,
+  MergeTagDefinitionsResponse__Output,
   SessionTagBinding,
   SessionTagBinding__Output,
   SessionTagDefinition,
-  SessionTagDefinition__Output,
   StoredMessage,
   StoredMessage__Output,
   SubSessionChangedNotice,
@@ -288,6 +315,19 @@ export interface UpdateSessionMetadataInput {
 }
 
 /**
+ * 全局标签定义输出契约（对 `design/0082` 新增的对话/项目聚合计数保留可选，兼容旧版 Daemon 响应）。
+ */
+export type SessionTagDefinition__Output = Omit<
+  ProtoSessionTagDefinition__Output,
+  'sessionCount' | 'repoCount'
+> & {
+  /** 绑定此标签的活跃（未归档）对话数（`design/0082`）。 */
+  sessionCount?: number;
+  /** 绑定此标签的已授权项目数（`design/0082`）。 */
+  repoCount?: number;
+};
+
+/**
  * 新建或更新全局可复用标签定义的请求载荷。
  */
 export interface UpsertTagDefinitionInput {
@@ -295,6 +335,74 @@ export interface UpsertTagDefinitionInput {
   name: string;
   icon?: string;
   colorToken?: string;
+}
+
+/**
+ * 批量删除全局标签定义的请求载荷（`SessionService.BatchDeleteTagDefinitions`，`design/0082`）。
+ */
+export interface BatchDeleteTagDefinitionsInput {
+  /** 待删除的全局标签 ID 列表（1..100 项，服务端去重后单事务级联解绑）。 */
+  tagIds: string[];
+}
+
+/**
+ * 批量删除全局标签定义的响应结果（`design/0082`）。
+ */
+export interface BatchDeleteTagDefinitionsResult {
+  /** 实际删除的全局标签定义数量。 */
+  deletedCount: number;
+  /** 受影响并解绑标签的对话数。 */
+  affectedSessionCount: number;
+  /** 受影响并解绑标签的项目数。 */
+  affectedRepoCount: number;
+}
+
+/**
+ * 将一个或多个源全局标签合并至目标保留标签的请求载荷（`SessionService.MergeTagDefinitions`，`design/0082`）。
+ */
+export interface MergeTagDefinitionsInput {
+  /** 待合并并移除的源标签 ID 列表（1..50 项，不得包含 `targetTagId`）。 */
+  sourceTagIds: string[];
+  /** 合并后保留的目标标签 ID。 */
+  targetTagId: string;
+}
+
+/**
+ * 合并全局标签定义的响应结果（`design/0082`）。
+ */
+export interface MergeTagDefinitionsResult {
+  /** 合并后的目标保留标签最新定义（含更新后的对话与项目聚合计数）。 */
+  targetTag: SessionTagDefinition__Output | null;
+  /** 实际合并并移除的源标签数量。 */
+  mergedTagCount: number;
+  /** 迁移或自动去重涉及的对话数。 */
+  affectedSessionCount: number;
+  /** 迁移或自动去重涉及的项目数。 */
+  affectedRepoCount: number;
+}
+
+/**
+ * 批量为多个会话追加或移除标签绑定的请求载荷（`SessionService.BatchUpdateSessionTags`，`design/0082`）。
+ */
+export interface BatchUpdateSessionTagsInput {
+  /** 目标会话 ID 列表（1..200 项）。 */
+  sessionIds: string[];
+  /** 待批量追加的全局标签 ID 列表。 */
+  addTagIds?: string[];
+  /** 待批量移除的全局标签 ID 列表。 */
+  removeTagIds?: string[];
+}
+
+/**
+ * 批量更新会话标签绑定的响应结果（`design/0082`）。
+ */
+export interface BatchUpdateSessionTagsResult {
+  /** 实际发生标签变更的会话数。 */
+  updatedCount: number;
+  /** 因处于已归档只读态而被跳过的会话数。 */
+  skippedArchivedCount: number;
+  /** 因已达单会话 8 标签上限而未能全部追加的会话数。 */
+  skippedLimitCount: number;
 }
 
 /**
@@ -348,6 +456,8 @@ export interface CreateSessionInput {
   workspaceId?: string;
   /** 是否延迟首次引擎激活至首条消息发送后在后台异步唤醒（乐观落库建会，零等待进入对话）。 */
   deferHarnessOpen?: boolean;
+  /** 可选建会即绑定的初始全局标签 ID 列表（`design/0082`，不计入首轮 ContextDelta）。 */
+  initialTagIds?: string[];
 }
 
 /**
@@ -587,6 +697,8 @@ export interface SendSessionCommandInput {
     /** 可选人工补充说明（将随增量摘要回传给主对话上下文）。 */
     handbackNote?: string;
   };
+  /** 撤销已预约的本轮结束后自动归档承诺（`design/0042`）。 */
+  cancelPendingArchive?: Record<string, never>;
 }
 
 /**
@@ -1217,7 +1329,7 @@ const TAG_ORIGIN_MAP: Record<string, TagOrigin__Output> = {
 };
 
 /**
- * 归一化单条全局标签定义（兼容 gRPC-JS 与 Connect-Web camelCase/snake_case）。
+ * 归一化单条全局标签定义（兼容 gRPC-JS 与 Connect-Web camelCase/snake_case 及 `design/0082` 聚合计数）。
  */
 export function normalizeSessionTagDefinition(
   raw: Partial<SessionTagDefinition> | Partial<SessionTagDefinition__Output> | Record<string, unknown> | null | undefined,
@@ -1230,6 +1342,70 @@ export function normalizeSessionTagDefinition(
     colorToken: String(item.colorToken ?? item.color_token ?? 'neutral') || 'neutral',
     createdUnixMs: String(item.createdUnixMs ?? item.created_unix_ms ?? '0'),
     updatedUnixMs: String(item.updatedUnixMs ?? item.updated_unix_ms ?? '0'),
+    sessionCount: Number(item.sessionCount ?? item.session_count ?? 0) || 0,
+    repoCount: Number(item.repoCount ?? item.repo_count ?? 0) || 0,
+  };
+}
+
+/**
+ * 归一化批量删除全局标签响应（补齐 Connect-Web Proto3 JSON 省略的零值计数，`design/0082`）。
+ */
+export function normalizeBatchDeleteTagDefinitionsResult(
+  raw:
+    | Partial<BatchDeleteTagDefinitionsResponse>
+    | Partial<BatchDeleteTagDefinitionsResponse__Output>
+    | Record<string, unknown>
+    | null
+    | undefined,
+): BatchDeleteTagDefinitionsResult {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    deletedCount: Number(rec.deletedCount ?? rec.deleted_count ?? 0) || 0,
+    affectedSessionCount: Number(rec.affectedSessionCount ?? rec.affected_session_count ?? 0) || 0,
+    affectedRepoCount: Number(rec.affectedRepoCount ?? rec.affected_repo_count ?? 0) || 0,
+  };
+}
+
+/**
+ * 归一化合并全局标签响应（补齐 Connect-Web Proto3 JSON 省略的零值与目标标签字段，`design/0082`）。
+ */
+export function normalizeMergeTagDefinitionsResult(
+  raw:
+    | Partial<MergeTagDefinitionsResponse>
+    | Partial<MergeTagDefinitionsResponse__Output>
+    | Record<string, unknown>
+    | null
+    | undefined,
+): MergeTagDefinitionsResult {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawTarget = rec.targetTag ?? rec.target_tag;
+  return {
+    targetTag:
+      rawTarget && typeof rawTarget === 'object'
+        ? normalizeSessionTagDefinition(rawTarget as Record<string, unknown>)
+        : null,
+    mergedTagCount: Number(rec.mergedTagCount ?? rec.merged_tag_count ?? 0) || 0,
+    affectedSessionCount: Number(rec.affectedSessionCount ?? rec.affected_session_count ?? 0) || 0,
+    affectedRepoCount: Number(rec.affectedRepoCount ?? rec.affected_repo_count ?? 0) || 0,
+  };
+}
+
+/**
+ * 归一化批量更新会话标签响应（补齐 Connect-Web Proto3 JSON 省略的零值计数，`design/0082`）。
+ */
+export function normalizeBatchUpdateSessionTagsResult(
+  raw:
+    | Partial<BatchUpdateSessionTagsResponse>
+    | Partial<BatchUpdateSessionTagsResponse__Output>
+    | Record<string, unknown>
+    | null
+    | undefined,
+): BatchUpdateSessionTagsResult {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    updatedCount: Number(rec.updatedCount ?? rec.updated_count ?? 0) || 0,
+    skippedArchivedCount: Number(rec.skippedArchivedCount ?? rec.skipped_archived_count ?? 0) || 0,
+    skippedLimitCount: Number(rec.skippedLimitCount ?? rec.skipped_limit_count ?? 0) || 0,
   };
 }
 
@@ -1882,5 +2058,82 @@ export function normalizeCancelContinuationResponse(
   return {
     phase: normalizeContinuationPhase(rec.phase),
     released: Boolean(rec.released),
+  };
+}
+
+const TURN_STATUS_BY_NUM: readonly SessionRuntimeState__Output['turnStatus'][] = [
+  'TURN_STATUS_UNSPECIFIED',
+  'TURN_STATUS_RUNNING',
+  'TURN_STATUS_COMPLETED',
+  'TURN_STATUS_ABORTED',
+  'TURN_STATUS_FAILED',
+];
+
+const HARNESS_RUNTIME_STATE_BY_NUM: readonly SessionRuntimeState__Output['harnessState'][] = [
+  'HARNESS_RUNTIME_STATE_UNSPECIFIED',
+  'HARNESS_RUNTIME_STATE_DORMANT',
+  'HARNESS_RUNTIME_STATE_WAKING',
+  'HARNESS_RUNTIME_STATE_ACTIVE',
+  'HARNESS_RUNTIME_STATE_REOPENING',
+];
+
+function normalizeTurnStatusOutput(raw: unknown): SessionRuntimeState__Output['turnStatus'] {
+  if (typeof raw === 'number') {
+    return TURN_STATUS_BY_NUM[raw] ?? 'TURN_STATUS_UNSPECIFIED';
+  }
+  if (
+    typeof raw === 'string' &&
+    TURN_STATUS_BY_NUM.includes(raw as SessionRuntimeState__Output['turnStatus'])
+  ) {
+    return raw as SessionRuntimeState__Output['turnStatus'];
+  }
+  return 'TURN_STATUS_UNSPECIFIED';
+}
+
+function normalizeHarnessRuntimeStateOutput(
+  raw: unknown,
+): SessionRuntimeState__Output['harnessState'] {
+  if (typeof raw === 'number') {
+    return HARNESS_RUNTIME_STATE_BY_NUM[raw] ?? 'HARNESS_RUNTIME_STATE_UNSPECIFIED';
+  }
+  if (
+    typeof raw === 'string' &&
+    HARNESS_RUNTIME_STATE_BY_NUM.includes(raw as SessionRuntimeState__Output['harnessState'])
+  ) {
+    return raw as SessionRuntimeState__Output['harnessState'];
+  }
+  return 'HARNESS_RUNTIME_STATE_UNSPECIFIED';
+}
+
+/**
+ * 归一化协议级 `SessionRuntimeState__Output`（兼容 Electron gRPC 与 Connect-Web Proto3 JSON，
+ * 显式补全 `turnEndArchivePending` / `turnEndArchiveAction` / `approvalExecutions` / `queue` 等字段）。
+ */
+export function normalizeSessionRuntimeState(raw: unknown): SessionRuntimeState__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const rawExecs = rec.approvalExecutions ?? rec.approval_executions;
+  return {
+    revision: String(rec.revision ?? '0'),
+    activeTurnId: String(rec.activeTurnId ?? rec.active_turn_id ?? ''),
+    turnStatus: normalizeTurnStatusOutput(rec.turnStatus ?? rec.turn_status),
+    waitingForDecision: (rec.waitingForDecision ?? rec.waiting_for_decision) === true,
+    waitingDecisionTurnId: String(
+      rec.waitingDecisionTurnId ?? rec.waiting_decision_turn_id ?? '',
+    ),
+    harnessState: normalizeHarnessRuntimeStateOutput(rec.harnessState ?? rec.harness_state),
+    modeSwitchPending: (rec.modeSwitchPending ?? rec.mode_switch_pending) === true,
+    workspaceSyncPending: (rec.workspaceSyncPending ?? rec.workspace_sync_pending) === true,
+    interruptPending: (rec.interruptPending ?? rec.interrupt_pending) === true,
+    queue: normalizeDeliveryQueue(rec.queue),
+    approvalExecutions: Array.isArray(rawExecs)
+      ? rawExecs
+          .map((item) => normalizeApprovalExecution(item))
+          .filter((item): item is NonNullable<typeof item> => item !== null)
+      : [],
+    turnEndArchivePending: (rec.turnEndArchivePending ?? rec.turn_end_archive_pending) === true,
+    turnEndArchiveAction: normalizeArchiveWorktreeAction(
+      rec.turnEndArchiveAction ?? rec.turn_end_archive_action,
+    ),
   };
 }

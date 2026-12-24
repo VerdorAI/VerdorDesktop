@@ -763,9 +763,11 @@ export function useComposerSubmit({
             plainText.slice(0, 48) ||
             externalFiles[0]?.name?.slice(0, 48) ||
             tComposer('submit.attachmentChatTitle');
+          const draftTagIds = useSessionStore.getState().draftTagIds;
           const created = await createSession({
             workspaceRoot: legacyDaemonMode ? effectiveWorkspaceRoot : '',
             ...(legacyDaemonMode ? {} : { repoIds: [...projectState.draftRepoIds] }),
+            ...(draftTagIds.length > 0 ? { initialTagIds: [...draftTagIds] } : {}),
             harnessKind: effectiveHarnessKind,
             ...(effectiveProviderId ? { providerId: effectiveProviderId } : {}),
             ...(effectiveAccountId ? { accountId: effectiveAccountId } : {}),
@@ -796,6 +798,7 @@ export function useComposerSubmit({
             clearSentExternalFiles();
           }
           if (!legacyDaemonMode) projectState.setDraftRepoIds([]);
+          if (draftTagIds.length > 0) useSessionStore.getState().setDraftTagIds([]);
           removeSentQuotes();
 
           const connState = useConnectionStore.getState();

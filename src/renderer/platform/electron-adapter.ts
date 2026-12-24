@@ -54,6 +54,10 @@ import {
   type AutomationScheduleInputDto,
   type BackgroundTaskHistoryQuery,
   type BackgroundTaskSummary__Output,
+  type BatchDeleteTagDefinitionsInput,
+  type BatchDeleteTagDefinitionsResult,
+  type BatchUpdateSessionTagsInput,
+  type BatchUpdateSessionTagsResult,
   type CallbackFrame__Output,
   type CancelContinuationInput,
   type CancelContinuationResponse__Output,
@@ -215,6 +219,8 @@ import {
   ListSkillsInput,
   LocalDaemonProbeResult,
   MentionCandidate__Output,
+  MergeTagDefinitionsInput,
+  MergeTagDefinitionsResult,
   ModelProviderSummary__Output,
   NoticeFrame__Output,
   PluginBoardStatusItemDto,
@@ -683,6 +689,15 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.listSessionsPage(req);
   }
 
+  previewArchiveSession(req: ArchiveRequest['preview']) {
+    if (typeof this.bridge.previewArchiveSession !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: SessionService.PreviewArchiveSession'));
+    }
+    return this.bridge.previewArchiveSession(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
+  }
+
   archiveSession(req: ArchiveRequest['archive']) {
     return this.bridge.archiveSession(req).catch((err) => {
       throw deserializeStructuredIpcError(err);
@@ -881,6 +896,34 @@ export class ElectronIpcAdapter implements VerdorClient {
       return this.bridge.deleteTagDefinition(tagId);
     }
     return Promise.resolve();
+  }
+
+  /** 单事务批量删除多条全局标签定义并级联解绑对话与项目（`design/0082`）。 */
+  batchDeleteTagDefinitions(
+    req: BatchDeleteTagDefinitionsInput,
+  ): Promise<BatchDeleteTagDefinitionsResult> {
+    if (typeof this.bridge.batchDeleteTagDefinitions !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: SessionService.BatchDeleteTagDefinitions'));
+    }
+    return this.bridge.batchDeleteTagDefinitions(req);
+  }
+
+  /** 将一个或多个源全局标签原子合并至目标保留标签（`design/0082`）。 */
+  mergeTagDefinitions(req: MergeTagDefinitionsInput): Promise<MergeTagDefinitionsResult> {
+    if (typeof this.bridge.mergeTagDefinitions !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: SessionService.MergeTagDefinitions'));
+    }
+    return this.bridge.mergeTagDefinitions(req);
+  }
+
+  /** 批量为多个会话追加或移除全局标签绑定（`design/0082`）。 */
+  batchUpdateSessionTags(
+    req: BatchUpdateSessionTagsInput,
+  ): Promise<BatchUpdateSessionTagsResult> {
+    if (typeof this.bridge.batchUpdateSessionTags !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: SessionService.BatchUpdateSessionTags'));
+    }
+    return this.bridge.batchUpdateSessionTags(req);
   }
 
   /** 查询指定会话当前可分叉的历史消息锚点列表。 */

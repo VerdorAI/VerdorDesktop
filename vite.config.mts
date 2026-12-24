@@ -2,6 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import svgr from 'vite-plugin-svgr';
@@ -63,8 +64,81 @@ function splitReactSymbolsTier2(): Plugin {
   };
 }
 
+/**
+ * 将 `lucide-react/dynamicIconImports` 的全套 `2,465` 枚图标隔离为单一独立懒加载 chunk，
+ * 避免命中 `vendor-ui` 首屏分包正则造成启动体积暴涨，或散落成两千余个碎片文件。
+ */
+function splitLucideTier2(): Plugin {
+  const pkgEsmDir = path.resolve(rootDir, 'node_modules/lucide-react/dist/esm');
+  const VIRTUAL_CATALOG = '\0verdor-lucide-tier2:catalog';
+
+  const buildVirtualCatalog = (): string => {
+    const importsSrc = fs.readFileSync(path.join(pkgEsmDir, 'dynamicIconImports.mjs'), 'utf8');
+    const entryRe = /"([^"]+)":\s*\(\)\s*=>\s*import\('\.\/icons\/([^']+)\.mjs'\)/g;
+    const aliases: Record<string, string> = {};
+    const targets = new Set<string>();
+    let match: RegExpExecArray | null;
+    while ((match = entryRe.exec(importsSrc))) {
+      aliases[match[1]] = match[2];
+      targets.add(match[2]);
+    }
+
+    const nodes: Record<string, unknown> = {};
+    for (const target of targets) {
+      const iconSrc = fs.readFileSync(path.join(pkgEsmDir, 'icons', `${target}.mjs`), 'utf8');
+      const dataMatch = iconSrc.match(/const __iconData = (\{[\s\S]*?\n\});/);
+      if (!dataMatch) {
+        throw new Error(`Unable to extract __iconData from lucide-react icon: ${target}`);
+      }
+      const parsed = vm.runInNewContext(`(${dataMatch[1]})`) as { node: unknown };
+      nodes[target] = parsed.node;
+    }
+
+    return [
+      `import { createLucideIcon } from 'lucide-react';`,
+      `const NODES = ${JSON.stringify(nodes)};`,
+      `const ALIASES = ${JSON.stringify(aliases)};`,
+      `const cache = new Map();`,
+      `function resolveIcon(name) {`,
+      `  const target = ALIASES[name];`,
+      `  if (!target) return null;`,
+      `  let comp = cache.get(target);`,
+      `  if (!comp) {`,
+      `    comp = createLucideIcon({ name: target, size: 24, node: NODES[target] });`,
+      `    cache.set(target, comp);`,
+      `  }`,
+      `  return comp;`,
+      `}`,
+      `const dynamicIconImports = Object.fromEntries(`,
+      `  Object.keys(ALIASES).map((name) => [`,
+      `    name,`,
+      `    () => Promise.resolve({ default: resolveIcon(name) }),`,
+      `  ]),`,
+      `);`,
+      `export default dynamicIconImports;`,
+    ].join('\n');
+  };
+
+  return {
+    name: 'verdor-split-lucide-tier2',
+    apply: 'build',
+    resolveDynamicImport(specifier) {
+      if (specifier === 'lucide-react/dynamicIconImports') return VIRTUAL_CATALOG;
+      return null;
+    },
+    resolveId(source) {
+      if (source === VIRTUAL_CATALOG) return source;
+      return null;
+    },
+    load(id) {
+      if (id === VIRTUAL_CATALOG) return buildVirtualCatalog();
+      return null;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), svgr(), splitReactSymbolsTier2()],
+  plugins: [react(), tailwindcss(), svgr(), splitReactSymbolsTier2(), splitLucideTier2()],
   resolve: {
     alias: {
       '@': path.resolve(rootDir, 'src/renderer'),

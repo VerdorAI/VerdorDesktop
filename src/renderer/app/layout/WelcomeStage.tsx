@@ -10,6 +10,7 @@ import { AnimatePresence, animate, m } from 'motion/react';
 import { useNavigate } from '@tanstack/react-router';
 import { Compass, History, Laptop, Sparkles, Wrench } from 'lucide-react';
 import { VerdorBrandIcon } from '@/components/icons';
+import { TagPill } from '@/components/ui/tag-pill';
 import type {
   BootstrapAuthRequiredEvent__Output,
   HarnessAuthMethod__Output,
@@ -133,6 +134,7 @@ interface FrozenPendingTurn {
   readonly firstMessage: string;
   readonly workspaceRoot: string;
   readonly repoIds: readonly string[];
+  readonly initialTagIds: readonly string[];
   readonly title: string;
   readonly providerName: string;
 }
@@ -207,7 +209,18 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const sessions = useSessionStore((s) => s.sessions);
+  const tagDefinitions = useSessionStore((s) => s.tagDefinitions);
+  const draftTagIds = useSessionStore((s) => s.draftTagIds);
+  const setDraftTagIds = useSessionStore((s) => s.setDraftTagIds);
+  const toggleDraftTagId = useSessionStore((s) => s.toggleDraftTagId);
+  const loadTagDefinitions = useSessionStore((s) => s.loadTagDefinitions);
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
+
+  React.useEffect(() => {
+    if (draftTagIds.length > 0 && tagDefinitions.length === 0) {
+      void loadTagDefinitions();
+    }
+  }, [draftTagIds.length, loadTagDefinitions, tagDefinitions.length]);
   const prefill = useSessionStore((s) => s.welcomeDraftMarkup);
   const setWelcomeDraftMarkup = useSessionStore((s) => s.setWelcomeDraftMarkup);
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
@@ -737,6 +750,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         {
           workspaceRoot: legacyDaemonMode ? frozen.workspaceRoot : '',
           ...(legacyDaemonMode ? {} : { repoIds: [...frozen.repoIds] }),
+          ...(frozen.initialTagIds.length > 0 ? { initialTagIds: [...frozen.initialTagIds] } : {}),
           harnessKind: frozen.payload.harnessKind,
           ...(frozen.payload.providerId ? { providerId: frozen.payload.providerId } : {}),
           ...(frozen.payload.accountId ? { accountId: frozen.payload.accountId } : {}),
@@ -837,6 +851,9 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
                 if (!legacyDaemonMode) {
                   setDraftRepoIds([]);
+                }
+                if (frozen.initialTagIds.length > 0) {
+                  setDraftTagIds([]);
                 }
 
                 const capturedDraftKey = draftKey;
@@ -1008,6 +1025,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       selectedProviderId,
       sendCommand,
       setDraftRepoIds,
+      setDraftTagIds,
       settleSubmitOutcome,
       t,
     ],
@@ -1085,6 +1103,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         },
         workspaceRoot: workspace,
         repoIds: [...draftRepoIds],
+        initialTagIds: [...draftTagIds],
         title,
         providerName,
       };
@@ -1101,6 +1120,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       capabilities.canSelectLocalDir,
       draftKey,
       draftRepoIds,
+      draftTagIds,
       effectiveWorkspaceRoot,
       harnesses,
       launchBootstrapStream,
@@ -1330,6 +1350,37 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 disabled={isWaitingSend || bootstrapPhase === 'auth_required'}
                 onOpenProjectSettings={() => handleOpenSettings('projects')}
               />
+              {draftTagIds.length > 0 ? (
+                <div
+                  data-slot="welcome-draft-tags-bar"
+                  className="mt-2.5 flex flex-wrap items-center gap-1.5 px-1 text-[12px] text-muted-foreground"
+                >
+                  <span className="shrink-0">{t('app.welcome.draftTagsLabel')}</span>
+                  {draftTagIds.map((tagId) => {
+                    const def = tagDefinitions.find((item) => item.tagId === tagId);
+                    if (!def) return null;
+                    return (
+                      <TagPill
+                        key={def.tagId}
+                        name={def.name}
+                        icon={def.icon}
+                        colorToken={def.colorToken}
+                        size="sm"
+                        disabled={isWaitingSend}
+                        onRemove={() => toggleDraftTagId(def.tagId)}
+                      />
+                    );
+                  })}
+                  <button
+                    type="button"
+                    disabled={isWaitingSend}
+                    onClick={() => setDraftTagIds([])}
+                    className="ml-1 cursor-pointer rounded-sm px-1.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                  >
+                    {t('app.welcome.clearDraftTags')}
+                  </button>
+                </div>
+              ) : null}
             </m.div>
           ) : null}
         </AnimatePresence>

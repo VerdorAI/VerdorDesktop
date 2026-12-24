@@ -9,6 +9,10 @@ import type { IPC_INVOKE } from '../channels';
 import type {
   BackgroundTaskHistoryQuery,
   BackgroundTaskSummary__Output,
+  BatchDeleteTagDefinitionsInput,
+  BatchDeleteTagDefinitionsResult,
+  BatchUpdateSessionTagsInput,
+  BatchUpdateSessionTagsResult,
   CancelContinuationInput,
   CancelContinuationResponse__Output,
   CommitContinuationInput,
@@ -38,6 +42,8 @@ import type {
   ArchiveResponse,
   ListTurnCheckpointsInput,
   ListTurnCheckpointsResponse__Output,
+  MergeTagDefinitionsInput,
+  MergeTagDefinitionsResult,
   PrepareContinuationInput,
   PrepareContinuationResponse__Output,
   ReadContinuationPreviewInput,
@@ -82,6 +88,8 @@ export interface SessionDesktopApi {
 
   /** 返回分页总数与当前设备归档能力。 */
   listSessionsPage(req: ListSessionsInput): Promise<ArchiveResponse['list']>;
+  /** 只读预检单条或批量会话的四阶段归档风险与工作树处置建议（`design/0042`）。 */
+  previewArchiveSession?(req: ArchiveRequest['preview']): Promise<ArchiveResponse['preview']>;
   archiveSession(req: ArchiveRequest['archive']): Promise<ArchiveResponse['archive']>;
   unarchiveSession(req: ArchiveRequest['unarchive']): Promise<ArchiveResponse['unarchive']>;
   getSessionArchiveSnapshot(req: ArchiveRequest['snapshot']): Promise<ArchiveResponse['snapshot']>;
@@ -241,6 +249,31 @@ export interface SessionDesktopApi {
    * 删除一条全局会话标签定义并级联清理各会话绑定。
    */
   deleteTagDefinition(tagId: string): Promise<void>;
+
+  /**
+   * 单事务批量删除多条全局标签定义并级联解绑对话与项目（`design/0082`）。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.sessionBatchDeleteTagDefinitions}；兼容旧版预加载与守护进程缺省场景。
+   */
+  batchDeleteTagDefinitions?(
+    req: BatchDeleteTagDefinitionsInput,
+  ): Promise<BatchDeleteTagDefinitionsResult>;
+
+  /**
+   * 将一个或多个源全局标签原子合并至目标保留标签（`design/0082`）。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.sessionMergeTagDefinitions}；兼容旧版预加载与守护进程缺省场景。
+   */
+  mergeTagDefinitions?(req: MergeTagDefinitionsInput): Promise<MergeTagDefinitionsResult>;
+
+  /**
+   * 批量为多个会话追加或移除全局标签绑定（`design/0082`）。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.sessionBatchUpdateSessionTags}；兼容旧版预加载与守护进程缺省场景。
+   */
+  batchUpdateSessionTags?(
+    req: BatchUpdateSessionTagsInput,
+  ): Promise<BatchUpdateSessionTagsResult>;
 }
 
 /**

@@ -1,13 +1,14 @@
 /**
- * `[Renderer]` 「项目」板块项目库受控弹窗集合（添加项目文件夹 / 移出项目库确认，`design/0076`）。
+ * `[Renderer]` 「项目」板块项目库受控弹窗集合（添加项目文件夹 / 移出项目库确认，`design/0076`、`design/0082`）。
  *
  * @remarks
- * - `AddProjectDialog`：双栖支持系统原生目录选择与手动绝对路径输入，采用 {@link TagChipsInput} 直添标签，
+ * - `AddProjectDialog`：双栖支持系统原生目录选择与手动绝对路径输入，采用共享原语 {@link UnifiedTagPicker} 绑定全局标签，
  *   支持平台高阶能力「自动生成描述」披露与可选「同时加入虚拟工作区」一步归组；
  * - `RemoveProjectDialog`：明确列出引用该项目的虚拟工作区，强调仅移出白名单绝不删本机文件。
  */
 
 import * as React from 'react';
+import { useRouter } from '@tanstack/react-router';
 import { AlertTriangle, Check, FolderOpen, FolderPlus, Loader2 } from 'lucide-react';
 import {
   ERROR_REASONS,
@@ -25,7 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { TagChipsInput } from '@/components/ui/tag-chips-input';
+import { UnifiedTagPicker } from '@/components/ui/unified-tag-picker';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isProviderReady } from '@/lib/modelProviderUtils';
 import { presentError } from '@/lib/presentError';
@@ -33,22 +34,34 @@ import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
+import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
 
 // ==============================
-// 导出属性契约
+// 导出属性契约与私有路由辅助
 // ==============================
+
+function useSafeRouter() {
+  try {
+    return useRouter({ warn: false });
+  } catch {
+    return undefined;
+  }
+}
 
 /** {@link AddProjectDialog} 组件输入属性。 */
 export interface AddProjectDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  /** 现有项目库中已用过的标签池，用于快速建议。 */
-  readonly existingTags: readonly string[];
+  /** 兼容保留的既有字符串标签池（升级全局标签库后可选）。 */
+  readonly existingTags?: readonly string[];
   /** 可选直接加入的虚拟工作区列表。 */
   readonly workspaces: readonly WorkspacePreset__Output[];
   /** 登记成功后的可选回调（返回新登记项目）。 */
   readonly onCreated?: (repo: RegisteredRepo__Output) => void;
+  /** 可选点击「管理全部标签 ↗」跳转至「标签管理」的回调。 */
+  readonly onManageAllTags?: () => void;
 }
 
 /** {@link RemoveProjectDialog} 组件输入属性。 */
@@ -69,10 +82,11 @@ export interface RemoveProjectDialogProps {
 export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
   open,
   onOpenChange,
-  existingTags,
   workspaces,
   onCreated,
+  onManageAllTags,
 }) => {
+  const router = useSafeRouter();
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const nodeKey = activeNodeId || endpointAddress || 'default';
@@ -84,6 +98,10 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
   const registerRepo = useProjectStore((s) => s.registerRepo);
   const saveWorkspacePreset = useProjectStore((s) => s.saveWorkspacePreset);
   const loadWorkspacePresets = useProjectStore((s) => s.loadWorkspacePresets);
+  const tagDefinitions = useSessionStore((s) => s.tagDefinitions);
+  const loadTagDefinitions = useSessionStore((s) => s.loadTagDefinitions);
+  const upsertTagDefinition = useSessionStore((s) => s.upsertTagDefinition);
+  const setLastProjectsView = useWorkspaceCanvasStore((s) => s.setLastProjectsView);
   const pushToast = useUiStore((s) => s.pushToast);
 
   const capabilities = getPlatformCapabilities();
@@ -110,7 +128,7 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
   const [originRootPath, setOriginRootPath] = React.useState('');
   const [displayName, setDisplayName] = React.useState('');
   const [description, setDescription] = React.useState('');
-  const [tags, setTags] = React.useState<string[]>([]);
+  const [selectedTagIds, setSelectedTagIds] = React.useState<string[]>([]);
   const [generateDescription, setGenerateDescription] = React.useState(true);
   const [joinWorkspaceIds, setJoinWorkspaceIds] = React.useState<Set<string>>(() => new Set());
   const [submitting, setSubmitting] = React.useState(false);
@@ -153,13 +171,29 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
     setOriginRootPath('');
     setDisplayName('');
     setDescription('');
-    setTags([]);
+    setSelectedTagIds([]);
     setGenerateDescription(true);
     setJoinWorkspaceIds(new Set());
     setFormError(null);
     setSubmitting(false);
     void refreshConfigSummary();
-  }, [open, refreshConfigSummary]);
+    void loadTagDefinitions();
+  }, [loadTagDefinitions, open, refreshConfigSummary]);
+
+  const handleManageAllTags = React.useCallback(() => {
+    onOpenChange(false);
+    if (onManageAllTags) {
+      onManageAllTags();
+      return;
+    }
+    if (!router || !activeNodeId) return;
+    setLastProjectsView(nodeKey, { view: 'tags' });
+    void router.navigate({
+      to: '/nodes/$nodeId/projects' as never,
+      params: { nodeId: activeNodeId } as never,
+      search: { view: 'tags' } as never,
+    });
+  }, [activeNodeId, nodeKey, onManageAllTags, onOpenChange, router, setLastProjectsView]);
 
   const handlePickDirectory = async () => {
     setFormError(null);
@@ -195,13 +229,22 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
     setSubmitting(true);
     setFormError(null);
     try {
+      const defNameById = new Map<string, string>();
+      for (const def of tagDefinitions) {
+        if (def.tagId && def.name) defNameById.set(def.tagId, def.name);
+      }
+      const selectedTagNames = selectedTagIds
+        .map((id) => defNameById.get(id)?.trim() ?? '')
+        .filter(Boolean);
+
       const requestDescription = allowDescription && generateDescription && !description.trim();
       const created = await registerRepo({
         ...(requestDescription ? { generateDescription: true } : {}),
         originRootPath: trimmedPath,
         ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
         ...(description.trim() ? { description: description.trim() } : {}),
-        tags,
+        ...(selectedTagIds.length > 0 ? { tagIds: selectedTagIds } : {}),
+        tags: selectedTagNames,
       });
 
       // 登记成功后依次将新项目加入用户勾选的虚拟工作区；部分失败绝不重复登记
@@ -373,18 +416,26 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label
-                htmlFor="verdor-add-repo-tags"
-                className="text-[12px] font-medium text-foreground"
-              >
-                {t('libraryModals.tagsLabel')}
-              </label>
-              <TagChipsInput
-                inputId="verdor-add-repo-tags"
-                value={tags}
-                onChange={setTags}
-                suggestions={existingTags}
+              <span className="block text-[12px] font-medium text-foreground">
+                {t('detail.tagsTitle')}（可选）
+              </span>
+              <UnifiedTagPicker
+                tagDefinitions={tagDefinitions}
+                selectedTagIds={selectedTagIds}
+                onChange={setSelectedTagIds}
+                onCreateTag={async (payload) => {
+                  const created = await upsertTagDefinition({
+                    name: payload.name,
+                    icon: payload.icon,
+                    colorToken: payload.colorToken,
+                  });
+                  pushToast(`已新建标签「${created.name || payload.name}」`);
+                  return created;
+                }}
+                onManageAllTags={handleManageAllTags}
+                maxTags={12}
                 disabled={submitting}
+                dataSlot="add-project-tag-picker"
               />
             </div>
 

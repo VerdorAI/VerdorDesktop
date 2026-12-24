@@ -337,6 +337,7 @@
       "moreCount": "还有 {{count}} 个独立工作目录…"
     },
     "tags": {
+      "manageAllTags": "管理全部标签",
       "icons": {
         "bug": "排障",
         "wrench": "重构",
@@ -429,6 +430,8 @@
     },
     "welcome": {
       "authReasonFallback": "当前智能体凭证未就绪或已过期",
+      "draftTagsLabel": "预带标签：",
+      "clearDraftTags": "清除",
       "chooseWorkspace": "选择工作区",
       "sendFailed": "发送消息失败",
       "messageSendFailed": "消息发送失败",

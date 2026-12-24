@@ -13,14 +13,19 @@ import {
   createUnimplementedResolveModelMetadataResponse,
   normalizeCheckHarnessCatalogUpdatesResponse,
   archiveSettingsPatch,
+  normalizeArchiveSnapshot,
+  normalizePreviewArchiveSessionResponse,
+  normalizeSessionRuntimeState,
   type ArchiveRequest,
   type ArchiveResponse,
-  type SessionArchiveSnapshot__Output,
   type TurnAttachmentInput,
   normalizeApprovalExecution,
   normalizeAutomationRunDetail,
   normalizeAutomationSchedule,
   normalizeBackgroundTaskSummary,
+  normalizeBatchDeleteTagDefinitionsResult,
+  normalizeBatchUpdateRepoTagsResult,
+  normalizeBatchUpdateSessionTagsResult,
   normalizeCancelContinuationResponse,
   normalizeCommitContinuationResponse,
   normalizeConfigSummaryResponse,
@@ -48,6 +53,7 @@ import {
   normalizeListGitCommitsResponse,
   normalizeLogoutHarnessResponse,
   normalizeMcpServerSummary,
+  normalizeMergeTagDefinitionsResult,
   normalizeModelProviderSummary,
   normalizePendingApproval,
   normalizePrepareContinuationResponse,
@@ -57,6 +63,7 @@ import {
   normalizeReadContinuationPreviewResponse,
   normalizeReadSkillContentResponse,
   normalizeRefreshProviderQuota,
+  normalizeRegisteredRepo,
   normalizeResolveModelMetadataResponse,
   normalizeRotateAutomationWebhookSecretResult,
   normalizeRunAutomationResult,
@@ -91,6 +98,12 @@ import {
   type AutomationScheduleInputDto,
   type BackgroundTaskHistoryQuery,
   type BackgroundTaskSummary__Output,
+  type BatchDeleteTagDefinitionsInput,
+  type BatchDeleteTagDefinitionsResult,
+  type BatchUpdateRepoTagsInput,
+  type BatchUpdateRepoTagsResult,
+  type BatchUpdateSessionTagsInput,
+  type BatchUpdateSessionTagsResult,
   type CancelContinuationInput,
   type CancelContinuationResponse__Output,
   type CheckHarnessCatalogUpdatesInput,
@@ -237,6 +250,8 @@ import {
   type SessionSummary__Output,
   type SessionTagDefinition,
   type SessionTagDefinition__Output,
+  type MergeTagDefinitionsInput,
+  type MergeTagDefinitionsResult,
   type SessionTagSuggestion__Output,
   type SuggestSessionTagsResponse__Output,
   type SetMcpServerEnabledInput,
@@ -455,7 +470,7 @@ export function normalizeConnectSessionSnapshot(
           .map((item) => normalizeApprovalExecution(item))
           .filter((item): item is NonNullable<typeof item> => item !== null)
       : [],
-    runtimeState: ((rec.runtimeState ?? rec.runtime_state) as GetSessionSnapshotResponse__Output['runtimeState']) ?? null,
+    runtimeState: normalizeSessionRuntimeState(rec.runtimeState ?? rec.runtime_state),
     composerDraft: normalizeConnectComposerDraft(rec.composerDraft ?? rec.composer_draft),
     rightSideState: normalizeConnectSessionRightSideProto(
       rec.rightSideState ?? rec.right_side_state,
@@ -706,6 +721,9 @@ export async function createSessionViaConnect(
     ...(req.accountId ? { accountId: req.accountId } : {}),
     ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
     ...(req.deferHarnessOpen ? { deferHarnessOpen: true } : {}),
+    ...(req.initialTagIds && req.initialTagIds.length > 0
+      ? { initialTagIds: [...req.initialTagIds] }
+      : {}),
   };
   const res = await invokeConnectUnary<
     Record<string, unknown>,
@@ -772,38 +790,30 @@ export async function listSessionsPageViaConnect(
   };
 }
 
-/** Connect JSON 省略零值和空集合；补齐归档审阅依赖的字段。 */
-function normalizeArchiveSnapshot(snapshot?: SessionArchiveSnapshot__Output | null) {
-  if (!snapshot) return null;
-  return {
-    sessionId: snapshot.sessionId ?? '',
-    archivedUnixMs: String(snapshot.archivedUnixMs ?? 0),
-    archiveReason: snapshot.archiveReason ?? '',
-    frozenTitle: snapshot.frozenTitle ?? '',
-    turnCount: snapshot.turnCount ?? 0,
-    messageCount: snapshot.messageCount ?? 0,
-    frozenLatestSeq: String(snapshot.frozenLatestSeq ?? 0),
-    lastAssistantExcerpt: snapshot.lastAssistantExcerpt ?? '',
-    frozenTags: snapshot.frozenTags ?? [],
-    archivedSubsessionCount: snapshot.archivedSubsessionCount ?? 0,
-    gitMounts: (snapshot.gitMounts ?? []).map((mount) => ({
-      ...mount,
-      patchBundleBytes: String(mount.patchBundleBytes ?? 0),
-      aheadCount: mount.aheadCount ?? 0,
-      behindCount: mount.behindCount ?? 0,
-      changedFiles: (mount.changedFiles ?? []).map((file) => ({
-        ...file, additions: file.additions ?? 0, deletions: file.deletions ?? 0,
-      })),
-      skippedLargeFiles: mount.skippedLargeFiles ?? [],
-      currentWorktreeState: mount.currentWorktreeState ?? 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
-    })),
-  };
-}
-
+/** 四阶段归档只读预检（支持单条与批量会话）Connect RPC 超时预算（30s）。 */
+export const ARCHIVE_PREVIEW_CONNECT_TIMEOUT_MS = 30_000;
 /** 归档、恢复与工作树回收等涉及多仓库 Git 快照的 Connect RPC 超时预算（120s，BUG 0165）。 */
 export const ARCHIVE_CONNECT_RPC_TIMEOUT_MS = 120_000;
 /** 读取归档快照元数据与补丁内容（上限 16 MiB）的 Connect RPC 超时预算（60s，BUG 0165）。 */
 export const ARCHIVE_SNAPSHOT_READ_CONNECT_TIMEOUT_MS = 60_000;
+
+/** 只读预检单条或批量会话的四阶段归档风险与工作树处置建议（`design/0042`）。 @internal */
+export async function previewArchiveSessionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ArchiveRequest['preview'],
+): Promise<ArchiveResponse['preview']> {
+  const res = await invokeConnectUnary<
+    { sessionIds: string[] },
+    Partial<ArchiveResponse['preview']>
+  >(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'PreviewArchiveSession',
+    { sessionIds: Array.isArray(req.sessionIds) ? [...req.sessionIds] : [] },
+    { timeoutMs: ARCHIVE_PREVIEW_CONNECT_TIMEOUT_MS },
+  );
+  return normalizePreviewArchiveSessionResponse(res);
+}
 
 export async function archiveSessionViaConnect(
   endpoint: ConnectEndpointConfig, req: ArchiveRequest['archive'],
@@ -1203,6 +1213,9 @@ export async function sendSessionCommandViaConnect(
       handbackNote: req.releaseSessionControl.handbackNote ?? '',
     };
   }
+  if (req.cancelPendingArchive) {
+    payload.cancelPendingArchive = {};
+  }
   const res = await invokeConnectUnary<typeof payload, Partial<SendSessionCommandResponse__Output>>(
     endpoint,
     'verdor.core.v1.SessionService',
@@ -1295,6 +1308,51 @@ export async function deleteTagDefinitionViaConnect(
   await invokeConnectUnary(endpoint, 'verdor.core.v1.SessionService', 'DeleteTagDefinition', {
     tagId,
   });
+}
+
+/** 单事务批量删除远端全局标签定义并级联解绑对话与项目（`design/0082`）。 @internal */
+export async function batchDeleteTagDefinitionsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: BatchDeleteTagDefinitionsInput,
+): Promise<BatchDeleteTagDefinitionsResult> {
+  const res = await invokeConnectUnary<{ tagIds: string[] }, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'BatchDeleteTagDefinitions',
+    { tagIds: req.tagIds ? [...req.tagIds] : [] },
+  );
+  return normalizeBatchDeleteTagDefinitionsResult(res);
+}
+
+/** 将一个或多个远端源全局标签原子合并至目标保留标签（`design/0082`）。 @internal */
+export async function mergeTagDefinitionsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: MergeTagDefinitionsInput,
+): Promise<MergeTagDefinitionsResult> {
+  const res = await invokeConnectUnary<
+    { sourceTagIds: string[]; targetTagId: string },
+    Record<string, unknown>
+  >(endpoint, 'verdor.core.v1.SessionService', 'MergeTagDefinitions', {
+    sourceTagIds: req.sourceTagIds ? [...req.sourceTagIds] : [],
+    targetTagId: req.targetTagId,
+  });
+  return normalizeMergeTagDefinitionsResult(res);
+}
+
+/** 批量为远端多个会话追加或移除全局标签绑定（`design/0082`）。 @internal */
+export async function batchUpdateSessionTagsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: BatchUpdateSessionTagsInput,
+): Promise<BatchUpdateSessionTagsResult> {
+  const res = await invokeConnectUnary<
+    { sessionIds: string[]; addTagIds: string[]; removeTagIds: string[] },
+    Record<string, unknown>
+  >(endpoint, 'verdor.core.v1.SessionService', 'BatchUpdateSessionTags', {
+    sessionIds: req.sessionIds ? [...req.sessionIds] : [],
+    addTagIds: req.addTagIds ? [...req.addTagIds] : [],
+    removeTagIds: req.removeTagIds ? [...req.removeTagIds] : [],
+  });
+  return normalizeBatchUpdateSessionTagsResult(res);
 }
 
 /** 查询远端会话当前可分叉的历史消息锚点列表。 @internal */
@@ -3050,30 +3108,7 @@ function normalizeConnectRegisteredRepo(
   raw: Partial<RegisteredRepo__Output> | Record<string, unknown> | null | undefined,
   fallbackRepoId = '',
 ): RegisteredRepo__Output {
-  const rec = (raw ?? {}) as Record<string, unknown>;
-  const rawGit = (rec.gitMeta ?? rec.git_meta ?? null) as Record<string, unknown> | null;
-  return {
-    repoId: String(rec.repoId ?? rec.repo_id ?? fallbackRepoId),
-    displayName: String(rec.displayName ?? rec.display_name ?? ''),
-    originRootPath: String(rec.originRootPath ?? rec.origin_root_path ?? ''),
-    description: String(rec.description ?? ''),
-    tags: Array.isArray(rec.tags) ? rec.tags.map(String) : [],
-    createdUnixMs: String(rec.createdUnixMs ?? rec.created_unix_ms ?? '0'),
-    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
-    revision: String(rec.revision ?? '0'),
-    gitMeta: rawGit
-      ? {
-          isGitRepo: Boolean(rawGit.isGitRepo ?? rawGit.is_git_repo),
-          hostKind: String(rawGit.hostKind ?? rawGit.host_kind ?? ''),
-          remoteOwner: String(rawGit.remoteOwner ?? rawGit.remote_owner ?? ''),
-          remoteRepo: String(rawGit.remoteRepo ?? rawGit.remote_repo ?? ''),
-          remoteWebUrl: String(rawGit.remoteWebUrl ?? rawGit.remote_web_url ?? ''),
-          currentBranch: String(rawGit.currentBranch ?? rawGit.current_branch ?? ''),
-        }
-      : null,
-    iconDataUrl: String(rec.iconDataUrl ?? rec.icon_data_url ?? ''),
-    iconSource: String(rec.iconSource ?? rec.icon_source ?? ''),
-  };
+  return normalizeRegisteredRepo(raw, fallbackRepoId);
 }
 
 /** 向远端节点项目库登记合法本地仓库目录。 @internal */
@@ -3264,6 +3299,22 @@ export async function updateRegisteredRepoViaConnect(
   >(endpoint, 'verdor.core.v1.ProjectService', 'UpdateRegisteredRepo', req);
   if (!res.repo) throw new Error('UpdateRegisteredRepo 返回空仓库信息');
   return normalizeConnectRegisteredRepo(res.repo, req.repoId);
+}
+
+/** 批量为远端多个已登记项目追加或移除全局标签绑定（`design/0082`）。 @internal */
+export async function batchUpdateRepoTagsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: BatchUpdateRepoTagsInput,
+): Promise<BatchUpdateRepoTagsResult> {
+  const res = await invokeConnectUnary<
+    { repoIds: string[]; addTagIds: string[]; removeTagIds: string[] },
+    Record<string, unknown>
+  >(endpoint, 'verdor.core.v1.ProjectService', 'BatchUpdateRepoTags', {
+    repoIds: req.repoIds ? [...req.repoIds] : [],
+    addTagIds: req.addTagIds ? [...req.addTagIds] : [],
+    removeTagIds: req.removeTagIds ? [...req.removeTagIds] : [],
+  });
+  return normalizeBatchUpdateRepoTagsResult(res);
 }
 
 /** 从远端节点项目库移除登记条目。 @internal */

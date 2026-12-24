@@ -4,11 +4,16 @@
 
 import type {
   ApprovalDecisionKind,
+  BatchDeleteTagDefinitionsResult,
+  BatchUpdateSessionTagsInput,
+  BatchUpdateSessionTagsResult,
   CallbackFrame__Output,
   CreateSessionInput,
   ForkSessionInput,
   ForkSessionResponse__Output,
   GetSessionCommandResultResponse__Output,
+  MergeTagDefinitionsInput,
+  MergeTagDefinitionsResult,
   NoticeFrame__Output,
   PendingApproval__Output,
   RedoSessionInput,
@@ -162,6 +167,8 @@ export interface SessionStoreState {
   draftWorkspaceRoot: string;
   /** 新建会话草稿态预选的 Skill 名称列表（与顶栏 `SessionSkillsPopover mode="draft"` 单一真源共享）。 */
   draftSkillNames: string[];
+  /** 新建会话草稿态预带的全局标签 `tagId` 列表（从「标签管理」点击「新建对话」时注入，`design/0082`）。 */
+  draftTagIds: string[];
   /** 当前会话时间线的完整归约视图状态。 */
   view: SessionViewState;
   /**
@@ -214,6 +221,10 @@ export interface SessionStoreState {
   toggleDraftSkill: (skillName: string) => void;
   /** 整体设置或清空草稿预选技能名称列表（首条消息建会后调用清零）。 */
   setDraftSkillNames: (skillNames: readonly string[]) => void;
+  /** 切换单条新建对话预带全局标签的勾选态（仅更新本地草稿态）。 */
+  toggleDraftTagId: (tagId: string) => void;
+  /** 整体设置或清空新建对话预带全局标签 `tagId` 列表（首条消息建会后自动清零）。 */
+  setDraftTagIds: (tagIds: readonly string[]) => void;
   /** 由对话分叉带出的新会话初始草稿（按目标会话 ID 暂存，进入编辑器后一次性消费）。 */
   pendingForkDraftBySession: Record<string, string>;
 
@@ -233,6 +244,18 @@ export interface SessionStoreState {
    * 删除一条全局会话标签定义，并同步清理本地定义与各会话缓存绑定。
    */
   deleteTagDefinition: (tagId: string) => Promise<void>;
+  /**
+   * 批量删除多条全局标签定义（旧版 Daemon 返回 `UNIMPLEMENTED` 时自动串行降级调用 `deleteTagDefinition`）。
+   */
+  batchDeleteTagDefinitions: (tagIds: readonly string[]) => Promise<BatchDeleteTagDefinitionsResult>;
+  /**
+   * 将一个或多个源全局标签无损合并到指定目标标签，合并后自动刷新标签定义与会话列表。
+   */
+  mergeTagDefinitions: (req: MergeTagDefinitionsInput) => Promise<MergeTagDefinitionsResult>;
+  /**
+   * 对多条会话执行原子批量追加与/或移除全局标签，完成后同步刷新标签计数与活跃会话。
+   */
+  batchUpdateSessionTags: (req: BatchUpdateSessionTagsInput) => Promise<BatchUpdateSessionTagsResult>;
   /**
    * 统一更新会话标题、多选关联项目、标签集合、置顶态或已读位点，并原地同步至 `sessions` 与 `view.session`。
    */
@@ -435,6 +458,10 @@ export interface SessionStoreState {
   clearRemoteQueue: (
     sessionId?: string,
   ) => Promise<{ steering: string[]; followUp: string[]; attachments: TurnAttachmentInput[] } | null>;
+  /** 撤销已预约的本轮结束后自动归档承诺（经 `SendSessionCommand.cancelPendingArchive` 下发，`design/0042`）。 */
+  cancelPendingArchive: (
+    sessionId?: string,
+  ) => Promise<SendSessionCommandResponse__Output | null>;
   /** 从指定历史位置分叉平行顶层对话，并自动切换激活至新分叉会话。 */
   forkFromSession: (req: ForkSessionInput) => Promise<ForkSessionResponse__Output>;
   /** 原位无损回退指定会话轮次（Inclusive），自动将撤回轮用户输入写入待消费草稿槽位。 */

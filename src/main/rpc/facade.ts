@@ -8,6 +8,12 @@ import type {
   AutomationScheduleInputDto,
   BackgroundTaskHistoryQuery,
   BackgroundTaskSummary__Output,
+  BatchDeleteTagDefinitionsInput,
+  BatchDeleteTagDefinitionsResult,
+  BatchUpdateRepoTagsInput,
+  BatchUpdateRepoTagsResult,
+  BatchUpdateSessionTagsInput,
+  BatchUpdateSessionTagsResult,
   CallbackFrame__Output,
   CancelContinuationInput,
   CancelContinuationResponse__Output,
@@ -125,6 +131,8 @@ import type {
   MarketSourceInfoDto,
   McpServerSummaryDto,
   MentionCandidate__Output,
+  MergeTagDefinitionsInput,
+  MergeTagDefinitionsResult,
   ModelProviderSummary__Output,
   NoticeFrame__Output,
   PluginBoardStatusItemDto,
@@ -746,6 +754,11 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.sessionService.listSessionsPage(req, nodeId);
   }
 
+  /** 只读预检单条或批量会话的四阶段归档风险，详见 {@link SessionRpcService.previewArchiveSession}。 */
+  public previewArchiveSession(req: ArchiveRequest['preview'], nodeId?: string) {
+    return this.sessionService.previewArchiveSession(req, nodeId);
+  }
+
   public archiveSession(req: ArchiveRequest['archive'], nodeId?: string) {
     return this.sessionService.archiveSession(req, nodeId);
   }
@@ -926,6 +939,30 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 删除全局会话标签定义，详见 {@link SessionRpcService.deleteTagDefinition}。 */
   public deleteTagDefinition(tagId: string, nodeId?: string): Promise<void> {
     return this.sessionService.deleteTagDefinition(tagId, nodeId);
+  }
+
+  /** 单事务批量删除全局标签定义，详见 {@link SessionRpcService.batchDeleteTagDefinitions}（`design/0082`）。 */
+  public batchDeleteTagDefinitions(
+    req: BatchDeleteTagDefinitionsInput,
+    nodeId?: string,
+  ): Promise<BatchDeleteTagDefinitionsResult> {
+    return this.sessionService.batchDeleteTagDefinitions(req, nodeId);
+  }
+
+  /** 将源全局标签原子合并至目标标签，详见 {@link SessionRpcService.mergeTagDefinitions}（`design/0082`）。 */
+  public mergeTagDefinitions(
+    req: MergeTagDefinitionsInput,
+    nodeId?: string,
+  ): Promise<MergeTagDefinitionsResult> {
+    return this.sessionService.mergeTagDefinitions(req, nodeId);
+  }
+
+  /** 批量更新多个会话的全局标签绑定，详见 {@link SessionRpcService.batchUpdateSessionTags}（`design/0082`）。 */
+  public batchUpdateSessionTags(
+    req: BatchUpdateSessionTagsInput,
+    nodeId?: string,
+  ): Promise<BatchUpdateSessionTagsResult> {
+    return this.sessionService.batchUpdateSessionTags(req, nodeId);
   }
 
   /** 查询可分叉历史消息锚点列表，详见 {@link SessionRpcService.listSessionForkPoints}。 */
@@ -1770,6 +1807,14 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<RegisteredRepo__Output> {
     return this.projectService.updateRegisteredRepo(req, nodeId);
+  }
+
+  /** 批量更新已登记项目的全局标签绑定，详见 {@link ProjectRpcService.batchUpdateRepoTags}（`design/0082`）。 */
+  public batchUpdateRepoTags(
+    req: BatchUpdateRepoTagsInput,
+    nodeId?: string,
+  ): Promise<BatchUpdateRepoTagsResult> {
+    return this.projectService.batchUpdateRepoTags(req, nodeId);
   }
 
   /** 从项目库移除登记条目，详见 {@link ProjectRpcService.unregisterRepo}。 */

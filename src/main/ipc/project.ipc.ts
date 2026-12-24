@@ -5,6 +5,7 @@ import type {
   DeleteWorkspacePresetInput,
   SaveWorkspacePresetInput,
   AttachProjectMountInput,
+  BatchUpdateRepoTagsInput,
   CreateProjectInput,
   DeleteProjectInput,
   DetachProjectMountInput,
@@ -55,6 +56,9 @@ export function registerProjectIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(IPC_INVOKE.projectUpdateRegisteredRepo, (_evt, req: UpdateRegisteredRepoInput) =>
     bridge.updateRegisteredRepo(req),
+  );
+  ipcMain.handle(IPC_INVOKE.projectBatchUpdateRepoTags, (_evt, req: BatchUpdateRepoTagsInput) =>
+    bridge.batchUpdateRepoTags(req),
   );
   ipcMain.handle(IPC_INVOKE.projectUnregisterRepo, (_evt, repoId: string) =>
     bridge.unregisterRepo(repoId),
@@ -108,6 +112,7 @@ export function registerProjectIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.projectInspectRegisteredRepo,
     IPC_INVOKE.projectApplyRepoName,
     IPC_INVOKE.projectUpdateRegisteredRepo,
+    IPC_INVOKE.projectBatchUpdateRepoTags,
     IPC_INVOKE.projectUnregisterRepo,
     IPC_INVOKE.projectListWorkspacePresets,
     IPC_INVOKE.projectSaveWorkspacePreset,

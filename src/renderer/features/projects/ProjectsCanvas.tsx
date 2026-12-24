@@ -45,6 +45,7 @@ import {
 import { AddProjectDialog, RemoveProjectDialog } from './ProjectLibraryModals';
 import { ProjectDetailView } from './ProjectDetailView';
 import { ProjectsLibraryView } from './ProjectsLibraryView';
+import { TagsSplitView } from './TagsSplitView';
 import { WorkspaceOverviewView } from './WorkspaceOverviewView';
 import { WorkspaceRelationBoard } from './WorkspaceRelationBoard';
 
@@ -108,6 +109,8 @@ export const ProjectsCanvas: React.FC = () => {
 
   const sessions = useSessionStore((s) => s.sessions);
   const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
+  const loadTagDefinitions = useSessionStore((s) => s.loadTagDefinitions);
+  const setDraftTagIds = useSessionStore((s) => s.setDraftTagIds);
 
   const repoGitByPath = useWorkspaceCanvasStore((s) => s.repoGitByPath);
   const repoWorktreesByPath = useWorkspaceCanvasStore((s) => s.repoWorktreesByPath);
@@ -126,6 +129,7 @@ export const ProjectsCanvas: React.FC = () => {
   const [createWsOpen, setCreateWsOpen] = React.useState(false);
   const [createWsInitialRepoIds, setCreateWsInitialRepoIds] = React.useState<string[]>([]);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
+  const [tagCreateTrigger, setTagCreateTrigger] = React.useState(0);
   const [removingRepo, setRemovingRepo] = React.useState<RegisteredRepo__Output | null>(null);
   const [manageReposOpen, setManageReposOpen] = React.useState(false);
   const [editWsOpen, setEditWsOpen] = React.useState(false);
@@ -139,11 +143,15 @@ export const ProjectsCanvas: React.FC = () => {
     search.tab === 'changes' || search.tab === 'board' ? search.tab : 'overview';
   const activeMode: ProjectsCanvasMode = search.mode === 'chat' ? 'chat' : 'board';
   const activeChatSessionId = activeMode === 'chat' ? search.session ?? null : null;
+  const isTagsView =
+    search.view === 'tags' ||
+    (!search.view && !search.ws && lastViewMemory?.view === 'tags');
   const isLibraryView =
-    search.view === 'library' ||
-    (!search.view &&
-      !search.ws &&
-      (lastViewMemory?.view === 'library' || workspacePresets.length === 0));
+    !isTagsView &&
+    (search.view === 'library' ||
+      (!search.view &&
+        !search.ws &&
+        (lastViewMemory?.view === 'library' || workspacePresets.length === 0)));
   const libraryUnsupported = Boolean(unsupportedByNode[nodeKey]);
 
   const allExistingTags = React.useMemo(() => {
@@ -160,7 +168,8 @@ export const ProjectsCanvas: React.FC = () => {
   React.useEffect(() => {
     void loadRegisteredRepos();
     void loadWorkspacePresets();
-  }, [activeNodeId, loadRegisteredRepos, loadWorkspacePresets]);
+    void loadTagDefinitions();
+  }, [activeNodeId, loadRegisteredRepos, loadTagDefinitions, loadWorkspacePresets]);
 
   const reposById = React.useMemo<Record<string, RegisteredRepo__Output>>(() => {
     const map: Record<string, RegisteredRepo__Output> = {};
@@ -195,17 +204,33 @@ export const ProjectsCanvas: React.FC = () => {
     return reposById[search.detailRepo] ?? null;
   }, [isLibraryView, reposById, search.detailRepo]);
 
-  // 记忆当前节点的最近一级视图，并在携带一次性 add=true 参数时自动拉起「添加项目」弹窗后清理 URL
+  // 记忆当前节点的最近一级视图，并在携带一次性 add=true 参数时自动拉起对应新建弹窗后清理 URL
   React.useEffect(() => {
-    if (isLibraryView) {
+    if (isTagsView) {
+      setLastProjectsView(nodeKey, { view: 'tags' });
+    } else if (isLibraryView) {
       setLastProjectsView(nodeKey, { view: 'library' });
     } else if (activeWorkspace) {
       setLastProjectsView(nodeKey, { view: 'workspace', workspaceId: activeWorkspace.workspaceId });
     }
-  }, [activeWorkspace, isLibraryView, nodeKey, setLastProjectsView]);
+  }, [activeWorkspace, isLibraryView, isTagsView, nodeKey, setLastProjectsView]);
 
   React.useEffect(() => {
     if (!search.add || !activeNodeId) return;
+    if (isTagsView) {
+      setTagCreateTrigger((n) => n + 1);
+      void navigate({
+        to: '/nodes/$nodeId/projects',
+        params: { nodeId: activeNodeId },
+        search: {
+          view: 'tags',
+          ...(search.tag ? { tag: search.tag } : {}),
+          ...(search.tagTab ? { tagTab: search.tagTab } : {}),
+        },
+        replace: true,
+      });
+      return;
+    }
     setAddProjectOpen(true);
     void navigate({
       to: '/nodes/$nodeId/projects',
@@ -213,7 +238,7 @@ export const ProjectsCanvas: React.FC = () => {
       search: { view: 'library' },
       replace: true,
     });
-  }, [activeNodeId, navigate, search.add]);
+  }, [activeNodeId, isTagsView, navigate, search.add, search.tag, search.tagTab]);
 
   // 当项目库已加载完成但 URL 中的 detailRepo 已不存在时，自动静默清理悬空查询参数
   React.useEffect(() => {
@@ -581,6 +606,22 @@ export const ProjectsCanvas: React.FC = () => {
     [activeNodeId, navigate, nodeKey, setLastProjectsView],
   );
 
+  const handleOpenTagsView = React.useCallback(
+    (tagKey?: string, tagTab?: 'sessions' | 'projects') => {
+      if (!activeNodeId) return;
+      setLastProjectsView(nodeKey, { view: 'tags' });
+      const nextSearch: ProjectsSearch = { view: 'tags' };
+      if (tagKey) nextSearch.tag = tagKey;
+      if (tagTab && tagTab !== 'sessions') nextSearch.tagTab = tagTab;
+      void navigate({
+        to: '/nodes/$nodeId/projects',
+        params: { nodeId: activeNodeId },
+        search: nextSearch,
+      });
+    },
+    [activeNodeId, navigate, nodeKey, setLastProjectsView],
+  );
+
   const handleStartChatWithSingleRepo = React.useCallback(
     (repoId: string) => {
       if (!activeNodeId) return;
@@ -588,6 +629,15 @@ export const ProjectsCanvas: React.FC = () => {
       void navigate({ to: '/nodes/$nodeId', params: { nodeId: activeNodeId } });
     },
     [activeNodeId, navigate, setDraftRepoIds],
+  );
+
+  const handleNewChatWithTag = React.useCallback(
+    (tagId?: string) => {
+      if (!activeNodeId) return;
+      setDraftTagIds(tagId ? [tagId] : []);
+      void navigate({ to: '/nodes/$nodeId', params: { nodeId: activeNodeId } });
+    },
+    [activeNodeId, navigate, setDraftTagIds],
   );
 
   const handleOpenHomeSession = React.useCallback(
@@ -619,6 +669,34 @@ export const ProjectsCanvas: React.FC = () => {
     }
   }, [activeRepoPaths, refreshRepoPaths]);
 
+  // 视图 0：「标签管理」同屏双栏画板（正式能力，无 Beta 标识）
+  if (isTagsView) {
+    return (
+      <TagsSplitView
+        sidebarOpen={sidebarOpen}
+        isElectron={isElectron}
+        hasMacTrafficLights={hasMacTrafficLights}
+        isNarrowViewport={isNarrowViewport}
+        onExpandSidebar={toggleSidebar}
+        selectedTagKey={search.tag}
+        activeTagTab={search.tagTab === 'projects' ? 'projects' : 'sessions'}
+        onSelectTagKey={(nextTagKey) =>
+          handleOpenTagsView(
+            nextTagKey,
+            nextTagKey === '__all__' || nextTagKey === '__untagged__'
+              ? 'sessions'
+              : search.tagTab,
+          )
+        }
+        onChangeTagTab={(nextTab) => handleOpenTagsView(search.tag, nextTab)}
+        onOpenSession={handleOpenHomeSession}
+        onOpenRepoDetail={(repoId) => handleOpenLibraryView(repoId)}
+        onNewChatWithTag={handleNewChatWithTag}
+        externalCreateTrigger={tagCreateTrigger}
+      />
+    );
+  }
+
   // 视图 A：「全部项目」正式项目库画板 / 单项目设置式详情页（无 Beta 标识）
   if (isLibraryView) {
     return (
@@ -648,6 +726,8 @@ export const ProjectsCanvas: React.FC = () => {
               setCreateWorkdirOpen(true);
             }}
             onRequestRemove={(targetRepo) => setRemovingRepo(targetRepo)}
+            onManageAllTags={() => handleOpenTagsView()}
+            onOpenTagDetail={(tagId) => handleOpenTagsView(tagId, 'sessions')}
           />
         ) : (
           <ProjectsLibraryView
@@ -662,10 +742,14 @@ export const ProjectsCanvas: React.FC = () => {
             onRefresh={() => {
               void loadRegisteredRepos();
               void loadWorkspacePresets();
+              void loadTagDefinitions();
             }}
             onOpenAddProject={() => setAddProjectOpen(true)}
             onOpenDetail={(repoId) => handleOpenLibraryView(repoId)}
             onRequestRemove={(targetRepo) => setRemovingRepo(targetRepo)}
+            initialTagFilter={search.tagFilter}
+            onOpenTagDetail={(tagId) => handleOpenTagsView(tagId, 'projects')}
+            onManageTags={() => handleOpenTagsView()}
           />
         )}
 
@@ -1141,6 +1225,10 @@ export const ProjectsCanvas: React.FC = () => {
                   onOpenSession={(sessionId) =>
                     updateSearch({ mode: 'chat', session: sessionId })
                   }
+                  onClickTag={(tagId, tab) => handleOpenTagsView(tagId, tab)}
+                  onOpenAllProjects={() => handleOpenLibraryView()}
+                  onOpenProjectDetail={(repoId) => handleOpenLibraryView(repoId)}
+                  onManageTags={() => handleOpenTagsView()}
                 />
               ) : activeTab === 'changes' ? (
                 <WorkspaceChangesView

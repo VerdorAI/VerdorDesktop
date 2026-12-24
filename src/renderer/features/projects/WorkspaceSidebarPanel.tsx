@@ -1,16 +1,20 @@
 /**
- * `[Renderer]` 项目管理画板专属 240px 左侧虚拟工作区导航栏组件（对应 `/nodes/$nodeId/projects`）。
+ * `[Renderer]` 项目管理画板专属 240px 左侧导航栏组件（对应 `/nodes/$nodeId/projects`，`design/0082`）。
  *
  * @remarks
  * 与 {@link @/features/sidebar#SidebarPanel} 共享同一套 `WorkbenchShell` 240px 槽位、
- * macOS 红绿灯安全留白、`ResizeHandle` 拖拽调宽与 `NodeSwitcher` 底部收口，
- * 中部按「已置顶 / 全部工作区 / 草稿」三段组织虚拟工作区，每行固定 `54px` 恒高并挂载 `StatusSpine`。
+ * macOS 红绿灯安全留白、`ResizeHandle` 拖拽调宽与 `NodeSwitcher` 底部收口：
+ * - 顶部 `+` 按钮弹出无头轻量三项菜单（「新建全局标签」「添加本地项目」「新建虚拟工作区」）；
+ * - 搜索框下方并列置顶「全部项目」与「标签管理」两项正式一级入口（无 `Beta` 标识）；
+ * - 下方以 1px 分隔线承接「虚拟工作区（Beta）」三段分组（已置顶 / 全部工作区 / 草稿），每行固定 `54px` 恒高并挂载 `StatusSpine`。
  */
 
 import * as React from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import {
   Folder,
+  FolderPlus,
+  Folders,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -19,10 +23,13 @@ import {
   Search,
   Settings,
   Sun,
+  Tag,
 } from 'lucide-react';
 import type { RegisteredRepo__Output, WorkspacePreset__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
+import { PopoverActionRow } from '@/components/ui/headless-popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { StatusSpine } from '@/components/ui/status-badge';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
@@ -110,6 +117,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
 
   const sessions = useSessionStore((s) => s.sessions);
   const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
+  const tagDefinitions = useSessionStore((s) => s.tagDefinitions);
+  const loadTagDefinitions = useSessionStore((s) => s.loadTagDefinitions);
 
   const localMetaByWorkspaceId = useWorkspaceCanvasStore(
     (s) => s.localMetaByNode[nodeKey],
@@ -117,6 +126,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
   const setLocalWorkspaceMeta = useWorkspaceCanvasStore((s) => s.setLocalWorkspaceMeta);
 
   const [query, setQuery] = React.useState('');
+  const [plusMenuOpen, setPlusMenuOpen] = React.useState(false);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [nodeSwitcherLocked, setNodeSwitcherLocked] = React.useState(false);
   const listHoverPlate = useHoverPlate();
@@ -124,11 +134,12 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
   React.useEffect(() => {
     void loadRegisteredRepos();
     void loadWorkspacePresets();
-  }, [activeNodeId, loadRegisteredRepos, loadWorkspacePresets]);
+    void loadTagDefinitions();
+  }, [activeNodeId, loadRegisteredRepos, loadTagDefinitions, loadWorkspacePresets]);
 
   React.useEffect(() => {
-    onOverlayLockChange?.(createOpen || nodeSwitcherLocked);
-  }, [createOpen, nodeSwitcherLocked, onOverlayLockChange]);
+    onOverlayLockChange?.(createOpen || plusMenuOpen || nodeSwitcherLocked);
+  }, [createOpen, nodeSwitcherLocked, onOverlayLockChange, plusMenuOpen]);
 
   React.useEffect(() => {
     return () => {
@@ -146,7 +157,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
   }, []);
 
   const searchObj = (location.search ?? {}) as {
-    view?: 'library' | 'workspace';
+    view?: 'library' | 'tags' | 'workspace';
     ws?: string;
     tab?: 'overview' | 'changes' | 'board';
   };
@@ -173,21 +184,27 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
     workspacePresets[0]?.workspaceId ??
     '';
 
-  const isLibraryActive =
-    searchObj.view === 'library' ||
-    (!searchObj.view &&
-      !searchObj.ws &&
-      (lastViewMemory?.view === 'library' || workspacePresets.length === 0));
+  const isTagsActive =
+    searchObj.view === 'tags' ||
+    (!searchObj.view && !searchObj.ws && lastViewMemory?.view === 'tags');
 
-  const activeWsId = isLibraryActive
-    ? ''
-    : searchObj.ws && workspacePresets.some((w) => w.workspaceId === searchObj.ws)
-      ? searchObj.ws
-      : lastViewMemory?.view === 'workspace' &&
-          lastViewMemory.workspaceId &&
-          workspacePresets.some((w) => w.workspaceId === lastViewMemory.workspaceId)
-        ? lastViewMemory.workspaceId
-        : defaultSelectedWsId;
+  const isLibraryActive =
+    !isTagsActive &&
+    (searchObj.view === 'library' ||
+      (!searchObj.view &&
+        !searchObj.ws &&
+        (lastViewMemory?.view === 'library' || workspacePresets.length === 0)));
+
+  const activeWsId =
+    isLibraryActive || isTagsActive
+      ? ''
+      : searchObj.ws && workspacePresets.some((w) => w.workspaceId === searchObj.ws)
+        ? searchObj.ws
+        : lastViewMemory?.view === 'workspace' &&
+            lastViewMemory.workspaceId &&
+            workspacePresets.some((w) => w.workspaceId === lastViewMemory.workspaceId)
+          ? lastViewMemory.workspaceId
+          : defaultSelectedWsId;
 
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
@@ -249,6 +266,46 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
     });
     onNavigateDone?.();
   }, [activeNodeId, navigate, nodeKey, onNavigateDone, setLastProjectsView]);
+
+  const handleSelectTags = React.useCallback(() => {
+    if (!activeNodeId) return;
+    setLastProjectsView(nodeKey, { view: 'tags' });
+    void navigate({
+      to: '/nodes/$nodeId/projects',
+      params: { nodeId: activeNodeId },
+      search: { view: 'tags' },
+    });
+    onNavigateDone?.();
+  }, [activeNodeId, navigate, nodeKey, onNavigateDone, setLastProjectsView]);
+
+  const handlePlusNewTag = React.useCallback(() => {
+    setPlusMenuOpen(false);
+    if (!activeNodeId) return;
+    setLastProjectsView(nodeKey, { view: 'tags' });
+    void navigate({
+      to: '/nodes/$nodeId/projects',
+      params: { nodeId: activeNodeId },
+      search: { view: 'tags', add: true },
+    });
+    onNavigateDone?.();
+  }, [activeNodeId, navigate, nodeKey, onNavigateDone, setLastProjectsView]);
+
+  const handlePlusAddRepo = React.useCallback(() => {
+    setPlusMenuOpen(false);
+    if (!activeNodeId) return;
+    setLastProjectsView(nodeKey, { view: 'library' });
+    void navigate({
+      to: '/nodes/$nodeId/projects',
+      params: { nodeId: activeNodeId },
+      search: { view: 'library', add: true },
+    });
+    onNavigateDone?.();
+  }, [activeNodeId, navigate, nodeKey, onNavigateDone, setLastProjectsView]);
+
+  const handlePlusNewWorkspace = React.useCallback(() => {
+    setPlusMenuOpen(false);
+    setCreateOpen(true);
+  }, []);
 
   const handleSelectWorkspace = React.useCallback(
     (workspaceId: string) => {
@@ -468,16 +525,54 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
           className="flex shrink-0 items-center gap-1"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
-          <button
-            type="button"
-            data-slot="workspace-new-btn"
-            onClick={() => setCreateOpen(true)}
-            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-foreground/80 tx-fast hover:bg-sidebar-accent hover:text-foreground"
-            aria-label={t('canvas.newWorkspaceBtn')}
-            title={t('canvas.newWorkspaceBtn')}
-          >
-            <Plus className="size-4" strokeWidth={1.75} />
-          </button>
+          <Popover open={plusMenuOpen} onOpenChange={setPlusMenuOpen}>
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  data-slot="workspace-new-btn"
+                  className={cn(
+                    'flex size-7 cursor-pointer items-center justify-center rounded-md text-foreground/80 tx-fast hover:bg-sidebar-accent hover:text-foreground',
+                    plusMenuOpen && 'bg-sidebar-accent text-foreground',
+                  )}
+                  aria-label={t('common.create')}
+                  title={t('common.create')}
+                />
+              }
+            >
+              <Plus className="size-4" strokeWidth={1.75} />
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              sideOffset={6}
+              data-slot="projects-sidebar-plus-menu"
+              className="w-[186px] p-1.5 select-none"
+            >
+              <div className="flex flex-col gap-0.5">
+                <PopoverActionRow
+                  data-slot="projects-sidebar-plus-new-tag"
+                  icon={<Tag className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />}
+                  onClick={handlePlusNewTag}
+                >
+                  {t('sidebar.plusNewTag')}
+                </PopoverActionRow>
+                <PopoverActionRow
+                  data-slot="projects-sidebar-plus-add-repo"
+                  icon={<FolderPlus className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />}
+                  onClick={handlePlusAddRepo}
+                >
+                  {t('sidebar.plusAddProject')}
+                </PopoverActionRow>
+                <PopoverActionRow
+                  data-slot="projects-sidebar-plus-new-ws"
+                  icon={<Folders className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />}
+                  onClick={handlePlusNewWorkspace}
+                >
+                  {t('sidebar.plusNewWorkspace')}
+                </PopoverActionRow>
+              </div>
+            </PopoverContent>
+          </Popover>
 
           {isPeek ? (
             <button
@@ -539,8 +634,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
         </div>
       </div>
 
-      {/* 2.5 置顶固定一级入口：全部项目（正式能力，永不被工作区搜索隐藏） */}
-      <div className={integrated ? 'shrink-0 pl-1 pr-2 pb-1' : 'shrink-0 px-2.5 pb-1'}>
+      {/* 2.5 置顶双管理一级入口：全部项目 + 标签管理（正式能力，无 Beta 标识，永不被工作区搜索隐藏） */}
+      <div className={integrated ? 'shrink-0 space-y-0.5 pl-1 pr-2 pb-1' : 'shrink-0 space-y-0.5 px-2.5 pb-1'}>
         <button
           type="button"
           data-slot="projects-sidebar-library-row"
@@ -564,11 +659,49 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
             {registeredRepos.length}
           </span>
         </button>
+
+        <button
+          type="button"
+          data-slot="projects-sidebar-tags-row"
+          aria-current={isTagsActive ? 'page' : undefined}
+          onClick={handleSelectTags}
+          className={cn(
+            'flex h-[38px] w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 text-left text-[13px] tx-fast',
+            isTagsActive
+              ? 'bg-sidebar-accent font-medium text-foreground'
+              : 'text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-foreground',
+          )}
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Tag className="size-[15px] shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+            <span className="truncate">{t('sidebar.tagManagement')}</span>
+          </span>
+          <span
+            data-slot="projects-sidebar-tags-count"
+            className="shrink-0 rounded-full bg-background/80 px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-muted-foreground tabular-nums"
+          >
+            {tagDefinitions.length}
+          </span>
+        </button>
+
         <div className="mx-1.5 mt-2 h-px bg-sidebar-border" />
       </div>
 
-      {/* 3. 中部唯一滚动区：虚拟工作区三段分组 */}
+      {/* 3. 中部唯一滚动区：虚拟工作区（Beta）三段分组 */}
       <div className={cn('min-h-0 flex-1 overflow-y-auto no-scrollbar py-1', integrated ? 'pl-1 pr-2' : 'px-2')}>
+        <div className="flex items-center justify-between gap-2 px-2 pt-1 pb-0.5">
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+            <span className="truncate">{t('common.workspaces')}</span>
+            <span
+              data-slot="projects-sidebar-ws-beta"
+              aria-label={t('common.betaAria')}
+              title={t('common.betaTitle')}
+              className="inline-flex h-[17px] shrink-0 items-center rounded-sm border border-amber/35 bg-amber/12 px-1.5 font-mono text-[9.5px] font-medium tracking-wider uppercase text-amber"
+            >
+              Beta
+            </span>
+          </span>
+        </div>
         {loadingPresets && workspacePresets.length === 0 ? (
           <div className="px-2.5 py-6 text-[12px] text-muted-foreground">{t('sidebar.loading')}</div>
         ) : hasAnyMatches ? (

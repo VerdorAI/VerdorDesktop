@@ -21,12 +21,18 @@ import { useUiStore } from '@/stores/ui.store';
 
 /** 跳转至「项目」板块时的可选目标参数。 */
 export interface OpenProjectsHubTarget {
-  /** 目标一级视图：`'library'` 为全部项目库，`'workspace'` 为虚拟工作区画板。 */
-  readonly view?: 'library' | 'workspace';
-  /** 是否进入「全部项目」后自动打开添加项目弹窗。 */
+  /** 目标一级视图：`'library'` 为全部项目库，`'tags'` 为标签管理，`'workspace'` 为虚拟工作区画板。 */
+  readonly view?: 'library' | 'tags' | 'workspace';
+  /** 是否进入目标视图后自动打开新建弹窗（项目库为「添加项目」，标签管理为「新建标签」）。 */
   readonly add?: boolean;
   /** 是否进入「全部项目」后直接下钻指定项目的详情页。 */
   readonly detailRepo?: string;
+  /** 可选在「标签管理」中聚焦的目标标签键（`'__all__'`、`'__untagged__'` 或 `<tagId>`）。 */
+  readonly tag?: string;
+  /** 可选在「标签管理」中默认激活的右侧分栏（`'sessions'` 或 `'projects'`）。 */
+  readonly tagTab?: 'sessions' | 'projects';
+  /** 可选在「全部项目」中预置筛选的全局标签 ID。 */
+  readonly tagFilter?: string;
   /** 可选指定工作区 ID。 */
   readonly ws?: string;
 }
@@ -64,12 +70,23 @@ export function useOpenProjectsHub(): (target?: OpenProjectsHubTarget) => void {
       const search: ProjectsSearch = {};
       if (target?.view) search.view = target.view;
       if (target?.add) {
-        search.view = 'library';
+        search.view = target.view === 'tags' ? 'tags' : 'library';
         search.add = true;
       }
       if (target?.detailRepo) {
         search.view = 'library';
         search.detailRepo = target.detailRepo;
+      }
+      if (target?.tag) {
+        search.view = 'tags';
+        search.tag = target.tag;
+      }
+      if (target?.tagTab) {
+        search.tagTab = target.tagTab;
+      }
+      if (target?.tagFilter) {
+        search.view = 'library';
+        search.tagFilter = target.tagFilter;
       }
       if (target?.ws) {
         search.ws = target.ws;

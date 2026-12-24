@@ -7,6 +7,7 @@
  */
 
 export { ProjectsCanvas } from './ProjectsCanvas';
+export { TagsSplitView, type TagsSplitViewProps } from './TagsSplitView';
 export { WorkspaceSidebarPanel } from './WorkspaceSidebarPanel';
 export { WorkspaceInlineChatPane } from './WorkspaceInlineChatPane';
 export { useOpenProjectsHub, type OpenProjectsHubTarget } from './navigation';
