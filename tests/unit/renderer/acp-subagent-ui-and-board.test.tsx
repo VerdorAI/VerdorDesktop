@@ -655,7 +655,9 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       React.createElement(SessionChatPage, { sessionId: 'sess-parent' }),
     );
     expect(mainPageHtml).not.toContain('data-slot="composer-top-dock-slot"');
-    expect(mainPageHtml).toContain('data-slot="composer-work-rim-slot"');
+    expect(mainPageHtml).not.toContain('data-slot="composer-work-rim-slot"');
+    expect(mainPageHtml).toContain('data-slot="composer-floating-rim-slot"');
+    expect(mainPageHtml).toContain('data-rim-surface="glass"');
     expect(mainPageHtml).toContain('data-slot="approval-rim-dock"');
     expect(mainPageHtml).not.toContain('backdrop-blur-sm');
     expect(mainPageHtml).toContain('data-slot="approval-rim-item"');
@@ -742,7 +744,9 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
     const mainSelfPageHtml = renderToStaticMarkup(
       React.createElement(SessionChatPage, { sessionId: 'sess-parent' }),
     );
-    expect(mainSelfPageHtml).toContain('data-slot="composer-work-rim-slot"');
+    expect(mainSelfPageHtml).not.toContain('data-slot="composer-work-rim-slot"');
+    expect(mainSelfPageHtml).toContain('data-slot="composer-floating-rim-slot"');
+    expect(mainSelfPageHtml).toContain('data-rim-surface="glass"');
     expect(mainSelfPageHtml).toContain('data-slot="approval-rim-dock"');
     expect(mainSelfPageHtml).toContain('申请执行终端命令');
     expect(mainSelfPageHtml).toContain('执行主对话构建校验');

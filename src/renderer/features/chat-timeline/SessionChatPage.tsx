@@ -2124,12 +2124,14 @@ export function SessionChatPage({
     const rims: ComposerDockedRimConfig[] = [];
     if (archived) return rims;
 
-    // 10 · 执行计划轨（背景参考，排在叠栈较上方）
+    // 10 · 执行计划轨（收起单行落入时间轴底部伪占位，展开时于唯一悬浮壳体内磨砂毛玻璃向上浮起）
     if (hasPlanEntries) {
       rims.push({
         key: 'docked-plan',
         priority: DOCKED_RIM_PRIORITY.PLAN,
-        presentation: 'docked',
+        presentation: 'floating-glass',
+        floatingAnchor: 'stack-top',
+        compact: !planRimOpen,
         tone: 'default',
         dataSlot: 'docked-plan-rim-shell',
         content: (
@@ -2232,12 +2234,13 @@ export function SessionChatPage({
       });
     }
 
-    // 30 · 权限审批 / 子会话审批汇聚提示
+    // 30 · 权限审批（含项目挂载审批、插件写操作审批）与子会话审批汇聚单行提醒，全部归口唯一权威悬浮 Rim 壳体
     if (pluginPendingApprovals.length > 0) {
       rims.push({
         key: `plugin-approval:${pluginPendingApprovals[0]?.approvalId ?? pluginPendingApprovals.length}`,
         priority: DOCKED_RIM_PRIORITY.APPROVAL,
-        presentation: 'docked',
+        presentation: 'floating-glass',
+        floatingAnchor: 'stack-top',
         tone: 'amber',
         role: 'region',
         dataSlot: 'plugin-action-approval-rim-dock',
@@ -2249,10 +2252,11 @@ export function SessionChatPage({
     }
     if (rimPendingApprovals.length > 0 && !hasRimAskApproval) {
       rims.push({
-        // 队首切换时复用同一外壳，避免上一张退场与下一张入场同时占位。
+        // 队首切换时复用同一悬浮外壳，绝不占常规流挤压对话时间轴。
         key: `approval:${sessionKey}`,
         priority: DOCKED_RIM_PRIORITY.APPROVAL,
-        presentation: 'docked',
+        presentation: 'floating-glass',
+        floatingAnchor: 'stack-top',
         tone: 'amber',
         dataSlot: 'approval-rim-dock',
         dataAttributes: {
@@ -2264,7 +2268,9 @@ export function SessionChatPage({
       rims.push({
         key: 'subsession-approval-redirect',
         priority: DOCKED_RIM_PRIORITY.APPROVAL,
-        presentation: 'docked',
+        presentation: 'floating-glass',
+        floatingAnchor: 'stack-top',
+        compact: true,
         tone: 'amber',
         role: 'status',
         dataSlot: 'subsession-approval-redirect-banner',
@@ -2388,8 +2394,8 @@ export function SessionChatPage({
     t,
   ]);
 
-  // 依据唯一单壳体分层裁决结果计算「回到底部」按钮的回退避让高度：
-  // 当收起态 Ask / 队列与常驻段合并进常规流 docked 壳体（floatingItems 为空）时直接归零，杜绝首帧多算 32/64px 回跳。
+  // 依据唯一权威悬浮 Rim 裁决结果计算「回到底部」按钮的回退避让高度，
+  // 覆盖单行紧凑/收起条与展开态审批/队列/计划浮层，DOM 实测就绪后自动以实测值为准。
   const floatingRimBottomOffsetPx = React.useMemo(() => {
     if (archived || isAiManagedMode) return 0;
     const { floatingItems } = resolveDockedRimLayers(composerDockedRims);
@@ -2410,9 +2416,15 @@ export function SessionChatPage({
       : floatingQueueItem.collapsed
         ? 'collapsed'
         : 'expanded';
+    const hasCompactRim = floatingItems.some((item) => Boolean(item.compact));
+    const hasExpandedFloatingRim =
+      floatingItems.length > 1 ||
+      floatingItems.some((item) => !item.compact && !(item.collapsed && item.collapsedContent));
     return resolveEffectiveRimBottomOffsetPx(measuredFloatingRimOverhangPx, {
       hasCollapsedAsk: hasFloatingCollapsedAsk,
       queueState,
+      hasCompactRim,
+      hasExpandedFloatingRim,
     });
   }, [archived, composerDockedRims, isAiManagedMode, measuredFloatingRimOverhangPx]);
 

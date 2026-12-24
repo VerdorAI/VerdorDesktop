@@ -528,6 +528,15 @@ html:not(.dark) .ask-question-glass {
   backdrop-filter: blur(26px) saturate(135%);
 }
 
+/* 悬浮毛玻璃 Rim 承载审批/告警语义时保留克制描边辨识，不破坏统一毛玻璃底色 */
+.docked-rim-glass[data-rim-tone="amber"] {
+  border-color: color-mix(in srgb, var(--verdor-amber) 38%, transparent);
+}
+
+.docked-rim-glass[data-rim-tone="destructive"] {
+  border-color: color-mix(in srgb, var(--destructive) 38%, transparent);
+}
+
 /* 悬浮毛玻璃 Rim 激活期间暂停底层滚动视口整屏双层 mask-image，消除 macOS Chromium/Skia 嵌套 mask RenderPass 与毛玻璃 RenderPass 逐帧重光栅化闪切 */
 html[data-floating-glass-rim="true"] [data-scroll-edge-viewport] {
   mask-image: none;

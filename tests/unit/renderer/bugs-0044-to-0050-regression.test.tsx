@@ -238,9 +238,11 @@ describe('BUG 0044–0050 专项回归测试', () => {
     );
     // 不再重复渲染 WorkRimBar（「思考中 · 正在推理与规划下一步方案」）
     expect(pageHtml).not.toContain('data-slot="work-rim-bar"');
-    // 排队等待已整合至 workRimSlot 的融合式顶沿托盘中
+    // 排队等待已整合至唯一权威悬浮顶沿托盘中（不再渲染占文档流的 composer-work-rim-slot）
     expect(pageHtml).toContain('data-slot="remote-queue-bar"');
-    expect(pageHtml).toContain('data-rim-stack-count="0"');
+    expect(pageHtml).not.toContain('data-slot="composer-work-rim-slot"');
+    expect(pageHtml).toContain('data-slot="composer-floating-rim-slot"');
+    expect(pageHtml).toContain('data-rim-stack-count="1"');
     expect(pageHtml).toMatch(/data-slot="queued-messages-rim-dock"[^>]*data-rim-surface="glass"/);
     expect(pageHtml).toContain('rounded-t-xl');
   });

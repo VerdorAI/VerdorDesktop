@@ -80,10 +80,11 @@ describe('Browser Use composer rim', () => {
 
   it('stacks between approvals and computer control', () => {
     const layers = resolveDockedRimLayers([
-      { key: 'computer', priority: DOCKED_RIM_PRIORITY.COMPUTER_CONTROL, presentation: 'docked', content: null },
-      { key: 'approval', priority: DOCKED_RIM_PRIORITY.APPROVAL, presentation: 'docked', content: null },
-      { key: 'browser', priority: DOCKED_RIM_PRIORITY.BROWSER_CONTROL, presentation: 'docked', content: null },
+      { key: 'computer', priority: DOCKED_RIM_PRIORITY.COMPUTER_CONTROL, presentation: 'floating-glass', floatingAnchor: 'stack-top', compact: true, content: null },
+      { key: 'approval', priority: DOCKED_RIM_PRIORITY.APPROVAL, presentation: 'floating-glass', floatingAnchor: 'stack-top', content: null },
+      { key: 'browser', priority: DOCKED_RIM_PRIORITY.BROWSER_CONTROL, presentation: 'floating-glass', floatingAnchor: 'stack-top', compact: true, content: null },
     ]);
-    expect(layers.dockedItems.map((item) => item.key)).toEqual(['approval', 'browser', 'computer']);
+    expect(layers.dockedItems).toEqual([]);
+    expect(layers.floatingItems.map((item) => item.key)).toEqual(['approval', 'browser', 'computer']);
   });
 });

@@ -153,6 +153,10 @@ describe('时间轴滚轮自动折叠 Rim 与「回到底部」高度避让策�
       .toBe(FALLBACK_STACKED_COLLAPSED_RIM_OVERHANG_PX);
     expect(estimateFallbackFloatingRimOverhangPx({ hasCollapsedAsk: false, queueState: 'expanded' }))
       .toBe(FALLBACK_EXPANDED_QUEUE_RIM_OVERHANG_PX);
+    expect(estimateFallbackFloatingRimOverhangPx({ hasCollapsedAsk: false, queueState: 'none', hasCompactRim: true }))
+      .toBe(FALLBACK_SINGLE_COLLAPSED_RIM_OVERHANG_PX);
+    expect(estimateFallbackFloatingRimOverhangPx({ hasCollapsedAsk: false, queueState: 'none', hasExpandedFloatingRim: true }))
+      .toBe(FALLBACK_EXPANDED_QUEUE_RIM_OVERHANG_PX);
 
     // 实测值优先于回退估算（包括 topDockSlot 压低托盘后实测为 0 的场景）
     expect(resolveEffectiveRimBottomOffsetPx(26, { hasCollapsedAsk: true, queueState: 'none' })).toBe(26);

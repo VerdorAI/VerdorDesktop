@@ -321,8 +321,9 @@ describe('对话 Rim 与滚动视口防闪烁回归测试（根因 1–4）', ()
     expect(css).toMatch(/\[data-timeline-scroll\]\s*\{[^}]*scrollbar-gutter:\s*stable/);
   });
 
-  it('ComposerDockedRim 将并发常驻项与已收起问答合并于唯一壳体内以 <hr> 分隔，并完整保留 height/y 丝绒伸缩动效', () => {
-    const html = renderToStaticMarkup(
+  it('ComposerDockedRim 彻底取消常规流占位，统一在唯一悬浮壳体内以 <hr> 分隔并发分段并保留自下而上丝绒滑出动效', () => {
+    // 即使传入历史 layer="docked" 也绝不渲染占文档流的常规槽位
+    const legacyDockedHtml = renderToStaticMarkup(
       <ComposerDockedRim
         motionMode="full"
         layer="docked"
@@ -331,6 +332,25 @@ describe('对话 Rim 与滚动视口防闪烁回归测试（根因 1–4）', ()
             key: 'docked-plan',
             priority: DOCKED_RIM_PRIORITY.PLAN,
             presentation: 'docked',
+            compact: true,
+            content: <div>执行计划</div>,
+          },
+        ]}
+      />,
+    );
+    expect(legacyDockedHtml).toBe('');
+
+    const html = renderToStaticMarkup(
+      <ComposerDockedRim
+        motionMode="full"
+        layer="floating-glass"
+        config={[
+          {
+            key: 'docked-plan',
+            priority: DOCKED_RIM_PRIORITY.PLAN,
+            presentation: 'floating-glass',
+            floatingAnchor: 'stack-top',
+            compact: true,
             content: <div>执行计划</div>,
           },
           {
@@ -344,7 +364,8 @@ describe('对话 Rim 与滚动视口防闪烁回归测试（根因 1–4）', ()
         ]}
       />,
     );
-    expect(html).toContain('data-slot="composer-work-rim-slot"');
+    expect(html).not.toContain('data-slot="composer-work-rim-slot"');
+    expect(html).toContain('data-slot="composer-floating-rim-slot"');
     expect(html).toContain('data-slot="composer-unified-rim"');
     expect(html).toContain('data-rim-section-count="2"');
     expect(html.match(/rounded-t-xl border border-b-0/g)?.length).toBe(1);
@@ -353,34 +374,43 @@ describe('对话 Rim 与滚动视口防闪烁回归测试（根因 1–4）', ()
 
     const mount = mountPhasedComponent(ComposerDockedRim, {
       motionMode: 'full',
-      layer: 'docked',
+      layer: 'floating-glass',
       config: [
         {
           key: 'docked-plan',
           priority: DOCKED_RIM_PRIORITY.PLAN,
-          presentation: 'docked',
+          presentation: 'floating-glass',
+          floatingAnchor: 'stack-top',
+          compact: true,
           content: <div>执行计划</div>,
         },
       ],
     });
-    const dockedLayer = findElement(
+    const floatingLayerEl = findElement(
       mount.getTree(),
-      (el) => el.props['data-slot'] === 'composer-docked-rim-layer',
+      (el) => typeof el.type === 'function' && (el.type as { name?: string }).name === 'FloatingRimLayer',
     );
-    expect(dockedLayer).toBeTruthy();
-    expect(dockedLayer!.props.initial).toBe('initial');
-    expect(dockedLayer!.props.animate).toBe('animate');
-    expect(dockedLayer!.props.exit).toBe('exit');
-    const variants = dockedLayer!.props.variants as {
+    expect(floatingLayerEl).toBeTruthy();
+    const innerMount = mountPhasedComponent(
+      floatingLayerEl!.type as React.ComponentType<Record<string, unknown>>,
+      floatingLayerEl!.props as Record<string, unknown>,
+    );
+    const floatingMotionNode = findElement(
+      innerMount.getTree(),
+      (el) => el.props['data-rim-priority'] === String(DOCKED_RIM_PRIORITY.PLAN),
+    );
+    expect(floatingMotionNode).toBeTruthy();
+    expect(floatingMotionNode!.props['data-rim-surface']).toBe('default');
+    expect(floatingMotionNode!.props['data-rim-compact']).toBe('true');
+    const variants = floatingMotionNode!.props.variants as {
       initial: Record<string, unknown>;
       animate: Record<string, unknown>;
-      exit: (otherLayerActive: boolean) => Record<string, unknown>;
+      exit: Record<string, unknown>;
     };
-    expect(variants.initial).toEqual({ height: 0, y: 18 });
-    expect(variants.animate).toMatchObject({ height: 'auto', opacity: 1, y: 0 });
-    // 普通收起保留 height/y 丝绒退场；跨层切换到 floating-glass 时 0ms 瞬时让位杜绝双壳重叠
-    expect(variants.exit(false)).toMatchObject({ height: 0, y: 18 });
-    expect(variants.exit(true)).toMatchObject({ height: 0, opacity: 0, transition: { duration: 0 } });
+    expect(variants.initial).toEqual({ y: '100%' });
+    expect(variants.animate).toMatchObject({ y: '0%' });
+    expect(variants.exit).toMatchObject({ y: '100%' });
+    innerMount.unmount();
     mount.unmount();
   });
 });

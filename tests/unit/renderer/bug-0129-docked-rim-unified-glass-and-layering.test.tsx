@@ -10,10 +10,15 @@ import {
   LocalQueueBar,
   PendingFirstTurnDock,
 } from '@/features/approval/index';
-import { DockedPlanRimBar } from '@/features/chat-timeline/FloatingPlanPill';
+import {
+  ChatTimeline,
+  DockedPlanRimBar,
+  TIMELINE_RIM_PSEUDO_PLACEHOLDER_CLASS,
+} from '@/features/chat-timeline/index';
 import {
   ComposerBar,
   DOCKED_RIM_PRIORITY,
+  isFloatingRimGlassSurfaceActive,
   resolveDockedRimLayers,
 } from '@/features/composer/index';
 
@@ -61,10 +66,12 @@ describe('BUG 0129 · 一体化唯一顶沿托盘（DockedRim）单壳体分段�
     const html = renderToStaticMarkup(
       <ComposerBar mode="chat" draftKey="queue-overlay" dockedRim={[queue, approval]} />,
     );
-    // 唯一 1 个 Rim 外框：绝不出现第二层 composer-stack-overlay-slot 或双圆角外框
+    // 唯一 1 个悬浮 Rim 外框：绝不出现常规流 composer-work-rim-slot、第二层 composer-stack-overlay-slot 或双圆角外框
     expect(html.match(/rounded-t-xl border border-b-0/g)?.length).toBe(1);
     expect(html).not.toContain('composer-stack-overlay-slot');
-    expect(html).toContain('data-rim-stack-count="0"');
+    expect(html).not.toContain('data-slot="composer-work-rim-slot"');
+    expect(html).toContain('data-slot="composer-floating-rim-slot"');
+    expect(html).toContain('data-rim-stack-count="2"');
     expect(html).toContain('data-slot="composer-unified-rim"');
     expect(html).toContain('data-rim-surface="glass"');
     expect(html).toContain('data-rim-section-count="2"');
@@ -209,30 +216,30 @@ describe('BUG 0129 · 一体化唯一顶沿托盘（DockedRim）单壳体分段�
     expect(stackedHtml).not.toContain('data-rim-stack-depth');
   });
 
-  it('resolveDockedRimLayers 最多保留优先级最高的 3 段且永远保持单一壳体互斥，悬浮毛玻璃展开时常驻段优雅退让', () => {
-    const fourDocked = resolveDockedRimLayers([
-      { key: 'plan', priority: DOCKED_RIM_PRIORITY.PLAN, presentation: 'docked', content: null },
-      { key: 'queue', priority: DOCKED_RIM_PRIORITY.QUEUE, presentation: 'docked', content: null },
-      { key: 'approval', priority: DOCKED_RIM_PRIORITY.APPROVAL, presentation: 'docked', content: null },
-      { key: 'ask-collapsed', priority: DOCKED_RIM_PRIORITY.ASK_COLLAPSED, presentation: 'docked', content: null },
+  it('resolveDockedRimLayers 彻底取消常规流占位，最多保留优先级最高的 3 段并全部收口至唯一悬浮层，独占毛玻璃展开时其余段退让', () => {
+    const fourItems = resolveDockedRimLayers([
+      { key: 'plan', priority: DOCKED_RIM_PRIORITY.PLAN, presentation: 'docked', compact: true, content: null },
+      { key: 'queue', priority: DOCKED_RIM_PRIORITY.QUEUE, presentation: 'docked', compact: true, content: null },
+      { key: 'approval', priority: DOCKED_RIM_PRIORITY.APPROVAL, presentation: 'floating-glass', floatingAnchor: 'stack-top', content: null },
+      { key: 'ask-collapsed', priority: DOCKED_RIM_PRIORITY.ASK_COLLAPSED, presentation: 'docked', compact: true, content: null },
     ]);
-    expect(fourDocked.floatingItem).toBeNull();
-    expect(fourDocked.floatingItems).toHaveLength(0);
-    expect(fourDocked.dockedItems.map((i) => i.key)).toEqual(['queue', 'approval', 'ask-collapsed']);
+    expect(fourItems.dockedItems).toHaveLength(0);
+    expect(fourItems.floatingItems.map((i) => i.key)).toEqual(['queue', 'approval', 'ask-collapsed']);
+    expect(fourItems.floatingItem?.key).toBe('approval');
 
     const withFloating = resolveDockedRimLayers([
-      { key: 'plan', priority: DOCKED_RIM_PRIORITY.PLAN, presentation: 'docked', content: null },
+      { key: 'plan', priority: DOCKED_RIM_PRIORITY.PLAN, presentation: 'docked', compact: true, content: null },
       { key: 'ask-floating', priority: DOCKED_RIM_PRIORITY.ASK_FLOATING, presentation: 'floating-glass', content: null },
     ]);
     expect(withFloating.dockedItems).toHaveLength(0);
     expect(withFloating.floatingItem?.key).toBe('ask-floating');
     expect(withFloating.floatingItems.map((i) => i.key)).toEqual(['ask-floating']);
 
-    // 连续 Sheet 收起为单行摘要态并与常驻段并发时，统一合并进唯一实底壳体（最多 3 段，零双壳叠压）
+    // 连续 Sheet 收起为单行摘要态并与其它段并发时，依然全部归口唯一悬浮壳体（最多 3 段，零常规流占位、零双壳叠压）
     const withCollapsedFloating = resolveDockedRimLayers([
-      { key: 'plan', priority: DOCKED_RIM_PRIORITY.PLAN, presentation: 'docked', content: null },
-      { key: 'queue', priority: DOCKED_RIM_PRIORITY.QUEUE, presentation: 'docked', content: null },
-      { key: 'approval', priority: DOCKED_RIM_PRIORITY.APPROVAL, presentation: 'docked', content: null },
+      { key: 'plan', priority: DOCKED_RIM_PRIORITY.PLAN, presentation: 'docked', compact: true, content: null },
+      { key: 'queue', priority: DOCKED_RIM_PRIORITY.QUEUE, presentation: 'docked', compact: true, content: null },
+      { key: 'approval', priority: DOCKED_RIM_PRIORITY.APPROVAL, presentation: 'floating-glass', floatingAnchor: 'stack-top', content: null },
       {
         key: 'ask-floating',
         priority: DOCKED_RIM_PRIORITY.ASK_FLOATING,
@@ -242,13 +249,76 @@ describe('BUG 0129 · 一体化唯一顶沿托盘（DockedRim）单壳体分段�
         content: <div>完整问答</div>,
       },
     ]);
-    expect(withCollapsedFloating.floatingItems).toHaveLength(0);
-    expect(withCollapsedFloating.floatingItem).toBeNull();
-    expect(withCollapsedFloating.dockedItems.map((i) => i.key)).toEqual([
+    expect(withCollapsedFloating.dockedItems).toHaveLength(0);
+    expect(withCollapsedFloating.floatingItems.map((i) => i.key)).toEqual([
       'queue',
       'approval',
       'ask-floating',
     ]);
+  });
+
+  it('挂载项目审批等交互 Rim 统一悬浮磨砂不占文档流，最小单行紧凑态落入 Timeline 内部永久【伪占位】且保持低噪实底', () => {
+    const mountApproval: PendingApproval__Output = {
+      ...sampleApproval,
+      approvalId: 'apr-mount-1',
+      toolName: 'mcp__verdor__request_project_mount',
+      inputJson: JSON.stringify({ action: 'attach', repo_id: 'repo-1', reason: '补充挂载目标仓库' }),
+      reason: '补充挂载目标仓库',
+    };
+    const mountHtml = renderToStaticMarkup(
+      <ComposerBar
+        mode="chat"
+        draftKey="test:mount-floating"
+        showContextStrip={false}
+        dockedRim={{
+          key: 'approval:sess-mount',
+          priority: DOCKED_RIM_PRIORITY.APPROVAL,
+          presentation: 'floating-glass',
+          floatingAnchor: 'stack-top',
+          tone: 'amber',
+          dataSlot: 'approval-rim-dock',
+          content: <ApprovalDock approvals={[mountApproval]} variant="rim" bare enableShortcuts={false} />,
+        }}
+      />,
+    );
+    expect(mountHtml).not.toContain('data-slot="composer-work-rim-slot"');
+    expect(mountHtml).toContain('data-slot="composer-floating-rim-slot"');
+    expect(mountHtml).toContain('bottom-full -mb-3 z-[4]');
+    expect(mountHtml).toContain('data-slot="approval-rim-dock"');
+    expect(mountHtml).toContain('data-rim-surface="glass"');
+    expect(mountHtml).toContain('data-rim-tone="amber"');
+    expect(mountHtml).not.toContain('data-rim-compact="true"');
+
+    // 单行紧凑态（如收起的执行计划条 / 单行浏览器状态条）同在唯一悬浮壳体内但降为实底 default，不激活毛玻璃
+    const compactPlanConfig = {
+      key: 'docked-plan',
+      priority: DOCKED_RIM_PRIORITY.PLAN,
+      presentation: 'floating-glass' as const,
+      floatingAnchor: 'stack-top' as const,
+      compact: true,
+      dataSlot: 'docked-plan-rim-shell',
+      content: <DockedPlanRimBar bare entries={[{ content: '整理架构设计', status: 'in_progress' }]} />,
+    };
+    expect(isFloatingRimGlassSurfaceActive([compactPlanConfig])).toBe(false);
+    expect(isFloatingRimGlassSurfaceActive([{ ...compactPlanConfig, compact: false }])).toBe(true);
+
+    const compactHtml = renderToStaticMarkup(
+      <ComposerBar
+        mode="chat"
+        draftKey="test:compact-plan"
+        showContextStrip={false}
+        dockedRim={compactPlanConfig}
+      />,
+    );
+    expect(compactHtml).not.toContain('data-slot="composer-work-rim-slot"');
+    expect(compactHtml).toContain('data-slot="composer-floating-rim-slot"');
+    expect(compactHtml).toContain('data-rim-surface="default"');
+    expect(compactHtml).toContain('data-rim-compact="true"');
+
+    // 即使当前没有任何 Rim，ChatTimeline 滚筒内部底部也始终预留最小单行【伪占位】留白
+    const timelineHtml = renderToStaticMarkup(<ChatTimeline />);
+    expect(timelineHtml).toContain('data-rim-placeholder="true"');
+    expect(timelineHtml).toContain(TIMELINE_RIM_PSEUDO_PLACEHOLDER_CLASS);
   });
 
   it('连续 Sheet 展开 ↔ 收起共用同一壳体与 verdo-sheet-section 连贯过渡，不销毁重建', () => {

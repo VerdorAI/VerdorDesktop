@@ -66,6 +66,7 @@ import { TimelineErrorCard } from './TimelineErrorCard';
 import { resolveTimelineErrorPresentation } from './timelineErrorState';
 import {
   FlowTimelineViewport,
+  TIMELINE_RIM_PSEUDO_PLACEHOLDER_CLASS,
   type FlowTimelineViewportHandle,
 } from './FlowTimelineViewport';
 import { ContinuationMarkerRow } from './ContinuationMarkerRow';
@@ -1627,11 +1628,13 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       {loadingSnapshot && firstMessage ? (
         <div
           data-timeline-scroll=""
+          data-rim-placeholder="true"
           data-scroll-locked={scrollLocked ? 'true' : undefined}
           onWheel={handleViewportWheel}
           style={scrollRightPaddingStyle}
           className={cn(
-            'verdor-floating-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto pl-6 pr-4 pb-8',
+            'verdor-floating-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto pl-6 pr-4',
+            TIMELINE_RIM_PSEUDO_PLACEHOLDER_CLASS,
             hasFloatingPlan ? 'pt-14' : 'pt-4',
             scrollLocked && 'overscroll-none',
           )}
@@ -1726,7 +1729,8 @@ export const ChatTimeline = React.memo(function ChatTimeline({
                 transition={viewSwitchPreset.skeleton.transition}
                 style={scrollRightPaddingStyle}
                 className={cn(
-                  'pointer-events-none absolute inset-0 overflow-hidden pl-6 pr-4 pb-8',
+                  'pointer-events-none absolute inset-0 overflow-hidden pl-6 pr-4',
+                  TIMELINE_RIM_PSEUDO_PLACEHOLDER_CLASS,
                   hasFloatingPlan ? 'pt-14' : 'pt-4',
                 )}
               >

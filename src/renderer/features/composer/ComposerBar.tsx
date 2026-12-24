@@ -2247,12 +2247,13 @@ const DraftComposer = React.memo(function DraftComposer({
     return {
       key,
       priority: DOCKED_RIM_PRIORITY.COMPUTER_CONTROL,
-      presentation: 'docked',
+      presentation: 'floating-glass',
+      floatingAnchor: 'stack-top',
+      compact: !effectiveComputerPendingConfirm,
       tone,
       role: 'region',
       ariaLabel: t('submit.computerRegionAriaLabel'),
       dataSlot: 'computer-use-rim-dock',
-      className: effectiveComputerPendingConfirm ? 'bg-card/95' : undefined,
       content: (
         <ComputerUseRimContent
           activeLease={effectiveComputerLease}
@@ -2326,7 +2327,9 @@ const DraftComposer = React.memo(function DraftComposer({
     return {
       key: `browser-control:${browserSessionKey}`,
       priority: DOCKED_RIM_PRIORITY.BROWSER_CONTROL,
-      presentation: 'docked',
+      presentation: 'floating-glass',
+      floatingAnchor: 'stack-top',
+      compact: true,
       tone,
       role: 'region',
       ariaLabel: t('submit.browserRegionAriaLabel'),
@@ -2397,7 +2400,7 @@ const DraftComposer = React.memo(function DraftComposer({
       const key = [
         floatingRimSlot ? 'slot:1' : 'slot:0',
         layers.floatingItems
-          .map((item) => `f:${item.key}:${item.collapsed ? '1' : '0'}`)
+          .map((item) => `f:${item.key}:${item.collapsed ? '1' : '0'}:${item.compact ? '1' : '0'}`)
           .join(','),
       ].join('|');
       return {
@@ -2547,13 +2550,7 @@ const DraftComposer = React.memo(function DraftComposer({
         ) : null}
 
         <div className="relative">
-          {effectiveDockedRim !== undefined ? (
-            <ComposerDockedRim
-              config={effectiveDockedRim}
-              layer="docked"
-              motionMode={isWindowVisible ? resolvedMotionMode : 'off'}
-            />
-          ) : workRimSlot ? (
+          {effectiveDockedRim === undefined && workRimSlot ? (
             <div data-slot="composer-work-rim-slot" className="relative z-[1] w-full">
               {workRimSlot}
             </div>

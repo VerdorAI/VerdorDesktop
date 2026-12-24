@@ -42,6 +42,7 @@ export {
 } from './ChatTimeline';
 export {
   FlowTimelineViewport,
+  TIMELINE_RIM_PSEUDO_PLACEHOLDER_CLASS,
   type FlowTimelineViewportHandle,
   type FlowTimelineViewportProps,
 } from './FlowTimelineViewport';

@@ -26,8 +26,18 @@ import {
 import { FLOW_VIRTUAL_THRESHOLD } from './timelineBlocks';
 
 // ==============================
-// 导出单层文档流视口 Handle 与属性契约
+// 导出单层文档流视口 Handle、伪占位常量与属性契约
 // ==============================
+
+/**
+ * 时间轴滚动容器内部底部的永久【伪占位】留白类名（`56px`，叠加尾部 `pb-2` 共 `64px`）。
+ *
+ * @remarks
+ * 即使当前不存在任何输入舱顶沿托盘（`DockedRim`），时间轴滚筒内部底端也始终默认留出最小单行折叠 Rim
+ * 所需的呼吸空间；当单行最小 Rim 贴合输入舱顶沿向上探入时间轴底部（约 `24px–32px`）时，
+ * 恰好稳落于此伪占位区域内，既不遮挡滚到底部的最新回复，也绝不挤压改变 `ChatTimeline` 视口高度。
+ */
+export const TIMELINE_RIM_PSEUDO_PLACEHOLDER_CLASS = 'pb-14';
 
 /**
  * {@link FlowTimelineViewport} 暴露给外层（如 `ChatTimeline`）的命令式滚动与测量控制句柄。
@@ -696,6 +706,7 @@ export function FlowTimelineViewport<T>({
       aria-label={resolvedAriaLabel}
       data-slot="flow-timeline-viewport"
       data-timeline-scroll=""
+      data-rim-placeholder="true"
       data-virtualized={isVirtualized ? 'true' : 'false'}
       data-scroll-locked={scrollLocked ? 'true' : undefined}
       data-plan-padded={dataPlanPadded ? 'true' : undefined}
@@ -705,7 +716,8 @@ export function FlowTimelineViewport<T>({
       onTouchMove={onTouchMove}
       style={{ overflowAnchor: 'none', ...style }}
       className={cn(
-        'verdor-floating-scrollbar flex-1 overflow-x-hidden overflow-y-auto pl-6 pr-4 pb-8',
+        'verdor-floating-scrollbar flex-1 overflow-x-hidden overflow-y-auto pl-6 pr-4',
+        TIMELINE_RIM_PSEUDO_PLACEHOLDER_CLASS,
         scrollLocked && 'overscroll-none',
         className,
       )}

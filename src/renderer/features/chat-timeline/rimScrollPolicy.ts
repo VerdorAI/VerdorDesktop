@@ -51,6 +51,10 @@ export interface FloatingRimPresenceSummary {
   readonly hasCollapsedAsk: boolean;
   /** 待发队列悬浮托盘当前所处状态（无 / 已折叠 / 已展开）。 */
   readonly queueState: 'none' | 'collapsed' | 'expanded';
+  /** 是否存在最小单行紧凑悬浮条（如收起计划轨、浏览器/电脑单行状态条、子会话审批跳转条）。 */
+  readonly hasCompactRim?: boolean;
+  /** 是否存在展开态悬浮交互卡（如项目挂载/工具审批、插件审批、展开计划轨、电脑确认卡）或多段并发。 */
+  readonly hasExpandedFloatingRim?: boolean;
 }
 
 // ==============================
@@ -90,13 +94,13 @@ export function shouldAutoCollapseRimOnWheel(input: RimWheelCollapseInput): bool
 export function estimateFallbackFloatingRimOverhangPx(
   summary: FloatingRimPresenceSummary,
 ): number {
-  if (summary.queueState === 'expanded') {
+  if (summary.queueState === 'expanded' || summary.hasExpandedFloatingRim) {
     return FALLBACK_EXPANDED_QUEUE_RIM_OVERHANG_PX;
   }
   if (summary.hasCollapsedAsk && summary.queueState === 'collapsed') {
     return FALLBACK_STACKED_COLLAPSED_RIM_OVERHANG_PX;
   }
-  if (summary.hasCollapsedAsk || summary.queueState === 'collapsed') {
+  if (summary.hasCollapsedAsk || summary.queueState === 'collapsed' || summary.hasCompactRim) {
     return FALLBACK_SINGLE_COLLAPSED_RIM_OVERHANG_PX;
   }
   return 0;

@@ -28,6 +28,7 @@ export {
   DOCKED_RIM_PRIORITY,
   MAX_FLOATING_RIM_OVERHANG_PX,
   MAX_VISIBLE_DOCKED_RIM_LAYERS,
+  isFloatingRimGlassSurfaceActive,
   measureFloatingRimOverhangPx,
   resolveDockedRimLayers,
   type ComposerDockedRimConfig,
