@@ -184,6 +184,9 @@ export class RpcStreamHub extends EventEmitter {
     string,
     grpc.ClientReadableStream<BackgroundServerFrame__Output>
   >();
+  private readonly backgroundOffsets = new Map<string, string>();
+  private readonly backgroundRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly backgroundReconnectSteps = new Map<string, number>();
 
   /**
    * 初始化多路流订阅编排中心与内部 {@link SessionStreamCoalescer}。
@@ -688,23 +691,88 @@ export class RpcStreamHub extends EventEmitter {
     taskId: string,
     afterOffset: string | number = 0,
     nodeId?: string,
+    isRecovery = false,
   ): void {
     const conn = this.pool.require('BackgroundService', nodeId);
-    this.unwatchBackground(taskId);
+    this.cancelBackgroundStreamOnly(taskId);
+    if (!isRecovery) {
+      this.backgroundReconnectSteps.delete(taskId);
+    }
+    const resumeOffset = String(afterOffset || 0);
+    this.backgroundOffsets.set(taskId, resumeOffset);
 
     const stream = conn.background.watchBackground(
-      { taskId, afterOffset: String(afterOffset || 0) },
+      { taskId, afterOffset: resumeOffset },
       conn.buildMetadata(),
     );
     this.backgroundStreams.set(taskId, stream);
+    let sawTerminalError = false;
 
     stream.on('data', (frame: BackgroundServerFrame__Output) => {
-      this.emit('backgroundFrame', serializeBackgroundFrame(frame));
+      this.backgroundReconnectSteps.delete(taskId);
+      const serialized = serializeBackgroundFrame(frame);
+      if (serialized.offset) {
+        const prev = this.backgroundOffsets.get(taskId) ?? '0';
+        try {
+          if (BigInt(serialized.offset) > BigInt(prev)) {
+            this.backgroundOffsets.set(taskId, serialized.offset);
+          }
+        } catch {
+          this.backgroundOffsets.set(taskId, serialized.offset);
+        }
+      }
+      this.emit('backgroundFrame', serialized);
     });
     stream.on('error', (err: grpc.ServiceError) => {
       if (err.code === grpc.status.CANCELLED) {
         return;
       }
+      sawTerminalError = true;
+      if (this.backgroundStreams.get(taskId) === stream) {
+        this.backgroundStreams.delete(taskId);
+      }
+      const isNonRetryable =
+        err.code === grpc.status.NOT_FOUND ||
+        err.code === grpc.status.INVALID_ARGUMENT ||
+        err.code === grpc.status.UNAUTHENTICATED ||
+        err.code === grpc.status.PERMISSION_DENIED ||
+        err.code === grpc.status.FAILED_PRECONDITION;
+
+      if (!isNonRetryable && this.pool.has(conn.nodeId)) {
+        const step = this.backgroundReconnectSteps.get(taskId) ?? 0;
+        this.backgroundReconnectSteps.set(taskId, step + 1);
+        const delayMs =
+          QUICK_RECONNECT_RETRY_DELAYS_MS[
+            Math.min(step, QUICK_RECONNECT_RETRY_DELAYS_MS.length - 1)
+          ];
+        const latestOffset = this.backgroundOffsets.get(taskId) ?? resumeOffset;
+        logMainWarn('stream-hub', 'Background watch stream interrupted; scheduling fast resume', {
+          taskId,
+          nodeId: conn.nodeId,
+          code: err.code,
+          delayMs,
+          latestOffset,
+        });
+        const timer = setTimeout(() => {
+          if (this.backgroundRetryTimers.get(taskId) !== timer) {
+            return;
+          }
+          this.backgroundRetryTimers.delete(taskId);
+          if (!this.pool.has(conn.nodeId)) {
+            return;
+          }
+          try {
+            this.watchBackground(taskId, latestOffset, conn.nodeId, true);
+          } catch {
+            // 连接已销毁时放弃重连
+          }
+        }, delayMs);
+        this.backgroundRetryTimers.set(taskId, timer);
+        return;
+      }
+
+      this.backgroundOffsets.delete(taskId);
+      this.backgroundReconnectSteps.delete(taskId);
       const formattedErr = serializeStructuredIpcError(formatGrpcError(err), {
         includeRedactedDetail: getMainRuntimeProfile() === 'isolated',
       });
@@ -725,6 +793,10 @@ export class RpcStreamHub extends EventEmitter {
       if (this.backgroundStreams.get(taskId) === stream) {
         this.backgroundStreams.delete(taskId);
       }
+      if (!sawTerminalError) {
+        this.backgroundOffsets.delete(taskId);
+        this.backgroundReconnectSteps.delete(taskId);
+      }
     });
   }
 
@@ -734,6 +806,17 @@ export class RpcStreamHub extends EventEmitter {
    * @param taskId - 目标后台任务 ID
    */
   public unwatchBackground(taskId: string): void {
+    this.cancelBackgroundStreamOnly(taskId);
+    this.backgroundOffsets.delete(taskId);
+    this.backgroundReconnectSteps.delete(taskId);
+  }
+
+  private cancelBackgroundStreamOnly(taskId: string): void {
+    const timer = this.backgroundRetryTimers.get(taskId);
+    if (timer) {
+      clearTimeout(timer);
+      this.backgroundRetryTimers.delete(taskId);
+    }
     const existing = this.backgroundStreams.get(taskId);
     if (existing) {
       this.backgroundStreams.delete(taskId);
@@ -767,6 +850,12 @@ export class RpcStreamHub extends EventEmitter {
     this.sessionReconnectStep.clear();
     this.sessionStreams.clear();
 
+    for (const timer of this.backgroundRetryTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.backgroundRetryTimers.clear();
+    this.backgroundOffsets.clear();
+    this.backgroundReconnectSteps.clear();
     for (const [, stream] of this.backgroundStreams) {
       try {
         stream.cancel();

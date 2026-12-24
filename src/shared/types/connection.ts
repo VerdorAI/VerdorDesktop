@@ -992,6 +992,14 @@ export interface ConnectionState {
   error: string | null;
   /** 成功建立连接时的 Unix 毫秒时间戳；未连接时为 `null`。 */
   connectedAtUnixMs: number | null;
+  /** 当前远端/中继通道的 EWMA 平滑往返延迟（毫秒）；本机直连或尚未采样完成时为 `null` 或 `undefined`。 */
+  latencyMs?: number | null;
+  /** 底层中继隧道发生瞬时闪断、正在后台无感换票自动重连时为 `true`。 */
+  reconnecting?: boolean;
+  /** 当前后台自动重连尝试轮次（从 `1` 开始）；正常在线时为 `0` 或 `undefined`。 */
+  reconnectAttempt?: number;
+  /** 最近一次收到协议层保活 Pong 采样的 Unix 毫秒时间戳（供 L3 诊断视图与日志导出使用）。 */
+  lastPingUnixMs?: number | null;
 }
 
 /**

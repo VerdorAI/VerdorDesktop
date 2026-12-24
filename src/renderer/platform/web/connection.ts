@@ -15,6 +15,7 @@ import {
   base64ToBytes,
   CURVE25519_PUBKEY_BYTES,
   verifyTofuPubKey,
+  YAMUX_DEFAULT_KEEPALIVE_INTERVAL_MS,
   type BinaryTransport,
   type TofuStore,
   type YamuxClientOptions,
@@ -54,7 +55,10 @@ export interface WebHubRelayConnectDeps {
   /** 浏览器本地 TOFU 公钥信任库（防御性二次核验，阻止公钥篡改）。 */
   readonly tofuStore?: TofuStore;
   /** 当连接配置未自带一次性票据或静态公钥时，通过已登录 Hub 客户端申请票据。 */
-  readonly openRelaySession?: (daemonId: string) => Promise<WebHubOpenRelaySessionTicket>;
+  readonly openRelaySession?: (
+    daemonId: string,
+    hubUrl?: string,
+  ) => Promise<WebHubOpenRelaySessionTicket>;
   /** 可选自定义浏览器 `WebSocket` 构造工厂（测试注入用）。 */
   readonly webSocketFactory?: BrowserWebSocketFactory;
   /** 可选自定义 `BinaryTransport` 创建器（离线单元测试注入用）。 */
@@ -63,6 +67,8 @@ export interface WebHubRelayConnectDeps {
   readonly yamuxOptions?: YamuxClientOptions;
   /** 可选建连与握手超时毫秒数。 */
   readonly connectTimeoutMs?: number;
+  /** 每次收到隧道 Yamux Ping RTT 采样时触发的回调（毫秒）。 */
+  readonly onRelayPingRtt?: (session: BrowserHubRelaySession, rawRttMs: number) => void;
   /** 当活跃中继隧道意外断开或收到 `GoAway` 时的清理与状态通知回调。 */
   readonly onRelaySessionClosed?: (session: BrowserHubRelaySession, error?: Error) => void;
 }
@@ -290,7 +296,10 @@ async function establishHubZkRelayConnection(
       if (!ctx.hubRelayDeps?.openRelaySession) {
         throw new Error('中继加密连接缺少一次性会话票据或目标设备公钥，请先登录 VerdorHub 账号');
       }
-      const ticket = await ctx.hubRelayDeps.openRelaySession(daemonId);
+      const ticket = await ctx.hubRelayDeps.openRelaySession(
+        daemonId,
+        normalizedHubUrl || undefined,
+      );
       normalizedHubUrl = assertSafeHubControlUrl(ticket.hubUrl);
       clientTicket = ticket.clientTicket;
       daemonPubKeyBytes = ticket.daemonStaticPubKeyBytes;
@@ -315,6 +324,7 @@ async function establishHubZkRelayConnection(
     const wsUrl = buildBrowserRelayWsUrl(normalizedHubUrl, relayWsPath, clientTicket);
     let sessionRef: BrowserHubRelaySession | null = null;
     let earlyDisconnect: { fired: boolean; error?: Error } | null = null;
+    let earlyPingRtt: number | null = null;
 
     relaySession = await openBrowserHubRelaySession({
       wsUrl,
@@ -322,7 +332,17 @@ async function establishHubZkRelayConnection(
       connectTimeoutMs: ctx.hubRelayDeps?.connectTimeoutMs,
       webSocketFactory: ctx.hubRelayDeps?.webSocketFactory,
       createBinaryTransport: ctx.hubRelayDeps?.createBinaryTransport,
-      yamuxOptions: ctx.hubRelayDeps?.yamuxOptions,
+      yamuxOptions: {
+        ...ctx.hubRelayDeps?.yamuxOptions,
+        onPingRtt: (rttMs) => {
+          ctx.hubRelayDeps?.yamuxOptions?.onPingRtt?.(rttMs);
+          if (sessionRef) {
+            ctx.hubRelayDeps?.onRelayPingRtt?.(sessionRef, rttMs);
+          } else {
+            earlyPingRtt = rttMs;
+          }
+        },
+      },
       onDisconnect: (err) => {
         if (sessionRef) {
           ctx.hubRelayDeps?.onRelaySessionClosed?.(sessionRef, err);
@@ -387,8 +407,20 @@ async function establishHubZkRelayConnection(
       harnesses,
       error: null,
       connectedAtUnixMs: Date.now(),
+      latencyMs: null,
+      reconnecting: false,
+      reconnectAttempt: 0,
+      lastPingUnixMs: null,
     };
     ctx.emitConnectionState(connected);
+    if (earlyPingRtt !== null) {
+      ctx.hubRelayDeps?.onRelayPingRtt?.(relaySession, earlyPingRtt);
+    }
+    const keepAliveMs =
+      ctx.hubRelayDeps?.yamuxOptions?.keepAliveIntervalMs ?? YAMUX_DEFAULT_KEEPALIVE_INTERVAL_MS;
+    if (keepAliveMs > 0 && !relaySession.closed) {
+      void relaySession.yamux.ping().catch(() => undefined);
+    }
     return connected;
   } catch (err) {
     if (relaySession) {
@@ -467,5 +499,123 @@ function safeExtractHost(urlStr: string): string {
     return new URL(urlStr).host || urlStr;
   } catch {
     return urlStr;
+  }
+}
+
+/**
+ * 浏览器端中继后台无感热重连单轮拨号辅助：申请新一次性票据、强制复验 TOFU、建立新 Noise NK + Yamux 会话并校验 Handshake（`@internal`，BUG 0184）。
+ */
+export async function redialWebHubRelaySession(params: {
+  readonly daemonId: string;
+  readonly hubUrl?: string;
+  readonly clientId: string;
+  readonly deps: WebHubRelayConnectDeps;
+}): Promise<{
+  readonly relaySession: BrowserHubRelaySession;
+  readonly connectTransport: Transport;
+  readonly handshake: HandshakeResponse__Output;
+  readonly normalizedHubUrl: string;
+}> {
+  if (!params.deps.openRelaySession) {
+    throw new Error('中继加密连接缺少会话换票能力');
+  }
+  const ticket = await params.deps.openRelaySession(params.daemonId, params.hubUrl);
+  const normalizedHubUrl = assertSafeHubControlUrl(ticket.hubUrl);
+  if (params.deps.tofuStore) {
+    await verifyTofuPubKey(
+      params.deps.tofuStore,
+      normalizedHubUrl,
+      params.daemonId,
+      ticket.daemonStaticPubKeyBytes,
+    );
+  }
+
+  const wsUrl = buildBrowserRelayWsUrl(
+    normalizedHubUrl,
+    ticket.relayWsPath || DEFAULT_HUB_RELAY_WS_PATH,
+    ticket.clientTicket,
+  );
+
+  let sessionRef: BrowserHubRelaySession | null = null;
+  let earlyDisconnect: { fired: boolean; error?: Error } | null = null;
+  let earlyPingRtt: number | null = null;
+
+  const relaySession = await openBrowserHubRelaySession({
+    wsUrl,
+    remoteStaticPubKey: ticket.daemonStaticPubKeyBytes,
+    connectTimeoutMs: params.deps.connectTimeoutMs,
+    webSocketFactory: params.deps.webSocketFactory,
+    createBinaryTransport: params.deps.createBinaryTransport,
+    yamuxOptions: {
+      ...params.deps.yamuxOptions,
+      onPingRtt: (rttMs) => {
+        params.deps.yamuxOptions?.onPingRtt?.(rttMs);
+        if (sessionRef) {
+          params.deps.onRelayPingRtt?.(sessionRef, rttMs);
+        } else {
+          earlyPingRtt = rttMs;
+        }
+      },
+    },
+    onDisconnect: (err) => {
+      if (sessionRef) {
+        params.deps.onRelaySessionClosed?.(sessionRef, err);
+      } else {
+        earlyDisconnect = { fired: true, error: err };
+      }
+    },
+  });
+  sessionRef = relaySession;
+
+  try {
+    if (earlyDisconnect) {
+      const captured: { fired: boolean; error?: Error } = earlyDisconnect;
+      throw captured.error ?? new Error('中继加密隧道在重连握手阶段意外断开');
+    }
+
+    const endpoint = {
+      baseUrl: HUB_RELAY_VIRTUAL_BASE_URL,
+      bearerToken: null,
+      clientId: params.clientId,
+      fetchImpl: relaySession.fetch,
+    };
+    const rawHandshake = await invokeConnectUnary<
+      { clientKind: string; clientId: string; clientVersion: string; protocolVersion: number },
+      HandshakeResponse__Output
+    >(endpoint, 'verdor.core.v1.NodeService', 'Handshake', {
+      clientKind: 'web',
+      clientId: params.clientId,
+      clientVersion: 'web',
+      protocolVersion: 1,
+    });
+    const handshake = normalizeHandshakeResponse(rawHandshake);
+    const connectTransport = createAuthTransport(
+      {
+        transport: 'connect_https',
+        baseUrl: HUB_RELAY_VIRTUAL_BASE_URL,
+        bearerToken: '',
+      },
+      relaySession.fetch,
+      params.clientId,
+    );
+
+    if (earlyPingRtt !== null) {
+      params.deps.onRelayPingRtt?.(relaySession, earlyPingRtt);
+    }
+    const keepAliveMs =
+      params.deps.yamuxOptions?.keepAliveIntervalMs ?? YAMUX_DEFAULT_KEEPALIVE_INTERVAL_MS;
+    if (keepAliveMs > 0 && !relaySession.closed) {
+      void relaySession.yamux.ping().catch(() => undefined);
+    }
+
+    return {
+      relaySession,
+      connectTransport,
+      handshake,
+      normalizedHubUrl,
+    };
+  } catch (err) {
+    await relaySession.close().catch(() => undefined);
+    throw err;
   }
 }

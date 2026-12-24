@@ -72,6 +72,8 @@
     },
     "nodeSwitcher": {
       "connecting": "Connecting…",
+      "reconnecting": "Reconnecting…",
+      "latencyMs": "{{ms}} ms",
       "disconnected": "Disconnected",
       "connected": "Connected",
       "localDefault": "This Device",
@@ -598,6 +600,8 @@
       "localDefault": "This Device",
       "remoteDevice": "Remote Device",
       "localService": "Local Service",
+      "reconnectingStatus": "Reconnecting…",
+      "latencyMs": "{{ms}} ms",
       "enterWorkbench": "Open Workbench",
       "webRuntimeNotice": "Web mode cannot start a local service directly. Connect to a remote device or use the desktop app."
     },
@@ -744,6 +748,8 @@
       "online": "Online",
       "offline": "Offline",
       "currentWorkbench": "Current",
+      "reconnectingBadge": "Reconnecting",
+      "latencyMs": "{{ms}} ms",
       "fingerprint": "Fingerprint",
       "fingerprintTrusted": "Verified",
       "fingerprintMismatch": "Fingerprint Changed",

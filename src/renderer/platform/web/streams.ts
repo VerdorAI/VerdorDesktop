@@ -103,6 +103,9 @@ export class WebStreamHub {
   private readonly harnessAuthStreams = new Map<string, AbortController>();
   private readonly continuationSummaryStreams = new Map<string, AbortController>();
   private readonly backgroundStreams = new Map<string, AbortController>();
+  private readonly backgroundOffsets = new Map<string, string>();
+  private readonly backgroundRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly backgroundReconnectSteps = new Map<string, number>();
   private readonly sessionRecoveryBySession = new Map<
     string,
     { generation: number; retryTimer: ReturnType<typeof setTimeout> | null }
@@ -440,23 +443,41 @@ export class WebStreamHub {
     }
   }
 
-  /** 从指定偏移量开始订阅后台任务，同一任务的新订阅替换旧订阅。 */
+  /** 从指定偏移量开始订阅后台任务，同一任务的新订阅替换旧订阅；瞬时断流后自动按最新偏移量指数退避速愈（BUG 0184）。 */
   watchBackground(
     taskId: string,
     afterOffset: string | number,
     endpoint: ConnectEndpointConfig,
+    isRecovery = false,
   ): { watching: boolean } {
-    this.unwatchBackground(taskId);
+    this.cancelBackgroundStreamOnly(taskId);
     if (!endpoint.baseUrl) return { watching: false };
+    if (!isRecovery) {
+      this.backgroundReconnectSteps.delete(taskId);
+    }
+    const resumeOffset = String(afterOffset || 0);
+    this.backgroundOffsets.set(taskId, resumeOffset);
 
     const controller = new AbortController();
     this.backgroundStreams.set(taskId, controller);
+    let sawError = false;
     void consumeBackgroundStream(
       taskId,
-      String(afterOffset),
+      resumeOffset,
       endpoint,
       controller.signal,
       (frame) => {
+        this.backgroundReconnectSteps.delete(taskId);
+        if (frame.offset) {
+          const prev = this.backgroundOffsets.get(taskId) ?? '0';
+          try {
+            if (BigInt(frame.offset) > BigInt(prev)) {
+              this.backgroundOffsets.set(taskId, frame.offset);
+            }
+          } catch {
+            this.backgroundOffsets.set(taskId, frame.offset);
+          }
+        }
         for (const listener of this.backgroundFrameListeners) {
           if (controller.signal.aborted) break;
           listener(frame);
@@ -464,6 +485,32 @@ export class WebStreamHub {
       },
       (error) => {
         if (controller.signal.aborted) return;
+        sawError = true;
+        const nonRetryable =
+          /\b(not_found|invalid_argument|unauthenticated|permission_denied|failed_precondition)\b/i.test(
+            error,
+          );
+        if (!nonRetryable && endpoint.baseUrl) {
+          const delays = [250, 500, 1_000, 2_000, 4_000, 8_000] as const;
+          const step = this.backgroundReconnectSteps.get(taskId) ?? 0;
+          this.backgroundReconnectSteps.set(taskId, step + 1);
+          const delayMs = delays[Math.min(step, delays.length - 1)];
+          const latestOffset = this.backgroundOffsets.get(taskId) ?? resumeOffset;
+          const timer = setTimeout(() => {
+            if (this.backgroundRetryTimers.get(taskId) !== timer) {
+              return;
+            }
+            this.backgroundRetryTimers.delete(taskId);
+            if (!endpoint.baseUrl) {
+              return;
+            }
+            this.watchBackground(taskId, latestOffset, endpoint, true);
+          }, delayMs);
+          this.backgroundRetryTimers.set(taskId, timer);
+          return;
+        }
+        this.backgroundOffsets.delete(taskId);
+        this.backgroundReconnectSteps.delete(taskId);
         this.emitStreamError({
           stream: 'background',
           key: taskId,
@@ -471,13 +518,30 @@ export class WebStreamHub {
         });
       },
     ).finally(() => {
-      if (this.backgroundStreams.get(taskId) === controller) this.backgroundStreams.delete(taskId);
+      if (this.backgroundStreams.get(taskId) === controller) {
+        this.backgroundStreams.delete(taskId);
+      }
+      if (!sawError && !controller.signal.aborted) {
+        this.backgroundOffsets.delete(taskId);
+        this.backgroundReconnectSteps.delete(taskId);
+      }
     });
     return { watching: true };
   }
 
-  /** 停止并移除指定后台任务的流订阅控制器。 */
+  /** 停止并移除指定后台任务的流订阅控制器与挂起重连定时器。 */
   unwatchBackground(taskId: string): void {
+    this.cancelBackgroundStreamOnly(taskId);
+    this.backgroundOffsets.delete(taskId);
+    this.backgroundReconnectSteps.delete(taskId);
+  }
+
+  private cancelBackgroundStreamOnly(taskId: string): void {
+    const timer = this.backgroundRetryTimers.get(taskId);
+    if (timer) {
+      clearTimeout(timer);
+      this.backgroundRetryTimers.delete(taskId);
+    }
     const ctrl = this.backgroundStreams.get(taskId);
     if (ctrl) {
       ctrl.abort();
@@ -834,6 +898,12 @@ export class WebStreamHub {
       });
     }
     this.continuationSummaryStreams.clear();
+    for (const timer of this.backgroundRetryTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.backgroundRetryTimers.clear();
+    this.backgroundOffsets.clear();
+    this.backgroundReconnectSteps.clear();
     for (const ctrl of this.backgroundStreams.values()) {
       ctrl.abort();
     }
@@ -886,6 +956,12 @@ export class WebStreamHub {
         error: 'disposed',
       });
     }
+    for (const timer of this.backgroundRetryTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.backgroundRetryTimers.clear();
+    this.backgroundOffsets.clear();
+    this.backgroundReconnectSteps.clear();
     for (const ctrl of this.backgroundStreams.values()) {
       ctrl.abort();
     }

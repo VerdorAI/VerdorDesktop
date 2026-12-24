@@ -782,18 +782,44 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
                 className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/35 bg-card px-4 py-3"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <StatusIndicator status="connected" />
+                  <StatusIndicator
+                    status={connection.reconnecting ? 'connecting' : 'connected'}
+                  />
                   <div className="min-w-0">
                     <div className="truncate text-[13.5px] font-medium text-foreground">
                       {t('connection.page.connectedPrefix', {
                         name: connection.handshake?.hostname || t('connection.page.localDefault'),
                       })}
                     </div>
-                    <div className="truncate text-[12px] text-muted-foreground">
-                      {connection.transportLabel ||
-                        (connection.mode === 'remote'
-                          ? t('connection.page.remoteDevice')
-                          : t('connection.page.localService'))}
+                    <div className="flex flex-wrap items-center gap-1.5 truncate text-[12px] text-muted-foreground">
+                      <span className="truncate">
+                        {connection.transportLabel ||
+                          (connection.mode === 'remote'
+                            ? t('connection.page.remoteDevice')
+                            : t('connection.page.localService'))}
+                      </span>
+                      {connection.reconnecting ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            data-slot="connected-node-reconnecting"
+                            className="text-foreground/85"
+                          >
+                            {t('connection.page.reconnectingStatus')}
+                          </span>
+                        </>
+                      ) : connection.mode === 'remote' &&
+                        typeof connection.latencyMs === 'number' ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            data-slot="connected-node-latency"
+                            className="font-mono tabular-nums text-muted-foreground"
+                          >
+                            {t('connection.page.latencyMs', { ms: connection.latencyMs })}
+                          </span>
+                        </>
+                      ) : null}
                     </div>
                   </div>
                 </div>

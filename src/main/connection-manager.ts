@@ -265,7 +265,9 @@ export class ConnectionManager extends EventEmitter {
   private lastConnectConfig: ConnectionConfig | null = null;
   private lastHubNodeTarget: { readonly daemonId: string; readonly hubUrl?: string } | null = null;
   private sessionGeneration = 0;
+  private activeTransportGen = 0;
   private pendingHubDial = false;
+  private unbindTransportLifecycle: (() => void) | null = null;
 
   /**
    * 创建主进程连接管理器并绑定 RPC 流事件转发。
@@ -659,6 +661,10 @@ export class ConnectionManager extends EventEmitter {
         error: null,
         handshake: null,
         harnesses: [],
+        latencyMs: null,
+        reconnecting: false,
+        reconnectAttempt: 0,
+        lastPingUnixMs: null,
       });
     }
 
@@ -950,7 +956,10 @@ export class ConnectionManager extends EventEmitter {
         daemonVersion: normalizedHandshake.daemonVersion,
       });
 
-      return this.updateState({
+      this.unbindTransportLifecycle?.();
+      this.unbindTransportLifecycle = null;
+
+      const connectedState = this.updateState({
         status: 'connected',
         mode: config.mode,
         isLocalTransport: isLocalUds,
@@ -960,7 +969,100 @@ export class ConnectionManager extends EventEmitter {
         harnesses,
         error: null,
         connectedAtUnixMs: Date.now(),
+        latencyMs: null,
+        reconnecting: false,
+        reconnectAttempt: 0,
+        lastPingUnixMs: null,
       });
+
+      // BUG 0184：绑定当前已晋升活跃传输通道的独立代次（activeTransportGen，绝不被后续未提交或失败的切换尝试误作废）。
+      const boundTransportGen = ++this.activeTransportGen;
+      this.unbindTransportLifecycle = this.rpc.bindActiveTransportLifecycle({
+        onLatencySample: (sample) => {
+          if (
+            boundTransportGen !== this.activeTransportGen ||
+            this.state.status !== 'connected'
+          ) {
+            return;
+          }
+          this.updateState({
+            latencyMs: sample.latencyMs,
+            lastPingUnixMs: sample.sampledAtUnixMs,
+          });
+        },
+        onReconnectStateChange: (info) => {
+          if (
+            boundTransportGen !== this.activeTransportGen ||
+            this.state.status !== 'connected'
+          ) {
+            return;
+          }
+          if (info.reconnecting) {
+            logMainWarn('connection', 'Hub E2EE relay tunnel dropped; auto-reconnecting', {
+              attempt: info.attempt,
+              lastError: info.lastError ?? null,
+            });
+            this.updateState({
+              reconnecting: true,
+              reconnectAttempt: info.attempt,
+            });
+            return;
+          }
+          logMainInfo('connection', 'Hub E2EE relay tunnel seamlessly re-established');
+          this.updateState({
+            reconnecting: false,
+            reconnectAttempt: 0,
+            error: null,
+          });
+          // 热重连恢复后刷新一次远端节点 Handshake（捕获远端 Daemon 重启/升级后的最新 daemonEpoch 与版本）
+          void this.rpc
+            .handshake()
+            .then((freshHs) => {
+              if (
+                boundTransportGen !== this.activeTransportGen ||
+                this.state.status !== 'connected'
+              ) {
+                return;
+              }
+              this.updateState({
+                handshake: normalizeMainHandshakeResponse(freshHs),
+              });
+            })
+            .catch(() => {});
+          this.rpc.startWatchNotices(0);
+          try {
+            this.rpc.startSubscribeCallbacks();
+          } catch {
+            // 可选回调通道启动失败时静默降级
+          }
+        },
+        onTerminalDisconnect: (termErr) => {
+          if (boundTransportGen !== this.activeTransportGen) {
+            return;
+          }
+          const detail =
+            termErr?.message || tMain('notifications:connection.errors.relayConnectFailed');
+          logMainError('connection', 'Hub E2EE relay tunnel disconnected terminally', {
+            error: detail,
+          });
+          void this.teardownActiveTransport().finally(() => {
+            this.updateState({
+              status: 'error',
+              isLocalTransport: false,
+              handshake: null,
+              harnesses: [],
+              error: detail,
+              connectedAtUnixMs: null,
+              latencyMs: null,
+              reconnecting: false,
+              reconnectAttempt: 0,
+              lastPingUnixMs: null,
+            });
+          });
+        },
+      });
+
+      return this.getState() ?? connectedState;
     } catch (err) {
       await discardStagedResources();
       if (dialGen !== this.sessionGeneration) {
@@ -998,6 +1100,10 @@ export class ConnectionManager extends EventEmitter {
         harnesses: [],
         error: errMsg,
         connectedAtUnixMs: null,
+        latencyMs: null,
+        reconnecting: false,
+        reconnectAttempt: 0,
+        lastPingUnixMs: null,
       });
     } finally {
       if (isHubRelay && dialGen === this.sessionGeneration) {
@@ -1218,10 +1324,17 @@ export class ConnectionManager extends EventEmitter {
       harnesses: [],
       error: null,
       connectedAtUnixMs: null,
+      latencyMs: null,
+      reconnecting: false,
+      reconnectAttempt: 0,
+      lastPingUnixMs: null,
     });
   }
 
   private async teardownActiveTransport(): Promise<void> {
+    this.activeTransportGen += 1;
+    this.unbindTransportLifecycle?.();
+    this.unbindTransportLifecycle = null;
     this.activeRemoteTransport = null;
     this.activeHubRelayUrl = null;
     this.resolvedDaemonBinPath = null;

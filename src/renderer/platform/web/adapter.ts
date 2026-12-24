@@ -242,7 +242,12 @@ import type {
   WatchWorkspaceDirsResponse__Output,
   WorktreeInfo__Output,
 } from '@shared/types/index';
-import type { BinaryTransport, TofuStore, YamuxClientOptions } from '@shared/relay';
+import {
+  PubKeyMismatchError,
+  type BinaryTransport,
+  type TofuStore,
+  type YamuxClientOptions,
+} from '@shared/relay';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   sanitizeNotificationPreferences,
@@ -255,7 +260,7 @@ import {
 import * as artifactRpc from './artifact-rpc';
 import { WebArtifactBlobCache } from './artifact-rpc';
 import { UnsupportedInWebRuntimeError } from '../capabilities';
-import { establishWebConnection } from './connection';
+import { establishWebConnection, redialWebHubRelaySession } from './connection';
 import { WebHubClient } from './hub-client';
 import type { BrowserHubRelaySession, BrowserWebSocketFactory } from './hub-relay-fetch';
 import { WebNotificationsBridge } from './notifications';
@@ -304,6 +309,10 @@ export interface WebAdapterOptions {
   createRelayBinaryTransport?: (wsUrl: string, timeoutMs: number) => Promise<BinaryTransport>;
   /** 可选 `YamuxClient` 参数覆盖（例如测试调整保活间隔）。 */
   yamuxOptions?: YamuxClientOptions;
+  /** 可选中继隧道意外断链后的自动换票重连最大尝试次数（默认 `5`；设为 `0` 时禁用自动重连）。 */
+  maxRelayReconnectAttempts?: number;
+  /** 可选中继隧道自动换票重连初始退避毫秒数（默认 `600`ms，指数退避上限 `8_000`ms）。 */
+  relayReconnectInitialBackoffMs?: number;
   /** 可选时钟函数（用于测试 Hub 令牌过期与 TOFU 时间戳）。 */
   now?: () => number;
   /** 可选覆盖更新检查服务基地址（测试用）。 */
@@ -329,6 +338,8 @@ export class WebConnectAdapter implements VerdorClient {
   private readonly webSocketFactory?: BrowserWebSocketFactory;
   private readonly createRelayBinaryTransport?: WebAdapterOptions['createRelayBinaryTransport'];
   private readonly yamuxOptions?: YamuxClientOptions;
+  private readonly maxRelayReconnectAttempts: number;
+  private readonly relayReconnectInitialBackoffMs: number;
   private readonly streamHub: WebStreamHub;
   private readonly hubClient: WebHubClient;
   private readonly unimplementedPreviewHosts = new Set<string>();
@@ -386,6 +397,10 @@ export class WebConnectAdapter implements VerdorClient {
   private bearerToken: string | null = null;
   private activeFetchImpl: typeof globalThis.fetch | null = null;
   private activeRelaySession: BrowserHubRelaySession | null = null;
+  private relayReconnectPromise: Promise<void> | null = null;
+  private cancelRelayReconnect: (() => void) | null = null;
+  private smoothedRelayLatencyMs: number | null = null;
+  private readonly dynamicRelayFetch: typeof globalThis.fetch;
   private connectGeneration = 0;
   private hubRelayDialInFlight = false;
   private memoryProfiles: RemoteNodeProfile[] = [];
@@ -402,6 +417,40 @@ export class WebConnectAdapter implements VerdorClient {
     this.webSocketFactory = options.webSocketFactory;
     this.createRelayBinaryTransport = options.createRelayBinaryTransport;
     this.yamuxOptions = options.yamuxOptions;
+    this.maxRelayReconnectAttempts = Math.max(0, options.maxRelayReconnectAttempts ?? 5);
+    this.relayReconnectInitialBackoffMs = Math.max(
+      10,
+      options.relayReconnectInitialBackoffMs ?? 600,
+    );
+    this.dynamicRelayFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!this.activeFetchImpl && this.relayReconnectPromise) {
+        await waitForPromiseOrAbortSignal(this.relayReconnectPromise, init?.signal);
+      }
+      const fn = this.activeFetchImpl;
+      if (!fn) {
+        throw new Error('中继加密隧道已关闭，请重新连接目标设备');
+      }
+      try {
+        return await fn(input, init);
+      } catch (err) {
+        const isPreSendClosed =
+          Boolean(err && typeof err === 'object' && (err as { relayPreSend?: boolean }).relayPreSend) &&
+          !init?.signal?.aborted;
+        if (isPreSendClosed) {
+          for (let tick = 0; tick < 4 && !this.relayReconnectPromise; tick++) {
+            await Promise.resolve();
+          }
+          if (this.relayReconnectPromise) {
+            await waitForPromiseOrAbortSignal(this.relayReconnectPromise, init?.signal);
+            const nextFn = this.activeFetchImpl;
+            if (nextFn && nextFn !== fn) {
+              return nextFn(input, init);
+            }
+          }
+        }
+        throw err;
+      }
+    }) as typeof globalThis.fetch;
     this.memoryPreferences = readPreferencesFromStorage();
     this.memoryProfiles = readProfilesFromStorage([]);
     this.streamHub = new WebStreamHub(options.streamBatchWindowMs ?? 20);
@@ -692,6 +741,7 @@ export class WebConnectAdapter implements VerdorClient {
 
     // 切换目标节点前原子清空全部活动端点与加密 fetchImpl，严防切换窗口回落至明网 globalThis.fetch
     const previousRelay = this.clearActiveEndpointState();
+    this.smoothedRelayLatencyMs = null;
     this.streamHub.abortAllStreamsAndFlush();
     if (previousRelay) {
       await previousRelay.close().catch(() => undefined);
@@ -708,10 +758,11 @@ export class WebConnectAdapter implements VerdorClient {
         hubZkRelayConnector: this.hubZkRelayConnector,
         hubRelayDeps: {
           tofuStore: this.hubClient.getTofuStore(),
-          openRelaySession: (daemonId) => this.hubClient.openRelaySession(daemonId),
+          openRelaySession: (daemonId, hubUrl) => this.hubClient.openRelaySession(daemonId, hubUrl),
           webSocketFactory: this.webSocketFactory,
           createBinaryTransport: this.createRelayBinaryTransport,
           yamuxOptions: this.yamuxOptions,
+          onRelayPingRtt: (session, rawRttMs) => this.handleRelayPingRtt(session, rawRttMs, gen),
           onRelaySessionClosed: (session, err) => this.handleRelaySessionClosed(session, err),
         },
         getConnectionState: () => this.connectionState,
@@ -752,6 +803,11 @@ export class WebConnectAdapter implements VerdorClient {
       }
       if (state.status === 'connected') {
         this.lastConnectConfig = config;
+        this.hubClient.setActiveTunnelHubUrl(
+          config.mode === 'remote' && config.remote.transport === 'hub_zk_relay'
+            ? config.remote.hubUrl
+            : null,
+        );
       }
       if (
         state.status === 'connected' &&
@@ -801,6 +857,10 @@ export class WebConnectAdapter implements VerdorClient {
       harnesses: [],
       error: null,
       connectedAtUnixMs: null,
+      latencyMs: null,
+      reconnecting: false,
+      reconnectAttempt: 0,
+      lastPingUnixMs: null,
     };
     this.emitConnectionState(nextState);
     return nextState;
@@ -1943,31 +2003,278 @@ export class WebConnectAdapter implements VerdorClient {
 
   private clearActiveEndpointState(): BrowserHubRelaySession | null {
     const previousRelay = this.activeRelaySession;
+    const cancelReconnect = this.cancelRelayReconnect;
+    this.cancelRelayReconnect = null;
+    this.relayReconnectPromise = null;
+    cancelReconnect?.();
     this.activeRelaySession = null;
     this.activeFetchImpl = null;
+    this.smoothedRelayLatencyMs = null;
     this.connectTransport = null;
     this.connectBaseUrl = null;
     this.bearerToken = null;
+    this.hubClient.setActiveTunnelHubUrl(null);
     return previousRelay;
   }
 
   private getEndpointConfig(): ConnectEndpointConfig {
     const baseUrl = this.connectBaseUrl;
+    const relayFetchAvailable =
+      this.activeFetchImpl !== null || this.relayReconnectPromise !== null;
     return {
       baseUrl,
       bearerToken: this.bearerToken,
       clientId: this.memoryPreferences.clientId,
-      // 虚拟中继主机严禁回落至普通明网 fetchImpl（仅允许使用当前隧道专属 activeFetchImpl）
+      // 虚拟中继主机严禁回落至普通明网 fetchImpl（重连期间经 dynamicRelayFetch 等待新隧道就绪）
       fetchImpl: isVirtualRelayUrl(baseUrl)
-        ? (this.activeFetchImpl ?? undefined)
+        ? relayFetchAvailable
+          ? this.dynamicRelayFetch
+          : undefined
         : (this.activeFetchImpl ?? this.fetchImpl),
     };
+  }
+
+  private handleRelayPingRtt(
+    session: BrowserHubRelaySession,
+    rawRttMs: number,
+    expectedGen: number,
+  ): void {
+    if (
+      expectedGen !== this.connectGeneration ||
+      this.activeRelaySession !== session ||
+      this.connectionState.status !== 'connected'
+    ) {
+      return;
+    }
+    const clamped = Math.max(0, Math.round(rawRttMs));
+    const smoothed =
+      this.smoothedRelayLatencyMs === null
+        ? clamped
+        : Math.max(0, Math.round(this.smoothedRelayLatencyMs * 0.7 + clamped * 0.3));
+    this.smoothedRelayLatencyMs = smoothed;
+    this.emitConnectionState({
+      ...this.connectionState,
+      latencyMs: smoothed,
+      lastPingUnixMs: Date.now(),
+    });
   }
 
   private handleRelaySessionClosed(session: BrowserHubRelaySession, err?: Error): void {
     if (this.activeRelaySession !== session) {
       return;
     }
+    this.activeRelaySession = null;
+    this.activeFetchImpl = null;
+
+    const cfg = this.lastConnectConfig;
+    if (
+      this.maxRelayReconnectAttempts > 0 &&
+      !this.hubZkRelayConnector &&
+      cfg?.mode === 'remote' &&
+      cfg.remote.transport === 'hub_zk_relay' &&
+      cfg.remote.nodeId?.trim()
+    ) {
+      if (this.relayReconnectPromise) {
+        return;
+      }
+      // BUG 0184 (P0-2)：必须在同步栈内（任何 await 之前）立即挂载 relayReconnectPromise，
+      // 确保同一微任务轮次被唤醒的 WatchSession / 并发 Unary RPC 零空窗挂起等待新隧道就绪！
+      let resolveGate!: () => void;
+      let rejectGate!: (reason: Error) => void;
+      let activeBackoffTimer: ReturnType<typeof setTimeout> | null = null;
+      let wakeBackoffSleep: (() => void) | null = null;
+      let settled = false;
+      const gate = new Promise<void>((resolve, reject) => {
+        resolveGate = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        rejectGate = (reason: Error) => {
+          if (settled) return;
+          settled = true;
+          reject(reason);
+        };
+      });
+      void gate.catch(() => undefined);
+      this.relayReconnectPromise = gate;
+      this.cancelRelayReconnect = () => {
+        if (activeBackoffTimer !== null) {
+          clearTimeout(activeBackoffTimer);
+          activeBackoffTimer = null;
+        }
+        wakeBackoffSleep?.();
+        wakeBackoffSleep = null;
+        rejectGate(new Error('连接已取消'));
+      };
+
+      const sleepBackoff = (ms: number): Promise<void> =>
+        new Promise<void>((resolve) => {
+          wakeBackoffSleep = resolve;
+          activeBackoffTimer = setTimeout(() => {
+            activeBackoffTimer = null;
+            wakeBackoffSleep = null;
+            resolve();
+          }, ms);
+        });
+
+      const gen = this.connectGeneration;
+      const daemonId = cfg.remote.nodeId.trim();
+      const hubUrl = cfg.remote.hubUrl?.trim() || undefined;
+      void this.startRelayAutoReconnect({
+        gen,
+        daemonId,
+        hubUrl,
+        initialErr: err,
+        resolveGate,
+        rejectGate,
+        sleepBackoff,
+      });
+      return;
+    }
+
+    this.failRelayConnectionTerminally(err);
+  }
+
+  private async startRelayAutoReconnect(params: {
+    readonly gen: number;
+    readonly daemonId: string;
+    readonly hubUrl: string | undefined;
+    readonly initialErr?: Error;
+    readonly resolveGate: () => void;
+    readonly rejectGate: (reason: Error) => void;
+    readonly sleepBackoff: (ms: number) => Promise<void>;
+  }): Promise<void> {
+    const { gen, daemonId, hubUrl, initialErr, resolveGate, rejectGate, sleepBackoff } = params;
+
+    // 若浏览器当前未持有该 Hub 的已登录会话（例如外部注入一次性票据测试），立即解除重连门控并进入终态报错。
+    const hasPairedSession = await this.hasPairedHubSession(hubUrl);
+    if (gen !== this.connectGeneration) {
+      rejectGate(new Error('连接已取消'));
+      return;
+    }
+    if (!hasPairedSession) {
+      this.cancelRelayReconnect = null;
+      this.relayReconnectPromise = null;
+      rejectGate(initialErr ?? new Error('中继加密隧道已断开'));
+      this.failRelayConnectionTerminally(initialErr);
+      return;
+    }
+
+    let lastErr: Error | undefined = initialErr;
+    for (let attempt = 1; attempt <= this.maxRelayReconnectAttempts; attempt++) {
+      if (gen !== this.connectGeneration) {
+        rejectGate(new Error('连接已取消'));
+        return;
+      }
+
+      this.emitConnectionState({
+        ...this.connectionState,
+        reconnecting: true,
+        reconnectAttempt: attempt,
+      });
+
+      const baseDelay = Math.min(
+        8_000,
+        this.relayReconnectInitialBackoffMs * 2 ** (attempt - 1),
+      );
+      const jitter = 0.85 + Math.random() * 0.3;
+      await sleepBackoff(Math.max(10, Math.round(baseDelay * jitter)));
+
+      if (gen !== this.connectGeneration) {
+        rejectGate(new Error('连接已取消'));
+        return;
+      }
+
+      try {
+        const redialed = await redialWebHubRelaySession({
+          daemonId,
+          hubUrl,
+          clientId: this.memoryPreferences.clientId,
+          deps: {
+            tofuStore: this.hubClient.getTofuStore(),
+            openRelaySession: (targetDaemonId, targetHubUrl) =>
+              this.hubClient.openRelaySession(targetDaemonId, targetHubUrl),
+            webSocketFactory: this.webSocketFactory,
+            createBinaryTransport: this.createRelayBinaryTransport,
+            yamuxOptions: this.yamuxOptions,
+            onRelayPingRtt: (s, rttMs) => this.handleRelayPingRtt(s, rttMs, gen),
+            onRelaySessionClosed: (s, closeErr) => this.handleRelaySessionClosed(s, closeErr),
+          },
+        });
+
+        if (gen !== this.connectGeneration) {
+          await redialed.relaySession.close().catch(() => undefined);
+          rejectGate(new Error('连接已取消'));
+          return;
+        }
+
+        this.connectBaseUrl = 'http://verdor-relay.internal';
+        this.bearerToken = null;
+        this.connectTransport = redialed.connectTransport;
+        this.activeFetchImpl = redialed.relaySession.fetch;
+        this.activeRelaySession = redialed.relaySession;
+        this.hubClient.setActiveTunnelHubUrl(redialed.normalizedHubUrl);
+        this.cancelRelayReconnect = null;
+        this.relayReconnectPromise = null;
+
+        this.emitConnectionState({
+          ...this.connectionState,
+          status: 'connected',
+          handshake: redialed.handshake,
+          reconnecting: false,
+          reconnectAttempt: 0,
+          error: null,
+        });
+
+        resolveGate();
+
+        if (this.streamHub.hasNoticeListeners()) {
+          this.streamHub.startWatchNotices(this.getEndpointConfig(), 0);
+        }
+        if (this.streamHub.hasCallbackListeners()) {
+          this.streamHub.startSubscribeCallbacks(this.getEndpointConfig());
+        }
+        return;
+      } catch (err) {
+        lastErr = err instanceof Error ? err : new Error(String(err));
+        if (isTerminalWebRelayReconnectError(err)) {
+          break;
+        }
+      }
+    }
+
+    if (gen !== this.connectGeneration) {
+      rejectGate(new Error('连接已取消'));
+      return;
+    }
+
+    const terminalErr = lastErr ?? initialErr ?? new Error('中继自动重连失败');
+    this.cancelRelayReconnect = null;
+    this.relayReconnectPromise = null;
+    rejectGate(terminalErr);
+    this.failRelayConnectionTerminally(terminalErr);
+  }
+
+  private async hasPairedHubSession(hubUrl?: string): Promise<boolean> {
+    try {
+      const list = await this.hubClient.listSessions();
+      if (list.length === 0) {
+        return false;
+      }
+      if (!hubUrl) {
+        return list.some((item) => item.paired);
+      }
+      const cleanTarget = hubUrl.replace(/\/+$/, '').toLowerCase();
+      return list.some(
+        (item) => item.paired && item.hubUrl.replace(/\/+$/, '').toLowerCase() === cleanTarget,
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private failRelayConnectionTerminally(err?: Error): void {
     this.clearActiveEndpointState();
     this.streamHub.abortAllStreamsAndFlush();
 
@@ -1982,6 +2289,10 @@ export class WebConnectAdapter implements VerdorClient {
       harnesses: [],
       error: message,
       connectedAtUnixMs: null,
+      latencyMs: null,
+      reconnecting: false,
+      reconnectAttempt: 0,
+      lastPingUnixMs: null,
     });
   }
 
@@ -2013,4 +2324,62 @@ export class WebConnectAdapter implements VerdorClient {
  */
 export function createWebAdapter(options?: WebAdapterOptions): WebConnectAdapter {
   return new WebConnectAdapter(options);
+}
+
+// ==============================
+// 私有重连分类与取消信号等待辅助
+// ==============================
+
+function isTerminalWebRelayReconnectError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    return false;
+  }
+  if (err instanceof PubKeyMismatchError) {
+    return true;
+  }
+  const name = 'name' in err && typeof err.name === 'string' ? err.name : '';
+  if (name === 'PubKeyMismatchError') {
+    return true;
+  }
+  const code = 'code' in err && typeof err.code === 'string' ? err.code.toLowerCase() : '';
+  return (
+    code === 'pubkey_mismatch' ||
+    code === 'tofu_storage_error' ||
+    code === 'insecure_hub_url' ||
+    code === 'invalid_pubkey_length' ||
+    code === 'invalid_fingerprint' ||
+    code === 'unauthenticated' ||
+    code === 'permission_denied' ||
+    code === 'invalid_argument'
+  );
+}
+
+function waitForPromiseOrAbortSignal(
+  promise: Promise<void>,
+  signal?: AbortSignal | null,
+): Promise<void> {
+  if (!signal) {
+    return promise;
+  }
+  if (signal.aborted) {
+    return Promise.reject(
+      signal.reason instanceof Error ? signal.reason : new Error('请求已中止'),
+    );
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason instanceof Error ? signal.reason : new Error('请求已中止'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
 }

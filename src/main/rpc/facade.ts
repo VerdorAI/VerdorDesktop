@@ -261,7 +261,7 @@ import type {
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
 } from '../../shared/types';
-import type { TransportTarget } from '../transport/types';
+import type { TransportLifecycleHandlers, TransportTarget } from '../transport/types';
 import {
   DEFAULT_NODE_ID,
   GrpcClientPool,
@@ -604,6 +604,20 @@ export class VerdorRpcFacade extends EventEmitter {
   public isLocalUdsTransport(nodeId = DEFAULT_NODE_ID): boolean {
     const conn = this.pool.get(nodeId);
     return Boolean(conn && conn.dialed.targetKind === 'uds');
+  }
+
+  /**
+   * 绑定当前活跃节点底层传输（如 VerdorHub E2EE 隧道）的延迟遥测、热重连与终态断开回调（BUG 0184）。
+   */
+  public bindActiveTransportLifecycle(
+    handlers: TransportLifecycleHandlers,
+    nodeId = DEFAULT_NODE_ID,
+  ): () => void {
+    const conn = this.pool.get(nodeId);
+    if (!conn?.dialed.bindLifecycle) {
+      return () => undefined;
+    }
+    return conn.dialed.bindLifecycle(handlers);
   }
 
   /** 注入主进程电脑控制协调器，用于响应本机专用 `ComputerService` 控制流。 */

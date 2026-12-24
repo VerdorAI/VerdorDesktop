@@ -72,6 +72,8 @@
     },
     "nodeSwitcher": {
       "connecting": "连接中…",
+      "reconnecting": "正在重新连接…",
+      "latencyMs": "{{ms}} ms",
       "disconnected": "连接断开",
       "connected": "已连接",
       "localDefault": "本机",
@@ -598,6 +600,8 @@
       "localDefault": "本机",
       "remoteDevice": "远端设备",
       "localService": "本机服务",
+      "reconnectingStatus": "正在重新连接…",
+      "latencyMs": "{{ms}} ms",
       "enterWorkbench": "进入工作台",
       "webRuntimeNotice": "网页端暂不支持直接启动本机服务，请连接远端设备或使用桌面端应用。"
     },
@@ -744,6 +748,8 @@
       "online": "在线",
       "offline": "离线",
       "currentWorkbench": "当前工作台",
+      "reconnectingBadge": "重新连接中",
+      "latencyMs": "{{ms}} ms",
       "fingerprint": "指纹",
       "fingerprintTrusted": "已确认指纹",
       "fingerprintMismatch": "指纹已变更",

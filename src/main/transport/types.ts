@@ -86,6 +86,26 @@ export interface TlsPinningResult {
 }
 
 /**
+ * `[Main]` 活跃传输通道（如 VerdorHub E2EE 中继隧道）的运行期遥测、无感热重连与终态断连回调集合（BUG 0184）。
+ */
+export interface TransportLifecycleHandlers {
+  /** 收到新的协议层 Ping RTT 采样时触发（`latencyMs` 为 EWMA 平滑后的毫秒整数）。 */
+  readonly onLatencySample?: (info: {
+    readonly latencyMs: number;
+    readonly rawRttMs: number;
+    readonly sampledAtUnixMs: number;
+  }) => void;
+  /** 底层隧道进入后台无感换票重连或重连恢复成功时触发。 */
+  readonly onReconnectStateChange?: (info: {
+    readonly reconnecting: boolean;
+    readonly attempt: number;
+    readonly lastError?: string;
+  }) => void;
+  /** 底层隧道发生不可恢复的终态断开（如 TOFU 公钥不匹配、凭证失效或重试耗尽）时触发。 */
+  readonly onTerminalDisconnect?: (error?: Error) => void;
+}
+
+/**
  * `[Main]` 传输拨号完成后返回给 gRPC 客户端池的统一通道描述符。
  */
 export interface DialedTransport {
@@ -106,6 +126,12 @@ export interface DialedTransport {
 
   /** 用于界面展示的传输通道人类可读标签。 */
   transportLabel: string;
+
+  /**
+   * 可选：将上层 `ConnectionManager` 状态机绑定至当前已晋升传输通道的遥测与生命周期事件；
+   * 绑定时若已有首包 RTT 采样会立即同步回放一次，返回幂等解绑函数。
+   */
+  bindLifecycle?: (handlers: TransportLifecycleHandlers) => () => void;
 
   /**
    * 可选的传输层资源回收回调（例如停止受管 SSH 隧道进程并删除临时套接字目录）。

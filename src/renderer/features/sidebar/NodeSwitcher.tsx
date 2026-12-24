@@ -49,12 +49,16 @@ export interface NodeSwitcherProps {
 // 私有状态映射与文案辅助函数
 // ==============================
 
-// 将连接存储层的连接状态与临时边车标志映射为通用状态点类型
+// 将连接存储层的连接状态与临时边车/无感重连标志映射为通用状态点类型
 function mapConnectionStatusToIndicator(
   status: 'disconnected' | 'connecting' | 'connected' | 'error',
   ephemeral?: boolean,
+  reconnecting?: boolean,
 ): StatusKind {
-  if (status === 'connected') return ephemeral ? 'warning' : 'connected';
+  if (status === 'connected') {
+    if (reconnecting) return 'connecting';
+    return ephemeral ? 'warning' : 'connected';
+  }
   if (status === 'connecting') return 'connecting';
   if (status === 'error') return 'error';
   return 'idle';
@@ -63,10 +67,12 @@ function mapConnectionStatusToIndicator(
 // 根据连接状态与节点数量生成底栏简洁副文案（单本机正常连接时不显示冗余副文案）
 function resolveNodeSubtitle(
   status: string,
+  reconnecting: boolean | undefined,
   showConnectedLabel: boolean,
-  t: (key: string) => string,
+  t: (key: string, options?: Record<string, unknown>) => string,
 ): string {
   if (status === 'connecting') return t('sidebar.nodeSwitcher.connecting');
+  if (status === 'connected' && reconnecting) return t('sidebar.nodeSwitcher.reconnecting');
   if (status === 'error' || status === 'disconnected') return t('sidebar.nodeSwitcher.disconnected');
   if (status === 'connected') {
     return showConnectedLabel ? t('sidebar.nodeSwitcher.connected') : '';
@@ -253,11 +259,25 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
     visibleProfiles.length > 0 ||
     onlineHubNodes.length > 0;
 
-  const subtitle = resolveNodeSubtitle(connection.status, showConnectedSubtitle, t);
+  const subtitle = resolveNodeSubtitle(
+    connection.status,
+    connection.reconnecting,
+    showConnectedSubtitle,
+    t,
+  );
+
+  const remoteLatencyText =
+    connection.status === 'connected' &&
+    connection.mode === 'remote' &&
+    !connection.reconnecting &&
+    typeof connection.latencyMs === 'number'
+      ? t('sidebar.nodeSwitcher.latencyMs', { ms: connection.latencyMs })
+      : null;
 
   const indicatorStatus = mapConnectionStatusToIndicator(
     connection.status,
     connection.handshake?.ephemeral,
+    connection.reconnecting,
   );
 
   const handleOpenChange = React.useCallback(
@@ -495,7 +515,13 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
             <button
               type="button"
               data-slot="node-switcher-trigger"
-              title={subtitle ? `${displayName} · ${subtitle}` : displayName}
+              title={
+                subtitle
+                  ? remoteLatencyText
+                    ? `${displayName} · ${subtitle} · ${remoteLatencyText}`
+                    : `${displayName} · ${subtitle}`
+                  : displayName
+              }
               aria-label={t('sidebar.nodeSwitcher.currentDeviceAria', { name: displayName })}
               className={cn(
                 'flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left tx-fast cursor-pointer hover:bg-sidebar-accent',
@@ -509,9 +535,18 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
             <div className="truncate text-[12.5px] font-medium leading-tight text-foreground">
               {displayName}
             </div>
-            {subtitle ? (
-              <div className="mt-0.5 truncate text-[10.5px] leading-tight text-muted-foreground">
-                {subtitle}
+            {subtitle || remoteLatencyText ? (
+              <div className="mt-0.5 flex items-center gap-1 truncate text-[10.5px] leading-tight text-muted-foreground">
+                {subtitle ? <span className="truncate">{subtitle}</span> : null}
+                {subtitle && remoteLatencyText ? <span aria-hidden="true">·</span> : null}
+                {remoteLatencyText ? (
+                  <span
+                    data-slot="node-switcher-latency"
+                    className="shrink-0 font-mono tabular-nums text-muted-foreground"
+                  >
+                    {remoteLatencyText}
+                  </span>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -665,10 +700,16 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
                     const isCurrent =
                       connection.status === 'connected' && activeNodeId === hubNode.daemonId;
                     const isSwitching = switchingHubKey === nodeKey;
-                    const subLabel =
+                    const baseSubLabel =
                       hasMultipleHubs && hubNode.hubUrl
                         ? `${formatHubHost(hubNode.hubUrl)} · ${hubNode.pubKeyFingerprint || t('sidebar.nodeSwitcher.relayOnline')}`
                         : hubNode.pubKeyFingerprint || t('sidebar.nodeSwitcher.relayOnline');
+                    const subLabel =
+                      isCurrent && connection.reconnecting
+                        ? `${baseSubLabel} · ${t('sidebar.nodeSwitcher.reconnecting')}`
+                        : isCurrent && remoteLatencyText
+                          ? `${baseSubLabel} · ${remoteLatencyText}`
+                          : baseSubLabel;
                     return (
                       <button
                         key={nodeKey}
@@ -679,7 +720,13 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
                         className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent disabled:opacity-60"
                       >
                         <span className="flex min-w-0 items-center gap-2">
-                          <StatusIndicator status="connected" size="sm" className="shrink-0" />
+                          <StatusIndicator
+                            status={
+                              isCurrent && connection.reconnecting ? 'connecting' : 'connected'
+                            }
+                            size="sm"
+                            className="shrink-0"
+                          />
                           <span className="min-w-0">
                             <span className="block truncate font-medium text-foreground">
                               {hubNode.hostname || hubNode.daemonId}

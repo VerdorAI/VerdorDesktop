@@ -198,6 +198,20 @@ export class WebHubClient implements HubApi {
     return this.sessionGeneration;
   }
 
+  /** 同步当前活跃中继隧道归属的 Hub 地址（供直调 `adapter.connect` / `disconnect` 时对齐多 Hub 精准解绑）。 */
+  public setActiveTunnelHubUrl(hubUrl: string | null): void {
+    const trimmed = hubUrl?.trim() ?? '';
+    if (!trimmed) {
+      this.activeTunnelHubUrl = '';
+      return;
+    }
+    try {
+      this.activeTunnelHubUrl = normalizeHubUrl(trimmed);
+    } catch {
+      this.activeTunnelHubUrl = trimmed;
+    }
+  }
+
   /** 释放页面卸载监听器并清空内存中的敏感访问令牌（幂等）。 */
   public dispose(): void {
     if (this.disposed) {

@@ -25,7 +25,9 @@ import {
   formatPubKeyFingerprint,
   NoiseNKInitiator,
   normalizeHubUrl,
+  PubKeyMismatchError,
   verifyTofuPubKey,
+  YAMUX_DEFAULT_KEEPALIVE_INTERVAL_MS,
   YamuxClient,
   YamuxGoAwayCode,
   type BinaryTransport,
@@ -41,7 +43,11 @@ import {
   MAX_SOCKET_PATH_BYTES,
 } from '../daemon/paths';
 import type { HubRpcService } from '../rpc/services/hub.service';
-import { createBaseChannelOptions, type DialedTransport } from './types';
+import {
+  createBaseChannelOptions,
+  type DialedTransport,
+  type TransportLifecycleHandlers,
+} from './types';
 
 // ==============================
 // 导出常量、传输依赖与隧道句柄契约
@@ -58,6 +64,7 @@ export const DEFAULT_HUB_RELAY_WS_PATH = '/bridge/v1/relay/client';
  */
 export interface WebSocketLike {
   readonly readyState: number;
+  readonly bufferedAmount?: number;
   binaryType: string;
   send(data: Uint8Array | ArrayBuffer): void;
   close(code?: number, reason?: string): void;
@@ -86,7 +93,23 @@ export interface HubE2eeDialDeps {
   readonly socketBaseDir?: string;
   /** 连接与握手超时毫秒数，默认 {@link DEFAULT_HUB_RELAY_CONNECT_TIMEOUT_MS}。 */
   readonly connectTimeoutMs?: number;
-  /** 当底层 Yamux 隧道意外断开时触发的可选回调。 */
+  /** 自动换票热重连最大尝试次数（默认 `5`；设为 `0` 时禁用后台自动重连）。 */
+  readonly maxReconnectAttempts?: number;
+  /** 自动换票热重连初始退避毫秒数（默认 `600`ms，指数退避上限 `8_000`ms）。 */
+  readonly reconnectInitialBackoffMs?: number;
+  /** 每次收到 Yamux Ping RTT 采样时触发的可选回调（含 EWMA 平滑后的毫秒值）。 */
+  readonly onLatencySample?: (info: {
+    readonly latencyMs: number;
+    readonly rawRttMs: number;
+    readonly sampledAtUnixMs: number;
+  }) => void;
+  /** 当隧道进入后台无感换票重连或恢复成功时触发的可选回调。 */
+  readonly onReconnectStateChange?: (info: {
+    readonly reconnecting: boolean;
+    readonly attempt: number;
+    readonly lastError?: string;
+  }) => void;
+  /** 当底层 Yamux 隧道发生终态断开（不自动重连或重试耗尽）时触发的可选回调。 */
   readonly onTunnelClosed?: (error?: Error) => void;
 }
 
@@ -126,6 +149,7 @@ export class WebSocketBinaryTransport implements BinaryTransport {
   private closed = false;
   private fatalError: Error | null = null;
   private decodeChain: Promise<void> = Promise.resolve();
+  private sendChain: Promise<void> = Promise.resolve();
 
   private constructor(ws: WebSocketLike) {
     this.ws = ws;
@@ -213,15 +237,52 @@ export class WebSocketBinaryTransport implements BinaryTransport {
     return new WebSocketBinaryTransport(ws);
   }
 
-  /** 发送单条 WebSocket Binary 帧。 */
-  public async sendFrame(frame: Uint8Array): Promise<void> {
-    if (this.fatalError) {
-      throw this.fatalError;
+  /** 发送单条 WebSocket Binary 帧（内部串行化保序，并对 `bufferedAmount > 512 KiB` 施加水位背压，防止发送队列膨胀或并发乱序，BUG 0184）。 */
+  public sendFrame(frame: Uint8Array): Promise<void> {
+    const snapshot = new Uint8Array(frame);
+    const task = this.sendChain.then(async () => {
+      if (this.fatalError) {
+        throw this.fatalError;
+      }
+      if (this.closed || this.ws.readyState !== WS_READY_STATE_OPEN) {
+        throw new Error('VerdorHub 中继 WebSocket 已关闭，无法发送密文帧');
+      }
+      if (
+        typeof this.ws.bufferedAmount === 'number' &&
+        this.ws.bufferedAmount > WS_SEND_HIGH_WATER_BYTES
+      ) {
+        await this.waitForSendBufferDrain();
+        if (this.fatalError) {
+          throw this.fatalError;
+        }
+        if (this.closed || this.ws.readyState !== WS_READY_STATE_OPEN) {
+          throw new Error('VerdorHub 中继 WebSocket 已关闭，无法发送密文帧');
+        }
+      }
+      this.ws.send(snapshot);
+    });
+    this.sendChain = task.catch(() => undefined);
+    return task;
+  }
+
+  private async waitForSendBufferDrain(): Promise<void> {
+    const deadline = Date.now() + WS_SEND_DRAIN_MAX_WAIT_MS;
+    while (
+      !this.closed &&
+      !this.fatalError &&
+      this.ws.readyState === WS_READY_STATE_OPEN &&
+      typeof this.ws.bufferedAmount === 'number' &&
+      this.ws.bufferedAmount > WS_SEND_LOW_WATER_BYTES
+    ) {
+      if (Date.now() >= deadline) {
+        const stallErr = new Error(
+          `VerdorHub 中继 WebSocket 发送缓冲排空超时（>${WS_SEND_DRAIN_MAX_WAIT_MS}ms），底层连接已失联`,
+        );
+        this.failTransport(stallErr);
+        throw stallErr;
+      }
+      await sleepMs(WS_SEND_DRAIN_POLL_MS);
     }
-    if (this.closed || this.ws.readyState !== WS_READY_STATE_OPEN) {
-      throw new Error('VerdorHub 中继 WebSocket 已关闭，无法发送密文帧');
-    }
-    this.ws.send(frame);
   }
 
   /** 按严格到达顺序读取下一条 WebSocket Binary 帧；对端关闭时返回 `null`。 */
@@ -332,7 +393,13 @@ export class WebSocketBinaryTransport implements BinaryTransport {
 // ==============================
 
 /**
- * `[Main]` 管理单条已握手的 `Noise NK + Yamux` 加密隧道及其本机 `0600` UDS / Named Pipe 桥接监听。
+ * `[Main]` 管理已握手的 `Noise NK + Yamux` 加密隧道及其持久化本机 `0600` UDS / Named Pipe 桥接监听。
+ *
+ * @remarks
+ * 修复 BUG 0184：当配置了 `redialNoiseSession`（由 `hubService.openRelaySession` 驱动）时，底层 WSS / Yamux
+ * 瞬时闪断不会立即销毁本机 `.sock` 监听，而是自动在后台申请新一次性票据、重新校验 TOFU 静态公钥并热切换
+ * `(NoiseNKSession, YamuxClient)`，让 `@grpc/grpc-js` 与 `RpcStreamHub` 无缝自愈；若遇 TOFU 指纹不匹配、
+ * 账号凭证失效或指数退避重试耗尽，则立即执行终态清理并上报 `onTerminalDisconnect`，彻底杜绝“假在线（Zombie Connected）”。
  */
 export class HubE2eeTunnel implements HubE2eeTransportHandle {
   public readonly nodeId: string;
@@ -341,9 +408,26 @@ export class HubE2eeTunnel implements HubE2eeTransportHandle {
   public readonly localBridgeSocketPath: string;
 
   private readonly server: net.Server;
-  private readonly yamux: YamuxClient;
-  private readonly noiseSession: NoiseNKSession;
+  private yamux: YamuxClient;
+  private noiseSession: NoiseNKSession;
+  private readonly yamuxOptions?: YamuxClientOptions;
+  private readonly redialNoiseSession?: () => Promise<NoiseNKSession>;
+  private readonly maxReconnectAttempts: number;
+  private readonly reconnectInitialBackoffMs: number;
+  private readonly onTunnelClosed?: (error?: Error) => void;
+  private readonly onLatencySample?: HubE2eeDialDeps['onLatencySample'];
+  private readonly onReconnectStateChange?: HubE2eeDialDeps['onReconnectStateChange'];
+
   private readonly activeSockets = new Set<net.Socket>();
+  private readonly pendingReconnectSockets: net.Socket[] = [];
+  private readonly lifecycleListeners = new Set<TransportLifecycleHandlers>();
+  private latestLatencySample: {
+    readonly latencyMs: number;
+    readonly rawRttMs: number;
+    readonly sampledAtUnixMs: number;
+  } | null = null;
+  private smoothedLatencyMs: number | null = null;
+  private reconnecting = false;
   private closed = false;
 
   private constructor(params: {
@@ -354,6 +438,13 @@ export class HubE2eeTunnel implements HubE2eeTransportHandle {
     server: net.Server;
     yamux: YamuxClient;
     noiseSession: NoiseNKSession;
+    yamuxOptions?: YamuxClientOptions;
+    redialNoiseSession?: () => Promise<NoiseNKSession>;
+    maxReconnectAttempts?: number;
+    reconnectInitialBackoffMs?: number;
+    onTunnelClosed?: (error?: Error) => void;
+    onLatencySample?: HubE2eeDialDeps['onLatencySample'];
+    onReconnectStateChange?: HubE2eeDialDeps['onReconnectStateChange'];
   }) {
     this.nodeId = params.nodeId;
     this.hubUrl = params.hubUrl;
@@ -362,6 +453,13 @@ export class HubE2eeTunnel implements HubE2eeTransportHandle {
     this.server = params.server;
     this.yamux = params.yamux;
     this.noiseSession = params.noiseSession;
+    this.yamuxOptions = params.yamuxOptions;
+    this.redialNoiseSession = params.redialNoiseSession;
+    this.maxReconnectAttempts = Math.max(0, params.maxReconnectAttempts ?? 0);
+    this.reconnectInitialBackoffMs = Math.max(10, params.reconnectInitialBackoffMs ?? 600);
+    this.onTunnelClosed = params.onTunnelClosed;
+    this.onLatencySample = params.onLatencySample;
+    this.onReconnectStateChange = params.onReconnectStateChange;
   }
 
   /**
@@ -374,21 +472,38 @@ export class HubE2eeTunnel implements HubE2eeTransportHandle {
     noiseSession: NoiseNKSession;
     yamuxOptions?: YamuxClientOptions;
     socketBaseDir?: string;
+    redialNoiseSession?: () => Promise<NoiseNKSession>;
+    maxReconnectAttempts?: number;
+    reconnectInitialBackoffMs?: number;
     onTunnelClosed?: (error?: Error) => void;
+    onLatencySample?: HubE2eeDialDeps['onLatencySample'];
+    onReconnectStateChange?: HubE2eeDialDeps['onReconnectStateChange'];
   }): Promise<HubE2eeTunnel> {
     const localBridgeSocketPath = allocateBridgeSocketPath(params.socketBaseDir);
     let tunnelRef: HubE2eeTunnel | null = null;
+    let earlyYamuxClose: { fired: boolean; err?: Error } | null = null;
 
-    const yamux = new YamuxClient(params.noiseSession, {
-      ...params.yamuxOptions,
-      onClose: (err) => {
-        params.yamuxOptions?.onClose?.(err);
-        params.onTunnelClosed?.(err);
-        if (tunnelRef) {
-          void tunnelRef.close();
-        }
-      },
-    });
+    const buildYamuxForSession = (session: NoiseNKSession): YamuxClient => {
+      let instance!: YamuxClient;
+      instance = new YamuxClient(session, {
+        ...params.yamuxOptions,
+        onPingRtt: (rttMs) => {
+          params.yamuxOptions?.onPingRtt?.(rttMs);
+          tunnelRef?.recordPingRtt(rttMs);
+        },
+        onClose: (err) => {
+          params.yamuxOptions?.onClose?.(err);
+          if (tunnelRef) {
+            tunnelRef.handleYamuxClosed(instance, err);
+          } else {
+            earlyYamuxClose = { fired: true, err };
+          }
+        },
+      });
+      return instance;
+    };
+
+    const yamux = buildYamuxForSession(params.noiseSession);
 
     const server = net.createServer((socket) => {
       if (!tunnelRef || tunnelRef.closed) {
@@ -426,7 +541,22 @@ export class HubE2eeTunnel implements HubE2eeTransportHandle {
         server,
         yamux,
         noiseSession: params.noiseSession,
+        yamuxOptions: params.yamuxOptions,
+        redialNoiseSession: params.redialNoiseSession,
+        maxReconnectAttempts: params.maxReconnectAttempts,
+        reconnectInitialBackoffMs: params.reconnectInitialBackoffMs,
+        onTunnelClosed: params.onTunnelClosed,
+        onLatencySample: params.onLatencySample,
+        onReconnectStateChange: params.onReconnectStateChange,
       });
+
+      if (earlyYamuxClose) {
+        const captured: { fired: boolean; err?: Error } = earlyYamuxClose;
+        tunnelRef.handleYamuxClosed(yamux, captured.err);
+      } else {
+        tunnelRef.triggerInitialPingProbe(yamux);
+      }
+
       return tunnelRef;
     } catch (err) {
       try {
@@ -441,6 +571,26 @@ export class HubE2eeTunnel implements HubE2eeTransportHandle {
   }
 
   /**
+   * 绑定上层连接管理器的生命周期与延迟采样监听器（若已有最新延迟样本会立即同步回放）。
+   */
+  public bindLifecycle(handlers: TransportLifecycleHandlers): () => void {
+    if (this.closed) {
+      return () => undefined;
+    }
+    this.lifecycleListeners.add(handlers);
+    if (this.latestLatencySample && handlers.onLatencySample) {
+      try {
+        handlers.onLatencySample(this.latestLatencySample);
+      } catch {
+        // 忽略回放异常
+      }
+    }
+    return () => {
+      this.lifecycleListeners.delete(handlers);
+    };
+  }
+
+  /**
    * 幂等关闭隧道：断开所有本地桥接 socket、关闭本地监听、发送 Yamux `GoAway`、
    * 销毁 Noise 会话密钥并 `unlink` 本地 `.sock` 文件。
    */
@@ -449,7 +599,16 @@ export class HubE2eeTunnel implements HubE2eeTransportHandle {
       return;
     }
     this.closed = true;
+    this.reconnecting = false;
+    this.lifecycleListeners.clear();
 
+    for (const sock of this.pendingReconnectSockets.splice(0, this.pendingReconnectSockets.length)) {
+      try {
+        sock.destroy();
+      } catch {
+        // 忽略
+      }
+    }
     for (const sock of this.activeSockets) {
       try {
         sock.destroy();
@@ -481,15 +640,219 @@ export class HubE2eeTunnel implements HubE2eeTransportHandle {
     unlinkSocketIfPosix(this.localBridgeSocketPath);
   }
 
+  private triggerInitialPingProbe(targetYamux: YamuxClient): void {
+    const keepAliveMs =
+      this.yamuxOptions?.keepAliveIntervalMs ?? YAMUX_DEFAULT_KEEPALIVE_INTERVAL_MS;
+    if (keepAliveMs <= 0 || this.closed || targetYamux.closed) {
+      return;
+    }
+    void targetYamux.ping().catch(() => undefined);
+  }
+
+  private recordPingRtt(rawRttMs: number): void {
+    if (this.closed) {
+      return;
+    }
+    const clamped = Math.max(0, Math.round(rawRttMs));
+    const smoothed =
+      this.smoothedLatencyMs === null
+        ? clamped
+        : Math.max(0, Math.round(this.smoothedLatencyMs * 0.7 + clamped * 0.3));
+    this.smoothedLatencyMs = smoothed;
+    const sample = {
+      latencyMs: smoothed,
+      rawRttMs: clamped,
+      sampledAtUnixMs: Date.now(),
+    };
+    this.latestLatencySample = sample;
+    try {
+      this.onLatencySample?.(sample);
+    } catch {
+      // 忽略
+    }
+    for (const listener of this.lifecycleListeners) {
+      try {
+        listener.onLatencySample?.(sample);
+      } catch {
+        // 忽略
+      }
+    }
+  }
+
+  private emitReconnectState(info: {
+    readonly reconnecting: boolean;
+    readonly attempt: number;
+    readonly lastError?: string;
+  }): void {
+    try {
+      this.onReconnectStateChange?.(info);
+    } catch {
+      // 忽略
+    }
+    for (const listener of this.lifecycleListeners) {
+      try {
+        listener.onReconnectStateChange?.(info);
+      } catch {
+        // 忽略
+      }
+    }
+  }
+
+  private emitTerminalDisconnect(err?: Error): void {
+    try {
+      this.onTunnelClosed?.(err);
+    } catch {
+      // 忽略
+    }
+    for (const listener of Array.from(this.lifecycleListeners)) {
+      try {
+        listener.onTerminalDisconnect?.(err);
+      } catch {
+        // 忽略
+      }
+    }
+  }
+
+  private handleYamuxClosed(closedYamux: YamuxClient, err?: Error): void {
+    if (this.closed || closedYamux !== this.yamux) {
+      return;
+    }
+
+    // 销毁绑定在已失效 Yamux 会话上的旧本地桥接 Socket，迫使 @grpc/grpc-js 在本机 .sock 上立即重连新流
+    for (const sock of this.activeSockets) {
+      if (!this.pendingReconnectSockets.includes(sock)) {
+        try {
+          sock.destroy();
+        } catch {
+          // 忽略
+        }
+      }
+    }
+
+    if (!this.redialNoiseSession || this.maxReconnectAttempts <= 0) {
+      this.emitTerminalDisconnect(err);
+      void this.close();
+      return;
+    }
+
+    if (this.reconnecting) {
+      return;
+    }
+    this.reconnecting = true;
+    void this.runAutoReconnectLoop(err);
+  }
+
+  private async runAutoReconnectLoop(initialErr?: Error): Promise<void> {
+    let lastError: Error | undefined = initialErr;
+    const oldNoise = this.noiseSession;
+    await Promise.resolve(oldNoise.close('yamux_dropped')).catch(() => undefined);
+
+    for (let attempt = 1; attempt <= this.maxReconnectAttempts; attempt++) {
+      if (this.closed) {
+        return;
+      }
+
+      this.emitReconnectState({
+        reconnecting: true,
+        attempt,
+        lastError: lastError?.message,
+      });
+
+      const baseDelay = Math.min(
+        MAX_RELAY_RECONNECT_BACKOFF_MS,
+        this.reconnectInitialBackoffMs * 2 ** (attempt - 1),
+      );
+      const jitterFactor = 0.85 + Math.random() * 0.3;
+      await sleepMs(Math.max(10, Math.round(baseDelay * jitterFactor)));
+
+      if (this.closed) {
+        return;
+      }
+
+      try {
+        const nextNoise = await this.redialNoiseSession!();
+        if (this.closed) {
+          await Promise.resolve(nextNoise.close('tunnel_closed_during_reconnect')).catch(
+            () => undefined,
+          );
+          return;
+        }
+
+        let nextYamux!: YamuxClient;
+        nextYamux = new YamuxClient(nextNoise, {
+          ...this.yamuxOptions,
+          onPingRtt: (rttMs) => {
+            this.yamuxOptions?.onPingRtt?.(rttMs);
+            this.recordPingRtt(rttMs);
+          },
+          onClose: (closeErr) => {
+            this.yamuxOptions?.onClose?.(closeErr);
+            this.handleYamuxClosed(nextYamux, closeErr);
+          },
+        });
+
+        this.noiseSession = nextNoise;
+        this.yamux = nextYamux;
+        this.reconnecting = false;
+
+        this.emitReconnectState({ reconnecting: false, attempt: 0 });
+        this.triggerInitialPingProbe(nextYamux);
+
+        const queued = this.pendingReconnectSockets.splice(0, this.pendingReconnectSockets.length);
+        for (const sock of queued) {
+          if (!sock.destroyed && !this.closed) {
+            this.openStreamForPausedSocket(sock);
+          }
+        }
+        return;
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+        if (isTerminalRelayReconnectError(err)) {
+          break;
+        }
+      }
+    }
+
+    if (this.closed) {
+      return;
+    }
+    this.reconnecting = false;
+    this.emitTerminalDisconnect(lastError);
+    await this.close();
+  }
+
   private handleLocalConnection(socket: net.Socket): void {
+    // 立即挂载错误兜底监听，避免暂存于 pendingReconnectSockets 或等待 openStream 期间客户端重置引发主进程未捕获异常
+    socket.on('error', () => {
+      if (!socket.destroyed) {
+        socket.destroy();
+      }
+    });
     // 在 yamux openStream 就绪前暂停读取，避免丢失 gRPC HTTP/2 Client Preface 首字节
     socket.pause();
     this.activeSockets.add(socket);
 
     socket.once('close', () => {
       this.activeSockets.delete(socket);
+      const idx = this.pendingReconnectSockets.indexOf(socket);
+      if (idx >= 0) {
+        this.pendingReconnectSockets.splice(idx, 1);
+      }
     });
 
+    if (this.reconnecting) {
+      if (this.pendingReconnectSockets.length >= MAX_PENDING_RECONNECT_SOCKETS) {
+        socket.destroy();
+        return;
+      }
+      this.pendingReconnectSockets.push(socket);
+      return;
+    }
+
+    this.openStreamForPausedSocket(socket);
+  }
+
+  private openStreamForPausedSocket(socket: net.Socket): void {
     void this.yamux
       .openStream()
       .then((stream) => {
@@ -580,7 +943,42 @@ export async function dialHubE2eeTransport(
     throw err;
   }
 
-  // 4. 启动 YamuxClient 与本机 0600 UDS / Named Pipe 桥接
+  // 4. 启动 YamuxClient 与持久化本机 0600 UDS / Named Pipe 桥接（当注入了 hubService 时自动启用后台换票热重连）
+  const maxReconnectAttempts =
+    deps.maxReconnectAttempts ?? (deps.hubService ? DEFAULT_HUB_RELAY_MAX_RECONNECT_ATTEMPTS : 0);
+  const redialNoiseSession =
+    deps.hubService && maxReconnectAttempts > 0
+      ? async (): Promise<NoiseNKSession> => {
+          const freshTicket = await deps.hubService!.openRelaySession(daemonId, normalizedHubUrl);
+          const freshHubUrl = normalizeHubUrl(freshTicket.hubUrl);
+          if (deps.tofuStore) {
+            await verifyTofuPubKey(
+              deps.tofuStore,
+              freshHubUrl,
+              daemonId,
+              freshTicket.daemonStaticPubKeyBytes,
+            );
+          }
+          const nextWsUrl = buildRelayClientWsUrl(
+            freshHubUrl,
+            freshTicket.relayWsPath || DEFAULT_HUB_RELAY_WS_PATH,
+            freshTicket.clientTicket,
+          );
+          const nextBinary = deps.createBinaryTransport
+            ? await deps.createBinaryTransport(nextWsUrl, timeoutMs)
+            : await WebSocketBinaryTransport.connect(nextWsUrl, timeoutMs, deps.webSocketFactory);
+          try {
+            return await NoiseNKInitiator.handshake(
+              nextBinary,
+              freshTicket.daemonStaticPubKeyBytes,
+            );
+          } catch (hsErr) {
+            await nextBinary.close('reconnect_handshake_failed');
+            throw hsErr;
+          }
+        }
+      : undefined;
+
   const tunnel = await HubE2eeTunnel.createFromNoiseSession({
     nodeId: daemonId,
     hubUrl: normalizedHubUrl,
@@ -588,7 +986,12 @@ export async function dialHubE2eeTransport(
     noiseSession,
     yamuxOptions: deps.yamuxOptions,
     socketBaseDir: deps.socketBaseDir,
+    redialNoiseSession,
+    maxReconnectAttempts,
+    reconnectInitialBackoffMs: deps.reconnectInitialBackoffMs,
     onTunnelClosed: deps.onTunnelClosed,
+    onLatencySample: deps.onLatencySample,
+    onReconnectStateChange: deps.onReconnectStateChange,
   });
 
   const isWinPipe = process.platform === 'win32';
@@ -601,9 +1004,13 @@ export async function dialHubE2eeTransport(
     targetKind: 'hub_zk_relay',
     dialTarget,
     credentials: grpc.credentials.createInsecure(),
-    channelOptions: createBaseChannelOptions(),
+    channelOptions: createBaseChannelOptions({
+      'grpc.keepalive_time_ms': HUB_RELAY_GRPC_KEEPALIVE_TIME_MS,
+      'grpc.keepalive_timeout_ms': HUB_RELAY_GRPC_KEEPALIVE_TIMEOUT_MS,
+    }),
     endpointAddress: `hub://${hubHost}/${daemonId}`,
     transportLabel: '中继加密连接',
+    bindLifecycle: (handlers) => tunnel.bindLifecycle(handlers),
     cleanup: () => tunnel.close(),
   };
 }
@@ -719,7 +1126,50 @@ export function cleanupStaleRelaySockets(baseDir?: string): number {
 
 const WS_READY_STATE_CONNECTING = 0;
 const WS_READY_STATE_OPEN = 1;
+const WS_SEND_HIGH_WATER_BYTES = 512 * 1024;
+const WS_SEND_LOW_WATER_BYTES = 256 * 1024;
+const WS_SEND_DRAIN_POLL_MS = 8;
+const WS_SEND_DRAIN_MAX_WAIT_MS = 30_000;
+const DEFAULT_HUB_RELAY_MAX_RECONNECT_ATTEMPTS = 5;
+const MAX_RELAY_RECONNECT_BACKOFF_MS = 8_000;
+const MAX_PENDING_RECONNECT_SOCKETS = 32;
+const HUB_RELAY_GRPC_KEEPALIVE_TIME_MS = 60_000;
+const HUB_RELAY_GRPC_KEEPALIVE_TIMEOUT_MS = 30_000;
 const RELAY_SOCKET_FILENAME_RE = /^r-(\d+)-[0-9a-f]+\.sock$/;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTerminalRelayReconnectError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    return false;
+  }
+  if (err instanceof PubKeyMismatchError) {
+    return true;
+  }
+  const name = 'name' in err && typeof err.name === 'string' ? err.name : '';
+  if (
+    name === 'PubKeyMismatchError' ||
+    name === 'KnownDaemonsCorruptedError' ||
+    name === 'KnownDaemonsSecurityError' ||
+    name === 'HubSessionSecurityError'
+  ) {
+    return true;
+  }
+  const code =
+    'code' in err && typeof err.code === 'string' ? err.code.toLowerCase() : '';
+  return (
+    code === 'pubkey_mismatch' ||
+    code === 'tofu_storage_error' ||
+    code === 'insecure_hub_url' ||
+    code === 'invalid_pubkey_length' ||
+    code === 'invalid_fingerprint' ||
+    code === 'unauthenticated' ||
+    code === 'permission_denied' ||
+    code === 'invalid_argument'
+  );
+}
 
 function allocateBridgeSocketPath(overrideDir?: string): string {
   const randHex = crypto.randomBytes(6).toString('hex');

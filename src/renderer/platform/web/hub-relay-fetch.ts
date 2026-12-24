@@ -44,6 +44,7 @@ const MAX_RESPONSE_HEADER_BYTES = 64 * 1024;
 /** 兼容浏览器原生 `WebSocket` 的最小事件驱动接口，便于单元测试注入。 */
 export interface BrowserWebSocketLike {
   readonly readyState: number;
+  readonly bufferedAmount?: number;
   binaryType: string;
   send(data: Uint8Array | ArrayBuffer): void;
   close(code?: number, reason?: string): void;
@@ -107,6 +108,7 @@ export class BrowserWebSocketBinaryTransport implements BinaryTransport {
   private closed = false;
   private fatalError: Error | null = null;
   private decodeChain: Promise<void> = Promise.resolve();
+  private sendChain: Promise<void> = Promise.resolve();
 
   private constructor(ws: BrowserWebSocketLike) {
     this.ws = ws;
@@ -193,15 +195,52 @@ export class BrowserWebSocketBinaryTransport implements BinaryTransport {
     return new BrowserWebSocketBinaryTransport(ws);
   }
 
-  /** 发送单条 WebSocket Binary 帧。 */
-  public async sendFrame(frame: Uint8Array): Promise<void> {
-    if (this.fatalError) {
-      throw this.fatalError;
+  /** 发送单条 WebSocket Binary 帧（内部串行化保序，并对 `bufferedAmount > 512 KiB` 施加水位背压，防止发送缓冲膨胀或并发乱序，BUG 0184）。 */
+  public sendFrame(frame: Uint8Array): Promise<void> {
+    const snapshot = new Uint8Array(frame);
+    const task = this.sendChain.then(async () => {
+      if (this.fatalError) {
+        throw this.fatalError;
+      }
+      if (this.closed || this.ws.readyState !== WS_READY_STATE_OPEN) {
+        throw new Error('中继加密 WebSocket 已关闭，无法发送密文帧');
+      }
+      if (
+        typeof this.ws.bufferedAmount === 'number' &&
+        this.ws.bufferedAmount > BROWSER_WS_HIGH_WATER_BYTES
+      ) {
+        await this.waitForSendBufferDrain();
+        if (this.fatalError) {
+          throw this.fatalError;
+        }
+        if (this.closed || this.ws.readyState !== WS_READY_STATE_OPEN) {
+          throw new Error('中继加密 WebSocket 已关闭，无法发送密文帧');
+        }
+      }
+      this.ws.send(snapshot);
+    });
+    this.sendChain = task.catch(() => undefined);
+    return task;
+  }
+
+  private async waitForSendBufferDrain(): Promise<void> {
+    const deadline = Date.now() + BROWSER_WS_DRAIN_MAX_WAIT_MS;
+    while (
+      !this.closed &&
+      !this.fatalError &&
+      this.ws.readyState === WS_READY_STATE_OPEN &&
+      typeof this.ws.bufferedAmount === 'number' &&
+      this.ws.bufferedAmount > BROWSER_WS_LOW_WATER_BYTES
+    ) {
+      if (Date.now() >= deadline) {
+        const stallErr = new Error(
+          `中继加密 WebSocket 发送缓冲排空超时（>${BROWSER_WS_DRAIN_MAX_WAIT_MS}ms），底层连接已失联`,
+        );
+        this.failTransport(stallErr);
+        throw stallErr;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, BROWSER_WS_DRAIN_POLL_MS));
     }
-    if (this.closed || this.ws.readyState !== WS_READY_STATE_OPEN) {
-      throw new Error('中继加密 WebSocket 已关闭，无法发送密文帧');
-    }
-    this.ws.send(frame);
   }
 
   /** 按严格到达顺序读取下一条 WebSocket Binary 帧；对端正常关闭时返回 `null`。 */
@@ -429,7 +468,15 @@ export function createHubRelayFetch(yamuxSession: YamuxClient): typeof globalThi
       throw createAbortError(signal.reason);
     }
 
-    const stream = await yamuxSession.openStream();
+    let stream: YamuxStream;
+    try {
+      stream = await yamuxSession.openStream();
+    } catch (openErr) {
+      if (openErr && typeof openErr === 'object') {
+        (openErr as { relayPreSend?: boolean }).relayPreSend = true;
+      }
+      throw openErr;
+    }
     let aborted = false;
     let streamCompleted = false;
 
@@ -526,6 +573,10 @@ export function createHubRelayFetch(yamuxSession: YamuxClient): typeof globalThi
 
 const WS_READY_STATE_CONNECTING = 0;
 const WS_READY_STATE_OPEN = 1;
+const BROWSER_WS_HIGH_WATER_BYTES = 512 * 1024;
+const BROWSER_WS_LOW_WATER_BYTES = 256 * 1024;
+const BROWSER_WS_DRAIN_POLL_MS = 8;
+const BROWSER_WS_DRAIN_MAX_WAIT_MS = 30_000;
 const UTF8_ENCODER = new TextEncoder();
 const ASCII_DECODER = new TextDecoder('latin1');
 

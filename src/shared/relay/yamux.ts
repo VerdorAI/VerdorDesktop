@@ -31,11 +31,11 @@ export const YAMUX_INITIAL_STREAM_WINDOW = 256 * 1024;
 /** 默认单流最大接收窗口字节数（8 MiB，与 `VerdorDaemon` `HubVirtualListener` 一致）。 */
 export const YAMUX_DEFAULT_MAX_STREAM_WINDOW = 8 * 1024 * 1024;
 
-/** 默认保活 Ping 间隔毫秒数（15 秒，与 `VerdorDaemon` 一致）。 */
-export const YAMUX_DEFAULT_KEEPALIVE_INTERVAL_MS = 15_000;
+/** 默认保活 Ping 间隔毫秒数（25 秒，与 Hub 20s / Daemon 30s 错峰，BUG 0184）。 */
+export const YAMUX_DEFAULT_KEEPALIVE_INTERVAL_MS = 25_000;
 
-/** 默认单次 Ping 超时毫秒数（30 秒）。 */
-export const YAMUX_DEFAULT_KEEPALIVE_TIMEOUT_MS = 30_000;
+/** 默认单次 Ping 超时毫秒数（45 秒，对齐 Daemon 8 MiB 流窗口预算，BUG 0184）。 */
+export const YAMUX_DEFAULT_KEEPALIVE_TIMEOUT_MS = 45_000;
 
 /** 默认单条 Data 帧最大载荷字节数（32 KiB）。 */
 export const YAMUX_DEFAULT_MAX_FRAME_DATA_BYTES = 32 * 1024;
@@ -177,6 +177,8 @@ export class YamuxStream {
   private bufferedBytes = 0;
 
   private localClosed = false;
+  private writeClosing = false;
+  private closeWritePromise: Promise<void> | null = null;
   private remoteClosed = false;
   private resetFlag = false;
   private established = false;
@@ -225,7 +227,7 @@ export class YamuxStream {
 
   /** 返回本流是否已处于半关写、全关或重置状态。 */
   isLocalClosed(): boolean {
-    return this.localClosed || this.resetFlag;
+    return this.writeClosing || this.localClosed || this.resetFlag;
   }
 
   /**
@@ -235,6 +237,20 @@ export class YamuxStream {
    * @throws {@link RelayProtocolError} 当流已关闭、被对端 RST 或底层会话终止时抛出
    */
   write(data: Uint8Array): Promise<void> {
+    if (this.fatalError) {
+      return Promise.reject(this.fatalError);
+    }
+    if (this.resetFlag) {
+      return Promise.reject(
+        new RelayProtocolError('YAMUX_STREAM_RESET', `Yamux 逻辑流 #${this.id} 已被重置`),
+      );
+    }
+    if (this.writeClosing || this.localClosed) {
+      return Promise.reject(
+        new RelayProtocolError('YAMUX_STREAM_CLOSED', `Yamux 逻辑流 #${this.id} 写端已关闭`),
+      );
+    }
+
     const snapshot = new Uint8Array(data);
     const task = this.writeChain.then(async () => {
       this.assertWritable();
@@ -322,23 +338,35 @@ export class YamuxStream {
   }
 
   /**
-   * 半关闭本逻辑流的写方向（向对端发送 `WindowUpdate(FIN, 0)`），之后仍可继续读取对端剩余响应。
+   * 半关闭本逻辑流的写方向（排空已入队分片后向对端发送 `WindowUpdate(FIN, 0)`），之后仍可继续读取对端剩余响应。
    */
   async closeWrite(): Promise<void> {
     if (this.localClosed || this.resetFlag || this.fatalError) {
       return;
     }
-    this.localClosed = true;
-    const closedErr = new RelayProtocolError(
-      'YAMUX_STREAM_CLOSED',
-      `Yamux 逻辑流 #${this.id} 写端已关闭`,
-    );
-    this.rejectSendWaiters(closedErr);
-
-    if (this.remoteClosed) {
-      this.session._removeStream(this.id);
+    if (this.closeWritePromise) {
+      return this.closeWritePromise;
     }
-    await this.session._sendControlFrame(YamuxFrameType.WindowUpdate, YamuxFlag.FIN, this.id, 0);
+    this.writeClosing = true;
+    const task = this.writeChain.then(async () => {
+      if (this.localClosed || this.resetFlag || this.fatalError) {
+        return;
+      }
+      this.localClosed = true;
+      const closedErr = new RelayProtocolError(
+        'YAMUX_STREAM_CLOSED',
+        `Yamux 逻辑流 #${this.id} 写端已关闭`,
+      );
+      this.rejectSendWaiters(closedErr);
+
+      if (this.remoteClosed) {
+        this.session._removeStream(this.id);
+      }
+      await this.session._sendControlFrame(YamuxFrameType.WindowUpdate, YamuxFlag.FIN, this.id, 0);
+    });
+    this.closeWritePromise = task;
+    this.writeChain = task.catch(() => undefined);
+    return task;
   }
 
   /**
@@ -356,6 +384,7 @@ export class YamuxStream {
       return;
     }
     this.resetFlag = true;
+    this.writeClosing = true;
     this.localClosed = true;
     this.remoteClosed = true;
     const resetErr =
@@ -541,6 +570,7 @@ export class YamuxClient {
   private readonly keepAliveIntervalMs: number;
   private readonly keepAliveTimeoutMs: number;
   private readonly maxFrameDataBytes: number;
+  private readonly onPingRtt?: (rttMs: number) => void;
   private readonly onClose?: (error?: Error) => void;
 
   private nextStreamId = 1;
@@ -549,7 +579,17 @@ export class YamuxClient {
   private isClosed = false;
   private closeError: Error | null = null;
   private keepAliveTimer: ReturnType<typeof setTimeout> | null = null;
-  private sendChain: Promise<void> = Promise.resolve();
+  private readonly controlQueue: Array<{
+    packet: Uint8Array;
+    resolve: () => void;
+    reject: (err: Error) => void;
+  }> = [];
+  private readonly dataQueue: Array<{
+    packet: Uint8Array;
+    resolve: () => void;
+    reject: (err: Error) => void;
+  }> = [];
+  private writePumpActive = false;
 
   private readonly streams = new Map<number, YamuxStream>();
   private readonly pendingPings = new Map<
@@ -592,6 +632,7 @@ export class YamuxClient {
     this.keepAliveIntervalMs = keepAliveIntervalMs;
     this.keepAliveTimeoutMs = keepAliveTimeoutMs;
     this.maxFrameDataBytes = maxFrameDataBytes;
+    this.onPingRtt = options?.onPingRtt;
     this.onClose = options?.onClose;
 
     void this.recvLoop();
@@ -737,7 +778,7 @@ export class YamuxClient {
     length: number,
   ): Promise<void> {
     const header = encodeYamuxHeader(type, flags, streamId, length);
-    return this.enqueueWrite(header);
+    return this.enqueueWrite(header, true);
   }
 
   /** @internal */
@@ -745,23 +786,57 @@ export class YamuxClient {
     const packet = new Uint8Array(YAMUX_HEADER_SIZE + payload.length);
     packet.set(encodeYamuxHeader(YamuxFrameType.Data, flags, streamId, payload.length), 0);
     packet.set(payload, YAMUX_HEADER_SIZE);
-    return this.enqueueWrite(packet);
+    return this.enqueueWrite(packet, false);
   }
 
-  private enqueueWrite(packet: Uint8Array): Promise<void> {
+  private enqueueWrite(packet: Uint8Array, highPriorityControl: boolean): Promise<void> {
     if (this.isClosed) {
       return Promise.reject(
         this.closeError ?? new RelayProtocolError('YAMUX_SESSION_CLOSED', 'Yamux 会话已关闭'),
       );
     }
-    const task = this.sendChain.then(async () => {
-      if (this.isClosed) {
-        throw this.closeError ?? new RelayProtocolError('YAMUX_SESSION_CLOSED', 'Yamux 会话已关闭');
-      }
-      await this.transport.write(packet);
+    return new Promise<void>((resolve, reject) => {
+      const targetQueue = highPriorityControl ? this.controlQueue : this.dataQueue;
+      targetQueue.push({ packet, resolve, reject });
+      void this.pumpWriteQueues();
     });
-    this.sendChain = task.catch(() => undefined);
-    return task;
+  }
+
+  /**
+   * 双层优先级发帧泵：每次发送下一个分片前始终优先排空 `controlQueue`（`Ping`/`WindowUpdate`/`RST`/`GoAway`），
+   * 彻底消除 8 MiB 大流 `Data` 队列对保活探测与流控补窗的队头阻塞（BUG 0184）。
+   */
+  private async pumpWriteQueues(): Promise<void> {
+    if (this.writePumpActive) {
+      return;
+    }
+    this.writePumpActive = true;
+    try {
+      while (this.controlQueue.length > 0 || this.dataQueue.length > 0) {
+        const nextItem = this.controlQueue.shift() ?? this.dataQueue.shift()!;
+        if (this.isClosed) {
+          nextItem.reject(
+            this.closeError ?? new RelayProtocolError('YAMUX_SESSION_CLOSED', 'Yamux 会话已关闭'),
+          );
+          continue;
+        }
+        try {
+          await this.transport.write(nextItem.packet);
+          nextItem.resolve();
+        } catch (err) {
+          const wrapped =
+            err instanceof Error
+              ? err
+              : new RelayProtocolError('YAMUX_SESSION_CLOSED', String(err));
+          nextItem.reject(wrapped);
+        }
+      }
+    } finally {
+      this.writePumpActive = false;
+      if (this.controlQueue.length > 0 || this.dataQueue.length > 0) {
+        void this.pumpWriteQueues();
+      }
+    }
   }
 
   private scheduleKeepAlive(): void {
@@ -966,7 +1041,15 @@ export class YamuxClient {
       if (pending) {
         clearTimeout(pending.timer);
         this.pendingPings.delete(hdr.length);
-        pending.resolve(Math.max(0, Date.now() - pending.startedAt));
+        const rttMs = Math.max(0, Date.now() - pending.startedAt);
+        pending.resolve(rttMs);
+        if (this.onPingRtt) {
+          try {
+            this.onPingRtt(rttMs);
+          } catch {
+            // 忽略外部遥测回调异常
+          }
+        }
       }
     }
   }
@@ -984,6 +1067,14 @@ export class YamuxClient {
       ping.reject(error);
     }
     this.pendingPings.clear();
+
+    const pendingWrites = [
+      ...this.controlQueue.splice(0, this.controlQueue.length),
+      ...this.dataQueue.splice(0, this.dataQueue.length),
+    ];
+    for (const item of pendingWrites) {
+      item.reject(error);
+    }
 
     const activeStreams = Array.from(this.streams.values());
     this.streams.clear();

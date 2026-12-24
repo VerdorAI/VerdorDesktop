@@ -194,13 +194,13 @@ export interface YamuxClientOptions {
   /**
    * 主动保活 Ping 间隔毫秒数；设为 `0` 表示关闭主动保活（仍会正常响应对端 Ping）。
    *
-   * @defaultValue `15_000`（15 秒，与 `VerdorDaemon` 一致）
+   * @defaultValue `25_000`（25 秒，与 Hub 30s / Daemon 30s 错峰，BUG 0184）
    */
   keepAliveIntervalMs?: number;
   /**
    * 单次 Ping 等待对端 ACK 的超时毫秒数。
    *
-   * @defaultValue `30_000`（30 秒）
+   * @defaultValue `45_000`（45 秒，适配 8 MiB 大窗口，BUG 0184）
    */
   keepAliveTimeoutMs?: number;
   /**
@@ -209,6 +209,10 @@ export interface YamuxClientOptions {
    * @defaultValue `32 * 1024`（32 KiB）
    */
   maxFrameDataBytes?: number;
+  /**
+   * 每次收到本端发起的 `Ping(ACK)` 时触发的可选往返延迟采样回调（毫秒）。
+   */
+  onPingRtt?: (rttMs: number) => void;
   /**
    * 会话因正常关闭、GoAway 或底层错误终止时触发的可选回调。
    */

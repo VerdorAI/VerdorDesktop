@@ -1247,7 +1247,13 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                               <div className="min-w-0 flex-1 space-y-1">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <StatusIndicator
-                                    status={node.online ? 'connected' : 'idle'}
+                                    status={
+                                      isCurrent && connection.reconnecting
+                                        ? 'connecting'
+                                        : node.online
+                                          ? 'connected'
+                                          : 'idle'
+                                    }
                                     size="sm"
                                   />
                                   <span className="truncate text-[13px] font-medium text-foreground">
@@ -1262,6 +1268,23 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                                     <Badge variant="default">
                                       {t('connection.hub.currentWorkbench')}
                                     </Badge>
+                                  ) : null}
+                                  {isCurrent && connection.reconnecting ? (
+                                    <Badge
+                                      data-slot={`hub-node-reconnecting-${node.daemonId}`}
+                                      variant="amber"
+                                    >
+                                      {t('connection.hub.reconnectingBadge')}
+                                    </Badge>
+                                  ) : isCurrent && typeof connection.latencyMs === 'number' ? (
+                                    <span
+                                      data-slot={`hub-node-latency-${node.daemonId}`}
+                                      className="font-mono text-[11px] tabular-nums text-muted-foreground"
+                                    >
+                                      {t('connection.hub.latencyMs', {
+                                        ms: connection.latencyMs,
+                                      })}
+                                    </span>
                                   ) : null}
                                 </div>
 
