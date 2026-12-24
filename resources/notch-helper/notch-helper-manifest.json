@@ -1,12 +1,12 @@
 {
   "protocolVersion": 1,
   "helperVersion": "0.1.0",
-  "updatedAt": "2026-12-21T17:14:04.797Z",
+  "updatedAt": "2026-12-24T13:28:34.770Z",
   "targets": {
     "mac-arm64": {
       "relativePath": "mac-arm64/verdor-notch-helper",
-      "sha256": "39cf729f80bd16dd725aab5967742a42fc47f8144d6c4f2f63dcd8c7a1d43290",
-      "size": 663232
+      "sha256": "fcde544e47ca0d4f263a112360e60c6310c7c506a900cbbc11f695a9e2e52798",
+      "size": 708112
     }
   }
 }

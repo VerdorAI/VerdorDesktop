@@ -195,12 +195,96 @@ final class NotchViewModel: ObservableObject {
     }
 }
 
+/// 严格解析 `#RRGGBB` 十六进制颜色字符串，非法值返回 `nil`。
+private func parseHexColor(_ raw: String?) -> Color? {
+    guard let raw else { return nil }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let hex = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
+    guard hex.count == 6, let rgb = UInt32(hex, radix: 16) else {
+        return nil
+    }
+    let r = Double((rgb >> 16) & 0xFF) / 255.0
+    let g = Double((rgb >> 8) & 0xFF) / 255.0
+    let b = Double(rgb & 0xFF) / 255.0
+    return Color(red: r, green: g, blue: b)
+}
+
+/// 灵动岛动态语义色板：优先消费渲染层下发的 `theme_colors`（天然支持未来任意插件主题），
+/// 缺省字段按内置 `qinqi` / `moon` 深色基准色板兜底（外壳贴合硬件刘海恒为纯黑）。
+private struct NotchThemePalette {
+    let primary: Color
+    let primaryForeground: Color
+    let amber: Color
+    let destructive: Color
+    let destructiveText: Color
+    let done: Color
+    let foreground: Color
+    let mutedForeground: Color
+    let shellStrokeBase: Color
+    let surfaceTint: Color
+    let compactStrokeOpacity: Double
+    let expandedStrokeOpacity: Double
+
+    /// 琴漆朱批 · 漆夜（默认兜底）：月白丝弦 `#E8E5DE` 为主色、金徽 `#D9A24D` 待确认、胭脂 `#E26A7A` 危险。
+    static let qinqi = NotchThemePalette(
+        primary: Color(red: 232 / 255, green: 229 / 255, blue: 222 / 255),          // #E8E5DE 月白丝弦
+        primaryForeground: Color(red: 22 / 255, green: 21 / 255, blue: 19 / 255),   // #161513 浓墨
+        amber: Color(red: 217 / 255, green: 162 / 255, blue: 77 / 255),             // #D9A24D 金徽
+        destructive: Color(red: 226 / 255, green: 106 / 255, blue: 122 / 255),      // #E26A7A 胭脂
+        destructiveText: Color(red: 240 / 255, green: 165 / 255, blue: 175 / 255),  // #F0A5AF 胭脂浅
+        done: Color(red: 86 / 255, green: 196 / 255, blue: 107 / 255),              // #56C46B 固定完成绿 (--verdor-done)
+        foreground: Color(red: 234 / 255, green: 232 / 255, blue: 227 / 255),       // #EAE8E3
+        mutedForeground: Color(red: 151 / 255, green: 148 / 255, blue: 141 / 255),  // #97948D
+        shellStrokeBase: Color(red: 234 / 255, green: 232 / 255, blue: 227 / 255),
+        surfaceTint: Color(red: 234 / 255, green: 232 / 255, blue: 227 / 255),
+        compactStrokeOpacity: 0.06,
+        expandedStrokeOpacity: 0.12
+    )
+
+    /// 月下竹影 · 夜黛（兜底）：月魄蓝 `#A3B8DA` 为主色、柿漆 `#E3905F` 待确认、朱砂 `#E46C6C` 危险。
+    static let moon = NotchThemePalette(
+        primary: Color(red: 163 / 255, green: 184 / 255, blue: 218 / 255),          // #A3B8DA 月魄蓝
+        primaryForeground: Color(red: 16 / 255, green: 21 / 255, blue: 31 / 255),   // #10151F 深夜墨
+        amber: Color(red: 227 / 255, green: 144 / 255, blue: 95 / 255),             // #E3905F 柿漆
+        destructive: Color(red: 228 / 255, green: 108 / 255, blue: 108 / 255),      // #E46C6C 朱砂
+        destructiveText: Color(red: 240 / 255, green: 163 / 255, blue: 163 / 255),  // #F0A3A3 朱砂浅
+        done: Color(red: 86 / 255, green: 196 / 255, blue: 107 / 255),              // #56C46B 固定完成绿 (--verdor-done)
+        foreground: Color(red: 230 / 255, green: 231 / 255, blue: 234 / 255),       // #E6E7EA
+        mutedForeground: Color(red: 143 / 255, green: 147 / 255, blue: 156 / 255),  // #8F939C
+        shellStrokeBase: Color(red: 163 / 255, green: 184 / 255, blue: 218 / 255),
+        surfaceTint: Color(red: 163 / 255, green: 184 / 255, blue: 218 / 255),
+        compactStrokeOpacity: 0.08,
+        expandedStrokeOpacity: 0.16
+    )
+
+    static func resolve(_ paletteKey: String, overrides: NotchThemeColorsModel?) -> NotchThemePalette {
+        let base: NotchThemePalette = (paletteKey == "moon") ? .moon : .qinqi
+        guard let overrides else { return base }
+        let resolvedTint = parseHexColor(overrides.surfaceTint) ?? base.surfaceTint
+        let hasCustomTint = parseHexColor(overrides.surfaceTint) != nil
+        return NotchThemePalette(
+            primary: parseHexColor(overrides.primary) ?? base.primary,
+            primaryForeground: parseHexColor(overrides.primaryForeground) ?? base.primaryForeground,
+            amber: parseHexColor(overrides.amber) ?? base.amber,
+            destructive: parseHexColor(overrides.destructive) ?? base.destructive,
+            destructiveText: parseHexColor(overrides.destructiveForeground) ?? base.destructiveText,
+            done: parseHexColor(overrides.done) ?? base.done,
+            foreground: parseHexColor(overrides.foreground) ?? base.foreground,
+            mutedForeground: parseHexColor(overrides.mutedForeground) ?? base.mutedForeground,
+            shellStrokeBase: resolvedTint,
+            surfaceTint: resolvedTint,
+            compactStrokeOpacity: hasCustomTint ? 0.08 : base.compactStrokeOpacity,
+            expandedStrokeOpacity: hasCustomTint ? 0.15 : base.expandedStrokeOpacity
+        )
+    }
+}
+
 struct NotchRootView: View {
     @ObservedObject var model: NotchViewModel
 
-    private let verdorGreen = Color(red: 74 / 255, green: 153 / 255, blue: 118 / 255)
-    private let verdorAmber = Color(red: 212 / 255, green: 155 / 255, blue: 62 / 255)
-    private let verdorRed = Color(red: 212 / 255, green: 98 / 255, blue: 98 / 255)
+    private var palette: NotchThemePalette {
+        NotchThemePalette.resolve(model.prefs.colorPalette, overrides: model.prefs.themeColors)
+    }
 
     var body: some View {
         let isDormant = model.displayState == .dormant
@@ -223,7 +307,9 @@ struct NotchRootView: View {
                 .overlay(
                     outlineShape
                         .stroke(
-                            Color.white.opacity(isDormant ? 0 : (isCompact ? 0.04 : 0.10)),
+                            palette.shellStrokeBase.opacity(
+                                isDormant ? 0 : (isCompact ? palette.compactStrokeOpacity : palette.expandedStrokeOpacity)
+                            ),
                             lineWidth: 0.8
                         )
                 )
@@ -257,6 +343,8 @@ struct NotchRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.clear)
         .animation(model.activeAnimation, value: model.prefs.avoidMenuBarSides)
+        .animation(model.activeAnimation, value: model.prefs.colorPalette)
+        .animation(model.activeAnimation, value: model.prefs.themeColors)
         .animation(model.activeAnimation, value: model.activeToast?.toastId)
         .animation(model.activeAnimation, value: model.liveItems.count)
     }
@@ -288,7 +376,7 @@ struct NotchRootView: View {
 
     @ViewBuilder
     private func compactView(bodyWidth: CGFloat) -> some View {
-        let accent = model.hasPendingApprovals ? verdorAmber : verdorGreen
+        let accent = model.hasPendingApprovals ? palette.amber : palette.primary
         if model.geometry.hasPhysicalNotch {
             if model.prefs.avoidMenuBarSides {
                 // 不占菜单栏两侧：顶部与物理刘海齐平留黑，下方 22pt 轻垂极简状态唇
@@ -300,7 +388,7 @@ struct NotchRootView: View {
                             .frame(width: 7, height: 7)
                         Text(model.hasPendingApprovals ? "\(max(1, model.totalPendingApprovals)) 项等待确认" : "\(max(model.totalRunning, model.liveItems.count)) 个对话进行中")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(Color.white.opacity(0.90))
+                            .foregroundColor(palette.foreground.opacity(0.92))
                             .lineLimit(1)
                     }
                     .frame(height: 22)
@@ -336,7 +424,7 @@ struct NotchRootView: View {
                     .frame(width: 7.5, height: 7.5)
                 Text(model.compactSummaryText)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(Color.white.opacity(0.92))
+                    .foregroundColor(palette.foreground.opacity(0.94))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -349,16 +437,30 @@ struct NotchRootView: View {
     private var toastView: some View {
         let topPad: CGFloat = model.geometry.hasPhysicalNotch ? model.geometry.notchHeightPt : 10
         if let toast = model.activeToast {
-            let tint: Color = toast.level == "error"
-                ? verdorRed
-                : toast.level == "warning"
-                    ? verdorAmber
-                    : verdorGreen
-            let symbolName: String = toast.level == "error"
-                ? "exclamationmark.triangle.fill"
-                : toast.level == "warning"
-                    ? "checkmark.shield.fill"
-                    : "checkmark.circle.fill"
+            let tint: Color = {
+                switch toast.level {
+                case "error":
+                    return palette.destructive
+                case "warning":
+                    return palette.amber
+                case "success":
+                    return palette.done
+                default:
+                    return palette.primary
+                }
+            }()
+            let symbolName: String = {
+                switch toast.level {
+                case "error":
+                    return "exclamationmark.triangle.fill"
+                case "warning":
+                    return "checkmark.shield.fill"
+                case "success":
+                    return "checkmark.circle.fill"
+                default:
+                    return "info.circle.fill"
+                }
+            }()
 
             VStack(alignment: .leading, spacing: 9) {
                 Spacer().frame(height: topPad)
@@ -375,11 +477,11 @@ struct NotchRootView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(toast.title)
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Color.white.opacity(0.95))
+                            .foregroundColor(palette.foreground)
                             .lineLimit(1)
                         Text(toast.body)
                             .font(.system(size: 11.5))
-                            .foregroundColor(Color.white.opacity(0.70))
+                            .foregroundColor(palette.mutedForeground)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -399,18 +501,18 @@ struct NotchRootView: View {
                                     Capsule()
                                         .fill(
                                             act.style == "primary"
-                                                ? verdorGreen
+                                                ? palette.primary
                                                 : act.style == "danger"
-                                                    ? verdorRed.opacity(0.22)
-                                                    : Color.white.opacity(0.10)
+                                                    ? palette.destructive.opacity(0.22)
+                                                    : palette.surfaceTint.opacity(0.11)
                                         )
                                 )
                                 .foregroundColor(
                                     act.style == "primary"
-                                        ? Color(red: 11 / 255, green: 22 / 255, blue: 17 / 255)
+                                        ? palette.primaryForeground
                                         : act.style == "danger"
-                                            ? Color(red: 242 / 255, green: 148 / 255, blue: 148 / 255)
-                                            : Color.white.opacity(0.90)
+                                            ? palette.destructiveText
+                                            : palette.foreground.opacity(0.92)
                                 )
                         }
                         .buttonStyle(.plain)
@@ -425,7 +527,7 @@ struct NotchRootView: View {
     @ViewBuilder
     private var expandedView: some View {
         let topPad: CGFloat = model.geometry.hasPhysicalNotch ? model.geometry.notchHeightPt : 10
-        let accent = model.hasPendingApprovals ? verdorAmber : verdorGreen
+        let accent = model.hasPendingApprovals ? palette.amber : palette.primary
 
         VStack(alignment: .leading, spacing: 8) {
             Spacer().frame(height: topPad)
@@ -438,7 +540,7 @@ struct NotchRootView: View {
                             : "后台运行中 · \(max(model.totalRunning, model.liveItems.count)) 项"
                     )
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color.white.opacity(0.92))
+                    .foregroundColor(palette.foreground)
                 }
                 Spacer()
                 Button("暂停 1 小时") {
@@ -446,26 +548,26 @@ struct NotchRootView: View {
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11))
-                .foregroundColor(Color.white.opacity(0.75))
+                .foregroundColor(palette.mutedForeground)
                 .padding(.horizontal, 8)
                 .frame(height: 22)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.09)))
+                .background(RoundedRectangle(cornerRadius: 6).fill(palette.surfaceTint.opacity(0.10)))
 
                 Button("打开幽篁") {
                     model.onAction?("open_app", nil, nil, nil)
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundColor(Color.white.opacity(0.90))
+                .foregroundColor(palette.foreground)
                 .padding(.horizontal, 8)
                 .frame(height: 22)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.14)))
+                .background(RoundedRectangle(cornerRadius: 6).fill(palette.surfaceTint.opacity(0.16)))
             }
 
             VStack(spacing: 5) {
                 ForEach(model.liveItems.prefix(3)) { item in
                     let isWait = item.kind == "approval_pending"
-                    let itemColor = isWait ? verdorAmber : verdorGreen
+                    let itemColor = isWait ? palette.amber : palette.primary
                     Button(action: {
                         model.onAction?("open", nil, item.sessionId, item.approvalId)
                     }) {
@@ -476,11 +578,11 @@ struct NotchRootView: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(item.title)
                                     .font(.system(size: 12, weight: .medium))
-                                    .foregroundColor(Color.white.opacity(0.94))
+                                    .foregroundColor(palette.foreground)
                                     .lineLimit(1)
                                 Text(item.subtitle)
                                     .font(.system(size: 10.5))
-                                    .foregroundColor(Color.white.opacity(0.58))
+                                    .foregroundColor(palette.mutedForeground)
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 4)
@@ -495,7 +597,7 @@ struct NotchRootView: View {
                         .padding(.vertical, 7)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color.white.opacity(0.06))
+                                .fill(palette.surfaceTint.opacity(0.07))
                         )
                     }
                     .buttonStyle(.plain)

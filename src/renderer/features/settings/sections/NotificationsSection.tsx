@@ -32,7 +32,7 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
-import { useUiStore } from '@/stores/ui.store';
+import { useUiStore, type ColorPalette } from '@/stores/ui.store';
 import {
   SettingsGroupCard,
   SettingsRow,
@@ -116,6 +116,7 @@ function formatMuteUntilClock(unixMs: number, locale: string, fallback: string):
 export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focusRowId }) => {
   const { t, locale } = useAppTranslation('settings');
   const notifications = useUiStore((s) => s.notifications);
+  const colorPalette = useUiStore((s) => s.colorPalette);
   const updateNotificationPreferences = useUiStore((s) => s.updateNotificationPreferences);
   const pushToast = useUiStore((s) => s.pushToast);
 
@@ -456,6 +457,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
 
             <MacosStylePickerGrid
               value={notifications.macosStyle}
+              colorPalette={colorPalette}
               disabled={!notifications.enabled}
               notchAvailable={runtimeStatus.notchAvailable}
               onChange={handleSelectMacosStyle}
@@ -716,6 +718,7 @@ NotificationsSection.displayName = 'NotificationsSection';
 
 interface MacosStylePickerGridProps {
   readonly value: MacosNotificationStyle;
+  readonly colorPalette: ColorPalette;
   readonly disabled: boolean;
   readonly notchAvailable: boolean;
   readonly onChange: (style: MacosNotificationStyle) => void;
@@ -723,6 +726,7 @@ interface MacosStylePickerGridProps {
 
 const MacosStylePickerGrid: React.FC<MacosStylePickerGridProps> = ({
   value,
+  colorPalette,
   disabled,
   notchAvailable,
   onChange,
@@ -809,16 +813,19 @@ const MacosStylePickerGrid: React.FC<MacosStylePickerGridProps> = ({
             </div>
             <span className="h-1 w-5 rounded-full bg-muted-foreground/35" />
           </div>
-          {/* 居中顶部灵动岛展开卡片示意 */}
-          <div className="absolute top-0 left-1/2 w-40 -translate-x-1/2 rounded-b-xl border-x border-b border-border/80 bg-foreground px-2.5 pt-2 pb-2 text-background shadow-sm">
+          {/* 居中顶部灵动岛展开卡片示意（锁定暗色漆面底 + 当前配色作用域，避免浅色琴漆朱批下浓墨主色糊入黑底） */}
+          <div
+            data-palette-preview={colorPalette}
+            className="theme-preview-dark absolute top-0 left-1/2 w-40 -translate-x-1/2 rounded-b-xl border-x border-b border-border/80 bg-[var(--sidebar)] px-2.5 pt-2 pb-2 text-foreground shadow-sm"
+          >
             <div className="flex items-center justify-between">
               <span className="size-1.5 rounded-full bg-primary" />
-              <span className="h-1 w-14 rounded-full bg-background/75" />
+              <span className="h-1 w-14 rounded-full bg-foreground/75" />
               <span className="h-1 w-3 rounded-full bg-primary/80" />
             </div>
-            <div className="mt-2 h-1 w-28 rounded-full bg-background/45" />
+            <div className="mt-2 h-1 w-28 rounded-full bg-muted-foreground/55" />
             <div className="mt-2 flex justify-end gap-1">
-              <span className="h-2.5 w-8 rounded-sm bg-background/20" />
+              <span className="h-2.5 w-8 rounded-sm bg-foreground/15" />
               <span className="h-2.5 w-10 rounded-sm bg-primary" />
             </div>
           </div>

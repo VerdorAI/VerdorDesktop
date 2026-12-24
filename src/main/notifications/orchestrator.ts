@@ -14,7 +14,9 @@ import { getMainLocale, tMain } from '../i18n';
 import type { NoticeFrame__Output } from '../../shared/gen/verdor/core/v1/NoticeFrame';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
+  sanitizeNotchThemeColors,
   sanitizeNotificationPreferences,
+  type NotchThemeColors,
   type NotificationFocusContext,
   type NotificationLiveActivityItem,
   type NotificationNavigateEvent,
@@ -23,7 +25,12 @@ import {
   type SendTestNotificationInput,
   type SendTestNotificationResult,
 } from '../../shared/types/notifications';
-import type { DesktopPreferences } from '../../shared/types/preferences';
+import {
+  DEFAULT_COLOR_PALETTE,
+  isColorPalette,
+  type ColorPalette,
+  type DesktopPreferences,
+} from '../../shared/types/preferences';
 import type { DesktopUpdaterSnapshot } from '../../shared/contracts/apis/updater';
 import {
   buildNotificationFromNotice,
@@ -92,6 +99,8 @@ export class NotificationOrchestrator {
   private readonly backgroundTaskStartedAt = new Map<string, number>();
 
   private focusContext: NotificationFocusContext = EMPTY_FOCUS_CONTEXT;
+  private liveThemeColors: NotchThemeColors | null = null;
+  private liveThemeColorsKey = '';
   private isLocked = false;
   private mutedUntilUnixMs: number | null = null;
   private muteTimer: ReturnType<typeof setTimeout> | null = null;
@@ -178,7 +187,7 @@ export class NotificationOrchestrator {
     }
   }
 
-  /** 接收渲染层上报的焦点会话与活跃运行任务摘要。 */
+  /** 接收渲染层上报的焦点会话、活跃运行任务摘要与当前主题动态色板。 */
   public reportFocusContext(context: NotificationFocusContext): void {
     const prevSession = this.focusContext.activeSessionId;
     this.focusContext = context;
@@ -189,6 +198,22 @@ export class NotificationOrchestrator {
     ) {
       this.dismissSessionNotifications(context.activeSessionId);
     }
+
+    const sanitizedColors = sanitizeNotchThemeColors(context.themeColors);
+    if (sanitizedColors) {
+      const nextKey = JSON.stringify(sanitizedColors);
+      if (nextKey !== this.liveThemeColorsKey) {
+        this.liveThemeColors = sanitizedColors;
+        this.liveThemeColorsKey = nextKey;
+        if (this.platform === 'darwin' && this.options.notchChannel) {
+          const prefs = this.getNotificationPrefs();
+          if (prefs.enabled && prefs.macosStyle === 'notch') {
+            void this.options.notchChannel.updatePreferences(this.buildNotchPrefsPayload());
+          }
+        }
+      }
+    }
+
     this.syncBadgeCount();
     void this.pushLiveActivitiesToNotch();
   }
@@ -511,6 +536,9 @@ export class NotificationOrchestrator {
           : nativeTheme?.shouldUseDarkColors
             ? 'dark'
             : 'light';
+    const colorPalette: ColorPalette = isColorPalette(full.colorPalette)
+      ? full.colorPalette
+      : DEFAULT_COLOR_PALETTE;
     const motionMode: 'full' | 'reduced' | 'off' =
       full.motionMode === 'off'
         ? 'off'
@@ -519,6 +547,8 @@ export class NotificationOrchestrator {
           : 'full';
     return {
       themePolarity,
+      colorPalette,
+      ...(this.liveThemeColors ? { themeColors: this.liveThemeColors } : {}),
       motionMode,
       showLiveActivity: notif.notch.showLiveActivity,
       avoidMenuBarSides: notif.notch.avoidMenuBarSides,

@@ -109,6 +109,21 @@ enum VerdorNotchHelperMain {
         case "set_preferences":
             var prefs = HelperPreferencesModel()
             prefs.themePolarity = params["theme_polarity"]?.stringValue ?? "dark"
+            let rawPalette = params["color_palette"]?.stringValue ?? "qinqi"
+            prefs.colorPalette = (rawPalette == "moon") ? "moon" : "qinqi"
+            if let colorsObj = params["theme_colors"]?.objectValue {
+                prefs.themeColors = NotchThemeColorsModel(
+                    primary: colorsObj["primary"]?.stringValue,
+                    primaryForeground: colorsObj["primary_foreground"]?.stringValue,
+                    amber: colorsObj["amber"]?.stringValue,
+                    destructive: colorsObj["destructive"]?.stringValue,
+                    destructiveForeground: colorsObj["destructive_foreground"]?.stringValue,
+                    done: colorsObj["done"]?.stringValue,
+                    foreground: colorsObj["foreground"]?.stringValue,
+                    mutedForeground: colorsObj["muted_foreground"]?.stringValue,
+                    surfaceTint: colorsObj["surface_tint"]?.stringValue
+                )
+            }
             prefs.motionMode = params["motion_mode"]?.stringValue ?? "full"
             prefs.showLiveActivity = params["show_live_activity"]?.boolValue ?? true
             prefs.avoidMenuBarSides = params["avoid_menu_bar_sides"]?.boolValue ?? false

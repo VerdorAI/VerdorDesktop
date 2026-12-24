@@ -17,6 +17,10 @@ import type {
   NotificationNavigateEvent,
 } from '@shared/types/notifications';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
+import {
+  sampleNotchThemeColors,
+  VERDOR_THEME_CHANGED_EVENT,
+} from '@/lib/notchThemeSampler';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -122,12 +126,19 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
     }
   }
 
+  const ui = useUiStore.getState();
+  const themeColors = sampleNotchThemeColors({
+    resolvedTheme: ui.resolvedTheme,
+    colorPalette: ui.colorPalette,
+  });
+
   return {
     activeNodeId,
     activeSessionId,
     activeRoute,
     runningItems: items.slice(0, 5),
     pendingApprovalCount: totalPendingApprovals,
+    themeColors,
   };
 }
 
@@ -191,20 +202,59 @@ export const NotificationsCoordinator: React.FC<NotificationsCoordinatorProps> =
       timer = setTimeout(flushContext, CONTEXT_REPORT_DEBOUNCE_MS);
     };
 
-    // 首次立即同步一次当前上下文，随后监听三方 Store 与路由变更
+    // 首次立即同步一次当前上下文与主题色板，随后监听 Store、路由与根节点主题属性变更（含未来插件主题）
     flushContext();
+    let prevThemeKey = `${useUiStore.getState().resolvedTheme}:${useUiStore.getState().colorPalette}`;
     const unsubConn = useConnectionStore.subscribe(scheduleReport);
     const unsubSess = useSessionStore.subscribe(scheduleReport);
     const unsubTerm = useTerminalStore.subscribe(scheduleReport);
+    const unsubUi = useUiStore.subscribe((state) => {
+      const nextKey = `${state.resolvedTheme}:${state.colorPalette}`;
+      if (nextKey !== prevThemeKey) {
+        prevThemeKey = nextKey;
+        // 主题 / 配色切换时在下一帧（DOM data-theme / data-palette 与 CSS 变量生效后）采样并同步
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(flushContext);
+        } else {
+          scheduleReport();
+        }
+      }
+    });
     const unsubRouter = router.subscribe('onResolved', scheduleReport);
     rendererI18n.on('languageChanged', scheduleReport);
+
+    let themeObserver: MutationObserver | null = null;
+    if (
+      typeof MutationObserver !== 'undefined' &&
+      typeof document !== 'undefined' &&
+      document.documentElement
+    ) {
+      themeObserver = new MutationObserver(() => {
+        scheduleReport();
+      });
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['class', 'style', 'data-theme', 'data-palette', 'data-plugin-theme'],
+      });
+    }
+    const handleCustomThemeChanged = () => {
+      scheduleReport();
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener(VERDOR_THEME_CHANGED_EVENT, handleCustomThemeChanged);
+    }
 
     return () => {
       unsubNavigate();
       unsubConn();
       unsubSess();
       unsubTerm();
+      unsubUi();
       unsubRouter();
+      themeObserver?.disconnect();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(VERDOR_THEME_CHANGED_EVENT, handleCustomThemeChanged);
+      }
       rendererI18n.off('languageChanged', scheduleReport);
       if (timer !== null) {
         clearTimeout(timer);

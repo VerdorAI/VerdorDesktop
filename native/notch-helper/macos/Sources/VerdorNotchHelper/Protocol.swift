@@ -62,8 +62,23 @@ struct ToastModel: Equatable {
     let actions: [ToastActionModel]
 }
 
+/// 渲染层动态下发的 9 项灵动岛语义色（均为 `#RRGGBB` 十六进制色），兼容未来任意插件主题。
+struct NotchThemeColorsModel: Equatable {
+    let primary: String?
+    let primaryForeground: String?
+    let amber: String?
+    let destructive: String?
+    let destructiveForeground: String?
+    let done: String?
+    let foreground: String?
+    let mutedForeground: String?
+    let surfaceTint: String?
+}
+
 struct HelperPreferencesModel: Equatable {
     var themePolarity: String = "dark"
+    var colorPalette: String = "qinqi" // "qinqi"（琴漆朱批，默认） | "moon"（月下竹影）
+    var themeColors: NotchThemeColorsModel? = nil
     var motionMode: String = "full"
     var showLiveActivity: Bool = true
     var avoidMenuBarSides: Bool = false

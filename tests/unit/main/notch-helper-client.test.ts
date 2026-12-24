@@ -125,6 +125,18 @@ describe('NotchHelperClient · 安全定位校验与 NDJSON-RPC 通信', () => {
 
     await client.setPreferences({
       themePolarity: 'dark',
+      colorPalette: 'moon',
+      themeColors: {
+        primary: '#f29cb8',
+        primaryForeground: '#1a1014',
+        amber: '#e5b454',
+        destructive: '#e46c6c',
+        destructiveForeground: '#f0a3a3',
+        done: '#56c46b',
+        foreground: '#f0ecee',
+        mutedForeground: '#9e9398',
+        surfaceTint: '#f29cb8',
+      },
       motionMode: 'full',
       showLiveActivity: true,
       avoidMenuBarSides: true,
@@ -155,5 +167,33 @@ describe('NotchHelperClient · 安全定位校验与 NDJSON-RPC 通信', () => {
 
     unsub();
     await client.shutdown('test_complete');
+  });
+
+  it('Swift 原生灵动岛视图接入 qinqi / moon 双配色色板，无旧墨竹绿硬编码残留', () => {
+    const notchViewPath = path.resolve(
+      process.cwd(),
+      'native/notch-helper/macos/Sources/VerdorNotchHelper/NotchView.swift',
+    );
+    const notchMainPath = path.resolve(
+      process.cwd(),
+      'native/notch-helper/macos/Sources/VerdorNotchHelper/NotchHelperMain.swift',
+    );
+    const viewSource = fs.readFileSync(notchViewPath, 'utf8');
+    const mainSource = fs.readFileSync(notchMainPath, 'utf8');
+
+    // 严禁残留旧墨竹绿 #4a9976 (74, 153, 118)
+    expect(viewSource).not.toContain('verdorGreen');
+    expect(viewSource).not.toMatch(/red:\s*74\s*\/\s*255/);
+
+    // 双配色（琴漆朱批 + 月下竹影）、固定完成绿 (--verdor-done: #56C46B) 与动态插件色板 theme_colors 齐全
+    expect(viewSource).toContain('NotchThemePalette');
+    expect(viewSource).toContain('parseHexColor');
+    expect(viewSource).toContain('static let qinqi');
+    expect(viewSource).toContain('static let moon');
+    expect(viewSource).toContain('#E8E5DE');
+    expect(viewSource).toContain('#A3B8DA');
+    expect(viewSource).toContain('#56C46B');
+    expect(mainSource).toContain('color_palette');
+    expect(mainSource).toContain('theme_colors');
   });
 });

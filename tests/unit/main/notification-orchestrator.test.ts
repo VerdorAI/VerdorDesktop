@@ -50,6 +50,7 @@ function createFakeNotchTransport() {
     emitAction: (e: NotchHelperActionEvent) => void;
     emitExit: (code: number | null) => void;
     handshake: ReturnType<typeof vi.fn>;
+    setPreferences: ReturnType<typeof vi.fn>;
     presentToast: ReturnType<typeof vi.fn>;
     dismissToast: ReturnType<typeof vi.fn>;
     syncLiveActivities: ReturnType<typeof vi.fn>;
@@ -349,6 +350,87 @@ describe('NotificationOrchestrator · 跨平台路由、自动撤回与安全回
     orchestrator.setMuteUntil(null);
     await orchestrator.handleNoticeFrame(makeApprovalNotice('apr-active'));
     expect(systemChannel.show).toHaveBeenCalledTimes(1);
+
+    await orchestrator.dispose();
+  });
+
+  it('切换配色方案（qinqi / moon）时立即向 macOS 灵动岛热同步 colorPalette', async () => {
+    const systemChannel = createFakeSystemChannel();
+    const transport = createFakeNotchTransport();
+    let prefs: DesktopPreferences = {
+      ...makePrefs({ macosStyle: 'notch' }),
+      colorPalette: 'qinqi',
+    };
+
+    const notchChannel = new NotchIslandChannel({
+      desktopVersion: '0.2.3',
+      transport,
+      isAvailable: () => true,
+      onAction: () => {},
+      onStateChanged: () => {},
+      restartDelaysMs: [5, 5, 5],
+    });
+
+    const orchestrator = new NotificationOrchestrator({
+      platform: 'darwin',
+      loadPreferences: () => prefs,
+      isMainWindowForeground: () => false,
+      focusMainWindow: vi.fn(),
+      getActiveNodeId: () => 'node-1',
+      systemChannel,
+      notchChannel,
+      submitQuickApproval: vi.fn(async () => {}),
+      onNavigate: vi.fn(),
+      onStatusChanged: vi.fn(),
+    });
+
+    await orchestrator.init();
+    expect(transport.setPreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({ colorPalette: 'qinqi', themePolarity: 'dark' }),
+    );
+
+    prefs = { ...prefs, colorPalette: 'moon', theme: 'light' };
+    await orchestrator.handlePreferencesUpdated();
+    expect(transport.setPreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({ colorPalette: 'moon', themePolarity: 'light' }),
+    );
+
+    // 渲染层动态上报插件自定义主题色板时，无需改动偏好枚举即可实时热推送至灵动岛
+    const pluginColors = {
+      primary: '#f29cb8',
+      primaryForeground: '#1a1014',
+      amber: '#e5b454',
+      destructive: '#e46c6c',
+      destructiveForeground: '#f0a3a3',
+      done: '#56c46b',
+      foreground: '#f0ecee',
+      mutedForeground: '#9e9398',
+      surfaceTint: '#f29cb8',
+    };
+    const callsBefore = transport.setPreferences.mock.calls.length;
+    orchestrator.reportFocusContext({
+      activeNodeId: 'node-1',
+      activeSessionId: null,
+      activeRoute: '/',
+      runningItems: [],
+      pendingApprovalCount: 0,
+      themeColors: pluginColors,
+    });
+    expect(transport.setPreferences).toHaveBeenCalledTimes(callsBefore + 1);
+    expect(transport.setPreferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({ themeColors: pluginColors }),
+    );
+
+    // 重复上报完全一致的色板不会产生冗余 RPC
+    orchestrator.reportFocusContext({
+      activeNodeId: 'node-1',
+      activeSessionId: null,
+      activeRoute: '/',
+      runningItems: [],
+      pendingApprovalCount: 0,
+      themeColors: { ...pluginColors },
+    });
+    expect(transport.setPreferences).toHaveBeenCalledTimes(callsBefore + 1);
 
     await orchestrator.dispose();
   });

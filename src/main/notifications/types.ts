@@ -2,8 +2,10 @@
  * `[Main]` 跨平台系统通知与 macOS 刘海灵动岛主进程内部类型契约（`design/0073`）。
  */
 
+import type { ColorPalette } from '../../shared/types/preferences';
 import type {
   NotchDisplayMode,
+  NotchThemeColors,
   NotificationCategoryKey,
   NotificationLiveActivityItem,
 } from '../../shared/types/notifications';
@@ -52,6 +54,9 @@ export interface NotchHelperHandshakeResult {
 
 export interface NotchHelperPreferencesPayload {
   readonly themePolarity: 'light' | 'dark';
+  readonly colorPalette: ColorPalette;
+  /** 渲染层动态采样的当前主题（含插件主题）9 项语义色；缺省时 Helper 回退内置色板。 */
+  readonly themeColors?: NotchThemeColors;
   readonly motionMode: 'full' | 'reduced' | 'off';
   readonly showLiveActivity: boolean;
   readonly avoidMenuBarSides: boolean;

@@ -212,6 +212,120 @@ export interface NotificationLiveActivityItem {
   readonly startedUnixMs?: number;
 }
 
+/**
+ * 渲染层动态采样并同步至 macOS 灵动岛的 9 项语义色板（均为标准 `#rrggbb` 十六进制色）。
+ *
+ * @remarks
+ * 采用动态色板下发而非仅靠固定枚举，确保未来任意插件主题只需覆盖标准 CSS 语义变量即可让灵动岛自动跟随换色，
+ * 无需修改或重新编译原生 Swift 辅助程序。
+ */
+export interface NotchThemeColors {
+  /** 运行中圆点 / 数字 / 状态胶囊、弹窗主按钮底色与 `info` 通知图标色。 */
+  readonly primary: string;
+  /** 弹窗主按钮文字前景色（与 `primary` 满足高对比度）。 */
+  readonly primaryForeground: string;
+  /** 待审批 / 等待确认语义色（`--verdor-amber`）。 */
+  readonly amber: string;
+  /** 错误 / 危险操作语义色（`--destructive`）。 */
+  readonly destructive: string;
+  /** 危险操作按钮前景色（`--diff-del-fg` 或提亮派生）。 */
+  readonly destructiveForeground: string;
+  /** 完成态图标色（`--verdor-done`，固定完成绿）。 */
+  readonly done: string;
+  /** 灵动岛主文字色（`--foreground`）。 */
+  readonly foreground: string;
+  /** 灵动岛次要文字色（`--muted-foreground`）。 */
+  readonly mutedForeground: string;
+  /** 壳体微光描边与列表微卡着色基色。 */
+  readonly surfaceTint: string;
+}
+
+const STRICT_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+/**
+ * 内置双配色的灵动岛暗底基准色板（与 `qinqi-seal-dark.css` / `moon-grove-dark.css` 1:1 对齐）。
+ *
+ * @remarks
+ * 供渲染层无 DOM 环境或主进程首启尚未收到渲染层采样结果时作为安全兜底。
+ */
+export const BUILTIN_NOTCH_THEME_COLORS: Readonly<Record<'qinqi' | 'moon', NotchThemeColors>> =
+  Object.freeze({
+    qinqi: Object.freeze({
+      primary: '#e8e5de',
+      primaryForeground: '#161513',
+      amber: '#d9a24d',
+      destructive: '#e26a7a',
+      destructiveForeground: '#f0a5af',
+      done: '#56c46b',
+      foreground: '#eae8e3',
+      mutedForeground: '#97948d',
+      surfaceTint: '#eae8e3',
+    }),
+    moon: Object.freeze({
+      primary: '#a3b8da',
+      primaryForeground: '#10151f',
+      amber: '#e3905f',
+      destructive: '#e46c6c',
+      destructiveForeground: '#f0a3a3',
+      done: '#56c46b',
+      foreground: '#e6e7ea',
+      mutedForeground: '#8f939c',
+      surfaceTint: '#a3b8da',
+    }),
+  });
+
+/**
+ * 严格按 `#rrggbb` 白名单清洗动态灵动岛色板；任意字段缺失或非法时返回 `null`。
+ */
+export function sanitizeNotchThemeColors(
+  input: unknown,
+): NotchThemeColors | null {
+  if (!input || typeof input !== 'object') return null;
+  const src = input as Record<string, unknown>;
+  const readHex = (key: keyof NotchThemeColors): string | null => {
+    const raw = src[key];
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    return STRICT_HEX_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : null;
+  };
+
+  const primary = readHex('primary');
+  const primaryForeground = readHex('primaryForeground');
+  const amber = readHex('amber');
+  const destructive = readHex('destructive');
+  const destructiveForeground = readHex('destructiveForeground');
+  const done = readHex('done');
+  const foreground = readHex('foreground');
+  const mutedForeground = readHex('mutedForeground');
+  const surfaceTint = readHex('surfaceTint');
+
+  if (
+    !primary ||
+    !primaryForeground ||
+    !amber ||
+    !destructive ||
+    !destructiveForeground ||
+    !done ||
+    !foreground ||
+    !mutedForeground ||
+    !surfaceTint
+  ) {
+    return null;
+  }
+
+  return {
+    primary,
+    primaryForeground,
+    amber,
+    destructive,
+    destructiveForeground,
+    done,
+    foreground,
+    mutedForeground,
+    surfaceTint,
+  };
+}
+
 /** 渲染层定期/事件驱动上报至主进程的当前焦点与运行态摘要。 */
 export interface NotificationFocusContext {
   readonly activeNodeId: string | null;
@@ -219,6 +333,8 @@ export interface NotificationFocusContext {
   readonly activeRoute: string;
   readonly runningItems: readonly NotificationLiveActivityItem[];
   readonly pendingApprovalCount: number;
+  /** 渲染层从当前活跃主题（含内置配色与未来插件主题）动态采样的灵动岛暗底语义色板。 */
+  readonly themeColors?: NotchThemeColors;
 }
 
 /** 用户点击系统通知或灵动岛条目后主进程派发给渲染层的定位事件。 */

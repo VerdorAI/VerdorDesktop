@@ -306,6 +306,22 @@ export class NotchHelperClient implements NotchHelperTransport {
   public async setPreferences(prefs: NotchHelperPreferencesPayload): Promise<void> {
     await this.callRpc('set_preferences', {
       theme_polarity: prefs.themePolarity,
+      color_palette: prefs.colorPalette,
+      ...(prefs.themeColors
+        ? {
+            theme_colors: {
+              primary: prefs.themeColors.primary,
+              primary_foreground: prefs.themeColors.primaryForeground,
+              amber: prefs.themeColors.amber,
+              destructive: prefs.themeColors.destructive,
+              destructive_foreground: prefs.themeColors.destructiveForeground,
+              done: prefs.themeColors.done,
+              foreground: prefs.themeColors.foreground,
+              muted_foreground: prefs.themeColors.mutedForeground,
+              surface_tint: prefs.themeColors.surfaceTint,
+            },
+          }
+        : {}),
       motion_mode: prefs.motionMode,
       show_live_activity: prefs.showLiveActivity,
       avoid_menu_bar_sides: prefs.avoidMenuBarSides,
