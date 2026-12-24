@@ -87,7 +87,7 @@ export interface AskQuestionAnswerDraft {
  * 用户完成问答卡选择并点击提交时生成的统一结果载荷。
  */
 export interface AskUserQuestionSubmission {
-  /** 问题正文到已选答案文本的映射（与 Claude Code `answers` 结构兼容）。 */
+  /** 问题正文到已选答案文本的映射（与 Claude Code `answers` 结构兼容，空白跳过题目填充标准化跳过文案）。 */
   readonly answers: Readonly<Record<string, string>>;
   /** 面向对话时间线与审批横幅展示的简洁人类摘要。 */
   readonly summaryText: string;
@@ -95,6 +95,12 @@ export interface AskUserQuestionSubmission {
   readonly replyPrompt: string;
   /** 支持参数改写的审批通道使用的更新后输入负载文本。 */
   readonly updatedInputJson: string;
+  /** 实际作答的题目数（不含空白跳过题目）。 */
+  readonly answeredCount: number;
+  /** 空白跳过的题目数。 */
+  readonly skippedCount: number;
+  /** 是否为全部题目均未选择的空白跳过提交。 */
+  readonly allSkipped: boolean;
 }
 
 /**
@@ -105,11 +111,15 @@ export interface ParsedAskQuestionReplyItem {
   readonly question: string;
   /** 用户最终选定或填写的回答文本。 */
   readonly answer: string;
+  /** 该题目是否属于空白跳过项。 */
+  readonly skipped?: boolean;
 }
 
 export interface ParsedAskQuestionReply {
   /** 结构化问答确认条目列表（至少包含 1 项）。 */
   readonly items: readonly ParsedAskQuestionReplyItem[];
+  /** 是否全部条目均为空白跳过。 */
+  readonly allSkipped?: boolean;
 }
 
 // ==============================
@@ -445,8 +455,17 @@ export function applyRecommendedSelections(
   return next;
 }
 
+const SKIPPED_ASK_ANSWER_RE = /^(?:已跳过|空白跳过|skipped(?:\s+blank)?)$/i;
+
 /**
- * 将用户填写的全部问题答案汇总为结构化提交载荷。
+ * 判断一条问答回执的答案文本是否表示用户空白跳过该题。
+ */
+export function isSkippedAskQuestionAnswer(answer: string): boolean {
+  return SKIPPED_ASK_ANSWER_RE.test((answer || '').trim());
+}
+
+/**
+ * 将用户填写的全部问题答案汇总为结构化提交载荷（支持部分跳过与全部空白跳过）。
  *
  * @param parsed - 解析后的问题集
  * @param drafts - 当前表单草稿状态
@@ -460,22 +479,32 @@ export function buildAskUserQuestionSubmission(
 ): AskUserQuestionSubmission {
   const answers: Record<string, string> = {};
   const lines: string[] = [];
+  let answeredCount = 0;
+  let skippedCount = 0;
 
   const lineSep = tAsk('replyLineSep');
   const summarySep = tAsk('summarySep');
+  const skippedLabel = tAsk('skippedAnswer');
 
   parsed.questions.forEach((question, idx) => {
-    const answer = resolveSingleQuestionAnswer(question, drafts[question.id]);
-    if (!answer) return;
-    answers[question.question] = answer;
+    const resolved = resolveSingleQuestionAnswer(question, drafts[question.id]);
+    const isSkipped = !resolved;
+    const answerText = isSkipped ? skippedLabel : resolved;
+    if (isSkipped) {
+      skippedCount += 1;
+    } else {
+      answeredCount += 1;
+    }
+    answers[question.question] = answerText;
     const title = question.header || question.question;
     lines.push(
       parsed.questions.length > 1
-        ? `${idx + 1}. ${title}${lineSep}${answer}`
-        : `${title}${lineSep}${answer}`,
+        ? `${idx + 1}. ${title}${lineSep}${answerText}`
+        : `${title}${lineSep}${answerText}`,
     );
   });
 
+  const allSkipped = answeredCount === 0;
   const baseRecord = parseJsonRecord(rawInputJson) ?? {};
   const updatedInputJson = JSON.stringify({
     ...baseRecord,
@@ -490,12 +519,35 @@ export function buildAskUserQuestionSubmission(
 
   return {
     answers,
-    summaryText: summaryText
-      ? tAsk('answeredPrefix', { summary: summaryText })
-      : tAsk('answeredFallback'),
+    summaryText: allSkipped
+      ? tAsk('allSkippedSummary')
+      : summaryText
+        ? tAsk('answeredPrefix', { summary: summaryText })
+        : tAsk('answeredFallback'),
     replyPrompt,
     updatedInputJson,
+    answeredCount,
+    skippedCount,
+    allSkipped,
   };
+}
+
+/**
+ * 构造全部题目空白跳过的标准提交载荷（用于总览页「跳过全部」或全空白直接提交）。
+ */
+export function buildBlankAskUserQuestionSubmission(
+  parsed: ParsedAskUserQuestion,
+  rawInputJson = '',
+): AskUserQuestionSubmission {
+  const emptyDrafts: Record<string, AskQuestionAnswerDraft> = {};
+  for (const question of parsed.questions) {
+    emptyDrafts[question.id] = {
+      selectedOptionIds: [],
+      customEnabled: false,
+      customText: '',
+    };
+  }
+  return buildAskUserQuestionSubmission(parsed, emptyDrafts, rawInputJson);
 }
 
 /**
@@ -582,7 +634,8 @@ function splitQuestionAnswerLine(line: string): ParsedAskQuestionReplyItem | nul
   const question = content.slice(0, splitIdx).trim();
   const answer = content.slice(splitIdx + 1).trim();
   if (!question || !answer) return null;
-  return { question, answer };
+  const skipped = isSkippedAskQuestionAnswer(answer);
+  return skipped ? { question, answer, skipped: true } : { question, answer };
 }
 
 /**
@@ -602,7 +655,11 @@ export function parseAskUserQuestionReplyMessage(text: string): ParsedAskQuestio
     const question = legacySingle[1].trim();
     const answer = legacySingle[2].trim();
     if (question && answer) {
-      return { items: [{ question, answer }] };
+      const skipped = isSkippedAskQuestionAnswer(answer);
+      return {
+        items: [skipped ? { question, answer, skipped: true } : { question, answer }],
+        ...(skipped ? { allSkipped: true } : {}),
+      };
     }
   }
 
@@ -630,7 +687,9 @@ export function parseAskUserQuestionReplyMessage(text: string): ParsedAskQuestio
     }
   }
 
-  return items.length > 0 ? { items } : null;
+  if (items.length === 0) return null;
+  const allSkipped = items.every((item) => Boolean(item.skipped));
+  return allSkipped ? { items, allSkipped: true } : { items };
 }
 
 function normalizeQuestionLineForMatch(raw: string): string {
@@ -1058,6 +1117,7 @@ export interface CachedAskQuestionDraftState {
   readonly signature: string;
   readonly drafts: Record<string, AskQuestionAnswerDraft>;
   readonly activeStep: number;
+  readonly skippedQuestionIds?: readonly string[];
 }
 
 const MAX_CACHED_ASK_DRAFT_ENTRIES = 32;

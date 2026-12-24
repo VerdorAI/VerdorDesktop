@@ -1125,6 +1125,11 @@
           "description": "Move this chat to Archived Chats; restore anytime from Chats & Privacy",
           "keywords": "归档 归档当前对话 archive session conversation"
         },
+        "ask-question-skip": {
+          "label": "Skip Current Question",
+          "description": "Clear and skip the current question in the confirmation wizard to move ahead",
+          "keywords": "跳过 跳过问题 问答 空白跳过 skip question ask"
+        },
         "send-message": {
           "label": "Send Message",
           "description": "Submit the current chat draft and inline references",

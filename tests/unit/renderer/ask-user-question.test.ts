@@ -170,7 +170,9 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
     expect(step0Html).toContain('第 1 / 2 题');
     expect(step0Html).toContain('你希望优先采取哪种迭代策略？');
     expect(step0Html).not.toContain('希望附加哪些验证步骤？');
+    expect(step0Html).toContain('data-slot="ask-question-skip"');
     expect(step0Html).toContain('data-slot="ask-question-next"');
+    expect(step0Html).not.toContain('data-slot="ask-question-skip-all"');
     expect(step0Html).not.toContain('data-slot="ask-question-submit"');
 
     // 第 2 题为多选，渲染多选提示与「查看总览」按钮
@@ -187,8 +189,9 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
     expect(step1Html).toContain('希望附加哪些验证步骤？');
     expect(step1Html).toContain('多选');
     expect(step1Html).toContain('查看总览');
+    expect(step1Html).not.toContain('data-slot="ask-question-skip-all"');
 
-    // 最后一页为总览确认页，汇总全部题目并提供提交按钮
+    // 最后一页为总览确认页，汇总全部题目并提供提交按钮与「跳过全部」
     const reviewHtml = renderToStaticMarkup(
       React.createElement(AskUserQuestionCard, {
         parsed: parsedMulti,
@@ -205,8 +208,9 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
     expect(reviewHtml).toContain('你希望优先采取哪种迭代策略？');
     expect(reviewHtml).toContain('希望附加哪些验证步骤？');
     expect(reviewHtml).toContain('data-slot="ask-question-submit"');
-    expect(reviewHtml).toContain('提交选择');
-    expect(reviewHtml).toContain('跳过问题');
+    expect(reviewHtml).toContain('data-slot="ask-question-skip-all"');
+    expect(reviewHtml).toContain('空白跳过');
+    expect(reviewHtml).toContain('跳过全部');
 
     // 步骤推进纯函数验证：单选/多选前进与总览页封顶
     expect(resolveNextAskQuestionStep(0, 2)).toBe(1);

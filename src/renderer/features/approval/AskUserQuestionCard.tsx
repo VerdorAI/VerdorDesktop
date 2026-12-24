@@ -4,19 +4,25 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
-  ChevronRight,
-  CornerDownLeft,
   MessageCircleQuestion,
   Sparkles,
-  X,
 } from 'lucide-react';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
+import { BareShortcutIcons } from '@/components/common/ShortcutBadge';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import {
+  ASK_QUESTION_SKIP_SHORTCUT_ID,
+  DEFAULT_ASK_QUESTION_SKIP_COMBO,
+  matchesKeybinding,
+  parseKeyCombo,
+} from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
+import { useUiStore } from '@/stores/ui.store';
 import {
   applyRecommendedSelections,
   buildAskUserQuestionSubmission,
+  buildBlankAskUserQuestionSubmission,
   clearCachedAskQuestionState,
   createInitialAskQuestionDrafts,
   hasAnyRecommendedOption,
@@ -80,14 +86,26 @@ function isEditableElement(el: Element | null): boolean {
   return el.isContentEditable || Boolean(el.closest('[contenteditable="true"]'));
 }
 
+// 含修饰键（如默认的 Shift+Enter）或 Tab / Escape 的跳过快捷键在卡片内部自定义输入框内亦可直接触发；
+// 若用户将跳过快捷键自定义为裸单字符或方向键/空格，则在输入框打字期间不抢占输入焦点。
+function shouldAllowSkipShortcutInEditable(combo: string): boolean {
+  const parsed = parseKeyCombo(combo);
+  if (!parsed.key) return false;
+  if (parsed.shift || parsed.mod || parsed.ctrl || parsed.meta || parsed.alt) {
+    return true;
+  }
+  return parsed.key === 'tab' || parsed.key === 'escape';
+}
+
 /**
  * `[Renderer]` 分步向导式交互问答卡片组件（`AskUserQuestion` / `ask_question`）。
  *
  * @remarks
- * 采用逐题聚焦流转而非一次性平铺全部问题：
+ * 采用逐题聚焦流转并原生支持单题/全部空白跳过：
  * - 单选题点击预设选项后自动进入下一题（最后一题自动进入总览页）；
- * - 多选题支持勾选多项后按 `Enter` 或点击按钮进入下一题；
- * - 最后一页展示完整问答总览（点击任意条目可回跳修改），确认无误后按 `Enter` 或点击按钮提交。
+ * - 任意题目均可点击「跳过」或按下自定义跳过快捷键（默认 `Shift+Enter`）清空本题并前进；
+ * - 最后一页展示完整问答总览（点击任意条目可回跳修改或补选），允许全部已答、部分空白跳过或全部空白跳过，
+ *   按 `Enter` 或点击主按钮直接提交；总览页左下角统一提供「跳过全部」入口。
  */
 export function AskUserQuestionCard({
   parsed,
@@ -106,6 +124,9 @@ export function AskUserQuestionCard({
   className,
 }: AskUserQuestionCardProps) {
   const { t } = useAppTranslation('chat');
+  const skipShortcutCombo = useUiStore(
+    (s) => s.customKeybindings[ASK_QUESTION_SKIP_SHORTCUT_ID] || DEFAULT_ASK_QUESTION_SKIP_COMBO,
+  );
   const totalQuestions = parsed.questions.length;
   const reviewStep = totalQuestions;
 
@@ -127,6 +148,10 @@ export function AskUserQuestionCard({
     const cached = readCachedAskQuestionState(draftCacheKey, signature);
     return clampStep(cached ? cached.activeStep : initialStep);
   });
+  const [skippedQuestionIds, setSkippedQuestionIds] = React.useState<readonly string[]>(() => {
+    const cached = readCachedAskQuestionState(draftCacheKey, signature);
+    return cached?.skippedQuestionIds ? [...cached.skippedQuestionIds] : [];
+  });
   const [localError, setLocalError] = React.useState<string | null>(null);
   const [internalBusy, setInternalBusy] = React.useState(false);
   const cardRef = React.useRef<HTMLDivElement>(null);
@@ -142,14 +167,20 @@ export function AskUserQuestionCard({
     const cached = readCachedAskQuestionState(draftCacheKey, signature);
     setDrafts(cached ? cached.drafts : createInitialAskQuestionDrafts(parsed));
     setActiveStep(clampStep(cached ? cached.activeStep : initialStep));
+    setSkippedQuestionIds(cached?.skippedQuestionIds ? [...cached.skippedQuestionIds] : []);
     setLocalError(null);
   }, [clampStep, draftCacheKey, initialStep, parsed, signature]);
 
   // 将当前草稿与步骤同步写入轻量内存缓存，确保用户点击「收起」回看上下文后再展开时不丢进度。
   React.useEffect(() => {
     if (!draftCacheKey) return;
-    writeCachedAskQuestionState(draftCacheKey, { signature, drafts, activeStep });
-  }, [activeStep, draftCacheKey, drafts, signature]);
+    writeCachedAskQuestionState(draftCacheKey, {
+      signature,
+      drafts,
+      activeStep,
+      skippedQuestionIds,
+    });
+  }, [activeStep, draftCacheKey, drafts, signature, skippedQuestionIds]);
 
   // 切换题目步骤时将主体滚动区复位到顶部，防止前一题滚动位置带偏下一题视口。
   React.useEffect(() => {
@@ -194,6 +225,9 @@ export function AskUserQuestionCard({
     (questionId: string, optionId: string, multiSelect: boolean) => {
       if (isLocked) return;
       setLocalError(null);
+      setSkippedQuestionIds((prev) =>
+        prev.includes(questionId) ? prev.filter((id) => id !== questionId) : prev,
+      );
       setDrafts((prev) => {
         const current = prev[questionId] ?? {
           selectedOptionIds: [],
@@ -272,6 +306,11 @@ export function AskUserQuestionCard({
     (questionId: string, multiSelect: boolean, value: string) => {
       if (isLocked) return;
       setLocalError(null);
+      if (value.trim()) {
+        setSkippedQuestionIds((prev) =>
+          prev.includes(questionId) ? prev.filter((id) => id !== questionId) : prev,
+        );
+      }
       setDrafts((prev) => {
         const current = prev[questionId] ?? {
           selectedOptionIds: [],
@@ -291,11 +330,34 @@ export function AskUserQuestionCard({
     [isLocked],
   );
 
+  const handleSkipCurrentQuestion = React.useCallback(() => {
+    if (isLocked || !currentQuestion) return;
+    setLocalError(null);
+    const targetId = currentQuestion.id;
+    const defaultCustomEnabled = currentQuestion.options.length === 0;
+    setDrafts((prev) => ({
+      ...prev,
+      [targetId]: {
+        selectedOptionIds: [],
+        customEnabled: defaultCustomEnabled,
+        customText: '',
+      },
+    }));
+    setSkippedQuestionIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
+    advanceStep();
+  }, [advanceStep, currentQuestion, isLocked]);
+
   const handleFillRecommended = React.useCallback(() => {
     if (isLocked) return;
     setLocalError(null);
     const nextDrafts = applyRecommendedSelections(parsed, drafts);
     setDrafts(nextDrafts);
+    setSkippedQuestionIds((prev) =>
+      prev.filter((id) => {
+        const q = parsed.questions.find((item) => item.id === id);
+        return q ? !resolveSingleQuestionAnswer(q, nextDrafts[q.id]) : false;
+      }),
+    );
     const firstUnanswered = parsed.questions.findIndex(
       (q) => !resolveSingleQuestionAnswer(q, nextDrafts[q.id]),
     );
@@ -310,7 +372,7 @@ export function AskUserQuestionCard({
   }, [draftCacheKey, signature]);
 
   const handleSubmit = React.useCallback(async () => {
-    if (isLocked || !allAnswered || submittingLockRef.current) return;
+    if (isLocked || submittingLockRef.current) return;
     submittingLockRef.current = true;
     setLocalError(null);
     setInternalBusy(true);
@@ -331,9 +393,37 @@ export function AskUserQuestionCard({
       }
       setInternalBusy(false);
     }
-  }, [allAnswered, draftCacheKey, drafts, isLocked, onSubmit, parsed, preserveDraftOnSubmit, rawInputJson]);
+  }, [draftCacheKey, drafts, isLocked, onSubmit, parsed, preserveDraftOnSubmit, rawInputJson]);
 
-  // 全局安全键盘快捷键：不拦截外部输入框与弹窗，支持多选 Enter 下一题、总览 Enter 提交与数字键快选。
+  const handleSkipAll = React.useCallback(async () => {
+    if (isLocked || submittingLockRef.current) return;
+    submittingLockRef.current = true;
+    setLocalError(null);
+    setInternalBusy(true);
+    let keepLockedAfterSuccess = false;
+    try {
+      if (onCancel) {
+        await onCancel();
+      } else {
+        const blankSubmission = buildBlankAskUserQuestionSubmission(parsed, rawInputJson);
+        await onSubmit(blankSubmission);
+      }
+      if (preserveDraftOnSubmit) {
+        keepLockedAfterSuccess = true;
+      } else {
+        clearCachedAskQuestionState(draftCacheKey);
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (!keepLockedAfterSuccess) {
+        submittingLockRef.current = false;
+      }
+      setInternalBusy(false);
+    }
+  }, [draftCacheKey, isLocked, onCancel, onSubmit, parsed, preserveDraftOnSubmit, rawInputJson]);
+
+  // 全局安全键盘快捷键：不拦截外部输入框与弹窗，支持自定义跳过快捷键（默认 Shift+Enter）、Enter 前进/提交与数字键 1-9 快选。
   React.useEffect(() => {
     if (isLocked || typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -349,12 +439,29 @@ export function AskUserQuestionCard({
         if (activeEl?.closest?.('[role="dialog"], [data-slot="command-palette"]')) return;
       }
 
+      const inEditable = isEditableElement(activeEl);
+
+      // 优先响应自定义跳过当前题快捷键（默认 Shift+Enter，输入框内亦顺手触发；总览页全空白时连按可直接空白跳过提交）。
+      if (matchesKeybinding(event, skipShortcutCombo)) {
+        if (inEditable && !shouldAllowSkipShortcutInEditable(skipShortcutCombo)) {
+          return;
+        }
+        if (!isReviewStep) {
+          event.preventDefault();
+          handleSkipCurrentQuestion();
+          return;
+        }
+        if (answeredCount === 0) {
+          event.preventDefault();
+          void handleSubmit();
+        }
+        return;
+      }
+
       if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
         if (isReviewStep) {
-          if (allAnswered) {
-            event.preventDefault();
-            void handleSubmit();
-          }
+          event.preventDefault();
+          void handleSubmit();
           return;
         }
         if (isCurrentAnswered) {
@@ -368,7 +475,7 @@ export function AskUserQuestionCard({
       if (
         !isReviewStep &&
         currentQuestion &&
-        !isEditableElement(activeEl) &&
+        !inEditable &&
         !event.metaKey &&
         !event.ctrlKey &&
         !event.altKey &&
@@ -387,13 +494,15 @@ export function AskUserQuestionCard({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     advanceStep,
-    allAnswered,
+    answeredCount,
     currentQuestion,
+    handleSkipCurrentQuestion,
     handleSubmit,
     handleToggleOption,
     isCurrentAnswered,
     isLocked,
     isReviewStep,
+    skipShortcutCombo,
   ]);
 
   const displayedError = errorMessage || localError;
@@ -486,6 +595,7 @@ export function AskUserQuestionCard({
       >
         {parsed.questions.map((question, qIdx) => {
           const answered = Boolean(resolveSingleQuestionAnswer(question, drafts[question.id]));
+          const skipped = !answered && skippedQuestionIds.includes(question.id);
           const isCurrent = !isReviewStep && activeStep === qIdx;
           const pillLabel = question.header
             ? `${qIdx + 1} · ${question.header}`
@@ -497,6 +607,7 @@ export function AskUserQuestionCard({
               disabled={isLocked}
               data-slot="ask-question-step-pill"
               data-step-index={String(qIdx)}
+              data-skipped={skipped ? 'true' : undefined}
               aria-current={isCurrent ? 'step' : undefined}
               onClick={() => setActiveStep(qIdx)}
               className={cn(
@@ -505,7 +616,9 @@ export function AskUserQuestionCard({
                   ? 'border-primary/60 bg-primary/12 text-primary'
                   : answered
                     ? 'border-border/80 bg-secondary/70 text-foreground hover:bg-accent'
-                    : 'border-border/60 bg-background/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+                    : skipped
+                      ? 'border-dashed border-border/80 bg-background/50 text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+                      : 'border-border/60 bg-background/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
                 isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
               )}
             >
@@ -549,7 +662,13 @@ export function AskUserQuestionCard({
           <p className="text-[12.5px] text-muted-foreground">
             {allAnswered
               ? t('approval.ask.reviewAllAnswered')
-              : t('approval.ask.reviewRemaining', { count: totalQuestions - answeredCount })}
+              : answeredCount === 0
+                ? t('approval.ask.reviewAllBlank')
+                : t('approval.ask.reviewPartialSkipped', {
+                    answered: answeredCount,
+                    total: totalQuestions,
+                    skipped: totalQuestions - answeredCount,
+                  })}
           </p>
 
           <div className="space-y-1.5">
@@ -562,12 +681,13 @@ export function AskUserQuestionCard({
                   disabled={isLocked}
                   data-slot="ask-question-review-item"
                   data-question-id={question.id}
+                  data-skipped={answer ? undefined : 'true'}
                   onClick={() => setActiveStep(qIdx)}
                   className={cn(
                     'flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left tx-fast',
                     answer
                       ? 'border-border/80 bg-background/70 hover:border-primary/45 hover:bg-accent/45'
-                      : 'border-amber/50 bg-amber/8 hover:bg-amber/12',
+                      : 'border-dashed border-border/80 bg-muted/35 hover:border-primary/45 hover:bg-accent/45',
                     isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
                   )}
                 >
@@ -576,7 +696,7 @@ export function AskUserQuestionCard({
                       'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium tabular',
                       answer
                         ? 'bg-primary/15 text-primary'
-                        : 'bg-amber/20 text-amber',
+                        : 'bg-muted text-muted-foreground',
                     )}
                   >
                     {qIdx + 1}
@@ -588,15 +708,15 @@ export function AskUserQuestionCard({
                     </span>
                     <span
                       className={cn(
-                        'block select-text text-[13px] font-medium leading-snug',
-                        answer ? 'text-foreground' : 'text-amber',
+                        'block select-text text-[13px] leading-snug',
+                        answer ? 'font-medium text-foreground' : 'font-normal text-muted-foreground',
                       )}
                     >
-                      {answer || t('approval.ask.unansweredPlaceholder')}
+                      {answer || t('approval.ask.skippedPlaceholder')}
                     </span>
                   </span>
                   <span className="shrink-0 self-center text-[11px] text-muted-foreground">
-                    {t('approval.ask.edit')}
+                    {answer ? t('approval.ask.edit') : t('approval.ask.fillIn')}
                   </span>
                 </button>
               );
@@ -620,13 +740,17 @@ export function AskUserQuestionCard({
             <span className="rounded border border-border/75 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
               {currentQuestion.multiSelect
                 ? t('approval.ask.multiSelect')
-                : t('approval.ask.singleSelect')}
+                : currentQuestion.options.length === 0
+                  ? t('approval.ask.freeInput')
+                  : t('approval.ask.singleSelect')}
             </span>
 
             <span className="text-[11px] text-muted-foreground">
               {currentQuestion.multiSelect
                 ? t('approval.ask.multiSelectHint')
-                : t('approval.ask.singleSelectHint')}
+                : currentQuestion.options.length === 0
+                  ? t('approval.ask.freeInputHint')
+                  : t('approval.ask.singleSelectHint')}
             </span>
           </div>
 
@@ -699,7 +823,7 @@ export function AskUserQuestionCard({
                   {optIdx < 9 ? (
                     <span
                       aria-hidden="true"
-                      className="mt-0.5 shrink-0 rounded bg-secondary/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular"
+                      className="mt-0.5 shrink-0 px-0.5 font-mono text-[10.5px] text-muted-foreground/75 tabular"
                     >
                       {optIdx + 1}
                     </span>
@@ -768,7 +892,23 @@ export function AskUserQuestionCard({
                   }
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing) return;
-                    if (e.key === 'Enter' && !e.shiftKey && isCurrentAnswered) {
+                    if (
+                      matchesKeybinding(e, skipShortcutCombo) &&
+                      shouldAllowSkipShortcutInEditable(skipShortcutCombo)
+                    ) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleSkipCurrentQuestion();
+                      return;
+                    }
+                    if (
+                      e.key === 'Enter' &&
+                      !e.shiftKey &&
+                      !e.altKey &&
+                      !e.metaKey &&
+                      !e.ctrlKey &&
+                      isCurrentAnswered
+                    ) {
                       e.preventDefault();
                       e.stopPropagation();
                       advanceStep();
@@ -789,7 +929,7 @@ export function AskUserQuestionCard({
         </p>
       ) : null}
 
-      {/* 固定底栏：上一步 / 跳过 + 下一步或确认提交 */}
+      {/* 固定底栏：逐题页左侧仅上一题、右侧跳过 + 下一步；总览页左侧上一题 + 跳过全部、右侧提交 */}
       <div
         data-slot="ask-question-footer"
         className={cn(
@@ -814,16 +954,16 @@ export function AskUserQuestionCard({
             </button>
           ) : null}
 
-          {onCancel ? (
+          {isReviewStep ? (
             <AsyncActionButton
               size="sm"
               variant="outline"
               disabled={isLocked}
-              onClick={onCancel}
-              className="h-8 px-3 text-[12.5px]"
+              onClick={handleSkipAll}
+              data-slot="ask-question-skip-all"
+              className="h-8 border-border/80 bg-transparent px-3 text-[12.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
             >
-              <X className="size-3.5" strokeWidth={1.75} />
-              <span>{t('approval.ask.skipQuestion')}</span>
+              <span>{t('approval.ask.skipAll')}</span>
             </AsyncActionButton>
           ) : null}
         </div>
@@ -834,44 +974,56 @@ export function AskUserQuestionCard({
               size="sm"
               variant="default"
               loading={isSubmitting}
-              disabled={isLocked || !allAnswered}
+              disabled={isLocked}
               onClick={handleSubmit}
               data-slot="ask-question-submit"
-              className="h-8 gap-1.5 px-3.5 text-[13px]"
+              className="h-8 gap-1.5 px-3.5 text-[12.5px]"
             >
-              <Check className="size-3.5" strokeWidth={1.75} />
               <span>
-                {mode === 'approval'
-                  ? t('approval.ask.submitSelection')
-                  : t('approval.ask.submitAnswer')}
+                {answeredCount === 0
+                  ? t('approval.ask.submitBlankSkip')
+                  : mode === 'approval'
+                    ? t('approval.ask.submitSelection')
+                    : t('approval.ask.submitAnswer')}
               </span>
-              <span className="inline-flex items-center gap-0.5 rounded bg-primary-foreground/15 px-1 py-0.5 font-mono text-[10px]">
-                <CornerDownLeft className="size-2.5" strokeWidth={2} aria-hidden="true" />
-              </span>
+              <BareShortcutIcons combo="enter" />
             </AsyncActionButton>
           ) : (
-            <button
-              type="button"
-              disabled={isLocked || !isCurrentAnswered}
-              data-slot="ask-question-next"
-              onClick={advanceStep}
-              className={cn(
-                'inline-flex h-8 items-center gap-1.5 rounded-md px-3.5 text-[12.5px] font-medium tx-fast',
-                isLocked || !isCurrentAnswered
-                  ? 'cursor-not-allowed bg-secondary text-muted-foreground opacity-60'
-                  : 'cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90',
-              )}
-            >
-              <span>
-                {activeStep === totalQuestions - 1
-                  ? t('approval.ask.viewReview')
-                  : t('approval.ask.nextQuestion')}
-              </span>
-              <ChevronRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span className="inline-flex items-center rounded bg-current/15 px-1 py-0.5 font-mono text-[10px]">
-                <CornerDownLeft className="size-2.5" strokeWidth={2} aria-hidden="true" />
-              </span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={isLocked}
+                data-slot="ask-question-skip"
+                onClick={handleSkipCurrentQuestion}
+                className={cn(
+                  'inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-[12.5px] font-medium text-foreground tx-fast',
+                  isLocked ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-accent',
+                )}
+              >
+                <span>{t('approval.ask.skipCurrent')}</span>
+                <BareShortcutIcons combo={skipShortcutCombo} />
+              </button>
+
+              <button
+                type="button"
+                disabled={isLocked || !isCurrentAnswered}
+                data-slot="ask-question-next"
+                onClick={advanceStep}
+                className={cn(
+                  'inline-flex h-8 items-center gap-1.5 rounded-md px-3.5 text-[12.5px] font-medium tx-fast',
+                  isLocked || !isCurrentAnswered
+                    ? 'cursor-not-allowed bg-secondary text-muted-foreground opacity-60'
+                    : 'cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90',
+                )}
+              >
+                <span>
+                  {activeStep === totalQuestions - 1
+                    ? t('approval.ask.viewReview')
+                    : t('approval.ask.nextQuestion')}
+                </span>
+                <BareShortcutIcons combo="enter" />
+              </button>
+            </>
           )}
         </div>
       </div>

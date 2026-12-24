@@ -1,4 +1,17 @@
 import * as React from 'react';
+import {
+  ArrowBigUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowRightToLine,
+  ArrowUp,
+  Command,
+  CornerDownLeft,
+  Option,
+  Space,
+} from 'lucide-react';
+import { parseKeyCombo } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -141,6 +154,128 @@ export function ShortcutBadge({
           {label}
         </kbd>
       ))}
+    </span>
+  );
+}
+
+/**
+ * `[Renderer]` {@link BareShortcutIcons} 无外层框裸快捷键图标组属性。
+ */
+export interface BareShortcutIconsProps extends React.HTMLAttributes<HTMLSpanElement> {
+  /** 标准化组合键字符串（如 `'enter'`、`'shift+enter'`、`'tab'`、`'mod+s'`）。 */
+  readonly combo: string;
+  /**
+   * 渲染修饰键符号的目标平台；默认自动探测当前宿主平台。
+   *
+   * @defaultValue 'auto'
+   */
+  readonly platform?: ShortcutPlatform;
+  /** 附加到单个 Lucide 按键图标的尺寸/描边样式类名（默认 `size-3`）。 */
+  readonly iconClassName?: string;
+}
+
+/**
+ * `[Renderer]` 无外层 `<kbd>` 背景框与边框的轻量裸快捷键图标组。
+ *
+ * @remarks
+ * 适用于按钮内部已具备自身容器边界的场景（如交互问答底栏按钮）：
+ * 优先以对应按键语义的 Lucide 图标呈现（`Shift` → `ArrowBigUp`、`Enter` → `CornerDownLeft`、
+ * `Tab` → `ArrowRightToLine`、方向键、空格、`Command`/`Option`），其余字母或功能键则以轻量裸等宽文本直接呈现。
+ */
+export function BareShortcutIcons({
+  combo,
+  platform = 'auto',
+  iconClassName,
+  className,
+  ...props
+}: BareShortcutIconsProps) {
+  const isMac = React.useMemo(() => detectIsMac(platform), [platform]);
+  const parsed = React.useMemo(() => parseKeyCombo(combo), [combo]);
+
+  if (!parsed.key) return null;
+
+  const iconCls = cn('size-3 shrink-0', iconClassName);
+  const nodes: React.ReactNode[] = [];
+
+  if (parsed.ctrl || (parsed.mod && !isMac)) {
+    nodes.push(
+      <span key="ctrl" className="font-mono text-[10.5px] leading-none">
+        {isMac ? '⌃' : 'Ctrl'}
+      </span>,
+    );
+  }
+  if (parsed.alt) {
+    nodes.push(
+      isMac ? (
+        <Option key="alt" className={iconCls} strokeWidth={2} aria-hidden="true" />
+      ) : (
+        <span key="alt" className="font-mono text-[10.5px] leading-none">
+          Alt
+        </span>
+      ),
+    );
+  }
+  if (parsed.shift) {
+    nodes.push(<ArrowBigUp key="shift" className={iconCls} strokeWidth={2} aria-hidden="true" />);
+  }
+  if (parsed.meta || (parsed.mod && isMac)) {
+    nodes.push(<Command key="meta" className={iconCls} strokeWidth={2} aria-hidden="true" />);
+  }
+
+  switch (parsed.key) {
+    case 'enter':
+    case 'return':
+      nodes.push(
+        <CornerDownLeft key="key" className={iconCls} strokeWidth={2} aria-hidden="true" />,
+      );
+      break;
+    case 'tab':
+      nodes.push(
+        <ArrowRightToLine key="key" className={iconCls} strokeWidth={2} aria-hidden="true" />,
+      );
+      break;
+    case 'arrowright':
+      nodes.push(<ArrowRight key="key" className={iconCls} strokeWidth={2} aria-hidden="true" />);
+      break;
+    case 'arrowleft':
+      nodes.push(<ArrowLeft key="key" className={iconCls} strokeWidth={2} aria-hidden="true" />);
+      break;
+    case 'arrowup':
+      nodes.push(<ArrowUp key="key" className={iconCls} strokeWidth={2} aria-hidden="true" />);
+      break;
+    case 'arrowdown':
+      nodes.push(<ArrowDown key="key" className={iconCls} strokeWidth={2} aria-hidden="true" />);
+      break;
+    case 'space':
+      nodes.push(<Space key="key" className={iconCls} strokeWidth={2} aria-hidden="true" />);
+      break;
+    case 'escape':
+      nodes.push(
+        <span key="key" className="font-mono text-[10.5px] leading-none">
+          Esc
+        </span>,
+      );
+      break;
+    default:
+      nodes.push(
+        <span key="key" className="font-mono text-[11px] leading-none">
+          {parsed.key.length === 1 ? parsed.key.toUpperCase() : parsed.key}
+        </span>,
+      );
+      break;
+  }
+
+  return (
+    <span
+      data-slot="bare-shortcut-icons"
+      aria-hidden="true"
+      className={cn(
+        'inline-flex items-center gap-0.5 leading-none opacity-75 select-none',
+        className,
+      )}
+      {...props}
+    >
+      {nodes}
     </span>
   );
 }

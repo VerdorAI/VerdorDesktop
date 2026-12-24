@@ -8,8 +8,14 @@
  */
 
 // ==============================
-// 导出接口类型定义
+// 导出常量与接口类型定义
 // ==============================
+
+/** 交互问答浮层「跳过当前题目」快捷键在 `customKeybindings` 中的稳定动作标识。 */
+export const ASK_QUESTION_SKIP_SHORTCUT_ID = 'ask-question-skip';
+
+/** 交互问答浮层「跳过当前题目」默认快捷键组合（与 `Enter` 前进同键区，输入框内同样可用）。 */
+export const DEFAULT_ASK_QUESTION_SKIP_COMBO = 'shift+enter';
 
 /**
  * 单条全局快捷键绑定定义。
@@ -203,7 +209,9 @@ export function matchesKeybinding(
   const parsed = parseKeyCombo(combo);
   if (!parsed.key) return false;
 
-  const eventKey = (event.key || '').toLowerCase();
+  const rawEventKey = (event.key || '').toLowerCase();
+  const eventKey =
+    rawEventKey === ' ' ? 'space' : rawEventKey === 'esc' ? 'escape' : rawEventKey;
   if (eventKey !== parsed.key) return false;
 
   const expectMeta = parsed.meta || (parsed.mod && mac);
@@ -323,13 +331,23 @@ export function formatKeybindingTokens(combo: string, mac = isMacPlatform()): st
   const keyLabel =
     parsed.key === 'escape'
       ? 'Esc'
-      : parsed.key === 'enter'
+      : parsed.key === 'enter' || parsed.key === 'return'
         ? '↵'
-        : parsed.key === ' ' || parsed.key === 'space'
-          ? 'Space'
-          : parsed.key.length === 1
-            ? parsed.key.toUpperCase()
-            : parsed.key;
+        : parsed.key === 'tab'
+          ? '⇥'
+          : parsed.key === 'arrowright'
+            ? '→'
+            : parsed.key === 'arrowleft'
+              ? '←'
+              : parsed.key === 'arrowup'
+                ? '↑'
+                : parsed.key === 'arrowdown'
+                  ? '↓'
+                  : parsed.key === ' ' || parsed.key === 'space'
+                    ? 'Space'
+                    : parsed.key.length === 1
+                      ? parsed.key.toUpperCase()
+                      : parsed.key;
   tokens.push(keyLabel);
 
   return tokens;

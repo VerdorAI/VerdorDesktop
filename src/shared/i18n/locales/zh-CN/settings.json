@@ -1125,6 +1125,11 @@
           "description": "将当前对话收纳至已归档清单，随时可从「对话与隐私」恢复",
           "keywords": "归档 归档当前对话 archive session conversation"
         },
+        "ask-question-skip": {
+          "label": "跳过当前问答",
+          "description": "在多步问答浮层中清空并跳过当前题目，直接进入下一题或总览",
+          "keywords": "跳过 跳过问题 问答 空白跳过 skip question ask"
+        },
         "send-message": {
           "label": "发送消息",
           "description": "在输入舱提交当前对话草稿与行内引用",

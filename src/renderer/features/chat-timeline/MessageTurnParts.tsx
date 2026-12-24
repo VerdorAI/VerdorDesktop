@@ -273,6 +273,9 @@ export const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyRecei
   const [collapsed, setCollapsed] = React.useState(false);
   const canToggle = reply.items.length > 2;
   const isSemanticRail = railMode === 'semantic';
+  const answeredCount = reply.items.filter((item) => !item.skipped).length;
+  const isAllSkipped = Boolean(reply.allSkipped) || answeredCount === 0;
+  const isPartialSkipped = !isAllSkipped && answeredCount < reply.items.length;
 
   const body = (
     <div data-slot={isSemanticRail ? 'ask-question-reply-card' : undefined} className="min-w-0">
@@ -284,9 +287,18 @@ export const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyRecei
             aria-hidden="true"
           />
         ) : null}
-        <span className="font-medium text-foreground/90">{t('message.askConfirmed')}</span>
+        <span className="font-medium text-foreground/90">
+          {isAllSkipped ? t('message.askSkippedAll') : t('message.askConfirmed')}
+        </span>
         <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border/80 bg-muted/65 px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular">
-          {t('message.askCount', { count: reply.items.length })}
+          {isAllSkipped
+            ? t('message.askSkippedAllBadge')
+            : isPartialSkipped
+              ? t('message.askPartialCount', {
+                  answered: answeredCount,
+                  total: reply.items.length,
+                })
+              : t('message.askCount', { count: reply.items.length })}
         </span>
         {contextDelta ? (
           <span
@@ -314,6 +326,7 @@ export const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyRecei
             <div
               key={`${idx}-${entry.question}`}
               data-slot="ask-question-reply-item"
+              data-skipped={entry.skipped ? 'true' : undefined}
               className="space-y-0.5 text-[12.5px] leading-snug"
             >
               <dt className="text-[11.5px] text-muted-foreground">
@@ -324,7 +337,14 @@ export const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyRecei
                 ) : null}
                 {entry.question}
               </dt>
-              <dd className="select-text font-medium text-foreground whitespace-pre-wrap break-words">
+              <dd
+                className={cn(
+                  'select-text whitespace-pre-wrap break-words',
+                  entry.skipped
+                    ? 'font-normal italic text-muted-foreground'
+                    : 'font-medium text-foreground',
+                )}
+              >
                 {entry.answer}
               </dd>
             </div>

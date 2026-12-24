@@ -25,6 +25,7 @@ export {
 export {
   applyRecommendedSelections,
   buildAskUserQuestionSubmission,
+  buildBlankAskUserQuestionSubmission,
   buildDirectAskQuestionApprovalPayload,
   canApprovalAcceptDirectTextReply,
   clearCachedAskQuestionState,
@@ -33,6 +34,7 @@ export {
   hasAnyRecommendedOption,
   hasPendingAskQuestionDecision,
   isAskUserQuestionToolName,
+  isSkippedAskQuestionAnswer,
   isUndeliveredFailedTurn,
   parseAskUserQuestionApproval,
   parseAskUserQuestionInput,

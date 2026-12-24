@@ -36,6 +36,7 @@ import {
   parseProjectMountApproval,
 } from './approvalPreview';
 import {
+  buildBlankAskUserQuestionSubmission,
   parseAskUserQuestionApproval,
   type AskUserQuestionSubmission,
 } from './askQuestion';
@@ -350,10 +351,21 @@ export function ApprovalItem({
   );
 
   const handleCancelQuestion = React.useCallback(async () => {
+    if (askQuestionMeta && approval.supportsRewrite) {
+      const blankSubmission = buildBlankAskUserQuestionSubmission(
+        askQuestionMeta,
+        approval.inputJson,
+      );
+      await handleAction('APPROVAL_DECISION_KIND_ALLOW', {
+        updatedInputJson: blankSubmission.updatedInputJson,
+        reason: blankSubmission.summaryText,
+      });
+      return;
+    }
     await handleAction('APPROVAL_DECISION_KIND_DENY', {
       reason: t('approval.item.skipQuestionReason'),
     });
-  }, [handleAction, t]);
+  }, [approval.inputJson, approval.supportsRewrite, askQuestionMeta, handleAction, t]);
 
   // 已完成 150ms 面板淡出收敛时，直接就地渲染单行已裁决节点。
   if (converging?.phase === 'converged') {

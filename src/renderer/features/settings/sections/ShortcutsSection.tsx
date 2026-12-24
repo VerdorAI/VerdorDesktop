@@ -14,6 +14,8 @@ import { Button } from '@/components/ui/button';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
+  ASK_QUESTION_SKIP_SHORTCUT_ID,
+  DEFAULT_ASK_QUESTION_SKIP_COMBO,
   formatKeybindingTokens,
   isMacPlatform,
   serializeKeyboardEventCombo,
@@ -76,6 +78,12 @@ const SHORTCUT_BLUEPRINTS: readonly ShortcutBlueprint[] = Object.freeze([
   { id: 'toggle-right-panel', group: 'navigation', defaultCombo: 'mod+.', editable: true },
   { id: 'new-session', group: 'editing', defaultCombo: 'mod+n', editable: true },
   { id: 'archive-session', group: 'editing', defaultCombo: 'mod+shift+a', editable: true },
+  {
+    id: ASK_QUESTION_SKIP_SHORTCUT_ID,
+    group: 'editing',
+    defaultCombo: DEFAULT_ASK_QUESTION_SKIP_COMBO,
+    editable: true,
+  },
   { id: 'send-message', group: 'editing', defaultCombo: 'mod+enter', editable: false },
   { id: 'dismiss-overlay', group: 'system', defaultCombo: 'escape', editable: false },
   { id: 'quit-app', group: 'system', defaultCombo: 'mod+q', editable: false },
