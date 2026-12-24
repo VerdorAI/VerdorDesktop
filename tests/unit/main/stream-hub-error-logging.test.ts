@@ -89,6 +89,7 @@ describe('RpcStreamHub error & disconnect logging to desktop.log', () => {
     expect(fs.existsSync(logFile)).toBe(false);
 
     // 2. 非 CANCELLED 的 session/notice/background 断连与错误必须全部写入 desktop.log
+    // 其中 watchBackground 对可重试错误（如 INTERNAL）执行静默快速重连并记 WARN，对不可重试错误记 error 并上报 streamError（BUG 0184）。
     sessionStreams[0].emit(
       'error',
       Object.assign(new Error('upstream transport closed'), { code: grpc.status.UNAVAILABLE }),
@@ -98,6 +99,14 @@ describe('RpcStreamHub error & disconnect logging to desktop.log', () => {
       'error',
       Object.assign(new Error('pty broken pipe'), { code: grpc.status.INTERNAL }),
     );
+    expect(streamErrors).toHaveLength(1);
+
+    // 触发新一轮 watchBackground 并发送不可重试错误，验证上报 streamError 与 WARN 日志
+    hub.watchBackground('task-2', '0', 'local');
+    bgStreams[1].emit(
+      'error',
+      Object.assign(new Error('task not found'), { code: grpc.status.NOT_FOUND }),
+    );
 
     expect(streamErrors).toHaveLength(2);
     expect(fs.existsSync(logFile)).toBe(true);
@@ -105,8 +114,10 @@ describe('RpcStreamHub error & disconnect logging to desktop.log', () => {
     expect(content).toContain('[WARN] [stream-hub] Session watch stream error');
     expect(content).toContain('"sessionId":"sess-disconnect"');
     expect(content).toContain('[WARN] [stream-hub] Notice stream ended unexpectedly, scheduling reconnect');
-    expect(content).toContain('[WARN] [stream-hub] Background watch stream error');
+    expect(content).toContain('[WARN] [stream-hub] Background watch stream interrupted; scheduling fast resume');
     expect(content).toContain('"taskId":"task-1"');
+    expect(content).toContain('[WARN] [stream-hub] Background watch stream error');
+    expect(content).toContain('"taskId":"task-2"');
 
     hub.stopAll();
   });
