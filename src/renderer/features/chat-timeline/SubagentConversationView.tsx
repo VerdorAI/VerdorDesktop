@@ -18,6 +18,7 @@ import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStag
 import { ScrollEdgeBlurFade } from '@/components/common/ScrollEdgeBlurFade';
 import {
   buildSubagentTimelineTurn,
+  isAsyncSubagentSpawnTool,
   type ExternalSubagentState,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
@@ -70,9 +71,11 @@ function resolveSubagentContext(
 
   let matchedSub = externalSubagents.find((item) => item.subagentId === cleanId) ?? null;
 
-  // 若视图由 meta:<tcID> 打开，而后端随后已将事件归并到关联同一 parentToolCallId 的 L1 子代理，无缝切换跟踪。
-  if (!matchedSub && cleanId.startsWith('meta:')) {
-    const tcId = cleanId.slice('meta:'.length).trim();
+  // 若视图由 meta:<tcID> 或 agy-subagent:<tcID> 打开，而后端随后已将事件归并到关联同一 parentToolCallId 的 L1 子代理，无缝切换跟踪。
+  if (!matchedSub && (cleanId.startsWith('meta:') || cleanId.startsWith('agy-subagent:'))) {
+    const tcId = cleanId.startsWith('meta:')
+      ? cleanId.slice('meta:'.length).trim()
+      : cleanId.slice('agy-subagent:'.length).trim();
     if (tcId) {
       matchedSub =
         externalSubagents.find(
@@ -142,14 +145,24 @@ export function SubagentConversationView({
 
   const effectiveSubagentId = externalSubagent?.subagentId || subagentId;
 
+  const isParentTurnRunning = React.useMemo(() => {
+    if (view.turnStatus !== 'TURN_STATUS_RUNNING') return false;
+    const toolTurnId = (parentTool?.turnId || '').trim();
+    if (!toolTurnId) return true;
+    return !view.committedTurns.some(
+      (turn) => turn.turnId === toolTurnId && turn.status !== 'running',
+    );
+  }, [parentTool?.turnId, view.committedTurns, view.turnStatus]);
+
   const subTurn = React.useMemo(
     () =>
       buildSubagentTimelineTurn({
         subagentId: effectiveSubagentId,
         externalSubagent,
         parentTool,
+        isParentTurnRunning,
       }),
-    [effectiveSubagentId, externalSubagent, parentTool],
+    [effectiveSubagentId, externalSubagent, isParentTurnRunning, parentTool],
   );
 
   const subApprovals = React.useMemo(
@@ -187,7 +200,17 @@ export function SubagentConversationView({
   const isApproval = rawState === 'requires_action' || subApprovals.length > 0;
   const isRunning =
     !isApproval &&
-    (rawState === 'running' || (!externalSubagent && parentTool?.status === 'running'));
+    (rawState === 'running' ||
+      rawState === 'in_progress' ||
+      rawState === 'pending' ||
+      rawState === 'active' ||
+      rawState === 'starting' ||
+      (!externalSubagent &&
+        (parentTool?.status === 'running' ||
+          (parentTool != null &&
+            !parentTool.isError &&
+            isParentTurnRunning &&
+            isAsyncSubagentSpawnTool(parentTool.toolName, parentTool.inputJson)))));
   const isCancelled = rawState === 'cancelled';
   const isFailed = rawState === 'failed' || rawState === 'error' || Boolean(parentTool?.isError);
   const isLive = isRunning || isApproval;
@@ -365,7 +388,7 @@ export function SubagentConversationView({
           style={reserveStyle}
           className="verdor-floating-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-6"
         >
-          <CorridorColumn style={stageMaxWidthStyle} className="mx-auto w-full space-y-6">
+          <CorridorColumn style={stageMaxWidthStyle} className="mx-auto w-full space-y-3">
             {hasVisibleBody ? (
               <MessageTurn
                 key={`${view.session?.sessionId}:${effectiveSubagentId}`}

@@ -19,6 +19,11 @@ import {
   type TaskLogFormat__Output,
 } from '@shared/types/index';
 import type { PluginBoardStatusItemDto } from '@shared/types/plugin';
+import {
+  isAsyncSubagentSpawnTool,
+  isSubSessionCreationToolCall,
+  isSubagentToolCall,
+} from '@/entities/timeline/classifier';
 import type {
   ExternalSubagentActivityStep,
   SessionViewState,
@@ -397,6 +402,13 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     view.turnStatus === 'TURN_STATUS_COMPLETED' ||
     view.turnStatus === 'TURN_STATUS_ABORTED' ||
     view.turnStatus === 'TURN_STATUS_FAILED';
+  const committedTurnIds = new Set<string>();
+  for (const turn of view.committedTurns ?? []) {
+    if (turn.status !== 'running' && turn.turnId) {
+      committedTurnIds.add(turn.turnId);
+    }
+  }
+  const activeTurnId = (view.activeTurn?.turnId || view.activeTurnId || '').trim();
   const approvalOriginSessionIds = new Set(
     view.pendingApprovals
       .map((approval) => (approval.originSessionId || '').trim())
@@ -539,20 +551,18 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
   for (const item of view.items) {
     if (item.kind !== 'tool_call') continue;
     const name = item.toolName.toLowerCase();
-    const firstWordName = name.split(/\s+/)[0]?.replace(/[:;,]+$/, '') ?? name;
+    const args = toolArgs(item.inputJson);
     const hint = item.activity.target;
     const isSubSessionTool =
-      item.activity.verb === 'subsession' ||
-      /(?:^|\.|__|:)(?:spawn_subsession|create_subsession|create_sub_session|sub_session)$/.test(
-        firstWordName,
-      );
+      item.activity.verb === 'subsession' || isSubSessionCreationToolCall(item.toolName);
     const isSubagentTool =
       isSubSessionTool ||
       item.activity.verb === 'subagent' ||
       Boolean(item.linkedSubagentId) ||
-      /(?:^|\.|__|:)(?:invoke_subagent|spawn_agent|codebase_investigator|subagent|sub_agent|agent|task)$/.test(
-        firstWordName,
-      );
+      isSubagentToolCall(item.toolName, args, {
+        linkedSubagentId: item.linkedSubagentId,
+        recognitionTier: item.recognitionTier,
+      });
     if (isSubagentTool) {
       const result = toolArgs(item.output);
       const nestedSub =
@@ -561,8 +571,10 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
           : result.session && typeof result.session === 'object'
             ? (result.session as Record<string, unknown>)
             : null;
+      const externalByTool = externalByParentToolCallId.get(item.toolCallId);
       const rawChildId = [
         item.linkedSubagentId,
+        !isSubSessionTool ? externalByTool : undefined,
         item.activity.subagent?.childId,
         result.conversationId,
         result.conversation_id,
@@ -580,19 +592,22 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
         nestedSub?.subsession_id,
         nestedSub?.sessionId,
         nestedSub?.session_id,
-        externalByParentToolCallId.get(item.toolCallId),
+        externalByTool,
       ].find((id): id is string => typeof id === 'string' && id.trim().length > 0);
       const childId = rawChildId?.trim();
       const key = childId ?? item.id;
       const linked = subAgents.get(key);
-      const args = toolArgs(item.inputJson);
       const subMeta = item.activity.subagent;
       const roleCandidate =
         subMeta?.role ||
         (typeof args.Role === 'string' ? args.Role : '') ||
         (typeof args.role === 'string' ? args.role : '') ||
+        (typeof args.TaskName === 'string' ? args.TaskName : '') ||
+        (typeof args.task_name === 'string' ? args.task_name : '') ||
         (typeof args.title === 'string' ? args.title : '') ||
         (typeof args.Title === 'string' ? args.Title : '') ||
+        (typeof args.name === 'string' ? args.name : '') ||
+        (typeof args.Name === 'string' ? args.Name : '') ||
         (typeof result.title === 'string' ? result.title : '') ||
         subMeta?.agentType ||
         (typeof args.TypeName === 'string' ? args.TypeName : '') ||
@@ -645,17 +660,18 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
                 (promptText && existing.spawnPurpose === promptText)),
           );
         if (!duplicateLiveSubSession) {
-          const isAsyncSpawnTool =
-            /(?:^|\.|__|:)(?:invoke_subagent|spawn_agent|spawn_subsession|create_subsession|create_sub_session)$/.test(
-              firstWordName,
-            );
+          const isAsyncSpawnTool = isAsyncSubagentSpawnTool(item.toolName, args);
+          const isItemTurnRunning =
+            !isParentTurnSettled &&
+            (!item.turnId || !committedTurnIds.has(item.turnId)) &&
+            (!activeTurnId || !item.turnId || item.turnId === activeTurnId);
           const derivedStatus: LiveSubAgentItem['status'] = approvals.has(item.toolCallId)
             ? 'approval'
             : item.isError
               ? 'failed'
               : item.status === 'running'
                 ? 'running'
-                : childId && isAsyncSpawnTool && !isParentTurnSettled
+                : isAsyncSpawnTool && isItemTurnRunning
                   ? 'running'
                   : 'done';
           const delegateProviderId =
@@ -667,6 +683,7 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
               ? undefined
               : parentHarnessKind;
           const delegateModelId = subMeta?.model || parentModelId;
+          const isDelegateLive = derivedStatus === 'running' || derivedStatus === 'approval';
           subAgents.set(key, {
             id: key,
             sessionId: isSubSessionTool ? childId || linked?.sessionId : linked?.sessionId,
@@ -686,7 +703,11 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
             status: derivedStatus,
             hint: promptText || hint,
             ...(promptText ? { spawnPurpose: promptText } : {}),
-            elapsedLabel: durationLabel(item.durationMs ?? now - item.timestampUnixMs),
+            elapsedLabel: durationLabel(
+              isDelegateLive
+                ? now - item.timestampUnixMs
+                : (item.durationMs ?? now - item.timestampUnixMs),
+            ),
           });
         }
       }
@@ -704,7 +725,7 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
         }
       }
     }
-    if (item.status === 'completed' && !item.isError && /(?:^|\.|__|:)manage_subagents$/.test(name)) {
+    if (item.status === 'completed' && !item.isError && /(?:^|\.|__|:|\s)manage_subagents$/.test(name)) {
       const args = toolArgs(item.inputJson);
       const action = typeof args.Action === 'string' ? args.Action.toLowerCase() : '';
       if (action === 'kill_all') {

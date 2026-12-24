@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { Check, ChevronDown, ChevronUp, ListChecks } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, ChevronUp, ListChecks, Minus } from 'lucide-react';
 import {
   DockedRim,
   DockedRimBody,
@@ -16,8 +16,13 @@ import { useUiStore } from '@/stores/ui.store';
 // 导出计划条目类型、提取器与组件属性
 // ==============================
 
-/** ACP / 会话执行计划步骤状态枚举。 */
-export type FloatingPlanEntryStatus = 'pending' | 'in_progress' | 'completed';
+/** ACP / 会话执行计划步骤五态枚举（兼容 `update_steps` 的 `done` / `skipped` / `failed`）。 */
+export type FloatingPlanEntryStatus =
+  | 'pending'
+  | 'in_progress'
+  | 'completed'
+  | 'skipped'
+  | 'failed';
 
 /**
  * 单条执行计划步骤结构（兼容 ACP `PlanEntry` 覆盖式快照语义）。
@@ -69,29 +74,51 @@ export interface DockedPlanRimBarProps {
 
 function summarizePlanEntries(entries: readonly FloatingPlanEntry[]) {
   const total = entries.length;
-  let done = 0;
+  let completed = 0;
+  let skipped = 0;
+  let failed = 0;
+  let pending = 0;
+  let inProgressCount = 0;
   let activeStep: FloatingPlanEntry | undefined;
+  let failedStep: FloatingPlanEntry | undefined;
   for (const entry of entries) {
     if (entry.status === 'completed') {
-      done += 1;
-    } else if (!activeStep && entry.status === 'in_progress') {
-      activeStep = entry;
+      completed += 1;
+    } else if (entry.status === 'skipped') {
+      skipped += 1;
+    } else if (entry.status === 'failed') {
+      failed += 1;
+      if (!failedStep) failedStep = entry;
+    } else if (entry.status === 'in_progress') {
+      inProgressCount += 1;
+      if (!activeStep) activeStep = entry;
+    } else {
+      pending += 1;
     }
   }
+  const effectiveTotal = total - skipped;
+  const allSkipped = total > 0 && skipped === total;
+  const hasFailed = failed > 0;
+  const allDone = completed > 0 && failed === 0 && pending === 0 && inProgressCount === 0;
   const fallbackStep =
     activeStep ??
+    failedStep ??
     entries.find((e) => e.status === 'pending') ??
     entries[entries.length - 1];
   return {
-    doneCount: done,
-    totalCount: total,
-    allDone: total > 0 && done >= total,
+    doneCount: completed,
+    totalCount: effectiveTotal > 0 ? effectiveTotal : total,
+    entryCount: total,
+    inProgressCount,
+    allDone,
+    allSkipped,
+    hasFailed,
     currentStep: fallbackStep,
   };
 }
 
 const PLAN_TOOL_NAME_RE =
-  /(?:^|[_.:-])(plan|update_plan|plan_update|todo_write|write_todos|todowrite|set_plan)(?:$|[_.:-])/i;
+  /(?:^|[\s_.:/-])(plan|update_plan|plan_update|update_steps|set_steps|todo_write|write_todos|todowrite|set_plan)(?:$|[\s_.:/-])/i;
 
 function normalizePlanStatus(raw: unknown): FloatingPlanEntryStatus {
   if (typeof raw !== 'string') return 'pending';
@@ -99,8 +126,14 @@ function normalizePlanStatus(raw: unknown): FloatingPlanEntryStatus {
   if (s === 'completed' || s === 'done' || s === 'finished' || s === 'success') {
     return 'completed';
   }
-  if (s === 'in_progress' || s === 'in-progress' || s === 'running' || s === 'active') {
+  if (s === 'in_progress' || s === 'in-progress' || s === 'inprogress' || s === 'running' || s === 'active') {
     return 'in_progress';
+  }
+  if (s === 'skipped' || s === 'skip' || s === 'omitted' || s === 'cancelled' || s === 'canceled') {
+    return 'skipped';
+  }
+  if (s === 'failed' || s === 'fail' || s === 'error' || s === 'errored') {
+    return 'failed';
   }
   return 'pending';
 }
@@ -181,9 +214,9 @@ function parsePlanEntriesFromPlainText(rawText: string): FloatingPlanEntry[] {
       continue;
     }
 
-    // 匹配结构化前缀：[completed] / [in_progress] / [pending]
+    // 匹配结构化前缀：[completed] / [done] / [in_progress] / [pending] / [skipped] / [failed]
     const statusTagMatch = line.match(
-      /^(?:[-*+]\s+|\d+\.\s+)?\[(completed|done|in_progress|in-progress|pending)\]\s+(.+)$/i,
+      /^(?:[-*+]\s+|\d+\.\s+)?\[(completed|done|in_progress|in-progress|inprogress|pending|skipped|failed|error)\]\s+(.+)$/i,
     );
     if (statusTagMatch) {
       const content = statusTagMatch[2].trim();
@@ -216,7 +249,16 @@ export function extractSessionPlanEntries(
 ): FloatingPlanEntry[] {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
+    if (item.kind === 'system' && item.noticeCode === 'plan_update') {
+      const rawNotice = (
+        item.noticeFallbackMessage ??
+        item.text.replace(/^\[[a-z]+\]\s*/i, '')
+      ).trim();
+      if (!rawNotice) return [];
+      return parsePlanEntriesFromPlainText(rawNotice);
+    }
     if (item.kind !== 'tool_call') continue;
+    if (item.isError) continue;
     if (!PLAN_TOOL_NAME_RE.test(item.toolName || '')) continue;
 
     for (const rawPayload of [item.output, item.inputJson]) {
@@ -254,18 +296,25 @@ export interface FloatingPlanListContentProps {
   readonly doneCount: number;
   readonly totalCount: number;
   readonly allDone: boolean;
+  readonly hasFailed?: boolean;
+  readonly allSkipped?: boolean;
 }
 
 /**
- * `[Renderer]` 顶部悬浮执行计划 Popover 内部完整步骤清单（完成划除 / 进行中呼吸高亮 / 待办置灰）。
+ * `[Renderer]` 顶部悬浮执行计划 Popover 内部完整步骤清单（完成划除 / 进行中呼吸高亮 / 待办置灰 / 已跳过斜体 / 失败警示）。
  */
 export const FloatingPlanListContent = React.memo(function FloatingPlanListContent({
   entries,
   doneCount,
   totalCount,
   allDone,
+  hasFailed,
+  allSkipped,
 }: FloatingPlanListContentProps) {
   const { t } = useAppTranslation('chat');
+  const resolvedHasFailed = hasFailed ?? entries.some((entry) => entry.status === 'failed');
+  const resolvedAllSkipped =
+    allSkipped ?? (entries.length > 0 && entries.every((entry) => entry.status === 'skipped'));
   return (
     <div data-slot="floating-plan-list-content" className="space-y-2.5">
       <div className="flex items-center justify-between gap-2">
@@ -278,6 +327,10 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
         </div>
         {allDone ? (
           <span className="text-[11px] font-medium text-primary">{t('plan.allDone')}</span>
+        ) : resolvedHasFailed ? (
+          <span className="text-[11px] font-medium text-destructive">{t('plan.hasFailed')}</span>
+        ) : resolvedAllSkipped ? (
+          <span className="text-[11px] text-muted-foreground">{t('plan.allSkipped')}</span>
         ) : (
           <span className="text-[11px] text-muted-foreground">{t('plan.inProgress')}</span>
         )}
@@ -291,6 +344,8 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
         {entries.map((entry, idx) => {
           const isCompleted = entry.status === 'completed';
           const isInProgress = entry.status === 'in_progress';
+          const isSkipped = entry.status === 'skipped';
+          const isFailed = entry.status === 'failed';
           return (
             <div
               key={entry.id || `step-${idx}`}
@@ -301,9 +356,13 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
                 'flex items-start gap-2.5 leading-snug',
                 isCompleted
                   ? 'text-muted-foreground line-through decoration-muted-foreground/45'
-                  : isInProgress
-                    ? 'font-medium text-foreground'
-                    : 'text-muted-foreground/85',
+                  : isSkipped
+                    ? 'italic text-muted-foreground/70'
+                    : isFailed
+                      ? 'font-medium text-destructive'
+                      : isInProgress
+                        ? 'font-medium text-foreground'
+                        : 'text-muted-foreground/85',
               )}
             >
               <span
@@ -312,6 +371,10 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
               >
                 {isCompleted ? (
                   <Check className="size-3.5 text-primary" strokeWidth={2.2} />
+                ) : isSkipped ? (
+                  <Minus className="size-3.5 text-muted-foreground/65" strokeWidth={2} />
+                ) : isFailed ? (
+                  <AlertCircle className="size-3.5 text-destructive" strokeWidth={2} />
                 ) : isInProgress ? (
                   <span className="size-2 rounded-full bg-primary dot-running" />
                 ) : (
@@ -319,6 +382,15 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
                 )}
               </span>
               <span className="min-w-0 flex-1 break-words">{entry.content}</span>
+              {isSkipped ? (
+                <span className="shrink-0 text-[10.5px] not-italic text-muted-foreground/75">
+                  {t('plan.stepSkipped')}
+                </span>
+              ) : isFailed ? (
+                <span className="shrink-0 text-[10.5px] text-destructive/90">
+                  {t('plan.stepFailed')}
+                </span>
+              ) : null}
             </div>
           );
         })}
@@ -391,14 +463,27 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
     [isControlled, onOpenChange, syncPopoverOcclusion],
   );
 
-  const { doneCount, totalCount, allDone, currentStep } = React.useMemo(
-    () => summarizePlanEntries(entries),
-    [entries],
-  );
+  const {
+    doneCount,
+    totalCount,
+    entryCount,
+    inProgressCount,
+    allDone,
+    allSkipped,
+    hasFailed,
+    currentStep,
+  } = React.useMemo(() => summarizePlanEntries(entries), [entries]);
 
-  if (totalCount === 0) {
+  if (entryCount === 0) {
     return null;
   }
+
+  const summaryText =
+    currentStep?.content
+      ? inProgressCount > 1
+        ? `${currentStep.content} · ${t('plan.parallelSuffix', { count: inProgressCount })}`
+        : currentStep.content
+      : t('plan.runningFallback');
 
   return (
     <div
@@ -422,6 +507,18 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
               className="size-3.5 shrink-0 text-primary"
               strokeWidth={2.2}
             />
+          ) : hasFailed && inProgressCount === 0 ? (
+            <AlertCircle
+              data-slot="plan-failed-icon"
+              className="size-3.5 shrink-0 text-destructive"
+              strokeWidth={2}
+            />
+          ) : allSkipped ? (
+            <Minus
+              data-slot="plan-skipped-icon"
+              className="size-3.5 shrink-0 text-muted-foreground"
+              strokeWidth={2}
+            />
           ) : (
             <span
               data-slot="plan-running-dot"
@@ -435,9 +532,9 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
           <span
             data-slot="plan-current-summary"
             className="truncate text-muted-foreground"
-            title={currentStep?.content}
+            title={summaryText}
           >
-            {currentStep?.content || t('plan.runningFallback')}
+            {summaryText}
           </span>
 
           <span
@@ -473,6 +570,8 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
                 doneCount={doneCount}
                 totalCount={totalCount}
                 allDone={allDone}
+                hasFailed={hasFailed}
+                allSkipped={allSkipped}
               />
             </Popover.Popup>
           </Popover.Positioner>
@@ -526,14 +625,27 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
     };
   }, [handleOpenChange, open]);
 
-  const { doneCount, totalCount, allDone, currentStep } = React.useMemo(
-    () => summarizePlanEntries(entries),
-    [entries],
-  );
+  const {
+    doneCount,
+    totalCount,
+    entryCount,
+    inProgressCount,
+    allDone,
+    allSkipped,
+    hasFailed,
+    currentStep,
+  } = React.useMemo(() => summarizePlanEntries(entries), [entries]);
 
-  if (totalCount === 0) {
+  if (entryCount === 0) {
     return null;
   }
+
+  const summaryText =
+    currentStep?.content
+      ? inProgressCount > 1
+        ? `${currentStep.content} · ${t('plan.parallelSuffix', { count: inProgressCount })}`
+        : currentStep.content
+      : t('plan.runningFallback');
 
   const innerContent = (
     <>
@@ -544,6 +656,8 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
             doneCount={doneCount}
             totalCount={totalCount}
             allDone={allDone}
+            hasFailed={hasFailed}
+            allSkipped={allSkipped}
           />
         </DockedRimBody>
       </VelvetCollapse>
@@ -561,6 +675,20 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
               strokeWidth={2.2}
               aria-hidden="true"
             />
+          ) : hasFailed && inProgressCount === 0 ? (
+            <AlertCircle
+              data-slot="docked-plan-failed-icon"
+              className="size-3.5 shrink-0 text-destructive"
+              strokeWidth={2}
+              aria-hidden="true"
+            />
+          ) : allSkipped ? (
+            <Minus
+              data-slot="docked-plan-skipped-icon"
+              className="size-3.5 shrink-0 text-muted-foreground"
+              strokeWidth={2}
+              aria-hidden="true"
+            />
           ) : (
             <span
               data-slot="docked-plan-running-dot"
@@ -575,9 +703,9 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
           <span
             data-slot="docked-plan-current-summary"
             className="min-w-0 truncate text-muted-foreground"
-            title={currentStep?.content}
+            title={summaryText}
           >
-            {currentStep?.content || t('plan.runningFallback')}
+            {summaryText}
           </span>
         </span>
 

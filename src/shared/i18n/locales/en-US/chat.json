@@ -88,6 +88,9 @@
       "subsessionSend": "Message sub-session",
       "subsessionCancel": "Cancel sub-session",
       "subsessionList": "List sub-sessions",
+      "planUpdate": "Update execution plan",
+      "planUpdateWithCount": "Update execution plan · {{done}}/{{total}}",
+      "planClear": "Clear execution plan",
       "multiProjectCommit": "{{count}} project commits",
       "pushTagsMultiRepo": "{{count}} tags ({{repoCount}} projects)",
       "pushTags": "{{count}} tags",
@@ -495,10 +498,15 @@
   "plan": {
     "title": "Execution Plan",
     "allDone": "All done",
+    "allSkipped": "Skipped",
+    "hasFailed": "Has failures",
     "inProgress": "In progress",
+    "stepSkipped": "Skipped",
+    "stepFailed": "Failed",
     "stepsAria": "Execution plan steps",
     "shortLabel": "Plan",
-    "runningFallback": "Running"
+    "runningFallback": "Running",
+    "parallelSuffix": "{{count}} in progress"
   },
   "rim": {
     "askCollapsedWithCount": "Questions waiting for your input ({{count}})",

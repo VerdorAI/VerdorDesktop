@@ -9,6 +9,7 @@ import {
 } from '@shared/types/index';
 import {
   ACTIVITY_VERB_LABELS,
+  classifyActivityStep,
   type TimelineTurn,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
@@ -185,6 +186,84 @@ describe('Wave 2 · ChatWorkspace v2 (design/0019)', () => {
       const fromText = extractSessionPlanEntries([textPlanTool]);
       expect(fromText).toHaveLength(3);
       expect(fromText.map((e) => e.status)).toEqual(['completed', 'in_progress', 'pending']);
+
+      // Antigravity update_steps（含 default_api:update_steps 与 ACP Title "Run update_steps"）五态提取与展示
+      const agyStepTool = makeToolItem({
+        id: 'tool-agy-steps-1',
+        toolName: 'update_steps',
+        inputJson: JSON.stringify({
+          steps: [
+            { title: '排查 agy 协议帧', status: 'done' },
+            { title: '接入步骤识别', status: 'in_progress' },
+            { title: '补充单测', status: 'in_progress' },
+            { title: '忽略无关分支', status: 'skipped' },
+            { title: '检查失败态', status: 'failed' },
+          ],
+        }),
+        output: '',
+        activity: classifyActivityStep(
+          'update_steps',
+          JSON.stringify({
+            steps: [
+              { title: '排查 agy 协议帧', status: 'done' },
+              { title: '接入步骤识别', status: 'in_progress' },
+              { title: '补充单测', status: 'in_progress' },
+              { title: '忽略无关分支', status: 'skipped' },
+              { title: '检查失败态', status: 'failed' },
+            ],
+          }),
+        ),
+      });
+      expect(agyStepTool.activity.target).toBe('更新执行计划 · 1/4');
+      const agyEntries = extractSessionPlanEntries([agyStepTool]);
+      expect(agyEntries.map((e) => ({ content: e.content, status: e.status }))).toEqual([
+        { content: '排查 agy 协议帧', status: 'completed' },
+        { content: '接入步骤识别', status: 'in_progress' },
+        { content: '补充单测', status: 'in_progress' },
+        { content: '忽略无关分支', status: 'skipped' },
+        { content: '检查失败态', status: 'failed' },
+      ]);
+      const agyPillHtml = renderToStaticMarkup(
+        React.createElement(FloatingPlanPill, { entries: agyEntries }),
+      );
+      expect(agyPillHtml).toContain('接入步骤识别 · 等 2 项进行中');
+      expect(agyPillHtml).toContain('1/4');
+
+      // ACP Title 回退形式 "Run update_steps" 与系统通知 plan_update 同样可提取
+      const agyTitleStepTool = makeToolItem({
+        id: 'tool-agy-steps-2',
+        toolName: 'Run update_steps',
+        inputJson: JSON.stringify({
+          steps: [
+            { title: '步骤 A', status: 'done' },
+            { title: '步骤 B', status: 'skipped' },
+          ],
+        }),
+        output: '',
+      });
+      const agyDoneEntries = extractSessionPlanEntries([agyTitleStepTool]);
+      expect(agyDoneEntries.map((e) => e.status)).toEqual(['completed', 'skipped']);
+      const agyDonePillHtml = renderToStaticMarkup(
+        React.createElement(FloatingPlanPill, { entries: agyDoneEntries }),
+      );
+      expect(agyDonePillHtml).toContain('data-plan-completed="true"');
+      expect(agyDonePillHtml).toContain('1/1');
+
+      const acpNoticeEntries = extractSessionPlanEntries([
+        {
+          id: 'notice-plan-1',
+          kind: 'system',
+          turnId: 'turn-1',
+          text: '[info] [completed] 第一步\n[in_progress] 第二步',
+          noticeCode: 'plan_update',
+          noticeFallbackMessage: '[completed] 第一步\n[in_progress] 第二步',
+          timestampUnixMs: 1_765_000_005_000,
+        },
+      ]);
+      expect(acpNoticeEntries.map((e) => ({ content: e.content, status: e.status }))).toEqual([
+        { content: '第一步', status: 'completed' },
+        { content: '第二步', status: 'in_progress' },
+      ]);
     });
   });
 

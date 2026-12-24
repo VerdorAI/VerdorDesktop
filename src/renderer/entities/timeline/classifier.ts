@@ -55,6 +55,7 @@ const DIRECT_SUBSESSION_TOOL_NAMES = new Set([
 
 const DIRECT_SUBAGENT_TOOL_NAMES = new Set([
   'invoke_subagent',
+  'browser_subagent',
   'spawn_agent',
   'codebase_investigator',
   'subagent',
@@ -62,19 +63,71 @@ const DIRECT_SUBAGENT_TOOL_NAMES = new Set([
   'task',
 ]);
 
+const ASYNC_SPAWN_SUBAGENT_TOOL_NAMES = new Set([
+  'invoke_subagent',
+  'spawn_agent',
+  'spawn_subsession',
+  'create_subsession',
+  'create_sub_session',
+]);
+
+function extractToolCandidateBases(rawToolName: string): readonly string[] {
+  const normalized = (rawToolName || '').trim().toLowerCase();
+  if (!normalized) return [];
+  const candidates: string[] = [];
+  const pushUnique = (value: string) => {
+    if (value && !candidates.includes(value)) {
+      candidates.push(value);
+    }
+  };
+  pushUnique(extractToolBaseName(normalized));
+  const words = normalized
+    .split(/\s+/)
+    .map((word) => word.replace(/[:;,]+$/, ''))
+    .filter(Boolean);
+  const firstBase = extractToolBaseName(words[0] ?? '');
+  pushUnique(firstBase);
+  // 兼容 ACP Title 携带前导执行动词的形式（如 "Run invoke_subagent" / "Call spawn_agent"）
+  if (
+    words.length >= 2 &&
+    (firstBase === 'run' || firstBase === 'call' || firstBase === 'execute' || firstBase === 'invoke')
+  ) {
+    pushUnique(extractToolBaseName(words[1] ?? ''));
+  }
+  return candidates;
+}
+
+function isSwarmAddInput(input: JsonRecord | null): boolean {
+  if (!input) return false;
+  return readStringField(input, ['action', 'Action']).toLowerCase() === 'add';
+}
+
 /**
  * 判断工具调用是否属于幽篁内置 SubSession 子会话创建操作（如 `spawn_subsession`、`create_subsession`）。
  */
 export function isSubSessionCreationToolCall(toolName: string): boolean {
-  const normalized = (toolName || '').trim().toLowerCase();
-  if (!normalized) return false;
-  const baseName = extractToolBaseName(normalized);
-  if (DIRECT_SUBSESSION_TOOL_NAMES.has(baseName)) {
+  return extractToolCandidateBases(toolName).some((base) => DIRECT_SUBSESSION_TOOL_NAMES.has(base));
+}
+
+/**
+ * 判断工具调用是否属于异步后台派发类子代理工具（如 Antigravity `invoke_subagent`、`swarm(add)`、
+ * Codex `spawn_agent` 或内置 `spawn_subsession`）：该类工具完成返回仅代表子代理已启动，
+ * 真正的运行生命周期可持续至取消或父回合结束。
+ */
+export function isAsyncSubagentSpawnTool(
+  toolName: string,
+  inputOrJson?: JsonRecord | string | null,
+): boolean {
+  const bases = extractToolCandidateBases(toolName);
+  if (bases.some((base) => ASYNC_SPAWN_SUBAGENT_TOOL_NAMES.has(base))) {
     return true;
   }
-  const firstWord = normalized.split(/\s+/)[0]?.replace(/[:;,]+$/, '') ?? '';
-  const firstBase = extractToolBaseName(firstWord);
-  return DIRECT_SUBSESSION_TOOL_NAMES.has(firstBase);
+  if (bases.includes('swarm')) {
+    const parsed =
+      typeof inputOrJson === 'string' ? safeParseJson(inputOrJson) : (inputOrJson ?? null);
+    return isSwarmAddInput(parsed);
+  }
+  return false;
 }
 
 function hasSubagentInputHint(input: JsonRecord | null): boolean {
@@ -110,18 +163,15 @@ export function isSubagentToolCall(
   if (hints?.linkedSubagentId?.trim() || hints?.recognitionTier?.trim()) {
     return true;
   }
-  const normalized = (toolName || '').trim().toLowerCase();
-  if (!normalized) return false;
-  const baseName = extractToolBaseName(normalized);
-  if (DIRECT_SUBAGENT_TOOL_NAMES.has(baseName)) {
+  const bases = extractToolCandidateBases(toolName);
+  if (bases.length === 0) return false;
+  if (bases.some((base) => DIRECT_SUBAGENT_TOOL_NAMES.has(base))) {
     return true;
   }
-  const firstWord = normalized.split(/\s+/)[0]?.replace(/[:;,]+$/, '') ?? '';
-  const firstBase = extractToolBaseName(firstWord);
-  if (DIRECT_SUBAGENT_TOOL_NAMES.has(firstBase)) {
+  if (bases.includes('swarm') && isSwarmAddInput(input)) {
     return true;
   }
-  if ((baseName === 'agent' || firstBase === 'agent') && (hasSubagentInputHint(input) || (toolName || '').trim() === 'Agent')) {
+  if (bases.includes('agent') && (hasSubagentInputHint(input) || (toolName || '').trim() === 'Agent')) {
     return true;
   }
   return false;
@@ -189,6 +239,9 @@ function extractSubagentMetadata(
   const role = readStringField(input, [
     'Role',
     'role',
+    'TaskName',
+    'task_name',
+    'taskName',
     'title',
     'Title',
     'name',
@@ -207,6 +260,8 @@ function extractSubagentMetadata(
   const prompt = readStringField(input, [
     'Prompt',
     'prompt',
+    'brief',
+    'Brief',
     'task',
     'Task',
     'spawn_purpose',
@@ -697,6 +752,52 @@ export function classifyActivityStep(
       target = tChat('activity.targets.subsessionCancel');
     } else if (baseName === 'list_subsessions') {
       target = tChat('activity.targets.subsessionList');
+    } else if (
+      extractToolCandidateBases(toolName).some(
+        (b) =>
+          b === 'update_steps' ||
+          b === 'set_steps' ||
+          b === 'update_plan' ||
+          b === 'plan_update' ||
+          b === 'todo_write' ||
+          b === 'write_todos' ||
+          b === 'todowrite' ||
+          b === 'set_plan',
+      )
+    ) {
+      const list = Array.isArray(input?.steps)
+        ? input.steps
+        : Array.isArray(input?.entries)
+          ? input.entries
+          : Array.isArray(input?.plan)
+            ? input.plan
+            : Array.isArray(input?.todos)
+              ? input.todos
+              : null;
+      if (list) {
+        if (list.length === 0) {
+          target = tChat('activity.targets.planClear');
+        } else {
+          let done = 0;
+          let skipped = 0;
+          for (const entry of list) {
+            if (!entry || typeof entry !== 'object') continue;
+            const rawStatus = readStringField(entry as JsonRecord, ['status', 'state']).toLowerCase();
+            if (rawStatus === 'done' || rawStatus === 'completed' || rawStatus === 'finished' || rawStatus === 'success') {
+              done += 1;
+            } else if (rawStatus === 'skipped' || rawStatus === 'skip' || rawStatus === 'cancelled' || rawStatus === 'canceled') {
+              skipped += 1;
+            }
+          }
+          const effectiveTotal = list.length - skipped;
+          target = tChat('activity.targets.planUpdateWithCount', {
+            done,
+            total: effectiveTotal > 0 ? effectiveTotal : list.length,
+          });
+        }
+      } else {
+        target = tChat('activity.targets.planUpdate');
+      }
     } else if (
       baseName === 'call_mcp_tool' ||
       baseName === 'use_mcp_tool' ||

@@ -1394,4 +1394,197 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
     expect(agyHtml).toContain('data-brand-id="antigravity"');
     expect(agyHtml).not.toContain('lucide-check');
   });
+
+  it('Antigravity 异步 invoke_subagent 在 30ms 无输出完成后仍于运行期实时展示于看板，并在回合结算与跨轮次时精准收敛', () => {
+    // 1. 兼容旧 Daemon / 纯 L3 场景：agy acp 的 invoke_subagent 30ms 返回 completed 且无 rawOutput（childId 为空），
+    //    在活跃回合期间必须保持 running 展现于看板在线区与只读子代理视图，且耗时随实时时钟推进而非锁死 0s。
+    const agyInvokeTool: ToolCallTimelineItem = {
+      id: 'tool-call_agy_1',
+      kind: 'tool_call',
+      turnId: 'turn-agy-1',
+      toolCallId: 'call_agy_1',
+      toolName: 'invoke_subagent',
+      inputJson: JSON.stringify({
+        Model: 'flash_lite',
+        Role: 'File Reader',
+        TypeName: 'research',
+        Prompt: 'Read hello.txt and summarize',
+      }),
+      output: '',
+      isError: false,
+      status: 'completed',
+      durationMs: 30,
+      timestampUnixMs: 1_765_000_000_000,
+      recognitionTier: 'heuristic',
+      activity: classifyActivityStep(
+        'invoke_subagent',
+        JSON.stringify({
+          Model: 'flash_lite',
+          Role: 'File Reader',
+          TypeName: 'research',
+          Prompt: 'Read hello.txt and summarize',
+        }),
+        '',
+        null,
+        { recognitionTier: 'heuristic' },
+      ),
+    };
+
+    const liveFallbackView = {
+      ...createEmptySessionViewState(),
+      session: makeParentSession({
+        harnessKind: 'HARNESS_KIND_ANTIGRAVITY',
+        providerId: 'antigravity',
+        turnStatus: 'TURN_STATUS_RUNNING',
+        activeTurnId: 'turn-agy-1',
+      }),
+      activeTurnId: 'turn-agy-1',
+      turnStatus: 'TURN_STATUS_RUNNING' as const,
+      activeTurn: {
+        turnId: 'turn-agy-1',
+        status: 'running' as const,
+        items: [agyInvokeTool],
+        startedUnixMs: 1_765_000_000_000,
+      },
+      items: [agyInvokeTool],
+    };
+
+    const liveFallbackSnap = selectLiveOverviewSnapshot({
+      view: liveFallbackView,
+      now: 1_765_000_009_000,
+    });
+    expect(liveFallbackSnap.agentsAndWatchers.subAgents).toHaveLength(1);
+    expect(liveFallbackSnap.agentsAndWatchers.subAgents[0]).toMatchObject({
+      kind: 'tool_delegate',
+      role: 'File Reader',
+      agentType: 'research',
+      status: 'running',
+      elapsedLabel: '9s',
+      harnessKind: 'HARNESS_KIND_ANTIGRAVITY',
+      providerId: 'antigravity',
+    });
+
+    const liveFallbackBoardHtml = renderToStaticMarkup(
+      React.createElement(AgentsCard, { agents: liveFallbackSnap.agentsAndWatchers }),
+    );
+    expect(liveFallbackBoardHtml).toContain('File Reader');
+    expect(liveFallbackBoardHtml).toContain('data-brand-id="antigravity"');
+    expect(liveFallbackBoardHtml).not.toContain('data-slot="board-completed"');
+
+    // 只读子代理观察视图在无 externalSubagent 时同样准确呈现运行态
+    useSessionStore.setState((prev) => ({
+      ...prev,
+      activeSessionId: 'sess-parent',
+      view: liveFallbackView,
+    }));
+    const fallbackDetailHtml = renderToStaticMarkup(
+      React.createElement(SubagentConversationView, {
+        subagentId: agyInvokeTool.id,
+        onBack: () => undefined,
+      }),
+    );
+    expect(fallbackDetailHtml).toContain('运行中');
+
+    // 2. 跨轮隔离：第 1 轮已提交为 completed 后，即便第 2 轮进入 TURN_STATUS_RUNNING，
+    //    第 1 轮的历史 invoke_subagent 绝不得倒退复活为 running。
+    const turn2View = {
+      ...liveFallbackView,
+      activeTurnId: 'turn-agy-2',
+      turnStatus: 'TURN_STATUS_RUNNING' as const,
+      committedTurns: [
+        {
+          turnId: 'turn-agy-1',
+          status: 'completed' as const,
+          items: [agyInvokeTool],
+          startedUnixMs: 1_765_000_000_000,
+          settledUnixMs: 1_765_000_020_000,
+        },
+      ],
+      activeTurn: {
+        turnId: 'turn-agy-2',
+        status: 'running' as const,
+        items: [],
+        startedUnixMs: 1_765_000_030_000,
+      },
+      items: [agyInvokeTool],
+    };
+    const turn2Snap = selectLiveOverviewSnapshot({
+      view: turn2View,
+      now: 1_765_000_035_000,
+    });
+    expect(turn2Snap.agentsAndWatchers.subAgents).toHaveLength(1);
+    expect(turn2Snap.agentsAndWatchers.subAgents[0]?.status).toBe('done');
+
+    // 3. 新 Daemon 发射 agy-subagent:<tcID> 与工具返回 conversationId 共存时严格去重为单条在线卡片。
+    const agyToolWithOutput: ToolCallTimelineItem = {
+      ...agyInvokeTool,
+      output: JSON.stringify({ conversationId: 'conv-agy-99' }),
+      activity: classifyActivityStep(
+        'invoke_subagent',
+        agyInvokeTool.inputJson,
+        JSON.stringify({ conversationId: 'conv-agy-99' }),
+        null,
+        { recognitionTier: 'heuristic' },
+      ),
+    };
+    const syncedSnap = selectLiveOverviewSnapshot({
+      view: {
+        ...liveFallbackView,
+        items: [agyToolWithOutput],
+        externalSubagents: [
+          {
+            subagentId: 'agy-subagent:call_agy_1',
+            parentSubagentId: '',
+            parentToolCallId: 'call_agy_1',
+            recognitionTier: 'heuristic',
+            title: 'File Reader',
+            description: 'Read hello.txt and summarize',
+            state: 'running',
+            canCancel: false,
+            cwd: '/repo/main',
+            createdUnixMs: 1_765_000_000_000,
+            updatedUnixMs: 1_765_000_001_000,
+            activities: [],
+            items: [],
+            latestText: '',
+          },
+        ],
+      },
+      now: 1_765_000_010_000,
+    });
+    expect(syncedSnap.agentsAndWatchers.subAgents).toHaveLength(1);
+    expect(syncedSnap.agentsAndWatchers.subAgents[0]).toMatchObject({
+      id: 'agy-subagent:call_agy_1',
+      kind: 'external_subagent',
+      role: 'File Reader',
+      agentType: 'research',
+      status: 'running',
+      harnessKind: 'HARNESS_KIND_ANTIGRAVITY',
+      providerId: 'antigravity',
+    });
+
+    // 4. 覆盖 ACP Title 前导动词（Run invoke_subagent）、browser_subagent 与 swarm(add/status) 分类
+    expect(
+      classifyActivityStep(
+        'Run invoke_subagent',
+        JSON.stringify({ Role: 'Title 回退校验员', Prompt: '检查标题识别' }),
+      ).verb,
+    ).toBe('subagent');
+    expect(
+      classifyActivityStep(
+        'default_api:browser_subagent',
+        JSON.stringify({ TaskName: '页面巡检', Task: '核验看板布局' }),
+      ),
+    ).toMatchObject({
+      verb: 'subagent',
+      subagent: { role: '页面巡检', prompt: '核验看板布局' },
+    });
+    expect(
+      classifyActivityStep('swarm', JSON.stringify({ action: 'add', name: 'auditor', brief: '审查' }))
+        .verb,
+    ).toBe('subagent');
+    expect(classifyActivityStep('swarm', JSON.stringify({ action: 'status' })).verb).not.toBe(
+      'subagent',
+    );
+  });
 });

@@ -13,7 +13,7 @@ import type {
   ExternalSubagentSnapshot__Output,
   SessionServerFrame__Output,
 } from '@shared/types/index';
-import { classifyActivityStep } from './classifier';
+import { classifyActivityStep, isAsyncSubagentSpawnTool } from './classifier';
 import { parseTimestamp } from './reducer-helpers';
 import {
   tChat,
@@ -249,20 +249,37 @@ function mergeUniqueTimelineItems(
   return clampTimelineItems(combined);
 }
 
+function isSyntheticSubagentAliasId(id: string): boolean {
+  return id.startsWith('meta:') || id.startsWith('agy-subagent:');
+}
+
+function extractParentToolCallIdFromAlias(id: string): string {
+  if (id.startsWith('meta:')) {
+    return id.slice('meta:'.length).trim();
+  }
+  if (id.startsWith('agy-subagent:')) {
+    const rest = id.slice('agy-subagent:'.length).trim();
+    const colonIdx = rest.lastIndexOf(':');
+    return colonIdx > 0 ? rest.slice(0, colonIdx).trim() : rest;
+  }
+  return '';
+}
+
 /**
- * 将临时 `meta:<parentToolCallId>` 别名条目中已累积的思考/文本/工具流无损归并到规范 L1 子代理条目中，
- * 避免 L2 兼容流先到、L1 `SessionReference`/`subagent_update` 后到时产生双卡片或视图空屏。
+ * 将临时 `meta:<parentToolCallId>` 或合成 `agy-subagent:<parentToolCallId>` 别名条目中已累积的
+ * 思考/文本/工具流无损归并到规范 L1 子代理条目中，
+ * 避免 L2/合成流先到、L1 `SessionReference`/`subagent_update` 后到时产生双卡片或视图空屏。
  */
 function reconcileSubagentAliases(
   list: readonly ExternalSubagentState[],
 ): ExternalSubagentState[] {
   if (list.length <= 1) return [...list];
 
-  // 收集所有非 meta:* 规范条目按 parentToolCallId 建立的索引
+  // 收集所有非合成别名（规范 L1/协议）条目按 parentToolCallId 建立的索引
   const canonicalByParentTc = new Map<string, string>();
   for (const item of list) {
     const id = item.subagentId.trim();
-    if (!id || id.startsWith('meta:')) continue;
+    if (!id || isSyntheticSubagentAliasId(id)) continue;
     const ptc = (item.parentToolCallId || '').trim();
     if (ptc) {
       canonicalByParentTc.set(ptc, id);
@@ -277,8 +294,8 @@ function reconcileSubagentAliases(
 
   for (const item of list) {
     const id = item.subagentId.trim();
-    if (!id.startsWith('meta:')) continue;
-    const ptc = (item.parentToolCallId || id.slice('meta:'.length)).trim();
+    if (!isSyntheticSubagentAliasId(id)) continue;
+    const ptc = (item.parentToolCallId || extractParentToolCallIdFromAlias(id)).trim();
     const canonicalId = ptc ? canonicalByParentTc.get(ptc) : undefined;
     if (!canonicalId || canonicalId === id) continue;
     absorbedMetaIds.add(id);
@@ -381,7 +398,8 @@ export function linkSubagentToParentTool(
   const hasMetaAlias = list.some(
     (item) =>
       item.subagentId === `meta:${cleanTc}` ||
-      (item.subagentId.startsWith('meta:') && item.parentToolCallId === cleanTc),
+      item.subagentId === `agy-subagent:${cleanTc}` ||
+      (isSyntheticSubagentAliasId(item.subagentId) && item.parentToolCallId === cleanTc),
   );
   if (!existingLinked && !hasMetaAlias) {
     return list;
@@ -805,14 +823,24 @@ export function buildSubagentTimelineTurn(params: {
   readonly subagentId: string;
   readonly externalSubagent?: ExternalSubagentState | null;
   readonly parentTool?: ToolCallTimelineItem | null;
+  readonly isParentTurnRunning?: boolean;
 }): TimelineTurn {
-  const { subagentId, externalSubagent, parentTool } = params;
+  const { subagentId, externalSubagent, parentTool, isParentTurnRunning = false } = params;
   const turnId = `subagent-turn-${subagentId}`;
   const rawState = (externalSubagent?.state || '').trim().toLowerCase();
   const isRunning =
     rawState === 'running' ||
+    rawState === 'in_progress' ||
+    rawState === 'pending' ||
+    rawState === 'active' ||
+    rawState === 'starting' ||
     rawState === 'requires_action' ||
-    (!externalSubagent && parentTool?.status === 'running');
+    (!externalSubagent &&
+      (parentTool?.status === 'running' ||
+        (parentTool != null &&
+          !parentTool.isError &&
+          isParentTurnRunning &&
+          isAsyncSubagentSpawnTool(parentTool.toolName, parentTool.inputJson))));
   const status: TimelineTurn['status'] = isRunning
     ? 'running'
     : rawState === 'cancelled'

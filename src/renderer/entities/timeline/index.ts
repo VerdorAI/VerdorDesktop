@@ -111,6 +111,7 @@ export {
 } from './types';
 export {
   classifyActivityStep,
+  isAsyncSubagentSpawnTool,
   isSubagentToolCall,
   parseDiffStats,
   type ClassifyActivityOptions,
