@@ -564,7 +564,7 @@ export function EditSessionModal(): React.JSX.Element | null {
       setSaving(true);
       setSaveError(null);
       try {
-        await useSessionStore.getState().updateSessionMetadata({
+        const updated = await useSessionStore.getState().updateSessionMetadata({
           sessionId: targetSession.sessionId,
           title: trimmedTitle || undefined,
           updateMountedRepos: true,
@@ -572,6 +572,15 @@ export function EditSessionModal(): React.JSX.Element | null {
           updateTags: true,
           tagIds: selectedTagIds,
         });
+        if (trimmedTitle) {
+          useProjectStore
+            .getState()
+            .syncSessionProjectDisplayName(
+              updated.projectId || targetSession.projectId,
+              targetSession.sessionId,
+              updated.title?.trim() || trimmedTitle,
+            );
+        }
         // 服务端已持久化新标题时清空旧本地别名覆盖，避免遮挡服务端真实标题
         if (trimmedTitle && localSessionAliases[targetSession.sessionId]) {
           setLocalSessionAlias(targetSession.sessionId, '');

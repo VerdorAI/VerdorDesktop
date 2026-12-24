@@ -176,6 +176,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   const loadRegisteredRepos = useProjectStore((s) => s.loadRegisteredRepos);
   const saveWorkspacePreset = useProjectStore((s) => s.saveWorkspacePreset);
   const pushToast = useUiStore((s) => s.pushToast);
+  const localSessionAliases = useUiStore((s) => s.localSessionAliases);
 
   const repoGitByPath = useWorkspaceCanvasStore((s) => s.repoGitByPath);
   const repoWorktreesByPath = useWorkspaceCanvasStore((s) => s.repoWorktreesByPath);
@@ -1155,7 +1156,9 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-[13px] font-medium text-foreground">
-                            {session.title || t('common.untitledSession')}
+                            {localSessionAliases[session.sessionId]?.trim() ||
+                              session.title ||
+                              t('common.untitledSession')}
                           </div>
                           <div className="mt-0.5 text-[11.5px] text-muted-foreground">
                             {relativeTime}

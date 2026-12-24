@@ -14,6 +14,7 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatRelativeTime } from '@/lib/format';
 import { formatRelativeTimeIntl } from '@/lib/formatIntl';
 import { cn } from '@/lib/utils';
+import { useUiStore } from '@/stores/ui.store';
 import {
   buildWorkdirSelectionKey,
   type RepoGitSnapshot,
@@ -132,6 +133,7 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
   onOpenSession,
 }) => {
   const { t, locale } = useAppTranslation('projects');
+  const localSessionAliases = useUiStore((s) => s.localSessionAliases);
 
   if (repos.length === 0) {
     const quickCandidates = allRegisteredRepos.slice(0, 5);
@@ -428,7 +430,9 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                       />
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <div className="truncate text-[13px] font-medium text-foreground">
-                          {session.title || t('common.untitledSession')}
+                          {localSessionAliases[session.sessionId]?.trim() ||
+                            session.title ||
+                            t('common.untitledSession')}
                         </div>
                         <div className="truncate text-[11.5px] text-muted-foreground">
                           {modelText} · {reposText}

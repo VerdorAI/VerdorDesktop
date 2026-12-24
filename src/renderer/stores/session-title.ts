@@ -13,6 +13,7 @@
 
 import type { SessionSummary__Output } from '@shared/types/index';
 import { presentError } from '@/lib/presentError';
+import { useProjectStore } from './project.store';
 import { useSessionStore } from './session.store';
 import { useUiStore } from './ui.store';
 
@@ -185,6 +186,14 @@ export async function renameSessionTitle(
       sessionId,
       title: trimmedTitle,
     });
+    const finalTitle = updated.title?.trim() || trimmedTitle;
+    useProjectStore
+      .getState()
+      .syncSessionProjectDisplayName(
+        updated.projectId || matchedSession?.projectId,
+        sessionId,
+        finalTitle,
+      );
     const latestUi = useUiStore.getState();
     if (latestUi.localSessionAliases[sessionId]) {
       latestUi.setLocalSessionAlias(sessionId, '');
@@ -192,7 +201,7 @@ export async function renameSessionTitle(
     latestUi.pushToast('已修改对话标题');
     return {
       status: 'saved',
-      title: updated.title?.trim() || trimmedTitle,
+      title: finalTitle,
       session: updated,
     };
   } catch (error) {

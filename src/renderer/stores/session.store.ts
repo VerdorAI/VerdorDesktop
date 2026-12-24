@@ -4163,9 +4163,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           },
         });
       }
-      // 当后端广播会话标题变更（如自动重命名或外部引擎改名）时，同帧原子同步侧栏与顶栏活跃会话标题，
-      // 随后再经 refreshSessions 拉齐完整元数据（标签/置顶/挂载），避免顶栏滞后或与侧栏不同步。
-      if (changed?.action === 'updated' && changed.sessionId) {
+      // 当后端广播会话标题变更（如自动重命名、外部引擎改名或用户手工改名）时，同帧原子同步侧栏、顶栏与看板会话标题，
+      // 随后再经 refreshSessions 拉齐完整元数据（标签/置顶/挂载），避免顶栏或看板滞后不同步。
+      if (
+        (changed?.action === 'updated' || changed?.action === 'metadata_updated') &&
+        changed.sessionId
+      ) {
         const updatedSessionId = changed.sessionId.trim();
         const updatedTitle = (changed.title || '').trim();
         if (updatedSessionId && updatedTitle) {

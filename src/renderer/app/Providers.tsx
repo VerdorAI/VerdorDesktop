@@ -643,7 +643,8 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         }
       }
       if (
-        frame.payload === 'projectTopologyChanged' ||
+        (frame.payload === 'projectTopologyChanged' &&
+          frame.projectTopologyChanged?.action !== 'renamed') ||
         frame.payload === 'pluginStateChanged'
       ) {
         const sessionState = useSessionStore.getState();

@@ -236,6 +236,15 @@ export interface ProjectStoreState extends WorkspacePresetSlice {
   toggleDraftRepoId: (repoId: string) => void;
   /** 请求打开顶栏动态挂载项目 Popover（供 Sidebar 右键菜单或 Right Side 空态引导调用）。 */
   requestOpenMountPopover: () => void;
+  /**
+   * 当会话标题变更（AI 自动命名或用户手工重命名）且该会话独占所属虚拟项目时，
+   * 同步刷新 `projectsById[projectId].displayName` 缓存，使看板、审批卡与虚拟项目元数据即时保持一致。
+   */
+  syncSessionProjectDisplayName: (
+    projectId: string | null | undefined,
+    sessionId: string | null | undefined,
+    displayName: string | null | undefined,
+  ) => void;
 
   /** 消费 `ProjectTopologyChangedNotice`，刷新项目与会话挂载并同步聚焦工作区。 */
   applyTopologyNotice: (notice: ProjectTopologyChangedNotice__Output) => Promise<void>;
@@ -846,6 +855,44 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       set((prev) => ({ mountPopoverRequestId: prev.mountPopoverRequestId + 1 }));
     },
 
+    syncSessionProjectDisplayName: (projectId, sessionId, displayName) => {
+      const pid = (projectId ?? '').trim();
+      const sid = (sessionId ?? '').trim();
+      const nextName = (displayName ?? '').trim();
+      if (!pid || !sid || !nextName) return;
+
+      const cached = get().projectsById[pid];
+      if (!cached || cached.displayName.trim() === nextName) return;
+
+      // 独占校验：若当前状态树中存在其他会话共享同一虚拟项目（如 Fork 分叉或旧版单仓项目），绝不覆写共享项目名。
+      const sessionState = useSessionStore.getState();
+      const checkSharedPeer = (item: SessionSummary__Output | null | undefined): boolean =>
+        Boolean(item && item.projectId === pid && item.sessionId !== sid);
+      if (
+        checkSharedPeer(sessionState.view.session) ||
+        sessionState.sessions.some((item) => checkSharedPeer(item)) ||
+        Object.values(sessionState.subSessionsByParentId).some((list) =>
+          list.some((item) => checkSharedPeer(item)),
+        )
+      ) {
+        return;
+      }
+
+      set((prev) => {
+        const latest = prev.projectsById[pid];
+        if (!latest || latest.displayName.trim() === nextName) return prev;
+        return {
+          projectsById: {
+            ...prev.projectsById,
+            [pid]: {
+              ...latest,
+              displayName: nextName,
+            },
+          },
+        };
+      });
+    },
+
     applyTopologyNotice: async (notice) => {
       const { projectId, action, mountId, activeTargetPath, activeWorktreeBranch, layoutMode } =
         notice;
@@ -860,6 +907,23 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         await useSessionStore.getState().refreshSessions();
         syncWorkspaceForActiveSession(true);
         return;
+      }
+
+      // 纯虚拟项目改名仅刷新权威 ProjectSummary（displayName），不触发全量会话刷新或 Git/FS 重扫。
+      if (action === 'renamed') {
+        const pending = topologyRefreshes.get(projectId);
+        if (pending) return pending;
+        const start = epoch;
+        const refresh = Promise.resolve()
+          .then(async () => {
+            if (epoch !== start) return;
+            await get().loadProject(projectId);
+          })
+          .finally(() => {
+            if (epoch === start) topologyRefreshes.delete(projectId);
+          });
+        topologyRefreshes.set(projectId, refresh);
+        return refresh;
       }
 
       // BUG 0114：不再在拉取权威 GetProject 前跨 Store 乐观篡改 session.store 或以字符串不等猜测 isWorktree；
@@ -935,6 +999,33 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       }
       if (frame.payload === 'projectTopologyChanged' && frame.projectTopologyChanged) {
         void get().applyTopologyNotice(frame.projectTopologyChanged);
+      } else if (
+        frame.payload === 'sessionChanged' &&
+        frame.sessionChanged &&
+        (frame.sessionChanged.action === 'updated' ||
+          frame.sessionChanged.action === 'metadata_updated')
+      ) {
+        const sid = (frame.sessionChanged.sessionId || '').trim();
+        const nextTitle = (frame.sessionChanged.title || '').trim();
+        if (sid && nextTitle) {
+          const sessionState = useSessionStore.getState();
+          let matchedProjectId =
+            sessionState.view.session?.sessionId === sid
+              ? sessionState.view.session.projectId
+              : sessionState.sessions.find((item) => item.sessionId === sid)?.projectId;
+          if (!matchedProjectId) {
+            for (const list of Object.values(sessionState.subSessionsByParentId)) {
+              const child = list.find((item) => item.sessionId === sid);
+              if (child?.projectId) {
+                matchedProjectId = child.projectId;
+                break;
+              }
+            }
+          }
+          if (matchedProjectId) {
+            get().syncSessionProjectDisplayName(matchedProjectId, sid, nextTitle);
+          }
+        }
       } else if (
         frame.payload === 'subSessionChanged' &&
         frame.subSessionChanged?.action === 'scope_expanded'
