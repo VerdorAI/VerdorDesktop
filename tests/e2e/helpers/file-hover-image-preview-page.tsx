@@ -1,11 +1,13 @@
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
+import { I18nextProvider } from 'react-i18next';
 import '@/styles/globals.css';
 import {
   FileHoverCard,
   FileSnippetCache,
   type FileSnippetSource,
 } from '@/features/link-preview';
+import { initRendererI18n, rendererI18n } from '@/i18n';
 
 export interface FileHoverImageLayoutSnapshot {
   readonly imageCardW: number;
@@ -152,14 +154,21 @@ function Harness() {
 
 const mount = document.createElement('div');
 document.body.appendChild(mount);
-createRoot(mount).render(<Harness />);
 
-window.fileHoverImageTest = {
-  setTheme: async (theme) => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    document.documentElement.dataset.theme = theme;
-    await waitFrames();
-    return measureLayout();
-  },
-  measure: measureLayout,
-};
+void initRendererI18n({ preference: 'zh-CN', systemLocale: 'zh-CN' }).then(() => {
+  createRoot(mount).render(
+    <I18nextProvider i18n={rendererI18n}>
+      <Harness />
+    </I18nextProvider>,
+  );
+
+  window.fileHoverImageTest = {
+    setTheme: async (theme) => {
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+      document.documentElement.dataset.theme = theme;
+      await waitFrames();
+      return measureLayout();
+    },
+    measure: measureLayout,
+  };
+});

@@ -4,6 +4,7 @@
 
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
+import { I18nextProvider } from 'react-i18next';
 import { domMax, LazyMotion } from 'motion/react';
 import {
   ComposerDockedRim,
@@ -12,6 +13,7 @@ import {
   type ComposerDockedRimConfig,
   type ContinuationDockPhase,
 } from '@/features/composer/index';
+import { initRendererI18n, rendererI18n } from '@/i18n';
 import '@/styles/globals.css';
 
 const stage = document.createElement('div');
@@ -153,7 +155,8 @@ async function renderScenario(options: {
   }
 
   root.render(
-    <LazyMotion features={domMax} strict>
+    <I18nextProvider i18n={rendererI18n}>
+      <LazyMotion features={domMax} strict>
       <div className="relative flex w-[720px] max-w-full flex-col gap-6">
         {/* 模拟上方时间轴正文，便于双主题核验单一磨砂玻璃 Rim 的透叠层次 */}
         <div className="space-y-2 px-2 text-[13px] leading-relaxed text-muted-foreground/85 select-none">
@@ -182,7 +185,8 @@ async function renderScenario(options: {
           </div>
         </div>
       </div>
-    </LazyMotion>,
+      </LazyMotion>
+    </I18nextProvider>,
   );
 
   await settleFrames(5);
@@ -197,6 +201,8 @@ declare global {
   }
 }
 
-window.continuationRimLayoutTest = {
-  renderScenario,
-};
+void initRendererI18n({ preference: 'zh-CN', systemLocale: 'zh-CN' }).then(() => {
+  window.continuationRimLayoutTest = {
+    renderScenario,
+  };
+});

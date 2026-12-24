@@ -310,32 +310,32 @@ describe('异步让帧、渐进挂载与会话切换防卡顿契约', () => {
     sheet.unmount();
   });
 
-  it('FlowTimelineViewport 在浏览器中对非虚拟化长历史先挂载末尾 14 块与顶部 Spacer，随后逐帧向上补齐', () => {
+  it('FlowTimelineViewport 在浏览器中对非虚拟化长历史先挂载末尾 28 块与顶部 Spacer，随后逐帧向上补齐', () => {
     activeRaf = installFakeBrowserRaf();
-    const blocks = Array.from({ length: 48 }, (_, i) => ({ id: `blk-${i}` }));
+    const blocks = Array.from({ length: 60 }, (_, i) => ({ id: `blk-${i}` }));
     const viewport = mountHookHarness(bridge, FlowTimelineViewport<{ id: string }>, {
       resetKey: 'sess-heavy', blocks, getKey: (b) => b.id, estimateHeight: () => 40,
-      renderBlock: (b) => React.createElement('p', null, b.id), virtualThreshold: 60,
+      renderBlock: (b) => React.createElement('p', null, b.id), virtualThreshold: 70,
     });
 
     const frame0Blocks = collectElements(viewport.getTree(), (el) => el.props?.['data-slot'] === 'flow-timeline-block');
     const frame0Spacer = findElement(viewport.getTree(), (el) => el.props?.['data-slot'] === 'flow-timeline-spacer');
-    expect(frame0Blocks).toHaveLength(14);
-    expect(frame0Blocks[0]!.props['data-flow-block-key']).toBe('blk-34');
-    expect(frame0Blocks[13]!.props['data-flow-block-key']).toBe('blk-47');
-    expect((frame0Spacer?.props.style as { height?: string })?.height).toBe(`${34 * 40}px`);
+    expect(frame0Blocks).toHaveLength(28);
+    expect(frame0Blocks[0]!.props['data-flow-block-key']).toBe('blk-32');
+    expect(frame0Blocks[27]!.props['data-flow-block-key']).toBe('blk-59');
+    expect((frame0Spacer?.props.style as { height?: string })?.height).toBe(`${32 * 40}px`);
 
     activeRaf.flushNextFrame();
-    expect(collectElements(viewport.rerender(), (el) => el.props?.['data-slot'] === 'flow-timeline-block')).toHaveLength(34);
+    expect(collectElements(viewport.rerender(), (el) => el.props?.['data-slot'] === 'flow-timeline-block')).toHaveLength(52);
 
     activeRaf.flushNextFrame();
     const frame2Tree = viewport.rerender();
-    expect(collectElements(frame2Tree, (el) => el.props?.['data-slot'] === 'flow-timeline-block')).toHaveLength(48);
+    expect(collectElements(frame2Tree, (el) => el.props?.['data-slot'] === 'flow-timeline-block')).toHaveLength(60);
     expect(findElement(frame2Tree, (el) => el.props?.['data-slot'] === 'flow-timeline-spacer')).toBeNull();
     viewport.unmount();
   });
 
-  it('selectSession 切换会话时立即释放旧历史，在浏览器中错帧水合 RSide，并在连切时取消陈旧水合', async () => {
+  it('selectSession 切换会话时立即释放旧历史，同步水合 RSide 壳层几何并在连切时隔离陈旧会话', async () => {
     activeRaf = installFakeBrowserRaf();
     const summaryA = makeSessionSummary({ sessionId: 'sess-a', title: '旧会话 A', workspaceRoot: '/repo/a' });
     const summaryB = makeSessionSummary({ sessionId: 'sess-b', title: '多 Diff 会话 B', workspaceRoot: '/repo/b' });
@@ -371,16 +371,12 @@ describe('异步让帧、渐进挂载与会话切换防卡顿契约', () => {
     expect(useSessionStore.getState().view.session?.sessionId).toBe('sess-b');
 
     await selectB;
-    // 快照已提交至 Timeline，但 RSide 错帧等待中（不与 Timeline 抢占首帧）
+    // 浏览器端先同步水合 RSide 几何（驱动壳层先行动效），再提交时间线状态
     expect(useSessionStore.getState().loadingSnapshot).toBe(false);
-    expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
-
-    // 放行下一帧：B 的 RSide 异步水合生效
-    activeRaf.flushNextFrame();
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
     expect(useUiStore.getState().panes[0].selectedItemPath).toBe('src/heavy.ts');
 
-    // 重新切离后快速连切 B -> C：B 待执行的 RSide 水合在 C 接管时被取消，绝不污染 C
+    // 重新切离后快速连切 B -> C：C 接管后状态彻底复位，不被 B 污染
     await useSessionStore.getState().selectSession('sess-c');
     activeRaf.flushAllFrames();
     const pendingB = useSessionStore.getState().selectSession('sess-b');

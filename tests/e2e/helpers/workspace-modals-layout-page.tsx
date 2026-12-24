@@ -9,12 +9,14 @@
 
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
+import { I18nextProvider } from 'react-i18next';
 import { domMax, LazyMotion } from 'motion/react';
 import type { RegisteredRepo__Output, WorkspacePreset__Output } from '@shared/types/index';
 import {
   CreateWorkspaceDialog,
   ManageWorkspaceReposDialog,
 } from '@/features/projects/WorkspaceModals';
+import { initRendererI18n, rendererI18n } from '@/i18n';
 import '@/styles/globals.css';
 
 // ==============================
@@ -269,27 +271,29 @@ async function renderScenario(options: {
   const key = renderSeq;
 
   root.render(
-    <LazyMotion features={domMax} strict>
-      {options.mode === 'manage' ? (
-        <ManageWorkspaceReposDialog
-          key={key}
-          open={true}
-          onOpenChange={() => {}}
-          workspace={SAMPLE_WORKSPACE}
-          registeredRepos={SAMPLE_REPOS}
-          onSubmit={async () => {}}
-        />
-      ) : (
-        <CreateWorkspaceDialog
-          key={key}
-          open={true}
-          onOpenChange={() => {}}
-          registeredRepos={SAMPLE_REPOS}
-          initialRepoIds={SAMPLE_WORKSPACE.repoIds}
-          onSubmit={async () => {}}
-        />
-      )}
-    </LazyMotion>,
+    <I18nextProvider i18n={rendererI18n}>
+      <LazyMotion features={domMax} strict>
+        {options.mode === 'manage' ? (
+          <ManageWorkspaceReposDialog
+            key={key}
+            open={true}
+            onOpenChange={() => {}}
+            workspace={SAMPLE_WORKSPACE}
+            registeredRepos={SAMPLE_REPOS}
+            onSubmit={async () => {}}
+          />
+        ) : (
+          <CreateWorkspaceDialog
+            key={key}
+            open={true}
+            onOpenChange={() => {}}
+            registeredRepos={SAMPLE_REPOS}
+            initialRepoIds={SAMPLE_WORKSPACE.repoIds}
+            onSubmit={async () => {}}
+          />
+        )}
+      </LazyMotion>
+    </I18nextProvider>,
   );
   await settleFrames(6);
 
@@ -312,6 +316,8 @@ declare global {
   }
 }
 
-window.workspaceModalsLayoutTest = {
-  renderScenario,
-};
+void initRendererI18n({ preference: 'zh-CN', systemLocale: 'zh-CN' }).then(() => {
+  window.workspaceModalsLayoutTest = {
+    renderScenario,
+  };
+});

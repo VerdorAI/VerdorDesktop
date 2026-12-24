@@ -3,6 +3,7 @@
  */
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
+import { I18nextProvider } from 'react-i18next';
 import { domAnimation, LazyMotion } from 'motion/react';
 import type { TimelineTurn } from '@/entities/timeline/types';
 import { FlowTimelineBlockView } from '@/features/chat-timeline/FlowTimelineBlockView';
@@ -17,6 +18,7 @@ import {
   type TimelineRenderBlock,
 } from '@/features/chat-timeline/timelineBlocks';
 import { TimelinePreferencesRow } from '@/features/settings/sections/AppearanceSection';
+import { initRendererI18n, rendererI18n } from '@/i18n';
 import { useUiStore } from '@/stores/ui.store';
 import '@/styles/globals.css';
 
@@ -309,12 +311,14 @@ async function integrationChecks() {
     for (const timelineDisplayMode of ['all', 'recent', 'collapsed'] as const) {
       useUiStore.setState({ timelineDisplayMode, timelineRecentCount: 5 });
       root.render(
-        <LazyMotion features={domAnimation} strict>
-          <div style={{ overflowY: 'auto', height: '600px' }}>
-            <TimelinePreferencesRow focused={false} />
-            <MessageTurn turn={sample} isHydrated />
-          </div>
-        </LazyMotion>,
+        <I18nextProvider i18n={rendererI18n}>
+          <LazyMotion features={domAnimation} strict>
+            <div style={{ overflowY: 'auto', height: '600px' }}>
+              <TimelinePreferencesRow focused={false} />
+              <MessageTurn turn={sample} isHydrated />
+            </div>
+          </LazyMotion>
+        </I18nextProvider>,
       );
       await settle();
       const expected = timelineDisplayMode === 'all' ? 20 : timelineDisplayMode === 'recent' ? 5 : 0;
@@ -338,6 +342,8 @@ async function integrationChecks() {
   return true;
 }
 
-Object.assign(window, { timelineTest: { run, probe, counters, readHistory, integrationChecks } });
+void initRendererI18n({ preference: 'zh-CN', systemLocale: 'zh-CN' }).then(() => {
+  Object.assign(window, { timelineTest: { run, probe, counters, readHistory, integrationChecks } });
+});
 export type HistorySample = Awaited<ReturnType<typeof readHistory>>;
 export type TimelineSample = Awaited<ReturnType<typeof run>>;

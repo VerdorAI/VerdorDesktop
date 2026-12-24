@@ -7,10 +7,12 @@
  */
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
+import { I18nextProvider } from 'react-i18next';
 import { domAnimation, LazyMotion } from 'motion/react';
 import type { SessionServerFrame__Output } from '@shared/types/index';
 import { applySessionFrame, createEmptySessionViewState } from '@/entities/timeline';
 import { ChatTimeline } from '@/features/chat-timeline/ChatTimeline';
+import { initRendererI18n, rendererI18n } from '@/i18n';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type ResolvedMotionMode } from '@/stores/ui.store';
 import '@/styles/globals.css';
@@ -21,11 +23,6 @@ wrapper.style.cssText =
 document.body.append(wrapper);
 
 const root = createRoot(wrapper);
-root.render(
-  <LazyMotion features={domAnimation} strict>
-    <ChatTimeline />
-  </LazyMotion>,
-);
 
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
@@ -556,5 +553,14 @@ async function runAllOverlapScenarios() {
   };
 }
 
-Object.assign(window, { noOverlapTest: { runAllOverlapScenarios } });
+void initRendererI18n({ preference: 'zh-CN', systemLocale: 'zh-CN' }).then(() => {
+  root.render(
+    <I18nextProvider i18n={rendererI18n}>
+      <LazyMotion features={domAnimation} strict>
+        <ChatTimeline />
+      </LazyMotion>
+    </I18nextProvider>,
+  );
+  Object.assign(window, { noOverlapTest: { runAllOverlapScenarios } });
+});
 export type NoOverlapReport = Awaited<ReturnType<typeof runAllOverlapScenarios>>;

@@ -228,7 +228,18 @@ export async function startMockConnectServer(
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
     req.on('end', () => {
-      const rawBody = Buffer.concat(chunks).toString('utf8');
+      const rawBuf = Buffer.concat(chunks);
+      const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+      let jsonSlice = rawBuf;
+      if (
+        rawBuf.length >= 5 &&
+        (contentType.includes('application/connect+json') ||
+          (rawBuf[0] <= 3 && rawBuf.readUInt32BE(1) === rawBuf.length - 5))
+      ) {
+        const frameLen = rawBuf.readUInt32BE(1);
+        jsonSlice = rawBuf.subarray(5, 5 + frameLen);
+      }
+      const rawBody = jsonSlice.toString('utf8');
       let body: Record<string, unknown> = {};
       try {
         body = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : {};

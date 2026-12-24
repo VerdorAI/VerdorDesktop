@@ -263,7 +263,7 @@ export async function measureVirtualScrollSweep(
   page: CdpPageClient,
 ): Promise<VirtualScrollMetrics> {
   return page.evalJs<VirtualScrollMetrics>(`
-    const vl = document.querySelector('[data-slot="virtual-list"]');
+    const vl = document.querySelector('[data-slot="flow-timeline-viewport"], [data-slot="virtual-list"]');
     const longTaskDurations = [];
     let observer = null;
     if (typeof PerformanceObserver !== 'undefined') {
@@ -299,10 +299,12 @@ export async function measureVirtualScrollSweep(
           enteringSeen += 1;
         }
       }
-      const turns = document.querySelectorAll('[data-slot="message-turn"]').length;
+      const turns = document.querySelectorAll(
+        '[data-slot="flow-timeline-block"] [data-block-kind="user_message"], [data-slot="message-turn"]',
+      ).length;
       if (turns > maxTurns) maxTurns = turns;
-      document.querySelectorAll('[data-index]').forEach((el) => {
-        indicesSeen.add(el.getAttribute('data-index'));
+      document.querySelectorAll('[data-flow-block-key], [data-index]').forEach((el) => {
+        indicesSeen.add(el.getAttribute('data-flow-block-key') ?? el.getAttribute('data-index'));
       });
     }
 
@@ -345,6 +347,9 @@ export async function installE2eMotionObserver(page: CdpPageClient): Promise<voi
         ) {
           window.__e2eMotionLog.sawTimelineEnter = true;
         }
+        if (el.classList.contains('st-item') && el.getAttribute('data-reveal') === 'hidden') {
+          window.__e2eMotionLog.sawTimelineEnter = true;
+        }
         if (el.classList.contains('flip-slot') && el.querySelectorAll('.flip-num').length > 1) {
           window.__e2eMotionLog.sawDiffFlipTransition = true;
         }
@@ -370,7 +375,7 @@ export async function installE2eMotionObserver(page: CdpPageClient): Promise<voi
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ['style'],
+      attributeFilter: ['style', 'data-reveal'],
     });
   `);
 }

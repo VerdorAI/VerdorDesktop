@@ -123,7 +123,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     expect(verdorUndefinedErrors).toEqual([]);
   });
 
-  it('enforces Web route guards (#/connect?mode=local -> remote, #/overlay/pet -> /connect) and has zero horizontal overflow at 1024x680', async () => {
+  it('enforces Web route guards (#/connect?mode=local -> remote, disconnected #/nodes/:id -> /connect) and has zero horizontal overflow at 1024x680', async () => {
     // 1. 校验最小桌面视口 1024x680 下连接页无横向溢出
     await browser.page.setViewport(1024, 680);
     await sleep(100);
@@ -154,18 +154,18 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     );
     expect(fallbackHash).toContain('mode=remote');
 
-    // 3. 纯 Web 运行态下访问桌面端悬浮宠物路由 #/overlay/pet 必须重定向回 /connect
-    await browser.page.evalJs(`window.location.hash = '#/overlay/pet';`);
-    const petRedirectHash = await waitFor(
+    // 3. 纯 Web 运行态下未连接时直接访问工作台节点路由 #/nodes/... 必须重定向回 /connect
+    await browser.page.evalJs(`window.location.hash = '#/nodes/unconnected-web-node';`);
+    const guardedRedirectHash = await waitFor(
       async () => {
         const h = await browser.page.evalJs<string>('return window.location.hash;');
         return h.startsWith('#/connect') ? h : null;
       },
       6_000,
       80,
-      'Web #/overlay/pet redirect',
+      'Web disconnected #/nodes/:id redirect to /connect',
     );
-    expect(petRedirectHash).toMatch(/^#\/connect/);
+    expect(guardedRedirectHash).toMatch(/^#\/connect/);
 
     // 4. 在 #/connect 路由执行硬刷新不得白屏
     await browser.page.reload(true);
@@ -182,6 +182,18 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
   });
 
   it('connects over Connect-Web, navigates via Hash routes + reload without white-screen, switches Light/Dark themes and reduced/off motionMode', async () => {
+    // 0. 显式复位至连接页，防止跨用例共享页面残留路由干扰
+    await browser.page.evalJs(`window.location.hash = '#/connect';`);
+    await waitFor(
+      () =>
+        browser.page.evalJs<boolean>(
+          `return Boolean(document.querySelector('[data-slot="connection-page"]'));`,
+        ),
+      10_000,
+      80,
+      'connection-page before Connect-Web form',
+    );
+
     // 1. 通过远端配置表单连接到本地模拟 Connect-Web 服务并进入工作台
     await connectRemoteViaForm(
       browser.page,
@@ -212,8 +224,10 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
 
     // 2. 通过侧栏设置按钮打开居中悬浮设置大卡片
     await browser.page.evalJs(`
-      const settingsBtn = document.querySelector('button[aria-label="偏好与系统设置"]');
-      if (!settingsBtn) throw new Error('Missing 偏好与系统设置 button');
+      const settingsBtn =
+        document.querySelector('[data-slot="activity-settings"]') ||
+        document.querySelector('button[aria-label="偏好与系统设置"]');
+      if (!settingsBtn) throw new Error('Missing activity-settings button');
       settingsBtn.click();
     `);
     await waitFor(

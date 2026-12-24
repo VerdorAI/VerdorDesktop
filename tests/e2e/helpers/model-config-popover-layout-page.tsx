@@ -1,9 +1,11 @@
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
+import { I18nextProvider } from 'react-i18next';
 import { LazyMotion, domAnimation } from 'motion/react';
 import '@/styles/globals.css';
 import { ModelConfigPopover } from '@/features/composer/ModelConfigPopover';
 import type { NamedProviderEntry, SessionConfigOption } from '@/features/composer/providerCatalog';
+import { initRendererI18n, rendererI18n } from '@/i18n';
 import { useUsageStore } from '@/stores/usage.store';
 
 export interface ModelPickerLayoutSnapshot {
@@ -329,34 +331,41 @@ function Harness() {
 
 const mount = document.createElement('div');
 document.body.appendChild(mount);
-createRoot(mount).render(<Harness />);
 
-window.modelPickerLayoutTest = {
-  setTheme: async (theme) => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    document.documentElement.dataset.theme = theme;
-    await waitFrames();
-    return measureLayout();
-  },
-  openMoreSubmenu: async () => {
-    document.querySelector<HTMLButtonElement>('[data-slot="model-config-more-models-btn"]')?.click();
-    await waitFrames();
-    return measureLayout();
-  },
-  selectSubmenuModel: async (index) => {
-    const rows = document.querySelectorAll<HTMLButtonElement>(
-      '[data-slot="model-config-more-submenu"] [data-slot="model-choice-row"]',
-    );
-    rows[index]?.click();
-    await waitFrames();
-    return measureLayout();
-  },
-  switchProvider: async (providerId) => {
-    document
-      .querySelector<HTMLButtonElement>(`[data-slot="provider-option"][data-provider-id="${providerId}"]`)
-      ?.click();
-    await waitFrames();
-    return measureLayout();
-  },
-  measure: measureLayout,
-};
+void initRendererI18n({ preference: 'zh-CN', systemLocale: 'zh-CN' }).then(() => {
+  createRoot(mount).render(
+    <I18nextProvider i18n={rendererI18n}>
+      <Harness />
+    </I18nextProvider>,
+  );
+
+  window.modelPickerLayoutTest = {
+    setTheme: async (theme) => {
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+      document.documentElement.dataset.theme = theme;
+      await waitFrames();
+      return measureLayout();
+    },
+    openMoreSubmenu: async () => {
+      document.querySelector<HTMLButtonElement>('[data-slot="model-config-more-models-btn"]')?.click();
+      await waitFrames();
+      return measureLayout();
+    },
+    selectSubmenuModel: async (index) => {
+      const rows = document.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="model-config-more-submenu"] [data-slot="model-choice-row"]',
+      );
+      rows[index]?.click();
+      await waitFrames();
+      return measureLayout();
+    },
+    switchProvider: async (providerId) => {
+      document
+        .querySelector<HTMLButtonElement>(`[data-slot="provider-option"][data-provider-id="${providerId}"]`)
+        ?.click();
+      await waitFrames();
+      return measureLayout();
+    },
+    measure: measureLayout,
+  };
+});

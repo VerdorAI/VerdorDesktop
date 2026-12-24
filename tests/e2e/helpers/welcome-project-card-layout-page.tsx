@@ -12,9 +12,11 @@
 
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
+import { I18nextProvider } from 'react-i18next';
 import { domMax, LazyMotion } from 'motion/react';
 import type { RegisteredRepo__Output, WorkspacePreset__Output } from '@shared/types/index';
 import { WelcomeProjectCard } from '@/features/project-library';
+import { initRendererI18n, rendererI18n } from '@/i18n';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -39,9 +41,11 @@ interface FixtureProps {
 }
 
 const FixtureRoot: React.FC<FixtureProps> = ({ defaultCollapsed, renderKey }) => (
-  <LazyMotion features={domMax} strict>
-    <WelcomeProjectCard key={renderKey} defaultCollapsed={defaultCollapsed} />
-  </LazyMotion>
+  <I18nextProvider i18n={rendererI18n}>
+    <LazyMotion features={domMax} strict>
+      <WelcomeProjectCard key={renderKey} defaultCollapsed={defaultCollapsed} />
+    </LazyMotion>
+  </I18nextProvider>
 );
 
 const root = createRoot(wrapper);
@@ -752,11 +756,13 @@ async function renderVisualPreset(
   });
 }
 
-Object.assign(window, {
-  welcomeCardLayoutTest: {
-    runAllLayoutScenarios,
-    renderVisualPreset,
-  },
+void initRendererI18n({ preference: 'zh-CN', systemLocale: 'zh-CN' }).then(() => {
+  Object.assign(window, {
+    welcomeCardLayoutTest: {
+      runAllLayoutScenarios,
+      renderVisualPreset,
+    },
+  });
 });
 
 export type WelcomeCardLayoutReport = Awaited<ReturnType<typeof runAllLayoutScenarios>>;

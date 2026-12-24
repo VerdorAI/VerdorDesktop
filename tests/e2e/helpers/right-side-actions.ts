@@ -31,12 +31,15 @@ export async function chooseCommand(page: CdpPageClient, label: string) {
 }
 
 export async function submitBrowserUrl(page: CdpPageClient, url: string) {
+  const selector = 'input[data-slot="right-browser-url-input"]';
+  await waitInPage(page, `document.querySelector('${selector}')`, '浏览器地址输入框挂载');
   await page.evalJs(
-    "const input = document.querySelector('input[aria-label=\"浏览器地址\"]');" +
-    "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, " + JSON.stringify(url) + ");" +
-    "input.dispatchEvent(new Event('input', { bubbles: true }));",
+    `const input = document.querySelector('${selector}');` +
+    `if (!input) throw new Error('Missing right-browser-url-input');` +
+    `Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(url)});` +
+    `input.dispatchEvent(new Event('input', { bubbles: true }));` +
+    `input.form.requestSubmit();`,
   );
-  await page.evalJs("document.querySelector('input[aria-label=\"浏览器地址\"]').form.requestSubmit();");
 }
 
 export async function startBrowserFixture() {

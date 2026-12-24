@@ -188,7 +188,15 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     const gitRow = '[data-slot="git-file-row"][title="' + file + '"] button';
     await waitInPage(app.page, 'document.querySelector(' + JSON.stringify(gitRow) + ')', 'Git 变更行');
     await click(app.page, gitRow);
-    await waitInPage(app.page, 'document.querySelector(\'[data-slot="right-git-sheet"] [data-slot="diff-viewer"] [data-slot="diff-code-line"]\')', '真实 Diff 载入');
+    await waitInPage(
+      app.page,
+      `Boolean(document.querySelector('[data-slot="right-git-sheet"] [data-slot="diff-viewer"] [data-slot="diff-code-line"]')) || (` +
+        `Boolean(document.querySelector('[data-slot="right-git-sheet"] [data-slot="diff-viewer"][data-diff-engine="pierre"]')) && ` +
+        `!document.querySelector('[data-slot="right-git-sheet"] [data-slot="diff-viewer-async-loading"]') && ` +
+        `Boolean(document.querySelector('[data-slot="right-git-sheet"] [data-slot="diff-viewer"] diffs-container')?.shadowRoot?.textContent?.includes('Wave 3'))` +
+        `)`,
+      '真实 Diff 载入',
+    );
   });
 
   it('plan/0061 · 统一 CodeMirror 6 编辑器直编保存、语义语法高亮、双主题算色联动与截断只读查找', async () => {
@@ -285,20 +293,34 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     `);
     await waitInPage(
       app.page,
-      `Boolean(document.querySelector('${fileSheet} .cm-search'))`,
-      '只读大文件 Mod+F 查找栏展开',
+      `Boolean(document.querySelector('${fileSheet} [data-slot="floating-find-bar"]')) && ` +
+        `!document.querySelector('${fileSheet} [data-slot="floating-find-toggle-replace"]') && ` +
+        `!document.querySelector('${fileSheet} [data-slot="floating-find-replace-row"]')`,
+      '只读大文件 Mod+F 查找栏展开且不显示替换',
     );
   });
 
   it('看板宽屏占列和窄屏悬浮，终端 Shell 切换标签仍保持同一个 xterm DOM', async () => {
     await chooseCommand(app.page, '打开 看板');
-    await waitInPage(app.page, '[...document.querySelectorAll("h2")].some((node) => node.textContent === "看板")', '内嵌看板');
+    await waitInPage(
+      app.page,
+      'Boolean(document.querySelector(\'[data-slot="right-board-tab"] [data-slot="board-cards-stack"][data-board-embedded="true"]\'))',
+      '内嵌看板',
+    );
     await app.page.setViewport(1850, 900);
     await chooseCommand(app.page, '看板：切换外部悬浮');
-    const overlay = 'document.querySelector(\'aside[aria-label="悬浮看板"]\')';
-    await waitInPage(app.page, overlay + '?.getBoundingClientRect().width === 348 && getComputedStyle(' + overlay + ').position === "relative"', '看板独立占列 348px');
+    const overlay = 'document.querySelector(\'aside[data-slot="floating-board-overlay"][aria-label="悬浮看板"]\')';
+    await waitInPage(
+      app.page,
+      `${overlay}?.dataset.boardLayout === "column" && Math.round(${overlay}?.getBoundingClientRect().width ?? 0) === 356`,
+      '看板独立占列 356px',
+    );
     await app.page.setViewport(1100, 850);
-    await waitInPage(app.page, overlay + '?.style.height === "30%" && getComputedStyle(' + overlay + ').position === "absolute"', '看板悬浮高度 30%');
+    await waitInPage(
+      app.page,
+      `${overlay}?.dataset.boardLayout === "overlay" && ${overlay}?.style.height === "30%" && getComputedStyle(${overlay}).position === "absolute"`,
+      '看板悬浮高度 30%',
+    );
     await chooseCommand(app.page, '看板：停靠右侧');
     expect(await app.page.evalJs('return ' + overlay + ' === null;')).toBe(true);
 
@@ -361,7 +383,7 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     await waitInPage(app.page, hasFrozenImage, '对侧模块菜单冻结原生视图');
     await app.page.evalJs(
       "[...document.querySelectorAll('[aria-label=\"选择右侧模块\"] [role=menuitem]')]" +
-      ".find((button) => button.textContent.trim().startsWith('Git')).click();",
+      ".find((button) => button.dataset.moduleId === 'git' || button.textContent.trim() === '变更').click();",
     );
     await waitInPage(app.page, '!' + snapshot, '关闭模块菜单恢复原生视图');
     const row = lower + ' [data-slot="git-file-row"][title="' + file + '"] button';
