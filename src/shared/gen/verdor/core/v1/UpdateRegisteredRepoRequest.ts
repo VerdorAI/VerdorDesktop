@@ -10,6 +10,8 @@ export interface UpdateRegisteredRepoRequest {
   'tags'?: (string)[];
   'updateTags'?: (boolean);
   'expectedRevision'?: (number | string | Long);
+  'tagIds'?: (string)[];
+  'updateTagIds'?: (boolean);
 }
 
 export interface UpdateRegisteredRepoRequest__Output {
@@ -20,4 +22,6 @@ export interface UpdateRegisteredRepoRequest__Output {
   'tags': (string)[];
   'updateTags': (boolean);
   'expectedRevision': (string);
+  'tagIds': (string)[];
+  'updateTagIds': (boolean);
 }

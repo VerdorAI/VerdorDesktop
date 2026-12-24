@@ -32,9 +32,14 @@ export interface ProtoGrpcType {
         ApprovalResolvedNotice: MessageTypeDefinition
         ArchiveGitFileStat: MessageTypeDefinition
         ArchiveGitMountSnapshot: MessageTypeDefinition
+        ArchiveMainRepoNotice: MessageTypeDefinition
         ArchiveRecoveryMode: EnumTypeDefinition
+        ArchiveRiskLevel: EnumTypeDefinition
+        ArchiveSessionPreviewItem: MessageTypeDefinition
         ArchiveSessionRequest: MessageTypeDefinition
         ArchiveSessionResponse: MessageTypeDefinition
+        ArchiveWorktreeAction: EnumTypeDefinition
+        ArchiveWorktreePreview: MessageTypeDefinition
         ArchiveWorktreeState: EnumTypeDefinition
         ArtifactChangedNotice: MessageTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
@@ -48,6 +53,12 @@ export interface ProtoGrpcType {
         BackgroundService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_BackgroundServiceClient> & { service: _verdor_core_v1_BackgroundServiceDefinition }
         BackgroundTaskNotice: MessageTypeDefinition
         BackgroundTaskSummary: MessageTypeDefinition
+        BatchDeleteTagDefinitionsRequest: MessageTypeDefinition
+        BatchDeleteTagDefinitionsResponse: MessageTypeDefinition
+        BatchUpdateRepoTagsRequest: MessageTypeDefinition
+        BatchUpdateRepoTagsResponse: MessageTypeDefinition
+        BatchUpdateSessionTagsRequest: MessageTypeDefinition
+        BatchUpdateSessionTagsResponse: MessageTypeDefinition
         BootstrapAuthRequiredEvent: MessageTypeDefinition
         BootstrapReadyEvent: MessageTypeDefinition
         BootstrapStepEvent: MessageTypeDefinition
@@ -68,6 +79,7 @@ export interface ProtoGrpcType {
         CancelBrowserCommand: MessageTypeDefinition
         CancelContinuationRequest: MessageTypeDefinition
         CancelContinuationResponse: MessageTypeDefinition
+        CancelPendingArchiveCommand: MessageTypeDefinition
         CancelSubagentCommand: MessageTypeDefinition
         CheckDaemonUpdateRequest: MessageTypeDefinition
         CheckDaemonUpdateResponse: MessageTypeDefinition
@@ -291,6 +303,8 @@ export interface ProtoGrpcType {
         MarketSourceInfo: MessageTypeDefinition
         MarketUpdateEntry: MessageTypeDefinition
         MarketVersionSpec: MessageTypeDefinition
+        MergeTagDefinitionsRequest: MessageTypeDefinition
+        MergeTagDefinitionsResponse: MessageTypeDefinition
         MessageRole: EnumTypeDefinition
         NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
         NoticeFrame: MessageTypeDefinition
@@ -324,6 +338,8 @@ export interface ProtoGrpcType {
         PluginViewPatchedNotice: MessageTypeDefinition
         PrepareContinuationRequest: MessageTypeDefinition
         PrepareContinuationResponse: MessageTypeDefinition
+        PreviewArchiveSessionRequest: MessageTypeDefinition
+        PreviewArchiveSessionResponse: MessageTypeDefinition
         PreviewLinkRequest: MessageTypeDefinition
         PreviewLinkResponse: MessageTypeDefinition
         PreviewLinkSource: EnumTypeDefinition
@@ -362,6 +378,7 @@ export interface ProtoGrpcType {
         RepoGitMeta: MessageTypeDefinition
         RepoLibraryChangedNotice: MessageTypeDefinition
         RepoRenameProposalNotice: MessageTypeDefinition
+        RepoTagRef: MessageTypeDefinition
         RequestedModel: MessageTypeDefinition
         ResizePtyAction: MessageTypeDefinition
         ResolveApprovalCommand: MessageTypeDefinition

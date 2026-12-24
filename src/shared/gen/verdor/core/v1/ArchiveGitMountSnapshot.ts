@@ -28,6 +28,9 @@ export interface ArchiveGitMountSnapshot {
   'changedFiles'?: (_verdor_core_v1_ArchiveGitFileStat)[];
   'skippedLargeFiles'?: (string)[];
   'currentWorktreeState'?: (_verdor_core_v1_ArchiveWorktreeState);
+  'snapshotExpiresUnixMs'?: (number | string | Long);
+  'snapshotPurgedUnixMs'?: (number | string | Long);
+  'snapshotSkipReason'?: (string);
 }
 
 export interface ArchiveGitMountSnapshot__Output {
@@ -54,4 +57,7 @@ export interface ArchiveGitMountSnapshot__Output {
   'changedFiles': (_verdor_core_v1_ArchiveGitFileStat__Output)[];
   'skippedLargeFiles': (string)[];
   'currentWorktreeState': (_verdor_core_v1_ArchiveWorktreeState__Output);
+  'snapshotExpiresUnixMs': (string);
+  'snapshotPurgedUnixMs': (string);
+  'snapshotSkipReason': (string);
 }

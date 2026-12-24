@@ -13,6 +13,7 @@ import type { ManageDeliveryCommand as _verdor_core_v1_ManageDeliveryCommand, Ma
 import type { TakeoverSessionCommand as _verdor_core_v1_TakeoverSessionCommand, TakeoverSessionCommand__Output as _verdor_core_v1_TakeoverSessionCommand__Output } from '../../../verdor/core/v1/TakeoverSessionCommand';
 import type { ReleaseSessionControlCommand as _verdor_core_v1_ReleaseSessionControlCommand, ReleaseSessionControlCommand__Output as _verdor_core_v1_ReleaseSessionControlCommand__Output } from '../../../verdor/core/v1/ReleaseSessionControlCommand';
 import type { DeliverTurnCommand as _verdor_core_v1_DeliverTurnCommand, DeliverTurnCommand__Output as _verdor_core_v1_DeliverTurnCommand__Output } from '../../../verdor/core/v1/DeliverTurnCommand';
+import type { CancelPendingArchiveCommand as _verdor_core_v1_CancelPendingArchiveCommand, CancelPendingArchiveCommand__Output as _verdor_core_v1_CancelPendingArchiveCommand__Output } from '../../../verdor/core/v1/CancelPendingArchiveCommand';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SendSessionCommandRequest {
@@ -32,7 +33,8 @@ export interface SendSessionCommandRequest {
   'takeoverSession'?: (_verdor_core_v1_TakeoverSessionCommand | null);
   'releaseSessionControl'?: (_verdor_core_v1_ReleaseSessionControlCommand | null);
   'deliverTurn'?: (_verdor_core_v1_DeliverTurnCommand | null);
-  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery"|"takeoverSession"|"releaseSessionControl"|"deliverTurn";
+  'cancelPendingArchive'?: (_verdor_core_v1_CancelPendingArchiveCommand | null);
+  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery"|"takeoverSession"|"releaseSessionControl"|"deliverTurn"|"cancelPendingArchive";
 }
 
 export interface SendSessionCommandRequest__Output {
@@ -52,5 +54,6 @@ export interface SendSessionCommandRequest__Output {
   'takeoverSession'?: (_verdor_core_v1_TakeoverSessionCommand__Output | null);
   'releaseSessionControl'?: (_verdor_core_v1_ReleaseSessionControlCommand__Output | null);
   'deliverTurn'?: (_verdor_core_v1_DeliverTurnCommand__Output | null);
-  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery"|"takeoverSession"|"releaseSessionControl"|"deliverTurn";
+  'cancelPendingArchive'?: (_verdor_core_v1_CancelPendingArchiveCommand__Output | null);
+  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery"|"takeoverSession"|"releaseSessionControl"|"deliverTurn"|"cancelPendingArchive";
 }

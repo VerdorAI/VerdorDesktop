@@ -4,6 +4,7 @@ import type { TurnStatus as _verdor_core_v1_TurnStatus, TurnStatus__Output as _v
 import type { HarnessRuntimeState as _verdor_core_v1_HarnessRuntimeState, HarnessRuntimeState__Output as _verdor_core_v1_HarnessRuntimeState__Output } from '../../../verdor/core/v1/HarnessRuntimeState';
 import type { QueueUpdatedEvent as _verdor_core_v1_QueueUpdatedEvent, QueueUpdatedEvent__Output as _verdor_core_v1_QueueUpdatedEvent__Output } from '../../../verdor/core/v1/QueueUpdatedEvent';
 import type { ApprovalExecution as _verdor_core_v1_ApprovalExecution, ApprovalExecution__Output as _verdor_core_v1_ApprovalExecution__Output } from '../../../verdor/core/v1/ApprovalExecution';
+import type { ArchiveWorktreeAction as _verdor_core_v1_ArchiveWorktreeAction, ArchiveWorktreeAction__Output as _verdor_core_v1_ArchiveWorktreeAction__Output } from '../../../verdor/core/v1/ArchiveWorktreeAction';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionRuntimeState {
@@ -18,6 +19,8 @@ export interface SessionRuntimeState {
   'interruptPending'?: (boolean);
   'queue'?: (_verdor_core_v1_QueueUpdatedEvent | null);
   'approvalExecutions'?: (_verdor_core_v1_ApprovalExecution)[];
+  'turnEndArchivePending'?: (boolean);
+  'turnEndArchiveAction'?: (_verdor_core_v1_ArchiveWorktreeAction);
 }
 
 export interface SessionRuntimeState__Output {
@@ -32,4 +35,6 @@ export interface SessionRuntimeState__Output {
   'interruptPending': (boolean);
   'queue': (_verdor_core_v1_QueueUpdatedEvent__Output | null);
   'approvalExecutions': (_verdor_core_v1_ApprovalExecution__Output)[];
+  'turnEndArchivePending': (boolean);
+  'turnEndArchiveAction': (_verdor_core_v1_ArchiveWorktreeAction__Output);
 }

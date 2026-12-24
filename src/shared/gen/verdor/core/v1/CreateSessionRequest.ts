@@ -25,6 +25,7 @@ export interface CreateSessionRequest {
   'accountId'?: (string);
   'workspaceId'?: (string);
   'deferHarnessOpen'?: (boolean);
+  'initialTagIds'?: (string)[];
 }
 
 export interface CreateSessionRequest__Output {
@@ -48,4 +49,5 @@ export interface CreateSessionRequest__Output {
   'accountId': (string);
   'workspaceId': (string);
   'deferHarnessOpen': (boolean);
+  'initialTagIds': (string)[];
 }

@@ -32,6 +32,7 @@ export interface UpdateSettingsRequest {
   'automationWebhookListenAddr'?: (string);
   'automationMaxConcurrentRuns'?: (number);
   'locale'?: (string);
+  'archiveSnapshotRetentionDays'?: (number);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -56,6 +57,7 @@ export interface UpdateSettingsRequest {
   '_automationWebhookListenAddr'?: "automationWebhookListenAddr";
   '_automationMaxConcurrentRuns'?: "automationMaxConcurrentRuns";
   '_locale'?: "locale";
+  '_archiveSnapshotRetentionDays'?: "archiveSnapshotRetentionDays";
 }
 
 export interface UpdateSettingsRequest__Output {
@@ -86,6 +88,7 @@ export interface UpdateSettingsRequest__Output {
   'automationWebhookListenAddr'?: (string);
   'automationMaxConcurrentRuns'?: (number);
   'locale'?: (string);
+  'archiveSnapshotRetentionDays'?: (number);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -110,4 +113,5 @@ export interface UpdateSettingsRequest__Output {
   '_automationWebhookListenAddr'?: "automationWebhookListenAddr";
   '_automationMaxConcurrentRuns'?: "automationMaxConcurrentRuns";
   '_locale'?: "locale";
+  '_archiveSnapshotRetentionDays'?: "archiveSnapshotRetentionDays";
 }

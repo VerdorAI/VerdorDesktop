@@ -2,6 +2,7 @@
 
 import type { SessionTagBinding as _verdor_core_v1_SessionTagBinding, SessionTagBinding__Output as _verdor_core_v1_SessionTagBinding__Output } from '../../../verdor/core/v1/SessionTagBinding';
 import type { ArchiveGitMountSnapshot as _verdor_core_v1_ArchiveGitMountSnapshot, ArchiveGitMountSnapshot__Output as _verdor_core_v1_ArchiveGitMountSnapshot__Output } from '../../../verdor/core/v1/ArchiveGitMountSnapshot';
+import type { ArchiveMainRepoNotice as _verdor_core_v1_ArchiveMainRepoNotice, ArchiveMainRepoNotice__Output as _verdor_core_v1_ArchiveMainRepoNotice__Output } from '../../../verdor/core/v1/ArchiveMainRepoNotice';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionArchiveSnapshot {
@@ -16,6 +17,9 @@ export interface SessionArchiveSnapshot {
   'frozenTags'?: (_verdor_core_v1_SessionTagBinding)[];
   'gitMounts'?: (_verdor_core_v1_ArchiveGitMountSnapshot)[];
   'archivedSubsessionCount'?: (number);
+  'snapshotExpiresUnixMs'?: (number | string | Long);
+  'snapshotPurgedUnixMs'?: (number | string | Long);
+  'mainRepoNotices'?: (_verdor_core_v1_ArchiveMainRepoNotice)[];
 }
 
 export interface SessionArchiveSnapshot__Output {
@@ -30,4 +34,7 @@ export interface SessionArchiveSnapshot__Output {
   'frozenTags': (_verdor_core_v1_SessionTagBinding__Output)[];
   'gitMounts': (_verdor_core_v1_ArchiveGitMountSnapshot__Output)[];
   'archivedSubsessionCount': (number);
+  'snapshotExpiresUnixMs': (string);
+  'snapshotPurgedUnixMs': (string);
+  'mainRepoNotices': (_verdor_core_v1_ArchiveMainRepoNotice__Output)[];
 }

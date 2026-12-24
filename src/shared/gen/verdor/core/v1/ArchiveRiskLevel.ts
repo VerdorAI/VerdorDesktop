@@ -1,0 +1,23 @@
+// Original file: proto/verdor/core/v1/session.proto
+
+export const ArchiveRiskLevel = {
+  ARCHIVE_RISK_LEVEL_UNSPECIFIED: 'ARCHIVE_RISK_LEVEL_UNSPECIFIED',
+  ARCHIVE_RISK_LEVEL_SAFE: 'ARCHIVE_RISK_LEVEL_SAFE',
+  ARCHIVE_RISK_LEVEL_NOTICE: 'ARCHIVE_RISK_LEVEL_NOTICE',
+  ARCHIVE_RISK_LEVEL_WARNING: 'ARCHIVE_RISK_LEVEL_WARNING',
+  ARCHIVE_RISK_LEVEL_DANGER: 'ARCHIVE_RISK_LEVEL_DANGER',
+} as const;
+
+export type ArchiveRiskLevel =
+  | 'ARCHIVE_RISK_LEVEL_UNSPECIFIED'
+  | 0
+  | 'ARCHIVE_RISK_LEVEL_SAFE'
+  | 1
+  | 'ARCHIVE_RISK_LEVEL_NOTICE'
+  | 2
+  | 'ARCHIVE_RISK_LEVEL_WARNING'
+  | 3
+  | 'ARCHIVE_RISK_LEVEL_DANGER'
+  | 4
+
+export type ArchiveRiskLevel__Output = typeof ArchiveRiskLevel[keyof typeof ArchiveRiskLevel]

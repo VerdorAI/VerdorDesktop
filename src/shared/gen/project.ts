@@ -17,6 +17,8 @@ export interface ProtoGrpcType {
         ApplyRepoNameResponse: MessageTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
         AttachProjectMountResponse: MessageTypeDefinition
+        BatchUpdateRepoTagsRequest: MessageTypeDefinition
+        BatchUpdateRepoTagsResponse: MessageTypeDefinition
         CreateProjectRequest: MessageTypeDefinition
         CreateProjectResponse: MessageTypeDefinition
         DeleteProjectRequest: MessageTypeDefinition
@@ -44,6 +46,7 @@ export interface ProtoGrpcType {
         RegisteredRepo: MessageTypeDefinition
         RepoContextFile: MessageTypeDefinition
         RepoGitMeta: MessageTypeDefinition
+        RepoTagRef: MessageTypeDefinition
         SaveWorkspacePresetRequest: MessageTypeDefinition
         SaveWorkspacePresetResponse: MessageTypeDefinition
         SuggestRepoDescriptionRequest: MessageTypeDefinition

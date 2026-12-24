@@ -25,9 +25,14 @@ export interface ProtoGrpcType {
         ApprovalResolvedEvent: MessageTypeDefinition
         ArchiveGitFileStat: MessageTypeDefinition
         ArchiveGitMountSnapshot: MessageTypeDefinition
+        ArchiveMainRepoNotice: MessageTypeDefinition
         ArchiveRecoveryMode: EnumTypeDefinition
+        ArchiveRiskLevel: EnumTypeDefinition
+        ArchiveSessionPreviewItem: MessageTypeDefinition
         ArchiveSessionRequest: MessageTypeDefinition
         ArchiveSessionResponse: MessageTypeDefinition
+        ArchiveWorktreeAction: EnumTypeDefinition
+        ArchiveWorktreePreview: MessageTypeDefinition
         ArchiveWorktreeState: EnumTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
         AttachProjectMountResponse: MessageTypeDefinition
@@ -38,12 +43,19 @@ export interface ProtoGrpcType {
         BackgroundServerFrame: MessageTypeDefinition
         BackgroundService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_BackgroundServiceClient> & { service: _verdor_core_v1_BackgroundServiceDefinition }
         BackgroundTaskSummary: MessageTypeDefinition
+        BatchDeleteTagDefinitionsRequest: MessageTypeDefinition
+        BatchDeleteTagDefinitionsResponse: MessageTypeDefinition
+        BatchUpdateRepoTagsRequest: MessageTypeDefinition
+        BatchUpdateRepoTagsResponse: MessageTypeDefinition
+        BatchUpdateSessionTagsRequest: MessageTypeDefinition
+        BatchUpdateSessionTagsResponse: MessageTypeDefinition
         BootstrapAuthRequiredEvent: MessageTypeDefinition
         BootstrapReadyEvent: MessageTypeDefinition
         BootstrapStepEvent: MessageTypeDefinition
         BootstrapStepStatus: EnumTypeDefinition
         CancelContinuationRequest: MessageTypeDefinition
         CancelContinuationResponse: MessageTypeDefinition
+        CancelPendingArchiveCommand: MessageTypeDefinition
         CancelSubagentCommand: MessageTypeDefinition
         CheckpointFileChange: MessageTypeDefinition
         ClaimViewportAction: MessageTypeDefinition
@@ -168,11 +180,15 @@ export interface ProtoGrpcType {
         ListWorkspacePresetsRequest: MessageTypeDefinition
         ListWorkspacePresetsResponse: MessageTypeDefinition
         ManageDeliveryCommand: MessageTypeDefinition
+        MergeTagDefinitionsRequest: MessageTypeDefinition
+        MergeTagDefinitionsResponse: MessageTypeDefinition
         MessageRole: EnumTypeDefinition
         PathTranslateDirection: EnumTypeDefinition
         PendingApproval: MessageTypeDefinition
         PrepareContinuationRequest: MessageTypeDefinition
         PrepareContinuationResponse: MessageTypeDefinition
+        PreviewArchiveSessionRequest: MessageTypeDefinition
+        PreviewArchiveSessionResponse: MessageTypeDefinition
         ProjectMount: MessageTypeDefinition
         ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
         ProjectSummary: MessageTypeDefinition
@@ -195,6 +211,7 @@ export interface ProtoGrpcType {
         ReleaseSessionControlCommand: MessageTypeDefinition
         RepoContextFile: MessageTypeDefinition
         RepoGitMeta: MessageTypeDefinition
+        RepoTagRef: MessageTypeDefinition
         RequestedModel: MessageTypeDefinition
         ResizePtyAction: MessageTypeDefinition
         ResolveApprovalCommand: MessageTypeDefinition

@@ -9,6 +9,8 @@ export interface SessionTagDefinition {
   'colorToken'?: (string);
   'createdUnixMs'?: (number | string | Long);
   'updatedUnixMs'?: (number | string | Long);
+  'sessionCount'?: (number);
+  'repoCount'?: (number);
 }
 
 export interface SessionTagDefinition__Output {
@@ -18,4 +20,6 @@ export interface SessionTagDefinition__Output {
   'colorToken': (string);
   'createdUnixMs': (string);
   'updatedUnixMs': (string);
+  'sessionCount': (number);
+  'repoCount': (number);
 }

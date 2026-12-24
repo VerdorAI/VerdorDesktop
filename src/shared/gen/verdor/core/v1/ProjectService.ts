@@ -8,6 +8,8 @@ import type { ApplyRepoNameRequest as _verdor_core_v1_ApplyRepoNameRequest, Appl
 import type { ApplyRepoNameResponse as _verdor_core_v1_ApplyRepoNameResponse, ApplyRepoNameResponse__Output as _verdor_core_v1_ApplyRepoNameResponse__Output } from '../../../verdor/core/v1/ApplyRepoNameResponse';
 import type { AttachProjectMountRequest as _verdor_core_v1_AttachProjectMountRequest, AttachProjectMountRequest__Output as _verdor_core_v1_AttachProjectMountRequest__Output } from '../../../verdor/core/v1/AttachProjectMountRequest';
 import type { AttachProjectMountResponse as _verdor_core_v1_AttachProjectMountResponse, AttachProjectMountResponse__Output as _verdor_core_v1_AttachProjectMountResponse__Output } from '../../../verdor/core/v1/AttachProjectMountResponse';
+import type { BatchUpdateRepoTagsRequest as _verdor_core_v1_BatchUpdateRepoTagsRequest, BatchUpdateRepoTagsRequest__Output as _verdor_core_v1_BatchUpdateRepoTagsRequest__Output } from '../../../verdor/core/v1/BatchUpdateRepoTagsRequest';
+import type { BatchUpdateRepoTagsResponse as _verdor_core_v1_BatchUpdateRepoTagsResponse, BatchUpdateRepoTagsResponse__Output as _verdor_core_v1_BatchUpdateRepoTagsResponse__Output } from '../../../verdor/core/v1/BatchUpdateRepoTagsResponse';
 import type { CreateProjectRequest as _verdor_core_v1_CreateProjectRequest, CreateProjectRequest__Output as _verdor_core_v1_CreateProjectRequest__Output } from '../../../verdor/core/v1/CreateProjectRequest';
 import type { CreateProjectResponse as _verdor_core_v1_CreateProjectResponse, CreateProjectResponse__Output as _verdor_core_v1_CreateProjectResponse__Output } from '../../../verdor/core/v1/CreateProjectResponse';
 import type { DeleteProjectRequest as _verdor_core_v1_DeleteProjectRequest, DeleteProjectRequest__Output as _verdor_core_v1_DeleteProjectRequest__Output } from '../../../verdor/core/v1/DeleteProjectRequest';
@@ -72,6 +74,15 @@ export interface ProjectServiceClient extends grpc.Client {
   attachProjectMount(argument: _verdor_core_v1_AttachProjectMountRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_AttachProjectMountResponse__Output>): grpc.ClientUnaryCall;
   attachProjectMount(argument: _verdor_core_v1_AttachProjectMountRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_AttachProjectMountResponse__Output>): grpc.ClientUnaryCall;
   attachProjectMount(argument: _verdor_core_v1_AttachProjectMountRequest, callback: grpc.requestCallback<_verdor_core_v1_AttachProjectMountResponse__Output>): grpc.ClientUnaryCall;
+  
+  BatchUpdateRepoTags(argument: _verdor_core_v1_BatchUpdateRepoTagsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_BatchUpdateRepoTagsResponse__Output>): grpc.ClientUnaryCall;
+  BatchUpdateRepoTags(argument: _verdor_core_v1_BatchUpdateRepoTagsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_BatchUpdateRepoTagsResponse__Output>): grpc.ClientUnaryCall;
+  BatchUpdateRepoTags(argument: _verdor_core_v1_BatchUpdateRepoTagsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_BatchUpdateRepoTagsResponse__Output>): grpc.ClientUnaryCall;
+  BatchUpdateRepoTags(argument: _verdor_core_v1_BatchUpdateRepoTagsRequest, callback: grpc.requestCallback<_verdor_core_v1_BatchUpdateRepoTagsResponse__Output>): grpc.ClientUnaryCall;
+  batchUpdateRepoTags(argument: _verdor_core_v1_BatchUpdateRepoTagsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_BatchUpdateRepoTagsResponse__Output>): grpc.ClientUnaryCall;
+  batchUpdateRepoTags(argument: _verdor_core_v1_BatchUpdateRepoTagsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_BatchUpdateRepoTagsResponse__Output>): grpc.ClientUnaryCall;
+  batchUpdateRepoTags(argument: _verdor_core_v1_BatchUpdateRepoTagsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_BatchUpdateRepoTagsResponse__Output>): grpc.ClientUnaryCall;
+  batchUpdateRepoTags(argument: _verdor_core_v1_BatchUpdateRepoTagsRequest, callback: grpc.requestCallback<_verdor_core_v1_BatchUpdateRepoTagsResponse__Output>): grpc.ClientUnaryCall;
   
   CreateProject(argument: _verdor_core_v1_CreateProjectRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_CreateProjectResponse__Output>): grpc.ClientUnaryCall;
   CreateProject(argument: _verdor_core_v1_CreateProjectRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_CreateProjectResponse__Output>): grpc.ClientUnaryCall;
@@ -244,6 +255,8 @@ export interface ProjectServiceHandlers extends grpc.UntypedServiceImplementatio
   
   AttachProjectMount: grpc.handleUnaryCall<_verdor_core_v1_AttachProjectMountRequest__Output, _verdor_core_v1_AttachProjectMountResponse>;
   
+  BatchUpdateRepoTags: grpc.handleUnaryCall<_verdor_core_v1_BatchUpdateRepoTagsRequest__Output, _verdor_core_v1_BatchUpdateRepoTagsResponse>;
+  
   CreateProject: grpc.handleUnaryCall<_verdor_core_v1_CreateProjectRequest__Output, _verdor_core_v1_CreateProjectResponse>;
   
   DeleteProject: grpc.handleUnaryCall<_verdor_core_v1_DeleteProjectRequest__Output, _verdor_core_v1_DeleteProjectResponse>;
@@ -286,6 +299,7 @@ export interface ProjectServiceDefinition extends grpc.ServiceDefinition {
   AddWorkspaceToSession: MethodDefinition<_verdor_core_v1_AddWorkspaceToSessionRequest, _verdor_core_v1_AddWorkspaceToSessionResponse, _verdor_core_v1_AddWorkspaceToSessionRequest__Output, _verdor_core_v1_AddWorkspaceToSessionResponse__Output>
   ApplyRepoName: MethodDefinition<_verdor_core_v1_ApplyRepoNameRequest, _verdor_core_v1_ApplyRepoNameResponse, _verdor_core_v1_ApplyRepoNameRequest__Output, _verdor_core_v1_ApplyRepoNameResponse__Output>
   AttachProjectMount: MethodDefinition<_verdor_core_v1_AttachProjectMountRequest, _verdor_core_v1_AttachProjectMountResponse, _verdor_core_v1_AttachProjectMountRequest__Output, _verdor_core_v1_AttachProjectMountResponse__Output>
+  BatchUpdateRepoTags: MethodDefinition<_verdor_core_v1_BatchUpdateRepoTagsRequest, _verdor_core_v1_BatchUpdateRepoTagsResponse, _verdor_core_v1_BatchUpdateRepoTagsRequest__Output, _verdor_core_v1_BatchUpdateRepoTagsResponse__Output>
   CreateProject: MethodDefinition<_verdor_core_v1_CreateProjectRequest, _verdor_core_v1_CreateProjectResponse, _verdor_core_v1_CreateProjectRequest__Output, _verdor_core_v1_CreateProjectResponse__Output>
   DeleteProject: MethodDefinition<_verdor_core_v1_DeleteProjectRequest, _verdor_core_v1_DeleteProjectResponse, _verdor_core_v1_DeleteProjectRequest__Output, _verdor_core_v1_DeleteProjectResponse__Output>
   DeleteWorkspacePreset: MethodDefinition<_verdor_core_v1_DeleteWorkspacePresetRequest, _verdor_core_v1_DeleteWorkspacePresetResponse, _verdor_core_v1_DeleteWorkspacePresetRequest__Output, _verdor_core_v1_DeleteWorkspacePresetResponse__Output>

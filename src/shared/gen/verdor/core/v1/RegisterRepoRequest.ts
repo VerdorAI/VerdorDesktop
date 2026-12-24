@@ -7,6 +7,7 @@ export interface RegisterRepoRequest {
   'description'?: (string);
   'tags'?: (string)[];
   'generateDescription'?: (boolean);
+  'tagIds'?: (string)[];
 }
 
 export interface RegisterRepoRequest__Output {
@@ -15,4 +16,5 @@ export interface RegisterRepoRequest__Output {
   'description': (string);
   'tags': (string)[];
   'generateDescription': (boolean);
+  'tagIds': (string)[];
 }
