@@ -10,7 +10,6 @@ import {
   Hash,
   Layers,
   Link2,
-  PanelRightOpen,
   Puzzle,
   Sparkles,
 } from 'lucide-react';
@@ -290,36 +289,69 @@ function renderSourceIcon(source?: PreviewLinkSourceKind, iconHint?: string): Re
   }
 }
 
-function renderBadgeIcon(iconHint?: string): React.ReactNode {
-  const cls = 'size-3 shrink-0';
+function renderBadgeIcon(iconHint?: string, className = 'size-3 shrink-0'): React.ReactNode {
   switch (normalizeIconHint(iconHint)) {
     case 'gitpullrequest':
     case 'pr':
-      return <GitPullRequest className={cls} strokeWidth={1.75} aria-hidden="true" />;
+      return <GitPullRequest className={className} strokeWidth={1.75} aria-hidden="true" />;
     case 'gitmerge':
-      return <GitMerge className={cls} strokeWidth={1.75} aria-hidden="true" />;
+      return <GitMerge className={className} strokeWidth={1.75} aria-hidden="true" />;
     case 'gitcommithorizontal':
     case 'gitcommit':
-      return <GitCommitHorizontal className={cls} strokeWidth={1.75} aria-hidden="true" />;
+      return <GitCommitHorizontal className={className} strokeWidth={1.75} aria-hidden="true" />;
     case 'circledot':
     case 'issue':
-      return <CircleDot className={cls} strokeWidth={1.75} aria-hidden="true" />;
+      return <CircleDot className={className} strokeWidth={1.75} aria-hidden="true" />;
     default:
       return null;
   }
 }
 
-function ToneBadge({ badge }: { readonly badge: LinkCardBadgeData }) {
-  const toneStyle = getLinkCardToneStyle(badge.tone);
-  const badgeIcon = renderBadgeIcon(badge.icon);
+function getToneAccentColor(tone: LinkCardToneKind): string {
+  switch (tone) {
+    case 'primary':
+      return 'var(--verdor-done)';
+    case 'amber':
+      return 'var(--verdor-amber)';
+    case 'destructive':
+      return 'var(--destructive)';
+    case 'muted':
+      return 'var(--muted-foreground)';
+    case 'default':
+    default:
+      return 'var(--verdor-lapis)';
+  }
+}
+
+function ToneBadge({
+  badge,
+  compact = false,
+}: {
+  readonly badge: LinkCardBadgeData;
+  readonly compact?: boolean;
+}) {
+  const accentColor = getToneAccentColor(badge.tone);
+  const badgeIcon = renderBadgeIcon(badge.icon, 'size-3 shrink-0');
   return (
     <span
       data-slot="link-card-badge"
       data-tone={badge.tone}
-      style={{ color: toneStyle.color, backgroundColor: toneStyle.backgroundColor }}
-      className="inline-flex h-[18px] max-w-full items-center gap-1 rounded-sm px-1.5 text-[10.5px] font-medium leading-none select-none"
+      className={cn(
+        'inline-flex max-w-full items-center rounded-sm bg-foreground/[0.055] font-medium leading-none text-foreground/80 select-none',
+        compact ? 'h-[18px] gap-1 px-[5px] text-[10px]' : 'h-5 gap-[5px] px-1.5 text-[11px]',
+      )}
     >
-      {badgeIcon}
+      {badgeIcon ? (
+        <span style={{ color: accentColor }} className="inline-flex shrink-0 items-center">
+          {badgeIcon}
+        </span>
+      ) : (
+        <span
+          aria-hidden="true"
+          style={{ backgroundColor: accentColor }}
+          className={cn('shrink-0 rounded-full', compact ? 'size-[5px]' : 'size-[5.5px]')}
+        />
+      )}
       <span className="truncate">{badge.text}</span>
     </span>
   );
@@ -330,63 +362,64 @@ function InlineFieldsRow({ fields }: { readonly fields: readonly LinkCardFieldDa
   return (
     <div
       data-slot="link-card-fields"
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted-foreground"
+      className="mt-3 flex min-h-3.5 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] leading-none text-muted-foreground"
     >
       {fields.map((field, idx) => (
-        <span key={`${field.label}-${idx}`} className="inline-flex min-w-0 items-center gap-1">
-          {field.label ? <span className="shrink-0 text-muted-foreground/80">{field.label}</span> : null}
-          {field.value ? (
-            <span
-              className={cn(
-                'truncate text-foreground/90',
-                field.mono ? 'font-mono text-[11px] tabular' : '',
-              )}
-            >
-              {field.value}
+        <React.Fragment key={`${field.label}-${idx}`}>
+          {idx > 0 ? (
+            <span aria-hidden="true" className="text-muted-foreground/55">
+              ·
             </span>
           ) : null}
-        </span>
+          <span className="inline-flex min-w-0 items-center gap-1">
+            {field.label ? <span className="shrink-0 text-muted-foreground/80">{field.label}</span> : null}
+            {field.value ? (
+              <span
+                className={cn(
+                  'truncate text-foreground/85',
+                  field.mono ? 'font-mono text-[11px] tabular' : '',
+                )}
+              >
+                {field.value}
+              </span>
+            ) : null}
+          </span>
+        </React.Fragment>
       ))}
     </div>
   );
 }
 
-function ReferenceAuthorBlock({ author }: { readonly author: LinkCardAuthorData }) {
+function ReferenceAuthorInline({ author }: { readonly author: LinkCardAuthorData }) {
   const initials = deriveAuthorInitials(author.name);
   return (
-    <div
-      data-slot="reference-author-block"
-      className="min-w-0 space-y-1 rounded-lg bg-muted/45 px-2.5 py-2"
-    >
-      <div className="text-[10px] font-medium text-muted-foreground">作者</div>
-      <div className="flex min-w-0 items-center gap-2">
-        {author.avatarDataUrl ? (
-          <img
-            src={author.avatarDataUrl}
-            alt={author.name || 'author'}
-            data-slot="reference-author-avatar"
-            referrerPolicy="no-referrer"
-            draggable={false}
-            className="size-5 shrink-0 rounded-full object-cover ring-1 ring-border/70"
-          />
-        ) : (
-          <span
-            data-slot="reference-author-initials"
-            aria-hidden="true"
-            className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/18 text-[9.5px] font-semibold tracking-tight text-primary ring-1 ring-primary/35"
-          >
-            {initials}
-          </span>
-        )}
-        <span className="truncate font-mono text-[11.5px] font-medium text-foreground">
-          {author.name || 'Unknown'}
+    <div data-slot="reference-author-block" className="flex min-w-0 items-center gap-[7px]">
+      {author.avatarDataUrl ? (
+        <img
+          src={author.avatarDataUrl}
+          alt={author.name || 'author'}
+          data-slot="reference-author-avatar"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          className="size-[18px] shrink-0 rounded-full object-cover ring-1 ring-border/70"
+        />
+      ) : (
+        <span
+          data-slot="reference-author-initials"
+          aria-hidden="true"
+          className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-[var(--verdor-lapis)]/16 text-[9px] font-semibold tracking-tight text-[var(--verdor-lapis)]"
+        >
+          {initials}
         </span>
-      </div>
+      )}
+      <span className="truncate font-mono text-[11.5px] font-medium text-foreground/85">
+        {author.name || 'Unknown'}
+      </span>
     </div>
   );
 }
 
-function ReferenceDiffBlock({ diffStats }: { readonly diffStats: LinkCardDiffStatsData }) {
+function ReferenceDiffInline({ diffStats }: { readonly diffStats: LinkCardDiffStatsData }) {
   const total = diffStats.additions + diffStats.deletions;
   const addBlocks =
     total <= 0
@@ -401,37 +434,32 @@ function ReferenceDiffBlock({ diffStats }: { readonly diffStats: LinkCardDiffSta
   return (
     <div
       data-slot="reference-diff-block"
-      className="min-w-0 space-y-1 rounded-lg bg-muted/45 px-2.5 py-2"
+      className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] font-semibold tabular"
     >
-      <div className="text-[10px] font-medium text-muted-foreground">代码变更</div>
-      <div className="flex items-center justify-between gap-1.5">
-        <div className="flex items-center gap-1.5 font-mono text-[11.5px] font-semibold tabular">
-          <span data-slot="diff-additions" style={{ color: 'var(--diff-add-fg)' }}>
-            +{diffStats.additions}
-          </span>
-          <span data-slot="diff-deletions" style={{ color: 'var(--diff-del-fg)' }}>
-            -{diffStats.deletions}
-          </span>
-        </div>
-        {total > 0 ? (
-          <div className="flex shrink-0 items-center gap-0.5" aria-hidden="true">
-            {Array.from({ length: addBlocks }).map((_, i) => (
-              <span
-                key={`add-${i}`}
-                style={{ backgroundColor: 'var(--diff-add-fg)' }}
-                className="size-1.5 rounded-xs"
-              />
-            ))}
-            {Array.from({ length: delBlocks }).map((_, i) => (
-              <span
-                key={`del-${i}`}
-                style={{ backgroundColor: 'var(--diff-del-fg)' }}
-                className="size-1.5 rounded-xs"
-              />
-            ))}
-          </div>
-        ) : null}
-      </div>
+      <span data-slot="diff-additions" style={{ color: 'var(--diff-add-fg)' }}>
+        +{diffStats.additions}
+      </span>
+      <span data-slot="diff-deletions" style={{ color: 'var(--diff-del-fg)' }}>
+        -{diffStats.deletions}
+      </span>
+      {total > 0 ? (
+        <span className="ml-0.5 inline-flex shrink-0 items-center gap-0.5" aria-hidden="true">
+          {Array.from({ length: addBlocks }).map((_, i) => (
+            <span
+              key={`add-${i}`}
+              style={{ backgroundColor: 'var(--diff-add-fg)' }}
+              className="h-2 w-[3px] rounded-xs"
+            />
+          ))}
+          {Array.from({ length: delBlocks }).map((_, i) => (
+            <span
+              key={`del-${i}`}
+              style={{ backgroundColor: 'var(--diff-del-fg)' }}
+              className="h-2 w-[3px] rounded-xs"
+            />
+          ))}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -439,42 +467,67 @@ function ReferenceDiffBlock({ diffStats }: { readonly diffStats: LinkCardDiffSta
 function ReferenceMetaBlocks({
   author,
   diffStats,
+  badges,
   fields,
 }: {
   readonly author?: LinkCardAuthorData;
   readonly diffStats?: LinkCardDiffStatsData;
+  readonly badges: readonly LinkCardBadgeData[];
   readonly fields: readonly LinkCardFieldData[];
 }) {
-  const hasBlocks = Boolean(author || diffStats || fields.length > 0);
-  if (!hasBlocks) return null;
+  const hasStreamRow = Boolean(author || diffStats);
+  const hasBadges = badges.length > 0;
+  const hasFields = fields.length > 0;
+  if (!hasStreamRow && !hasBadges && !hasFields) return null;
 
   return (
-    <div data-slot="reference-meta-blocks" className="grid grid-cols-2 gap-1.5 pt-0.5">
-      {author ? <ReferenceAuthorBlock author={author} /> : null}
-      {diffStats ? <ReferenceDiffBlock diffStats={diffStats} /> : null}
-      {fields.map((field, idx) => (
-        <div
-          key={`${field.label}-${idx}`}
-          data-slot="reference-field-block"
-          className="min-w-0 space-y-0.5 rounded-lg bg-muted/45 px-2.5 py-2"
-        >
-          {field.label ? (
-            <div className="truncate text-[10px] font-medium text-muted-foreground">
-              {field.label}
-            </div>
-          ) : null}
-          {field.value ? (
-            <div
-              className={cn(
-                'truncate text-[11.5px] font-medium text-foreground',
-                field.mono ? 'font-mono tabular' : '',
-              )}
-            >
-              {field.value}
-            </div>
-          ) : null}
+    <div data-slot="reference-meta-blocks" className="mt-3 space-y-2.5">
+      {hasStreamRow ? (
+        <div className="flex items-center justify-between gap-2.5 text-[11.5px]">
+          {author ? <ReferenceAuthorInline author={author} /> : <span />}
+          {diffStats ? <ReferenceDiffInline diffStats={diffStats} /> : null}
         </div>
-      ))}
+      ) : null}
+
+      {hasBadges ? (
+        <div className="flex flex-wrap gap-1.5">
+          {badges.map((badge, idx) => (
+            <ToneBadge key={`${badge.text}-${idx}`} badge={badge} />
+          ))}
+        </div>
+      ) : null}
+
+      {hasFields ? (
+        <div className="flex min-h-3.5 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] leading-none text-muted-foreground">
+          {fields.map((field, idx) => (
+            <React.Fragment key={`${field.label}-${idx}`}>
+              {idx > 0 ? (
+                <span aria-hidden="true" className="text-muted-foreground/55">
+                  ·
+                </span>
+              ) : null}
+              <span
+                data-slot="reference-field-block"
+                className="inline-flex min-w-0 items-center gap-1"
+              >
+                {field.label ? (
+                  <span className="shrink-0 text-muted-foreground/75">{field.label}</span>
+                ) : null}
+                {field.value ? (
+                  <span
+                    className={cn(
+                      'truncate font-medium text-foreground/85',
+                      field.mono ? 'font-mono text-[11px] tabular' : '',
+                    )}
+                  >
+                    {field.value}
+                  </span>
+                ) : null}
+              </span>
+            </React.Fragment>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -597,15 +650,15 @@ function CustomCanvasCard({
 
   return (
     <div data-slot="custom-canvas-shell" className="flex flex-col">
-      {/* 宿主无头顶行（零 border-b 与 bg-muted/45，与 FileHoverCard 保持同构） */}
+      {/* 宿主统一 12px 基准轨顶行（p = 12px >= R_outer 12px，与 FileHoverCard 保持同构） */}
       <div
         data-slot="custom-canvas-header"
-        className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-2"
+        className="flex min-h-[18px] items-center justify-between gap-2.5 px-3 pt-3 pb-2 leading-none"
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-[7px]">
           <span
             aria-hidden="true"
-            className="inline-flex shrink-0 items-center justify-center text-primary"
+            className="-ml-px inline-flex shrink-0 items-center justify-center text-[var(--verdor-lapis)]"
           >
             {card.footerIconDataUrl ? (
               <img
@@ -616,14 +669,14 @@ function CustomCanvasCard({
                 className="size-3.5 shrink-0 rounded-sm object-cover"
               />
             ) : (
-              <Puzzle className="size-3.5 shrink-0" strokeWidth={1.75} />
+              <Puzzle className="size-[15px] shrink-0" strokeWidth={1.75} />
             )}
           </span>
-          <span className="truncate font-mono text-[11.5px] font-medium text-foreground">
+          <span className="truncate text-[12.5px] font-semibold text-foreground">
             {headerTitle}
           </span>
           {card.end ? (
-            <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular">
+            <span className="shrink-0 rounded-sm bg-foreground/[0.055] px-[5px] py-0.5 font-mono text-[10px] text-muted-foreground tabular">
               {card.end}
             </span>
           ) : null}
@@ -635,25 +688,25 @@ function CustomCanvasCard({
               type="button"
               data-slot="custom-canvas-open"
               onClick={handleOpenClick}
-              className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/12"
+              className="-my-[5px] -mr-1.5 inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium leading-none text-muted-foreground tx-fast cursor-pointer group-hover/hc:text-foreground hover:bg-foreground/[0.06] hover:text-foreground"
               title="打开插件视图"
             >
               <span>打开</span>
-              <ArrowUpRight className="size-3" strokeWidth={1.75} />
+              <ArrowUpRight className="-mr-0.5 size-3" strokeWidth={1.75} aria-hidden="true" />
             </button>
           ) : (
-            <span className="shrink-0 text-[10px] text-muted-foreground">插件视图</span>
+            <span className="shrink-0 text-[10.5px] text-muted-foreground">插件视图</span>
           )}
         </div>
       </div>
 
-      {/* 中间受控最大高度空白画布插槽（内嵌柔底圆角面，双轨渲染：SDUI 优先 → 安全 iframe → 摘要回退） */}
+      {/* 中间受控最大高度空白画布插槽（mx-3 + rounded-lg 严格对齐 spec/0015 条款 6） */}
       <div
         data-slot="custom-canvas-body"
         data-canvas-track={activeTrack}
         data-plugin-canvas-slot={pluginId || card.label || 'plugin'}
         style={{ maxHeight: `${maxHeightPx}px` }}
-        className="mx-2 overflow-auto rounded-lg bg-background/80"
+        className="hovercard-well mx-3 overflow-auto rounded-lg"
       >
         {activeTrack === 'sdui' && sduiDoc ? (
           <CanvasSduiErrorBoundary fallback={fallbackNode}>
@@ -684,13 +737,13 @@ function CustomCanvasCard({
         )}
       </div>
 
-      {/* 宿主轻盈底行（零 border-t 与底带） */}
+      {/* 宿主统一 12px 底行（零 border-t 与底带，L1 自然中文「插件视图」） */}
       <div
         data-slot="custom-canvas-footer"
         data-canvas-track={activeTrack}
-        className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-muted-foreground"
+        className="flex min-h-3.5 items-center justify-between gap-2 px-3 pt-2 pb-3 text-[11px] leading-none text-muted-foreground/80"
       >
-        <span className="truncate">{card.footerText || pluginId || card.label}</span>
+        <span className="truncate">{card.footerText || card.label}</span>
         <span className="shrink-0">插件视图</span>
       </div>
     </div>
@@ -699,56 +752,45 @@ function CustomCanvasCard({
 
 function CardFooter({
   card,
-  pluginId,
   inert = false,
   onOpenInRightSide,
 }: {
   readonly card: LinkCardData;
-  readonly pluginId?: string;
   readonly inert?: boolean;
   readonly onOpenInRightSide?: () => void;
 }) {
   const showOpenButton = !inert && Boolean(onOpenInRightSide);
-  if (!card.footerText && !card.footerIconDataUrl && !pluginId && !showOpenButton) {
+  const rawFooter = card.footerText?.trim() ?? '';
+  const rawLabel = card.label?.trim() ?? '';
+  const isDuplicateSite =
+    Boolean(rawFooter) && Boolean(rawLabel) && rawFooter.toLowerCase() === rawLabel.toLowerCase();
+  const displayFooter = isDuplicateSite ? '' : rawFooter;
+
+  if (!displayFooter && !showOpenButton) {
     return null;
   }
+
   return (
     <div
       data-slot="link-card-footer"
-      className="flex items-center justify-between gap-2 px-3 pt-0 pb-2.5 text-[11.5px] text-muted-foreground"
+      className="mt-3 flex min-h-3.5 items-center justify-between gap-2.5 text-[11.5px] leading-none text-muted-foreground/80"
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        {card.footerIconDataUrl ? (
-          <img
-            src={card.footerIconDataUrl}
-            alt=""
-            className="size-3.5 shrink-0 rounded-sm object-cover"
-            referrerPolicy="no-referrer"
-            draggable={false}
-          />
-        ) : null}
-        <span className="truncate">{card.footerText || card.label}</span>
+        {displayFooter ? <span className="truncate">{displayFooter}</span> : null}
       </div>
-      <div className="flex shrink-0 items-center gap-2">
-        {pluginId ? (
-          <span className="font-mono text-[10.5px] text-muted-foreground/70">
-            {pluginId}
-          </span>
-        ) : null}
-        {showOpenButton ? (
-          <button
-            type="button"
-            data-slot="link-card-open-right-side"
-            data-open-browser="true"
-            onClick={onOpenInRightSide}
-            className="inline-flex h-5 items-center gap-1 rounded-sm px-1.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/12"
-            title="在右侧浏览器打开"
-          >
-            <PanelRightOpen className="size-3" strokeWidth={1.75} aria-hidden="true" />
-            <span>右侧打开</span>
-          </button>
-        ) : null}
-      </div>
+      {showOpenButton ? (
+        <button
+          type="button"
+          data-slot="link-card-open-right-side"
+          data-open-browser="true"
+          onClick={onOpenInRightSide}
+          className="-my-[5px] -mr-1.5 inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium leading-none text-muted-foreground tx-fast cursor-pointer group-hover/hc:text-foreground hover:bg-foreground/[0.06] hover:text-foreground"
+          title="在右侧浏览器打开"
+        >
+          <span>右侧打开</span>
+          <ArrowUpRight className="-mr-0.5 size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -758,30 +800,63 @@ function TopMetaBar({
   end,
   source,
   iconHint,
+  faviconDataUrl,
+  leadingStatusDot,
+  leadingStatusText,
   leadingBadge,
 }: {
   readonly label: string;
   readonly end: string;
   readonly source?: PreviewLinkSourceKind;
   readonly iconHint?: string;
+  readonly faviconDataUrl?: string;
+  readonly leadingStatusDot?: string;
+  readonly leadingStatusText?: string;
   readonly leadingBadge?: LinkCardBadgeData;
 }) {
-  if (!label && !end && !leadingBadge) return null;
+  if (!label && !end && !leadingBadge && !leadingStatusText && !faviconDataUrl) return null;
   return (
-    <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
+    <div className="flex min-h-4 items-center justify-between gap-2.5 text-[11.5px] leading-none text-muted-foreground">
       <div className="flex min-w-0 items-center gap-1.5">
-        {leadingBadge ? (
-          <ToneBadge badge={leadingBadge} />
+        {leadingStatusDot && leadingStatusText ? (
+          <>
+            <span
+              aria-hidden="true"
+              style={{ backgroundColor: leadingStatusDot }}
+              className="size-[7px] shrink-0 rounded-full"
+            />
+            <span style={{ color: leadingStatusDot }} className="shrink-0 font-medium">
+              {leadingStatusText}
+            </span>
+            {label ? (
+              <span aria-hidden="true" className="text-muted-foreground/55">
+                ·
+              </span>
+            ) : null}
+          </>
+        ) : iconHint ? (
+          renderSourceIcon(source, iconHint)
+        ) : faviconDataUrl ? (
+          <img
+            src={faviconDataUrl}
+            alt=""
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="size-4 shrink-0 rounded-sm object-cover"
+          />
         ) : (
           renderSourceIcon(source, iconHint)
         )}
         {label ? <span className="truncate font-medium text-muted-foreground">{label}</span> : null}
       </div>
-      {end ? (
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground/80 tabular">
-          {end}
-        </span>
-      ) : null}
+      <div className="flex shrink-0 items-center gap-2">
+        {leadingBadge ? <ToneBadge badge={leadingBadge} compact /> : null}
+        {end ? (
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground/75 tabular">
+            {end}
+          </span>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -826,6 +901,11 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
         : card.template;
 
   const isCustomCanvas = effectiveTemplate === 'custom-canvas';
+  const refLeadBadge = card.badges[0];
+  const refStatusIcon =
+    renderBadgeIcon(refLeadBadge?.icon || resolvedIconHint, 'size-4 shrink-0') ??
+    (refLeadBadge ? <CircleDot className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" /> : null);
+  const refStatusColor = refLeadBadge ? getToneAccentColor(refLeadBadge.tone) : 'var(--verdor-done)';
 
   return (
     <div
@@ -835,10 +915,12 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
       inert={inert || undefined}
       className={cn(
         isCustomCanvas
-          ? 'w-[min(400px,calc(100vw-24px))] max-w-[400px]'
-          : 'w-[min(340px,calc(100vw-24px))] max-w-[340px]',
-        'popover-glass overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[var(--shadow-menu)] select-none',
-        inert && 'pointer-events-none select-none',
+          ? 'w-[min(392px,calc(100vw-24px))] max-w-[392px]'
+          : 'w-[min(344px,calc(100vw-24px))] max-w-[344px]',
+        inert
+          ? 'pointer-events-none bg-[var(--hovercard-well)] select-none'
+          : 'popover-glass',
+        'group/hc overflow-hidden rounded-xl border border-[var(--popover-border,var(--border))] text-popover-foreground select-none',
         className,
       )}
     >
@@ -851,65 +933,73 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
         />
       ) : effectiveTemplate === 'media-banner' && card.mediaDataUrl ? (
         <div>
-          <div className="p-1.5 pb-0">
-            <div className="aspect-video w-full overflow-hidden rounded-lg bg-muted/40">
-              <img
-                src={card.mediaDataUrl}
-                alt={card.title || card.label || ''}
-                className="h-full w-full object-cover"
-                referrerPolicy="no-referrer"
-                draggable={false}
-              />
-            </div>
+          <div className="aspect-video w-full overflow-hidden border-b border-[var(--hovercard-hairline)] bg-[var(--hovercard-well)]">
+            <img
+              src={card.mediaDataUrl}
+              alt={card.title || card.label || ''}
+              className="block h-full w-full object-cover"
+              referrerPolicy="no-referrer"
+              draggable={false}
+            />
           </div>
-          <div className="space-y-1.5 p-3">
-            <TopMetaBar label={card.label} end={card.end} source={source} iconHint={resolvedIconHint} />
+          <div className="p-4">
+            <TopMetaBar
+              label={card.label}
+              end={card.end}
+              source={source}
+              iconHint={resolvedIconHint}
+              faviconDataUrl={card.footerIconDataUrl}
+              leadingBadge={card.badges.length === 1 ? card.badges[0] : undefined}
+            />
             {card.title ? (
-              <div className="line-clamp-2 text-[13.5px] font-medium leading-[1.4] text-foreground">
+              <div className="mt-2.5 line-clamp-2 text-[14px] font-semibold tracking-[-0.015em] leading-[1.38] text-foreground">
                 {card.title}
               </div>
             ) : null}
             {card.subtitle ? (
-              <div className="line-clamp-1 text-[12px] text-muted-foreground">{card.subtitle}</div>
+              <div className="mt-1 line-clamp-1 text-[12px] text-muted-foreground">{card.subtitle}</div>
             ) : null}
             {card.body ? (
-              <p className="line-clamp-3 text-[12.5px] leading-[1.5] text-muted-foreground">
+              <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-[1.56] text-muted-foreground">
                 {card.body}
               </p>
             ) : null}
-            {card.badges.length > 0 ? (
-              <div className="flex flex-wrap gap-1 pt-0.5">
+            {card.badges.length > 1 ? (
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {card.badges.map((badge, idx) => (
                   <ToneBadge key={`${badge.text}-${idx}`} badge={badge} />
                 ))}
               </div>
             ) : null}
             <InlineFieldsRow fields={card.fields} />
+            <CardFooter card={card} inert={inert} onOpenInRightSide={onOpenInRightSide} />
           </div>
-          <CardFooter
-            card={card}
-            pluginId={pluginId}
-            inert={inert}
-            onOpenInRightSide={onOpenInRightSide}
-          />
         </div>
       ) : effectiveTemplate === 'media-row' && card.mediaDataUrl ? (
-        <div>
-          <div className="flex items-start gap-3 p-3">
-            <div className="min-w-0 flex-1 space-y-1">
-              <TopMetaBar label={card.label} end={card.end} source={source} iconHint={resolvedIconHint} />
+        <div className="p-4">
+          <div className="mb-2.5">
+            <TopMetaBar
+              label={card.label}
+              end={card.end}
+              source={source}
+              iconHint={resolvedIconHint}
+              faviconDataUrl={card.footerIconDataUrl}
+            />
+          </div>
+          <div className="flex items-start gap-3">
+            <div className="min-w-0 flex-1">
               {card.title ? (
-                <div className="line-clamp-2 text-[13.5px] font-medium leading-[1.4] text-foreground">
+                <div className="line-clamp-2 text-[13.5px] font-semibold tracking-[-0.015em] leading-[1.38] text-foreground">
                   {card.title}
                 </div>
               ) : null}
               {card.subtitle ? (
-                <div className="line-clamp-1 text-[12px] text-muted-foreground">
+                <div className="mt-1 line-clamp-1 text-[12px] text-muted-foreground">
                   {card.subtitle}
                 </div>
               ) : null}
               {card.body ? (
-                <p className="line-clamp-3 text-[12px] leading-[1.5] text-muted-foreground">
+                <p className="mt-1.5 line-clamp-2 text-[12px] leading-[1.54] text-muted-foreground">
                   {card.body}
                 </p>
               ) : null}
@@ -917,157 +1007,137 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
             <img
               src={card.mediaDataUrl}
               alt={card.title || card.label || ''}
-              className="size-[68px] shrink-0 rounded-lg bg-muted/40 object-cover"
+              className="mt-px size-[72px] shrink-0 rounded-lg bg-[var(--hovercard-well)] object-cover ring-1 ring-inset ring-[var(--hovercard-well-border)]"
               referrerPolicy="no-referrer"
               draggable={false}
             />
           </div>
-          {card.fields.length > 0 ? (
-            <div className="px-3 pb-2.5">
-              <InlineFieldsRow fields={card.fields} />
-            </div>
-          ) : null}
-          <CardFooter
-            card={card}
-            pluginId={pluginId}
-            inert={inert}
-            onOpenInRightSide={onOpenInRightSide}
-          />
+          <InlineFieldsRow fields={card.fields} />
+          <CardFooter card={card} inert={inert} onOpenInRightSide={onOpenInRightSide} />
         </div>
       ) : effectiveTemplate === 'reference' ? (
-        <div>
-          <div className="space-y-2 p-3">
-            <TopMetaBar
-              label={card.label}
-              end={card.end}
-              source={source}
-              iconHint={resolvedIconHint}
-              leadingBadge={card.badges[0]}
-            />
-            {card.title ? (
-              <div className="line-clamp-2 text-[13.5px] font-medium leading-[1.4] text-foreground">
+        <div className="p-4">
+          <TopMetaBar
+            label={card.label}
+            end={card.end}
+            source={source}
+            iconHint={resolvedIconHint}
+            faviconDataUrl={card.footerIconDataUrl}
+          />
+          {card.title ? (
+            <div className="mt-2.5 flex items-start gap-2">
+              {refStatusIcon ? (
+                <span
+                  aria-hidden="true"
+                  style={{ color: refStatusColor }}
+                  className="mt-0.5 inline-flex shrink-0"
+                >
+                  {refStatusIcon}
+                </span>
+              ) : null}
+              <div className="line-clamp-2 text-[14px] font-semibold tracking-[-0.015em] leading-[1.38] text-foreground">
                 {card.title}
               </div>
-            ) : null}
-            {card.subtitle ? (
-              <div className="line-clamp-1 text-[12px] text-muted-foreground">{card.subtitle}</div>
-            ) : null}
-            {card.body ? (
-              <p className="line-clamp-2 text-[12px] leading-[1.5] text-muted-foreground">
-                {card.body}
-              </p>
-            ) : null}
-            {card.badges.length > 1 ? (
-              <div className="flex flex-wrap gap-1">
-                {card.badges.slice(1).map((badge, idx) => (
-                  <ToneBadge key={`${badge.text}-${idx}`} badge={badge} />
-                ))}
-              </div>
-            ) : null}
-            <ReferenceMetaBlocks
-              author={card.author}
-              diffStats={card.diffStats}
-              fields={card.fields}
-            />
-          </div>
-          <CardFooter
-            card={card}
-            pluginId={pluginId}
-            inert={inert}
-            onOpenInRightSide={onOpenInRightSide}
+            </div>
+          ) : null}
+          {card.subtitle ? (
+            <div className="mt-1 line-clamp-1 text-[12px] text-muted-foreground">{card.subtitle}</div>
+          ) : null}
+          {card.body ? (
+            <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-[1.56] text-muted-foreground">
+              {card.body}
+            </p>
+          ) : null}
+          <ReferenceMetaBlocks
+            author={card.author}
+            diffStats={card.diffStats}
+            badges={card.badges}
+            fields={card.fields}
           />
+          <CardFooter card={card} inert={inert} onOpenInRightSide={onOpenInRightSide} />
         </div>
       ) : effectiveTemplate === 'grid' ? (
-        <div>
-          <div className="space-y-2 p-3">
-            <TopMetaBar
-              label={card.label}
-              end={card.end}
-              source={source}
-              iconHint={resolvedIconHint}
-              leadingBadge={card.badges[0]}
-            />
-            {card.title ? (
-              <div className="line-clamp-2 text-[13.5px] font-medium leading-[1.4] text-foreground">
-                {card.title}
-              </div>
-            ) : null}
-            {card.subtitle ? (
-              <div className="line-clamp-1 text-[12px] text-muted-foreground">{card.subtitle}</div>
-            ) : null}
-            {card.fields.length > 0 ? (
-              <div
-                data-slot="link-card-grid"
-                className="grid grid-cols-2 gap-1.5 pt-0.5"
-              >
-                {card.fields.map((field, idx) => (
-                  <div
-                    key={`${field.label}-${idx}`}
-                    className="rounded-lg bg-muted/45 px-2.5 py-1.5"
-                  >
-                    <div className="truncate text-[10.5px] text-muted-foreground">
-                      {field.label}
-                    </div>
-                    <div
-                      className={cn(
-                        'mt-0.5 truncate text-[12.5px] font-medium text-foreground',
-                        field.mono !== false ? 'font-mono tabular' : '',
-                      )}
-                    >
-                      {field.value}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            {card.badges.length > 1 ? (
-              <div className="flex flex-wrap gap-1">
-                {card.badges.slice(1).map((badge, idx) => (
-                  <ToneBadge key={`${badge.text}-${idx}`} badge={badge} />
-                ))}
-              </div>
-            ) : null}
-          </div>
-          <CardFooter
-            card={card}
-            pluginId={pluginId}
-            inert={inert}
-            onOpenInRightSide={onOpenInRightSide}
+        <div className="p-4">
+          <TopMetaBar
+            label={card.label}
+            end={card.end}
+            source={source}
+            iconHint={resolvedIconHint}
+            faviconDataUrl={card.footerIconDataUrl}
+            leadingStatusDot={card.badges[0] ? getToneAccentColor(card.badges[0].tone) : undefined}
+            leadingStatusText={card.badges[0]?.text}
           />
+          {card.title ? (
+            <div className="mt-2.5 line-clamp-2 text-[14px] font-semibold tracking-[-0.015em] leading-[1.38] text-foreground">
+              {card.title}
+            </div>
+          ) : null}
+          {card.subtitle ? (
+            <div className="mt-1 line-clamp-1 text-[12px] text-muted-foreground">{card.subtitle}</div>
+          ) : null}
+          {card.fields.length > 0 ? (
+            <div
+              data-slot="link-card-grid"
+              className="hovercard-well mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-lg p-3"
+            >
+              {card.fields.map((field, idx) => (
+                <div key={`${field.label}-${idx}`} className="min-w-0">
+                  <div className="truncate text-[10.5px] leading-[1.3] text-muted-foreground/80">
+                    {field.label}
+                  </div>
+                  <div
+                    className={cn(
+                      'mt-0.5 truncate text-[12.5px] font-semibold tracking-[-0.01em] text-foreground',
+                      field.mono !== false ? 'font-mono tabular' : '',
+                    )}
+                  >
+                    {field.value}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {card.badges.length > 1 ? (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {card.badges.slice(1).map((badge, idx) => (
+                <ToneBadge key={`${badge.text}-${idx}`} badge={badge} />
+              ))}
+            </div>
+          ) : null}
+          <CardFooter card={card} inert={inert} onOpenInRightSide={onOpenInRightSide} />
         </div>
       ) : (
         /* 默认回退分支：`summary` 摘要模板 */
-        <div>
-          <div className="space-y-1.5 p-3">
-            <TopMetaBar label={card.label} end={card.end} source={source} iconHint={resolvedIconHint} />
-            {card.title ? (
-              <div className="line-clamp-2 text-[13.5px] font-medium leading-[1.4] text-foreground">
-                {card.title}
-              </div>
-            ) : null}
-            {card.subtitle ? (
-              <div className="line-clamp-1 text-[12px] text-muted-foreground">{card.subtitle}</div>
-            ) : null}
-            {card.body ? (
-              <p className="line-clamp-3 text-[12.5px] leading-[1.55] text-muted-foreground">
-                {card.body}
-              </p>
-            ) : null}
-            {card.badges.length > 0 ? (
-              <div className="flex flex-wrap gap-1 pt-0.5">
-                {card.badges.map((badge, idx) => (
-                  <ToneBadge key={`${badge.text}-${idx}`} badge={badge} />
-                ))}
-              </div>
-            ) : null}
-            <InlineFieldsRow fields={card.fields} />
-          </div>
-          <CardFooter
-            card={card}
-            pluginId={pluginId}
-            inert={inert}
-            onOpenInRightSide={onOpenInRightSide}
+        <div className="p-4">
+          <TopMetaBar
+            label={card.label}
+            end={card.end}
+            source={source}
+            iconHint={resolvedIconHint}
+            faviconDataUrl={card.footerIconDataUrl}
           />
+          {card.title ? (
+            <div className="mt-2.5 line-clamp-2 text-[14px] font-semibold tracking-[-0.015em] leading-[1.38] text-foreground">
+              {card.title}
+            </div>
+          ) : null}
+          {card.subtitle ? (
+            <div className="mt-1 line-clamp-1 text-[12px] text-muted-foreground">{card.subtitle}</div>
+          ) : null}
+          {card.body ? (
+            <p className="mt-1.5 line-clamp-3 text-[12.5px] leading-[1.56] text-muted-foreground">
+              {card.body}
+            </p>
+          ) : null}
+          {card.badges.length > 0 ? (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {card.badges.map((badge, idx) => (
+                <ToneBadge key={`${badge.text}-${idx}`} badge={badge} />
+              ))}
+            </div>
+          ) : null}
+          <InlineFieldsRow fields={card.fields} />
+          <CardFooter card={card} inert={inert} onOpenInRightSide={onOpenInRightSide} />
         </div>
       )}
     </div>

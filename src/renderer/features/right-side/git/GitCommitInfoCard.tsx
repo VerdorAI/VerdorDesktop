@@ -83,19 +83,19 @@ function formatCommitTimestamp(
   });
 }
 
-function getRefBadgeClass(ref: GitRefDecoration__Output): string {
+function getRefDotColor(ref: GitRefDecoration__Output): string {
   const kind = (ref.kind || '').toLowerCase();
   const full = ref.fullRef || '';
   if (kind === 'head' || ref.name === 'HEAD' || full === 'HEAD' || ref.isCurrent) {
-    return 'border-primary/40 bg-primary/14 text-primary';
+    return 'var(--verdor-lapis)';
   }
   if (kind === 'tag' || full.startsWith('refs/tags/')) {
-    return 'border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]';
+    return 'var(--verdor-amber)';
   }
   if (kind === 'remote' || full.startsWith('refs/remotes/')) {
-    return 'border-border bg-muted/60 text-muted-foreground';
+    return 'var(--muted-foreground)';
   }
-  return 'border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/12 text-[var(--verdor-lapis)]';
+  return 'var(--primary)';
 }
 
 async function copyTextSafe(text: string): Promise<boolean> {
@@ -236,27 +236,31 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
         }
       }}
       className={cn(
-        'flex flex-col overflow-hidden text-popover-foreground select-none',
+        'group/hc flex flex-col overflow-hidden text-popover-foreground select-none',
         embedded
           ? 'max-h-[min(380px,64vh)] w-[min(368px,86vw)]'
-          : 'popover-glass z-[var(--z-popover)] max-h-[min(380px,58%)] rounded-xl border border-border shadow-[var(--shadow-popover)]',
+          : 'popover-glass z-[var(--z-popover)] max-h-[min(380px,58%)] rounded-xl border border-[var(--popover-border,var(--border))]',
         className,
       )}
     >
-      {/* 无头尾模式：统一留白自然区隔，零 border-b/border-t 分隔线与独立底色头尾带 */}
-      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3.5 text-xs">
-        <div className="flex items-center justify-between gap-2">
+      {/* 无头尾四边 16px 光学对称模式（零 border-b/border-t 分隔线与灰盒套娃） */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 text-xs">
+        <div className="flex min-h-4 items-center justify-between gap-2 leading-none">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-primary select-text">
-              <GitCommitHorizontal className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 font-mono text-[12px] font-semibold text-foreground select-text">
+              <GitCommitHorizontal
+                className="size-3.5 shrink-0 text-[var(--verdor-lapis)]"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
               {shortHash}
             </span>
             {isMergeCommit ? (
               <span
                 data-slot="git-commit-merge-badge"
-                className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/10 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--verdor-lapis)]"
+                className="inline-flex h-[18px] shrink-0 items-center gap-1 rounded-sm bg-[var(--verdor-lapis)]/12 px-1.5 text-[10px] font-medium leading-none text-[var(--verdor-lapis)]"
               >
-                <GitMerge className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <GitMerge className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span>{t('git.commitInfo.mergeBadge')}</span>
               </span>
             ) : null}
@@ -267,18 +271,18 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
             aria-label={t('git.commitInfo.closeAria')}
             title={t('git.commitInfo.closeAria')}
             onClick={onClose}
-            className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+            className="-my-1 -mr-[7px] inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-foreground/[0.06] hover:text-foreground"
           >
             <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
 
-        <div className="space-y-1.5">
-          <h3 className="break-words text-[13px] font-semibold leading-snug text-foreground select-text">
+        <div className="mt-2.5 space-y-1.5">
+          <h3 className="break-words text-[13.5px] font-semibold tracking-[-0.015em] leading-[1.38] text-foreground select-text">
             {commit?.subject || (detailLoading ? t('git.commitInfo.loadingSubject') : t('git.history.noSubject'))}
           </h3>
           {detail?.body ? (
-            <p className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-muted-foreground select-text">
+            <p className="whitespace-pre-wrap break-words text-[12px] leading-[1.56] text-muted-foreground select-text">
               {detail.body}
             </p>
           ) : detailLoading && !detail ? (
@@ -293,7 +297,7 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
               <button
                 type="button"
                 onClick={() => setDetailRetrySeq((n) => n + 1)}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-muted/60 px-1.5 py-0.5 text-[10.5px] text-foreground tx-fast hover:bg-accent"
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-foreground/[0.06] px-1.5 py-0.5 text-[10.5px] text-foreground tx-fast hover:bg-foreground/[0.11]"
               >
                 <RefreshCw className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
                 <span>{t('common:actions.retry')}</span>
@@ -302,13 +306,13 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
           ) : null}
         </div>
 
-        {/* 作者 / 提交者（柔底容器自然分组，无横线） */}
+        {/* 作者 / 提交者（无框流式排版，零灰盒包裹） */}
         {commit?.authorName || commit?.authorEmail || (showCommitter && detail) ? (
-          <div className="space-y-1 rounded-lg bg-muted/45 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+          <div className="mt-3 space-y-1 text-[11.5px] leading-[1.4] text-muted-foreground">
             {commit?.authorName || commit?.authorEmail ? (
               <div className="break-words select-text">
                 {t('git.commitInfo.authorLabel')}
-                <span className="font-medium text-foreground/90">
+                <span className="font-medium text-foreground/85">
                   {commit.authorName || t('git.commitInfo.unknownPerson')}
                 </span>
                 {commit.authorEmail ? ` <${commit.authorEmail}>` : ''}
@@ -318,7 +322,7 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
             {showCommitter && detail ? (
               <div className="break-words select-text">
                 {t('git.commitInfo.committerLabel')}
-                <span className="font-medium text-foreground/85">
+                <span className="font-medium text-foreground/80">
                   {detail.committerName || t('git.commitInfo.unknownPerson')}
                 </span>
                 {detail.committerEmail ? ` <${detail.committerEmail}>` : ''}
@@ -329,8 +333,8 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
         ) : null}
 
         {/* 完整哈希 */}
-        <div className="flex items-center gap-1.5">
-          <div className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-muted/45 px-2 py-1 font-mono text-[10.5px] text-foreground/85">
+        <div className="mt-2.5 flex items-center gap-1.5">
+          <div className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.045] px-2 py-1 font-mono text-[10.5px] text-foreground/80">
             <span className="break-all select-text">{effectiveHash}</span>
             <button
               type="button"
@@ -338,10 +342,10 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
               aria-label={t('git.history.copyFullHash')}
               title={t('git.history.copyFullHash')}
               onClick={handleCopyFullHash}
-              className="ml-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+              className="ml-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-foreground/[0.08] hover:text-foreground"
             >
               {copiedHash ? (
-                <Check className="size-3 text-primary" strokeWidth={2} aria-hidden="true" />
+                <Check className="size-3 text-[var(--verdor-done)]" strokeWidth={2} aria-hidden="true" />
               ) : (
                 <Copy className="size-3" strokeWidth={1.75} aria-hidden="true" />
               )}
@@ -349,26 +353,34 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
           </div>
         </div>
 
-        {/* 全部引用 */}
+        {/* 全部引用（Linear 方形微点风格，spec/0015 sm 4px） */}
         {(commit?.refs ?? []).length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
             {(commit?.refs ?? []).map((ref) => {
               const isTag =
                 (ref.kind || '').toLowerCase() === 'tag' ||
                 (ref.fullRef || '').startsWith('refs/tags/');
+              const dotColor = getRefDotColor(ref);
               return (
                 <span
                   key={ref.fullRef || ref.name}
                   title={ref.fullRef || ref.name}
-                  className={cn(
-                    'inline-flex max-w-full items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10.5px] font-medium leading-tight',
-                    getRefBadgeClass(ref),
-                  )}
+                  className="inline-flex h-5 max-w-full items-center gap-[5px] rounded-sm bg-foreground/[0.055] px-1.5 font-mono text-[10.5px] font-medium leading-none text-foreground/80"
                 >
                   {isTag ? (
-                    <Tag className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <Tag
+                      className="size-2.5 shrink-0"
+                      style={{ color: dotColor }}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
                   ) : (
-                    <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <GitBranch
+                      className="size-2.5 shrink-0"
+                      style={{ color: dotColor }}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
                   )}
                   <span className="truncate">{ref.name || ref.fullRef}</span>
                 </span>
@@ -377,10 +389,10 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
           </div>
         ) : null}
 
-        {/* 父提交跳转胶囊 */}
+        {/* 父提交跳转标签 */}
         {(commit?.parentHashes ?? []).length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-[10.5px] text-muted-foreground">{t('git.commitInfo.parentsLabel')}</span>
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] leading-none">
+            <span className="text-[10.5px] text-muted-foreground/80">{t('git.commitInfo.parentsLabel')}</span>
             {(commit?.parentHashes ?? []).map((parentHash) => (
               <button
                 key={parentHash}
@@ -388,7 +400,7 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
                 data-slot="git-commit-parent-pill"
                 title={t('git.commitInfo.jumpToParentTitle', { hash: parentHash })}
                 onClick={() => onSelectParentCommit(parentHash)}
-                className="cursor-pointer rounded-sm bg-muted/55 px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-foreground/85 tx-fast hover:bg-primary/12 hover:text-primary"
+                className="cursor-pointer rounded-sm bg-foreground/[0.055] px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-foreground/80 tx-fast hover:bg-[var(--verdor-lapis)]/12 hover:text-[var(--verdor-lapis)]"
               >
                 {parentHash.slice(0, 7)}
               </button>
@@ -396,28 +408,28 @@ export const GitCommitInfoCard: React.FC<GitCommitInfoCardProps> = ({
           </div>
         ) : null}
 
-        {/* 快捷动作（无底部分隔线与独立底色带） */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+        {/* 快捷动作（光学贴边幽灵操作行，零底部分隔线与厚底带） */}
+        <div className="mt-3 flex min-h-4 flex-wrap items-center gap-1.5 leading-none">
           <button
             type="button"
             onClick={handleCopyFullHash}
-            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md bg-muted/55 px-2 text-[11px] text-foreground tx-fast hover:bg-accent"
+            className="-my-[5px] -ml-1.5 inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium leading-none text-muted-foreground tx-fast hover:bg-foreground/[0.06] hover:text-foreground"
           >
-            <Copy className="size-3 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            <Copy className="size-3" strokeWidth={1.75} aria-hidden="true" />
             <span>{t('git.history.copyFullHash')}</span>
           </button>
           <button
             type="button"
             onClick={handleCopyMessage}
-            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md bg-muted/55 px-2 text-[11px] text-foreground tx-fast hover:bg-accent"
+            className="-my-[5px] inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium leading-none text-muted-foreground tx-fast hover:bg-foreground/[0.06] hover:text-foreground"
           >
-            <Copy className="size-3 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            <Copy className="size-3" strokeWidth={1.75} aria-hidden="true" />
             <span>{t('git.history.copyMessage')}</span>
           </button>
           <button
             type="button"
             onClick={() => onQuoteToComposer(quotableCommit)}
-            className="ml-auto inline-flex h-6 cursor-pointer items-center gap-1 rounded-md bg-primary/12 px-2 text-[11px] font-medium text-primary tx-fast hover:bg-primary/18"
+            className="-my-[5px] -mr-1.5 ml-auto inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium leading-none text-muted-foreground tx-fast group-hover/hc:text-foreground hover:bg-foreground/[0.06] hover:text-foreground"
           >
             <MessageSquarePlus className="size-3" strokeWidth={1.75} aria-hidden="true" />
             <span>{t('git.history.quoteToChat')}</span>

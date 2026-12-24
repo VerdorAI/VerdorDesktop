@@ -75,7 +75,7 @@ function locateTurn(turnId: string) {
 }
 
 function VisibleRecap({ sessionId, preview }: { sessionId: string; preview: boolean }) {
-  const { t } = useAppTranslation('nav');
+  const { t, locale } = useAppTranslation('nav');
   const [model, setModel] = React.useState<ReturnType<Resource['getState']> & Pick<Resource, 'clear'>>();
   const [missingTurn, setMissingTurn] = React.useState('');
   const active = useSessionStore((s) => s.activeSessionId === sessionId);
@@ -92,14 +92,82 @@ function VisibleRecap({ sessionId, preview }: { sessionId: string; preview: bool
     turnIndex >= 0
       ? t('sidebar.recap.turnNumber', { index: turnIndex + 1 })
       : t('sidebar.recap.sourceTurn');
+
+  if (preview) {
+    const doneItems = recap.done;
+    const generated = new Date(Number(recap.generatedUnixMs));
+    const scopeLabel = recap.partial
+      ? t('sidebar.recap.recentTurns')
+      : t('sidebar.recap.throughSourceTurn');
+    return (
+      <div
+        data-slot="session-recap"
+        className="hovercard-well mt-3 rounded-lg px-3 py-2.5 text-[11.5px]"
+      >
+        <div className="mb-1.5 flex items-center justify-between gap-2 text-[10.5px] font-medium leading-none text-muted-foreground/80">
+          <span>{t('sidebar.recap.titlePreview')}</span>
+          <span
+            className="truncate font-normal"
+            title={generated.getTime() > 0 ? generated.toLocaleString(locale) : undefined}
+          >
+            {scopeLabel}
+          </span>
+        </div>
+        <div className="max-h-[26vh] space-y-2 overflow-y-auto overscroll-contain pr-0.5">
+          <ul className="select-text space-y-1 break-words text-[11.5px] leading-[1.48] text-foreground/80">
+            {doneItems.map((item, index) => (
+              <li key={index} className="relative pl-[11px]">
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-[7px] size-1 rounded-full bg-muted-foreground/65"
+                />
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] leading-none">
+            {active && turnId ? (
+              <button
+                type="button"
+                className="cursor-pointer text-primary tx-fast hover:underline"
+                onClick={() => setMissingTurn(locateTurn(turnId) ? '' : turnId)}
+              >
+                {t('sidebar.recap.viewSource', { source })}
+              </button>
+            ) : (
+              <span />
+            )}
+            <button
+              type="button"
+              className="cursor-pointer text-muted-foreground/80 tx-fast hover:text-destructive"
+              disabled={model.clearing}
+              onClick={() => void model.clear()}
+            >
+              {model.clearing ? t('sidebar.recap.clearing') : t('sidebar.recap.clearRecap')}
+            </button>
+          </div>
+          {turnId && missingTurn === turnId && (
+            <p role="status" className="text-[11px] text-muted-foreground">
+              {t('sidebar.recap.scrollUpForEarlier')}
+            </p>
+          )}
+          {model.failed && (
+            <p role="alert" className="text-[11px] text-destructive">
+              {t('sidebar.recap.clearFailed')}
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <details
       data-slot="session-recap"
-      open={preview || undefined}
-      className={cn(preview && 'mt-3.5', 'px-1 text-xs leading-relaxed')}
+      className={cn('px-1 text-xs leading-relaxed')}
     >
       <summary className="cursor-pointer font-medium">
-        {preview ? t('sidebar.recap.titlePreview') : t('sidebar.recap.titleCurrent')}
+        {t('sidebar.recap.titleCurrent')}
       </summary>
       <div className="mt-1 max-h-[30vh] space-y-2 overflow-y-auto overscroll-contain pr-1">
         <RecapContent recap={recap} />

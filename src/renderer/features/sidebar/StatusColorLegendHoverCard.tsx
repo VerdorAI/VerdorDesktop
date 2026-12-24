@@ -220,43 +220,45 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
                 'data-slot': 'status-color-legend-hover-card',
                 'data-scope': scope,
               }}
-              className="popover-glass w-[268px] rounded-xl border border-border p-3 text-popover-foreground outline-none select-none"
+              className="popover-glass w-[268px] rounded-xl border border-[var(--popover-border,var(--border))] p-3.5 text-popover-foreground outline-none select-none"
             >
-            <div className="mb-2.5 flex items-center justify-between">
-              <span className="text-[12px] font-semibold text-foreground">
+            <div className="mb-[11px] flex items-center justify-between leading-none">
+              <span className="text-[11.5px] font-semibold text-foreground">
                 {scope === 'unread'
                   ? t('sidebar.statusLegend.titleUnread')
                   : scope === 'running'
                     ? t('sidebar.statusLegend.titleRunning')
                     : t('sidebar.statusLegend.titleAttention')}
               </span>
-              <span className="text-[10.5px] text-muted-foreground">
+              <span className="text-[10.5px] text-muted-foreground/75">
                 {t('sidebar.statusLegend.sortedByPriority')}
               </span>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {rows.map((row) => (
                 <div key={row.key} className="flex items-start gap-2.5">
                   <span
                     aria-hidden="true"
-                    className={cn('mt-0.5 h-4 w-[3px] shrink-0 rounded-full', row.barClassName)}
+                    className={cn('mt-0.5 h-3.5 w-[3px] shrink-0 rounded-xs', row.barClassName)}
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12px] font-medium leading-tight text-foreground">
+                    <div className="flex min-h-[18px] items-center justify-between gap-2">
+                      <span className="text-[12px] font-medium leading-[1.3] text-foreground">
                         {row.label}
                       </span>
                       <span
                         className={cn(
                           'font-mono text-[11px] leading-none tabular',
-                          row.count > 0 ? 'font-medium text-foreground' : 'text-muted-foreground/60',
+                          row.count > 0
+                            ? 'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-sm bg-foreground/[0.065] px-[5px] font-semibold text-foreground'
+                            : 'text-muted-foreground/65',
                         )}
                       >
                         {row.count}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                    <p className="mt-0.5 text-[11px] leading-[1.4] text-muted-foreground">
                       {row.description}
                     </p>
                   </div>

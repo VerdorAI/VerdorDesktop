@@ -194,7 +194,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
       />
 
       {/* 第 1 行：左上 Agent 品牌标 + 对话标题（编辑态展开整行输入） | 右上 归档中 Loading 或 置顶 Pin + 静默相对时间 */}
-      <div className="flex h-[19px] w-full items-center justify-between gap-1.5">
+      <div className="flex h-[18px] w-full items-center justify-between gap-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <span
             data-slot="session-agent-badge"
@@ -224,7 +224,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               }
               onCancel={onCancelInlineRename}
               className="flex-1"
-              inputClassName="-my-[1.5px] h-[22px] rounded-sm px-1.5 py-0 text-[13px] font-medium leading-[19px]"
+              inputClassName="-my-[2px] h-[22px] rounded-sm px-1.5 py-0 text-[13px] font-medium leading-[18px]"
             />
           ) : (
             <BlurSwapText
@@ -232,7 +232,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               crossfade
               dataSlot="sidebar-session-title"
               className={cn(
-                'min-w-0 flex-1 truncate text-[13px] leading-[19px]',
+                'min-w-0 flex-1 truncate text-[13px] leading-[18px]',
                 isEmphasized ? 'font-medium text-foreground' : 'font-normal text-sidebar-foreground',
               )}
             />
@@ -276,12 +276,12 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
       </div>
 
       {/* 第 2 行：左下项目胶囊或无底色自由对话（+ 子任务）| 右下纯净自选图标 Tag */}
-      <div className="flex h-[18px] w-full items-center justify-between gap-2">
+      <div className="flex h-[17px] w-full items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {mountBadgeLabel ? (
             <span
               data-slot="session-mount-badge"
-              className="inline-flex h-[18px] min-w-0 max-w-[138px] items-center gap-1 truncate rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] text-sidebar-foreground"
+              className="inline-flex h-[17px] min-w-0 max-w-[138px] items-center gap-1 truncate rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] leading-none text-sidebar-foreground"
             >
               <FolderGit2 className="size-[11px] shrink-0 text-primary/90" strokeWidth={1.75} />
               <span className="truncate">{mountBadgeLabel}</span>
@@ -289,7 +289,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           ) : (
             <span
               data-slot="session-free-badge"
-              className="inline-flex h-[18px] min-w-0 items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground/75"
+              className="inline-flex h-[17px] min-w-0 items-center gap-1 whitespace-nowrap text-[11px] leading-none text-muted-foreground/75"
             >
               <MessageSquare className="size-[11px] shrink-0 opacity-75" strokeWidth={1.75} />
               <span className="truncate">{t('sidebar.sessionRow.freeChat')}</span>
@@ -425,7 +425,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           data-editing="true"
           data-pinned={isPinned ? 'true' : 'false'}
           data-active-subsessions={activeSubSessionCount}
-          className="relative flex h-[54px] w-full flex-col justify-between rounded-lg border border-primary/45 bg-card py-2 pl-2.5 pr-2 text-left text-foreground shadow-xs tx-fast"
+          className="relative flex h-[54px] w-full flex-col justify-between rounded-lg border border-primary/45 bg-card p-2 text-left text-foreground shadow-xs tx-fast"
         >
           {cardContent}
         </div>
@@ -456,7 +456,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           data-pinned={isPinned ? 'true' : 'false'}
           data-active-subsessions={activeSubSessionCount}
           className={cn(
-            'relative flex h-[54px] w-full flex-col justify-between rounded-lg border py-2 pl-2.5 pr-2 text-left tx-fast',
+            'relative flex h-[54px] w-full flex-col justify-between rounded-lg border p-2 text-left tx-fast',
             isArchiving
               ? 'cursor-wait border-border/60 bg-muted/35 text-muted-foreground opacity-70'
               : isActive
@@ -477,14 +477,14 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
         <div
           data-slot="session-hover-actions"
           onDoubleClick={(event) => event.stopPropagation()}
-          className="session-row-actions absolute right-2 top-[7px] flex items-center gap-0.5"
+          className="session-row-actions absolute right-2 top-2 flex items-center gap-0.5"
         >
           {indicator === 'unread' ? (
             <button
               type="button"
               data-slot="session-quick-read"
               onClick={(event) => onQuickMarkRead(event, session)}
-              className="flex size-5 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-primary"
+              className="flex size-5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-primary"
               title={t('sidebar.sessionRow.markRead')}
               aria-label={t('sidebar.sessionRow.markRead')}
             >
@@ -495,7 +495,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             type="button"
             onClick={(event) => onQuickPinToggle(event, session.sessionId)}
             className={cn(
-              'flex size-5 items-center justify-center rounded tx-fast cursor-pointer',
+              'flex size-5 items-center justify-center rounded-sm tx-fast cursor-pointer',
               isPinned
                 ? 'bg-background/85 text-primary hover:bg-background'
                 : 'text-muted-foreground hover:bg-background/85 hover:text-foreground',
@@ -509,7 +509,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           <button
             type="button"
             onClick={(event) => onOpenContextMenuFromButton(event, session)}
-            className="flex size-5 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-foreground"
+            className="flex size-5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-foreground"
             title={t('sidebar.sessionRow.moreActions')}
             aria-label={t('sidebar.sessionRow.moreActions')}
           >

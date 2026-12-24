@@ -11,7 +11,7 @@
 
 import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
-import { Cpu, FolderGit2, GitBranch, MessageSquare, Pencil } from 'lucide-react';
+import { Cpu, FolderGit2, GitBranch, MessageSquare, Pencil, Sparkles } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import {
@@ -34,7 +34,7 @@ import {
   DETAIL_OPEN_DELAY_MS,
   type SessionHoverTarget,
 } from './sessionHoverIntent';
-import { resolveTagColorOption, resolveTagIcon } from './tagRegistry';
+import { resolveTagColorOption } from './tagRegistry';
 
 // ==============================
 // 导出组件 Props 接口
@@ -326,13 +326,13 @@ export const SessionDetailHoverCard: React.FC<
                 'data-slot': 'session-detail-hover-card',
                 'data-session-id': session?.sessionId,
               }}
-              className="popover-glass w-[312px] max-w-[320px] rounded-xl border border-border p-3.5 text-popover-foreground outline-none select-none"
+              className="popover-glass group/hc w-[316px] max-w-[320px] rounded-xl border border-[var(--popover-border,var(--border))] p-4 text-popover-foreground outline-none select-none"
             >
-            {/* 头部：完整对话标题 */}
-            <div className="space-y-1.5">
+            {/* 头部：完整对话标题与无框状态行（四边 16px 光学等距） */}
+            <div>
               <div
                 data-slot="session-detail-title"
-                className="line-clamp-3 break-words text-[13.5px] font-semibold leading-snug text-foreground"
+                className="line-clamp-2 break-words text-[14px] font-semibold tracking-[-0.015em] leading-[1.38] text-foreground"
               >
                 <BlurSwapText
                   key={session?.sessionId || 'detail-session'}
@@ -342,60 +342,62 @@ export const SessionDetailHoverCard: React.FC<
                 />
               </div>
 
-              {/* 语义状态微徽章 + 相对时间 */}
-              <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                <StatusMicroBadge tone={statusMeta.tone} className="gap-1.5">
+              {/* 无框语义状态点 + 相对时间 */}
+              <div className="mt-2 flex items-center justify-between gap-2.5 text-[11.5px] leading-none">
+                <StatusMicroBadge
+                  tone={statusMeta.tone}
+                  appearance="ghost"
+                  className="h-auto gap-1.5 px-0 text-[11.5px] font-medium leading-none"
+                >
                   <span
                     aria-hidden="true"
-                    className={cn('size-[6px] shrink-0 rounded-full', statusMeta.dotClassName)}
+                    className={cn('size-[7px] shrink-0 rounded-full', statusMeta.dotClassName)}
                   />
                   <span>{statusMeta.label}</span>
                 </StatusMicroBadge>
-                <span className="shrink-0 text-[11px] text-muted-foreground tabular">
+                <span className="shrink-0 text-[11px] text-muted-foreground/80 tabular">
                   {relativeTime}
                 </span>
               </div>
 
-              {taskMeta && <p className="line-clamp-3 break-words text-[11.5px] text-muted-foreground">{taskMeta}</p>}
+              {taskMeta && (
+                <p className="mt-1.5 line-clamp-3 break-words text-[11.5px] leading-snug text-muted-foreground">
+                  {taskMeta}
+                </p>
+              )}
               {forkedFromTitle ? (
                 <div
                   data-slot="session-detail-forked-from"
-                  className="truncate text-[11px] text-muted-foreground"
+                  className="mt-[7px] flex items-center gap-1.5 text-[11px] leading-[1.3] text-muted-foreground/80"
                   title={t('sidebar.detailCard.forkedFrom', { title: forkedFromTitle })}
                 >
-                  {t('sidebar.detailCard.forkedFromPrefix')}{' '}
-                  <span className="text-foreground/85">{forkedFromTitle}</span>
+                  <GitBranch className="size-[11px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">
+                    {t('sidebar.detailCard.forkedFromPrefix')}{' '}
+                    <span className="text-foreground/80">{forkedFromTitle}</span>
+                  </span>
                 </div>
               ) : null}
             </div>
 
             {activity ? (
-              <div className="mt-3.5 space-y-2 text-xs text-muted-foreground">
+              <div className="mt-3 space-y-2 text-xs text-muted-foreground">
                 {activity.detail && <p className="line-clamp-6 break-words">{activity.detail}</p>}
                 {activity.footer && <p className="break-all font-mono text-[11px]">{activity.footer}</p>}
               </div>
             ) : session && modelMeta && <>
-            {/* 关联项目完整列表（留白自然区隔，零 border-t 横线） */}
-            <div className="mt-3.5 space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-                <span>{t('sidebar.detailCard.linkedProjects')}</span>
-                {mounts.length > 0 ? (
-                  <span className="font-mono text-[10.5px] tabular">
-                    {t('sidebar.detailCard.countUnit', { count: mounts.length })}
-                  </span>
-                ) : null}
-              </div>
-
+            {/* 关联项目：无框悬停高亮行（零灰盒套娃与嵌套分支白框） */}
+            <div className="mt-3">
               {mounts.length === 0 ? (
                 <div
                   data-slot="session-detail-free-chat"
-                  className="flex items-center gap-1.5 rounded-lg bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground"
+                  className="flex items-center gap-1.5 py-0.5 text-[11.5px] text-muted-foreground/75"
                 >
-                  <MessageSquare className="size-3.5 shrink-0 opacity-75" strokeWidth={1.75} />
+                  <MessageSquare className="size-3 shrink-0 opacity-80" strokeWidth={1.75} aria-hidden="true" />
                   <span>{t('sidebar.detailCard.freeChatNoProjects')}</span>
                 </div>
               ) : (
-                <ul data-slot="session-detail-projects" className="max-h-32 space-y-1 overflow-y-auto pr-0.5">
+                <ul data-slot="session-detail-projects" className="max-h-32 space-y-[3px] overflow-y-auto">
                   {mounts.map((mount) => {
                     const realPath = mount.activeTargetPath || mount.originRootPath;
                     const label = mount.mountAlias?.trim() || extractProjectName(realPath);
@@ -403,18 +405,19 @@ export const SessionDetailHoverCard: React.FC<
                       <li
                         key={mount.mountId || mount.repoId || realPath}
                         title={realPath || label}
-                        className="flex items-center justify-between gap-2 rounded-lg bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-foreground"
+                        className="-mx-1.5 flex items-center justify-between gap-2.5 rounded-md px-1.5 py-1 text-[12px] tx-fast hover:bg-foreground/[0.05]"
                       >
-                        <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="flex min-w-0 items-center gap-[7px] font-medium text-foreground/85">
                           <FolderGit2
-                            className="size-3.5 shrink-0 text-muted-foreground"
+                            className="size-[13px] shrink-0 text-muted-foreground"
                             strokeWidth={1.75}
+                            aria-hidden="true"
                           />
-                          <span className="truncate font-medium">{label}</span>
+                          <span className="truncate">{label}</span>
                         </span>
                         {mount.activeWorktreeBranch ? (
-                          <span className="inline-flex max-w-[110px] shrink-0 items-center gap-0.5 truncate rounded-sm bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                            <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} />
+                          <span className="inline-flex max-w-[126px] shrink-0 items-center gap-1 truncate font-mono text-[10.5px] text-muted-foreground/75">
+                            <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                             <span className="truncate">{mount.activeWorktreeBranch}</span>
                           </span>
                         ) : null}
@@ -425,78 +428,64 @@ export const SessionDetailHoverCard: React.FC<
               )}
             </div>
 
-            {/* 全部标签完整列表（含独立 AI 标注来源呈现，留白自然区隔） */}
-            <div className="mt-3.5 space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-                <span>{t('sidebar.detailCard.tags')}</span>
-                {tags.length > 0 ? (
-                  <span className="font-mono text-[10.5px] tabular">
-                    {t('sidebar.detailCard.countUnit', { count: tags.length })}
-                  </span>
-                ) : null}
-              </div>
-
-              {tags.length === 0 ? (
-                <div className="text-[11.5px] text-muted-foreground/75">
-                  {t('sidebar.detailCard.noTags')}
-                </div>
-              ) : (
-                <div data-slot="session-detail-tags" className="flex flex-wrap gap-1.5">
-                  {tags.map((binding) => {
-                    const Icon = resolveTagIcon(binding.icon);
-                    const colorOpt = resolveTagColorOption(binding.colorToken);
-                    const isAi = binding.origin === 'TAG_ORIGIN_AI';
-                    const aiTooltip = isAi
-                      ? binding.reason?.trim()
-                        ? t('sidebar.detailCard.aiTagWithReason', {
-                            reason: binding.reason.trim(),
+            {/* 全部标签：Linear 方形微点样式（spec/0015 sm 4px，AI 来源以星芒图标标识并保留悬停归因） */}
+            {tags.length > 0 ? (
+              <div data-slot="session-detail-tags" className="mt-2.5 flex flex-wrap gap-1.5">
+                {tags.map((binding) => {
+                  const colorOpt = resolveTagColorOption(binding.colorToken);
+                  const isAi = binding.origin === 'TAG_ORIGIN_AI';
+                  const aiTooltip = isAi
+                    ? binding.reason?.trim()
+                      ? t('sidebar.detailCard.aiTagWithReason', {
+                          reason: binding.reason.trim(),
+                        })
+                      : binding.taggedByModel?.trim()
+                        ? t('sidebar.detailCard.aiTagByModel', {
+                            model: binding.taggedByModel.trim(),
                           })
-                        : binding.taggedByModel?.trim()
-                          ? t('sidebar.detailCard.aiTagByModel', {
-                              model: binding.taggedByModel.trim(),
-                            })
-                          : t('sidebar.detailCard.aiTagAuto')
-                      : undefined;
-                    return (
+                        : t('sidebar.detailCard.aiTagAuto')
+                    : undefined;
+                  return (
+                    <span
+                      key={binding.tagId || binding.name}
+                      data-slot="session-detail-tag-item"
+                      data-tag-origin={isAi ? 'ai' : 'user'}
+                      title={aiTooltip ?? binding.name}
+                      className="inline-flex h-5 max-w-full items-center gap-[5px] rounded-sm bg-foreground/[0.055] px-1.5 text-[11px] font-medium leading-none text-foreground/80"
+                    >
                       <span
-                        key={binding.tagId || binding.name}
-                        data-slot="session-detail-tag-item"
-                        data-tag-origin={isAi ? 'ai' : 'user'}
-                        title={aiTooltip ?? binding.name}
-                        className={cn(
-                          'inline-flex max-w-full items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium leading-tight',
-                          colorOpt.pillClassName,
-                        )}
-                      >
-                        <Icon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                        <span className="truncate">{binding.name}</span>
-                        {isAi ? (
-                          <span
-                            data-slot="tag-ai-origin-badge"
-                            title={aiTooltip}
-                            className="ml-0.5 shrink-0 rounded bg-background/75 px-1 py-px text-[9.5px] font-normal text-muted-foreground"
-                          >
-                            {t('sidebar.detailCard.aiTagBadge')}
-                          </span>
-                        ) : null}
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                        aria-hidden="true"
+                        style={{ backgroundColor: colorOpt.swatchVar }}
+                        className="size-[5.5px] shrink-0 rounded-full"
+                      />
+                      <span className="truncate">{binding.name}</span>
+                      {isAi ? (
+                        <span
+                          data-slot="tag-ai-origin-badge"
+                          title={aiTooltip}
+                          className="-ml-0.5 inline-flex shrink-0 text-muted-foreground/75"
+                        >
+                          <Sparkles className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
+                          <span className="sr-only">{t('sidebar.detailCard.aiTagBadge')}</span>
+                        </span>
+                      ) : null}
+                    </span>
+                  );
+                })}
+              </div>
+            ) : null}
 
             {open && !isBlocked && !session.parentSessionId && (
               <SessionRecapCard session={session} preview />
             )}
 
-            {/* 底部：模型名称 + 「编辑对话…」快捷入口（零 border-t 横线） */}
-            <div className="mt-3.5 flex items-center justify-between gap-2">
+            {/* 底部：模型名称 + 光学贴边「编辑对话…」入口 */}
+            <div className="mt-3 flex min-h-3.5 items-center justify-between gap-2.5 leading-none">
               <div
                 title={modelMeta.fullTitle}
-                className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground"
+                className="flex min-w-0 items-center gap-1.5 text-[11px] leading-none text-muted-foreground/80"
               >
-                <Cpu className="size-3.5 shrink-0 opacity-75" strokeWidth={1.75} aria-hidden="true" />
+                <Cpu className="size-3 shrink-0 opacity-80" strokeWidth={1.75} aria-hidden="true" />
                 <span className="truncate font-mono">{modelMeta.label}</span>
               </div>
 
@@ -504,9 +493,9 @@ export const SessionDetailHoverCard: React.FC<
                 type="button"
                 data-slot="session-detail-edit-button"
                 onClick={handleOpenEditModal}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted/70 px-2.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                className="-my-[5px] -mr-1.5 inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium leading-none text-muted-foreground tx-fast cursor-pointer group-hover/hc:text-foreground hover:bg-foreground/[0.06] hover:text-foreground"
               >
-                <Pencil className="size-3 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                <Pencil className="size-[11px]" strokeWidth={1.75} aria-hidden="true" />
                 <span>{t('sidebar.detailCard.editSession')}</span>
               </button>
             </div>

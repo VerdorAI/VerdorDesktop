@@ -188,7 +188,7 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
       data-inert={inert ? 'true' : undefined}
       inert={inert || undefined}
       className={cn(
-        'popover-glass w-[min(340px,calc(100vw-24px))] max-w-[340px] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-[var(--shadow-menu)] select-none',
+        'popover-glass group/hc w-[min(344px,calc(100vw-24px))] max-w-[344px] overflow-hidden rounded-xl border border-[var(--popover-border,var(--border))] text-popover-foreground select-none',
         inert && 'pointer-events-none select-none',
         className,
       )}
@@ -202,12 +202,12 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
           onError={handleImageError}
           referrerPolicy="no-referrer"
           draggable={false}
-          className="block max-h-[240px] w-full rounded-lg bg-muted/35 object-cover"
+          className="block max-h-[240px] w-full border-b border-[var(--hovercard-hairline)] bg-[var(--hovercard-well)] object-cover"
         />
       ) : (
         <div
           data-slot="image-hover-fallback"
-          className="flex h-[140px] w-full flex-col items-center justify-center gap-1.5 rounded-lg bg-muted/35 px-4 text-center text-[11.5px] text-muted-foreground"
+          className="flex h-[148px] w-full flex-col items-center justify-center gap-1.5 border-b border-[var(--hovercard-hairline)] bg-[var(--hovercard-well)] px-4 text-center text-[11.5px] text-muted-foreground"
         >
           <ImageIcon className="size-5 text-muted-foreground/70" strokeWidth={1.6} />
           <span>图片预览暂不可用</span>
@@ -216,10 +216,14 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
 
       <div
         data-slot="image-hover-meta"
-        className="mt-1.5 flex items-center justify-between gap-2 px-1.5 py-1 text-[11.5px]"
+        className="flex min-h-4 items-center justify-between gap-2.5 p-3 text-[11.5px] leading-none"
       >
         <div className="flex min-w-0 items-center gap-1.5">
-          <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+          <ImageIcon
+            className="size-[13px] shrink-0 text-[var(--label-image)]"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
           <span
             data-slot="image-hover-name"
             className="truncate font-mono text-[11.5px] font-medium text-foreground"
@@ -229,11 +233,11 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           {metaSummary ? (
             <span
               data-slot="image-hover-dimensions"
-              className="font-mono text-[10.5px] text-muted-foreground tabular"
+              className="font-mono text-[10.5px] text-muted-foreground/80 tabular"
             >
               {metaSummary}
             </span>
@@ -243,11 +247,11 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
               type="button"
               data-slot="image-hover-open"
               onClick={handleOpen}
-              className="inline-flex shrink-0 items-center gap-0.5 rounded-sm px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/12"
+              className="-my-1 -mr-[7px] inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer group-hover/hc:text-foreground hover:bg-foreground/[0.06] hover:text-foreground"
               title="在侧栏打开图片"
+              aria-label="在侧栏打开图片"
             >
-              <span>打开</span>
-              <ArrowUpRight className="size-3" strokeWidth={1.75} />
+              <ArrowUpRight className="size-[13px]" strokeWidth={1.75} aria-hidden="true" />
             </button>
           ) : null}
         </div>

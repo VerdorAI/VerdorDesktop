@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
-import { Folder, Globe, PanelRightOpen, ShieldOff } from 'lucide-react';
+import { ArrowUpRight, Folder, Globe, ShieldOff } from 'lucide-react';
 import type { LinkCardData, PreviewLinkSourceKind } from '@shared/types/index';
 import {
   HoverCardOverlayContent,
@@ -166,27 +166,36 @@ function FolderHoverCard({
     [currentSession, folderPath, projectsById],
   );
   const shownPath = display.fullPath || folderPath;
+  const displayPath = (display.displayPath || shownPath).replace(/\/+$/, '');
+  const slashIdx = displayPath.lastIndexOf('/');
+  const folderName = slashIdx >= 0 ? displayPath.slice(slashIdx + 1) : displayPath;
+  const parentPath = slashIdx >= 0 ? displayPath.slice(0, slashIdx + 1) : '';
+  const folderHint = isExternalFolder
+    ? '外部文件夹 · 暂不支持浏览目录树'
+    : parentPath
+      ? `${parentPath} · 项目目录`
+      : '项目文件夹 · 点击在文件树中定位';
 
   return (
     <div
       data-slot="folder-hover-card"
-      className="popover-glass flex max-w-[360px] items-center gap-2.5 rounded-xl border border-border bg-popover px-3 py-2.5 text-left text-[12px] text-popover-foreground shadow-[var(--shadow-popover)] select-none"
+      className="popover-glass flex w-[min(344px,calc(100vw-24px))] max-w-[344px] items-center gap-2.5 rounded-xl border border-[var(--popover-border,var(--border))] p-3 text-left text-[12px] text-popover-foreground select-none"
     >
       <span
         aria-hidden="true"
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--verdor-lapis)]/12 text-[var(--label-folder,var(--verdor-lapis))]"
+        className="inline-flex shrink-0 items-center justify-center text-[var(--label-folder,var(--verdor-lapis))]"
       >
-        <Folder className="size-3.5" strokeWidth={1.75} />
+        <Folder className="size-[17px]" strokeWidth={1.75} />
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5" aria-description={shownPath}>
           <MountLabel alias={display.mountAlias} />
-          <span className="truncate font-mono text-[11.5px] font-medium text-foreground">
-            {display.displayPath || shownPath}
+          <span className="truncate font-mono text-[12.5px] font-medium leading-[1.3] text-foreground">
+            {folderName || shownPath}
           </span>
         </div>
-        <div className="truncate text-[11px] text-muted-foreground">
-          {isExternalFolder ? '外部文件夹 · 暂不支持浏览目录树' : '项目文件夹 · 点击在文件树中定位'}
+        <div className="mt-0.5 truncate font-mono text-[11px] leading-[1.35] text-muted-foreground">
+          {folderHint}
         </div>
       </div>
       {onOpenInRightSide ? (
@@ -196,10 +205,10 @@ function FolderHoverCard({
           title={isExternalFolder ? '查看外部目录说明' : '在文件系统树中选中'}
           aria-label={isExternalFolder ? '查看外部目录说明' : '在文件系统树中选中'}
           onClick={onOpenInRightSide}
-          className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border/75 bg-secondary px-2 text-[11px] font-medium text-foreground tx-fast hover:bg-accent cursor-pointer"
+          className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-foreground/[0.06] px-2 text-[11.5px] font-medium leading-none text-foreground tx-fast hover:bg-foreground/[0.11] cursor-pointer"
         >
-          <PanelRightOpen className="size-3" strokeWidth={1.75} />
           <span>{isExternalFolder ? '详情' : '定位'}</span>
+          <ArrowUpRight className="-mr-0.5 size-3" strokeWidth={1.75} aria-hidden="true" />
         </button>
       ) : null}
     </div>
@@ -575,58 +584,59 @@ export function LinkHoverCard({
                       data-slot="link-fallback-open-browser"
                       data-open-browser="true"
                       onClick={handleOpenInRightSideResolved}
-                      className="popover-glass flex max-w-[340px] items-center gap-2.5 rounded-xl border border-border bg-popover px-3 py-2 text-left text-[12px] text-popover-foreground shadow-[var(--shadow-popover)] select-none tx-fast cursor-pointer hover:bg-accent/60"
+                      className="popover-glass group/hc flex max-w-[344px] items-center gap-2.5 rounded-xl border border-[var(--popover-border,var(--border))] p-3 text-left text-[12px] text-popover-foreground select-none tx-fast cursor-pointer hover:bg-accent/55"
                     >
                       <span
                         aria-hidden="true"
                         className={cn(
-                          'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
+                          'inline-flex shrink-0 items-center justify-center',
                           fallbackTip.previewDisabled
-                            ? 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]'
-                            : 'bg-muted text-muted-foreground',
+                            ? 'text-[var(--verdor-amber)]'
+                            : 'text-muted-foreground',
                         )}
                       >
                         {fallbackTip.previewDisabled ? (
-                          <ShieldOff className="size-3.5" strokeWidth={1.75} />
+                          <ShieldOff className="size-[15px]" strokeWidth={1.75} />
                         ) : (
-                          <Globe className="size-3.5" strokeWidth={1.75} />
+                          <Globe className="size-[15px]" strokeWidth={1.75} />
                         )}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="truncate font-mono text-[11.5px] font-medium text-foreground">
+                        <div className="truncate font-mono text-[12px] font-medium leading-[1.3] text-foreground">
                           {fallbackTip.host}
                         </div>
-                        <div className="truncate text-[11px] text-muted-foreground">
+                        <div className="mt-0.5 truncate text-[11px] leading-[1.35] text-muted-foreground">
                           {fallbackTip.hint}
                         </div>
                       </div>
-                      <PanelRightOpen
-                        className="size-3.5 shrink-0 text-muted-foreground/80"
+                      <ArrowUpRight
+                        className="-mr-0.5 size-[13px] shrink-0 text-muted-foreground/75 tx-fast group-hover/hc:text-foreground"
                         strokeWidth={1.75}
+                        aria-hidden="true"
                       />
                     </button>
                   ) : (
-                    <div className="popover-glass flex max-w-[340px] items-center gap-2.5 rounded-xl border border-border bg-popover px-3 py-2 text-left text-[12px] text-popover-foreground shadow-[var(--shadow-popover)] select-none">
+                    <div className="popover-glass flex max-w-[344px] items-center gap-2.5 rounded-xl border border-[var(--popover-border,var(--border))] p-3 text-left text-[12px] text-popover-foreground select-none">
                       <span
                         aria-hidden="true"
                         className={cn(
-                          'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
+                          'inline-flex shrink-0 items-center justify-center',
                           fallbackTip.previewDisabled
-                            ? 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]'
-                            : 'bg-muted text-muted-foreground',
+                            ? 'text-[var(--verdor-amber)]'
+                            : 'text-muted-foreground',
                         )}
                       >
                         {fallbackTip.previewDisabled ? (
-                          <ShieldOff className="size-3.5" strokeWidth={1.75} />
+                          <ShieldOff className="size-[15px]" strokeWidth={1.75} />
                         ) : (
-                          <Globe className="size-3.5" strokeWidth={1.75} />
+                          <Globe className="size-[15px]" strokeWidth={1.75} />
                         )}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="truncate font-mono text-[11.5px] font-medium text-foreground">
+                        <div className="truncate font-mono text-[12px] font-medium leading-[1.3] text-foreground">
                           {fallbackTip.host}
                         </div>
-                        <div className="truncate text-[11px] text-muted-foreground">
+                        <div className="mt-0.5 truncate text-[11px] leading-[1.35] text-muted-foreground">
                           {fallbackTip.hint}
                         </div>
                       </div>

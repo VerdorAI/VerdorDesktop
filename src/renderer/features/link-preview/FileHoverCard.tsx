@@ -914,7 +914,7 @@ export function FileHoverCard({
       data-slot="file-hover-scroll"
       data-overflow-mode={overflowMode}
       className={cn(
-        'min-h-0 flex-1 overflow-auto py-1.5 font-mono text-[12px] leading-[1.6]',
+        'hovercard-well mx-3 min-h-0 flex-1 overflow-auto rounded-lg py-1.5 font-mono text-[11.5px] leading-[1.65]',
         !inert && 'select-text',
       )}
     >
@@ -928,20 +928,20 @@ export function FileHoverCard({
                 ref={isTargetRow ? targetRowRef : undefined}
                 data-line-number={line.lineNumber}
                 data-highlighted={line.highlighted ? 'true' : undefined}
-                className={cn(line.highlighted ? 'bg-primary/14' : 'hover:bg-muted/35')}
+                className={cn(line.highlighted ? 'bg-[var(--verdor-lapis)]/10' : 'hover:bg-foreground/[0.03]')}
               >
                 <td
                   aria-hidden="true"
                   className={cn(
-                    'w-[1%] min-w-[3.4ch] select-none px-2.5 text-right align-top text-[11px] tabular',
+                    'w-[1%] min-w-[3.4ch] select-none px-2.5 text-right align-top text-[10.5px] tabular',
                     line.highlighted
-                      ? 'font-medium text-primary'
+                      ? 'hovercard-target-ln font-semibold text-[var(--verdor-lapis)]'
                       : 'text-muted-foreground/65',
                   )}
                 >
                   {line.lineNumber}
                 </td>
-                <td className={cn('px-2.5 align-top text-foreground', wrapCellClass)}>
+                <td className={cn('px-2.5 align-top text-foreground/85', wrapCellClass)}>
                   {line.text.length > 0 ? line.text : ' '}
                 </td>
               </tr>
@@ -992,7 +992,7 @@ export function FileHoverCard({
       data-slot="file-hover-patch-scroll"
       data-overflow-mode={overflowMode}
       className={cn(
-        'min-h-0 flex-1 overflow-auto py-1.5 font-mono text-[11.5px] leading-[1.6]',
+        'hovercard-well mx-3 min-h-0 flex-1 overflow-auto rounded-lg py-1.5 font-mono text-[11.5px] leading-[1.65]',
         !inert && 'select-text',
       )}
     >
@@ -1042,7 +1042,7 @@ export function FileHoverCard({
         : 'file';
 
   const diffNavigationFooter = (
-    <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
+    <div className="flex min-h-3.5 shrink-0 items-center justify-between gap-2.5 px-3 pt-2 pb-3 text-[11px] leading-none text-muted-foreground/80 tabular">
       <div className="flex min-w-0 items-center gap-2">
         <span className="truncate">
           {activeStopLabel
@@ -1067,12 +1067,12 @@ export function FileHoverCard({
           </span>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-2">
         {activeStopsCount > 1 ? (
           !inert ? (
             <div
               data-slot="file-hover-diff-nav"
-              className="inline-flex items-center gap-0.5 rounded-md border border-border/70 bg-muted/45 px-1 py-0.5"
+              className="-my-1 inline-flex items-center gap-0.5 rounded-md bg-foreground/[0.055] p-0.5 text-foreground"
             >
               <button
                 type="button"
@@ -1080,7 +1080,7 @@ export function FileHoverCard({
                 aria-label={t('fileHover.prevChange')}
                 title={t('fileHover.prevChange')}
                 onClick={handlePrevChange}
-                className="inline-flex size-4 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                className="inline-flex size-[18px] items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-foreground/[0.06] hover:text-foreground"
               >
                 <ChevronUp className="size-3" strokeWidth={1.75} />
               </button>
@@ -1096,7 +1096,7 @@ export function FileHoverCard({
                 aria-label={t('fileHover.nextChange')}
                 title={t('fileHover.nextChange')}
                 onClick={handleNextChange}
-                className="inline-flex size-4 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                className="inline-flex size-[18px] items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-foreground/[0.06] hover:text-foreground"
               >
                 <ChevronDown className="size-3" strokeWidth={1.75} />
               </button>
@@ -1114,6 +1114,11 @@ export function FileHoverCard({
     </div>
   );
 
+  const shownDisplayPath = pathDisplay.displayPath || target.filePath;
+  const pathSlashIdx = shownDisplayPath.lastIndexOf('/');
+  const pathDirPrefix = pathSlashIdx >= 0 ? shownDisplayPath.slice(0, pathSlashIdx + 1) : '';
+  const pathFileName = pathSlashIdx >= 0 ? shownDisplayPath.slice(pathSlashIdx + 1) : shownDisplayPath;
+
   return (
     <div
       data-slot="file-hover-card"
@@ -1122,19 +1127,19 @@ export function FileHoverCard({
       data-inert={inert ? 'true' : undefined}
       inert={inert || undefined}
       className={cn(
-        'popover-glass flex w-[min(540px,42vw)] max-h-[min(400px,48vh)] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[var(--shadow-menu)] select-none',
+        'popover-glass flex w-[min(520px,42vw)] max-h-[min(400px,48vh)] flex-col overflow-hidden rounded-xl border border-[var(--popover-border,var(--border))] text-popover-foreground select-none',
         inert && 'pointer-events-none select-none',
         className,
       )}
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-2.5 pb-2">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-2.5 px-3 pt-3 pb-2">
+        <div className="flex min-w-0 flex-1 items-center gap-[7px]">
           <span
             aria-hidden="true"
             className={cn(
-              'inline-flex shrink-0 items-center justify-center',
+              '-ml-[1.5px] inline-flex shrink-0 items-center justify-center',
               hasEditDiff
-                ? 'text-primary'
+                ? 'text-[var(--verdor-done)]'
                 : isImageRender
                   ? 'text-[var(--label-image)]'
                   : 'text-lapis',
@@ -1152,10 +1157,17 @@ export function FileHoverCard({
           </span>
           <MountLabel alias={pathDisplay.mountAlias} />
           <span
-            className="truncate font-mono text-[12px] font-medium text-foreground"
+            className="flex min-w-0 items-baseline font-mono text-[12px] leading-[1.3]"
             aria-description={fileRefText}
           >
-            {pathDisplay.displayPath || target.filePath}
+            {pathDirPrefix ? (
+              <span className="min-w-0 shrink truncate text-muted-foreground/75">
+                {pathDirPrefix}
+              </span>
+            ) : null}
+            <span className="max-w-full shrink-0 truncate font-semibold text-foreground">
+              {pathFileName}
+            </span>
           </span>
           {target.startLine !== undefined ? (
             <StatusMicroBadge tone="lapis" className="font-mono tabular">
@@ -1175,7 +1187,7 @@ export function FileHoverCard({
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           {!inert ? (
             <>
               {hasEditDiff && isMarkdownFile ? (
@@ -1185,10 +1197,10 @@ export function FileHoverCard({
                   aria-pressed={mdDiffViewMode === 'source'}
                   onClick={handleToggleMdDiffMode}
                   className={cn(
-                    'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium tx-fast cursor-pointer',
+                    'inline-flex h-[22px] items-center gap-1 rounded-md px-1.5 text-[11px] font-medium tx-fast cursor-pointer',
                     mdDiffViewMode === 'source'
-                      ? 'bg-primary/14 text-primary'
-                      : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                      ? 'bg-[var(--verdor-lapis)]/13 text-[var(--verdor-lapis)]'
+                      : 'text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
                   )}
                   title={
                     mdDiffViewMode === 'rendered'
@@ -1216,10 +1228,10 @@ export function FileHoverCard({
                   aria-pressed={svgViewMode === 'source'}
                   onClick={handleToggleSvgViewMode}
                   className={cn(
-                    'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium tx-fast cursor-pointer',
+                    'inline-flex h-[22px] items-center gap-1 rounded-md px-1.5 text-[11px] font-medium tx-fast cursor-pointer',
                     svgViewMode === 'source'
                       ? 'bg-lapis/14 text-lapis'
-                      : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                      : 'text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
                   )}
                   title={
                     svgViewMode === 'image'
@@ -1245,55 +1257,64 @@ export function FileHoverCard({
                   type="button"
                   data-slot="file-hover-wrap-toggle"
                   aria-pressed={effectiveWrap}
+                  aria-label={effectiveWrap ? t('fileHover.wrapShort') : t('fileHover.noWrapShort')}
                   onClick={handleToggleWrap}
                   className={cn(
-                    'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium tx-fast cursor-pointer',
+                    'inline-flex size-[22px] items-center justify-center rounded-md tx-fast cursor-pointer',
                     effectiveWrap
-                      ? hasEditDiff
-                        ? 'bg-primary/14 text-primary'
-                        : 'bg-lapis/14 text-lapis'
-                      : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                      ? 'bg-[var(--verdor-lapis)]/13 text-[var(--verdor-lapis)]'
+                      : 'text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
                   )}
                   title={
                     effectiveWrap ? t('fileHover.wrapTooltipOn') : t('fileHover.wrapTooltipOff')
                   }
                 >
-                  <WrapText className="size-3" strokeWidth={1.8} />
-                  <span>{effectiveWrap ? t('fileHover.wrapShort') : t('fileHover.noWrapShort')}</span>
+                  <WrapText className="size-[13px]" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="sr-only">
+                    {effectiveWrap ? t('fileHover.wrapShort') : t('fileHover.noWrapShort')}
+                  </span>
                 </button>
               ) : null}
               <button
                 type="button"
                 onClick={() => void handleCopyPathRef()}
-                className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                title={t('fileHover.copyPathRef')}
+                aria-label={copied ? t('fileHover.copied') : t('fileHover.copyPathRef')}
+                className={cn(
+                  'inline-flex size-[22px] items-center justify-center rounded-md tx-fast cursor-pointer',
+                  copied
+                    ? 'text-[var(--verdor-done)]'
+                    : 'text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
+                )}
+                title={copied ? t('fileHover.copied') : t('fileHover.copyPathRef')}
               >
                 {copied ? (
-                  <>
-                    <Check className="size-3 text-primary" strokeWidth={1.75} />
-                    <span className="text-primary">{t('fileHover.copied')}</span>
-                  </>
+                  <Check className="size-[13px]" strokeWidth={1.75} aria-hidden="true" />
                 ) : (
-                  <>
-                    <Copy className="size-3" strokeWidth={1.75} />
-                    <span>{t('fileHover.copy')}</span>
-                  </>
+                  <Copy className="size-[13px]" strokeWidth={1.75} aria-hidden="true" />
                 )}
+                <span className="sr-only">
+                  {copied ? t('fileHover.copied') : t('fileHover.copy')}
+                </span>
               </button>
               <LocalFileActionsMenuButton
                 physicalPath={physicalLocalPath}
                 dataSlot="file-hover-local-actions"
+                buttonClassName="size-[22px]"
                 onOpenChange={onChildMenuOpenChange}
                 onActionTriggered={() => onChildMenuOpenChange?.(false)}
+              />
+              <span
+                aria-hidden="true"
+                className="mx-1 h-[13px] w-px shrink-0 bg-[var(--hovercard-hairline)]"
               />
               <button
                 type="button"
                 onClick={handleOpenRightSide}
                 data-open-diff="true"
-                className="inline-flex h-6 items-center gap-1 rounded-md bg-muted/75 px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                className="inline-flex h-[22px] items-center gap-1 rounded-md bg-foreground/[0.06] px-2 text-[11.5px] font-medium leading-none text-foreground tx-fast cursor-pointer hover:bg-foreground/[0.11]"
                 title={hasEditDiff ? t('fileHover.reviewInSidebarTitle') : t('fileHover.openInSidebarTitle')}
               >
-                <PanelRightOpen className="size-3" strokeWidth={1.75} />
+                <PanelRightOpen className="size-3" strokeWidth={1.75} aria-hidden="true" />
                 <span>{hasEditDiff ? t('fileHover.reviewChanges') : t('fileHover.openInSidebarTitle')}</span>
               </button>
             </>
@@ -1317,7 +1338,7 @@ export function FileHoverCard({
         isWaitingMarkdownDiff ? (
           <div
             data-slot="file-hover-loading"
-            className="flex items-center gap-2 px-3 py-4 text-[12px] text-muted-foreground"
+            className="hovercard-well mx-3 mb-3 flex items-center gap-2 rounded-lg px-3.5 py-4 text-[12px] text-muted-foreground"
           >
             <Loader2
               className="size-3.5 shrink-0 spin-slow text-muted-foreground"
@@ -1332,7 +1353,7 @@ export function FileHoverCard({
               ref={diffScrollContainerRef}
               data-slot="file-hover-md-diff-scroll"
               className={cn(
-                'mx-2 min-h-0 flex-1 overflow-auto rounded-lg bg-background/80 py-1.5',
+                'hovercard-well mx-3 min-h-0 flex-1 overflow-auto rounded-lg py-1.5',
                 !inert && 'select-text',
               )}
             >
@@ -1419,7 +1440,7 @@ export function FileHoverCard({
               ref={diffScrollContainerRef}
               data-slot="file-hover-diff-scroll"
               data-overflow-mode={overflowMode}
-              className="mx-2 min-h-0 flex-1 overflow-auto rounded-lg bg-background/80"
+              className="hovercard-well mx-3 min-h-0 flex-1 overflow-auto rounded-lg"
             >
               {(() => {
                 const hunk = activeFocusedHunk;
@@ -1462,7 +1483,7 @@ export function FileHoverCard({
               <div
                 data-slot="file-hover-diff-host"
                 data-overflow-mode={overflowMode}
-                className="mx-2 min-h-0 flex-1 overflow-auto rounded-lg bg-background/80"
+                className="hovercard-well mx-3 min-h-0 flex-1 overflow-auto rounded-lg"
               >
                 <HoverCodePreviewBoundary
                   key={`patch-${target.filePath}-${overflowMode}`}
@@ -1484,28 +1505,40 @@ export function FileHoverCard({
           </>
         )
       ) : loading || isPreparingImageUrl ? (
-        <div
-          data-slot="file-hover-loading"
-          className="flex min-h-[148px] w-full flex-1 items-center justify-center gap-2 px-4 py-6 text-[12px] text-muted-foreground"
-        >
-          <Loader2
-            className="size-3.5 shrink-0 spin-slow text-muted-foreground"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <span>
-            {isImageRender
-              ? t('fileHover.loadingImage')
-              : isMarkdownRender
-                ? t('fileHover.loadingDoc')
-                : t('fileHover.loadingFile')}
-          </span>
-        </div>
+        <>
+          <div
+            data-slot="file-hover-loading"
+            className="hovercard-well mx-3 flex min-h-[124px] flex-1 flex-col justify-center gap-2.5 rounded-lg px-4 py-3.5"
+          >
+            <div className="hovercard-skel h-[11px] w-[44%]" aria-hidden="true" />
+            <div className="hovercard-skel h-[11px] w-[82%]" aria-hidden="true" />
+            <div className="hovercard-skel h-[11px] w-[68%]" aria-hidden="true" />
+            <div className="hovercard-skel h-[11px] w-[90%]" aria-hidden="true" />
+            <div className="hovercard-skel h-[11px] w-[54%]" aria-hidden="true" />
+          </div>
+          <div className="flex min-h-3.5 shrink-0 items-center justify-between gap-2 px-3 pt-2 pb-3 text-[11px] leading-none text-muted-foreground/80">
+            <span className="inline-flex items-center gap-1.5">
+              <Loader2
+                className="size-3 shrink-0 spin-slow text-muted-foreground"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <span>
+                {isImageRender
+                  ? t('fileHover.loadingImage')
+                  : isMarkdownRender
+                    ? t('fileHover.loadingDoc')
+                    : t('fileHover.loadingFile')}
+              </span>
+            </span>
+            {detectedLanguageLabel ? <span className="shrink-0">{detectedLanguageLabel}</span> : null}
+          </div>
+        </>
       ) : isImageRender && effectiveImageUrl && !imageLoadError ? (
         <>
           <div
             data-slot="file-hover-image-stage"
-            className="mx-2 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg bg-[repeating-conic-gradient(var(--muted)_0%_25%,transparent_0%_50%)] bg-[length:16px_16px] p-2"
+            className="hovercard-well mx-3 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg bg-[repeating-conic-gradient(var(--muted)_0%_25%,transparent_0%_50%)] bg-[length:16px_16px] p-2"
           >
             <img
               src={effectiveImageUrl}
@@ -1520,7 +1553,7 @@ export function FileHoverCard({
           </div>
           <div
             data-slot="file-hover-image-footer"
-            className="flex shrink-0 items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-muted-foreground tabular"
+            className="flex min-h-3.5 shrink-0 items-center justify-between gap-2.5 px-3 pt-2 pb-3 text-[11px] leading-none text-muted-foreground/80 tabular"
           >
             <span className="truncate font-mono">
               {[
@@ -1545,7 +1578,7 @@ export function FileHoverCard({
             <div
               data-slot="file-hover-markdown-scroll"
               className={cn(
-                'mx-2 min-h-0 flex-1 overflow-auto rounded-lg bg-background/80 px-3.5 py-3',
+                'hovercard-well mx-3 min-h-0 flex-1 overflow-auto rounded-lg px-3.5 py-3',
                 !inert && 'select-text',
               )}
             >
@@ -1557,7 +1590,7 @@ export function FileHoverCard({
                 inert={inert}
               />
             </div>
-            <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
+            <div className="flex min-h-3.5 shrink-0 items-center justify-between gap-2.5 px-3 pt-2 pb-3 text-[11px] leading-none text-muted-foreground/80 tabular">
               <span className="truncate">
                 {previewWindow.truncatedByLines || previewWindow.truncatedByChars
                   ? t('fileHover.mdLinesTruncated', {
@@ -1577,7 +1610,7 @@ export function FileHoverCard({
               <div
                 data-slot="file-hover-code-host"
                 data-overflow-mode={overflowMode}
-                className="mx-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg bg-background/80"
+                className="hovercard-well mx-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg"
               >
                 <HoverCodePreviewBoundary
                   key={`file-${sourcePreviewModel.filePath}-${sourcePreviewModel.startLine}`}
@@ -1601,7 +1634,7 @@ export function FileHoverCard({
             ) : (
               fileFallbackView
             )}
-            <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
+            <div className="flex min-h-3.5 shrink-0 items-center justify-between gap-2.5 px-3 pt-2 pb-3 text-[11px] leading-none text-muted-foreground/80 tabular">
               <span>
                 {t('fileHover.codeLinesRange', {
                   start: previewWindow.startLine,
@@ -1628,15 +1661,15 @@ export function FileHoverCard({
             data-slot="file-hover-unavailable"
             data-reason={reason}
             role="alert"
-            className="flex min-h-[160px] w-full flex-1 flex-col items-center justify-center gap-2 px-5 py-6 text-center text-[12px] text-muted-foreground select-none"
+            className="hovercard-well mx-3 mb-3 flex min-h-[148px] flex-1 flex-col items-center justify-center gap-1.5 rounded-lg px-5 py-6 text-center text-[12px] text-muted-foreground select-none"
           >
             <StatusIcon
               aria-hidden={true}
-              className="size-5 shrink-0 text-muted-foreground"
+              className="mb-0.5 size-[18px] shrink-0 text-muted-foreground"
               strokeWidth={1.7}
             />
             <p className="text-[13px] font-medium text-foreground">{copy.title}</p>
-            <p className="max-w-[340px] text-balance text-[11.5px] leading-relaxed text-muted-foreground">
+            <p className="max-w-[320px] text-balance text-[11.5px] leading-relaxed text-muted-foreground">
               {copy.detail}
             </p>
             {showRetry ? (
@@ -1644,7 +1677,7 @@ export function FileHoverCard({
                 type="button"
                 data-slot="file-hover-retry"
                 onClick={handleRetry}
-                className="mt-0.5 inline-flex h-7 items-center gap-1.5 rounded-md border border-border/75 bg-secondary px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                className="mt-1 inline-flex h-6 items-center gap-1.5 rounded-md bg-foreground/[0.06] px-2.5 text-[11.5px] font-medium leading-none text-foreground tx-fast cursor-pointer hover:bg-foreground/[0.11]"
               >
                 <RefreshCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
                 <span>{t('fileHover.retryRead')}</span>
