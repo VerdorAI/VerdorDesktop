@@ -367,13 +367,17 @@ export class EphemeralSidecar {
    * 幂等停止临时边车进程并清理临时套接字或目录。
    *
    * @remarks
-   * 三阶段逐级退出策略：
-   * 1. 关闭 `stdin` 管道触发 VerdorDaemon `watchEphemeralParent()` 优雅关机；
-   * 2. 若 2.5 秒后仍未退出，发送 `SIGTERM`；
-   * 3. 若 5 秒后仍未退出，发送 `SIGKILL` 强制回收后完成清理。
-   * 随后删除自动分配的私有临时目录（或显式覆写的套接字文件）。
+   * 分平台优雅停机与兜底回收策略：
+   * - **Unix（`darwin` / `linux`）**：关闭 `stdin` 触发 `watchEphemeralParent()` 优雅退出 → 2.5 秒发送 `SIGTERM` → 5 秒 `SIGKILL`；
+   * - **Windows（`win32`）**：Node.js `child.kill('SIGTERM')` 会直接调用 `TerminateProcess` 强杀，无法被 Go 捕获；
+   *   因此给予 `stdin` EOF 优雅关机充足窗口（6.5 秒，覆盖 Daemon 5s `GraceTimeout` 与落盘收敛 `CloseForShutdown`），
+   *   超时后再执行强制终止并在 8 秒硬兜底收敛，避免重启/升级强杀导致 SQLite 残留脏 `RUNNING` 回合。
    */
-  public async stop(): Promise<void> {
+  public async stop(options?: {
+    platform?: NodeJS.Platform;
+    gracefulStopWaitMs?: number;
+    hardKillWaitMs?: number;
+  }): Promise<void> {
     this.stopping = true;
     this.ready = false;
     this.onUnexpectedExit = null;
@@ -381,13 +385,22 @@ export class EphemeralSidecar {
     this.proc = null;
 
     if (proc && proc.exitCode === null && !proc.killed) {
+      const platform = options?.platform ?? process.platform;
+      const isWin = platform === 'win32';
+      const termDelayMs = options?.gracefulStopWaitMs ?? (isWin ? 6_500 : 2_500);
+      const killDelayMs = options?.hardKillWaitMs ?? (isWin ? 8_000 : 5_000);
+
       await new Promise<void>((resolve) => {
         let resolved = false;
+        let termTimer: ReturnType<typeof setTimeout> | null = null;
+        let winKillTimer: ReturnType<typeof setTimeout> | null = null;
+        let killTimer: ReturnType<typeof setTimeout> | null = null;
         const done = () => {
           if (resolved) return;
           resolved = true;
-          clearTimeout(termTimer);
-          clearTimeout(killTimer);
+          if (termTimer) clearTimeout(termTimer);
+          if (winKillTimer) clearTimeout(winKillTimer);
+          if (killTimer) clearTimeout(killTimer);
           resolve();
         };
 
@@ -401,19 +414,31 @@ export class EphemeralSidecar {
           // 忽略流已关闭导致的异常
         }
 
-        // 阶段 2：若 stdin EOF 在 2.5s 内未结束进程，发送 SIGTERM 兜底
-        const termTimer = setTimeout(() => {
-          if (proc.exitCode === null) {
-            try {
-              proc.kill('SIGTERM');
-            } catch {
-              // 忽略
+        // 阶段 2：Unix 2.5s 发送可捕获的 SIGTERM；Windows 无可捕获 SIGTERM，等待完整优雅窗口后再终止
+        if (!isWin) {
+          termTimer = setTimeout(() => {
+            if (proc.exitCode === null) {
+              try {
+                proc.kill('SIGTERM');
+              } catch {
+                // 忽略
+              }
             }
-          }
-        }, 2_500);
+          }, termDelayMs);
+        } else {
+          winKillTimer = setTimeout(() => {
+            if (proc.exitCode === null) {
+              try {
+                proc.kill('SIGKILL');
+              } catch {
+                // 忽略
+              }
+            }
+          }, termDelayMs);
+        }
 
-        // 阶段 3：5s 最终强制 SIGKILL 兜底回收
-        const killTimer = setTimeout(() => {
+        // 阶段 3：最终强制 SIGKILL 与 Promise 收口兜底
+        killTimer = setTimeout(() => {
           if (proc.exitCode === null) {
             try {
               proc.kill('SIGKILL');
@@ -422,7 +447,7 @@ export class EphemeralSidecar {
             }
           }
           done();
-        }, 5_000);
+        }, Math.max(killDelayMs, termDelayMs));
       });
     }
 
