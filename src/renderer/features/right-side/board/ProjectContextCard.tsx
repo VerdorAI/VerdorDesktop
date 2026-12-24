@@ -5,6 +5,7 @@ import { ChevronDown, Copy, Folder, Layers, ShieldAlert } from 'lucide-react';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import type { LiveOverviewSnapshot } from '@/entities/live-overview';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { resolveContextUsageSeverity } from '@/lib/contextUsageSeverity';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { GitStatusCard } from './GitStatusCard';
@@ -59,7 +60,13 @@ export function ProjectContextCard({
   const host = [project.nodeLabel, role].filter(Boolean).join(' · ');
   const { contextPercent, effectiveCwd } = project;
   const filled = Math.round((contextPercent ?? 0) * 32 / 100);
-  const tone = (contextPercent ?? 0) >= 90 ? 'text-destructive' : (contextPercent ?? 0) >= 75 ? 'text-amber' : 'text-primary';
+  const ctxSeverity = resolveContextUsageSeverity(contextPercent);
+  const tone =
+    ctxSeverity === 'critical'
+      ? 'text-destructive'
+      : ctxSeverity === 'warning'
+        ? 'text-amber'
+        : 'text-primary';
   const rulesSep = locale === 'zh-CN' ? '、' : ', ';
   const details = [
     [t('board.project.detailRules'), project.instructionFiles.join(rulesSep)],
@@ -122,7 +129,7 @@ export function ProjectContextCard({
         <div className="relative mt-3 -mb-0.5">
           <button type="button" aria-expanded={detailsOpen} onClick={() => setDetailsOpen(!detailsOpen)} className="-mx-1.5 flex h-[29px] w-[calc(100%+0.75rem)] cursor-pointer items-center gap-2.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary">
             {t('board.project.contextLabel')}
-            <span role="meter" aria-label={t('board.project.contextMeterAria')} aria-valuenow={contextPercent ?? undefined} aria-valuemin={0} aria-valuemax={100} className={`flex h-2.5 flex-1 items-center gap-[3px] ${tone}`}>
+            <span role="meter" aria-label={t('board.project.contextMeterAria')} aria-valuenow={contextPercent ?? undefined} aria-valuemin={0} aria-valuemax={100} data-context-severity={contextPercent === null ? undefined : ctxSeverity} className={`flex h-2.5 flex-1 items-center gap-[3px] ${tone}`}>
               {Array.from({ length: 32 }, (_, i) => (
                 <span key={i} className={`flex-1 rounded-[1px] ${i < filled ? 'h-2.5 bg-current' : 'h-2 bg-muted-foreground/25'}`} />
               ))}

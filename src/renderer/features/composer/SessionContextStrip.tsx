@@ -34,6 +34,7 @@ import {
   selectRepresentativeQuotaSummary,
 } from '@/features/usage/usageHelpers';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { resolveContextUsageSeverity } from '@/lib/contextUsageSeverity';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform';
@@ -923,7 +924,8 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
           ),
         )
       : 0;
-  const ctxNearLimit = !isCtxUnmatched && ctxPct >= 80;
+  const ctxSeverity = resolveContextUsageSeverity(ctxPct, isCtxUnmatched);
+  const ctxNearLimit = ctxSeverity !== 'normal';
   const circleCircumference = 2 * Math.PI * 7;
   const strokeDashoffset = circleCircumference * (1 - ctxPct / 100);
 
@@ -1245,9 +1247,9 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     t('contextStrip.unifiedAriaLabel');
 
   const unifiedSurfaceClass =
-    quotaTriggerPresentation?.emphasizedTone === 'critical'
+    quotaTriggerPresentation?.emphasizedTone === 'critical' || ctxSeverity === 'critical'
       ? 'bg-destructive/10 text-destructive hover:bg-destructive/16'
-      : quotaTriggerPresentation?.emphasizedTone === 'warning' || ctxNearLimit
+      : quotaTriggerPresentation?.emphasizedTone === 'warning' || ctxSeverity === 'warning'
         ? 'bg-[var(--verdor-amber)]/10 text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/16'
         : 'bg-foreground/[0.045] text-muted-foreground hover:bg-accent/75 hover:text-foreground';
 
@@ -1375,10 +1377,15 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                   <span
                     data-slot="context-strip-window-trigger"
                     data-unmatched={isCtxUnmatched ? 'true' : undefined}
+                    data-context-severity={isCtxUnmatched ? undefined : ctxSeverity}
                     title={ctxTitle}
                     className={cn(
                       'inline-flex shrink-0 items-center gap-1.5 font-mono text-[11.5px] font-medium tabular',
-                      ctxNearLimit ? 'text-[var(--verdor-amber)]' : 'text-foreground/90',
+                      ctxSeverity === 'critical'
+                        ? 'text-destructive'
+                        : ctxSeverity === 'warning'
+                          ? 'text-[var(--verdor-amber)]'
+                          : 'text-foreground/90',
                     )}
                   >
                     {isCtxUnmatched ? (
@@ -1416,7 +1423,13 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                             cy="10"
                             r="7"
                             fill="none"
-                            stroke={ctxNearLimit ? 'var(--verdor-amber)' : 'var(--primary)'}
+                            stroke={
+                              ctxSeverity === 'critical'
+                                ? 'var(--destructive)'
+                                : ctxSeverity === 'warning'
+                                  ? 'var(--verdor-amber)'
+                                  : 'var(--primary)'
+                            }
                             strokeWidth="2.8"
                             strokeDasharray={String(circleCircumference)}
                             strokeDashoffset={strokeDashoffset}

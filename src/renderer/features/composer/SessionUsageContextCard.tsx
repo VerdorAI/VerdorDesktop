@@ -41,6 +41,7 @@ import {
   type RepresentativeQuotaSummary,
 } from '@/features/usage/usageHelpers';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { resolveContextUsageSeverity } from '@/lib/contextUsageSeverity';
 import { formatNumberIntl } from '@/lib/formatIntl';
 import { cn } from '@/lib/utils';
 import { formatContextBadgeText, type ResolvedModelDisplayMeta } from './providerCatalog';
@@ -77,7 +78,7 @@ export interface SessionUsageContextCardProps {
   readonly isCtxUnmatched: boolean;
   /** 上下文占用百分比（0–100）。 */
   readonly ctxPct: number;
-  /** 是否接近上下文上限（>= 80%）。 */
+  /** 是否进入上下文告警阈值（>= 75%）。 */
   readonly ctxNearLimit: boolean;
   /** 当前引擎 ID（供品牌图标与设置跳转使用）。 */
   readonly effectiveProviderId: string;
@@ -345,6 +346,11 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
   const { t, locale } = useAppTranslation('composer');
   const [detailsOpen, setDetailsOpen] = React.useState(false);
   const [quotaMode, setQuotaMode] = React.useState<'remaining' | 'used'>('remaining');
+  const resolvedCtxSeverity = resolveContextUsageSeverity(ctxPct, isCtxUnmatched);
+  const ctxSeverity =
+    resolvedCtxSeverity === 'normal' && ctxNearLimit && !isCtxUnmatched
+      ? 'warning'
+      : resolvedCtxSeverity;
 
   const modelBadgeLabel =
     effectiveContextUsage?.modelDisplayName ||
@@ -514,7 +520,11 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
                     <span
                       className={cn(
                         'h-full w-full rounded-full',
-                        ctxNearLimit ? 'bg-[var(--verdor-amber)]' : 'bg-primary',
+                        ctxSeverity === 'critical'
+                          ? 'bg-destructive'
+                          : ctxSeverity === 'warning'
+                            ? 'bg-[var(--verdor-amber)]'
+                            : 'bg-primary',
                       )}
                     />
                   )}
@@ -524,9 +534,15 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-baseline gap-1.5 font-mono tabular">
                   <span
+                    data-slot="context-strip-card-percent"
+                    data-context-severity={ctxSeverity}
                     className={cn(
                       'text-[13px] font-semibold',
-                      ctxNearLimit ? 'text-[var(--verdor-amber)]' : 'text-foreground',
+                      ctxSeverity === 'critical'
+                        ? 'text-destructive'
+                        : ctxSeverity === 'warning'
+                          ? 'text-[var(--verdor-amber)]'
+                          : 'text-foreground',
                     )}
                   >
                     {ctxPct}%

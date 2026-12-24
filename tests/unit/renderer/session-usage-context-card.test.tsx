@@ -2,7 +2,14 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { ProviderQuotaSnapshotDto } from '@shared/types/index';
+import { SessionContextStrip } from '@/features/composer/SessionContextStrip';
 import { SessionUsageContextCard } from '@/features/composer/SessionUsageContextCard';
+import { ProjectContextCard } from '@/features/right-side/board/ProjectContextCard';
+import {
+  CONTEXT_USAGE_CRITICAL_PERCENT,
+  CONTEXT_USAGE_WARNING_PERCENT,
+  resolveContextUsageSeverity,
+} from '@/lib/contextUsageSeverity';
 import {
   selectApplicableQuotaWindowGroups,
   selectRepresentativeQuotaSummary,
@@ -261,5 +268,121 @@ describe('SessionUsageContextCard 合并浮卡与当前模型额度精准过滤'
     });
     const opusIds = opusSel.groups.flatMap((g) => g.windows.map((w) => w.windowId));
     expect(opusIds).toEqual(['five_hour', 'seven_day_opus']);
+  });
+
+  it('看板与输入舱底栏/浮卡共享统一上下文变色阈值（<75% 主色 / 75%–89% 琥珀 / >=90% 红色）', () => {
+    expect(CONTEXT_USAGE_WARNING_PERCENT).toBe(75);
+    expect(CONTEXT_USAGE_CRITICAL_PERCENT).toBe(90);
+
+    expect(resolveContextUsageSeverity(74)).toBe('normal');
+    expect(resolveContextUsageSeverity(75)).toBe('warning');
+    expect(resolveContextUsageSeverity(89)).toBe('warning');
+    expect(resolveContextUsageSeverity(90)).toBe('critical');
+    expect(resolveContextUsageSeverity(100)).toBe('critical');
+    expect(resolveContextUsageSeverity(95, true)).toBe('normal');
+
+    const renderBoard = (contextPercent: number) =>
+      renderToStaticMarkup(
+        React.createElement(ProjectContextCard, {
+          project: {
+            name: 'VerdorDesktop',
+            nodeLabel: '本机',
+            workspaceRoleLabel: '独立工作区',
+            branch: 'master',
+            effectiveCwd: '/repo/VerdorDesktop',
+            contextPercent,
+            harnessLabel: 'Bamboo',
+            modelLabel: 'Sonnet 4.6',
+            instructionFiles: [],
+            tokensLabel: '',
+            costLabel: '',
+            pendingApprovalCount: 0,
+          },
+        }),
+      );
+
+    const renderStrip = (usedTokens: number) =>
+      renderToStaticMarkup(
+        React.createElement(SessionContextStrip, {
+          mode: 'chat',
+          contextUsage: {
+            usedTokens,
+            maxTokens: 100_000,
+          },
+        }),
+      );
+
+    // 74%：两处均为 normal（主色）
+    expect(renderBoard(74)).toContain('data-context-severity="normal"');
+    const strip74 = renderStrip(74_000);
+    expect(strip74).toContain('data-context-severity="normal"');
+    expect(strip74).toContain('stroke="var(--primary)"');
+
+    // 75%：两处同步进入 warning（熟琥珀）
+    const board75 = renderBoard(75);
+    expect(board75).toContain('data-context-severity="warning"');
+    expect(board75).toContain('text-amber');
+    const strip75 = renderStrip(75_000);
+    expect(strip75).toContain('data-context-severity="warning"');
+    expect(strip75).toContain('stroke="var(--verdor-amber)"');
+
+    // 90%：两处同步进入 critical（朱砂红）
+    const board90 = renderBoard(90);
+    expect(board90).toContain('data-context-severity="critical"');
+    expect(board90).toContain('text-destructive');
+    const strip90 = renderStrip(90_000);
+    expect(strip90).toContain('data-context-severity="critical"');
+    expect(strip90).toContain('stroke="var(--destructive)"');
+    expect(strip90).toContain('text-destructive');
+    expect(strip90).toContain('bg-destructive/10');
+
+    // 合并详情浮卡在 90% 时同样切至红色
+    const card90 = renderToStaticMarkup(
+      React.createElement(SessionUsageContextCard, {
+        showContext: true,
+        showQuota: false,
+        effectiveContextUsage: { usedTokens: 90_000, maxTokens: 100_000 },
+        sessionUsage: null,
+        latestTurnUsage: null,
+        isCtxUnmatched: false,
+        ctxPct: 90,
+        ctxNearLimit: true,
+        effectiveProviderId: 'bamboo',
+        effectiveModelId: 'claude-sonnet-4-6',
+        resolvedModelMeta: null,
+        bindingModelId: 'claude-sonnet-4-6',
+        bindingScopeProviderId: 'bamboo',
+        savingBinding: false,
+        bindingError: null,
+        manualFillOpen: false,
+        onSetManualFillOpen: () => {},
+        onBindCatalogCandidate: async () => {},
+        onSaveManualContextWindow: async () => {},
+        engineSettingsLabel: '前往设置',
+        onOpenEngineSettings: () => {},
+        onClose: () => {},
+        providerSnapshot: null,
+        displayName: 'Bamboo',
+        effectiveAccountLabel: '默认',
+        enabledAccountCount: 1,
+        quotaSummary: { kind: 'none' },
+        applicableQuota: {
+          groups: [],
+          matchedCurrentModel: false,
+          filteredOutGroupCount: 0,
+        },
+        otherCachedAccounts: [],
+        onRefreshAccount: () => {},
+        isRefreshingProvider: false,
+        isCoolingDown: false,
+        compactCooldownText: '',
+        fullCooldownText: '',
+        onManualRefreshQuota: () => {},
+        nowMs: Date.now(),
+      }),
+    );
+    expect(card90).toContain('data-slot="context-strip-card-percent" data-context-severity="critical"');
+    expect(card90).toContain('text-destructive');
+    expect(card90).toContain('bg-destructive');
   });
 });
