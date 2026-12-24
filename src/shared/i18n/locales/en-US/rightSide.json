@@ -1096,6 +1096,34 @@
       "versionRestored": "Restored as version v{{version}}",
       "purgedExpired": "Cleared {{count}} expired artifact(s)",
       "actionFailed": "Action failed: {{reason}}"
+    },
+    "global": {
+      "title": "Artifacts",
+      "sidebarAria": "Artifacts navigation",
+      "totalCount": "{{count}} total",
+      "unreadCount": "{{count}} unread",
+      "expandSidebar": "Expand sidebar",
+      "collapseSidebar": "Collapse sidebar",
+      "collapseSidebarTitle": "Collapse sidebar (⌘\\)",
+      "pinSidebar": "Pin sidebar",
+      "resizeSidebar": "Drag to resize sidebar",
+      "commandPaletteAria": "Open command palette",
+      "commandPaletteTitle": "Open command palette ({{shortcut}})",
+      "toggleThemeAria": "Toggle theme",
+      "openSettingsAria": "Preferences & Settings",
+      "devicePopoverTitle": "Device for current artifacts",
+      "deviceSwitchToastPrefix": "Switched artifacts device: ",
+      "openTrash": "Trash",
+      "closeTrash": "Back to Artifacts",
+      "openSourceSession": "Open Source Chat",
+      "openSourceSessionWithTitle": "Open source chat: {{title}}",
+      "selectFromLeft": "Select an artifact from the left list to read, edit, preview, or compare versions.",
+      "unsupportedTitle": "Artifacts are not supported by this service version",
+      "unsupportedDesc": "Update and restart the connected service to browse all documents, interactive web pages, and extension artifacts here.",
+      "unsupportedSidebar": "Artifacts are not supported by this service version. Update to browse.",
+      "openDeviceSettings": "Devices & Updates",
+      "groupUnread": "Updated",
+      "groupRecent": "All Artifacts"
     }
   }
 }

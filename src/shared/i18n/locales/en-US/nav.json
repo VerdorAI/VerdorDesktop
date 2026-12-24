@@ -36,6 +36,7 @@
       "home": "Home",
       "returnWorkbench": "Back to Workbench",
       "projects": "Projects",
+      "artifacts": "Artifacts",
       "automations": "Automations",
       "market": "Market",
       "usage": "Usage",
@@ -44,6 +45,7 @@
       "closeSettings": "Close Settings"
     },
     "badges": {
+      "unreadArtifacts": "Unread artifact updates available",
       "untrustedPlugins": "Plugins awaiting trust confirmation",
       "extensionUpdates": "Extension updates available",
       "quotaUsed": "{{name}} quota {{percent}}% used"
@@ -58,6 +60,7 @@
       "searchAriaLabel": "Search chats, tags, or models",
       "openCommandPalette": "Open Command Palette",
       "openCommandPaletteWithHint": "Open Command Palette ({{hint}})",
+      "artifacts": "Artifacts",
       "automations": "Automations",
       "market": "Market",
       "usage": "Usage",
@@ -508,6 +511,7 @@
       "rightSplitEnable": "Split Right Panel (Top & Bottom)",
       "rightCollapse": "Collapse Right Panel",
       "rightExpand": "Expand Right Panel",
+      "openArtifacts": "Open Artifacts Library (Documents & Web Previews)",
       "openAutomations": "Open Automations",
       "openUsage": "View Usage & Plan Quota",
       "openMarket": "Open Market (Discover Extensions & Skills)",
@@ -533,6 +537,7 @@
     "toasts": {
       "createTerminalFailed": "Failed to create terminal",
       "needSessionForRightSide": "Start a chat to use the right collaboration panel",
+      "connectBeforeArtifacts": "Connect to a device before browsing artifacts",
       "connectBeforeAutomations": "Connect to a device before managing automations",
       "connectBeforeUsage": "Connect to a device before viewing usage",
       "connectBeforeMarket": "Connect to a device before opening the Market",
@@ -553,6 +558,7 @@
       "terminalNewShell": "终端 新建工作区 Shell terminal new shell workspace",
       "rightSplit": "切换右侧面板一分二 上下双面板 split right side merge",
       "rightToggle": "展开 收起 右侧面板 toggle right side panel",
+      "openArtifacts": "产物 产物库 文档 网页 成果 预览 版本 回收站 artifacts library document web preview",
       "openAutomations": "自动化 定时任务 调度 分支触发 外部回调 automation schedule cron webhook",
       "openUsage": "用量 额度 订阅额度 剩余配额 消耗统计 usage quota tokens cost",
       "openMarket": "市场 应用市场 插件市场 发现 扩展 MCP 技能 market store marketplace plugins skills",
@@ -649,6 +655,7 @@
       "toastOtherDevice": "This link points to another device. Switch to that device first.",
       "toastApprovalOpened": "Opened the target chat. Review the pending approval card below.",
       "toastArtifactSessionOpened": "Opened the chat containing this item.",
+      "toastArtifactOpened": "Opened this item in Artifacts.",
       "toastArtifactWorkbenchOpened": "Opened the workbench. View this item in its related chat.",
       "toastHubPairedWithUrl": "Connected to {{url}}",
       "toastHubPaired": "Connected to VerdorHub",

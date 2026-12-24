@@ -15,6 +15,7 @@ import { Providers } from '@/app/Providers';
 import { RootAmbientCanvasProvider, WorkbenchShell, WelcomeStage } from '@/app/layout';
 import {
   createVerdorRouter,
+  validateArtifactsSearch,
   validateAutomationsSearch,
   validateProjectsSearch,
 } from '@/app/routes';
@@ -113,6 +114,10 @@ const LazyAutomationsView = createLazyRouteView(() =>
   import('@/features/automation').then((mod) => ({ default: mod.AutomationCanvas })),
 );
 
+const LazyArtifactsView = createLazyRouteView(() =>
+  import('@/features/artifacts').then((mod) => ({ default: mod.ArtifactsCanvas })),
+);
+
 const SessionRouteView: React.FC = () => {
   const openProjectsHub = useOpenProjectsHub();
   const handleOpenProjectSettings = React.useCallback(() => {
@@ -138,6 +143,7 @@ const appRouter = createVerdorRouter({
   UsageView: LazyUsageView,
   ProjectsView: LazyProjectsView,
   AutomationsView: LazyAutomationsView,
+  ArtifactsView: LazyArtifactsView,
 });
 
 // 挂载集中式路由器，并在应用首屏连接态水合完成后执行一次性的默认入口自动导航。
@@ -265,6 +271,25 @@ const AppRouterHost: React.FC = () => {
           });
           void appRouter.navigate({
             to: '/nodes/$nodeId/automations',
+            params: { nodeId: activeNodeId },
+            search,
+            replace: true,
+          });
+          return;
+        }
+
+        const artifactsMatch = /^#\/nodes\/[^/?]+\/artifacts(?:\?([^#]*))?/.exec(initialHash);
+        if (artifactsMatch) {
+          clearLaunchEmblemSnapshot();
+          const searchParams = new URLSearchParams(artifactsMatch[1] ?? '');
+          const search = validateArtifactsSearch({
+            artifact: searchParams.get('artifact') ?? undefined,
+            version: searchParams.get('version') ?? undefined,
+            view: searchParams.get('view') ?? undefined,
+            type: searchParams.get('type') ?? undefined,
+          });
+          void appRouter.navigate({
+            to: '/nodes/$nodeId/artifacts',
             params: { nodeId: activeNodeId },
             search,
             replace: true,

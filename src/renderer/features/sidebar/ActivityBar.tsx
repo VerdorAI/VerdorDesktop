@@ -1,5 +1,15 @@
 import { useLocation, useNavigate } from '@tanstack/react-router';
-import { CalendarClock, Folders, Gauge, House, LayoutGrid, Moon, Settings, Sun } from 'lucide-react';
+import {
+  CalendarClock,
+  Folders,
+  Gauge,
+  House,
+  Layers,
+  LayoutGrid,
+  Moon,
+  Settings,
+  Sun,
+} from 'lucide-react';
 import { useHoverPlate, type HoverPlateHandle } from '@/components/ui/useHoverPlate';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
@@ -9,7 +19,7 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { ACTIVITY_BAR_WIDTH, useUiStore } from '@/stores/ui.store';
-import { MarketBadge, UsageBadge } from './NavigationBadges';
+import { ArtifactsBadge, MarketBadge, UsageBadge } from './NavigationBadges';
 
 export interface ActivityBarProps {
   settings: boolean;
@@ -30,6 +40,7 @@ export function ActivityBar({ settings }: ActivityBarProps) {
     : pathname.endsWith('/market') ? 'market'
     : pathname.endsWith('/usage') ? 'usage'
     : pathname.endsWith('/projects') ? 'projects'
+    : pathname.endsWith('/artifacts') ? 'artifacts'
     : pathname.endsWith('/automations') ? 'automations' : 'home';
 
   function showConversations() {
@@ -54,6 +65,12 @@ export function ActivityBar({ settings }: ActivityBarProps) {
       void navigate({ to: '/nodes/$nodeId/projects', params: { nodeId } });
       return;
     }
+    if (id === 'artifacts') {
+      useArchiveStore.getState().setViewing(false);
+      if (!nodeId) return void navigate({ to: '/connect' });
+      void navigate({ to: '/nodes/$nodeId/artifacts', params: { nodeId } });
+      return;
+    }
     if (id === 'home') {
       showConversations();
       if (!nodeId) return void navigate({ to: '/connect' });
@@ -62,6 +79,7 @@ export function ActivityBar({ settings }: ActivityBarProps) {
         pathname.endsWith('/usage') ||
         pathname.endsWith('/workspace') ||
         pathname.endsWith('/projects') ||
+        pathname.endsWith('/artifacts') ||
         pathname.endsWith('/automations');
       if (leavingStandaloneCanvas) {
         const activeSessionId = useSessionStore.getState().activeSessionId;
@@ -100,6 +118,12 @@ export function ActivityBar({ settings }: ActivityBarProps) {
       Icon: House,
     },
     { id: 'projects', label: t('sidebar.activity.projects'), Icon: Folders },
+    {
+      id: 'artifacts',
+      label: t('sidebar.activity.artifacts'),
+      Icon: Layers,
+      badge: <ArtifactsBadge />,
+    },
     { id: 'automations', label: t('sidebar.activity.automations'), Icon: CalendarClock },
     {
       id: 'market',

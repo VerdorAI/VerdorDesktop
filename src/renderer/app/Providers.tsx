@@ -377,6 +377,10 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           if (hasArtifactsV1Capability(state.handshake?.capabilities)) {
             void useArtifactStore.getState().startWatch();
             void useArtifactStore.getState().loadTypes(activeWsRoot);
+            void useArtifactStore.getState().loadArtifacts({
+              onlyDeleted: false,
+              includeDeleted: false,
+            });
             if (activeSid) {
               void useWorkspaceStore.getState().syncUnsentWorkspaceCommentsFromDaemon(activeSid);
               void useArtifactStore.getState().loadUnsentCommentsForSession(activeSid);
@@ -452,6 +456,10 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         if (hasArtifactsV1Capability(state.handshake?.capabilities)) {
           void useArtifactStore.getState().startWatch();
           void useArtifactStore.getState().loadTypes(activeWsRoot);
+          void useArtifactStore.getState().loadArtifacts({
+            onlyDeleted: false,
+            includeDeleted: false,
+          });
           if (activeSid) {
             void useWorkspaceStore.getState().syncUnsentWorkspaceCommentsFromDaemon(activeSid);
             void useArtifactStore.getState().loadUnsentCommentsForSession(activeSid);

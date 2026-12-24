@@ -1096,6 +1096,34 @@
       "versionRestored": "已恢复为版本 v{{version}}",
       "purgedExpired": "已清理 {{count}} 个过期产物",
       "actionFailed": "操作未能完成：{{reason}}"
+    },
+    "global": {
+      "title": "产物",
+      "sidebarAria": "产物导航栏",
+      "totalCount": "共 {{count}} 项",
+      "unreadCount": "{{count}} 项未读更新",
+      "expandSidebar": "展开侧边栏",
+      "collapseSidebar": "折叠侧边栏",
+      "collapseSidebarTitle": "折叠侧边栏 (⌘\\)",
+      "pinSidebar": "固定侧边栏",
+      "resizeSidebar": "拖拽调整侧边栏宽度",
+      "commandPaletteAria": "打开全局命令面板",
+      "commandPaletteTitle": "打开全局命令面板 ({{shortcut}})",
+      "toggleThemeAria": "切换明暗主题",
+      "openSettingsAria": "偏好与系统设置",
+      "devicePopoverTitle": "当前产物所属设备",
+      "deviceSwitchToastPrefix": "已切换产物设备：",
+      "openTrash": "最近删除",
+      "closeTrash": "返回产物列表",
+      "openSourceSession": "前往来源对话",
+      "openSourceSessionWithTitle": "前往来源对话：{{title}}",
+      "selectFromLeft": "从左侧列表选择一个产物即可在主画布中审阅、编辑或对比版本。",
+      "unsupportedTitle": "当前服务版本暂不支持产物功能",
+      "unsupportedDesc": "升级并重启当前连接的运行服务后，即可全局浏览所有文档、交互网页与扩展产物。",
+      "unsupportedSidebar": "当前服务版本暂不支持产物功能，升级后即可查看。",
+      "openDeviceSettings": "查看设备与更新",
+      "groupUnread": "有新版本",
+      "groupRecent": "全部产物"
     }
   }
 }

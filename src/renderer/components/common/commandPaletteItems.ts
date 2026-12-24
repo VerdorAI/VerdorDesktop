@@ -441,6 +441,26 @@ export function buildCommandPaletteActionGroups(
 
   const workbenchItems: CommandActionItem[] = [
     {
+      key: 'open-artifacts',
+      value: t('commandPalette.keywords.openArtifacts'),
+      label: t('commandPalette.actions.openArtifacts'),
+      icon: Layers,
+      iconClassName: 'text-primary',
+      dataSlot: 'command-item-artifacts',
+      onSelect: () =>
+        input.runAndClose(() => {
+          if (input.effectiveNodeId) {
+            input.navigateTo({
+              to: '/nodes/$nodeId/artifacts',
+              params: { nodeId: input.effectiveNodeId },
+            });
+          } else {
+            input.pushToast(t('commandPalette.toasts.connectBeforeArtifacts'), 'warning');
+            input.navigateTo({ to: '/connect' });
+          }
+        }),
+    },
+    {
       key: 'open-automations',
       value: t('commandPalette.keywords.openAutomations'),
       label: t('commandPalette.actions.openAutomations'),

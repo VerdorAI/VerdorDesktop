@@ -36,6 +36,7 @@
       "home": "首页",
       "returnWorkbench": "返回工作台",
       "projects": "项目",
+      "artifacts": "产物",
       "automations": "自动化",
       "market": "市场",
       "usage": "用量",
@@ -44,6 +45,7 @@
       "closeSettings": "关闭设置"
     },
     "badges": {
+      "unreadArtifacts": "有未查看的新产物版本",
       "untrustedPlugins": "存在待确认信任的插件",
       "extensionUpdates": "有可用的扩展更新",
       "quotaUsed": "{{name}} 额度已用 {{percent}}%"
@@ -58,6 +60,7 @@
       "searchAriaLabel": "搜索对话、标签或模型",
       "openCommandPalette": "打开全局命令面板",
       "openCommandPaletteWithHint": "打开全局命令面板 ({{hint}})",
+      "artifacts": "产物",
       "automations": "自动化",
       "market": "市场",
       "usage": "用量",
@@ -508,6 +511,7 @@
       "rightSplitEnable": "切换右侧面板一分二（上下双面板）",
       "rightCollapse": "收起右侧面板",
       "rightExpand": "展开右侧面板",
+      "openArtifacts": "打开产物库（全局文档与网页预览）",
       "openAutomations": "打开自动化管理",
       "openUsage": "查看用量与订阅额度",
       "openMarket": "打开市场（发现扩展与技能）",
@@ -533,6 +537,7 @@
     "toasts": {
       "createTerminalFailed": "创建终端失败",
       "needSessionForRightSide": "开启对话后可使用右侧协作面板",
+      "connectBeforeArtifacts": "请先连接设备后再查看产物库",
       "connectBeforeAutomations": "请先连接设备后再管理自动化",
       "connectBeforeUsage": "请先连接设备后再查看用量",
       "connectBeforeMarket": "请先连接设备后再打开市场",
@@ -553,6 +558,7 @@
       "terminalNewShell": "终端 新建工作区 Shell terminal new shell workspace",
       "rightSplit": "切换右侧面板一分二 上下双面板 split right side merge",
       "rightToggle": "展开 收起 右侧面板 toggle right side panel",
+      "openArtifacts": "产物 产物库 文档 网页 成果 预览 版本 回收站 artifacts library document web preview",
       "openAutomations": "自动化 定时任务 调度 分支触发 外部回调 automation schedule cron webhook",
       "openUsage": "用量 额度 订阅额度 剩余配额 消耗统计 usage quota tokens cost",
       "openMarket": "市场 应用市场 插件市场 发现 扩展 MCP 技能 market store marketplace plugins skills",
@@ -649,6 +655,7 @@
       "toastOtherDevice": "该链接指向其他设备，请先在设备列表中切换至目标设备。",
       "toastApprovalOpened": "已打开目标对话，请留意下方待确认的审批卡片。",
       "toastArtifactSessionOpened": "已定位到该内容所属对话。",
+      "toastArtifactOpened": "已在产物库中打开该内容。",
       "toastArtifactWorkbenchOpened": "已进入工作台，可在相关对话中查看该内容。",
       "toastHubPairedWithUrl": "已成功接入 {{url}}",
       "toastHubPaired": "已完成 VerdorHub 节点接入",

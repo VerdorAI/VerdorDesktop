@@ -156,6 +156,13 @@ export const DeepLinkCoordinator: React.FC<DeepLinkCoordinatorProps> = ({ router
           params: { nodeId: targetNodeId, sessionId: event.sessionId },
         });
         useUiStore.getState().pushToast(t('connection.deepLink.toastArtifactSessionOpened'), 'info');
+      } else if (event.artifactId) {
+        void router.navigate({
+          to: '/nodes/$nodeId/artifacts',
+          params: { nodeId: targetNodeId },
+          search: { artifact: event.artifactId },
+        });
+        useUiStore.getState().pushToast(t('connection.deepLink.toastArtifactOpened'), 'info');
       } else {
         void router.navigate({
           to: '/nodes/$nodeId',

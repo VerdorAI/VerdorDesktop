@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ActivityBar, SidebarPanel } from '@/features/sidebar';
 import { useArchiveStore } from '@/stores/archive.store';
+import { useArtifactStore } from '@/stores/artifact.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { ACTIVITY_BAR_WIDTH, useUiStore } from '@/stores/ui.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -47,12 +48,17 @@ vi.mock('@/stores/usage.store', async (original) => {
   const { useUsageStore: store } = await original<typeof import('@/stores/usage.store')>();
   return { useUsageStore: Object.assign((select: (s: ReturnType<typeof store.getState>) => unknown) => select(store.getState()), store) };
 });
+vi.mock('@/stores/artifact.store', async (original) => {
+  const { useArtifactStore: store } = await original<typeof import('@/stores/artifact.store')>();
+  return { useArtifactStore: Object.assign((select: (s: ReturnType<typeof store.getState>) => unknown) => select(store.getState()), store) };
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   mockPathname.value = '/nodes/demo';
   useArchiveStore.setState(useArchiveStore.getInitialState(), true);
+  useArtifactStore.setState(useArtifactStore.getInitialState(), true);
   useProjectStore.setState(useProjectStore.getInitialState(), true);
   useSessionStore.setState(useSessionStore.getInitialState(), true);
   navigate.mockReset();
@@ -69,7 +75,7 @@ describe('桌面活动栏与会话栏', () => {
     expect(useUiStore.getState().sidebarQuery).toBe('原筛选');
   });
 
-  it.each(['projects', 'market', 'usage'])('先关闭设置再打开 %s', (action) => {
+  it.each(['projects', 'artifacts', 'automations', 'market', 'usage'])('先关闭设置再打开 %s', (action) => {
     useConnectionStore.setState({ activeNodeId: 'demo' });
     navigate.mockImplementation(() => expect(useUiStore.getState().settingsModalOpen).toBe(false));
     clickInSettings(action);
@@ -84,12 +90,22 @@ describe('桌面活动栏与会话栏', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('移除独立对话图标，左侧依次为首页、项目、市场、用量', () => {
+  it('移除独立对话图标，左侧依次为首页、项目、产物、自动化、市场、用量', () => {
     const bar = renderToStaticMarkup(<ActivityBar settings={false} />);
-    const slots = [...bar.matchAll(/data-slot="(activity-(?:home|chats|projects|market|usage))"/g)].map((m) => m[1]);
-    expect(slots).toEqual(['activity-home', 'activity-projects', 'activity-market', 'activity-usage']);
+    const slots = [
+      ...bar.matchAll(/data-slot="(activity-(?:home|chats|projects|artifacts|automations|market|usage))"/g),
+    ].map((m) => m[1]);
+    expect(slots).toEqual([
+      'activity-home',
+      'activity-projects',
+      'activity-artifacts',
+      'activity-automations',
+      'activity-market',
+      'activity-usage',
+    ]);
     expect(bar).not.toContain('activity-chats');
     expect(bar).toContain('aria-label="项目"');
+    expect(bar).toContain('aria-label="产物"');
 
     // 活跃会话下高亮仍归属首页（Home）
     useSessionStore.setState({ activeSessionId: 's-1' });
@@ -133,6 +149,69 @@ describe('桌面活动栏与会话栏', () => {
       to: '/nodes/$nodeId/sessions/$sessionId',
       params: { nodeId: 'demo', sessionId: 's-99' },
     });
+
+    mockPathname.value = '/nodes/demo/artifacts';
+    useSessionStore.setState({ activeSessionId: 's-77' });
+    clickActivity('home', false);
+    expect(navigate).toHaveBeenLastCalledWith({
+      to: '/nodes/$nodeId/sessions/$sessionId',
+      params: { nodeId: 'demo', sessionId: 's-77' },
+    });
+  });
+
+  it('产物入口关闭归档视图并跳转至 /nodes/$nodeId/artifacts，未读版本亮起微标且路由匹配时高亮', () => {
+    useConnectionStore.setState({
+      activeNodeId: 'demo',
+      connection: {
+        ...useConnectionStore.getState().connection,
+        status: 'connected',
+        handshake: {
+          daemonId: 'd-1',
+          daemonEpoch: 'e-1',
+          daemonVersion: '0.2.3',
+          protocolVersion: 1,
+          ephemeral: false,
+          capabilities: ['artifacts.v1'],
+        } as never,
+      },
+    });
+    useArtifactStore.setState({
+      artifacts: [
+        {
+          artifactId: 'art_unread_1',
+          daemonId: 'd-1',
+          projectId: 'proj-1',
+          creatorSessionId: 's-1',
+          latestSessionId: 's-1',
+          title: '架构设计文档',
+          typeName: 'document',
+          providerPluginId: '',
+          headVersion: 2,
+          seenVersion: 1,
+          linkedMountId: '',
+          linkedRelativePath: '',
+          createdUnixMs: 1_700_000_000_000,
+          updatedUnixMs: 1_700_000_005_000,
+          deletedUnixMs: 0,
+          openCommentCount: 0,
+          unsentCommentCount: 0,
+          activeHold: null,
+        },
+      ],
+    });
+    useArchiveStore.setState({ viewing: true });
+    clickActivity('artifacts', false);
+    expect(useArchiveStore.getState().viewing).toBe(false);
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/nodes/$nodeId/artifacts',
+      params: { nodeId: 'demo' },
+    });
+
+    mockPathname.value = '/nodes/demo/artifacts';
+    const artifactsBar = renderToStaticMarkup(<ActivityBar settings={false} />);
+    expect(artifactsBar).toMatch(/data-slot="activity-artifacts"[^>]*aria-current="page"/);
+    expect(artifactsBar).not.toMatch(/data-slot="activity-home"[^>]*aria-current="page"/);
+    expect(artifactsBar).toContain('data-slot="sidebar-artifacts-dot-unread"');
   });
 
   it('项目入口关闭归档视图并跳转至 /nodes/$nodeId/projects，路由匹配时高亮', () => {

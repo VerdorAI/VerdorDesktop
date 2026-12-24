@@ -18,6 +18,7 @@ import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
 import { resolveFloatingBoardMetrics } from '@/features/right-side/board/boardPlacement';
 import { ExportLogsDialog, SettingsModal } from '@/features/settings';
 import { WorkspaceSidebarPanel } from '@/features/projects';
+import { ArtifactsSidebarPanel } from '@/features/artifacts/ArtifactsSidebarPanel';
 import { AutomationSidebarPanel } from '@/features/automation/AutomationSidebarPanel';
 import { ActivityBar, EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
@@ -395,8 +396,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const isMarketRoute = location.pathname.endsWith('/market');
   const isUsageRoute = location.pathname.endsWith('/usage');
   const isProjectsRoute = location.pathname.endsWith('/projects');
+  const isArtifactsRoute = location.pathname.endsWith('/artifacts');
   const isAutomationsRoute = location.pathname.endsWith('/automations');
-  const hasOwnTitleBar = isMarketRoute || isUsageRoute || isProjectsRoute || isAutomationsRoute;
+  const hasOwnTitleBar =
+    isMarketRoute || isUsageRoute || isProjectsRoute || isArtifactsRoute || isAutomationsRoute;
   const isSessionRoute = location.pathname.includes('/sessions/');
   // 未开启对话（欢迎空态/新对话草稿页）及独立全屏页/市场/用量画布禁止展示与挂载右侧协作面板。
   // Act III 丝绒同步编排（对齐 0061 v7）：新建会话进入路由瞬间即与 BootstrapTimeline 折叠动画同步展开
@@ -700,6 +703,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                       onCollapse={() => setSidebarOpen(false)}
                       className="h-full"
                     />
+                  ) : isArtifactsRoute ? (
+                    <ArtifactsSidebarPanel
+                      integrated
+                      onCollapse={() => setSidebarOpen(false)}
+                      className="h-full"
+                    />
                   ) : isAutomationsRoute ? (
                     <AutomationSidebarPanel
                       integrated
@@ -733,16 +742,25 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                     onNavigateDone={() => useUiStore.getState().setSidebarPeekOpen(false)}
                   />
                 )
-              : isAutomationsRoute
+              : isArtifactsRoute
                 ? ({ onPinSidebar, onOverlayLockChange }) => (
-                    <AutomationSidebarPanel
+                    <ArtifactsSidebarPanel
                       isPeek
                       onPinSidebar={onPinSidebar}
                       onOverlayLockChange={onOverlayLockChange}
                       onNavigateDone={() => useUiStore.getState().setSidebarPeekOpen(false)}
                     />
                   )
-                : undefined
+                : isAutomationsRoute
+                  ? ({ onPinSidebar, onOverlayLockChange }) => (
+                      <AutomationSidebarPanel
+                        isPeek
+                        onPinSidebar={onPinSidebar}
+                        onOverlayLockChange={onOverlayLockChange}
+                        onNavigateDone={() => useUiStore.getState().setSidebarPeekOpen(false)}
+                      />
+                    )
+                  : undefined
           }
         />
       ) : null}
@@ -775,6 +793,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
             <DrawerTitle className="sr-only">{t('app.workbench.mobileDrawerTitle')}</DrawerTitle>
             {isProjectsRoute ? (
               <WorkspaceSidebarPanel
+                inDrawer
+                onCollapse={() => setMobileSidebarOpen(false)}
+                onNavigateDone={() => setMobileSidebarOpen(false)}
+              />
+            ) : isArtifactsRoute ? (
+              <ArtifactsSidebarPanel
                 inDrawer
                 onCollapse={() => setMobileSidebarOpen(false)}
                 onNavigateDone={() => setMobileSidebarOpen(false)}
@@ -833,6 +857,7 @@ export function isRightSideRouteVisible(pathname: string, viewingHistory: boolea
     !pathname.endsWith('/market') &&
     !pathname.endsWith('/usage') &&
     !pathname.endsWith('/projects') &&
+    !pathname.endsWith('/artifacts') &&
     !pathname.endsWith('/automations') &&
     pathname !== '/connect'
   );

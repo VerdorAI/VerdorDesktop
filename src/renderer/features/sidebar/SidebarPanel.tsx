@@ -3,6 +3,7 @@ import { useNavigate, useRouter } from '@tanstack/react-router';
 import {
   CalendarClock,
   Gauge,
+  Layers,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -20,7 +21,7 @@ import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
-import { MarketBadge, UsageBadge } from './NavigationBadges';
+import { ArtifactsBadge, MarketBadge, UsageBadge } from './NavigationBadges';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import {
@@ -131,6 +132,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const isMarketActive = currentPathname.endsWith('/market');
   const isUsageActive = currentPathname.endsWith('/usage');
+  const isArtifactsActive = currentPathname.endsWith('/artifacts');
   const isAutomationsActive = currentPathname.endsWith('/automations');
 
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
@@ -222,6 +224,20 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       if (activeNodeId) {
         void navigate({
           to: '/nodes/$nodeId/usage' as never,
+          params: { nodeId: activeNodeId } as never,
+        });
+      } else {
+        void navigate({ to: '/connect' });
+      }
+    });
+    onNavigateDone?.();
+  }, [activeNodeId, navigate, onNavigateDone]);
+
+  const handleOpenArtifacts = React.useCallback(() => {
+    React.startTransition(() => {
+      if (activeNodeId) {
+        void navigate({
+          to: '/nodes/$nodeId/artifacts' as never,
           params: { nodeId: activeNodeId } as never,
         });
       } else {
@@ -450,6 +466,37 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
               aria-hidden="true"
               className="pointer-events-none absolute top-0 left-0 rounded-md bg-sidebar-accent/70 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
             />
+
+            <button
+              type="button"
+              data-slot="sidebar-artifacts-nav"
+              aria-current={isArtifactsActive ? 'page' : undefined}
+              onClick={handleOpenArtifacts}
+              onMouseEnter={(event) => navHoverPlate.moveTo(event.currentTarget)}
+              onFocus={(event) => navHoverPlate.moveTo(event.currentTarget)}
+              className={cn(
+                'relative z-[1] flex h-8 w-full items-center justify-between overflow-hidden rounded-md pl-3 pr-2.5 text-[13px] tx-fast cursor-pointer',
+                isArtifactsActive
+                  ? 'bg-card font-medium text-foreground shadow-2xs'
+                  : 'font-normal text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <StatusSpine
+                tone={isArtifactsActive ? 'primary' : 'none'}
+                className="top-1.5 bottom-1.5"
+              />
+              <span className="flex min-w-0 items-center gap-2">
+                <Layers
+                  className={cn(
+                    'size-4 shrink-0',
+                    isArtifactsActive ? 'text-primary' : 'text-muted-foreground',
+                  )}
+                  strokeWidth={1.75}
+                />
+                <span className="truncate">{t('sidebar.panel.artifacts')}</span>
+              </span>
+              <ArtifactsBadge />
+            </button>
 
             <button
               type="button"

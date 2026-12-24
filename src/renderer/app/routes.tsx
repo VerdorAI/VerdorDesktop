@@ -101,6 +101,21 @@ export interface AutomationsSearch {
   create?: boolean;
 }
 
+/** 全局「产物」画布的子视图枚举。 */
+export type ArtifactsCanvasView = 'viewer' | 'history' | 'diff' | 'raw' | 'trash';
+
+/** `/nodes/$nodeId/artifacts` 路由的 URL Search 参数结构。 */
+export interface ArtifactsSearch {
+  /** 深链选中的产物 ID（`art_<ULID>`）。 */
+  artifact?: string;
+  /** 可选指定查看的版本号（正整数）。 */
+  version?: number;
+  /** 可选画布子视图（预览 / 历史 / 对比 / 原始文件 / 回收站）。 */
+  view?: ArtifactsCanvasView;
+  /** 可选类型过滤（如 `document`、`web` 或扩展类型标识）。 */
+  type?: string;
+}
+
 /** 「项目」板块一级视图枚举（全部项目库 / 虚拟工作区画板）。 */
 export type ProjectsCanvasView = 'library' | 'workspace';
 
@@ -305,6 +320,45 @@ export function validateAutomationsSearch(search: Record<string, unknown>): Auto
   return result;
 }
 
+const ARTIFACTS_SEARCH_MAX_ID_LEN = 128;
+
+/**
+ * 校验并清洗 `/nodes/$nodeId/artifacts` 路由的原始 URL Search 参数（严格白名单与长度限流）。
+ */
+export function validateArtifactsSearch(search: Record<string, unknown>): ArtifactsSearch {
+  const result: ArtifactsSearch = {};
+  if (typeof search.artifact === 'string') {
+    const trimmed = search.artifact.trim();
+    if (trimmed.length > 0 && trimmed.length <= ARTIFACTS_SEARCH_MAX_ID_LEN) {
+      result.artifact = trimmed;
+    }
+  }
+  if (typeof search.version === 'number' && Number.isInteger(search.version) && search.version > 0) {
+    result.version = search.version;
+  } else if (typeof search.version === 'string' && /^\d+$/.test(search.version.trim())) {
+    const parsed = Number.parseInt(search.version.trim(), 10);
+    if (Number.isSafeInteger(parsed) && parsed > 0) {
+      result.version = parsed;
+    }
+  }
+  if (
+    search.view === 'viewer' ||
+    search.view === 'history' ||
+    search.view === 'diff' ||
+    search.view === 'raw' ||
+    search.view === 'trash'
+  ) {
+    result.view = search.view;
+  }
+  if (typeof search.type === 'string') {
+    const trimmed = search.type.trim();
+    if (trimmed.length > 0 && trimmed.length <= ARTIFACTS_SEARCH_MAX_ID_LEN) {
+      result.type = trimmed;
+    }
+  }
+  return result;
+}
+
 const PROJECTS_SEARCH_MAX_ID_LEN = 128;
 
 /**
@@ -386,6 +440,8 @@ export interface VerdorRouteViews {
   ProjectsView: React.ComponentType;
   /** `/nodes/$nodeId/automations` 独立自动化计划与运行历史视图。 */
   AutomationsView: React.ComponentType;
+  /** `/nodes/$nodeId/artifacts` 全局产物库双栏工作台视图。 */
+  ArtifactsView: React.ComponentType;
 }
 
 /**
@@ -403,6 +459,7 @@ export const DEFAULT_ROUTE_VIEWS: VerdorRouteViews = {
   UsageView: createPlaceholderSlot('usage'),
   ProjectsView: createPlaceholderSlot('projects'),
   AutomationsView: createPlaceholderSlot('automations'),
+  ArtifactsView: createPlaceholderSlot('artifacts'),
 };
 
 /**
@@ -628,6 +685,17 @@ export function createVerdorRouter(
     },
   });
 
+  // 11. `/nodes/$nodeId/artifacts` — 独立「产物」全局双栏画布
+  const artifactsRoute = createRoute({
+    getParentRoute: () => nodeLayoutRoute,
+    path: '/artifacts',
+    validateSearch: validateArtifactsSearch,
+    component: () => {
+      const ArtifactsComponent = views.ArtifactsView;
+      return <ArtifactsComponent />;
+    },
+  });
+
   const routeTree = rootRoute.addChildren([
     indexRoute,
     connectRoute,
@@ -640,6 +708,7 @@ export function createVerdorRouter(
       usageRoute,
       projectsRoute,
       automationsRoute,
+      artifactsRoute,
     ]),
   ]);
 

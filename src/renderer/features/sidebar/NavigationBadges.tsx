@@ -1,4 +1,7 @@
+import { hasArtifactsV1Capability } from '@shared/types/artifact';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { useArtifactStore } from '@/stores/artifact.store';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useMarketStore } from '@/stores/market.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useUsageStore } from '@/stores/usage.store';
@@ -11,6 +14,25 @@ function Dot({ slot, label, color }: { slot: string; label: string; color: strin
       aria-label={label}
       title={label}
       className={cn('size-[7px] shrink-0 rounded-full', color)}
+    />
+  );
+}
+
+export function ArtifactsBadge() {
+  const { t } = useAppTranslation('nav');
+  const supported = useConnectionStore((s) =>
+    hasArtifactsV1Capability(s.connection.handshake?.capabilities),
+  );
+  const hasUnread = useArtifactStore((s) =>
+    !s.unimplemented &&
+    s.artifacts.some((item) => item.deletedUnixMs <= 0 && item.headVersion > item.seenVersion),
+  );
+  if (!supported || !hasUnread) return null;
+  return (
+    <Dot
+      slot="sidebar-artifacts-dot-unread"
+      label={t('sidebar.badges.unreadArtifacts')}
+      color="bg-primary"
     />
   );
 }
