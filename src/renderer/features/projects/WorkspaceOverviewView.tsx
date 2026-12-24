@@ -75,10 +75,10 @@ function resolveSessionVisualStatus(
 
 function spineToneForStatus(
   status: SessionVisualStatus,
-): 'primary' | 'amber' | 'lapis' | 'none' {
+): 'primary' | 'amber' | 'done' | 'none' {
   if (status === 'running') return 'primary';
   if (status === 'attention') return 'amber';
-  if (status === 'unread') return 'lapis';
+  if (status === 'unread') return 'done';
   return 'none';
 }
 
@@ -444,7 +444,7 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                             className={cn(
                               visualStatus === 'running' && 'text-primary',
                               visualStatus === 'attention' && 'text-amber',
-                              visualStatus === 'unread' && 'text-lapis',
+                              visualStatus === 'unread' && 'text-done',
                             )}
                           >
                             {statusLabel}

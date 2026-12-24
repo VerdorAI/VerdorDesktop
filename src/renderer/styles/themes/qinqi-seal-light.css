@@ -3,11 +3,12 @@
  * 意象：「弹琴复长啸」——古琴通体黑漆，只有丝弦与金徽；日间主色即浓墨，全界面唯一彩色是一方朱批。
  * 规范与设计溯源：DESIGN_PHILOSOPHY §三、spec/0005（插件主题兼容锚点 --radius）、spec/0008、design/0006
  *
- * 仅在 `html[data-palette="qinqi"]` 或设置预览 `[data-palette-preview="qinqi"]` 下生效；
+ * 默认配色（未声明 `data-palette` 或 `html[data-palette="qinqi"]` 时生效），作为全部语义令牌的基底；
  * `--verdor-lapis` 语义为「副强调色」，本配色取朱批；`--syntax-anchor-primary` 为语法色盘提供彩色锚点（主色为无彩浓墨）。
  */
-html[data-palette="qinqi"][data-theme="light"],
-.theme-preview-light[data-palette-preview="qinqi"] {
+:root,
+html[data-theme="light"],
+.theme-preview-light {
   color-scheme: light;
 
   --background: #f7f6f3;
@@ -46,6 +47,8 @@ html[data-palette="qinqi"][data-theme="light"],
   --radius: 0.5rem; /* 开放插件兼容锚点（spec/0005）；渲染层圆角一律走 --verdor-radius-* 七档阶梯 */
 
   --verdor-amber: #855712;
+  /* 已完成待查看：与 Diff 新增同守「完成 = 绿」通用约定，固定绿色、不随配色切换（月下竹影直接继承本基底，严禁覆盖） */
+  --verdor-done: #14652e;
   --verdor-lapis: #a43e28;
   --verdor-plum: #6a4f7c;
   --verdor-lapis-foreground: #f7f6f3;
@@ -53,11 +56,16 @@ html[data-palette="qinqi"][data-theme="light"],
   --review-soft: rgba(164, 62, 40, 0.09);
   --syntax-anchor-primary: #3c6194;
 
-  --diff-add-bg: rgba(60, 97, 148, 0.08);
-  --diff-add-fg: #3c6194;
+  /* Diff 新增：遵循全行业「+ 绿 / − 红」约定，固定绿色、不随配色切换（月下竹影直接继承本基底，严禁覆盖） */
+  --diff-add-bg: rgba(20, 101, 46, 0.10);
+  --diff-add-fg: #14652e;
   --diff-del-bg: rgba(163, 48, 63, 0.08);
   --diff-del-fg: #93293a;
   --diff-mod-fg: var(--verdor-amber);
+
+  /* 行内代码（反引号）：与正文拉开冷暖 / 色相差，底色取同色系淡染以适配画布、卡片与悬停面（黛） */
+  --md-inline-code-fg: #36598b;
+  --md-inline-code-bg: rgba(60, 97, 148, 0.09);
 
   /* Git 提交历史泳道语义色板（素笺 · 墨 / 黛 / 朱批 / 金徽，零绿色，design/0070） */
   --git-lane-0: #23211e;

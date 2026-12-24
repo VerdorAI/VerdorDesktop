@@ -111,18 +111,18 @@ describe('WindowManager 跨平台无边框标题栏与关闭隐藏至托盘策�
     expect(electronMock.createdOptions.at(-1)?.trafficLightPosition).toEqual({ x: 20, y: 19 });
   });
 
-  it('首帧窗口底色按配色方案与浅深基调匹配，未知配色与读取失败回落月下竹影深色', () => {
+  it('首帧窗口底色按配色方案与浅深基调匹配，未知配色与读取失败回落琴漆朱批深色', () => {
     const backgroundFor = (prefs: Record<string, unknown>): unknown => {
       new WindowManager({ store: createStubStore(prefs) }).createMainWindow();
       return electronMock.createdOptions.at(-1)?.backgroundColor;
     };
-    expect(backgroundFor({ theme: 'light' })).toBe('#f6f5f1');
-    expect(backgroundFor({ theme: 'dark' })).toBe('#121419');
-    expect(backgroundFor({ theme: 'light', colorPalette: 'qinqi' })).toBe('#f7f6f3');
-    expect(backgroundFor({ theme: 'dark', colorPalette: 'qinqi' })).toBe('#141413');
+    expect(backgroundFor({ theme: 'light' })).toBe('#f7f6f3');
+    expect(backgroundFor({ theme: 'dark' })).toBe('#141413');
+    expect(backgroundFor({ theme: 'light', colorPalette: 'moon' })).toBe('#f6f5f1');
+    expect(backgroundFor({ theme: 'dark', colorPalette: 'moon' })).toBe('#121419');
     // 跟随系统：mock 的 nativeTheme 为深色
-    expect(backgroundFor({ theme: 'system', colorPalette: 'qinqi' })).toBe('#141413');
-    expect(backgroundFor({ theme: 'light', colorPalette: 'paper' })).toBe('#f6f5f1');
+    expect(backgroundFor({ theme: 'system', colorPalette: 'moon' })).toBe('#121419');
+    expect(backgroundFor({ theme: 'light', colorPalette: 'paper' })).toBe('#f7f6f3');
 
     const brokenStore = {
       ...createStubStore(),
@@ -131,7 +131,7 @@ describe('WindowManager 跨平台无边框标题栏与关闭隐藏至托盘策�
       },
     } as unknown as DesktopStore;
     new WindowManager({ store: brokenStore }).createMainWindow();
-    expect(electronMock.createdOptions.at(-1)?.backgroundColor).toBe('#121419');
+    expect(electronMock.createdOptions.at(-1)?.backgroundColor).toBe('#141413');
   });
 
   it('关闭窗口时按策略执行隐藏至托盘、无托盘降级最小化或显式退出放行，并同步最大化事件', () => {

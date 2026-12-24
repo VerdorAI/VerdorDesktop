@@ -605,13 +605,13 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 .verdor-markdown :not(pre) > code:not([class*="language-"]) {
   border: 0;
   border-radius: var(--verdor-radius-sm);
-  background: color-mix(in srgb, var(--muted) 92%, transparent);
+  background: var(--md-inline-code-bg);
   padding: var(--md-code-pad-y) var(--md-code-pad-x);
   font-family: var(--font-mono);
   font-size: 0.86em;
   font-variant-ligatures: var(--code-font-ligatures);
   font-feature-settings: var(--code-font-features);
-  color: var(--primary);
+  color: var(--md-inline-code-fg);
 }
 
 /* InlineLabel 内部嵌套反引号（如 [`scope-manage.md`](./scope-manage.md)）：彻底扁平透明，杜绝双重胶囊套娃与串色 */
@@ -1270,8 +1270,8 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 }
 
 .verdor-markdown-editor .verdor-md-edit-tok-code {
-  color: var(--primary);
-  background-color: color-mix(in srgb, var(--muted) 92%, transparent);
+  color: var(--md-inline-code-fg);
+  background-color: var(--md-inline-code-bg);
   border-radius: var(--verdor-radius-sm);
 }
 

@@ -463,7 +463,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
                         </span>
                         {cp.cumulativeFilesChanged > 0 ? (
                           <span className="font-mono tabular">
-                            <span className="text-emerald">+{cp.cumulativeAdditions}</span>
+                            <span className="text-diff-add-fg">+{cp.cumulativeAdditions}</span>
                             <span> / </span>
                             <span className="text-destructive">-{cp.cumulativeDeletions}</span>
                           </span>

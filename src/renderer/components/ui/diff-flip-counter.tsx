@@ -100,7 +100,7 @@ export const DiffFlipStat = React.memo(function DiffFlipStat({
           direction="up"
           resolvedMotionMode={resolvedMotionMode}
           isWindowVisible={isWindowVisible}
-          colorClassName="text-primary"
+          colorClassName="text-diff-add-fg"
         />
       ) : null}
       {showRemoved ? (

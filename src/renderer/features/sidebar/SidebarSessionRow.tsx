@@ -159,7 +159,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
         : indicator === 'running'
           ? 'primary'
           : indicator === 'unread'
-            ? 'lapis'
+            ? 'done'
             : 'none';
   const tags = session.tags ?? [];
   const primaryTag = tags[0] ?? null;

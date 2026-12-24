@@ -92,8 +92,8 @@ const INDICATOR_DETAIL_STYLE: Readonly<
     dotClassName: 'bg-destructive',
   },
   unread: {
-    tone: 'lapis',
-    dotClassName: 'bg-[var(--verdor-lapis)]',
+    tone: 'done',
+    dotClassName: 'bg-[var(--verdor-done)]',
   },
   idle: {
     tone: 'muted',

@@ -284,8 +284,8 @@ html[data-theme="dark"] .composer-chip-line-range {
 }
 
 .composer-editable::highlight(composer-md-code) {
-  color: var(--primary);
-  background-color: color-mix(in srgb, var(--muted) 92%, transparent);
+  color: var(--md-inline-code-fg);
+  background-color: var(--md-inline-code-bg);
   text-shadow: none;
 }
 

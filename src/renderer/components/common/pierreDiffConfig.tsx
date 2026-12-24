@@ -40,7 +40,7 @@ export interface BuildPierreThemeCssOptions {
  * `[Renderer]` 生成 `@pierre/diffs` Shadow DOM 的 Verdor 双主题语义配色与排版 CSS。
  *
  * @remarks
- * 覆盖 `@pierre/diffs` 默认的高饱和荧光绿/红/蓝锚点，改为随配色切换的克制语义色（新增 `--diff-add-fg` 黛蓝系 / 删除朱砂系 / 修改 `--diff-mod-fg`），
+ * 覆盖 `@pierre/diffs` 默认的高饱和荧光绿/红/蓝锚点，改为克制语义色（新增 `--diff-add-fg` 固定绿色、不随配色切换 / 删除朱砂系 / 修改 `--diff-mod-fg`），
  * 并确保行背景、词级行内强调、行号、分隔条、双栏斜纹补齐区、选区、合并冲突与悬浮查找在深浅双主题下均清晰和谐。
  */
 export function buildPierreThemeUnsafeCSS({

@@ -169,8 +169,8 @@ export const SESSION_INDICATOR_META: Readonly<
     },
   },
   unread: {
-    className: 'size-1.5 shrink-0 rounded-full bg-[var(--verdor-lapis)]',
-    spineClassName: 'bg-[var(--verdor-lapis)]',
+    className: 'size-1.5 shrink-0 rounded-full bg-[var(--verdor-done)]',
+    spineClassName: 'bg-[var(--verdor-done)]',
     get label() {
       return translateNav('sidebar.projectTree.indicators.unread');
     },

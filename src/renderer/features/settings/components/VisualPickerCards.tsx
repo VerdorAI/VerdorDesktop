@@ -5,7 +5,7 @@
  * - {@link ThemePickerGrid}：浅色 / 深色 / 跟随系统（对角斜切）三卡缩略图，
  *   通过 `.theme-preview-light` 与 `.theme-preview-dark` 100% 消费语义 Token（零硬编码 Hex），
  *   并以 `data-palette-preview` 跟随当前配色方案渲染；
- * - {@link ColorPalettePickerGrid}：「月下竹影」/「琴漆朱批」双卡缩略图，按当前生效的浅色或深色
+ * - {@link ColorPalettePickerGrid}：「琴漆朱批」（默认）/「月下竹影」双卡缩略图，按当前生效的浅色或深色
  *   基调分别预览两套配色（同样经 `data-palette-preview` 切换语义 Token 作用域）；
  * - {@link BoardPlacementPickerGrid}：三栏微缩桌面双卡，悬浮卡片带实时虚线标尺 `356px · 30%` 并动态缩放。
  */
@@ -14,6 +14,7 @@ import * as React from 'react';
 import { Check } from 'lucide-react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { DEFAULT_COLOR_PALETTE } from '@shared/types/preferences';
 import type {
   BoardPlacement,
   ColorPalette,
@@ -51,7 +52,7 @@ const THEME_CARD_META: ReadonlyArray<{
 export const ThemePickerGrid: React.FC<ThemePickerGridProps> = ({
   value,
   onChange,
-  colorPalette = 'moon',
+  colorPalette = DEFAULT_COLOR_PALETTE,
 }) => {
   const { t } = useAppTranslation('settings');
   return (
@@ -134,16 +135,16 @@ const COLOR_PALETTE_CARD_META: ReadonlyArray<{
   readonly dataSlot: string;
 }> = Object.freeze([
   {
-    value: 'moon',
-    labelKey: 'components.visualPickers.colorPalette.moon',
-    descriptionKey: 'components.visualPickers.colorPaletteDescription.moon',
-    dataSlot: 'settings-color-palette-moon',
-  },
-  {
     value: 'qinqi',
     labelKey: 'components.visualPickers.colorPalette.qinqi',
     descriptionKey: 'components.visualPickers.colorPaletteDescription.qinqi',
     dataSlot: 'settings-color-palette-qinqi',
+  },
+  {
+    value: 'moon',
+    labelKey: 'components.visualPickers.colorPalette.moon',
+    descriptionKey: 'components.visualPickers.colorPaletteDescription.moon',
+    dataSlot: 'settings-color-palette-moon',
   },
 ]);
 

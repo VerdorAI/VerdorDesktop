@@ -3,11 +3,11 @@
  * 意象：黑漆琴身上的月白丝弦——夜间主色即月白，副色为朱批，金徽表示待决。
  * 规范与设计溯源：DESIGN_PHILOSOPHY §三、spec/0005（插件主题兼容锚点 --radius）、spec/0008、design/0006
  *
- * 仅在 `html[data-palette="qinqi"]` 或设置预览 `[data-palette-preview="qinqi"]` 下生效。
+ * 默认配色的深色基底（`.dark` / `html[data-theme="dark"]`）。
  */
-html[data-palette="qinqi"][data-theme="dark"],
-html[data-palette="qinqi"].dark,
-.theme-preview-dark[data-palette-preview="qinqi"] {
+.dark,
+html[data-theme="dark"],
+.theme-preview-dark {
   color-scheme: dark;
 
   --background: #141413;
@@ -46,6 +46,8 @@ html[data-palette="qinqi"].dark,
   --radius: 0.5rem; /* 开放插件兼容锚点（spec/0005）；渲染层圆角一律走 --verdor-radius-* 七档阶梯 */
 
   --verdor-amber: #d9a24d;
+  /* 已完成待查看：与 Diff 新增同守「完成 = 绿」通用约定，固定绿色、不随配色切换（月下竹影直接继承本基底，严禁覆盖） */
+  --verdor-done: #56c46b;
   --verdor-lapis: #e58266;
   --verdor-plum: #c4a3d6;
   --verdor-lapis-foreground: #22100a;
@@ -53,11 +55,16 @@ html[data-palette="qinqi"].dark,
   --review-soft: rgba(229, 130, 102, 0.13);
   --syntax-anchor-primary: #86a6d6;
 
-  --diff-add-bg: rgba(134, 166, 214, 0.13);
-  --diff-add-fg: #a9c1e6;
+  /* Diff 新增：遵循全行业「+ 绿 / − 红」约定，固定绿色、不随配色切换（月下竹影直接继承本基底，严禁覆盖） */
+  --diff-add-bg: rgba(86, 196, 107, 0.15);
+  --diff-add-fg: #56c46b;
   --diff-del-bg: rgba(226, 106, 122, 0.14);
   --diff-del-fg: #f0a5af;
   --diff-mod-fg: var(--verdor-amber);
+
+  /* 行内代码（反引号）：与正文拉开冷暖 / 色相差，底色取同色系淡染以适配画布、卡片与悬停面（黛） */
+  --md-inline-code-fg: #a9c1e6;
+  --md-inline-code-bg: rgba(134, 166, 214, 0.14);
 
   /* Git 提交历史泳道语义色板（漆夜 · 月白 / 黛 / 朱批 / 金徽，零绿色，design/0070） */
   --git-lane-0: #e8e5de;

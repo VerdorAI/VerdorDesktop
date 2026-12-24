@@ -6,10 +6,10 @@
 @import "tailwindcss";
 @source "../../../node_modules/streamdown/dist/*.js";
 @import "./fonts.css";
-@import "./themes/moon-grove-light.css";
-@import "./themes/moon-grove-dark.css";
 @import "./themes/qinqi-seal-light.css";
 @import "./themes/qinqi-seal-dark.css";
+@import "./themes/moon-grove-light.css";
+@import "./themes/moon-grove-dark.css";
 @import "./markdown.css";
 
 @custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
@@ -48,6 +48,7 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-amber: var(--verdor-amber);
+  --color-done: var(--verdor-done);
   --color-lapis: var(--verdor-lapis);
   --color-lapis-foreground: var(--verdor-lapis-foreground);
   --color-review: var(--review);

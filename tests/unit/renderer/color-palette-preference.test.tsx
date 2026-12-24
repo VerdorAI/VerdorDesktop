@@ -77,8 +77,8 @@ afterEach(() => {
 });
 
 describe('配色方案枚举校验', () => {
-  it('仅接受 moon 与 qinqi，拒绝已移除的旧配色与大小写变体', () => {
-    expect(DEFAULT_COLOR_PALETTE).toBe('moon');
+  it('仅接受 qinqi 与 moon，默认琴漆朱批，拒绝已移除的旧配色与大小写变体', () => {
+    expect(DEFAULT_COLOR_PALETTE).toBe('qinqi');
     expect(isColorPalette('moon')).toBe(true);
     expect(isColorPalette('qinqi')).toBe(true);
     for (const legacy of ['paper', 'biyori', 'ink-bamboo', 'MOON', '', null, undefined, 1]) {
@@ -88,7 +88,7 @@ describe('配色方案枚举校验', () => {
 });
 
 describe.each(['Electron', 'Web'])('%s 配色偏好持久化', (platform) => {
-  it('首次默认月下竹影，旧值回落，合法补丁落盘，非法补丁保留上次选择', ({ onTestFinished }) => {
+  it('首次默认琴漆朱批，旧值回落，合法补丁落盘，非法补丁保留上次选择', ({ onTestFinished }) => {
     let read: () => DesktopPreferences;
     let patch: (value: Partial<DesktopPreferences>) => DesktopPreferences;
     let seed: (raw: object) => void;
@@ -116,68 +116,68 @@ describe.each(['Electron', 'Web'])('%s 配色偏好持久化', (platform) => {
       };
     }
 
-    expect(read().colorPalette).toBe('moon');
-    seed({ clientId: 'fixed', theme: 'light', colorPalette: 'paper' });
-    expect(read()).toMatchObject({ theme: 'light', colorPalette: 'moon' });
-
-    patch({ colorPalette: 'qinqi' });
-    expect(read()).toMatchObject({ theme: 'light', colorPalette: 'qinqi' });
-    patch({ colorPalette: 'biyori' as never });
     expect(read().colorPalette).toBe('qinqi');
+    seed({ clientId: 'fixed', theme: 'light', colorPalette: 'paper' });
+    expect(read()).toMatchObject({ theme: 'light', colorPalette: 'qinqi' });
+
+    patch({ colorPalette: 'moon' });
+    expect(read()).toMatchObject({ theme: 'light', colorPalette: 'moon' });
+    patch({ colorPalette: 'biyori' as never });
+    expect(read().colorPalette).toBe('moon');
     patch({ theme: 'dark' });
-    expect(read()).toMatchObject({ theme: 'dark', colorPalette: 'qinqi' });
+    expect(read()).toMatchObject({ theme: 'dark', colorPalette: 'moon' });
   });
 });
 
 it('主进程偏好清洗：缺失或非法配色回落默认值，合法值原样保留', () => {
-  const defaults = { clientId: 'desktop-fixed', colorPalette: 'moon' } as DesktopPreferences;
-  expect(sanitizePreferences({ colorPalette: 'qinqi' }, defaults).colorPalette).toBe('qinqi');
-  expect(sanitizePreferences({ colorPalette: 'green' as never }, defaults).colorPalette).toBe('moon');
+  const defaults = { clientId: 'desktop-fixed', colorPalette: 'qinqi' } as DesktopPreferences;
+  expect(sanitizePreferences({ colorPalette: 'moon' }, defaults).colorPalette).toBe('moon');
+  expect(sanitizePreferences({ colorPalette: 'green' as never }, defaults).colorPalette).toBe('qinqi');
   expect(sanitizePreferences({}, { clientId: 'desktop-fixed' } as DesktopPreferences).colorPalette).toBe(
-    'moon',
+    'qinqi',
   );
 });
 
 describe('UI Store 配色切换与 DOM 同步', () => {
   it('setColorPalette 即时写入 data-palette（先于高亮色板同步）并保存偏好', () => {
     const root = stubDocument();
-    ui().setColorPalette('qinqi');
-    expect(ui().colorPalette).toBe('qinqi');
-    expect(root.dataset.palette).toBe('qinqi');
-    expect(syntaxSync.paletteAtCall.at(-1)).toBe('qinqi');
-    expect(client.updatePreferences).toHaveBeenCalledWith({ colorPalette: 'qinqi' });
+    ui().setColorPalette('moon');
+    expect(ui().colorPalette).toBe('moon');
+    expect(root.dataset.palette).toBe('moon');
+    expect(syntaxSync.paletteAtCall.at(-1)).toBe('moon');
+    expect(client.updatePreferences).toHaveBeenCalledWith({ colorPalette: 'moon' });
 
     ui().setTheme('light');
     expect(root.dataset.theme).toBe('light');
-    expect(root.dataset.palette).toBe('qinqi');
+    expect(root.dataset.palette).toBe('moon');
   });
 
   it('非法配色被忽略且不触发保存', () => {
     const root = stubDocument();
     ui().setColorPalette('paper' as never);
-    expect(ui().colorPalette).toBe('moon');
+    expect(ui().colorPalette).toBe('qinqi');
     expect(root.dataset.palette).toBeUndefined();
     expect(client.updatePreferences).not.toHaveBeenCalled();
   });
 
-  it('水合读取已保存配色，旧值回落月下竹影，重置恢复默认', async () => {
+  it('水合读取已保存配色，旧值回落琴漆朱批，重置恢复默认', async () => {
     const root = stubDocument();
     client.getPreferences
-      .mockResolvedValueOnce({ theme: 'dark', colorPalette: 'qinqi' })
+      .mockResolvedValueOnce({ theme: 'dark', colorPalette: 'moon' })
       .mockResolvedValueOnce({ theme: 'dark', colorPalette: 'paper' });
+    await ui().hydrateFromPreferences();
+    expect(ui().colorPalette).toBe('moon');
+    expect(root.dataset.palette).toBe('moon');
+    expect(syntaxSync.paletteAtCall.at(-1)).toBe('moon');
+
     await ui().hydrateFromPreferences();
     expect(ui().colorPalette).toBe('qinqi');
     expect(root.dataset.palette).toBe('qinqi');
-    expect(syntaxSync.paletteAtCall.at(-1)).toBe('qinqi');
 
-    await ui().hydrateFromPreferences();
-    expect(ui().colorPalette).toBe('moon');
-    expect(root.dataset.palette).toBe('moon');
-
-    ui().setColorPalette('qinqi');
+    ui().setColorPalette('moon');
     ui().reset();
-    expect(ui().colorPalette).toBe('moon');
-    expect(root.dataset.palette).toBe('moon');
+    expect(ui().colorPalette).toBe('qinqi');
+    expect(root.dataset.palette).toBe('qinqi');
   });
 });
 
@@ -191,6 +191,8 @@ describe('外观设置配色选择', () => {
     expect(html).toContain('琴漆朱批');
     expect(html).toMatch(/data-slot="settings-color-palette-qinqi" aria-pressed="true"/);
     expect(html).toMatch(/data-slot="settings-color-palette-moon" aria-pressed="false"/);
+    // 琴漆朱批为默认第一配色，卡片排在月下竹影之前
+    expect(html.indexOf('settings-color-palette-qinqi')).toBeLessThan(html.indexOf('settings-color-palette-moon'));
 
     const paletteGrid = html.slice(html.indexOf('settings-color-palette-picker-grid'));
     expect(paletteGrid).toMatch(/data-palette-preview="moon" class="[^"]*theme-preview-light/);

@@ -465,7 +465,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
             onClick={handleMarkRead}
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
           >
-            <CheckCheck className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
+            <CheckCheck className="size-3.5 text-[var(--verdor-done)]" strokeWidth={1.75} />
             <span>{t('sidebar.contextMenu.markRead')}</span>
           </button>
         ) : null}

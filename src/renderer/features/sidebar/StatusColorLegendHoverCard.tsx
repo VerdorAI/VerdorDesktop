@@ -4,8 +4,8 @@
  * @remarks
  * 基于 `@base-ui/react/preview-card` 实现，为侧边栏「等待关注」与「已完成待查看」组头的
  * 状态色点/计数器提供中文释义与实时分项计数：
- * - `scope === 'unread'`：解释青金石藏蓝（`--verdor-lapis`）的「已完成待查看」含义与数量；
- * - `scope === 'attention'`：解释琥珀（待审批）、竹青（进行中）、朱红（已失败）与藏蓝（已完成待查看）四色书脊说明与计数；
+ * - `scope === 'unread'`：解释固定绿色（`--verdor-done`，不随配色切换）的「已完成待查看」含义与数量；
+ * - `scope === 'attention'`：解释待决色（待审批）与危险色（已失败）书脊说明与计数；
  * - 100% 使用语义 CSS Token 与 `z-[var(--z-popover)]`，接入浏览器避让与同进程透明子窗口 Portal 分流，不再触发原生浏览器冻结。
  */
 
@@ -145,7 +145,7 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
           key: 'unread',
           label: t('sidebar.statusLegend.unreadLabel'),
           description: t('sidebar.statusLegend.unreadDesc'),
-          barClassName: 'bg-[var(--verdor-lapis)]',
+          barClassName: 'bg-[var(--verdor-done)]',
           count: counts.unread,
         },
       ];

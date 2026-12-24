@@ -244,7 +244,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     await browser.page.evalJs(`window.dispatchEvent(new Event('focus'));`);
     await sleep(60);
 
-    // 3. 默认「月下竹影」配色下切换「浅色」(#f6f5f1) 与「深色」(#121419) 主题并校验 CSS 变量
+    // 3. 默认「琴漆朱批」配色下切换「浅色」(#f7f6f3) 与「深色」(#141413) 主题并校验 CSS 变量
     await browser.page.evalJs(`
       const lightBtn = Array.from(document.querySelectorAll('button')).find((b) =>
         (b.textContent || '').trim() === '浅色',
@@ -269,8 +269,8 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     `);
     expect(lightCheck.dataTheme).toBe('light');
     expect(lightCheck.hasDarkClass).toBe(false);
-    expect(lightCheck.bgVar).toBe('#f6f5f1');
-    expect(lightCheck.bodyBg).toBe('rgb(246, 245, 241)');
+    expect(lightCheck.bgVar).toBe('#f7f6f3');
+    expect(lightCheck.bodyBg).toBe('rgb(247, 246, 243)');
 
     await browser.page.evalJs(`
       const darkBtn = Array.from(document.querySelectorAll('button')).find((b) =>
@@ -296,8 +296,8 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     `);
     expect(darkCheck.dataTheme).toBe('dark');
     expect(darkCheck.hasDarkClass).toBe(true);
-    expect(darkCheck.bgVar).toBe('#121419');
-    expect(darkCheck.bodyBg).toBe('rgb(18, 20, 25)');
+    expect(darkCheck.bgVar).toBe('#141413');
+    expect(darkCheck.bodyBg).toBe('rgb(20, 20, 19)');
 
     // 4. 切换动效模式至 reduced 与 off，并校验实际计算样式收敛至无动画/无滤镜
     await browser.page.evalJs(`

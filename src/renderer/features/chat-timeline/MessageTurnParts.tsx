@@ -473,7 +473,7 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
                     </span>
                     {filesChanged > 0 ? (
                       <span className="shrink-0 font-mono text-[10.5px] tabular">
-                        <span className="text-emerald">+{additions}</span>
+                        <span className="text-diff-add-fg">+{additions}</span>
                         <span className="text-muted-foreground"> / </span>
                         <span className="text-destructive">-{deletions}</span>
                       </span>

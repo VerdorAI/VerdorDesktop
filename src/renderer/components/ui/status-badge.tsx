@@ -22,6 +22,7 @@ const statusMicroBadgeVariants = cva(
         destructive: 'text-destructive',
         primary: 'text-primary',
         lapis: 'text-[var(--verdor-lapis)]',
+        done: 'text-[var(--verdor-done)]',
         muted: 'text-muted-foreground',
       },
       appearance: {
@@ -34,6 +35,7 @@ const statusMicroBadgeVariants = cva(
       { tone: 'destructive', appearance: 'soft', className: 'bg-destructive/14' },
       { tone: 'primary', appearance: 'soft', className: 'bg-primary/14' },
       { tone: 'lapis', appearance: 'soft', className: 'bg-[var(--verdor-lapis)]/14' },
+      { tone: 'done', appearance: 'soft', className: 'bg-[var(--verdor-done)]/14' },
       { tone: 'muted', appearance: 'soft', className: 'bg-muted' },
     ],
     defaultVariants: {
@@ -50,6 +52,7 @@ const STATUS_DOT_TONE_CLASS: Readonly<
   destructive: 'bg-destructive',
   primary: 'bg-primary',
   lapis: 'bg-[var(--verdor-lapis)]',
+  done: 'bg-[var(--verdor-done)]',
   muted: 'bg-muted-foreground',
 };
 
@@ -66,6 +69,7 @@ const statusSpineVariants = cva(
         destructive: 'bg-destructive',
         primary: 'bg-primary',
         lapis: 'bg-[var(--verdor-lapis)]',
+        done: 'bg-[var(--verdor-done)]',
       },
       pulse: {
         true: 'verdor-spine-running',

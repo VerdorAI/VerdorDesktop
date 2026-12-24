@@ -59,10 +59,10 @@ import { CreateWorkspaceDialog } from './WorkspaceModals';
 
 function spineToneForActivity(
   state: WorkspaceActivityState,
-): 'primary' | 'amber' | 'lapis' | 'none' {
+): 'primary' | 'amber' | 'done' | 'none' {
   if (state === 'running') return 'primary';
   if (state === 'attention') return 'amber';
-  if (state === 'unread') return 'lapis';
+  if (state === 'unread') return 'done';
   return 'none';
 }
 

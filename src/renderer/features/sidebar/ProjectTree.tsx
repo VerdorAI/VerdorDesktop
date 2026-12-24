@@ -779,7 +779,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                           className="inline-flex items-center gap-1 rounded px-1 py-0.5 cursor-help tx-fast hover:bg-sidebar-accent hover:text-foreground"
                         >
                           <span
-                            className="size-1.5 rounded-full bg-[var(--verdor-lapis)]"
+                            className="size-1.5 rounded-full bg-[var(--verdor-done)]"
                             aria-hidden="true"
                           />
                           <span className="font-mono text-[10.5px] tabular opacity-80">

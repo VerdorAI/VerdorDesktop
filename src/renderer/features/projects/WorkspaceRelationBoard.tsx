@@ -72,7 +72,7 @@ function resolveNodeStatus(
 function edgeColorForStatus(status: NodeSessionStatus): string {
   if (status === 'running') return 'var(--primary)';
   if (status === 'attention') return 'var(--verdor-amber)';
-  if (status === 'unread') return 'var(--verdor-lapis)';
+  if (status === 'unread') return 'var(--verdor-done)';
   return 'var(--border)';
 }
 
@@ -277,7 +277,7 @@ export const WorkspaceRelationBoard: React.FC<WorkspaceRelationBoardProps> = ({
                   : status === 'attention'
                     ? 'amber'
                     : status === 'unread'
-                      ? 'lapis'
+                      ? 'done'
                       : 'none';
 
               return (

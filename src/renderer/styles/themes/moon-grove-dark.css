@@ -2,10 +2,12 @@
  * 月下竹影 · 夜黛（Moonlit Grove Dark · 夜色 × 月魄 × 竹黄）
  * 意象：被竹叶筛过的月光——带一点蓝调的夜色画布，主色为清冷月魄蓝，副色为暖竹黄。
  * 规范与设计溯源：DESIGN_PHILOSOPHY §三、spec/0005（插件主题兼容锚点 --radius）、spec/0008、design/0006
+ *
+ * 仅在 `html[data-palette="moon"]` 或设置预览 `[data-palette-preview="moon"]` 下覆盖默认配色。
  */
-.dark,
-html[data-theme="dark"],
-.theme-preview-dark {
+html[data-palette="moon"][data-theme="dark"],
+html[data-palette="moon"].dark,
+.theme-preview-dark[data-palette-preview="moon"] {
   color-scheme: dark;
 
   --background: #121419;
@@ -49,12 +51,16 @@ html[data-theme="dark"],
   --verdor-lapis-foreground: #1c1407;
   --review: var(--verdor-lapis);
   --review-soft: rgba(212, 175, 110, 0.13);
+  --syntax-anchor-primary: var(--primary);
 
-  --diff-add-bg: rgba(163, 184, 218, 0.13);
-  --diff-add-fg: #b9cbe8;
+  /* Diff 新增（--diff-add-*）与已完成待查看（--verdor-done）固定绿色，继承琴漆朱批基底，此处不覆盖 */
   --diff-del-bg: rgba(228, 108, 108, 0.14);
   --diff-del-fg: #f0a3a3;
   --diff-mod-fg: var(--verdor-lapis);
+
+  /* 行内代码（反引号）：与正文拉开冷暖 / 色相差，底色取同色系淡染以适配画布、卡片与悬停面（竹黄） */
+  --md-inline-code-fg: #e0c28a;
+  --md-inline-code-bg: rgba(212, 175, 110, 0.13);
 
   /* Git 提交历史泳道语义色板（夜黛 · 夜色深底清晰对比色系，零绿色，design/0070） */
   --git-lane-0: #a3b8da;

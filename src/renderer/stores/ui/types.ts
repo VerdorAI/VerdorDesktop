@@ -295,7 +295,7 @@ export interface UiStoreState {
   theme: ThemeMode;
   /** 经系统偏好解析后的当前有效主题。 */
   resolvedTheme: ResolvedTheme;
-  /** 当前界面配色方案（`'moon'` 月下竹影 / `'qinqi'` 琴漆朱批），与 {@link theme} 正交组合。 */
+  /** 当前界面配色方案（`'qinqi'` 琴漆朱批，默认 / `'moon'` 月下竹影），与 {@link theme} 正交组合。 */
   colorPalette: ColorPalette;
   /** 当前配置的界面显示语言偏好（`'system' | 'zh-CN' | 'en-US'`）。 */
   uiLanguage: UiLanguagePreference;
