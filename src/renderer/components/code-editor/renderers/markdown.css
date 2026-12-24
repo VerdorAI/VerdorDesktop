@@ -1,4 +1,4 @@
-/* Markdown / MDX 源码专属 CSS 渲染器（零硬编码色值） */
+/* Markdown / MDX 源码专属 CSS 渲染器（零硬编码色值；行内代码与预览态共用 --md-inline-code-* 专色） */
 .verdor-code-editor[data-lang="markdown"] .tok-heading {
   color: var(--syn-keyword);
   font-weight: 600;
@@ -9,8 +9,8 @@
 }
 
 .verdor-code-editor[data-lang="markdown"] .tok-string-special {
-  color: var(--syn-string-special);
-  background-color: color-mix(in oklch, var(--muted) 70%, transparent);
+  color: var(--md-inline-code-fg, var(--syn-string-special));
+  background-color: var(--md-inline-code-bg, color-mix(in oklch, var(--muted) 70%, transparent));
   border-radius: var(--verdor-radius-2xs, 2px);
   padding: 0 3px;
 }

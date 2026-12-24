@@ -263,31 +263,57 @@ describe('BUG 0143 · 文件悬浮预览与右侧源码高亮统一及 YAML 双�
     expect(sliceTokens.some((t) => t.text === 'BuildConfig' && t.classes.includes('tok-type'))).toBe(true);
   });
 
-  it('YAML 重设计配色在日和浅色与墨竹深色下均满足相邻层级显著色相区分及 WCAG AA 可读性', () => {
+  it('YAML 配色在琴漆朱批与月下竹影日夜四态下均满足相邻层级显著色相区分及 WCAG AA 可读性', () => {
     const themes: readonly ThemeAnchorColors[] = [
       {
         mode: 'light',
-        background: '#faf9f5',
-        foreground: '#1e1d1a',
-        muted: '#eceae2',
-        mutedForeground: '#6b6962',
-        primary: '#1e4d3b',
-        lapis: '#1d3c6e',
-        amber: '#a96e1a',
-        plum: '#6f4c7a',
-        destructive: '#b84444',
+        background: '#f7f6f3',
+        foreground: '#1c1b19',
+        muted: '#ebeae5',
+        mutedForeground: '#5f5d58',
+        primary: '#3c6194',
+        uiPrimary: '#23211e',
+        lapis: '#a43e28',
+        amber: '#855712',
+        plum: '#6a4f7c',
+        destructive: '#a3303f',
       },
       {
         mode: 'dark',
-        background: '#141518',
-        foreground: '#ecece9',
-        muted: '#22252b',
-        mutedForeground: '#93969e',
-        primary: '#4a9976',
-        lapis: '#5b84c4',
-        amber: '#d49b3e',
-        plum: '#b48bc2',
-        destructive: '#d46262',
+        background: '#141413',
+        foreground: '#eae8e3',
+        muted: '#222220',
+        mutedForeground: '#97948d',
+        primary: '#86a6d6',
+        uiPrimary: '#e8e5de',
+        lapis: '#e58266',
+        amber: '#d9a24d',
+        plum: '#c4a3d6',
+        destructive: '#e26a7a',
+      },
+      {
+        mode: 'light',
+        background: '#f6f5f1',
+        foreground: '#1d1e22',
+        muted: '#eae8e2',
+        mutedForeground: '#5d5e64',
+        primary: '#2d4a6b',
+        lapis: '#7f5a20',
+        amber: '#944a22',
+        plum: '#6a4f7c',
+        destructive: '#ae3a3a',
+      },
+      {
+        mode: 'dark',
+        background: '#121419',
+        foreground: '#e6e7ea',
+        muted: '#1e2128',
+        mutedForeground: '#8f939c',
+        primary: '#a3b8da',
+        lapis: '#d4af6e',
+        amber: '#e3905f',
+        plum: '#c4a3d6',
+        destructive: '#e46c6c',
       },
     ];
 
@@ -295,10 +321,10 @@ describe('BUG 0143 · 文件悬浮预览与右侧源码高亮统一及 YAML 双�
       const palette = deriveSyntaxPalette(anchors);
       const bgRgb = parseCssColor(palette.hexTokens.bg)!;
 
-      // yaml.css 映射：depth-0=keyword, depth-1=tag, depth-2=function, depth-3=control
+      // yaml.css 映射：depth-0=keyword, depth-1=type, depth-2=function, depth-3=control
       const depthHexes = [
         palette.hexTokens.keyword,
-        palette.hexTokens.tag,
+        palette.hexTokens.type,
         palette.hexTokens.function,
         palette.hexTokens.control,
       ];
@@ -331,6 +357,7 @@ describe('BUG 0143 · 文件悬浮预览与右侧源码高亮统一及 YAML 双�
       'utf8',
     );
     expect(yamlCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(yamlCss).toMatch(/\.tok-property\.tok-depth-1 \{\s*color: var\(--syn-type\);/);
     expect(yamlCss).toContain('.tok-depth-0');
     expect(yamlCss).toContain('.tok-depth-1');
     expect(yamlCss).toContain('.tok-depth-2');

@@ -17,7 +17,7 @@ import {
 // 导出 DOM 语法色盘同步与读取辅助
 // ==============================
 
-/** 从指定根节点计算样式读取当前活跃主题的 8 个语义锚点并同步写入 `--syn-*` 变量。 */
+/** 从指定根节点计算样式读取当前活跃主题的语义锚点并同步写入 `--syn-*` 变量。 */
 export function syncSyntaxPalette(
   mode: 'light' | 'dark',
   root?: HTMLElement | null,
@@ -57,6 +57,7 @@ function readThemeAnchorsFromRoot(
     muted: readVar('--muted') || defaults.muted,
     mutedForeground: readVar('--muted-foreground') || defaults.mutedForeground,
     primary: readVar('--syntax-anchor-primary') || readVar('--primary') || defaults.primary,
+    uiPrimary: readVar('--primary') || defaults.uiPrimary,
     lapis: readVar('--verdor-lapis') || defaults.lapis,
     amber: readVar('--verdor-amber') || defaults.amber,
     plum: readVar('--verdor-plum') || defaults.plum,
@@ -73,6 +74,7 @@ function buildDefaultAnchors(mode: 'light' | 'dark'): ThemeAnchorColors {
       muted: 'oklch(0.935 0.006 90)',
       mutedForeground: 'oklch(0.48 0.008 80)',
       primary: 'oklch(0.48 0.09 258)',
+      uiPrimary: 'oklch(0.48 0.09 258)',
       lapis: 'oklch(0.48 0.13 35)',
       amber: 'oklch(0.50 0.10 75)',
       plum: 'oklch(0.45 0.072 315)',
@@ -86,6 +88,7 @@ function buildDefaultAnchors(mode: 'light' | 'dark'): ThemeAnchorColors {
     muted: 'oklch(0.25 0.003 100)',
     mutedForeground: 'oklch(0.67 0.008 85)',
     primary: 'oklch(0.72 0.07 258)',
+    uiPrimary: 'oklch(0.72 0.07 258)',
     lapis: 'oklch(0.70 0.12 40)',
     amber: 'oklch(0.75 0.12 75)',
     plum: 'oklch(0.75 0.08 315)',

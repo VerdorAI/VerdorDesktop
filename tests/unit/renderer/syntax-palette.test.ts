@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   contrastRatio,
   deriveSyntaxPalette,
+  hueDistance,
+  mixOklab,
   parseCssColor,
+  srgbToOklch,
   type ThemeAnchorColors,
 } from '@/lib/syntax-palette';
 
@@ -55,6 +58,7 @@ describe('syntax-palette · OKLCH 动态算色与 WCAG AA 对比度校准', () =
         muted: '#ebeae5',
         mutedForeground: '#5f5d58',
         primary: '#3c6194',
+        uiPrimary: '#23211e',
         lapis: '#a43e28',
         amber: '#855712',
         plum: '#6a4f7c',
@@ -71,6 +75,7 @@ describe('syntax-palette · OKLCH 动态算色与 WCAG AA 对比度校准', () =
         muted: '#222220',
         mutedForeground: '#97948d',
         primary: '#86a6d6',
+        uiPrimary: '#e8e5de',
         lapis: '#e58266',
         amber: '#d9a24d',
         plum: '#c4a3d6',
@@ -185,5 +190,124 @@ describe('syntax-palette · OKLCH 动态算色与 WCAG AA 对比度校准', () =
         expect(ratio, `${k} (${palette.hexTokens[k]}) contrast >= 3.0`).toBeGreaterThanOrEqual(3.0);
       }
     }
+  });
+});
+
+// ==============================
+// 内置双配色的色相角色位、气质与 OKLab 中性混合回归
+// ==============================
+
+const BUILTIN_ANCHORS: Readonly<Record<string, ThemeAnchorColors>> = {
+  qinqiLight: {
+    mode: 'light',
+    background: '#f7f6f3',
+    foreground: '#1c1b19',
+    muted: '#ebeae5',
+    mutedForeground: '#5f5d58',
+    primary: '#3c6194',
+    uiPrimary: '#23211e',
+    lapis: '#a43e28',
+    amber: '#855712',
+    plum: '#6a4f7c',
+    destructive: '#a3303f',
+  },
+  qinqiDark: {
+    mode: 'dark',
+    background: '#141413',
+    foreground: '#eae8e3',
+    muted: '#222220',
+    mutedForeground: '#97948d',
+    primary: '#86a6d6',
+    uiPrimary: '#e8e5de',
+    lapis: '#e58266',
+    amber: '#d9a24d',
+    plum: '#c4a3d6',
+    destructive: '#e26a7a',
+  },
+  moonLight: {
+    mode: 'light',
+    background: '#f6f5f1',
+    foreground: '#1d1e22',
+    muted: '#eae8e2',
+    mutedForeground: '#5d5e64',
+    primary: '#2d4a6b',
+    lapis: '#7f5a20',
+    amber: '#944a22',
+    plum: '#6a4f7c',
+    destructive: '#ae3a3a',
+  },
+  moonDark: {
+    mode: 'dark',
+    background: '#121419',
+    foreground: '#e6e7ea',
+    muted: '#1e2128',
+    mutedForeground: '#8f939c',
+    primary: '#a3b8da',
+    lapis: '#d4af6e',
+    amber: '#e3905f',
+    plum: '#c4a3d6',
+    destructive: '#e46c6c',
+  },
+};
+
+const hueOf = (hex: string): number => srgbToOklch(parseCssColor(hex)!).h;
+const chromaOf = (hex: string): number => srgbToOklch(parseCssColor(hex)!).c;
+
+describe('syntax-palette · 色相角色位与主题气质', () => {
+  const ACCENT_ROLES = ['keyword', 'string', 'function', 'type', 'number', 'control'] as const;
+
+  it.each(Object.entries(BUILTIN_ANCHORS))('%s：主彩色角色避开绿青带且两两拉开色相', (_name, anchors) => {
+    const { hexTokens } = deriveSyntaxPalette(anchors);
+    const hues = ACCENT_ROLES.map((role) => ({ role, hue: hueOf(hexTokens[role]) }));
+
+    for (const { role, hue } of hues) {
+      expect(hue > 110 && hue < 190, `${role} (${hexTokens[role]}) H=${hue.toFixed(0)} 落入绿青带`).toBe(false);
+    }
+    for (let i = 0; i < hues.length; i += 1) {
+      for (let j = i + 1; j < hues.length; j += 1) {
+        const gap = hueDistance(hues[i]!.hue, hues[j]!.hue);
+        expect(gap, `${hues[i]!.role} ↔ ${hues[j]!.role} 色相差`).toBeGreaterThanOrEqual(25);
+      }
+    }
+  });
+
+  it('角色吸附主题锚点：琴漆朱批数字取朱批、月下竹影字符串取竹黄', () => {
+    const qinqi = deriveSyntaxPalette(BUILTIN_ANCHORS.qinqiLight!);
+    const moon = deriveSyntaxPalette(BUILTIN_ANCHORS.moonDark!);
+
+    expect(hueDistance(hueOf(qinqi.hexTokens.number), hueOf('#a43e28'))).toBeLessThanOrEqual(8);
+    expect(hueDistance(hueOf(moon.hexTokens.string), hueOf('#d4af6e'))).toBeLessThanOrEqual(8);
+  });
+
+  it('主色无彩的琴漆朱批走墨本克制：属性色与关键字彩度均低于主色有彩的月下竹影', () => {
+    const qinqi = deriveSyntaxPalette(BUILTIN_ANCHORS.qinqiDark!);
+    const moon = deriveSyntaxPalette({ ...BUILTIN_ANCHORS.qinqiDark!, uiPrimary: '#86a6d6' });
+
+    expect(chromaOf(qinqi.hexTokens.property)).toBeLessThan(chromaOf(moon.hexTokens.property));
+    expect(chromaOf(qinqi.hexTokens.keyword)).toBeLessThan(chromaOf(moon.hexTokens.keyword));
+  });
+
+  it('选区底色跟随关键字色相，不再借用副强调色', () => {
+    const { hexTokens, cssVariables } = deriveSyntaxPalette(BUILTIN_ANCHORS.qinqiLight!);
+    expect(cssVariables['--syn-selection']).toContain(hexTokens.keyword);
+  });
+});
+
+describe('oklch · mixOklab 中性混合', () => {
+  it('冷灰混竹黄只淡染为暖灰，不沿色相弧绕出粉紫', () => {
+    const coolGray = { l: 0.6, c: 0.008, h: 270 };
+    const bambooGold = { l: 0.78, c: 0.1, h: 80 };
+    const mixed = mixOklab(coolGray, bambooGold, 0.5);
+
+    expect(hueDistance(mixed.h, 80)).toBeLessThanOrEqual(10);
+    expect(mixed.l).toBeCloseTo(0.69, 5);
+  });
+
+  it('黛蓝混竹黄趋向无彩而非途经青绿', () => {
+    const indigo = { l: 0.45, c: 0.07, h: 255 };
+    const bambooGold = { l: 0.5, c: 0.09, h: 80 };
+    const mixed = mixOklab(indigo, bambooGold, 0.45);
+
+    expect(mixed.c).toBeLessThan(0.03);
   });
 });

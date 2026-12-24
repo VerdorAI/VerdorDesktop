@@ -1,16 +1,17 @@
 /*
  * YAML 专属 CSS 渲染器（BUG 0143 · 零硬编码色值，100% 消费 --syn-* 动态色盘）
  *
- * 视觉层级设计（深浅双主题下全员 WCAG AA >= 6.3:1，相邻键层级色相差 59°–167°）：
- * - Level 0（顶层区块键，如 name / on / jobs）：--syn-keyword（青金石蓝，H≈259°）+ 600 字重
- * - Level 1（二级键，如 push / release）     ：--syn-tag（赤陶暖橙，H≈40°）+ 500 字重
- * - Level 2（三级键，如 tags / runs-on / steps）：--syn-function（松石青，H≈207°）
- * - Level 3（四级键，如 - name / uses / with）：--syn-control（雅致梅紫，H≈318°）
- * - 字符串值（带引号与无引号纯文本标量）      ：--syn-string（墨竹翠绿，H≈163°）
- * - 数字值                                    ：--syn-number（琥珀金，H≈73°）
- * - 布尔值（true / false）                    ：--syn-variable-special（绛玫红，H≈354°）+ 500 字重
- * - 空值（null / ~）                          ：--syn-decorator（珊瑚朱，H≈24°）+ 斜体
- * - 锚点 / 别名 / 标签 / 文档分隔符 / 块标头  ：--syn-decorator（珊瑚朱，H≈24°）+ 500 字重
+ * 视觉层级设计（色值由 deriveSyntaxPalette 随主题实时算出，深浅双主题全员 WCAG AA >= 4.5:1；
+ * 键名走冷调 / 紫 / 胭脂，标量值走暖调，键值一眼可分，相邻键层级色相差 >= 50°）：
+ * - Level 0（顶层区块键，如 name / on / jobs）：--syn-keyword（黛，主题语法锚点）+ 600 字重
+ * - Level 1（二级键，如 push / release）     ：--syn-type（堇紫）+ 500 字重
+ * - Level 2（三级键，如 tags / runs-on / steps）：--syn-function（石青）
+ * - Level 3（四级键，如 - name / uses / with）：--syn-control（胭脂）
+ * - 字符串值（带引号与无引号纯文本标量）      ：--syn-string（竹黄 / 金徽）
+ * - 数字值                                    ：--syn-number（朱 / 柿）
+ * - 布尔值（true / false）                    ：--syn-variable-special（浅胭脂）+ 500 字重
+ * - 空值（null / ~）                          ：--syn-decorator（藕荷）+ 斜体
+ * - 锚点 / 别名 / 标签 / 文档分隔符 / 块标头  ：--syn-decorator（藕荷）+ 500 字重
  * - 注释                                      ：--syn-comment（中性柔和灰，斜体，继承 base.css）
  */
 
@@ -30,7 +31,7 @@
 .verdor-code-editor[data-lang="yaml"] .tok-depth-1,
 .verdor-code-editor[data-lang="yaml"] .tok-depth-1 .tok-property,
 .verdor-code-editor[data-lang="yaml"] .tok-property.tok-depth-1 {
-  color: var(--syn-tag);
+  color: var(--syn-type);
   font-weight: 500;
 }
 
@@ -46,26 +47,26 @@
   color: var(--syn-control);
 }
 
-/* 字符串值（带引号 QuotedLiteral 与无引号普通标量 Literal）：墨竹翠绿 */
+/* 字符串值（带引号 QuotedLiteral 与无引号普通标量 Literal）：竹黄 / 金徽 */
 .verdor-code-editor[data-lang="yaml"] .tok-string,
 .verdor-code-editor[data-lang="yaml"] .tok-lang-yaml-string {
   color: var(--syn-string);
 }
 
-/* 数字标量：琥珀金 */
+/* 数字标量：朱 / 柿 */
 .verdor-code-editor[data-lang="yaml"] .tok-number,
 .verdor-code-editor[data-lang="yaml"] .tok-lang-yaml-number {
   color: var(--syn-number);
 }
 
-/* 布尔标量（true / false）：绛玫红 + 中字重 */
+/* 布尔标量（true / false）：浅胭脂 + 中字重 */
 .verdor-code-editor[data-lang="yaml"] .tok-bool,
 .verdor-code-editor[data-lang="yaml"] .tok-lang-yaml-bool {
   color: var(--syn-variable-special);
   font-weight: 500;
 }
 
-/* 空值标量（null / ~）：珊瑚朱斜体 */
+/* 空值标量（null / ~）：藕荷斜体 */
 .verdor-code-editor[data-lang="yaml"] .tok-atom,
 .verdor-code-editor[data-lang="yaml"] .tok-lang-yaml-null {
   color: var(--syn-decorator);

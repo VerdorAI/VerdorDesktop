@@ -193,6 +193,38 @@ export function mixOklch(a: OklchColor, b: OklchColor, t: number): OklchColor {
   };
 }
 
+/**
+ * 在 OKLab 直角坐标内线性混合两色（`t ∈ [0, 1]`，0 偏 `a`、1 偏 `b`）。
+ *
+ * @remarks
+ * 与 {@link mixOklch} 不同，本函数不沿色相弧插值：近无彩色与彩色混合时只会「淡染」而不会绕出第三种色相
+ * （例如冷灰混竹黄不会途经粉紫、黛蓝混竹黄不会途经青绿），适合正文 / 标点 / 行号等中性色调和。
+ */
+export function mixOklab(a: OklchColor, b: OklchColor, t: number): OklchColor {
+  const ratio = clamp01(t);
+  const toLab = (c: OklchColor): readonly [number, number, number] => {
+    const rad = (c.h * Math.PI) / 180;
+    return [c.l, c.c * Math.cos(rad), c.c * Math.sin(rad)];
+  };
+  const [la, aa, ba] = toLab(a);
+  const [lb, ab, bb] = toLab(b);
+  const l = la + (lb - la) * ratio;
+  const aMix = aa + (ab - aa) * ratio;
+  const bMix = ba + (bb - ba) * ratio;
+  const c = Math.hypot(aMix, bMix);
+  return {
+    l: clamp01(l),
+    c,
+    h: c < 1e-6 ? a.h : normalizeHue((Math.atan2(bMix, aMix) * 180) / Math.PI),
+  };
+}
+
+/** 计算两个色相角之间的最短圆周距离（度，`[0, 180]`）。 */
+export function hueDistance(a: number, b: number): number {
+  const delta = Math.abs(normalizeHue(a) - normalizeHue(b));
+  return delta > 180 ? 360 - delta : delta;
+}
+
 /** 旋转 OKLCH 色相角（度）。 */
 export function rotateHue(color: OklchColor, deg: number): OklchColor {
   return {

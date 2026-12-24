@@ -6,6 +6,8 @@ export {
   clampContrastToHex,
   contrastRatio,
   gamutMapOklchToSrgb,
+  hueDistance,
+  mixOklab,
   mixOklch,
   parseCssColor,
   quantizeSrgb8,

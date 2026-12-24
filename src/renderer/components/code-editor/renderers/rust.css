@@ -10,7 +10,8 @@
 }
 
 .verdor-code-editor[data-lang="rust"] .tok-meta {
-  color: color-mix(in oklch, var(--syn-decorator) 78%, var(--syn-comment));
+  /* 与近无彩注释色混合须走 oklab：oklch 会沿色相弧绕出第三色 */
+  color: color-mix(in oklab, var(--syn-decorator) 78%, var(--syn-comment));
 }
 
 .verdor-code-editor[data-lang="rust"] .tok-lang-rust-unsafe {

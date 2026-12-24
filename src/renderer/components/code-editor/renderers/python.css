@@ -11,6 +11,7 @@
 }
 
 .verdor-code-editor[data-lang="python"] .tok-lang-docstring {
-  color: color-mix(in oklch, var(--syn-string) 42%, var(--syn-comment));
+  /* 与近无彩注释色混合须走 oklab：oklch 会沿色相弧绕出粉紫等第三色 */
+  color: color-mix(in oklab, var(--syn-string) 42%, var(--syn-comment));
   font-style: italic;
 }
