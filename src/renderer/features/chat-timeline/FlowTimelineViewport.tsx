@@ -200,6 +200,9 @@ export function FlowTimelineViewport<T>({
   const measureRafRef = React.useRef<number | null>(null);
   const observerRef = React.useRef<ResizeObserver | null>(null);
   const observedSetRef = React.useRef<Set<HTMLElement>>(new Set());
+  const scrollLockedRef = React.useRef(scrollLocked);
+  scrollLockedRef.current = scrollLocked;
+  const lockedScrollTopRef = React.useRef<number | null>(null);
 
   const computeCurrentRange = React.useCallback((): TimelineRange => {
     const scrollEl = scrollRef.current;
@@ -411,7 +414,18 @@ export function FlowTimelineViewport<T>({
     scheduleMeasure();
   });
 
-  // 锁定态下阻止底层滚轮与触摸滚动穿透（守住 BUG 0119）
+  // 锁定态下记录当前 scrollTop 并保持 overflow-y-auto 实体 6px 滚动条槽位不销毁
+  // （规避 macOS 默认悬浮滚动条下切 overflow-y-hidden 导致 6px 宽跳变与虚拟列表缓存误清空），
+  // 同时阻断滚轮、触摸与滚动条轨道拖拽穿透（守住 BUG 0119）。
+  React.useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!scrollLocked) {
+      lockedScrollTopRef.current = null;
+      return;
+    }
+    lockedScrollTopRef.current = el ? el.scrollTop : null;
+  }, [scrollLocked]);
+
   React.useEffect(() => {
     if (!scrollLocked) return;
     const el = scrollRef.current;
@@ -419,11 +433,20 @@ export function FlowTimelineViewport<T>({
     const preventScroll = (event: Event) => {
       event.preventDefault();
     };
+    const preventScrollbarDrag = (event: PointerEvent) => {
+      if (typeof el.getBoundingClientRect !== 'function') return;
+      const rect = el.getBoundingClientRect();
+      if (event.clientX >= rect.right - 16 && event.clientX <= rect.right) {
+        event.preventDefault();
+      }
+    };
     el.addEventListener('wheel', preventScroll, { passive: false });
     el.addEventListener('touchmove', preventScroll, { passive: false });
+    el.addEventListener('pointerdown', preventScrollbarDrag);
     return () => {
       el.removeEventListener('wheel', preventScroll);
       el.removeEventListener('touchmove', preventScroll);
+      el.removeEventListener('pointerdown', preventScrollbarDrag);
     };
   }, [scrollLocked]);
 
@@ -439,6 +462,9 @@ export function FlowTimelineViewport<T>({
         } else {
           el.scrollTop = el.scrollHeight;
         }
+        if (scrollLockedRef.current) {
+          lockedScrollTopRef.current = el.scrollTop;
+        }
         syncRange();
       },
       getScrollElement() {
@@ -453,6 +479,9 @@ export function FlowTimelineViewport<T>({
         );
         if (mounted) {
           mounted.scrollIntoView({ behavior, block: 'center' });
+          if (scrollLockedRef.current) {
+            lockedScrollTopRef.current = scrollEl.scrollTop;
+          }
           return true;
         }
         const index = heightIndexRef.current;
@@ -462,6 +491,9 @@ export function FlowTimelineViewport<T>({
           hostEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop;
         const targetTop = Math.max(0, listOffsetTop + (index.offsets[position] ?? 0) - scrollEl.clientHeight * 0.35);
         scrollEl.scrollTo({ top: targetTop, behavior });
+        if (scrollLockedRef.current) {
+          lockedScrollTopRef.current = scrollEl.scrollTop;
+        }
         syncRange();
         return true;
       },
@@ -481,6 +513,14 @@ export function FlowTimelineViewport<T>({
   const handleScroll = React.useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    if (scrollLockedRef.current) {
+      if (lockedScrollTopRef.current === null) {
+        lockedScrollTopRef.current = el.scrollTop;
+      } else if (Math.abs(el.scrollTop - lockedScrollTopRef.current) > 0.5) {
+        el.scrollTop = lockedScrollTopRef.current;
+      }
+      return;
+    }
     if (isVirtualized) {
       syncRange();
     }
@@ -665,8 +705,8 @@ export function FlowTimelineViewport<T>({
       onTouchMove={onTouchMove}
       style={{ overflowAnchor: 'none', ...style }}
       className={cn(
-        'verdor-floating-scrollbar flex-1 overflow-x-hidden pl-6 pr-4 pb-8',
-        scrollLocked ? 'overflow-y-hidden overscroll-none' : 'overflow-y-auto',
+        'verdor-floating-scrollbar flex-1 overflow-x-hidden overflow-y-auto pl-6 pr-4 pb-8',
+        scrollLocked && 'overscroll-none',
         className,
       )}
     >

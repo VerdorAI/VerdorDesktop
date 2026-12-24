@@ -358,9 +358,14 @@ html:is([data-ui-scale="sm"], [data-ui-scale="lg"]) .text-\[26px\]:not(.verdor-m
   background: color-mix(in srgb, var(--muted-foreground) 46%, transparent);
 }
 
-/* 锁定滚动（如 Ask 浮层弹出切换 overflow-y-hidden）或短对话首次溢出时稳住 6px 滚动条槽位，杜绝整列横向 ±3px 跳动与窄窗虚拟高度缓存误清空。 */
+/* 锁定滚动（如 Ask 浮层弹出）或短对话首次溢出时稳住 6px 滚动条槽位，杜绝整列横向 ±3px 跳动与窄窗虚拟高度缓存误清空。 */
 [data-timeline-scroll] {
   scrollbar-gutter: stable;
+}
+
+/* Ask 浮层锁定滚动期间保留 overflow-y-auto 的 6px 自定义滚动条实体槽位（规避 macOS 悬浮滚动条切 hidden 导致 6px 宽跳变），仅静默滑块视觉 */
+[data-timeline-scroll][data-scroll-locked="true"]::-webkit-scrollbar-thumb {
+  background: transparent;
 }
 
 /* 侧栏项目对话树：内部平滑滚动且完全隐藏滚动条 */
@@ -502,22 +507,30 @@ html:not(.dark) :is([data-overlay-portal="true"] .popover-glass, .popover-glass[
 /* 输入舱一体化顶沿托盘悬浮磨砂玻璃材质（BUG 0119 / BUG 0129 / BUG 0151）：
  * 仅用于真正向上浮起覆在 ChatTimeline 之上的半透明待决策弹层；
  * 须保证祖先链路零 isolation: isolate / 外部 opacity Backdrop Root 截断，且投影仅向上/向侧扩散不压黑下方输入舱；
- * 严禁把 -webkit-backdrop-filter 写在标准 backdrop-filter 之后（LightningCSS 会保留末条声明而误删标准属性，导致 Chromium 失效）。 */
+ * 严禁把 -webkit-backdrop-filter 写在标准 backdrop-filter 之后（LightningCSS 会保留末条声明而误删标准属性，导致 Chromium 失效）；
+ * 通过 translate3d(0, 0, 0) + backface-visibility: hidden 锁定独立 GPU 合成层，收敛过饱和矩阵以消除 macOS CALayer / Skia 合成闪切。 */
 .docked-rim-glass,
 .ask-question-glass {
   background-color: color-mix(in srgb, var(--popover) 72%, transparent);
   border-color: color-mix(in srgb, var(--foreground) 14%, transparent);
   box-shadow: var(--shadow-docked-rim-glass);
-  -webkit-backdrop-filter: blur(28px) saturate(175%);
-  backdrop-filter: blur(28px) saturate(175%);
+  -webkit-backdrop-filter: blur(28px) saturate(140%);
+  backdrop-filter: blur(28px) saturate(140%);
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
 }
 
 html:not(.dark) .docked-rim-glass,
 html:not(.dark) .ask-question-glass {
   background-color: color-mix(in srgb, var(--popover) 78%, transparent);
   border-color: color-mix(in srgb, var(--foreground) 12%, transparent);
-  -webkit-backdrop-filter: blur(26px) saturate(165%);
-  backdrop-filter: blur(26px) saturate(165%);
+  -webkit-backdrop-filter: blur(26px) saturate(135%);
+  backdrop-filter: blur(26px) saturate(135%);
+}
+
+/* 悬浮毛玻璃 Rim 激活期间暂停底层滚动视口整屏双层 mask-image，消除 macOS Chromium/Skia 嵌套 mask RenderPass 与毛玻璃 RenderPass 逐帧重光栅化闪切 */
+html[data-floating-glass-rim="true"] [data-scroll-edge-viewport] {
+  mask-image: none;
 }
 
 /* 输入舱顶沿托盘连续 Sheet 展开/收起区（纯 CSS Grid 0fr ↔ 1fr，底沿锚定、零断层、零弹跳） */
@@ -1269,6 +1282,15 @@ html[data-window-visible="false"] .verdor-ambient-orb-primary,
 html[data-window-visible="false"] .verdor-ambient-orb-secondary {
   transition: none;
   animation: none;
+}
+
+/* 悬浮毛玻璃 Rim 激活期间原位暂停全视口环境光斑的 120fps 无限漂移（保留当前相位零跳变），
+ * 防止 macOS Chromium OverlayProcessorMac 在 CALayer 与 Skia RenderPass 之间逐帧回退闪切。 */
+html[data-floating-glass-rim="true"] .verdor-ambient-orb-primary-ambient,
+html[data-floating-glass-rim="true"] .verdor-ambient-orb-secondary-ambient,
+html[data-floating-glass-rim="true"] .verdor-ambient-orb-primary-drifting,
+html[data-floating-glass-rim="true"] .verdor-ambient-orb-secondary-drifting {
+  animation-play-state: paused !important;
 }
 
 .verdor-ambient-composer-aura {

@@ -153,11 +153,15 @@ describe('BUG 0119 · Ask 悬浮顶沿浮层、66dvh 高度上限、磨砂玻璃
     const lockedTimelineHtml = renderToStaticMarkup(<ChatTimeline scrollLocked />);
     expect(lockedTimelineHtml).toContain('data-slot="chat-timeline"');
     expect(lockedTimelineHtml).toContain('data-scroll-locked="true"');
-    expect(lockedTimelineHtml).toContain('overflow-y-hidden overscroll-none');
+    // ChatTimeline 锁定滚动期间保留 overflow-y-auto 实体 6px 滚动条槽位（防 macOS 切 overflow-y-hidden 导致 6px 宽跳变），通过 overscroll-none + 事件/位置锁冻结滚动
+    expect(lockedTimelineHtml).toContain('overflow-y-auto');
+    expect(lockedTimelineHtml).toContain('overscroll-none');
+    expect(lockedTimelineHtml).not.toContain('overflow-y-hidden');
 
     const unlockedTimelineHtml = renderToStaticMarkup(<ChatTimeline scrollLocked={false} />);
     expect(unlockedTimelineHtml).not.toContain('data-scroll-locked="true"');
     expect(unlockedTimelineHtml).toContain('overflow-y-auto');
+    expect(unlockedTimelineHtml).not.toContain('overscroll-none');
 
     const lockedVirtualHtml = renderToStaticMarkup(
       <VirtualList

@@ -577,6 +577,73 @@ export const ComposerDockedRim: React.FC<ComposerDockedRimProps> = React.memo(
 );
 ComposerDockedRim.displayName = 'ComposerDockedRim';
 
+/**
+ * 判定悬浮顶沿托盘槽位捕获到的 `transitionend` 事件是否属于可改变探出高度的连续 Sheet 伸缩过渡。
+ *
+ * @remarks
+ * 仅响应 `.verdor-sheet-section` 自身的 `grid-template-rows` 过渡结束，过滤内部按钮 `.tx-fast` Hover 等冒泡事件，
+ * 避免鼠标划过交互控件时触发冗余同步布局读取。
+ */
+export function shouldMeasureOnFloatingRimTransitionEnd(event: {
+  readonly propertyName?: string;
+  readonly target: EventTarget | null;
+}): boolean {
+  if (event.propertyName !== 'grid-template-rows') return false;
+  const target = event.target as { classList?: { contains?: (cls: string) => boolean } } | null;
+  return Boolean(target?.classList?.contains?.('verdor-sheet-section'));
+}
+
+/**
+ * 判定当前悬浮顶沿托盘层是否正处于真实磨砂毛玻璃激活态（需跨层采样底层对话区）。
+ *
+ * @remarks
+ * 仅当存在悬浮项且未收起为单行实底摘要条时返回 `true`，供 `FloatingRimLayer` 与 `ComposerBar`
+ * 同步暂停底层高频动画、稳住 macOS Chromium GPU 合成层。
+ */
+export function isFloatingRimGlassSurfaceActive(
+  floatingItems: readonly ComposerDockedRimConfig[],
+): boolean {
+  if (floatingItems.length === 0) return false;
+  if (floatingItems.length === 1) {
+    const single = floatingItems[0]!;
+    if (single.collapsed && single.collapsedContent) {
+      return false;
+    }
+  }
+  return true;
+}
+
+let activeFloatingGlassRimCount = 0;
+
+/**
+ * 引用计数同步 `document.documentElement[data-floating-glass-rim]` 标记，
+ * 确保任意多实例挂载（如工作区多窗格）共存或卸载时准确开关底层合成稳态护栏。
+ */
+function acquireFloatingGlassRimDocFlag(): () => void {
+  if (typeof document === 'undefined' || !document.documentElement) {
+    return () => {};
+  }
+  activeFloatingGlassRimCount += 1;
+  document.documentElement.dataset.floatingGlassRim = 'true';
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeFloatingGlassRimCount = Math.max(0, activeFloatingGlassRimCount - 1);
+    if (activeFloatingGlassRimCount === 0 && typeof document !== 'undefined' && document.documentElement) {
+      delete document.documentElement.dataset.floatingGlassRim;
+    }
+  };
+}
+
+/** 保持悬浮毛玻璃壳体在弹簧落稳后依然驻留独立 3D GPU 合成层，避免 motion/react 写回 transform: none 触发 macOS 拆层闪跳。 */
+function preserveGlassGpuTransform(_: unknown, generated: string): string {
+  if (!generated || generated === 'none') {
+    return 'translate3d(0, 0, 0)';
+  }
+  return `${generated} translateZ(0)`;
+}
+
 /** 唯一悬浮毛玻璃壳体：始终复用恒定单壳 key 杜绝双毛玻璃外框顶飞；单段支持连续 Sheet 收展，多段块级流限高滚动并以 `<hr>` 分隔。 */
 function FloatingRimLayer({
   floatingItems,
@@ -600,11 +667,21 @@ function FloatingRimLayer({
       singleItem.priority === DOCKED_RIM_PRIORITY.ASK_FLOATING);
 
   const shellTone = resolveShellTone(floatingItems);
-  const shellSurface = singleItem && isSingleCollapsed ? 'default' : 'glass';
+  const isGlassSurfaceActive = isFloatingRimGlassSurfaceActive(floatingItems);
+  const shellSurface = isGlassSurfaceActive ? 'glass' : 'default';
+  const hasCollapsibleSheet = Boolean(singleItem?.collapsedContent);
   const maxPriority =
     floatingItems.length > 0
       ? Math.max(...floatingItems.map((i) => i.priority ?? DOCKED_RIM_PRIORITY.ASK_FLOATING))
       : DOCKED_RIM_PRIORITY.ASK_FLOATING;
+
+  const useIsomorphicLayoutEffect =
+    typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+  useIsomorphicLayoutEffect(() => {
+    if (!isGlassSurfaceActive) return undefined;
+    return acquireFloatingGlassRimDocFlag();
+  }, [isGlassSurfaceActive]);
 
   const floatingShellVariants = React.useMemo(
     () => ({
@@ -659,6 +736,7 @@ function FloatingRimLayer({
             {...(singleItem ? buildExtraDataAttrs(singleItem.dataAttributes) : {})}
             custom={hasDockedActive}
             variants={floatingShellVariants}
+            transformTemplate={isGlassSurfaceActive ? preserveGlassGpuTransform : undefined}
             initial={motionMode === 'off' ? false : 'initial'}
             animate="animate"
             exit="exit"
@@ -667,7 +745,9 @@ function FloatingRimLayer({
                 tone: shellTone,
                 surface: shellSurface,
               }),
-              'pointer-events-auto flex flex-col overflow-hidden pb-3 transition-[background-color,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              'pointer-events-auto flex flex-col overflow-hidden pb-3',
+              hasCollapsibleSheet &&
+                'transition-[background-color,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
               singleItem?.className,
             )}
           >

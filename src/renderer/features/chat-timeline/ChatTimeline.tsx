@@ -1627,12 +1627,13 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       {loadingSnapshot && firstMessage ? (
         <div
           data-timeline-scroll=""
+          data-scroll-locked={scrollLocked ? 'true' : undefined}
           onWheel={handleViewportWheel}
           style={scrollRightPaddingStyle}
           className={cn(
-            'verdor-floating-scrollbar min-h-0 flex-1 overflow-x-hidden pl-6 pr-4 pb-8',
+            'verdor-floating-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto pl-6 pr-4 pb-8',
             hasFloatingPlan ? 'pt-14' : 'pt-4',
-            scrollLocked ? 'overflow-y-hidden overscroll-none' : 'overflow-y-auto',
+            scrollLocked && 'overscroll-none',
           )}
         >
           <CorridorColumn style={stageMaxWidthStyle} className="mx-auto flex w-full flex-col pt-1 pb-2">

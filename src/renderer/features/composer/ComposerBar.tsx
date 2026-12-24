@@ -59,8 +59,10 @@ import {
 import {
   ComposerDockedRim,
   DOCKED_RIM_PRIORITY,
+  isFloatingRimGlassSurfaceActive,
   measureFloatingRimOverhangPx,
   resolveDockedRimLayers,
+  shouldMeasureOnFloatingRimTransitionEnd,
   type ComposerDockedRimConfig,
   type ComposerDockedRimInput,
 } from './ComposerDockedRim';
@@ -2385,17 +2387,25 @@ const DraftComposer = React.memo(function DraftComposer({
   const lastReportedOverhangRef = React.useRef<number | null | undefined>(undefined);
   const hasOverhangListener = Boolean(onFloatingRimOverhangChange);
 
-  const { hasFloatingRimLayer, floatingRimStructureKey } = React.useMemo(() => {
-    const layers = resolveDockedRimLayers(effectiveDockedRim);
-    const hasFloating = Boolean(floatingRimSlot || layers.floatingItems.length > 0);
-    const key = [
-      floatingRimSlot ? 'slot:1' : 'slot:0',
-      layers.floatingItems
-        .map((item) => `f:${item.key}:${item.collapsed ? '1' : '0'}`)
-        .join(','),
-    ].join('|');
-    return { hasFloatingRimLayer: hasFloating, floatingRimStructureKey: key };
-  }, [effectiveDockedRim, floatingRimSlot]);
+  const { hasFloatingRimLayer, hasActiveFloatingGlassRim, floatingRimStructureKey } =
+    React.useMemo(() => {
+      const layers = resolveDockedRimLayers(effectiveDockedRim);
+      const hasFloating = Boolean(floatingRimSlot || layers.floatingItems.length > 0);
+      const hasGlass = Boolean(
+        floatingRimSlot || isFloatingRimGlassSurfaceActive(layers.floatingItems),
+      );
+      const key = [
+        floatingRimSlot ? 'slot:1' : 'slot:0',
+        layers.floatingItems
+          .map((item) => `f:${item.key}:${item.collapsed ? '1' : '0'}`)
+          .join(','),
+      ].join('|');
+      return {
+        hasFloatingRimLayer: hasFloating,
+        hasActiveFloatingGlassRim: hasGlass,
+        floatingRimStructureKey: key,
+      };
+    }, [effectiveDockedRim, floatingRimSlot]);
 
   React.useLayoutEffect(() => {
     if (!hasOverhangListener) return;
@@ -2486,6 +2496,12 @@ const DraftComposer = React.memo(function DraftComposer({
             scheduleMeasure();
           })
         : null;
+    // 仅响应连续 Sheet 自身的 grid-template-rows 收展结束事件并走 rAF 合并测量，
+    // 阻断浮层内按钮 .tx-fast Hover 冒泡导致的冗余同步布局回流。
+    const handleSlotTransitionEnd = (event: TransitionEvent) => {
+      if (!shouldMeasureOnFloatingRimTransitionEnd(event)) return;
+      scheduleMeasure();
+    };
     for (const slotEl of floatingSlots) {
       mutationObserver?.observe(slotEl, {
         childList: true,
@@ -2493,7 +2509,7 @@ const DraftComposer = React.memo(function DraftComposer({
         attributes: true,
         attributeFilter: ['data-open', 'data-rim-sheet-collapsed'],
       });
-      slotEl.addEventListener('transitionend', measureNow);
+      slotEl.addEventListener('transitionend', handleSlotTransitionEnd);
     }
 
     return () => {
@@ -2501,7 +2517,7 @@ const DraftComposer = React.memo(function DraftComposer({
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
       for (const slotEl of floatingSlots) {
-        slotEl.removeEventListener('transitionend', measureNow);
+        slotEl.removeEventListener('transitionend', handleSlotTransitionEnd);
       }
     };
   }, [floatingRimStructureKey, hasFloatingRimLayer, hasOverhangListener]);
@@ -2531,30 +2547,6 @@ const DraftComposer = React.memo(function DraftComposer({
         ) : null}
 
         <div className="relative">
-          {/* 对话启动/进行中背后的微弱同色系呼吸光晕（纯 CSS compositor transform + opacity，不可见/减弱/关闭档自动零帧停息，BUG 0087） */}
-          {ambientBackgroundMode !== 'off' ? (
-            <div
-              aria-hidden="true"
-              data-slot="composer-ambient-aura"
-              data-ambient-mode={ambientBackgroundMode}
-              data-active={isComposerAmbientActive ? 'true' : 'false'}
-              className={cn(
-                'verdor-ambient-composer-aura pointer-events-none absolute -inset-x-6 -top-2.5 -bottom-1.5 z-0 rounded-full',
-                isWindowVisible &&
-                  ambientBackgroundMode === 'dynamic' &&
-                  resolvedMotionMode === 'full' &&
-                  isComposerAmbientActive &&
-                  isTurnRunning &&
-                  'verdor-ambient-composer-aura-running',
-              )}
-              style={
-                !isWindowVisible || resolvedMotionMode !== 'full' || !isComposerAmbientActive
-                  ? { opacity: 0, transform: 'translate3d(0, 4px, 0) scale(0.92)' }
-                  : { opacity: 0.92, transform: 'translate3d(0, 0, 0) scale(1.04)' }
-              }
-            />
-          ) : null}
-
           {effectiveDockedRim !== undefined ? (
             <ComposerDockedRim
               config={effectiveDockedRim}
@@ -2568,6 +2560,36 @@ const DraftComposer = React.memo(function DraftComposer({
           ) : null}
 
           <div className="relative">
+            {/* 对话启动/进行中背后的微弱同色系呼吸光晕（仅贴合输入卡片自身，不随常驻 Rim 拉高；
+                悬浮毛玻璃 Rim 激活时自动暂歇，避免高频 scale 脏区从背面穿入 blur 采样核引发 macOS 合成闪切，BUG 0087） */}
+            {ambientBackgroundMode !== 'off' ? (
+              <div
+                aria-hidden="true"
+                data-slot="composer-ambient-aura"
+                data-ambient-mode={ambientBackgroundMode}
+                data-active={isComposerAmbientActive ? 'true' : 'false'}
+                data-glass-suspended={hasActiveFloatingGlassRim ? 'true' : undefined}
+                className={cn(
+                  'verdor-ambient-composer-aura pointer-events-none absolute -inset-x-6 -top-2.5 -bottom-1.5 z-0 rounded-full',
+                  isWindowVisible &&
+                    ambientBackgroundMode === 'dynamic' &&
+                    resolvedMotionMode === 'full' &&
+                    isComposerAmbientActive &&
+                    isTurnRunning &&
+                    !hasActiveFloatingGlassRim &&
+                    'verdor-ambient-composer-aura-running',
+                )}
+                style={
+                  !isWindowVisible ||
+                  resolvedMotionMode !== 'full' ||
+                  !isComposerAmbientActive ||
+                  hasActiveFloatingGlassRim
+                    ? { opacity: 0, transform: 'translate3d(0, 4px, 0) scale(0.92)' }
+                    : { opacity: 0.92, transform: 'translate3d(0, 0, 0) scale(1.04)' }
+                }
+              />
+            ) : null}
+
             {effectiveDockedRim !== undefined ? (
               <ComposerDockedRim
                 config={effectiveDockedRim}
