@@ -195,10 +195,23 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
   --md-h3-size: 1.04em;
 }
 
-/* 长回复历史冻结块视口外跳排优化 */
+/* 长回复历史冻结块视口外跳排优化：
+ * content-visibility: auto 会建立独立 BFC 阻断上下 margin-collapse；
+ * 显式清零壳体外边距与壳内末子元素底边距（仅保留块顶距），与静态模式垂直韵律 1:1 对齐，
+ * 同时将离屏未测占位高度收紧至单段典型高度，避免切入流式超长输出（如 SubSession / SubAgent）时间距异常撑大。 */
 .verdor-markdown .verdor-md-block-deferred {
   content-visibility: auto;
-  contain-intrinsic-size: auto 120px;
+  contain-intrinsic-size: auto 40px;
+  margin: 0;
+}
+
+.verdor-markdown .verdor-md-block-deferred > :last-child,
+.verdor-markdown .verdor-md-block-deferred > [data-slot="markdown-block-reveal"]:last-child > :last-child {
+  margin-bottom: 0;
+}
+
+.verdor-markdown .verdor-md-block-deferred > :is(hr, [data-streamdown="horizontal-rule"]):last-child {
+  margin-bottom: 0.8em;
 }
 
 /* 穿透 Streamdown 包装 div / 延迟块壳体，确保真正首尾块清零外边距（防止 margin-collapse 撑断语义左轨，BUG 0145） */

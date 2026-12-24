@@ -334,6 +334,7 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
             <DeferCompletedBlocksContext.Provider value={deferCompletedBlocks}>
               <HeadingIdAllocatorContext.Provider value={headingAllocator}>
                 <Streamdown
+                  className="space-y-0"
                   mode={effectiveStreaming ? 'streaming' : 'static'}
                   parseIncompleteMarkdown={effectiveStreaming}
                   isAnimating={effectiveStreaming}
