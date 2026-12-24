@@ -270,7 +270,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
     expect(pinSlotIndex).toBeGreaterThan(spineIndex);
   });
 
-  it('groups sessions into three tiers (需处理 / 已完成待查看 / 稳定时间轴), hides empty groups, preserves pinned bucket, and filters by registered repo', () => {
+  it('groups sessions with pinned first ahead of status tiers (已置顶 / 需处理 / 进行中 / 已完成待查看 / 时间轴), hides empty groups, and filters by registered repo', () => {
     const nowMs = Date.now();
     const mountDaemon = {
       mountId: 'm1',
@@ -340,6 +340,12 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
     expect(deriveSidebarStatusGroup('failed')).toBe('attention');
     expect(deriveSidebarStatusGroup('unread')).toBe('completed_unread');
     expect(deriveSidebarStatusGroup('idle')).toBe('today');
+    // 已置顶在任意状态下都归属 pinned，绝不跳转至下方状态分组
+    expect(deriveSidebarStatusGroup('approval_needed', true)).toBe('pinned');
+    expect(deriveSidebarStatusGroup('running', true)).toBe('pinned');
+    expect(deriveSidebarStatusGroup('failed', true)).toBe('pinned');
+    expect(deriveSidebarStatusGroup('unread', true)).toBe('pinned');
+    expect(deriveSidebarStatusGroup('idle', true, 'earlier')).toBe('pinned');
 
     // 微标规则：0 不显、1 显名、N 显 <主仓> +(N-1)
     expect(formatSessionMountBadge(sApproval)).toBeNull();
@@ -356,20 +362,20 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
     });
 
     expect(sections.map((sec) => sec.id)).toEqual([
+      'pinned',
       'attention',
       'running',
       'completed_unread',
-      'pinned',
       'today',
     ]);
-    expect(sections[0].label).toBe('需处理');
-    expect(sections[0].items.map((i) => i.session.sessionId)).toEqual(['s-approval']);
-    expect(sections[1].label).toBe('进行中');
-    expect(sections[1].items.map((i) => i.session.sessionId)).toEqual(['s-running']);
-    expect(sections[2].label).toBe('已完成待查看');
-    expect(sections[2].items.map((i) => i.session.sessionId)).toEqual(['s-unread']);
-    expect(sections[3].label).toBe('已置顶');
-    expect(sections[3].items.map((i) => i.session.sessionId)).toEqual(['s-idle-pin']);
+    expect(sections[0].label).toBe('已置顶');
+    expect(sections[0].items.map((i) => i.session.sessionId)).toEqual(['s-idle-pin']);
+    expect(sections[1].label).toBe('需处理');
+    expect(sections[1].items.map((i) => i.session.sessionId)).toEqual(['s-approval']);
+    expect(sections[2].label).toBe('进行中');
+    expect(sections[2].items.map((i) => i.session.sessionId)).toEqual(['s-running']);
+    expect(sections[3].label).toBe('已完成待查看');
+    expect(sections[3].items.map((i) => i.session.sessionId)).toEqual(['s-unread']);
     expect(sections[4].label).toBe('今天');
     expect(sections[4].items.map((i) => i.session.sessionId)).toEqual(['s-idle-new']);
 
@@ -408,5 +414,145 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       's-running',
       's-idle-pin',
     ]);
+
+    const filteredWithPinned = buildSidebarStatusSections({
+      sessions: [sUnread, sIdleNew, sRunning, sIdleOldPinned, sApproval],
+      activeSessionId: null,
+      sessionReadSeq: { 's-idle-pin': 5 },
+      pinnedSessionIds: ['s-idle-pin'],
+      filterRepo,
+      nowUnixMs: nowMs,
+    });
+    expect(filteredWithPinned.flatMap((s) => s.items.map((i) => i.session.sessionId))).toEqual([
+      's-idle-pin',
+      's-running',
+    ]);
+  });
+
+  it('keeps pinned sessions permanently in the leading pinned section regardless of runtime status changes and preserves their status indicators', () => {
+    const nowMs = Date.now();
+    const pinnedRunning = makeSession({
+      sessionId: 'pin-running',
+      title: '置顶执行中对话',
+      turnStatus: 'TURN_STATUS_RUNNING',
+      pinned: true,
+      updatedUnixMs: String(nowMs - 1_000),
+    });
+    const pinnedApproval = makeSession({
+      sessionId: 'pin-approval',
+      title: '置顶待审批对话',
+      turnStatus: 'TURN_STATUS_RUNNING',
+      pinned: true,
+      updatedUnixMs: String(nowMs - 20_000),
+    });
+    const pinnedDecision = makeSession({
+      sessionId: 'pin-decision',
+      title: '置顶待决策对话',
+      turnStatus: 'TURN_STATUS_COMPLETED',
+      waitingForDecision: true,
+      latestSeq: '8',
+      lastReadSeq: '8',
+      updatedUnixMs: String(nowMs - 30_000),
+    });
+    const pinnedFailed = makeSession({
+      sessionId: 'pin-failed',
+      title: '置顶失败对话',
+      turnStatus: 'TURN_STATUS_FAILED',
+      updatedUnixMs: String(nowMs - 40_000),
+    });
+    const pinnedUnread = makeSession({
+      sessionId: 'pin-unread',
+      title: '置顶未读对话',
+      turnStatus: 'TURN_STATUS_COMPLETED',
+      latestSeq: '15',
+      lastReadSeq: '5',
+      updatedUnixMs: String(nowMs - 50_000),
+    });
+    const unpinnedRunning = makeSession({
+      sessionId: 'normal-running',
+      title: '普通执行中对话',
+      turnStatus: 'TURN_STATUS_RUNNING',
+      updatedUnixMs: String(nowMs - 500),
+    });
+    const unpinnedApproval = makeSession({
+      sessionId: 'normal-approval',
+      title: '普通待审批对话',
+      turnStatus: 'TURN_STATUS_COMPLETED',
+      updatedUnixMs: String(nowMs - 2_000),
+    });
+    const unpinnedUnread = makeSession({
+      sessionId: 'normal-unread',
+      title: '普通未读对话',
+      turnStatus: 'TURN_STATUS_COMPLETED',
+      latestSeq: '9',
+      lastReadSeq: '1',
+      updatedUnixMs: String(nowMs - 3_000),
+    });
+
+    const sections = buildSidebarStatusSections({
+      sessions: [
+        unpinnedRunning,
+        pinnedUnread,
+        unpinnedApproval,
+        pinnedFailed,
+        pinnedRunning,
+        unpinnedUnread,
+        pinnedDecision,
+        pinnedApproval,
+      ],
+      activeSessionId: null,
+      pendingApprovalBySession: { 'pin-approval': 1, 'normal-approval': 1 },
+      pinnedSessionIds: ['pin-failed', 'pin-decision', 'pin-unread', 'pin-approval'],
+      nowUnixMs: nowMs,
+    });
+
+    // 已置顶分组始终位于所有状态分组最前
+    expect(sections.map((sec) => sec.id)).toEqual([
+      'pinned',
+      'attention',
+      'running',
+      'completed_unread',
+    ]);
+
+    // 全部 5 条已置顶会话均留在 pinned 分组（按 pinnedSessionIds 固定顺序 + 仅服务端置顶项），绝不跑入下方状态分组
+    const pinnedSection = sections[0];
+    expect(pinnedSection.items.map((item) => item.session.sessionId)).toEqual([
+      'pin-failed',
+      'pin-decision',
+      'pin-unread',
+      'pin-approval',
+      'pin-running',
+    ]);
+    // 在置顶分组中仍完整保留各自的语义状态指示器（驱动书脊色、卡片高亮与快捷标记已读）
+    expect(pinnedSection.items.map((item) => item.indicator)).toEqual([
+      'failed',
+      'approval_needed',
+      'unread',
+      'approval_needed',
+      'running',
+    ]);
+
+    // 下方状态分组仅包含未置顶会话
+    expect(sections[1].items.map((item) => item.session.sessionId)).toEqual(['normal-approval']);
+    expect(sections[2].items.map((item) => item.session.sessionId)).toEqual(['normal-running']);
+    expect(sections[3].items.map((item) => item.session.sessionId)).toEqual(['normal-unread']);
+
+    // 当仅存在已置顶的运行中会话时，不渲染空的「进行中」分组，也不导致「已置顶」消失
+    const onlyPinnedRunning = buildSidebarStatusSections({
+      sessions: [pinnedRunning],
+      activeSessionId: null,
+      nowUnixMs: nowMs,
+    });
+    expect(onlyPinnedRunning.map((sec) => sec.id)).toEqual(['pinned']);
+    expect(onlyPinnedRunning[0].items[0].indicator).toBe('running');
+
+    // 取消置顶后，运行中会话立即回归「进行中」分组
+    const afterUnpin = buildSidebarStatusSections({
+      sessions: [{ ...pinnedRunning, pinned: false }],
+      activeSessionId: null,
+      pinnedSessionIds: [],
+      nowUnixMs: nowMs,
+    });
+    expect(afterUnpin.map((sec) => sec.id)).toEqual(['running']);
   });
 });

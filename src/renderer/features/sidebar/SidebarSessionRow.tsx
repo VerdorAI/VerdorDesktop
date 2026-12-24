@@ -57,7 +57,7 @@ export type SidebarBackgroundBrowserControlState = ReturnType<
 export interface SidebarSessionRowProps {
   /** 原始会话摘要对象（直接引用自 `sessions` 列表，单行未变时保持引用一致）。 */
   readonly session: SessionSummary__Output;
-  /** 所属四级优先级分组标识。 */
+  /** 所属五级优先级分组标识。 */
   readonly sectionId: SidebarStatusGroup;
   /** 解析后的展示标题。 */
   readonly displayTitle: string;

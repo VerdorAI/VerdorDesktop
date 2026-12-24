@@ -109,7 +109,7 @@ export interface ProjectTreeProps {
 // ==============================
 
 /**
- * `[Renderer]` 侧边栏三级优先级恒高书脊视图（`需处理` / `已完成待查看` / `已置顶·今天·近 7 天·更早`）。
+ * `[Renderer]` 侧边栏五级优先级恒高书脊视图（`已置顶` / `需处理` / `进行中` / `已完成待查看` / `今天·近 7 天·更早`）。
  *
  * @remarks
  * 严格遵循 `design/0007`、`design/0026`、`design/0027` 与 `spec/0007` / `spec/0008`：
@@ -277,13 +277,16 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     ],
   );
 
-  // 汇总各状态计数供组头状态颜色说明 HoverCard 展示
+  // 汇总各状态分组计数供对应组头状态颜色说明 HoverCard 展示（仅统计非置顶状态分组，保持与组头数字一致）
   const statusCounts = React.useMemo(() => {
     let approval = 0;
     let running = 0;
     let failed = 0;
     let unread = 0;
     for (const sec of sections) {
+      if (sec.id !== 'attention' && sec.id !== 'running' && sec.id !== 'completed_unread') {
+        continue;
+      }
       for (const item of sec.items) {
         if (item.indicator === 'approval_needed') approval += 1;
         else if (item.indicator === 'running') running += 1;

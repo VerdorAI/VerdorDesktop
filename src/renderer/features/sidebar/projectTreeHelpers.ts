@@ -25,21 +25,22 @@ import {
 } from '@/stores/ui.store';
 
 // ==============================
-// 导出公共配置接口与四级注意力分层视图契约
+// 导出公共配置接口与五级优先级分层视图契约
 // ==============================
 
 /**
- * 左侧边栏四级优先级分组标识：
- * - 优先级 1：`attention`（需处理：待审批 / 待用户决策 / 已失败）
- * - 优先级 2：`running`（进行中：正在流式输出或执行任务的会话）
- * - 优先级 3：`completed_unread`（已完成待查看：后台已完成的新回复，含一键全部已读）
- * - 优先级 4：稳定时间轴 `pinned`（已置顶）→ `today`（今天）→ `week`（近 7 天）→ `earlier`（更早）
+ * 左侧边栏五级优先级分组标识：
+ * - 优先级 1：`pinned`（已置顶：最高优先级，无论会话处于待审批/失败/进行中/未读/空闲均常驻本组，绝不随状态变更跳入下方分组）
+ * - 优先级 2：`attention`（需处理：未置顶的待审批 / 待用户决策 / 已失败会话）
+ * - 优先级 3：`running`（进行中：未置顶的正在流式输出或执行任务的会话）
+ * - 优先级 4：`completed_unread`（已完成待查看：未置顶的后台已完成新回复，含一键全部已读）
+ * - 优先级 5：稳定时间轴 `today`（今天）→ `week`（近 7 天）→ `earlier`（更早）
  */
 export type SidebarStatusGroup =
+  | 'pinned'
   | 'attention'
   | 'running'
   | 'completed_unread'
-  | 'pinned'
   | 'today'
   | 'week'
   | 'earlier';
@@ -374,17 +375,21 @@ export function hasPendingTimelineDecision(
 }
 
 /**
- * 将单条会话的互斥指示器映射为四级优先级分组标识：
- * - `approval_needed` / `failed` → `attention`（需处理）
- * - `running` → `running`（进行中）
- * - `unread` → `completed_unread`（已完成待查看）
- * - 其余已读空闲 → `pinned` 或时间分桶（`today` / `week` / `earlier`）
+ * 将单条会话的置顶状态与互斥指示器映射为五级优先级分组标识：
+ * - 已置顶（`isPinned === true`）→ 始终归属 `pinned`（已置顶），不受任何状态变更影响
+ * - 未置顶且 `approval_needed` / `failed` → `attention`（需处理）
+ * - 未置顶且 `running` → `running`（进行中）
+ * - 未置顶且 `unread` → `completed_unread`（已完成待查看）
+ * - 其余未置顶已读空闲 → 时间分桶（`today` / `week` / `earlier`）
  */
 export function deriveSidebarStatusGroup(
   indicator: SidebarSessionIndicator,
   isPinned = false,
   timeBucket: 'today' | 'week' | 'earlier' = 'today',
 ): SidebarStatusGroup {
+  if (isPinned) {
+    return 'pinned';
+  }
   if (indicator === 'approval_needed' || indicator === 'failed') {
     return 'attention';
   }
@@ -393,9 +398,6 @@ export function deriveSidebarStatusGroup(
   }
   if (indicator === 'unread') {
     return 'completed_unread';
-  }
-  if (isPinned) {
-    return 'pinned';
   }
   return timeBucket;
 }
@@ -537,11 +539,12 @@ export function sortSessionsWithPins<
 }
 
 /**
- * 按四级优先级构建 Sidebar 分组视图：
- * 1. `需处理`（待审批 / 待用户决策 / 已失败）
- * 2. `进行中`（正在流式输出或执行任务的会话）
- * 3. `已完成待查看`（后台新完成且尚未查看）
- * 4. 稳定时间轴（`已置顶` → `今天` → `近 7 天` → `更早`）
+ * 按五级优先级构建 Sidebar 分组视图：
+ * 1. `已置顶`（最高优先级：所有已置顶会话无论处于何种状态均常驻最前，不跳入下方状态分组）
+ * 2. `需处理`（未置顶的待审批 / 待用户决策 / 已失败会话）
+ * 3. `进行中`（未置顶的正在流式输出或执行任务的会话）
+ * 4. `已完成待查看`（未置顶的后台新完成且尚未查看）
+ * 5. 稳定时间轴（`今天` → `近 7 天` → `更早`）
  */
 export function buildSidebarStatusSections(
   options: BuildSidebarStatusSectionsOptions,
@@ -566,10 +569,10 @@ export function buildSidebarStatusSections(
 
   const normalizedQuery = query.trim().toLowerCase();
   const buckets: Record<SidebarStatusGroup, SidebarStatusSessionItem[]> = {
+    pinned: [],
     attention: [],
     running: [],
     completed_unread: [],
-    pinned: [],
     today: [],
     week: [],
     earlier: [],
@@ -674,21 +677,7 @@ export function buildSidebarStatusSections(
     });
   }
 
-  // 1. 需处理：按 待审批/待决策 > 已失败，同级按名称确定性 hash 排序（避免随时间戳跳动）
-  buckets.attention.sort((a, b) => {
-    if (a.indicator !== b.indicator) {
-      return ATTENTION_PRIORITY[a.indicator] - ATTENTION_PRIORITY[b.indicator];
-    }
-    return compareByStableNameHash(a, b);
-  });
-
-  // 2. 进行中：按名称确定性 hash 排序（避免多任务并发流式更新时顺序来回跳动）
-  buckets.running.sort(compareByStableNameHash);
-
-  // 3. 已完成待查看：按名称确定性 hash 排序（保持稳定顺序）
-  buckets.completed_unread.sort(compareByStableNameHash);
-
-  // 4. 已置顶：按 pinnedSessionIds 顺序，其余按更新时间倒序
+  // 1. 已置顶：按 pinnedSessionIds 顺序固定排列，其余（仅服务端置顶）按更新时间倒序
   const orderedPinned = sortSessionsWithPins(
     buckets.pinned.map((item) => item.session),
     pinnedSessionIds,
@@ -697,6 +686,20 @@ export function buildSidebarStatusSections(
   buckets.pinned = orderedPinned
     .map((s) => pinnedMap.get(s.sessionId))
     .filter((item): item is SidebarStatusSessionItem => Boolean(item));
+
+  // 2. 需处理：按 待审批/待决策 > 已失败，同级按名称确定性 hash 排序（避免随时间戳跳动）
+  buckets.attention.sort((a, b) => {
+    if (a.indicator !== b.indicator) {
+      return ATTENTION_PRIORITY[a.indicator] - ATTENTION_PRIORITY[b.indicator];
+    }
+    return compareByStableNameHash(a, b);
+  });
+
+  // 3. 进行中：按名称确定性 hash 排序（避免多任务并发流式更新时顺序来回跳动）
+  buckets.running.sort(compareByStableNameHash);
+
+  // 4. 已完成待查看：按名称确定性 hash 排序（保持稳定顺序）
+  buckets.completed_unread.sort(compareByStableNameHash);
 
   // 5. 今天 / 近 7 天 / 更早：各自按更新时间倒序
   for (const key of ['today', 'week', 'earlier'] as const) {
@@ -707,10 +710,10 @@ export function buildSidebarStatusSections(
 
   const sections: SidebarStatusSection[] = [];
   for (const id of [
+    'pinned',
     'attention',
     'running',
     'completed_unread',
-    'pinned',
     'today',
     'week',
     'earlier',

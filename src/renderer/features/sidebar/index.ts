@@ -14,11 +14,11 @@
  *   顶栏包含 Electron macOS 红绿灯留白（`pl-[68px]`）、窗口拖拽区与右侧「新对话」图标按钮，仅中部 {@link ProjectTree} 使用隐藏滚动条（`no-scrollbar`）承载滚动；
  * - **折叠左缘悬停预览**：桌面端收起主侧栏后挂载 {@link SidebarHoverPeek}，仅在精确指针设备上激活 `10px` 触发热区
  *   （`120ms` 防抖滑入、`220ms` 宽限滑出），且在菜单/弹窗/节点切换器打开时自动锁定挂起收起；
- * - **四级状态流与置顶排序**：{@link ProjectTree} 当前默认通过 {@link buildSidebarStatusSections} 按
- *   `attention`（需处理）→ `running`（进行中）→ `completed_unread`（已完成待查看）→ 静默时间桶
- *   （`pinned` / `today` / `week` / `earlier`）组织全局会话并支持项目库过滤；同时保留按项目分组的纯函数
- *   {@link filterProjectGroups} 与 {@link sortSessionsWithPins}，展示标题通过 {@link resolveSessionDisplayTitle}
- *   按「本地别名 ＞ 原始标题 ＞ 新对话」解析；
+ * - **五级状态流与置顶最高优先级**：{@link ProjectTree} 当前默认通过 {@link buildSidebarStatusSections} 按
+ *   `pinned`（已置顶，无论会话处于任何状态均常驻最前）→ `attention`（需处理）→ `running`（进行中）→
+ *   `completed_unread`（已完成待查看）→ 静默时间桶（`today` / `week` / `earlier`）组织全局会话并支持项目库过滤；
+ *   同时保留按项目分组的纯函数 {@link filterProjectGroups} 与 {@link sortSessionsWithPins}，展示标题通过
+ *   {@link resolveSessionDisplayTitle} 按「本地别名 ＞ 原始标题 ＞ 新对话」解析；
  * - **互斥状态圆点顺序**：每条会话按 `approval_needed > running > unread > idle` 渲染状态圆点，置顶 `Pin` 图标严格排在状态圆点之后。
  *
  * ## 核心导出分组

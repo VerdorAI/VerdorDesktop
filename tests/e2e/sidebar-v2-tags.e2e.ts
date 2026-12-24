@@ -256,7 +256,7 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
 
     expect(metrics.brandFontFamily).toContain('Verdor Brand Script');
     expect(metrics.alluraLoaded).toBe(true);
-    expect(metrics.sectionGroups).toEqual(['running', 'completed_unread', 'pinned']);
+    expect(metrics.sectionGroups).toEqual(['pinned', 'running', 'completed_unread']);
     // 所有项目/自由对话卡片严格等高 54px
     expect(metrics.rowHeights).toEqual([54, 54, 54]);
     expect(metrics.hasRunningSpine).toBe(true);
@@ -275,7 +275,7 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
   });
 
   it('opens 5-item context menu -> EditSessionModal, creates custom tag inline, saves, and verifies Dark & Light dual themes', async () => {
-    // 1. 右键第一条会话，验证精简后的菜单项并点击「编辑对话…」
+    // 1. 右键第一条会话（已置顶排在最前的 sess-pinned），验证精简后的菜单项并点击「编辑对话…」
     await browser.page.evalJs(`
       const row = document.querySelector('[data-slot="sidebar-session-row"]');
       row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 260 }));
@@ -295,7 +295,7 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
       return [...document.querySelectorAll('[data-slot="session-context-menu"] [role="menuitem"]')]
         .map((item) => item.textContent.trim());
     `);
-    expect(menuItems).toEqual(['编辑对话…', '管理与新建标签…', '置顶对话', expect.stringMatching(/^归档对话/), '删除对话…']);
+    expect(menuItems).toEqual(['编辑对话…', '管理与新建标签…', '取消置顶', expect.stringMatching(/^归档对话/), '删除对话…']);
 
     await browser.page.evalJs(`
       const items = [...document.querySelectorAll('[data-slot="session-context-menu"] [role="menuitem"]')];
