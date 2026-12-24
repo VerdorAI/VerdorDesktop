@@ -272,6 +272,14 @@ const AGENT_SELF_ACTION_TOOL_NAMES = new Set([
   'define_subagent',
   'manage_subagents',
   'send_message',
+  'update_steps',
+  'set_steps',
+  'update_plan',
+  'plan_update',
+  'todo_write',
+  'write_todos',
+  'todowrite',
+  'set_plan',
 ]);
 
 function extractNormalizedToolBaseName(toolName: string): string {
@@ -442,6 +450,27 @@ function resolveBlockOutgoingTone(block: TimelineRenderBlock): SemanticRailTone 
     return block.rail.fromTone;
   }
   return 'neutral';
+}
+
+/**
+ * 为用户消息、问答回执与插入消息生成跨「乐观占位 → ACK 绑定真实 `turnId` → 服务端落盘替换 `messageId`」
+ * 全程稳定的 React 渲染键：携带唯一 `clientCmdId` 时锚定 `cmd:<clientCmdId>`，避免原位升级触发组件卸载重挂载与动画重播。
+ */
+function resolveStableUserBlockKey(
+  prefix: 'ask-reply' | 'user' | 'steer' | 'follow_up',
+  turnId: string,
+  item: MessageTimelineItem,
+  usedStableKeys: Set<string>,
+): string {
+  const cleanCmdId = (item.clientCmdId ?? '').trim();
+  if (cleanCmdId) {
+    const stableKey = `${prefix}:cmd:${cleanCmdId}`;
+    if (!usedStableKeys.has(stableKey)) {
+      usedStableKeys.add(stableKey);
+      return stableKey;
+    }
+  }
+  return `${prefix}:${turnId}:${item.id}`;
 }
 
 // ==============================
@@ -862,6 +891,7 @@ export function flattenTurnToBlocks(
   }
 
   let seenUserHead = false;
+  const usedStableUserKeys = new Set<string>();
   const rawBlocks: TimelineRenderBlock[] = [];
 
   if (options.continuationMarker) {
@@ -901,7 +931,7 @@ export function flattenTurnToBlocks(
       if (askReply) {
         rawBlocks.push({
           kind: 'ask_reply',
-          key: `ask-reply:${turn.turnId}:${seg.item.id}`,
+          key: resolveStableUserBlockKey('ask-reply', turn.turnId, seg.item, usedStableUserKeys),
           turnId: turn.turnId,
           turn,
           item: seg.item,
@@ -914,7 +944,7 @@ export function flattenTurnToBlocks(
       seenUserHead = true;
       rawBlocks.push({
         kind: 'user_message',
-        key: `user:${turn.turnId}:${seg.item.id}`,
+        key: resolveStableUserBlockKey('user', turn.turnId, seg.item, usedStableUserKeys),
         turnId: turn.turnId,
         turn,
         item: seg.item,
@@ -928,7 +958,7 @@ export function flattenTurnToBlocks(
       if (askReply) {
         rawBlocks.push({
           kind: 'ask_reply',
-          key: `ask-reply:${turn.turnId}:${seg.item.id}`,
+          key: resolveStableUserBlockKey('ask-reply', turn.turnId, seg.item, usedStableUserKeys),
           turnId: turn.turnId,
           turn,
           item: seg.item,
@@ -939,7 +969,7 @@ export function flattenTurnToBlocks(
       }
       rawBlocks.push({
         kind: 'steer_or_followup',
-        key: `${seg.kind}:${turn.turnId}:${seg.item.id}`,
+        key: resolveStableUserBlockKey(seg.kind, turn.turnId, seg.item, usedStableUserKeys),
         turnId: turn.turnId,
         turn,
         item: seg.item,

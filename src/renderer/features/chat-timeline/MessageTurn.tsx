@@ -234,7 +234,13 @@ function isBlockHydratedFromSnapshot(
       return hydratedItemIds.has(block.node.id);
     case 'user_message':
     case 'ask_reply':
-    case 'steer_or_followup':
+    case 'steer_or_followup': {
+      const cmdId = block.item.clientCmdId?.trim();
+      return (
+        hydratedItemIds.has(block.item.id) ||
+        Boolean(cmdId && hydratedItemIds.has(`cmd:${cmdId}`))
+      );
+    }
     case 'interim_prose':
     case 'final_prose':
     case 'slash_output':

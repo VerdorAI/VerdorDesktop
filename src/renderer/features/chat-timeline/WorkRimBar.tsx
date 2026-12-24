@@ -111,8 +111,14 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
           reason: 'user_requested',
         },
       });
-    } catch {
-      // 交由外层通知与状态帧收敛
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      if (/\bTURN_CHANGED\b|interrupt target changed/i.test(msg)) {
+        const refreshSession = useSessionStore.getState().selectSession;
+        if (typeof refreshSession === 'function') {
+          void Promise.resolve(refreshSession(activeSessionId)).catch(() => {});
+        }
+      }
     } finally {
       setAborting(false);
     }

@@ -106,6 +106,62 @@ export function dispatchSessionFrameEvent(
       );
       const hasControlMode =
         ev.controlMode && ev.controlMode !== 'SESSION_CONTROL_MODE_UNSPECIFIED';
+      const preserveLocalOptimisticTurn =
+        Boolean(prev.activeTurn && isOptimisticTurnId(prev.activeTurn.turnId)) &&
+        !ev.activeTurnId &&
+        ev.turnStatus !== 'TURN_STATUS_RUNNING';
+
+      // 当服务端紧随 watchAttached 补发 replayFromSeq..latestSeq 缺失重放帧时，严禁提前把 latestSeq
+      // 拉高到 ev.latestSeq，否则随后的重放帧（含重启崩溃收敛补发的 turnSettled）会被单调去重全部丢弃。
+      const hasIncomingReplay =
+        Boolean(ev.replayFromSeq && ev.latestSeq) &&
+        /^\d+$/.test(ev.replayFromSeq) &&
+        compareSeq(ev.replayFromSeq, '0') > 0 &&
+        compareSeq(ev.latestSeq, ev.replayFromSeq) >= 0 &&
+        compareSeq(nextLatestSeq, '0') > 0 &&
+        compareSeq(nextLatestSeq, ev.replayFromSeq) < 0;
+      let watchLatestSeq = nextLatestSeq;
+      if (hasIncomingReplay) {
+        const replayFloor = (BigInt(ev.replayFromSeq) - 1n).toString();
+        if (compareSeq(replayFloor, watchLatestSeq) > 0) {
+          watchLatestSeq = replayFloor;
+        }
+      } else if (ev.latestSeq && compareSeq(ev.latestSeq, watchLatestSeq) > 0) {
+        watchLatestSeq = ev.latestSeq;
+      }
+
+      const authoritativeTurnStatus =
+        ev.turnStatus && ev.turnStatus !== 'TURN_STATUS_UNSPECIFIED'
+          ? ev.turnStatus
+          : ev.runtimeState?.turnStatus &&
+              ev.runtimeState.turnStatus !== 'TURN_STATUS_UNSPECIFIED'
+            ? ev.runtimeState.turnStatus
+            : undefined;
+      const authoritativeActiveTurnId =
+        ev.activeTurnId || ev.runtimeState?.activeTurnId || '';
+      const serverReportsTerminalWithoutActiveTurn =
+        !preserveLocalOptimisticTurn &&
+        !authoritativeActiveTurnId &&
+        Boolean(authoritativeTurnStatus) &&
+        authoritativeTurnStatus !== 'TURN_STATUS_RUNNING';
+      // 若后续仍有重放帧待归并，保留现有 activeTurn 供紧随抵达的增量与 turnSettled 帧原位完整结算；
+      // 仅在无后续重放帧时由 watchAttached 直接收敛，杜绝重复建轮与 UI 永久假死。
+      const shouldSettleStaleActiveTurnNow =
+        serverReportsTerminalWithoutActiveTurn && !hasIncomingReplay;
+
+      const nextActiveTurnId = preserveLocalOptimisticTurn
+        ? prev.activeTurnId
+        : shouldSettleStaleActiveTurnNow
+          ? ''
+          : authoritativeActiveTurnId || prev.activeTurnId;
+      const nextTurnStatus = preserveLocalOptimisticTurn
+        ? prev.turnStatus
+        : shouldSettleStaleActiveTurnNow
+          ? authoritativeTurnStatus!
+          : hasIncomingReplay && prev.activeTurn
+            ? prev.turnStatus
+            : authoritativeTurnStatus ?? prev.turnStatus;
+
       const nextSession = prev.session
         ? {
             ...prev.session,
@@ -118,6 +174,12 @@ export function dispatchSessionFrameEvent(
                 }
               : {}),
             ...(hasControlMode ? { controlMode: ev.controlMode } : {}),
+            ...(shouldSettleStaleActiveTurnNow
+              ? {
+                  activeTurnId: '',
+                  turnStatus: authoritativeTurnStatus,
+                }
+              : {}),
           }
         : prev.session;
       const nextExternalSubagents = mergeExternalSubagentSnapshots(
@@ -125,10 +187,6 @@ export function dispatchSessionFrameEvent(
         ev.externalSubagents,
         ts,
       );
-      const preserveLocalOptimisticTurn =
-        Boolean(prev.activeTurn && isOptimisticTurnId(prev.activeTurn.turnId)) &&
-        !ev.activeTurnId &&
-        ev.turnStatus !== 'TURN_STATUS_RUNNING';
       const syncedWatchSession = nextSession
         ? preserveLocalOptimisticTurn
           ? nextSession.waitingForDecision
@@ -149,17 +207,28 @@ export function dispatchSessionFrameEvent(
             }
           : ev.runtimeState
         : prev.runtimeState;
-      const nextState: SessionViewState = {
-        ...prev,
+
+      let settledCommittedTurns = prev.committedTurns;
+      let nextActiveTurn = prev.activeTurn;
+      if (shouldSettleStaleActiveTurnNow && prev.activeTurn && authoritativeTurnStatus) {
+        const mappedStatus = mapProtoTurnStatus(authoritativeTurnStatus);
+        const terminalStatus =
+          mappedStatus === 'aborted' || mappedStatus === 'failed' ? mappedStatus : 'completed';
+        const settledTurn: TimelineTurn = {
+          ...prev.activeTurn,
+          status: mappedStatus,
+          items: settleRunningItemsForTerminalTurn(prev.activeTurn.items, terminalStatus),
+          settledUnixMs: prev.activeTurn.settledUnixMs ?? ts,
+        };
+        settledCommittedTurns = [...prev.committedTurns, settledTurn];
+        nextActiveTurn = null;
+      }
+
+      const patch: Partial<SessionViewState> = {
         session: syncedWatchSession,
-        latestSeq:
-          compareSeq(ev.latestSeq || '0', nextLatestSeq) > 0 ? ev.latestSeq : nextLatestSeq,
-        activeTurnId: preserveLocalOptimisticTurn
-          ? prev.activeTurnId
-          : ev.activeTurnId || prev.activeTurnId,
-        turnStatus: preserveLocalOptimisticTurn
-          ? prev.turnStatus
-          : ev.turnStatus || prev.turnStatus,
+        latestSeq: watchLatestSeq,
+        activeTurnId: nextActiveTurnId,
+        turnStatus: nextTurnStatus,
         ...(ev.deliveryQueue ? applyDeliveryQueue(prev, ev.deliveryQueue) : {}),
         capabilities: ev.harnessCapabilities ?? prev.capabilities,
         pendingApprovals: mergePendingApprovals(prev.pendingApprovals, incomingApprovals, prev),
@@ -170,6 +239,10 @@ export function dispatchSessionFrameEvent(
         externalSubagents: nextExternalSubagents,
         ...(nextRuntimeState !== undefined ? { runtimeState: nextRuntimeState } : {}),
       };
+      const nextState: SessionViewState =
+        settledCommittedTurns !== prev.committedTurns || nextActiveTurn !== prev.activeTurn
+          ? withUpdatedActiveTurn(prev, settledCommittedTurns, nextActiveTurn, patch)
+          : { ...prev, ...patch };
       return ev.sessionTasks && ev.sessionTasks.length > 0
         ? applySessionTasksToTimeline(nextState, ev.sessionTasks)
         : nextState;
@@ -198,17 +271,6 @@ export function dispatchSessionFrameEvent(
       if (!ev) return prev;
       const targetTurnId = frame.turnId || `turn-${seq}`;
       const attachments = toTimelineAttachments(ev.attachments);
-      const committedItem: MessageTimelineItem = {
-        id: ev.messageId || `user-${seq}`,
-        kind: 'user',
-        turnId: targetTurnId,
-        text: ev.prompt,
-        clientId: ev.clientId,
-        ...(ev.clientCmdId ? { clientCmdId: ev.clientCmdId } : {}),
-        mentions: ev.mentions,
-        ...(attachments.length > 0 ? { attachments } : {}),
-        timestampUnixMs: ts,
-      };
 
       // 若此前因前端立即乐观发送渲染了本地临时占位轮（turnId 可能仍为 optimistic-turn-*，尚未拿到 ACK 的真实 turnId），
       // 优先按 clientCmdId / turnId / 临时占位原文原位升级并替换，绝不把临时乐观轮冻结进 committedTurns 造成双气泡！
@@ -246,6 +308,24 @@ export function dispatchSessionFrameEvent(
                 ((ev.clientCmdId && item.clientCmdId === ev.clientCmdId) ||
                   item.turnId === targetTurnId),
             );
+      const existingOptimistic =
+        optimisticIdx >= 0 ? activeTurn.items[optimisticIdx] : undefined;
+      // 保留乐观占位上的 clientCmdId（即使旧版引擎或重放帧未回传 ev.clientCmdId），
+      // 确保前端时间线块渲染 key 从乐观发送 → ACK 升级 → 服务端落盘全程恒定、零卸载重挂载与零二次动画。
+      const resolvedClientCmdId =
+        (ev.clientCmdId || '').trim() ||
+        (existingOptimistic?.kind === 'user' ? (existingOptimistic.clientCmdId || '').trim() : '');
+      const committedItem: MessageTimelineItem = {
+        id: ev.messageId || `user-${seq}`,
+        kind: 'user',
+        turnId: targetTurnId,
+        text: ev.prompt,
+        clientId: ev.clientId,
+        ...(resolvedClientCmdId ? { clientCmdId: resolvedClientCmdId } : {}),
+        mentions: ev.mentions,
+        ...(attachments.length > 0 ? { attachments } : {}),
+        timestampUnixMs: ts,
+      };
       const nextItems =
         optimisticIdx >= 0
           ? activeTurn.items.map((item, idx) => (idx === optimisticIdx ? committedItem : item))

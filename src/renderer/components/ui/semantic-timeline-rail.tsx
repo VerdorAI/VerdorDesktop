@@ -242,6 +242,8 @@ export const SemanticRailItem: React.FC<SemanticRailItemProps> = React.memo(
     const [revealed, setRevealed] = React.useState(!shouldAnimateOnMount);
     const [beamActive, setBeamActive] = React.useState(false);
     const prevChainedRef = React.useRef(rail.chained);
+    // 记录同实例是否已在链内落位显现，避免窗口焦点切换或外部动效档位波动时对已落位节点重播初次入链光束。
+    const settledInChainRef = React.useRef(rail.chained && !shouldAnimateOnMount);
 
     React.useEffect(() => {
       const wasChained = prevChainedRef.current;
@@ -249,6 +251,7 @@ export const SemanticRailItem: React.FC<SemanticRailItemProps> = React.memo(
 
       // 未入链（孤立块 / 乐观结项文本）：内容立即可见、无点无线，准备随时平滑升级入链
       if (!rail.chained) {
+        settledInChainRef.current = false;
         setDotShown(false);
         setLineDrawn(false);
         setRevealed(true);
@@ -258,10 +261,18 @@ export const SemanticRailItem: React.FC<SemanticRailItemProps> = React.memo(
 
       const animateNow = animateCausal && effectiveMode === 'full';
       if (!animateNow) {
+        settledInChainRef.current = true;
         setDotShown(true);
         setLineDrawn(true);
         setRevealed(true);
         setBeamActive(false);
+        return;
+      }
+
+      if (wasChained && settledInChainRef.current) {
+        setDotShown(true);
+        setLineDrawn(true);
+        setRevealed(true);
         return;
       }
 
@@ -277,6 +288,7 @@ export const SemanticRailItem: React.FC<SemanticRailItemProps> = React.memo(
         timers.push(window.setTimeout(() => setDotShown(true), CAUSAL_RAIL_TIMING.dotDelayMs));
         timers.push(
           window.setTimeout(() => {
+            settledInChainRef.current = true;
             setLineDrawn(true);
             setBeamActive(true);
           }, CAUSAL_RAIL_TIMING.lineDelayMs),
@@ -296,7 +308,12 @@ export const SemanticRailItem: React.FC<SemanticRailItemProps> = React.memo(
             setBeamActive(true);
           }, CAUSAL_RAIL_TIMING.lineDelayMs),
         );
-        timers.push(window.setTimeout(() => setRevealed(true), CAUSAL_RAIL_TIMING.revealDelayMs));
+        timers.push(
+          window.setTimeout(() => {
+            settledInChainRef.current = true;
+            setRevealed(true);
+          }, CAUSAL_RAIL_TIMING.revealDelayMs),
+        );
         timers.push(
           window.setTimeout(
             () => setBeamActive(false),
@@ -308,6 +325,7 @@ export const SemanticRailItem: React.FC<SemanticRailItemProps> = React.memo(
         setDotShown(true);
         timers.push(
           window.setTimeout(() => {
+            settledInChainRef.current = true;
             setLineDrawn(true);
             setBeamActive(true);
             setRevealed(true);

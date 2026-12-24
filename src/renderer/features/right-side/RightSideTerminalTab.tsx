@@ -99,7 +99,10 @@ function renderCategoryIcon(category: TaskCategory__Output, className = 'size-3 
 
 function isDeliverTurnUnsupportedError(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error ?? '');
-  return /\bunimplemented\b|command payload is required|unknown field.*deliver_?turn/i.test(msg);
+  if (/暂不支持(?:原生|运行中)插入当前轮|durable delivery is unavailable|草稿已保留/i.test(msg)) {
+    return false;
+  }
+  return /command payload is required|unknown field.*deliver_?turn|unknown (?:method|service)|\bunimplemented\b/i.test(msg);
 }
 
 function generateStopClientCmdId(): string {

@@ -235,7 +235,12 @@ const AUTH_REQUIRED_ERR_PATTERN =
   /\bauth[_\s-]?required\b|未授权|需授权|需要授权|登录过期|unauthorized|unauthenticated/i;
 
 const DELIVER_TURN_UNSUPPORTED_PATTERN =
-  /\bunimplemented\b|command payload is required|unknown field.*deliver_?turn/i;
+  /command payload is required|unknown field.*deliver_?turn|unknown (?:method|service)|\bunimplemented\b/i;
+
+const DELIVER_TURN_CAPABILITY_REJECTION_PATTERN =
+  /暂不支持(?:原生|运行中)插入当前轮|durable delivery is unavailable|草稿已保留/i;
+
+const TURN_CHANGED_ERR_PATTERN = /\bTURN_CHANGED\b|interrupt target changed/i;
 
 /**
  * 判断异常是否属于需要纯 GUI 授权引导的 `AUTH_REQUIRED` 错误。
@@ -247,7 +252,17 @@ export function isAuthRequiredError(err: unknown): boolean {
 
 function isDeliverTurnUnsupportedError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err ?? '');
+  // 现代 Daemon 对业务能力限制（如带附件/换模型禁止原生同轮插入）也可能返回 Unimplemented，
+  // 绝不可将其误判为老版 Daemon 缺接口并重复回退发送旧 steer/followUp RPC。
+  if (DELIVER_TURN_CAPABILITY_REJECTION_PATTERN.test(msg)) {
+    return false;
+  }
   return DELIVER_TURN_UNSUPPORTED_PATTERN.test(msg);
+}
+
+function isInterruptTargetChangedError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return TURN_CHANGED_ERR_PATTERN.test(msg);
 }
 
 function generateClientCmdId(): string {
@@ -426,7 +441,15 @@ export function useComposerSubmit({
         },
       });
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : tComposer('submit.interruptFailed'), 'error');
+      if (isInterruptTargetChangedError(err)) {
+        // 前端活跃轮状态滞后于服务端（如重连/重启后已收敛）时，立即重拉权威快照自愈 UI，避免停止按钮永久锁死。
+        const refreshSession = useSessionStore.getState().selectSession;
+        if (typeof refreshSession === 'function') {
+          void Promise.resolve(refreshSession(effectiveSessionId)).catch(() => {});
+        }
+        return;
+      }
+      pushToast(presentError(err, tComposer('submit.interruptFailed')).message, 'error');
     } finally {
       setInterrupting(false);
     }

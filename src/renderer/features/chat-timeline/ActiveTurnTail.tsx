@@ -129,6 +129,9 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
       for (const item of activeTurn.items) {
         if (!item.id) continue;
         hydratedSnapshotRef.current.ids.add(item.id);
+        if (item.kind === 'user' && item.clientCmdId?.trim()) {
+          hydratedSnapshotRef.current.ids.add(`cmd:${item.clientCmdId.trim()}`);
+        }
         if (item.kind === 'thinking' || item.kind === 'tool_call') {
           animatedStepIds.add(item.id);
         }
@@ -190,25 +193,30 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
     }
   }, [stoppableBgTask, stoppingTaskId]);
 
-  // 追踪最近一次观测到的活跃轮次 ID 与轮次内用户消息数：新轮次落盘或轮次内 steer 注入用户话语时强制置底。
-  const prevTurnIdRef = React.useRef<string | null>(null);
+  // 追踪最近一次观测到的活跃轮次稳定身份（乐观发送 → ACK 真实 turnId 升级沿用同一 clientCmdId，不重复触发强制置底）与轮次内用户消息数。
+  const prevTurnIdentityRef = React.useRef<string | null>(null);
   const prevUserItemCountRef = React.useRef(0);
 
   React.useEffect(() => {
     if (!activeTurn) {
-      prevTurnIdRef.current = null;
+      prevTurnIdentityRef.current = null;
       prevUserItemCountRef.current = 0;
       return;
     }
     let userItemCount = 0;
+    let firstUserCmdId = '';
     for (const item of activeTurn.items) {
       if (item.kind === 'user') {
         userItemCount += 1;
+        if (!firstUserCmdId && item.clientCmdId?.trim()) {
+          firstUserCmdId = item.clientCmdId.trim();
+        }
       }
     }
-    const isNewTurn = prevTurnIdRef.current !== activeTurn.turnId;
+    const turnIdentity = firstUserCmdId ? `cmd:${firstUserCmdId}` : activeTurn.turnId;
+    const isNewTurn = prevTurnIdentityRef.current !== turnIdentity;
     const hasNewUserEntry = !isNewTurn && userItemCount > prevUserItemCountRef.current;
-    prevTurnIdRef.current = activeTurn.turnId;
+    prevTurnIdentityRef.current = turnIdentity;
     prevUserItemCountRef.current = userItemCount;
     onTailUpdate?.(isNewTurn || hasNewUserEntry ? { force: true } : undefined);
   }, [activeTurn, onTailUpdate]);

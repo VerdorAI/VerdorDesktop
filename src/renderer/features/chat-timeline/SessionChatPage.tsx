@@ -815,8 +815,16 @@ export function SessionChatPage({
       });
       return true;
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      if (/\bTURN_CHANGED\b|interrupt target changed/i.test(msg)) {
+        const refreshSession = useSessionStore.getState().selectSession;
+        if (typeof refreshSession === 'function') {
+          void Promise.resolve(refreshSession(targetSessionId)).catch(() => {});
+        }
+        return false;
+      }
       if (activeSessionIdRef.current === targetSessionId) {
-        pushToast(err instanceof Error ? err.message : t('sessionPage.interruptFailed'), 'error');
+        pushToast(presentError(err, t('sessionPage.interruptFailed')).message, 'error');
       }
       return false;
     }
@@ -1673,13 +1681,13 @@ export function SessionChatPage({
 
       // 0ms 乐观异步前端直接处理：立即关闭问答浮层；仅在空闲态同步写入乐观用户轮次，
       // 运行中收尾态绝不截断仍在流式的 activeTurn，由后端 DELIVERY_INTENT_REPLY 置顶队首并在结算边界自动续发。
+      // 问答回执在时间线中渲染为语义左轨节点（ask_reply）而非普通气泡，不登记 Genie 飞行队列避免残留孤儿记录。
       const liveRunning =
         useSessionStore.getState().activeTurn?.status === 'running' ||
         useSessionStore.getState().view.turnStatus === 'TURN_STATUS_RUNNING';
       const recordedOptimisticTurn = !liveRunning;
       setSubmittedQuestionIds((prev) => (prev.includes(toolCallId) ? prev : [...prev, toolCallId]));
       if (recordedOptimisticTurn) {
-        markPendingGenieMessage(targetSessionId, submission.replyPrompt);
         useSessionStore.getState().recordOptimisticUserTurn({
           sessionId: targetSessionId,
           clientCmdId,
@@ -1759,7 +1767,6 @@ export function SessionChatPage({
             questionReplyCmdIdRef.current = null;
             submittedQuestionIdsRef.current.delete(toolCallId);
             if (recordedOptimisticTurn) {
-              consumePendingGenieMessage(targetSessionId, submission.replyPrompt);
               useSessionStore.getState().rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
             }
             setSubmittedQuestionIds((prev) => prev.filter((id) => id !== toolCallId));
@@ -1770,7 +1777,6 @@ export function SessionChatPage({
           clearCachedAskQuestionState(draftCacheKey);
           if (isQueuedDisposition(ack?.disposition)) {
             if (recordedOptimisticTurn) {
-              consumePendingGenieMessage(targetSessionId, submission.replyPrompt);
               // 已入服务端队首待发，仅撤回乐观气泡但保留已清除的决策态，绝不把侧栏弹回「需处理」。
               useSessionStore
                 .getState()
@@ -1813,7 +1819,6 @@ export function SessionChatPage({
             ) {
               const isFailed = reconciled.operationState === 'COMMAND_OPERATION_STATE_FAILED';
               if (recordedOptimisticTurn) {
-                consumePendingGenieMessage(targetSessionId, submission.replyPrompt);
                 useSessionStore
                   .getState()
                   .rollbackOptimisticUserTurn(
@@ -1851,7 +1856,6 @@ export function SessionChatPage({
           }
           submittedQuestionIdsRef.current.delete(toolCallId);
           if (recordedOptimisticTurn) {
-            consumePendingGenieMessage(targetSessionId, submission.replyPrompt);
             useSessionStore.getState().rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
           }
           setSubmittedQuestionIds((prev) => prev.filter((id) => id !== toolCallId));
