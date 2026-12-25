@@ -54,34 +54,152 @@ function completedTool(toolName: string, args: object, isError = false): ToolCal
 }
 
 describe('实况看板聚合与布局', () => {
-  it('只收录成功写入的交付文件，排除源码、Diff 和只读访问', () => {
+  it('普通文件写入与补丁变更绝不登记为产物，仅收录正式 Artifact 创建/更新/导入与权威会话产物并过滤已删除项', () => {
     const view = createEmptySessionViewState();
+    const createDoc = {
+      ...completedTool('mcp__verdor-core__verdor_artifact_create', {
+        title: '发布方案草稿',
+        type_name: 'document',
+      }),
+      timestampUnixMs: 1_765_000_001_000,
+      output: JSON.stringify({
+        artifact_id: 'art_doc_1',
+        title: '发布方案草稿',
+        type_name: 'document',
+        version: 1,
+      }),
+    };
+    const updateDoc = {
+      ...completedTool('mcp__verdor-core__verdor_artifact_update', {
+        artifact_id: 'art_doc_1',
+        base_version: 1,
+      }),
+      timestampUnixMs: 1_765_000_005_000,
+      output: JSON.stringify({
+        artifact: {
+          artifact_id: 'art_doc_1',
+          title: '发布方案终稿',
+          type_name: 'document',
+          head_version: 2,
+        },
+      }),
+    };
+    const importWeb = {
+      ...completedTool('verdor_artifact_import', {
+        title: '交互原型',
+        type_name: 'web',
+        source_path: 'design/proto.html',
+      }),
+      timestampUnixMs: 1_765_000_008_000,
+      output: JSON.stringify({
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            artifact_id: 'art_web_1',
+            title: '交互原型',
+            type_name: 'web',
+            version: 1,
+          }),
+        }],
+      }),
+    };
+    const deletedCreate = {
+      ...completedTool('verdor_artifact_create', {
+        title: '已删除产物',
+        type_name: 'document',
+      }),
+      timestampUnixMs: 1_765_000_009_000,
+      output: JSON.stringify({ artifact_id: 'art_deleted_1', title: '已删除产物', type_name: 'document', version: 1 }),
+    };
+
     const snapshot = selectLiveOverviewSnapshot({
       view: {
         ...view,
         items: [
           completedTool('edit_file', { path: 'src/renderer.ts' }),
-          completedTool('edit_file', { path: 'daemon.go' }),
-          completedTool('exec', { command: 'git diff -- demo.html' }),
-          completedTool('read_file', { path: 'existing.md' }),
-          completedTool('write_file', { path: 'missing.png' }, true),
           completedTool('write_file', { path: 'review/design.html' }),
           completedTool('edit_file', { path: 'review/notes.md' }),
           completedTool('create_file', { path: 'review/diagram.png' }),
           completedTool('write_file', { path: 'release.tar.gz' }),
           completedTool('apply_patch', {
-            patch: '*** Begin Patch\n*** Add File: review/patch.md\n+Notes\n*** Add File: review/patch.py\n+pass\n*** End Patch',
+            patch: '*** Begin Patch\n*** Add File: review/patch.md\n+Notes\n*** End Patch',
           }),
+          completedTool('verdor_artifact_create', { title: '失败产物' }, true),
+          createDoc,
+          updateDoc,
+          importWeb,
+          deletedCreate,
         ],
       },
+      sessionArtifacts: [
+        {
+          artifactId: 'art_doc_1',
+          daemonId: 'd1',
+          projectId: 'p1',
+          creatorSessionId: 'sess-1',
+          latestSessionId: 'sess-1',
+          title: '发布方案（已重命名）',
+          typeName: 'document',
+          providerPluginId: '',
+          headVersion: 3,
+          seenVersion: 2,
+          linkedMountId: '',
+          linkedRelativePath: '',
+          createdUnixMs: 1_765_000_001_000,
+          updatedUnixMs: 1_765_000_010_000,
+          deletedUnixMs: 0,
+          openCommentCount: 0,
+          unsentCommentCount: 0,
+          activeHold: null,
+        },
+        {
+          artifactId: 'art_deleted_1',
+          daemonId: 'd1',
+          projectId: 'p1',
+          creatorSessionId: 'sess-1',
+          latestSessionId: 'sess-1',
+          title: '已删除产物',
+          typeName: 'document',
+          providerPluginId: '',
+          headVersion: 1,
+          seenVersion: 1,
+          linkedMountId: '',
+          linkedRelativePath: '',
+          createdUnixMs: 1_765_000_009_000,
+          updatedUnixMs: 1_765_000_009_000,
+          deletedUnixMs: 1_765_000_011_000,
+          openCommentCount: 0,
+          unsentCommentCount: 0,
+          activeHold: null,
+        },
+      ],
       now: 1_765_000_025_000,
     });
-    expect(snapshot.deliverables.map(({ relativePath, kind }) => [relativePath, kind])).toEqual([
-      ['review/patch.md', 'markdown_doc'],
-      ['release.tar.gz', 'bundle'],
-      ['review/diagram.png', 'image'],
-      ['review/notes.md', 'markdown_doc'],
-      ['review/design.html', 'html_prototype'],
+
+    expect(snapshot.deliverables.map((d) => ({
+      artifactId: d.artifactId,
+      title: d.title,
+      typeName: d.typeName,
+      version: d.version,
+      kind: d.kind,
+      relativePath: d.relativePath,
+    }))).toEqual([
+      {
+        artifactId: 'art_doc_1',
+        title: '发布方案（已重命名）',
+        typeName: 'document',
+        version: 3,
+        kind: 'markdown_doc',
+        relativePath: '',
+      },
+      {
+        artifactId: 'art_web_1',
+        title: '交互原型',
+        typeName: 'web',
+        version: 1,
+        kind: 'html_prototype',
+        relativePath: 'design/proto.html',
+      },
     ]);
   });
 

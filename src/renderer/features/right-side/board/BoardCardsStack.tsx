@@ -3,6 +3,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { beginLayoutTransition } from '@/app/layout/layoutTransitionGate';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+import { hasArtifactsV1Capability, type ArtifactSummaryDto } from '@shared/types/artifact';
 import type { BoardCardId } from '@shared/board-preferences';
 import {
   resolveEffectiveSessionControlMode,
@@ -31,6 +32,7 @@ import {
   resolveEffectiveMotionMode,
   resolveVelvetTransition,
 } from '@/lib/motion';
+import { useArtifactStore } from '@/stores/artifact.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import {
@@ -273,8 +275,15 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     ) ?? EMPTY_SESSION_TASKS;
   const detectedLocalUrls = useTerminalStore((state) => state.detectedLocalUrls);
   const boardStatusItems = usePluginStore((state) => state.boardStatusItems);
+  const artifactsById = useArtifactStore((state) => state.artifactsById);
+  const artifactTypesCatalog = useArtifactStore((state) => state.typesCatalog);
+  const sessionArtifactIds = useArtifactStore((state) =>
+    activeSessionId ? state.sessionArtifactIdsBySessionId[activeSessionId] : undefined,
+  );
+  const erasedArtifactIds = useArtifactStore((state) => state.erasedArtifactIds);
   const connection = useConnectionStore((state) => state.connection);
   const activeNodeId = useConnectionStore((state) => state.activeNodeId);
+  const hasArtifactsCapability = hasArtifactsV1Capability(connection.handshake?.capabilities);
   const resolvedMotionMode = useUiStore((state) => state.resolvedMotionMode);
   const isWindowVisible = useUiStore((state) => state.isWindowVisible);
   const order = useUiStore((state) => state.boardCardOrder);
@@ -298,6 +307,80 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
   const deferredTasks = useSafeDeferredValue(tasks);
   const deferredSessionTasks = useSafeDeferredValue(activeSessionTasks);
   const deferredBoardStatusItems = useSafeDeferredValue(boardStatusItems);
+
+  const attemptedArtifactLoadRef = useRef<string>('');
+  useEffect(() => {
+    const artifactLoadKey = `${connection.handshake?.daemonEpoch ?? ''}:${activeSessionId ?? ''}`;
+    if (
+      connection.status !== 'connected' ||
+      !hasArtifactsCapability ||
+      !activeSessionId ||
+      sessionArtifactIds !== undefined
+    ) {
+      if (sessionArtifactIds !== undefined && attemptedArtifactLoadRef.current === artifactLoadKey) {
+        attemptedArtifactLoadRef.current = '';
+      }
+      return;
+    }
+    if (attemptedArtifactLoadRef.current === artifactLoadKey) return;
+    const runLoad = () => {
+      if (attemptedArtifactLoadRef.current === artifactLoadKey) return;
+      attemptedArtifactLoadRef.current = artifactLoadKey;
+      void useArtifactStore
+        .getState()
+        .loadSessionArtifacts(activeSessionId)
+        .finally(() => {
+          const loaded = useArtifactStore.getState().sessionArtifactIdsBySessionId[activeSessionId];
+          if (loaded === undefined && attemptedArtifactLoadRef.current === artifactLoadKey) {
+            attemptedArtifactLoadRef.current = '';
+          }
+        });
+    };
+    if (!isBrowserAsyncRenderRuntime()) {
+      runLoad();
+      return;
+    }
+    return scheduleAfterPaintTransition(runLoad, 1);
+  }, [
+    activeSessionId,
+    connection.handshake?.daemonEpoch,
+    connection.status,
+    hasArtifactsCapability,
+    sessionArtifactIds,
+  ]);
+
+  const { sessionArtifacts, deletedArtifactIds } = useMemo(() => {
+    const deleted = new Set<string>(Object.keys(erasedArtifactIds));
+    const list: ArtifactSummaryDto[] = [];
+    const seen = new Set<string>();
+    const addCandidate = (summary: ArtifactSummaryDto | undefined) => {
+      if (!summary?.artifactId) return;
+      if (summary.deletedUnixMs > 0) {
+        deleted.add(summary.artifactId);
+      }
+      if (seen.has(summary.artifactId)) return;
+      seen.add(summary.artifactId);
+      list.push(summary);
+    };
+
+    if (activeSessionId && sessionArtifactIds) {
+      for (const aid of sessionArtifactIds) {
+        addCandidate(artifactsById[aid]);
+      }
+    }
+    for (const summary of Object.values(artifactsById)) {
+      if (summary.deletedUnixMs > 0) {
+        deleted.add(summary.artifactId);
+      }
+      if (
+        activeSessionId &&
+        (summary.creatorSessionId === activeSessionId || summary.latestSessionId === activeSessionId)
+      ) {
+        addCandidate(summary);
+      }
+    }
+    return { sessionArtifacts: list, deletedArtifactIds: deleted };
+  }, [activeSessionId, artifactsById, erasedArtifactIds, sessionArtifactIds]);
 
   useEffect(() => {
     if (connection.status !== 'connected') return;
@@ -438,6 +521,9 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
         sessionProviderLabel,
         pendingApprovalBySession,
         boardStatusItems: deferredBoardStatusItems,
+        sessionArtifacts,
+        sessionArtifactsHydrated: sessionArtifactIds !== undefined,
+        deletedArtifactIds,
         detectedLocalUrls,
         now: Date.now(),
         nodeLabel:
@@ -458,6 +544,8 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       sessionProviderLabel,
       pendingApprovalBySession,
       deferredBoardStatusItems,
+      sessionArtifacts,
+      deletedArtifactIds,
       detectedLocalUrls,
       connection.handshake?.hostname,
       connection.status,
@@ -501,7 +589,13 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
   );
 
   const deliverablesNode = (
-    <DeliverablesCard items={snapshot.deliverables} paneIdx={paneIdx} embedded={embedded} overlay={overlay} />
+    <DeliverablesCard
+      items={snapshot.deliverables}
+      typesCatalog={artifactTypesCatalog}
+      paneIdx={paneIdx}
+      embedded={embedded}
+      overlay={overlay}
+    />
   );
 
   const statusNode = (

@@ -315,6 +315,10 @@ export interface ArtifactStoreState {
   artifacts: ArtifactSummaryDto[];
   /** 按 `artifactId` 索引的全量产物摘要字典。 */
   artifactsById: Record<string, ArtifactSummaryDto>;
+  /** 按 `sessionId` 缓存的会话关联产物 ID 列表（供实况看板隔离读取，不污染产物工作台筛选与分页）。 */
+  sessionArtifactIdsBySessionId: Record<string, readonly string[]>;
+  /** 已被永久擦除的产物 ID 字典（防止历史时间线工具记录在实况看板中复活已删产物）。 */
+  erasedArtifactIds: Record<string, true>;
   /** 列表分页游标（为空表示无更多页）。 */
   nextCursor: string;
   /** 是否正在拉取产物列表。 */
@@ -362,6 +366,8 @@ export interface ArtifactStoreState {
     override?: ListArtifactsInputDto,
     options?: { readonly append?: boolean },
   ) => Promise<ArtifactSummaryDto[]>;
+  /** 按会话 ID 拉取该会话关联的正式产物摘要并写入 `artifactsById` 与会话索引，不覆写产物工作台主列表。 */
+  loadSessionArtifacts: (sessionId: string) => Promise<ArtifactSummaryDto[]>;
   refreshArtifact: (
     artifactId: string,
     includeDeleted?: boolean,
@@ -427,6 +433,8 @@ export interface ArtifactStoreState {
 export const useArtifactStore = create<ArtifactStoreState>((set, get) => ({
   artifacts: [],
   artifactsById: {},
+  sessionArtifactIdsBySessionId: {},
+  erasedArtifactIds: {},
   nextCursor: '',
   loadingList: false,
   filters: { ...DEFAULT_FILTERS },
@@ -523,6 +531,60 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => ({
         lastError: err instanceof Error ? err.message : String(err),
       });
       return get().artifacts;
+    }
+  },
+
+  loadSessionArtifacts: async (sessionId) => {
+    const cleanSessionId = sessionId.trim();
+    const api = getVerdorClient().artifact;
+    if (!cleanSessionId || !api || !canUseArtifactService()) {
+      return [];
+    }
+    try {
+      // 同时拉取已软删记录以写入 artifactsById（deletedUnixMs > 0），
+      // 供实况看板 deletedArtifactIds 屏蔽时间线历史创建记录复活已删产物；活跃 ID 列表仍仅保留未删项。
+      const res = await api.listArtifacts({
+        sessionId: cleanSessionId,
+        onlyDeleted: false,
+        includeDeleted: true,
+      });
+      const mergedItems: ArtifactSummaryDto[] = [];
+      set((prev) => {
+        const nextById = { ...prev.artifactsById };
+        const nextHolds = { ...prev.holdsByArtifactId };
+        const nextErased = { ...prev.erasedArtifactIds };
+        const nextSessionIds: string[] = [];
+        for (const raw of res.artifacts) {
+          const merged = mergeArtifactSummary(prev.artifactsById[raw.artifactId], raw);
+          nextById[merged.artifactId] = merged;
+          delete nextErased[merged.artifactId];
+          if (merged.activeHold) {
+            nextHolds[merged.artifactId] = merged.activeHold;
+          } else {
+            delete nextHolds[merged.artifactId];
+          }
+          if (merged.deletedUnixMs <= 0) {
+            nextSessionIds.push(merged.artifactId);
+            mergedItems.push(merged);
+          }
+        }
+        return {
+          artifactsById: nextById,
+          holdsByArtifactId: nextHolds,
+          erasedArtifactIds: nextErased,
+          sessionArtifactIdsBySessionId: {
+            ...prev.sessionArtifactIdsBySessionId,
+            [cleanSessionId]: nextSessionIds,
+          },
+          unimplemented: false,
+        };
+      });
+      return mergedItems;
+    } catch (err) {
+      if (isUnimplementedArtifactError(err)) {
+        set({ unimplemented: true });
+      }
+      return [];
     }
   },
 
@@ -851,9 +913,15 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => ({
         delete nextWriting[cleanId];
         const nextComments = { ...prev.commentsByTargetKey };
         delete nextComments[commentTargetKey('ARTIFACT', cleanId)];
+        const nextSessionMap: Record<string, readonly string[]> = {};
+        for (const [sid, ids] of Object.entries(prev.sessionArtifactIdsBySessionId)) {
+          nextSessionMap[sid] = ids.filter((id) => id !== cleanId);
+        }
         return {
           artifacts: removeSummaryFromList(prev.artifacts, cleanId),
           artifactsById: nextById,
+          sessionArtifactIdsBySessionId: nextSessionMap,
+          erasedArtifactIds: { ...prev.erasedArtifactIds, [cleanId]: true },
           versionsByArtifactId: nextVersions,
           holdsByArtifactId: nextHolds,
           writingByArtifactId: nextWriting,
@@ -1184,9 +1252,15 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => ({
           delete nextWriting[aid];
           const nextComments = { ...prev.commentsByTargetKey };
           delete nextComments[commentTargetKey('ARTIFACT', aid)];
+          const nextSessionMap: Record<string, readonly string[]> = {};
+          for (const [sid, ids] of Object.entries(prev.sessionArtifactIdsBySessionId)) {
+            nextSessionMap[sid] = ids.filter((id) => id !== aid);
+          }
           return {
             artifacts: removeSummaryFromList(prev.artifacts, aid),
             artifactsById: nextById,
+            sessionArtifactIdsBySessionId: nextSessionMap,
+            erasedArtifactIds: { ...prev.erasedArtifactIds, [aid]: true },
             holdsByArtifactId: nextHolds,
             writingByArtifactId: nextWriting,
             commentsByTargetKey: nextComments,
@@ -1332,9 +1406,15 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => ({
       set((prev) => {
         const nextById = { ...prev.artifactsById };
         delete nextById[aid];
+        const nextSessionMap: Record<string, readonly string[]> = {};
+        for (const [sid, ids] of Object.entries(prev.sessionArtifactIdsBySessionId)) {
+          nextSessionMap[sid] = ids.filter((id) => id !== aid);
+        }
         return {
           artifacts: removeSummaryFromList(prev.artifacts, aid),
           artifactsById: nextById,
+          sessionArtifactIdsBySessionId: nextSessionMap,
+          erasedArtifactIds: { ...prev.erasedArtifactIds, [aid]: true },
           selectedArtifactId: prev.selectedArtifactId === aid ? null : prev.selectedArtifactId,
         };
       });
@@ -1395,6 +1475,8 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => ({
     set({
       artifacts: [],
       artifactsById: {},
+      sessionArtifactIdsBySessionId: {},
+      erasedArtifactIds: {},
       nextCursor: '',
       loadingList: false,
       filters: { ...DEFAULT_FILTERS },

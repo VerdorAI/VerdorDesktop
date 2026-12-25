@@ -6,6 +6,10 @@
  */
 
 import {
+  normalizeProtoUint64,
+  type ArtifactSummaryDto,
+} from '@shared/types/artifact';
+import {
   inferTaskCategory,
   inferTaskLogFormat,
   isTaskStatusActive,
@@ -34,6 +38,14 @@ import { extractProjectName } from '@/lib/format';
 
 export interface LiveDeliverableItem {
   readonly id: string;
+  /** 正式产物唯一标识（`design/0071`）；存在时在看板点击直达右侧「产物」工作台详情。 */
+  readonly artifactId?: string;
+  /** 正式产物类型名（如 `'document'` / `'web'` / 插件扩展类型）。 */
+  readonly typeName?: string;
+  /** 正式产物当前最新版本号。 */
+  readonly version?: number;
+  /** 正式产物已读版本号（用于判定未读新版本标记）。 */
+  readonly seenVersion?: number;
   readonly kind: 'html_prototype' | 'markdown_doc' | 'image' | 'bundle';
   readonly title: string;
   readonly relativePath: string;
@@ -180,6 +192,12 @@ export interface LiveOverviewInput {
   readonly sessionProviderLabel?: string;
   readonly pendingApprovalBySession?: Readonly<Record<string, number>>;
   readonly boardStatusItems?: readonly LiveBoardStatusItem[];
+  /** 当前会话关联的正式产物摘要列表（来自 `useArtifactStore` 后端权威台账）。 */
+  readonly sessionArtifacts?: readonly ArtifactSummaryDto[];
+  /** 当前会话的后端正式产物台账是否已完成水合（用于过滤已被永久擦除的历史工具产物）。 */
+  readonly sessionArtifactsHydrated?: boolean;
+  /** 当前已知已软删除或已永久擦除的正式产物 ID 集合（防止时间线历史创建记录复活已删产物）。 */
+  readonly deletedArtifactIds?: ReadonlySet<string>;
   readonly detectedLocalUrls?: Readonly<Record<string, string>>;
   readonly watchers?: readonly WatchMonitorSummary[];
   readonly contextPercent?: number;
@@ -237,17 +255,161 @@ function toolArgs(inputJson: string): Record<string, unknown> {
   }
 }
 
-function artifactPaths(item: ToolCallTimelineItem, name: string): string[] {
-  if (item.status !== 'completed' || item.isError || item.gitEvent || item.activity.git
-      || item.activity.verb !== 'edit' || /(?:^|[_\s])(?:diff|git)(?:$|[_\s])/.test(name)) return [];
-  if (item.activity.filePath) return [item.activity.filePath];
-  if (!/(?:^|__)apply_patch$/.test(name)) return [];
+const ARTIFACT_DELIVERABLE_TOOL_RE =
+  /(?:^|__|[:./-])verdor_artifact_(create|update|import)$/i;
 
-  const input = toolArgs(item.inputJson);
-  const patch = [input.patch, input.input, item.inputJson].find((value) =>
-    typeof value === 'string' && value.trimStart().startsWith('*** Begin Patch'));
-  if (typeof patch !== 'string') return [];
-  return [...patch.matchAll(/^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm)].map((match) => match[1]);
+function mapArtifactTypeToDeliverableKind(typeName: string): LiveDeliverableItem['kind'] {
+  const clean = typeName.trim().toLowerCase();
+  if (clean === 'web') return 'html_prototype';
+  if (clean === 'document') return 'markdown_doc';
+  return 'bundle';
+}
+
+function parseArtifactJsonObject(raw: string | undefined): Record<string, unknown> | null {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    const obj = parsed as Record<string, unknown>;
+    if (Array.isArray(obj.content)) {
+      for (const block of obj.content) {
+        if (
+          block &&
+          typeof block === 'object' &&
+          (block as { type?: unknown }).type === 'text' &&
+          typeof (block as { text?: unknown }).text === 'string'
+        ) {
+          const inner = parseArtifactJsonObject((block as { text: string }).text);
+          if (inner) return inner;
+        }
+      }
+    }
+    return obj;
+  } catch {
+    return null;
+  }
+}
+
+function readArtifactStringField(
+  obj: Record<string, unknown> | null | undefined,
+  keys: readonly string[],
+): string {
+  if (!obj) return '';
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim();
+    }
+  }
+  return '';
+}
+
+function readArtifactNestedObject(
+  obj: Record<string, unknown> | null | undefined,
+  keys: readonly string[],
+): Record<string, unknown> | null {
+  if (!obj) return null;
+  for (const key of keys) {
+    const val = obj[key];
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      return val as Record<string, unknown>;
+    }
+  }
+  return null;
+}
+
+function readArtifactUintField(
+  obj: Record<string, unknown> | null | undefined,
+  keys: readonly string[],
+): number {
+  if (!obj) return 0;
+  for (const key of keys) {
+    if (key in obj && obj[key] !== undefined && obj[key] !== null && obj[key] !== '') {
+      const parsed = normalizeProtoUint64(obj[key], 0);
+      if (parsed > 0) return parsed;
+    }
+  }
+  return 0;
+}
+
+interface ExtractedToolArtifactDeliverable {
+  readonly artifactId: string;
+  readonly title: string;
+  readonly typeName: string;
+  readonly version: number;
+  readonly relativePath: string;
+  readonly timestampUnixMs: number;
+}
+
+function isAbsoluteDeliverablePath(path: string): boolean {
+  const trimmed = path.trim();
+  return (
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('\\\\') ||
+    /^[a-zA-Z]:[\\/]/.test(trimmed)
+  );
+}
+
+/**
+ * 仅从显式调用正式产物工具（`verdor_artifact_create` / `verdor_artifact_update` / `verdor_artifact_import`）
+ * 的已完成无错误时间线条目中提取产物摘要；普通文件编辑工具（`write_file` / `edit_file` / `apply_patch`）绝不登记为产物。
+ */
+function extractFormalArtifactFromToolCall(
+  item: ToolCallTimelineItem,
+): ExtractedToolArtifactDeliverable | null {
+  if (item.status !== 'completed' || item.isError) return null;
+  const match = ARTIFACT_DELIVERABLE_TOOL_RE.exec((item.toolName || '').trim());
+  if (!match) return null;
+
+  const action = match[1]!.toLowerCase();
+  const outObj = parseArtifactJsonObject(item.output);
+  if (outObj?.conflict === true) return null;
+  const inpObj = parseArtifactJsonObject(item.inputJson);
+  const outArtifact = readArtifactNestedObject(outObj, ['artifact']);
+  const outVersionMeta = readArtifactNestedObject(outObj, ['versionMeta', 'version_meta']);
+
+  const artifactId =
+    readArtifactStringField(outArtifact, ['artifactId', 'artifact_id']) ||
+    readArtifactStringField(outObj, ['artifact_id', 'artifactId']) ||
+    readArtifactStringField(inpObj, ['artifact_id', 'artifactId']);
+  if (!artifactId) return null;
+
+  const sourcePath =
+    readArtifactStringField(outArtifact, ['linkedRelativePath', 'linked_relative_path']) ||
+    readArtifactStringField(inpObj, ['source_path', 'sourcePath', 'source_relative_path', 'sourceRelativePath']);
+  const title =
+    readArtifactStringField(outArtifact, ['title']) ||
+    readArtifactStringField(outObj, ['title']) ||
+    readArtifactStringField(inpObj, ['title']) ||
+    sourcePath.split(/[\\/]/).pop() ||
+    '';
+  const typeName =
+    readArtifactStringField(outArtifact, ['typeName', 'type_name']) ||
+    readArtifactStringField(outObj, ['type_name', 'typeName']) ||
+    readArtifactStringField(inpObj, ['type_name', 'typeName']);
+
+  const directVersion =
+    readArtifactUintField(outVersionMeta, ['version']) ||
+    readArtifactUintField(outArtifact, ['headVersion', 'head_version']) ||
+    readArtifactUintField(outObj, ['version', 'headVersion', 'head_version']);
+  const baseVersion = readArtifactUintField(inpObj, ['base_version', 'baseVersion']);
+  const version =
+    directVersion ||
+    (action === 'update' && baseVersion > 0 ? baseVersion + 1 : action === 'create' ? 1 : 0);
+
+  const normalizedRel = sourcePath.replaceAll('\\', '/').replace(/^\.\//, '');
+  return {
+    artifactId,
+    title,
+    typeName,
+    version,
+    relativePath: isAbsoluteDeliverablePath(normalizedRel) ? '' : normalizedRel,
+    timestampUnixMs: item.timestampUnixMs,
+  };
 }
 
 function dateLabel(timestamp: number): string {
@@ -422,7 +584,20 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
   const subAgents = new Map<string, LiveSubAgentItem>();
   const externalByParentToolCallId = new Map<string, string>();
   const watchers = new Map((input.watchers ?? []).map((watcher) => [watcher.id, watcher]));
-  const deliverables = new Map<string, LiveDeliverableItem>();
+  const deliverables = new Map<
+    string,
+    { readonly item: LiveDeliverableItem; readonly updatedUnixMs: number }
+  >();
+  const deletedArtifactIds = new Set<string>(input.deletedArtifactIds ?? []);
+  const hydratedArtifactIds = new Set<string>();
+  for (const artifact of input.sessionArtifacts ?? []) {
+    if (artifact.artifactId) {
+      hydratedArtifactIds.add(artifact.artifactId);
+    }
+    if (artifact.deletedUnixMs > 0) {
+      deletedArtifactIds.add(artifact.artifactId);
+    }
+  }
 
   const candidateSubSessions = new Map<string, LinkedSession>();
   for (const child of input.subSessions ?? []) {
@@ -754,23 +929,71 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       });
     }
 
-    for (const path of artifactPaths(item, name)) {
-      const kind = artifactKind(path);
-      if (!kind) continue;
-      const normalizedPath = path.trim().replaceAll('\\', '/').replace(/^\.\//, '');
-      const root = effectiveCwd.replaceAll('\\', '/').replace(/\/$/, '');
-      const relativePath = root && normalizedPath.startsWith(`${root}/`)
-        ? normalizedPath.slice(root.length + 1) : normalizedPath;
-      deliverables.delete(relativePath);
-      deliverables.set(relativePath, {
-        id: relativePath,
-        kind,
-        title: relativePath.split('/').pop() || relativePath,
-        relativePath,
-        sizeLabel: '',
-        createdAtLabel: dateLabel(item.timestampUnixMs),
+    const formalArtifact = extractFormalArtifactFromToolCall(item);
+    const isHistoricalErasedArtifact =
+      Boolean(formalArtifact && input.sessionArtifactsHydrated) &&
+      Boolean(item.turnId && item.turnId !== activeTurnId) &&
+      !hydratedArtifactIds.has(formalArtifact!.artifactId);
+    if (
+      formalArtifact &&
+      !deletedArtifactIds.has(formalArtifact.artifactId) &&
+      !isHistoricalErasedArtifact
+    ) {
+      const prev = deliverables.get(formalArtifact.artifactId);
+      const nextTypeName = formalArtifact.typeName || prev?.item.typeName || '';
+      const nextTitle = formalArtifact.title || prev?.item.title || formalArtifact.artifactId;
+      const nextVersion = Math.max(formalArtifact.version, prev?.item.version ?? 0);
+      const nextTimestamp = Math.max(formalArtifact.timestampUnixMs, prev?.updatedUnixMs ?? 0);
+      const nextRelativePath = formalArtifact.relativePath || prev?.item.relativePath || '';
+      deliverables.set(formalArtifact.artifactId, {
+        updatedUnixMs: nextTimestamp,
+        item: {
+          id: formalArtifact.artifactId,
+          artifactId: formalArtifact.artifactId,
+          typeName: nextTypeName,
+          version: nextVersion > 0 ? nextVersion : undefined,
+          kind: mapArtifactTypeToDeliverableKind(nextTypeName),
+          title: nextTitle,
+          relativePath: nextRelativePath,
+          sizeLabel: '',
+          createdAtLabel: dateLabel(nextTimestamp),
+        },
       });
     }
+  }
+
+  // 以 Daemon 权威正式产物台账校准/补全当前会话产物（支持重命名、版本刷新、跨历史链接与软删剔除）
+  for (const artifact of input.sessionArtifacts ?? []) {
+    if (!artifact.artifactId || artifact.deletedUnixMs > 0 || deletedArtifactIds.has(artifact.artifactId)) {
+      deliverables.delete(artifact.artifactId);
+      continue;
+    }
+    const prev = deliverables.get(artifact.artifactId);
+    const updatedUnixMs = Math.max(
+      artifact.updatedUnixMs || artifact.createdUnixMs || 0,
+      prev?.updatedUnixMs ?? 0,
+    );
+    const normalizedLinkedPath = (artifact.linkedRelativePath || '')
+      .trim()
+      .replaceAll('\\', '/')
+      .replace(/^\.\//, '');
+    const typeName = (artifact.typeName || prev?.item.typeName || '').trim();
+    const version = Math.max(artifact.headVersion || 0, prev?.item.version ?? 0);
+    deliverables.set(artifact.artifactId, {
+      updatedUnixMs,
+      item: {
+        id: artifact.artifactId,
+        artifactId: artifact.artifactId,
+        typeName,
+        version: version > 0 ? version : undefined,
+        seenVersion: artifact.seenVersion,
+        kind: mapArtifactTypeToDeliverableKind(typeName),
+        title: artifact.title.trim() || prev?.item.title || artifact.artifactId,
+        relativePath: normalizedLinkedPath || prev?.item.relativePath || '',
+        sizeLabel: '',
+        createdAtLabel: dateLabel(updatedUnixMs),
+      },
+    });
   }
 
   const effectiveSessionId = (activeSessionId || input.sessionId || '').trim();
@@ -918,7 +1141,9 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       watchers: [...watchers.values()],
     },
     terminals,
-    deliverables: [...deliverables.values()].reverse(),
+    deliverables: [...deliverables.values()]
+      .sort((a, b) => b.updatedUnixMs - a.updatedUnixMs)
+      .map((entry) => entry.item),
     pluginStatuses: input.boardStatusItems ?? [],
   };
 }

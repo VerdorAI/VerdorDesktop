@@ -73,7 +73,43 @@ describe('看板活动分组', () => {
     expect(render(5)).toContain('审查5');
   });
 
-  it('产物保留文件预览入口和独立引用操作', () => {
+  it('正式 Artifact 产物展示类型、版本与未读标记，纯创建产物不暴露无效文件引用按钮', () => {
+    const formalHtml = renderToStaticMarkup(<DeliverablesCard paneIdx={0} items={[{
+      id: 'art_1',
+      artifactId: 'art_1',
+      typeName: 'document',
+      version: 2,
+      seenVersion: 1,
+      kind: 'markdown_doc',
+      relativePath: '',
+      title: '架构评审报告',
+      createdAtLabel: '2026-12-25',
+      sizeLabel: '',
+    }, {
+      id: 'art_2',
+      artifactId: 'art_2',
+      typeName: 'web',
+      version: 1,
+      seenVersion: 1,
+      kind: 'html_prototype',
+      relativePath: 'design/demo.html',
+      title: '演示原型',
+      createdAtLabel: '2026-12-25',
+      sizeLabel: '',
+    }]} />);
+    expect(formalHtml).toContain('data-slot="board-deliverable-artifact"');
+    expect(formalHtml).toContain('data-artifact-id="art_1"');
+    expect(formalHtml).toContain('data-slot="board-deliverable-unread-dot"');
+    expect(formalHtml).toContain('架构评审报告');
+    expect(formalHtml).toContain('文档');
+    expect(formalHtml).toContain('v2');
+    expect(formalHtml).not.toContain('引用 架构评审报告');
+    expect(formalHtml).toContain('data-artifact-id="art_2"');
+    expect(formalHtml).toContain('网页 · design/demo.html');
+    expect(formalHtml).toContain('引用 演示原型');
+  });
+
+  it('兼容旧式文件交付条目保留预览入口和独立引用操作', () => {
     const html = renderToStaticMarkup(<DeliverablesCard paneIdx={0} items={[{
       id: 'doc', kind: 'markdown_doc', relativePath: 'docs/report.md', title: '报告', createdAtLabel: '', sizeLabel: '',
     }]} />);
