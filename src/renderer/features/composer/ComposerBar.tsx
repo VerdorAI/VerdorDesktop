@@ -269,6 +269,8 @@ export interface ComposerBarProps {
   contextUsage?: ContextWindowUsageInfo | null;
   /** 是否显示独立卡片正下方的轻盈会话上下文底座带，默认 `true`。 */
   showContextStrip?: boolean;
+  /** 独立卡片正下方底座带左侧可选轻量扩展槽位（如会话执行计划胶囊）。 */
+  contextStripLeftSlot?: React.ReactNode;
   /** 旧版守护进程降级态下点击工作区选择器的回调。 */
   onChooseLegacyWorkspace?: () => void;
   /** 旧版守护进程降级态下当前已选工作区路径。 */
@@ -347,6 +349,7 @@ const DraftComposer = React.memo(function DraftComposer({
   extraPluginMentionItems,
   contextUsage,
   showContextStrip = true,
+  contextStripLeftSlot,
   onChooseLegacyWorkspace,
   legacyWorkspaceRoot,
   onOpenConnectNodes,
@@ -2855,6 +2858,7 @@ const DraftComposer = React.memo(function DraftComposer({
             modelMetadata={activeModelMetadata}
             onCompactContext={effectiveSessionId ? handleCompactContext : undefined}
             compactDisabled={isDisconnected || sendingCommand}
+            leftSlot={contextStripLeftSlot}
           />
         ) : null}
       </CorridorColumn>

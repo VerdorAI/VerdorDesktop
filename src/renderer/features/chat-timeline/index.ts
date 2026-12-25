@@ -73,10 +73,12 @@ export {
   type DiffFlipCounterProps,
 } from './DiffFlipCounter';
 export {
+  ContextStripPlanPill,
   DockedPlanRimBar,
   FloatingPlanListContent,
   FloatingPlanPill,
   extractSessionPlanEntries,
+  type ContextStripPlanPillProps,
   type DockedPlanRimBarProps,
   type FloatingPlanEntry,
   type FloatingPlanEntryStatus,

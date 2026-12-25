@@ -53,6 +53,20 @@ export interface FloatingPlanPillProps {
 }
 
 /**
+ * {@link ContextStripPlanPill} 输入舱底栏左下角执行计划胶囊组件属性。
+ */
+export interface ContextStripPlanPillProps {
+  /** 待展示的有序执行计划步骤列表；空数组时组件不渲染。 */
+  readonly entries: readonly FloatingPlanEntry[];
+  /** 可选受控 Popover 展开状态（便于单测或外部联动）。 */
+  readonly open?: boolean;
+  /** Popover 展开/收起状态变更回调。 */
+  readonly onOpenChange?: (open: boolean) => void;
+  /** 附加到左下角胶囊触发器的扩展样式类名。 */
+  readonly className?: string;
+}
+
+/**
  * {@link DockedPlanRimBar} 附着于输入卡片顶沿的向上展开式计划轨属性。
  */
 export interface DockedPlanRimBarProps {
@@ -578,6 +592,291 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
         </Popover.Portal>
       </Popover.Root>
     </div>
+  );
+});
+
+const PLAN_PILL_HOVER_OPEN_DELAY_MS = 240;
+const PLAN_PILL_HOVER_CLOSE_DELAY_MS = 180;
+
+/**
+ * `[Renderer]` 位于输入舱底栏左下角（`SessionContextStrip` 左侧）的轻盈执行计划胶囊。
+ *
+ * @remarks
+ * 将常驻型执行计划从输入舱顶沿 `ComposerDockedRim` 剥离至底栏左下角，与右下角剩余额度/上下文胶囊对称呼应：
+ * - **同源胶囊设计**：`h-6 rounded-full` 紧凑胶囊，呈现五态指示标（进行中呼吸点 / 全部完成对勾 / 失败警示 / 已跳过横杠）、
+ *   `计划` 短标、可弹性截断的当前步摘要与等宽进度计数 `done/total`，窗口收窄时优先截断摘要绝不挤压右侧额度区；
+ * - **同源悬停预览 + 点击固定**：鼠标悬停 `240ms` 后向上弹出 `composer-baseui-popup popover-glass` 完整步骤清单，
+ *   移入浮卡保持常亮、移出 `180ms` 自动关闭；悬停中点击直接升格为点击固定不误关，点击外部或按 `Escape` 收起；
+ * - **遮挡广播与 Hook 顺序合规**：开合同步广播 `useUiStore.getState().setPopoverOpen`，所有 Hook 声明在早期 `return` 之前。
+ */
+export const ContextStripPlanPill = React.memo(function ContextStripPlanPill({
+  entries,
+  open: controlledOpen,
+  onOpenChange,
+  className,
+}: ContextStripPlanPillProps) {
+  const { t } = useAppTranslation('chat');
+  const [pinnedOpen, setPinnedOpen] = React.useState(false);
+  const [hoverOpen, setHoverOpen] = React.useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const panelOpen = isControlled ? controlledOpen : pinnedOpen || hoverOpen;
+
+  const pinnedOpenRef = React.useRef(pinnedOpen);
+  const hoverOpenRef = React.useRef(hoverOpen);
+  pinnedOpenRef.current = pinnedOpen;
+  hoverOpenRef.current = hoverOpen;
+  const popoverWasOpenRef = React.useRef(false);
+  const hoverOpenTimerRef = React.useRef<number | null>(null);
+  const hoverCloseTimerRef = React.useRef<number | null>(null);
+
+  const clearHoverTimers = React.useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (hoverOpenTimerRef.current !== null) {
+      window.clearTimeout(hoverOpenTimerRef.current);
+      hoverOpenTimerRef.current = null;
+    }
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const syncPopoverOcclusion = React.useCallback((nextOpen: boolean) => {
+    if (popoverWasOpenRef.current !== nextOpen) {
+      popoverWasOpenRef.current = nextOpen;
+      useUiStore.getState().setPopoverOpen(nextOpen);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    syncPopoverOcclusion(panelOpen && entries.length > 0);
+  }, [entries.length, panelOpen, syncPopoverOcclusion]);
+
+  React.useEffect(() => {
+    return () => {
+      clearHoverTimers();
+      if (popoverWasOpenRef.current) {
+        popoverWasOpenRef.current = false;
+        useUiStore.getState().setPopoverOpen(false);
+      }
+    };
+  }, [clearHoverTimers]);
+
+  // 当计划条目被清空时主动复位计时器、展开态与遮挡计数
+  React.useEffect(() => {
+    if (entries.length === 0) {
+      clearHoverTimers();
+      if (!isControlled) {
+        setPinnedOpen(false);
+        setHoverOpen(false);
+      }
+      syncPopoverOcclusion(false);
+    }
+  }, [clearHoverTimers, entries.length, isControlled, syncPopoverOcclusion]);
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean, eventDetails?: { readonly reason?: string }) => {
+      clearHoverTimers();
+      if (isControlled) {
+        onOpenChange?.(nextOpen);
+        return;
+      }
+      if (nextOpen) {
+        setPinnedOpen(true);
+        setHoverOpen(false);
+        onOpenChange?.(true);
+        return;
+      }
+      if (
+        eventDetails?.reason === 'trigger-press' &&
+        hoverOpenRef.current &&
+        !pinnedOpenRef.current
+      ) {
+        // 悬停预览态下点击触发器：直接升格为点击固定而不误关闭
+        setPinnedOpen(true);
+        setHoverOpen(false);
+        onOpenChange?.(true);
+        return;
+      }
+      setPinnedOpen(false);
+      setHoverOpen(false);
+      onOpenChange?.(false);
+    },
+    [clearHoverTimers, isControlled, onOpenChange],
+  );
+
+  const handleHoverEnterTrigger = React.useCallback(() => {
+    if (isControlled || typeof window === 'undefined') return;
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+    if (pinnedOpenRef.current || hoverOpenRef.current) return;
+    if (hoverOpenTimerRef.current !== null) return;
+    hoverOpenTimerRef.current = window.setTimeout(() => {
+      hoverOpenTimerRef.current = null;
+      if (!pinnedOpenRef.current) {
+        setHoverOpen(true);
+        onOpenChange?.(true);
+      }
+    }, PLAN_PILL_HOVER_OPEN_DELAY_MS);
+  }, [isControlled, onOpenChange]);
+
+  const handleHoverEnterPopup = React.useCallback(() => {
+    if (isControlled || typeof window === 'undefined') return;
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, [isControlled]);
+
+  const handleHoverLeave = React.useCallback(() => {
+    if (isControlled || typeof window === 'undefined') return;
+    if (hoverOpenTimerRef.current !== null) {
+      window.clearTimeout(hoverOpenTimerRef.current);
+      hoverOpenTimerRef.current = null;
+    }
+    if (pinnedOpenRef.current || !hoverOpenRef.current) return;
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      hoverCloseTimerRef.current = null;
+      if (!pinnedOpenRef.current) {
+        setHoverOpen(false);
+        onOpenChange?.(false);
+      }
+    }, PLAN_PILL_HOVER_CLOSE_DELAY_MS);
+  }, [isControlled, onOpenChange]);
+
+  const {
+    doneCount,
+    totalCount,
+    entryCount,
+    inProgressCount,
+    allDone,
+    allSkipped,
+    hasFailed,
+    currentStep,
+  } = React.useMemo(() => summarizePlanEntries(entries), [entries]);
+
+  if (entryCount === 0) {
+    return null;
+  }
+
+  const summaryText =
+    currentStep?.content
+      ? inProgressCount > 1
+        ? `${currentStep.content} · ${t('plan.parallelSuffix', { count: inProgressCount })}`
+        : currentStep.content
+      : t('plan.runningFallback');
+
+  const isFailedTone = hasFailed && inProgressCount === 0;
+  const surfaceClass = isFailedTone
+    ? 'bg-destructive/10 text-destructive hover:bg-destructive/16'
+    : 'bg-foreground/[0.045] text-muted-foreground hover:bg-accent/75 hover:text-foreground';
+  const triggerAriaLabel = `${t('plan.title')} · ${summaryText} · ${doneCount}/${totalCount}`;
+
+  return (
+    <Popover.Root open={panelOpen} onOpenChange={handleOpenChange}>
+      <Popover.Trigger
+        type="button"
+        data-slot="context-strip-plan-trigger"
+        data-plan-completed={allDone ? 'true' : 'false'}
+        data-plan-failed={isFailedTone ? 'true' : undefined}
+        data-plan-open={panelOpen ? 'true' : 'false'}
+        aria-label={triggerAriaLabel}
+        title={summaryText}
+        onMouseEnter={handleHoverEnterTrigger}
+        onMouseLeave={handleHoverLeave}
+        className={cn(
+          'inline-flex h-6 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11.5px] tabular tx-fast',
+          surfaceClass,
+          className,
+        )}
+      >
+        {allDone ? (
+          <Check
+            data-slot="context-strip-plan-all-done-icon"
+            className="size-3 shrink-0 text-primary"
+            strokeWidth={2.2}
+            aria-hidden="true"
+          />
+        ) : isFailedTone ? (
+          <AlertCircle
+            data-slot="context-strip-plan-failed-icon"
+            className="size-3 shrink-0 text-destructive"
+            strokeWidth={2}
+            aria-hidden="true"
+          />
+        ) : allSkipped ? (
+          <Minus
+            data-slot="context-strip-plan-skipped-icon"
+            className="size-3 shrink-0 text-muted-foreground"
+            strokeWidth={2}
+            aria-hidden="true"
+          />
+        ) : (
+          <span
+            data-slot="context-strip-plan-running-dot"
+            aria-hidden="true"
+            className="size-1.5 shrink-0 rounded-full bg-primary dot-running"
+          />
+        )}
+
+        <span
+          className={cn(
+            'shrink-0 font-medium',
+            isFailedTone ? 'text-destructive' : 'text-foreground/85',
+          )}
+        >
+          {t('plan.shortLabel')}
+        </span>
+
+        <span className="shrink-0 opacity-45" aria-hidden="true">
+          ·
+        </span>
+
+        <span data-slot="context-strip-plan-summary" className="min-w-0 truncate">
+          {summaryText}
+        </span>
+
+        <span
+          data-slot="context-strip-plan-progress"
+          className={cn(
+            'shrink-0 font-mono text-[11px] font-medium tabular',
+            isFailedTone ? 'text-destructive' : 'text-foreground/80',
+          )}
+        >
+          {doneCount}/{totalCount}
+        </span>
+      </Popover.Trigger>
+
+      <Popover.Portal>
+        <Popover.Positioner
+          side="top"
+          align="start"
+          sideOffset={8}
+          collisionPadding={12}
+          className="z-[var(--z-popover)] outline-none"
+        >
+          <Popover.Popup
+            role="dialog"
+            aria-label={t('plan.title')}
+            data-slot="context-strip-plan-popover"
+            onMouseEnter={handleHoverEnterPopup}
+            onMouseLeave={handleHoverLeave}
+            className="composer-baseui-popup popover-glass max-h-[min(420px,calc(100svh-140px))] w-[min(400px,calc(100vw-24px))] overflow-y-auto rounded-2xl border border-[var(--popover-border)] p-3.5 text-[12px] text-popover-foreground shadow-[var(--shadow-float-panel)] outline-none select-none"
+          >
+            <FloatingPlanListContent
+              entries={entries}
+              doneCount={doneCount}
+              totalCount={totalCount}
+              allDone={allDone}
+              hasFailed={hasFailed}
+              allSkipped={allSkipped}
+            />
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 });
 

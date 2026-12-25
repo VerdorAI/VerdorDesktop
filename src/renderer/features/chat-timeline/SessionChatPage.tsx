@@ -93,7 +93,7 @@ import { SubagentConversationView } from './SubagentConversationView';
 import { SubSessionManagedBar } from './SubSessionManagedBar';
 import { ParentRemoteReleaseBar, SubSessionTakeoverDock } from './SubSessionTakeoverDock';
 import {
-  DockedPlanRimBar,
+  ContextStripPlanPill,
   extractSessionPlanEntries,
   type FloatingPlanEntry,
 } from './FloatingPlanPill';
@@ -344,12 +344,11 @@ function resolveSessionProviderDisplayName(
  *
  * @remarks
  * 统一装配：
- * - 顶部中央悬浮计划胶囊 {@link FloatingPlanPill}（并在存在计划时自动为时间轴顶部预留留白）；
  * - 主对话时间轴 {@link ChatTimeline}；
  * - 输入舱上方同槽位阻塞停靠区（{@link AuthGuideCard} / {@link ElicitationDock} 聚焦最前沿 1 张）
- *   与按 `sessionId` 落盘持久化的本机待发队列 {@link LocalQueueBar}；
- * - 底部独立悬浮输入舱 {@link ComposerBar}，并按 `sessionId` 隔离未发送草稿（H13）、冻结捕获
- *   授权待发快照（H12）、严格以 `activeSessionIdRef` 守卫跨会话 UI 更新（H03）。
+ *   与一体化顶沿悬浮托盘（Ask 问答 / 权限审批 / 待发队列）；
+ * - 底部独立悬浮输入舱 {@link ComposerBar}（左下角底座带收纳轻量执行计划胶囊 {@link ContextStripPlanPill}），
+ *   并按 `sessionId` 隔离未发送草稿（H13）、冻结捕获授权待发快照（H12）、严格以 `activeSessionIdRef` 守卫跨会话 UI 更新（H03）。
  */
 export function SessionChatPage({
   sessionId,
@@ -529,16 +528,12 @@ export function SessionChatPage({
   const [clearingRemoteQueue, setClearingRemoteQueue] = React.useState(false);
   const [collapsedAskKey, setCollapsedAskKey] = React.useState('');
   const [collapsedQueueSessionKey, setCollapsedQueueSessionKey] = React.useState('');
-  const [planRimOpen, setPlanRimOpen] = React.useState(false);
-  const planAutoCollapsedRef = React.useRef(false);
   const [measuredFloatingRimOverhangPx, setMeasuredFloatingRimOverhangPx] = React.useState<
     number | null
   >(null);
 
   React.useLayoutEffect(() => {
     setMeasuredFloatingRimOverhangPx(null);
-    setPlanRimOpen(false);
-    planAutoCollapsedRef.current = false;
   }, [sessionKey]);
 
   const isControlledDraft = composerProps?.draftMarkup !== undefined;
@@ -1954,19 +1949,7 @@ export function SessionChatPage({
     }
   }, [collapsedQueueSessionKey, editingQueueItem, hasAnyQueue]);
 
-  React.useEffect(() => {
-    if (!hasPlanEntries && (planRimOpen || planAutoCollapsedRef.current)) {
-      setPlanRimOpen(false);
-      planAutoCollapsedRef.current = false;
-    }
-  }, [hasPlanEntries, planRimOpen]);
-
-  const handlePlanRimOpenChange = React.useCallback((nextOpen: boolean) => {
-    planAutoCollapsedRef.current = false;
-    setPlanRimOpen(nextOpen);
-  }, []);
-
-  // 用户在时间轴上用滚轮浏览时自动折叠默认展开的顶沿托盘（Ask / 待发队列及已展开计划轨），避免遮挡正文阅读。
+  // 用户在时间轴上用滚轮浏览时自动折叠默认展开的顶沿托盘（Ask / 待发队列），避免遮挡正文阅读。
   const handleTimelineWheelScroll = React.useCallback(() => {
     if (activeAskKey && !isAskCollapsed) {
       setCollapsedAskKey(activeAskKey);
@@ -1974,31 +1957,21 @@ export function SessionChatPage({
     if (hasAnyQueue && !isQueueCollapsed && !editingQueueItem) {
       setCollapsedQueueSessionKey(queueCollapseScopeKey);
     }
-    if (hasPlanEntries && planRimOpen) {
-      planAutoCollapsedRef.current = true;
-      setPlanRimOpen(false);
-    }
   }, [
     activeAskKey,
     editingQueueItem,
     hasAnyQueue,
-    hasPlanEntries,
     isAskCollapsed,
     isQueueCollapsed,
-    planRimOpen,
     queueCollapseScopeKey,
   ]);
 
-  // 点击「回到底部」后立即恢复非阻塞托盘（待发队列与被滚动自动收起的计划轨）。
+  // 点击「回到底部」后立即恢复非阻塞托盘（待发队列）。
   const handleScrollToBottomClick = React.useCallback(() => {
     if (isQueueCollapsed) {
       setCollapsedQueueSessionKey('');
     }
-    if (hasPlanEntries && planAutoCollapsedRef.current) {
-      planAutoCollapsedRef.current = false;
-      setPlanRimOpen(true);
-    }
-  }, [hasPlanEntries, isQueueCollapsed]);
+  }, [isQueueCollapsed]);
 
   // 抵达底部后再自动展开曾收起的 Ask 浮层，防止平滑滚底途中被 `scrollLocked`（overflow-y-hidden）中断。
   const handleScrollToBottomSettled = React.useCallback(() => {
@@ -2127,27 +2100,6 @@ export function SessionChatPage({
   const composerDockedRims = React.useMemo<ComposerDockedRimConfig[]>(() => {
     const rims: ComposerDockedRimConfig[] = [];
     if (archived) return rims;
-
-    // 10 · 执行计划轨（收起单行落入时间轴底部伪占位，展开时于唯一悬浮壳体内磨砂毛玻璃向上浮起）
-    if (hasPlanEntries) {
-      rims.push({
-        key: 'docked-plan',
-        priority: DOCKED_RIM_PRIORITY.PLAN,
-        presentation: 'floating-glass',
-        floatingAnchor: 'stack-top',
-        compact: !planRimOpen,
-        tone: 'default',
-        dataSlot: 'docked-plan-rim-shell',
-        content: (
-          <DockedPlanRimBar
-            entries={resolvedPlanEntries}
-            open={planRimOpen}
-            onOpenChange={handlePlanRimOpenChange}
-            bare
-          />
-        ),
-      });
-    }
 
     // 20 · 待发暂存队列（远端 / 本机队列，支持一键向下暂收为单行摘要条以免遮挡主对话时间线）
     if (hasAnyQueue) {
@@ -2363,14 +2315,12 @@ export function SessionChatPage({
     clearingRemoteQueue,
     effectiveSessionId,
     handleOptimisticResolveAskApproval,
-    handlePlanRimOpenChange,
     handleSubmitPendingTurnQuestion,
     hasAnyQueue,
     hasBlockingGate,
     hasLocalQueue,
     hasPendingAskQuestion,
     hasPendingRemote,
-    hasPlanEntries,
     hasRemoteQueue,
     hasRimAskApproval,
     isAskCollapsed,
@@ -2381,7 +2331,6 @@ export function SessionChatPage({
     localQueuePaused,
     parentSessionId,
     pendingTurnQuestion,
-    planRimOpen,
     pluginPendingApprovals,
     queueCollapseScopeKey,
     recoverable,
@@ -2389,7 +2338,6 @@ export function SessionChatPage({
     remoteFollowUp,
     remoteQueue,
     remoteSteering,
-    resolvedPlanEntries,
     rimPendingApprovals,
     sessionKey,
     statusLabel,
@@ -2741,6 +2689,12 @@ export function SessionChatPage({
               continuationDockProps={effectiveContinuationDockProps}
               topDockSlot={archived ? null : combinedTopDockSlot}
               dockedRim={composerDockedRims}
+              contextStripLeftSlot={
+                composerProps?.contextStripLeftSlot ??
+                (!archived && hasPlanEntries ? (
+                  <ContextStripPlanPill key={sessionKey} entries={resolvedPlanEntries} />
+                ) : undefined)
+              }
               onFloatingRimOverhangChange={setMeasuredFloatingRimOverhangPx}
             />
           )}

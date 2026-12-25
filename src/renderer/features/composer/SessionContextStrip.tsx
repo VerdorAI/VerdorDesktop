@@ -5,7 +5,7 @@
  * - 项目挂载与 Skill（技能）管理已统一收口至顶部 {@link TitleBar}，本底栏零项目/技能重复入口；
  * - 套餐剩余额度与上下文窗口合并为右下角单一入口，触发器左侧显示当前模型最紧窗口余量、右侧显示「圆环在左 + 百分比在右」上下文占比；
  * - 浮卡内仅呈现当前模型对应的套餐限额池（自动过滤其他模型分组），并保留未识别上限原地匹配、`/compact` 压缩与多账号切号闭环；
- * - 基于 `@base-ui/react/popover` 与纯 CSS 渲染，严禁引入 `recharts` 到对话首屏，并遵守 `spec/0007` 与 `spec/0008`。
+ * - 基于 `@base-ui/react/popover` 与纯 CSS 渲染，严禁引入 `echarts` 到对话首屏，并遵守 `spec/0007` 与 `spec/0008`。
  */
 
 import * as React from 'react';
@@ -117,6 +117,8 @@ export interface SessionContextStripProps {
   onCompactContext?: () => void;
   /** 是否允许执行 `/compact`（正发送中或断连时置灰）。 */
   compactDisabled?: boolean;
+  /** 底栏左侧可选轻量扩展槽位（如会话执行计划胶囊），窗口收窄时优先收缩不挤压右侧额度区。 */
+  leftSlot?: React.ReactNode;
   /** @deprecated 项目与工作区已收口至顶部 `TitleBar`，保留字段仅作调用方兼容。 */
   workspaceRoot?: string;
   /** @deprecated 项目与工作区已收口至顶部 `TitleBar`，保留字段仅作调用方兼容。 */
@@ -369,8 +371,8 @@ function resolveEngineSettingsNavigation(
 
 /**
  * `[Renderer]` 对话输入舱正下方的极简双端底座带：
- * - 左侧：当前助手套餐剩余额度常驻轻入口与无头额度浮卡；
- * - 右侧：对话态上下文窗口占用环、Token 构成与 `/compact` 压缩。
+ * - 左侧：预留轻量扩展槽位（如会话执行计划胶囊，默认留白）；
+ * - 右侧：当前助手套餐剩余额度与对话态上下文窗口占用统一合并胶囊及无头浮卡。
  */
 export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   mode,
@@ -383,6 +385,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   modelMetadata: propModelMetadata,
   onCompactContext,
   compactDisabled = false,
+  leftSlot,
   className,
 }) => {
   const { t } = useAppTranslation('composer');
@@ -1262,8 +1265,13 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         className,
       )}
     >
-      {/* 底栏左侧留白（保持简洁无冗余项目/技能/主机控件） */}
-      <div data-slot="context-strip-left" className="min-w-0 flex-1" />
+      {/* 底栏左侧：可选轻量会话状态胶囊（如执行计划），无内容时保持干净留白 */}
+      <div
+        data-slot="context-strip-left"
+        className="flex min-w-0 flex-1 items-center gap-1.5"
+      >
+        {leftSlot}
+      </div>
 
       {/* 底栏右侧：剩余额度与上下文窗口统一合并触发器 + 悬停预览 / 点击锁定合并浮卡 */}
       {showQuota || showContext ? (

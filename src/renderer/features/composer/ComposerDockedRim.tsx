@@ -318,7 +318,41 @@ function resolveShellTone(items: readonly ComposerDockedRimConfig[]): ComposerDo
 
 function renderSectionBody(item: ComposerDockedRimConfig): React.ReactNode {
   const isCollapsed = Boolean(item.collapsed && item.collapsedContent);
-  return isCollapsed ? item.collapsedContent : item.content;
+  if (item.collapsedContent) {
+    return (
+      <>
+        <div
+          data-slot="docked-rim-sheet-expanded"
+          data-open={isCollapsed ? 'false' : 'true'}
+          aria-hidden={isCollapsed || undefined}
+          inert={isCollapsed || undefined}
+          className="verdor-sheet-section"
+        >
+          <div className="verdor-sheet-section-inner">
+            <div className="flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden">
+              {item.content}
+            </div>
+          </div>
+        </div>
+        <div
+          data-slot={item.collapsedDataSlot ?? 'docked-rim-sheet-collapsed'}
+          data-open={isCollapsed ? 'true' : 'false'}
+          aria-hidden={!isCollapsed || undefined}
+          inert={!isCollapsed || undefined}
+          className="verdor-sheet-section"
+        >
+          <div className="verdor-sheet-section-inner">
+            {item.collapsedContent}
+          </div>
+        </div>
+      </>
+    );
+  }
+  return (
+    <div className="flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden">
+      {item.content}
+    </div>
+  );
 }
 
 function getSectionToneClass(
@@ -337,15 +371,27 @@ function getSectionToneClass(
 
 interface UnifiedRimSectionsProps {
   readonly items: readonly ComposerDockedRimConfig[];
+  readonly singleMode: boolean;
   readonly shellTone: ComposerDockedRimTone;
   readonly motionMode: ResolvedMotionMode;
   readonly enterTransition: ReturnType<typeof resolveVelvetTransition>;
   readonly dismissTransition: ReturnType<typeof resolveVelvetTransition>;
 }
 
-/** 在唯一 Rim 壳体内渲染多个并发分段，分段间用发丝级语义 `<hr>` 分隔并支持平滑增减。 */
+/**
+ * 唯一悬浮 Rim 壳体内的统一分段渲染器（单段与多段共享同一 DOM 与 `AnimatePresence` 骨架）。
+ *
+ * @remarks
+ * 彻底消除「单段分支 vs 多段分支」切换时的子树销毁重建问题：
+ * - 外层壳体从空到有时负责整体 `y: 100% → 0%` 滑出，`AnimatePresence initial={false}` 避免首帧双动画叠加；
+ * - 壳体已在场上时，新增或独占切换不同 `key` 的分段（如已有常驻段时弹出 Ask / 审批）自动执行 `height: 0 ↔ auto`
+ *   自下而上丝绒弹出与收回；
+ * - 带 `collapsedContent` 的分段（如 Ask / 待发队列）无论处于单段还是并发多段，始终保留同一 `.verdor-sheet-section`
+ *   DOM 实例，展开 ↔ 收起（含从并发多段切换至独占展开）保持零断层连续伸缩。
+ */
 const UnifiedRimSections: React.FC<UnifiedRimSectionsProps> = ({
   items,
+  singleMode,
   shellTone,
   motionMode,
   enterTransition,
@@ -356,10 +402,8 @@ const UnifiedRimSections: React.FC<UnifiedRimSectionsProps> = ({
       {items.map((item, idx) => {
         const isCollapsed = Boolean(item.collapsed && item.collapsedContent);
         const sectionTone = item.tone ?? 'default';
-        const extraDataAttrs = buildExtraDataAttrs(item.dataAttributes);
-        const sectionSlot = isCollapsed
-          ? (item.collapsedDataSlot ?? item.dataSlot ?? 'docked-rim-section')
-          : (item.dataSlot ?? 'docked-rim-section');
+        const extraDataAttrs = singleMode ? {} : buildExtraDataAttrs(item.dataAttributes);
+        const sectionSlot = item.dataSlot ?? 'docked-rim-section';
 
         return (
           <m.div
@@ -393,22 +437,28 @@ const UnifiedRimSections: React.FC<UnifiedRimSectionsProps> = ({
               />
             ) : null}
             <div
-              role={item.role}
+              role={singleMode ? undefined : item.role}
               aria-label={
-                isCollapsed
-                  ? (item.collapsedAriaLabel ?? item.ariaLabel)
-                  : item.ariaLabel
+                singleMode
+                  ? undefined
+                  : isCollapsed
+                    ? (item.collapsedAriaLabel ?? item.ariaLabel)
+                    : item.ariaLabel
               }
-              data-slot={sectionSlot}
-              data-rim-section="true"
-              data-rim-priority={String(item.priority ?? 0)}
-              data-rim-tone={sectionTone}
-              data-rim-sheet-collapsed={item.collapsedContent ? (isCollapsed ? 'true' : 'false') : undefined}
+              data-slot={singleMode ? undefined : sectionSlot}
+              data-rim-section={singleMode ? undefined : 'true'}
+              data-rim-priority={singleMode ? undefined : String(item.priority ?? 0)}
+              data-rim-tone={singleMode ? undefined : sectionTone}
+              data-rim-sheet-collapsed={
+                !singleMode && item.collapsedContent
+                  ? (isCollapsed ? 'true' : 'false')
+                  : undefined
+              }
               {...extraDataAttrs}
               className={cn(
                 'min-w-0',
-                getSectionToneClass(sectionTone, shellTone, true),
-                item.className,
+                !singleMode && getSectionToneClass(sectionTone, shellTone, true),
+                !singleMode && item.className,
               )}
             >
               {renderSectionBody(item)}
@@ -997,50 +1047,23 @@ function FloatingRimLayer({
               singleItem?.className,
             )}
           >
-            {singleItem ? (
-              singleItem.collapsedContent ? (
-                <>
-                  <div
-                    data-slot="docked-rim-sheet-expanded"
-                    data-open={isSingleCollapsed ? 'false' : 'true'}
-                    aria-hidden={isSingleCollapsed || undefined}
-                    inert={isSingleCollapsed || undefined}
-                    className="verdor-sheet-section"
-                  >
-                    <div className="verdor-sheet-section-inner">
-                      <div className="flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden">
-                        {singleItem.content}
-                      </div>
-                    </div>
-                  </div>
-                  <div
-                    data-slot={singleItem.collapsedDataSlot ?? 'docked-rim-sheet-collapsed'}
-                    data-open={isSingleCollapsed ? 'true' : 'false'}
-                    aria-hidden={!isSingleCollapsed || undefined}
-                    inert={!isSingleCollapsed || undefined}
-                    className="verdor-sheet-section"
-                  >
-                    <div className="verdor-sheet-section-inner">
-                      {singleItem.collapsedContent}
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="flex max-h-[min(66dvh,calc(100dvh-176px))] flex-col overflow-hidden">
-                  {singleItem.content}
-                </div>
-              )
-            ) : (
-              <div className="max-h-[min(66dvh,calc(100dvh-176px))] overflow-y-auto overscroll-contain">
-                <UnifiedRimSections
-                  items={floatingItems}
-                  shellTone={shellTone}
-                  motionMode={motionMode}
-                  enterTransition={enterCardTransition}
-                  dismissTransition={dismissTransition}
-                />
-              </div>
-            )}
+            <div
+              className={cn(
+                'max-h-[min(66dvh,calc(100dvh-176px))]',
+                singleItem
+                  ? 'flex flex-col overflow-hidden'
+                  : 'overflow-y-auto overscroll-contain',
+              )}
+            >
+              <UnifiedRimSections
+                items={floatingItems}
+                singleMode={singleItem !== null}
+                shellTone={shellTone}
+                motionMode={motionMode}
+                enterTransition={singleItem ? enterPanelTransition : enterCardTransition}
+                dismissTransition={dismissTransition}
+              />
+            </div>
           </m.div>
         ) : null}
       </AnimatePresence>
