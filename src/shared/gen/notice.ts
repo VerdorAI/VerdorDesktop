@@ -140,6 +140,8 @@ export interface ProtoGrpcType {
         ContinuationUpdatedEvent: MessageTypeDefinition
         ControlBackgroundRequest: MessageTypeDefinition
         ControlBackgroundResponse: MessageTypeDefinition
+        CreateDirectPairLinkRequest: MessageTypeDefinition
+        CreateDirectPairLinkResponse: MessageTypeDefinition
         CreateProjectRequest: MessageTypeDefinition
         CreateProjectResponse: MessageTypeDefinition
         CreateSessionRequest: MessageTypeDefinition
@@ -171,6 +173,9 @@ export interface ProtoGrpcType {
         DeliveryIssue: MessageTypeDefinition
         DetachProjectMountRequest: MessageTypeDefinition
         DetachProjectMountResponse: MessageTypeDefinition
+        DirectCredentialSummary: MessageTypeDefinition
+        DirectEndpointInfo: MessageTypeDefinition
+        DirectEndpointsChangedNotice: MessageTypeDefinition
         ExternalMcpServerPreview: MessageTypeDefinition
         ExternalPluginCandidate: MessageTypeDefinition
         ExternalPluginEcosystem: EnumTypeDefinition
@@ -253,6 +258,8 @@ export interface ProtoGrpcType {
         InvokePluginActionResponse: MessageTypeDefinition
         InvokePluginSlashCommandRequest: MessageTypeDefinition
         InvokePluginSlashCommandResponse: MessageTypeDefinition
+        IssueDirectCredentialRequest: MessageTypeDefinition
+        IssueDirectCredentialResponse: MessageTypeDefinition
         KillTaskAction: MessageTypeDefinition
         LinkCard: MessageTypeDefinition
         LinkCardAuthor: MessageTypeDefinition
@@ -264,6 +271,8 @@ export interface ProtoGrpcType {
         LinkCardTone: EnumTypeDefinition
         ListBackgroundTasksRequest: MessageTypeDefinition
         ListBackgroundTasksResponse: MessageTypeDefinition
+        ListDirectCredentialsRequest: MessageTypeDefinition
+        ListDirectCredentialsResponse: MessageTypeDefinition
         ListHarnessesRequest: MessageTypeDefinition
         ListHarnessesResponse: MessageTypeDefinition
         ListMarketSourcesRequest: MessageTypeDefinition
@@ -322,6 +331,7 @@ export interface ProtoGrpcType {
         PluginLifecycleState: EnumTypeDefinition
         PluginLinkRuleInfo: MessageTypeDefinition
         PluginMentionCandidateItem: MessageTypeDefinition
+        PluginRegisteredView: MessageTypeDefinition
         PluginRightSideInfo: MessageTypeDefinition
         PluginRuntimeKind: EnumTypeDefinition
         PluginSecretKeyStatus: MessageTypeDefinition
@@ -332,6 +342,7 @@ export interface ProtoGrpcType {
         PluginToolInfo: MessageTypeDefinition
         PluginTuiDirtyRow: MessageTypeDefinition
         PluginUiEffectNotice: MessageTypeDefinition
+        PluginUiNavigateTarget: MessageTypeDefinition
         PluginViewDocument: MessageTypeDefinition
         PluginViewNode: MessageTypeDefinition
         PluginViewPatch: MessageTypeDefinition
@@ -349,6 +360,8 @@ export interface ProtoGrpcType {
         ProjectTopologyChangedNotice: MessageTypeDefinition
         PtyOutputEvent: MessageTypeDefinition
         PtyResizedEvent: MessageTypeDefinition
+        QueryPluginDataRequest: MessageTypeDefinition
+        QueryPluginDataResponse: MessageTypeDefinition
         QueueUpdatedEvent: MessageTypeDefinition
         QuotaThresholdNotice: MessageTypeDefinition
         ReadContinuationPreviewRequest: MessageTypeDefinition
@@ -386,6 +399,8 @@ export interface ProtoGrpcType {
         ResolvePluginApprovalResponse: MessageTypeDefinition
         ResolvePluginMentionRequest: MessageTypeDefinition
         ResolvePluginMentionResponse: MessageTypeDefinition
+        RevokeDirectCredentialRequest: MessageTypeDefinition
+        RevokeDirectCredentialResponse: MessageTypeDefinition
         RollbackMode: EnumTypeDefinition
         RollbackSessionRequest: MessageTypeDefinition
         RollbackSessionResponse: MessageTypeDefinition
@@ -472,6 +487,8 @@ export interface ProtoGrpcType {
         ToolCallStartedEvent: MessageTypeDefinition
         ToolResultContentBlock: MessageTypeDefinition
         ToolUseContentBlock: MessageTypeDefinition
+        TrackPluginBoardStatusRequest: MessageTypeDefinition
+        TrackPluginBoardStatusResponse: MessageTypeDefinition
         TranslateProjectPathsRequest: MessageTypeDefinition
         TranslateProjectPathsResponse: MessageTypeDefinition
         TranslatedPathEntry: MessageTypeDefinition
@@ -490,6 +507,8 @@ export interface ProtoGrpcType {
         UninstallPluginResponse: MessageTypeDefinition
         UnregisterRepoRequest: MessageTypeDefinition
         UnregisterRepoResponse: MessageTypeDefinition
+        UntrackPluginBoardStatusRequest: MessageTypeDefinition
+        UntrackPluginBoardStatusResponse: MessageTypeDefinition
         UpdateBrowserTabControlRequest: MessageTypeDefinition
         UpdateBrowserTabControlResponse: MessageTypeDefinition
         UpdateDaemonRequest: MessageTypeDefinition

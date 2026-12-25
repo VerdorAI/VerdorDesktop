@@ -12,6 +12,9 @@ export interface PluginViewDocument {
   'stateJson'?: (string);
   'root'?: (_verdor_core_v1_PluginViewNode | null);
   'footerActions'?: (_verdor_core_v1_PluginViewNode)[];
+  'chromeMode'?: (string);
+  'staleAfterMs'?: (number);
+  'revalidatingHint'?: (boolean);
 }
 
 export interface PluginViewDocument__Output {
@@ -23,4 +26,7 @@ export interface PluginViewDocument__Output {
   'stateJson': (string);
   'root': (_verdor_core_v1_PluginViewNode__Output | null);
   'footerActions': (_verdor_core_v1_PluginViewNode__Output)[];
+  'chromeMode': (string);
+  'staleAfterMs': (number);
+  'revalidatingHint': (boolean);
 }

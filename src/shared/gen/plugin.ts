@@ -79,6 +79,7 @@ export interface ProtoGrpcType {
         PluginLifecycleState: EnumTypeDefinition
         PluginLinkRuleInfo: MessageTypeDefinition
         PluginMentionCandidateItem: MessageTypeDefinition
+        PluginRegisteredView: MessageTypeDefinition
         PluginRightSideInfo: MessageTypeDefinition
         PluginRuntimeKind: EnumTypeDefinition
         PluginSecretKeyStatus: MessageTypeDefinition
@@ -87,12 +88,15 @@ export interface ProtoGrpcType {
         PluginSourceKind: EnumTypeDefinition
         PluginToolInfo: MessageTypeDefinition
         PluginTuiDirtyRow: MessageTypeDefinition
+        PluginUiNavigateTarget: MessageTypeDefinition
         PluginViewDocument: MessageTypeDefinition
         PluginViewNode: MessageTypeDefinition
         PluginViewPatch: MessageTypeDefinition
         PreviewLinkRequest: MessageTypeDefinition
         PreviewLinkResponse: MessageTypeDefinition
         PreviewLinkSource: EnumTypeDefinition
+        QueryPluginDataRequest: MessageTypeDefinition
+        QueryPluginDataResponse: MessageTypeDefinition
         ReadPluginAssetRequest: MessageTypeDefinition
         ReadPluginAssetResponse: MessageTypeDefinition
         ReadPluginBundleFileRequest: MessageTypeDefinition
@@ -115,8 +119,12 @@ export interface ProtoGrpcType {
         SetPluginTrustResponse: MessageTypeDefinition
         SuggestPluginCommitMessageRequest: MessageTypeDefinition
         SuggestPluginCommitMessageResponse: MessageTypeDefinition
+        TrackPluginBoardStatusRequest: MessageTypeDefinition
+        TrackPluginBoardStatusResponse: MessageTypeDefinition
         UninstallPluginRequest: MessageTypeDefinition
         UninstallPluginResponse: MessageTypeDefinition
+        UntrackPluginBoardStatusRequest: MessageTypeDefinition
+        UntrackPluginBoardStatusResponse: MessageTypeDefinition
         UpdateImportedPluginRequest: MessageTypeDefinition
         UpdateImportedPluginResponse: MessageTypeDefinition
         UpsertMarketSourceRequest: MessageTypeDefinition

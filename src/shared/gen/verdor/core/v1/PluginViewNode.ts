@@ -17,6 +17,10 @@ export interface PluginViewNode {
   'actionPayloadJson'?: (string);
   'propsJson'?: (string);
   'children'?: (_verdor_core_v1_PluginViewNode)[];
+  'clientOnly'?: (boolean);
+  'linkTargetId'?: (string);
+  'optimisticSheetJson'?: (string);
+  'dataKey'?: (string);
 }
 
 export interface PluginViewNode__Output {
@@ -34,4 +38,8 @@ export interface PluginViewNode__Output {
   'actionPayloadJson': (string);
   'propsJson': (string);
   'children': (_verdor_core_v1_PluginViewNode__Output)[];
+  'clientOnly': (boolean);
+  'linkTargetId': (string);
+  'optimisticSheetJson': (string);
+  'dataKey': (string);
 }

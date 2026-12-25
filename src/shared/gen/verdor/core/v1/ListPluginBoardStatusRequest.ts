@@ -3,8 +3,10 @@
 
 export interface ListPluginBoardStatusRequest {
   'workspaceRoot'?: (string);
+  'sessionId'?: (string);
 }
 
 export interface ListPluginBoardStatusRequest__Output {
   'workspaceRoot': (string);
+  'sessionId': (string);
 }

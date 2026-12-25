@@ -49,6 +49,12 @@ export interface GetConfigSummaryResponse {
   'locale'?: (string);
   'archiveSnapshotRetentionDays'?: (number);
   'archivePreviewSupported'?: (boolean);
+  'directAutoEnabled'?: (boolean);
+  'directAllowPublicWan'?: (boolean);
+  'directAdvertiseEndpointsToHub'?: (boolean);
+  'directLanBeaconEnabled'?: (boolean);
+  'directAdvertiseAddrs'?: (string)[];
+  'directEffectiveListenAddr'?: (string);
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";
@@ -100,6 +106,12 @@ export interface GetConfigSummaryResponse__Output {
   'locale': (string);
   'archiveSnapshotRetentionDays': (number);
   'archivePreviewSupported': (boolean);
+  'directAutoEnabled': (boolean);
+  'directAllowPublicWan': (boolean);
+  'directAdvertiseEndpointsToHub': (boolean);
+  'directLanBeaconEnabled': (boolean);
+  'directAdvertiseAddrs': (string)[];
+  'directEffectiveListenAddr': (string);
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";

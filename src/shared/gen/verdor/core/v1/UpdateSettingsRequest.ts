@@ -3,6 +3,7 @@
 import type { BambooCapabilitiesConfig as _verdor_core_v1_BambooCapabilitiesConfig, BambooCapabilitiesConfig__Output as _verdor_core_v1_BambooCapabilitiesConfig__Output } from '../../../verdor/core/v1/BambooCapabilitiesConfig';
 import type { BrowserAllowedDomains as _verdor_core_v1_BrowserAllowedDomains, BrowserAllowedDomains__Output as _verdor_core_v1_BrowserAllowedDomains__Output } from '../../../verdor/core/v1/BrowserAllowedDomains';
 import type { ComputerAllowedApps as _verdor_core_v1_ComputerAllowedApps, ComputerAllowedApps__Output as _verdor_core_v1_ComputerAllowedApps__Output } from '../../../verdor/core/v1/ComputerAllowedApps';
+import type { DirectAdvertiseAddrs as _verdor_core_v1_DirectAdvertiseAddrs, DirectAdvertiseAddrs__Output as _verdor_core_v1_DirectAdvertiseAddrs__Output } from '../../../verdor/core/v1/DirectAdvertiseAddrs';
 
 export interface UpdateSettingsRequest {
   'defaultProvider'?: (string);
@@ -33,6 +34,11 @@ export interface UpdateSettingsRequest {
   'automationMaxConcurrentRuns'?: (number);
   'locale'?: (string);
   'archiveSnapshotRetentionDays'?: (number);
+  'directAutoEnabled'?: (boolean);
+  'directAllowPublicWan'?: (boolean);
+  'directAdvertiseEndpointsToHub'?: (boolean);
+  'directLanBeaconEnabled'?: (boolean);
+  'directAdvertiseAddrs'?: (_verdor_core_v1_DirectAdvertiseAddrs | null);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -58,6 +64,10 @@ export interface UpdateSettingsRequest {
   '_automationMaxConcurrentRuns'?: "automationMaxConcurrentRuns";
   '_locale'?: "locale";
   '_archiveSnapshotRetentionDays'?: "archiveSnapshotRetentionDays";
+  '_directAutoEnabled'?: "directAutoEnabled";
+  '_directAllowPublicWan'?: "directAllowPublicWan";
+  '_directAdvertiseEndpointsToHub'?: "directAdvertiseEndpointsToHub";
+  '_directLanBeaconEnabled'?: "directLanBeaconEnabled";
 }
 
 export interface UpdateSettingsRequest__Output {
@@ -89,6 +99,11 @@ export interface UpdateSettingsRequest__Output {
   'automationMaxConcurrentRuns'?: (number);
   'locale'?: (string);
   'archiveSnapshotRetentionDays'?: (number);
+  'directAutoEnabled'?: (boolean);
+  'directAllowPublicWan'?: (boolean);
+  'directAdvertiseEndpointsToHub'?: (boolean);
+  'directLanBeaconEnabled'?: (boolean);
+  'directAdvertiseAddrs': (_verdor_core_v1_DirectAdvertiseAddrs__Output | null);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -114,4 +129,8 @@ export interface UpdateSettingsRequest__Output {
   '_automationMaxConcurrentRuns'?: "automationMaxConcurrentRuns";
   '_locale'?: "locale";
   '_archiveSnapshotRetentionDays'?: "archiveSnapshotRetentionDays";
+  '_directAutoEnabled'?: "directAutoEnabled";
+  '_directAllowPublicWan'?: "directAllowPublicWan";
+  '_directAdvertiseEndpointsToHub'?: "directAdvertiseEndpointsToHub";
+  '_directLanBeaconEnabled'?: "directLanBeaconEnabled";
 }

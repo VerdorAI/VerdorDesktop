@@ -38,6 +38,8 @@ import type { ListPluginsRequest as _verdor_core_v1_ListPluginsRequest, ListPlug
 import type { ListPluginsResponse as _verdor_core_v1_ListPluginsResponse, ListPluginsResponse__Output as _verdor_core_v1_ListPluginsResponse__Output } from '../../../verdor/core/v1/ListPluginsResponse';
 import type { PreviewLinkRequest as _verdor_core_v1_PreviewLinkRequest, PreviewLinkRequest__Output as _verdor_core_v1_PreviewLinkRequest__Output } from '../../../verdor/core/v1/PreviewLinkRequest';
 import type { PreviewLinkResponse as _verdor_core_v1_PreviewLinkResponse, PreviewLinkResponse__Output as _verdor_core_v1_PreviewLinkResponse__Output } from '../../../verdor/core/v1/PreviewLinkResponse';
+import type { QueryPluginDataRequest as _verdor_core_v1_QueryPluginDataRequest, QueryPluginDataRequest__Output as _verdor_core_v1_QueryPluginDataRequest__Output } from '../../../verdor/core/v1/QueryPluginDataRequest';
+import type { QueryPluginDataResponse as _verdor_core_v1_QueryPluginDataResponse, QueryPluginDataResponse__Output as _verdor_core_v1_QueryPluginDataResponse__Output } from '../../../verdor/core/v1/QueryPluginDataResponse';
 import type { ReadPluginAssetRequest as _verdor_core_v1_ReadPluginAssetRequest, ReadPluginAssetRequest__Output as _verdor_core_v1_ReadPluginAssetRequest__Output } from '../../../verdor/core/v1/ReadPluginAssetRequest';
 import type { ReadPluginAssetResponse as _verdor_core_v1_ReadPluginAssetResponse, ReadPluginAssetResponse__Output as _verdor_core_v1_ReadPluginAssetResponse__Output } from '../../../verdor/core/v1/ReadPluginAssetResponse';
 import type { ReadPluginBundleFileRequest as _verdor_core_v1_ReadPluginBundleFileRequest, ReadPluginBundleFileRequest__Output as _verdor_core_v1_ReadPluginBundleFileRequest__Output } from '../../../verdor/core/v1/ReadPluginBundleFileRequest';
@@ -60,8 +62,12 @@ import type { SetPluginTrustRequest as _verdor_core_v1_SetPluginTrustRequest, Se
 import type { SetPluginTrustResponse as _verdor_core_v1_SetPluginTrustResponse, SetPluginTrustResponse__Output as _verdor_core_v1_SetPluginTrustResponse__Output } from '../../../verdor/core/v1/SetPluginTrustResponse';
 import type { SuggestPluginCommitMessageRequest as _verdor_core_v1_SuggestPluginCommitMessageRequest, SuggestPluginCommitMessageRequest__Output as _verdor_core_v1_SuggestPluginCommitMessageRequest__Output } from '../../../verdor/core/v1/SuggestPluginCommitMessageRequest';
 import type { SuggestPluginCommitMessageResponse as _verdor_core_v1_SuggestPluginCommitMessageResponse, SuggestPluginCommitMessageResponse__Output as _verdor_core_v1_SuggestPluginCommitMessageResponse__Output } from '../../../verdor/core/v1/SuggestPluginCommitMessageResponse';
+import type { TrackPluginBoardStatusRequest as _verdor_core_v1_TrackPluginBoardStatusRequest, TrackPluginBoardStatusRequest__Output as _verdor_core_v1_TrackPluginBoardStatusRequest__Output } from '../../../verdor/core/v1/TrackPluginBoardStatusRequest';
+import type { TrackPluginBoardStatusResponse as _verdor_core_v1_TrackPluginBoardStatusResponse, TrackPluginBoardStatusResponse__Output as _verdor_core_v1_TrackPluginBoardStatusResponse__Output } from '../../../verdor/core/v1/TrackPluginBoardStatusResponse';
 import type { UninstallPluginRequest as _verdor_core_v1_UninstallPluginRequest, UninstallPluginRequest__Output as _verdor_core_v1_UninstallPluginRequest__Output } from '../../../verdor/core/v1/UninstallPluginRequest';
 import type { UninstallPluginResponse as _verdor_core_v1_UninstallPluginResponse, UninstallPluginResponse__Output as _verdor_core_v1_UninstallPluginResponse__Output } from '../../../verdor/core/v1/UninstallPluginResponse';
+import type { UntrackPluginBoardStatusRequest as _verdor_core_v1_UntrackPluginBoardStatusRequest, UntrackPluginBoardStatusRequest__Output as _verdor_core_v1_UntrackPluginBoardStatusRequest__Output } from '../../../verdor/core/v1/UntrackPluginBoardStatusRequest';
+import type { UntrackPluginBoardStatusResponse as _verdor_core_v1_UntrackPluginBoardStatusResponse, UntrackPluginBoardStatusResponse__Output as _verdor_core_v1_UntrackPluginBoardStatusResponse__Output } from '../../../verdor/core/v1/UntrackPluginBoardStatusResponse';
 import type { UpdateImportedPluginRequest as _verdor_core_v1_UpdateImportedPluginRequest, UpdateImportedPluginRequest__Output as _verdor_core_v1_UpdateImportedPluginRequest__Output } from '../../../verdor/core/v1/UpdateImportedPluginRequest';
 import type { UpdateImportedPluginResponse as _verdor_core_v1_UpdateImportedPluginResponse, UpdateImportedPluginResponse__Output as _verdor_core_v1_UpdateImportedPluginResponse__Output } from '../../../verdor/core/v1/UpdateImportedPluginResponse';
 import type { UpsertMarketSourceRequest as _verdor_core_v1_UpsertMarketSourceRequest, UpsertMarketSourceRequest__Output as _verdor_core_v1_UpsertMarketSourceRequest__Output } from '../../../verdor/core/v1/UpsertMarketSourceRequest';
@@ -230,6 +236,15 @@ export interface PluginServiceClient extends grpc.Client {
   previewLink(argument: _verdor_core_v1_PreviewLinkRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_PreviewLinkResponse__Output>): grpc.ClientUnaryCall;
   previewLink(argument: _verdor_core_v1_PreviewLinkRequest, callback: grpc.requestCallback<_verdor_core_v1_PreviewLinkResponse__Output>): grpc.ClientUnaryCall;
   
+  QueryPluginData(argument: _verdor_core_v1_QueryPluginDataRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_QueryPluginDataResponse__Output>): grpc.ClientUnaryCall;
+  QueryPluginData(argument: _verdor_core_v1_QueryPluginDataRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_QueryPluginDataResponse__Output>): grpc.ClientUnaryCall;
+  QueryPluginData(argument: _verdor_core_v1_QueryPluginDataRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_QueryPluginDataResponse__Output>): grpc.ClientUnaryCall;
+  QueryPluginData(argument: _verdor_core_v1_QueryPluginDataRequest, callback: grpc.requestCallback<_verdor_core_v1_QueryPluginDataResponse__Output>): grpc.ClientUnaryCall;
+  queryPluginData(argument: _verdor_core_v1_QueryPluginDataRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_QueryPluginDataResponse__Output>): grpc.ClientUnaryCall;
+  queryPluginData(argument: _verdor_core_v1_QueryPluginDataRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_QueryPluginDataResponse__Output>): grpc.ClientUnaryCall;
+  queryPluginData(argument: _verdor_core_v1_QueryPluginDataRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_QueryPluginDataResponse__Output>): grpc.ClientUnaryCall;
+  queryPluginData(argument: _verdor_core_v1_QueryPluginDataRequest, callback: grpc.requestCallback<_verdor_core_v1_QueryPluginDataResponse__Output>): grpc.ClientUnaryCall;
+  
   ReadPluginAsset(argument: _verdor_core_v1_ReadPluginAssetRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReadPluginAssetResponse__Output>): grpc.ClientUnaryCall;
   ReadPluginAsset(argument: _verdor_core_v1_ReadPluginAssetRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ReadPluginAssetResponse__Output>): grpc.ClientUnaryCall;
   ReadPluginAsset(argument: _verdor_core_v1_ReadPluginAssetRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReadPluginAssetResponse__Output>): grpc.ClientUnaryCall;
@@ -329,6 +344,15 @@ export interface PluginServiceClient extends grpc.Client {
   suggestPluginCommitMessage(argument: _verdor_core_v1_SuggestPluginCommitMessageRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestPluginCommitMessageResponse__Output>): grpc.ClientUnaryCall;
   suggestPluginCommitMessage(argument: _verdor_core_v1_SuggestPluginCommitMessageRequest, callback: grpc.requestCallback<_verdor_core_v1_SuggestPluginCommitMessageResponse__Output>): grpc.ClientUnaryCall;
   
+  TrackPluginBoardStatus(argument: _verdor_core_v1_TrackPluginBoardStatusRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  TrackPluginBoardStatus(argument: _verdor_core_v1_TrackPluginBoardStatusRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_TrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  TrackPluginBoardStatus(argument: _verdor_core_v1_TrackPluginBoardStatusRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  TrackPluginBoardStatus(argument: _verdor_core_v1_TrackPluginBoardStatusRequest, callback: grpc.requestCallback<_verdor_core_v1_TrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  trackPluginBoardStatus(argument: _verdor_core_v1_TrackPluginBoardStatusRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  trackPluginBoardStatus(argument: _verdor_core_v1_TrackPluginBoardStatusRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_TrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  trackPluginBoardStatus(argument: _verdor_core_v1_TrackPluginBoardStatusRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  trackPluginBoardStatus(argument: _verdor_core_v1_TrackPluginBoardStatusRequest, callback: grpc.requestCallback<_verdor_core_v1_TrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  
   UninstallPlugin(argument: _verdor_core_v1_UninstallPluginRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UninstallPluginResponse__Output>): grpc.ClientUnaryCall;
   UninstallPlugin(argument: _verdor_core_v1_UninstallPluginRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UninstallPluginResponse__Output>): grpc.ClientUnaryCall;
   UninstallPlugin(argument: _verdor_core_v1_UninstallPluginRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UninstallPluginResponse__Output>): grpc.ClientUnaryCall;
@@ -337,6 +361,15 @@ export interface PluginServiceClient extends grpc.Client {
   uninstallPlugin(argument: _verdor_core_v1_UninstallPluginRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UninstallPluginResponse__Output>): grpc.ClientUnaryCall;
   uninstallPlugin(argument: _verdor_core_v1_UninstallPluginRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UninstallPluginResponse__Output>): grpc.ClientUnaryCall;
   uninstallPlugin(argument: _verdor_core_v1_UninstallPluginRequest, callback: grpc.requestCallback<_verdor_core_v1_UninstallPluginResponse__Output>): grpc.ClientUnaryCall;
+  
+  UntrackPluginBoardStatus(argument: _verdor_core_v1_UntrackPluginBoardStatusRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UntrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  UntrackPluginBoardStatus(argument: _verdor_core_v1_UntrackPluginBoardStatusRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UntrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  UntrackPluginBoardStatus(argument: _verdor_core_v1_UntrackPluginBoardStatusRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UntrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  UntrackPluginBoardStatus(argument: _verdor_core_v1_UntrackPluginBoardStatusRequest, callback: grpc.requestCallback<_verdor_core_v1_UntrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  untrackPluginBoardStatus(argument: _verdor_core_v1_UntrackPluginBoardStatusRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UntrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  untrackPluginBoardStatus(argument: _verdor_core_v1_UntrackPluginBoardStatusRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UntrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  untrackPluginBoardStatus(argument: _verdor_core_v1_UntrackPluginBoardStatusRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UntrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
+  untrackPluginBoardStatus(argument: _verdor_core_v1_UntrackPluginBoardStatusRequest, callback: grpc.requestCallback<_verdor_core_v1_UntrackPluginBoardStatusResponse__Output>): grpc.ClientUnaryCall;
   
   UpdateImportedPlugin(argument: _verdor_core_v1_UpdateImportedPluginRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpdateImportedPluginResponse__Output>): grpc.ClientUnaryCall;
   UpdateImportedPlugin(argument: _verdor_core_v1_UpdateImportedPluginRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpdateImportedPluginResponse__Output>): grpc.ClientUnaryCall;
@@ -395,6 +428,8 @@ export interface PluginServiceHandlers extends grpc.UntypedServiceImplementation
   
   PreviewLink: grpc.handleUnaryCall<_verdor_core_v1_PreviewLinkRequest__Output, _verdor_core_v1_PreviewLinkResponse>;
   
+  QueryPluginData: grpc.handleUnaryCall<_verdor_core_v1_QueryPluginDataRequest__Output, _verdor_core_v1_QueryPluginDataResponse>;
+  
   ReadPluginAsset: grpc.handleUnaryCall<_verdor_core_v1_ReadPluginAssetRequest__Output, _verdor_core_v1_ReadPluginAssetResponse>;
   
   ReadPluginBundleFile: grpc.handleUnaryCall<_verdor_core_v1_ReadPluginBundleFileRequest__Output, _verdor_core_v1_ReadPluginBundleFileResponse>;
@@ -417,7 +452,11 @@ export interface PluginServiceHandlers extends grpc.UntypedServiceImplementation
   
   SuggestPluginCommitMessage: grpc.handleUnaryCall<_verdor_core_v1_SuggestPluginCommitMessageRequest__Output, _verdor_core_v1_SuggestPluginCommitMessageResponse>;
   
+  TrackPluginBoardStatus: grpc.handleUnaryCall<_verdor_core_v1_TrackPluginBoardStatusRequest__Output, _verdor_core_v1_TrackPluginBoardStatusResponse>;
+  
   UninstallPlugin: grpc.handleUnaryCall<_verdor_core_v1_UninstallPluginRequest__Output, _verdor_core_v1_UninstallPluginResponse>;
+  
+  UntrackPluginBoardStatus: grpc.handleUnaryCall<_verdor_core_v1_UntrackPluginBoardStatusRequest__Output, _verdor_core_v1_UntrackPluginBoardStatusResponse>;
   
   UpdateImportedPlugin: grpc.handleUnaryCall<_verdor_core_v1_UpdateImportedPluginRequest__Output, _verdor_core_v1_UpdateImportedPluginResponse>;
   
@@ -444,6 +483,7 @@ export interface PluginServiceDefinition extends grpc.ServiceDefinition {
   ListPluginSlashCommands: MethodDefinition<_verdor_core_v1_ListPluginSlashCommandsRequest, _verdor_core_v1_ListPluginSlashCommandsResponse, _verdor_core_v1_ListPluginSlashCommandsRequest__Output, _verdor_core_v1_ListPluginSlashCommandsResponse__Output>
   ListPlugins: MethodDefinition<_verdor_core_v1_ListPluginsRequest, _verdor_core_v1_ListPluginsResponse, _verdor_core_v1_ListPluginsRequest__Output, _verdor_core_v1_ListPluginsResponse__Output>
   PreviewLink: MethodDefinition<_verdor_core_v1_PreviewLinkRequest, _verdor_core_v1_PreviewLinkResponse, _verdor_core_v1_PreviewLinkRequest__Output, _verdor_core_v1_PreviewLinkResponse__Output>
+  QueryPluginData: MethodDefinition<_verdor_core_v1_QueryPluginDataRequest, _verdor_core_v1_QueryPluginDataResponse, _verdor_core_v1_QueryPluginDataRequest__Output, _verdor_core_v1_QueryPluginDataResponse__Output>
   ReadPluginAsset: MethodDefinition<_verdor_core_v1_ReadPluginAssetRequest, _verdor_core_v1_ReadPluginAssetResponse, _verdor_core_v1_ReadPluginAssetRequest__Output, _verdor_core_v1_ReadPluginAssetResponse__Output>
   ReadPluginBundleFile: MethodDefinition<_verdor_core_v1_ReadPluginBundleFileRequest, _verdor_core_v1_ReadPluginBundleFileResponse, _verdor_core_v1_ReadPluginBundleFileRequest__Output, _verdor_core_v1_ReadPluginBundleFileResponse__Output>
   RemoveMarketSource: MethodDefinition<_verdor_core_v1_RemoveMarketSourceRequest, _verdor_core_v1_RemoveMarketSourceResponse, _verdor_core_v1_RemoveMarketSourceRequest__Output, _verdor_core_v1_RemoveMarketSourceResponse__Output>
@@ -455,7 +495,9 @@ export interface PluginServiceDefinition extends grpc.ServiceDefinition {
   SetPluginSecrets: MethodDefinition<_verdor_core_v1_SetPluginSecretsRequest, _verdor_core_v1_SetPluginSecretsResponse, _verdor_core_v1_SetPluginSecretsRequest__Output, _verdor_core_v1_SetPluginSecretsResponse__Output>
   SetPluginTrust: MethodDefinition<_verdor_core_v1_SetPluginTrustRequest, _verdor_core_v1_SetPluginTrustResponse, _verdor_core_v1_SetPluginTrustRequest__Output, _verdor_core_v1_SetPluginTrustResponse__Output>
   SuggestPluginCommitMessage: MethodDefinition<_verdor_core_v1_SuggestPluginCommitMessageRequest, _verdor_core_v1_SuggestPluginCommitMessageResponse, _verdor_core_v1_SuggestPluginCommitMessageRequest__Output, _verdor_core_v1_SuggestPluginCommitMessageResponse__Output>
+  TrackPluginBoardStatus: MethodDefinition<_verdor_core_v1_TrackPluginBoardStatusRequest, _verdor_core_v1_TrackPluginBoardStatusResponse, _verdor_core_v1_TrackPluginBoardStatusRequest__Output, _verdor_core_v1_TrackPluginBoardStatusResponse__Output>
   UninstallPlugin: MethodDefinition<_verdor_core_v1_UninstallPluginRequest, _verdor_core_v1_UninstallPluginResponse, _verdor_core_v1_UninstallPluginRequest__Output, _verdor_core_v1_UninstallPluginResponse__Output>
+  UntrackPluginBoardStatus: MethodDefinition<_verdor_core_v1_UntrackPluginBoardStatusRequest, _verdor_core_v1_UntrackPluginBoardStatusResponse, _verdor_core_v1_UntrackPluginBoardStatusRequest__Output, _verdor_core_v1_UntrackPluginBoardStatusResponse__Output>
   UpdateImportedPlugin: MethodDefinition<_verdor_core_v1_UpdateImportedPluginRequest, _verdor_core_v1_UpdateImportedPluginResponse, _verdor_core_v1_UpdateImportedPluginRequest__Output, _verdor_core_v1_UpdateImportedPluginResponse__Output>
   UpsertMarketSource: MethodDefinition<_verdor_core_v1_UpsertMarketSourceRequest, _verdor_core_v1_UpsertMarketSourceResponse, _verdor_core_v1_UpsertMarketSourceRequest__Output, _verdor_core_v1_UpsertMarketSourceResponse__Output>
 }

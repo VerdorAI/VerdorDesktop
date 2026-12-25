@@ -25,6 +25,8 @@ export interface LinkCard {
   'author'?: (_verdor_core_v1_LinkCardAuthor | null);
   'diffStats'?: (_verdor_core_v1_LinkCardDiffStats | null);
   'canvasSlot'?: (_verdor_core_v1_LinkCardCanvasSlot | null);
+  'openViewId'?: (string);
+  'openSheet'?: (boolean);
 }
 
 export interface LinkCard__Output {
@@ -45,4 +47,6 @@ export interface LinkCard__Output {
   'author': (_verdor_core_v1_LinkCardAuthor__Output | null);
   'diffStats': (_verdor_core_v1_LinkCardDiffStats__Output | null);
   'canvasSlot': (_verdor_core_v1_LinkCardCanvasSlot__Output | null);
+  'openViewId': (string);
+  'openSheet': (boolean);
 }

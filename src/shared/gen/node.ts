@@ -17,8 +17,12 @@ export interface ProtoGrpcType {
         CheckHarnessCatalogUpdatesRequest: MessageTypeDefinition
         CheckHarnessCatalogUpdatesResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
+        CreateDirectPairLinkRequest: MessageTypeDefinition
+        CreateDirectPairLinkResponse: MessageTypeDefinition
         DaemonInstallKind: EnumTypeDefinition
         DaemonUpdateStage: EnumTypeDefinition
+        DirectCredentialSummary: MessageTypeDefinition
+        DirectEndpointInfo: MessageTypeDefinition
         HandshakeRequest: MessageTypeDefinition
         HandshakeResponse: MessageTypeDefinition
         HarnessAccountKind: EnumTypeDefinition
@@ -40,11 +44,17 @@ export interface ProtoGrpcType {
         InstallHarnessResponse: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
+        IssueDirectCredentialRequest: MessageTypeDefinition
+        IssueDirectCredentialResponse: MessageTypeDefinition
+        ListDirectCredentialsRequest: MessageTypeDefinition
+        ListDirectCredentialsResponse: MessageTypeDefinition
         ListHarnessesRequest: MessageTypeDefinition
         ListHarnessesResponse: MessageTypeDefinition
         LogoutHarnessRequest: MessageTypeDefinition
         LogoutHarnessResponse: MessageTypeDefinition
         NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
+        RevokeDirectCredentialRequest: MessageTypeDefinition
+        RevokeDirectCredentialResponse: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition

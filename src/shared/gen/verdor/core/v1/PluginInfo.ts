@@ -43,6 +43,7 @@ export interface PluginInfo {
   'supportsCommitMessage'?: (boolean);
   'bundleComponents'?: (_verdor_core_v1_PluginBundleComponent)[];
   'readmeRelPath'?: (string);
+  'supportsBoardTracking'?: (boolean);
 }
 
 export interface PluginInfo__Output {
@@ -76,4 +77,5 @@ export interface PluginInfo__Output {
   'supportsCommitMessage': (boolean);
   'bundleComponents': (_verdor_core_v1_PluginBundleComponent__Output)[];
   'readmeRelPath': (string);
+  'supportsBoardTracking': (boolean);
 }

@@ -33,6 +33,7 @@ export interface ProviderQuotaSnapshot {
   'accountId'?: (string);
   'accountLabel'?: (string);
   'isDefaultAccount'?: (boolean);
+  'accountIdentityHash'?: (string);
   '_windowsComplete'?: "windowsComplete";
 }
 
@@ -60,5 +61,6 @@ export interface ProviderQuotaSnapshot__Output {
   'accountId': (string);
   'accountLabel': (string);
   'isDefaultAccount': (boolean);
+  'accountIdentityHash': (string);
   '_windowsComplete'?: "windowsComplete";
 }
