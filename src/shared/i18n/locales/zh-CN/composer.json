@@ -291,7 +291,22 @@
     "speedLabel": "响应速度",
     "searchPlaceholder": "搜索模型…",
     "searchAriaLabel": "搜索模型",
-    "clearSearchAriaLabel": "清空模型搜索"
+    "clearSearchAriaLabel": "清空模型搜索",
+    "modelUpdatingAriaLabel": "正在切换模型"
+  },
+  "modelSwitchRim": {
+    "regionAriaLabel": "模型切换状态",
+    "switchingModel": "正在切换模型至 {{target}}…",
+    "switchingEffort": "正在将思考深度切换至 {{target}}…",
+    "pendingModel": "将在当前步骤完成后切换模型至 {{target}}",
+    "pendingEffort": "将在当前步骤完成后将思考深度切换至 {{target}}",
+    "pendingAutoResumeBadge": "自动继续",
+    "appliedModel": "已切换模型至 {{target}}",
+    "appliedEffort": "已将思考深度切换至 {{target}}",
+    "appliesNextHint": "后续回复生效",
+    "failedModel": "切换模型失败，已恢复原模型",
+    "failedEffort": "切换思考深度失败，已恢复原设置",
+    "dismissAriaLabel": "关闭模型切换提示"
   },
   "contextStrip": {
     "navBambooSettings": "前往模型与服务商设置",
@@ -559,5 +574,17 @@
     "hasReferencesTitle": "包含附属参考资料，可按需读取",
     "toggleDisableAria": "停用技能 {{name}}",
     "toggleEnableAria": "启用技能 {{name}}"
+  },
+  "targetDevice": {
+    "label": "运行设备",
+    "popoverTitle": "选择新对话的运行设备",
+    "switchHint": "切换设备会同步联动该设备的项目库与智能体目录",
+    "localBadge": "本机",
+    "offlineDisabled": "设备未连接，请先接入后再新建对话"
+  },
+  "trash": {
+    "removeFromDraft": "松手立即从草稿移除",
+    "removeAttachment": "松手立即移除附件",
+    "removeQuote": "松手立即移除引用摘录"
   }
 }

@@ -24,6 +24,7 @@ import {
   type PermissionModeTone,
   type SessionConfigOption,
 } from './providerCatalog';
+import { useAsyncOptionSwitch } from './useAsyncOptionSwitch';
 
 // ==============================
 // 导出独立执行权限切换胶囊属性契约
@@ -174,34 +175,13 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
 }) => {
   const { t, locale } = useAppTranslation('composer');
   const [open, setOpen] = React.useState(false);
-  const [switching, setSwitching] = React.useState(false);
-  const [pendingValue, setPendingValue] = React.useState<string | null>(null);
-  const [errorText, setErrorText] = React.useState<string | null>(null);
 
   const sessionKey = `${sessionId ?? '__draft__'}::${providerId}`;
-  const activeSessionKeyRef = React.useRef(sessionKey);
-  const requestGenRef = React.useRef(0);
-  const mountedRef = React.useRef(true);
-
-  if (activeSessionKeyRef.current !== sessionKey) {
-    activeSessionKeyRef.current = sessionKey;
-    requestGenRef.current += 1;
-  }
-
-  React.useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  React.useEffect(() => {
-    activeSessionKeyRef.current = sessionKey;
-    requestGenRef.current += 1;
-    setSwitching(false);
-    setPendingValue(null);
-    setErrorText(null);
-  }, [sessionKey]);
+  const modeSwitch = useAsyncOptionSwitch({
+    sessionKey,
+    fallbackErrorMessage: t('permission.switchFailed'),
+  });
+  const { switching, pendingValue, errorText } = modeSwitch;
 
   React.useEffect(() => {
     if (!open) return;
@@ -243,48 +223,18 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
         return;
       }
 
-      const targetSessionKey = activeSessionKeyRef.current;
-      const gen = ++requestGenRef.current;
-
-      // 异步非阻塞切换：立即收起弹窗并展示目标权限乐观态，避免底层引擎重启阻塞前端交互。
+      // 静默异步非阻塞切换：立即收起弹窗并展示目标权限乐观态，零 Toast、不阻塞交互。
       setOpen(false);
-      setPendingValue(nextValue);
-      setSwitching(true);
-      setErrorText(null);
-
-      void Promise.resolve()
-        .then(() =>
-          onChangeOption({
-            providerId,
-            optionId: modeOpt.id,
-            category: 'mode',
-            value: nextValue,
-          }),
-        )
-        .catch((err) => {
-          if (
-            !mountedRef.current ||
-            activeSessionKeyRef.current !== targetSessionKey ||
-            requestGenRef.current !== gen
-          ) {
-            return;
-          }
-          const msg = err instanceof Error ? err.message : t('permission.switchFailed');
-          setErrorText(msg);
-          useUiStore.getState().pushToast(msg, 'error');
-        })
-        .finally(() => {
-          if (
-            mountedRef.current &&
-            activeSessionKeyRef.current === targetSessionKey &&
-            requestGenRef.current === gen
-          ) {
-            setSwitching(false);
-            setPendingValue(null);
-          }
-        });
+      modeSwitch.triggerSwitch(nextValue, () =>
+        onChangeOption({
+          providerId,
+          optionId: modeOpt.id,
+          category: 'mode',
+          value: nextValue,
+        }),
+      );
     },
-    [disabled, effectiveValue, modeOpt.id, onChangeOption, providerId, switching, t],
+    [disabled, effectiveValue, modeOpt.id, modeSwitch, onChangeOption, providerId, switching],
   );
 
   if (choices.length === 0) {

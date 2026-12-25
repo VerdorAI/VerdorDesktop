@@ -652,7 +652,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
     });
   });
 
-  it('routes permission mode notices to lightweight Toast via session store without polluting timeline', () => {
+  it('keeps permission mode and effort switch notices completely silent without polluting timeline or pushing Toast', () => {
     const baseState: SessionViewState = {
       ...createEmptySessionViewState(),
       session: makeSessionSummary({
@@ -691,15 +691,24 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           params: {},
         },
       }),
+      makeFrame({
+        sessionId: 'sess-1',
+        seq: '12',
+        turnId: 'turn-1',
+        event: 'systemNotice',
+        systemNotice: {
+          level: 'info',
+          code: 'effort_switch_pending',
+          message: '已预约切换思考深度',
+          params: {},
+        },
+      }),
     ]);
 
     const nextView = useSessionStore.getState().view;
-    expect(nextView.latestSeq).toBe('11');
+    expect(nextView.latestSeq).toBe('12');
     expect(nextView.items).toHaveLength(0);
-    const toasts = useUiStore.getState().toasts;
-    expect(toasts).toHaveLength(1);
-    expect(toasts[0]?.message).toContain('已预约切换为全自动模式');
-    expect(toasts[0]?.level).toBe('info');
+    expect(useUiStore.getState().toasts).toHaveLength(0);
   });
 
   it('restores active-turn tools from recentEvents when messages already contain historical turns and current user prompt (BUG 0011)', () => {

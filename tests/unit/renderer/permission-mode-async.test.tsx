@@ -347,7 +347,7 @@ describe('PermissionModePopover async switching and 完全权限 label normaliza
     expect(triggerAfterDone!.props['data-switching']).toBe('false');
   });
 
-  it('rolls back optimistic state and pushes toast on async switch error, while ignoring stale superseded errors', async () => {
+  it('rolls back optimistic state silently without pushing Toast on async switch error, while ignoring stale superseded errors', async () => {
     const firstReq = createDeferred<void>();
     const secondReq = createDeferred<void>();
     let callIdx = 0;
@@ -389,19 +389,19 @@ describe('PermissionModePopover async switching and 完全权限 label normaliza
     onSelect('plan');
     await Promise.resolve();
 
-    // 第一次迟到失败应被代数守卫忽略，不弹错误 toast
+    // 第一次迟到失败应被代数守卫忽略，绝不弹 Toast
     firstReq.reject(new Error('stale yolo failure'));
     await firstReq.promise.catch(() => {});
     await Promise.resolve();
     await Promise.resolve();
     expect(useUiStore.getState().toasts).toHaveLength(0);
 
-    // 第二次失败才回滚并弹 toast
+    // 第二次失败静默回滚乐观态，同样全程零 Toast
     secondReq.reject(new Error('切换权限超时'));
     await secondReq.promise.catch(() => {});
     await Promise.resolve();
     await Promise.resolve();
-    expect(useUiStore.getState().toasts.some((t) => t.message.includes('切换权限超时'))).toBe(true);
+    expect(useUiStore.getState().toasts).toHaveLength(0);
 
     const segGroup = mounted.getTree() as AnyEl;
     const segData = segGroup.props.dataAttributes as Record<string, string | undefined>;

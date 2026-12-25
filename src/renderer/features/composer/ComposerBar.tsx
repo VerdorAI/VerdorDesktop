@@ -20,6 +20,7 @@ import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useLabelDropZone } from '@/components/label-drag';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform';
 import { DEFAULT_BROWSER_SESSION_ID, useBrowserStore } from '@/stores/browser.store';
@@ -74,6 +75,10 @@ import {
 } from './ContinuationConfirmDock';
 import type { ContinuationTargetSelection } from './ModelConfigPopover';
 import {
+  ModelSwitchRimContent,
+  type ModelSwitchRimState,
+} from './ModelSwitchRimContent';
+import {
   markupToPlainPrompt,
   queryPluginMentionItems,
   resolveInlineChipPresentation,
@@ -101,6 +106,7 @@ import {
   collectModelMetadataQueries,
   enrichConfigOptionsWithResolvedMetadata,
   extractDraftCreateOptions,
+  formatEffortTriggerLabel,
   loadCachedProviderConfigOptions,
   buildBambooConfigOptionsFromSummary,
   isModelEffortKnown,
@@ -381,11 +387,12 @@ const DraftComposer = React.memo(function DraftComposer({
   const viewAvailableCommands = useSessionStore(
     (s) => s.view?.availableCommands ?? EMPTY_PROTO_AVAILABLE_COMMANDS,
   );
-  const isHarnessModeReopening = useSessionStore(
-    (s) =>
-      s.view?.runtimeState?.harnessState === 'HARNESS_RUNTIME_STATE_REOPENING' ||
-      Boolean(s.view?.runtimeState?.modeSwitchPending),
+  const runtimeHarnessState = useSessionStore((s) => s.view?.runtimeState?.harnessState);
+  const isRuntimeReopening = runtimeHarnessState === 'HARNESS_RUNTIME_STATE_REOPENING';
+  const isRuntimeSwitchPending = useSessionStore(
+    (s) => Boolean(s.view?.runtimeState?.modeSwitchPending),
   );
+  const isHarnessModeReopening = isRuntimeReopening || isRuntimeSwitchPending;
   const turnStatus = useSessionStore((s) => s.view.turnStatus);
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
   // BUG 0110：按当前会话 ID 读取在途命令态，其他会话发送不阻塞当前输入框。
@@ -612,11 +619,72 @@ const DraftComposer = React.memo(function DraftComposer({
       mountedRef.current = false;
     };
   }, []);
-  const [optimisticChatConfig, setOptimisticChatConfig] = React.useState<{
+  const [optimisticChatPatches, setOptimisticChatPatches] = React.useState<{
     readonly sessionId: string;
-    readonly options: readonly SessionConfigOption[];
+    readonly patches: Readonly<
+      Record<
+        string,
+        {
+          readonly optionId: string;
+          readonly category: SessionConfigOption['category'];
+          readonly value: string | boolean;
+        }
+      >
+    >;
   } | null>(null);
-  const configPatchGenRef = React.useRef(0);
+  const [reopenCategoriesBySession, setReopenCategoriesBySession] = React.useState<{
+    readonly sessionId: string;
+    readonly mode: boolean;
+    readonly model: boolean;
+    readonly thoughtLevel: boolean;
+  } | null>(null);
+  const [modelSwitchRim, setModelSwitchRim] = React.useState<ModelSwitchRimState | null>(null);
+  const modelSwitchRimTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const modelSwitchSafetyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const modelSwitchObservedReopenRef = React.useRef(false);
+  const activeModelRimTargetRef = React.useRef<{
+    readonly sessionId: string;
+    readonly kind: 'model' | 'effort';
+    readonly optionId: string;
+    readonly category: SessionConfigOption['category'];
+    readonly targetValue: string;
+  } | null>(null);
+  const latestRuntimeReopenRef = React.useRef(isHarnessModeReopening);
+  latestRuntimeReopenRef.current = isHarnessModeReopening;
+  const latestRuntimeHarnessStateRef = React.useRef(runtimeHarnessState);
+  latestRuntimeHarnessStateRef.current = runtimeHarnessState;
+  const prevRuntimeReopenRef = React.useRef(isHarnessModeReopening);
+  const reopenCompletedEpochRef = React.useRef(0);
+  const configPatchGenByCategoryRef = React.useRef<Record<string, number>>({});
+  const inflightOptionKeysRef = React.useRef<Set<string>>(new Set());
+  const bambooModelSwitchGenRef = React.useRef(0);
+
+  const clearModelSwitchRimTimer = React.useCallback(() => {
+    if (modelSwitchRimTimerRef.current !== null) {
+      clearTimeout(modelSwitchRimTimerRef.current);
+      modelSwitchRimTimerRef.current = null;
+    }
+    if (modelSwitchSafetyTimerRef.current !== null) {
+      clearTimeout(modelSwitchSafetyTimerRef.current);
+      modelSwitchSafetyTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleModelSwitchRimAutoHide = React.useCallback(
+    (sessionId: string) => {
+      clearModelSwitchRimTimer();
+      modelSwitchRimTimerRef.current = setTimeout(() => {
+        modelSwitchRimTimerRef.current = null;
+        if (!mountedRef.current) return;
+        setModelSwitchRim((prev) =>
+          prev && prev.sessionId === sessionId && prev.phase === 'applied' ? null : prev,
+        );
+      }, 2600);
+    },
+    [clearModelSwitchRimTimer],
+  );
+
+  React.useEffect(() => () => clearModelSwitchRimTimer(), [clearModelSwitchRimTimer]);
   // H04：记录用户在当前活跃会话中显式切换过的模型覆盖；切换会话时清空，绝不用节点默认覆盖已有会话。
   const [modelSwitch, setModelSwitch] = React.useState<{
     sessionId: string;
@@ -1051,6 +1119,60 @@ const DraftComposer = React.memo(function DraftComposer({
     () => protoConfigOptionsToSessionConfigOptions(rawSessionConfigOptions),
     [rawSessionConfigOptions],
   );
+  const latestSessionConfigOptionsRef = React.useRef(sessionConfigOptions);
+  latestSessionConfigOptionsRef.current = sessionConfigOptions;
+
+  const doesAuthoritativeConfigMatch = React.useCallback(
+    (
+      opts: readonly SessionConfigOption[],
+      optionId: string,
+      category: SessionConfigOption['category'],
+      targetValue: string,
+    ): boolean => {
+      if (opts.length === 0) return true;
+      const matched =
+        opts.find((o) => o.id === optionId) ?? opts.find((o) => o.category === category);
+      if (!matched) return true;
+      return (matched.currentValue ?? '').trim().toLowerCase() === targetValue.trim().toLowerCase();
+    },
+    [],
+  );
+
+  const applyOptimisticPatches = React.useCallback(
+    (
+      base: readonly SessionConfigOption[],
+      patchesMap: Readonly<
+        Record<
+          string,
+          {
+            readonly optionId: string;
+            readonly category: SessionConfigOption['category'];
+            readonly value: string | boolean;
+          }
+        >
+      >,
+    ): readonly SessionConfigOption[] => {
+      const entries = Object.values(patchesMap);
+      if (entries.length === 0) return base;
+      // 模型补丁先于思考深度补丁应用，防止 syncEffortOptionForActiveModel 覆盖并发点选的新思考深度。
+      const ordered = [...entries].sort((a, b) =>
+        a.category === 'model' && b.category !== 'model'
+          ? -1
+          : b.category === 'model' && a.category !== 'model'
+            ? 1
+            : 0,
+      );
+      let current = base;
+      for (const entry of ordered) {
+        current = applyPartialConfigOptionChange(current, entry.optionId, entry.value);
+        if (entry.category === 'model') {
+          current = syncEffortOptionForActiveModel(current, activeEffortCacheScope);
+        }
+      }
+      return current;
+    },
+    [activeEffortCacheScope],
+  );
 
   const piNeedsCatalog =
     resolvedMode === 'chat' &&
@@ -1067,23 +1189,140 @@ const DraftComposer = React.memo(function DraftComposer({
     triggerProviderWarmup(baseActiveProvider);
   }, [baseActiveProvider, connectionStatus, piNeedsCatalog, resolvedMode, triggerProviderWarmup]);
 
-  // 会话切换时清除旧会话的显式模型覆盖标记，防止跨会话串台（H04）。
+  // 会话切换时清除旧会话的显式模型覆盖、乐观补丁与切换 Rim 标记，防止跨会话串台（H04 / incidents/0008）。
   React.useEffect(() => {
     setIsImeComposing(false);
     setExplicitModelBySession((prev) =>
       prev && prev.sessionId === (effectiveSessionId ?? '') ? prev : null,
     );
-  }, [effectiveSessionId]);
+    setOptimisticChatPatches((prev) =>
+      prev && prev.sessionId === (effectiveSessionId ?? '') ? prev : null,
+    );
+    setReopenCategoriesBySession((prev) =>
+      prev && prev.sessionId === (effectiveSessionId ?? '') ? prev : null,
+    );
+    clearModelSwitchRimTimer();
+    modelSwitchObservedReopenRef.current = false;
+    activeModelRimTargetRef.current =
+      activeModelRimTargetRef.current?.sessionId === (effectiveSessionId ?? '')
+        ? activeModelRimTargetRef.current
+        : null;
+    setModelSwitchRim((prev) =>
+      prev && prev.sessionId === (effectiveSessionId ?? '') ? prev : null,
+    );
+  }, [clearModelSwitchRimTimer, effectiveSessionId]);
 
-  // Bamboo 只暂存确认结果到下一次服务端绑定更新，不把热切变成永久单轮覆盖。
+  // 后台异步重建/安全边界切换状态同步至切换模型 Rim，并在收敛后校验权威结果决定翻为成功或失败。
   React.useEffect(() => {
-    if (isBamboo) setExplicitModelBySession(null);
-  }, [isBamboo, sessionSummary?.modelId, sessionSummary?.modelProvider]);
+    const wasReopening = prevRuntimeReopenRef.current;
+    prevRuntimeReopenRef.current = isHarnessModeReopening;
+    const hasModelOrEffortReopen = Boolean(
+      effectiveSessionId &&
+        reopenCategoriesBySession?.sessionId === effectiveSessionId &&
+        (reopenCategoriesBySession.model || reopenCategoriesBySession.thoughtLevel),
+    );
+    if (!isHarnessModeReopening) {
+      if (wasReopening) {
+        reopenCompletedEpochRef.current += 1;
+      }
+      setReopenCategoriesBySession(null);
+      if (modelSwitchObservedReopenRef.current && effectiveSessionId) {
+        modelSwitchObservedReopenRef.current = false;
+        const target = activeModelRimTargetRef.current;
+        const failedDormant = runtimeHarnessState === 'HARNESS_RUNTIME_STATE_DORMANT';
+        const rolledBack =
+          Boolean(target && target.sessionId === effectiveSessionId) &&
+          sessionConfigOptions.length > 0 &&
+          !doesAuthoritativeConfigMatch(
+            sessionConfigOptions,
+            target!.optionId,
+            target!.category,
+            target!.targetValue,
+          );
+        const switchFailed = failedDormant || rolledBack;
+        setModelSwitchRim((prev) => {
+          if (
+            !prev ||
+            prev.sessionId !== effectiveSessionId ||
+            (prev.phase !== 'switching' && prev.phase !== 'pending')
+          ) {
+            return prev;
+          }
+          clearModelSwitchRimTimer();
+          if (switchFailed) {
+            return {
+              ...prev,
+              phase: 'error',
+              appliesNext: false,
+              errorMessage:
+                prev.kind === 'model'
+                  ? t('modelSwitchRim.failedModel')
+                  : t('modelSwitchRim.failedEffort'),
+            };
+          }
+          scheduleModelSwitchRimAutoHide(effectiveSessionId);
+          return { ...prev, phase: 'applied', appliesNext: false };
+        });
+      }
+      return;
+    }
 
-  // 会话水合态下仅在缺省时为非目录型智能体缓存可选列表，绝不覆盖欢迎态的 configOverridesByProvider
-  // 也不把历史旧会话的选中模型污染到新对话偏好中（BUG 0102）。
+    if (hasModelOrEffortReopen && effectiveSessionId) {
+      modelSwitchObservedReopenRef.current = true;
+      if (modelSwitchSafetyTimerRef.current !== null) {
+        clearTimeout(modelSwitchSafetyTimerRef.current);
+        modelSwitchSafetyTimerRef.current = null;
+      }
+      const nextPhase = isRuntimeSwitchPending ? 'pending' : 'switching';
+      setModelSwitchRim((prev) =>
+        prev &&
+        prev.sessionId === effectiveSessionId &&
+        (prev.phase === 'switching' || prev.phase === 'pending') &&
+        prev.phase !== nextPhase
+          ? { ...prev, phase: nextPhase }
+          : prev,
+      );
+    }
+  }, [
+    clearModelSwitchRimTimer,
+    doesAuthoritativeConfigMatch,
+    effectiveSessionId,
+    isHarnessModeReopening,
+    isRuntimeSwitchPending,
+    reopenCategoriesBySession,
+    runtimeHarnessState,
+    scheduleModelSwitchRimAutoHide,
+    sessionConfigOptions,
+    t,
+  ]);
+
+  // 服务端会话摘要模型绑定更新后（含切换生效或失败回滚），清除暂存的显式模型覆盖以严格对齐服务端权威态。
   React.useEffect(() => {
-    setOptimisticChatConfig(null);
+    setExplicitModelBySession(null);
+  }, [sessionSummary?.modelId, sessionSummary?.modelProvider]);
+
+  // 会话水合态下按选项维度清理已收敛或非在途的乐观补丁，防止并发切换（如 model -> effort）互相误抹。
+  React.useEffect(() => {
+    setOptimisticChatPatches((prev) => {
+      if (!prev || prev.sessionId !== (effectiveSessionId ?? '')) return null;
+      const remaining: Record<
+        string,
+        {
+          readonly optionId: string;
+          readonly category: SessionConfigOption['category'];
+          readonly value: string | boolean;
+        }
+      > = {};
+      let kept = 0;
+      for (const [key, entry] of Object.entries(prev.patches)) {
+        const inflightKey = `${prev.sessionId}::${entry.optionId}`;
+        if (inflightOptionKeysRef.current.has(inflightKey)) {
+          remaining[key] = entry;
+          kept += 1;
+        }
+      }
+      return kept > 0 ? { sessionId: prev.sessionId, patches: remaining } : null;
+    });
     if (resolvedMode === 'chat' && !piNeedsCatalog && sessionConfigOptions.length > 0) {
       recordModelEffortCacheFromOptions(sessionConfigOptions, activeEffortCacheScope);
       saveCachedProviderConfigOptions(activeProvider.providerId, sessionConfigOptions);
@@ -1092,6 +1331,7 @@ const DraftComposer = React.memo(function DraftComposer({
     activeEffortCacheScope,
     activeProvider.providerId,
     effectiveSessionId,
+    hydratedConfigOptions,
     piNeedsCatalog,
     resolvedMode,
     sessionConfigOptions,
@@ -1099,13 +1339,21 @@ const DraftComposer = React.memo(function DraftComposer({
 
   // 当前 Provider 生效配置选项（H04：对话态严格优先已有会话绑定的 session.modelId，绝不用节点默认或草稿缓存覆盖）。
   const baseActiveConfigOptions = React.useMemo<readonly SessionConfigOption[]>(() => {
+    const activePatches =
+      optimisticChatPatches && optimisticChatPatches.sessionId === effectiveSessionId
+        ? optimisticChatPatches.patches
+        : null;
     if (hydratedConfigOptions && hydratedConfigOptions.length > 0) {
-      return resolvedMode === 'welcome'
-        ? syncEffortOptionForActiveModel(
-            restoreDraftModel(activeProvider.providerId, hydratedConfigOptions, currentConfigNodeKey),
-            activeEffortCacheScope,
-          )
-        : hydratedConfigOptions;
+      const baseHydrated =
+        resolvedMode === 'welcome'
+          ? syncEffortOptionForActiveModel(
+              restoreDraftModel(activeProvider.providerId, hydratedConfigOptions, currentConfigNodeKey),
+              activeEffortCacheScope,
+            )
+          : hydratedConfigOptions;
+      return resolvedMode === 'chat' && activePatches
+        ? applyOptimisticPatches(baseHydrated, activePatches)
+        : baseHydrated;
     }
     if (resolvedMode === 'chat') {
       const boundProvider =
@@ -1122,21 +1370,13 @@ const DraftComposer = React.memo(function DraftComposer({
           : sessionSummary?.modelId;
 
       if (isBamboo) {
-        return mergeBambooChatConfigOptions(
-          optimisticChatConfig?.sessionId === effectiveSessionId
-            ? optimisticChatConfig.options
-            : sessionConfigOptions,
+        const merged = mergeBambooChatConfigOptions(
+          sessionConfigOptions,
           activeProvider.configOptions,
           boundProvider,
           boundModel,
         );
-      }
-      if (
-        optimisticChatConfig &&
-        optimisticChatConfig.sessionId === effectiveSessionId &&
-        optimisticChatConfig.options.length > 0
-      ) {
-        return optimisticChatConfig.options;
+        return activePatches ? applyOptimisticPatches(merged, activePatches) : merged;
       }
       if (sessionConfigOptions.length > 0) {
         const options = piNeedsCatalog
@@ -1145,20 +1385,22 @@ const DraftComposer = React.memo(function DraftComposer({
         const hasModelCurrent = options.some(
           (o) => o.category === 'model' && Boolean(o.currentValue),
         );
-        return !hasModelCurrent && sessionSummary?.modelId
-          ? bindSessionModelToConfigOptions(
-              options,
-              sessionSummary.modelProvider,
-              sessionSummary.modelId,
-            )
-          : options;
+        const boundOpts =
+          !hasModelCurrent && sessionSummary?.modelId
+            ? bindSessionModelToConfigOptions(
+                options,
+                sessionSummary.modelProvider,
+                sessionSummary.modelId,
+              )
+            : options;
+        return activePatches ? applyOptimisticPatches(boundOpts, activePatches) : boundOpts;
       }
       // 对话态 Bamboo 等目录型引擎：初始化为 sessionSummary 绑定的模型，而非欢迎页草稿缓存或节点默认模型。
       const baseCatalogOptions = activeProvider.configOptions;
-      if (boundModel) {
-        return bindSessionModelToConfigOptions(baseCatalogOptions, boundProvider, boundModel);
-      }
-      return baseCatalogOptions;
+      const boundCatalog = boundModel
+        ? bindSessionModelToConfigOptions(baseCatalogOptions, boundProvider, boundModel)
+        : baseCatalogOptions;
+      return activePatches ? applyOptimisticPatches(boundCatalog, activePatches) : boundCatalog;
     }
     // 核心模型目录型智能体（Bamboo）始终返回由最新 configSummary 合并用户偏好值后的权威列表，
     // 严禁用 localStorage 历史整包快照遮蔽设置页新增的模型。
@@ -1173,13 +1415,14 @@ const DraftComposer = React.memo(function DraftComposer({
   }, [
     activeEffortCacheScope,
     activeProvider,
+    applyOptimisticPatches,
     configOverridesByProvider,
     currentConfigNodeKey,
     effectiveSessionId,
     explicitModelBySession,
     hydratedConfigOptions,
     isBamboo,
-    optimisticChatConfig,
+    optimisticChatPatches,
     piNeedsCatalog,
     resolvedMode,
     sessionConfigOptions,
@@ -1327,19 +1570,96 @@ const DraftComposer = React.memo(function DraftComposer({
 
   const handleChangeConfigOption = React.useCallback(
     async (patch: PartialSessionConfigPatch) => {
+      const resolveRimTargetMeta = (
+        baseOptions: readonly SessionConfigOption[],
+      ): {
+        readonly targetLabel: string;
+        readonly modelId?: string;
+        readonly modelProvider?: string;
+      } => {
+        const modelOpt = baseOptions.find((o) => o.category === 'model');
+        const currentModelVal = modelOpt?.currentValue || sessionSummary?.modelId || '';
+        const currentModelParts = splitCompositeModelValue(currentModelVal);
+        if (patch.category === 'model' && typeof patch.value === 'string') {
+          const matchedChoice = modelOpt?.choices?.find((c) => c.value === patch.value);
+          const parts = splitCompositeModelValue(patch.value);
+          return {
+            targetLabel: matchedChoice?.label || parts.modelId || patch.value,
+            modelId: parts.modelId || patch.value,
+            modelProvider: matchedChoice?.providerId || patch.modelProvider || parts.modelProvider,
+          };
+        }
+        const effortOpt = baseOptions.find((o) => o.category === 'thought_level');
+        const rawEffort = typeof patch.value === 'string' ? patch.value : '';
+        const matchedEffort = effortOpt?.choices?.find((c) => c.value === rawEffort);
+        const effortLabel =
+          formatEffortTriggerLabel(rawEffort, matchedEffort?.label) ||
+          matchedEffort?.label ||
+          rawEffort;
+        return {
+          targetLabel: effortLabel,
+          ...(currentModelParts.modelId || currentModelVal
+            ? { modelId: currentModelParts.modelId || currentModelVal }
+            : {}),
+          ...(currentModelParts.modelProvider || sessionSummary?.modelProvider
+            ? { modelProvider: currentModelParts.modelProvider || sessionSummary?.modelProvider }
+            : {}),
+        };
+      };
+
+      const markReopenCategory = (
+        targetSessionId: string,
+        category: 'mode' | 'model' | 'thought_level',
+        active: boolean,
+      ) => {
+        setReopenCategoriesBySession((prev) => {
+          const base =
+            prev && prev.sessionId === targetSessionId
+              ? prev
+              : { sessionId: targetSessionId, mode: false, model: false, thoughtLevel: false };
+          const next = {
+            sessionId: targetSessionId,
+            mode: category === 'mode' ? active : base.mode,
+            model: category === 'model' ? active : base.model,
+            thoughtLevel: category === 'thought_level' ? active : base.thoughtLevel,
+          };
+          return next.mode || next.model || next.thoughtLevel ? next : null;
+        });
+      };
+
       if (
         resolvedMode === 'chat' && effectiveSessionId && isBamboo &&
         patch.category === 'model' && typeof patch.value === 'string'
       ) {
-        if (modelSwitch?.sessionId === effectiveSessionId) throw new Error(t('submit.modelSwitching'));
         const { modelProvider, modelId } = splitCompositeModelValue(patch.value);
         if (!modelProvider || !modelId) throw new Error(t('submit.modelUnavailable'));
+        const targetSessionId = effectiveSessionId;
+        const switchGen = ++bambooModelSwitchGenRef.current;
+        const rimMeta = resolveRimTargetMeta(activeConfigOptions);
+        clearModelSwitchRimTimer();
+        modelSwitchObservedReopenRef.current = false;
+        activeModelRimTargetRef.current = {
+          sessionId: targetSessionId,
+          kind: 'model',
+          optionId: patch.optionId,
+          category: 'model',
+          targetValue: `${modelProvider}::${modelId}`,
+        };
+        markReopenCategory(targetSessionId, 'model', true);
+        setModelSwitchRim({
+          sessionId: targetSessionId,
+          kind: 'model',
+          phase: 'switching',
+          targetLabel: rimMeta.targetLabel,
+          modelId,
+          modelProvider,
+        });
         const confirmation = (async () => {
           if (onConfigOptionChange) {
             await onConfigOptionChange(patch);
           } else {
             const ack = await sendCommand({
-              sessionId: effectiveSessionId,
+              sessionId: targetSessionId,
               setConfigOption: {
                 optionId: patch.optionId, value: `${modelProvider}::${modelId}`,
                 isBool: false, boolValue: false,
@@ -1351,45 +1671,60 @@ const DraftComposer = React.memo(function DraftComposer({
           }
           return { modelProvider, modelId };
         })();
-        setModelSwitch({ sessionId: effectiveSessionId, confirmation });
+        setModelSwitch({ sessionId: targetSessionId, confirmation });
         try {
           const pair = await confirmation;
-          if (activeSessionIdRef.current !== effectiveSessionId) return;
-          setExplicitModelBySession({ sessionId: effectiveSessionId, ...pair });
+          if (
+            activeSessionIdRef.current !== targetSessionId ||
+            bambooModelSwitchGenRef.current !== switchGen
+          ) {
+            return;
+          }
+          setExplicitModelBySession({ sessionId: targetSessionId, ...pair });
           rememberModelSelection(patch, currentConfigNodeKey);
+          markReopenCategory(targetSessionId, 'model', false);
+          setModelSwitchRim({
+            sessionId: targetSessionId,
+            kind: 'model',
+            phase: 'applied',
+            targetLabel: rimMeta.targetLabel,
+            modelId,
+            modelProvider,
+            appliesNext: isTurnRunning,
+          });
+          scheduleModelSwitchRimAutoHide(targetSessionId);
+        } catch (err) {
+          if (
+            mountedRef.current &&
+            activeSessionIdRef.current === targetSessionId &&
+            bambooModelSwitchGenRef.current === switchGen
+          ) {
+            markReopenCategory(targetSessionId, 'model', false);
+            setModelSwitchRim({
+              sessionId: targetSessionId,
+              kind: 'model',
+              phase: 'error',
+              targetLabel: rimMeta.targetLabel,
+              modelId,
+              modelProvider,
+              errorMessage: presentError(err, t('modelSwitchRim.failedModel')).message,
+            });
+          }
+          throw err;
         } finally {
           setModelSwitch((prev) => prev?.confirmation === confirmation ? null : prev);
         }
         return;
       }
-      // H04：用户在对话态显式切换模型时，记录当前会话的显式模型覆盖。
-      if (
-        resolvedMode === 'chat' &&
-        effectiveSessionId &&
-        patch.category === 'model' &&
-        typeof patch.value === 'string'
-      ) {
-        const split = splitCompositeModelValue(patch.value);
-        const explicitProvider = patch.modelProvider ?? split.modelProvider;
-        const explicitModelId = stripDuplicateModelProviderPrefix(
-          split.modelId,
-          explicitProvider,
-        );
-        setExplicitModelBySession({
-          sessionId: effectiveSessionId,
-          modelProvider: explicitProvider,
-          modelId: explicitModelId,
-        });
-      }
 
       // 遵循 incidents/0008：仅局部更新用户点选的那 1 项配置键。
-      // 对话态切换执行权限（含 YOLO）以及 Bamboo 的模型/思考深度热切，即使后端初始未水合 configOptions，
-      // 也必须下发 setConfigOption 由 Daemon 持久化并即时生效。
+      // 对话态切换执行权限（含 YOLO）、模型与思考深度（Effort），即使后端初始未水合 configOptions，
+      // 也必须下发 setConfigOption 由 Daemon 持久化并走统一切换机制。
       const canHotSwitchInChat =
         sessionConfigOptions.length > 0 ||
         patch.category === 'mode' ||
-        ((activeProvider.usesCoreModelCatalog || activeProvider.harnessKind === 'HARNESS_KIND_PI') &&
-          (patch.category === 'model' || patch.category === 'thought_level'));
+        patch.category === 'model' ||
+        patch.category === 'thought_level';
       if (
         resolvedMode === 'chat' &&
         canHotSwitchInChat &&
@@ -1397,34 +1732,65 @@ const DraftComposer = React.memo(function DraftComposer({
         !onConfigOptionChange
       ) {
         const targetSessionId = effectiveSessionId;
-        const patchGen = ++configPatchGenRef.current;
+        const categoryKey = patch.category || patch.optionId;
+        const patchGen = (configPatchGenByCategoryRef.current[categoryKey] ?? 0) + 1;
+        configPatchGenByCategoryRef.current[categoryKey] = patchGen;
+        const inflightKey = `${targetSessionId}::${patch.optionId}`;
+        inflightOptionKeysRef.current.add(inflightKey);
+        const reopenEpochAtStart = reopenCompletedEpochRef.current;
+        const isModelOrEffortPatch =
+          patch.category === 'model' || patch.category === 'thought_level';
+        const rimKind = patch.category === 'model' ? 'model' : 'effort';
+        if (
+          patch.category === 'mode' ||
+          patch.category === 'model' ||
+          patch.category === 'thought_level'
+        ) {
+          markReopenCategory(targetSessionId, patch.category, true);
+        }
         const fallbackBase =
           activeProvider.usesCoreModelCatalog || activeProvider.harnessKind === 'HARNESS_KIND_PI'
             ? baseActiveConfigOptions
             : sessionConfigOptions.length > 0
               ? sessionConfigOptions
               : activeConfigOptions;
-        const applyChatPatch = (base: readonly SessionConfigOption[]) => {
-          const patched = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
-          return patch.category === 'model'
-            ? syncEffortOptionForActiveModel(patched, activeEffortCacheScope)
-            : patched;
-        };
-        let nextOptions = applyChatPatch(fallbackBase);
-        setOptimisticChatConfig((prev) => {
-          const base = prev?.sessionId === targetSessionId ? prev.options : fallbackBase;
-          nextOptions = applyChatPatch(base);
-          return { sessionId: targetSessionId, options: nextOptions };
+        const rimMeta = isModelOrEffortPatch ? resolveRimTargetMeta(fallbackBase) : null;
+        if (isModelOrEffortPatch && rimMeta) {
+          clearModelSwitchRimTimer();
+          modelSwitchObservedReopenRef.current = false;
+          activeModelRimTargetRef.current = {
+            sessionId: targetSessionId,
+            kind: rimKind,
+            optionId: patch.optionId,
+            category: patch.category,
+            targetValue: String(patch.value),
+          };
+          setModelSwitchRim({
+            sessionId: targetSessionId,
+            kind: rimKind,
+            phase: 'switching',
+            targetLabel: rimMeta.targetLabel,
+            modelId: rimMeta.modelId,
+            modelProvider: rimMeta.modelProvider,
+          });
+        }
+        setOptimisticChatPatches((prev) => {
+          const prevPatches = prev?.sessionId === targetSessionId ? prev.patches : {};
+          return {
+            sessionId: targetSessionId,
+            patches: {
+              ...prevPatches,
+              [patch.optionId]: {
+                optionId: patch.optionId,
+                category: patch.category,
+                value: patch.value,
+              },
+            },
+          };
         });
+        const nextOptions = applyPartialConfigOptionChange(fallbackBase, patch.optionId, patch.value);
         const currentModelBeforePatch =
           fallbackBase.find((o) => o.category === 'model')?.currentValue ?? '';
-        if (
-          patch.category === 'thought_level' &&
-          typeof patch.value === 'string' &&
-          currentModelBeforePatch
-        ) {
-          rememberModelEffortPreference(activeEffortCacheScope, currentModelBeforePatch, patch.value);
-        }
         try {
           const ack = await sendCommand({
             sessionId: targetSessionId,
@@ -1441,8 +1807,185 @@ const DraftComposer = React.memo(function DraftComposer({
           if (
             mountedRef.current &&
             activeSessionIdRef.current === targetSessionId &&
-            configPatchGenRef.current === patchGen
+            configPatchGenByCategoryRef.current[categoryKey] === patchGen
           ) {
+            if (patch.category === 'model' && typeof patch.value === 'string') {
+              const split = splitCompositeModelValue(patch.value);
+              const explicitProvider = patch.modelProvider ?? split.modelProvider;
+              const explicitModelId = stripDuplicateModelProviderPrefix(
+                split.modelId,
+                explicitProvider,
+              );
+              setExplicitModelBySession({
+                sessionId: targetSessionId,
+                modelProvider: explicitProvider,
+                modelId: explicitModelId,
+              });
+            }
+            if (
+              patch.category === 'thought_level' &&
+              typeof patch.value === 'string' &&
+              currentModelBeforePatch
+            ) {
+              rememberModelEffortPreference(
+                activeEffortCacheScope,
+                currentModelBeforePatch,
+                patch.value,
+              );
+            }
+            const ackMsg = (ack?.message || '').trim().toLowerCase();
+            const isBoundaryPending = ackMsg.includes('scheduled at tool boundary');
+            const isAsyncReopenScheduled =
+              isBoundaryPending ||
+              ackMsg.includes('switch scheduled') ||
+              ackMsg.includes('switch rescheduled') ||
+              ackMsg.includes('turn resumed');
+            if (
+              !isAsyncReopenScheduled &&
+              (patch.category === 'mode' ||
+                patch.category === 'model' ||
+                patch.category === 'thought_level')
+            ) {
+              markReopenCategory(targetSessionId, patch.category, false);
+            }
+            if (isModelOrEffortPatch && rimMeta) {
+              const alreadyReopenedBeforeAck =
+                isAsyncReopenScheduled &&
+                !latestRuntimeReopenRef.current &&
+                reopenCompletedEpochRef.current > reopenEpochAtStart;
+              const targetFailedBeforeAck =
+                alreadyReopenedBeforeAck &&
+                (latestRuntimeHarnessStateRef.current === 'HARNESS_RUNTIME_STATE_DORMANT' ||
+                  (latestSessionConfigOptionsRef.current.length > 0 &&
+                    !doesAuthoritativeConfigMatch(
+                      latestSessionConfigOptionsRef.current,
+                      patch.optionId,
+                      patch.category,
+                      String(patch.value),
+                    )));
+              if (alreadyReopenedBeforeAck) {
+                markReopenCategory(
+                  targetSessionId,
+                  patch.category as 'model' | 'thought_level',
+                  false,
+                );
+                if (targetFailedBeforeAck) {
+                  setModelSwitchRim({
+                    sessionId: targetSessionId,
+                    kind: rimKind,
+                    phase: 'error',
+                    targetLabel: rimMeta.targetLabel,
+                    modelId: rimMeta.modelId,
+                    modelProvider: rimMeta.modelProvider,
+                    errorMessage:
+                      rimKind === 'model'
+                        ? t('modelSwitchRim.failedModel')
+                        : t('modelSwitchRim.failedEffort'),
+                  });
+                } else {
+                  setModelSwitchRim({
+                    sessionId: targetSessionId,
+                    kind: rimKind,
+                    phase: 'applied',
+                    targetLabel: rimMeta.targetLabel,
+                    modelId: rimMeta.modelId,
+                    modelProvider: rimMeta.modelProvider,
+                    appliesNext: false,
+                  });
+                  scheduleModelSwitchRimAutoHide(targetSessionId);
+                }
+              } else if (isBoundaryPending) {
+                setModelSwitchRim({
+                  sessionId: targetSessionId,
+                  kind: rimKind,
+                  phase: 'pending',
+                  targetLabel: rimMeta.targetLabel,
+                  modelId: rimMeta.modelId,
+                  modelProvider: rimMeta.modelProvider,
+                });
+              } else if (isAsyncReopenScheduled) {
+                setModelSwitchRim({
+                  sessionId: targetSessionId,
+                  kind: rimKind,
+                  phase: 'switching',
+                  targetLabel: rimMeta.targetLabel,
+                  modelId: rimMeta.modelId,
+                  modelProvider: rimMeta.modelProvider,
+                });
+                // 处理 16ms 帧合并导致 REOPENING->ACTIVE 被折叠未触发渲染跳变，或极端重建失联的兜底收敛。
+                const scheduleSafetyResolve = (delayMs: number) => {
+                  if (modelSwitchSafetyTimerRef.current !== null) {
+                    clearTimeout(modelSwitchSafetyTimerRef.current);
+                  }
+                  modelSwitchSafetyTimerRef.current = setTimeout(() => {
+                    modelSwitchSafetyTimerRef.current = null;
+                    if (
+                      !mountedRef.current ||
+                      activeSessionIdRef.current !== targetSessionId ||
+                      configPatchGenByCategoryRef.current[categoryKey] !== patchGen
+                    ) {
+                      return;
+                    }
+                    if (latestRuntimeReopenRef.current) {
+                      return;
+                    }
+                    const failed =
+                      latestRuntimeHarnessStateRef.current === 'HARNESS_RUNTIME_STATE_DORMANT' ||
+                      (latestSessionConfigOptionsRef.current.length > 0 &&
+                        !doesAuthoritativeConfigMatch(
+                          latestSessionConfigOptionsRef.current,
+                          patch.optionId,
+                          patch.category,
+                          String(patch.value),
+                        ));
+                    markReopenCategory(
+                      targetSessionId,
+                      patch.category as 'model' | 'thought_level',
+                      false,
+                    );
+                    if (failed) {
+                      setModelSwitchRim({
+                        sessionId: targetSessionId,
+                        kind: rimKind,
+                        phase: 'error',
+                        targetLabel: rimMeta.targetLabel,
+                        modelId: rimMeta.modelId,
+                        modelProvider: rimMeta.modelProvider,
+                        errorMessage:
+                          rimKind === 'model'
+                            ? t('modelSwitchRim.failedModel')
+                            : t('modelSwitchRim.failedEffort'),
+                      });
+                    } else {
+                      setModelSwitchRim({
+                        sessionId: targetSessionId,
+                        kind: rimKind,
+                        phase: 'applied',
+                        targetLabel: rimMeta.targetLabel,
+                        modelId: rimMeta.modelId,
+                        modelProvider: rimMeta.modelProvider,
+                        appliesNext: false,
+                      });
+                      scheduleModelSwitchRimAutoHide(targetSessionId);
+                    }
+                  }, delayMs);
+                };
+                if (!latestRuntimeReopenRef.current && !modelSwitchObservedReopenRef.current) {
+                  scheduleSafetyResolve(1200);
+                }
+              } else {
+                setModelSwitchRim({
+                  sessionId: targetSessionId,
+                  kind: rimKind,
+                  phase: 'applied',
+                  targetLabel: rimMeta.targetLabel,
+                  modelId: rimMeta.modelId,
+                  modelProvider: rimMeta.modelProvider,
+                  appliesNext: isTurnRunning,
+                });
+                scheduleModelSwitchRimAutoHide(targetSessionId);
+              }
+            }
             rememberModelSelection(patch, currentConfigNodeKey);
             saveCachedProviderConfigOptions(patch.providerId, nextOptions);
           }
@@ -1450,38 +1993,124 @@ const DraftComposer = React.memo(function DraftComposer({
           if (
             mountedRef.current &&
             activeSessionIdRef.current === targetSessionId &&
-            configPatchGenRef.current === patchGen
+            configPatchGenByCategoryRef.current[categoryKey] === patchGen
           ) {
-            setOptimisticChatConfig((prev) =>
-              prev?.sessionId === targetSessionId ? null : prev,
-            );
+            setOptimisticChatPatches((prev) => {
+              if (!prev || prev.sessionId !== targetSessionId) return prev;
+              const nextPatches = { ...prev.patches };
+              delete nextPatches[patch.optionId];
+              return Object.keys(nextPatches).length > 0
+                ? { sessionId: targetSessionId, patches: nextPatches }
+                : null;
+            });
+            if (
+              patch.category === 'mode' ||
+              patch.category === 'model' ||
+              patch.category === 'thought_level'
+            ) {
+              markReopenCategory(targetSessionId, patch.category, false);
+            }
+            if (isModelOrEffortPatch && rimMeta) {
+              setModelSwitchRim({
+                sessionId: targetSessionId,
+                kind: rimKind,
+                phase: 'error',
+                targetLabel: rimMeta.targetLabel,
+                modelId: rimMeta.modelId,
+                modelProvider: rimMeta.modelProvider,
+                errorMessage: presentError(
+                  err,
+                  rimKind === 'model'
+                    ? t('modelSwitchRim.failedModel')
+                    : t('modelSwitchRim.failedEffort'),
+                ).message,
+              });
+            }
           }
           throw err;
+        } finally {
+          inflightOptionKeysRef.current.delete(inflightKey);
         }
         return;
       }
 
       if (resolvedMode === 'chat' && effectiveSessionId && !onConfigOptionChange) {
-        const base =
-          optimisticChatConfig?.sessionId === effectiveSessionId
-            ? optimisticChatConfig.options
-            : activeConfigOptions;
-        let nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
-        if (patch.category === 'model') {
-          nextOptions = syncEffortOptionForActiveModel(nextOptions, activeEffortCacheScope);
-        } else if (patch.category === 'thought_level' && typeof patch.value === 'string') {
+        const base = activeConfigOptions;
+        if (patch.category === 'thought_level' && typeof patch.value === 'string') {
           const activeModelVal = base.find((o) => o.category === 'model')?.currentValue ?? '';
           if (activeModelVal) {
             rememberModelEffortPreference(activeEffortCacheScope, activeModelVal, patch.value);
           }
         }
-        setOptimisticChatConfig({ sessionId: effectiveSessionId, options: nextOptions });
+        setOptimisticChatPatches((prev) => ({
+          sessionId: effectiveSessionId,
+          patches: {
+            ...(prev?.sessionId === effectiveSessionId ? prev.patches : {}),
+            [patch.optionId]: {
+              optionId: patch.optionId,
+              category: patch.category,
+              value: patch.value,
+            },
+          },
+        }));
         rememberModelSelection(patch, currentConfigNodeKey);
         return;
       }
 
       if (onConfigOptionChange) {
-        await onConfigOptionChange(patch);
+        if (resolvedMode === 'chat' && effectiveSessionId) {
+          const targetSessionId = effectiveSessionId;
+          const inflightKey = `${targetSessionId}::${patch.optionId}`;
+          inflightOptionKeysRef.current.add(inflightKey);
+          setOptimisticChatPatches((prev) => ({
+            sessionId: targetSessionId,
+            patches: {
+              ...(prev?.sessionId === targetSessionId ? prev.patches : {}),
+              [patch.optionId]: {
+                optionId: patch.optionId,
+                category: patch.category,
+                value: patch.value,
+              },
+            },
+          }));
+          try {
+            await onConfigOptionChange(patch);
+            if (
+              mountedRef.current &&
+              activeSessionIdRef.current === targetSessionId &&
+              patch.category === 'model' &&
+              typeof patch.value === 'string'
+            ) {
+              const split = splitCompositeModelValue(patch.value);
+              const explicitProvider = patch.modelProvider ?? split.modelProvider;
+              const explicitModelId = stripDuplicateModelProviderPrefix(
+                split.modelId,
+                explicitProvider,
+              );
+              setExplicitModelBySession({
+                sessionId: targetSessionId,
+                modelProvider: explicitProvider,
+                modelId: explicitModelId,
+              });
+            }
+          } catch (err) {
+            if (mountedRef.current && activeSessionIdRef.current === targetSessionId) {
+              setOptimisticChatPatches((prev) => {
+                if (!prev || prev.sessionId !== targetSessionId) return prev;
+                const nextPatches = { ...prev.patches };
+                delete nextPatches[patch.optionId];
+                return Object.keys(nextPatches).length > 0
+                  ? { sessionId: targetSessionId, patches: nextPatches }
+                  : null;
+              });
+            }
+            throw err;
+          } finally {
+            inflightOptionKeysRef.current.delete(inflightKey);
+          }
+        } else {
+          await onConfigOptionChange(patch);
+        }
       }
       rememberModelSelection(patch, currentConfigNodeKey);
       const activeModelBeforePatch =
@@ -1569,18 +2198,23 @@ const DraftComposer = React.memo(function DraftComposer({
       activeProvider.configOptions,
       activeProvider.harnessKind,
       activeProvider.providerId,
+      clearModelSwitchRimTimer,
       connectionStatus,
       currentConfigNodeKey,
+      doesAuthoritativeConfigMatch,
       isBamboo,
-      modelSwitch,
+      isTurnRunning,
       activeProvider.usesCoreModelCatalog,
       baseActiveConfigOptions,
       effectiveSessionId,
       onConfigOptionChange,
-      optimisticChatConfig,
       resolvedMode,
+      scheduleModelSwitchRimAutoHide,
       sendCommand,
       sessionConfigOptions,
+      sessionSummary?.modelId,
+      sessionSummary?.modelProvider,
+      t,
     ],
   );
 
@@ -2413,8 +3047,44 @@ const DraftComposer = React.memo(function DraftComposer({
     };
   }, [activeBrowserRimTarget, browserSessionKey, effectiveSessionId, pushToast, t]);
 
+  const modelSwitchDockedRimConfig = React.useMemo<ComposerDockedRimConfig | null>(() => {
+    if (
+      resolvedMode !== 'chat' ||
+      !effectiveSessionId ||
+      !modelSwitchRim ||
+      modelSwitchRim.sessionId !== effectiveSessionId
+    ) {
+      return null;
+    }
+    return {
+      key: `model-switch:${effectiveSessionId}`,
+      priority: DOCKED_RIM_PRIORITY.MODEL_SWITCH,
+      presentation: 'floating-glass',
+      floatingAnchor: 'stack-top',
+      compact: true,
+      tone: modelSwitchRim.phase === 'error' ? 'destructive' : 'default',
+      role: 'status',
+      ariaLabel: t('modelSwitchRim.regionAriaLabel'),
+      dataSlot: 'model-switch-rim-dock',
+      dataAttributes: {
+        'data-switch-kind': modelSwitchRim.kind,
+        'data-switch-phase': modelSwitchRim.phase,
+      },
+      content: (
+        <ModelSwitchRimContent
+          state={modelSwitchRim}
+          onDismiss={() => {
+            clearModelSwitchRimTimer();
+            setModelSwitchRim(null);
+          }}
+        />
+      ),
+    };
+  }, [clearModelSwitchRimTimer, effectiveSessionId, modelSwitchRim, resolvedMode, t]);
+
   const effectiveDockedRim = React.useMemo<ComposerDockedRimInput>(() => {
     const extras: ComposerDockedRimConfig[] = [];
+    if (modelSwitchDockedRimConfig) extras.push(modelSwitchDockedRimConfig);
     if (browserDockedRimConfig) extras.push(browserDockedRimConfig);
     if (computerDockedRimConfig) extras.push(computerDockedRimConfig);
     if (continuationDockedRimConfig) extras.push(continuationDockedRimConfig);
@@ -2430,6 +3100,7 @@ const DraftComposer = React.memo(function DraftComposer({
     computerDockedRimConfig,
     continuationDockedRimConfig,
     dockedRim,
+    modelSwitchDockedRimConfig,
   ]);
 
   const composerBarRef = React.useRef<HTMLDivElement | null>(null);
@@ -2860,7 +3531,26 @@ const DraftComposer = React.memo(function DraftComposer({
               onForkToWelcome={onForkToWelcome}
               onOpenSettings={onOpenSettings}
               configOptions={activeConfigOptions}
-              permissionSwitching={resolvedMode === 'chat' && isHarnessModeReopening}
+              permissionSwitching={
+                resolvedMode === 'chat' &&
+                isHarnessModeReopening &&
+                (reopenCategoriesBySession?.sessionId === effectiveSessionId
+                  ? reopenCategoriesBySession.mode ||
+                    (!reopenCategoriesBySession.model && !reopenCategoriesBySession.thoughtLevel)
+                  : true)
+              }
+              modelSwitching={
+                resolvedMode === 'chat' &&
+                isHarnessModeReopening &&
+                reopenCategoriesBySession?.sessionId === effectiveSessionId &&
+                (reopenCategoriesBySession.model || reopenCategoriesBySession.thoughtLevel)
+              }
+              effortSwitching={
+                resolvedMode === 'chat' &&
+                isHarnessModeReopening &&
+                reopenCategoriesBySession?.sessionId === effectiveSessionId &&
+                reopenCategoriesBySession.thoughtLevel
+              }
               warmingUp={resolvedMode === 'welcome' && warmingProviderId === activeProvider.providerId}
               fallbackModelLabel={sessionSummary?.modelId || undefined}
               onChangeConfigOption={handleChangeConfigOption}

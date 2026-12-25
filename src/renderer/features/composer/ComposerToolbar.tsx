@@ -99,6 +99,10 @@ export interface ComposerToolbarProps {
   configOptions: readonly SessionConfigOption[];
   /** 后台是否正在异步重启引擎以应用权限切换。 */
   permissionSwitching?: boolean;
+  /** 后台是否正在异步切换/重启引擎以应用模型或思考深度切换。 */
+  modelSwitching?: boolean;
+  /** 后台是否正在异步切换/重启引擎以应用模型思考深度。 */
+  effortSwitching?: boolean;
   /** 当前所选智能体是否正在后台预热模型列表与思考深度。 */
   warmingUp?: boolean;
   /** 可选兜底模型显示名。 */
@@ -171,6 +175,8 @@ export function ComposerToolbar({
   onOpenSettings,
   configOptions,
   permissionSwitching = false,
+  modelSwitching = false,
+  effortSwitching = false,
   warmingUp = false,
   fallbackModelLabel,
   onChangeConfigOption,
@@ -643,6 +649,8 @@ export function ComposerToolbar({
           onForkToWelcome={onForkToWelcome}
           onOpenSettings={onOpenSettings}
           configOptions={configOptions}
+          modelSwitching={modelSwitching}
+          effortSwitching={effortSwitching}
           warmingUp={warmingUp}
           fallbackModelLabel={fallbackModelLabel}
           onChangeOption={onChangeConfigOption}

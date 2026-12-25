@@ -54,6 +54,8 @@ export const DOCKED_RIM_PRIORITY = {
   PLAN: 10,
   /** 本机 / 远端待发暂存队列。 */
   QUEUE: 20,
+  /** 对话中模型与思考深度（Effort）切换轻量单行状态提示条。 */
+  MODEL_SWITCH: 22,
   /** 新对话冷启动首轮待发条。 */
   PENDING_FIRST: 25,
   /** 权限审批与子会话审批汇聚提示。 */

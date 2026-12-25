@@ -87,6 +87,14 @@ export {
 } from './ModelConfigPopover';
 
 export {
+  ModelSwitchRimContent,
+  type ModelSwitchRimContentProps,
+  type ModelSwitchRimKind,
+  type ModelSwitchRimPhase,
+  type ModelSwitchRimState,
+} from './ModelSwitchRimContent';
+
+export {
   ContinuationConfirmDock,
   type ContinuationConfirmDockHandle,
   type ContinuationConfirmDockProps,
@@ -106,6 +114,12 @@ export {
   PermissionModePopover,
   type PermissionModePopoverProps,
 } from './PermissionModePopover';
+
+export {
+  useAsyncOptionSwitch,
+  type UseAsyncOptionSwitchOptions,
+  type UseAsyncOptionSwitchResult,
+} from './useAsyncOptionSwitch';
 
 export {
   formatGhostSuggestionPreview,

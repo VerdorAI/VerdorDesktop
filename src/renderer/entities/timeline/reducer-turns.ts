@@ -55,14 +55,22 @@ import {
 // ==============================
 
 /**
- * 配置同步、权限切换过渡态与底层引擎调试日志类 `systemNotice` code 集合。
- * 该类事件仅用于后端状态同步或前端轻提示（Toast），绝不写入聊天时间线。
+ * 配置同步、权限与思考深度切换过渡态及底层引擎调试日志类 `systemNotice` code 集合。
+ * 该类事件保持后台静默收敛，绝不写入聊天时间线也不弹 Toast。
  */
 const SUPPRESSED_TIMELINE_NOTICE_CODES = new Set<string>([
   'mode_changed',
   'permission_mode_switched',
   'permission_mode_pending',
   'permission_mode_resuming',
+  'model_switched',
+  'model_switch_pending',
+  'model_switch_resuming',
+  'model_switch_failed',
+  'effort_switched',
+  'effort_switch_pending',
+  'effort_switch_resuming',
+  'effort_switch_failed',
   'acp_set_mode_skipped',
   'acp_set_model_skipped',
   'acp_set_effort_skipped',

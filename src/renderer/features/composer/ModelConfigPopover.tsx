@@ -56,6 +56,7 @@ import {
   type SessionConfigChoice,
   type SessionConfigOption,
 } from './providerCatalog';
+import { useAsyncOptionSwitch } from './useAsyncOptionSwitch';
 
 // ==============================
 // 导出双栏模型配置面板属性契约
@@ -128,6 +129,10 @@ export interface ModelConfigPopoverProps {
   onChangeOption?: (patch: PartialSessionConfigPatch) => Promise<void> | void;
   /** 受控初始展开状态（单测与布局验收用）。 */
   defaultOpen?: boolean;
+  /** 后台是否正在异步切换/重启引擎以应用模型或思考深度切换（静默微加载态，零 Toast）。 */
+  modelSwitching?: boolean;
+  /** 后台是否正在异步切换/重启引擎以应用模型思考深度（静默微加载态，零 Toast）。 */
+  effortSwitching?: boolean;
   /** 当前所选智能体是否正在后台预热探测模型列表与思考深度（欢迎态）。 */
   warmingUp?: boolean;
   /** 是否禁用交互。 */
@@ -255,6 +260,8 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   fallbackModelLabel,
   onChangeOption,
   defaultOpen = false,
+  modelSwitching = false,
+  effortSwitching = false,
   warmingUp = false,
   disabled = false,
   className,
@@ -331,6 +338,14 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   const activeSessionKeyRef = React.useRef(sessionKey);
   const requestGenRef = React.useRef(0);
   const mountedRef = React.useRef(true);
+  const modelSwitch = useAsyncOptionSwitch({
+    sessionKey,
+    fallbackErrorMessage: t('modelConfig.updateFailed'),
+  });
+  const effortSwitch = useAsyncOptionSwitch({
+    sessionKey,
+    fallbackErrorMessage: t('modelConfig.updateFailed'),
+  });
 
   if (activeSessionKeyRef.current !== sessionKey) {
     activeSessionKeyRef.current = sessionKey;
@@ -499,10 +514,31 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     setAccountStripOpen(false);
   }, [providerId]);
 
+  const modelPatchedOptions = React.useMemo(() => {
+    if (
+      !modelOpt ||
+      isPreviewingOtherInChat ||
+      !modelSwitch.pendingValue ||
+      modelSwitch.pendingValue === modelOpt.currentValue
+    ) {
+      return configOptions;
+    }
+    return configOptions.map((opt) =>
+      opt.id === modelOpt.id && opt.category === modelOpt.category
+        ? { ...opt, currentValue: modelSwitch.pendingValue! }
+        : opt,
+    );
+  }, [configOptions, isPreviewingOtherInChat, modelOpt, modelSwitch.pendingValue]);
+
   const effortOpt = React.useMemo(
-    () => resolveEffectiveEffortOption(configOptions),
-    [configOptions],
+    () => resolveEffectiveEffortOption(modelPatchedOptions),
+    [modelPatchedOptions],
   );
+  const effectiveModelValue = modelSwitch.pendingValue ?? modelOpt?.currentValue;
+  const effectiveEffortValue = effortSwitch.pendingValue ?? effortOpt?.currentValue;
+  const showEffortSpinner = effortSwitch.switching || effortSwitching;
+  const showModelSwitchSpinner =
+    modelSwitch.switching || effortSwitch.switching || modelSwitching || effortSwitching;
   const speedOpt = React.useMemo(
     () => configOptions.find((o) => o.category === 'speed') ?? null,
     [configOptions],
@@ -522,9 +558,42 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     [configOptions],
   );
 
+  const displayConfigOptions = React.useMemo(() => {
+    const hasPendingModel = Boolean(
+      modelOpt &&
+        !isPreviewingOtherInChat &&
+        modelSwitch.pendingValue &&
+        modelSwitch.pendingValue !== modelOpt.currentValue,
+    );
+    const hasPendingEffort = Boolean(
+      effortOpt &&
+        effortSwitch.pendingValue &&
+        effortSwitch.pendingValue !== effortOpt.currentValue,
+    );
+    if (!hasPendingModel && !hasPendingEffort) {
+      return configOptions;
+    }
+    return configOptions.map((opt) => {
+      if (hasPendingModel && modelOpt && opt.id === modelOpt.id && opt.category === modelOpt.category) {
+        return { ...opt, currentValue: modelSwitch.pendingValue! };
+      }
+      if (hasPendingEffort && effortOpt && opt.id === effortOpt.id && opt.category === effortOpt.category) {
+        return { ...opt, currentValue: effortSwitch.pendingValue! };
+      }
+      return opt;
+    });
+  }, [
+    configOptions,
+    effortOpt,
+    effortSwitch.pendingValue,
+    isPreviewingOtherInChat,
+    modelOpt,
+    modelSwitch.pendingValue,
+  ]);
+
   const triggerSummary = React.useMemo(
-    () => formatModelTriggerSummary(configOptions, fallbackModelLabel),
-    [configOptions, fallbackModelLabel, locale],
+    () => formatModelTriggerSummary(displayConfigOptions, fallbackModelLabel),
+    [displayConfigOptions, fallbackModelLabel, locale],
   );
 
   const modelChoices = React.useMemo(() => modelOpt?.choices ?? [], [modelOpt]);
@@ -551,8 +620,8 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         pinned[pinned.length - 1] = match;
       }
     };
-    if (!isPreviewingOtherInChat && modelOpt?.currentValue) {
-      ensureVisible((c) => c.value === modelOpt.currentValue);
+    if (!isPreviewingOtherInChat && effectiveModelValue) {
+      ensureVisible((c) => c.value === effectiveModelValue);
     }
     if (
       isPreviewingOtherInChat &&
@@ -668,6 +737,8 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
       const gen = ++requestGenRef.current;
       setBusyOptionId(option.id);
       setErrorText(null);
+      modelSwitch.clearError();
+      effortSwitch.clearError();
 
       const modelParts =
         option.category === 'model' && typeof nextValue === 'string'
@@ -709,8 +780,57 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         }
       }
     },
-    [disabled, isPreviewingOtherInChat, mode, onChangeOption, provider.providerId, t],
+    [disabled, effortSwitch, isPreviewingOtherInChat, mode, modelSwitch, onChangeOption, provider.providerId, t],
   );
+
+  // 复用静默异步非阻塞切换模块切换模型（与思考深度归入同一「切换模型」范畴，零 Toast、绝不锁死交互）。
+  const handleSelectModel = React.useCallback(
+    (option: SessionConfigOption, choice: SessionConfigChoice) => {
+      if (disabled || isPreviewingOtherInChat || !onChangeOption) return;
+      const currentEffective = modelSwitch.pendingValue ?? option.currentValue;
+      if (mode === 'chat' && currentEffective === choice.value && !modelSwitch.switching) {
+        return;
+      }
+      setErrorText(null);
+      effortSwitch.clearError();
+      const modelParts = splitCompositeModelValue(choice.value);
+      const patch: PartialSessionConfigPatch = {
+        providerId: provider.providerId,
+        optionId: option.id,
+        category: option.category,
+        value: choice.value,
+        ...(choice.providerId || modelParts.modelProvider
+          ? { modelProvider: choice.providerId || modelParts.modelProvider }
+          : {}),
+      };
+      modelSwitch.triggerSwitch(choice.value, () => onChangeOption(patch));
+    },
+    [disabled, effortSwitch, isPreviewingOtherInChat, mode, modelSwitch, onChangeOption, provider.providerId],
+  );
+
+  // 复用静默异步非阻塞切换模块切换模型思考深度（零 Toast、绝不锁死控件、连续点选代次守卫）。
+  const handleSelectEffort = React.useCallback(
+    (option: SessionConfigOption, nextValue: string) => {
+      if (disabled || isPreviewingOtherInChat || !onChangeOption) return;
+      const currentEffective = effortSwitch.pendingValue ?? option.currentValue;
+      if (mode === 'chat' && currentEffective === nextValue && !effortSwitch.switching) {
+        return;
+      }
+      setErrorText(null);
+      modelSwitch.clearError();
+      effortSwitch.triggerSwitch(nextValue, () =>
+        onChangeOption({
+          providerId: provider.providerId,
+          optionId: option.id,
+          category: option.category,
+          value: nextValue,
+        }),
+      );
+    },
+    [disabled, effortSwitch, isPreviewingOtherInChat, mode, modelSwitch, onChangeOption, provider.providerId],
+  );
+
+  const activeErrorText = errorText || modelSwitch.errorText || effortSwitch.errorText;
 
   const inspectedHarness = React.useMemo(() => {
     const pid = inspectedProvider.providerId.trim().toLowerCase();
@@ -819,19 +939,20 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
       }
       if (
         pendingContinuationTarget &&
-        option.currentValue === choice.value &&
+        (effectiveModelValue ?? option.currentValue) === choice.value &&
         onCancelPendingContinuation
       ) {
         onCancelPendingContinuation();
         setOpen(false);
         return;
       }
-      void commitPartialPatch(option, choice.value);
+      handleSelectModel(option, choice);
     },
     [
       canSelectContinuationTarget,
-      commitPartialPatch,
+      effectiveModelValue,
       handleSelectContinuationModel,
+      handleSelectModel,
       isPreviewingOtherInChat,
       onCancelPendingContinuation,
       pendingContinuationTarget,
@@ -1032,14 +1153,16 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     choice: SessionConfigChoice,
     inSubmenu = false,
   ) => {
-    const selected = !isPreviewingOtherInChat && option.currentValue === choice.value;
+    const selected = !isPreviewingOtherInChat && (effectiveModelValue ?? option.currentValue) === choice.value;
     const isPendingModel =
       isPreviewingOtherInChat &&
       pendingContinuationTarget?.providerId === inspectedProvider.providerId &&
       (pendingContinuationTarget.modelValue === choice.value ||
         pendingContinuationTarget.modelId === choice.value);
-    const isBusy = !isPreviewingOtherInChat && busyOptionId === option.id;
-    const rowDisabled = isPreviewingOtherInChat ? !canSelectContinuationTarget : isBusy;
+    const isBusy =
+      !isPreviewingOtherInChat &&
+      (modelSwitch.switching || modelSwitching || busyOptionId === option.id);
+    const rowDisabled = isPreviewingOtherInChat ? !canSelectContinuationTarget : disabled;
     const contextLabel = resolveModelContextLabel(choice);
     const caps = readModelCaps(choice);
     const hasAnyCap = caps.reasoning || caps.vision || caps.attachment;
@@ -1166,6 +1289,9 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
           setQuery('');
           setMoreMenuOpen(false);
           setAccountStripOpen(false);
+          setErrorText(null);
+          modelSwitch.clearError();
+          effortSwitch.clearError();
         } else {
           setActivePane(hasProviderRail && !modelOpt?.choices?.length ? 'providers' : 'models');
         }
@@ -1177,6 +1303,8 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         data-slot="model-config-trigger"
         data-provider-id={provider.providerId}
         data-readonly={isProviderReadOnly ? 'true' : 'false'}
+        data-model-switching={showModelSwitchSpinner ? 'true' : 'false'}
+        data-effort-switching={showEffortSpinner ? 'true' : 'false'}
         aria-label={t('modelConfig.triggerAriaLabel', {
           provider: provider.displayName,
           model: triggerSummary.model,
@@ -1215,14 +1343,29 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
             className="size-3 shrink-0 spin-slow text-primary"
             aria-label={t('modelConfig.loadingModelsAriaLabel')}
           />
-        ) : triggerSummary.meta ? (
-          <span
-            data-slot="model-config-meta-badge"
-            className="shrink-0 text-[12px] font-normal text-muted-foreground"
-          >
-            {triggerSummary.meta}
-          </span>
-        ) : null}
+        ) : (
+          <>
+            {triggerSummary.meta ? (
+              <span
+                data-slot="model-config-meta-badge"
+                className="shrink-0 text-[12px] font-normal text-muted-foreground"
+              >
+                {triggerSummary.meta}
+              </span>
+            ) : null}
+            {showModelSwitchSpinner ? (
+              <Loader2
+                data-slot="model-config-effort-spinner"
+                className="size-3 shrink-0 spin-slow text-primary"
+                aria-label={
+                  showEffortSpinner
+                    ? t('modelConfig.effortUpdatingAriaLabel')
+                    : t('modelConfig.modelUpdatingAriaLabel')
+                }
+              />
+            ) : null}
+          </>
+        )}
         {triggerSummary.fast ? (
           <Zap
             data-slot="model-config-fast-icon"
@@ -1512,12 +1655,12 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                   </div>
                 ) : null}
 
-                {errorText ? (
+                {activeErrorText ? (
                   <div
                     role="alert"
                     className="mx-3 mb-1.5 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11.5px] text-destructive"
                   >
-                    <ErrorMessage error={errorText} action={t('modelConfig.updateFailed')} />
+                    <ErrorMessage error={activeErrorText} action={t('modelConfig.updateFailed')} />
                   </div>
                 ) : null}
 
@@ -1853,7 +1996,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                             />
                             <span>{t('modelConfig.effortLabel')}</span>
                           </span>
-                          {busyOptionId === effortOpt.id ? (
+                          {showEffortSpinner ? (
                             <Loader2
                               className="size-3.5 shrink-0 spin-slow text-primary"
                               aria-label={t('modelConfig.effortUpdatingAriaLabel')}
@@ -1867,9 +2010,12 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           tone="default"
                           size={isDenseEffort ? 'sm' : 'md'}
                           dataSlot="effort-choices-panel"
-                          value={effortOpt.currentValue}
-                          disabled={busyOptionId === effortOpt.id}
-                          onChange={(next) => void commitPartialPatch(effortOpt, next)}
+                          dataAttributes={{
+                            'data-switching': showEffortSpinner ? 'true' : 'false',
+                          }}
+                          value={effectiveEffortValue}
+                          disabled={disabled}
+                          onChange={(next) => handleSelectEffort(effortOpt, next)}
                           className={cn(
                             'flex w-full items-center rounded-lg bg-muted/65 p-0.5',
                             isDenseEffort ? 'flex-wrap gap-0.5' : 'flex-nowrap',
@@ -1888,7 +2034,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                             dataSlot: 'effort-choice-btn',
                             dataAttributes: {
                               'data-selected':
-                                effortOpt.currentValue === choice.value ? 'true' : 'false',
+                                effectiveEffortValue === choice.value ? 'true' : 'false',
                             },
                           }))}
                         />

@@ -52,7 +52,7 @@ import {
   rememberDeliveryGenieOrigin,
 } from '@/components/ui/magic-send-genie';
 import { isBrowserAsyncRenderRuntime } from '@/lib/asyncRender';
-import { formatDaemonStatusNoticeMessage, resolveSystemNoticeMessage } from '@/lib/presentError';
+import { formatDaemonStatusNoticeMessage } from '@/lib/presentError';
 import { recordRendererLog } from '@/lib/rendererLogBuffer';
 import { getVerdorClient } from '@/platform/runtime';
 import {
@@ -4020,36 +4020,6 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         (frame) => !frame.sessionId || frame.sessionId === activeId,
       );
       if (relevant.length === 0) return prev;
-
-      const prevLatestSeq = prev.view.latestSeq || '0';
-      for (const frame of relevant) {
-        if (frame.event !== 'systemNotice' || !frame.systemNotice) continue;
-        const seq = String(frame.seq ?? '0');
-        if (seq !== '0' && compareSeq(seq, prevLatestSeq) <= 0) continue;
-        const code = (frame.systemNotice.code || '').trim();
-        if (
-          code === 'permission_mode_switched' ||
-          code === 'permission_mode_pending' ||
-          code === 'permission_mode_resuming' ||
-          code === 'permission_mode_switch_failed' ||
-          code === 'permission_mode_resume_failed'
-        ) {
-          const message = resolveSystemNoticeMessage({
-            code,
-            params: frame.systemNotice.params,
-            fallbackMessage: frame.systemNotice.message,
-          });
-          if (message) {
-            const level =
-              frame.systemNotice.level === 'error'
-                ? 'error'
-                : frame.systemNotice.level === 'warn' || frame.systemNotice.level === 'warning'
-                  ? 'warning'
-                  : 'info';
-            pendingToasts.push({ message, level });
-          }
-        }
-      }
 
       const rawNextView = applySessionFrames(prev.view, relevant);
       if (rawNextView === prev.view) return prev;

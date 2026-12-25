@@ -103,9 +103,9 @@ afterEach(async () => {
 });
 
 describe('Stage 2B · Reason 对账、表单 fieldErrors 标红、恢复按钮与流/通知/插件本地渲染', () => {
-  it('ERROR_REASONS 与 zh-CN / en-US errors.json 严格保持 104 键与占位符 100% 对齐', async () => {
+  it('ERROR_REASONS 与 zh-CN / en-US errors.json 严格保持 106 键与占位符 100% 对齐', async () => {
     const reasonKeys = Object.keys(ERROR_REASONS).sort();
-    expect(reasonKeys).toHaveLength(104);
+    expect(reasonKeys).toHaveLength(106);
     expect(Object.keys(zhErrors.reasons).sort()).toEqual(reasonKeys);
     expect(Object.keys(enErrors.reasons).sort()).toEqual(reasonKeys);
 

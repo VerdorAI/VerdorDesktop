@@ -291,7 +291,22 @@
     "speedLabel": "Response speed",
     "searchPlaceholder": "Search models…",
     "searchAriaLabel": "Search models",
-    "clearSearchAriaLabel": "Clear model search"
+    "clearSearchAriaLabel": "Clear model search",
+    "modelUpdatingAriaLabel": "Switching model"
+  },
+  "modelSwitchRim": {
+    "regionAriaLabel": "Model switch status",
+    "switchingModel": "Switching model to {{target}}…",
+    "switchingEffort": "Switching thinking effort to {{target}}…",
+    "pendingModel": "Will switch model to {{target}} after this step",
+    "pendingEffort": "Will switch thinking effort to {{target}} after this step",
+    "pendingAutoResumeBadge": "Auto-resume",
+    "appliedModel": "Switched model to {{target}}",
+    "appliedEffort": "Thinking effort set to {{target}}",
+    "appliesNextHint": "Applies next",
+    "failedModel": "Model switch failed; restored previous model",
+    "failedEffort": "Thinking effort switch failed; restored previous setting",
+    "dismissAriaLabel": "Dismiss model switch notice"
   },
   "contextStrip": {
     "navBambooSettings": "Open Model & Provider Settings",
@@ -559,5 +574,17 @@
     "hasReferencesTitle": "Includes attached reference docs loaded on demand",
     "toggleDisableAria": "Disable skill {{name}}",
     "toggleEnableAria": "Enable skill {{name}}"
+  },
+  "targetDevice": {
+    "label": "Run on",
+    "popoverTitle": "Choose target device for new conversation",
+    "switchHint": "Switching devices updates available projects and agents for that device",
+    "localBadge": "Local",
+    "offlineDisabled": "Device is disconnected; connect it before starting a new conversation"
+  },
+  "trash": {
+    "removeFromDraft": "Release to remove from draft",
+    "removeAttachment": "Release to remove attachment",
+    "removeQuote": "Release to remove quote"
   }
 }
