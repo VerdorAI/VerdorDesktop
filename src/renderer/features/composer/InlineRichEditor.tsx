@@ -78,6 +78,8 @@ export interface InlineRichEditorHandle {
     text: string,
     replaceTrigger?: InlineCaretTrigger | null,
   ) => void;
+  /** 用给定纯文本同步替换整个草稿并将光标稳妥置于文本末尾（供空输入按 `Tab` 采纳预测使用）。 */
+  applyTextAndFocusEnd: (text: string) => void;
   /** 清空编辑器内容并重置光标与触发状态。 */
   clear: () => void;
   /** 读取当前编辑器序列化后的 `draftMarkup` 字符串。 */
@@ -104,6 +106,8 @@ export interface InlineRichEditorProps {
   autoFocus?: boolean;
   /** 编辑器内容变更时回传最新序列化 `draftMarkup`。 */
   onDraftMarkupChange: (nextMarkup: string) => void;
+  /** 中文/东亚输入法组合态变化回调（用于在合成态即时隐藏 Ghost Text，防止与拼音预编辑重影）。 */
+  onComposingChange?: (composing: boolean) => void;
   /** 非组合态 Enter 提交；⌘/Ctrl + Enter 仅反转本次运行态发送方式。 */
   onSubmit: (intent?: 'alternate') => void;
   /** 光标处 `@` / `#` / `/` 触发器上下文变化回调。 */
@@ -112,7 +116,11 @@ export interface InlineRichEditorProps {
    * 外部补全浮层的键盘拦截回调（返回 `true` 表示事件已消费，阻止编辑器默认行为与提交）。
    */
   onTriggerKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => boolean;
-  /** 输入为空且按下 `Escape` 时的可选回调（如中断运行中轮次）。 */
+  /**
+   * 空输入态按下普通 `Tab` 键采纳下一步输入预测时的回调（返回 `true` 表示已采纳并阻止焦点切走）。
+   */
+  onAcceptSuggestion?: () => boolean;
+  /** 输入为空且按下 `Escape` 时的可选回调（如中断运行中轮次或隐藏下一步输入预测）。 */
   onEscapeEmpty?: () => void;
   /** 点击行内芯片时触发（如打开右侧文件/Diff 预览）。 */
   onChipClick?: (targetKey: string, displayName: string) => void;
@@ -510,9 +518,11 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       disabled = false,
       autoFocus = false,
       onDraftMarkupChange,
+      onComposingChange,
       onSubmit,
       onTriggerChange,
       onTriggerKeyDown,
+      onAcceptSuggestion,
       onEscapeEmpty,
       onChipClick,
       onChipHoverChange,
@@ -536,6 +546,8 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
 
     const resetTriggerRef = React.useRef(onTriggerChange);
     resetTriggerRef.current = onTriggerChange;
+    const onComposingChangeRef = React.useRef(onComposingChange);
+    onComposingChangeRef.current = onComposingChange;
     const clearHighlights = React.useRef<(() => void) | null>(null);
     const refreshHighlights = React.useCallback((el: HTMLElement) => {
       clearHighlights.current?.();
@@ -546,6 +558,8 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
     React.useEffect(() => {
       const el = editorRef.current;
       if (!el) return;
+      isComposingRef.current = false;
+      onComposingChangeRef.current?.(false);
       renderMarkupIntoEditor(el, draftMarkupRef.current, resolveMetaRef.current);
       refreshHighlights(el);
       savedRangeRef.current = null;
@@ -790,11 +804,41 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       [detectTriggerAtCaret, disabled, onTriggerChange, resolveTargetRange, syncMarkupFromEditor],
     );
 
+    const applyTextAndFocusEnd = React.useCallback(
+      (text: string) => {
+        const el = editorRef.current;
+        if (!el || disabled) return;
+        renderMarkupIntoEditor(el, text, resolveMetaRef.current);
+        refreshHighlights(el);
+        el.focus();
+        if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+          const sel = window.getSelection();
+          if (sel) {
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+          savedRangeRef.current = range.cloneRange();
+        } else {
+          savedRangeRef.current = null;
+        }
+        const serialized = serializeEditorToMarkup(el);
+        draftMarkupRef.current = serialized;
+        onTriggerChange?.(null);
+        onDraftMarkupChange(serialized);
+      },
+      [disabled, onDraftMarkupChange, onTriggerChange, refreshHighlights],
+    );
+
     const clear = React.useCallback(() => {
       const el = editorRef.current;
       if (el) {
         el.innerHTML = '';
       }
+      isComposingRef.current = false;
+      onComposingChangeRef.current?.(false);
       clearHighlights.current?.();
       clearHighlights.current = null;
       savedRangeRef.current = null;
@@ -819,6 +863,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
         insertChipAtCaret,
         insertChipAtPoint,
         insertTextAtCaret,
+        applyTextAndFocusEnd,
         clear,
         getMarkup: () => {
           const el = editorRef.current;
@@ -826,7 +871,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
         },
         getElement: () => editorRef.current,
       }),
-      [clear, insertChipAtCaret, insertChipAtPoint, insertTextAtCaret],
+      [applyTextAndFocusEnd, clear, insertChipAtCaret, insertChipAtPoint, insertTextAtCaret],
     );
 
     const tryConvertCompletedAtMentionAtCaret = React.useCallback((): boolean => {
@@ -901,6 +946,22 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
           return;
         }
 
+        // 1.5 空输入态按普通 Tab 键采纳预测的下一步输入内容（仅填充为可编辑草稿，不自动发送）。
+        if (
+          event.key === 'Tab' &&
+          !event.shiftKey &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !draftMarkupRef.current &&
+          !(editorRef.current?.textContent || '').trim()
+        ) {
+          if (onAcceptSuggestion?.()) {
+            event.preventDefault();
+            return;
+          }
+        }
+
         // 2. Backspace / Delete 顺滑整块删除相邻原子芯片（无内部 × 按钮）。
         if (event.key === 'Backspace' || event.key === 'Delete') {
           const el = editorRef.current;
@@ -944,6 +1005,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       [
         detectTriggerAtCaret,
         disabled,
+        onAcceptSuggestion,
         onChipHoverChange,
         onEscapeEmpty,
         onSubmit,
@@ -1151,10 +1213,12 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
         }}
         onCompositionStart={() => {
           isComposingRef.current = true;
+          onComposingChangeRef.current?.(true);
           onTriggerChange?.(null);
         }}
         onCompositionEnd={() => {
           isComposingRef.current = false;
+          onComposingChangeRef.current?.(false);
           handleInput();
         }}
         onBlur={() => {

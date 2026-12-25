@@ -124,6 +124,10 @@ import {
 } from './providerCatalog';
 import { useResolvedModelsMetadata } from './useModelMetadataCatalog';
 import {
+  formatGhostSuggestionPreview,
+  type ActivePromptSuggestion,
+} from './promptSuggestion';
+import {
   SessionContextStrip,
   type ContextWindowUsageInfo,
 } from './SessionContextStrip';
@@ -283,6 +287,10 @@ export interface ComposerBarProps {
   onOpenSettings?: () => void;
   /** 自定义空输入提示占位文本。 */
   placeholder?: string;
+  /** 当前对话可采纳的下一步输入预测（空草稿时以灰色 Ghost Text + `Tab` 键帽内联展示）。 */
+  promptSuggestion?: ActivePromptSuggestion | null;
+  /** 用户在空输入态按 `Esc` 显式忽略当前预测提示时触发（携带该预测稳定键）。 */
+  onDismissPromptSuggestion?: (key: string) => void;
   /** 挂载时是否自动聚焦编辑器，默认 `false`。 */
   autoFocus?: boolean;
   /** 附加到最外层浮动输入容器的自定义样式类名。 */
@@ -356,6 +364,8 @@ const DraftComposer = React.memo(function DraftComposer({
   onOpenProjectSettings,
   onOpenSettings,
   placeholder,
+  promptSuggestion = null,
+  onDismissPromptSuggestion,
   autoFocus = false,
   className,
   style,
@@ -571,6 +581,7 @@ const DraftComposer = React.memo(function DraftComposer({
 
   // 触发器、外部附件与本地配置状态
   const [caretTrigger, setCaretTrigger] = React.useState<InlineCaretTrigger | null>(null);
+  const [isImeComposing, setIsImeComposing] = React.useState(false);
   const [manualPopover, setManualPopover] = React.useState<'mention' | 'hash' | 'slash' | null>(
     null,
   );
@@ -1058,6 +1069,7 @@ const DraftComposer = React.memo(function DraftComposer({
 
   // 会话切换时清除旧会话的显式模型覆盖标记，防止跨会话串台（H04）。
   React.useEffect(() => {
+    setIsImeComposing(false);
     setExplicitModelBySession((prev) =>
       prev && prev.sessionId === (effectiveSessionId ?? '') ? prev : null,
     );
@@ -2139,6 +2151,36 @@ const DraftComposer = React.memo(function DraftComposer({
             : t('input.followUpFallbackPlaceholder')
         : t('input.chatPlaceholder'));
 
+  const showGhostSuggestion = Boolean(
+    resolvedMode === 'chat' &&
+      promptSuggestion?.text &&
+      !isImeComposing &&
+      !draftMarkup &&
+      !hasContent &&
+      externalFiles.length === 0 &&
+      visibleComposerQuotes.length === 0 &&
+      !isEditorDisabled &&
+      !isStartupLocked &&
+      !isTurnRunning &&
+      !hasPendingContinuation &&
+      !anyTriggerPopoverOpen,
+  );
+  const ghostSuggestionPreview = React.useMemo(
+    () => (showGhostSuggestion && promptSuggestion ? formatGhostSuggestionPreview(promptSuggestion.text) : ''),
+    [promptSuggestion, showGhostSuggestion],
+  );
+  const handleAcceptPromptSuggestion = React.useCallback((): boolean => {
+    if (!showGhostSuggestion || !promptSuggestion?.text) {
+      return false;
+    }
+    if (editorRef.current) {
+      editorRef.current.applyTextAndFocusEnd(promptSuggestion.text);
+    } else {
+      setDraftWithSync(promptSuggestion.text);
+    }
+    return true;
+  }, [promptSuggestion, setDraftWithSync, showGhostSuggestion]);
+
   const canSwitchProvider = resolvedMode === 'welcome' && providerCatalog.length > 0;
   const { maxWidthStyle: composerMaxWidthStyle } = useChatStageWidth();
 
@@ -2718,34 +2760,61 @@ const DraftComposer = React.memo(function DraftComposer({
                 isStartupLocked && 'pointer-events-none select-none opacity-75',
               )}
             >
-              <InlineRichEditor
-                className="min-w-0 flex-1"
-                ref={editorRef}
-                draftMarkup={draftMarkup}
-                syncVersion={syncVersion}
-                mode={resolvedMode}
-                placeholder={computedPlaceholder}
-                disabled={isEditorDisabled}
-                autoFocus={autoFocus && !isStartupLocked}
-                onDraftMarkupChange={(next) => {
-                  if (isStartupLocked) return;
-                  setDraftMarkupOnly(next);
-                  setManualPopover(null);
-                }}
-                onSubmit={handleSubmitWithDraftReset}
-                onTriggerChange={setCaretTrigger}
-                onTriggerKeyDown={handleTriggerKeyDown}
-                onEscapeEmpty={
-                  isTurnRunning
-                    ? () => {
-                        void handleInterrupt();
-                      }
-                    : undefined
-                }
-                onChipClick={handleChipClick}
-                onExternalFiles={handleAddExternalFiles}
-                resolveChipMeta={resolveChipMeta}
-              />
+              <div className="relative min-w-0 flex-1">
+                {showGhostSuggestion && promptSuggestion ? (
+                  <div
+                    aria-hidden="true"
+                    data-slot="composer-ghost-suggestion"
+                    data-suggestion-source={promptSuggestion.source}
+                    className="pointer-events-none select-none absolute inset-x-0 top-0 flex max-h-[3.44em] items-start gap-1.5 overflow-hidden text-[14.5px] leading-[1.72] text-muted-foreground/65"
+                    style={{ fontFamily: 'var(--font-prose)' }}
+                  >
+                    <span className="line-clamp-2 min-w-0 max-w-full break-words">
+                      {ghostSuggestionPreview}
+                    </span>
+                    <kbd
+                      data-slot="composer-ghost-tab-hint"
+                      className="mt-[3px] inline-flex h-[18px] shrink-0 items-center rounded border border-border/80 bg-muted/65 px-1.5 font-mono text-[10.5px] font-medium leading-none text-muted-foreground/90"
+                    >
+                      Tab
+                    </kbd>
+                  </div>
+                ) : null}
+                <InlineRichEditor
+                  className="min-w-0 w-full"
+                  ref={editorRef}
+                  draftMarkup={draftMarkup}
+                  syncVersion={syncVersion}
+                  mode={resolvedMode}
+                  placeholder={showGhostSuggestion ? '' : computedPlaceholder}
+                  disabled={isEditorDisabled}
+                  autoFocus={autoFocus && !isStartupLocked}
+                  onDraftMarkupChange={(next) => {
+                    if (isStartupLocked) return;
+                    setDraftMarkupOnly(next);
+                    setManualPopover(null);
+                  }}
+                  onComposingChange={setIsImeComposing}
+                  onSubmit={handleSubmitWithDraftReset}
+                  onTriggerChange={setCaretTrigger}
+                  onTriggerKeyDown={handleTriggerKeyDown}
+                  onAcceptSuggestion={showGhostSuggestion ? handleAcceptPromptSuggestion : undefined}
+                  onEscapeEmpty={
+                    isTurnRunning
+                      ? () => {
+                          void handleInterrupt();
+                        }
+                      : showGhostSuggestion && promptSuggestion
+                        ? () => {
+                            onDismissPromptSuggestion?.(promptSuggestion.key);
+                          }
+                        : undefined
+                  }
+                  onChipClick={handleChipClick}
+                  onExternalFiles={handleAddExternalFiles}
+                  resolveChipMeta={resolveChipMeta}
+                />
+              </div>
               <ComposerAttachments
                 externalFiles={externalFiles}
                 onRemoveExternalFile={isStartupLocked ? undefined : handleRemoveExternalFile}

@@ -108,6 +108,14 @@ export {
 } from './PermissionModePopover';
 
 export {
+  formatGhostSuggestionPreview,
+  resolveEffectivePromptSuggestion,
+  type ActivePromptSuggestion,
+  type PromptSuggestionSource,
+  type ResolvePromptSuggestionInput,
+} from './promptSuggestion';
+
+export {
   SessionContextStrip,
   formatCompactTokenCount,
   type ContextWindowUsageInfo,

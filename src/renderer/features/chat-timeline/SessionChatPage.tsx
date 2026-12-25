@@ -49,6 +49,7 @@ import {
   extractMentionsFromMarkup,
   isAuthRequiredError,
   markupToPlainPrompt,
+  resolveEffectivePromptSuggestion,
   type ComposerBarProps,
   DOCKED_RIM_PRIORITY,
   resolveDockedRimLayers,
@@ -75,6 +76,12 @@ import {
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
+import {
+  observeRecap,
+  peekInitialRecapState,
+  recapNodeKey,
+  type SessionRecap,
+} from '@/stores/session-recap';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ArchiveSnapshotBanner, useArchivedSession } from '@/features/archive/ArchiveSnapshotBanner';
@@ -403,6 +410,13 @@ export function SessionChatPage({
   const runtimeWaitingDecisionTurnId = useSessionStore(
     (s) => s.view.runtimeState?.waitingDecisionTurnId ?? '',
   );
+  const runtimePromptSuggestion = useSessionStore(
+    (s) => s.view.runtimeState?.promptSuggestion ?? '',
+  );
+  const runtimePromptSuggestionTurnId = useSessionStore(
+    (s) => s.view.runtimeState?.promptSuggestionTurnId ?? '',
+  );
+  const recapNode = useConnectionStore(recapNodeKey);
   const remoteQueue = useSessionStore((s) => s.view.remoteQueue);
   const deliveryDrafts = useSessionStore((s) => s.view.deliveryDrafts);
   const activeContinuation = useSessionStore((s) => s.view.activeContinuation);
@@ -528,6 +542,16 @@ export function SessionChatPage({
   const [clearingRemoteQueue, setClearingRemoteQueue] = React.useState(false);
   const [collapsedAskKey, setCollapsedAskKey] = React.useState('');
   const [collapsedQueueSessionKey, setCollapsedQueueSessionKey] = React.useState('');
+  const [dismissedPromptSuggestionKey, setDismissedPromptSuggestionKey] = React.useState<
+    string | null
+  >(null);
+  const [recapForSuggestion, setRecapForSuggestion] = React.useState<{
+    readonly sessionId: string;
+    readonly recap: SessionRecap | null;
+  }>(() => ({
+    sessionId: sessionKey,
+    recap: sessionKey ? (peekInitialRecapState(sessionKey)?.recap ?? null) : null,
+  }));
   const [measuredFloatingRimOverhangPx, setMeasuredFloatingRimOverhangPx] = React.useState<
     number | null
   >(null);
@@ -572,6 +596,7 @@ export function SessionChatPage({
     remoteQueueClearGenRef.current += 1;
     setClearingRemoteQueue(false);
     setCollapsedAskKey('');
+    setDismissedPromptSuggestionKey(null);
     setLocalAuthPrompt(null);
     setAuthDialogOpen(false);
     setResumingAuth(false);
@@ -606,6 +631,31 @@ export function SessionChatPage({
   );
 
   const isViewingSubSession = Boolean(sessionSummary && isSubSessionSummary(sessionSummary));
+
+  React.useEffect(() => {
+    if (archived || !sessionKey || isViewingSubSession) {
+      setRecapForSuggestion((prev) =>
+        prev.sessionId === sessionKey && prev.recap === null
+          ? prev
+          : { sessionId: sessionKey, recap: null },
+      );
+      return;
+    }
+    const peeked = peekInitialRecapState(sessionKey)?.recap ?? null;
+    setRecapForSuggestion((prev) =>
+      prev.sessionId === sessionKey && prev.recap === peeked
+        ? prev
+        : { sessionId: sessionKey, recap: peeked },
+    );
+    return observeRecap(sessionKey, (resource) => {
+      const nextRecap = resource.getState().recap;
+      setRecapForSuggestion((prev) =>
+        prev.sessionId === sessionKey && prev.recap === nextRecap
+          ? prev
+          : { sessionId: sessionKey, recap: nextRecap },
+      );
+    });
+  }, [archived, isViewingSubSession, recapNode, sessionKey]);
 
   // 实时态非阻塞交互问答（AskUserQuestion / ask_question）统一收口至输入舱顶沿 DockedRim 托盘（bugs/0092），
   // 并纳入 hasBlockingGate 阻断门控，确保触发 ask-question 时暂停待发队列等待用户决策，绝不误当作回合结束直接发出。
@@ -2410,6 +2460,65 @@ export function SessionChatPage({
     [effectiveColumnBoardReservePx],
   );
 
+  const lastCommittedTurnId =
+    committedTurns.length > 0
+      ? committedTurns[committedTurns.length - 1]?.turnId ?? ''
+      : '';
+
+  const activePromptSuggestion = React.useMemo(
+    () =>
+      resolveEffectivePromptSuggestion({
+        mode: 'chat',
+        archived: Boolean(archived),
+        isTurnRunning,
+        isWaitingForDecision: runtimeWaitingForDecision || hasPendingAskQuestion,
+        hasBlockingGate: hasBlockingGate || hasRimAskApproval,
+        hasPendingContinuation: Boolean(
+          effectiveContinuationDockProps ||
+            continuation.pendingContinuationTarget ||
+            composerProps?.pendingContinuationTarget,
+        ),
+        isEditingQueueItem: Boolean(editingQueueItem),
+        disabled: Boolean(
+          loadingSnapshot ||
+            isViewingSubSession ||
+            isAiManagedMode ||
+            connectionStatus !== 'connected' ||
+            (effectiveSessionId && pendingInitialRevealSessionId === effectiveSessionId),
+        ),
+        lastCommittedTurnId,
+        nativeSuggestion: runtimePromptSuggestion,
+        nativeTurnId: runtimePromptSuggestionTurnId,
+        recap:
+          recapForSuggestion.sessionId === sessionKey ? recapForSuggestion.recap : null,
+        dismissedKey: dismissedPromptSuggestionKey,
+      }),
+    [
+      archived,
+      composerProps?.pendingContinuationTarget,
+      connectionStatus,
+      continuation.pendingContinuationTarget,
+      dismissedPromptSuggestionKey,
+      editingQueueItem,
+      effectiveContinuationDockProps,
+      effectiveSessionId,
+      hasBlockingGate,
+      hasPendingAskQuestion,
+      hasRimAskApproval,
+      isAiManagedMode,
+      isTurnRunning,
+      isViewingSubSession,
+      lastCommittedTurnId,
+      loadingSnapshot,
+      pendingInitialRevealSessionId,
+      recapForSuggestion,
+      runtimePromptSuggestion,
+      runtimePromptSuggestionTurnId,
+      runtimeWaitingForDecision,
+      sessionKey,
+    ],
+  );
+
   const suggestedPromptDisabled = Boolean(
     archived ||
       isViewingSubSession ||
@@ -2668,6 +2777,14 @@ export function SessionChatPage({
                   : isUserTakenOverMode
                     ? t('sessionPage.takeoverPlaceholder')
                     : composerProps?.placeholder
+              }
+              promptSuggestion={
+                composerProps?.promptSuggestion !== undefined
+                  ? composerProps.promptSuggestion
+                  : activePromptSuggestion
+              }
+              onDismissPromptSuggestion={
+                composerProps?.onDismissPromptSuggestion ?? setDismissedPromptSuggestionKey
               }
               draftKey={draftKey}
               style={composerReserveStyle}
