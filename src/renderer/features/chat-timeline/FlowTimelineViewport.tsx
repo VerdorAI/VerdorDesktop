@@ -53,6 +53,17 @@ export interface FlowTimelineViewportHandle {
   readonly invalidateHeights: () => void;
   /** 通知视口某个块折叠过渡已落稳，触发一次权威高度回写。 */
   readonly notifyBlockSettled: () => void;
+  /** 捕获当前滚动视口顶部首个可见块的稳定键与相对视口顶边偏移（供向上加载历史精确锚定）。 */
+  readonly captureTopAnchor: () => { readonly key: string; readonly offsetInViewport: number } | null;
+  /**
+   * 向上前置加载更早历史后，将指定锚点块精确锚回原屏幕位置（兼容非虚拟化、虚拟化及跨阈值切换），
+   * 并在随后几帧实测高度回写时自动做像素级微调。返回生效后的新 `scrollTop`，未命中时返回 `null`。
+   */
+  readonly restorePrependAnchor: (anchor: {
+    readonly key: string;
+    readonly offsetInViewport: number;
+    readonly revealPx?: number;
+  }) => number | null;
 }
 
 /**
@@ -213,6 +224,94 @@ export function FlowTimelineViewport<T>({
   const scrollLockedRef = React.useRef(scrollLocked);
   scrollLockedRef.current = scrollLocked;
   const lockedScrollTopRef = React.useRef<number | null>(null);
+  // 向上加载更早历史后的多帧像素级锚点校准锁（覆盖虚拟化窗口切换与首帧估高 -> 实测高度过渡，用户主动滚轮/触摸即刻释放）。
+  const pendingAnchorLockRef = React.useRef<{
+    readonly key: string;
+    readonly targetOffset: number;
+    remainingPasses: number;
+  } | null>(null);
+  const clearPendingAnchorLock = React.useCallback(() => {
+    pendingAnchorLockRef.current = null;
+  }, []);
+
+  React.useEffect(() => {
+    pendingAnchorLockRef.current = null;
+  }, [resetKey]);
+
+  const findMountedBlockElement = React.useCallback((key: string): HTMLElement | null => {
+    const hostEl = listHostRef.current;
+    if (!hostEl) return null;
+    for (const el of readBlockElements(hostEl)) {
+      if (el.dataset.flowBlockKey === key) return el;
+    }
+    return null;
+  }, []);
+
+  const alignMountedAnchorIfLocked = React.useCallback(
+    (decrementPass = false): boolean => {
+      const lock = pendingAnchorLockRef.current;
+      const scrollEl = scrollRef.current;
+      if (!lock || !scrollEl) return false;
+      const blockEl = findMountedBlockElement(lock.key);
+      if (!blockEl) return false;
+      const currentOffset =
+        blockEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
+      const drift = currentOffset - lock.targetOffset;
+      if (Math.abs(drift) >= 0.5) {
+        scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop + drift);
+      }
+      if (decrementPass) {
+        lock.remainingPasses -= 1;
+        if (lock.remainingPasses <= 0) {
+          pendingAnchorLockRef.current = null;
+        }
+      }
+      return true;
+    },
+    [findMountedBlockElement],
+  );
+
+  // 同步测量当前已挂载块的真实像素高度并刷新高度索引，供前置加载历史后调用 syncRange 前对齐，
+  // 防止基于旧估高算出偏移的虚拟窗口或在下一帧 runMeasure 时叠加二次 delta 跳动。
+  const measureMountedBlocksSync = React.useCallback(() => {
+    if (!isVirtualized) return;
+    const scrollEl = scrollRef.current;
+    const hostEl = listHostRef.current;
+    if (!scrollEl || !hostEl || scrollEl.clientHeight <= 0 || hostEl.clientWidth <= 0) return;
+
+    const index = heightIndexRef.current;
+    const prevMap = measuredHeightsRef.current;
+    let nextMap = prevMap;
+    let mutated = false;
+    for (const element of readBlockElements(hostEl)) {
+      const key = element.dataset.flowBlockKey;
+      if (!key) continue;
+      const measured = element.getBoundingClientRect().height;
+      if (!(measured > 0 && Number.isFinite(measured))) continue;
+      const rounded = Math.round(measured * 10) / 10;
+      const existing = nextMap.get(key);
+      if (existing !== undefined && Math.abs(existing - rounded) < 0.5) continue;
+      if (!mutated) {
+        nextMap = new Map(prevMap);
+        mutated = true;
+      }
+      nextMap.set(key, rounded);
+    }
+    if (!mutated) return;
+    for (const existingKey of nextMap.keys()) {
+      if (!index.positions.has(existingKey)) {
+        nextMap.delete(existingKey);
+      }
+    }
+    const nextIndex = new TimelineHeightIndex(
+      index.keys,
+      (_k, idx) => estimatedByIndex[idx] ?? 32,
+      nextMap,
+    );
+    measuredHeightsRef.current = nextMap;
+    heightIndexRef.current = nextIndex;
+    setMeasuredHeights(nextMap);
+  }, [estimatedByIndex, isVirtualized]);
 
   const computeCurrentRange = React.useCallback((): TimelineRange => {
     const scrollEl = scrollRef.current;
@@ -308,19 +407,32 @@ export function FlowTimelineViewport<T>({
       setMeasuredHeights(nextMap);
 
       // 非吸底态下对锚点上方高度变动做单帧一次性 scrollTop 补偿（design/0052 §2.4B）；
-      // 吸底态下同步压紧底部，避免虚拟块实测高度回写后在下一帧前短暂脱离最底端。
+      // 若当前正处于向上加载历史的锚点校准期，优先直接用真实 DOM 块位置精准对齐，避免估高差叠加漂移。
       const atBottomNow = Boolean(isAtBottomRef?.current);
-      if (delta !== 0 && scrollEl.dataset.timelinePositioning !== 'true') {
+      if (pendingAnchorLockRef.current && !atBottomNow && scrollEl.dataset.timelinePositioning !== 'true') {
+        if (!alignMountedAnchorIfLocked(true) && delta !== 0) {
+          scrollEl.scrollTop += delta;
+        }
+      } else if (delta !== 0 && scrollEl.dataset.timelinePositioning !== 'true') {
         if (atBottomNow) {
           scrollEl.scrollTop = scrollEl.scrollHeight;
         } else {
           scrollEl.scrollTop += delta;
         }
       }
+    } else if (pendingAnchorLockRef.current && scrollEl.dataset.timelinePositioning !== 'true') {
+      alignMountedAnchorIfLocked(true);
     }
 
     syncRange();
-  }, [corridorWidthAnim, estimatedByIndex, isAtBottomRef, isVirtualized, syncRange]);
+  }, [
+    alignMountedAnchorIfLocked,
+    corridorWidthAnim,
+    estimatedByIndex,
+    isAtBottomRef,
+    isVirtualized,
+    syncRange,
+  ]);
 
   const scheduleMeasure = React.useCallback(() => {
     if (!isVirtualized || measureRafRef.current !== null) return;
@@ -421,6 +533,9 @@ export function FlowTimelineViewport<T>({
       }
     }
     observedSetRef.current = currentEls;
+    if (pendingAnchorLockRef.current) {
+      alignMountedAnchorIfLocked();
+    }
     scheduleMeasure();
   });
 
@@ -516,8 +631,85 @@ export function FlowTimelineViewport<T>({
       notifyBlockSettled() {
         scheduleMeasure();
       },
+      captureTopAnchor() {
+        const scrollEl = scrollRef.current;
+        const hostEl = listHostRef.current;
+        if (
+          !scrollEl ||
+          !hostEl ||
+          typeof scrollEl.getBoundingClientRect !== 'function' ||
+          typeof hostEl.querySelectorAll !== 'function'
+        ) {
+          return null;
+        }
+        const scrollTopY = scrollEl.getBoundingClientRect().top;
+        for (const el of readBlockElements(hostEl)) {
+          const key = el.dataset.flowBlockKey;
+          if (!key) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.height <= 0) continue;
+          if (rect.bottom > scrollTopY + 1) {
+            return { key, offsetInViewport: rect.top - scrollTopY };
+          }
+        }
+        return null;
+      },
+      restorePrependAnchor({ key, offsetInViewport, revealPx = 0 }) {
+        const scrollEl = scrollRef.current;
+        const hostEl = listHostRef.current;
+        if (!scrollEl || !hostEl || !key) return null;
+        const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+        const mountedEl = findMountedBlockElement(key);
+        if (mountedEl && typeof mountedEl.getBoundingClientRect === 'function') {
+          const currentOffset =
+            mountedEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
+          const baseTop = Math.max(0, scrollEl.scrollTop + (currentOffset - offsetInViewport));
+          const nextTop =
+            revealPx > 0 && maxScroll > 0
+              ? Math.max(0, Math.min(maxScroll, baseTop) - Math.min(baseTop, revealPx))
+              : baseTop;
+          scrollEl.scrollTop = nextTop;
+          if (scrollLockedRef.current) {
+            lockedScrollTopRef.current = scrollEl.scrollTop;
+          }
+          if (isVirtualized && revealPx <= 0) {
+            pendingAnchorLockRef.current = { key, targetOffset: offsetInViewport, remainingPasses: 2 };
+            measureMountedBlocksSync();
+            syncRange();
+            scheduleMeasure();
+          } else {
+            pendingAnchorLockRef.current = null;
+          }
+          return scrollEl.scrollTop;
+        }
+
+        const index = heightIndexRef.current;
+        const position = index.positions.get(key);
+        if (position === undefined) return null;
+        const listOffsetTop =
+          hostEl.getBoundingClientRect().top -
+          scrollEl.getBoundingClientRect().top +
+          scrollEl.scrollTop;
+        const blockTop = index.offsets[position] ?? 0;
+        const baseTop = Math.max(0, listOffsetTop + blockTop - offsetInViewport);
+        const nextTop =
+          revealPx > 0 && maxScroll > 0
+            ? Math.max(0, Math.min(maxScroll, baseTop) - Math.min(baseTop, revealPx))
+            : baseTop;
+        scrollEl.scrollTop = nextTop;
+        if (scrollLockedRef.current) {
+          lockedScrollTopRef.current = scrollEl.scrollTop;
+        }
+        pendingAnchorLockRef.current =
+          revealPx > 0 ? null : { key, targetOffset: offsetInViewport, remainingPasses: 3 };
+        if (isVirtualized) {
+          syncRange();
+          scheduleMeasure();
+        }
+        return scrollEl.scrollTop;
+      },
     }),
-    [scheduleMeasure, syncRange],
+    [findMountedBlockElement, isVirtualized, measureMountedBlocksSync, scheduleMeasure, syncRange],
   );
 
   const handleScroll = React.useCallback(() => {
@@ -711,8 +903,14 @@ export function FlowTimelineViewport<T>({
       data-scroll-locked={scrollLocked ? 'true' : undefined}
       data-plan-padded={dataPlanPadded ? 'true' : undefined}
       onScroll={handleScroll}
-      onWheel={onWheel}
-      onTouchStart={onTouchStart}
+      onWheel={(event) => {
+        clearPendingAnchorLock();
+        onWheel?.(event);
+      }}
+      onTouchStart={(event) => {
+        clearPendingAnchorLock();
+        onTouchStart?.(event);
+      }}
       onTouchMove={onTouchMove}
       style={{ overflowAnchor: 'none', ...style }}
       className={cn(

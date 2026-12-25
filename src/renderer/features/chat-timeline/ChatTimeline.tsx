@@ -189,17 +189,24 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     unlockedSessionIdRef.current === activeSessionId ||
     !layoutTransitionActive;
 
-  // 切会话首次放行或同会话增量追加（1~2 轮）时同步直通 committedTurns，
-  // 确保历史时间线块与底部活跃轮次/回顾区在同一提交帧原子齐步滑入，彻底杜绝「文本先出、时间线后续」。
+  // 切会话首次放行、向上前置加载更早历史（首轮 turnId 变更）或同会话增量追加（1~2 轮）时同步直通 committedTurns：
+  // 1) 切会话首帧确保历史时间线块与底部活跃轮次/回顾区在同一提交帧原子齐步滑入；
+  // 2) 向上加载历史（一次拉取 20 条通常 >2 轮）绝不能落入 useDeferredValue 滞后帧，否则恢复锚点会在旧 DOM 上误判 delta=0 提前清空，
+  //    导致下一帧新历史插入顶部后视口直接停在最顶端而非保持当前阅读位置。
   const prevCommittedSessionIdRef = React.useRef(activeSessionId);
   const isSameCommittedSession = prevCommittedSessionIdRef.current === activeSessionId;
   React.useLayoutEffect(() => {
     prevCommittedSessionIdRef.current = activeSessionId;
   }, [activeSessionId]);
+  const isOlderHistoryPrepended =
+    committedTurns.length > deferredCommittedTurns.length &&
+    (deferredCommittedTurns.length === 0 ||
+      committedTurns[0]?.turnId !== deferredCommittedTurns[0]?.turnId);
   const effectiveCommittedTurns =
     !loadingSnapshot &&
     (!isSameCommittedSession ||
       unlockedSessionIdRef.current !== activeSessionId ||
+      isOlderHistoryPrepended ||
       (committedTurns.length >= deferredCommittedTurns.length &&
         committedTurns.length - deferredCommittedTurns.length <= 2))
       ? committedTurns
@@ -510,6 +517,10 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     prevHeight: number;
     prevTop: number;
     prevMaxScroll: number;
+    anchorBlockKey: string | null;
+    anchorOffsetInViewport: number;
+    prevFirstTurnId: string | null;
+    prevTurnCount: number;
   } | null>(null);
   const justRestoredOlderAnchorRef = React.useRef(false);
   const prevViewportMetricsRef = React.useRef<ScrollViewportMetrics | null>(null);
@@ -829,14 +840,26 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     }
     const el = getActiveScrollElement();
     if (el) {
+      const capturedBlock = viewportRef.current?.captureTopAnchor?.() ?? null;
       pendingScrollAnchorRef.current = {
         prevHeight: el.scrollHeight,
         prevTop: el.scrollTop,
         prevMaxScroll: Math.max(0, el.scrollHeight - el.clientHeight),
+        anchorBlockKey: capturedBlock?.key ?? null,
+        anchorOffsetInViewport: capturedBlock?.offsetInViewport ?? 0,
+        prevFirstTurnId: committedTurns[0]?.turnId ?? null,
+        prevTurnCount: committedTurns.length,
       };
     }
     void loadOlderMessages();
-  }, [getActiveScrollElement, hasMoreMessages, loadOlderMessages, loadingOlderMessages, loadingSnapshot]);
+  }, [
+    committedTurns,
+    getActiveScrollElement,
+    hasMoreMessages,
+    loadOlderMessages,
+    loadingOlderMessages,
+    loadingSnapshot,
+  ]);
 
   React.useEffect(() => {
     pendingScrollAnchorRef.current = null;
@@ -846,18 +869,51 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   React.useLayoutEffect(() => {
     const anchor = pendingScrollAnchorRef.current;
     if (!anchor || loadingOlderMessages) return;
+    // 若 effectiveCommittedTurns 尚落后于最新 committedTurns（并发延迟帧），暂不消费锚点，等待实际 DOM 渲染完成再精确归位。
+    if (effectiveCommittedTurns !== committedTurns) return;
     pendingScrollAnchorRef.current = null;
     const el = getActiveScrollElement();
     if (!el) return;
+
+    // 加载失败或未实际前置插入新历史时，不恢复锚点也不置位 justRestoredOlderAnchorRef，避免打断当前位置或误触发额外补偿。
+    const didPrepend =
+      !olderMessagesError &&
+      committedTurns.length > anchor.prevTurnCount &&
+      committedTurns[0]?.turnId !== anchor.prevFirstTurnId;
+    if (!didPrepend) return;
+
+    const wasUnscrollable = anchor.prevMaxScroll <= CHAT_TIMELINE_BOTTOM_THRESHOLD_PX;
     const delta = el.scrollHeight - anchor.prevHeight;
-    if (delta > 0) {
+    let restoredByBlock = false;
+    if (anchor.anchorBlockKey && typeof viewportRef.current?.restorePrependAnchor === 'function') {
+      const revealPx = wasUnscrollable ? TOP_REVEAL_ON_UNSCROLLABLE_LOAD_PX : 0;
+      const restoredTop = viewportRef.current.restorePrependAnchor({
+        key: anchor.anchorBlockKey,
+        offsetInViewport: anchor.anchorOffsetInViewport,
+        revealPx,
+      });
+      if (restoredTop !== null) {
+        restoredByBlock = true;
+        justRestoredOlderAnchorRef.current = true;
+        cancelScheduledSettle();
+        if (wasUnscrollable && el.scrollHeight - el.clientHeight > CHAT_TIMELINE_BOTTOM_THRESHOLD_PX) {
+          if (atBottomRef.current) {
+            atBottomRef.current = false;
+            setAtBottom(false);
+          }
+        }
+        prevViewportMetricsRef.current = readScrollViewportMetrics(el);
+      }
+    }
+
+    if (!restoredByBlock && delta > 0) {
       justRestoredOlderAnchorRef.current = true;
       cancelScheduledSettle();
       const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
       let nextTop = anchor.prevTop + delta;
       // 当原先视口本身短于/贴合屏高无法向上滚动时，向上轻推露出新加载的早期历史并脱离吸底态，
       // 避免被浏览器钳位在最底端导致「已加载却未上移」或被进行中的流式回复拽回底部。
-      if (anchor.prevMaxScroll <= CHAT_TIMELINE_BOTTOM_THRESHOLD_PX && maxScroll > 0) {
+      if (wasUnscrollable && maxScroll > 0) {
         const revealPx = Math.min(delta, TOP_REVEAL_ON_UNSCROLLABLE_LOAD_PX);
         nextTop = Math.max(0, Math.min(maxScroll, nextTop) - revealPx);
         if (atBottomRef.current) {
@@ -868,7 +924,14 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       el.scrollTop = nextTop;
       prevViewportMetricsRef.current = readScrollViewportMetrics(el);
     }
-  }, [cancelScheduledSettle, committedTurns, getActiveScrollElement, loadingOlderMessages]);
+  }, [
+    cancelScheduledSettle,
+    committedTurns,
+    effectiveCommittedTurns,
+    getActiveScrollElement,
+    loadingOlderMessages,
+    olderMessagesError,
+  ]);
 
   const handleViewportWheel = React.useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
@@ -1016,7 +1079,11 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         isLayoutTransitioning,
       });
 
-      if (transition.shouldReassertBottom && !el.dataset.timelinePositioning) {
+      if (
+        transition.shouldReassertBottom &&
+        !el.dataset.timelinePositioning &&
+        !pendingScrollAnchorRef.current
+      ) {
         el.scrollTop = el.scrollHeight;
         prevViewportMetricsRef.current = readScrollViewportMetrics(el);
       } else {
@@ -1035,7 +1102,26 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         atBottomRef.current = nextAtBottom;
         setAtBottom(nextAtBottom);
       }
+      // 加载更早历史在途期间若用户继续滚动：已滚回底部则撤销锚点不往回拽，否则动态刷新当前顶部锚点保持跟手。
+      if (loadingOlderMessages && pendingScrollAnchorRef.current) {
+        if (nextAtBottom) {
+          pendingScrollAnchorRef.current = null;
+        } else {
+          const refreshedBlock = viewportRef.current?.captureTopAnchor?.() ?? null;
+          pendingScrollAnchorRef.current = {
+            ...pendingScrollAnchorRef.current,
+            prevHeight: el.scrollHeight,
+            prevTop: el.scrollTop,
+            prevMaxScroll: Math.max(0, el.scrollHeight - el.clientHeight),
+            anchorBlockKey: refreshedBlock?.key ?? pendingScrollAnchorRef.current.anchorBlockKey,
+            anchorOffsetInViewport:
+              refreshedBlock?.offsetInViewport ??
+              pendingScrollAnchorRef.current.anchorOffsetInViewport,
+          };
+        }
+      }
       if (
+        !pendingScrollAnchorRef.current &&
         (!nextAtBottom || userScrollUpIntent) &&
         !olderMessagesError &&
         el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX
@@ -1043,7 +1129,13 @@ export const ChatTimeline = React.memo(function ChatTimeline({
         triggerLoadOlderMessages();
       }
     },
-    [completePendingScrollArrival, corridorWidthAnim, olderMessagesError, triggerLoadOlderMessages],
+    [
+      completePendingScrollArrival,
+      corridorWidthAnim,
+      loadingOlderMessages,
+      olderMessagesError,
+      triggerLoadOlderMessages,
+    ],
   );
 
   // 走廊宽度动画落稳后，若仍处于吸底态则一次性紧贴底缘，避免收起变宽内容变短后产生底部留白。
