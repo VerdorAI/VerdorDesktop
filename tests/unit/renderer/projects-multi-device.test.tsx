@@ -301,7 +301,7 @@ describe('项目多设备聚合、归一化标签合并、远端本地文件门�
       devices: [devA, devB],
       fallbackNodeId: 'node-A',
       projectActiveNodeId: 'node-A',
-      byNode,
+      byNode: byNode as unknown as Parameters<typeof collectScopedProjectsData>[0]['byNode'],
       topLevelRepos: [repoA],
       topLevelPresets: [wsA],
       topLevelProjectsById: {},
@@ -320,7 +320,7 @@ describe('项目多设备聚合、归一化标签合并、远端本地文件门�
       devices: [devA, devB],
       fallbackNodeId: 'node-A',
       projectActiveNodeId: 'node-A',
-      byNode,
+      byNode: byNode as unknown as Parameters<typeof collectScopedProjectsData>[0]['byNode'],
       topLevelRepos: [repoA],
       topLevelPresets: [wsA],
       topLevelProjectsById: {},
@@ -344,7 +344,7 @@ describe('项目多设备聚合、归一化标签合并、远端本地文件门�
     expect(aggregated[0]!.key).toBe(makeNormalizedTagKey('frontend'));
     expect(aggregated[0]!.repoCount).toBe(2);
     expect(aggregated[0]!.deviceIds).toEqual(['node-A', 'node-B']);
-    expect(repoRefsMatchNormalizedTagKey(repoB.tagRefs, aggregated[0]!.key)).toBe(true);
+    expect(repoRefsMatchNormalizedTagKey(repoB.tagRefs ?? [], aggregated[0]!.key)).toBe(true);
 
     // 远端项目严禁暴露本机 Finder 能力（即使本机在线）
     expect(canOpenLocalFilesNow('node-A')).toBe(true);

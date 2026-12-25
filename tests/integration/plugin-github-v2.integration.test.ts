@@ -132,7 +132,7 @@ describe('plan/0087 real VerdorDaemon <-> VerdorDesktop verdor-github v2 integra
     expect(ghBefore!.rightSide?.chromeMode).toBe('edge');
     expect(ghBefore!.rightSide?.keepAlive).toBe(true);
     expect(ghBefore!.rightSide?.sheetPolicy).toBe('sheet-on-select');
-    expect(ghBefore!.rightSide?.registeredViews.map((v) => v.viewId)).toEqual(
+    expect(ghBefore!.rightSide?.registeredViews?.map((v) => v.viewId)).toEqual(
       expect.arrayContaining(['main', 'pr-*', 'issue-*', 'commit-*']),
     );
     const prRule = ghBefore!.links.find((r) => r.id === 'verdor-github-pr');
@@ -252,7 +252,7 @@ describe('plan/0087 real VerdorDaemon <-> VerdorDesktop verdor-github v2 integra
       source: 'manual',
       canonicalUrl: `https://github.com/VerdorAI/VerdorDaemon/commit/${shortSha}`,
       targetKey: `VerdorAI/VerdorDaemon@${shortSha}`,
-      title: 'upgrade to edge chrome v2',
+      displayHint: 'upgrade to edge chrome v2',
     });
     expect(tracked.ok).toBe(true);
     expect(tracked.item?.trackSource).toBe('manual');

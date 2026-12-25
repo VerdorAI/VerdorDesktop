@@ -377,7 +377,7 @@ describe('BUG 0177 · 审阅批注原位二次编辑全链路', () => {
       expect(onUpdateQuote).toHaveBeenCalledTimes(1);
       const live = useWorkspaceStore.getState().composerQuotes[0];
       expect(live?.label).toBe('审阅意见 · 1 条');
-      expect(live?.snippet).toContain('输入舱二次修改的审阅意见');
+      expect(live && 'snippet' in live ? live.snippet : '').toContain('输入舱二次修改的审阅意见');
       expect(collectText(tree)).toContain('输入舱二次修改的审阅意见');
 
       // 删除末条审阅意见：调用 onRemoveQuote + onRemoveItem（而非强关整组画廊）
