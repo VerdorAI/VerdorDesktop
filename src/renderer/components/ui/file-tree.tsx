@@ -1102,7 +1102,8 @@ export function FileTree({
               className={cn(
                 'group absolute inset-x-0 flex cursor-pointer items-center gap-1.5 pr-2 text-xs outline-none transition-[background-color,color,opacity] duration-150 ease-out focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
                 effectiveMotionMode === 'off' && 'hover:bg-accent/55',
-                selectedPath === entry.path && 'bg-accent',
+                selectedPath === entry.path &&
+                  "bg-accent before:absolute before:inset-y-0 before:left-0 before:my-auto before:h-4 before:w-[2.5px] before:content-[''] before:rounded-full before:bg-primary",
                 isSteppingFolder && 'bg-accent/70 ring-1 ring-inset ring-emphasis/30',
                 isRevealArrived && 'bg-emphasis/12 ring-1 ring-inset ring-emphasis/40',
                 isDraggingEntry && 'opacity-45',

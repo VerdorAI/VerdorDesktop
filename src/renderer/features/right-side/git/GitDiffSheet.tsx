@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronsRight, MessageSquarePlus, MessageSquareQuote, Search } from 'lucide-react';
 import type { DiffLineAnnotation, SelectedLineRange } from '@/components/common/diffTypes';
-import { DiffViewer } from '@/components/common/DiffViewer';
+import { DiffViewer, extractValidDiffLineRanges } from '@/components/common/DiffViewer';
 import { FloatingFindBar, useSheetFindController } from '@/components/find-bar';
 import {
   buildFileLabelDragDescriptor,
@@ -93,6 +93,39 @@ const GitSectionHeaderDiffStat = React.memo(function GitSectionHeaderDiffStat({
   }
   return <DiffFlipCounter added={added} removed={removed} onOpenDiff={onOpenDiff} />;
 });
+
+function resolveFirstDiffSelectionRange(
+  section: HTMLElement | null | undefined,
+  root: string,
+  file: EnrichedGitFile,
+): SelectedLineRange {
+  const first =
+    section?.querySelector('diffs-container')?.shadowRoot?.querySelector<HTMLElement>('[data-line]') ??
+    section?.querySelector<HTMLElement>('[data-slot="diff-code-line"][data-line]');
+  if (first) {
+    const line = Number(first.getAttribute('data-line'));
+    if (Number.isInteger(line) && line > 0) {
+      const attrSide = first.getAttribute('data-side');
+      const lineType = first.getAttribute('data-line-type');
+      const isDeletion =
+        attrSide === 'deletions' ||
+        lineType === 'change-deletion' ||
+        Boolean(first.closest?.('[data-deletions]'));
+      const side: 'deletions' | 'additions' = isDeletion ? 'deletions' : 'additions';
+      return { start: line, end: line, side, endSide: side };
+    }
+  }
+  const cachedDiff =
+    useWorkspaceStore.getState().fileDiffCache[fileDiffKey(root, file.path, file.staged)]?.unifiedDiff ??
+    file.diffPatch ??
+    '';
+  const valid = extractValidDiffLineRanges(cachedDiff);
+  if (valid.firstValidLine) {
+    const { line, side } = valid.firstValidLine;
+    return { start: line, end: line, side, endSide: side };
+  }
+  return { start: 1, end: 1 };
+}
 
 function matchingLine(section: HTMLElement | undefined, line: number, side?: SelectedLineRange['side']) {
   if (!section) return null;
@@ -493,11 +526,8 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
           if (!activeFile) return;
           toggleIfCollapsed(activeFile);
           const fallback = sections.current.get(gitFileId(activeFile));
-          const first =
-            fallback?.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-line]') ??
-            fallback?.querySelector('[data-slot="diff-code-line"][data-line]');
-          const line = Number(first?.getAttribute('data-line')) || 1;
-          setSelection({ file: activeFile, range: { start: line, end: line } });
+          const range = resolveFirstDiffSelectionRange(fallback, root, activeFile);
+          setSelection({ file: activeFile, range });
         }}>{t('git.diffSheet.comment')}</button>
         {onClose ? (
           <button type="button" className={iconButton} title={t('shell.collapseDetail')} aria-label={t('shell.collapseDetail')}
@@ -538,10 +568,14 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
         findSection={() => sections.current.get(gitFileId(selection.file))}
         reserve={comments.length ? 54 : 0} onClose={() => setSelection(null)} onSubmit={(comment) => {
           const { file, range } = selection;
+          const normalizedSide =
+            range.start <= range.end
+              ? (range.endSide ?? range.side ?? 'additions')
+              : (range.side ?? range.endSide ?? 'additions');
           useWorkspaceStore.getState().addPendingReviewComment({
             workspaceRoot: root, staged: file.staged, filePath: file.path, comment,
             startLine: Math.min(range.start, range.end), endLine: Math.max(range.start, range.end),
-            side: range.side, isConflict: isGitConflict(file.status),
+            side: normalizedSide, isConflict: isGitConflict(file.status),
           });
           setSelection(null);
         }} />}
@@ -900,7 +934,11 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, root, file, mode
           onClick={() => onComment(comments[0])}>{comments.length}</button>}
         {conflict && writable ? <button type="button" className={iconButton} onClick={() => onStageFile(file)}>{t('git.diffSheet.markResolved')}</button>
           : <button type="button" data-slot="git-diff-comment-trigger" className={iconButton} title={t('git.diffSheet.comment')} aria-label={t('git.diffSheet.comment')}
-            onClick={() => { if (collapsed) onToggleSection(id); onSelect({ file, range: { start: 1, end: 1 } }); }}>
+            onClick={() => {
+              if (collapsed) onToggleSection(id);
+              const range = resolveFirstDiffSelectionRange(section.current, root, file);
+              onSelect({ file, range });
+            }}>
             <MessageSquarePlus className="size-3.5" />
           </button>}
         <LocalFileActionsMenuButton

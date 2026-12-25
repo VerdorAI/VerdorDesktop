@@ -75,7 +75,151 @@ export interface ParsedDiffResult {
   deletions: number;
 }
 
-const HUNK_HEADER_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/;
+const HUNK_HEADER_RE = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/;
+
+/** 单个合法 Diff Hunk 连续行号区间（闭区间 `[start, end]`）。 */
+export interface DiffValidLineRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Unified Diff 补丁中 `deletions`（旧文件）与 `additions`（新文件）两侧合法行号区间汇总。 */
+export interface ValidDiffLineRanges {
+  readonly deletions: readonly DiffValidLineRange[];
+  readonly additions: readonly DiffValidLineRange[];
+  readonly firstValidLine: { readonly line: number; readonly side: 'additions' | 'deletions' } | null;
+}
+
+/**
+ * `[Renderer]` 轻量解析 Unified Diff 中所有 `@@ -a,b +c,d @@` Hunk 的合法旧/新行号区间。
+ *
+ * @remarks
+ * 用于在向 `@pierre/diffs` 透传 `selectedLines` 前执行 Hunk 边界防崩守卫，避免 Hunk 外行号触发
+ * `InteractionManager.renderSelection` 同步抛错；当补丁在 Hunk 中途被截断时按实际正文行数钳位。
+ */
+export function extractValidDiffLineRanges(diff: string): ValidDiffLineRanges {
+  if (!diff) {
+    return { deletions: [], additions: [], firstValidLine: null };
+  }
+  const deletions: DiffValidLineRange[] = [];
+  const additions: DiffValidLineRange[] = [];
+  const rawLines = diff.replace(/\r\n/g, '\n').split('\n');
+
+  let activeHunk: {
+    oldStart: number;
+    oldCount: number;
+    newStart: number;
+    newCount: number;
+    seenOld: number;
+    seenNew: number;
+  } | null = null;
+
+  const flushHunk = () => {
+    if (!activeHunk) return;
+    const hasBody = activeHunk.seenOld > 0 || activeHunk.seenNew > 0;
+    const effOld = hasBody ? Math.min(activeHunk.oldCount, activeHunk.seenOld) : activeHunk.oldCount;
+    const effNew = hasBody ? Math.min(activeHunk.newCount, activeHunk.seenNew) : activeHunk.newCount;
+    if (activeHunk.oldStart > 0 && effOld > 0) {
+      deletions.push({ start: activeHunk.oldStart, end: activeHunk.oldStart + effOld - 1 });
+    }
+    if (activeHunk.newStart > 0 && effNew > 0) {
+      additions.push({ start: activeHunk.newStart, end: activeHunk.newStart + effNew - 1 });
+    }
+    activeHunk = null;
+  };
+
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const raw = rawLines[i] ?? '';
+    if (raw === '' && i === rawLines.length - 1) continue;
+
+    if (raw.startsWith('diff --git ')) {
+      flushHunk();
+      continue;
+    }
+
+    const match = HUNK_HEADER_RE.exec(raw);
+    if (match) {
+      flushHunk();
+      activeHunk = {
+        oldStart: Number.parseInt(match[1]!, 10),
+        oldCount: match[2] !== undefined ? Number.parseInt(match[2], 10) : 1,
+        newStart: Number.parseInt(match[3]!, 10),
+        newCount: match[4] !== undefined ? Number.parseInt(match[4], 10) : 1,
+        seenOld: 0,
+        seenNew: 0,
+      };
+      continue;
+    }
+
+    if (!activeHunk) continue;
+    if (raw.startsWith(' ')) {
+      activeHunk.seenOld += 1;
+      activeHunk.seenNew += 1;
+    } else if (raw.startsWith('-')) {
+      activeHunk.seenOld += 1;
+    } else if (raw.startsWith('+')) {
+      activeHunk.seenNew += 1;
+    }
+  }
+  flushHunk();
+
+  const firstValidLine =
+    additions.length > 0
+      ? { line: additions[0]!.start, side: 'additions' as const }
+      : deletions.length > 0
+        ? { line: deletions[0]!.start, side: 'deletions' as const }
+        : null;
+
+  return { deletions, additions, firstValidLine };
+}
+
+function isLineInValidRanges(line: number, ranges: readonly DiffValidLineRange[]): boolean {
+  if (!Number.isInteger(line) || line < 1) return false;
+  return ranges.some((range) => line >= range.start && line <= range.end);
+}
+
+/**
+ * 校验透传给 `@pierre/diffs` `<PierrePatch>` 的 `selectedLines` 是否均落在当前补丁合法 Hunk 行范围内；
+ * 越界时安全降级返回 `null`，彻底杜绝 `InteractionManager.renderSelection` 同步抛错崩溃。
+ */
+export function sanitizeDiffSelectedLines(
+  range: SelectedLineRange | null | undefined,
+  validRanges: ValidDiffLineRanges,
+): SelectedLineRange | null | undefined {
+  if (range == null) return range;
+  const { start, end, side, endSide } = range;
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < 1) {
+    return null;
+  }
+
+  if (side === undefined && endSide === undefined) {
+    if (
+      isLineInValidRanges(start, validRanges.additions) &&
+      isLineInValidRanges(end, validRanges.additions)
+    ) {
+      return range;
+    }
+    if (
+      isLineInValidRanges(start, validRanges.deletions) &&
+      isLineInValidRanges(end, validRanges.deletions)
+    ) {
+      return { ...range, side: 'deletions', endSide: 'deletions' };
+    }
+    return null;
+  }
+
+  const startSide = side ?? endSide ?? 'additions';
+  const resolvedEndSide = endSide ?? startSide;
+  const startOk = isLineInValidRanges(
+    start,
+    startSide === 'deletions' ? validRanges.deletions : validRanges.additions,
+  );
+  const endOk = isLineInValidRanges(
+    end,
+    resolvedEndSide === 'deletions' ? validRanges.deletions : validRanges.additions,
+  );
+  return startOk && endOk ? range : null;
+}
 
 /**
  * `[Renderer]` 解析标准 Unified Diff 补丁文本为结构化差异行列表与增删统计。
@@ -112,7 +256,7 @@ export function parseUnifiedDiff(patch: string): ParsedDiffResult {
     const hunkMatch = HUNK_HEADER_RE.exec(raw);
     if (hunkMatch) {
       oldLine = Number.parseInt(hunkMatch[1]!, 10);
-      newLine = Number.parseInt(hunkMatch[2]!, 10);
+      newLine = Number.parseInt(hunkMatch[3]!, 10);
       lines.push({ kind: 'hunk', content: raw });
       continue;
     }
@@ -502,18 +646,49 @@ const FallbackDiffTable = React.memo(function FallbackDiffTable({
   renderAnnotation,
 }: FallbackDiffTableProps) {
   const { t } = useAppTranslation('common');
-  const dragAnchorRef = React.useRef<{ line: number; side: 'deletions' | 'additions' } | null>(
-    null,
-  );
+  const dragSessionRef = React.useRef<{
+    anchorLine: number;
+    currentLine: number;
+    side: 'deletions' | 'additions';
+    moved: boolean;
+    wasSameSingleLine: boolean;
+  } | null>(null);
+  const [fallbackDragRange, setFallbackDragRange] = React.useState<SelectedLineRange | null>(null);
 
   React.useEffect(() => {
     if (!onLineSelectionEnd) return;
-    const endDrag = () => {
-      dragAnchorRef.current = null;
+    const handlePointerUp = () => {
+      const session = dragSessionRef.current;
+      if (!session) return;
+      dragSessionRef.current = null;
+      setFallbackDragRange(null);
+      if (session.wasSameSingleLine && !session.moved) {
+        onLineSelectionEnd(null);
+        return;
+      }
+      onLineSelectionEnd({
+        start: session.anchorLine,
+        end: session.currentLine,
+        side: session.side,
+        endSide: session.side,
+      });
     };
-    window.addEventListener('pointerup', endDrag);
-    return () => window.removeEventListener('pointerup', endDrag);
+    const handleCancel = () => {
+      if (!dragSessionRef.current) return;
+      dragSessionRef.current = null;
+      setFallbackDragRange(null);
+    };
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handleCancel);
+    window.addEventListener('blur', handleCancel);
+    return () => {
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handleCancel);
+      window.removeEventListener('blur', handleCancel);
+    };
   }, [onLineSelectionEnd]);
+
+  const activeSelectedLines = fallbackDragRange ?? selectedLines;
 
   const parsed = React.useMemo(() => {
     if (providedLines) {
@@ -606,28 +781,44 @@ const FallbackDiffTable = React.memo(function FallbackDiffTable({
     ) => {
       if (!selectionEnabled || lineNo === undefined) return;
       event.preventDefault();
-      if (event.shiftKey && selectedLines && (selectedLines.side ?? 'additions') === side) {
-        onLineSelectionEnd?.({
-          start: selectedLines.start,
-          end: lineNo,
-          side,
-          endSide: side,
-        });
-        return;
-      }
-      dragAnchorRef.current = { line: lineNo, side };
-      onLineSelectionEnd?.({ start: lineNo, end: lineNo, side, endSide: side });
+      const anchorLine =
+        event.shiftKey && selectedLines && (selectedLines.side ?? 'additions') === side
+          ? selectedLines.start
+          : lineNo;
+      const wasSameSingleLine =
+        !event.shiftKey &&
+        selectedLines != null &&
+        selectedLines.start === lineNo &&
+        selectedLines.end === lineNo &&
+        (selectedLines.side ?? 'additions') === side;
+      dragSessionRef.current = {
+        anchorLine,
+        currentLine: lineNo,
+        side,
+        moved: event.shiftKey,
+        wasSameSingleLine,
+      };
+      setFallbackDragRange({ start: anchorLine, end: lineNo, side, endSide: side });
     },
-    [selectionEnabled, selectedLines, onLineSelectionEnd],
+    [selectionEnabled, selectedLines],
   );
 
   const handleLineNumberPointerEnter = React.useCallback(
     (lineNo: number | undefined, side: 'deletions' | 'additions') => {
-      const anchor = dragAnchorRef.current;
-      if (!selectionEnabled || !anchor || lineNo === undefined || anchor.side !== side) return;
-      onLineSelectionEnd?.({ start: anchor.line, end: lineNo, side, endSide: side });
+      const session = dragSessionRef.current;
+      if (!selectionEnabled || !session || lineNo === undefined || session.side !== side) return;
+      if (lineNo !== session.currentLine) {
+        session.currentLine = lineNo;
+        session.moved = true;
+        setFallbackDragRange({
+          start: session.anchorLine,
+          end: lineNo,
+          side,
+          endSide: side,
+        });
+      }
     },
-    [selectionEnabled, onLineSelectionEnd],
+    [selectionEnabled],
   );
 
   const getSpansForVisibleLine = (
@@ -671,7 +862,7 @@ const FallbackDiffTable = React.memo(function FallbackDiffTable({
                   if (seg.kind === 'normal') {
                     return seg.lines.map((lineText, idx) => {
                       const lineNo = seg.startLineNumber + idx;
-                      const isSelected = isLineInRange(lineNo, 'additions', selectedLines);
+                      const isSelected = isLineInRange(lineNo, 'additions', activeSelectedLines);
                       const isAnnotated = annotated.additions.has(lineNo);
                       return (
                         <React.Fragment key={`cn-${segIdx}-${lineNo}`}>
@@ -769,7 +960,7 @@ const FallbackDiffTable = React.memo(function FallbackDiffTable({
 
                       {region.currentLines.map((lineText, idx) => {
                         const lineNo = region.currentStartLine + idx;
-                        const isSelected = isLineInRange(lineNo, 'additions', selectedLines);
+                        const isSelected = isLineInRange(lineNo, 'additions', activeSelectedLines);
                         const isAnnotated = annotated.additions.has(lineNo);
                         return (
                           <React.Fragment key={`cc-cur-${region.index}-${lineNo}`}>
@@ -821,7 +1012,7 @@ const FallbackDiffTable = React.memo(function FallbackDiffTable({
 
                       {region.incomingLines.map((lineText, idx) => {
                         const lineNo = region.incomingStartLine + idx;
-                        const isSelected = isLineInRange(lineNo, 'additions', selectedLines);
+                        const isSelected = isLineInRange(lineNo, 'additions', activeSelectedLines);
                         const isAnnotated = annotated.additions.has(lineNo);
                         return (
                           <React.Fragment key={`cc-inc-${region.index}-${lineNo}`}>
@@ -912,9 +1103,9 @@ const FallbackDiffTable = React.memo(function FallbackDiffTable({
                       ? 'change-deletion'
                       : 'context';
                 const isSelected =
-                  isLineInRange(targetLineNo, side, selectedLines) ||
+                  isLineInRange(targetLineNo, side, activeSelectedLines) ||
                   (line.kind === 'context' &&
-                    isLineInRange(line.oldLine, 'deletions', selectedLines));
+                    isLineInRange(line.oldLine, 'deletions', activeSelectedLines));
                 const isAnnotated =
                   (targetLineNo !== undefined &&
                     (side === 'deletions'
@@ -946,17 +1137,10 @@ const FallbackDiffTable = React.memo(function FallbackDiffTable({
                             data-column-number={line.oldLine}
                             data-line-side="deletions"
                             onPointerDown={(ev) =>
-                              handleLineNumberPointerDown(
-                                line.oldLine,
-                                line.kind === 'del' ? 'deletions' : 'additions',
-                                ev,
-                              )
+                              handleLineNumberPointerDown(line.oldLine, 'deletions', ev)
                             }
                             onPointerEnter={() =>
-                              handleLineNumberPointerEnter(
-                                line.oldLine,
-                                line.kind === 'del' ? 'deletions' : 'additions',
-                              )
+                              handleLineNumberPointerEnter(line.oldLine, 'deletions')
                             }
                             className={cn(
                               'w-[1%] min-w-[3.2ch] select-none px-2 text-right text-[11px] opacity-60 tabular',
@@ -1032,8 +1216,8 @@ const FallbackDiffTable = React.memo(function FallbackDiffTable({
 
                 const leftLine = row.left?.line;
                 const rightLine = row.right?.line;
-                const leftSelected = isLineInRange(leftLine?.oldLine, 'deletions', selectedLines);
-                const rightSelected = isLineInRange(rightLine?.newLine, 'additions', selectedLines);
+                const leftSelected = isLineInRange(leftLine?.oldLine, 'deletions', activeSelectedLines);
+                const rightSelected = isLineInRange(rightLine?.newLine, 'additions', activeSelectedLines);
                 const leftAnnotated =
                   leftLine?.oldLine !== undefined && annotated.deletions.has(leftLine.oldLine);
                 const rightAnnotated =
@@ -1305,6 +1489,109 @@ export const DiffViewer = React.memo(function DiffViewer({
     [canUsePierre, lineAnnotations],
   );
 
+  const selectionEnabled = Boolean(onLineSelectionEnd);
+  const isControlledSelection = selectedLines !== undefined;
+  const onLineSelectionEndRef = React.useRef(onLineSelectionEnd);
+  onLineSelectionEndRef.current = onLineSelectionEnd;
+
+  // 当调用方传入受控 selectedLines（含 null）时，@pierre/diffs 会进入 controlledSelection 模式，
+  // 拖拽过程中仅派发 onLineSelectionStart / onLineSelectionChange 而不会自行重绘高亮。
+  // 在此处用本地拖拽态实时回灌 selectedLines，并保持回调引用恒定以规避 areOptionsEqual 误触 forceRender 重绘卡顿。
+  const [liveDragRange, setLiveDragRange] = React.useState<SelectedLineRange | null | undefined>(
+    undefined,
+  );
+  const activePointerIdRef = React.useRef<number>(1);
+  const pointerDownInsideRef = React.useRef(false);
+
+  React.useEffect(() => {
+    setLiveDragRange(undefined);
+  }, [conflictContent, diff, diffMountIdentityKey, selectionEnabled, isControlledSelection]);
+
+  React.useEffect(() => {
+    if (!selectionEnabled && liveDragRange === undefined) return;
+    const resetLocalDrag = () => {
+      pointerDownInsideRef.current = false;
+      setLiveDragRange(undefined);
+    };
+    const handleWindowBlur = () => {
+      const hadActiveDrag = liveDragRange !== undefined || pointerDownInsideRef.current;
+      pointerDownInsideRef.current = false;
+      setLiveDragRange(undefined);
+      if (hadActiveDrag && typeof document !== 'undefined') {
+        const cancelEvent =
+          typeof PointerEvent === 'function'
+            ? new PointerEvent('pointercancel', {
+                bubbles: true,
+                pointerId: activePointerIdRef.current,
+              })
+            : new Event('pointercancel', { bubbles: true });
+        document.dispatchEvent(cancelEvent);
+      }
+    };
+    window.addEventListener('pointerup', resetLocalDrag);
+    window.addEventListener('pointercancel', resetLocalDrag);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('pointerup', resetLocalDrag);
+      window.removeEventListener('pointercancel', resetLocalDrag);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [liveDragRange, selectionEnabled]);
+
+  const handlePierreSelectionStart = React.useCallback((range: SelectedLineRange | null) => {
+    setLiveDragRange(range);
+  }, []);
+
+  const handlePierreSelectionChange = React.useCallback((range: SelectedLineRange | null) => {
+    setLiveDragRange(range);
+  }, []);
+
+  const handlePierreSelectionEnd = React.useCallback((range: SelectedLineRange | null) => {
+    pointerDownInsideRef.current = false;
+    setLiveDragRange(undefined);
+    onLineSelectionEndRef.current?.(range);
+  }, []);
+
+  const effectiveSelectedLines =
+    isControlledSelection && liveDragRange !== undefined ? liveDragRange : selectedLines;
+
+  const validDiffLineRanges = React.useMemo(
+    () => (canUsePierre && !hasConflictContent ? extractValidDiffLineRanges(diff) : null),
+    [canUsePierre, diff, hasConflictContent],
+  );
+
+  const conflictTotalLines = React.useMemo(() => {
+    if (!canUsePierre || !conflictContent) return 0;
+    const normalized = conflictContent.replace(/\r\n/g, '\n');
+    const parts = normalized.split('\n');
+    if (parts.length > 1 && parts[parts.length - 1] === '') {
+      parts.pop();
+    }
+    return parts.length;
+  }, [canUsePierre, conflictContent]);
+
+  const safePierrePatchSelectedLines = React.useMemo(() => {
+    if (!validDiffLineRanges) return effectiveSelectedLines;
+    return sanitizeDiffSelectedLines(effectiveSelectedLines, validDiffLineRanges);
+  }, [effectiveSelectedLines, validDiffLineRanges]);
+
+  const safePierreConflictSelectedLines = React.useMemo(() => {
+    if (effectiveSelectedLines == null) return effectiveSelectedLines;
+    if (conflictTotalLines <= 0) return null;
+    const { start, end } = effectiveSelectedLines;
+    if (
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 1 ||
+      end < 1 ||
+      start > conflictTotalLines ||
+      end > conflictTotalLines
+    ) {
+      return null;
+    }
+    return effectiveSelectedLines;
+  }, [conflictTotalLines, effectiveSelectedLines]);
+
   const pierreDiffOptions = React.useMemo(
     () => ({
       ...pierreBaseOptions,
@@ -1313,10 +1600,23 @@ export const DiffViewer = React.memo(function DiffViewer({
       lineDiffType: 'word-alt' as const,
       diffIndicators: 'bars' as const,
       hunkSeparators: 'line-info' as const,
-      enableLineSelection: Boolean(onLineSelectionEnd),
-      onLineSelectionEnd,
+      enableLineSelection: selectionEnabled,
+      onLineSelectionStart:
+        selectionEnabled && isControlledSelection ? handlePierreSelectionStart : undefined,
+      onLineSelectionChange:
+        selectionEnabled && isControlledSelection ? handlePierreSelectionChange : undefined,
+      onLineSelectionEnd: selectionEnabled ? handlePierreSelectionEnd : undefined,
     }),
-    [pierreBaseOptions, mode, wrapLines, onLineSelectionEnd],
+    [
+      pierreBaseOptions,
+      mode,
+      wrapLines,
+      selectionEnabled,
+      isControlledSelection,
+      handlePierreSelectionStart,
+      handlePierreSelectionChange,
+      handlePierreSelectionEnd,
+    ],
   );
 
   const pierreConflictOptions = React.useMemo(
@@ -1326,10 +1626,22 @@ export const DiffViewer = React.memo(function DiffViewer({
       lineDiffType: 'word-alt' as const,
       diffIndicators: 'bars' as const,
       hunkSeparators: 'line-info' as const,
-      enableLineSelection: Boolean(onLineSelectionEnd),
-      onLineSelectionEnd,
+      enableLineSelection: selectionEnabled,
+      onLineSelectionStart:
+        selectionEnabled && isControlledSelection ? handlePierreSelectionStart : undefined,
+      onLineSelectionChange:
+        selectionEnabled && isControlledSelection ? handlePierreSelectionChange : undefined,
+      onLineSelectionEnd: selectionEnabled ? handlePierreSelectionEnd : undefined,
     }),
-    [pierreBaseOptions, wrapLines, onLineSelectionEnd],
+    [
+      pierreBaseOptions,
+      wrapLines,
+      selectionEnabled,
+      isControlledSelection,
+      handlePierreSelectionStart,
+      handlePierreSelectionChange,
+      handlePierreSelectionEnd,
+    ],
   );
 
   const normalizedPierrePatch = React.useMemo(
@@ -1375,7 +1687,7 @@ export const DiffViewer = React.memo(function DiffViewer({
             options={pierreConflictOptions}
             lineAnnotations={normalizedPierreAnnotations}
             renderAnnotation={pierreRenderAnnotation}
-            selectedLines={selectedLines}
+            selectedLines={safePierreConflictSelectedLines}
             renderMergeConflictUtility={(action) =>
               onMergeConflictAction ? (
                 <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 font-sans text-xs select-none">
@@ -1421,7 +1733,7 @@ export const DiffViewer = React.memo(function DiffViewer({
             options={pierreDiffOptions}
             lineAnnotations={normalizedPierreAnnotations}
             renderAnnotation={pierreRenderAnnotation}
-            selectedLines={selectedLines}
+            selectedLines={safePierrePatchSelectedLines}
           />
         )
       : null;
@@ -1432,6 +1744,12 @@ export const DiffViewer = React.memo(function DiffViewer({
       data-diff-engine={canUsePierre ? 'pierre' : 'fallback'}
       data-lang={activeLangId}
       data-lang-family={activeFamily}
+      onPointerDownCapture={(ev) => {
+        if (selectionEnabled) {
+          activePointerIdRef.current = ev.pointerId;
+          pointerDownInsideRef.current = true;
+        }
+      }}
       className={cn(
         hideHeader
           ? 'min-w-0 text-foreground'

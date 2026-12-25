@@ -8,27 +8,52 @@
  *   零 React `createRoot` 卸载泄漏风险，并将 `endLine` 严格钳位至 `[1, doc.lines]`。
  */
 
-import { RangeSetBuilder, StateEffect, StateField, type Extension } from '@codemirror/state';
+import {
+  RangeSet,
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+  type Extension,
+} from '@codemirror/state';
 import {
   Decoration,
   EditorView,
+  GutterMarker,
+  ViewPlugin,
   WidgetType,
+  gutterLineClass,
   type DecorationSet,
 } from '@codemirror/view';
+import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import type { PendingReviewComment } from '@/stores/workspace.store';
+import type { SourceLineRange } from './highlighter';
+
+function tCommon(key: string, options?: Record<string, unknown>): string {
+  return String(
+    rendererI18n.t(key, {
+      ns: 'common',
+      lng: getActiveRendererLocale(),
+      ...(options ?? {}),
+    }),
+  );
+}
 
 // ==============================
-// 导出审阅批注状态效应、高光行与扩展工厂
+// 导出审阅批注状态效应、完整行选区高光与扩展工厂
 // ==============================
 
 export const setReviewCommentsEffect = StateEffect.define<readonly PendingReviewComment[]>();
 export const setRevealLineEffect = StateEffect.define<number | null>();
+export const setSelectedLineRangeEffect = StateEffect.define<SourceLineRange | null>();
 
 export interface ReviewGutterCallbacks {
   readonly canAddPendingReview: boolean;
-  readonly onOpenDraftForLine: (line: number) => void;
   readonly onEditComment?: (comment: PendingReviewComment) => void;
   readonly onRemoveComment: (id: string) => void;
+  /** 行号列开始点击/拖拽整行选择时触发（用于临时收起旧浮层，避免拖拽中途抖动）。 */
+  readonly onGutterLineDragStart?: () => void;
+  /** 行号列点击/拖拽松手后触发，返回完整起止行区间或 `null`（再次点击同单行取消）。 */
+  readonly onGutterLineSelectionEnd?: (range: SourceLineRange | null) => void;
 }
 
 class InlineCommentCardWidget extends WidgetType {
@@ -68,7 +93,7 @@ class InlineCommentCardWidget extends WidgetType {
         : `L${this.comment.startLine}–L${this.comment.endLine}`;
     const badge = document.createElement('span');
     badge.className = 'verdor-cm-inline-comment-badge';
-    badge.textContent = `审阅批注 · ${rangeLabel} · 待发送`;
+    badge.textContent = tCommon('codeEditor.inlineReviewBadge', { range: rangeLabel });
     head.appendChild(badge);
 
     const actions = document.createElement('div');
@@ -79,8 +104,8 @@ class InlineCommentCardWidget extends WidgetType {
       editBtn.type = 'button';
       editBtn.className = 'verdor-cm-inline-comment-edit';
       editBtn.dataset.slot = 'source-inline-comment-edit-btn';
-      editBtn.textContent = '编辑';
-      editBtn.setAttribute('aria-label', '编辑批注');
+      editBtn.textContent = tCommon('actions.edit');
+      editBtn.setAttribute('aria-label', tCommon('codeEditor.editCommentAria'));
       editBtn.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
@@ -92,8 +117,8 @@ class InlineCommentCardWidget extends WidgetType {
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'verdor-cm-inline-comment-del';
-    delBtn.textContent = '移除';
-    delBtn.setAttribute('aria-label', '移除批注');
+    delBtn.textContent = tCommon('actions.remove');
+    delBtn.setAttribute('aria-label', tCommon('codeEditor.removeCommentAria'));
     delBtn.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -106,7 +131,7 @@ class InlineCommentCardWidget extends WidgetType {
     body.className = 'verdor-cm-inline-comment-body';
     body.textContent = this.comment.comment;
     if (this.onEdit) {
-      body.title = '点击编辑批注';
+      body.title = tCommon('codeEditor.clickToEditComment');
       body.addEventListener('click', (ev) => {
         const sel = typeof window !== 'undefined' ? window.getSelection() : null;
         if (sel && !sel.isCollapsed) return;
@@ -128,78 +153,234 @@ class InlineCommentCardWidget extends WidgetType {
 
 const REVEAL_LINE_DEC = Decoration.line({ class: 'verdor-cm-reveal-line' });
 const COMMENTED_LINE_DEC = Decoration.line({ class: 'verdor-cm-commented-line' });
+const SELECTED_LINE_DEC = Decoration.line({ class: 'verdor-cm-selected-line' });
+
+class SelectedLineGutterMarker extends GutterMarker {
+  readonly elementClass = 'verdor-cm-selected-gutter';
+}
+
+const SELECTED_GUTTER_MARKER = new SelectedLineGutterMarker();
+
+function normalizeLineRange(
+  range: SourceLineRange | null,
+  totalLines: number,
+): SourceLineRange | null {
+  if (!range || totalLines <= 0) return null;
+  const lo = Math.max(1, Math.min(Math.trunc(range.startLine), Math.trunc(range.endLine), totalLines));
+  const hi = Math.max(
+    lo,
+    Math.min(Math.max(Math.trunc(range.startLine), Math.trunc(range.endLine)), totalLines),
+  );
+  return { startLine: lo, endLine: hi };
+}
+
+const selectedLineRangeState = StateField.define<SourceLineRange | null>({
+  create: () => null,
+  update(value, tr) {
+    let next = value;
+    for (const eff of tr.effects) {
+      if (eff.is(setSelectedLineRangeEffect)) {
+        next = eff.value;
+      }
+    }
+    if (next && tr.docChanged) {
+      return normalizeLineRange(next, tr.state.doc.lines);
+    }
+    return next;
+  },
+});
+
+const selectedLineDecorationsField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    const rangeChanged = tr.effects.some((e) => e.is(setSelectedLineRangeEffect));
+    if (!rangeChanged && !tr.docChanged) {
+      return deco;
+    }
+    const range = normalizeLineRange(tr.state.field(selectedLineRangeState), tr.state.doc.lines);
+    if (!range) return Decoration.none;
+    const builder = new RangeSetBuilder<Decoration>();
+    const maxLine = Math.min(range.endLine, range.startLine + 3000);
+    for (let ln = range.startLine; ln <= maxLine; ln += 1) {
+      const pos = tr.state.doc.line(ln).from;
+      builder.add(pos, pos, SELECTED_LINE_DEC);
+    }
+    return builder.finish();
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+const selectedGutterMarkersField = StateField.define<RangeSet<GutterMarker>>({
+  create: () => RangeSet.empty,
+  update(markers, tr) {
+    const rangeChanged = tr.effects.some((e) => e.is(setSelectedLineRangeEffect));
+    if (!rangeChanged && !tr.docChanged) {
+      return markers;
+    }
+    const range = normalizeLineRange(tr.state.field(selectedLineRangeState), tr.state.doc.lines);
+    if (!range) return RangeSet.empty;
+    const builder = new RangeSetBuilder<GutterMarker>();
+    const maxLine = Math.min(range.endLine, range.startLine + 3000);
+    for (let ln = range.startLine; ln <= maxLine; ln += 1) {
+      const pos = tr.state.doc.line(ln).from;
+      builder.add(pos, pos, SELECTED_GUTTER_MARKER);
+    }
+    return builder.finish();
+  },
+  provide: (field) => gutterLineClass.from(field),
+});
 
 /**
  * 解析鼠标垂直坐标在 `EditorView` 中对应的行号（1-based）；若超出文档末尾则钳位至末行。
  */
 function resolveLineNumberAtClientY(view: EditorView, clientY: number): number {
-  const scrollerRect = view.scrollDOM.getBoundingClientRect();
-  const yInDoc = clientY - scrollerRect.top + view.scrollDOM.scrollTop;
-  const clampedY = Math.max(0, yInDoc);
-  const block = view.lineBlockAtHeight(clampedY);
+  const docTop =
+    typeof view.documentTop === 'number' && Number.isFinite(view.documentTop)
+      ? view.documentTop
+      : view.scrollDOM.getBoundingClientRect().top - view.scrollDOM.scrollTop;
+  const yInDoc = Math.max(0, clientY - docTop);
+  const block = view.lineBlockAtHeight(yInDoc);
   return view.state.doc.lineAt(block.from).number;
 }
 
 /**
- * 选中从 `anchorLine` 到 `headLine` 的完整代码行（支持正向与反向拖拽）。
+ * 构造行号列直接点击/拖拽整行选择扩展（含 `Shift + 点击` 连续扩选，1:1 对齐 Diff 行号整行高亮交互）。
+ *
+ * @remarks
+ * - CodeMirror 6 的 `EditorView.domEventHandlers` 仅绑定在 `view.contentDOM`（正文区），
+ *   无法接收兄弟节点 `.cm-gutters` / `.cm-lineNumbers` 上的鼠标事件，因此通过 `ViewPlugin` 挂载在 `view.dom`；
+ * - 拖拽期间不走锯齿状字符文本选区（`.cm-selectionBackground`），而是实时驱动整行装饰 + 行号槽左侧竖条
+ *   （`verdor-cm-selected-line` + `verdor-cm-selected-gutter`），松手后统一回调浮起锚定批注卡片。
  */
-function selectFullLineRange(view: EditorView, anchorLine: number, headLine: number): void {
-  const doc = view.state.doc;
-  const totalLines = Math.max(1, doc.lines);
-  const clampedAnchor = Math.max(1, Math.min(anchorLine, totalLines));
-  const clampedHead = Math.max(1, Math.min(headLine, totalLines));
-  const startLine = Math.min(clampedAnchor, clampedHead);
-  const endLine = Math.max(clampedAnchor, clampedHead);
-  const from = doc.line(startLine).from;
-  const to = doc.line(endLine).to;
-  // 空行时至少覆盖至换行符以保证 sel.empty === false，从而触发选区浮条
-  const effectiveTo = to === from && to < doc.length ? to + 1 : to;
-  view.dispatch({
-    selection: clampedHead >= clampedAnchor
-      ? { anchor: from, head: effectiveTo }
-      : { anchor: effectiveTo, head: from },
-  });
-}
+export function createLineNumberDragSelectionExtension(callbacksRef?: {
+  current: ReviewGutterCallbacks;
+}): Extension {
+  return ViewPlugin.fromClass(
+    class {
+      private stopDrag: (() => void) | null = null;
+      private lastAnchorLine: number | null = null;
+      private readonly handleMouseDown: (event: MouseEvent) => void;
 
-/**
- * 构造行号列直接点击/拖拽整行选择扩展（含 `Shift + 点击` 连续扩选）。
- */
-export function createLineNumberDragSelectionExtension(): Extension {
-  return EditorView.domEventHandlers({
-    mousedown(event, view) {
-      if (event.button !== 0) return false;
-      const target = event.target as HTMLElement | null;
-      const lineNumEl = target?.closest?.('.cm-lineNumbers .cm-gutterElement');
-      if (!lineNumEl) return false;
+      constructor(private readonly view: EditorView) {
+        this.handleMouseDown = (event: MouseEvent) => {
+          if (event.button !== 0) return;
+          const rawTarget = event.target;
+          const targetEl =
+            rawTarget instanceof Element
+              ? rawTarget
+              : rawTarget instanceof Node
+                ? rawTarget.parentElement
+                : null;
+          if (!targetEl?.closest?.('.cm-lineNumbers')) return;
 
-      event.preventDefault();
-      view.focus();
+          event.preventDefault();
+          event.stopPropagation();
+          this.stopDrag?.();
 
-      const clickedLine = resolveLineNumberAtClientY(view, event.clientY);
-      const anchorLine = event.shiftKey
-        ? view.state.doc.lineAt(view.state.selection.main.anchor).number
-        : clickedLine;
+          const clickedLine = resolveLineNumberAtClientY(this.view, event.clientY);
+          const currentSelected = this.view.state.field(selectedLineRangeState, false) ?? null;
+          const anchorLine = event.shiftKey
+            ? (this.lastAnchorLine ?? currentSelected?.startLine ?? clickedLine)
+            : clickedLine;
+          if (!event.shiftKey) {
+            this.lastAnchorLine = clickedLine;
+          }
 
-      selectFullLineRange(view, anchorLine, clickedLine);
+          const wasSameSingleLine =
+            !event.shiftKey &&
+            currentSelected !== null &&
+            currentSelected.startLine === clickedLine &&
+            currentSelected.endLine === clickedLine;
 
-      const handleMouseMove = (moveEv: MouseEvent) => {
-        const hoverLine = resolveLineNumberAtClientY(view, moveEv.clientY);
-        selectFullLineRange(view, anchorLine, hoverLine);
-      };
+          let lastHoverLine = clickedLine;
+          let didMoveToOtherLine = false;
 
-      const handleMouseUp = () => {
-        window.removeEventListener('mousemove', handleMouseMove);
-        window.removeEventListener('mouseup', handleMouseUp);
-      };
+          callbacksRef?.current.onGutterLineDragStart?.();
 
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
-      return true;
+          const initialRange: SourceLineRange = {
+            startLine: Math.min(anchorLine, clickedLine),
+            endLine: Math.max(anchorLine, clickedLine),
+          };
+          const lineFrom = this.view.state.doc.line(clickedLine).from;
+          this.view.dispatch({
+            ...(this.view.state.selection.main.empty ? {} : { selection: { anchor: lineFrom } }),
+            effects: setSelectedLineRangeEffect.of(initialRange),
+          });
+
+          const handleMouseMove = (moveEv: MouseEvent) => {
+            moveEv.preventDefault();
+            const scrollerRect = this.view.scrollDOM.getBoundingClientRect();
+            const edgeThreshold = 28;
+            if (moveEv.clientY < scrollerRect.top + edgeThreshold) {
+              this.view.scrollDOM.scrollTop -= 14;
+            } else if (moveEv.clientY > scrollerRect.bottom - edgeThreshold) {
+              this.view.scrollDOM.scrollTop += 14;
+            }
+            const clampedY =
+              scrollerRect.bottom > scrollerRect.top
+                ? Math.max(scrollerRect.top, Math.min(scrollerRect.bottom, moveEv.clientY))
+                : moveEv.clientY;
+            const hoverLine = resolveLineNumberAtClientY(this.view, clampedY);
+            if (hoverLine === lastHoverLine) return;
+            lastHoverLine = hoverLine;
+            didMoveToOtherLine = true;
+            this.view.dispatch({
+              effects: setSelectedLineRangeEffect.of({
+                startLine: Math.min(anchorLine, hoverLine),
+                endLine: Math.max(anchorLine, hoverLine),
+              }),
+            });
+          };
+
+          const finishDrag = (cancelled: boolean) => {
+            window.removeEventListener('mousemove', handleMouseMove);
+            window.removeEventListener('mouseup', handleMouseUp);
+            window.removeEventListener('blur', handleBlur);
+            this.stopDrag = null;
+            if (cancelled) {
+              this.view.dispatch({ effects: setSelectedLineRangeEffect.of(null) });
+              callbacksRef?.current.onGutterLineSelectionEnd?.(null);
+              return;
+            }
+            if (wasSameSingleLine && !didMoveToOtherLine) {
+              this.lastAnchorLine = null;
+              this.view.dispatch({ effects: setSelectedLineRangeEffect.of(null) });
+              callbacksRef?.current.onGutterLineSelectionEnd?.(null);
+              return;
+            }
+            const finalRange: SourceLineRange = {
+              startLine: Math.min(anchorLine, lastHoverLine),
+              endLine: Math.max(anchorLine, lastHoverLine),
+            };
+            callbacksRef?.current.onGutterLineSelectionEnd?.(finalRange);
+          };
+
+          const handleMouseUp = () => finishDrag(false);
+          const handleBlur = () => finishDrag(true);
+
+          this.stopDrag = () => {
+            window.removeEventListener('mousemove', handleMouseMove);
+            window.removeEventListener('mouseup', handleMouseUp);
+            window.removeEventListener('blur', handleBlur);
+            this.stopDrag = null;
+          };
+          window.addEventListener('mousemove', handleMouseMove);
+          window.addEventListener('mouseup', handleMouseUp);
+          window.addEventListener('blur', handleBlur);
+        };
+
+        this.view.dom.addEventListener('mousedown', this.handleMouseDown);
+      }
+
+      destroy() {
+        this.stopDrag?.();
+        this.view.dom.removeEventListener('mousedown', this.handleMouseDown);
+      }
     },
-  });
+  );
 }
 
-/** 构造纯 DOM 原地审阅批注嵌卡 + 跳转高光行 + 行号拖拽选行组合扩展（无冗余 `+` Gutter 列）。 */
+/** 构造纯 DOM 原地审阅批注嵌卡 + 跳转高光行 + Diff 同源整行号拖拽选行组合扩展（无冗余 `+` Gutter 列）。 */
 export function createReviewGutterExtension(callbacksRef: {
   current: ReviewGutterCallbacks;
 }): Extension {
@@ -290,7 +471,10 @@ export function createReviewGutterExtension(callbacksRef: {
   return [
     commentsState,
     revealLineState,
+    selectedLineRangeState,
+    selectedLineDecorationsField,
+    selectedGutterMarkersField,
     inlineWidgetsField,
-    createLineNumberDragSelectionExtension(),
+    createLineNumberDragSelectionExtension(callbacksRef),
   ];
 }

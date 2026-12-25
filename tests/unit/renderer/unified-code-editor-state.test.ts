@@ -21,7 +21,9 @@ import {
 import {
   createReviewGutterExtension,
   setReviewCommentsEffect,
+  setSelectedLineRangeEffect,
 } from '@/components/code-editor/extensions/reviewGutter';
+import { EditorView, gutterLineClass } from '@codemirror/view';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
 import {
   patchPreferencesInStorage,
@@ -320,5 +322,26 @@ describe('plan/0061 · 统一代码编辑器状态机、标签守卫与 sourceAu
     }).state;
     // 确认状态正常应用，且不再依赖独立 cm-reviewGutter 槽位
     expect(state.doc.lines).toBe(4);
+
+    // 验证行号拖拽完整行选区同时产出整行装饰与 gutterLineClass 左侧竖条标记
+    state = state.update({
+      effects: setSelectedLineRangeEffect.of({ startLine: 1, endLine: 3 }),
+    }).state;
+    const gutterSets = state.facet(gutterLineClass);
+    const gutterCount = gutterSets.reduce((sum, set) => sum + set.size, 0);
+    expect(gutterCount).toBe(3);
+
+    const decSets = state.facet(EditorView.decorations).filter((d) => typeof d !== 'function');
+    const selectedLineCount = decSets.reduce((sum, set) => {
+      let count = 0;
+      set.between(0, state.doc.length, (_from, _to, val) => {
+        if (val.spec.class === 'verdor-cm-selected-line') count += 1;
+      });
+      return sum + count;
+    }, 0);
+    expect(selectedLineCount).toBe(3);
+
+    state = state.update({ effects: setSelectedLineRangeEffect.of(null) }).state;
+    expect(state.facet(gutterLineClass).reduce((sum, set) => sum + set.size, 0)).toBe(0);
   });
 });

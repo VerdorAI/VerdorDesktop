@@ -50,6 +50,23 @@
     "expandRemainingLines": "Show {{hidden}} more lines ({{total}} total)",
     "quoteLinesToChat": "Quote L{{start}}–L{{end}} in chat"
   },
+  "codeEditor": {
+    "inlineReviewBadge": "Review note · {{range}} · Pending",
+    "editCommentAria": "Edit review comment",
+    "removeCommentAria": "Remove review comment",
+    "clickToEditComment": "Click to edit comment",
+    "commentLinesTitle": "Comment on {{range}}",
+    "addReviewCommentAria": "Add review comment",
+    "copiedCode": "Code copied",
+    "copySelectedCode": "Copy selected code",
+    "copiedPathRef": "Path & lines copied",
+    "copyPathRef": "Copy path & line numbers",
+    "quoteToChat": "Quote in chat"
+  },
+  "imageHover": {
+    "openInSidebar": "Open image in sidebar",
+    "previewUnavailable": "Image preview unavailable"
+  },
   "diff": {
     "defaultTitle": "Diff",
     "preparingView": "Preparing diff view…",

@@ -31,6 +31,7 @@ import {
   resolveEditorDropText,
   useLabelDropZone,
 } from '@/components/label-drag';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import type { PendingReviewComment } from '@/stores/workspace.store';
 import { SourceReviewDraftDialog } from '@/features/right-side/files/SourceReviewDraftDialog';
@@ -45,6 +46,7 @@ import {
   createReviewGutterExtension,
   setRevealLineEffect,
   setReviewCommentsEffect,
+  setSelectedLineRangeEffect,
   type ReviewGutterCallbacks,
 } from './extensions/reviewGutter';
 import type { FindRange, ReplaceChange } from '@/components/find-bar/findEngine';
@@ -168,8 +170,10 @@ function UnifiedCodeEditorInner({
   findHandleRef,
   onSelectionHasRangeChange,
 }: UnifiedCodeEditorProps) {
+  const { t } = useAppTranslation('common');
   const hostRef = React.useRef<HTMLDivElement | null>(null);
   const editorMountRef = React.useRef<HTMLDivElement | null>(null);
+  const reviewDialogWrapRef = React.useRef<HTMLDivElement | null>(null);
   const viewRef = React.useRef<EditorView | null>(null);
 
   const compartmentsRef = React.useRef<{
@@ -216,15 +220,110 @@ function UnifiedCodeEditorInner({
   );
   const [reviewDraftRange, setReviewDraftRange] = React.useState<SourceLineRange | null>(null);
   const [editingCommentId, setEditingCommentId] = React.useState<string | null>(null);
+  const isGutterDraggingRef = React.useRef(false);
   const editingComment = React.useMemo(
     () => (editingCommentId ? (comments.find((item) => item.id === editingCommentId) ?? null) : null),
     [comments, editingCommentId],
   );
   const [copiedAction, setCopiedAction] = React.useState<'code' | 'ref' | null>(null);
+  const [reviewDialogPos, setReviewDialogPos] = React.useState<{
+    readonly top: number;
+    readonly left: number;
+    readonly width: number;
+  }>({ top: 12, left: 12, width: 344 });
 
-  // 切换文件或目标批注被切会话/底部审阅坞移除时自动收起编辑弹层，避免陈旧快照错改其他条目（BUG 0177）。
+  // 按选中/编辑代码行的实际屏幕坐标，将审阅批注浮卡精准锚定在选中行下方或上方（对齐 GitDiffSheet ReviewDraft）
+  const activeDialogAnchorRange = React.useMemo<SourceLineRange | null>(() => {
+    if (reviewDraftRange) return reviewDraftRange;
+    if (editingComment && onUpdateComment) {
+      return { startLine: editingComment.startLine, endLine: editingComment.endLine };
+    }
+    return null;
+  }, [editingComment, onUpdateComment, reviewDraftRange]);
+
+  // 同步当前批注/编辑区间至整行与行号槽高亮（拖拽行号期间由 reviewGutter 实时驱动，不抢写）
   React.useEffect(() => {
+    if (isGutterDraggingRef.current) return;
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({ effects: setSelectedLineRangeEffect.of(activeDialogAnchorRange) });
+  }, [activeDialogAnchorRange, filePath]);
+
+  React.useLayoutEffect(() => {
+    if (!activeDialogAnchorRange) return;
+    const view = viewRef.current;
+    const host = hostRef.current;
+    if (!view || !host) return;
+
+    const updatePosition = () => {
+      const hostRect = host.getBoundingClientRect();
+      if (hostRect.width <= 0 || hostRect.height <= 0) return;
+      const doc = view.state.doc;
+      const totalLines = Math.max(1, doc.lines);
+      const startLine = Math.max(1, Math.min(activeDialogAnchorRange.startLine, totalLines));
+      const endLine = Math.max(startLine, Math.min(activeDialogAnchorRange.endLine, totalLines));
+      const startPos = doc.line(startLine).from;
+      const endPos = doc.line(endLine).to;
+      const startCoords = view.coordsAtPos(startPos);
+      const endCoords = view.coordsAtPos(endPos);
+
+      const gutterEl = view.dom.querySelector<HTMLElement>('.cm-gutters');
+      const gutterRightRel = gutterEl
+        ? gutterEl.getBoundingClientRect().right - hostRect.left + 10
+        : 52;
+
+      const docTop =
+        typeof view.documentTop === 'number' && Number.isFinite(view.documentTop)
+          ? view.documentTop
+          : view.scrollDOM.getBoundingClientRect().top - view.scrollDOM.scrollTop;
+      const startBlock = view.lineBlockAt(startPos);
+      const endBlock = view.lineBlockAt(endPos);
+
+      const startTopRel = startCoords
+        ? startCoords.top - hostRect.top
+        : docTop + startBlock.top - hostRect.top;
+      const endBottomRel = endCoords
+        ? endCoords.bottom - hostRect.top
+        : docTop + endBlock.bottom - hostRect.top;
+
+      const width = Math.min(360, Math.max(220, Math.round(hostRect.width - 24)));
+      const height = reviewDialogWrapRef.current?.offsetHeight || 168;
+      const maxTop = Math.max(8, hostRect.height - height - 8);
+      const fitsBelow = endBottomRel + 8 + height <= hostRect.height - 8;
+      const rawTop = fitsBelow ? endBottomRel + 8 : startTopRel - height - 8;
+      const top = Math.max(8, Math.min(maxTop, Math.round(rawTop)));
+      const rawLeft = startCoords ? startCoords.left - hostRect.left : gutterRightRel;
+      const left = Math.max(
+        12,
+        Math.min(Math.max(12, hostRect.width - width - 12), Math.round(rawLeft)),
+      );
+
+      setReviewDialogPos((prev) =>
+        prev.top === top && prev.left === left && prev.width === width
+          ? prev
+          : { top, left, width },
+      );
+    };
+
+    updatePosition();
+    const scroller = view.scrollDOM;
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePosition);
+    observer?.observe(host);
+    if (reviewDialogWrapRef.current) observer?.observe(reviewDialogWrapRef.current);
+    scroller.addEventListener('scroll', updatePosition, { passive: true });
+    window.addEventListener('resize', updatePosition);
+    return () => {
+      observer?.disconnect();
+      scroller.removeEventListener('scroll', updatePosition);
+      window.removeEventListener('resize', updatePosition);
+    };
+  }, [activeDialogAnchorRange]);
+
+  // 切换文件或目标批注被切会话/底部审阅坞移除时自动收起编辑与行选批注弹层，避免陈旧快照错改其他条目（BUG 0177）。
+  React.useEffect(() => {
+    isGutterDraggingRef.current = false;
     setEditingCommentId(null);
+    setReviewDraftRange(null);
   }, [filePath]);
 
   React.useEffect(() => {
@@ -292,20 +391,22 @@ function UnifiedCodeEditorInner({
   );
 
   const clearEditorSelectionAndPopups = React.useCallback(() => {
+    isGutterDraggingRef.current = false;
     setReviewDraftRange(null);
     setEditingCommentId(null);
     setSelectionBubble(null);
     const view = viewRef.current;
-    if (view && !view.state.selection.main.empty) {
+    if (view) {
       view.dispatch({
-        selection: { anchor: view.state.selection.main.head },
+        ...(view.state.selection.main.empty ? {} : { selection: { anchor: view.state.selection.main.head } }),
+        effects: setSelectedLineRangeEffect.of(null),
       });
     }
   }, []);
 
-  // 点击空白处或编辑器外部时释放选中区域与弹出框（支持评论框与选区快捷浮条）
+  // 点击空白处或编辑器外部时释放选中区域与弹出框（支持评论框、已有批注编辑框与选区快捷浮条）
   React.useEffect(() => {
-    if (!selectionBubble && !reviewDraftRange) return;
+    if (!selectionBubble && !reviewDraftRange && !editingComment) return;
     const handlePointerDown = (event: PointerEvent) => {
       const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
       const isInsidePopup = path.some((node) => {
@@ -320,6 +421,10 @@ function UnifiedCodeEditorInner({
       });
       if (isInsidePopup) return;
 
+      const targetEl = event.target instanceof HTMLElement ? event.target : null;
+      // 正在点击行号列重新拖选整行时交由 reviewGutter 接管，避免提前清空选区打断拖拽
+      if (targetEl?.closest?.('.cm-lineNumbers')) return;
+
       const host = hostRef.current;
       const isInsideHost = Boolean(host && path.includes(host));
       if (!isInsideHost) {
@@ -327,12 +432,14 @@ function UnifiedCodeEditorInner({
         return;
       }
 
-      // 点击编辑器内部：先收起已打开的评论草稿框；若点击在空白滚动区或非代码行空白处，同步释放选区
+      // 点击编辑器内部：先收起已打开的评论草稿框与批注编辑框；若点击在空白滚动区或非代码行空白处，同步释放选区
       if (reviewDraftRange) {
         setReviewDraftRange(null);
       }
+      if (editingComment) {
+        setEditingCommentId(null);
+      }
       const view = viewRef.current;
-      const targetEl = event.target instanceof HTMLElement ? event.target : null;
       const isOnLineOrGutter = Boolean(
         targetEl?.closest?.('.cm-line, .cm-lineNumbers, .cm-foldGutter, .cm-panels'),
       );
@@ -348,7 +455,7 @@ function UnifiedCodeEditorInner({
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown, true);
     };
-  }, [clearEditorSelectionAndPopups, reviewDraftRange, selectionBubble]);
+  }, [clearEditorSelectionAndPopups, editingComment, reviewDraftRange, selectionBubble]);
 
   const handleCopyText = React.useCallback((kind: 'code' | 'ref', text: string) => {
     if (!text) return;
@@ -365,11 +472,6 @@ function UnifiedCodeEditorInner({
 
   const reviewGutterCallbacksRef = React.useRef<ReviewGutterCallbacks>({
     canAddPendingReview,
-    onOpenDraftForLine: (line) => {
-      setSelectionBubble(null);
-      setEditingCommentId(null);
-      setReviewDraftRange({ startLine: line, endLine: line });
-    },
     onEditComment: (comment) => {
       if (!callbacksRef.current.onUpdateComment) return;
       setSelectionBubble(null);
@@ -380,14 +482,21 @@ function UnifiedCodeEditorInner({
       setEditingCommentId((prev) => (prev === id ? null : prev));
       callbacksRef.current.onRemoveComment?.(id);
     },
+    onGutterLineDragStart: () => {
+      isGutterDraggingRef.current = true;
+      setSelectionBubble(null);
+      setReviewDraftRange(null);
+      setEditingCommentId(null);
+    },
+    onGutterLineSelectionEnd: (range) => {
+      isGutterDraggingRef.current = false;
+      setSelectionBubble(null);
+      setEditingCommentId(null);
+      setReviewDraftRange(range);
+    },
   });
   reviewGutterCallbacksRef.current = {
     canAddPendingReview,
-    onOpenDraftForLine: (line) => {
-      setSelectionBubble(null);
-      setEditingCommentId(null);
-      setReviewDraftRange({ startLine: line, endLine: line });
-    },
     onEditComment: callbacksRef.current.onUpdateComment
       ? (comment) => {
           setSelectionBubble(null);
@@ -398,6 +507,18 @@ function UnifiedCodeEditorInner({
     onRemoveComment: (id) => {
       setEditingCommentId((prev) => (prev === id ? null : prev));
       callbacksRef.current.onRemoveComment?.(id);
+    },
+    onGutterLineDragStart: () => {
+      isGutterDraggingRef.current = true;
+      setSelectionBubble(null);
+      setReviewDraftRange(null);
+      setEditingCommentId(null);
+    },
+    onGutterLineSelectionEnd: (range) => {
+      isGutterDraggingRef.current = false;
+      setSelectionBubble(null);
+      setEditingCommentId(null);
+      setReviewDraftRange(range);
     },
   };
 
@@ -699,7 +820,7 @@ function UnifiedCodeEditorInner({
         />
       ) : null}
 
-      {selectionBubble && !reviewDraftRange ? (
+      {selectionBubble && !reviewDraftRange && !editingComment ? (
         <div
           data-slot="code-editor-selection-bubble"
           style={{ top: selectionBubble.top, left: selectionBubble.left }}
@@ -718,12 +839,13 @@ function UnifiedCodeEditorInner({
             <button
               type="button"
               data-slot="code-editor-bubble-comment-btn"
-              title={
-                selectionBubble.startLine === selectionBubble.endLine
-                  ? `评论 L${selectionBubble.startLine}`
-                  : `评论 L${selectionBubble.startLine}–L${selectionBubble.endLine}`
-              }
-              aria-label="添加审阅批注"
+              title={t('codeEditor.commentLinesTitle', {
+                range:
+                  selectionBubble.startLine === selectionBubble.endLine
+                    ? `L${selectionBubble.startLine}`
+                    : `L${selectionBubble.startLine}–L${selectionBubble.endLine}`,
+              })}
+              aria-label={t('codeEditor.addReviewCommentAria')}
               className="inline-flex size-7 items-center justify-center rounded-md text-review tx-fast cursor-pointer hover:bg-accent"
               onMouseDown={(ev) => {
                 ev.preventDefault();
@@ -741,8 +863,12 @@ function UnifiedCodeEditorInner({
           <button
             type="button"
             data-slot="code-editor-bubble-copy-btn"
-            title={copiedAction === 'code' ? '已复制代码' : '复制选中代码'}
-            aria-label="复制选中代码"
+            title={
+              copiedAction === 'code'
+                ? t('codeEditor.copiedCode')
+                : t('codeEditor.copySelectedCode')
+            }
+            aria-label={t('codeEditor.copySelectedCode')}
             className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             onMouseDown={(ev) => {
               ev.preventDefault();
@@ -759,8 +885,12 @@ function UnifiedCodeEditorInner({
           <button
             type="button"
             data-slot="code-editor-bubble-copy-ref-btn"
-            title={copiedAction === 'ref' ? '已复制路径与行号' : '复制路径与行号'}
-            aria-label="复制路径与行号"
+            title={
+              copiedAction === 'ref'
+                ? t('codeEditor.copiedPathRef')
+                : t('codeEditor.copyPathRef')
+            }
+            aria-label={t('codeEditor.copyPathRef')}
             className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             onMouseDown={(ev) => {
               ev.preventDefault();
@@ -782,8 +912,8 @@ function UnifiedCodeEditorInner({
             <button
               type="button"
               data-slot="code-editor-bubble-quote-btn"
-              title="引用到对话"
-              aria-label="引用到对话"
+              title={t('codeEditor.quoteToChat')}
+              aria-label={t('codeEditor.quoteToChat')}
               className="inline-flex size-7 items-center justify-center rounded-md text-emphasis tx-fast cursor-pointer hover:bg-accent"
               onMouseDown={(ev) => {
                 ev.preventDefault();
@@ -803,8 +933,14 @@ function UnifiedCodeEditorInner({
 
       {reviewDraftRange ? (
         <div
+          ref={reviewDialogWrapRef}
           data-slot="code-editor-review-dialog-wrap"
-          className="absolute right-3 top-3 z-[var(--z-local-float)] w-[min(420px,calc(100%-24px))] select-none"
+          style={{
+            top: `${reviewDialogPos.top}px`,
+            left: `${reviewDialogPos.left}px`,
+            width: `${reviewDialogPos.width}px`,
+          }}
+          className="absolute z-[var(--z-local-float)] select-none"
         >
           <SourceReviewDraftDialog
             filePath={filePath}
@@ -828,8 +964,14 @@ function UnifiedCodeEditorInner({
         </div>
       ) : editingComment && onUpdateComment ? (
         <div
+          ref={reviewDialogWrapRef}
           data-slot="code-editor-review-dialog-wrap"
-          className="absolute right-3 top-3 z-[var(--z-local-float)] w-[min(420px,calc(100%-24px))] select-none"
+          style={{
+            top: `${reviewDialogPos.top}px`,
+            left: `${reviewDialogPos.left}px`,
+            width: `${reviewDialogPos.width}px`,
+          }}
+          className="absolute z-[var(--z-local-float)] select-none"
         >
           <SourceReviewDraftDialog
             key={editingComment.id}

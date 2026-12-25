@@ -50,6 +50,23 @@
     "expandRemainingLines": "展开剩余 {{hidden}} 行（共 {{total}} 行）",
     "quoteLinesToChat": "引用 L{{start}}–L{{end}} 到对话"
   },
+  "codeEditor": {
+    "inlineReviewBadge": "审阅批注 · {{range}} · 待发送",
+    "editCommentAria": "编辑批注",
+    "removeCommentAria": "移除批注",
+    "clickToEditComment": "点击编辑批注",
+    "commentLinesTitle": "评论 {{range}}",
+    "addReviewCommentAria": "添加审阅批注",
+    "copiedCode": "已复制代码",
+    "copySelectedCode": "复制选中代码",
+    "copiedPathRef": "已复制路径与行号",
+    "copyPathRef": "复制路径与行号",
+    "quoteToChat": "引用到对话"
+  },
+  "imageHover": {
+    "openInSidebar": "在侧栏打开图片",
+    "previewUnavailable": "图片预览暂不可用"
+  },
   "diff": {
     "defaultTitle": "变更差异",
     "preparingView": "正在准备差异视图…",
