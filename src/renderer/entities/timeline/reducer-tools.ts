@@ -55,11 +55,65 @@ function isStubToolInputJson(raw: string): boolean {
   return keys.every((k) => TOOL_PATH_ONLY_KEYS.has(k.trim().toLowerCase()));
 }
 
+const GENERIC_PLACEHOLDER_TOOL_NAMES = new Set([
+  'other',
+  'tool',
+  'execute',
+  'read',
+  'edit',
+  'search',
+  'think',
+  'fetch',
+  'move',
+  'delete',
+  'switch_mode',
+]);
+
+function isAskQuestionName(name: string): boolean {
+  const normalized = name.trim().toLowerCase();
+  if (!normalized) return false;
+  if (normalized.includes('askuserquestion') || normalized.includes('ask_user_question')) {
+    return true;
+  }
+  const tail = normalized.split(/(?:__|[:./])/).filter(Boolean).at(-1) ?? normalized;
+  return (
+    tail === 'ask_question' ||
+    tail === 'askuserquestion' ||
+    tail === 'ask_user_question' ||
+    tail === 'ask-user-question' ||
+    tail === 'request_user_input' ||
+    tail === 'requestuserinput'
+  );
+}
+
+/**
+ * 合并先后到达的工具名称：当旧名称为空或通用占位（如 ACP `other` / `ToolKind`）或新名称明确为
+ * 交互提问工具时采用新名称，避免工具名后置富化被旧占位名吞掉。
+ *
+ * @internal
+ */
+export function resolveEnrichedToolName(previous: string, incoming: string): string {
+  const prevTrim = previous.trim();
+  const incTrim = incoming.trim();
+  if (!incTrim) return previous;
+  if (!prevTrim) return incoming;
+  if (prevTrim === incTrim) return previous;
+  if (
+    GENERIC_PLACEHOLDER_TOOL_NAMES.has(prevTrim.toLowerCase()) ||
+    (!isAskQuestionName(prevTrim) && isAskQuestionName(incTrim))
+  ) {
+    return incoming;
+  }
+  return previous;
+}
+
 /**
  * 合并先后到达的工具入参 JSON：严禁空对象或仅含路径的占位（如 `{"path":"..."}`）
  * 反向覆写已落位的完整编辑载荷（`BUG 0130`）。
+ *
+ * @internal
  */
-function mergeToolInputJson(previous: string, incoming: string): string {
+export function mergeToolInputJson(previous: string, incoming: string): string {
   const incTrim = incoming.trim();
   if (!incTrim || incTrim === '{}' || incTrim === 'null') {
     return previous || incoming;
@@ -105,13 +159,88 @@ export function applyToolCallStarted(
       ts,
     );
   }
+  // 若目标 toolCallId 不在 activeTurn，而属于已结算历史轮次的延迟工具名/入参富化帧（如 ask_question 补全 questions），
+  // 直接在对应历史轮次原位合并，绝不通过 ensureActiveTurn 伪造运行中幽灵轮次。
+  if (
+    ev.toolCallId &&
+    (!prev.activeTurn ||
+      !prev.activeTurn.items.some(
+        (item) => item.kind === 'tool_call' && item.toolCallId === ev.toolCallId,
+      ))
+  ) {
+    for (let tIdx = prev.committedTurns.length - 1; tIdx >= 0; tIdx -= 1) {
+      const turn = prev.committedTurns[tIdx];
+      if (!turn) continue;
+      const itemIdx = turn.items.findIndex(
+        (item) => item.kind === 'tool_call' && item.toolCallId === ev.toolCallId,
+      );
+      if (itemIdx < 0) continue;
+      const existing = turn.items[itemIdx] as ToolCallTimelineItem;
+      const effectiveToolName = resolveEnrichedToolName(existing.toolName, ev.toolName || '');
+      const effectiveInputJson = mergeToolInputJson(existing.inputJson || '', ev.inputJson || '');
+      const linkedSubagentId = ev.linkedSubagentId || existing.linkedSubagentId || '';
+      const parentToolCallId = ev.parentToolCallId || existing.parentToolCallId || '';
+      const recognitionTier = ev.recognitionTier || existing.recognitionTier || '';
+      if (
+        effectiveToolName === existing.toolName &&
+        effectiveInputJson === existing.inputJson &&
+        linkedSubagentId === (existing.linkedSubagentId || '') &&
+        parentToolCallId === (existing.parentToolCallId || '') &&
+        recognitionTier === (existing.recognitionTier || '')
+      ) {
+        return { ...prev, latestSeq: nextLatestSeq };
+      }
+      const activity = classifyActivityStep(
+        effectiveToolName,
+        effectiveInputJson,
+        existing.output,
+        prev.currentRepoContext,
+        {
+          previousFilePath: existing.activity.filePath,
+          ...(linkedSubagentId ? { linkedSubagentId } : {}),
+          ...(recognitionTier ? { recognitionTier } : {}),
+        },
+      );
+      const updatedTool: ToolCallTimelineItem = {
+        ...existing,
+        toolName: effectiveToolName,
+        inputJson: effectiveInputJson,
+        activity,
+        ...(activity.diffStats
+          ? { diffStats: activity.diffStats }
+          : existing.diffStats
+            ? { diffStats: existing.diffStats }
+            : {}),
+        ...(activity.git ? { gitEvent: activity.git } : {}),
+        ...(linkedSubagentId ? { linkedSubagentId } : {}),
+        ...(parentToolCallId ? { parentToolCallId } : {}),
+        ...(recognitionTier ? { recognitionTier } : {}),
+      };
+      const nextTurnItems = [...turn.items];
+      nextTurnItems[itemIdx] = updatedTool;
+      const nextCommitted = [...prev.committedTurns];
+      nextCommitted[tIdx] = { ...turn, items: nextTurnItems };
+      const nextExternalSubagents =
+        linkedSubagentId && !linkedSubagentId.startsWith('meta:')
+          ? linkSubagentToParentTool(prev.externalSubagents, linkedSubagentId, ev.toolCallId, ts)
+          : prev.externalSubagents;
+      return withUpdatedActiveTurn(prev, nextCommitted, prev.activeTurn, {
+        latestSeq: nextLatestSeq,
+        currentRepoContext: deriveNextRepoContext(prev.currentRepoContext, updatedTool),
+        ...(nextExternalSubagents !== prev.externalSubagents
+          ? { externalSubagents: nextExternalSubagents }
+          : {}),
+      });
+    }
+  }
+
   const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
   const nextItems = [...activeTurn.items];
   const existingIdx = nextItems.findIndex(
     (item) => item.kind === 'tool_call' && item.toolCallId === ev.toolCallId,
   );
   const existing = existingIdx >= 0 ? (nextItems[existingIdx] as ToolCallTimelineItem) : null;
-  const effectiveToolName = ev.toolName || existing?.toolName || '';
+  const effectiveToolName = resolveEnrichedToolName(existing?.toolName || '', ev.toolName || '');
   const incomingInput = ev.inputJson || '';
   const effectiveInputJson = mergeToolInputJson(existing?.inputJson || '', incomingInput);
   const effectiveOutput = existing?.output ?? '';
@@ -350,10 +479,11 @@ export function applyToolCallCompleted(
 
   const durationMs = Number.parseInt(ev.durationMs || '0', 10) || undefined;
   const buildMergedTool = (cur: ToolCallTimelineItem): ToolCallTimelineItem => {
+    const nextToolName = resolveEnrichedToolName(cur.toolName, ev.toolName || '');
     const nextOutput = ev.output || cur.output;
     const linkedSubagentId = ev.linkedSubagentId || cur.linkedSubagentId || '';
     const activity = classifyActivityStep(
-      cur.toolName,
+      nextToolName,
       cur.inputJson,
       nextOutput,
       prev.currentRepoContext,
@@ -369,6 +499,7 @@ export function applyToolCallCompleted(
     const resolvedDuration = durationMs ?? cur.durationMs;
     return {
       ...curWithoutLive,
+      toolName: nextToolName,
       output: nextOutput,
       isError: keepUserStopped ? false : ev.isError,
       status: keepUserStopped ? 'aborted' : 'completed',

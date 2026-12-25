@@ -246,15 +246,22 @@ interface OptimisticallyDismissedApprovalEntry {
   readonly originSessionId: string;
   readonly approvalId: string;
   readonly toolCallId: string;
+  readonly turnId: string;
   readonly isAskQuestion: boolean;
 }
 
 /**
  * 已在前端 0ms 乐观隐藏、等待后台 `ResolveApproval` 落盘收敛的阻塞式待审批记录（按全局唯一 `approvalId` 索引）。
  * 防止并发到达的快照刷新、父子会话汇聚通知或 `watchAttached` 在 `approvalResolved` 帧抵达前将该审批重新闪现，
- * 同时追踪其 `toolCallId` 以阻止同轮 `tool_call` 降级复活为非阻塞问答卡或把侧栏反写回「需处理」。
+ * 同时追踪其 `toolCallId`（缺省时降级绑定具体 `turnId` 作用域）以阻止同轮 `tool_call` 降级复活为非阻塞问答卡。
  */
 const optimisticallyDismissedApprovalsById = new Map<string, OptimisticallyDismissedApprovalEntry>();
+
+function resolveDismissedQuestionToken(entry: OptimisticallyDismissedApprovalEntry): string {
+  if (entry.toolCallId) return entry.toolCallId;
+  if (entry.turnId) return `__ask_question_dismissed_turn__:${entry.turnId}`;
+  return '__ask_question_dismissed__';
+}
 
 function markApprovalOptimisticallyDismissed(
   sessionId: string,
@@ -268,6 +275,7 @@ function markApprovalOptimisticallyDismissed(
     originSessionId: (approval.originSessionId || '').trim(),
     approvalId: aid,
     toolCallId: (approval.toolCallId || '').trim(),
+    turnId: (approval.turnId || '').trim(),
     isAskQuestion: isAskUserQuestionToolName(approval.toolName),
   });
 }
@@ -294,7 +302,7 @@ function clearOptimisticallyDismissedApprovalsForSession(sessionId: string): boo
 function pruneOptimisticallyDismissedApprovalsFromSnapshot(
   sessionId: string,
   serverApprovals: readonly PendingApproval__Output[],
-  view: SessionViewState,
+  _view: SessionViewState,
 ): boolean {
   const sid = sessionId.trim();
   if (!sid || optimisticallyDismissedApprovalsById.size === 0) return false;
@@ -303,10 +311,10 @@ function pruneOptimisticallyDismissedApprovalsFromSnapshot(
   for (const [aid, entry] of optimisticallyDismissedApprovalsById) {
     if (entry.sessionId !== sid && entry.originSessionId !== sid) continue;
     if (serverIds.has(aid)) continue;
-    if (hasResolvedApprovalInView(view, aid) || view.turnStatus !== 'TURN_STATUS_RUNNING') {
-      optimisticallyDismissedApprovalsById.delete(aid);
-      pruned = true;
-    }
+    // 服务端权威快照已不再包含该 pendingApproval，说明审批已由服务端收敛（即便同轮仍在 RUNNING 继续执行），
+    // 立即清理乐观隐藏占位，杜绝切会话回流后脏残留封杀后续 AskQuestion。
+    optimisticallyDismissedApprovalsById.delete(aid);
+    pruned = true;
   }
   return pruned;
 }
@@ -343,11 +351,7 @@ function collectDismissedQuestionToolIds(sessionId: string): Set<string> | undef
     if (!entry.isAskQuestion) continue;
     if (entry.sessionId !== sid && entry.originSessionId !== sid) continue;
     if (!result) result = new Set<string>();
-    if (entry.toolCallId) {
-      result.add(entry.toolCallId);
-    } else {
-      result.add('__ask_question_dismissed__');
-    }
+    result.add(resolveDismissedQuestionToken(entry));
   }
   return result;
 }
@@ -357,7 +361,7 @@ function buildDismissedQuestionToolIdsRecord(): Record<string, readonly string[]
   const map = new Map<string, Set<string>>();
   for (const entry of optimisticallyDismissedApprovalsById.values()) {
     if (!entry.isAskQuestion) continue;
-    const token = entry.toolCallId || '__ask_question_dismissed__';
+    const token = resolveDismissedQuestionToken(entry);
     for (const sid of [entry.sessionId, entry.originSessionId]) {
       if (!sid) continue;
       let set = map.get(sid);
@@ -723,18 +727,166 @@ function setSessionPendingDecision(
   return next;
 }
 
+const submittedQuestionToolIdsBySessionMap = new Map<string, Set<string>>();
+const queuedQuestionReplyBySession = new Map<string, Map<string, string>>();
+
+function buildSubmittedQuestionToolIdsRecord(): Record<string, readonly string[]> {
+  if (submittedQuestionToolIdsBySessionMap.size === 0) return {};
+  const record: Record<string, readonly string[]> = {};
+  for (const [sid, set] of submittedQuestionToolIdsBySessionMap) {
+    if (set.size > 0) {
+      record[sid] = Array.from(set);
+    }
+  }
+  return record;
+}
+
+function getSubmittedQuestionToolIdsForSession(sessionId: string): readonly string[] | undefined {
+  const sid = sessionId.trim();
+  if (!sid) return undefined;
+  const set = submittedQuestionToolIdsBySessionMap.get(sid);
+  return set && set.size > 0 ? Array.from(set) : undefined;
+}
+
+function markSubmittedQuestionToolIdInMap(sessionId: string, toolCallId: string): boolean {
+  const sid = sessionId.trim();
+  const tid = toolCallId.trim();
+  if (!sid || !tid) return false;
+  let set = submittedQuestionToolIdsBySessionMap.get(sid);
+  if (!set) {
+    set = new Set<string>();
+    submittedQuestionToolIdsBySessionMap.set(sid, set);
+  }
+  if (set.has(tid)) return false;
+  set.add(tid);
+  return true;
+}
+
+function unmarkSubmittedQuestionToolIdInMap(sessionId: string, toolCallId: string): boolean {
+  const sid = sessionId.trim();
+  const tid = toolCallId.trim();
+  if (!sid || !tid) return false;
+  const set = submittedQuestionToolIdsBySessionMap.get(sid);
+  if (!set || !set.delete(tid)) return false;
+  if (set.size === 0) {
+    submittedQuestionToolIdsBySessionMap.delete(sid);
+  }
+  return true;
+}
+
+function trackQueuedQuestionReplyInMap(sessionId: string, deliveryId: string, toolCallId: string): void {
+  const sid = sessionId.trim();
+  const did = deliveryId.trim();
+  const tid = toolCallId.trim();
+  if (!sid || !did || !tid) return;
+  let map = queuedQuestionReplyBySession.get(sid);
+  if (!map) {
+    map = new Map<string, string>();
+    queuedQuestionReplyBySession.set(sid, map);
+  }
+  map.set(did, tid);
+}
+
+function releaseQueuedQuestionReplyInMap(sessionId: string, deliveryId?: string): boolean {
+  const sid = sessionId.trim();
+  if (!sid) return false;
+  const map = queuedQuestionReplyBySession.get(sid);
+  if (!map || map.size === 0) return false;
+  let changed = false;
+  if (deliveryId) {
+    const did = deliveryId.trim();
+    const matched = did ? map.get(did) : undefined;
+    if (matched) {
+      map.delete(did);
+      if (unmarkSubmittedQuestionToolIdInMap(sid, matched)) {
+        changed = true;
+      }
+    }
+  } else {
+    for (const tid of map.values()) {
+      if (unmarkSubmittedQuestionToolIdInMap(sid, tid)) {
+        changed = true;
+      }
+    }
+    map.clear();
+  }
+  if (map.size === 0) {
+    queuedQuestionReplyBySession.delete(sid);
+  }
+  return changed;
+}
+
+function consumeSubmittedQuestionRepliesOnCommit(
+  sessionId: string,
+  deliveryIds?: readonly string[],
+): boolean {
+  const sid = sessionId.trim();
+  if (!sid) return false;
+  let changed = false;
+  if (deliveryIds && deliveryIds.length > 0) {
+    const qMap = queuedQuestionReplyBySession.get(sid);
+    if (qMap) {
+      for (const did of deliveryIds) {
+        const clean = (did ?? '').trim();
+        if (!clean) continue;
+        const tid = qMap.get(clean);
+        if (tid) {
+          qMap.delete(clean);
+          if (unmarkSubmittedQuestionToolIdInMap(sid, tid)) {
+            changed = true;
+          }
+        }
+      }
+      if (qMap.size === 0) {
+        queuedQuestionReplyBySession.delete(sid);
+      }
+    }
+  }
+  // 一旦该会话收到新的已提交用户消息或同轮插入，非排队态的已提交问答已被服务端受理消费，释放抑制集以免残留。
+  const queuedStillActive = new Set<string>(queuedQuestionReplyBySession.get(sid)?.values() ?? []);
+  const subSet = submittedQuestionToolIdsBySessionMap.get(sid);
+  if (subSet) {
+    for (const tid of Array.from(subSet)) {
+      if (!queuedStillActive.has(tid)) {
+        subSet.delete(tid);
+        changed = true;
+      }
+    }
+    if (subSet.size === 0) {
+      submittedQuestionToolIdsBySessionMap.delete(sid);
+    }
+  }
+  return changed;
+}
+
 function isViewWaitingForDecision(view: SessionViewState, sessionIdHint?: string): boolean {
   const sid = (sessionIdHint || view.session?.sessionId || '').trim();
   const dismissedQuestionToolIds = sid ? collectDismissedQuestionToolIds(sid) : undefined;
-  if (view.runtimeState?.waitingForDecision === true) return true;
-  if (view.runtimeState?.waitingForDecision === false) {
-    if (view.turnStatus === 'TURN_STATUS_ABORTED') {
-      return false;
-    }
-    // 权威 runtimeState 已明确宣告非决策等待态时，绝不再被陈旧的 view.session.waitingForDecision 覆盖；
-    // 仅当最新活跃/提交轮次本身仍包含未作答提问（且不在途乐观隐藏）时回退识别。
+  const submittedQuestionIds = sid ? getSubmittedQuestionToolIdsForSession(sid) : undefined;
+  const hasLocalSuppression = Boolean(
+    (dismissedQuestionToolIds && dismissedQuestionToolIds.size > 0) ||
+      (submittedQuestionIds && submittedQuestionIds.length > 0),
+  );
+  if (view.turnStatus === 'TURN_STATUS_ABORTED') {
+    return false;
+  }
+  if (hasLocalSuppression) {
+    // 存在乐观隐藏审批或已提交待收敛的 AskQuestion 时，不得被尚未更新的旧 runtimeState / session.waitingForDecision
+    // 盲目翻回 true；严格结合当前时间线判定是否还有其他未作答的新提问。
     return hasPendingAskQuestionDecision(view.committedTurns, view.activeTurn, {
       dismissedQuestionToolIds,
+      submittedQuestionIds,
+      runtimeWaitingForDecision: false,
+      runtimeWaitingDecisionTurnId: view.runtimeState?.waitingDecisionTurnId,
+    });
+  }
+  if (view.runtimeState?.waitingForDecision === true) return true;
+  if (view.runtimeState?.waitingForDecision === false) {
+    // 权威 runtimeState 已明确宣告非决策等待态时，绝不再被陈旧的 view.session.waitingForDecision 覆盖；
+    // 仅当最新活跃/提交轮次本身仍包含未作答提问时回退识别。
+    return hasPendingAskQuestionDecision(view.committedTurns, view.activeTurn, {
+      dismissedQuestionToolIds,
+      submittedQuestionIds,
       runtimeWaitingForDecision: false,
       runtimeWaitingDecisionTurnId: '',
     });
@@ -742,6 +894,7 @@ function isViewWaitingForDecision(view: SessionViewState, sessionIdHint?: string
   if (view.session?.waitingForDecision === true) return true;
   return hasPendingAskQuestionDecision(view.committedTurns, view.activeTurn, {
     dismissedQuestionToolIds,
+    submittedQuestionIds,
     runtimeWaitingForDecision: view.runtimeState?.waitingForDecision,
     runtimeWaitingDecisionTurnId: view.runtimeState?.waitingDecisionTurnId,
   });
@@ -1081,6 +1234,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   pendingApprovalIdsBySession: {},
   pendingDecisionBySession: {},
   optimisticallyDismissedQuestionToolIdsBySession: {},
+  submittedQuestionToolIdsBySession: {},
   subSessionsByParentId: {},
   loadingSubSessionsByParentId: {},
   firstMessageBySession: {},
@@ -1270,10 +1424,15 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           const activeLocalWaiting = activeSyncedId ? isViewWaitingForDecision(prev.view) : false;
           for (const item of nextSessions) {
             const hasPendingOptimistic = pendingOptimisticTurnsBySession.has(item.sessionId);
-            const shouldWait = hasPendingOptimistic
-              ? false
-              : Boolean(item.waitingForDecision) ||
-                (item.sessionId === activeSyncedId && activeLocalWaiting);
+            const hasSuppressedQuestion =
+              Boolean(collectDismissedQuestionToolIds(item.sessionId)?.size) ||
+              Boolean(submittedQuestionToolIdsBySessionMap.get(item.sessionId)?.size);
+            const shouldWait =
+              hasPendingOptimistic ||
+              (hasSuppressedQuestion && (item.sessionId !== activeSyncedId || !activeLocalWaiting))
+                ? false
+                : Boolean(item.waitingForDecision) ||
+                  (item.sessionId === activeSyncedId && activeLocalWaiting);
             nextDecisionMap = setSessionPendingDecision(nextDecisionMap, item.sessionId, shouldWait);
           }
           let nextView = prev.view;
@@ -3506,6 +3665,92 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     });
   },
 
+  reconcilePendingDecisionFromView: (sessionId) => {
+    const cleanSessionId = sessionId.trim();
+    if (!cleanSessionId) return;
+    set((prev) => {
+      if (prev.activeSessionId !== cleanSessionId) return prev;
+      const shouldWait = isViewWaitingForDecision(prev.view, cleanSessionId);
+      const nextDecisionMap = setSessionPendingDecision(
+        prev.pendingDecisionBySession,
+        cleanSessionId,
+        shouldWait,
+      );
+      let nextSessions = prev.sessions;
+      const idx = prev.sessions.findIndex((item) => item.sessionId === cleanSessionId);
+      if (idx >= 0 && prev.sessions[idx].waitingForDecision !== shouldWait) {
+        nextSessions = prev.sessions.slice();
+        nextSessions[idx] = {
+          ...prev.sessions[idx],
+          waitingForDecision: shouldWait,
+        };
+      }
+      const nextViewSession =
+        prev.view.session && prev.view.session.waitingForDecision !== shouldWait
+          ? { ...prev.view.session, waitingForDecision: shouldWait }
+          : prev.view.session;
+      const nextRuntimeState =
+        prev.view.runtimeState && prev.view.runtimeState.waitingForDecision !== shouldWait
+          ? {
+              ...prev.view.runtimeState,
+              waitingForDecision: shouldWait,
+              ...(!shouldWait ? { waitingDecisionTurnId: '' } : {}),
+            }
+          : prev.view.runtimeState;
+      const viewChanged =
+        nextViewSession !== prev.view.session || nextRuntimeState !== prev.view.runtimeState;
+      if (
+        nextDecisionMap === prev.pendingDecisionBySession &&
+        nextSessions === prev.sessions &&
+        !viewChanged
+      ) {
+        return prev;
+      }
+      return {
+        ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+        ...(nextDecisionMap !== prev.pendingDecisionBySession
+          ? { pendingDecisionBySession: nextDecisionMap }
+          : {}),
+        ...(viewChanged
+          ? {
+              view: {
+                ...prev.view,
+                ...(nextViewSession !== prev.view.session ? { session: nextViewSession } : {}),
+                ...(nextRuntimeState !== prev.view.runtimeState
+                  ? { runtimeState: nextRuntimeState }
+                  : {}),
+              },
+            }
+          : {}),
+      };
+    });
+  },
+
+  markQuestionReplySubmitted: (sessionId, toolCallId) => {
+    const cleanSessionId = sessionId.trim();
+    if (!markSubmittedQuestionToolIdInMap(cleanSessionId, toolCallId)) return;
+    set({ submittedQuestionToolIdsBySession: buildSubmittedQuestionToolIdsRecord() });
+    get().reconcilePendingDecisionFromView(cleanSessionId);
+  },
+
+  unmarkQuestionReplySubmitted: (sessionId, toolCallId) => {
+    const cleanSessionId = sessionId.trim();
+    if (!unmarkSubmittedQuestionToolIdInMap(cleanSessionId, toolCallId)) return;
+    set({ submittedQuestionToolIdsBySession: buildSubmittedQuestionToolIdsRecord() });
+    get().reconcilePendingDecisionFromView(cleanSessionId);
+  },
+
+  trackQueuedQuestionReply: (sessionId, deliveryId, toolCallId) => {
+    trackQueuedQuestionReplyInMap(sessionId, deliveryId, toolCallId);
+  },
+
+  releaseQueuedQuestionReply: (sessionId, deliveryId) => {
+    const cleanSessionId = sessionId.trim();
+    if (!releaseQueuedQuestionReplyInMap(cleanSessionId, deliveryId)) return;
+    set({ submittedQuestionToolIdsBySession: buildSubmittedQuestionToolIdsRecord() });
+    get().reconcilePendingDecisionFromView(cleanSessionId);
+  },
+
   clearRemoteQueue: async (targetSessionId) => {
     const sessionId = targetSessionId ?? get().activeSessionId;
     if (!sessionId) return null;
@@ -3810,10 +4055,41 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (rawNextView === prev.view) return prev;
 
       let clearedDismissedInFrames = false;
+      let submittedQuestionStateChanged = false;
       for (const frame of relevant) {
         if (frame.event === 'approvalResolved' && frame.approvalResolved?.approvalId) {
           if (unmarkApprovalOptimisticallyDismissed(frame.approvalResolved.approvalId)) {
             clearedDismissedInFrames = true;
+          }
+        } else if (frame.event === 'userTurnCommitted' && frame.userTurnCommitted) {
+          const deliveryIds = [
+            ...(frame.userTurnCommitted.sourceDeliveryIds ?? []),
+            ...(frame.userTurnCommitted.clientCmdId ? [frame.userTurnCommitted.clientCmdId] : []),
+          ];
+          if (consumeSubmittedQuestionRepliesOnCommit(activeId, deliveryIds)) {
+            submittedQuestionStateChanged = true;
+          }
+        } else if (frame.event === 'steerCommitted' && frame.steerCommitted) {
+          const ids = frame.steerCommitted.clientCmdId ? [frame.steerCommitted.clientCmdId] : [];
+          if (consumeSubmittedQuestionRepliesOnCommit(activeId, ids)) {
+            submittedQuestionStateChanged = true;
+          }
+        } else if (frame.event === 'queueUpdated' && frame.queueUpdated) {
+          const st = (frame.queueUpdated.deliveryState || '').trim().toLowerCase();
+          const did = (frame.queueUpdated.deliveryId || '').trim();
+          if (st === 'cleared') {
+            if (releaseQueuedQuestionReplyInMap(activeId)) {
+              submittedQuestionStateChanged = true;
+            }
+          } else if (st === 'rejected' || st === 'withdrawn' || st === 'acknowledged') {
+            if (did && releaseQueuedQuestionReplyInMap(activeId, did)) {
+              submittedQuestionStateChanged = true;
+            }
+          } else if (st === 'accepted' && did) {
+            const qMap = queuedQuestionReplyBySession.get(activeId);
+            if (qMap?.delete(did) && qMap.size === 0) {
+              queuedQuestionReplyBySession.delete(activeId);
+            }
           }
         }
       }
@@ -3828,6 +4104,33 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
       const pendingOptimistic = pendingOptimisticTurnsBySession.get(activeId);
       if (pendingOptimistic) {
+        // 若在途乐观发送期间收到 watchAttached 或 runtimeStateChanged 且服务端声明当前仍处于决策等待态，
+        // 同步将真实服务端等待态补录进 decisionSnapshot，保证后续若发送失败/拒单回滚时能完整恢复 AskQuestion。
+        for (const frame of relevant) {
+          const serverRuntime =
+            frame.event === 'watchAttached'
+              ? frame.watchAttached?.runtimeState
+              : frame.event === 'runtimeStateChanged'
+                ? frame.runtimeStateChanged?.runtimeState
+                : null;
+          if (
+            serverRuntime?.waitingForDecision &&
+            !pendingOptimistic.decisionSnapshot?.prevRuntimeWaitingForDecision
+          ) {
+            pendingOptimisticTurnsBySession.set(activeId, {
+              ...pendingOptimistic,
+              decisionSnapshot: {
+                prevPendingDecision: true,
+                prevSessionWaitingForDecision: true,
+                prevRuntimeWaitingForDecision: true,
+                prevRuntimeWaitingDecisionTurnId: serverRuntime.waitingDecisionTurnId ?? '',
+                prevRuntimeStateRevision:
+                  pendingOptimistic.decisionSnapshot?.prevRuntimeStateRevision ??
+                  (prev.view.runtimeState?.revision ?? '0'),
+              },
+            });
+          }
+        }
         const stillOptimistic = Boolean(
           nextView.activeTurn?.items.some(
             (item) =>
@@ -4012,6 +4315,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         pendingForkDraftBySession: nextDrafts,
         ...(clearedDismissedInFrames
           ? { optimisticallyDismissedQuestionToolIdsBySession: buildDismissedQuestionToolIdsRecord() }
+          : {}),
+        ...(submittedQuestionStateChanged
+          ? { submittedQuestionToolIdsBySession: buildSubmittedQuestionToolIdsRecord() }
           : {}),
         ...(hasHistoryMutationFrame
           ? { loadingOlderMessages: false, olderMessagesError: null }
@@ -4414,6 +4720,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (changed?.sessionId) {
         const targetSid = changed.sessionId.trim();
         const noticeWaiting = Boolean(changed.waitingForDecision);
+        const noticeSeq = parseSeqNumber(changed.latestSeq);
         const hasPendingOptimistic = pendingOptimisticTurnsBySession.has(targetSid);
         const shouldSetDecisionTrue =
           !hasPendingOptimistic &&
@@ -4426,6 +4733,31 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         if (targetSid && (shouldSetDecisionTrue || shouldClearDecision)) {
           const nextWait = shouldSetDecisionTrue;
           set((prev) => {
+            const isActiveTarget = prev.view.session?.sessionId === targetSid;
+            const activeViewSeq = isActiveTarget
+              ? Math.max(
+                  parseSeqNumber(prev.view.latestSeq),
+                  parseSeqNumber(prev.view.session?.latestSeq),
+                )
+              : 0;
+            // 跨通道乱序护栏：Session Stream 与全局 Notice 通道异步并发；
+            // 当活跃会话视图序号已推进到等于或晚于本条 Notice 时，严禁旧的 turn_started / turn_settled Notice
+            // 反向擦除流里刚建立的 waitingForDecision 与 waitingDecisionTurnId。
+            if (isActiveTarget && activeViewSeq > 0) {
+              if (!nextWait && (noticeSeq === 0 || noticeSeq <= activeViewSeq)) {
+                return prev;
+              }
+              if (nextWait && noticeSeq > 0 && noticeSeq < activeViewSeq) {
+                return prev;
+              }
+            }
+            if (!isActiveTarget && noticeSeq > 0) {
+              const targetSummary = prev.sessions.find((item) => item.sessionId === targetSid);
+              const summarySeq = parseSeqNumber(targetSummary?.latestSeq);
+              if (summarySeq > 0 && noticeSeq < summarySeq) {
+                return prev;
+              }
+            }
             const nextDecisionMap = setSessionPendingDecision(
               prev.pendingDecisionBySession,
               targetSid,
@@ -4439,7 +4771,6 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               sessionsChanged = true;
               return { ...item, waitingForDecision: nextWait };
             });
-            const isActiveTarget = prev.view.session?.sessionId === targetSid;
             const nextViewSession =
               isActiveTarget && prev.view.session && prev.view.session.waitingForDecision !== nextWait
                 ? { ...prev.view.session, waitingForDecision: nextWait }
@@ -4795,6 +5126,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             pendingApprovalIdsBySession: nextIds,
             pendingApprovalBySession: nextPending,
             view: nextView,
+            ...(clearedNoticeDismissed
+              ? { optimisticallyDismissedQuestionToolIdsBySession: buildDismissedQuestionToolIdsRecord() }
+              : {}),
           };
         });
       } else {
@@ -4870,6 +5204,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     deliveryLocalPayloadBySession.clear();
     pendingOptimisticTurnsBySession.clear();
     optimisticallyDismissedApprovalsById.clear();
+    submittedQuestionToolIdsBySessionMap.clear();
+    queuedQuestionReplyBySession.clear();
     clearAllRecentlyDeletedSessions();
     resetSessionBatcherForTests();
     const empty = createEmptySessionViewState();
@@ -4893,6 +5229,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       pendingApprovalIdsBySession: {},
       pendingDecisionBySession: {},
       optimisticallyDismissedQuestionToolIdsBySession: {},
+      submittedQuestionToolIdsBySession: {},
       subSessionsByParentId: {},
       loadingSubSessionsByParentId: {},
       firstMessageBySession: {},

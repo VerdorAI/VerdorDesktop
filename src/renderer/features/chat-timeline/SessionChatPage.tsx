@@ -658,13 +658,20 @@ export function SessionChatPage({
   }, [archived, isViewingSubSession, recapNode, sessionKey]);
 
   // 实时态非阻塞交互问答（AskUserQuestion / ask_question）统一收口至输入舱顶沿 DockedRim 托盘（bugs/0092），
-  // 并纳入 hasBlockingGate 阻断门控，确保触发 ask-question 时暂停待发队列等待用户决策，绝不误当作回合结束直接发出。
-  const [submittedQuestionIds, setSubmittedQuestionIds] = React.useState<readonly string[]>([]);
-  const submittedQuestionIdsRef = React.useRef<Set<string>>(new Set());
-  React.useEffect(() => {
-    submittedQuestionIdsRef.current = new Set();
-    setSubmittedQuestionIds([]);
-  }, [sessionKey]);
+  // 并纳入 hasBlockingGate 阻断门控；已提交与排队问答状态提升至 useSessionStore 持久化，跨会话切换绝不复活旧卡片。
+  const rawSubmittedQuestionIds = useSessionStore((s) =>
+    sessionKey ? s.submittedQuestionToolIdsBySession[sessionKey] : undefined,
+  );
+  const submittedQuestionIds = React.useMemo<readonly string[]>(
+    () => rawSubmittedQuestionIds ?? [],
+    [rawSubmittedQuestionIds],
+  );
+  const releaseQueuedQuestionReply = React.useCallback(
+    (targetSessionId: string, deliveryId?: string) => {
+      useSessionStore.getState().releaseQueuedQuestionReply(targetSessionId, deliveryId);
+    },
+    [],
+  );
   const rawDismissedQuestionToolIds = useSessionStore((s) =>
     sessionKey ? s.optimisticallyDismissedQuestionToolIdsBySession[sessionKey] : undefined,
   );
@@ -1109,6 +1116,7 @@ export function SessionChatPage({
         await withdrawDelivery(targetSessionId, id);
         if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
             remoteQueueClearGenRef.current !== myGen) return;
+        releaseQueuedQuestionReply(targetSessionId, id);
         pushToast(t('sessionPage.queuedDeleted'));
         return;
       }
@@ -1117,17 +1125,22 @@ export function SessionChatPage({
       if (action === 'all') {
         const cleared = await clearRemoteQueue(targetSessionId);
         if (!cleared) return;
+        releaseQueuedQuestionReply(targetSessionId);
         text = [...cleared.steering, ...cleared.followUp].filter(Boolean).join('\n\n');
         if (cleared.attachments.length > 0) {
           recoveredAttachments = cleared.attachments;
         }
       } else if (action === 'withdraw') {
         const withdrawn = await withdrawDelivery(targetSessionId, id);
+        releaseQueuedQuestionReply(targetSessionId, id);
         savedDraftMarkup = withdrawn.markup;
         recoveredAttachments = withdrawn.attachments;
         text = withdrawn.text;
       } else {
         text = await resolveDelivery(targetSessionId, id, action);
+        if (action === 'acknowledge') {
+          releaseQueuedQuestionReply(targetSessionId, id);
+        }
       }
       if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId ||
           remoteQueueClearGenRef.current !== myGen) return;
@@ -1704,11 +1717,15 @@ export function SessionChatPage({
         throw new Error(t('sessionPage.noSessionSelected'));
       }
       const toolCallId = pendingTurnQuestion.tool.toolCallId;
-      // 同步防重入守卫：防止 FloatingRimLayer 退场动画期内双击或连按 Enter 重复派发第二条问答回执。
-      if (submittedQuestionIdsRef.current.has(toolCallId)) {
+      // 同步防重入守卫（读取 Store 权威表，跨会话切换同样生效）：防止 FloatingRimLayer 退场动画期内双击或连按 Enter 重复派发第二条问答回执。
+      if (
+        useSessionStore.getState().submittedQuestionToolIdsBySession[targetSessionId]?.includes(
+          toolCallId,
+        )
+      ) {
         return;
       }
-      submittedQuestionIdsRef.current.add(toolCallId);
+      useSessionStore.getState().markQuestionReplySubmitted(targetSessionId, toolCallId);
 
       const draftCacheKey = `turn:${toolCallId}`;
       const replyKey = `${targetSessionId}\0${toolCallId}\0${submission.replyPrompt}`;
@@ -1731,7 +1748,6 @@ export function SessionChatPage({
         useSessionStore.getState().activeTurn?.status === 'running' ||
         useSessionStore.getState().view.turnStatus === 'TURN_STATUS_RUNNING';
       const recordedOptimisticTurn = !liveRunning;
-      setSubmittedQuestionIds((prev) => (prev.includes(toolCallId) ? prev : [...prev, toolCallId]));
       if (recordedOptimisticTurn) {
         useSessionStore.getState().recordOptimisticUserTurn({
           sessionId: targetSessionId,
@@ -1810,17 +1826,20 @@ export function SessionChatPage({
           const ack = await sendWithFallback();
           if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
             questionReplyCmdIdRef.current = null;
-            submittedQuestionIdsRef.current.delete(toolCallId);
             if (recordedOptimisticTurn) {
               useSessionStore.getState().rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
             }
-            setSubmittedQuestionIds((prev) => prev.filter((id) => id !== toolCallId));
+            useSessionStore.getState().unmarkQuestionReplySubmitted(targetSessionId, toolCallId);
             pushToast(ack.message || t('sessionPage.questionReplyRejected'), 'error');
             return;
           }
           questionReplyCmdIdRef.current = null;
           clearCachedAskQuestionState(draftCacheKey);
           if (isQueuedDisposition(ack?.disposition)) {
+            const queuedId = (ack?.deliveryId || clientCmdId).trim();
+            if (queuedId) {
+              useSessionStore.getState().trackQueuedQuestionReply(targetSessionId, queuedId, toolCallId);
+            }
             if (recordedOptimisticTurn) {
               // 已入服务端队首待发，仅撤回乐观气泡但保留已清除的决策态，绝不把侧栏弹回「需处理」。
               useSessionStore
@@ -1863,6 +1882,12 @@ export function SessionChatPage({
               isQueuedDisposition(reconciled.disposition)
             ) {
               const isFailed = reconciled.operationState === 'COMMAND_OPERATION_STATE_FAILED';
+              if (!isFailed) {
+                const queuedId = (reconciled.deliveryId || clientCmdId).trim();
+                if (queuedId) {
+                  useSessionStore.getState().trackQueuedQuestionReply(targetSessionId, queuedId, toolCallId);
+                }
+              }
               if (recordedOptimisticTurn) {
                 useSessionStore
                   .getState()
@@ -1873,8 +1898,7 @@ export function SessionChatPage({
                   );
               }
               if (isFailed) {
-                submittedQuestionIdsRef.current.delete(toolCallId);
-                setSubmittedQuestionIds((prev) => prev.filter((id) => id !== toolCallId));
+                useSessionStore.getState().unmarkQuestionReplySubmitted(targetSessionId, toolCallId);
                 pushToast(
                   reconciled.message || t('sessionPage.questionReplyRejected'),
                   'error',
@@ -1899,11 +1923,10 @@ export function SessionChatPage({
           ) {
             questionReplyCmdIdRef.current = null;
           }
-          submittedQuestionIdsRef.current.delete(toolCallId);
           if (recordedOptimisticTurn) {
             useSessionStore.getState().rollbackOptimisticUserTurn(targetSessionId, clientCmdId);
           }
-          setSubmittedQuestionIds((prev) => prev.filter((id) => id !== toolCallId));
+          useSessionStore.getState().unmarkQuestionReplySubmitted(targetSessionId, toolCallId);
           pushToast(presentError(err, t('sessionPage.questionReplyRejected')).message, 'error');
         }
       })();

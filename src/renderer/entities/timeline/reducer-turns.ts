@@ -204,6 +204,9 @@ export function dispatchSessionFrameEvent(
               ...ev.runtimeState,
               waitingForDecision: false,
               waitingDecisionTurnId: '',
+              // 严守：前端因乐观发送暂压 waitingForDecision 时绝不拉高 revision，
+              // 确保异步发送失败回滚时仍能识别为未收到新版服务端收敛并完整恢复 AskQuestion 卡片。
+              revision: prev.runtimeState?.revision ?? '0',
             }
           : ev.runtimeState
         : prev.runtimeState;
@@ -432,6 +435,19 @@ export function dispatchSessionFrameEvent(
     case 'turnAborted': {
       const ev = frame.turnAborted;
       if (!ev) return prev;
+      const clearedSession =
+        prev.session && prev.session.waitingForDecision
+          ? { ...prev.session, waitingForDecision: false }
+          : prev.session;
+      const clearedRuntimeState =
+        prev.runtimeState &&
+        (prev.runtimeState.waitingForDecision || Boolean(prev.runtimeState.waitingDecisionTurnId))
+          ? {
+              ...prev.runtimeState,
+              waitingForDecision: false,
+              waitingDecisionTurnId: '',
+            }
+          : prev.runtimeState;
       // 空闲态且无 turnId 的孤立 turnAborted：仅推进序号与收敛状态，绝不伪造或污染既有独立回合（BUG 0182）。
       if (!turnId && !prev.activeTurn) {
         return {
@@ -439,6 +455,10 @@ export function dispatchSessionFrameEvent(
           latestSeq: nextLatestSeq,
           activeTurnId: '',
           turnStatus: 'TURN_STATUS_ABORTED',
+          ...(clearedSession !== prev.session ? { session: clearedSession } : {}),
+          ...(clearedRuntimeState !== prev.runtimeState
+            ? { runtimeState: clearedRuntimeState }
+            : {}),
         };
       }
       const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
@@ -467,6 +487,10 @@ export function dispatchSessionFrameEvent(
         latestSeq: nextLatestSeq,
         activeTurnId: '',
         turnStatus: 'TURN_STATUS_ABORTED',
+        ...(clearedSession !== prev.session ? { session: clearedSession } : {}),
+        ...(clearedRuntimeState !== prev.runtimeState
+          ? { runtimeState: clearedRuntimeState }
+          : {}),
       });
     }
 

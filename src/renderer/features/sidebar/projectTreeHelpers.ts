@@ -352,11 +352,27 @@ export function hasPendingTimelineDecision(
     SessionRuntimeState__Output,
     'waitingForDecision' | 'waitingDecisionTurnId'
   > | null,
+  options?: {
+    readonly submittedQuestionIds?: readonly string[];
+    readonly dismissedQuestionToolIds?: ReadonlySet<string>;
+  },
 ): boolean {
   if (
     pendingApprovals?.some((approval) => isAskUserQuestionToolName(approval.toolName))
   ) {
     return true;
+  }
+  const hasLocalSuppression = Boolean(
+    (options?.dismissedQuestionToolIds && options.dismissedQuestionToolIds.size > 0) ||
+      (options?.submittedQuestionIds && options.submittedQuestionIds.length > 0),
+  );
+  if (hasLocalSuppression) {
+    return hasPendingAskQuestionDecision(committedTurns, activeTurn, {
+      submittedQuestionIds: options?.submittedQuestionIds,
+      dismissedQuestionToolIds: options?.dismissedQuestionToolIds,
+      runtimeWaitingForDecision: false,
+      runtimeWaitingDecisionTurnId: runtimeState?.waitingDecisionTurnId,
+    });
   }
   if (runtimeState?.waitingForDecision === true) {
     return true;
@@ -369,6 +385,8 @@ export function hasPendingTimelineDecision(
     return false;
   }
   return hasPendingAskQuestionDecision(committedTurns, activeTurn, {
+    submittedQuestionIds: options?.submittedQuestionIds,
+    dismissedQuestionToolIds: options?.dismissedQuestionToolIds,
     runtimeWaitingForDecision: runtimeState?.waitingForDecision,
     runtimeWaitingDecisionTurnId: runtimeState?.waitingDecisionTurnId,
   });

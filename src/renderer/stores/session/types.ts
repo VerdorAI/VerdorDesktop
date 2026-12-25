@@ -205,6 +205,8 @@ export interface SessionStoreState {
   pendingDecisionBySession: Record<string, number>;
   /** 各会话中正在 0ms 乐观隐藏的阻塞式提问审批关联的 toolCallId 列表（防同轮 tool_call 降级复活为非阻塞问答卡）。 */
   optimisticallyDismissedQuestionToolIdsBySession: Record<string, readonly string[]>;
+  /** 各会话中已提交但尚待服务端收敛的非阻塞 AskQuestion 工具 ID 列表（跨会话切换持久化，避免切回后卡片复活）。 */
+  submittedQuestionToolIdsBySession: Record<string, readonly string[]>;
   /** 按顶层父会话 ID 索引的单层派生 `SubSession` 列表映射表（保持侧栏安静收纳）。 */
   subSessionsByParentId: Record<string, SessionSummary__Output[]>;
   /** 按父会话 ID 索引的子会话列表加载态映射表。 */
@@ -454,6 +456,19 @@ export interface SessionStoreState {
     clientCmdId: string,
     options?: { readonly preserveDecisionCleared?: boolean },
   ) => void;
+  /**
+   * 依据当前视图时间线重新校准指定会话的待决策态（如用户从队列撤回或清空先前排队的问答回复后，
+   * 同步恢复侧栏与视图中的 `waitingForDecision` 状态）。
+   */
+  reconcilePendingDecisionFromView: (sessionId: string) => void;
+  /** 标记指定会话中的非阻塞 AskQuestion 已提交回答（跨会话切换保持抑制，直至服务端确认送达或失败回滚）。 */
+  markQuestionReplySubmitted: (sessionId: string, toolCallId: string) => void;
+  /** 撤销指定会话中的非阻塞 AskQuestion 已提交标记（提交失败或撤回排队回复时恢复卡片）。 */
+  unmarkQuestionReplySubmitted: (sessionId: string, toolCallId: string) => void;
+  /** 记录进入服务端待发队列的非阻塞问答回复映射（`deliveryId -> toolCallId`），用于撤回/拒收/清空时精准恢复卡片。 */
+  trackQueuedQuestionReply: (sessionId: string, deliveryId: string, toolCallId: string) => void;
+  /** 释放指定会话中一条或全部排队的非阻塞问答回复，并重新校准待决策态。 */
+  releaseQueuedQuestionReply: (sessionId: string, deliveryId?: string) => void;
   /** 显式清空全部待发消息并返回被移除的文本与后端返还的原始附件载荷。 */
   clearRemoteQueue: (
     sessionId?: string,

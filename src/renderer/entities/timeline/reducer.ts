@@ -12,6 +12,7 @@ import { compareSeq, flattenTurns, parseTimestamp } from './reducer-helpers';
 import { applyToolEditProgressCallback } from './reducer-tools';
 import { dispatchSessionFrameEvent, mergePendingApprovals } from './reducer-turns';
 import {
+  isOptimisticTurnId,
   mergeContinuationMarkers,
   normalizeContinuationMarker,
   normalizeContinuationOperation,
@@ -148,16 +149,28 @@ export function applySessionFrame(
       const prevRev = BigInt(prev.runtimeState?.revision || '0');
       const nextRev = BigInt(incoming.revision || '0');
       const shouldApply = !prev.runtimeState || nextRev >= prevRev;
+      const preserveLocalOptimisticTurn =
+        Boolean(prev.activeTurn && isOptimisticTurnId(prev.activeTurn.turnId)) &&
+        !incoming.activeTurnId &&
+        incoming.turnStatus !== 'TURN_STATUS_RUNNING';
+      const effectiveIncoming =
+        shouldApply && preserveLocalOptimisticTurn && incoming.waitingForDecision
+          ? {
+              ...incoming,
+              waitingForDecision: false,
+              waitingDecisionTurnId: '',
+            }
+          : incoming;
       const nextSession =
         shouldApply &&
         prev.session &&
-        prev.session.waitingForDecision !== incoming.waitingForDecision
-          ? { ...prev.session, waitingForDecision: incoming.waitingForDecision }
+        prev.session.waitingForDecision !== effectiveIncoming.waitingForDecision
+          ? { ...prev.session, waitingForDecision: effectiveIncoming.waitingForDecision }
           : prev.session;
       next = {
         ...prev,
         latestSeq: nextLatestSeq,
-        runtimeState: shouldApply ? incoming : prev.runtimeState,
+        runtimeState: shouldApply ? effectiveIncoming : prev.runtimeState,
         ...(nextSession !== prev.session ? { session: nextSession } : {}),
       };
     } else {

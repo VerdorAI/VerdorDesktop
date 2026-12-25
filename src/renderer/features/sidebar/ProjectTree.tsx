@@ -152,11 +152,19 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     if (!s.activeSessionId || s.loadingSnapshot || s.view.session?.sessionId !== s.activeSessionId) {
       return null;
     }
+    const dismissedRaw = s.optimisticallyDismissedQuestionToolIdsBySession[s.activeSessionId];
+    const submittedIds = s.submittedQuestionToolIdsBySession[s.activeSessionId];
     return hasPendingTimelineDecision(
       s.view.committedTurns,
       s.activeTurn,
       s.view.pendingApprovals,
       s.view.runtimeState,
+      {
+        ...(submittedIds && submittedIds.length > 0 ? { submittedQuestionIds: submittedIds } : {}),
+        ...(dismissedRaw && dismissedRaw.length > 0
+          ? { dismissedQuestionToolIds: new Set(dismissedRaw) }
+          : {}),
+      },
     );
   });
   const syncedActivePendingApprovals = useSessionStore((s) =>

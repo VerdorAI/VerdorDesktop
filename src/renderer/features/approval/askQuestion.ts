@@ -997,12 +997,17 @@ export function findPendingTurnAskQuestion(
   options?: PendingAskQuestionOptions,
 ): PendingTurnAskQuestion | null {
   const latestTurn = resolveDecisionCandidateTurn(committedTurns, activeTurn, options);
-  if (!latestTurn) return null;
+  if (!latestTurn || latestTurn.status === 'aborted') return null;
 
   const blocked = options?.blockedQuestionToolIds;
   if (blocked?.has('__ask_question_pending__')) return null;
   const dismissed = options?.dismissedQuestionToolIds;
-  if (dismissed?.has('__ask_question_dismissed__')) return null;
+  if (
+    dismissed?.has('__ask_question_dismissed__') ||
+    (latestTurn.turnId && dismissed?.has(`__ask_question_dismissed_turn__:${latestTurn.turnId}`))
+  ) {
+    return null;
+  }
   const submitted = options?.submittedQuestionIds ?? [];
   const turnHasReply = turnContainsAskQuestionReply(latestTurn);
   const resolvedApprovalToolCallIds = collectResolvedApprovalToolCallIds(latestTurn);
@@ -1067,6 +1072,12 @@ export function hasPendingAskQuestionDecision(
   const latestTurn = resolveDecisionCandidateTurn(committedTurns, activeTurn, options);
   if (!latestTurn) {
     return options?.runtimeWaitingForDecision === true;
+  }
+  if (latestTurn.status === 'aborted') {
+    return false;
+  }
+  if (latestTurn.turnId && dismissed?.has(`__ask_question_dismissed_turn__:${latestTurn.turnId}`)) {
+    return false;
   }
 
   const submitted = options?.submittedQuestionIds ?? [];
