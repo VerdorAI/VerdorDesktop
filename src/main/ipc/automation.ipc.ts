@@ -11,52 +11,58 @@ import type {
   UpdateAutomationInputDto,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
+import { extractScopedIpcArgs, resolveScopedBridge } from './node-scope';
 
 // ==============================
 // 导出自动化管理 IPC 注册函数
 // ==============================
 
 /**
- * `[Main]` 注册 `AutomationService` 相关的全部 10 个主进程 IPC 处理器（`design/0065`）。
+ * `[Main]` 注册 `AutomationService` 相关的全部 10 个主进程 IPC 处理器（`design/0065`，支持 `node-scope` 多设备定向路由）。
  *
  * @param manager - 主进程 {@link ConnectionManager} 实例
  * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表
  */
 export function registerAutomationIpc(manager: ConnectionManager): string[] {
-  const bridge = manager.getBridge();
+  const handleScoped = <R>(
+    channel: string,
+    fn: (bridge: ReturnType<ConnectionManager['getBridge']>, args: unknown[]) => R,
+  ) => {
+    ipcMain.handle(channel, (_evt, ...rawArgs: unknown[]) => {
+      const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+      return fn(resolveScopedBridge(manager, nodeId), args);
+    });
+  };
 
-  ipcMain.handle(IPC_INVOKE.automationList, (_evt, req?: ListAutomationsInputDto) =>
-    bridge.listAutomations(req),
+  handleScoped(IPC_INVOKE.automationList, (bridge, [req]) =>
+    bridge.listAutomations(req as ListAutomationsInputDto | undefined),
   );
-  ipcMain.handle(IPC_INVOKE.automationGet, (_evt, scheduleId: string) =>
-    bridge.getAutomation(scheduleId),
+  handleScoped(IPC_INVOKE.automationGet, (bridge, [scheduleId]) =>
+    bridge.getAutomation(scheduleId as string),
   );
-  ipcMain.handle(IPC_INVOKE.automationCreate, (_evt, input: AutomationScheduleInputDto) =>
-    bridge.createAutomation(input),
+  handleScoped(IPC_INVOKE.automationCreate, (bridge, [input]) =>
+    bridge.createAutomation(input as AutomationScheduleInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.automationUpdate, (_evt, req: UpdateAutomationInputDto) =>
-    bridge.updateAutomation(req),
+  handleScoped(IPC_INVOKE.automationUpdate, (bridge, [req]) =>
+    bridge.updateAutomation(req as UpdateAutomationInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.automationDelete, (_evt, req: DeleteAutomationInputDto) =>
-    bridge.deleteAutomation(req),
+  handleScoped(IPC_INVOKE.automationDelete, (bridge, [req]) =>
+    bridge.deleteAutomation(req as DeleteAutomationInputDto),
   );
-  ipcMain.handle(
-    IPC_INVOKE.automationPreviewSchedule,
-    (_evt, req: PreviewAutomationScheduleInputDto) => bridge.previewAutomationSchedule(req),
+  handleScoped(IPC_INVOKE.automationPreviewSchedule, (bridge, [req]) =>
+    bridge.previewAutomationSchedule(req as PreviewAutomationScheduleInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.automationRun, (_evt, req: RunAutomationInputDto) =>
-    bridge.runAutomation(req),
+  handleScoped(IPC_INVOKE.automationRun, (bridge, [req]) =>
+    bridge.runAutomation(req as RunAutomationInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.automationListRuns, (_evt, req: ListAutomationRunsInputDto) =>
-    bridge.listAutomationRuns(req),
+  handleScoped(IPC_INVOKE.automationListRuns, (bridge, [req]) =>
+    bridge.listAutomationRuns(req as ListAutomationRunsInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.automationGetRun, (_evt, runId: string) =>
-    bridge.getAutomationRun(runId),
+  handleScoped(IPC_INVOKE.automationGetRun, (bridge, [runId]) =>
+    bridge.getAutomationRun(runId as string),
   );
-  ipcMain.handle(
-    IPC_INVOKE.automationRotateWebhookSecret,
-    (_evt, req: RotateAutomationWebhookSecretInputDto) =>
-      bridge.rotateAutomationWebhookSecret(req),
+  handleScoped(IPC_INVOKE.automationRotateWebhookSecret, (bridge, [req]) =>
+    bridge.rotateAutomationWebhookSecret(req as RotateAutomationWebhookSecretInputDto),
   );
 
   return [

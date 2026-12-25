@@ -207,6 +207,8 @@ export interface NotificationLiveActivityItem {
   readonly kind: 'session_running' | 'approval_pending' | 'background_task';
   readonly title: string;
   readonly subtitle: string;
+  readonly nodeId?: string;
+  readonly deviceAlias?: string;
   readonly sessionId?: string;
   readonly approvalId?: string;
   readonly startedUnixMs?: number;

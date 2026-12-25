@@ -9,15 +9,20 @@ import {
   normalizeMarketListingSummary,
   normalizeMarketSourceInfo,
   normalizeMarketUpdateEntry,
+  normalizeListPluginBoardStatusInput,
   normalizePluginActionApproval,
+  normalizePluginBoardStatusItem,
   normalizePluginInfo,
   normalizePluginMentionCandidate,
   normalizePluginSecretKeyStatus,
   normalizePluginSlashCommandDescriptor,
-  normalizePluginTone,
+  normalizePluginUiNavigateTarget,
   normalizePluginViewDocument,
   normalizePluginViewPatch,
   normalizePreviewLinkResponse,
+  normalizeQueryPluginDataResponse,
+  normalizeTrackPluginBoardStatusResponse,
+  normalizeUntrackPluginBoardStatusResponse,
   type CheckMarketUpdatesInput,
   type CheckMarketUpdatesResult,
   type CompletePluginMentionInput,
@@ -44,6 +49,7 @@ import {
   type ListMarketSourcesResult,
   type ListPendingPluginApprovalsInput,
   type ListPendingPluginApprovalsResult,
+  type ListPluginBoardStatusInput,
   type ListPluginSlashCommandsInput,
   type ListPluginSlashCommandsResult,
   type ListPluginsInput,
@@ -55,6 +61,8 @@ import {
   type PluginInfoDto,
   type PreviewLinkInput,
   type PreviewLinkResult,
+  type QueryPluginDataInput,
+  type QueryPluginDataResult,
   type ReadPluginAssetInput,
   type ReadPluginAssetResult,
   type ReadPluginBundleFileInput,
@@ -74,8 +82,12 @@ import {
   type SetPluginTrustInput,
   type SuggestPluginCommitMessageInput,
   type SuggestPluginCommitMessageResult,
+  type TrackPluginBoardStatusInput,
+  type TrackPluginBoardStatusResult,
   type UninstallPluginInput,
   type UninstallPluginResult,
+  type UntrackPluginBoardStatusInput,
+  type UntrackPluginBoardStatusResult,
   type UpdateImportedPluginInput,
   type UpdateImportedPluginResult,
   type UpsertMarketSourceInput,
@@ -450,6 +462,62 @@ export class PluginRpcService {
   }
 
   /**
+   * 按需拉取插件大载荷切片数据并支持 `knownEtag` 304 零重传缓存协商（`design/0078`）。
+   *
+   * @remarks
+   * 自动补齐当前客户端 `locale`；当远端旧版守护进程返回 gRPC `UNIMPLEMENTED` 时，
+   * 优雅降级为 `{ notModified: false, etag: '', payloadJson: '', staleAfterMs: 0, errorReason: 'UNSUPPORTED', unimplemented: true }`。
+   *
+   * @param req - 切片数据查询请求参数
+   * @param nodeId - 目标节点标识，省略时使用 `req.nodeId` 或连接池当前活跃节点
+   * @returns 归一化后的 {@link QueryPluginDataResult}
+   */
+  public queryPluginData(
+    req: QueryPluginDataInput,
+    nodeId?: string,
+  ): Promise<QueryPluginDataResult> {
+    const effectiveNodeId = req.nodeId?.trim() || nodeId;
+    const conn = this.pool.get(effectiveNodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    const locale = req.locale?.trim() || this.pool.getClientLocale();
+    return new Promise((resolve, reject) => {
+      conn.plugin.queryPluginData(
+        {
+          pluginId: req.pluginId.trim(),
+          workspaceRoot: req.workspaceRoot?.trim() ?? '',
+          sessionId: req.sessionId?.trim() ?? '',
+          dataKey: req.dataKey.trim(),
+          paramsJson: req.paramsJson ?? '{}',
+          knownEtag: req.knownEtag ?? '',
+          locale,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({
+                notModified: false,
+                etag: '',
+                payloadJson: '',
+                staleAfterMs: 0,
+                errorReason: 'UNSUPPORTED',
+                unimplemented: true,
+              });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeQueryPluginDataResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
    * 触发声明式插件视图中某个交互动作，并返回状态更新、局部补丁或 UI 导航指令。
    *
    * @param req - 插件动作请求（`viewId` 默认 `'main'`、`payloadJson`/`stateJson` 默认 `'{}'`、`pageSize` 默认 `30`）
@@ -490,6 +558,7 @@ export class PluginRpcService {
             res?.errorMetadata && Object.keys(res.errorMetadata).length > 0
               ? { ...res.errorMetadata }
               : undefined;
+          const navigateTarget = normalizePluginUiNavigateTarget(res?.navigateTarget);
           resolve({
             ok: Boolean(res?.ok),
             resultJson: res?.resultJson ?? '',
@@ -502,6 +571,7 @@ export class PluginRpcService {
             openSheet: Boolean(res?.openSheet),
             closeSheet: Boolean(res?.closeSheet),
             focusItemId: res?.focusItemId ?? '',
+            ...(navigateTarget ? { navigateTarget } : {}),
           });
         },
       );
@@ -509,23 +579,27 @@ export class PluginRpcService {
   }
 
   /**
-   * 聚合读取工作区插件向状态看板上报的状态摘要条目（未连接或调用失败时静默降级为空数组）。
+   * 聚合读取工作区或指定会话插件向状态看板上报的状态摘要条目（未连接或调用失败时静默降级为空数组）。
    *
-   * @param workspaceRoot - 可选工作区根路径，默认空字符串 `''`
-   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @param reqOrWorkspaceRoot - 可选工作区根路径字符串或含 `sessionId`/`nodeId` 的对象参数
+   * @param nodeId - 目标节点标识，省略时使用 `req.nodeId` 或连接池当前活跃节点
    * @returns 归一化后的插件状态栏条目数组；错误或未连接时安全返回 `[]`
    */
   public listPluginBoardStatus(
-    workspaceRoot = '',
+    reqOrWorkspaceRoot: ListPluginBoardStatusInput = '',
     nodeId?: string,
   ): Promise<PluginBoardStatusItemDto[]> {
-    const conn = this.pool.get(nodeId);
+    const parsed = normalizeListPluginBoardStatusInput(reqOrWorkspaceRoot);
+    const conn = this.pool.get(parsed.nodeId || nodeId);
     if (!conn) {
       return Promise.resolve([]);
     }
     return new Promise((resolve) => {
       conn.plugin.listPluginBoardStatus(
-        { workspaceRoot: workspaceRoot.trim() },
+        {
+          workspaceRoot: parsed.workspaceRoot,
+          sessionId: parsed.sessionId,
+        },
         conn.buildMetadata(),
         conn.buildCallOptions(PREVIEW_LINK_TIMEOUT_MS),
         (err, res) => {
@@ -533,17 +607,107 @@ export class PluginRpcService {
             resolve([]);
             return;
           }
-          resolve(
-            (res?.items ?? []).map((item) => ({
-              pluginId: item.pluginId ?? '',
-              id: item.id ?? '',
-              label: item.label ?? '',
-              value: item.value ?? '',
-              tone: normalizePluginTone(item.tone),
-              detail: item.detail ?? '',
-              actionId: item.actionId ?? '',
-            })),
-          );
+          resolve((res?.items ?? []).map(normalizePluginBoardStatusItem));
+        },
+      );
+    });
+  }
+
+  /**
+   * 将插件实体登记或置顶至当前会话实况看板「状态」分组（`design/0078`）。
+   *
+   * @param req - 看板状态登记请求参数
+   * @param nodeId - 目标节点标识，省略时使用 `req.nodeId` 或当前活跃节点
+   * @returns 归一化后的 {@link TrackPluginBoardStatusResult}
+   */
+  public trackPluginBoardStatus(
+    req: TrackPluginBoardStatusInput,
+    nodeId?: string,
+  ): Promise<TrackPluginBoardStatusResult> {
+    const conn = this.pool.get(req.nodeId?.trim() || nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    const locale = req.locale?.trim() || this.pool.getClientLocale();
+    return new Promise((resolve, reject) => {
+      conn.plugin.trackPluginBoardStatus(
+        {
+          pluginId: req.pluginId.trim(),
+          workspaceRoot: req.workspaceRoot?.trim() ?? '',
+          sessionId: req.sessionId?.trim() ?? '',
+          targetKey: req.targetKey?.trim() ?? '',
+          canonicalUrl: req.canonicalUrl?.trim() ?? '',
+          ruleId: req.ruleId?.trim() ?? '',
+          params: req.params ? { ...req.params } : {},
+          displayHint: req.displayHint?.trim() ?? '',
+          source: req.source?.trim() || 'manual',
+          locale,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({
+                ok: false,
+                item: null,
+                items: [],
+                errorReason: 'UNSUPPORTED',
+                unimplemented: true,
+              });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeTrackPluginBoardStatusResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 从当前会话实况看板「状态」分组取消登记指定条目（`design/0078`）。
+   *
+   * @param req - 看板状态取消登记请求参数
+   * @param nodeId - 目标节点标识，省略时使用 `req.nodeId` 或当前活跃节点
+   * @returns 归一化后的 {@link UntrackPluginBoardStatusResult}
+   */
+  public untrackPluginBoardStatus(
+    req: UntrackPluginBoardStatusInput,
+    nodeId?: string,
+  ): Promise<UntrackPluginBoardStatusResult> {
+    const conn = this.pool.get(req.nodeId?.trim() || nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    const locale = req.locale?.trim() || this.pool.getClientLocale();
+    return new Promise((resolve, reject) => {
+      conn.plugin.untrackPluginBoardStatus(
+        {
+          pluginId: req.pluginId.trim(),
+          workspaceRoot: req.workspaceRoot?.trim() ?? '',
+          sessionId: req.sessionId?.trim() ?? '',
+          itemId: (req.itemId ?? '').trim(),
+          locale,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({
+                ok: false,
+                items: [],
+                errorReason: 'UNSUPPORTED',
+                unimplemented: true,
+              });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeUntrackPluginBoardStatusResponse(res));
         },
       );
     });

@@ -11,10 +11,15 @@ import {
   type CheckDaemonUpdateResponse__Output,
   type CheckHarnessCatalogUpdatesInput,
   type CheckHarnessCatalogUpdatesResponse__Output,
+  type CreateDirectPairLinkResultDto,
+  type DirectCredentialSummaryDto,
+  type DirectEndpointHintDto,
+  type DirectLinkKind,
   type HandshakeResponse__Output,
   type HarnessInfo__Output,
   type InstallHarnessInput,
   type InstallHarnessStreamEnvelope,
+  type IssueDirectCredentialResponse__Output,
   type LogoutHarnessInput,
   type LogoutHarnessResponse__Output,
   type StartHarnessAuthInput,
@@ -156,6 +161,8 @@ export class NodeRpcService {
     nodeId?: string,
   ): { cancel: () => void } {
     const conn = this.pool.require('NodeService', nodeId);
+    const releaseInFlight =
+      typeof this.pool.trackInFlight === 'function' ? this.pool.trackInFlight(conn) : () => {};
     const stream = conn.node.installHarness(
       {
         providerId: req.providerId,
@@ -169,6 +176,7 @@ export class NodeRpcService {
     const finish = (envelope: Omit<InstallHarnessStreamEnvelope, 'requestId'>) => {
       if (finished) return;
       finished = true;
+      releaseInFlight();
       onEnvelope(envelope);
     };
 
@@ -270,6 +278,8 @@ export class NodeRpcService {
     nodeId?: string,
   ): { cancel: () => void } {
     const conn = this.pool.require('NodeService', nodeId);
+    const releaseInFlight =
+      typeof this.pool.trackInFlight === 'function' ? this.pool.trackInFlight(conn) : () => {};
     const stream = conn.node.startHarnessAuth(
       {
         providerId: req.providerId,
@@ -283,6 +293,7 @@ export class NodeRpcService {
     const finish = (envelope: Omit<StartHarnessAuthStreamEnvelope, 'requestId'>) => {
       if (finished) return;
       finished = true;
+      releaseInFlight();
       onEnvelope(envelope);
     };
 
@@ -388,6 +399,8 @@ export class NodeRpcService {
     nodeId?: string,
   ): Promise<UpdateDaemonResponse__Output | null> {
     const conn = this.pool.require('NodeService', nodeId);
+    const releaseInFlight =
+      typeof this.pool.trackInFlight === 'function' ? this.pool.trackInFlight(conn) : () => {};
     return new Promise((resolve, reject) => {
       const stream = conn.node.updateDaemon(
         {
@@ -406,6 +419,7 @@ export class NodeRpcService {
       const finish = (err?: Error) => {
         if (settled) return;
         settled = true;
+        releaseInFlight();
         if (err) {
           reject(err);
         } else {
@@ -436,6 +450,143 @@ export class NodeRpcService {
         }
         finish(formatGrpcError(err));
       });
+    });
+  }
+
+  /**
+   * 经已授信通道（本机 UDS、TOFU 核验后的 Hub E2EE 或一次性 `vpair_` 直连）签发或续期每端专属直连 `vdir_` 凭据。
+   */
+  public issueDirectCredential(
+    req: {
+      readonly clientId?: string;
+      readonly deviceName?: string;
+      readonly clientKind?: string;
+      readonly renewCredentialId?: string;
+    } = {},
+    nodeId?: string,
+  ): Promise<IssueDirectCredentialResponse__Output> {
+    const conn = this.pool.require('NodeService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.node.issueDirectCredential(
+        {
+          clientId: req.clientId?.trim() || this.pool.getClientId(),
+          deviceName: req.deviceName?.trim() || '',
+          clientKind: req.clientKind?.trim() || 'desktop',
+          renewCredentialId: req.renewCredentialId?.trim() || '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(10_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          if (!res) {
+            reject(new Error('Empty IssueDirectCredentialResponse from VerdorDaemon'));
+            return;
+          }
+          resolve(res);
+        },
+      );
+    });
+  }
+
+  /**
+   * 列出目标设备上已签发的脱敏客户端直连凭据摘要清单（`NodeService.ListDirectCredentials`）。
+   */
+  public listDirectCredentials(nodeId?: string): Promise<DirectCredentialSummaryDto[]> {
+    const conn = this.pool.require('NodeService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.node.listDirectCredentials(
+        {},
+        conn.buildMetadata(),
+        conn.buildCallOptions(10_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          const list = Array.isArray(res?.credentials) ? res.credentials : [];
+          resolve(
+            list.map((item) => ({
+              credentialId: item.credentialId ?? '',
+              clientId: item.clientId ?? '',
+              deviceName: item.deviceName ?? '',
+              clientKind: item.clientKind ?? '',
+              tokenPrefix: item.tokenPrefix ?? '',
+              createdUnixMs: Number(item.createdUnixMs ?? 0) || 0,
+              lastUsedUnixMs: Number(item.lastUsedUnixMs ?? 0) || 0,
+              expiresUnixMs: Number(item.expiresUnixMs ?? 0) || 0,
+            })),
+          );
+        },
+      );
+    });
+  }
+
+  /**
+   * 吊销目标设备上的某条客户端直连凭据（`NodeService.RevokeDirectCredential`）。
+   */
+  public revokeDirectCredential(credentialId: string, nodeId?: string): Promise<boolean> {
+    const conn = this.pool.require('NodeService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.node.revokeDirectCredential(
+        { credentialId: credentialId.trim() },
+        conn.buildMetadata(),
+        conn.buildCallOptions(10_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(Boolean(res?.revoked));
+        },
+      );
+    });
+  }
+
+  /**
+   * 在目标设备上生成一次性高熵离线直连配对链接（`NodeService.CreateDirectPairLink`）。
+   */
+  public createDirectPairLink(
+    ttlSec?: number,
+    nodeId?: string,
+  ): Promise<CreateDirectPairLinkResultDto> {
+    const conn = this.pool.require('NodeService', nodeId);
+    const effectiveTtl =
+      typeof ttlSec === 'number' && Number.isFinite(ttlSec) && ttlSec > 0
+        ? Math.min(1800, Math.floor(ttlSec))
+        : 0;
+    return new Promise((resolve, reject) => {
+      conn.node.createDirectPairLink(
+        { ttlSec: effectiveTtl },
+        conn.buildMetadata(),
+        conn.buildCallOptions(10_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          if (!res) {
+            reject(new Error('Empty CreateDirectPairLinkResponse from VerdorDaemon'));
+            return;
+          }
+          const directEndpoints: DirectEndpointHintDto[] = (res.directEndpoints ?? [])
+            .filter((ep) => Boolean(ep?.addr?.trim()))
+            .map((ep) => ({
+              kind: (ep.kind === 'lan' || ep.kind === 'tailscale' || ep.kind === 'custom'
+                ? ep.kind
+                : 'custom') as DirectLinkKind,
+              addr: ep.addr.trim(),
+            }));
+          resolve({
+            pairUri: res.pairUri ?? '',
+            expiresUnixMs: Number(res.expiresUnixMs ?? 0) || 0,
+            certSha256: (res.certSha256 ?? '').trim().toLowerCase(),
+            directEndpoints,
+          });
+        },
+      );
     });
   }
 }

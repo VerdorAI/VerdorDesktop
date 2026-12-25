@@ -7,11 +7,12 @@
  * 不包含持久化事件订阅或裸 `ipcRenderer` 透传。
  */
 
-import { ipcRenderer, webUtils } from 'electron';
+import { webUtils } from 'electron';
 import type { WorkspaceDirectBridge } from '../../shared/contracts/apis/workspace-config';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 import type { ListSkillsInput } from '../../shared/types';
+import { defaultPreloadInvoke, type PreloadInvokeFn } from './connection.api';
 
 // ==============================
 // 工作区命名空间类型与 Preload 桥接实现
@@ -26,45 +27,51 @@ export type WorkspacePreloadApi = Pick<
 > & WorkspaceDirectBridge;
 
 /**
+ * `[Preload]` 构造工作区服务白名单桥接实例（支持按节点注入受控 `invoke`）。
+ */
+export function createWorkspaceApi(
+  invoke: PreloadInvokeFn = defaultPreloadInvoke,
+): WorkspacePreloadApi {
+  return {
+    completeMention: (workspaceRoot: string, query: string, limit?: number) =>
+      invoke(IPC_INVOKE.workspaceCompleteMention, workspaceRoot, query, limit),
+    getGitStatus: (workspaceRoot: string) => invoke(IPC_INVOKE.workspaceGetGitStatus, workspaceRoot),
+    listWorktrees: (workspaceRoot: string) =>
+      invoke(IPC_INVOKE.workspaceListWorktrees, workspaceRoot),
+    listSkills: (workspaceRootOrInput: string | ListSkillsInput) =>
+      invoke(IPC_INVOKE.workspaceListSkills, workspaceRootOrInput),
+    listCommands: (sessionId: string) => invoke(IPC_INVOKE.workspaceListCommands, sessionId),
+    createWorktree: (req) => invoke(IPC_INVOKE.workspaceCreateWorktree, req),
+    removeWorktree: (req) => invoke(IPC_INVOKE.workspaceRemoveWorktree, req),
+    getFileDiff: (req) => invoke(IPC_INVOKE.workspaceGetFileDiff, req),
+    listGitCommits: (req) => invoke(IPC_INVOKE.workspaceListGitCommits, req),
+    getGitCommitDetail: (req) => invoke(IPC_INVOKE.workspaceGetGitCommitDetail, req),
+    getGitCommitFileDiff: (req) => invoke(IPC_INVOKE.workspaceGetGitCommitFileDiff, req),
+    stageWorkspaceFiles: (req) => invoke(IPC_INVOKE.workspaceStageFiles, req),
+    discardWorkspaceFiles: (req) => invoke(IPC_INVOKE.workspaceDiscardFiles, req),
+    commitWorkspaceChanges: (req) => invoke(IPC_INVOKE.workspaceCommitChanges, req),
+    suggestCommitMessage: (req) => invoke(IPC_INVOKE.workspaceSuggestCommitMessage, req),
+    listDirectory: (req) => invoke(IPC_INVOKE.workspaceListDirectory, req),
+    readWorkspaceFile: (req) => invoke(IPC_INVOKE.workspaceReadFile, req),
+    writeWorkspaceFile: (req) => invoke(IPC_INVOKE.workspaceWriteFile, req),
+    readExternalFile: (req) => invoke(IPC_INVOKE.workspaceReadExternalFile, req),
+    watchWorkspaceDirs: (req) => invoke(IPC_INVOKE.workspaceWatchDirs, req),
+    updateSessionSkills: (req) => invoke(IPC_INVOKE.workspaceUpdateSessionSkills, req),
+    readSkillContent: (req) => invoke(IPC_INVOKE.workspaceReadSkillContent, req),
+    scanLocalSkills: (req) => invoke(IPC_INVOKE.workspaceScanLocalSkills, req),
+    importSkill: (req) => invoke(IPC_INVOKE.workspaceImportSkill, req),
+    getPathForFile: (file: unknown): string => {
+      try {
+        if (!file || typeof file !== 'object') return '';
+        return webUtils.getPathForFile(file as File) || '';
+      } catch {
+        return '';
+      }
+    },
+  };
+}
+
+/**
  * `[Preload]` 挂载到 `window.verdor` 的工作区服务桥接实现（纯 `invoke` 请求-响应）。
  */
-export const workspaceApi: WorkspacePreloadApi = {
-  completeMention: (workspaceRoot: string, query: string, limit?: number) =>
-    ipcRenderer.invoke(IPC_INVOKE.workspaceCompleteMention, workspaceRoot, query, limit),
-  getGitStatus: (workspaceRoot: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.workspaceGetGitStatus, workspaceRoot),
-  listWorktrees: (workspaceRoot: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.workspaceListWorktrees, workspaceRoot),
-  listSkills: (workspaceRootOrInput: string | ListSkillsInput) =>
-    ipcRenderer.invoke(IPC_INVOKE.workspaceListSkills, workspaceRootOrInput),
-  listCommands: (sessionId: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.workspaceListCommands, sessionId),
-  createWorktree: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceCreateWorktree, req),
-  removeWorktree: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceRemoveWorktree, req),
-  getFileDiff: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceGetFileDiff, req),
-  listGitCommits: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceListGitCommits, req),
-  getGitCommitDetail: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceGetGitCommitDetail, req),
-  getGitCommitFileDiff: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceGetGitCommitFileDiff, req),
-  stageWorkspaceFiles: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceStageFiles, req),
-  discardWorkspaceFiles: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceDiscardFiles, req),
-  commitWorkspaceChanges: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceCommitChanges, req),
-  suggestCommitMessage: (req) =>
-    ipcRenderer.invoke(IPC_INVOKE.workspaceSuggestCommitMessage, req),
-  listDirectory: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceListDirectory, req),
-  readWorkspaceFile: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceReadFile, req),
-  writeWorkspaceFile: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceWriteFile, req),
-  readExternalFile: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceReadExternalFile, req),
-  watchWorkspaceDirs: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceWatchDirs, req),
-  updateSessionSkills: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceUpdateSessionSkills, req),
-  readSkillContent: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceReadSkillContent, req),
-  scanLocalSkills: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceScanLocalSkills, req),
-  importSkill: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceImportSkill, req),
-  getPathForFile: (file: unknown): string => {
-    try {
-      if (!file || typeof file !== 'object') return '';
-      return webUtils.getPathForFile(file as File) || '';
-    } catch {
-      return '';
-    }
-  },
-};
+export const workspaceApi: WorkspacePreloadApi = createWorkspaceApi();

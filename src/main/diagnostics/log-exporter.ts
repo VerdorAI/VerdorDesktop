@@ -39,6 +39,7 @@ import {
 } from '../../shared/diagnostics';
 import type {
   ConnectionState,
+  DeviceRecord,
   ExportDiagnosticLogsRequest,
   ExportDiagnosticLogsResponse__Output,
   GetDiagnosticsResponse__Output,
@@ -77,6 +78,18 @@ export interface DesktopLogExporterDeps {
   ) => Promise<ExportDiagnosticLogsResponse__Output>;
   readonly getDaemonDiagnosticsRpc: () => Promise<GetDiagnosticsResponse__Output>;
   readonly getDaemonIdentityRpc: () => Promise<GetIdentityResponse__Output>;
+  /** 可选多设备并行池采集回调（供按 `targetNodeIds` 或多机并连分目录打包 `daemon-<alias>/`）。 */
+  readonly listConnectedDevices?: () => readonly DeviceRecord[];
+  readonly exportDaemonLogsForNodeRpc?: (
+    nodeId: string,
+    req: ExportDiagnosticLogsRequest,
+  ) => Promise<ExportDiagnosticLogsResponse__Output>;
+  readonly getDaemonDiagnosticsForNodeRpc?: (
+    nodeId: string,
+  ) => Promise<GetDiagnosticsResponse__Output>;
+  readonly getDaemonIdentityForNodeRpc?: (
+    nodeId: string,
+  ) => Promise<GetIdentityResponse__Output>;
   readonly getUpdaterSnapshot?: () => DesktopUpdaterSnapshot | null;
   readonly getDesktopVersion?: () => string;
   readonly getDefaultDownloadDir?: () => string;
@@ -207,14 +220,190 @@ export class DesktopLogExporter {
       }
     }
 
-    // 2. 收集已连服务日志 / 插件日志 / 服务端诊断（在线 RPC 优先，断连或旧版 UNIMPLEMENTED 本机安全回退）。
+    // 2. 收集已连服务日志 / 插件日志 / 服务端诊断（多设备按 daemon-<alias>/ 分目录打包；单设备保持 daemon/ 兼容）。
     const wantsDaemonRpc =
       options.includeServiceLogs || options.includePluginLogs || options.includeDiagnostics;
     let daemonRpcResp: ExportDiagnosticLogsResponse__Output | null = null;
     let fallbackDiagnostics: GetDiagnosticsResponse__Output | null = null;
     let identityResp: GetIdentityResponse__Output | null = null;
+    const perDeviceDiagnostics: Array<Record<string, unknown>> = [];
 
-    if (wantsDaemonRpc && connState.status === 'connected') {
+    const connectedDevices = this.deps.listConnectedDevices
+      ? this.deps.listConnectedDevices().filter((d) => d.status === 'connected')
+      : [];
+    const requestedNodeIds = Array.from(
+      new Set((options.targetNodeIds ?? []).map((id) => id.trim()).filter(Boolean)),
+    );
+    const useMultiNodeLayout =
+      wantsDaemonRpc && (requestedNodeIds.length > 0 || connectedDevices.length > 1);
+
+    if (useMultiNodeLayout) {
+      const targets: Array<{ readonly nodeId: string; readonly device: DeviceRecord | null }> =
+        requestedNodeIds.length > 0
+          ? requestedNodeIds.map((id) => {
+              const matched = connectedDevices.find(
+                (d) => d.deviceId === id || d.daemonId === id,
+              );
+              return { nodeId: matched?.deviceId ?? id, device: matched ?? null };
+            })
+          : connectedDevices.map((d) => ({ nodeId: d.deviceId, device: d }));
+
+      const usedSlugs = new Set<string>();
+      let anyRpcSucceeded = false;
+      let anyLocalFallbackSucceeded = false;
+
+      for (const target of targets) {
+        const dirSlug = buildSafeDeviceLogDirSlug(
+          target.device?.alias || target.device?.hostname || target.nodeId,
+          target.nodeId,
+          usedSlugs,
+        );
+        const dirPrefix = `daemon-${dirSlug}`;
+        const exportRpc = this.deps.exportDaemonLogsForNodeRpc
+          ? (req: ExportDiagnosticLogsRequest) =>
+              this.deps.exportDaemonLogsForNodeRpc!(target.nodeId, req)
+          : this.deps.exportDaemonLogsRpc;
+        const identityRpc = this.deps.getDaemonIdentityForNodeRpc
+          ? () => this.deps.getDaemonIdentityForNodeRpc!(target.nodeId)
+          : this.deps.getDaemonIdentityRpc;
+        const diagRpc = this.deps.getDaemonDiagnosticsForNodeRpc
+          ? () => this.deps.getDaemonDiagnosticsForNodeRpc!(target.nodeId)
+          : this.deps.getDaemonDiagnosticsRpc;
+
+        const [rpcOutcome, identOutcome] = await Promise.allSettled([
+          options.includeServiceLogs || options.includePluginLogs
+            ? withTimeout(
+                exportRpc({
+                  sinceUnixMs,
+                  maxTotalBytes: MAX_DAEMON_RPC_TOTAL_BYTES,
+                  includePluginLogs: Boolean(options.includePluginLogs),
+                  includeDiagnostics: Boolean(options.includeDiagnostics),
+                  maskHomeDir: Boolean(options.maskHomeDir),
+                }),
+                DAEMON_RPC_TIMEOUT_MS,
+                `export_daemon_logs_timeout:${target.nodeId}`,
+              )
+            : Promise.resolve(null),
+          options.includeDiagnostics
+            ? withTimeout(identityRpc(), DAEMON_RPC_TIMEOUT_MS, `get_identity_timeout:${target.nodeId}`)
+            : Promise.resolve(null),
+        ]);
+
+        const devIdentity = identOutcome.status === 'fulfilled' ? identOutcome.value : null;
+        let devRpcResp: ExportDiagnosticLogsResponse__Output | null = null;
+        let devFallbackDiag: GetDiagnosticsResponse__Output | null = null;
+        let devSource: 'rpc' | 'local_disk_fallback' | 'skipped' | 'unavailable' = 'skipped';
+
+        if (rpcOutcome.status === 'fulfilled' && rpcOutcome.value) {
+          devRpcResp = rpcOutcome.value;
+          devSource = 'rpc';
+          anyRpcSucceeded = true;
+          for (const w of devRpcResp.warnings ?? []) {
+            if (w) warnings.push(`daemon:${target.nodeId}:${w}`);
+          }
+          const serverCount = Number(devRpcResp.totalRedactionCount ?? 0);
+          for (const file of devRpcResp.files ?? []) {
+            const safeBase = sanitizeDaemonArchiveFileName(file.name);
+            if (!safeBase || !file.content) continue;
+            const clientPass = sanitizeDiagnosticText(file.content, redactOpts);
+            const fileRedactions = Number(file.redactionCount ?? 0) + clientPass.redactionCount;
+            pushTextEntry(`${dirPrefix}/${safeBase}`, clientPass.text, {
+              originalBytes: Number(
+                file.originalBytes ?? Buffer.byteLength(clientPass.text, 'utf8'),
+              ),
+              truncated: Boolean(file.truncated),
+              redactionCount: fileRedactions,
+              mtime: Number(file.modifiedUnixMs ?? 0) || nowMs,
+            });
+          }
+          const filesServerRedactions = (devRpcResp.files ?? []).reduce(
+            (sum, f) => sum + Number(f.redactionCount ?? 0),
+            0,
+          );
+          if (serverCount > filesServerRedactions) {
+            totalRedactionCount += serverCount - filesServerRedactions;
+          }
+        } else if (rpcOutcome.status === 'rejected') {
+          const errMsg =
+            rpcOutcome.reason instanceof Error
+              ? rpcOutcome.reason.message
+              : String(rpcOutcome.reason);
+          const isUnimplemented = /UNIMPLEMENTED/i.test(errMsg);
+          const isLocalTarget = Boolean(
+            target.device?.isLocalTransport ?? (targets.length === 1 && connState.isLocalTransport),
+          );
+          if (isLocalTarget && options.includeServiceLogs) {
+            warnings.push(
+              isUnimplemented
+                ? `daemon_rpc_unimplemented_fallback_local_disk:${target.nodeId}`
+                : `daemon_rpc_failed_fallback_local_disk:${target.nodeId}`,
+            );
+            const fb = this.collectLocalDaemonFallback(
+              paths,
+              sinceUnixMs,
+              redactOpts,
+              pushTextEntry,
+              warnings,
+              dirPrefix,
+            );
+            devSource = fb ? 'local_disk_fallback' : 'unavailable';
+            if (fb) {
+              anyLocalFallbackSucceeded = true;
+            } else {
+              partial = true;
+            }
+          } else if (options.includeServiceLogs || options.includePluginLogs) {
+            devSource = 'unavailable';
+            partial = true;
+            warnings.push(
+              isUnimplemented
+                ? `remote_daemon_export_unimplemented:${target.nodeId}`
+                : `remote_daemon_logs_unavailable:${target.nodeId}`,
+            );
+          }
+        }
+
+        if (options.includeDiagnostics && !devRpcResp?.diagnostics) {
+          try {
+            devFallbackDiag = await withTimeout(
+              diagRpc(),
+              DAEMON_RPC_TIMEOUT_MS,
+              `get_diagnostics_timeout:${target.nodeId}`,
+            );
+          } catch {
+            warnings.push(`daemon_diagnostics_unavailable:${target.nodeId}`);
+          }
+        }
+
+        perDeviceDiagnostics.push({
+          nodeId: target.nodeId,
+          directory: dirPrefix,
+          alias: target.device?.alias || target.device?.hostname || target.nodeId,
+          isLocalTransport: Boolean(target.device?.isLocalTransport),
+          activeLinkKind: target.device?.activeLinkKind ?? null,
+          daemonLogSource: devSource,
+          daemonRuntime: devRpcResp
+            ? {
+                daemonId: devRpcResp.daemonId,
+                daemonVersion: devRpcResp.daemonVersion,
+                daemonEpoch: devRpcResp.daemonEpoch,
+                goos: devRpcResp.goos,
+                goarch: devRpcResp.goarch,
+              }
+            : null,
+          identity: devIdentity,
+          diagnostics: devRpcResp?.diagnostics ?? devFallbackDiag,
+        });
+      }
+
+      daemonLogSource = anyRpcSucceeded
+        ? 'rpc'
+        : anyLocalFallbackSucceeded
+          ? 'local_disk_fallback'
+          : options.includeServiceLogs || options.includePluginLogs
+            ? 'unavailable'
+            : 'skipped';
+    } else if (wantsDaemonRpc && connState.status === 'connected') {
       const [rpcOutcome, identOutcome] = await Promise.allSettled([
         options.includeServiceLogs || options.includePluginLogs
           ? withTimeout(
@@ -384,6 +573,7 @@ export class DesktopLogExporter {
           : null,
         identity: identityResp,
         diagnostics: daemonRpcResp?.diagnostics ?? fallbackDiagnostics,
+        ...(perDeviceDiagnostics.length > 0 ? { devices: perDeviceDiagnostics } : {}),
         uiPreferences: options.uiPreferences ?? null,
       };
       const sanitizedDoc = sanitizeDiagnosticValue(rawDiagnosticsDoc, redactOpts);
@@ -553,6 +743,7 @@ export class DesktopLogExporter {
       },
     ) => void,
     warnings: string[],
+    archivePrefix = 'daemon',
   ): boolean {
     const daemonLogsDir = path.join(paths.hostDir, 'logs');
     if (
@@ -567,8 +758,8 @@ export class DesktopLogExporter {
     let remaining = MAX_LOCAL_DAEMON_FALLBACK_BYTES;
     let foundAny = false;
     const candidates = [
-      { diskPath: path.join(daemonLogsDir, 'daemon.log'), archivePath: 'daemon/daemon.log' },
-      { diskPath: path.join(daemonLogsDir, 'daemon.log.1'), archivePath: 'daemon/daemon.1.log' },
+      { diskPath: path.join(daemonLogsDir, 'daemon.log'), archivePath: `${archivePrefix}/daemon.log` },
+      { diskPath: path.join(daemonLogsDir, 'daemon.log.1'), archivePath: `${archivePrefix}/daemon.1.log` },
     ];
 
     for (const item of candidates) {
@@ -610,6 +801,16 @@ export function createDesktopLogExporter(
     exportDaemonLogsRpc: (req) => manager.getBridge().exportDiagnosticLogs(req),
     getDaemonDiagnosticsRpc: () => manager.getBridge().getDiagnostics(),
     getDaemonIdentityRpc: () => manager.getBridge().getIdentity(),
+    listConnectedDevices: () =>
+      typeof manager.listDevices === 'function'
+        ? manager.listDevices().filter((d) => d.status === 'connected')
+        : [],
+    exportDaemonLogsForNodeRpc: (nodeId, req) =>
+      manager.getBridge().forNode(nodeId).exportDiagnosticLogs(req),
+    getDaemonDiagnosticsForNodeRpc: (nodeId) =>
+      manager.getBridge().forNode(nodeId).getDiagnostics(),
+    getDaemonIdentityForNodeRpc: (nodeId) =>
+      manager.getBridge().forNode(nodeId).getIdentity(),
     getUpdaterSnapshot: updater ? () => updater.getState() : undefined,
     getDesktopVersion: () => app.getVersion(),
   });
@@ -839,6 +1040,33 @@ function sanitizeDaemonArchiveFileName(raw: string): string | null {
     return base;
   }
   return null;
+}
+
+function buildSafeDeviceLogDirSlug(
+  preferredName: string,
+  fallbackId: string,
+  usedSlugs: Set<string>,
+): string {
+  const sanitize = (raw: string): string =>
+    raw
+      .trim()
+      .replace(/[^A-Za-z0-9._-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^[.-]+|[.-]+$/g, '')
+      .slice(0, 48);
+
+  const base = sanitize(preferredName) || sanitize(fallbackId) || 'node';
+  if (!usedSlugs.has(base)) {
+    usedSlugs.add(base);
+    return base;
+  }
+  let suffix = 2;
+  while (usedSlugs.has(`${base}-${suffix}`)) {
+    suffix += 1;
+  }
+  const unique = `${base}-${suffix}`;
+  usedSlugs.add(unique);
+  return unique;
 }
 
 function collectLocalHomeDirs(pathsHomeDir: string): string[] {

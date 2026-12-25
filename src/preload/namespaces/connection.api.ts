@@ -36,11 +36,23 @@ import type {
   StreamErrorEvent,
   UninstallHarnessInput,
   WarmupHarnessInput,
+  WithNodeId,
 } from '../../shared/types';
 
 // ==============================
-// IPC 推送事件订阅包装辅助
+// IPC 推送事件订阅与内部白名单调用辅助
 // ==============================
+
+/**
+ * `[Preload]` 仅限 Preload 命名空间工厂内部使用的受控 IPC 调用函数类型（严禁暴露至渲染层）。
+ */
+export type PreloadInvokeFn = <T = unknown>(channel: string, ...args: unknown[]) => Promise<T>;
+
+/** `[Preload]` 默认无节点作用域哨兵的内部 IPC 调用器。 */
+export const defaultPreloadInvoke: PreloadInvokeFn = <T = unknown>(
+  channel: string,
+  ...args: unknown[]
+): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>;
 
 /**
  * `[Preload]` 订阅主进程通过 `webContents.send` 推送到渲染窗口的单向 IPC 事件。
@@ -136,73 +148,75 @@ function detectPreloadRuntimeProfile(): RuntimeProfile {
 }
 
 /**
- * `[Preload]` 挂载到 `window.verdor` 的连接管理、配置存储与全局通知桥接实现。
- *
- * @remarks
- * - `invoke` 方向通道：经 {@link IPC_INVOKE} 转发至主进程 `connection.ipc.ts` 处理器；
- * - `on` 方向通道：经 {@link IPC_EVENTS.connectionState} 与 {@link IPC_EVENTS.noticeFrame}
- *   接收主进程广播并返回幂等注销回调。
+ * `[Preload]` 按给定内部 `invoke`（默认走聚焦节点，定向视图走 `{ __verdorNodeId }`）构造连接与节点能力桥接。
  */
-export const connectionApi: ConnectionPreloadApi = {
-  getConnectionState: () => ipcRenderer.invoke(IPC_INVOKE.connectionGetState),
-  probeLocalDaemon: () => ipcRenderer.invoke(IPC_INVOKE.connectionProbeLocal),
-  connect: (config: ConnectionConfig) => ipcRenderer.invoke(IPC_INVOKE.connectionConnect, config),
-  disconnect: () => ipcRenderer.invoke(IPC_INVOKE.connectionDisconnect),
+export function createConnectionApi(
+  invoke: PreloadInvokeFn = defaultPreloadInvoke,
+): ConnectionPreloadApi {
+  return {
+    getConnectionState: () => ipcRenderer.invoke(IPC_INVOKE.connectionGetState),
+    probeLocalDaemon: () => ipcRenderer.invoke(IPC_INVOKE.connectionProbeLocal),
+    connect: (config: ConnectionConfig) => ipcRenderer.invoke(IPC_INVOKE.connectionConnect, config),
+    disconnect: () => ipcRenderer.invoke(IPC_INVOKE.connectionDisconnect),
 
-  listProfiles: () => ipcRenderer.invoke(IPC_INVOKE.profilesList),
-  saveProfile: (profile: Omit<RemoteNodeProfile, 'updatedUnixMs'>) =>
-    ipcRenderer.invoke(IPC_INVOKE.profilesSave, profile),
-  deleteProfile: (id: string) => ipcRenderer.invoke(IPC_INVOKE.profilesDelete, id),
-  getPreferences: () => ipcRenderer.invoke(IPC_INVOKE.preferencesGet),
-  updatePreferences: (patch: Partial<DesktopPreferences>) =>
-    ipcRenderer.invoke(IPC_INVOKE.preferencesUpdate, patch),
-  selectDirectory: () => ipcRenderer.invoke(IPC_INVOKE.dialogSelectDirectory),
-  selectFile: () => ipcRenderer.invoke(IPC_INVOKE.dialogSelectFile),
-  hostPlatform: detectPreloadHostPlatform(),
-  runtimeProfile: detectPreloadRuntimeProfile(),
-  setAppLocale: (locale: string) => ipcRenderer.invoke(IPC_INVOKE.appSetLocale, locale),
-  getSystemLocale: () => ipcRenderer.invoke(IPC_INVOKE.appGetSystemLocale),
-  openPath: (targetPath: string) => ipcRenderer.invoke(IPC_INVOKE.shellOpenPath, targetPath),
-  showItemInFolder: (targetPath: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.shellShowItemInFolder, targetPath),
+    listProfiles: () => ipcRenderer.invoke(IPC_INVOKE.profilesList),
+    saveProfile: (profile: Omit<RemoteNodeProfile, 'updatedUnixMs'>) =>
+      ipcRenderer.invoke(IPC_INVOKE.profilesSave, profile),
+    deleteProfile: (id: string) => ipcRenderer.invoke(IPC_INVOKE.profilesDelete, id),
+    getPreferences: () => ipcRenderer.invoke(IPC_INVOKE.preferencesGet),
+    updatePreferences: (patch: Partial<DesktopPreferences>) =>
+      ipcRenderer.invoke(IPC_INVOKE.preferencesUpdate, patch),
+    selectDirectory: () => ipcRenderer.invoke(IPC_INVOKE.dialogSelectDirectory),
+    selectFile: () => ipcRenderer.invoke(IPC_INVOKE.dialogSelectFile),
+    hostPlatform: detectPreloadHostPlatform(),
+    runtimeProfile: detectPreloadRuntimeProfile(),
+    setAppLocale: (locale: string) => ipcRenderer.invoke(IPC_INVOKE.appSetLocale, locale),
+    getSystemLocale: () => ipcRenderer.invoke(IPC_INVOKE.appGetSystemLocale),
+    openPath: (targetPath: string) => ipcRenderer.invoke(IPC_INVOKE.shellOpenPath, targetPath),
+    showItemInFolder: (targetPath: string) =>
+      ipcRenderer.invoke(IPC_INVOKE.shellShowItemInFolder, targetPath),
 
-  listHarnesses: (forceProbe?: boolean) =>
-    ipcRenderer.invoke(IPC_INVOKE.nodeListHarnesses, forceProbe),
-  warmupHarness: (req: WarmupHarnessInput) =>
-    ipcRenderer.invoke(IPC_INVOKE.nodeWarmupHarness, req),
-  installHarnessStreamStart: (req: InstallHarnessInput, requestId?: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.nodeInstallHarnessStart, req, requestId),
-  installHarnessStreamCancel: (requestId: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.nodeInstallHarnessCancel, requestId),
-  onHarnessInstallFrame: (cb) =>
-    subscribeIpcEvent<InstallHarnessStreamEnvelope>(IPC_EVENTS.harnessInstallFrame, cb),
-  uninstallHarness: (req: UninstallHarnessInput) =>
-    ipcRenderer.invoke(IPC_INVOKE.nodeUninstallHarness, req),
-  checkHarnessCatalogUpdates: (req?: CheckHarnessCatalogUpdatesInput) =>
-    ipcRenderer.invoke(IPC_INVOKE.nodeCheckHarnessCatalogUpdates, req),
-  startHarnessAuthStreamStart: (req: StartHarnessAuthInput, requestId?: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.nodeStartHarnessAuthStart, req, requestId),
-  startHarnessAuthStreamCancel: (requestId: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.nodeStartHarnessAuthCancel, requestId),
-  onHarnessAuthFrame: (cb) =>
-    subscribeIpcEvent<StartHarnessAuthStreamEnvelope>(IPC_EVENTS.harnessAuthFrame, cb),
-  logoutHarness: (req: LogoutHarnessInput) =>
-    ipcRenderer.invoke(IPC_INVOKE.nodeLogoutHarness, req),
+    listHarnesses: (forceProbe?: boolean) => invoke(IPC_INVOKE.nodeListHarnesses, forceProbe),
+    warmupHarness: (req: WarmupHarnessInput) => invoke(IPC_INVOKE.nodeWarmupHarness, req),
+    installHarnessStreamStart: (req: InstallHarnessInput, requestId?: string) =>
+      invoke(IPC_INVOKE.nodeInstallHarnessStart, req, requestId),
+    installHarnessStreamCancel: (requestId: string) =>
+      invoke(IPC_INVOKE.nodeInstallHarnessCancel, requestId),
+    onHarnessInstallFrame: (cb) =>
+      subscribeIpcEvent<InstallHarnessStreamEnvelope>(IPC_EVENTS.harnessInstallFrame, cb),
+    uninstallHarness: (req: UninstallHarnessInput) => invoke(IPC_INVOKE.nodeUninstallHarness, req),
+    checkHarnessCatalogUpdates: (req?: CheckHarnessCatalogUpdatesInput) =>
+      invoke(IPC_INVOKE.nodeCheckHarnessCatalogUpdates, req),
+    startHarnessAuthStreamStart: (req: StartHarnessAuthInput, requestId?: string) =>
+      invoke(IPC_INVOKE.nodeStartHarnessAuthStart, req, requestId),
+    startHarnessAuthStreamCancel: (requestId: string) =>
+      invoke(IPC_INVOKE.nodeStartHarnessAuthCancel, requestId),
+    onHarnessAuthFrame: (cb) =>
+      subscribeIpcEvent<StartHarnessAuthStreamEnvelope>(IPC_EVENTS.harnessAuthFrame, cb),
+    logoutHarness: (req: LogoutHarnessInput) => invoke(IPC_INVOKE.nodeLogoutHarness, req),
 
-  onConnectionState: (cb) => subscribeIpcEvent<ConnectionState>(IPC_EVENTS.connectionState, cb),
-  onNotice: (cb) => subscribeIpcEvent<NoticeFrame__Output>(IPC_EVENTS.noticeFrame, cb),
-  onCallbackFrame: (cb) => subscribeIpcEvent<CallbackFrame__Output>(IPC_EVENTS.callbackFrame, cb),
-  onStreamError: (cb) => subscribeIpcEvent<StreamErrorEvent>(IPC_EVENTS.streamError, cb),
-  onQuitGuardState: (cb) => subscribeIpcEvent<QuitGuardState>(IPC_EVENTS.quitGuardState, cb),
-  onWindowVisibility: (cb) =>
-    subscribeIpcEvent<WindowVisibilityEvent>(IPC_EVENTS.windowVisibility, cb),
-  getWindowFullscreen: () => ipcRenderer.invoke(IPC_INVOKE.windowGetFullscreen),
-  onWindowFullscreen: (cb) =>
-    subscribeIpcEvent<WindowFullscreenEvent>(IPC_EVENTS.windowFullscreen, cb),
-  getWindowMaximized: () => ipcRenderer.invoke(IPC_INVOKE.windowGetMaximized),
-  onWindowMaximized: (cb) =>
-    subscribeIpcEvent<WindowMaximizedEvent>(IPC_EVENTS.windowMaximized, cb),
-  minimizeWindow: () => ipcRenderer.invoke(IPC_INVOKE.windowMinimize),
-  toggleMaximizeWindow: () => ipcRenderer.invoke(IPC_INVOKE.windowToggleMaximize),
-  closeWindow: () => ipcRenderer.invoke(IPC_INVOKE.windowClose),
-};
+    onConnectionState: (cb) => subscribeIpcEvent<ConnectionState>(IPC_EVENTS.connectionState, cb),
+    onNotice: (cb) => subscribeIpcEvent<WithNodeId<NoticeFrame__Output>>(IPC_EVENTS.noticeFrame, cb),
+    onCallbackFrame: (cb) =>
+      subscribeIpcEvent<WithNodeId<CallbackFrame__Output>>(IPC_EVENTS.callbackFrame, cb),
+    onStreamError: (cb) =>
+      subscribeIpcEvent<WithNodeId<StreamErrorEvent>>(IPC_EVENTS.streamError, cb),
+    onQuitGuardState: (cb) => subscribeIpcEvent<QuitGuardState>(IPC_EVENTS.quitGuardState, cb),
+    onWindowVisibility: (cb) =>
+      subscribeIpcEvent<WindowVisibilityEvent>(IPC_EVENTS.windowVisibility, cb),
+    getWindowFullscreen: () => ipcRenderer.invoke(IPC_INVOKE.windowGetFullscreen),
+    onWindowFullscreen: (cb) =>
+      subscribeIpcEvent<WindowFullscreenEvent>(IPC_EVENTS.windowFullscreen, cb),
+    getWindowMaximized: () => ipcRenderer.invoke(IPC_INVOKE.windowGetMaximized),
+    onWindowMaximized: (cb) =>
+      subscribeIpcEvent<WindowMaximizedEvent>(IPC_EVENTS.windowMaximized, cb),
+    minimizeWindow: () => ipcRenderer.invoke(IPC_INVOKE.windowMinimize),
+    toggleMaximizeWindow: () => ipcRenderer.invoke(IPC_INVOKE.windowToggleMaximize),
+    closeWindow: () => ipcRenderer.invoke(IPC_INVOKE.windowClose),
+  };
+}
+
+/**
+ * `[Preload]` 挂载到 `window.verdor` 的连接管理、配置存储与全局通知桥接实现。
+ */
+export const connectionApi: ConnectionPreloadApi = createConnectionApi();

@@ -5,52 +5,63 @@
  * 严格受 `IPC_INVOKE` 与 `IPC_EVENTS` 白名单通道约束，绝不暴露裸 `ipcRenderer` 或 `IpcRendererEvent`。
  */
 
-import { ipcRenderer } from 'electron';
 import type { DesktopArtifactBridge } from '../../shared/contracts/apis/artifact';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
-import { subscribeIpcEvent } from './connection.api';
+import {
+  defaultPreloadInvoke,
+  subscribeIpcEvent,
+  type PreloadInvokeFn,
+} from './connection.api';
 
-export const artifactApi: DesktopArtifactBridge = {
-  listArtifacts: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactList, req),
-  getArtifact: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactGet, req),
-  listArtifactVersions: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactListVersions, req),
-  getArtifactVersion: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactGetVersion, req),
-  getArtifactDiff: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactGetDiff, req),
+/**
+ * `[Preload]` 构造产物子系统白名单桥接实例（支持按节点注入受控 `invoke`）。
+ */
+export function createArtifactApi(
+  invoke: PreloadInvokeFn = defaultPreloadInvoke,
+): DesktopArtifactBridge {
+  return {
+    listArtifacts: (req) => invoke(IPC_INVOKE.artifactList, req),
+    getArtifact: (req) => invoke(IPC_INVOKE.artifactGet, req),
+    listArtifactVersions: (req) => invoke(IPC_INVOKE.artifactListVersions, req),
+    getArtifactVersion: (req) => invoke(IPC_INVOKE.artifactGetVersion, req),
+    getArtifactDiff: (req) => invoke(IPC_INVOKE.artifactGetDiff, req),
 
-  uploadArtifactBlobChunk: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactUploadBlobChunk, req),
-  uploadArtifactBlob: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactUploadBlob, req),
-  abortArtifactBlobUpload: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactAbortBlobUpload, req),
-  pullArtifactBlob: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactPullBlob, req),
+    uploadArtifactBlobChunk: (req) => invoke(IPC_INVOKE.artifactUploadBlobChunk, req),
+    uploadArtifactBlob: (req) => invoke(IPC_INVOKE.artifactUploadBlob, req),
+    abortArtifactBlobUpload: (req) => invoke(IPC_INVOKE.artifactAbortBlobUpload, req),
+    pullArtifactBlob: (req) => invoke(IPC_INVOKE.artifactPullBlob, req),
 
-  createArtifact: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactCreate, req),
-  updateArtifact: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactUpdate, req),
-  restoreArtifactVersion: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactRestoreVersion, req),
-  renameArtifact: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactRename, req),
-  deleteArtifact: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactDelete, req),
-  restoreDeletedArtifact: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactRestoreDeleted, req),
-  eraseArtifact: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactErase, req),
-  purgeExpiredArtifacts: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactPurgeExpired, req),
+    createArtifact: (req) => invoke(IPC_INVOKE.artifactCreate, req),
+    updateArtifact: (req) => invoke(IPC_INVOKE.artifactUpdate, req),
+    restoreArtifactVersion: (req) => invoke(IPC_INVOKE.artifactRestoreVersion, req),
+    renameArtifact: (req) => invoke(IPC_INVOKE.artifactRename, req),
+    deleteArtifact: (req) => invoke(IPC_INVOKE.artifactDelete, req),
+    restoreDeletedArtifact: (req) => invoke(IPC_INVOKE.artifactRestoreDeleted, req),
+    eraseArtifact: (req) => invoke(IPC_INVOKE.artifactErase, req),
+    purgeExpiredArtifacts: (req) => invoke(IPC_INVOKE.artifactPurgeExpired, req),
 
-  markArtifactSeen: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactMarkSeen, req),
-  watchArtifactEvents: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactWatch, req),
-  unwatchArtifactEvents: () => ipcRenderer.invoke(IPC_INVOKE.artifactUnwatch),
+    markArtifactSeen: (req) => invoke(IPC_INVOKE.artifactMarkSeen, req),
+    watchArtifactEvents: (req) => invoke(IPC_INVOKE.artifactWatch, req),
+    unwatchArtifactEvents: () => invoke(IPC_INVOKE.artifactUnwatch),
 
-  listCommentThreads: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactListCommentThreads, req),
-  createCommentThread: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactCreateCommentThread, req),
-  replyCommentThread: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactReplyCommentThread, req),
-  setCommentThreadResolved: (req) =>
-    ipcRenderer.invoke(IPC_INVOKE.artifactSetCommentThreadResolved, req),
-  deleteCommentThread: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactDeleteCommentThread, req),
-  deleteUnsentComment: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactDeleteUnsentComment, req),
-  markCommentsSent: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactMarkCommentsSent, req),
+    listCommentThreads: (req) => invoke(IPC_INVOKE.artifactListCommentThreads, req),
+    createCommentThread: (req) => invoke(IPC_INVOKE.artifactCreateCommentThread, req),
+    replyCommentThread: (req) => invoke(IPC_INVOKE.artifactReplyCommentThread, req),
+    setCommentThreadResolved: (req) => invoke(IPC_INVOKE.artifactSetCommentThreadResolved, req),
+    deleteCommentThread: (req) => invoke(IPC_INVOKE.artifactDeleteCommentThread, req),
+    deleteUnsentComment: (req) => invoke(IPC_INVOKE.artifactDeleteUnsentComment, req),
+    markCommentsSent: (req) => invoke(IPC_INVOKE.artifactMarkCommentsSent, req),
 
-  listArtifactTypes: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactListTypes, req),
-  getArtifactTypeGuidance: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactGetTypeGuidance, req),
+    listArtifactTypes: (req) => invoke(IPC_INVOKE.artifactListTypes, req),
+    getArtifactTypeGuidance: (req) => invoke(IPC_INVOKE.artifactGetTypeGuidance, req),
 
-  buildPreviewUrl: (req) => ipcRenderer.invoke(IPC_INVOKE.artifactBuildPreviewUrl, req),
-  getSecurityStats: () => ipcRenderer.invoke(IPC_INVOKE.artifactGetSecurityStats),
-  clearCache: () => ipcRenderer.invoke(IPC_INVOKE.artifactClearCache),
+    buildPreviewUrl: (req) => invoke(IPC_INVOKE.artifactBuildPreviewUrl, req),
+    getSecurityStats: () => defaultPreloadInvoke(IPC_INVOKE.artifactGetSecurityStats),
+    clearCache: () => defaultPreloadInvoke(IPC_INVOKE.artifactClearCache),
 
-  onArtifactEvent: (cb) => subscribeIpcEvent(IPC_EVENTS.artifactEvent, cb),
-  onArtifactNetworkBlocked: (cb) => subscribeIpcEvent(IPC_EVENTS.artifactNetworkBlocked, cb),
-};
+    onArtifactEvent: (cb) => subscribeIpcEvent(IPC_EVENTS.artifactEvent, cb),
+    onArtifactNetworkBlocked: (cb) => subscribeIpcEvent(IPC_EVENTS.artifactNetworkBlocked, cb),
+  };
+}
+
+export const artifactApi: DesktopArtifactBridge = createArtifactApi();

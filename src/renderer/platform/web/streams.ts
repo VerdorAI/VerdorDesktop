@@ -51,9 +51,11 @@ import {
   type StartHarnessAuthInput,
   type StartHarnessAuthStreamEnvelope,
   type StreamErrorEvent,
+  type WithNodeId,
 } from '@shared/types/index';
 import {
   createRendererStreamBatcher,
+  type BatchableSessionFrame,
   type RendererStreamBatcher,
 } from '@/entities/timeline/batcher';
 import { getRuntimeProfile } from '../runtime';
@@ -61,6 +63,7 @@ import { consumeArtifactEventsStream } from './artifact-rpc';
 import { consumeBackgroundStream } from './background-stream';
 import {
   buildConnectBaseHeaders,
+  getEndpointHostCacheKey,
   resolveEndpointFetcher,
   type ConnectEndpointConfig,
 } from './rpc';
@@ -69,15 +72,53 @@ import {
 // 内部流管理中心类（@internal）
 // ==============================
 
+interface NodeNoticeStreamState {
+  controller: AbortController | null;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  reconnectGen: number;
+  lastNoticeId: string;
+  lastNoticeDaemonEpoch: string;
+}
+
+interface NodeCallbackStreamState {
+  controller: AbortController | null;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  reconnectGen: number;
+}
+
+interface NodeArtifactStreamState {
+  controller: AbortController | null;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  reconnectGen: number;
+}
+
+const DEFAULT_NODE_BUCKET = '__default__';
+
+function resolveStreamNodeId(explicit?: string, endpoint?: ConnectEndpointConfig): string | undefined {
+  const clean = explicit?.trim() || endpoint?.nodeId?.trim() || '';
+  return clean || undefined;
+}
+
+function toNodeBucketKey(nodeId?: string): string {
+  return nodeId?.trim() || DEFAULT_NODE_BUCKET;
+}
+
+function makeScopedEntityKey(nodeId: string | undefined, entityId: string): string {
+  return `${toNodeBucketKey(nodeId)}::${entityId}`;
+}
+
 /**
- * 封装纯 Web 运行时所有推流订阅、中止控制器与微批帧合并器的内部协调器。
+ * 封装纯 Web 运行时所有推流订阅、中止控制器与按 `(nodeId, sessionId)` 隔离微批合并器的内部协调器。
  *
  * @internal
  */
 export class WebStreamHub {
+  private readonly streamBatchWindowMs: number;
   private readonly connectionListeners = new Set<(state: ConnectionState) => void>();
-  private readonly noticeListeners = new Set<(frame: NoticeFrame__Output) => void>();
-  private readonly sessionFrameListeners = new Set<(frame: SessionServerFrame__Output) => void>();
+  private readonly noticeListeners = new Set<(frame: WithNodeId<NoticeFrame__Output>) => void>();
+  private readonly sessionFrameListeners = new Set<
+    (frame: WithNodeId<SessionServerFrame__Output>) => void
+  >();
   private readonly bootstrapFrameListeners = new Set<
     (envelope: CreateSessionStreamEnvelope) => void
   >();
@@ -91,66 +132,144 @@ export class WebStreamHub {
     (envelope: ContinuationSummaryStreamEnvelope) => void
   >();
   private readonly snapshotRefreshListeners = new Set<
-    (payload: SessionSnapshotRefreshEvent) => void
+    (payload: WithNodeId<SessionSnapshotRefreshEvent>) => void
   >();
   private readonly backgroundFrameListeners = new Set<
-    (frame: SerializedBackgroundFrame) => void
+    (frame: WithNodeId<SerializedBackgroundFrame>) => void
   >();
-  private readonly streamErrorListeners = new Set<(info: StreamErrorEvent) => void>();
+  private readonly streamErrorListeners = new Set<(info: WithNodeId<StreamErrorEvent>) => void>();
 
-  private readonly sessionStreams = new Map<string, AbortController>();
-  private readonly bootstrapStreams = new Map<string, AbortController>();
-  private readonly harnessInstallStreams = new Map<string, AbortController>();
-  private readonly harnessAuthStreams = new Map<string, AbortController>();
-  private readonly continuationSummaryStreams = new Map<string, AbortController>();
-  private readonly backgroundStreams = new Map<string, AbortController>();
+  private readonly sessionStreams = new Map<
+    string,
+    { nodeId?: string; sessionId: string; controller: AbortController }
+  >();
+  private readonly sessionBatchers = new Map<
+    string,
+    { nodeId?: string; batcher: RendererStreamBatcher }
+  >();
+  private readonly bootstrapStreams = new Map<
+    string,
+    { nodeId?: string; controller: AbortController }
+  >();
+  private readonly harnessInstallStreams = new Map<
+    string,
+    { nodeId?: string; controller: AbortController }
+  >();
+  private readonly harnessAuthStreams = new Map<
+    string,
+    { nodeId?: string; controller: AbortController }
+  >();
+  private readonly continuationSummaryStreams = new Map<
+    string,
+    { nodeId?: string; controller: AbortController }
+  >();
+  private readonly backgroundStreams = new Map<
+    string,
+    { nodeId?: string; taskId: string; controller: AbortController }
+  >();
   private readonly backgroundOffsets = new Map<string, string>();
   private readonly backgroundRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly backgroundReconnectSteps = new Map<string, number>();
   private readonly sessionRecoveryBySession = new Map<
     string,
-    { generation: number; retryTimer: ReturnType<typeof setTimeout> | null }
+    { nodeId?: string; generation: number; retryTimer: ReturnType<typeof setTimeout> | null }
   >();
   // 跨重建流保留连续退避步数，仅在新流真正收到首帧或显式取消订阅时清零（BUG 0165）。
   private readonly sessionReconnectStep = new Map<string, number>();
   private sessionRecoverySeq = 0;
   private sessionSnapshotFetcher:
-    | ((sessionId: string) => Promise<GetSessionSnapshotResponse__Output>)
+    | ((sessionId: string, nodeId?: string) => Promise<GetSessionSnapshotResponse__Output>)
     | null = null;
-  private noticeStream: AbortController | null = null;
-  private noticeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private noticeReconnectGen = 0;
-  private lastNoticeId = '0';
-  private lastNoticeDaemonEpoch = '';
-  private callbackListeners = new Set<(frame: CallbackFrame__Output) => void>();
-  private callbackStream: AbortController | null = null;
-  private callbackReconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private callbackReconnectGen = 0;
-  private callbackUnsupportedForBaseUrl = '';
-  private readonly artifactEventListeners = new Set<(frame: ArtifactEventFrameDto) => void>();
-  private artifactEventStream: AbortController | null = null;
-  private artifactEventReconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private artifactEventReconnectGen = 0;
-  private artifactEventUnsupportedForBaseUrl = '';
-  private internalNoticeObserver: ((frame: NoticeFrame__Output) => void) | null = null;
-  private readonly frameBatcher: RendererStreamBatcher;
+  private readonly noticeStreamsByNode = new Map<string, NodeNoticeStreamState>();
+  private readonly callbackListeners = new Set<(frame: WithNodeId<CallbackFrame__Output>) => void>();
+  private readonly callbackStreamsByNode = new Map<string, NodeCallbackStreamState>();
+  private readonly callbackUnsupportedHostKeys = new Set<string>();
+  private readonly artifactEventListeners = new Set<
+    (frame: WithNodeId<ArtifactEventFrameDto>) => void
+  >();
+  private readonly artifactStreamsByNode = new Map<string, NodeArtifactStreamState>();
+  private readonly artifactUnsupportedHostKeys = new Set<string>();
+  private internalNoticeObserver: ((frame: WithNodeId<NoticeFrame__Output>) => void) | null = null;
 
   /**
-   * 构造流管理中心并初始化 16–32ms / 64KB 微批合并器。
+   * 构造流管理中心并配置 16–32ms / 64KB 微批合并窗口。
    *
    * @param streamBatchWindowMs - 可选微批时间窗（毫秒，默认 `20`）
    */
   constructor(streamBatchWindowMs = 20) {
-    this.frameBatcher = createRendererStreamBatcher({
-      windowMs: streamBatchWindowMs,
+    this.streamBatchWindowMs = streamBatchWindowMs;
+  }
+
+  private getOrCreateSessionBatcher(
+    sessionId: string,
+    nodeId?: string,
+  ): RendererStreamBatcher {
+    const key = makeScopedEntityKey(nodeId, sessionId);
+    const existing = this.sessionBatchers.get(key);
+    if (existing) {
+      return existing.batcher;
+    }
+    const batcher = createRendererStreamBatcher({
+      windowMs: this.streamBatchWindowMs,
       onFlush: (frames) => {
+        const fallbackNodeId = nodeId?.trim() || 'default';
         for (const frame of frames) {
+          const tagged: WithNodeId<SessionServerFrame__Output> =
+            typeof frame.nodeId === 'string' && frame.nodeId.trim()
+              ? (frame as WithNodeId<SessionServerFrame__Output>)
+              : { ...frame, nodeId: fallbackNodeId };
           for (const listener of this.sessionFrameListeners) {
-            listener(frame);
+            listener(tagged);
           }
         }
       },
     });
+    this.sessionBatchers.set(key, { nodeId, batcher });
+    return batcher;
+  }
+
+  private getOrCreateNoticeState(nodeId?: string): NodeNoticeStreamState {
+    const bucket = toNodeBucketKey(nodeId);
+    let state = this.noticeStreamsByNode.get(bucket);
+    if (!state) {
+      state = {
+        controller: null,
+        reconnectTimer: null,
+        reconnectGen: 0,
+        lastNoticeId: '0',
+        lastNoticeDaemonEpoch: '',
+      };
+      this.noticeStreamsByNode.set(bucket, state);
+    }
+    return state;
+  }
+
+  private getOrCreateCallbackState(nodeId?: string): NodeCallbackStreamState {
+    const bucket = toNodeBucketKey(nodeId);
+    let state = this.callbackStreamsByNode.get(bucket);
+    if (!state) {
+      state = {
+        controller: null,
+        reconnectTimer: null,
+        reconnectGen: 0,
+      };
+      this.callbackStreamsByNode.set(bucket, state);
+    }
+    return state;
+  }
+
+  private getOrCreateArtifactState(nodeId?: string): NodeArtifactStreamState {
+    const bucket = toNodeBucketKey(nodeId);
+    let state = this.artifactStreamsByNode.get(bucket);
+    if (!state) {
+      state = {
+        controller: null,
+        reconnectTimer: null,
+        reconnectGen: 0,
+      };
+      this.artifactStreamsByNode.set(bucket, state);
+    }
+    return state;
   }
 
   /** 向所有已注册的连接状态监听器广播最新状态。 */
@@ -161,96 +280,148 @@ export class WebStreamHub {
   }
 
   /** 设置内部通知观察者（不计入外部监听器计数，用于更新桥接等内部子系统消费归一化公告帧）。 */
-  setInternalNoticeObserver(observer: ((frame: NoticeFrame__Output) => void) | null): void {
+  setInternalNoticeObserver(
+    observer: ((frame: WithNodeId<NoticeFrame__Output>) => void) | null,
+  ): void {
     this.internalNoticeObserver = observer;
   }
 
   /** 设置会话快照拉取器（供 Web `streamGap`/断流/解析异常自愈闭环复用，BUG 0109）。 */
   setSessionSnapshotFetcher(
-    fetcher: ((sessionId: string) => Promise<GetSessionSnapshotResponse__Output>) | null,
+    fetcher:
+      | ((sessionId: string, nodeId?: string) => Promise<GetSessionSnapshotResponse__Output>)
+      | null,
   ): void {
     this.sessionSnapshotFetcher = fetcher;
   }
 
-  /** 将守护进程通知帧归一化后分发给全部通知监听器（兼容 camelCase 与 snake_case 载荷）。 */
-  ingestNoticeFrame(raw: NoticeFrame__Output | Record<string, unknown>): void {
+  /** 将守护进程通知帧归一化并注入来源 `nodeId` 后分发给全部通知监听器。 */
+  ingestNoticeFrame(
+    raw: NoticeFrame__Output | Record<string, unknown>,
+    nodeId?: string,
+  ): void {
     const normalized = normalizeNoticeFrame(raw);
+    const explicitNodeId =
+      nodeId?.trim() ||
+      (typeof (raw as { nodeId?: unknown }).nodeId === 'string'
+        ? String((raw as { nodeId?: string }).nodeId).trim()
+        : '') ||
+      undefined;
+    const noticeState = this.getOrCreateNoticeState(explicitNodeId);
     if (normalized.noticeId && normalized.noticeId !== '0') {
       try {
-        if (BigInt(normalized.noticeId) > BigInt(this.lastNoticeId || '0')) {
-          this.lastNoticeId = normalized.noticeId;
+        if (BigInt(normalized.noticeId) > BigInt(noticeState.lastNoticeId || '0')) {
+          noticeState.lastNoticeId = normalized.noticeId;
         }
       } catch {
-        this.lastNoticeId = normalized.noticeId;
+        noticeState.lastNoticeId = normalized.noticeId;
       }
     }
     if (normalized.payload === 'heartbeat' && normalized.heartbeat?.daemonEpoch) {
-      this.lastNoticeDaemonEpoch = normalized.heartbeat.daemonEpoch;
+      noticeState.lastNoticeDaemonEpoch = normalized.heartbeat.daemonEpoch;
     }
-    this.internalNoticeObserver?.(normalized);
+    const tagged: WithNodeId<NoticeFrame__Output> = {
+      ...normalized,
+      nodeId: explicitNodeId || 'default',
+    };
+    this.internalNoticeObserver?.(tagged);
     for (const listener of this.noticeListeners) {
-      listener(normalized);
+      listener(tagged);
     }
   }
 
-  /** 启动或重启全局通知流订阅（`NoticeService/WatchNotices`）。 */
+  /** 启动或重启指定节点的全局通知流订阅（`NoticeService/WatchNotices`）。 */
   startWatchNotices(
     endpoint: ConnectEndpointConfig,
     afterNoticeId: string | number = 0,
     attempt = 0,
+    nodeId?: string,
   ): void {
-    this.stopWatchNotices();
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
+    this.stopWatchNotices(effectiveNodeId);
     if (!endpoint.baseUrl) return;
-    const gen = ++this.noticeReconnectGen;
+    const state = this.getOrCreateNoticeState(effectiveNodeId);
+    const gen = ++state.reconnectGen;
     const controller = new AbortController();
-    this.noticeStream = controller;
+    state.controller = controller;
     const effectiveAfter =
-      String(afterNoticeId || '0') !== '0' ? String(afterNoticeId) : this.lastNoticeId || '0';
+      String(afterNoticeId || '0') !== '0' ? String(afterNoticeId) : state.lastNoticeId || '0';
     void this.consumeNoticeStream(
       effectiveAfter,
-      this.lastNoticeDaemonEpoch,
+      state.lastNoticeDaemonEpoch,
       endpoint,
       controller.signal,
+      effectiveNodeId,
     ).then((shouldReconnect) => {
-      if (this.noticeStream === controller) {
-        this.noticeStream = null;
+      if (state.controller === controller) {
+        state.controller = null;
       }
       if (
         shouldReconnect &&
         !controller.signal.aborted &&
-        this.noticeReconnectGen === gen &&
+        state.reconnectGen === gen &&
         this.noticeListeners.size > 0 &&
         endpoint.baseUrl
       ) {
         const delays = [500, 1_000, 2_000, 4_000, 8_000];
         const delayMs = delays[Math.min(attempt, delays.length - 1)];
-        this.noticeReconnectTimer = setTimeout(() => {
-          this.noticeReconnectTimer = null;
-          if (this.noticeReconnectGen !== gen || this.noticeListeners.size === 0) return;
-          this.startWatchNotices(endpoint, this.lastNoticeId || '0', attempt + 1);
+        state.reconnectTimer = setTimeout(() => {
+          state.reconnectTimer = null;
+          if (state.reconnectGen !== gen || this.noticeListeners.size === 0) return;
+          this.startWatchNotices(endpoint, state.lastNoticeId || '0', attempt + 1, effectiveNodeId);
         }, delayMs);
       }
     });
   }
 
-  /** 幂等停止当前全局通知流订阅。 */
-  stopWatchNotices(): void {
-    this.noticeReconnectGen += 1;
-    if (this.noticeReconnectTimer !== null) {
-      clearTimeout(this.noticeReconnectTimer);
-      this.noticeReconnectTimer = null;
+  /** 幂等停止指定或全部节点的全局通知流订阅。 */
+  stopWatchNotices(nodeId?: string): void {
+    if (nodeId !== undefined) {
+      const bucket = toNodeBucketKey(nodeId);
+      const state = this.noticeStreamsByNode.get(bucket);
+      if (!state) return;
+      state.reconnectGen += 1;
+      if (state.reconnectTimer !== null) {
+        clearTimeout(state.reconnectTimer);
+        state.reconnectTimer = null;
+      }
+      if (state.controller) {
+        state.controller.abort();
+        state.controller = null;
+      }
+      return;
     }
-    if (this.noticeStream) {
-      this.noticeStream.abort();
-      this.noticeStream = null;
+    for (const state of this.noticeStreamsByNode.values()) {
+      state.reconnectGen += 1;
+      if (state.reconnectTimer !== null) {
+        clearTimeout(state.reconnectTimer);
+        state.reconnectTimer = null;
+      }
+      if (state.controller) {
+        state.controller.abort();
+        state.controller = null;
+      }
     }
   }
 
-  /** 将守护进程瞬时回调帧归一化后分发给全部回调监听器。 */
-  ingestCallbackFrame(raw: CallbackFrame__Output | Record<string, unknown>): void {
+  /** 将守护进程瞬时回调帧归一化并注入 `nodeId` 后分发给全部回调监听器。 */
+  ingestCallbackFrame(
+    raw: CallbackFrame__Output | Record<string, unknown>,
+    nodeId?: string,
+  ): void {
     const normalized = normalizeCallbackFrame(raw);
+    const explicitNodeId =
+      nodeId?.trim() ||
+      (typeof (raw as { nodeId?: unknown }).nodeId === 'string'
+        ? String((raw as { nodeId?: string }).nodeId).trim()
+        : '') ||
+      undefined;
+    const tagged: WithNodeId<CallbackFrame__Output> = {
+      ...normalized,
+      nodeId: explicitNodeId || 'default',
+    };
     for (const listener of this.callbackListeners) {
-      listener(normalized);
+      listener(tagged);
     }
   }
 
@@ -260,7 +431,7 @@ export class WebStreamHub {
   }
 
   /** 注册守护进程瞬时回调帧监听器并返回幂等注销函数。 */
-  onCallbackFrame(cb: (frame: CallbackFrame__Output) => void): () => void {
+  onCallbackFrame(cb: (frame: WithNodeId<CallbackFrame__Output>) => void): () => void {
     this.callbackListeners.add(cb);
     return () => {
       this.callbackListeners.delete(cb);
@@ -270,101 +441,143 @@ export class WebStreamHub {
     };
   }
 
-  /** 启动或重启守护进程瞬时回调流订阅（`CallbackService/SubscribeCallbacks`）。 */
-  startSubscribeCallbacks(endpoint: ConnectEndpointConfig, attempt = 0): void {
-    this.stopSubscribeCallbacks();
+  /** 启动或重启指定节点的守护进程瞬时回调流订阅（`CallbackService/SubscribeCallbacks`）。 */
+  startSubscribeCallbacks(
+    endpoint: ConnectEndpointConfig,
+    attempt = 0,
+    nodeId?: string,
+  ): void {
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
+    this.stopSubscribeCallbacks(effectiveNodeId);
     if (!endpoint.baseUrl) return;
-    if (this.callbackUnsupportedForBaseUrl === endpoint.baseUrl) return;
-    const gen = ++this.callbackReconnectGen;
+    const hostKey = getEndpointHostCacheKey(
+      effectiveNodeId ? { ...endpoint, nodeId: effectiveNodeId } : endpoint,
+    );
+    if (hostKey && this.callbackUnsupportedHostKeys.has(hostKey)) return;
+    const state = this.getOrCreateCallbackState(effectiveNodeId);
+    const gen = ++state.reconnectGen;
     const controller = new AbortController();
-    this.callbackStream = controller;
-    void this.consumeCallbackStream(endpoint, controller.signal).then((outcome) => {
-      if (this.callbackStream === controller) {
-        this.callbackStream = null;
+    state.controller = controller;
+    void this.consumeCallbackStream(endpoint, controller.signal, effectiveNodeId).then((outcome) => {
+      if (state.controller === controller) {
+        state.controller = null;
       }
       if (outcome === 'unimplemented') {
-        this.callbackUnsupportedForBaseUrl = endpoint.baseUrl ?? '';
+        if (hostKey) this.callbackUnsupportedHostKeys.add(hostKey);
         return;
       }
       if (
         outcome === 'reconnect' &&
         !controller.signal.aborted &&
-        this.callbackReconnectGen === gen &&
+        state.reconnectGen === gen &&
         this.callbackListeners.size > 0 &&
         endpoint.baseUrl
       ) {
         const delays = [500, 1_000, 2_000, 4_000, 8_000];
         const delayMs = delays[Math.min(attempt, delays.length - 1)];
-        this.callbackReconnectTimer = setTimeout(() => {
-          this.callbackReconnectTimer = null;
-          if (this.callbackReconnectGen !== gen || this.callbackListeners.size === 0) return;
-          this.startSubscribeCallbacks(endpoint, attempt + 1);
+        state.reconnectTimer = setTimeout(() => {
+          state.reconnectTimer = null;
+          if (state.reconnectGen !== gen || this.callbackListeners.size === 0) return;
+          this.startSubscribeCallbacks(endpoint, attempt + 1, effectiveNodeId);
         }, delayMs);
       }
     });
   }
 
-  /** 幂等停止当前守护进程瞬时回调流订阅。 */
-  stopSubscribeCallbacks(): void {
-    this.callbackReconnectGen += 1;
-    if (this.callbackReconnectTimer !== null) {
-      clearTimeout(this.callbackReconnectTimer);
-      this.callbackReconnectTimer = null;
+  /** 幂等停止指定或全部节点的瞬时回调流订阅。 */
+  stopSubscribeCallbacks(nodeId?: string): void {
+    if (nodeId !== undefined) {
+      const bucket = toNodeBucketKey(nodeId);
+      const state = this.callbackStreamsByNode.get(bucket);
+      if (!state) return;
+      state.reconnectGen += 1;
+      if (state.reconnectTimer !== null) {
+        clearTimeout(state.reconnectTimer);
+        state.reconnectTimer = null;
+      }
+      if (state.controller) {
+        state.controller.abort();
+        state.controller = null;
+      }
+      return;
     }
-    if (this.callbackStream) {
-      this.callbackStream.abort();
-      this.callbackStream = null;
+    for (const state of this.callbackStreamsByNode.values()) {
+      state.reconnectGen += 1;
+      if (state.reconnectTimer !== null) {
+        clearTimeout(state.reconnectTimer);
+        state.reconnectTimer = null;
+      }
+      if (state.controller) {
+        state.controller.abort();
+        state.controller = null;
+      }
     }
   }
 
   /** 注册产物实时事件流监听器并返回幂等注销函数。 */
-  onArtifactEvent(cb: (frame: ArtifactEventFrameDto) => void): () => void {
+  onArtifactEvent(cb: (frame: WithNodeId<ArtifactEventFrameDto>) => void): () => void {
     this.artifactEventListeners.add(cb);
     return () => {
       this.artifactEventListeners.delete(cb);
     };
   }
 
-  /** 启动或重启 `ArtifactService/WatchArtifactEvents` 实时事件流订阅。 */
+  /** 启动或重启指定节点的 `ArtifactService/WatchArtifactEvents` 实时事件流订阅。 */
   startWatchArtifactEvents(
     req: { projectId?: string; sessionId?: string; artifactId?: string } | undefined,
     endpoint: ConnectEndpointConfig,
     attempt = 0,
+    nodeId?: string,
   ): { watching: boolean } {
-    this.stopWatchArtifactEvents();
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
+    this.stopWatchArtifactEvents(effectiveNodeId);
     if (!endpoint.baseUrl) return { watching: false };
-    if (this.artifactEventUnsupportedForBaseUrl === endpoint.baseUrl) {
+    const hostKey = getEndpointHostCacheKey(
+      effectiveNodeId ? { ...endpoint, nodeId: effectiveNodeId } : endpoint,
+    );
+    if (hostKey && this.artifactUnsupportedHostKeys.has(hostKey)) {
       return { watching: false };
     }
-    const gen = ++this.artifactEventReconnectGen;
+    const state = this.getOrCreateArtifactState(effectiveNodeId);
+    const gen = ++state.reconnectGen;
     const controller = new AbortController();
-    this.artifactEventStream = controller;
+    state.controller = controller;
 
-    void consumeArtifactEventsStream(req, endpoint, controller.signal, (frame) => {
-      if (controller.signal.aborted) return;
-      for (const listener of this.artifactEventListeners) {
-        listener(frame);
-      }
-    }).then((outcome) => {
-      if (this.artifactEventStream === controller) {
-        this.artifactEventStream = null;
+    void consumeArtifactEventsStream(
+      req,
+      endpoint,
+      controller.signal,
+      (frame) => {
+        if (controller.signal.aborted) return;
+        const tagged: WithNodeId<ArtifactEventFrameDto> = {
+          ...frame,
+          nodeId: effectiveNodeId || 'default',
+        };
+        for (const listener of this.artifactEventListeners) {
+          listener(tagged);
+        }
+      },
+      effectiveNodeId,
+    ).then((outcome) => {
+      if (state.controller === controller) {
+        state.controller = null;
       }
       if (outcome === 'unimplemented') {
-        this.artifactEventUnsupportedForBaseUrl = endpoint.baseUrl ?? '';
+        if (hostKey) this.artifactUnsupportedHostKeys.add(hostKey);
         return;
       }
       if (
         outcome === 'reconnect' &&
         !controller.signal.aborted &&
-        this.artifactEventReconnectGen === gen &&
+        state.reconnectGen === gen &&
         endpoint.baseUrl
       ) {
         const delays = [500, 1_000, 2_000, 4_000, 8_000];
         const delayMs = delays[Math.min(attempt, delays.length - 1)]!;
-        this.artifactEventReconnectTimer = setTimeout(() => {
-          this.artifactEventReconnectTimer = null;
-          if (this.artifactEventReconnectGen !== gen) return;
-          this.startWatchArtifactEvents(req, endpoint, attempt + 1);
+        state.reconnectTimer = setTimeout(() => {
+          state.reconnectTimer = null;
+          if (state.reconnectGen !== gen) return;
+          this.startWatchArtifactEvents(req, endpoint, attempt + 1, effectiveNodeId);
         }, delayMs);
       }
     });
@@ -372,39 +585,68 @@ export class WebStreamHub {
     return { watching: true };
   }
 
-  /** 幂等停止 `ArtifactService/WatchArtifactEvents` 实时事件流订阅。 */
-  stopWatchArtifactEvents(): void {
-    this.artifactEventReconnectGen += 1;
-    if (this.artifactEventReconnectTimer !== null) {
-      clearTimeout(this.artifactEventReconnectTimer);
-      this.artifactEventReconnectTimer = null;
+  /** 幂等停止指定或全部节点的 `ArtifactService/WatchArtifactEvents` 实时事件流订阅。 */
+  stopWatchArtifactEvents(nodeId?: string): void {
+    if (nodeId !== undefined) {
+      const bucket = toNodeBucketKey(nodeId);
+      const state = this.artifactStreamsByNode.get(bucket);
+      if (!state) return;
+      state.reconnectGen += 1;
+      if (state.reconnectTimer !== null) {
+        clearTimeout(state.reconnectTimer);
+        state.reconnectTimer = null;
+      }
+      if (state.controller) {
+        state.controller.abort();
+        state.controller = null;
+      }
+      return;
     }
-    if (this.artifactEventStream) {
-      this.artifactEventStream.abort();
-      this.artifactEventStream = null;
+    for (const state of this.artifactStreamsByNode.values()) {
+      state.reconnectGen += 1;
+      if (state.reconnectTimer !== null) {
+        clearTimeout(state.reconnectTimer);
+        state.reconnectTimer = null;
+      }
+      if (state.controller) {
+        state.controller.abort();
+        state.controller = null;
+      }
     }
   }
 
-  /** 将原始会话帧归一化后压入内置微批合并器；非增量关键帧将立即直通刷新。 */
-  ingestSessionFrame(frame: SessionServerFrame__Output): void {
-    this.frameBatcher.push(normalizeSessionServerFrame(frame));
+  /** 将原始会话帧归一化并注入 `nodeId` 后压入按 `${nodeId}::${sessionId}` 隔离的微批合并器。 */
+  ingestSessionFrame(frame: BatchableSessionFrame, nodeId?: string): void {
+    const normalized = normalizeSessionServerFrame(frame);
+    const effectiveNodeId = nodeId?.trim() || frame.nodeId?.trim() || undefined;
+    const tagged: BatchableSessionFrame = effectiveNodeId
+      ? { ...normalized, nodeId: effectiveNodeId }
+      : normalized;
+    this.getOrCreateSessionBatcher(tagged.sessionId, effectiveNodeId).push(tagged);
   }
 
-  /** 立即冲刷尚未派发的待合并会话增量帧。 */
-  flushPendingSessionFrames(): void {
-    this.frameBatcher.flush();
+  /** 立即冲刷指定节点（或全部节点）尚未派发的待合并会话增量帧。 */
+  flushPendingSessionFrames(nodeId?: string): void {
+    const filterNode = nodeId?.trim();
+    for (const entry of this.sessionBatchers.values()) {
+      if (filterNode && entry.nodeId !== filterNode) continue;
+      entry.batcher.flush();
+    }
   }
 
   /**
-   * 启动或重启指定会话的服务端流式消费循环；同一 `sessionId` 会先中止旧流避免重复消费。
+   * 启动或重启指定节点与会话的服务端流式消费循环；同一 `(nodeId, sessionId)` 会先中止旧流避免重复消费。
    */
   watchSession(
     sessionId: string,
     afterSeq: string | number,
     endpoint: ConnectEndpointConfig,
+    nodeId?: string,
   ): { watching: boolean } {
-    this.sessionReconnectStep.delete(sessionId);
-    return this.openSessionStream(sessionId, afterSeq, endpoint, false);
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
+    const scopedKey = makeScopedEntityKey(effectiveNodeId, sessionId);
+    this.sessionReconnectStep.delete(scopedKey);
+    return this.openSessionStream(sessionId, afterSeq, endpoint, false, effectiveNodeId);
   }
 
   private openSessionStream(
@@ -412,14 +654,16 @@ export class WebStreamHub {
     afterSeq: string | number,
     endpoint: ConnectEndpointConfig,
     isRecovery: boolean,
+    nodeId?: string,
   ): { watching: boolean } {
-    const existing = this.sessionStreams.get(sessionId);
-    if (existing) existing.abort();
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
+    const scopedKey = makeScopedEntityKey(effectiveNodeId, sessionId);
+    const existing = this.sessionStreams.get(scopedKey);
+    if (existing) existing.controller.abort();
 
     const controller = new AbortController();
-    this.sessionStreams.set(sessionId, controller);
+    this.sessionStreams.set(scopedKey, { nodeId: effectiveNodeId, sessionId, controller });
 
-    // Connect-Web 服务端流入口（连接未建立或服务端关闭流时安全结束）
     if (endpoint.baseUrl) {
       void this.consumeSessionStream(
         sessionId,
@@ -427,40 +671,69 @@ export class WebStreamHub {
         endpoint,
         controller.signal,
         isRecovery,
+        effectiveNodeId,
       );
     }
 
     return { watching: true };
   }
 
-  /** 停止并移除指定会话的流订阅控制器与挂起恢复定时器。 */
-  unwatchSession(sessionId: string): void {
-    this.sessionReconnectStep.delete(sessionId);
-    this.cancelSessionRecovery(sessionId);
-    const ctrl = this.sessionStreams.get(sessionId);
-    if (ctrl) {
-      ctrl.abort();
-      this.sessionStreams.delete(sessionId);
+  /** 停止并移除指定会话（可按 `nodeId` 限定）的流订阅控制器、批处理器与挂起恢复定时器。 */
+  unwatchSession(sessionId: string, nodeId?: string): void {
+    if (nodeId !== undefined) {
+      const scopedKey = makeScopedEntityKey(nodeId, sessionId);
+      this.sessionReconnectStep.delete(scopedKey);
+      this.cancelSessionRecovery(scopedKey);
+      const entry = this.sessionStreams.get(scopedKey);
+      if (entry) {
+        entry.controller.abort();
+        this.sessionStreams.delete(scopedKey);
+      }
+      const batchEntry = this.sessionBatchers.get(scopedKey);
+      if (batchEntry) {
+        batchEntry.batcher.flush();
+        batchEntry.batcher.dispose();
+        this.sessionBatchers.delete(scopedKey);
+      }
+      return;
+    }
+
+    for (const [scopedKey, entry] of Array.from(this.sessionStreams.entries())) {
+      if (entry.sessionId === sessionId) {
+        this.sessionReconnectStep.delete(scopedKey);
+        this.cancelSessionRecovery(scopedKey);
+        entry.controller.abort();
+        this.sessionStreams.delete(scopedKey);
+        const batchEntry = this.sessionBatchers.get(scopedKey);
+        if (batchEntry) {
+          batchEntry.batcher.flush();
+          batchEntry.batcher.dispose();
+          this.sessionBatchers.delete(scopedKey);
+        }
+      }
     }
   }
 
-  /** 从指定偏移量开始订阅后台任务，同一任务的新订阅替换旧订阅；瞬时断流后自动按最新偏移量指数退避速愈（BUG 0184）。 */
+  /** 从指定偏移量开始订阅后台任务，按 `(nodeId, taskId)` 独立隔离；瞬时断流后自动指数退避速愈（BUG 0184）。 */
   watchBackground(
     taskId: string,
     afterOffset: string | number,
     endpoint: ConnectEndpointConfig,
     isRecovery = false,
+    nodeId?: string,
   ): { watching: boolean } {
-    this.cancelBackgroundStreamOnly(taskId);
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
+    const scopedKey = makeScopedEntityKey(effectiveNodeId, taskId);
+    this.cancelBackgroundStreamOnly(scopedKey);
     if (!endpoint.baseUrl) return { watching: false };
     if (!isRecovery) {
-      this.backgroundReconnectSteps.delete(taskId);
+      this.backgroundReconnectSteps.delete(scopedKey);
     }
     const resumeOffset = String(afterOffset || 0);
-    this.backgroundOffsets.set(taskId, resumeOffset);
+    this.backgroundOffsets.set(scopedKey, resumeOffset);
 
     const controller = new AbortController();
-    this.backgroundStreams.set(taskId, controller);
+    this.backgroundStreams.set(scopedKey, { nodeId: effectiveNodeId, taskId, controller });
     let sawError = false;
     void consumeBackgroundStream(
       taskId,
@@ -468,20 +741,24 @@ export class WebStreamHub {
       endpoint,
       controller.signal,
       (frame) => {
-        this.backgroundReconnectSteps.delete(taskId);
+        this.backgroundReconnectSteps.delete(scopedKey);
         if (frame.offset) {
-          const prev = this.backgroundOffsets.get(taskId) ?? '0';
+          const prev = this.backgroundOffsets.get(scopedKey) ?? '0';
           try {
             if (BigInt(frame.offset) > BigInt(prev)) {
-              this.backgroundOffsets.set(taskId, frame.offset);
+              this.backgroundOffsets.set(scopedKey, frame.offset);
             }
           } catch {
-            this.backgroundOffsets.set(taskId, frame.offset);
+            this.backgroundOffsets.set(scopedKey, frame.offset);
           }
         }
+        const tagged: WithNodeId<SerializedBackgroundFrame> = {
+          ...frame,
+          nodeId: effectiveNodeId || 'default',
+        };
         for (const listener of this.backgroundFrameListeners) {
           if (controller.signal.aborted) break;
-          listener(frame);
+          listener(tagged);
         }
       },
       (error) => {
@@ -493,60 +770,73 @@ export class WebStreamHub {
           );
         if (!nonRetryable && endpoint.baseUrl) {
           const delays = [250, 500, 1_000, 2_000, 4_000, 8_000] as const;
-          const step = this.backgroundReconnectSteps.get(taskId) ?? 0;
-          this.backgroundReconnectSteps.set(taskId, step + 1);
+          const step = this.backgroundReconnectSteps.get(scopedKey) ?? 0;
+          this.backgroundReconnectSteps.set(scopedKey, step + 1);
           const delayMs = delays[Math.min(step, delays.length - 1)];
-          const latestOffset = this.backgroundOffsets.get(taskId) ?? resumeOffset;
+          const latestOffset = this.backgroundOffsets.get(scopedKey) ?? resumeOffset;
           const timer = setTimeout(() => {
-            if (this.backgroundRetryTimers.get(taskId) !== timer) {
+            if (this.backgroundRetryTimers.get(scopedKey) !== timer) {
               return;
             }
-            this.backgroundRetryTimers.delete(taskId);
+            this.backgroundRetryTimers.delete(scopedKey);
             if (!endpoint.baseUrl) {
               return;
             }
-            this.watchBackground(taskId, latestOffset, endpoint, true);
+            this.watchBackground(taskId, latestOffset, endpoint, true, effectiveNodeId);
           }, delayMs);
-          this.backgroundRetryTimers.set(taskId, timer);
+          this.backgroundRetryTimers.set(scopedKey, timer);
           return;
         }
-        this.backgroundOffsets.delete(taskId);
-        this.backgroundReconnectSteps.delete(taskId);
+        this.backgroundOffsets.delete(scopedKey);
+        this.backgroundReconnectSteps.delete(scopedKey);
         this.emitStreamError({
+          nodeId: effectiveNodeId || 'default',
           stream: 'background',
           key: taskId,
           error,
         });
       },
+      effectiveNodeId,
     ).finally(() => {
-      if (this.backgroundStreams.get(taskId) === controller) {
-        this.backgroundStreams.delete(taskId);
+      if (this.backgroundStreams.get(scopedKey)?.controller === controller) {
+        this.backgroundStreams.delete(scopedKey);
       }
       if (!sawError && !controller.signal.aborted) {
-        this.backgroundOffsets.delete(taskId);
-        this.backgroundReconnectSteps.delete(taskId);
+        this.backgroundOffsets.delete(scopedKey);
+        this.backgroundReconnectSteps.delete(scopedKey);
       }
     });
     return { watching: true };
   }
 
-  /** 停止并移除指定后台任务的流订阅控制器与挂起重连定时器。 */
-  unwatchBackground(taskId: string): void {
-    this.cancelBackgroundStreamOnly(taskId);
-    this.backgroundOffsets.delete(taskId);
-    this.backgroundReconnectSteps.delete(taskId);
+  /** 停止并移除指定后台任务（可按 `nodeId` 限定）的流订阅控制器与挂起重连定时器。 */
+  unwatchBackground(taskId: string, nodeId?: string): void {
+    if (nodeId !== undefined) {
+      const scopedKey = makeScopedEntityKey(nodeId, taskId);
+      this.cancelBackgroundStreamOnly(scopedKey);
+      this.backgroundOffsets.delete(scopedKey);
+      this.backgroundReconnectSteps.delete(scopedKey);
+      return;
+    }
+    for (const [scopedKey, entry] of Array.from(this.backgroundStreams.entries())) {
+      if (entry.taskId === taskId) {
+        this.cancelBackgroundStreamOnly(scopedKey);
+        this.backgroundOffsets.delete(scopedKey);
+        this.backgroundReconnectSteps.delete(scopedKey);
+      }
+    }
   }
 
-  private cancelBackgroundStreamOnly(taskId: string): void {
-    const timer = this.backgroundRetryTimers.get(taskId);
+  private cancelBackgroundStreamOnly(scopedKey: string): void {
+    const timer = this.backgroundRetryTimers.get(scopedKey);
     if (timer) {
       clearTimeout(timer);
-      this.backgroundRetryTimers.delete(taskId);
+      this.backgroundRetryTimers.delete(scopedKey);
     }
-    const ctrl = this.backgroundStreams.get(taskId);
-    if (ctrl) {
-      ctrl.abort();
-      this.backgroundStreams.delete(taskId);
+    const entry = this.backgroundStreams.get(scopedKey);
+    if (entry) {
+      entry.controller.abort();
+      this.backgroundStreams.delete(scopedKey);
     }
   }
 
@@ -564,7 +854,7 @@ export class WebStreamHub {
   }
 
   /** 注册守护进程通知帧监听器并返回幂等注销函数。 */
-  onNotice(cb: (frame: NoticeFrame__Output) => void): () => void {
+  onNotice(cb: (frame: WithNodeId<NoticeFrame__Output>) => void): () => void {
     this.noticeListeners.add(cb);
     return () => {
       this.noticeListeners.delete(cb);
@@ -575,7 +865,7 @@ export class WebStreamHub {
   }
 
   /** 注册会话增量帧监听器并返回幂等注销函数。 */
-  onSessionFrame(cb: (frame: SessionServerFrame__Output) => void): () => void {
+  onSessionFrame(cb: (frame: WithNodeId<SessionServerFrame__Output>) => void): () => void {
     this.sessionFrameListeners.add(cb);
     return () => {
       this.sessionFrameListeners.delete(cb);
@@ -595,7 +885,9 @@ export class WebStreamHub {
     req: CreateSessionInput,
     endpoint: ConnectEndpointConfig,
     clientRequestId?: string,
+    nodeId?: string,
   ): { requestId: string } {
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
     const requestId =
       clientRequestId?.trim() ||
       (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -604,9 +896,9 @@ export class WebStreamHub {
     this.cancelCreateSessionStream(requestId);
 
     const controller = new AbortController();
-    this.bootstrapStreams.set(requestId, controller);
+    this.bootstrapStreams.set(requestId, { nodeId: effectiveNodeId, controller });
     void this.consumeBootstrapStream(requestId, req, endpoint, controller.signal).finally(() => {
-      if (this.bootstrapStreams.get(requestId) === controller) {
+      if (this.bootstrapStreams.get(requestId)?.controller === controller) {
         this.bootstrapStreams.delete(requestId);
       }
     });
@@ -615,10 +907,10 @@ export class WebStreamHub {
 
   /** 主动中止指定 `requestId` 的流式冷启动建会请求。 */
   cancelCreateSessionStream(requestId: string): void {
-    const ctrl = this.bootstrapStreams.get(requestId);
-    if (ctrl) {
+    const entry = this.bootstrapStreams.get(requestId);
+    if (entry) {
       this.bootstrapStreams.delete(requestId);
-      ctrl.abort();
+      entry.controller.abort();
       this.emitBootstrapEnvelope({
         requestId,
         done: true,
@@ -641,7 +933,9 @@ export class WebStreamHub {
     req: InstallHarnessInput,
     endpoint: ConnectEndpointConfig,
     clientRequestId?: string,
+    nodeId?: string,
   ): { requestId: string } {
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
     const requestId =
       clientRequestId?.trim() ||
       (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -650,7 +944,7 @@ export class WebStreamHub {
     this.cancelInstallHarnessStream(requestId);
 
     const controller = new AbortController();
-    this.harnessInstallStreams.set(requestId, controller);
+    this.harnessInstallStreams.set(requestId, { nodeId: effectiveNodeId, controller });
     void this.consumeConnectJsonStream(
       `${endpoint.baseUrl}/verdor.core.v1.NodeService/InstallHarness`,
       {
@@ -670,7 +964,7 @@ export class WebStreamHub {
         this.emitHarnessInstallEnvelope({ requestId, ...doneInfo });
       },
     ).finally(() => {
-      if (this.harnessInstallStreams.get(requestId) === controller) {
+      if (this.harnessInstallStreams.get(requestId)?.controller === controller) {
         this.harnessInstallStreams.delete(requestId);
       }
     });
@@ -679,10 +973,10 @@ export class WebStreamHub {
 
   /** 中止指定 `requestId` 的托管安装进度流。 */
   cancelInstallHarnessStream(requestId: string): void {
-    const ctrl = this.harnessInstallStreams.get(requestId);
-    if (ctrl) {
+    const entry = this.harnessInstallStreams.get(requestId);
+    if (entry) {
       this.harnessInstallStreams.delete(requestId);
-      ctrl.abort();
+      entry.controller.abort();
       this.emitHarnessInstallEnvelope({
         requestId,
         done: true,
@@ -705,7 +999,9 @@ export class WebStreamHub {
     req: StartHarnessAuthInput,
     endpoint: ConnectEndpointConfig,
     clientRequestId?: string,
+    nodeId?: string,
   ): { requestId: string } {
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
     const requestId =
       clientRequestId?.trim() ||
       (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -714,7 +1010,7 @@ export class WebStreamHub {
     this.cancelHarnessAuthStream(requestId);
 
     const controller = new AbortController();
-    this.harnessAuthStreams.set(requestId, controller);
+    this.harnessAuthStreams.set(requestId, { nodeId: effectiveNodeId, controller });
     void this.consumeConnectJsonStream(
       `${endpoint.baseUrl}/verdor.core.v1.NodeService/StartHarnessAuth`,
       {
@@ -734,7 +1030,7 @@ export class WebStreamHub {
         this.emitHarnessAuthEnvelope({ requestId, ...doneInfo });
       },
     ).finally(() => {
-      if (this.harnessAuthStreams.get(requestId) === controller) {
+      if (this.harnessAuthStreams.get(requestId)?.controller === controller) {
         this.harnessAuthStreams.delete(requestId);
       }
     });
@@ -743,10 +1039,10 @@ export class WebStreamHub {
 
   /** 中止指定 `requestId` 的流式认证请求。 */
   cancelHarnessAuthStream(requestId: string): void {
-    const ctrl = this.harnessAuthStreams.get(requestId);
-    if (ctrl) {
+    const entry = this.harnessAuthStreams.get(requestId);
+    if (entry) {
       this.harnessAuthStreams.delete(requestId);
-      ctrl.abort();
+      entry.controller.abort();
       this.emitHarnessAuthEnvelope({
         requestId,
         done: true,
@@ -769,7 +1065,9 @@ export class WebStreamHub {
     req: GenerateContinuationSummaryInput,
     endpoint: ConnectEndpointConfig,
     clientRequestId?: string,
+    nodeId?: string,
   ): { requestId: string } {
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
     const requestId =
       clientRequestId?.trim() ||
       (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -778,7 +1076,7 @@ export class WebStreamHub {
     this.cancelGenerateContinuationSummaryStream(requestId);
 
     const controller = new AbortController();
-    this.continuationSummaryStreams.set(requestId, controller);
+    this.continuationSummaryStreams.set(requestId, { nodeId: effectiveNodeId, controller });
     void this.consumeConnectJsonStream(
       `${endpoint.baseUrl}/verdor.core.v1.SessionService/GenerateContinuationSummary`,
       {
@@ -798,7 +1096,7 @@ export class WebStreamHub {
         this.emitContinuationSummaryEnvelope({ requestId, ...doneInfo });
       },
     ).finally(() => {
-      if (this.continuationSummaryStreams.get(requestId) === controller) {
+      if (this.continuationSummaryStreams.get(requestId)?.controller === controller) {
         this.continuationSummaryStreams.delete(requestId);
       }
     });
@@ -807,10 +1105,10 @@ export class WebStreamHub {
 
   /** 中止指定 `requestId` 的跨渠道对话接续流式摘要生成请求。 */
   cancelGenerateContinuationSummaryStream(requestId: string): void {
-    const ctrl = this.continuationSummaryStreams.get(requestId);
-    if (ctrl) {
+    const entry = this.continuationSummaryStreams.get(requestId);
+    if (entry) {
       this.continuationSummaryStreams.delete(requestId);
-      ctrl.abort();
+      entry.controller.abort();
       this.emitContinuationSummaryEnvelope({
         requestId,
         done: true,
@@ -821,7 +1119,9 @@ export class WebStreamHub {
   }
 
   /** 注册快照刷新通知监听器并返回幂等注销函数。 */
-  onSessionSnapshotRefresh(cb: (payload: SessionSnapshotRefreshEvent) => void): () => void {
+  onSessionSnapshotRefresh(
+    cb: (payload: WithNodeId<SessionSnapshotRefreshEvent>) => void,
+  ): () => void {
     this.snapshotRefreshListeners.add(cb);
     return () => {
       this.snapshotRefreshListeners.delete(cb);
@@ -829,7 +1129,7 @@ export class WebStreamHub {
   }
 
   /** 注册后台任务输出帧监听器并返回幂等注销函数。 */
-  onBackgroundFrame(cb: (frame: SerializedBackgroundFrame) => void): () => void {
+  onBackgroundFrame(cb: (frame: WithNodeId<SerializedBackgroundFrame>) => void): () => void {
     this.backgroundFrameListeners.add(cb);
     return () => {
       this.backgroundFrameListeners.delete(cb);
@@ -837,30 +1137,142 @@ export class WebStreamHub {
   }
 
   /** 注册流异常事件监听器并返回幂等注销函数。 */
-  onStreamError(cb: (info: StreamErrorEvent) => void): () => void {
+  onStreamError(cb: (info: WithNodeId<StreamErrorEvent>) => void): () => void {
     this.streamErrorListeners.add(cb);
     return () => {
       this.streamErrorListeners.delete(cb);
     };
   }
 
+  /** 仅中止并清理单个指定节点 `nodeId` 的全部活动流与微批队列，绝不影响其余并行节点。 */
+  abortNodeStreamsAndFlush(nodeId: string): void {
+    const target = nodeId.trim();
+    if (!target) return;
+    const prefix = `${target}::`;
+
+    this.stopWatchNotices(target);
+    this.noticeStreamsByNode.delete(target);
+    this.stopSubscribeCallbacks(target);
+    this.callbackStreamsByNode.delete(target);
+    this.stopWatchArtifactEvents(target);
+    this.artifactStreamsByNode.delete(target);
+
+    for (const hostKey of Array.from(this.callbackUnsupportedHostKeys)) {
+      if (hostKey.startsWith(prefix)) this.callbackUnsupportedHostKeys.delete(hostKey);
+    }
+    for (const hostKey of Array.from(this.artifactUnsupportedHostKeys)) {
+      if (hostKey.startsWith(prefix)) this.artifactUnsupportedHostKeys.delete(hostKey);
+    }
+
+    for (const [scopedKey, rec] of Array.from(this.sessionRecoveryBySession.entries())) {
+      if (rec.nodeId === target || scopedKey.startsWith(prefix)) {
+        this.cancelSessionRecovery(scopedKey);
+      }
+    }
+    for (const scopedKey of Array.from(this.sessionReconnectStep.keys())) {
+      if (scopedKey.startsWith(prefix)) this.sessionReconnectStep.delete(scopedKey);
+    }
+    for (const [scopedKey, entry] of Array.from(this.sessionStreams.entries())) {
+      if (entry.nodeId === target || scopedKey.startsWith(prefix)) {
+        entry.controller.abort();
+        this.sessionStreams.delete(scopedKey);
+      }
+    }
+    for (const [scopedKey, entry] of Array.from(this.sessionBatchers.entries())) {
+      if (entry.nodeId === target || scopedKey.startsWith(prefix)) {
+        entry.batcher.flush();
+        entry.batcher.dispose();
+        this.sessionBatchers.delete(scopedKey);
+      }
+    }
+    for (const [requestId, entry] of Array.from(this.bootstrapStreams.entries())) {
+      if (entry.nodeId === target) {
+        entry.controller.abort();
+        this.bootstrapStreams.delete(requestId);
+        this.emitBootstrapEnvelope({
+          requestId,
+          done: true,
+          errorCode: 'CANCELLED',
+          error: 'connection closed',
+        });
+      }
+    }
+    for (const [requestId, entry] of Array.from(this.harnessInstallStreams.entries())) {
+      if (entry.nodeId === target) {
+        entry.controller.abort();
+        this.harnessInstallStreams.delete(requestId);
+        this.emitHarnessInstallEnvelope({
+          requestId,
+          done: true,
+          errorCode: 'CANCELLED',
+          error: 'connection closed',
+        });
+      }
+    }
+    for (const [requestId, entry] of Array.from(this.harnessAuthStreams.entries())) {
+      if (entry.nodeId === target) {
+        entry.controller.abort();
+        this.harnessAuthStreams.delete(requestId);
+        this.emitHarnessAuthEnvelope({
+          requestId,
+          done: true,
+          errorCode: 'CANCELLED',
+          error: 'connection closed',
+        });
+      }
+    }
+    for (const [requestId, entry] of Array.from(this.continuationSummaryStreams.entries())) {
+      if (entry.nodeId === target) {
+        entry.controller.abort();
+        this.continuationSummaryStreams.delete(requestId);
+        this.emitContinuationSummaryEnvelope({
+          requestId,
+          done: true,
+          errorCode: 'CANCELLED',
+          error: 'connection closed',
+        });
+      }
+    }
+    for (const [scopedKey, timer] of Array.from(this.backgroundRetryTimers.entries())) {
+      if (scopedKey.startsWith(prefix)) {
+        clearTimeout(timer);
+        this.backgroundRetryTimers.delete(scopedKey);
+      }
+    }
+    for (const scopedKey of Array.from(this.backgroundOffsets.keys())) {
+      if (scopedKey.startsWith(prefix)) this.backgroundOffsets.delete(scopedKey);
+    }
+    for (const scopedKey of Array.from(this.backgroundReconnectSteps.keys())) {
+      if (scopedKey.startsWith(prefix)) this.backgroundReconnectSteps.delete(scopedKey);
+    }
+    for (const [scopedKey, entry] of Array.from(this.backgroundStreams.entries())) {
+      if (entry.nodeId === target || scopedKey.startsWith(prefix)) {
+        entry.controller.abort();
+        this.backgroundStreams.delete(scopedKey);
+      }
+    }
+  }
+
   /** 断开连接时中止全部活动流并冲刷微批队列中剩余帧。 */
   abortAllStreamsAndFlush(): void {
     this.stopWatchNotices();
+    this.noticeStreamsByNode.clear();
     this.stopSubscribeCallbacks();
+    this.callbackStreamsByNode.clear();
     this.stopWatchArtifactEvents();
-    this.callbackUnsupportedForBaseUrl = '';
-    this.artifactEventUnsupportedForBaseUrl = '';
+    this.artifactStreamsByNode.clear();
+    this.callbackUnsupportedHostKeys.clear();
+    this.artifactUnsupportedHostKeys.clear();
     for (const sid of Array.from(this.sessionRecoveryBySession.keys())) {
       this.cancelSessionRecovery(sid);
     }
     this.sessionReconnectStep.clear();
-    for (const ctrl of this.sessionStreams.values()) {
-      ctrl.abort();
+    for (const entry of this.sessionStreams.values()) {
+      entry.controller.abort();
     }
     this.sessionStreams.clear();
-    for (const [requestId, ctrl] of this.bootstrapStreams.entries()) {
-      ctrl.abort();
+    for (const [requestId, entry] of this.bootstrapStreams.entries()) {
+      entry.controller.abort();
       this.emitBootstrapEnvelope({
         requestId,
         done: true,
@@ -869,8 +1281,8 @@ export class WebStreamHub {
       });
     }
     this.bootstrapStreams.clear();
-    for (const [requestId, ctrl] of this.harnessInstallStreams.entries()) {
-      ctrl.abort();
+    for (const [requestId, entry] of this.harnessInstallStreams.entries()) {
+      entry.controller.abort();
       this.emitHarnessInstallEnvelope({
         requestId,
         done: true,
@@ -879,8 +1291,8 @@ export class WebStreamHub {
       });
     }
     this.harnessInstallStreams.clear();
-    for (const [requestId, ctrl] of this.harnessAuthStreams.entries()) {
-      ctrl.abort();
+    for (const [requestId, entry] of this.harnessAuthStreams.entries()) {
+      entry.controller.abort();
       this.emitHarnessAuthEnvelope({
         requestId,
         done: true,
@@ -889,8 +1301,8 @@ export class WebStreamHub {
       });
     }
     this.harnessAuthStreams.clear();
-    for (const [requestId, ctrl] of this.continuationSummaryStreams.entries()) {
-      ctrl.abort();
+    for (const [requestId, entry] of this.continuationSummaryStreams.entries()) {
+      entry.controller.abort();
       this.emitContinuationSummaryEnvelope({
         requestId,
         done: true,
@@ -905,24 +1317,37 @@ export class WebStreamHub {
     this.backgroundRetryTimers.clear();
     this.backgroundOffsets.clear();
     this.backgroundReconnectSteps.clear();
-    for (const ctrl of this.backgroundStreams.values()) {
-      ctrl.abort();
+    for (const entry of this.backgroundStreams.values()) {
+      entry.controller.abort();
     }
     this.backgroundStreams.clear();
-    this.frameBatcher.flush();
+    for (const entry of this.sessionBatchers.values()) {
+      entry.batcher.flush();
+      entry.batcher.dispose();
+    }
+    this.sessionBatchers.clear();
   }
 
   /** 销毁批处理器并中止所有后台与会话流订阅（重复调用幂等）。 */
   dispose(): void {
     this.stopWatchNotices();
+    this.noticeStreamsByNode.clear();
     this.stopSubscribeCallbacks();
+    this.callbackStreamsByNode.clear();
     this.stopWatchArtifactEvents();
-    this.frameBatcher.dispose();
-    for (const ctrl of this.sessionStreams.values()) {
-      ctrl.abort();
+    this.artifactStreamsByNode.clear();
+    for (const entry of this.sessionBatchers.values()) {
+      entry.batcher.dispose();
     }
-    for (const [requestId, ctrl] of this.bootstrapStreams.entries()) {
-      ctrl.abort();
+    this.sessionBatchers.clear();
+    for (const sid of Array.from(this.sessionRecoveryBySession.keys())) {
+      this.cancelSessionRecovery(sid);
+    }
+    for (const entry of this.sessionStreams.values()) {
+      entry.controller.abort();
+    }
+    for (const [requestId, entry] of this.bootstrapStreams.entries()) {
+      entry.controller.abort();
       this.emitBootstrapEnvelope({
         requestId,
         done: true,
@@ -930,8 +1355,8 @@ export class WebStreamHub {
         error: 'disposed',
       });
     }
-    for (const [requestId, ctrl] of this.harnessInstallStreams.entries()) {
-      ctrl.abort();
+    for (const [requestId, entry] of this.harnessInstallStreams.entries()) {
+      entry.controller.abort();
       this.emitHarnessInstallEnvelope({
         requestId,
         done: true,
@@ -939,8 +1364,8 @@ export class WebStreamHub {
         error: 'disposed',
       });
     }
-    for (const [requestId, ctrl] of this.harnessAuthStreams.entries()) {
-      ctrl.abort();
+    for (const [requestId, entry] of this.harnessAuthStreams.entries()) {
+      entry.controller.abort();
       this.emitHarnessAuthEnvelope({
         requestId,
         done: true,
@@ -948,8 +1373,8 @@ export class WebStreamHub {
         error: 'disposed',
       });
     }
-    for (const [requestId, ctrl] of this.continuationSummaryStreams.entries()) {
-      ctrl.abort();
+    for (const [requestId, entry] of this.continuationSummaryStreams.entries()) {
+      entry.controller.abort();
       this.emitContinuationSummaryEnvelope({
         requestId,
         done: true,
@@ -963,8 +1388,8 @@ export class WebStreamHub {
     this.backgroundRetryTimers.clear();
     this.backgroundOffsets.clear();
     this.backgroundReconnectSteps.clear();
-    for (const ctrl of this.backgroundStreams.values()) {
-      ctrl.abort();
+    for (const entry of this.backgroundStreams.values()) {
+      entry.controller.abort();
     }
     this.sessionStreams.clear();
     this.bootstrapStreams.clear();
@@ -1444,8 +1869,10 @@ export class WebStreamHub {
     expectedDaemonEpoch: string,
     endpoint: ConnectEndpointConfig,
     signal: AbortSignal,
+    nodeId?: string,
   ): Promise<boolean> {
     if (!endpoint.baseUrl) return false;
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
 
     const url = `${endpoint.baseUrl}/verdor.core.v1.NoticeService/WatchNotices`;
     const bodyJson = JSON.stringify({
@@ -1478,6 +1905,7 @@ export class WebStreamHub {
       if (!response.ok || !response.body) {
         if (!signal.aborted) {
           this.emitStreamError({
+            nodeId: effectiveNodeId || 'default',
             stream: 'notices',
             error: `WatchNotices HTTP ${response.status}`,
           });
@@ -1530,7 +1958,7 @@ export class WebStreamHub {
               const jsonLine = decoder.decode(env.data).trim();
               if (!jsonLine) continue;
               const parsed = JSON.parse(jsonLine) as Record<string, unknown>;
-              this.ingestNoticeFrame(parsed);
+              this.ingestNoticeFrame(parsed, effectiveNodeId);
             }
           } else {
             let buffer = decoder.decode(firstChunk, { stream: true });
@@ -1541,7 +1969,7 @@ export class WebStreamHub {
                 const trimmed = rawLine.trim();
                 if (!trimmed) continue;
                 const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-                this.ingestNoticeFrame(parsed);
+                this.ingestNoticeFrame(parsed, effectiveNodeId);
               }
             };
             flushLines();
@@ -1554,7 +1982,7 @@ export class WebStreamHub {
             buffer += decoder.decode();
             if (buffer.trim() && !signal.aborted) {
               const parsed = JSON.parse(buffer.trim()) as Record<string, unknown>;
-              this.ingestNoticeFrame(parsed);
+              this.ingestNoticeFrame(parsed, effectiveNodeId);
             }
           }
         }
@@ -1565,6 +1993,7 @@ export class WebStreamHub {
     } catch (err) {
       if (!signal.aborted) {
         this.emitStreamError({
+          nodeId: effectiveNodeId || 'default',
           stream: 'notices',
           error: serializeStructuredIpcError(err, {
             includeRedactedDetail: getRuntimeProfile() === 'isolated',
@@ -1579,8 +2008,10 @@ export class WebStreamHub {
   private async consumeCallbackStream(
     endpoint: ConnectEndpointConfig,
     signal: AbortSignal,
+    nodeId?: string,
   ): Promise<'stop' | 'reconnect' | 'unimplemented'> {
     if (!endpoint.baseUrl) return 'stop';
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
 
     const url = `${endpoint.baseUrl}/verdor.core.v1.CallbackService/SubscribeCallbacks`;
     const bodyJson = JSON.stringify({
@@ -1658,7 +2089,7 @@ export class WebStreamHub {
               const jsonLine = decoder.decode(env.data).trim();
               if (!jsonLine) continue;
               const parsed = JSON.parse(jsonLine) as Record<string, unknown>;
-              this.ingestCallbackFrame(parsed);
+              this.ingestCallbackFrame(parsed, effectiveNodeId);
             }
           } else {
             let buffer = decoder.decode(firstChunk, { stream: true });
@@ -1669,7 +2100,7 @@ export class WebStreamHub {
                 const trimmed = rawLine.trim();
                 if (!trimmed) continue;
                 const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-                this.ingestCallbackFrame(parsed);
+                this.ingestCallbackFrame(parsed, effectiveNodeId);
               }
             };
             flushLines();
@@ -1682,7 +2113,7 @@ export class WebStreamHub {
             buffer += decoder.decode();
             if (buffer.trim() && !signal.aborted) {
               const parsed = JSON.parse(buffer.trim()) as Record<string, unknown>;
-              this.ingestCallbackFrame(parsed);
+              this.ingestCallbackFrame(parsed, effectiveNodeId);
             }
           }
         }
@@ -1695,20 +2126,20 @@ export class WebStreamHub {
     }
   }
 
-  private cancelSessionRecovery(sessionId: string): void {
-    const state = this.sessionRecoveryBySession.get(sessionId);
+  private cancelSessionRecovery(scopedKey: string): void {
+    const state = this.sessionRecoveryBySession.get(scopedKey);
     if (state?.retryTimer !== null && state?.retryTimer !== undefined) {
       clearTimeout(state.retryTimer);
     }
-    this.sessionRecoveryBySession.delete(sessionId);
+    this.sessionRecoveryBySession.delete(scopedKey);
   }
 
   private nextSessionReconnectDelayMs(
-    sessionId: string,
+    scopedKey: string,
     delays: readonly number[],
   ): number {
-    const step = this.sessionReconnectStep.get(sessionId) ?? 0;
-    this.sessionReconnectStep.set(sessionId, step + 1);
+    const step = this.sessionReconnectStep.get(scopedKey) ?? 0;
+    this.sessionReconnectStep.set(scopedKey, step + 1);
     return delays[Math.min(step, delays.length - 1)];
   }
 
@@ -1717,27 +2148,34 @@ export class WebStreamHub {
     endpoint: ConnectEndpointConfig,
     reason: 'stream_gap' | 'reconnect',
     initialDelayMs = 0,
+    nodeId?: string,
   ): void {
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
+    const scopedKey = makeScopedEntityKey(effectiveNodeId, sessionId);
     if (!this.sessionSnapshotFetcher || !endpoint.baseUrl) return;
-    if (this.sessionRecoveryBySession.has(sessionId)) return;
-    const existing = this.sessionStreams.get(sessionId);
+    if (this.sessionRecoveryBySession.has(scopedKey)) return;
+    const existing = this.sessionStreams.get(scopedKey);
     if (existing) {
-      existing.abort();
-      this.sessionStreams.delete(sessionId);
+      existing.controller.abort();
+      this.sessionStreams.delete(scopedKey);
     }
     const generation = ++this.sessionRecoverySeq;
-    const state = { generation, retryTimer: null as ReturnType<typeof setTimeout> | null };
-    this.sessionRecoveryBySession.set(sessionId, state);
+    const state = {
+      nodeId: effectiveNodeId,
+      generation,
+      retryTimer: null as ReturnType<typeof setTimeout> | null,
+    };
+    this.sessionRecoveryBySession.set(scopedKey, state);
     if (initialDelayMs > 0) {
       state.retryTimer = setTimeout(() => {
-        const cur = this.sessionRecoveryBySession.get(sessionId);
+        const cur = this.sessionRecoveryBySession.get(scopedKey);
         if (!cur || cur.generation !== generation) return;
         cur.retryTimer = null;
-        void this.runSessionRecovery(sessionId, endpoint, reason, generation, 0);
+        void this.runSessionRecovery(sessionId, endpoint, reason, generation, 0, effectiveNodeId);
       }, initialDelayMs);
       return;
     }
-    void this.runSessionRecovery(sessionId, endpoint, reason, generation, 0);
+    void this.runSessionRecovery(sessionId, endpoint, reason, generation, 0, effectiveNodeId);
   }
 
   private async runSessionRecovery(
@@ -1746,16 +2184,20 @@ export class WebStreamHub {
     reason: 'stream_gap' | 'reconnect',
     generation: number,
     attempt: number,
+    nodeId?: string,
   ): Promise<void> {
-    const state = this.sessionRecoveryBySession.get(sessionId);
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
+    const scopedKey = makeScopedEntityKey(effectiveNodeId, sessionId);
+    const state = this.sessionRecoveryBySession.get(scopedKey);
     if (!state || state.generation !== generation || !this.sessionSnapshotFetcher) return;
     const delays = [500, 1_000, 2_000, 4_000, 8_000];
     try {
-      const snapshot = await this.sessionSnapshotFetcher(sessionId);
-      const latest = this.sessionRecoveryBySession.get(sessionId);
+      const snapshot = await this.sessionSnapshotFetcher(sessionId, effectiveNodeId);
+      const latest = this.sessionRecoveryBySession.get(scopedKey);
       if (!latest || latest.generation !== generation) return;
-      this.cancelSessionRecovery(sessionId);
-      const payload: SessionSnapshotRefreshEvent = {
+      this.cancelSessionRecovery(scopedKey);
+      const payload: WithNodeId<SessionSnapshotRefreshEvent> = {
+        nodeId: effectiveNodeId || 'default',
         sessionId,
         snapshot,
         reason,
@@ -1764,25 +2206,33 @@ export class WebStreamHub {
         listener(payload);
       }
       if (Number(snapshot.session?.archivedUnixMs ?? 0) > 0) {
-        this.sessionReconnectStep.delete(sessionId);
+        this.sessionReconnectStep.delete(scopedKey);
         return;
       }
-      this.openSessionStream(sessionId, snapshot.latestSeq || '0', endpoint, true);
+      this.openSessionStream(sessionId, snapshot.latestSeq || '0', endpoint, true, effectiveNodeId);
     } catch (err) {
-      const latest = this.sessionRecoveryBySession.get(sessionId);
+      const latest = this.sessionRecoveryBySession.get(scopedKey);
       if (!latest || latest.generation !== generation) return;
       if (attempt < delays.length) {
         const delayMs = delays[attempt];
         latest.retryTimer = setTimeout(() => {
-          const cur = this.sessionRecoveryBySession.get(sessionId);
+          const cur = this.sessionRecoveryBySession.get(scopedKey);
           if (!cur || cur.generation !== generation) return;
           cur.retryTimer = null;
-          void this.runSessionRecovery(sessionId, endpoint, reason, generation, attempt + 1);
+          void this.runSessionRecovery(
+            sessionId,
+            endpoint,
+            reason,
+            generation,
+            attempt + 1,
+            effectiveNodeId,
+          );
         }, delayMs);
         return;
       }
-      this.cancelSessionRecovery(sessionId);
+      this.cancelSessionRecovery(scopedKey);
       this.emitStreamError({
+        nodeId: effectiveNodeId || 'default',
         stream: 'session',
         key: sessionId,
         error: `会话流恢复失败（已重试 ${attempt + 1} 次）：${err instanceof Error ? err.message : String(err)}`,
@@ -1796,8 +2246,12 @@ export class WebStreamHub {
     endpoint: ConnectEndpointConfig,
     signal: AbortSignal,
     isRecovery = false,
+    nodeId?: string,
   ): Promise<void> {
     if (!endpoint.baseUrl) return;
+    const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
+    const scopedKey = makeScopedEntityKey(effectiveNodeId, sessionId);
+    const batcher = this.getOrCreateSessionBatcher(sessionId, effectiveNodeId);
 
     const url = `${endpoint.baseUrl}/verdor.core.v1.SessionService/WatchSession`;
     const bodyJson = JSON.stringify({ sessionId, afterSeq });
@@ -1833,6 +2287,7 @@ export class WebStreamHub {
           const isLifecycleLockAborted = response.status === 409;
           if (!isLifecycleLockAborted) {
             this.emitStreamError({
+              nodeId: effectiveNodeId || 'default',
               stream: 'session',
               key: sessionId,
               error: `WatchSession HTTP ${response.status}`,
@@ -1840,11 +2295,11 @@ export class WebStreamHub {
           }
           if (this.sessionSnapshotFetcher) {
             const delayMs = isLifecycleLockAborted
-              ? this.nextSessionReconnectDelayMs(sessionId, abortedBackoff)
+              ? this.nextSessionReconnectDelayMs(scopedKey, abortedBackoff)
               : isRecovery
-                ? this.nextSessionReconnectDelayMs(sessionId, quickReconnectBackoff)
+                ? this.nextSessionReconnectDelayMs(scopedKey, quickReconnectBackoff)
                 : 0;
-            this.beginSessionRecovery(sessionId, endpoint, 'reconnect', delayMs);
+            this.beginSessionRecovery(sessionId, endpoint, 'reconnect', delayMs, effectiveNodeId);
           }
         }
         return;
@@ -1861,14 +2316,17 @@ export class WebStreamHub {
       const handleParsedFrame = (rawFrame: SessionServerFrame__Output) => {
         if (!receivedAnyFrame) {
           receivedAnyFrame = true;
-          this.sessionReconnectStep.delete(sessionId);
+          this.sessionReconnectStep.delete(scopedKey);
         }
         const normalized = normalizeSessionServerFrame(rawFrame);
-        this.frameBatcher.push(normalized);
+        const tagged: BatchableSessionFrame = effectiveNodeId
+          ? { ...normalized, nodeId: effectiveNodeId }
+          : normalized;
+        batcher.push(tagged);
         if (normalized.event === 'streamGap' && normalized.streamGap) {
           sawStreamGap = true;
-          this.frameBatcher.flush();
-          this.beginSessionRecovery(sessionId, endpoint, 'stream_gap');
+          batcher.flush();
+          this.beginSessionRecovery(sessionId, endpoint, 'stream_gap', 0, effectiveNodeId);
         }
       };
 
@@ -1955,14 +2413,14 @@ export class WebStreamHub {
         }
       } finally {
         signal.removeEventListener('abort', cancelReader);
-        this.frameBatcher.flush();
+        batcher.flush();
       }
       if (!signal.aborted && !sawStreamGap && this.sessionSnapshotFetcher) {
         const delayMs =
           isRecovery && !receivedAnyFrame
-            ? this.nextSessionReconnectDelayMs(sessionId, quickReconnectBackoff)
+            ? this.nextSessionReconnectDelayMs(scopedKey, quickReconnectBackoff)
             : 0;
-        this.beginSessionRecovery(sessionId, endpoint, 'reconnect', delayMs);
+        this.beginSessionRecovery(sessionId, endpoint, 'reconnect', delayMs, effectiveNodeId);
       }
     } catch (err) {
       if (!signal.aborted && !sawStreamGap) {
@@ -1973,6 +2431,7 @@ export class WebStreamHub {
           /\baborted\b|session lifecycle operation in progress/i.test(msg);
         if (!isLifecycleLockAborted) {
           this.emitStreamError({
+            nodeId: effectiveNodeId || 'default',
             stream: 'session',
             key: sessionId,
             error: msg,
@@ -1980,17 +2439,17 @@ export class WebStreamHub {
         }
         if (this.sessionSnapshotFetcher) {
           const delayMs = isLifecycleLockAborted
-            ? this.nextSessionReconnectDelayMs(sessionId, abortedBackoff)
+            ? this.nextSessionReconnectDelayMs(scopedKey, abortedBackoff)
             : isRecovery && !receivedAnyFrame
-              ? this.nextSessionReconnectDelayMs(sessionId, quickReconnectBackoff)
+              ? this.nextSessionReconnectDelayMs(scopedKey, quickReconnectBackoff)
               : 0;
-          this.beginSessionRecovery(sessionId, endpoint, 'reconnect', delayMs);
+          this.beginSessionRecovery(sessionId, endpoint, 'reconnect', delayMs, effectiveNodeId);
         }
       }
     }
   }
 
-  private emitStreamError(info: StreamErrorEvent): void {
+  private emitStreamError(info: WithNodeId<StreamErrorEvent>): void {
     for (const listener of this.streamErrorListeners) {
       listener(info);
     }
@@ -2067,6 +2526,7 @@ const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   ['repoLibraryChanged', 'repo_library_changed'],
   ['automationChanged', 'automation_changed'],
   ['artifactChanged', 'artifact_changed'],
+  ['directEndpointsChanged', 'direct_endpoints_changed'],
 ];
 
 const SESSION_EVENT_MAPPINGS: ReadonlyArray<
@@ -2641,6 +3101,21 @@ export function normalizeNoticeFrame(
           title: String(art.title ?? ''),
           headVersion: String(art.headVersion ?? art.head_version ?? '0'),
           seenVersion: String(art.seenVersion ?? art.seen_version ?? '0'),
+        };
+      } else if (camelKey === 'directEndpointsChanged') {
+        const dec = val as Record<string, unknown>;
+        const rawEps = dec.directEndpoints ?? dec.direct_endpoints;
+        normalized.directEndpointsChanged = {
+          directEndpoints: Array.isArray(rawEps)
+            ? rawEps
+                .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+                .map((item) => ({
+                  kind: String(item.kind ?? ''),
+                  addr: String(item.addr ?? ''),
+                }))
+            : [],
+          certSha256: String(dec.certSha256 ?? dec.cert_sha256 ?? ''),
+          updatedUnixMs: String(dec.updatedUnixMs ?? dec.updated_unix_ms ?? '0'),
         };
       } else {
         normalized[camelKey] = val;

@@ -16,7 +16,7 @@ import type { DeleteCustomAcpProviderResponse__Output } from '../gen/verdor/core
 import type { DeleteModelProviderResponse__Output } from '../gen/verdor/core/v1/DeleteModelProviderResponse';
 import type { DeleteProviderAuthResponse__Output } from '../gen/verdor/core/v1/DeleteProviderAuthResponse';
 import type { FetchProviderModelsResponse__Output } from '../gen/verdor/core/v1/FetchProviderModelsResponse';
-import type { GetConfigSummaryResponse__Output } from '../gen/verdor/core/v1/GetConfigSummaryResponse';
+import type { GetConfigSummaryResponse__Output as ProtoGetConfigSummaryResponse__Output } from '../gen/verdor/core/v1/GetConfigSummaryResponse';
 import type { DiagnosticLogFile__Output } from '../gen/verdor/core/v1/DiagnosticLogFile';
 import type { ExportDiagnosticLogsRequest } from '../gen/verdor/core/v1/ExportDiagnosticLogsRequest';
 import type { ExportDiagnosticLogsResponse__Output } from '../gen/verdor/core/v1/ExportDiagnosticLogsResponse';
@@ -43,7 +43,7 @@ import type { UpsertModelCatalogBindingResponse__Output } from '../gen/verdor/co
 import type { SetProviderAuthResponse__Output } from '../gen/verdor/core/v1/SetProviderAuthResponse';
 import type { TestProviderConnectionResponse__Output } from '../gen/verdor/core/v1/TestProviderConnectionResponse';
 import type { UpdateChannel } from '../contracts/apis/updater';
-import type { ConnectionMode, RemoteTransportKind } from './connection';
+import type { ConnectionMode, RemoteTransportKind, RoutingPolicy } from './connection';
 
 // ==============================
 // Proto 脱敏配置类型重导出
@@ -57,7 +57,6 @@ export type {
   DeleteModelProviderResponse__Output,
   DeleteProviderAuthResponse__Output,
   FetchProviderModelsResponse__Output,
-  GetConfigSummaryResponse__Output,
   DiagnosticLogFile__Output,
   ExportDiagnosticLogsRequest,
   ExportDiagnosticLogsResponse__Output,
@@ -83,6 +82,26 @@ export type {
   UpsertModelCatalogBindingResponse__Output,
   SetProviderAuthResponse__Output,
   TestProviderConnectionResponse__Output,
+};
+
+/**
+ * 全局脱敏配置摘要输出契约（对 `design/0082` 新增的直连控制字段保留可选，兼容旧版 Daemon 与既有单测桩）。
+ */
+export type GetConfigSummaryResponse__Output = Omit<
+  ProtoGetConfigSummaryResponse__Output,
+  | 'directAutoEnabled'
+  | 'directAllowPublicWan'
+  | 'directAdvertiseEndpointsToHub'
+  | 'directLanBeaconEnabled'
+  | 'directAdvertiseAddrs'
+  | 'directEffectiveListenAddr'
+> & {
+  directAutoEnabled?: boolean;
+  directAllowPublicWan?: boolean;
+  directAdvertiseEndpointsToHub?: boolean;
+  directLanBeaconEnabled?: boolean;
+  directAdvertiseAddrs?: string[];
+  directEffectiveListenAddr?: string;
 };
 
 // ==============================
@@ -519,6 +538,16 @@ export interface UpdateSettingsInput {
   readonly locale?: string;
   readonly directListenAddr?: string;
   readonly directEnabled?: boolean;
+  /** 是否在满足 Hub/配对条件时自动按需开启安全直连监听（默认 `true`）。 */
+  readonly directAutoEnabled?: boolean;
+  /** 是否允许公网源 IP 接入直连端口（默认 `false`，公网源在 TLS 握手前丢弃）。 */
+  readonly directAllowPublicWan?: boolean;
+  /** 是否向已配对 VerdorHub 透传候选直连端点提示（默认 `true`）。 */
+  readonly directAdvertiseEndpointsToHub?: boolean;
+  /** 是否开启可选盲化局域网漂移信标（默认 `false`）。 */
+  readonly directLanBeaconEnabled?: boolean;
+  /** 自定义额外直连宣告地址列表（省略不改，空数组显式清空）。 */
+  readonly directAdvertiseAddrs?: readonly string[];
   readonly hubEndpoint?: string;
   readonly socketPath?: string;
   readonly bambooCapabilities?: BambooCapabilitiesInput | null;
@@ -772,6 +801,25 @@ export function normalizeConfigSummaryResponse(
     directEnabled: Boolean(raw?.directEnabled),
     directCertSha256: raw?.directCertSha256 ?? '',
     directAuthConfigured: Boolean(raw?.directAuthConfigured),
+    directAutoEnabled: Boolean(
+      raw?.directAutoEnabled ?? rawRecord?.direct_auto_enabled ?? true,
+    ),
+    directAllowPublicWan: Boolean(
+      raw?.directAllowPublicWan ?? rawRecord?.direct_allow_public_wan ?? false,
+    ),
+    directAdvertiseEndpointsToHub: Boolean(
+      raw?.directAdvertiseEndpointsToHub ?? rawRecord?.direct_advertise_endpoints_to_hub ?? true,
+    ),
+    directLanBeaconEnabled: Boolean(
+      raw?.directLanBeaconEnabled ?? rawRecord?.direct_lan_beacon_enabled ?? false,
+    ),
+    directAdvertiseAddrs: (() => {
+      const addrs = raw?.directAdvertiseAddrs ?? rawRecord?.direct_advertise_addrs;
+      return Array.isArray(addrs) ? addrs.map((item) => String(item)) : [];
+    })(),
+    directEffectiveListenAddr: String(
+      raw?.directEffectiveListenAddr ?? rawRecord?.direct_effective_listen_addr ?? '',
+    ),
     hubEndpoint: raw?.hubEndpoint ?? '',
     hubAuthConfigured: Boolean(raw?.hubAuthConfigured),
     socketPath: raw?.socketPath ?? '',
@@ -1149,6 +1197,8 @@ export interface RemoteNodeProfile {
   sshPort?: number;
   /** `ssh_tunnel` 模式下可选 SSH 私钥文件路径（`-i`）。 */
   identityFile?: string;
+  /** 首次握手完成后回写的权威 `daemon_id`（用于与多设备注册表原子归并晋升）。 */
+  lastKnownDaemonId?: string;
   /** 档案最近一次保存或更新的 Unix 毫秒时间戳。 */
   updatedUnixMs: number;
 }
@@ -1392,6 +1442,12 @@ export interface DesktopPreferences {
   notifications?: NotificationPreferences;
   /** 网页产物是否启用纯离线模式（开启后立即切断默认 7 个外部只读静态资源域名，默认 `false`，`design/0071`）。 */
   artifactWebOfflineOnly?: boolean;
+  /** 全局多设备连接路由策略（内网优先、远程偏好顺序与自动升迁开关，`design/0082`）。 */
+  routing?: RoutingPolicy;
+  /** 全局工作台视角：`'all'` 表示全部已连接设备混排，其余值为聚焦的单台 `deviceId`（`design/0082`）。 */
+  viewScope?: 'all' | string;
+  /** 在「全部设备」视角下新建对话时默认预选的上次目标设备 ID（`design/0082`）。 */
+  lastNewSessionDeviceId?: string;
 }
 
 // ==============================

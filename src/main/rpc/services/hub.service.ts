@@ -31,6 +31,7 @@ import type {
   HubSessionSummary,
   HubUserProfile,
 } from '../../../shared/contracts/apis/hub';
+import type { DirectEndpointHintDto, DirectLinkKind } from '../../../shared/types/connection';
 import {
   assertSafeHubControlUrl,
   base64ToBytes,
@@ -1328,6 +1329,21 @@ export class HubRpcService {
         }
       }
 
+      const directEndpoints = decodeRawDirectEndpoints(
+        item.directEndpoints ?? item.direct_endpoints,
+      );
+      const rawCertSha =
+        typeof item.directCertSha256 === 'string'
+          ? item.directCertSha256
+          : typeof item.direct_cert_sha256 === 'string'
+            ? item.direct_cert_sha256
+            : '';
+      const directCertSha256 = rawCertSha.trim().toLowerCase() || undefined;
+      const directMetaTsMs = parseInt64(item.directMetaTsMs ?? item.direct_meta_ts_ms);
+      const directMetaSigB64 = decodeRawBytesToBase64(
+        item.directMetaSig ?? item.direct_meta_sig,
+      );
+
       return {
         hubUrl: currentHub,
         daemonId,
@@ -1340,6 +1356,10 @@ export class HubRpcService {
         relayTokenId: typeof item.relayTokenId === 'string' ? item.relayTokenId : '',
         trustedFingerprint,
         trustStatus,
+        ...(directEndpoints.length > 0 ? { directEndpoints } : {}),
+        ...(directCertSha256 ? { directCertSha256 } : {}),
+        ...(directMetaTsMs > 0 ? { directMetaTsMs } : {}),
+        ...(directMetaSigB64 ? { directMetaSigB64 } : {}),
       };
     });
   }
@@ -2078,6 +2098,54 @@ interface RawNodeInfo {
   online?: unknown;
   lastSeenUnixMs?: unknown;
   relayTokenId?: unknown;
+  directEndpoints?: unknown;
+  direct_endpoints?: unknown;
+  directCertSha256?: unknown;
+  direct_cert_sha256?: unknown;
+  directMetaTsMs?: unknown;
+  direct_meta_ts_ms?: unknown;
+  directMetaSig?: unknown;
+  direct_meta_sig?: unknown;
+}
+
+function decodeRawDirectEndpoints(raw: unknown): DirectEndpointHintDto[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: DirectEndpointHintDto[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (out.length >= 8) break;
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as { kind?: unknown; addr?: unknown };
+    const kind =
+      rec.kind === 'lan' || rec.kind === 'tailscale' || rec.kind === 'custom'
+        ? (rec.kind as DirectLinkKind)
+        : null;
+    const addr = typeof rec.addr === 'string' ? rec.addr.trim() : '';
+    if (!kind || !addr || addr.length > 128) continue;
+    const key = `${kind}|${addr}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ kind, addr });
+  }
+  return out;
+}
+
+function decodeRawBytesToBase64(raw: unknown): string | undefined {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    return trimmed || undefined;
+  }
+  if (Buffer.isBuffer(raw)) {
+    return raw.length > 0 ? raw.toString('base64') : undefined;
+  }
+  if (raw instanceof Uint8Array) {
+    return raw.byteLength > 0
+      ? Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('base64')
+      : undefined;
+  }
+  return undefined;
 }
 
 interface RawOpenRelaySessionResponse {

@@ -242,12 +242,14 @@ export async function probeAndPinTlsCertificates(
  */
 export async function dialDirectTlsTransport(
   config: DirectTcpRemoteConfig,
+  opts?: { readonly timeoutMs?: number },
 ): Promise<DialedTransport> {
   const { address, certSha256, bearerToken, serverName } = config;
   const { pinnedRootCerts, expectedHex, sslTargetName } = await probeAndPinTlsCertificates({
     address,
     certSha256,
     serverName,
+    timeoutMs: opts?.timeoutMs,
   });
 
   const sslCreds = new PinnedTlsChannelCredentials(expectedHex, sslTargetName, pinnedRootCerts);

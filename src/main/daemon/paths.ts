@@ -99,6 +99,12 @@ export interface ResolvedVerdorPaths {
   /** 桌面端远端节点地址配置列表文件（`profiles.json`）路径。 */
   desktopProfilesFile: string;
 
+  /** 桌面端非密多设备元数据文件（`devices.json`）路径。 */
+  desktopDevicesFile: string;
+
+  /** 桌面端 `safeStorage` 加密直连凭据文件（`direct_credentials.enc.json`）路径。 */
+  desktopDirectCredentialsFile: string;
+
   /** 桌面端窗口几何状态文件（`window-state.json`）路径。 */
   desktopWindowStateFile: string;
 
@@ -386,6 +392,8 @@ export function resolveVerdorPaths(options?: {
     desktopDir,
     desktopPreferencesFile: pathMod.join(desktopDir, 'preferences.json'),
     desktopProfilesFile: pathMod.join(desktopDir, 'profiles.json'),
+    desktopDevicesFile: pathMod.join(desktopDir, 'devices.json'),
+    desktopDirectCredentialsFile: pathMod.join(desktopDir, 'direct_credentials.enc.json'),
     desktopWindowStateFile: pathMod.join(desktopDir, 'window-state.json'),
     desktopLogsDir: pathMod.join(desktopDir, 'logs'),
     desktopLogFile: pathMod.join(desktopDir, 'logs', 'desktop.log'),

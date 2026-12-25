@@ -1,9 +1,10 @@
 /**
- * `[Main]` `BrowserService.AttachBrowserClient` 独立双向控制流桥接服务（`design/0061`）。
+ * `[Main]` `BrowserService.AttachBrowserClient` 独立双向控制流桥接服务（`design/0061`、`design/0082`）。
  *
  * @remarks
- * 将 Electron 桌面端注册为 VerdorDaemon 的在线内置浏览器执行后端，独立管理无截止期限的双向流、
- * 单调 `connectionGeneration`、指数退避重连、`UNIMPLEMENTED` 降级与有界背压写入。
+ * 将 Electron 桌面端注册为指定 `nodeId` 的 VerdorDaemon 在线内置浏览器执行后端，独立管理无截止期限的双向流、
+ * 单调 `connectionGeneration`、按 `nodeId` 严格过滤的标签心跳与 `BrowserClientHello.initialTabs` 无损切流交接、
+ * 在途指令安全窗口计数（供 `CutoverFenceController` 协调）、指数退避重连与有界背压写入。
  */
 
 import * as grpc from '@grpc/grpc-js';
@@ -17,19 +18,31 @@ import type { BrowserAutomationController } from '../../browser';
 import { DEFAULT_NODE_ID, type GrpcClientPool } from '../client-pool';
 
 // ==============================
-// 导出 BrowserBridgeService
+// 导出 BrowserBridgeService 与过滤回调类型
 // ==============================
 
 const HEARTBEAT_INTERVAL_MS = 20_000;
 const INITIAL_RECONNECT_DELAY_MS = 1_000;
 const MAX_RECONNECT_DELAY_MS = 15_000;
 
+/** 带可选 `nodeId` 归属标签的运行期浏览器受控状态扩展类型。 */
+export type NodeTaggedBrowserControlStateEvent = BrowserControlStateEvent & {
+  readonly nodeId?: string;
+};
+
+/** 判定某条浏览器标签快照是否归属指定 `nodeId` 的过滤函数签名。 */
+export type BrowserTabNodeFilter = (
+  event: NodeTaggedBrowserControlStateEvent,
+  targetNodeId: string,
+) => boolean;
+
 /**
- * `[Main]` 管理桌面端与 Daemon 之间 `AttachBrowserClient` 双向控制流的全生命周期。
+ * `[Main]` 管理桌面端与单台节点 Daemon 之间 `AttachBrowserClient` 双向控制流的全生命周期。
  */
 export class BrowserBridgeService {
   private readonly clientId = `desktop_${randomUUID().slice(0, 12)}`;
   private controller: BrowserAutomationController | null = null;
+  private tabFilter: BrowserTabNodeFilter | null = null;
   private activeSessionId = '';
   private generation = 0;
   private running = false;
@@ -42,12 +55,60 @@ export class BrowserBridgeService {
   private reconnectAttempt = 0;
   private writeQueue: BrowserClientFrame[] = [];
   private waitingDrain = false;
+  private inFlightCommandCount = 0;
+  private readonly idleWaiters = new Set<() => void>();
 
-  constructor(private readonly pool: GrpcClientPool) {}
+  constructor(
+    private readonly pool: GrpcClientPool,
+    options?: { readonly tabFilter?: BrowserTabNodeFilter },
+  ) {
+    this.tabFilter = options?.tabFilter ?? null;
+  }
+
+  /** 获取当前桥接服务的目标节点 `nodeId`。 */
+  public getNodeId(): string {
+    return this.nodeId;
+  }
+
+  /** 判断当前桥接是否存在未回执的在途 `executeCommand` 指令（供 `CutoverFenceController` 安全窗口判断）。 */
+  public hasInFlightCommand(): boolean {
+    return this.inFlightCommandCount > 0;
+  }
+
+  /**
+   * 等待当前节点在途的 Browser Use 指令全部完成回执；超时返回 `false`。
+   */
+  public waitForIdle(timeoutMs = 5_000): Promise<boolean> {
+    if (this.inFlightCommandCount <= 0) {
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const wake = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        this.idleWaiters.delete(wake);
+        resolve(false);
+      }, Math.max(1, timeoutMs));
+      timer.unref?.();
+      this.idleWaiters.add(wake);
+    });
+  }
 
   /** 绑定主进程自动化控制器实例。 */
   public setController(controller: BrowserAutomationController | null): void {
     this.controller = controller;
+  }
+
+  /** 配置按 `nodeId` 归属隔离标签上报的过滤回调。 */
+  public setTabFilter(filter: BrowserTabNodeFilter | null): void {
+    this.tabFilter = filter;
   }
 
   /** 上报当前渲染层激活会话 ID，并在流在线时立即推送一次轻量心跳。 */
@@ -58,8 +119,11 @@ export class BrowserBridgeService {
     this.sendHeartbeat();
   }
 
-  /** 将主进程自动化控制器发出的单标签状态变更推送至 Daemon。 */
-  public publishTabState(event: BrowserControlStateEvent): void {
+  /** 将主进程自动化控制器发出的单标签状态变更推送至归属节点 Daemon（跨节点标签严格丢弃）。 */
+  public publishTabState(event: NodeTaggedBrowserControlStateEvent): void {
+    if (!this.belongsToNode(event)) {
+      return;
+    }
     this.enqueueFrame({
       tabStateChanged: toProtoBinding(event),
     });
@@ -86,9 +150,11 @@ export class BrowserBridgeService {
     this.openStream();
   }
 
-  /** 停止双向控制流、取消重连定时器；传入 `revokeReason` 时同步撤销所有受控标签绑定。 */
-  public stop(revokeReason?: string): void {
-    this.running = false;
+  /**
+   * 仅摘除旧通道上的 `AttachBrowserClient` 双向流（用于单路代次围栏切流），
+   * **不撤销任何受控标签租约**且保留单调递增的 `generation`，以便切流后由 {@link reattachAfterCutover} 无损接力。
+   */
+  public detachForCutover(): void {
     this.clearTimers();
     this.writeQueue = [];
     this.waitingDrain = false;
@@ -96,7 +162,6 @@ export class BrowserBridgeService {
       const current = this.stream;
       this.stream = null;
       current.removeAllListeners();
-      // 保留空 error 监听器以吸收 cancel() 异步派发的 1 CANCELLED 状态，避免触发未捕获异常。
       current.on('error', () => {});
       try {
         current.cancel();
@@ -104,14 +169,51 @@ export class BrowserBridgeService {
         // ignore cancel error
       }
     }
+  }
+
+  /**
+   * 单路代次围栏切流后在新通道上以更高 `connectionGeneration` 重挂双向控制流，
+   * 并在首帧 `BrowserClientHello.initialTabs` 携带本节点全部活跃标签完成无损交接。
+   */
+  public reattachAfterCutover(): void {
+    if (!this.running) return;
+    this.detachForCutover();
+    this.reconnectAttempt = 0;
+    this.openStream();
+  }
+
+  /** 停止双向控制流、取消重连定时器；传入 `revokeReason` 时同步撤销受控标签绑定。 */
+  public stop(revokeReason?: string): void {
+    this.running = false;
+    this.detachForCutover();
     if (revokeReason) {
       this.controller?.revokeAll(revokeReason);
     }
   }
 
   // ==============================
-  // 私有双向流建立、背压队列与重连
+  // 私有双向流建立、节点标签过滤、背压队列与重连
   // ==============================
+
+  private belongsToNode(event: NodeTaggedBrowserControlStateEvent): boolean {
+    const explicitNodeId = typeof event.nodeId === 'string' ? event.nodeId.trim() : '';
+    if (explicitNodeId) {
+      return explicitNodeId === this.nodeId;
+    }
+    if (this.tabFilter) {
+      return this.tabFilter(event, this.nodeId);
+    }
+    // 兼容旧版未标记 nodeId 的标签：仅归属当前活跃/默认节点
+    return this.nodeId === this.pool.getActiveNodeId() || this.nodeId === DEFAULT_NODE_ID;
+  }
+
+  private collectFilteredTabBindings(): BrowserTabBinding[] {
+    const states: NodeTaggedBrowserControlStateEvent[] =
+      typeof this.controller?.listReportedStates === 'function'
+        ? (this.controller.listReportedStates() as NodeTaggedBrowserControlStateEvent[])
+        : ((this.controller?.listBoundStates() ?? []) as NodeTaggedBrowserControlStateEvent[]);
+    return states.filter((ev) => this.belongsToNode(ev)).map(toProtoBinding);
+  }
 
   private openStream(): void {
     if (!this.running) return;
@@ -157,7 +259,8 @@ export class BrowserBridgeService {
       if (this.running) this.scheduleReconnect();
     });
 
-    // 首帧发送 BrowserClientHello。
+    // 首帧发送 BrowserClientHello（附带严格按 nodeId 过滤的 initialTabs，支撑热切流无损交接）。
+    const initialTabs = this.collectFilteredTabBindings();
     this.reconnectAttempt = 0;
     this.enqueueFrame({
       hello: {
@@ -173,6 +276,7 @@ export class BrowserBridgeService {
         ],
         maxSurfaces: 16,
         connectionGeneration: String(gen),
+        initialTabs,
       },
     });
     // 重连后同步当前已绑定的受控标签页。
@@ -194,6 +298,7 @@ export class BrowserBridgeService {
     if (frame.commandRequest) {
       const req = frame.commandRequest;
       const requestId = req.requestId || '';
+      this.inFlightCommandCount += 1;
       void controller
         .executeCommand({
           requestId,
@@ -219,6 +324,16 @@ export class BrowserBridgeService {
               imagePng: res.imagePng ? Buffer.from(res.imagePng) : Buffer.alloc(0),
             },
           });
+        })
+        .finally(() => {
+          this.inFlightCommandCount = Math.max(0, this.inFlightCommandCount - 1);
+          if (this.inFlightCommandCount === 0 && this.idleWaiters.size > 0) {
+            const pending = Array.from(this.idleWaiters);
+            this.idleWaiters.clear();
+            for (const wake of pending) {
+              wake();
+            }
+          }
         });
       return;
     }
@@ -243,11 +358,7 @@ export class BrowserBridgeService {
 
   private sendHeartbeat(): void {
     if (!this.stream || !this.running) return;
-    const states =
-      typeof this.controller?.listReportedStates === 'function'
-        ? this.controller.listReportedStates()
-        : (this.controller?.listBoundStates() ?? []);
-    const tabs = states.map(toProtoBinding);
+    const tabs = this.collectFilteredTabBindings();
     this.enqueueFrame({
       heartbeat: {
         activeSessionId: this.activeSessionId,

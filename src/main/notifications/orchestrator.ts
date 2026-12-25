@@ -12,6 +12,7 @@
 import { nativeTheme, shell } from 'electron';
 import { getMainLocale, tMain } from '../i18n';
 import type { NoticeFrame__Output } from '../../shared/gen/verdor/core/v1/NoticeFrame';
+import type { WithNodeId } from '../../shared/types/connection';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   sanitizeNotchThemeColors,
@@ -55,6 +56,10 @@ export interface NotificationOrchestratorOptions {
   readonly isMainWindowForeground: () => boolean;
   readonly focusMainWindow: () => void;
   readonly getActiveNodeId: () => string | null;
+  /** 可选查询指定设备别名（多设备场景下为通知与灵动岛展示设备标识）。 */
+  readonly getDeviceAlias?: (nodeId: string) => string | undefined;
+  /** 可选查询当前并行在线的设备总数（用于多设备标签与断连清理判断）。 */
+  readonly getConnectedDeviceCount?: () => number;
   readonly systemChannel: SystemNotificationChannel;
   readonly notchChannel?: NotchIslandChannel | null;
   readonly submitQuickApproval: (input: {
@@ -73,11 +78,17 @@ interface TrackedPendingApproval {
   readonly approvalId: string;
   readonly sessionId: string;
   readonly nodeId?: string;
+  readonly deviceAlias?: string;
   readonly notificationKey: string;
   readonly title: string;
   readonly subtitle: string;
   readonly canQuickApprove: boolean;
   readonly createdUnixMs: number;
+}
+
+function makeNodeScopedKey(nodeId: string | undefined, id: string): string {
+  const scope = (nodeId ?? '').trim() || 'default';
+  return `${scope}::${id}`;
 }
 
 const EMPTY_FOCUS_CONTEXT: NotificationFocusContext = {
@@ -175,9 +186,13 @@ export class NotificationOrchestrator {
     }
   }
 
-  /** 响应与守护服务连接状态变化：断连时立即清零后台实况避免展示过期幽灵任务。 */
+  /** 响应与守护服务连接状态变化：仅当全部设备均已断开时清零全量后台实况，避免误伤并行在线的其他设备。 */
   public handleConnectionStatusChanged(status: string): void {
     if (status === 'disconnected' || status === 'error') {
+      const connectedCount = this.options.getConnectedDeviceCount?.() ?? 0;
+      if (connectedCount > 0) {
+        return;
+      }
       this.pendingApprovals.clear();
       this.backgroundTaskStartedAt.clear();
       this.focusContext = { ...this.focusContext, runningItems: [], pendingApprovalCount: 0 };
@@ -185,6 +200,46 @@ export class NotificationOrchestrator {
       this.syncBadgeCount();
       void this.pushLiveActivitiesToNotch();
     }
+  }
+
+  /** 单设备断连时仅清除归属该 `nodeId` 的待审批项、后台任务计时与实况条目，保留其他在线设备状态。 */
+  public handleNodeDisconnected(nodeId: string): void {
+    const target = (nodeId ?? '').trim();
+    if (!target) return;
+
+    let removedApprovals = 0;
+    for (const [key, ap] of this.pendingApprovals.entries()) {
+      if (ap.nodeId === target) {
+        this.pendingApprovals.delete(key);
+        this.floodGuard.clearKey(ap.notificationKey);
+        this.options.systemChannel.dismiss(ap.notificationKey);
+        void this.options.notchChannel?.dismissToast(ap.notificationKey);
+        removedApprovals += 1;
+      }
+    }
+
+    const bgPrefix = `${target}::`;
+    for (const key of Array.from(this.backgroundTaskStartedAt.keys())) {
+      if (key.startsWith(bgPrefix)) {
+        this.backgroundTaskStartedAt.delete(key);
+      }
+    }
+
+    const remainingRunningItems = this.focusContext.runningItems.filter(
+      (item) => item.nodeId !== target,
+    );
+    const nextPendingApprovalCount = Math.max(
+      0,
+      this.focusContext.pendingApprovalCount - removedApprovals,
+    );
+    this.focusContext = {
+      ...this.focusContext,
+      runningItems: remainingRunningItems,
+      pendingApprovalCount: nextPendingApprovalCount,
+    };
+
+    this.syncBadgeCount();
+    void this.pushLiveActivitiesToNotch();
   }
 
   /** 接收渲染层上报的焦点会话、活跃运行任务摘要与当前主题动态色板。 */
@@ -243,71 +298,108 @@ export class NotificationOrchestrator {
     return status;
   }
 
-  /** 消费来自 `VerdorDaemon` `NoticeService.WatchNotices` 的原始通知帧。 */
-  public async handleNoticeFrame(frame: NoticeFrame__Output): Promise<void> {
+  /** 消费来自 `VerdorDaemon` `NoticeService.WatchNotices` 的原始通知帧（支持多设备 `nodeId` 隔离）。 */
+  public async handleNoticeFrame(
+    frame: NoticeFrame__Output | WithNodeId<NoticeFrame__Output>,
+  ): Promise<void> {
     if (this.disposed) return;
 
-    // 1. 记录后台任务启动时刻，用于过滤 `< 5s` 瞬时命令正常退出
+    const frameNodeId = ((frame as WithNodeId<NoticeFrame__Output>).nodeId ?? '').trim() || undefined;
+    const activeNodeId = this.options.getActiveNodeId()?.trim() || undefined;
+    const nodeId = frameNodeId ?? activeNodeId;
+
+    // 1. 记录后台任务启动时刻（按 nodeId::taskId 隔离，用于过滤 `< 5s` 瞬时命令正常退出）
     if (frame.payload === 'backgroundTask' && frame.backgroundTask) {
       const st = String(frame.backgroundTask.status ?? '');
       if (st === 'TASK_STATUS_RUNNING' || st === '1') {
-        this.backgroundTaskStartedAt.set(frame.backgroundTask.taskId, this.nowFn());
+        this.backgroundTaskStartedAt.set(
+          makeNodeScopedKey(nodeId, frame.backgroundTask.taskId),
+          this.nowFn(),
+        );
         return;
       }
     }
 
-    // 2. 多端自动撤回：任意客户端完成审批裁决后，立刻撤回本机通知中心与灵动岛卡片
+    // 2. 多端自动撤回：任意客户端完成审批裁决后，立刻按 nodeId 精确撤回通知中心与灵动岛卡片
     if (frame.payload === 'approvalResolved' && frame.approvalResolved?.approvalId) {
       const approvalId = frame.approvalResolved.approvalId;
-      const key = `approval:${approvalId}`;
-      this.pendingApprovals.delete(approvalId);
-      this.floodGuard.clearKey(key);
-      this.options.systemChannel.dismiss(key);
-      await this.options.notchChannel?.dismissToast(key);
+      const scopedKey = makeNodeScopedKey(nodeId, approvalId);
+      const tracked = this.pendingApprovals.get(scopedKey);
+      const dismissKey =
+        tracked?.notificationKey ??
+        (frameNodeId ? `approval:${frameNodeId}:${approvalId}` : `approval:${approvalId}`);
+      this.pendingApprovals.delete(scopedKey);
+      this.floodGuard.clearKey(dismissKey);
+      this.options.systemChannel.dismiss(dismissKey);
+      await this.options.notchChannel?.dismissToast(dismissKey);
       this.syncBadgeCount();
       await this.pushLiveActivitiesToNotch();
       return;
     }
 
-    // 3. 会话删除或归档时清理该会话滞留通知
+    // 3. 会话删除或归档时清理该节点该会话滞留通知
     if (
       frame.payload === 'sessionChanged' &&
       frame.sessionChanged &&
       (frame.sessionChanged.action === 'deleted' || frame.sessionChanged.action === 'archived')
     ) {
-      this.dismissSessionNotifications(frame.sessionChanged.sessionId);
+      this.dismissSessionNotifications(frame.sessionChanged.sessionId, nodeId);
       return;
     }
 
     const prefs = this.getNotificationPrefs();
-    const nodeId = this.options.getActiveNodeId() ?? undefined;
     const activeLocale = getMainLocale();
     const translatePolicy = (
       key: string,
       params?: Record<string, string | number>,
     ) => tMain(`notifications:policy.${key}`, params);
-    const payload = buildNotificationFromNotice(frame, {
+    const rawPayload = buildNotificationFromNotice(frame, {
       nodeId,
       prefs,
       isLocked: this.isLocked,
       locale: activeLocale,
       translate: translatePolicy,
       getBackgroundTaskStartedMs: (taskId) => {
-        const started = this.backgroundTaskStartedAt.get(taskId);
-        this.backgroundTaskStartedAt.delete(taskId);
+        const scopedTaskKey = makeNodeScopedKey(nodeId, taskId);
+        const started = this.backgroundTaskStartedAt.get(scopedTaskKey);
+        this.backgroundTaskStartedAt.delete(scopedTaskKey);
         return started;
       },
       nowMs: this.nowFn(),
     });
 
-    if (!payload) return;
+    if (!rawPayload) return;
+
+    const deviceAlias = nodeId
+      ? this.options.getDeviceAlias?.(nodeId)?.trim() || undefined
+      : undefined;
+    const connectedCount = this.options.getConnectedDeviceCount?.() ?? 1;
+    const isMultiOrRemote =
+      connectedCount > 1 || Boolean(nodeId && activeNodeId && nodeId !== activeNodeId);
+
+    const notificationKey =
+      rawPayload.approvalId && frameNodeId
+        ? `approval:${frameNodeId}:${rawPayload.approvalId}`
+        : rawPayload.notificationKey;
+    const title =
+      !rawPayload.maskedForLockScreen && deviceAlias && isMultiOrRemote
+        ? `[${deviceAlias}] ${rawPayload.title}`
+        : rawPayload.title;
+
+    const payload: NormalizedNotificationPayload = {
+      ...rawPayload,
+      notificationKey,
+      title,
+      nodeId: rawPayload.nodeId ?? nodeId,
+    };
 
     // 记录待审批集合以驱动角标与灵动岛置顶实况（即便前台抑制弹窗，角标/实况仍保持精准）
     if (payload.approvalId) {
-      this.pendingApprovals.set(payload.approvalId, {
+      this.pendingApprovals.set(makeNodeScopedKey(payload.nodeId, payload.approvalId), {
         approvalId: payload.approvalId,
         sessionId: payload.sessionId ?? '',
         nodeId: payload.nodeId,
+        deviceAlias,
         notificationKey: payload.notificationKey,
         title: payload.title,
         subtitle: payload.body,
@@ -321,7 +413,13 @@ export class NotificationOrchestrator {
     if (this.isMutedNow()) return;
 
     const isForeground = this.options.isMainWindowForeground();
-    if (shouldSuppressByFocus(payload, isForeground, this.focusContext, prefs)) {
+    const effectiveFocus =
+      payload.nodeId &&
+      this.focusContext.activeNodeId &&
+      payload.nodeId !== this.focusContext.activeNodeId
+        ? { ...this.focusContext, activeSessionId: null }
+        : this.focusContext;
+    if (shouldSuppressByFocus(payload, isForeground, effectiveFocus, prefs)) {
       return;
     }
 
@@ -469,18 +567,26 @@ export class NotificationOrchestrator {
         this.focusAndNavigate(event);
         return;
       }
-      const tracked = this.pendingApprovals.get(approvalId);
+      const matched = this.findPendingApproval(approvalId, event.nodeId, event.notificationKey);
       // 并发已由其他设备处理或不在快捷白名单内时：静默撤回或回跳主窗，绝不盲点误提交
-      if (!tracked) {
-        this.options.systemChannel.dismiss(`approval:${approvalId}`);
-        await this.options.notchChannel?.dismissToast(`approval:${approvalId}`);
+      if (!matched) {
+        const dismissKey =
+          event.notificationKey ||
+          (event.nodeId ? `approval:${event.nodeId}:${approvalId}` : `approval:${approvalId}`);
+        this.options.systemChannel.dismiss(dismissKey);
+        await this.options.notchChannel?.dismissToast(dismissKey);
         return;
       }
+      const { key: scopedKey, entry: tracked } = matched;
       if (!tracked.canQuickApprove && event.actionId === 'approve_once') {
-        this.focusAndNavigate(event);
+        this.focusAndNavigate({
+          ...event,
+          nodeId: event.nodeId ?? tracked.nodeId,
+          sessionId: event.sessionId ?? tracked.sessionId,
+        });
         return;
       }
-      this.pendingApprovals.delete(approvalId);
+      this.pendingApprovals.delete(scopedKey);
       this.options.systemChannel.dismiss(tracked.notificationKey);
       await this.options.notchChannel?.dismissToast(tracked.notificationKey);
       this.syncBadgeCount();
@@ -621,18 +727,30 @@ export class NotificationOrchestrator {
 
     const merged: NotificationLiveActivityItem[] = [];
     for (const ap of this.pendingApprovals.values()) {
+      const resolvedAlias =
+        ap.deviceAlias ??
+        (ap.nodeId ? this.options.getDeviceAlias?.(ap.nodeId)?.trim() || undefined : undefined);
       merged.push({
-        id: `ap:${ap.approvalId}`,
+        id: ap.nodeId ? `ap:${ap.nodeId}:${ap.approvalId}` : `ap:${ap.approvalId}`,
         kind: 'approval_pending',
         title: ap.title,
         subtitle: ap.subtitle,
+        ...(ap.nodeId ? { nodeId: ap.nodeId } : {}),
+        ...(resolvedAlias ? { deviceAlias: resolvedAlias } : {}),
         sessionId: ap.sessionId,
         approvalId: ap.approvalId,
         startedUnixMs: ap.createdUnixMs,
       });
     }
     for (const item of this.focusContext.runningItems) {
-      merged.push(item);
+      const resolvedAlias =
+        item.deviceAlias ??
+        (item.nodeId ? this.options.getDeviceAlias?.(item.nodeId)?.trim() || undefined : undefined);
+      merged.push({
+        ...item,
+        ...(item.nodeId ? { nodeId: item.nodeId } : {}),
+        ...(resolvedAlias ? { deviceAlias: resolvedAlias } : {}),
+      });
     }
 
     await this.options.notchChannel.syncLiveActivities({
@@ -645,21 +763,55 @@ export class NotificationOrchestrator {
     });
   }
 
-  private dismissSessionNotifications(sessionId: string): void {
-    if (!sessionId) return;
-    this.options.systemChannel.dismissBySession(sessionId);
-    for (const [apId, ap] of this.pendingApprovals.entries()) {
-      if (ap.sessionId === sessionId) {
-        void this.options.notchChannel?.dismissToast(ap.notificationKey);
-        this.pendingApprovals.delete(apId);
+  private findPendingApproval(
+    approvalId: string,
+    nodeId?: string,
+    notificationKey?: string,
+  ): { readonly key: string; readonly entry: TrackedPendingApproval } | null {
+    const cleanId = approvalId.trim();
+    const cleanNodeId = nodeId?.trim();
+    if (cleanNodeId && cleanId) {
+      const directKey = makeNodeScopedKey(cleanNodeId, cleanId);
+      const direct = this.pendingApprovals.get(directKey);
+      if (direct) {
+        return { key: directKey, entry: direct };
       }
     }
-    void this.options.notchChannel?.dismissToast(
-      `turnCompleted:${this.options.getActiveNodeId() ?? 'local'}:${sessionId}`,
-    );
-    void this.options.notchChannel?.dismissToast(
-      `turnFailed:${this.options.getActiveNodeId() ?? 'local'}:${sessionId}`,
-    );
+    if (notificationKey) {
+      for (const [key, entry] of this.pendingApprovals.entries()) {
+        if (entry.notificationKey === notificationKey && (!cleanId || entry.approvalId === cleanId)) {
+          return { key, entry };
+        }
+      }
+    }
+    if (cleanId) {
+      const activeKey = makeNodeScopedKey(this.options.getActiveNodeId() ?? undefined, cleanId);
+      const activeEntry = this.pendingApprovals.get(activeKey);
+      if (activeEntry) {
+        return { key: activeKey, entry: activeEntry };
+      }
+      for (const [key, entry] of this.pendingApprovals.entries()) {
+        if (entry.approvalId === cleanId) {
+          return { key, entry };
+        }
+      }
+    }
+    return null;
+  }
+
+  private dismissSessionNotifications(sessionId: string, nodeId?: string): void {
+    if (!sessionId) return;
+    const targetNode = nodeId?.trim();
+    this.options.systemChannel.dismissBySession(sessionId);
+    for (const [apKey, ap] of this.pendingApprovals.entries()) {
+      if (ap.sessionId === sessionId && (!targetNode || !ap.nodeId || ap.nodeId === targetNode)) {
+        void this.options.notchChannel?.dismissToast(ap.notificationKey);
+        this.pendingApprovals.delete(apKey);
+      }
+    }
+    const toastNode = targetNode ?? this.options.getActiveNodeId() ?? 'local';
+    void this.options.notchChannel?.dismissToast(`turnCompleted:${toastNode}:${sessionId}`);
+    void this.options.notchChannel?.dismissToast(`turnFailed:${toastNode}:${sessionId}`);
     this.syncBadgeCount();
     void this.pushLiveActivitiesToNotch();
   }
@@ -677,8 +829,16 @@ export class NotificationOrchestrator {
   private focusAndNavigate(event: NotificationInteractionEvent): void {
     this.options.focusMainWindow();
     if (event.sessionId || event.approvalId || event.route) {
+      let resolvedNodeId = event.nodeId;
+      if (!resolvedNodeId && (event.approvalId || event.notificationKey)) {
+        resolvedNodeId = this.findPendingApproval(
+          event.approvalId ?? '',
+          undefined,
+          event.notificationKey,
+        )?.entry.nodeId;
+      }
       this.options.onNavigate({
-        nodeId: event.nodeId,
+        nodeId: resolvedNodeId,
         sessionId: event.sessionId,
         approvalId: event.approvalId,
         route: event.route,

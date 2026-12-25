@@ -11,20 +11,25 @@ import {
   LINK_CARD_LIMITS,
   normalizeExternalPluginCandidate,
   normalizeExternalPluginInspection,
+  normalizeListPluginBoardStatusInput,
   normalizeMarketInspection,
   normalizeMarketListingDetail,
   normalizeMarketListingSummary,
   normalizeMarketSourceInfo,
   normalizeMarketUpdateEntry,
   normalizePluginActionApproval,
+  normalizePluginBoardStatusItem,
   normalizePluginInfo,
   normalizePluginMentionCandidate,
   normalizePluginSecretKeyStatus,
   normalizePluginSlashCommandDescriptor,
-  normalizePluginTone,
+  normalizePluginUiNavigateTarget,
   normalizePluginViewDocument,
   normalizePluginViewPatch,
   normalizePreviewLinkResponse,
+  normalizeQueryPluginDataResponse,
+  normalizeTrackPluginBoardStatusResponse,
+  normalizeUntrackPluginBoardStatusResponse,
   type CheckMarketUpdatesInput,
   type CheckMarketUpdatesResult,
   type CompletePluginMentionInput,
@@ -51,6 +56,7 @@ import {
   type ListMarketSourcesResult,
   type ListPendingPluginApprovalsInput,
   type ListPendingPluginApprovalsResult,
+  type ListPluginBoardStatusInput,
   type ListPluginSlashCommandsInput,
   type ListPluginSlashCommandsResult,
   type ListPluginsInput,
@@ -63,6 +69,8 @@ import {
   type PreviewLinkInput,
   type PreviewLinkResponse__Output,
   type PreviewLinkResult,
+  type QueryPluginDataInput,
+  type QueryPluginDataResult,
   type ReadPluginAssetInput,
   type ReadPluginAssetResult,
   type ReadPluginBundleFileInput,
@@ -82,13 +90,19 @@ import {
   type SetPluginTrustInput,
   type SuggestPluginCommitMessageInput,
   type SuggestPluginCommitMessageResult,
+  type TrackPluginBoardStatusInput,
+  type TrackPluginBoardStatusResult,
   type UninstallPluginInput,
   type UninstallPluginResult,
+  type UntrackPluginBoardStatusInput,
+  type UntrackPluginBoardStatusResult,
   type UpdateImportedPluginInput,
   type UpdateImportedPluginResult,
   type UpsertMarketSourceInput,
 } from '@shared/types/index';
+import { getActiveRendererLocale } from '@/i18n';
 import {
+  getEndpointHostCacheKey,
   invokeConnectUnary,
   resolveEndpointFetcher,
   type ConnectEndpointConfig,
@@ -136,7 +150,7 @@ export async function previewLinkViaConnect(
     };
   }
 
-  const hostKey = endpoint.baseUrl;
+  const hostKey = getEndpointHostCacheKey(endpoint);
   if (!hostKey) {
     return {
       ok: false,
@@ -340,6 +354,49 @@ export async function getPluginViewViaConnect(
 }
 
 /**
+ * 通过 Connect-Web 按需拉取插件大载荷数据切片并执行 `knownEtag` 304 零重传协商（`design/0078`）。
+ *
+ * @remarks
+ * 当远端旧版守护进程返回 HTTP 404/501 或 `unimplemented` 时，优雅降级返回 `errorReason: 'UNSUPPORTED'`。
+ *
+ * @internal
+ */
+export async function queryPluginDataViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: QueryPluginDataInput,
+): Promise<QueryPluginDataResult> {
+  try {
+    const raw = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+      endpoint,
+      'verdor.core.v1.PluginService',
+      'QueryPluginData',
+      {
+        pluginId: req.pluginId.trim(),
+        workspaceRoot: req.workspaceRoot?.trim() ?? '',
+        sessionId: req.sessionId?.trim() ?? '',
+        dataKey: req.dataKey.trim(),
+        paramsJson: req.paramsJson ?? '{}',
+        knownEtag: req.knownEtag ?? '',
+        locale: req.locale?.trim() || getActiveRendererLocale(),
+      },
+    );
+    return normalizeQueryPluginDataResponse(raw);
+  } catch (err) {
+    if (isUnimplementedConnectError(err)) {
+      return {
+        notModified: false,
+        etag: '',
+        payloadJson: '',
+        staleAfterMs: 0,
+        errorReason: 'UNSUPPORTED',
+        unimplemented: true,
+      };
+    }
+    throw err;
+  }
+}
+
+/**
  * 通过 Connect-Web 触发插件 SDUI 视图交互动作。
  *
  * @internal
@@ -356,6 +413,7 @@ export async function invokePluginActionViaConnect(
     {
       ok?: boolean;
       resultJson?: string;
+      result_json?: string;
       errorMessage?: string;
       error_message?: string;
       errorReason?: string;
@@ -364,10 +422,17 @@ export async function invokePluginActionViaConnect(
       error_metadata?: Record<string, string>;
       patches?: unknown[];
       updatedDocument?: unknown;
+      updated_document?: unknown;
       composeQuote?: string;
+      compose_quote?: string;
       openSheet?: boolean;
+      open_sheet?: boolean;
       closeSheet?: boolean;
+      close_sheet?: boolean;
       focusItemId?: string;
+      focus_item_id?: string;
+      navigateTarget?: unknown;
+      navigate_target?: unknown;
     }
   >(endpoint, 'verdor.core.v1.PluginService', 'InvokePluginAction', {
     pluginId: req.pluginId,
@@ -386,53 +451,129 @@ export async function invokePluginActionViaConnect(
     rawMeta && typeof rawMeta === 'object' && Object.keys(rawMeta).length > 0
       ? { ...rawMeta }
       : undefined;
+  const navigateTarget = normalizePluginUiNavigateTarget(
+    raw.navigateTarget ?? raw.navigate_target,
+  );
   return {
     ok: Boolean(raw.ok),
-    resultJson: raw.resultJson ?? '',
+    resultJson: raw.resultJson ?? raw.result_json ?? '',
     errorMessage: raw.errorMessage ?? raw.error_message ?? '',
     ...(errorReason ? { errorReason } : {}),
     ...(errorMetadata ? { errorMetadata } : {}),
     patches: (raw.patches ?? []).map((p) => normalizePluginViewPatch(p)),
-    updatedDocument: normalizePluginViewDocument(raw.updatedDocument),
-    composeQuote: raw.composeQuote ?? '',
-    openSheet: Boolean(raw.openSheet),
-    closeSheet: Boolean(raw.closeSheet),
-    focusItemId: raw.focusItemId ?? '',
+    updatedDocument: normalizePluginViewDocument(raw.updatedDocument ?? raw.updated_document),
+    composeQuote: raw.composeQuote ?? raw.compose_quote ?? '',
+    openSheet: Boolean(raw.openSheet ?? raw.open_sheet),
+    closeSheet: Boolean(raw.closeSheet ?? raw.close_sheet),
+    focusItemId: raw.focusItemId ?? raw.focus_item_id ?? '',
+    ...(navigateTarget ? { navigateTarget } : {}),
   };
 }
 
 /**
- * 通过 Connect-Web 聚合指定工作区内 `board.status@v1` 插件看板状态条目；
+ * 通过 Connect-Web 聚合指定工作区或会话内 `board.status@v1` 插件看板状态条目；
  * 未连接或服务端异常时静默返回空数组以保障看板主流程可用。
  *
  * @internal
  * @param endpoint - 当前 Connect 端点上下文
- * @param workspaceRoot - 可选工作区根目录过滤条件
+ * @param reqOrWorkspaceRoot - 可选工作区根目录字符串或含 `sessionId` 的对象过滤条件
  * @returns 规范化后的 {@link PluginBoardStatusItemDto} 数组
  */
 export async function listPluginBoardStatusViaConnect(
   endpoint: ConnectEndpointConfig,
-  workspaceRoot = '',
+  reqOrWorkspaceRoot: ListPluginBoardStatusInput = '',
 ): Promise<PluginBoardStatusItemDto[]> {
   if (!endpoint.baseUrl) return [];
+  const parsed = normalizeListPluginBoardStatusInput(reqOrWorkspaceRoot);
   try {
     const raw = await invokeConnectUnary<
-      { workspaceRoot: string },
-      { items?: Array<Record<string, unknown>> }
+      { workspaceRoot: string; sessionId: string },
+      { items?: unknown[] }
     >(endpoint, 'verdor.core.v1.PluginService', 'ListPluginBoardStatus', {
-      workspaceRoot: workspaceRoot.trim(),
+      workspaceRoot: parsed.workspaceRoot,
+      sessionId: parsed.sessionId,
     });
-    return (raw.items ?? []).map((item) => ({
-      pluginId: typeof item.pluginId === 'string' ? item.pluginId : '',
-      id: typeof item.id === 'string' ? item.id : '',
-      label: typeof item.label === 'string' ? item.label : '',
-      value: typeof item.value === 'string' ? item.value : '',
-      tone: normalizePluginTone(item.tone),
-      detail: typeof item.detail === 'string' ? item.detail : '',
-      actionId: typeof item.actionId === 'string' ? item.actionId : '',
-    }));
+    return Array.isArray(raw.items) ? raw.items.map(normalizePluginBoardStatusItem) : [];
   } catch {
     return [];
+  }
+}
+
+/**
+ * 通过 Connect-Web 将插件实体登记或置顶至会话实况看板「状态」分组（`design/0078`）。
+ *
+ * @internal
+ */
+export async function trackPluginBoardStatusViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: TrackPluginBoardStatusInput,
+): Promise<TrackPluginBoardStatusResult> {
+  try {
+    const raw = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+      endpoint,
+      'verdor.core.v1.PluginService',
+      'TrackPluginBoardStatus',
+      {
+        pluginId: req.pluginId.trim(),
+        workspaceRoot: req.workspaceRoot?.trim() ?? '',
+        sessionId: req.sessionId?.trim() ?? '',
+        targetKey: req.targetKey?.trim() ?? '',
+        canonicalUrl: req.canonicalUrl?.trim() ?? '',
+        ruleId: req.ruleId?.trim() ?? '',
+        params: req.params ? { ...req.params } : {},
+        displayHint: req.displayHint?.trim() ?? '',
+        source: req.source?.trim() || 'manual',
+        locale: req.locale?.trim() || getActiveRendererLocale(),
+      },
+    );
+    return normalizeTrackPluginBoardStatusResponse(raw);
+  } catch (err) {
+    if (isUnimplementedConnectError(err)) {
+      return {
+        ok: false,
+        item: null,
+        items: [],
+        errorReason: 'UNSUPPORTED',
+        unimplemented: true,
+      };
+    }
+    throw err;
+  }
+}
+
+/**
+ * 通过 Connect-Web 从会话实况看板「状态」分组取消登记指定条目（`design/0078`）。
+ *
+ * @internal
+ */
+export async function untrackPluginBoardStatusViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UntrackPluginBoardStatusInput,
+): Promise<UntrackPluginBoardStatusResult> {
+  try {
+    const raw = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+      endpoint,
+      'verdor.core.v1.PluginService',
+      'UntrackPluginBoardStatus',
+      {
+        pluginId: req.pluginId.trim(),
+        workspaceRoot: req.workspaceRoot?.trim() ?? '',
+        sessionId: req.sessionId?.trim() ?? '',
+        itemId: req.itemId.trim(),
+        locale: req.locale?.trim() || getActiveRendererLocale(),
+      },
+    );
+    return normalizeUntrackPluginBoardStatusResponse(raw);
+  } catch (err) {
+    if (isUnimplementedConnectError(err)) {
+      return {
+        ok: false,
+        items: [],
+        errorReason: 'UNSUPPORTED',
+        unimplemented: true,
+      };
+    }
+    throw err;
   }
 }
 

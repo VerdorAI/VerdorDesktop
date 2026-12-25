@@ -10,10 +10,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   DesktopPreferences,
+  DeviceUserMetadata,
   PersistedRightPaneState,
   RemoteTransportKind,
   RightSideModuleId,
 } from '../../shared/types';
+import {
+  DEFAULT_ROUTING_POLICY,
+  isDeviceColorId,
+  isDeviceRoutePolicy,
+  sanitizeRoutingPolicy,
+} from '../../shared/types/connection';
 import {
   DEFAULT_COLOR_PALETTE,
   isAmbientBackgroundMode,
@@ -483,8 +490,143 @@ export function sanitizePreferences(
       sanitized.customDaemonBinPath = trimmedBin;
     }
   }
+  if (input.routing !== undefined || defaults.routing !== undefined) {
+    sanitized.routing = sanitizeRoutingPolicy(
+      input.routing,
+      defaults.routing ?? DEFAULT_ROUTING_POLICY,
+    );
+  }
+  if (typeof input.viewScope === 'string') {
+    const trimmedScope = input.viewScope.trim();
+    if (
+      trimmedScope === 'all' ||
+      (trimmedScope.length > 0 && trimmedScope.length <= 128 && !/[\r\n\0]/.test(trimmedScope))
+    ) {
+      sanitized.viewScope = trimmedScope;
+    }
+  }
+  if (typeof input.lastNewSessionDeviceId === 'string') {
+    const trimmedDeviceId = input.lastNewSessionDeviceId.trim();
+    if (
+      trimmedDeviceId.length > 0 &&
+      trimmedDeviceId.length <= 128 &&
+      !/[\r\n\0]/.test(trimmedDeviceId)
+    ) {
+      sanitized.lastNewSessionDeviceId = trimmedDeviceId;
+    }
+  }
 
   return sanitized;
+}
+
+/**
+ * `[Main]` 严格按非密白名单清洗单台设备的个性化元数据（`devices.json` 单条目）。
+ *
+ * @remarks
+ * 绝不透传任何令牌、私钥、API Key 等敏感字段；`allowBrowserCookieSync` 默认强制收口为 `false`。
+ *
+ * @internal
+ */
+export function sanitizeDeviceUserMetadata(
+  input: Partial<DeviceUserMetadata> | null | undefined,
+  fallback?: DeviceUserMetadata,
+): DeviceUserMetadata {
+  const src = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  const out: {
+    alias?: string;
+    colorToken?: DeviceUserMetadata['colorToken'];
+    autoConnect?: boolean;
+    routePolicy?: DeviceUserMetadata['routePolicy'];
+    allowBrowserCookieSync?: boolean;
+    lastKnownHostname?: string;
+    lastSeenUnixMs?: number;
+  } = {};
+
+  if (typeof src.alias === 'string') {
+    out.alias = src.alias.replace(/[\r\n\0]/g, '').trim().slice(0, 64);
+  } else if (typeof fallback?.alias === 'string') {
+    out.alias = fallback.alias.replace(/[\r\n\0]/g, '').trim().slice(0, 64);
+  }
+
+  if (isDeviceColorId(src.colorToken)) {
+    out.colorToken = src.colorToken;
+  } else if (isDeviceColorId(fallback?.colorToken)) {
+    out.colorToken = fallback.colorToken;
+  }
+
+  if (typeof src.autoConnect === 'boolean') {
+    out.autoConnect = src.autoConnect;
+  } else if (typeof fallback?.autoConnect === 'boolean') {
+    out.autoConnect = fallback.autoConnect;
+  }
+
+  if (isDeviceRoutePolicy(src.routePolicy)) {
+    out.routePolicy = src.routePolicy;
+  } else if (isDeviceRoutePolicy(fallback?.routePolicy)) {
+    out.routePolicy = fallback.routePolicy;
+  }
+
+  if (typeof src.allowBrowserCookieSync === 'boolean') {
+    out.allowBrowserCookieSync = src.allowBrowserCookieSync;
+  } else if (typeof fallback?.allowBrowserCookieSync === 'boolean') {
+    out.allowBrowserCookieSync = fallback.allowBrowserCookieSync;
+  } else {
+    out.allowBrowserCookieSync = false;
+  }
+
+  if (typeof src.lastKnownHostname === 'string') {
+    const cleanedHost = src.lastKnownHostname.replace(/[\r\n\0]/g, '').trim().slice(0, 256);
+    if (cleanedHost) {
+      out.lastKnownHostname = cleanedHost;
+    }
+  } else if (typeof fallback?.lastKnownHostname === 'string') {
+    const cleanedHost = fallback.lastKnownHostname.replace(/[\r\n\0]/g, '').trim().slice(0, 256);
+    if (cleanedHost) {
+      out.lastKnownHostname = cleanedHost;
+    }
+  }
+
+  if (
+    typeof src.lastSeenUnixMs === 'number' &&
+    Number.isFinite(src.lastSeenUnixMs) &&
+    src.lastSeenUnixMs >= 0
+  ) {
+    out.lastSeenUnixMs = Math.floor(src.lastSeenUnixMs);
+  } else if (
+    typeof fallback?.lastSeenUnixMs === 'number' &&
+    Number.isFinite(fallback.lastSeenUnixMs) &&
+    fallback.lastSeenUnixMs >= 0
+  ) {
+    out.lastSeenUnixMs = Math.floor(fallback.lastSeenUnixMs);
+  }
+
+  return out;
+}
+
+/**
+ * `[Main]` 严格按非密白名单清洗整份 `devices.json` 设备元数据映射表（上限 500 条）。
+ *
+ * @internal
+ */
+export function sanitizeDevicesMetaMap(raw: unknown): Record<string, DeviceUserMetadata> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const result: Record<string, DeviceUserMetadata> = {};
+  let count = 0;
+  for (const [rawKey, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 500) break;
+    const key = rawKey.trim();
+    if (!key || key.length > 128 || /[\r\n\0]/.test(key)) {
+      continue;
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      continue;
+    }
+    result[key] = sanitizeDeviceUserMetadata(value as Partial<DeviceUserMetadata>);
+    count += 1;
+  }
+  return result;
 }
 
 // ==============================

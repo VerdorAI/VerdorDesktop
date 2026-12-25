@@ -9,6 +9,16 @@
 
 import type { ApprovalPendingNotice__Output } from '../gen/verdor/core/v1/ApprovalPendingNotice';
 import type { CheckDaemonUpdateResponse__Output } from '../gen/verdor/core/v1/CheckDaemonUpdateResponse';
+import type { CreateDirectPairLinkRequest } from '../gen/verdor/core/v1/CreateDirectPairLinkRequest';
+import type { CreateDirectPairLinkResponse__Output } from '../gen/verdor/core/v1/CreateDirectPairLinkResponse';
+import type { DirectCredentialSummary__Output } from '../gen/verdor/core/v1/DirectCredentialSummary';
+import type { DirectEndpointInfo__Output } from '../gen/verdor/core/v1/DirectEndpointInfo';
+import type { DirectEndpointsChangedNotice__Output } from '../gen/verdor/core/v1/DirectEndpointsChangedNotice';
+import type { IssueDirectCredentialRequest } from '../gen/verdor/core/v1/IssueDirectCredentialRequest';
+import type { IssueDirectCredentialResponse__Output } from '../gen/verdor/core/v1/IssueDirectCredentialResponse';
+import type { ListDirectCredentialsResponse__Output } from '../gen/verdor/core/v1/ListDirectCredentialsResponse';
+import type { RevokeDirectCredentialRequest } from '../gen/verdor/core/v1/RevokeDirectCredentialRequest';
+import type { RevokeDirectCredentialResponse__Output } from '../gen/verdor/core/v1/RevokeDirectCredentialResponse';
 import type { CheckHarnessCatalogUpdatesRequest } from '../gen/verdor/core/v1/CheckHarnessCatalogUpdatesRequest';
 import type { CheckHarnessCatalogUpdatesResponse__Output } from '../gen/verdor/core/v1/CheckHarnessCatalogUpdatesResponse';
 import type { DaemonInstallKind__Output } from '../gen/verdor/core/v1/DaemonInstallKind';
@@ -75,6 +85,16 @@ import { normalizeHarnessCapabilities, normalizeSessionConfigOptions } from './s
 export type {
   ApprovalPendingNotice__Output,
   CheckDaemonUpdateResponse__Output,
+  CreateDirectPairLinkRequest,
+  CreateDirectPairLinkResponse__Output,
+  DirectCredentialSummary__Output,
+  DirectEndpointInfo__Output,
+  DirectEndpointsChangedNotice__Output,
+  IssueDirectCredentialRequest,
+  IssueDirectCredentialResponse__Output,
+  ListDirectCredentialsResponse__Output,
+  RevokeDirectCredentialRequest,
+  RevokeDirectCredentialResponse__Output,
   CheckHarnessCatalogUpdatesRequest,
   CheckHarnessCatalogUpdatesResponse__Output,
   CreateHarnessAccountRequest,
@@ -802,15 +822,263 @@ export type NoticeEvent =
   | { kind: 'noticeFrame'; payload: NoticeFrame__Output };
 
 /**
+ * 跨进程与多设备下行事件统一传输信封泛型（`design/0082`）。
+ *
+ * @remarks
+ * Stage 3A 起强制要求全部事件订阅回调载荷携带必填 `readonly nodeId: string`，
+ * 基础单帧解码 DTO 仍保留可选 `nodeId?: string` 以兼容单帧解析与既有单测。
+ */
+export type WithNodeId<T> = T & { readonly nodeId: string };
+
+/**
  * 主进程或流订阅中心转发的后台流异常事件。
  */
 export interface StreamErrorEvent {
+  /** 可选归属节点 ID（多设备并行连接池场景必填）。 */
+  readonly nodeId?: string;
   /** 发生异常的流类别（如 `'session'`、`'notices'`、`'background'`）。 */
   readonly stream: string;
   /** 可选关联实体键（如 `sessionId` 或 `taskId`）。 */
   readonly key?: string;
   /** 可读错误描述文本。 */
   readonly error: string;
+}
+
+// ==============================
+// 多设备身份、语义色标与智能选路策略契约（design/0082）
+// ==============================
+
+/** 幽篁 8 档设备语义色标识（全 4 套主题 100% 语义 Token 映射）。 */
+export const DEVICE_COLOR_IDS = [
+  'bamboo',
+  'lapis',
+  'amber',
+  'vermilion',
+  'wisteria',
+  'moss',
+  'indigo',
+  'terracotta',
+] as const;
+
+/** 幽篁 8 档设备语义色联合类型。 */
+export type DeviceColorId = (typeof DEVICE_COLOR_IDS)[number];
+
+/** 判断字符串是否为合法的 8 档设备语义色 ID。 */
+export function isDeviceColorId(value: unknown): value is DeviceColorId {
+  return typeof value === 'string' && (DEVICE_COLOR_IDS as readonly string[]).includes(value);
+}
+
+/** 候选取向直连端点类别。 */
+export type DirectLinkKind = 'lan' | 'tailscale' | 'custom';
+
+/** 单台设备当前活跃承载的物理链路分类（供多机选路与 L0–L3 状态呈现）。 */
+export type DeviceActiveLinkKind =
+  | 'local_uds'
+  | 'lan'
+  | 'tailscale'
+  | 'custom_direct'
+  | 'ssh_tunnel'
+  | 'connect_https'
+  | 'hub_zk_relay'
+  | 'disconnected';
+
+/** 全局远程链路偏好顺序（内网不可达时在 Tailscale 与中继间的优先级）。 */
+export type RemoteOrderPreference = 'tailscale_first' | 'relay_first';
+
+/** 单设备路由策略覆写。 */
+export type DeviceRoutePolicy =
+  | 'inherit'
+  | 'lan_tailscale_relay'
+  | 'lan_relay_tailscale'
+  | 'direct_only'
+  | 'relay_only';
+
+/** 全局连接路由策略（持久化于 `preferences.json`）。 */
+export interface RoutingPolicy {
+  /** 同局域网可达时优先内网直连（默认 `true`）。 */
+  readonly lanFirst: boolean;
+  /** 跨网段远程连接偏好顺序（默认 `'tailscale_first'`）。 */
+  readonly remoteOrder: RemoteOrderPreference;
+  /** 网络改善时自动后台探活并无感切回更优链路（默认 `true`）。 */
+  readonly autoPromote: boolean;
+}
+
+/** 默认全局连接路由策略。 */
+export const DEFAULT_ROUTING_POLICY: RoutingPolicy = Object.freeze({
+  lanFirst: true,
+  remoteOrder: 'tailscale_first',
+  autoPromote: true,
+});
+
+/** 按白名单清洗全局连接路由策略。 */
+export function sanitizeRoutingPolicy(
+  input?: Partial<RoutingPolicy> | null,
+  fallback: RoutingPolicy = DEFAULT_ROUTING_POLICY,
+): RoutingPolicy {
+  if (!input || typeof input !== 'object') return fallback;
+  const remoteOrder: RemoteOrderPreference =
+    input.remoteOrder === 'relay_first' || input.remoteOrder === 'tailscale_first'
+      ? input.remoteOrder
+      : fallback.remoteOrder;
+  return {
+    lanFirst: typeof input.lanFirst === 'boolean' ? input.lanFirst : fallback.lanFirst,
+    remoteOrder,
+    autoPromote: typeof input.autoPromote === 'boolean' ? input.autoPromote : fallback.autoPromote,
+  };
+}
+
+/** 判断字符串是否为合法的单设备路由策略覆写值。 */
+export function isDeviceRoutePolicy(value: unknown): value is DeviceRoutePolicy {
+  return (
+    value === 'inherit' ||
+    value === 'lan_tailscale_relay' ||
+    value === 'lan_relay_tailscale' ||
+    value === 'direct_only' ||
+    value === 'relay_only'
+  );
+}
+
+/** 经 Hub 或 Daemon 宣告的单条直连候选端点提示。 */
+export interface DirectEndpointHintDto {
+  readonly kind: DirectLinkKind;
+  readonly addr: string;
+}
+
+/** 持久化于 `~/.verdor/desktop/devices.json` 的非密设备个性化配置。 */
+export interface DeviceUserMetadata {
+  /** 用户自定义设备别名（空串表示跟随主机名）。 */
+  readonly alias?: string;
+  /** 用户选定的 8 档语义色标识。 */
+  readonly colorToken?: DeviceColorId;
+  /** 是否在桌面端启动时自动并行接入（默认本机 `true`，远端 `false`）。 */
+  readonly autoConnect?: boolean;
+  /** 单设备链路偏好覆写（默认 `'inherit'` 跟随全局）。 */
+  readonly routePolicy?: DeviceRoutePolicy;
+  /** 客户端本地显式授权：是否允许同步本机内置浏览器 Cookie 至该远端设备（默认 `false`）。 */
+  readonly allowBrowserCookieSync?: boolean;
+  /** 最近一次已知主机名（离线展示兜底）。 */
+  readonly lastKnownHostname?: string;
+  /** 最近一次在线时间戳（Unix 毫秒）。 */
+  readonly lastSeenUnixMs?: number;
+}
+
+/** 单台已授信客户端直连凭据的脱敏元数据摘要。 */
+export interface DirectCredentialSummaryDto {
+  readonly credentialId: string;
+  readonly clientId: string;
+  readonly deviceName: string;
+  readonly clientKind: string;
+  readonly tokenPrefix: string;
+  readonly createdUnixMs: number;
+  readonly lastUsedUnixMs: number;
+  readonly expiresUnixMs: number;
+}
+
+/** 离线高熵配对链接签发结果。 */
+export interface CreateDirectPairLinkResultDto {
+  readonly pairUri: string;
+  readonly expiresUnixMs: number;
+  readonly certSha256: string;
+  readonly directEndpoints: readonly DirectEndpointHintDto[];
+}
+
+/** 单条候选直连路径探测诊断明细。 */
+export interface DeviceRouteCandidateProbeDto {
+  readonly kind: DirectLinkKind | 'hub_zk_relay';
+  readonly addr: string;
+  readonly reachable: boolean;
+  readonly latencyMs: number | null;
+  readonly error?: string;
+}
+
+/** 手动触发单设备链路探测与升迁的诊断结果。 */
+export interface DeviceRouteProbeResultDto {
+  readonly deviceId: string;
+  readonly promoted: boolean;
+  readonly activeLinkKind: DeviceActiveLinkKind;
+  readonly endpointAddress: string;
+  readonly latencyMs: number | null;
+  readonly candidates: readonly DeviceRouteCandidateProbeDto[];
+}
+
+/** 统一归并后的设备实体与运行态连接快照（供多活池与混用工作台消费）。 */
+export interface DeviceRecord {
+  /** 唯一设备主键（已握手设备为 `daemon_id`，未握手手动档案暂以 `profile:<id>` 占位）。 */
+  readonly deviceId: string;
+  /** 权威守护进程 ID（未曾握手过的离线档案为 `null`）。 */
+  readonly daemonId: string | null;
+  /** 关联的手动远端档案 ID（如有）。 */
+  readonly profileId?: string;
+  /** 是否为当前桌面端所在的本机设备。 */
+  readonly isLocal: boolean;
+  /** 设备上报的主机名。 */
+  readonly hostname: string;
+  /** 操作系统与架构（如 `darwin/arm64`）。 */
+  readonly osArch?: string;
+  /** 用户自定义别名（未配置时为空字符串，UI 层回退 `hostname` 或本机默认名）。 */
+  readonly alias: string;
+  /** 8 档设备语义色标识。 */
+  readonly colorToken: DeviceColorId;
+  /** 启动时是否自动并行接入。 */
+  readonly autoConnect: boolean;
+  /** 单设备链路策略覆写。 */
+  readonly routePolicy: DeviceRoutePolicy;
+  /** 是否显式授权本机内置浏览器 Cookie 同步至该设备（远端默认 `false`）。 */
+  readonly allowBrowserCookieSync: boolean;
+  /** 当前连接状态。 */
+  readonly status: ConnectionStatus;
+  /** 当前活跃连接模式（未连接时为 `null`）。 */
+  readonly mode: ConnectionMode | null;
+  /** 是否为本机直接管道/套接字传输（仅本机 `local_uds` 为 `true`）。 */
+  readonly isLocalTransport: boolean;
+  /** 当前活跃物理链路分类。 */
+  readonly activeLinkKind: DeviceActiveLinkKind;
+  /** 面向展示的通道标签（L0–L2 使用自然语言，严禁工程代号）。 */
+  readonly transportLabel: string;
+  /** 当前连接目标端点地址（供 L3 诊断折叠区展示）。 */
+  readonly endpointAddress: string;
+  /** 实时往返延迟（毫秒）。 */
+  readonly latencyMs: number | null;
+  /** 是否正在后台自动重连。 */
+  readonly reconnecting: boolean;
+  /** 当前重连尝试次数。 */
+  readonly reconnectAttempt: number;
+  /** 最近一次错误消息。 */
+  readonly error: string | null;
+  /** 最近连接成功时间戳（Unix 毫秒）。 */
+  readonly connectedAtUnixMs: number | null;
+  /** 最近活跃在线时间戳（Unix 毫秒）。 */
+  readonly lastSeenUnixMs: number | null;
+  /** 该设备绑定的全部 VerdorHub 归一化地址。 */
+  readonly hubUrls: readonly string[];
+  /** 在任一已配对 Hub 中是否显示在线。 */
+  readonly onlineInHub: boolean;
+  /** 当前已知的直连候选端点列表（供 L3 诊断展示）。 */
+  readonly directEndpoints: readonly DirectEndpointHintDto[];
+  /** 已钉扎或最新获知的直连叶证书 SHA-256 指纹（供 L3 诊断展示）。 */
+  readonly directCertSha256?: string;
+  /** 本地安全存储是否已持有有效自动签发直连凭据。 */
+  readonly directAuthReady: boolean;
+  /** macOS 本次运行期是否检测到本地网络权限受限。 */
+  readonly localNetworkPermissionDenied?: boolean;
+  /** 协议握手响应摘要。 */
+  readonly handshake: HandshakeResponse__Output | null;
+  /** 已探测的可用执行引擎清单。 */
+  readonly harnesses: readonly HarnessInfo__Output[];
+  /** 最近一次自动或手动切链时间戳（Unix 毫秒）。 */
+  readonly lastRouteSwitchAtUnixMs?: number | null;
+  /** 最近一次切链原因（供 L3 诊断展示）。 */
+  readonly lastRouteSwitchReason?: string | null;
+}
+
+/** 主进程向渲染层广播的全局多设备池与路由策略完整快照。 */
+export interface DevicesStateSnapshot {
+  readonly devices: readonly DeviceRecord[];
+  readonly routingPolicy: RoutingPolicy;
+  readonly localDeviceId: string | null;
+  readonly activeDeviceIds: readonly string[];
+  readonly maxSoftConcurrent: number;
+  readonly maxHardConcurrent: number;
 }
 
 // ==============================

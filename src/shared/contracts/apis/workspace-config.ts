@@ -110,6 +110,7 @@ import type {
   UpsertModelProviderInput,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
+  WithNodeId,
   WorktreeInfo__Output,
 } from '../../types/index';
 
@@ -551,7 +552,7 @@ export interface DesktopEventSubscriptions {
    * @param cb - 收到通知帧时的回调函数
    * @returns 幂等的取消订阅函数；重复调用安全
    */
-  onNotice(cb: (frame: NoticeFrame__Output) => void): () => void;
+  onNotice(cb: (frame: WithNodeId<NoticeFrame__Output>) => void): () => void;
 
   /**
    * 订阅守护进程纯内存瞬时回调补充事件（`CallbackService.SubscribeCallbacks`）。
@@ -560,7 +561,7 @@ export interface DesktopEventSubscriptions {
    * @param cb - 收到回调帧时的回调函数
    * @returns 幂等的取消订阅函数；重复调用安全
    */
-  onCallbackFrame?(cb: (frame: CallbackFrame__Output) => void): () => void;
+  onCallbackFrame?(cb: (frame: WithNodeId<CallbackFrame__Output>) => void): () => void;
 
   /**
    * 订阅已监听会话的增量服务端事件帧。
@@ -569,7 +570,7 @@ export interface DesktopEventSubscriptions {
    * @param cb - 收到会话事件帧时的回调函数
    * @returns 幂等的取消订阅函数；重复调用安全
    */
-  onSessionFrame(cb: (frame: SessionServerFrame__Output) => void): () => void;
+  onSessionFrame(cb: (frame: WithNodeId<SessionServerFrame__Output>) => void): () => void;
 
   /**
    * 订阅因断流缺口或重连触发的会话全量快照刷新通知。
@@ -578,7 +579,7 @@ export interface DesktopEventSubscriptions {
    * @param cb - 收到全量快照刷新载荷时的回调函数
    * @returns 幂等的取消订阅函数；重复调用安全
    */
-  onSessionSnapshotRefresh(cb: (payload: SessionSnapshotRefreshEvent) => void): () => void;
+  onSessionSnapshotRefresh(cb: (payload: WithNodeId<SessionSnapshotRefreshEvent>) => void): () => void;
 
   /**
    * 订阅后台任务与交互式 PTY 终端的状态及输出帧。
@@ -587,7 +588,7 @@ export interface DesktopEventSubscriptions {
    * @param cb - 收到序列化后台帧时的回调函数
    * @returns 幂等的取消订阅函数；重复调用安全
    */
-  onBackgroundFrame(cb: (frame: SerializedBackgroundFrame) => void): () => void;
+  onBackgroundFrame(cb: (frame: WithNodeId<SerializedBackgroundFrame>) => void): () => void;
 
   /**
    * 订阅主进程流订阅中心或快照补偿阶段的流式异常通知。
@@ -596,7 +597,7 @@ export interface DesktopEventSubscriptions {
    * @param cb - 收到流异常事件时的回调函数
    * @returns 幂等的取消订阅函数；重复调用安全
    */
-  onStreamError(cb: (info: StreamErrorEvent) => void): () => void;
+  onStreamError(cb: (info: WithNodeId<StreamErrorEvent>) => void): () => void;
 
   /**
    * 订阅主窗口可靠可见性变更事件（最小化/隐藏/恢复/展示；不含 `blur`）。

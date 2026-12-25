@@ -48,6 +48,19 @@ import { UnsupportedInWebRuntimeError } from '../capabilities';
 const MAX_WEB_DAEMON_TOTAL_BYTES = 4 * 1024 * 1024;
 const MAX_WEB_RENDERER_LOG_BYTES = 512 * 1024;
 
+/** 多设备并行池下单个目标节点的诊断日志采集句柄（`design/0082`）。 */
+export interface WebDiagnosticsNodeHandle {
+  readonly nodeId: string;
+  readonly alias?: string;
+  readonly getConnectionState: () => ConnectionState;
+  readonly isConnected: () => boolean;
+  readonly exportDaemonLogsRpc: (
+    req: ExportDiagnosticLogsRequest,
+  ) => Promise<ExportDiagnosticLogsResponse__Output>;
+  readonly getDaemonDiagnosticsRpc: () => Promise<GetDiagnosticsResponse__Output>;
+  readonly getDaemonIdentityRpc: () => Promise<GetIdentityResponse__Output>;
+}
+
 /** {@link WebDiagnosticsBridge} 构造依赖。 */
 export interface WebDiagnosticsBridgeDeps {
   readonly getConnectionState: () => ConnectionState;
@@ -57,6 +70,10 @@ export interface WebDiagnosticsBridgeDeps {
   ) => Promise<ExportDiagnosticLogsResponse__Output>;
   readonly getDaemonDiagnosticsRpc: () => Promise<GetDiagnosticsResponse__Output>;
   readonly getDaemonIdentityRpc: () => Promise<GetIdentityResponse__Output>;
+  /** 可选：多设备并行池下按 `targetNodeIds` 或全部已连节点返回目标采集句柄列表。 */
+  readonly resolveTargetNodes?: (
+    targetNodeIds?: readonly string[],
+  ) => readonly WebDiagnosticsNodeHandle[];
   readonly triggerDownload?: (fileName: string, bytes: Uint8Array) => void;
   readonly now?: () => Date;
 }
@@ -126,90 +143,160 @@ export class WebDiagnosticsBridge implements DesktopDiagnosticsBridge {
       }
     }
 
-    // 2. 已连远端节点时经 Connect-Web 拉取脱敏服务日志与插件日志。
-    const connected = this.deps.isConnected();
+    // 2. 已连远端节点时经 Connect-Web 拉取脱敏服务日志与插件日志（支持多设备分目录采集）。
+    const resolvedNodes = this.deps.resolveTargetNodes?.(options.targetNodeIds) ?? [];
+    const useMultiNodeLayout =
+      resolvedNodes.length > 1 ||
+      (Boolean(options.targetNodeIds && options.targetNodeIds.length > 1) && resolvedNodes.length > 0);
+    const activeTargetHandles: readonly WebDiagnosticsNodeHandle[] =
+      resolvedNodes.length > 0
+        ? resolvedNodes
+        : [
+            {
+              nodeId: this.deps.getConnectionState().handshake?.daemonId || 'default',
+              getConnectionState: this.deps.getConnectionState,
+              isConnected: this.deps.isConnected,
+              exportDaemonLogsRpc: this.deps.exportDaemonLogsRpc,
+              getDaemonDiagnosticsRpc: this.deps.getDaemonDiagnosticsRpc,
+              getDaemonIdentityRpc: this.deps.getDaemonIdentityRpc,
+            },
+          ];
+
     let daemonRpcResp: ExportDiagnosticLogsResponse__Output | null = null;
     let fallbackDiagnostics: GetDiagnosticsResponse__Output | null = null;
     let identityResp: GetIdentityResponse__Output | null = null;
+    const perNodeDiagnosticSnapshots: Array<Record<string, unknown>> = [];
 
-    if (
-      connected &&
-      (options.includeServiceLogs || options.includePluginLogs || options.includeDiagnostics)
-    ) {
-      const [rpcRes, identRes] = await Promise.allSettled([
-        options.includeServiceLogs || options.includePluginLogs
-          ? this.deps.exportDaemonLogsRpc({
-              sinceUnixMs,
-              maxTotalBytes: MAX_WEB_DAEMON_TOTAL_BYTES,
-              includePluginLogs: Boolean(options.includePluginLogs),
-              includeDiagnostics: Boolean(options.includeDiagnostics),
-              maskHomeDir: Boolean(options.maskHomeDir),
-            })
-          : Promise.resolve(null),
-        options.includeDiagnostics
-          ? this.deps.getDaemonIdentityRpc()
-          : Promise.resolve(null),
-      ]);
+    if (options.includeServiceLogs || options.includePluginLogs || options.includeDiagnostics) {
+      let anyRpcSucceeded = false;
+      let anyConnected = false;
 
-      if (identRes.status === 'fulfilled') {
-        identityResp = identRes.value;
-      }
-
-      if (rpcRes.status === 'fulfilled' && rpcRes.value) {
-        daemonRpcResp = rpcRes.value;
-        daemonLogSource = 'rpc';
-        for (const w of daemonRpcResp.warnings ?? []) {
-          if (w) warnings.push(`daemon:${w}`);
+      for (const handle of activeTargetHandles) {
+        const nodeConnected = handle.isConnected();
+        const nodeConn = handle.getConnectionState();
+        const dirName = useMultiNodeLayout
+          ? `daemon-${sanitizeArchiveDirSegment(handle.alias || nodeConn.handshake?.hostname || handle.nodeId)}`
+          : 'daemon';
+        if (!nodeConnected) {
+          if (options.includeServiceLogs || options.includePluginLogs) {
+            partial = true;
+            warnings.push(
+              useMultiNodeLayout
+                ? `node_${sanitizeArchiveDirSegment(handle.nodeId)}_not_connected`
+                : 'web_not_connected_daemon_logs_unavailable',
+            );
+          }
+          continue;
         }
-        const serverTotal = Number(daemonRpcResp.totalRedactionCount ?? 0);
-        for (const f of daemonRpcResp.files ?? []) {
-          const safeBase = sanitizeDaemonFileBase(f.name);
-          if (!safeBase || !f.content) continue;
-          const clientPass = sanitizeDiagnosticText(f.content, redactOpts);
-          const count = Number(f.redactionCount ?? 0) + clientPass.redactionCount;
-          pushTextEntry(`daemon/${safeBase}`, clientPass.text, {
-            originalBytes: Number(
-              f.originalBytes ?? new TextEncoder().encode(clientPass.text).byteLength,
-            ),
-            truncated: Boolean(f.truncated),
-            redactionCount: count,
-            mtime: Number(f.modifiedUnixMs ?? 0) || nowMs,
+        anyConnected = true;
+
+        const [rpcRes, identRes] = await Promise.allSettled([
+          options.includeServiceLogs || options.includePluginLogs
+            ? handle.exportDaemonLogsRpc({
+                sinceUnixMs,
+                maxTotalBytes: MAX_WEB_DAEMON_TOTAL_BYTES,
+                includePluginLogs: Boolean(options.includePluginLogs),
+                includeDiagnostics: Boolean(options.includeDiagnostics),
+                maskHomeDir: Boolean(options.maskHomeDir),
+              })
+            : Promise.resolve(null),
+          options.includeDiagnostics
+            ? handle.getDaemonIdentityRpc()
+            : Promise.resolve(null),
+        ]);
+
+        const nodeIdent = identRes.status === 'fulfilled' ? identRes.value : null;
+        if (!identityResp && nodeIdent) {
+          identityResp = nodeIdent;
+        }
+
+        let nodeRpcResp: ExportDiagnosticLogsResponse__Output | null = null;
+        let nodeFallbackDiag: GetDiagnosticsResponse__Output | null = null;
+
+        if (rpcRes.status === 'fulfilled' && rpcRes.value) {
+          nodeRpcResp = rpcRes.value;
+          if (!daemonRpcResp) daemonRpcResp = nodeRpcResp;
+          anyRpcSucceeded = true;
+          for (const w of nodeRpcResp.warnings ?? []) {
+            if (w) warnings.push(`daemon:${w}`);
+          }
+          const serverTotal = Number(nodeRpcResp.totalRedactionCount ?? 0);
+          for (const f of nodeRpcResp.files ?? []) {
+            const safeBase = sanitizeDaemonFileBase(f.name);
+            if (!safeBase || !f.content) continue;
+            const clientPass = sanitizeDiagnosticText(f.content, redactOpts);
+            const count = Number(f.redactionCount ?? 0) + clientPass.redactionCount;
+            pushTextEntry(`${dirName}/${safeBase}`, clientPass.text, {
+              originalBytes: Number(
+                f.originalBytes ?? new TextEncoder().encode(clientPass.text).byteLength,
+              ),
+              truncated: Boolean(f.truncated),
+              redactionCount: count,
+              mtime: Number(f.modifiedUnixMs ?? 0) || nowMs,
+            });
+          }
+          const filesServerHits = (nodeRpcResp.files ?? []).reduce(
+            (sum, f) => sum + Number(f.redactionCount ?? 0),
+            0,
+          );
+          if (serverTotal > filesServerHits) {
+            totalRedactionCount += serverTotal - filesServerHits;
+          }
+        } else if (rpcRes.status === 'rejected') {
+          partial = true;
+          const msg = rpcRes.reason instanceof Error ? rpcRes.reason.message : String(rpcRes.reason);
+          warnings.push(
+            /UNIMPLEMENTED/i.test(msg)
+              ? 'remote_daemon_export_unimplemented'
+              : 'remote_daemon_logs_unavailable',
+          );
+        }
+
+        if (options.includeDiagnostics && !nodeRpcResp?.diagnostics) {
+          try {
+            nodeFallbackDiag = await handle.getDaemonDiagnosticsRpc();
+            if (!fallbackDiagnostics) fallbackDiagnostics = nodeFallbackDiag;
+          } catch {
+            warnings.push('daemon_diagnostics_unavailable');
+          }
+        }
+
+        if (useMultiNodeLayout) {
+          perNodeDiagnosticSnapshots.push({
+            nodeId: handle.nodeId,
+            alias: handle.alias ?? '',
+            connection: {
+              status: nodeConn.status,
+              mode: nodeConn.mode,
+              transportLabel: nodeConn.transportLabel,
+              endpointAddress: nodeConn.endpointAddress,
+              connectedAtUnixMs: nodeConn.connectedAtUnixMs,
+              latencyMs: nodeConn.latencyMs ?? null,
+              handshake: nodeConn.handshake,
+              error: nodeConn.error,
+            },
+            identity: nodeIdent,
+            diagnostics: nodeRpcResp?.diagnostics ?? nodeFallbackDiag,
           });
         }
-        const filesServerHits = (daemonRpcResp.files ?? []).reduce(
-          (sum, f) => sum + Number(f.redactionCount ?? 0),
-          0,
-        );
-        if (serverTotal > filesServerHits) {
-          totalRedactionCount += serverTotal - filesServerHits;
-        }
-      } else if (rpcRes.status === 'rejected') {
-        daemonLogSource = 'unavailable';
-        partial = true;
-        const msg = rpcRes.reason instanceof Error ? rpcRes.reason.message : String(rpcRes.reason);
-        warnings.push(
-          /UNIMPLEMENTED/i.test(msg)
-            ? 'remote_daemon_export_unimplemented'
-            : 'remote_daemon_logs_unavailable',
-        );
       }
 
-      if (options.includeDiagnostics && !daemonRpcResp?.diagnostics) {
-        try {
-          fallbackDiagnostics = await this.deps.getDaemonDiagnosticsRpc();
-        } catch {
-          warnings.push('daemon_diagnostics_unavailable');
+      if (anyRpcSucceeded) {
+        daemonLogSource = 'rpc';
+      } else if (options.includeServiceLogs || options.includePluginLogs) {
+        daemonLogSource = 'unavailable';
+        if (!anyConnected) {
+          partial = true;
         }
       }
-    } else if (options.includeServiceLogs || options.includePluginLogs) {
-      daemonLogSource = 'unavailable';
-      partial = true;
-      warnings.push('web_not_connected_daemon_logs_unavailable');
     }
 
     // 3. 脱敏环境与连接摘要。
     if (options.includeDiagnostics) {
-      const conn = this.deps.getConnectionState();
+      const primaryHandle = activeTargetHandles[0];
+      const conn = primaryHandle
+        ? primaryHandle.getConnectionState()
+        : this.deps.getConnectionState();
       const rawDoc = {
         exportedAt: nowDate.toISOString(),
         runtime: 'web',
@@ -232,6 +319,7 @@ export class WebDiagnosticsBridge implements DesktopDiagnosticsBridge {
           handshake: conn.handshake,
           error: conn.error,
         },
+        ...(perNodeDiagnosticSnapshots.length > 0 ? { nodes: perNodeDiagnosticSnapshots } : {}),
         daemonLogSource,
         daemonRuntime: daemonRpcResp
           ? {
@@ -330,6 +418,15 @@ function sanitizeDaemonFileBase(raw: string): string | null {
     return base;
   }
   return null;
+}
+
+function sanitizeArchiveDirSegment(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return cleaned || 'node';
 }
 
 function formatWebRendererLogs(

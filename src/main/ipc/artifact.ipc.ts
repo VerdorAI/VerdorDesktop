@@ -43,6 +43,11 @@ import {
   buildVerdorArtifactUrl,
   type ArtifactProtocolController,
 } from '../protocol/artifact-protocol';
+import {
+  extractScopedIpcArgs,
+  resolveDaemonIdForNode,
+  resolveScopedBridge,
+} from './node-scope';
 
 export interface RegisterArtifactIpcDeps {
   readonly cache?: ArtifactDiskCache;
@@ -57,119 +62,137 @@ export function registerArtifactIpc(
   manager: ConnectionManager,
   deps: RegisterArtifactIpcDeps = {},
 ): string[] {
-  const bridge = manager.getBridge();
-  const svc = bridge.artifactService;
+  const handleScoped = <R>(
+    channel: string,
+    fn: (
+      bridge: ReturnType<ConnectionManager['getBridge']>,
+      args: unknown[],
+      nodeId?: string,
+    ) => R,
+  ) => {
+    ipcMain.handle(channel, (_evt, ...rawArgs: unknown[]) => {
+      const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+      return fn(resolveScopedBridge(manager, nodeId), args, nodeId);
+    });
+  };
 
-  ipcMain.handle(IPC_INVOKE.artifactList, (_evt, req?: ListArtifactsInputDto) =>
-    svc.listArtifacts(req),
+  handleScoped(IPC_INVOKE.artifactList, (bridge, [req]) =>
+    bridge.artifactService.listArtifacts(req as ListArtifactsInputDto | undefined),
   );
-  ipcMain.handle(IPC_INVOKE.artifactGet, (_evt, req: GetArtifactInputDto) =>
-    svc.getArtifact(req),
+  handleScoped(IPC_INVOKE.artifactGet, (bridge, [req]) =>
+    bridge.artifactService.getArtifact(req as GetArtifactInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.artifactListVersions, (_evt, req: ListArtifactVersionsInputDto) =>
-    svc.listArtifactVersions(req),
+  handleScoped(IPC_INVOKE.artifactListVersions, (bridge, [req]) =>
+    bridge.artifactService.listArtifactVersions(req as ListArtifactVersionsInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.artifactGetVersion, (_evt, req: GetArtifactVersionInputDto) =>
-    svc.getArtifactVersion(req),
+  handleScoped(IPC_INVOKE.artifactGetVersion, (bridge, [req]) =>
+    bridge.artifactService.getArtifactVersion(req as GetArtifactVersionInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.artifactGetDiff, (_evt, req: GetArtifactDiffInputDto) =>
-    svc.getArtifactDiff(req),
-  );
-
-  ipcMain.handle(IPC_INVOKE.artifactUploadBlobChunk, (_evt, req: UploadArtifactBlobChunkInputDto) =>
-    svc.uploadArtifactBlobChunk(req),
-  );
-  ipcMain.handle(IPC_INVOKE.artifactUploadBlob, (_evt, req: UploadArtifactBlobInputDto) =>
-    svc.uploadArtifactBlob(req),
-  );
-  ipcMain.handle(IPC_INVOKE.artifactAbortBlobUpload, (_evt, req: AbortArtifactBlobUploadInputDto) =>
-    svc.abortArtifactBlobUpload(req),
-  );
-  ipcMain.handle(IPC_INVOKE.artifactPullBlob, (_evt, req: PullArtifactBlobInputDto) =>
-    svc.pullArtifactBlob(req, deps.cache),
+  handleScoped(IPC_INVOKE.artifactGetDiff, (bridge, [req]) =>
+    bridge.artifactService.getArtifactDiff(req as GetArtifactDiffInputDto),
   );
 
-  ipcMain.handle(IPC_INVOKE.artifactCreate, (_evt, req: CreateArtifactInputDto) =>
-    svc.createArtifact(req),
+  handleScoped(IPC_INVOKE.artifactUploadBlobChunk, (bridge, [req]) =>
+    bridge.artifactService.uploadArtifactBlobChunk(req as UploadArtifactBlobChunkInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.artifactUpdate, (_evt, req: UpdateArtifactInputDto) =>
-    svc.updateArtifact(req),
+  handleScoped(IPC_INVOKE.artifactUploadBlob, (bridge, [req]) =>
+    bridge.artifactService.uploadArtifactBlob(req as UploadArtifactBlobInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.artifactRestoreVersion, (_evt, req: RestoreArtifactVersionInputDto) =>
-    svc.restoreArtifactVersion(req),
+  handleScoped(IPC_INVOKE.artifactAbortBlobUpload, (bridge, [req]) =>
+    bridge.artifactService.abortArtifactBlobUpload(req as AbortArtifactBlobUploadInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.artifactRename, (_evt, req: RenameArtifactInputDto) =>
-    svc.renameArtifact(req),
-  );
-  ipcMain.handle(IPC_INVOKE.artifactDelete, (_evt, req: DeleteArtifactInputDto) =>
-    svc.deleteArtifact(req),
-  );
-  ipcMain.handle(IPC_INVOKE.artifactRestoreDeleted, (_evt, req: RestoreDeletedArtifactInputDto) =>
-    svc.restoreDeletedArtifact(req),
-  );
-  ipcMain.handle(IPC_INVOKE.artifactErase, (_evt, req: EraseArtifactInputDto) =>
-    svc.eraseArtifact(req),
-  );
-  ipcMain.handle(IPC_INVOKE.artifactPurgeExpired, (_evt, req?: PurgeExpiredArtifactsInputDto) =>
-    svc.purgeExpiredArtifacts(req),
+  handleScoped(IPC_INVOKE.artifactPullBlob, (bridge, [req]) =>
+    bridge.artifactService.pullArtifactBlob(req as PullArtifactBlobInputDto, deps.cache),
   );
 
-  ipcMain.handle(IPC_INVOKE.artifactMarkSeen, (_evt, req: MarkArtifactSeenInputDto) =>
-    svc.markArtifactSeen(req),
+  handleScoped(IPC_INVOKE.artifactCreate, (bridge, [req]) =>
+    bridge.artifactService.createArtifact(req as CreateArtifactInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.artifactWatch, (_evt, req?: WatchArtifactEventsInputDto) => {
-    bridge.streams.startWatchArtifactEvents(req ?? {});
+  handleScoped(IPC_INVOKE.artifactUpdate, (bridge, [req]) =>
+    bridge.artifactService.updateArtifact(req as UpdateArtifactInputDto),
+  );
+  handleScoped(IPC_INVOKE.artifactRestoreVersion, (bridge, [req]) =>
+    bridge.artifactService.restoreArtifactVersion(req as RestoreArtifactVersionInputDto),
+  );
+  handleScoped(IPC_INVOKE.artifactRename, (bridge, [req]) =>
+    bridge.artifactService.renameArtifact(req as RenameArtifactInputDto),
+  );
+  handleScoped(IPC_INVOKE.artifactDelete, (bridge, [req]) =>
+    bridge.artifactService.deleteArtifact(req as DeleteArtifactInputDto),
+  );
+  handleScoped(IPC_INVOKE.artifactRestoreDeleted, (bridge, [req]) =>
+    bridge.artifactService.restoreDeletedArtifact(req as RestoreDeletedArtifactInputDto),
+  );
+  handleScoped(IPC_INVOKE.artifactErase, (bridge, [req]) =>
+    bridge.artifactService.eraseArtifact(req as EraseArtifactInputDto),
+  );
+  handleScoped(IPC_INVOKE.artifactPurgeExpired, (bridge, [req]) =>
+    bridge.artifactService.purgeExpiredArtifacts(req as PurgeExpiredArtifactsInputDto | undefined),
+  );
+
+  handleScoped(IPC_INVOKE.artifactMarkSeen, (bridge, [req]) =>
+    bridge.artifactService.markArtifactSeen(req as MarkArtifactSeenInputDto),
+  );
+  handleScoped(IPC_INVOKE.artifactWatch, (bridge, [req], nodeId) => {
+    bridge.streams.startWatchArtifactEvents(
+      (req as WatchArtifactEventsInputDto | undefined) ?? {},
+      nodeId,
+    );
     return { watching: true };
   });
-  ipcMain.handle(IPC_INVOKE.artifactUnwatch, () => {
-    bridge.streams.stopWatchArtifactEvents();
+  handleScoped(IPC_INVOKE.artifactUnwatch, (bridge, _args, nodeId) => {
+    bridge.streams.stopWatchArtifactEvents(nodeId);
   });
 
-  ipcMain.handle(IPC_INVOKE.artifactListCommentThreads, (_evt, req?: ListCommentThreadsInputDto) =>
-    svc.listCommentThreads(req),
+  handleScoped(IPC_INVOKE.artifactListCommentThreads, (bridge, [req]) =>
+    bridge.artifactService.listCommentThreads(req as ListCommentThreadsInputDto | undefined),
   );
-  ipcMain.handle(IPC_INVOKE.artifactCreateCommentThread, (_evt, req: CreateCommentThreadInputDto) =>
-    svc.createCommentThread(req),
+  handleScoped(IPC_INVOKE.artifactCreateCommentThread, (bridge, [req]) =>
+    bridge.artifactService.createCommentThread(req as CreateCommentThreadInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.artifactReplyCommentThread, (_evt, req: ReplyCommentThreadInputDto) =>
-    svc.replyCommentThread(req),
+  handleScoped(IPC_INVOKE.artifactReplyCommentThread, (bridge, [req]) =>
+    bridge.artifactService.replyCommentThread(req as ReplyCommentThreadInputDto),
   );
-  ipcMain.handle(
-    IPC_INVOKE.artifactSetCommentThreadResolved,
-    (_evt, req: SetCommentThreadResolvedInputDto) => svc.setCommentThreadResolved(req),
+  handleScoped(IPC_INVOKE.artifactSetCommentThreadResolved, (bridge, [req]) =>
+    bridge.artifactService.setCommentThreadResolved(req as SetCommentThreadResolvedInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.artifactDeleteCommentThread, (_evt, req: DeleteCommentThreadInputDto) =>
-    svc.deleteCommentThread(req),
+  handleScoped(IPC_INVOKE.artifactDeleteCommentThread, (bridge, [req]) =>
+    bridge.artifactService.deleteCommentThread(req as DeleteCommentThreadInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.artifactDeleteUnsentComment, (_evt, req: DeleteUnsentCommentInputDto) =>
-    svc.deleteUnsentComment(req),
+  handleScoped(IPC_INVOKE.artifactDeleteUnsentComment, (bridge, [req]) =>
+    bridge.artifactService.deleteUnsentComment(req as DeleteUnsentCommentInputDto),
   );
-  ipcMain.handle(IPC_INVOKE.artifactMarkCommentsSent, (_evt, req: MarkCommentsSentInputDto) =>
-    svc.markCommentsSent(req),
-  );
-
-  ipcMain.handle(IPC_INVOKE.artifactListTypes, (_evt, req?: ListArtifactTypesInputDto) =>
-    svc.listArtifactTypes(req),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.artifactGetTypeGuidance,
-    (_evt, req: GetArtifactTypeGuidanceInputDto) => svc.getArtifactTypeGuidance(req),
+  handleScoped(IPC_INVOKE.artifactMarkCommentsSent, (bridge, [req]) =>
+    bridge.artifactService.markCommentsSent(req as MarkCommentsSentInputDto),
   );
 
-  ipcMain.handle(IPC_INVOKE.artifactBuildPreviewUrl, (_evt, req: BuildArtifactPreviewUrlInputDto) => {
+  handleScoped(IPC_INVOKE.artifactListTypes, (bridge, [req]) =>
+    bridge.artifactService.listArtifactTypes(req as ListArtifactTypesInputDto | undefined),
+  );
+  handleScoped(IPC_INVOKE.artifactGetTypeGuidance, (bridge, [req]) =>
+    bridge.artifactService.getArtifactTypeGuidance(req as GetArtifactTypeGuidanceInputDto),
+  );
+
+  ipcMain.handle(IPC_INVOKE.artifactBuildPreviewUrl, (_evt, ...rawArgs: unknown[]) => {
+    const { nodeId: scopedNodeId, args } = extractScopedIpcArgs(rawArgs);
+    const req = args[0] as BuildArtifactPreviewUrlInputDto;
+    const effectiveNodeId = req.nodeId?.trim() || scopedNodeId || undefined;
+    const effectiveDaemonId =
+      req.daemonId?.trim() || resolveDaemonIdForNode(manager, effectiveNodeId);
     if (deps.protocolController) {
       return deps.protocolController.bindPreviewUrl({
         artifactId: req.artifactId,
         version: req.version,
         assetPath: req.assetPath,
-        daemonId: req.daemonId,
+        nodeId: effectiveNodeId,
+        daemonId: effectiveDaemonId,
       });
     }
     return buildVerdorArtifactUrl({
       artifactId: req.artifactId,
       version: req.version,
       assetPath: req.assetPath,
-      daemonId: req.daemonId ?? manager.getState().handshake?.daemonId ?? '',
+      daemonId: effectiveDaemonId,
     });
   });
 

@@ -51,8 +51,10 @@ import {
 import type {
   CheckDaemonUpdateResponse__Output,
   ConnectionState,
+  DevicesStateSnapshot,
   NoticeFrame__Output,
   UpdateDaemonResponse__Output,
+  WithNodeId,
 } from '../../shared/types';
 import { markPreparedForUpdateQuit } from '../app/lifecycle';
 import { IsolatedRuntimeGuardError } from '../app/runtime-isolation';
@@ -242,8 +244,10 @@ export class DesktopUpdaterService extends EventEmitter {
   private lastGateEvaluatedNodeIdentity: string | null = null;
   private lastPreDialSyncedVersion: string | null = null;
   private readonly lastSilentCheckByNodeKey = new Map<string, number>();
+  private readonly servicesByNodeId = new Map<string, LinkedServiceUpdateInfo>();
 
   private readonly onConnectionStateChangedBound: (state: ConnectionState) => void;
+  private readonly onDevicesStateChangedBound: (snapshot: DevicesStateSnapshot) => void;
   private readonly onNoticeFrameBound: (frame: NoticeFrame__Output) => void;
 
   constructor(manager: ConnectionManager, options: DesktopUpdaterServiceOptions = {}) {
@@ -317,6 +321,7 @@ export class DesktopUpdaterService extends EventEmitter {
         error: '',
       },
       service: null,
+      servicesByNodeId: {},
       bootstrap: detectedManifest?.version
         ? { ...initialBootstrap, targetVersion: detectedManifest.version }
         : initialBootstrap,
@@ -325,11 +330,15 @@ export class DesktopUpdaterService extends EventEmitter {
     this.onConnectionStateChangedBound = (state) => {
       this.handleConnectionStateChanged(state);
     };
+    this.onDevicesStateChangedBound = (devicesSnap) => {
+      this.handleDevicesStateChanged(devicesSnap);
+    };
     this.onNoticeFrameBound = (frame) => {
       this.handleNoticeFrame(frame);
     };
 
     this.manager.on('stateChanged', this.onConnectionStateChangedBound);
+    this.manager.on('devicesStateChanged', this.onDevicesStateChangedBound);
     this.manager.on('notice', this.onNoticeFrameBound);
 
     // 若构造时管理器已经处于连接态，同步初始化服务元数据
@@ -346,6 +355,7 @@ export class DesktopUpdaterService extends EventEmitter {
     discardStagedDesktopUpdate(this.stagedSelfReplace);
     this.stagedSelfReplace = null;
     this.manager.off('stateChanged', this.onConnectionStateChangedBound);
+    this.manager.off('devicesStateChanged', this.onDevicesStateChangedBound);
     this.manager.off('notice', this.onNoticeFrameBound);
   }
 
@@ -764,9 +774,15 @@ export class DesktopUpdaterService extends EventEmitter {
    *   且旧检查异步返回时比对代次与当前节点身份，过期结果直接丢弃；
    * - 发现新版本后仅更新快照温和告知，**绝不自动下载或重启**。
    */
-  async checkAll(options?: { readonly force?: boolean }): Promise<DesktopUpdaterSnapshot> {
+  async checkAll(options?: {
+    readonly force?: boolean;
+    readonly targetNodeId?: string;
+  }): Promise<DesktopUpdaterSnapshot> {
     const force = options?.force ?? true;
-    const conn = this.manager.getState();
+    const target = this.resolveTargetConnection(options?.targetNodeId);
+    const conn = target.conn;
+    const targetNodeId = target.nodeId;
+    const isFocusedTarget = target.isFocused;
     const channel = this.resolveEffectiveChannel();
     const nodeIdentity = this.getNodeIdentity(conn);
 
@@ -796,7 +812,8 @@ export class DesktopUpdaterService extends EventEmitter {
     this.activeCheckContext = { token, nodeIdentity, channel };
     const isStale = () =>
       token !== this.checkToken ||
-      this.getNodeIdentity(this.manager.getState()) !== nodeIdentity ||
+      this.getNodeIdentity(this.resolveTargetConnection(options?.targetNodeId).conn) !==
+        nodeIdentity ||
       this.resolveEffectiveChannel() !== channel;
 
     this.ensureAutoUpdaterListeners();
@@ -804,6 +821,13 @@ export class DesktopUpdaterService extends EventEmitter {
     const capability = this.resolveCapability();
 
     const existingService = this.buildBaselineServiceInfo(conn, channel);
+    if (targetNodeId && existingService) {
+      this.servicesByNodeId.set(targetNodeId, {
+        ...existingService,
+        status: 'checking',
+        error: '',
+      });
+    }
     this.updateSnapshot({
       ...this.snapshot,
       channel,
@@ -817,13 +841,16 @@ export class DesktopUpdaterService extends EventEmitter {
         bundledDaemon: this.bundledDaemonInfo,
         error: '',
       },
-      service: existingService
-        ? {
-            ...existingService,
-            status: 'checking',
-            error: '',
-          }
-        : null,
+      service: isFocusedTarget
+        ? existingService
+          ? {
+              ...existingService,
+              status: 'checking',
+              error: '',
+            }
+          : null
+        : this.snapshot.service,
+      servicesByNodeId: this.buildServicesByNodeIdRecord(),
     });
 
     const isConnected = conn.status === 'connected' && Boolean(conn.handshake?.daemonVersion);
@@ -881,10 +908,13 @@ export class DesktopUpdaterService extends EventEmitter {
     };
     let nextService = batchOutcome.service;
 
-    // 当直查 VerdorIndex 失败且当前已连接 Daemon 时，自动回落调用 NodeService.CheckDaemonUpdate
+    // 当直查 VerdorIndex 失败且当前已连接 Daemon 时，自动回落调用目标节点的 NodeService.CheckDaemonUpdate
     if (!batchOutcome.ok && isConnected) {
       try {
-        const rpcResp = await this.manager.checkDaemonUpdate(serviceChannel);
+        const rpcResp = await this.manager.checkDaemonUpdate(
+          serviceChannel,
+          targetNodeId ?? undefined,
+        );
         if (isStale()) {
           return this.snapshot;
         }
@@ -977,6 +1007,14 @@ export class DesktopUpdaterService extends EventEmitter {
       this.activeCheckContext = null;
     }
 
+    if (targetNodeId) {
+      if (nextService) {
+        this.servicesByNodeId.set(targetNodeId, nextService);
+      } else {
+        this.servicesByNodeId.delete(targetNodeId);
+      }
+    }
+
     this.updateSnapshot({
       ...this.snapshot,
       desktopVersion: this.appVersion,
@@ -984,22 +1022,25 @@ export class DesktopUpdaterService extends EventEmitter {
       checking: false,
       checkedAt: batchOutcome.checkedAt,
       desktop: nextDesktop,
-      service: nextService,
+      service: isFocusedTarget ? nextService : this.snapshot.service,
+      servicesByNodeId: this.buildServicesByNodeIdRecord(),
     });
 
     return this.snapshot;
   }
 
   /**
-   * 切换并持久化更新频道（修复 BUG 0032）：
+   * 切换并持久化更新频道（修复 BUG 0032，支持指定 `targetNodeId` 定向联动）：
    * 1. 写入 `DesktopStore` 持久化 `updateChannel`；
    * 2. 立即递增 `electronCheckSeq`、清空已验证元数据与下载状态，防止旧频道缓存串包；
    * 3. 同步配置 `electron-updater` 的 `allowPrerelease` 与频道 Feed URL；
-   * 4. 若当前连接着本机可写 Daemon（`ephemeral` / `persistent`），尽力调用 `ConfigService.UpdateSettings`
-   *    同步频道并用服务端返回的生效频道立即刷新内存握手态；
+   * 4. 若目标设备为已连可写 Daemon，尽力调用 `ConfigService.UpdateSettings` 同步频道；
    * 5. 立刻触发一次强制重新检测。
    */
-  async setUpdateChannel(rawChannel: UpdateChannel): Promise<DesktopUpdaterSnapshot> {
+  async setUpdateChannel(
+    rawChannel: UpdateChannel,
+    options?: { readonly targetNodeId?: string },
+  ): Promise<DesktopUpdaterSnapshot> {
     const channel = normalizeUpdateChannel(rawChannel);
     if (!channel) {
       throw new Error(`Invalid update channel: ${String(rawChannel)}`);
@@ -1041,16 +1082,21 @@ export class DesktopUpdaterService extends EventEmitter {
       },
     });
 
-    const conn = this.manager.getState();
+    const target = this.resolveTargetConnection(options?.targetNodeId);
+    const conn = target.conn;
+    const explicitTarget = Boolean(options?.targetNodeId?.trim());
     if (
       conn.status === 'connected' &&
-      (conn.mode === 'ephemeral' || conn.mode === 'persistent')
+      (explicitTarget || conn.mode === 'ephemeral' || conn.mode === 'persistent')
     ) {
       this.suppressSilentCheckOnStateChange = true;
       try {
-        const synced = await this.manager.updateDaemonChannel(channel);
+        const synced = await this.manager.updateDaemonChannel(
+          channel,
+          target.nodeId ?? undefined,
+        );
         const effective = normalizeUpdateChannel(synced) ?? channel;
-        const latestConn = this.manager.getState();
+        const latestConn = this.resolveTargetConnection(options?.targetNodeId).conn;
         if (latestConn.status === 'connected' && latestConn.handshake) {
           this.syncedServiceChannelOverride = {
             nodeIdentity: this.getNodeIdentity(latestConn),
@@ -1064,7 +1110,7 @@ export class DesktopUpdaterService extends EventEmitter {
       }
     }
 
-    return this.checkAll({ force: true });
+    return this.checkAll({ force: true, targetNodeId: options?.targetNodeId });
   }
 
   /**
@@ -1313,21 +1359,38 @@ export class DesktopUpdaterService extends EventEmitter {
    */
   async updateLinkedService(options?: {
     readonly forceWhenBusy?: boolean;
+    readonly targetNodeId?: string;
   }): Promise<DesktopUpdaterSnapshot> {
     if (this.serviceUpdateInFlight) {
       return this.snapshot;
     }
 
-    const conn = this.manager.getState();
+    const target = this.resolveTargetConnection(options?.targetNodeId);
+    const conn = target.conn;
+    const targetNodeId = target.nodeId;
+    const isFocusedTarget = target.isFocused;
     const channel = this.resolveEffectiveChannel();
-    const service = this.snapshot.service ?? this.buildBaselineServiceInfo(conn, channel);
+    const cachedForTarget = targetNodeId ? this.servicesByNodeId.get(targetNodeId) : undefined;
+    const service =
+      cachedForTarget ??
+      (isFocusedTarget ? this.snapshot.service : null) ??
+      this.buildBaselineServiceInfo(conn, channel);
     if (conn.status !== 'connected' || !service) {
       return this.snapshot;
     }
-    if (!this.snapshot.service) {
+    if (targetNodeId && !cachedForTarget) {
+      this.servicesByNodeId.set(targetNodeId, service);
+    }
+    if (isFocusedTarget && !this.snapshot.service) {
       this.updateSnapshot({
         ...this.snapshot,
         service,
+        servicesByNodeId: this.buildServicesByNodeIdRecord(),
+      });
+    } else if (!isFocusedTarget && !cachedForTarget) {
+      this.updateSnapshot({
+        ...this.snapshot,
+        servicesByNodeId: this.buildServicesByNodeIdRecord(),
       });
     }
 
@@ -1339,7 +1402,7 @@ export class DesktopUpdaterService extends EventEmitter {
           : conn.mode === 'remote' && !service.remoteUpdateAllowed
             ? tMain('notifications:updater.remoteUpdateUnauthorized')
             : tMain('notifications:updater.externalOrReadOnly');
-      this.patchService({
+      this.patchServiceForNode(targetNodeId, isFocusedTarget, {
         status: 'error',
         error: reason,
       });
@@ -1353,7 +1416,14 @@ export class DesktopUpdaterService extends EventEmitter {
       if (strategy === 'desktop_managed_ephemeral') {
         return await this.runManagedEphemeralUpgrade(service, channel, forceWhenBusy);
       }
-      return await this.runDaemonRpcUpgrade(service, channel, forceWhenBusy);
+      return await this.runDaemonRpcUpgrade(
+        service,
+        channel,
+        forceWhenBusy,
+        targetNodeId,
+        conn,
+        isFocusedTarget,
+      );
     } finally {
       this.serviceUpdateInFlight = false;
     }
@@ -1667,20 +1737,84 @@ export class DesktopUpdaterService extends EventEmitter {
       this.checkToken += 1;
       this.activeCheckContext = null;
       this.lastSyncedNodeIdentity = null;
+      this.servicesByNodeId.clear();
       this.updateSnapshot({
         ...this.snapshot,
         checking: false,
         service: null,
+        servicesByNodeId: {},
       });
     }
   }
 
-  private handleNoticeFrame(frame: NoticeFrame__Output): void {
-    const notice = frame.daemonUpdate;
-    if (!notice || !this.snapshot.service) {
+  private handleDevicesStateChanged(devicesSnap: DevicesStateSnapshot): void {
+    if (this.suppressDisconnectClear) {
       return;
     }
-    const currentEpoch = this.manager.getState().handshake?.daemonEpoch || '';
+    const activeIds = new Set(devicesSnap.activeDeviceIds ?? []);
+    let changed = false;
+
+    for (const nodeId of Array.from(this.servicesByNodeId.keys())) {
+      if (!activeIds.has(nodeId)) {
+        this.servicesByNodeId.delete(nodeId);
+        changed = true;
+      }
+    }
+
+    const channel = this.resolveEffectiveChannel();
+    const primaryClientId = this.manager.getState().clientId;
+    for (const dev of devicesSnap.devices ?? []) {
+      if (dev.status !== 'connected' || !dev.handshake?.daemonVersion) {
+        continue;
+      }
+      if (!this.servicesByNodeId.has(dev.deviceId)) {
+        const baseline = this.buildBaselineServiceInfo(
+          {
+            status: dev.status,
+            mode: dev.mode,
+            isLocalTransport: dev.isLocalTransport,
+            transportLabel: dev.transportLabel,
+            endpointAddress: dev.endpointAddress,
+            clientId: primaryClientId,
+            handshake: dev.handshake,
+            harnesses: [...dev.harnesses],
+            error: dev.error,
+            connectedAtUnixMs: dev.connectedAtUnixMs,
+          },
+          channel,
+        );
+        if (baseline) {
+          this.servicesByNodeId.set(dev.deviceId, baseline);
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      this.updateSnapshot({
+        ...this.snapshot,
+        servicesByNodeId: this.buildServicesByNodeIdRecord(),
+      });
+    }
+  }
+
+  private handleNoticeFrame(frame: NoticeFrame__Output | WithNodeId<NoticeFrame__Output>): void {
+    const notice = frame.daemonUpdate;
+    if (!notice) {
+      return;
+    }
+    const frameNodeId = ((frame as WithNodeId<NoticeFrame__Output>).nodeId ?? '').trim() || null;
+    const focusedNodeId = this.resolveFocusedNodeId();
+    const isFocused = !frameNodeId || !focusedNodeId || frameNodeId === focusedNodeId;
+    const targetNodeId = frameNodeId ?? focusedNodeId;
+    const currentService =
+      (targetNodeId ? this.servicesByNodeId.get(targetNodeId) : undefined) ??
+      (isFocused ? this.snapshot.service : null);
+    if (!currentService) {
+      return;
+    }
+    const targetConn = this.resolveTargetConnection(targetNodeId ?? undefined).conn;
+    const currentEpoch = targetConn.handshake?.daemonEpoch || '';
     if (notice.daemonEpoch && currentEpoch && notice.daemonEpoch !== currentEpoch) {
       return;
     }
@@ -1690,10 +1824,10 @@ export class DesktopUpdaterService extends EventEmitter {
     }
     const nextLatest = notice.targetVersion
       ? stripLeadingV(notice.targetVersion)
-      : this.snapshot.service.latestVersion;
+      : currentService.latestVersion;
 
     if (nextStatus === 'up-to-date') {
-      this.patchService({
+      this.patchServiceForNode(targetNodeId, isFocused, {
         status: 'up-to-date',
         hasUpdate: false,
         latestVersion: nextLatest,
@@ -1703,19 +1837,19 @@ export class DesktopUpdaterService extends EventEmitter {
       return;
     }
     if (nextStatus === 'error') {
-      this.patchService({
+      this.patchServiceForNode(targetNodeId, isFocused, {
         status: 'error',
         latestVersion: nextLatest,
         progressPercent: 0,
         error:
           notice.message ||
-          this.snapshot.service.error ||
+          currentService.error ||
           tMain('notifications:updater.serviceUpdateFailed'),
       });
       return;
     }
     if (nextStatus === 'blocked_busy') {
-      this.patchService({
+      this.patchServiceForNode(targetNodeId, isFocused, {
         status: 'blocked_busy',
         latestVersion: nextLatest,
         progressPercent: 0,
@@ -1724,16 +1858,16 @@ export class DesktopUpdaterService extends EventEmitter {
       return;
     }
     if (nextStatus === 'staging') {
-      this.patchService({
+      this.patchServiceForNode(targetNodeId, isFocused, {
         status: 'staging',
         latestVersion: nextLatest,
-        progressPercent: Math.max(this.snapshot.service.progressPercent, 90),
+        progressPercent: Math.max(currentService.progressPercent, 90),
         error: '',
       });
       return;
     }
     if (nextStatus === 'restarting') {
-      this.patchService({
+      this.patchServiceForNode(targetNodeId, isFocused, {
         status: 'restarting',
         latestVersion: nextLatest,
         progressPercent: 100,
@@ -1741,7 +1875,7 @@ export class DesktopUpdaterService extends EventEmitter {
       });
       return;
     }
-    this.patchService({
+    this.patchServiceForNode(targetNodeId, isFocused, {
       status: nextStatus,
       latestVersion: nextLatest,
       error: '',
@@ -1758,15 +1892,15 @@ export class DesktopUpdaterService extends EventEmitter {
     const sameNode = this.lastSyncedNodeIdentity === nextIdentity;
     this.lastSyncedNodeIdentity = nextIdentity;
 
-    const prev = this.snapshot.service;
+    const focusedNodeId = this.resolveFocusedNodeId() ?? conn.handshake?.daemonId ?? null;
+    const prev =
+      (focusedNodeId ? this.servicesByNodeId.get(focusedNodeId) : undefined) ??
+      this.snapshot.service;
     const preservePrev = Boolean(
       sameNode && prev && prev.currentVersion === baseline.currentVersion,
     );
-    this.updateSnapshot({
-      ...this.snapshot,
-      channel,
-      checking: sameNode ? this.snapshot.checking : false,
-      service: preservePrev && prev
+    const nextService =
+      preservePrev && prev
         ? {
             ...baseline,
             hasUpdate: prev.hasUpdate,
@@ -1776,7 +1910,16 @@ export class DesktopUpdaterService extends EventEmitter {
             releaseNotes: prev.releaseNotes,
             status: prev.status === 'restarting' ? 'up-to-date' : prev.status,
           }
-        : baseline,
+        : baseline;
+    if (focusedNodeId) {
+      this.servicesByNodeId.set(focusedNodeId, nextService);
+    }
+    this.updateSnapshot({
+      ...this.snapshot,
+      channel,
+      checking: sameNode ? this.snapshot.checking : false,
+      service: nextService,
+      servicesByNodeId: this.buildServicesByNodeIdRecord(),
     });
   }
 
@@ -2127,8 +2270,11 @@ export class DesktopUpdaterService extends EventEmitter {
     service: LinkedServiceUpdateInfo,
     channel: UpdateChannel,
     forceWhenBusy: boolean,
+    targetNodeId: string | null = null,
+    targetConn?: ConnectionState,
+    isFocusedTarget = true,
   ): Promise<DesktopUpdaterSnapshot> {
-    const connBefore = this.manager.getState();
+    const connBefore = targetConn ?? this.manager.getState();
     const oldDaemonId = connBefore.handshake?.daemonId || '';
     const oldDaemonEpoch = connBefore.handshake?.daemonEpoch || '';
     const requestChannel = this.resolveServiceChannel(connBefore, service.channel || channel);
@@ -2139,7 +2285,7 @@ export class DesktopUpdaterService extends EventEmitter {
         ? stripLeadingV(service.latestVersion)
         : '';
 
-    this.patchService({
+    this.patchServiceForNode(targetNodeId, isFocusedTarget, {
       status: 'checking',
       progressPercent: 0,
       error: '',
@@ -2173,8 +2319,11 @@ export class DesktopUpdaterService extends EventEmitter {
               frame.errorCode ||
               tMain('notifications:updater.genericServiceUpdateFailed');
           }
+          const currentTracked =
+            (targetNodeId ? this.servicesByNodeId.get(targetNodeId) : undefined) ??
+            (isFocusedTarget ? this.snapshot.service : undefined);
           const resolvedStatus =
-            nextStatus === 'idle' ? this.snapshot.service?.status ?? 'checking' : nextStatus;
+            nextStatus === 'idle' ? currentTracked?.status ?? 'checking' : nextStatus;
           const resolvedProgress =
             resolvedStatus === 'error' ||
             resolvedStatus === 'blocked_busy' ||
@@ -2182,19 +2331,20 @@ export class DesktopUpdaterService extends EventEmitter {
             resolvedStatus === 'idle'
               ? 0
               : resolveMonotonicUpdateProgress({
-                  previousPercent: this.snapshot.service?.progressPercent,
+                  previousPercent: currentTracked?.progressPercent,
                   incomingPercent: frame.progressPercent,
                   stage: resolvedStatus,
                 });
-          this.patchService({
+          this.patchServiceForNode(targetNodeId, isFocusedTarget, {
             status: resolvedStatus,
             progressPercent: resolvedProgress,
-            latestVersion: targetVersion || this.snapshot.service?.latestVersion || service.latestVersion,
+            latestVersion: targetVersion || currentTracked?.latestVersion || service.latestVersion,
             activeTurnCount: frame.activeTurnCount ?? 0,
             runningTaskCount: frame.runningTaskCount ?? 0,
             error: nextStatus === 'error' ? failedError : '',
           });
         },
+        targetNodeId ?? undefined,
       );
 
       if (lastFrame?.targetVersion) {
@@ -2202,7 +2352,7 @@ export class DesktopUpdaterService extends EventEmitter {
       }
 
       if (lastFrame?.stage === 'DAEMON_UPDATE_STAGE_UP_TO_DATE') {
-        this.patchService({
+        this.patchServiceForNode(targetNodeId, isFocusedTarget, {
           hasUpdate: false,
           status: 'up-to-date',
           progressPercent: 100,
@@ -2220,6 +2370,7 @@ export class DesktopUpdaterService extends EventEmitter {
           oldDaemonId,
           oldDaemonEpoch,
           targetVersion,
+          targetNodeId: isFocusedTarget ? null : targetNodeId,
         });
       }
 
@@ -2230,10 +2381,11 @@ export class DesktopUpdaterService extends EventEmitter {
           oldDaemonId,
           oldDaemonEpoch,
           targetVersion,
+          targetNodeId: isFocusedTarget ? null : targetNodeId,
         });
         return this.snapshot;
       }
-      this.patchService({
+      this.patchServiceForNode(targetNodeId, isFocusedTarget, {
         status: 'error',
         error: err instanceof Error ? err.message : String(err),
       });
@@ -2247,10 +2399,13 @@ export class DesktopUpdaterService extends EventEmitter {
       readonly oldDaemonId: string;
       readonly oldDaemonEpoch: string;
       readonly targetVersion: string;
+      readonly targetNodeId?: string | null;
     },
   ): Promise<void> {
+    const explicitNodeId = expected.targetNodeId?.trim() || null;
+    const isFocused = !explicitNodeId;
     this.suppressDisconnectClear = true;
-    this.patchService({
+    this.patchServiceForNode(explicitNodeId, isFocused, {
       status: 'restarting',
       progressPercent: 100,
       error: '',
@@ -2262,7 +2417,24 @@ export class DesktopUpdaterService extends EventEmitter {
       while (this.now() <= deadline) {
         await sleep(this.reconnectPollIntervalMs);
         try {
-          const nextState = await this.manager.reconnectLastNode();
+          let nextState: ConnectionState;
+          if (explicitNodeId && typeof this.manager.connectDevice === 'function') {
+            const dev = await this.manager.connectDevice(explicitNodeId);
+            nextState = {
+              status: dev.status,
+              mode: dev.mode,
+              isLocalTransport: dev.isLocalTransport,
+              transportLabel: dev.transportLabel,
+              endpointAddress: dev.endpointAddress,
+              clientId: this.manager.getState().clientId,
+              handshake: dev.handshake,
+              harnesses: [...dev.harnesses],
+              error: dev.error,
+              connectedAtUnixMs: dev.connectedAtUnixMs,
+            };
+          } else {
+            nextState = await this.manager.reconnectLastNode();
+          }
           if (nextState.status === 'connected' && nextState.handshake) {
             lastConnectedState = nextState;
             const hs = nextState.handshake;
@@ -2278,16 +2450,22 @@ export class DesktopUpdaterService extends EventEmitter {
             if (idMatches && epochChanged && versionReached) {
               const refreshed = this.buildBaselineServiceInfo(nextState, channel);
               if (refreshed) {
+                const updatedInfo: LinkedServiceUpdateInfo = {
+                  ...refreshed,
+                  hasUpdate: false,
+                  latestVersion: refreshed.currentVersion,
+                  status: 'up-to-date',
+                  progressPercent: 100,
+                  error: '',
+                };
+                const storeNodeId = explicitNodeId ?? this.resolveFocusedNodeId() ?? hs.daemonId;
+                if (storeNodeId) {
+                  this.servicesByNodeId.set(storeNodeId, updatedInfo);
+                }
                 this.updateSnapshot({
                   ...this.snapshot,
-                  service: {
-                    ...refreshed,
-                    hasUpdate: false,
-                    latestVersion: refreshed.currentVersion,
-                    status: 'up-to-date',
-                    progressPercent: 100,
-                    error: '',
-                  },
+                  service: isFocused ? updatedInfo : this.snapshot.service,
+                  servicesByNodeId: this.buildServicesByNodeIdRecord(),
                 });
               }
               return;
@@ -2327,19 +2505,25 @@ export class DesktopUpdaterService extends EventEmitter {
             expected.targetVersion &&
               compareSemver(actualVersion, expected.targetVersion) < 0,
           );
+          const errorInfo: LinkedServiceUpdateInfo = {
+            ...refreshed,
+            hasUpdate: stillHasUpdate,
+            latestVersion: expected.targetVersion || refreshed.currentVersion,
+            status: 'error',
+            progressPercent: 0,
+            error: detail,
+          };
+          const storeNodeId = explicitNodeId ?? this.resolveFocusedNodeId() ?? hs.daemonId;
+          if (storeNodeId) {
+            this.servicesByNodeId.set(storeNodeId, errorInfo);
+          }
           this.updateSnapshot({
             ...this.snapshot,
-            service: {
-              ...refreshed,
-              hasUpdate: stillHasUpdate,
-              latestVersion: expected.targetVersion || refreshed.currentVersion,
-              status: 'error',
-              progressPercent: 0,
-              error: detail,
-            },
+            service: isFocused ? errorInfo : this.snapshot.service,
+            servicesByNodeId: this.buildServicesByNodeIdRecord(),
           });
         } else {
-          this.patchService({
+          this.patchServiceForNode(explicitNodeId, isFocused, {
             currentVersion: actualVersion,
             status: 'error',
             progressPercent: 0,
@@ -2349,7 +2533,7 @@ export class DesktopUpdaterService extends EventEmitter {
         return;
       }
 
-      this.patchService({
+      this.patchServiceForNode(explicitNodeId, isFocused, {
         status: 'error',
         error: tMain('notifications:updater.reconnectWaitTimeout'),
       });
@@ -2655,16 +2839,109 @@ export class DesktopUpdaterService extends EventEmitter {
     });
   }
 
+  private resolveFocusedNodeId(): string | null {
+    const mgr = this.manager as unknown as {
+      getFocusedNodeId?: () => string | null;
+    };
+    if (typeof mgr.getFocusedNodeId === 'function') {
+      const focused = mgr.getFocusedNodeId();
+      if (focused) return focused;
+    }
+    return this.manager.getState().handshake?.daemonId ?? null;
+  }
+
+  private resolveTargetConnection(targetNodeId?: string): {
+    readonly conn: ConnectionState;
+    readonly nodeId: string | null;
+    readonly isFocused: boolean;
+  } {
+    const primaryConn = this.manager.getState();
+    const focusedNodeId = this.resolveFocusedNodeId();
+    const requested = (targetNodeId ?? '').trim();
+
+    if (
+      !requested ||
+      requested === focusedNodeId ||
+      requested === primaryConn.handshake?.daemonId
+    ) {
+      return {
+        conn: primaryConn,
+        nodeId: focusedNodeId ?? primaryConn.handshake?.daemonId ?? null,
+        isFocused: true,
+      };
+    }
+
+    const mgr = this.manager as unknown as {
+      listDevices?: () => readonly import('../../shared/types').DeviceRecord[];
+    };
+    if (typeof mgr.listDevices === 'function') {
+      const dev = mgr
+        .listDevices()
+        .find((d) => d.deviceId === requested || d.daemonId === requested);
+      if (dev) {
+        return {
+          conn: {
+            status: dev.status,
+            mode: dev.mode,
+            isLocalTransport: dev.isLocalTransport,
+            transportLabel: dev.transportLabel,
+            endpointAddress: dev.endpointAddress,
+            clientId: primaryConn.clientId,
+            handshake: dev.handshake,
+            harnesses: [...dev.harnesses],
+            error: dev.error,
+            connectedAtUnixMs: dev.connectedAtUnixMs,
+            latencyMs: dev.latencyMs,
+            reconnecting: dev.reconnecting,
+            reconnectAttempt: dev.reconnectAttempt,
+          },
+          nodeId: dev.deviceId,
+          isFocused: false,
+        };
+      }
+    }
+
+    return {
+      conn: primaryConn,
+      nodeId: requested,
+      isFocused: false,
+    };
+  }
+
+  private buildServicesByNodeIdRecord(): Record<string, LinkedServiceUpdateInfo> {
+    const out: Record<string, LinkedServiceUpdateInfo> = {};
+    for (const [nodeId, info] of this.servicesByNodeId.entries()) {
+      out[nodeId] = info;
+    }
+    return out;
+  }
+
   private patchService(patch: Partial<LinkedServiceUpdateInfo>): void {
-    if (!this.snapshot.service) {
+    this.patchServiceForNode(this.resolveFocusedNodeId(), true, patch);
+  }
+
+  private patchServiceForNode(
+    nodeId: string | null,
+    isFocused: boolean,
+    patch: Partial<LinkedServiceUpdateInfo>,
+  ): void {
+    const base =
+      (nodeId ? this.servicesByNodeId.get(nodeId) : undefined) ??
+      (isFocused ? this.snapshot.service : null);
+    if (!base) {
       return;
+    }
+    const updated: LinkedServiceUpdateInfo = {
+      ...base,
+      ...patch,
+    };
+    if (nodeId) {
+      this.servicesByNodeId.set(nodeId, updated);
     }
     this.updateSnapshot({
       ...this.snapshot,
-      service: {
-        ...this.snapshot.service,
-        ...patch,
-      },
+      service: isFocused ? updated : this.snapshot.service,
+      servicesByNodeId: this.buildServicesByNodeIdRecord(),
     });
   }
 

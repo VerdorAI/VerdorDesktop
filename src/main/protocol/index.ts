@@ -11,11 +11,17 @@
  */
 
 export {
+  clearAllPluginOriginBindings,
+  clearPluginOriginBindingsForNode,
   parseVerdorPluginUrl,
   PLUGIN_PRIVILEGED_SCHEME,
+  registerPluginOriginBinding,
   registerPluginProtocolHandler,
   registerPluginProtocolScheme,
+  resolvePluginOriginBinding,
   VERDOR_PLUGIN_SCHEME,
+  type ParsedVerdorPluginUrl,
+  type PluginOriginBinding,
 } from './plugin-protocol';
 
 export {
@@ -49,6 +55,7 @@ export {
   DeepLinkController,
   DEFAULT_PAIR_SECRET_TTL_MS,
   extractVerdorDeepLinkFromArgv,
+  formatMaskedDirectPairCodePrefix,
   formatMaskedPairingCodePrefix,
   MAX_PENDING_DEEP_LINK_EVENTS,
   parseVerdorDeepLink,

@@ -35,6 +35,7 @@ import type {
   ConnectionState,
   NoticeFrame__Output,
   UpdateDaemonResponse__Output,
+  WithNodeId,
 } from '@shared/types/index';
 import {
   buildConnectBaseHeaders,
@@ -52,18 +53,26 @@ const WEB_RECONNECT_TIMEOUT_MS = 20_000;
 
 /** {@link WebUpdaterBridge} 运行所需的适配器回调依赖。 */
 export interface WebUpdaterBridgeDeps {
-  /** 读取当前纯 Web 连接状态快照。 */
-  readonly getConnectionState: () => ConnectionState;
-  /** 读取当前活跃 Connect-Web / Hub 中继端点配置。 */
-  readonly getEndpointConfig: () => ConnectEndpointConfig;
+  /** 读取指定（或当前聚焦）纯 Web 连接状态快照。 */
+  readonly getConnectionState: (targetNodeId?: string) => ConnectionState;
+  /** 读取指定（或当前聚焦）活跃 Connect-Web / Hub 中继端点配置。 */
+  readonly getEndpointConfig: (targetNodeId?: string) => ConnectEndpointConfig;
+  /** 可选：列举多活池中全部已连接设备槽位（用于填充 `servicesByNodeId`）。 */
+  readonly listConnectedNodes?: () => ReadonlyArray<{
+    readonly nodeId: string;
+    readonly state: ConnectionState;
+  }>;
   /** 从 `localStorage` 读取已持久化的更新频道。 */
   readonly readChannel: () => UpdateChannel;
   /** 将更新频道持久化写入 `localStorage`。 */
   readonly writeChannel: (channel: UpdateChannel) => void;
   /** 尝试通过 `ConfigService/UpdateSettings` 同步远端节点更新频道，可返回服务端生效频道。 */
-  readonly syncRemoteChannel: (channel: UpdateChannel) => Promise<UpdateChannel | void>;
+  readonly syncRemoteChannel: (
+    channel: UpdateChannel,
+    targetNodeId?: string,
+  ) => Promise<UpdateChannel | void>;
   /** 升级重启后复用最近一次连接参数重连远端节点。 */
-  readonly reconnectLastNode: () => Promise<ConnectionState>;
+  readonly reconnectLastNode: (targetNodeId?: string) => Promise<ConnectionState>;
   /** 用于直查公网 `VerdorIndex` 的 `fetch`（区别于加密隧道内部 fetch）。 */
   readonly publicFetchImpl?: typeof globalThis.fetch;
   /** 可选更新服务基地址覆写（测试用）。 */
@@ -100,6 +109,7 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
   private readonly reconnectPollIntervalMs: number;
 
   private snapshot: DesktopUpdaterSnapshot;
+  private readonly serviceInfoByNodeId = new Map<string, LinkedServiceUpdateInfo>();
   private serviceUpdateInFlight = false;
   private suppressDisconnectClear = false;
   private checkToken = 0;
@@ -149,13 +159,22 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
   }
 
   /**
-   * 检查当前已连远端设备服务版本更新（默认绕过 30 分钟冷却；直查受阻时自动回落 RPC）。
+   * 检查指定（或当前聚焦）已连远端设备服务版本更新（默认绕过 30 分钟冷却；直查受阻时自动回落 RPC）。
    */
-  async checkForUpdates(options?: { readonly force?: boolean }): Promise<DesktopUpdaterSnapshot> {
+  async checkForUpdates(options?: {
+    readonly force?: boolean;
+    readonly targetNodeId?: string;
+  }): Promise<DesktopUpdaterSnapshot> {
     const force = options?.force ?? true;
-    const conn = this.deps.getConnectionState();
+    const targetNodeId = options?.targetNodeId?.trim() || undefined;
+    const conn = targetNodeId
+      ? this.deps.getConnectionState(targetNodeId)
+      : this.deps.getConnectionState();
     const channel = this.deps.readChannel();
     const nodeIdentity = this.getNodeIdentity(conn);
+    const resolvedNodeKey = targetNodeId || conn.handshake?.daemonId || '';
+    const focusedNodeKey = this.deps.getConnectionState().handshake?.daemonId || '';
+    const isFocusedTarget = !targetNodeId || !focusedNodeKey || resolvedNodeKey === focusedNodeKey;
 
     if (
       !force &&
@@ -169,17 +188,21 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
 
     const hs = conn.status === 'connected' ? conn.handshake : null;
     if (!hs || !hs.daemonVersion) {
+      if (resolvedNodeKey) {
+        this.serviceInfoByNodeId.delete(resolvedNodeKey);
+      }
       this.emitSnapshot({
         ...this.snapshot,
         channel,
         checking: false,
         checkedAt: new Date(this.now()).toISOString(),
-        service: null,
+        service: isFocusedTarget ? null : this.snapshot.service,
+        ...this.buildServicesByNodeField(),
       });
       return this.snapshot;
     }
 
-    const cooldownKey = `${hs.daemonId || 'node'}:${hs.daemonEpoch || '0'}:${channel}`;
+    const cooldownKey = `${hs.daemonId || resolvedNodeKey || 'node'}:${hs.daemonEpoch || '0'}:${channel}`;
     if (!force) {
       const last = this.lastSilentCheckByNodeKey.get(cooldownKey);
       if (last !== undefined && this.now() - last < WEB_SILENT_CHECK_COOLDOWN_MS) {
@@ -192,15 +215,25 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
     this.activeCheckContext = { token, nodeIdentity, channel };
     const isStale = () =>
       token !== this.checkToken ||
-      this.getNodeIdentity(this.deps.getConnectionState()) !== nodeIdentity ||
+      this.getNodeIdentity(
+        targetNodeId ? this.deps.getConnectionState(targetNodeId) : this.deps.getConnectionState(),
+      ) !== nodeIdentity ||
       this.deps.readChannel() !== channel;
 
     const baseline = this.buildBaselineServiceInfo(conn, channel);
+    if (baseline && resolvedNodeKey) {
+      this.serviceInfoByNodeId.set(resolvedNodeKey, { ...baseline, status: 'checking', error: '' });
+    }
     this.emitSnapshot({
       ...this.snapshot,
       channel,
       checking: true,
-      service: baseline ? { ...baseline, status: 'checking', error: '' } : null,
+      service: isFocusedTarget
+        ? baseline
+          ? { ...baseline, status: 'checking', error: '' }
+          : null
+        : this.snapshot.service,
+      ...this.buildServicesByNodeField(),
     });
 
     const checkedAt = new Date(this.now()).toISOString();
@@ -216,10 +249,13 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
       nextService = directResult;
     } else {
       try {
+        const endpoint = targetNodeId
+          ? this.deps.getEndpointConfig(targetNodeId)
+          : this.deps.getEndpointConfig();
         const rpcRes = await invokeConnectUnary<
           { channel: string },
           Partial<CheckDaemonUpdateResponse__Output>
-        >(this.deps.getEndpointConfig(), 'verdor.core.v1.NodeService', 'CheckDaemonUpdate', {
+        >(endpoint, 'verdor.core.v1.NodeService', 'CheckDaemonUpdate', {
           channel: serviceChannel,
         });
         if (isStale()) {
@@ -246,37 +282,51 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
       this.activeCheckContext = null;
     }
 
+    if (resolvedNodeKey) {
+      this.serviceInfoByNodeId.set(resolvedNodeKey, nextService);
+    }
     this.emitSnapshot({
       ...this.snapshot,
       channel,
       checking: false,
       checkedAt,
-      service: nextService,
+      service: isFocusedTarget ? nextService : this.snapshot.service,
+      ...this.buildServicesByNodeField(),
     });
     return this.snapshot;
   }
 
   /**
-   * 切换并持久化更新频道；若当前连着已授权远端节点则尽力联动同步频道并刷新内存生效频道后立即重检。
+   * 切换并持久化更新频道；若目标远端节点已授权则尽力联动同步频道并刷新内存生效频道后立即重检。
    */
-  async setUpdateChannel(rawChannel: UpdateChannel): Promise<DesktopUpdaterSnapshot> {
+  async setUpdateChannel(
+    rawChannel: UpdateChannel,
+    options?: { readonly targetNodeId?: string },
+  ): Promise<DesktopUpdaterSnapshot> {
     const channel = normalizeUpdateChannel(rawChannel);
     if (!channel) {
       throw new Error(`Invalid update channel: ${String(rawChannel)}`);
     }
+    const targetNodeId = options?.targetNodeId?.trim() || undefined;
     this.deps.writeChannel(channel);
     this.emitSnapshot({
       ...this.snapshot,
       channel,
     });
 
-    const conn = this.deps.getConnectionState();
+    const conn = targetNodeId
+      ? this.deps.getConnectionState(targetNodeId)
+      : this.deps.getConnectionState();
     if (conn.status === 'connected' && conn.handshake?.remoteUpdateAllowed) {
       try {
-        const synced = await this.deps.syncRemoteChannel(channel);
+        const synced = targetNodeId
+          ? await this.deps.syncRemoteChannel(channel, targetNodeId)
+          : await this.deps.syncRemoteChannel(channel);
         const effective =
           normalizeUpdateChannel(typeof synced === 'string' ? synced : undefined) ?? channel;
-        const latestConn = this.deps.getConnectionState();
+        const latestConn = targetNodeId
+          ? this.deps.getConnectionState(targetNodeId)
+          : this.deps.getConnectionState();
         if (latestConn.status === 'connected' && latestConn.handshake) {
           this.syncedServiceChannelOverride = {
             nodeIdentity: this.getNodeIdentity(latestConn),
@@ -288,7 +338,7 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
       }
     }
 
-    return this.checkForUpdates({ force: true });
+    return this.checkForUpdates(targetNodeId ? { force: true, targetNodeId } : { force: true });
   }
 
   /** 纯 Web 端不存在桌面安装包下载，直接返回当前快照。 */
@@ -320,25 +370,37 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
    */
   async updateLinkedService(options?: {
     readonly forceWhenBusy?: boolean;
+    readonly targetNodeId?: string;
   }): Promise<DesktopUpdaterSnapshot> {
     if (this.serviceUpdateInFlight) {
       return this.snapshot;
     }
-    const conn = this.deps.getConnectionState();
+    const targetNodeId = options?.targetNodeId?.trim() || undefined;
+    const conn = targetNodeId
+      ? this.deps.getConnectionState(targetNodeId)
+      : this.deps.getConnectionState();
     const channel = this.deps.readChannel();
-    const service = this.snapshot.service ?? this.buildBaselineServiceInfo(conn, channel);
+    const resolvedNodeKey = targetNodeId || conn.handshake?.daemonId || '';
+    const cachedService =
+      (resolvedNodeKey ? this.serviceInfoByNodeId.get(resolvedNodeKey) : undefined) ??
+      (!targetNodeId ? this.snapshot.service : null);
+    const service = cachedService ?? this.buildBaselineServiceInfo(conn, channel);
     if (conn.status !== 'connected' || !service) {
       return this.snapshot;
     }
-    if (!this.snapshot.service) {
+    if (resolvedNodeKey) {
+      this.serviceInfoByNodeId.set(resolvedNodeKey, service);
+    }
+    if (!targetNodeId && !this.snapshot.service) {
       this.emitSnapshot({
         ...this.snapshot,
         service,
+        ...this.buildServicesByNodeField(),
       });
     }
 
     if (service.updateStrategy !== 'daemon_rpc' || !service.remoteUpdateAllowed || !service.updatable) {
-      this.patchService({
+      this.patchServiceForNode(resolvedNodeKey || undefined, {
         status: 'error',
         error: !service.remoteUpdateAllowed
           ? '目标远端设备未开启远程更新授权，请在宿主机执行升级命令。'
@@ -358,7 +420,7 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
         : '';
 
     this.serviceUpdateInFlight = true;
-    this.patchService({
+    this.patchServiceForNode(resolvedNodeKey || undefined, {
       status: 'checking',
       progressPercent: 0,
       error: '',
@@ -376,6 +438,9 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
           restart: true,
         },
         (frame) => {
+          const curEntry =
+            (resolvedNodeKey ? this.serviceInfoByNodeId.get(resolvedNodeKey) : undefined) ??
+            this.snapshot.service;
           const nextStatus = mapProtoUpdateStage(frame.stage);
           if (frame.targetVersion) {
             targetVersion = stripLeadingV(frame.targetVersion);
@@ -390,7 +455,7 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
             failedError = frame.message || frame.errorCode || '远端服务更新失败';
           }
           const resolvedStatus =
-            nextStatus === 'idle' ? this.snapshot.service?.status ?? 'checking' : nextStatus;
+            nextStatus === 'idle' ? curEntry?.status ?? 'checking' : nextStatus;
           const resolvedProgress =
             resolvedStatus === 'error' ||
             resolvedStatus === 'blocked_busy' ||
@@ -398,19 +463,20 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
             resolvedStatus === 'idle'
               ? 0
               : resolveMonotonicUpdateProgress({
-                  previousPercent: this.snapshot.service?.progressPercent,
+                  previousPercent: curEntry?.progressPercent,
                   incomingPercent: frame.progressPercent,
                   stage: resolvedStatus,
                 });
-          this.patchService({
+          this.patchServiceForNode(resolvedNodeKey || undefined, {
             status: resolvedStatus,
             progressPercent: resolvedProgress,
-            latestVersion: targetVersion || this.snapshot.service?.latestVersion || service.latestVersion,
+            latestVersion: targetVersion || curEntry?.latestVersion || service.latestVersion,
             activeTurnCount: frame.activeTurnCount ?? 0,
             runningTaskCount: frame.runningTaskCount ?? 0,
             error: nextStatus === 'error' ? failedError : '',
           });
         },
+        targetNodeId,
       );
 
       if (blockedBusy || failedError) {
@@ -418,24 +484,32 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
       }
 
       if (restartScheduled) {
-        await this.waitAndReconnectAfterRestart(requestChannel, {
-          oldDaemonId,
-          oldDaemonEpoch,
-          targetVersion,
-        });
+        await this.waitAndReconnectAfterRestart(
+          requestChannel,
+          {
+            oldDaemonId,
+            oldDaemonEpoch,
+            targetVersion,
+          },
+          targetNodeId,
+        );
       }
 
       return this.snapshot;
     } catch (err) {
       if (restartScheduled) {
-        await this.waitAndReconnectAfterRestart(requestChannel, {
-          oldDaemonId,
-          oldDaemonEpoch,
-          targetVersion,
-        });
+        await this.waitAndReconnectAfterRestart(
+          requestChannel,
+          {
+            oldDaemonId,
+            oldDaemonEpoch,
+            targetVersion,
+          },
+          targetNodeId,
+        );
         return this.snapshot;
       }
-      this.patchService({
+      this.patchServiceForNode(resolvedNodeKey || undefined, {
         status: 'error',
         error: err instanceof Error ? err.message : String(err),
       });
@@ -472,10 +546,14 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
     };
   }
 
-  /** 由 `WebConnectAdapter` 在连接状态变化时调用。 */
-  handleConnectionStateChanged(state: ConnectionState): void {
+  /** 由 `WebConnectAdapter` 在连接状态变化时调用（支持传入所属 `nodeId`）。 */
+  handleConnectionStateChanged(state: ConnectionState, nodeId?: string): void {
+    const resolvedNodeKey = nodeId?.trim() || state.handshake?.daemonId || '';
+    const focusedNodeKey = this.deps.getConnectionState().handshake?.daemonId || '';
+    const isFocused = !resolvedNodeKey || !focusedNodeKey || resolvedNodeKey === focusedNodeKey;
     const nextIdentity = this.getNodeIdentity(state);
     if (
+      isFocused &&
       this.syncedServiceChannelOverride &&
       this.syncedServiceChannelOverride.nodeIdentity !== nextIdentity
     ) {
@@ -488,15 +566,21 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
       const channel = this.deps.readChannel();
       const baseline = this.buildBaselineServiceInfo(state, channel);
       if (baseline) {
+        if (resolvedNodeKey) {
+          this.serviceInfoByNodeId.set(resolvedNodeKey, baseline);
+        }
         this.emitSnapshot({
           ...this.snapshot,
           channel,
           checking: false,
-          service: baseline,
+          service: isFocused ? baseline : this.snapshot.service,
+          ...this.buildServicesByNodeField(),
         });
       }
       // 仅执行非阻塞静默版本检测告知（30 分钟同节点节流冷却；绝不自动升级）
-      void this.checkForUpdates({ force: false }).catch(() => {
+      void this.checkForUpdates(
+        resolvedNodeKey ? { force: false, targetNodeId: resolvedNodeKey } : { force: false },
+      ).catch(() => {
         // 静默忽略后台检测异常
       });
       return;
@@ -505,21 +589,41 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
     if (state.status === 'disconnected' && !this.suppressDisconnectClear) {
       this.checkToken += 1;
       this.activeCheckContext = null;
+      if (resolvedNodeKey) {
+        this.serviceInfoByNodeId.delete(resolvedNodeKey);
+      } else {
+        this.serviceInfoByNodeId.clear();
+      }
+      const nextFocusedService = isFocused
+        ? (focusedNodeKey ? this.serviceInfoByNodeId.get(focusedNodeKey) ?? null : null)
+        : this.snapshot.service;
       this.emitSnapshot({
         ...this.snapshot,
         checking: false,
-        service: null,
+        service: nextFocusedService,
+        ...this.buildServicesByNodeField(),
       });
     }
   }
 
-  /** 由 `WebConnectAdapter` 在收到全局通知帧时调用，消费 `daemonUpdate` 广播并正确收敛终态。 */
-  handleNoticeFrame(frame: NoticeFrame__Output): void {
+  /** 由 `WebConnectAdapter` 在收到全局通知帧时调用，消费 `daemonUpdate` 广播并按 `nodeId` 精准收敛终态。 */
+  handleNoticeFrame(frame: WithNodeId<NoticeFrame__Output>): void {
     const notice = frame.daemonUpdate;
-    if (!notice || !this.snapshot.service) {
+    if (!notice) {
       return;
     }
-    const currentEpoch = this.deps.getConnectionState().handshake?.daemonEpoch || '';
+    const targetNodeId = frame.nodeId?.trim() || undefined;
+    const conn = targetNodeId
+      ? this.deps.getConnectionState(targetNodeId)
+      : this.deps.getConnectionState();
+    const resolvedNodeKey = targetNodeId || conn.handshake?.daemonId || '';
+    const existing =
+      (resolvedNodeKey ? this.serviceInfoByNodeId.get(resolvedNodeKey) : undefined) ??
+      (!targetNodeId ? this.snapshot.service : null);
+    if (!existing) {
+      return;
+    }
+    const currentEpoch = conn.handshake?.daemonEpoch || '';
     if (notice.daemonEpoch && currentEpoch && notice.daemonEpoch !== currentEpoch) {
       return;
     }
@@ -529,10 +633,10 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
     }
     const nextLatest = notice.targetVersion
       ? stripLeadingV(notice.targetVersion)
-      : this.snapshot.service.latestVersion;
+      : existing.latestVersion;
 
     if (nextStatus === 'up-to-date') {
-      this.patchService({
+      this.patchServiceForNode(resolvedNodeKey || undefined, {
         status: 'up-to-date',
         hasUpdate: false,
         latestVersion: nextLatest,
@@ -542,16 +646,16 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
       return;
     }
     if (nextStatus === 'error') {
-      this.patchService({
+      this.patchServiceForNode(resolvedNodeKey || undefined, {
         status: 'error',
         latestVersion: nextLatest,
         progressPercent: 0,
-        error: notice.message || this.snapshot.service.error || '远端服务更新失败',
+        error: notice.message || existing.error || '远端服务更新失败',
       });
       return;
     }
     if (nextStatus === 'blocked_busy') {
-      this.patchService({
+      this.patchServiceForNode(resolvedNodeKey || undefined, {
         status: 'blocked_busy',
         latestVersion: nextLatest,
         progressPercent: 0,
@@ -560,16 +664,16 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
       return;
     }
     if (nextStatus === 'staging') {
-      this.patchService({
+      this.patchServiceForNode(resolvedNodeKey || undefined, {
         status: 'staging',
         latestVersion: nextLatest,
-        progressPercent: Math.max(this.snapshot.service.progressPercent, 90),
+        progressPercent: Math.max(existing.progressPercent, 90),
         error: '',
       });
       return;
     }
     if (nextStatus === 'restarting') {
-      this.patchService({
+      this.patchServiceForNode(resolvedNodeKey || undefined, {
         status: 'restarting',
         latestVersion: nextLatest,
         progressPercent: 100,
@@ -577,7 +681,7 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
       });
       return;
     }
-    this.patchService({
+    this.patchServiceForNode(resolvedNodeKey || undefined, {
       status: nextStatus,
       latestVersion: nextLatest,
       error: '',
@@ -656,8 +760,11 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
   private async consumeUpdateDaemonStream(
     req: { readonly channel: string; readonly forceWhenBusy: boolean; readonly restart: boolean },
     onFrame: (frame: Partial<UpdateDaemonResponse__Output>) => void,
+    targetNodeId?: string,
   ): Promise<void> {
-    const endpoint = this.deps.getEndpointConfig();
+    const endpoint = targetNodeId
+      ? this.deps.getEndpointConfig(targetNodeId)
+      : this.deps.getEndpointConfig();
     if (!endpoint.baseUrl) {
       throw new Error('当前未连接到远端设备');
     }
@@ -779,9 +886,11 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
       readonly oldDaemonEpoch: string;
       readonly targetVersion: string;
     },
+    targetNodeId?: string,
   ): Promise<void> {
+    const resolvedNodeKey = targetNodeId || expected.oldDaemonId || undefined;
     this.suppressDisconnectClear = true;
-    this.patchService({
+    this.patchServiceForNode(resolvedNodeKey, {
       status: 'restarting',
       progressPercent: 100,
       error: '',
@@ -793,7 +902,9 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
       while (this.now() <= deadline) {
         await sleep(this.reconnectPollIntervalMs);
         try {
-          const reconnected = await this.deps.reconnectLastNode();
+          const reconnected = targetNodeId
+            ? await this.deps.reconnectLastNode(targetNodeId)
+            : await this.deps.reconnectLastNode();
           if (reconnected.status === 'connected' && reconnected.handshake) {
             lastConnectedState = reconnected;
             const hs = reconnected.handshake;
@@ -809,16 +920,23 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
             if (idMatches && epochChanged && versionReached) {
               const refreshed = this.buildBaselineServiceInfo(reconnected, channel);
               if (refreshed) {
+                const updated: LinkedServiceUpdateInfo = {
+                  ...refreshed,
+                  hasUpdate: false,
+                  latestVersion: refreshed.currentVersion,
+                  status: 'up-to-date',
+                  progressPercent: 100,
+                  error: '',
+                };
+                if (resolvedNodeKey) {
+                  this.serviceInfoByNodeId.set(resolvedNodeKey, updated);
+                }
+                const focusedId = this.deps.getConnectionState().handshake?.daemonId || '';
+                const isFocused = !resolvedNodeKey || !focusedId || resolvedNodeKey === focusedId;
                 this.emitSnapshot({
                   ...this.snapshot,
-                  service: {
-                    ...refreshed,
-                    hasUpdate: false,
-                    latestVersion: refreshed.currentVersion,
-                    status: 'up-to-date',
-                    progressPercent: 100,
-                    error: '',
-                  },
+                  service: isFocused ? updated : this.snapshot.service,
+                  ...this.buildServicesByNodeField(),
                 });
               }
               return;
@@ -847,19 +965,26 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
             expected.targetVersion &&
               compareSemver(actualVersion, expected.targetVersion) < 0,
           );
+          const updated: LinkedServiceUpdateInfo = {
+            ...refreshed,
+            hasUpdate: stillHasUpdate,
+            latestVersion: expected.targetVersion || refreshed.currentVersion,
+            status: 'error',
+            progressPercent: 0,
+            error: detail,
+          };
+          if (resolvedNodeKey) {
+            this.serviceInfoByNodeId.set(resolvedNodeKey, updated);
+          }
+          const focusedId = this.deps.getConnectionState().handshake?.daemonId || '';
+          const isFocused = !resolvedNodeKey || !focusedId || resolvedNodeKey === focusedId;
           this.emitSnapshot({
             ...this.snapshot,
-            service: {
-              ...refreshed,
-              hasUpdate: stillHasUpdate,
-              latestVersion: expected.targetVersion || refreshed.currentVersion,
-              status: 'error',
-              progressPercent: 0,
-              error: detail,
-            },
+            service: isFocused ? updated : this.snapshot.service,
+            ...this.buildServicesByNodeField(),
           });
         } else {
-          this.patchService({
+          this.patchServiceForNode(resolvedNodeKey, {
             currentVersion: actualVersion,
             status: 'error',
             progressPercent: 0,
@@ -869,7 +994,7 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
         return;
       }
 
-      this.patchService({
+      this.patchServiceForNode(resolvedNodeKey, {
         status: 'error',
         error: '远端服务已重启，但等待重新连接超时，请稍后手动重连。',
       });
@@ -986,16 +1111,51 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
     };
   }
 
-  private patchService(patch: Partial<LinkedServiceUpdateInfo>): void {
-    if (!this.snapshot.service) {
+  private buildServicesByNodeField(): {
+    readonly servicesByNodeId?: Readonly<Record<string, LinkedServiceUpdateInfo>>;
+  } {
+    if (this.deps.listConnectedNodes) {
+      const channel = this.deps.readChannel();
+      for (const entry of this.deps.listConnectedNodes()) {
+        if (!this.serviceInfoByNodeId.has(entry.nodeId)) {
+          const baseline = this.buildBaselineServiceInfo(entry.state, channel);
+          if (baseline) {
+            this.serviceInfoByNodeId.set(entry.nodeId, baseline);
+          }
+        }
+      }
+    }
+    if (this.serviceInfoByNodeId.size === 0) {
+      return {};
+    }
+    return {
+      servicesByNodeId: Object.fromEntries(this.serviceInfoByNodeId.entries()),
+    };
+  }
+
+  private patchServiceForNode(
+    nodeId: string | undefined,
+    patch: Partial<LinkedServiceUpdateInfo>,
+  ): void {
+    const targetKey = nodeId?.trim() || undefined;
+    const base =
+      (targetKey ? this.serviceInfoByNodeId.get(targetKey) : undefined) ?? this.snapshot.service;
+    if (!base) {
       return;
     }
+    const nextEntry: LinkedServiceUpdateInfo = {
+      ...base,
+      ...patch,
+    };
+    if (targetKey) {
+      this.serviceInfoByNodeId.set(targetKey, nextEntry);
+    }
+    const focusedId = this.deps.getConnectionState().handshake?.daemonId || '';
+    const isFocused = !targetKey || !focusedId || targetKey === focusedId;
     this.emitSnapshot({
       ...this.snapshot,
-      service: {
-        ...this.snapshot.service,
-        ...patch,
-      },
+      service: isFocused ? nextEntry : this.snapshot.service,
+      ...this.buildServicesByNodeField(),
     });
   }
 

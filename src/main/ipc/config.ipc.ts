@@ -28,124 +28,117 @@ import type {
   UpsertModelProviderInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
+import { extractScopedIpcArgs, resolveScopedBridge } from './node-scope';
 
 // ==============================
 // 导出 Write-Only 配置服务 IPC 注册函数
 // ==============================
 
 /**
- * `[Main]` 注册严格遵守 Write-Only 安全边界的 `ConfigService` IPC 处理器。
- *
- * @remarks
- * 安全边界（`design/0030`）：
- * - 查询通道（`getConfigSummary`、`resolveModelMetadata`、`listProviderPresets`、`getIdentity`、
- *   `getDiagnostics`）仅返回 VerdorDaemon 脱敏后的摘要与 `authHint` 掩码，**永不向渲染进程返回明文密钥**；
- * - Write-Only 写入与探活通道（`setProviderAuth`、`testProviderConnection`、`fetchProviderModels` 等）
- *   仅将渲染层瞬态输入单向透传至受保护 gRPC 通道，主进程绝不持久化至本地存储、绝不记入日志。
+ * `[Main]` 注册严格遵守 Write-Only 安全边界的 `ConfigService` IPC 处理器（支持 `node-scope` 多设备定向路由）。
  *
  * @param manager - 主进程 {@link ConnectionManager} 实例
  * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表
  */
 export function registerConfigIpc(manager: ConnectionManager): string[] {
-  const bridge = manager.getBridge();
+  const handleScoped = <R>(
+    channel: string,
+    fn: (bridge: ReturnType<ConnectionManager['getBridge']>, args: unknown[]) => R,
+  ) => {
+    ipcMain.handle(channel, (_evt, ...rawArgs: unknown[]) => {
+      const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+      return fn(resolveScopedBridge(manager, nodeId), args);
+    });
+  };
 
-  ipcMain.handle(IPC_INVOKE.configGetSummary, () => bridge.getConfigSummary());
-  ipcMain.handle(IPC_INVOKE.configUpdateSettings, (_evt, req: UpdateSettingsInput) =>
-    bridge.updateSettings(req),
+  handleScoped(IPC_INVOKE.configGetSummary, (bridge) => bridge.getConfigSummary());
+  handleScoped(IPC_INVOKE.configUpdateSettings, (bridge, [req]) =>
+    bridge.updateSettings(req as UpdateSettingsInput),
   );
-  ipcMain.handle(IPC_INVOKE.configUpsertModelProvider, (_evt, req: UpsertModelProviderInput) =>
-    bridge.upsertModelProvider(req),
+  handleScoped(IPC_INVOKE.configUpsertModelProvider, (bridge, [req]) =>
+    bridge.upsertModelProvider(req as UpsertModelProviderInput),
   );
-  ipcMain.handle(IPC_INVOKE.configDeleteModelProvider, (_evt, req: DeleteModelProviderInput) =>
-    bridge.deleteModelProvider(req),
+  handleScoped(IPC_INVOKE.configDeleteModelProvider, (bridge, [req]) =>
+    bridge.deleteModelProvider(req as DeleteModelProviderInput),
   );
-  ipcMain.handle(IPC_INVOKE.configSetProviderAuth, (_evt, req: SetProviderAuthInput) =>
-    bridge.setProviderAuth(req),
+  handleScoped(IPC_INVOKE.configSetProviderAuth, (bridge, [req]) =>
+    bridge.setProviderAuth(req as SetProviderAuthInput),
   );
-  ipcMain.handle(IPC_INVOKE.configDeleteProviderAuth, (_evt, req: DeleteProviderAuthInput) =>
-    bridge.deleteProviderAuth(req),
+  handleScoped(IPC_INVOKE.configDeleteProviderAuth, (bridge, [req]) =>
+    bridge.deleteProviderAuth(req as DeleteProviderAuthInput),
   );
-  ipcMain.handle(
-    IPC_INVOKE.configTestProviderConnection,
-    (_evt, req: TestProviderConnectionInput) => bridge.testProviderConnection(req),
+  handleScoped(IPC_INVOKE.configTestProviderConnection, (bridge, [req]) =>
+    bridge.testProviderConnection(req as TestProviderConnectionInput),
   );
-  ipcMain.handle(
-    IPC_INVOKE.configTestCapabilityModel,
-    (_evt, req?: TestCapabilityModelInput) => bridge.testCapabilityModel(req),
+  handleScoped(IPC_INVOKE.configTestCapabilityModel, (bridge, [req]) =>
+    bridge.testCapabilityModel(req as TestCapabilityModelInput | undefined),
   );
-  ipcMain.handle(IPC_INVOKE.configGetPlatformAICapabilityStatus, () =>
+  handleScoped(IPC_INVOKE.configGetPlatformAICapabilityStatus, (bridge) =>
     bridge.getPlatformAICapabilityStatus(),
   );
-  ipcMain.handle(IPC_INVOKE.configFetchProviderModels, (_evt, req: FetchProviderModelsInput) =>
-    bridge.fetchProviderModels(req),
+  handleScoped(IPC_INVOKE.configFetchProviderModels, (bridge, [req]) =>
+    bridge.fetchProviderModels(req as FetchProviderModelsInput),
   );
-  ipcMain.handle(IPC_INVOKE.configListProviderPresets, () => bridge.listProviderPresets());
-  ipcMain.handle(IPC_INVOKE.configResolveModelMetadata, (_evt, req: ResolveModelMetadataInput) =>
-    bridge.resolveModelMetadata(req),
+  handleScoped(IPC_INVOKE.configListProviderPresets, (bridge) => bridge.listProviderPresets());
+  handleScoped(IPC_INVOKE.configResolveModelMetadata, (bridge, [req]) =>
+    bridge.resolveModelMetadata(req as ResolveModelMetadataInput),
   );
-  ipcMain.handle(IPC_INVOKE.configUpdateHarness, (_evt, req: UpdateHarnessConfigInput) =>
-    bridge.updateHarnessConfig(req),
+  handleScoped(IPC_INVOKE.configUpdateHarness, (bridge, [req]) =>
+    bridge.updateHarnessConfig(req as UpdateHarnessConfigInput),
   );
-  ipcMain.handle(IPC_INVOKE.configListHarnessAccounts, (_evt, req: ListHarnessAccountsInput) =>
-    bridge.listHarnessAccounts(req),
+  handleScoped(IPC_INVOKE.configListHarnessAccounts, (bridge, [req]) =>
+    bridge.listHarnessAccounts(req as ListHarnessAccountsInput),
   );
-  ipcMain.handle(IPC_INVOKE.configCreateHarnessAccount, (_evt, req: CreateHarnessAccountInput) =>
-    bridge.createHarnessAccount(req),
+  handleScoped(IPC_INVOKE.configCreateHarnessAccount, (bridge, [req]) =>
+    bridge.createHarnessAccount(req as CreateHarnessAccountInput),
   );
-  ipcMain.handle(IPC_INVOKE.configUpdateHarnessAccount, (_evt, req: UpdateHarnessAccountInput) =>
-    bridge.updateHarnessAccount(req),
+  handleScoped(IPC_INVOKE.configUpdateHarnessAccount, (bridge, [req]) =>
+    bridge.updateHarnessAccount(req as UpdateHarnessAccountInput),
   );
-  ipcMain.handle(IPC_INVOKE.configDeleteHarnessAccount, (_evt, req: DeleteHarnessAccountInput) =>
-    bridge.deleteHarnessAccount(req),
+  handleScoped(IPC_INVOKE.configDeleteHarnessAccount, (bridge, [req]) =>
+    bridge.deleteHarnessAccount(req as DeleteHarnessAccountInput),
   );
-  ipcMain.handle(
-    IPC_INVOKE.configSetDefaultHarnessAccount,
-    (_evt, req: SetDefaultHarnessAccountInput) => bridge.setDefaultHarnessAccount(req),
+  handleScoped(IPC_INVOKE.configSetDefaultHarnessAccount, (bridge, [req]) =>
+    bridge.setDefaultHarnessAccount(req as SetDefaultHarnessAccountInput),
   );
-  ipcMain.handle(
-    IPC_INVOKE.configGetHarnessThirdPartyModels,
-    (_evt, req: GetHarnessThirdPartyModelsInput) => bridge.getHarnessThirdPartyModels(req),
+  handleScoped(IPC_INVOKE.configGetHarnessThirdPartyModels, (bridge, [req]) =>
+    bridge.getHarnessThirdPartyModels(req as GetHarnessThirdPartyModelsInput),
   );
-  ipcMain.handle(
-    IPC_INVOKE.configSaveHarnessThirdPartyModels,
-    (_evt, req: SaveHarnessThirdPartyModelsInput) => bridge.saveHarnessThirdPartyModels(req),
+  handleScoped(IPC_INVOKE.configSaveHarnessThirdPartyModels, (bridge, [req]) =>
+    bridge.saveHarnessThirdPartyModels(req as SaveHarnessThirdPartyModelsInput),
   );
-  ipcMain.handle(IPC_INVOKE.configSearchModelCatalog, (_evt, req: SearchModelCatalogInput) =>
-    bridge.searchModelCatalog(req),
+  handleScoped(IPC_INVOKE.configSearchModelCatalog, (bridge, [req]) =>
+    bridge.searchModelCatalog(req as SearchModelCatalogInput),
   );
-  ipcMain.handle(IPC_INVOKE.configListModelRegistryOverview, () =>
+  handleScoped(IPC_INVOKE.configListModelRegistryOverview, (bridge) =>
     bridge.listModelRegistryOverview(),
   );
-  ipcMain.handle(
-    IPC_INVOKE.configUpsertModelCatalogBinding,
-    (_evt, req: UpsertModelCatalogBindingInput) => bridge.upsertModelCatalogBinding(req),
+  handleScoped(IPC_INVOKE.configUpsertModelCatalogBinding, (bridge, [req]) =>
+    bridge.upsertModelCatalogBinding(req as UpsertModelCatalogBindingInput),
   );
-  ipcMain.handle(
-    IPC_INVOKE.configDeleteModelCatalogBinding,
-    (_evt, req: DeleteModelCatalogBindingInput) => bridge.deleteModelCatalogBinding(req),
+  handleScoped(IPC_INVOKE.configDeleteModelCatalogBinding, (bridge, [req]) =>
+    bridge.deleteModelCatalogBinding(req as DeleteModelCatalogBindingInput),
   );
-  ipcMain.handle(
-    IPC_INVOKE.configUpsertCustomAcpProvider,
-    (_evt, req: UpsertCustomAcpProviderInput) => bridge.upsertCustomAcpProvider(req),
+  handleScoped(IPC_INVOKE.configUpsertCustomAcpProvider, (bridge, [req]) =>
+    bridge.upsertCustomAcpProvider(req as UpsertCustomAcpProviderInput),
   );
-  ipcMain.handle(
-    IPC_INVOKE.configDeleteCustomAcpProvider,
-    (_evt, req: DeleteCustomAcpProviderInput) => bridge.deleteCustomAcpProvider(req),
+  handleScoped(IPC_INVOKE.configDeleteCustomAcpProvider, (bridge, [req]) =>
+    bridge.deleteCustomAcpProvider(req as DeleteCustomAcpProviderInput),
   );
-  ipcMain.handle(IPC_INVOKE.configGetIdentity, () => bridge.getIdentity());
-  ipcMain.handle(IPC_INVOKE.configGetDiagnostics, () => bridge.getDiagnostics());
-  ipcMain.handle(IPC_INVOKE.configListMcpServers, () => bridge.listMcpServers());
-  ipcMain.handle(IPC_INVOKE.configUpsertMcpServer, (_evt, req: UpsertMcpServerInput) =>
-    bridge.upsertMcpServer(req),
+  handleScoped(IPC_INVOKE.configGetIdentity, (bridge) => bridge.getIdentity());
+  handleScoped(IPC_INVOKE.configGetDiagnostics, (bridge) => bridge.getDiagnostics());
+  handleScoped(IPC_INVOKE.configListMcpServers, (bridge) => bridge.listMcpServers());
+  handleScoped(IPC_INVOKE.configUpsertMcpServer, (bridge, [req]) =>
+    bridge.upsertMcpServer(req as UpsertMcpServerInput),
   );
-  ipcMain.handle(IPC_INVOKE.configDeleteMcpServer, (_evt, req: DeleteMcpServerInput) =>
-    bridge.deleteMcpServer(req),
+  handleScoped(IPC_INVOKE.configDeleteMcpServer, (bridge, [req]) =>
+    bridge.deleteMcpServer(req as DeleteMcpServerInput),
   );
-  ipcMain.handle(IPC_INVOKE.configSetMcpServerEnabled, (_evt, req: SetMcpServerEnabledInput) =>
-    bridge.setMcpServerEnabled(req),
+  handleScoped(IPC_INVOKE.configSetMcpServerEnabled, (bridge, [req]) =>
+    bridge.setMcpServerEnabled(req as SetMcpServerEnabledInput),
   );
-  ipcMain.handle(IPC_INVOKE.configReconnectMcpServer, (_evt, name: string) =>
-    bridge.reconnectMcpServer(name),
+  handleScoped(IPC_INVOKE.configReconnectMcpServer, (bridge, [name]) =>
+    bridge.reconnectMcpServer(name as string),
   );
 
   return [

@@ -62,6 +62,8 @@ export type {
  * Electron 结构化克隆（Structured Clone）边界。通过 `event` 字段进行穷尽分支分发。
  */
 export interface SerializedBackgroundFrame {
+  /** 可选归属节点 ID（多设备并行池下由流控制器统一注入）。 */
+  nodeId?: string;
   /** 关联后台任务或交互式 PTY 终端的唯一标识。 */
   taskId: string;
   /** 本帧在任务输出流中的单调递增字节偏移量（`uint64` 十进制字符串）。 */

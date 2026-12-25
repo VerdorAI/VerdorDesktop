@@ -14,6 +14,7 @@
  * - `verdor://oauth/callback` 在主进程内直接完成 `state` 常量时间比对与换票，不进入本事件流。
  */
 
+import type { DeviceRecord } from '../../types/connection';
 import type { HubSessionSummary } from './hub';
 
 // ==============================
@@ -34,6 +35,22 @@ export type VerdorDeepLinkEvent =
       /** 脱敏后的临时配对码前缀（如 `vhubn_Ab12Cd••••`，不含完整密钥明文）。 */
       readonly codePrefix: string;
       /** 可选目标节点备注标签。 */
+      readonly label?: string;
+    }
+  | {
+      /** 离线无 Hub 局域网/直连一次性高熵配对请求（`verdor://direct/pair?...#vpair_...`）。 */
+      readonly kind: 'direct_pair';
+      /** 主进程生成的一次性内存暂存槽标识（确认或取消后即刻销毁）。 */
+      readonly requestId: string;
+      /** 目标宿主机守护进程 ID。 */
+      readonly daemonId: string;
+      /** 链接钉扎的叶证书 SHA-256 指纹（64 位小写 hex）。 */
+      readonly certSha256: string;
+      /** 候选直连地址列表（经白名单过滤，支持多网卡）。 */
+      readonly addrs: readonly string[];
+      /** 脱敏后的一次性配对码前缀（如 `vpair_Ab12Cd••••`，不含完整明文）。 */
+      readonly codePrefix: string;
+      /** 可选设备备注标签。 */
       readonly label?: string;
     }
   | {
@@ -114,6 +131,15 @@ export interface DesktopDeepLinkBridge {
    * @param clientName - 可选本机节点显示别名
    */
   confirmHubPair(requestId: string, clientName?: string): Promise<HubSessionSummary>;
+
+  /**
+   * 用户在确认弹窗核对直连候选地址、证书指纹与脱敏前缀并点击确认后，通知主进程凭 `requestId`
+   * 消费暂存的 `vpair_` 一次性配对码换发长期直连凭据并接入该设备；无论成败均立即销毁暂存槽。
+   *
+   * @param requestId - 与 {@link VerdorDeepLinkEvent} 中 `direct_pair` 对应的暂存槽 ID
+   * @param alias - 可选用户自定义设备别名
+   */
+  confirmDirectPair?(requestId: string, alias?: string): Promise<DeviceRecord>;
 
   /**
    * 用户取消或关闭确认弹窗时调用，立即释放并覆盖清零主进程对应的内存暂存槽。

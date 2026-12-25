@@ -236,6 +236,21 @@ export class ConfigRpcService {
       ...(req.locale !== undefined ? { locale: req.locale } : {}),
       ...(req.directListenAddr !== undefined ? { directListenAddr: req.directListenAddr } : {}),
       ...(req.directEnabled !== undefined ? { directEnabled: req.directEnabled } : {}),
+      ...(req.directAutoEnabled !== undefined
+        ? { directAutoEnabled: req.directAutoEnabled }
+        : {}),
+      ...(req.directAllowPublicWan !== undefined
+        ? { directAllowPublicWan: req.directAllowPublicWan }
+        : {}),
+      ...(req.directAdvertiseEndpointsToHub !== undefined
+        ? { directAdvertiseEndpointsToHub: req.directAdvertiseEndpointsToHub }
+        : {}),
+      ...(req.directLanBeaconEnabled !== undefined
+        ? { directLanBeaconEnabled: req.directLanBeaconEnabled }
+        : {}),
+      ...(req.directAdvertiseAddrs !== undefined
+        ? { directAdvertiseAddrs: { addrs: [...req.directAdvertiseAddrs] } }
+        : {}),
       ...(req.hubEndpoint !== undefined ? { hubEndpoint: req.hubEndpoint } : {}),
       ...(req.socketPath !== undefined ? { socketPath: req.socketPath } : {}),
       ...(req.updateChannel !== undefined ? { updateChannel: req.updateChannel } : {}),

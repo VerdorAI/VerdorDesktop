@@ -15,12 +15,16 @@ import {
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 import type {
   DesktopPreferences,
+  DeviceUserMetadata,
   RemoteNodeProfile,
   RemoteTransportKind,
 } from '../../shared/types';
+import { DEFAULT_ROUTING_POLICY, sanitizeRoutingPolicy } from '../../shared/types/connection';
 import type { ResolvedVerdorPaths } from '../daemon/paths';
 import {
   ensurePrivateDir,
+  sanitizeDevicesMetaMap,
+  sanitizeDeviceUserMetadata,
   sanitizePreferences,
   VALID_REMOTE_TRANSPORTS,
   writeJsonAtomically,
@@ -234,7 +238,100 @@ export class DesktopStore {
         }
       }
     }
+    if ('routing' in patch) {
+      merged.routing = sanitizeRoutingPolicy(
+        patch.routing,
+        current.routing ?? DEFAULT_ROUTING_POLICY,
+      );
+    }
+    if ('viewScope' in patch) {
+      const trimmed = typeof patch.viewScope === 'string' ? patch.viewScope.trim() : '';
+      if (trimmed) {
+        merged.viewScope = trimmed;
+      } else {
+        delete merged.viewScope;
+      }
+    }
+    if ('lastNewSessionDeviceId' in patch) {
+      const trimmed =
+        typeof patch.lastNewSessionDeviceId === 'string'
+          ? patch.lastNewSessionDeviceId.trim()
+          : '';
+      if (trimmed) {
+        merged.lastNewSessionDeviceId = trimmed;
+      } else {
+        delete merged.lastNewSessionDeviceId;
+      }
+    }
     return this.savePreferences(merged);
+  }
+
+  /**
+   * 读取 `~/.verdor/desktop/devices.json` 中的全部非密设备个性化配置。
+   *
+   * @remarks
+   * 读取前校验非符号链接；文件缺失或损坏时安全回退为空对象 `{}`。
+   */
+  public loadDevicesMeta(): Record<string, DeviceUserMetadata> {
+    try {
+      const stat = fs.lstatSync(this.paths.desktopDevicesFile);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        return {};
+      }
+      const raw = fs.readFileSync(this.paths.desktopDevicesFile, 'utf8');
+      const parsed = JSON.parse(raw);
+      return sanitizeDevicesMetaMap(parsed);
+    } catch {
+      return {};
+    }
+  }
+
+  /**
+   * 按严格非密白名单清洗并原子落盘整份 `devices.json`（目录 `0700`、文件 `0600`、拒软链）。
+   */
+  public saveDevicesMeta(
+    map: Record<string, DeviceUserMetadata>,
+  ): Record<string, DeviceUserMetadata> {
+    const sanitized = sanitizeDevicesMetaMap(map);
+    ensurePrivateDir(this.paths.verdorRootDir);
+    ensurePrivateDir(this.paths.desktopDir);
+    writeJsonAtomically(this.paths.desktopDevicesFile, sanitized);
+    return sanitized;
+  }
+
+  /**
+   * 增量更新指定设备的非密个性化元数据并原子落盘。
+   */
+  public updateDeviceMeta(
+    deviceId: string,
+    patch: Partial<DeviceUserMetadata>,
+  ): DeviceUserMetadata {
+    const key = deviceId.trim();
+    if (!key || key.length > 128 || /[\r\n\0]/.test(key)) {
+      throw new Error(`Invalid deviceId for devices.json: "${deviceId}"`);
+    }
+    const all = this.loadDevicesMeta();
+    const nextEntry = sanitizeDeviceUserMetadata(patch, all[key]);
+    all[key] = nextEntry;
+    this.saveDevicesMeta(all);
+    return nextEntry;
+  }
+
+  /**
+   * 从 `devices.json` 删除指定设备的持久化非密元数据条目。
+   */
+  public deleteDeviceMeta(deviceId: string): boolean {
+    const key = deviceId.trim();
+    if (!key) {
+      return false;
+    }
+    const all = this.loadDevicesMeta();
+    if (!Object.prototype.hasOwnProperty.call(all, key)) {
+      return false;
+    }
+    delete all[key];
+    this.saveDevicesMeta(all);
+    return true;
   }
 
   /**
@@ -253,13 +350,23 @@ export class DesktopStore {
       if (!Array.isArray(parsed)) {
         return [];
       }
-      return parsed.filter(
-        (item): item is RemoteNodeProfile =>
-          Boolean(item) &&
-          typeof item.id === 'string' &&
-          typeof item.name === 'string' &&
-          VALID_REMOTE_TRANSPORTS.has(item.transport as RemoteTransportKind),
-      );
+      return parsed
+        .filter(
+          (item): item is RemoteNodeProfile =>
+            Boolean(item) &&
+            typeof item.id === 'string' &&
+            typeof item.name === 'string' &&
+            VALID_REMOTE_TRANSPORTS.has(item.transport as RemoteTransportKind),
+        )
+        .map((item) => {
+          const lastKnownDaemonId =
+            typeof item.lastKnownDaemonId === 'string' && item.lastKnownDaemonId.trim()
+              ? item.lastKnownDaemonId.trim()
+              : undefined;
+          return lastKnownDaemonId !== undefined
+            ? { ...item, lastKnownDaemonId }
+            : item;
+        });
     } catch {
       return [];
     }
@@ -279,6 +386,13 @@ export class DesktopStore {
    */
   public saveProfile(profile: Omit<RemoteNodeProfile, 'updatedUnixMs'>): RemoteNodeProfile[] {
     const existing = this.listProfiles();
+    const prev = profile.id ? existing.find((item) => item.id === profile.id) : undefined;
+    const explicitDaemonId =
+      'lastKnownDaemonId' in profile
+        ? profile.lastKnownDaemonId?.trim() || undefined
+        : prev?.transport === profile.transport
+          ? prev?.lastKnownDaemonId?.trim() || undefined
+          : undefined;
     // 严格仅保留非密配置字段，严禁持久化 Bearer Token、OAuth 凭据或 API Key
     const sanitized: RemoteNodeProfile = {
       id: profile.id || crypto.randomUUID(),
@@ -292,6 +406,7 @@ export class DesktopStore {
       sshPort:
         typeof profile.sshPort === 'number' && profile.sshPort > 0 ? profile.sshPort : undefined,
       identityFile: profile.identityFile?.trim() || undefined,
+      ...(explicitDaemonId ? { lastKnownDaemonId: explicitDaemonId } : {}),
       updatedUnixMs: Date.now(),
     };
 

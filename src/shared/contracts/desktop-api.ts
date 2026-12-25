@@ -31,6 +31,7 @@ import type {
   RuntimeProfile,
 } from './apis/connection';
 import type { DesktopDeepLinkBridge, VerdorDeepLinkEvent } from './apis/deep-link';
+import type { DesktopDevicesBridge, DevicesApi } from './apis/devices';
 import type {
   DesktopHubBridge,
   HubApi,
@@ -115,6 +116,7 @@ export type {
   DesktopBrowserBridge,
   DesktopComputerBridge,
   DesktopDeepLinkBridge,
+  DesktopDevicesBridge,
   DesktopDiagnosticsBridge,
   DesktopEventSubscriptions,
   DesktopHubBridge,
@@ -128,6 +130,7 @@ export type {
   DesktopUpdaterSnapshot,
   DesktopUsageBridge,
   DesktopWorkspaceBridge,
+  DevicesApi,
   DiagnosticSourceSummary,
   DiagnosticTimeRange,
   ExportDiagnosticLogsOptions,
@@ -223,7 +226,16 @@ export interface VerdorDesktopApi
   readonly notifications?: DesktopNotificationsBridge;
   /** 设置「关于与更新」诊断日志脱敏导出与本机日志目录定位双栖桥接（`design/0077`）。 */
   readonly diagnostics?: DesktopDiagnosticsBridge;
+  /** 多设备并行连接池、智能选路策略与直连凭据管理双栖桥接（`design/0082`）。 */
+  readonly devices?: DesktopDevicesBridge;
+  /** 返回绑定至指定设备槽位 `nodeId` 的白名单定向桌面桥接视图（绝不暴露裸 `ipcRenderer`）。 */
+  readonly forNode?: (nodeId: string) => VerdorDesktopApi;
 }
+
+/**
+ * 绑定至特定设备槽位 `nodeId` 的零拷贝客户端视图契约（`design/0082`）。
+ */
+export type VerdorNodeScopedClient = VerdorClient;
 
 /**
  * 渲染层平台无关的统一客户端契约类型别名。
@@ -244,4 +256,8 @@ export type VerdorClient =
     AutomationAPI & {
       /** VerdorHub 账号认证、MFA、中继令牌与零知识中继节点连接双栖接口。 */
       readonly hub: HubApi;
+      /** 多设备并行连接池、路由策略与直连凭据管理双栖接口（`design/0082`）。 */
+      readonly devices: DesktopDevicesBridge;
+      /** 返回绑定至目标设备 `nodeId` 的零拷贝定向客户端视图，确保异步闭包不会因切换焦点而错打其他节点。 */
+      forNode(nodeId: string): VerdorNodeScopedClient;
     };

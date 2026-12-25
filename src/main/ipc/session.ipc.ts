@@ -29,53 +29,65 @@ import {
   UpsertTagDefinitionInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
+import { extractScopedIpcArgs, resolveScopedBridge } from './node-scope';
 
 // ==============================
 // 导出会话服务 IPC 注册函数
 // ==============================
 
 /**
- * `[Main]` 注册 `SessionService` 相关的全部主进程 IPC 处理器。
- *
- * @remarks
- * 包含会话创建、列表查询（`workspaceRoot` 缺省回退为 `''`）、历史快照拉取（`recentEventLimit`
- * 缺省回退为 `200`）、会话删除、流式监听启停（`afterSeq` 缺省回退为 `0`，订阅成功后返回
- * `{ watching: true }`）及会话指令下发（提交回合、插话、打断、审批裁决、斜杠命令）。
- * 未连接 Daemon 时相关 RPC 会 reject 携带节点不可达信息的 `Error`。
+ * `[Main]` 注册 `SessionService` 相关的全部主进程 IPC 处理器（支持 `node-scope` 多设备定向路由）。
  *
  * @param manager - 主进程 {@link ConnectionManager} 实例
  * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表
  */
 export function registerSessionIpc(manager: ConnectionManager): string[] {
-  const bridge = manager.getBridge();
   const activeBootstrapStreams = new Map<string, () => void>();
   const activeContinuationSummaryStreams = new Map<string, () => void>();
 
-  ipcMain.handle(IPC_INVOKE.sessionCreate, (_evt, req: CreateSessionInput) =>
-    bridge.createSession(req),
+  const handleScoped = <R>(
+    channel: string,
+    fn: (
+      bridge: ReturnType<ConnectionManager['getBridge']>,
+      args: unknown[],
+      nodeId?: string,
+    ) => R,
+  ) => {
+    ipcMain.handle(channel, (_evt, ...rawArgs: unknown[]) => {
+      const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+      return fn(resolveScopedBridge(manager, nodeId), args, nodeId);
+    });
+  };
+
+  handleScoped(IPC_INVOKE.sessionCreate, (bridge, [req]) =>
+    bridge.createSession(req as CreateSessionInput),
   );
-  ipcMain.handle(
-    IPC_INVOKE.sessionCreateStreamStart,
-    (evt, req: CreateSessionInput, clientRequestId?: string) => {
-      const requestId = clientRequestId?.trim() || crypto.randomUUID();
-      const prevCancel = activeBootstrapStreams.get(requestId);
-      if (prevCancel) {
-        activeBootstrapStreams.delete(requestId);
-        prevCancel();
-      }
+  ipcMain.handle(IPC_INVOKE.sessionCreateStreamStart, (evt, ...rawArgs: unknown[]) => {
+    const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+    const req = args[0] as CreateSessionInput;
+    const clientRequestId = args[1] as string | undefined;
+    const requestId = clientRequestId?.trim() || crypto.randomUUID();
+    const prevCancel = activeBootstrapStreams.get(requestId);
+    if (prevCancel) {
+      activeBootstrapStreams.delete(requestId);
+      prevCancel();
+    }
 
-      const sender = evt.sender;
-      let handle: { cancel: () => void } | null = null;
-      const cleanup = () => {
-        activeBootstrapStreams.delete(requestId);
-        sender.off('destroyed', onSenderDestroyed);
-      };
-      const onSenderDestroyed = () => {
-        cleanup();
-        handle?.cancel();
-      };
+    const sender = evt.sender;
+    let handle: { cancel: () => void } | null = null;
+    const cleanup = () => {
+      activeBootstrapStreams.delete(requestId);
+      sender.off('destroyed', onSenderDestroyed);
+    };
+    const onSenderDestroyed = () => {
+      cleanup();
+      handle?.cancel();
+    };
 
-      handle = bridge.createSessionStream(req, (partial) => {
+    const bridge = resolveScopedBridge(manager, nodeId);
+    handle = bridge.createSessionStream(
+      req,
+      (partial) => {
         const envelope: CreateSessionStreamEnvelope = {
           requestId,
           ...partial,
@@ -86,162 +98,173 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
         if (!sender.isDestroyed()) {
           sender.send(IPC_EVENTS.sessionBootstrapFrame, envelope);
         }
-      });
+      },
+      nodeId,
+    );
 
-      sender.once('destroyed', onSenderDestroyed);
-      activeBootstrapStreams.set(requestId, () => {
-        cleanup();
-        handle?.cancel();
-      });
-      return { requestId };
-    },
-  );
-  ipcMain.handle(
-    IPC_INVOKE.sessionCreateStreamCancel,
-    (_evt, requestId: string) => {
-      const id = requestId?.trim();
-      if (!id) return;
-      const cancel = activeBootstrapStreams.get(id);
-      if (cancel) {
-        activeBootstrapStreams.delete(id);
-        cancel();
-      }
-    },
-  );
-  ipcMain.handle(IPC_INVOKE.sessionListPage, (_evt, req: ListSessionsInput) => bridge.listSessionsPage(req));
-  ipcMain.handle(IPC_INVOKE.sessionPreviewArchive, (_evt, req: ArchiveRequest['preview']) =>
-    bridge.previewArchiveSession(req),
-  );
-  ipcMain.handle(IPC_INVOKE.sessionArchive, (_evt, req: ArchiveRequest['archive']) =>
-    bridge.archiveSession(req),
-  );
-  ipcMain.handle(IPC_INVOKE.sessionUnarchive, (_evt, req: ArchiveRequest['unarchive']) =>
-    bridge.unarchiveSession(req),
-  );
-  ipcMain.handle(IPC_INVOKE.sessionArchiveSnapshot, (_evt, req: ArchiveRequest['snapshot']) =>
-    bridge.getSessionArchiveSnapshot(req),
-  );
-  ipcMain.handle(IPC_INVOKE.sessionReclaimWorktree, (_evt, req: ArchiveRequest['reclaim']) =>
-    bridge.reclaimArchivedWorktree(req),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.sessionList,
-    (_evt, workspaceRootOrInput?: string | ListSessionsInput, projectId?: string) =>
-      bridge.listSessions(workspaceRootOrInput ?? '', undefined, projectId ?? ''),
-  );
-  ipcMain.handle(IPC_INVOKE.sessionClearRecap, (_evt, sessionId: string) =>
-    bridge.clearSessionRecap(sessionId),
-  );
-  ipcMain.handle(IPC_INVOKE.sessionRefreshRecap, (_evt, sessionId: string) =>
-    bridge.refreshSessionRecap(sessionId),
-  );
-  ipcMain.handle(IPC_INVOKE.sessionRegenerateTitle, (_evt, sessionId: string) =>
-    bridge.regenerateSessionTitle(sessionId),
-  );
-  ipcMain.handle(IPC_INVOKE.sessionSuggestTags, (_evt, sessionId: string) =>
-    bridge.suggestSessionTags(sessionId),
-  );
-  ipcMain.handle(IPC_INVOKE.sessionGetComposerDraft, (_evt, draftKey: string) =>
-    bridge.getComposerDraft(draftKey),
-  );
-  ipcMain.handle(IPC_INVOKE.sessionUpsertComposerDraft, (_evt, draft: ComposerDraftInput) =>
-    bridge.upsertComposerDraft(draft),
-  );
-  ipcMain.handle(IPC_INVOKE.sessionDeleteComposerDraft, (_evt, draftKey: string) =>
-    bridge.deleteComposerDraft(draftKey),
-  );
-  ipcMain.handle(IPC_INVOKE.sessionGetRightSideState, (_evt, sessionId: string) =>
-    bridge.getSessionRightSideState(sessionId),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.sessionUpsertRightSideState,
-    (_evt, input: UpsertSessionRightSideStateInput) => bridge.upsertSessionRightSideState(input),
-  );
-  ipcMain.handle(IPC_INVOKE.sessionDeleteRightSideState, (_evt, sessionId: string) =>
-    bridge.deleteSessionRightSideState(sessionId),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.sessionGetSnapshot,
-    (_evt, sessionId: string, recentEventLimit?: number, recentMessageLimit?: number) =>
-      bridge.getSessionSnapshot(sessionId, recentEventLimit ?? 200, undefined, recentMessageLimit ?? 0),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.sessionListMessages,
-    (_evt, sessionId: string, beforeSeq?: string | number, limit?: number) =>
-      bridge.listSessionMessages(sessionId, beforeSeq ?? 0, limit ?? 20),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.sessionDelete,
-    (
-      _evt,
-      req: { sessionId: string; cleanupWorktree?: boolean; forceDirtyWorktree?: boolean },
-    ) => bridge.deleteSession(req),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.sessionWatch,
-    (_evt, sessionId: string, afterSeq?: string | number) => {
-      bridge.watchSession(sessionId, afterSeq ?? 0);
-      return { watching: true };
-    },
-  );
-  ipcMain.handle(IPC_INVOKE.sessionUnwatch, (_evt, sessionId: string) => {
-    bridge.unwatchSession(sessionId);
+    sender.once('destroyed', onSenderDestroyed);
+    activeBootstrapStreams.set(requestId, () => {
+      cleanup();
+      handle?.cancel();
+    });
+    return { requestId };
   });
-  ipcMain.handle(IPC_INVOKE.sessionSendCommand, (_evt, req: SendSessionCommandInput) =>
-    bridge.sendSessionCommand(req),
+  ipcMain.handle(IPC_INVOKE.sessionCreateStreamCancel, (_evt, ...rawArgs: unknown[]) => {
+    const { args } = extractScopedIpcArgs(rawArgs);
+    const id = (args[0] as string | undefined)?.trim();
+    if (!id) return;
+    const cancel = activeBootstrapStreams.get(id);
+    if (cancel) {
+      activeBootstrapStreams.delete(id);
+      cancel();
+    }
+  });
+  handleScoped(IPC_INVOKE.sessionListPage, (bridge, [req]) =>
+    bridge.listSessionsPage(req as ListSessionsInput),
   );
-  ipcMain.handle(IPC_INVOKE.sessionGetCommandResult, (_evt, req: GetSessionCommandResultInput) =>
-    bridge.getSessionCommandResult(req),
+  handleScoped(IPC_INVOKE.sessionPreviewArchive, (bridge, [req]) =>
+    bridge.previewArchiveSession(req as ArchiveRequest['preview']),
   );
-  ipcMain.handle(IPC_INVOKE.sessionUpdateMetadata, (_evt, req: UpdateSessionMetadataInput) =>
-    bridge.updateSessionMetadata(req),
+  handleScoped(IPC_INVOKE.sessionArchive, (bridge, [req]) =>
+    bridge.archiveSession(req as ArchiveRequest['archive']),
   );
-  ipcMain.handle(IPC_INVOKE.sessionListTagDefinitions, () => bridge.listTagDefinitions());
-  ipcMain.handle(IPC_INVOKE.sessionUpsertTagDefinition, (_evt, req: UpsertTagDefinitionInput) =>
-    bridge.upsertTagDefinition(req),
+  handleScoped(IPC_INVOKE.sessionUnarchive, (bridge, [req]) =>
+    bridge.unarchiveSession(req as ArchiveRequest['unarchive']),
   );
-  ipcMain.handle(IPC_INVOKE.sessionDeleteTagDefinition, (_evt, tagId: string) =>
-    bridge.deleteTagDefinition(tagId),
+  handleScoped(IPC_INVOKE.sessionArchiveSnapshot, (bridge, [req]) =>
+    bridge.getSessionArchiveSnapshot(req as ArchiveRequest['snapshot']),
   );
-  ipcMain.handle(
-    IPC_INVOKE.sessionBatchDeleteTagDefinitions,
-    (_evt, req: BatchDeleteTagDefinitionsInput) => bridge.batchDeleteTagDefinitions(req),
+  handleScoped(IPC_INVOKE.sessionReclaimWorktree, (bridge, [req]) =>
+    bridge.reclaimArchivedWorktree(req as ArchiveRequest['reclaim']),
   );
-  ipcMain.handle(IPC_INVOKE.sessionMergeTagDefinitions, (_evt, req: MergeTagDefinitionsInput) =>
-    bridge.mergeTagDefinitions(req),
+  handleScoped(IPC_INVOKE.sessionList, (bridge, [workspaceRootOrInput, projectId], nodeId) =>
+    bridge.listSessions(
+      (workspaceRootOrInput as string | ListSessionsInput | undefined) ?? '',
+      nodeId,
+      (projectId as string | undefined) ?? '',
+    ),
   );
-  ipcMain.handle(
-    IPC_INVOKE.sessionBatchUpdateSessionTags,
-    (_evt, req: BatchUpdateSessionTagsInput) => bridge.batchUpdateSessionTags(req),
+  handleScoped(IPC_INVOKE.sessionClearRecap, (bridge, [sessionId]) =>
+    bridge.clearSessionRecap(sessionId as string),
   );
-  ipcMain.handle(IPC_INVOKE.sessionListForkPoints, (_evt, sessionId: string) =>
-    bridge.listSessionForkPoints(sessionId),
+  handleScoped(IPC_INVOKE.sessionRefreshRecap, (bridge, [sessionId]) =>
+    bridge.refreshSessionRecap(sessionId as string),
   );
-  ipcMain.handle(IPC_INVOKE.sessionFork, (_evt, req: ForkSessionInput) =>
-    bridge.forkSession(req),
+  handleScoped(IPC_INVOKE.sessionRegenerateTitle, (bridge, [sessionId]) =>
+    bridge.regenerateSessionTitle(sessionId as string),
   );
-  ipcMain.handle(IPC_INVOKE.sessionRollback, (_evt, req: RollbackSessionInput) =>
-    bridge.rollbackSession(req),
+  handleScoped(IPC_INVOKE.sessionSuggestTags, (bridge, [sessionId]) =>
+    bridge.suggestSessionTags(sessionId as string),
   );
-  ipcMain.handle(IPC_INVOKE.sessionRedo, (_evt, req: RedoSessionInput) =>
-    bridge.redoSession(req),
+  handleScoped(IPC_INVOKE.sessionGetComposerDraft, (bridge, [draftKey]) =>
+    bridge.getComposerDraft(draftKey as string),
   );
-  ipcMain.handle(IPC_INVOKE.sessionListTurnCheckpoints, (_evt, req: ListTurnCheckpointsInput) =>
-    bridge.listTurnCheckpoints(req),
+  handleScoped(IPC_INVOKE.sessionUpsertComposerDraft, (bridge, [draft]) =>
+    bridge.upsertComposerDraft(draft as ComposerDraftInput),
   );
-  ipcMain.handle(IPC_INVOKE.sessionGetTurnCheckpointDiff, (_evt, req: GetTurnCheckpointDiffInput) =>
-    bridge.getTurnCheckpointDiff(req),
+  handleScoped(IPC_INVOKE.sessionDeleteComposerDraft, (bridge, [draftKey]) =>
+    bridge.deleteComposerDraft(draftKey as string),
   );
-  ipcMain.handle(IPC_INVOKE.sessionPrepareContinuation, (_evt, req: PrepareContinuationInput) =>
-    bridge.prepareContinuation(req),
+  handleScoped(IPC_INVOKE.sessionGetRightSideState, (bridge, [sessionId]) =>
+    bridge.getSessionRightSideState(sessionId as string),
   );
-  ipcMain.handle(
-    IPC_INVOKE.sessionReadContinuationPreview,
-    (_evt, req: ReadContinuationPreviewInput) => bridge.readContinuationPreview(req),
+  handleScoped(IPC_INVOKE.sessionUpsertRightSideState, (bridge, [input]) =>
+    bridge.upsertSessionRightSideState(input as UpsertSessionRightSideStateInput),
+  );
+  handleScoped(IPC_INVOKE.sessionDeleteRightSideState, (bridge, [sessionId]) =>
+    bridge.deleteSessionRightSideState(sessionId as string),
+  );
+  handleScoped(
+    IPC_INVOKE.sessionGetSnapshot,
+    (bridge, [sessionId, recentEventLimit, recentMessageLimit], nodeId) =>
+      bridge.getSessionSnapshot(
+        sessionId as string,
+        (recentEventLimit as number | undefined) ?? 200,
+        nodeId,
+        (recentMessageLimit as number | undefined) ?? 0,
+      ),
+  );
+  handleScoped(
+    IPC_INVOKE.sessionListMessages,
+    (bridge, [sessionId, beforeSeq, limit], nodeId) =>
+      bridge.listSessionMessages(
+        sessionId as string,
+        (beforeSeq as string | number | undefined) ?? 0,
+        (limit as number | undefined) ?? 20,
+        nodeId,
+      ),
+  );
+  handleScoped(IPC_INVOKE.sessionDelete, (bridge, [req]) =>
+    bridge.deleteSession(
+      req as { sessionId: string; cleanupWorktree?: boolean; forceDirtyWorktree?: boolean },
+    ),
+  );
+  handleScoped(IPC_INVOKE.sessionWatch, (bridge, [sessionId, afterSeq], nodeId) => {
+    bridge.watchSession(
+      sessionId as string,
+      (afterSeq as string | number | undefined) ?? 0,
+      nodeId,
+    );
+    return { watching: true };
+  });
+  handleScoped(IPC_INVOKE.sessionUnwatch, (bridge, [sessionId], nodeId) => {
+    bridge.unwatchSession(sessionId as string, nodeId);
+  });
+  handleScoped(IPC_INVOKE.sessionSendCommand, (bridge, [req]) =>
+    bridge.sendSessionCommand(req as SendSessionCommandInput),
+  );
+  handleScoped(IPC_INVOKE.sessionGetCommandResult, (bridge, [req]) =>
+    bridge.getSessionCommandResult(req as GetSessionCommandResultInput),
+  );
+  handleScoped(IPC_INVOKE.sessionUpdateMetadata, (bridge, [req]) =>
+    bridge.updateSessionMetadata(req as UpdateSessionMetadataInput),
+  );
+  handleScoped(IPC_INVOKE.sessionListTagDefinitions, (bridge) => bridge.listTagDefinitions());
+  handleScoped(IPC_INVOKE.sessionUpsertTagDefinition, (bridge, [req]) =>
+    bridge.upsertTagDefinition(req as UpsertTagDefinitionInput),
+  );
+  handleScoped(IPC_INVOKE.sessionDeleteTagDefinition, (bridge, [tagId]) =>
+    bridge.deleteTagDefinition(tagId as string),
+  );
+  handleScoped(IPC_INVOKE.sessionBatchDeleteTagDefinitions, (bridge, [req]) =>
+    bridge.batchDeleteTagDefinitions(req as BatchDeleteTagDefinitionsInput),
+  );
+  handleScoped(IPC_INVOKE.sessionMergeTagDefinitions, (bridge, [req]) =>
+    bridge.mergeTagDefinitions(req as MergeTagDefinitionsInput),
+  );
+  handleScoped(IPC_INVOKE.sessionBatchUpdateSessionTags, (bridge, [req]) =>
+    bridge.batchUpdateSessionTags(req as BatchUpdateSessionTagsInput),
+  );
+  handleScoped(IPC_INVOKE.sessionListForkPoints, (bridge, [sessionId]) =>
+    bridge.listSessionForkPoints(sessionId as string),
+  );
+  handleScoped(IPC_INVOKE.sessionFork, (bridge, [req]) =>
+    bridge.forkSession(req as ForkSessionInput),
+  );
+  handleScoped(IPC_INVOKE.sessionRollback, (bridge, [req]) =>
+    bridge.rollbackSession(req as RollbackSessionInput),
+  );
+  handleScoped(IPC_INVOKE.sessionRedo, (bridge, [req]) =>
+    bridge.redoSession(req as RedoSessionInput),
+  );
+  handleScoped(IPC_INVOKE.sessionListTurnCheckpoints, (bridge, [req]) =>
+    bridge.listTurnCheckpoints(req as ListTurnCheckpointsInput),
+  );
+  handleScoped(IPC_INVOKE.sessionGetTurnCheckpointDiff, (bridge, [req]) =>
+    bridge.getTurnCheckpointDiff(req as GetTurnCheckpointDiffInput),
+  );
+  handleScoped(IPC_INVOKE.sessionPrepareContinuation, (bridge, [req]) =>
+    bridge.prepareContinuation(req as PrepareContinuationInput),
+  );
+  handleScoped(IPC_INVOKE.sessionReadContinuationPreview, (bridge, [req]) =>
+    bridge.readContinuationPreview(req as ReadContinuationPreviewInput),
   );
   ipcMain.handle(
     IPC_INVOKE.sessionGenerateContinuationSummaryStart,
-    (evt, req: GenerateContinuationSummaryInput, clientRequestId?: string) => {
+    (evt, ...rawArgs: unknown[]) => {
+      const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+      const req = args[0] as GenerateContinuationSummaryInput;
+      const clientRequestId = args[1] as string | undefined;
       const requestId = clientRequestId?.trim() || crypto.randomUUID();
       const prevCancel = activeContinuationSummaryStreams.get(requestId);
       if (prevCancel) {
@@ -260,18 +283,23 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
         handle?.cancel();
       };
 
-      handle = bridge.generateContinuationSummaryStream(req, (partial) => {
-        const envelope: ContinuationSummaryStreamEnvelope = {
-          requestId,
-          ...partial,
-        };
-        if (partial.done) {
-          cleanup();
-        }
-        if (!sender.isDestroyed()) {
-          sender.send(IPC_EVENTS.sessionContinuationSummaryFrame, envelope);
-        }
-      });
+      const bridge = resolveScopedBridge(manager, nodeId);
+      handle = bridge.generateContinuationSummaryStream(
+        req,
+        (partial) => {
+          const envelope: ContinuationSummaryStreamEnvelope = {
+            requestId,
+            ...partial,
+          };
+          if (partial.done) {
+            cleanup();
+          }
+          if (!sender.isDestroyed()) {
+            sender.send(IPC_EVENTS.sessionContinuationSummaryFrame, envelope);
+          }
+        },
+        nodeId,
+      );
 
       sender.once('destroyed', onSenderDestroyed);
       activeContinuationSummaryStreams.set(requestId, () => {
@@ -283,8 +311,9 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(
     IPC_INVOKE.sessionGenerateContinuationSummaryCancel,
-    (_evt, requestId: string) => {
-      const id = requestId?.trim();
+    (_evt, ...rawArgs: unknown[]) => {
+      const { args } = extractScopedIpcArgs(rawArgs);
+      const id = (args[0] as string | undefined)?.trim();
       if (!id) return;
       const cancel = activeContinuationSummaryStreams.get(id);
       if (cancel) {
@@ -293,14 +322,14 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
       }
     },
   );
-  ipcMain.handle(IPC_INVOKE.sessionCommitContinuation, (_evt, req: CommitContinuationInput) =>
-    bridge.commitContinuation(req),
+  handleScoped(IPC_INVOKE.sessionCommitContinuation, (bridge, [req]) =>
+    bridge.commitContinuation(req as CommitContinuationInput),
   );
-  ipcMain.handle(IPC_INVOKE.sessionGetContinuation, (_evt, req: GetContinuationInput) =>
-    bridge.getContinuation(req),
+  handleScoped(IPC_INVOKE.sessionGetContinuation, (bridge, [req]) =>
+    bridge.getContinuation(req as GetContinuationInput),
   );
-  ipcMain.handle(IPC_INVOKE.sessionCancelContinuation, (_evt, req: CancelContinuationInput) =>
-    bridge.cancelContinuation(req),
+  handleScoped(IPC_INVOKE.sessionCancelContinuation, (bridge, [req]) =>
+    bridge.cancelContinuation(req as CancelContinuationInput),
   );
 
   return [

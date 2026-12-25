@@ -22,51 +22,84 @@
  * @packageDocumentation
  */
 
-import { contextBridge } from 'electron';
+import { contextBridge, ipcRenderer } from 'electron';
 import type { VerdorDesktopApi } from '../shared/contracts/desktop-api';
 import {
-  artifactApi,
-  automationApi,
-  backgroundApi,
   browserApi,
   computerApi,
-  configApi,
-  connectionApi,
+  createArtifactApi,
+  createAutomationApi,
+  createBackgroundApi,
+  createConfigApi,
+  createConnectionApi,
+  createDiagnosticsApi,
+  createPluginApi,
+  createProjectApi,
+  createSessionApi,
+  createUpdaterApi,
+  createUsageApi,
+  createWorkspaceApi,
   deepLinkApi,
-  diagnosticsApi,
+  defaultPreloadInvoke,
+  devicesApi,
   hubApi,
   notificationsApi,
-  pluginApi,
-  projectApi,
-  sessionApi,
-  updaterApi,
-  usageApi,
-  workspaceApi,
+  type PreloadInvokeFn,
 } from './namespaces/index';
 
 // ==============================
 // 私有桥接对象组装与全局注入
 // ==============================
 
-// 汇总各领域白名单命名空间为单一桌面桥接契约实例。
-const verdorApi: VerdorDesktopApi = {
-  ...connectionApi,
-  ...sessionApi,
-  ...backgroundApi,
-  browser: browserApi,
-  computer: computerApi,
-  project: projectApi,
-  updater: updaterApi,
-  hub: hubApi,
-  deepLink: deepLinkApi,
-  usage: usageApi,
-  automation: automationApi,
-  artifact: artifactApi,
-  notifications: notificationsApi,
-  diagnostics: diagnosticsApi,
-  ...workspaceApi,
-  ...configApi,
-  ...pluginApi,
+const scopedApiCache = new Map<string, VerdorDesktopApi>();
+
+function createVerdorApi(
+  invoke: PreloadInvokeFn,
+  forNodeFn: (nodeId: string) => VerdorDesktopApi,
+): VerdorDesktopApi {
+  return {
+    ...createConnectionApi(invoke),
+    ...createSessionApi(invoke),
+    ...createBackgroundApi(invoke),
+    browser: browserApi,
+    computer: computerApi,
+    project: createProjectApi(invoke),
+    updater: createUpdaterApi(invoke),
+    hub: hubApi,
+    deepLink: deepLinkApi,
+    devices: devicesApi,
+    usage: createUsageApi(invoke),
+    automation: createAutomationApi(invoke),
+    artifact: createArtifactApi(invoke),
+    notifications: notificationsApi,
+    diagnostics: createDiagnosticsApi(invoke),
+    ...createWorkspaceApi(invoke),
+    ...createConfigApi(invoke),
+    ...createPluginApi(invoke),
+    forNode: forNodeFn,
+  };
+}
+
+const getForNodeApi = (rawNodeId: string): VerdorDesktopApi => {
+  const trimmed = typeof rawNodeId === 'string' ? rawNodeId.trim() : '';
+  if (!trimmed) {
+    return verdorApi;
+  }
+  const cached = scopedApiCache.get(trimmed);
+  if (cached) {
+    return cached;
+  }
+  const scopedInvoke: PreloadInvokeFn = <T = unknown>(
+    channel: string,
+    ...args: unknown[]
+  ): Promise<T> =>
+    ipcRenderer.invoke(channel, ...args, { __verdorNodeId: trimmed }) as Promise<T>;
+  const scoped = createVerdorApi(scopedInvoke, getForNodeApi);
+  scopedApiCache.set(trimmed, scoped);
+  return scoped;
 };
+
+// 汇总各领域白名单命名空间为单一桌面桥接契约实例。
+const verdorApi: VerdorDesktopApi = createVerdorApi(defaultPreloadInvoke, getForNodeApi);
 
 contextBridge.exposeInMainWorld('verdor', verdorApi);

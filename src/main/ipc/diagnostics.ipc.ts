@@ -8,6 +8,7 @@ import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { ConnectionManager } from '../connection-manager';
 import { createDesktopLogExporter, type DesktopLogExporter } from '../diagnostics/log-exporter';
 import type { DesktopUpdaterService } from '../updater';
+import { extractScopedIpcArgs } from './node-scope';
 
 // ==============================
 // 导出诊断日志 IPC 注册函数
@@ -23,10 +24,14 @@ export function registerDiagnosticsIpc(
 ): string[] {
   const exporter = exporterOverride ?? createDesktopLogExporter(manager, updater);
 
-  ipcMain.handle(
-    IPC_INVOKE.diagnosticsExportLogs,
-    (_evt, options: ExportDiagnosticLogsOptions) => exporter.exportLogs(options),
-  );
+  ipcMain.handle(IPC_INVOKE.diagnosticsExportLogs, (_evt, ...rawArgs: unknown[]) => {
+    const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+    const options = args[0] as ExportDiagnosticLogsOptions;
+    if (nodeId && (!options.targetNodeIds || options.targetNodeIds.length === 0)) {
+      return exporter.exportLogs({ ...options, targetNodeIds: [nodeId] });
+    }
+    return exporter.exportLogs(options);
+  });
   ipcMain.handle(IPC_INVOKE.diagnosticsOpenLogsDir, () => exporter.openLogsDir());
   ipcMain.handle(IPC_INVOKE.diagnosticsRevealLastExport, () => exporter.revealLastExport());
 

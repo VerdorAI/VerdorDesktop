@@ -18,90 +18,95 @@ import type {
   UpdateRegisteredRepoInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
+import { extractScopedIpcArgs, resolveScopedBridge } from './node-scope';
 
 // ==============================
 // 导出虚拟项目与项目库 IPC 注册函数
 // ==============================
 
 /**
- * `[Main]` 注册 `ProjectService` 相关的全部主进程 IPC 处理器。
- *
- * @remarks
- * 覆盖设置项目库白名单（`registered_repos`）管理、虚拟项目空间（`p/<hash>` 投影）CRUD、
- * 动态挂载/卸载、原子热切 Worktree 与双向路径转义。错误保持 `[gRPC <STATUS>]` 前缀透传给渲染层。
+ * `[Main]` 注册 `ProjectService` 相关的全部主进程 IPC 处理器（支持 `node-scope` 多设备定向路由）。
  *
  * @param manager - 主进程 {@link ConnectionManager} 实例
  * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表
  */
 export function registerProjectIpc(manager: ConnectionManager): string[] {
-  const bridge = manager.getBridge();
+  const handleScoped = <R>(
+    channel: string,
+    fn: (bridge: ReturnType<ConnectionManager['getBridge']>, args: unknown[]) => R,
+  ) => {
+    ipcMain.handle(channel, (_evt, ...rawArgs: unknown[]) => {
+      const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+      return fn(resolveScopedBridge(manager, nodeId), args);
+    });
+  };
 
-  ipcMain.handle(IPC_INVOKE.projectRegisterRepo, (_evt, req: RegisterRepoInput) =>
-    bridge.registerRepo(req),
+  handleScoped(IPC_INVOKE.projectRegisterRepo, (bridge, [req]) =>
+    bridge.registerRepo(req as RegisterRepoInput),
   );
-  ipcMain.handle(IPC_INVOKE.projectListRegisteredRepos, (_evt, query?: string) =>
-    bridge.listRegisteredRepos(query ?? ''),
+  handleScoped(IPC_INVOKE.projectListRegisteredRepos, (bridge, [query]) =>
+    bridge.listRegisteredRepos((query as string | undefined) ?? ''),
   );
-  ipcMain.handle(IPC_INVOKE.projectSuggestRepoName, (_evt, repoId: string) =>
-    bridge.suggestRepoName(repoId),
+  handleScoped(IPC_INVOKE.projectSuggestRepoName, (bridge, [repoId]) =>
+    bridge.suggestRepoName(repoId as string),
   );
-  ipcMain.handle(IPC_INVOKE.projectSuggestRepoDescription, (_evt, repoId: string) =>
-    bridge.suggestRepoDescription(repoId),
+  handleScoped(IPC_INVOKE.projectSuggestRepoDescription, (bridge, [repoId]) =>
+    bridge.suggestRepoDescription(repoId as string),
   );
-  ipcMain.handle(IPC_INVOKE.projectInspectRegisteredRepo, (_evt, req: InspectRegisteredRepoInput) =>
-    bridge.inspectRegisteredRepo(req),
+  handleScoped(IPC_INVOKE.projectInspectRegisteredRepo, (bridge, [req]) =>
+    bridge.inspectRegisteredRepo(req as InspectRegisteredRepoInput),
   );
-  ipcMain.handle(IPC_INVOKE.projectApplyRepoName, (_evt, req: ApplyRepoNameInput) =>
-    bridge.applyRepoName(req),
+  handleScoped(IPC_INVOKE.projectApplyRepoName, (bridge, [req]) =>
+    bridge.applyRepoName(req as ApplyRepoNameInput),
   );
-  ipcMain.handle(IPC_INVOKE.projectUpdateRegisteredRepo, (_evt, req: UpdateRegisteredRepoInput) =>
-    bridge.updateRegisteredRepo(req),
+  handleScoped(IPC_INVOKE.projectUpdateRegisteredRepo, (bridge, [req]) =>
+    bridge.updateRegisteredRepo(req as UpdateRegisteredRepoInput),
   );
-  ipcMain.handle(IPC_INVOKE.projectBatchUpdateRepoTags, (_evt, req: BatchUpdateRepoTagsInput) =>
-    bridge.batchUpdateRepoTags(req),
+  handleScoped(IPC_INVOKE.projectBatchUpdateRepoTags, (bridge, [req]) =>
+    bridge.batchUpdateRepoTags(req as BatchUpdateRepoTagsInput),
   );
-  ipcMain.handle(IPC_INVOKE.projectUnregisterRepo, (_evt, repoId: string) =>
-    bridge.unregisterRepo(repoId),
-  );
-
-  ipcMain.handle(IPC_INVOKE.projectListWorkspacePresets, () => bridge.listWorkspacePresets());
-  ipcMain.handle(IPC_INVOKE.projectSaveWorkspacePreset, (_evt, req: SaveWorkspacePresetInput) =>
-    bridge.saveWorkspacePreset(req),
-  );
-  ipcMain.handle(IPC_INVOKE.projectDeleteWorkspacePreset, (_evt, req: DeleteWorkspacePresetInput) =>
-    bridge.deleteWorkspacePreset(req),
-  );
-  ipcMain.handle(IPC_INVOKE.projectAddWorkspaceToSession, (_evt, req: AddWorkspaceToSessionInput) =>
-    bridge.addWorkspaceToSession(req),
+  handleScoped(IPC_INVOKE.projectUnregisterRepo, (bridge, [repoId]) =>
+    bridge.unregisterRepo(repoId as string),
   );
 
-  ipcMain.handle(IPC_INVOKE.projectCreate, (_evt, req?: CreateProjectInput) =>
-    bridge.createProject(req),
+  handleScoped(IPC_INVOKE.projectListWorkspacePresets, (bridge) => bridge.listWorkspacePresets());
+  handleScoped(IPC_INVOKE.projectSaveWorkspacePreset, (bridge, [req]) =>
+    bridge.saveWorkspacePreset(req as SaveWorkspacePresetInput),
   );
-  ipcMain.handle(IPC_INVOKE.projectList, (_evt, req?: ListProjectsInput) =>
-    bridge.listProjects(req),
+  handleScoped(IPC_INVOKE.projectDeleteWorkspacePreset, (bridge, [req]) =>
+    bridge.deleteWorkspacePreset(req as DeleteWorkspacePresetInput),
   );
-  ipcMain.handle(IPC_INVOKE.projectUnarchive, (_evt, projectId: string) =>
-    bridge.unarchiveProject(projectId),
-  );
-  ipcMain.handle(IPC_INVOKE.projectGet, (_evt, projectId: string) =>
-    bridge.getProject(projectId),
-  );
-  ipcMain.handle(IPC_INVOKE.projectDelete, (_evt, req: DeleteProjectInput) =>
-    bridge.deleteProject(req),
+  handleScoped(IPC_INVOKE.projectAddWorkspaceToSession, (bridge, [req]) =>
+    bridge.addWorkspaceToSession(req as AddWorkspaceToSessionInput),
   );
 
-  ipcMain.handle(IPC_INVOKE.projectAttachMount, (_evt, req: AttachProjectMountInput) =>
-    bridge.attachProjectMount(req),
+  handleScoped(IPC_INVOKE.projectCreate, (bridge, [req]) =>
+    bridge.createProject(req as CreateProjectInput | undefined),
   );
-  ipcMain.handle(IPC_INVOKE.projectDetachMount, (_evt, req: DetachProjectMountInput) =>
-    bridge.detachProjectMount(req),
+  handleScoped(IPC_INVOKE.projectList, (bridge, [req]) =>
+    bridge.listProjects(req as ListProjectsInput | undefined),
   );
-  ipcMain.handle(IPC_INVOKE.projectSwitchWorktree, (_evt, req: SwitchMountWorktreeInput) =>
-    bridge.switchMountWorktree(req),
+  handleScoped(IPC_INVOKE.projectUnarchive, (bridge, [projectId]) =>
+    bridge.unarchiveProject(projectId as string),
   );
-  ipcMain.handle(IPC_INVOKE.projectTranslatePaths, (_evt, req: TranslateProjectPathsInput) =>
-    bridge.translateProjectPaths(req),
+  handleScoped(IPC_INVOKE.projectGet, (bridge, [projectId]) =>
+    bridge.getProject(projectId as string),
+  );
+  handleScoped(IPC_INVOKE.projectDelete, (bridge, [req]) =>
+    bridge.deleteProject(req as DeleteProjectInput),
+  );
+
+  handleScoped(IPC_INVOKE.projectAttachMount, (bridge, [req]) =>
+    bridge.attachProjectMount(req as AttachProjectMountInput),
+  );
+  handleScoped(IPC_INVOKE.projectDetachMount, (bridge, [req]) =>
+    bridge.detachProjectMount(req as DetachProjectMountInput),
+  );
+  handleScoped(IPC_INVOKE.projectSwitchWorktree, (bridge, [req]) =>
+    bridge.switchMountWorktree(req as SwitchMountWorktreeInput),
+  );
+  handleScoped(IPC_INVOKE.projectTranslatePaths, (bridge, [req]) =>
+    bridge.translateProjectPaths(req as TranslateProjectPathsInput),
   );
 
   return [

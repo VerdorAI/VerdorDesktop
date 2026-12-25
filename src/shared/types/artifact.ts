@@ -289,6 +289,7 @@ export interface CommentThreadChangedEventDto {
 
 /** `WatchArtifactEvents` 白名单序列化后的统一事件帧。 */
 export interface ArtifactEventFrameDto {
+  readonly nodeId?: string;
   readonly eventSeq: number;
   readonly timestampUnixMs: number;
   readonly event: 'versionChanged' | 'writing' | 'holdChanged' | 'commentChanged' | null;
@@ -625,6 +626,7 @@ export interface GetArtifactTypeGuidanceResultDto {
 }
 
 export interface BuildArtifactPreviewUrlInputDto {
+  readonly nodeId?: string;
   readonly artifactId: string;
   readonly version: number;
   readonly assetPath?: string;

@@ -62,9 +62,38 @@ export type PluginSemanticTone = 'default' | 'primary' | 'muted' | 'destructive'
  */
 export type PluginSemanticSurface = 'base' | 'card' | 'elevated';
 
+/**
+ * 插件右侧栏面板与视图的外壳内边距模式（`design/0078`）。
+ *
+ * @remarks
+ * - `'default'`：保留宿主标准内边距与二级顶栏；
+ * - `'edge'`：100% 全出血无缝画幅，去除冗余外边距与重复顶栏。
+ */
+export type PluginChromeModeDto = 'default' | 'edge';
+
 // ==============================
 // 插件清单元信息与扩展点描述 DTO
 // ==============================
+
+/**
+ * 插件在 `rightSide.views[]` 预注册的单条声明式视图蓝图描述（`design/0078`）。
+ */
+export interface PluginRegisteredViewDto {
+  /** 视图唯一标识（支持静态 ID 或路由匹配后的视图键）。 */
+  readonly viewId: string;
+  /** 目标承载槽位：紧凑侧栏 `'compact'` 或宽屏展开抽屉 `'sheet'`。 */
+  readonly slot: 'compact' | 'sheet';
+  /** 视图默认展示标题。 */
+  readonly title: string;
+  /** 0ms 乐观展开时使用的骨架屏形态标识（如 `'diff'`、`'commits'`、`'thread'`）。 */
+  readonly skeletonKind: string;
+  /** 客户端 SWR 软新鲜度窗口毫秒数（`0` 表示每次静默条件协商）。 */
+  readonly staleAfterMs: number;
+  /** 点击列表项或胶囊 0ms 乐观展开 Sheet 时的主标题插值模板。 */
+  readonly optimisticTitleTemplate: string;
+  /** 点击列表项或胶囊 0ms 乐观展开 Sheet 时的副标题插值模板。 */
+  readonly optimisticSubtitleTemplate: string;
+}
 
 /**
  * 插件向工作台右侧扩展面板（Right Side）注册的视图与弹出 Sheet 元信息。
@@ -90,6 +119,12 @@ export interface PluginRightSideInfoDto {
   readonly mobileFallback: string;
   /** TUI 客户端降级展示模式或文本。 */
   readonly tuiFallback: string;
+  /** 面板外壳边距模式（归一化默认 `'default'`，`design/0078`）。 */
+  readonly chromeMode?: PluginChromeModeDto;
+  /** 切离标签时是否纳入右侧栏轻量保活池（归一化默认 `false`，`design/0078`）。 */
+  readonly keepAlive?: boolean;
+  /** 插件清单预声明的紧凑与 Sheet 视图蓝图列表（归一化默认 `[]`，`design/0078`）。 */
+  readonly registeredViews?: readonly PluginRegisteredViewDto[];
 }
 
 /**
@@ -118,6 +153,10 @@ export interface PluginLinkRuleInfoDto {
   readonly patterns: readonly string[];
   /** 命中该规则时使用的图标标识。 */
   readonly icon: string;
+  /** 点击命中链接胶囊时直开右侧插件视图的 `viewId` 插值模板（归一化默认 `''`，`design/0078`）。 */
+  readonly openViewIdTemplate?: string;
+  /** 点击命中链接胶囊直开插件时是否立即展开宽屏 Sheet（归一化默认 `false`，`design/0078`）。 */
+  readonly openSheet?: boolean;
 }
 
 /** 完整插件包内的单个能力模块描述（Skill / Command / Agent / MCP / Hook / LSP / App）。 */
@@ -177,6 +216,8 @@ export interface PluginInfoDto {
   readonly supportsMention: boolean;
   /** 插件是否声明提供 `git.commit_message@v1` 提交草稿能力。 */
   readonly supportsCommitMessage: boolean;
+  /** 插件是否支持实况看板「状态」分组会话级登记（后端显式开启或提供 `board.status@v1` 时归一化为 `true`，默认 `false`）。 */
+  readonly supportsBoardTracking?: boolean;
   /** 可选右侧扩展面板注册信息。 */
   readonly rightSide?: PluginRightSideInfoDto;
   /** 插件暴露给 Agent 使用的工具列表。 */
@@ -404,6 +445,27 @@ export interface ReadPluginAssetResult {
   readonly content: Uint8Array;
 }
 
+/** 构造按 `(daemonId, pluginId)` 隔离的 `verdor-plugin://` 静态资源 URL 请求参数（`design/0082`）。 */
+export interface BuildPluginAssetUrlInput {
+  /** 归属连接节点 ID（缺省走当前聚焦节点）。 */
+  readonly nodeId?: string;
+  /** 归属守护进程权威 ID（用于计算跨设备强隔离 Origin 哈希）。 */
+  readonly daemonId: string;
+  /** 插件 ID。 */
+  readonly pluginId: string;
+  /** 插件 `ui/` 目录内的相对入口路径。 */
+  readonly entry: string;
+  /** 可选所属工作区根目录。 */
+  readonly workspaceRoot?: string;
+}
+
+/** `verdor-plugin://<originHash>/<entry>` 绑定后的可信访问 URL 与预期 Origin。 */
+export interface BuildPluginAssetUrlResult {
+  readonly url: string;
+  readonly expectedOrigin: string;
+  readonly originHash: string;
+}
+
 /** 只读预览已安装插件包内文档文件（README.md / SKILL.md / commands/*.md / agents/*.md 等）的请求参数。 */
 export interface ReadPluginBundleFileInput {
   readonly pluginId: string;
@@ -579,6 +641,12 @@ export interface PluginSecretKeyStatusDto {
   readonly key: string;
   readonly configured: boolean;
   readonly updatedUnixMs: number;
+  /** 可选认证方式脱敏标识（如 `'oauth_device'`、`'pat'`，`host.auth@v1`）。 */
+  readonly authMethod?: string;
+  /** 可选已授权远端账号登录名脱敏摘要（如 `'xiaolfeng'`，`host.auth@v1`）。 */
+  readonly accountLogin?: string;
+  /** 可选已授权远端服务域名脱敏摘要（如 `'github.com'`，`host.auth@v1`）。 */
+  readonly accountHost?: string;
 }
 
 /** 查询插件隔离凭据配置状态的请求参数。 */

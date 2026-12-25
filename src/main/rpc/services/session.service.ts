@@ -226,6 +226,8 @@ export class SessionRpcService {
     nodeId?: string,
   ): { cancel: () => void } {
     const conn = this.pool.require('SessionService', nodeId);
+    const releaseInFlight =
+      typeof this.pool.trackInFlight === 'function' ? this.pool.trackInFlight(conn) : () => {};
     const stream = conn.session.createSessionStream(
       buildCreateSessionPayload(req),
       conn.buildMetadata(),
@@ -235,6 +237,7 @@ export class SessionRpcService {
     const finish = (envelope: Omit<CreateSessionStreamEnvelope, 'requestId'>) => {
       if (finished) return;
       finished = true;
+      releaseInFlight();
       onEnvelope(envelope);
     };
 
@@ -787,7 +790,7 @@ export class SessionRpcService {
     nodeId?: string,
   ): Promise<DeleteSessionResponse__Output> {
     const conn = this.pool.require('SessionService', nodeId);
-    this.streamHub?.unwatchSession(req.sessionId);
+    this.streamHub?.unwatchSession(req.sessionId, conn.nodeId);
     return new Promise((resolve, reject) => {
       conn.session.deleteSession(
         {
@@ -1496,6 +1499,8 @@ export class SessionRpcService {
     nodeId?: string,
   ): { cancel: () => void } {
     const conn = this.pool.require('SessionService', nodeId);
+    const releaseInFlight =
+      typeof this.pool.trackInFlight === 'function' ? this.pool.trackInFlight(conn) : () => {};
     const stream = conn.session.generateContinuationSummary(
       {
         previewId: req.previewId,
@@ -1509,6 +1514,7 @@ export class SessionRpcService {
     const finish = (envelope: Omit<ContinuationSummaryStreamEnvelope, 'requestId'>) => {
       if (finished) return;
       finished = true;
+      releaseInFlight();
       onEnvelope(envelope);
     };
 

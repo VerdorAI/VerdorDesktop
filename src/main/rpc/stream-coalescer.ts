@@ -1,11 +1,13 @@
 /**
- * `[Main]` 会话下行流 16–32ms Delta 帧微批合并器（64 KiB 阈值与非增量帧保序刷盘）。
+ * `[Main]` 多节点会话下行流 16–32ms Delta 帧微批合并器（64 KiB 阈值、`${nodeId}::${sessionId}`
+ * 隔离桶与 `lastEmittedSeq` 幂等去重守卫）。
  *
  * @remarks
- * 对应设计与故障复盘见 `design/0006`（§5.1 帧合并）、`design/0001` 与 `incidents/0008`。
+ * 对应设计与故障复盘见 `design/0006`（§5.1 帧合并）、`design/0001`、`design/0082` 与 `incidents/0008`。
  */
 
 import type { SessionServerFrame__Output } from '../../shared/proto-types';
+import type { WithNodeId } from '../../shared/types/connection';
 
 // ==============================
 // 导出常量与选项契约
@@ -40,31 +42,51 @@ export interface SessionStreamCoalescerOptions {
   maxBytes?: number;
 
   /** 每当合并帧或非合并帧准备输出时同步触发的下游派发回调。 */
-  onEmit: (frame: SessionServerFrame__Output) => void;
+  onEmit: (frame: WithNodeId<SessionServerFrame__Output>) => void;
 }
 
 // ==============================
 // 私有类型与帧合并辅助函数
 // ==============================
 
-// 支持微批合并的会话流增量事件类型。
 type CoalescableEventKind = 'textDelta' | 'thinkingDelta';
 
-// 单会话当前积压中的增量合并桶。
 interface PendingDeltaBucket {
-  sessionId: string;                     // 所属会话 ID
-  turnId: string;                        // 所属轮次 ID
-  subagentId: string;                    // 所属外部子代理 ID（空表示父会话）
-  event: CoalescableEventKind;           // 增量事件种类（textDelta 或 thinkingDelta）
-  itemId: string;                        // 目标输出条目 ID
-  frame: SessionServerFrame__Output;     // 累积更新后的最新输出帧快照
-  bufferedBytes: number;                 // 当前桶已累计的 UTF-8 字节数
-  timer: ReturnType<typeof setTimeout> | null; // 窗口到期自动刷新的定时器句柄
+  bucketKey: string;
+  nodeId: string;
+  sessionId: string;
+  turnId: string;
+  subagentId: string;
+  event: CoalescableEventKind;
+  itemId: string;
+  frame: WithNodeId<SessionServerFrame__Output>;
+  bufferedBytes: number;
+  timer: ReturnType<typeof setTimeout> | null;
 }
 
-// 提取可合并的增量载荷；非 textDelta / thinkingDelta 帧返回 null。
+function normalizeNodeId(nodeId?: string): string {
+  const trimmed = typeof nodeId === 'string' ? nodeId.trim() : '';
+  return trimmed || 'default';
+}
+
+function makeBucketKey(nodeId: string | undefined, sessionId: string): string {
+  return `${normalizeNodeId(nodeId)}::${sessionId}`;
+}
+
+function parseFrameSeq(raw: string | number | undefined): bigint {
+  if (raw === undefined || raw === null || raw === '') {
+    return 0n;
+  }
+  try {
+    const val = BigInt(raw);
+    return val > 0n ? val : 0n;
+  } catch {
+    return 0n;
+  }
+}
+
 function extractCoalescableDelta(
-  frame: SessionServerFrame__Output,
+  frame: WithNodeId<SessionServerFrame__Output>,
 ): { event: CoalescableEventKind; subagentId: string; itemId: string; delta: string } | null {
   if (frame.event === 'textDelta' && frame.textDelta) {
     return {
@@ -85,14 +107,13 @@ function extractCoalescableDelta(
   return null;
 }
 
-// 构造带有新文本分片的不可变 SessionServerFrame__Output 浅拷贝。
 function cloneDeltaFrame(
-  frame: SessionServerFrame__Output,
+  frame: WithNodeId<SessionServerFrame__Output>,
   event: CoalescableEventKind,
   subagentId: string,
   itemId: string,
   delta: string,
-): SessionServerFrame__Output {
+): WithNodeId<SessionServerFrame__Output> {
   if (event === 'textDelta') {
     return {
       ...frame,
@@ -108,31 +129,26 @@ function cloneDeltaFrame(
 }
 
 // ==============================
-// 导出会话增量帧合并器
+// 导出多节点会话增量帧合并器
 // ==============================
 
 /**
- * `[Main]` 按会话隔离的微批 Delta 帧合并器（支持 16–32ms 时间窗口与 64 KiB 背压上限）。
+ * `[Main]` 按 `${nodeId}::${sessionId}` 隔离的微批 Delta 帧合并器与 `lastEmittedSeq` 幂等守卫。
  *
  * @remarks
- * - 仅合并同属一个 `(sessionId, turnId, event, itemId)` 的连续 `textDelta` 或 `thinkingDelta` 帧，
- *   合并后保留最新分片的 `seq` 与 `timestampUnixMs` 并拼接文本。
- * - 遇到任意非增量帧（如 `approvalRequested`、`approvalResolved`、`turnSettled`、`turnAborted`、
- *   工具调用、`streamGap`、错误或心跳）或跨轮次/跨条目切换时，会先同步刷新同会话已有桶再
- *   零延迟透传当前帧，严格保证单会话帧序不被破坏。
- * - 内部定时器调用 `unref?.()`，避免残留窗口阻止主进程优雅退出；调用 {@link dispose} 可释放全部定时器。
+ * - 使用 `${nodeId || 'default'}::${sessionId}` 复合键隔离不同设备上相同 `sessionId` 的流；
+ * - 维护每个复合键的 `lastEmittedSeq`：对 `seq > 0n && seq <= lastEmittedSeq` 的重复/乱序回放帧直接丢弃，
+ *   彻底根治切流重挂瞬间产生 `"HelloHello"` 双倍正文损坏；
+ * - 遇到 `streamGap`、{@link clear} 或 {@link resetSessionSeq} 时自动重置 `lastEmittedSeq`；
+ * - 完整保持省略 `nodeId` 参数时的单节点向后兼容语义。
  */
 export class SessionStreamCoalescer {
   private readonly windowMs: number;
   private readonly maxBytes: number;
-  private readonly onEmit: (frame: SessionServerFrame__Output) => void;
+  private readonly onEmit: (frame: WithNodeId<SessionServerFrame__Output>) => void;
   private readonly buckets = new Map<string, PendingDeltaBucket>();
+  private readonly lastEmittedSeq = new Map<string, bigint>();
 
-  /**
-   * 创建会话流帧合并器实例。
-   *
-   * @param options - 合并窗口、字节阈值与下游帧发射回调
-   */
   constructor(options: SessionStreamCoalescerOptions) {
     const requestedWindow = options.windowMs ?? DEFAULT_COALESCE_WINDOW_MS;
     this.windowMs = Math.max(1, Math.round(requestedWindow));
@@ -150,42 +166,80 @@ export class SessionStreamCoalescer {
     return this.maxBytes;
   }
 
-  /**
-   * 判断指定会话或全局是否存在尚未刷新的待发射增量帧。
-   *
-   * @param sessionId - 可选会话 ID；省略时检查所有会话是否存在积压桶
-   * @returns 存在待刷新缓冲时返回 `true`
-   */
-  public hasPending(sessionId?: string): boolean {
-    if (sessionId !== undefined) {
-      return this.buckets.has(sessionId);
-    }
-    return this.buckets.size > 0;
+  /** 获取指定 `${nodeId}::${sessionId}` 最近已发射的最大帧序号。 */
+  public getLastEmittedSeq(nodeId: string | undefined, sessionId: string): bigint {
+    return this.lastEmittedSeq.get(makeBucketKey(nodeId, sessionId)) ?? 0n;
+  }
+
+  /** 显式重置指定 `${nodeId}::${sessionId}` 的幂等序号水位（如快照重同步后调用）。 */
+  public resetSessionSeq(nodeId: string | undefined, sessionId: string): void {
+    this.lastEmittedSeq.delete(makeBucketKey(nodeId, sessionId));
   }
 
   /**
-   * 推入一条会话服务端推送帧，按规则进入微批桶或同步保序刷新输出。
-   *
-   * @remarks
-   * - 非增量帧：先调用 {@link flush} 同步排出该会话已有积压，再立即触发 `onEmit(frame)`。
-   * - 同 `(sessionId, turnId, event, itemId)` 增量帧：拼接内容并累加字节计数；达到 `maxBytes` 时立即同步刷新。
-   * - 跨维度增量帧：先刷新旧桶，若单分片字节数已达 `maxBytes` 则直接透传，否则开启新桶并设定窗口定时器。
-   *
-   * @param frame - 原始 gRPC 会话服务端帧
+   * 判断指定会话（可选限定 `nodeId`）或全局是否存在尚未刷新的待发射增量帧。
    */
-  public push(frame: SessionServerFrame__Output): void {
-    const sessionId = frame.sessionId;
-    const deltaInfo = extractCoalescableDelta(frame);
+  public hasPending(sessionId?: string, nodeId?: string): boolean {
+    if (sessionId === undefined) {
+      return this.buckets.size > 0;
+    }
+    if (nodeId !== undefined) {
+      return this.buckets.has(makeBucketKey(nodeId, sessionId));
+    }
+    if (this.buckets.has(makeBucketKey('default', sessionId))) {
+      return true;
+    }
+    for (const bucket of this.buckets.values()) {
+      if (bucket.sessionId === sessionId) {
+        return true;
+      }
+    }
+    return false;
+  }
 
-    // 非增量帧必须先同步排出该会话已有缓存再立即发射，确保审批/终态/断流告警零延迟且严格有序。
-    if (!deltaInfo) {
-      this.flush(sessionId);
+  /**
+   * 推入一条会话服务端推送帧，经 `lastEmittedSeq` 幂等守卫后按规则合批或零延迟透传。
+   */
+  public push(frame: WithNodeId<SessionServerFrame__Output>): void {
+    const nodeId = normalizeNodeId(frame.nodeId);
+    const sessionId = frame.sessionId;
+    const key = makeBucketKey(nodeId, sessionId);
+    const seq = parseFrameSeq(frame.seq);
+
+    // 收到 streamGap 时先刷出前置缓存，并清空 lastEmittedSeq 以便后续快照恢复放行新序列
+    if (frame.event === 'streamGap') {
+      this.flushBucketByKey(key);
+      this.lastEmittedSeq.delete(key);
       this.onEmit(frame);
       return;
     }
 
+    // 幂等去重守卫：拒绝已发射或已在当前桶合并过的重复序号帧
+    if (seq > 0n) {
+      const emittedHighWater = this.lastEmittedSeq.get(key) ?? 0n;
+      if (seq <= emittedHighWater) {
+        return;
+      }
+      const buffered = this.buckets.get(key);
+      if (buffered) {
+        const bufferedSeq = parseFrameSeq(buffered.frame.seq);
+        if (bufferedSeq > 0n && seq <= bufferedSeq) {
+          return;
+        }
+      }
+    }
+
+    const deltaInfo = extractCoalescableDelta(frame);
+
+    // 非增量帧必须先同步排出该桶已有缓存再立即发射，确保审批/终态/错误零延迟且严格有序
+    if (!deltaInfo) {
+      this.flushBucketByKey(key);
+      this.emitAndRecordSeq(key, frame);
+      return;
+    }
+
     const deltaBytes = Buffer.byteLength(deltaInfo.delta, 'utf8');
-    const existing = this.buckets.get(sessionId);
+    const existing = this.buckets.get(key);
 
     if (existing) {
       const sameStreamBlock =
@@ -214,16 +268,15 @@ export class SessionStreamCoalescer {
         existing.bufferedBytes += deltaBytes;
 
         if (existing.bufferedBytes >= this.maxBytes) {
-          this.flush(sessionId);
+          this.flushBucketByKey(key);
         }
         return;
       }
 
-      // turnId、subagentId、event 或 itemId 发生变化时先同步冲刷前序桶，避免跨内容块乱序。
-      this.flush(sessionId);
+      // turnId、subagentId、event 或 itemId 发生变化时先同步冲刷前序桶，避免跨内容块乱序
+      this.flushBucketByKey(key);
     }
 
-    // 单个分片本身已达到字节阈值时无需创建定时器，直接同步发出。
     const cloned = cloneDeltaFrame(
       frame,
       deltaInfo.event,
@@ -232,11 +285,13 @@ export class SessionStreamCoalescer {
       deltaInfo.delta,
     );
     if (deltaBytes >= this.maxBytes) {
-      this.onEmit(cloned);
+      this.emitAndRecordSeq(key, cloned);
       return;
     }
 
     const bucket: PendingDeltaBucket = {
+      bucketKey: key,
+      nodeId,
       sessionId,
       turnId: frame.turnId,
       subagentId: deltaInfo.subagentId,
@@ -248,68 +303,147 @@ export class SessionStreamCoalescer {
     };
 
     bucket.timer = setTimeout(() => {
-      this.flush(sessionId);
+      this.flushBucketByKey(key);
     }, this.windowMs);
     bucket.timer.unref?.();
 
-    this.buckets.set(sessionId, bucket);
+    this.buckets.set(key, bucket);
   }
 
   /**
-   * 立即同步刷新并清除指定会话当前积压的合并增量帧。
-   *
-   * @param sessionId - 目标会话 ID；无积压时安全空操作
+   * 立即同步刷新并清除指定会话（可选限定 `nodeId`）当前积压的合并增量帧。
    */
-  public flush(sessionId: string): void {
-    const bucket = this.buckets.get(sessionId);
-    if (!bucket) {
+  public flush(sessionId: string, nodeId?: string): void {
+    if (nodeId !== undefined) {
+      this.flushBucketByKey(makeBucketKey(nodeId, sessionId));
       return;
     }
-    this.buckets.delete(sessionId);
-    if (bucket.timer !== null) {
-      clearTimeout(bucket.timer);
-      bucket.timer = null;
+    const keysToFlush: string[] = [];
+    for (const [key, bucket] of this.buckets.entries()) {
+      if (bucket.sessionId === sessionId) {
+        keysToFlush.push(key);
+      }
     }
-    this.onEmit(bucket.frame);
+    for (const key of keysToFlush) {
+      this.flushBucketByKey(key);
+    }
+  }
+
+  /** 立即同步刷新指定节点下全部积压桶（保留 `lastEmittedSeq` 供切流防重放）。 */
+  public flushNode(nodeId: string): void {
+    const norm = normalizeNodeId(nodeId);
+    const keysToFlush: string[] = [];
+    for (const [key, bucket] of this.buckets.entries()) {
+      if (bucket.nodeId === norm) {
+        keysToFlush.push(key);
+      }
+    }
+    for (const key of keysToFlush) {
+      this.flushBucketByKey(key);
+    }
   }
 
   /** 立即同步刷新当前所有存在积压的会话增量桶。 */
   public flushAll(): void {
     const keys = Array.from(this.buckets.keys());
-    for (const sessionId of keys) {
-      this.flush(sessionId);
+    for (const key of keys) {
+      this.flushBucketByKey(key);
     }
   }
 
   /**
-   * 丢弃指定会话或全部会话的未发射积压缓冲并清理关联定时器（不触发 `onEmit`）。
-   *
-   * @param sessionId - 可选会话 ID；省略时清空全部会话缓冲
+   * 丢弃指定会话（可选限定 `nodeId`）或全部会话的未发射积压缓冲、定时器及去重水位（不触发 `onEmit`）。
    */
-  public clear(sessionId?: string): void {
-    if (sessionId !== undefined) {
-      const bucket = this.buckets.get(sessionId);
+  public clear(sessionId?: string, nodeId?: string): void {
+    if (sessionId === undefined) {
+      for (const bucket of this.buckets.values()) {
+        if (bucket.timer !== null) {
+          clearTimeout(bucket.timer);
+        }
+      }
+      this.buckets.clear();
+      this.lastEmittedSeq.clear();
+      return;
+    }
+
+    if (nodeId !== undefined) {
+      const key = makeBucketKey(nodeId, sessionId);
+      const bucket = this.buckets.get(key);
       if (bucket) {
         if (bucket.timer !== null) {
           clearTimeout(bucket.timer);
         }
-        this.buckets.delete(sessionId);
+        this.buckets.delete(key);
       }
+      this.lastEmittedSeq.delete(key);
       return;
     }
 
-    for (const bucket of this.buckets.values()) {
-      if (bucket.timer !== null) {
-        clearTimeout(bucket.timer);
+    for (const [key, bucket] of Array.from(this.buckets.entries())) {
+      if (bucket.sessionId === sessionId) {
+        if (bucket.timer !== null) {
+          clearTimeout(bucket.timer);
+        }
+        this.buckets.delete(key);
       }
     }
-    this.buckets.clear();
+    const suffix = `::${sessionId}`;
+    for (const key of Array.from(this.lastEmittedSeq.keys())) {
+      if (key.endsWith(suffix)) {
+        this.lastEmittedSeq.delete(key);
+      }
+    }
   }
 
-  /**
-   * 释放合并器持有的全部定时器和内存缓冲（幂等；直接丢弃未发送积压，不触发刷新）。
-   */
+  /** 清除指定节点下的全部积压桶与去重水位（单机断连时调用，绝不影响其他节点）。 */
+  public clearNode(nodeId: string): void {
+    const norm = normalizeNodeId(nodeId);
+    const prefix = `${norm}::`;
+    for (const [key, bucket] of Array.from(this.buckets.entries())) {
+      if (bucket.nodeId === norm) {
+        if (bucket.timer !== null) {
+          clearTimeout(bucket.timer);
+        }
+        this.buckets.delete(key);
+      }
+    }
+    for (const key of Array.from(this.lastEmittedSeq.keys())) {
+      if (key.startsWith(prefix)) {
+        this.lastEmittedSeq.delete(key);
+      }
+    }
+  }
+
+  /** 释放合并器持有的全部定时器和内存缓冲（幂等；直接丢弃未发送积压，不触发刷新）。 */
   public dispose(): void {
     this.clear();
+  }
+
+  // ==============================
+  // 私有桶刷盘与序号水位记录辅助
+  // ==============================
+
+  private flushBucketByKey(key: string): void {
+    const bucket = this.buckets.get(key);
+    if (!bucket) {
+      return;
+    }
+    this.buckets.delete(key);
+    if (bucket.timer !== null) {
+      clearTimeout(bucket.timer);
+      bucket.timer = null;
+    }
+    this.emitAndRecordSeq(key, bucket.frame);
+  }
+
+  private emitAndRecordSeq(key: string, frame: WithNodeId<SessionServerFrame__Output>): void {
+    const seq = parseFrameSeq(frame.seq);
+    if (seq > 0n) {
+      const prev = this.lastEmittedSeq.get(key) ?? 0n;
+      if (seq > prev) {
+        this.lastEmittedSeq.set(key, seq);
+      }
+    }
+    this.onEmit(frame);
   }
 }

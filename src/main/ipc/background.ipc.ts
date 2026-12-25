@@ -2,79 +2,79 @@ import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { BackgroundTaskHistoryQuery, TaskScope } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
+import { extractScopedIpcArgs, resolveScopedBridge } from './node-scope';
 
 // ==============================
 // 导出后台任务与 PTY 终端 IPC 注册函数
 // ==============================
 
 /**
- * `[Main]` 注册 `BackgroundService` 与终端面板 PTY 控制的全部 IPC 处理器。
- *
- * @remarks
- * 保持 100% 向后兼容的通道契约：
- * - 创建交互式用户终端、按会话/工作区/作用域查询后台任务列表（支持历史与自动化过滤）；
- * - 读取历史日志分片与结构化事件、删除已结束任务的历史记录；
- * - 启动与取消后台流监听（`afterOffset` 缺省回退为 `0`，启动后返回 `{ watching: true }`）；
- * - 写入 PTY 键盘输入、调整终端行列数、声明当前客户端视口所有权及终止后台任务（`force` 缺省 `false`）。
+ * `[Main]` 注册 `BackgroundService` 与终端面板 PTY 控制的全部 IPC 处理器（支持 `node-scope` 多设备定向路由）。
  *
  * @param manager - 主进程 {@link ConnectionManager} 实例
  * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表
  */
 export function registerBackgroundIpc(manager: ConnectionManager): string[] {
-  const bridge = manager.getBridge();
+  const handleScoped = <R>(
+    channel: string,
+    fn: (
+      bridge: ReturnType<ConnectionManager['getBridge']>,
+      args: unknown[],
+      nodeId?: string,
+    ) => R,
+  ) => {
+    ipcMain.handle(channel, (_evt, ...rawArgs: unknown[]) => {
+      const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+      return fn(resolveScopedBridge(manager, nodeId), args, nodeId);
+    });
+  };
 
-  ipcMain.handle(
-    IPC_INVOKE.backgroundCreateTerminal,
-    (
-      _evt,
-      req: { workspaceRoot: string; shell?: string; cols: number; rows: number; title?: string },
-    ) => bridge.createUserTerminal(req),
+  handleScoped(IPC_INVOKE.backgroundCreateTerminal, (bridge, [req]) =>
+    bridge.createUserTerminal(
+      req as { workspaceRoot: string; shell?: string; cols: number; rows: number; title?: string },
+    ),
   );
-  ipcMain.handle(
-    IPC_INVOKE.backgroundList,
-    (
-      _evt,
-      req?: {
-        sessionId?: string;
-        workspaceRoot?: string;
-        scope?: TaskScope;
-        includeHistorical?: boolean;
-        includeAutomations?: boolean;
-      },
-    ) => bridge.listBackgroundTasks(req),
+  handleScoped(IPC_INVOKE.backgroundList, (bridge, [req]) =>
+    bridge.listBackgroundTasks(
+      req as
+        | {
+            sessionId?: string;
+            workspaceRoot?: string;
+            scope?: TaskScope;
+            includeHistorical?: boolean;
+            includeAutomations?: boolean;
+          }
+        | undefined,
+    ),
   );
-  ipcMain.handle(
-    IPC_INVOKE.backgroundGetHistory,
-    (_evt, req: BackgroundTaskHistoryQuery) => bridge.getBackgroundTaskHistory(req),
+  handleScoped(IPC_INVOKE.backgroundGetHistory, (bridge, [req]) =>
+    bridge.getBackgroundTaskHistory(req as BackgroundTaskHistoryQuery),
   );
-  ipcMain.handle(IPC_INVOKE.backgroundDeleteHistory, (_evt, taskId: string) =>
-    bridge.deleteBackgroundTaskHistory(taskId),
+  handleScoped(IPC_INVOKE.backgroundDeleteHistory, (bridge, [taskId]) =>
+    bridge.deleteBackgroundTaskHistory(taskId as string),
   );
-  ipcMain.handle(
-    IPC_INVOKE.backgroundWatch,
-    (_evt, taskId: string, afterOffset?: string | number) => {
-      bridge.watchBackground(taskId, afterOffset ?? 0);
-      return { watching: true };
-    },
-  );
-  ipcMain.handle(IPC_INVOKE.backgroundUnwatch, (_evt, taskId: string) => {
-    bridge.unwatchBackground(taskId);
+  handleScoped(IPC_INVOKE.backgroundWatch, (bridge, [taskId, afterOffset], nodeId) => {
+    bridge.watchBackground(
+      taskId as string,
+      (afterOffset as string | number | undefined) ?? 0,
+      nodeId,
+    );
+    return { watching: true };
   });
-  ipcMain.handle(
-    IPC_INVOKE.backgroundWriteInput,
-    (_evt, taskId: string, data: string | Uint8Array) => bridge.writePtyInput(taskId, data),
+  handleScoped(IPC_INVOKE.backgroundUnwatch, (bridge, [taskId], nodeId) => {
+    bridge.unwatchBackground(taskId as string, nodeId);
+  });
+  handleScoped(IPC_INVOKE.backgroundWriteInput, (bridge, [taskId, data], nodeId) =>
+    bridge.writePtyInput(taskId as string, data as string | Uint8Array, nodeId),
   );
-  ipcMain.handle(
-    IPC_INVOKE.backgroundResize,
-    (_evt, taskId: string, cols: number, rows: number) => bridge.resizePty(taskId, cols, rows),
+  handleScoped(IPC_INVOKE.backgroundResize, (bridge, [taskId, cols, rows], nodeId) =>
+    bridge.resizePty(taskId as string, cols as number, rows as number, nodeId),
   );
-  ipcMain.handle(
-    IPC_INVOKE.backgroundClaimViewport,
-    (_evt, taskId: string, cols: number, rows: number) =>
-      bridge.claimViewport(taskId, cols, rows),
+  handleScoped(IPC_INVOKE.backgroundClaimViewport, (bridge, [taskId, cols, rows], nodeId) =>
+    bridge.claimViewport(taskId as string, cols as number, rows as number, nodeId),
   );
-  ipcMain.handle(IPC_INVOKE.backgroundKill, (_evt, taskId: string, force?: boolean) =>
-    bridge.killBackgroundTask(taskId, Boolean(force)),
+  handleScoped(IPC_INVOKE.backgroundKill, (bridge, [taskId, force], nodeId) =>
+    bridge.killBackgroundTask(taskId as string, Boolean(force), nodeId),
   );
 
   return [

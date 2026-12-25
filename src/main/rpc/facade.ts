@@ -31,6 +31,7 @@ import type {
   ContinuationSummaryStreamEnvelope,
   ControlBackgroundResponse__Output,
   CreateAutomationResultDto,
+  CreateDirectPairLinkResultDto,
   CreateProjectInput,
   CreateSessionInput,
   CreateSessionStreamEnvelope,
@@ -51,6 +52,7 @@ import type {
   DeleteProviderAuthResponse__Output,
   DeleteSessionResponse__Output,
   DetachProjectMountInput,
+  DirectCredentialSummaryDto,
   ExportDiagnosticLogsRequest,
   ExportDiagnosticLogsResponse__Output,
   ExternalPluginInspectionDto,
@@ -85,6 +87,7 @@ import type {
   ImportSkillResult,
   InstallHarnessInput,
   InstallHarnessStreamEnvelope,
+  IssueDirectCredentialResponse__Output,
   LogoutHarnessInput,
   LogoutHarnessResponse__Output,
   StartHarnessAuthInput,
@@ -113,6 +116,7 @@ import type {
   ListMarketSourcesResult,
   ListPendingPluginApprovalsInput,
   ListPendingPluginApprovalsResult,
+  ListPluginBoardStatusInput,
   ListPluginSlashCommandsInput,
   ListPluginSlashCommandsResult,
   ListPluginsInput,
@@ -146,6 +150,8 @@ import type {
   ProjectSummary__Output,
   ProviderPreset__Output,
   ProviderUsageDetailDto,
+  QueryPluginDataInput,
+  QueryPluginDataResult,
   ReadContinuationPreviewInput,
   ReadContinuationPreviewResponse__Output,
   ReadPluginAssetInput,
@@ -220,9 +226,13 @@ import type {
   TaskScope,
   TestProviderConnectionInput,
   TestProviderConnectionResponse__Output,
+  TrackPluginBoardStatusInput,
+  TrackPluginBoardStatusResult,
   TranslatedPathEntry__Output,
   UninstallPluginInput,
   UninstallPluginResult,
+  UntrackPluginBoardStatusInput,
+  UntrackPluginBoardStatusResult,
   UpdateImportedPluginInput,
   UpdateImportedPluginResult,
   TranslateProjectPathsInput,
@@ -266,8 +276,10 @@ import type {
   RemoveWorktreeInput,
   StageWorkspaceFilesInput,
   StageWorkspaceFilesResponse__Output,
+  WatchArtifactEventsInputDto,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
+  WithNodeId,
 } from '../../shared/types';
 import type { TransportLifecycleHandlers, TransportTarget } from '../transport/types';
 import {
@@ -280,6 +292,8 @@ import {
   AutomationRpcService,
   BackgroundRpcService,
   BrowserBridgeService,
+  type BrowserTabNodeFilter,
+  type NodeTaggedBrowserControlStateEvent,
   ComputerBridgeService,
   type ComputerBridgeDaemonHandler,
   ConfigRpcService,
@@ -325,20 +339,26 @@ export interface VerdorRpcFacadeOptions extends GrpcClientPoolOptions {
  * `[Main]` {@link VerdorRpcFacade} 转发的流推送与错误事件映射表。
  */
 export interface VerdorRpcEvents {
-  /** 守护进程全局通知帧到达。 */
-  notice: (frame: NoticeFrame__Output) => void;
+  /** 守护进程全局通知帧到达（附带归属 `nodeId`）。 */
+  notice: (frame: WithNodeId<NoticeFrame__Output>) => void;
 
-  /** 经过微批合并器处理后的会话服务端推送帧。 */
-  sessionFrame: (frame: SessionServerFrame__Output) => void;
+  /** 守护进程瞬时回调帧到达（附带归属 `nodeId`）。 */
+  callbackFrame: (frame: WithNodeId<CallbackFrame__Output>) => void;
 
-  /** 会话流发生 `STREAM_GAP` 后自动拉取的完整快照刷新载荷。 */
-  sessionSnapshotRefresh: (payload: SessionSnapshotRefreshEvent) => void;
+  /** 经过微批合并器处理后的会话服务端推送帧（附带归属 `nodeId`）。 */
+  sessionFrame: (frame: WithNodeId<SessionServerFrame__Output>) => void;
 
-  /** 已归一化为 IPC 安全结构的后台任务 / PTY 输出帧。 */
-  backgroundFrame: (frame: SerializedBackgroundFrame) => void;
+  /** 会话流发生 `STREAM_GAP` 后自动拉取的完整快照刷新载荷（附带归属 `nodeId`）。 */
+  sessionSnapshotRefresh: (payload: WithNodeId<SessionSnapshotRefreshEvent>) => void;
 
-  /** 底层非 `CANCELLED` 类流错误或 `STREAM_GAP` 快照恢复失败通知。 */
-  streamError: (info: { stream: string; key?: string; error: string }) => void;
+  /** 已归一化为 IPC 安全结构的后台任务 / PTY 输出帧（附带归属 `nodeId`）。 */
+  backgroundFrame: (frame: WithNodeId<SerializedBackgroundFrame>) => void;
+
+  /** 产物实时变更事件帧（附带归属 `nodeId`）。 */
+  artifactEvent: (frame: WithNodeId<ArtifactEventFrameDto>) => void;
+
+  /** 底层非 `CANCELLED` 类流错误或 `STREAM_GAP` 快照恢复失败通知（附带归属 `nodeId`）。 */
+  streamError: (info: { nodeId?: string; stream: string; key?: string; error: string }) => void;
 }
 
 // ==============================
@@ -391,13 +411,28 @@ export class VerdorRpcFacade extends EventEmitter {
   public readonly automationService: AutomationRpcService;
   /** `ArtifactService` 领域服务实例（产物版本库、分块同步与统一评论）。 */
   public readonly artifactService: ArtifactRpcService;
+  /** 默认/主节点内置浏览器双向控制流桥接（保留以向后兼容单节点调用方）。 */
   public readonly browserBridgeService: BrowserBridgeService;
   public readonly computerBridgeService: ComputerBridgeService;
 
+  private readonly browserBridges = new Map<string, BrowserBridgeService>();
+  private readonly sessionNodeOwners = new Map<string, string>();
+  private browserAutomationController: BrowserAutomationController | null = null;
   private connected = false;
   private endpointAddress = '';
   private transportLabel = '';
   private stagingSeq = 0;
+
+  private readonly browserTabNodeFilter: BrowserTabNodeFilter = (event, targetNodeId) => {
+    const ownerSid = event.ownerSessionId?.trim();
+    if (ownerSid) {
+      const registeredNode = this.sessionNodeOwners.get(ownerSid);
+      if (registeredNode) {
+        return registeredNode === targetNodeId;
+      }
+    }
+    return targetNodeId === this.pool.getActiveNodeId() || targetNodeId === DEFAULT_NODE_ID;
+  };
 
   /**
    * 构造统一 RPC 门面并装配连接池、领域服务与 {@link RpcStreamHub} 事件桥接。
@@ -417,7 +452,10 @@ export class VerdorRpcFacade extends EventEmitter {
     this.usageService = new UsageRpcService(this.pool);
     this.automationService = new AutomationRpcService(this.pool);
     this.artifactService = new ArtifactRpcService(this.pool);
-    this.browserBridgeService = new BrowserBridgeService(this.pool);
+    this.browserBridgeService = new BrowserBridgeService(this.pool, {
+      tabFilter: this.browserTabNodeFilter,
+    });
+    this.browserBridges.set(DEFAULT_NODE_ID, this.browserBridgeService);
     this.computerBridgeService = new ComputerBridgeService(this.pool);
 
     // 注入快照拉取函数，供 StreamHub 在遇到 StreamGapEvent 时自动执行断点快照恢复。
@@ -431,30 +469,34 @@ export class VerdorRpcFacade extends EventEmitter {
     this.sessionService = new SessionRpcService(this.pool, this.streams);
     this.backgroundService = new BackgroundRpcService(this.pool, this.streams);
 
-    this.streams.on('notice', (frame: NoticeFrame__Output) => this.emit('notice', frame));
-    this.streams.on('callbackFrame', (frame: CallbackFrame__Output) =>
+    this.streams.on('notice', (frame: WithNodeId<NoticeFrame__Output>) =>
+      this.emit('notice', frame),
+    );
+    this.streams.on('callbackFrame', (frame: WithNodeId<CallbackFrame__Output>) =>
       this.emit('callbackFrame', frame),
     );
-    this.streams.on('sessionFrame', (frame: SessionServerFrame__Output) =>
+    this.streams.on('sessionFrame', (frame: WithNodeId<SessionServerFrame__Output>) =>
       this.emit('sessionFrame', frame),
     );
-    this.streams.on('sessionSnapshotRefresh', (payload: SessionSnapshotRefreshEvent) =>
+    this.streams.on('sessionSnapshotRefresh', (payload: WithNodeId<SessionSnapshotRefreshEvent>) =>
       this.emit('sessionSnapshotRefresh', payload),
     );
-    this.streams.on('backgroundFrame', (frame: SerializedBackgroundFrame) =>
+    this.streams.on('backgroundFrame', (frame: WithNodeId<SerializedBackgroundFrame>) =>
       this.emit('backgroundFrame', frame),
     );
-    this.streams.on('artifactEvent', (frame: ArtifactEventFrameDto) =>
+    this.streams.on('artifactEvent', (frame: WithNodeId<ArtifactEventFrameDto>) =>
       this.emit('artifactEvent', frame),
     );
-    this.streams.on('streamError', (info: { stream: string; key?: string; error: string }) =>
-      this.emit('streamError', info),
+    this.streams.on(
+      'streamError',
+      (info: { nodeId?: string; stream: string; key?: string; error: string }) =>
+        this.emit('streamError', info),
     );
   }
 
-  /** 是否已完成拨号与节点协议握手。 */
+  /** 是否存在至少一台已建立连接的节点。 */
   public get isConnected(): boolean {
-    return this.connected;
+    return this.connected || this.pool.listNodeIds().length > 0;
   }
 
   /** 当前已连接节点的端点地址文本；未连接时为空字符串。 */
@@ -519,13 +561,14 @@ export class VerdorRpcFacade extends EventEmitter {
   public async stageConnect(
     target: TransportTarget,
     targetNodeId = DEFAULT_NODE_ID,
+    opts?: { readonly preserveOtherNodes?: boolean },
   ): Promise<{
     readonly stagingNodeId: string;
     readonly endpointAddress: string;
     readonly transportLabel: string;
     readonly handshake: HandshakeResponse__Output;
     listHarnesses: (forceProbe?: boolean) => Promise<HarnessInfo__Output[]>;
-    commit: () => Promise<void>;
+    commit: (resolvedTargetNodeId?: string, activate?: boolean) => Promise<void>;
     discard: () => Promise<void>;
   }> {
     const stagingNodeId = `__staging_${++this.stagingSeq}`;
@@ -543,17 +586,25 @@ export class VerdorRpcFacade extends EventEmitter {
         handshake,
         listHarnesses: (forceProbe = false) =>
           this.nodeService.listHarnesses(forceProbe, stagingNodeId),
-        commit: async () => {
+        commit: async (resolvedTargetNodeId?: string, activate = true) => {
           if (settled) {
             return;
           }
           settled = true;
-          this.streams.stopAll();
-          this.browserBridgeService.stop('node_switched');
-          this.computerBridgeService.stop('node_switched');
-          await this.pool.promoteNode(stagingNodeId, targetNodeId);
-          this.endpointAddress = stagedEndpoint;
-          this.transportLabel = stagedLabel;
+          const finalNodeId = resolvedTargetNodeId?.trim() || targetNodeId;
+          if (opts?.preserveOtherNodes) {
+            this.streams.stopNode(finalNodeId);
+            this.stopBrowserBridge(finalNodeId);
+          } else {
+            this.streams.stopAll();
+            this.stopBrowserBridge(undefined, 'node_switched');
+            this.computerBridgeService.stop('node_switched');
+          }
+          await this.pool.promoteNode(stagingNodeId, finalNodeId, activate);
+          if (activate) {
+            this.endpointAddress = stagedEndpoint;
+            this.transportLabel = stagedLabel;
+          }
           this.connected = true;
         },
         discard: async () => {
@@ -571,60 +622,185 @@ export class VerdorRpcFacade extends EventEmitter {
   }
 
   /**
+   * 幂等停止单个节点的所有流订阅、浏览器控制流与 gRPC 通道，绝不波及并行在线的其他设备。
+   */
+  public async disconnectNode(nodeId: string, revokeBrowserReason?: string): Promise<void> {
+    const key = nodeId.trim();
+    if (!key) return;
+    this.streams.stopNode(key);
+    this.stopBrowserBridge(key, revokeBrowserReason);
+    for (const [sid, owner] of Array.from(this.sessionNodeOwners.entries())) {
+      if (owner === key) {
+        this.sessionNodeOwners.delete(sid);
+      }
+    }
+    await this.pool.disconnect(key);
+    if (this.pool.listNodeIds().length === 0) {
+      this.connected = false;
+      this.endpointAddress = '';
+      this.transportLabel = '';
+    }
+  }
+
+  /**
    * 幂等断开门面管理的全部流订阅、合并器定时器与 gRPC 连接通道，并重置连接状态。
    */
   public async disconnect(): Promise<void> {
     this.connected = false;
     this.streams.stopAll();
-    this.browserBridgeService.stop();
+    this.stopBrowserBridge();
     this.computerBridgeService.stop('disconnected');
+    this.sessionNodeOwners.clear();
     await this.pool.disconnectAll();
     this.endpointAddress = '';
     this.transportLabel = '';
   }
 
-  /** 注入主进程内置浏览器自动化控制器，用于响应 Daemon Browser Use 双向控制流。 */
+  /**
+   * 返回锁定到目标 `nodeId` 的零拷贝路由视图代理，使该代理上所有 RPC 方法与子服务自动定向至 `nodeId`。
+   */
+  public forNode(nodeId: string): VerdorRpcFacade {
+    const boundNodeId = nodeId.trim() || DEFAULT_NODE_ID;
+    return createNodeScopedFacadeProxy(this, boundNodeId);
+  }
+
+  /** 登记会话 ID 的归属节点（用于内置浏览器标签心跳严格按 `nodeId` 过滤）。 */
+  public registerSessionNode(sessionId: string, nodeId?: string): void {
+    const sid = sessionId.trim();
+    const resolved = nodeId?.trim() || this.pool.getActiveNodeId();
+    if (sid && resolved) {
+      this.sessionNodeOwners.set(sid, resolved);
+    }
+  }
+
+  /** 注入主进程内置浏览器自动化控制器，同步绑定至所有节点槽位的 `BrowserBridgeService`。 */
   public setBrowserAutomationController(controller: BrowserAutomationController | null): void {
-    this.browserBridgeService.setController(controller);
+    this.browserAutomationController = controller;
+    for (const bridge of this.browserBridges.values()) {
+      bridge.setController(controller);
+    }
   }
 
-  /** 启动 `BrowserService.AttachBrowserClient` 双向控制流。 */
-  public startBrowserBridge(nodeId = DEFAULT_NODE_ID): void {
-    this.browserBridgeService.start(nodeId);
+  /** 获取或创建指定节点专属的 `BrowserBridgeService` 实例。 */
+  public getOrCreateBrowserBridge(nodeId = this.pool.getActiveNodeId()): BrowserBridgeService {
+    const key = nodeId?.trim() || DEFAULT_NODE_ID;
+    let bridge = this.browserBridges.get(key);
+    if (!bridge) {
+      bridge = new BrowserBridgeService(this.pool, {
+        tabFilter: this.browserTabNodeFilter,
+      });
+      bridge.setController(this.browserAutomationController);
+      this.browserBridges.set(key, bridge);
+    }
+    return bridge;
   }
 
-  /** 停止 `BrowserService.AttachBrowserClient` 双向控制流。 */
-  public stopBrowserBridge(): void {
-    this.browserBridgeService.stop();
+  /** 启动指定节点 `BrowserService.AttachBrowserClient` 双向控制流。 */
+  public startBrowserBridge(nodeId = this.pool.getActiveNodeId()): void {
+    const key = nodeId?.trim() || DEFAULT_NODE_ID;
+    const bridge = this.getOrCreateBrowserBridge(key);
+    bridge.start(key);
   }
 
-  /** 上报桌面端当前激活会话 ID 给 Daemon Browser Use 路由仲裁器。 */
-  public reportActiveBrowserSession(sessionId: string): void {
-    this.browserBridgeService.reportActiveSession(sessionId);
+  /** 停止指定节点（或省略 `nodeId` 时全部节点）的 `AttachBrowserClient` 双向控制流。 */
+  public stopBrowserBridge(nodeId?: string, revokeReason?: string): void {
+    if (nodeId !== undefined) {
+      const key = nodeId.trim();
+      const bridge = this.browserBridges.get(key);
+      if (bridge) {
+        bridge.stop(revokeReason);
+        if (bridge !== this.browserBridgeService) {
+          this.browserBridges.delete(key);
+        }
+      }
+      return;
+    }
+    for (const [key, bridge] of Array.from(this.browserBridges.entries())) {
+      bridge.stop(revokeReason);
+      if (bridge !== this.browserBridgeService) {
+        this.browserBridges.delete(key);
+      }
+    }
   }
 
-  /** 向 Daemon 推送单标签受控状态变更。 */
-  public publishBrowserTabState(event: BrowserControlStateEvent): void {
-    this.browserBridgeService.publishTabState(event);
+  /** 判断指定节点的内置浏览器控制流是否存在未回执的在途指令（供 `CutoverFenceController` 调用）。 */
+  public hasInFlightBrowserCommand(nodeId: string): boolean {
+    const bridge = this.browserBridges.get(nodeId.trim());
+    return Boolean(bridge?.hasInFlightCommand());
   }
 
-  /** 当会话已打开标签页列表变更时触发防抖心跳同步给 Daemon。 */
-  public notifyBrowserTabsChanged(): void {
-    this.browserBridgeService.notifyTabsChanged();
+  /** 等待指定节点的内置浏览器在途指令完成（超时返回 `false`）。 */
+  public waitForBrowserBridgeIdle(nodeId: string, timeoutMs = 5_000): Promise<boolean> {
+    const bridge = this.browserBridges.get(nodeId.trim());
+    return bridge ? bridge.waitForIdle(timeoutMs) : Promise.resolve(true);
   }
 
-  /** 判断当前活跃节点的底层传输是否为本机直连 `uds` / Named Pipe（非 SSH / Direct TLS / Hub 中继）。 */
-  public isLocalUdsTransport(nodeId = DEFAULT_NODE_ID): boolean {
+  /** 单路代次围栏切流前摘除指定节点的旧浏览器流（保留标签租约与代次计数）。 */
+  public detachBrowserBridgeForCutover(nodeId: string): void {
+    const bridge = this.browserBridges.get(nodeId.trim());
+    bridge?.detachForCutover();
+  }
+
+  /** 单路代次围栏切流后在新通道上重挂指定节点的浏览器流并发送 `initialTabs`。 */
+  public reattachBrowserBridgeAfterCutover(nodeId: string): void {
+    const bridge = this.browserBridges.get(nodeId.trim());
+    bridge?.reattachAfterCutover();
+  }
+
+  /** 上报桌面端当前激活会话 ID 给指定节点（或全部已连节点）的 Browser Use 路由仲裁器。 */
+  public reportActiveBrowserSession(sessionId: string, nodeId?: string): void {
+    if (nodeId?.trim()) {
+      this.browserBridges.get(nodeId.trim())?.reportActiveSession(sessionId);
+      return;
+    }
+    const owner = this.sessionNodeOwners.get(sessionId.trim());
+    if (owner && this.browserBridges.has(owner)) {
+      this.browserBridges.get(owner)?.reportActiveSession(sessionId);
+      return;
+    }
+    for (const bridge of this.browserBridges.values()) {
+      bridge.reportActiveSession(sessionId);
+    }
+  }
+
+  /** 向对应归属节点 Daemon 推送单标签受控状态变更（跨节点自动过滤）。 */
+  public publishBrowserTabState(
+    event: NodeTaggedBrowserControlStateEvent,
+    nodeId?: string,
+  ): void {
+    const targetNodeId = nodeId?.trim() || event.nodeId?.trim();
+    if (targetNodeId) {
+      this.browserBridges.get(targetNodeId)?.publishTabState(event);
+      return;
+    }
+    for (const bridge of this.browserBridges.values()) {
+      bridge.publishTabState(event);
+    }
+  }
+
+  /** 当会话已打开标签页列表变更时触发防抖心跳同步给归属节点 Daemon。 */
+  public notifyBrowserTabsChanged(nodeId?: string): void {
+    if (nodeId?.trim()) {
+      this.browserBridges.get(nodeId.trim())?.notifyTabsChanged();
+      return;
+    }
+    for (const bridge of this.browserBridges.values()) {
+      bridge.notifyTabsChanged();
+    }
+  }
+
+  /** 判断指定（或当前活跃）节点的底层传输是否为本机直连 `uds` / Named Pipe。 */
+  public isLocalUdsTransport(nodeId = this.pool.getActiveNodeId()): boolean {
     const conn = this.pool.get(nodeId);
     return Boolean(conn && conn.dialed.targetKind === 'uds');
   }
 
   /**
-   * 绑定当前活跃节点底层传输（如 VerdorHub E2EE 隧道）的延迟遥测、热重连与终态断开回调（BUG 0184）。
+   * 绑定指定（或当前活跃）节点底层传输（如 VerdorHub E2EE 隧道）的延迟遥测、热重连与终态断开回调。
    */
   public bindActiveTransportLifecycle(
     handlers: TransportLifecycleHandlers,
-    nodeId = DEFAULT_NODE_ID,
+    nodeId = this.pool.getActiveNodeId(),
   ): () => void {
     const conn = this.pool.get(nodeId);
     if (!conn?.dialed.bindLifecycle) {
@@ -725,9 +901,45 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.nodeService.updateDaemon(req, onProgress, nodeId);
   }
 
+  /** 经已授信通道签发或续期每端专属直连 `vdir_` 凭据，详见 {@link NodeRpcService.issueDirectCredential}。 */
+  public issueDirectCredential(
+    req?: {
+      readonly clientId?: string;
+      readonly deviceName?: string;
+      readonly clientKind?: string;
+      readonly renewCredentialId?: string;
+    },
+    nodeId?: string,
+  ): Promise<IssueDirectCredentialResponse__Output> {
+    return this.nodeService.issueDirectCredential(req, nodeId);
+  }
+
+  /** 列出目标设备上已签发的脱敏直连凭据摘要清单，详见 {@link NodeRpcService.listDirectCredentials}。 */
+  public listDirectCredentials(nodeId?: string): Promise<DirectCredentialSummaryDto[]> {
+    return this.nodeService.listDirectCredentials(nodeId);
+  }
+
+  /** 吊销目标设备上的某条客户端直连凭据，详见 {@link NodeRpcService.revokeDirectCredential}。 */
+  public revokeDirectCredential(credentialId: string, nodeId?: string): Promise<boolean> {
+    return this.nodeService.revokeDirectCredential(credentialId, nodeId);
+  }
+
+  /** 在目标设备上生成一次性高熵离线直连配对链接，详见 {@link NodeRpcService.createDirectPairLink}。 */
+  public createDirectPairLink(
+    ttlSec?: number,
+    nodeId?: string,
+  ): Promise<CreateDirectPairLinkResultDto> {
+    return this.nodeService.createDirectPairLink(ttlSec, nodeId);
+  }
+
   /** 启动全局通知流订阅（`afterNoticeId` 默认 `0`），详见 {@link RpcStreamHub.startWatchNotices}。 */
   public startWatchNotices(afterNoticeId: string | number = 0, nodeId?: string): void {
     this.streams.startWatchNotices(afterNoticeId, nodeId);
+  }
+
+  /** 停止指定节点的全局通知流订阅。 */
+  public stopWatchNotices(nodeId?: string): void {
+    this.streams.stopWatchNotices(nodeId);
   }
 
   /** 启动守护进程纯内存瞬时回调流订阅，详见 {@link RpcStreamHub.startSubscribeCallbacks}。 */
@@ -735,9 +947,29 @@ export class VerdorRpcFacade extends EventEmitter {
     this.streams.startSubscribeCallbacks(nodeId);
   }
 
+  /** 停止指定节点的瞬时回调流订阅。 */
+  public stopSubscribeCallbacks(nodeId?: string): void {
+    this.streams.stopSubscribeCallbacks(nodeId);
+  }
+
+  /** 订阅指定节点的产物实时事件流。 */
+  public watchArtifactEvents(req?: WatchArtifactEventsInputDto, nodeId?: string): void {
+    this.streams.startWatchArtifactEvents(req, nodeId);
+  }
+
+  /** 停止指定节点的产物实时事件流。 */
+  public unwatchArtifactEvents(nodeId?: string): void {
+    this.streams.stopWatchArtifactEvents(nodeId);
+  }
+
   /** 创建新会话，详见 {@link SessionRpcService.createSession}。 */
   public createSession(req: CreateSessionInput, nodeId?: string): Promise<SessionSummary__Output> {
-    return this.sessionService.createSession(req, nodeId);
+    return this.sessionService.createSession(req, nodeId).then((summary) => {
+      if (summary?.sessionId) {
+        this.registerSessionNode(summary.sessionId, nodeId);
+      }
+      return summary;
+    });
   }
 
   /** 发起流式冷启动建会，详见 {@link SessionRpcService.createSessionStream}。 */
@@ -891,12 +1123,13 @@ export class VerdorRpcFacade extends EventEmitter {
 
   /** 订阅指定会话实时流（`afterSeq` 默认 `0`），详见 {@link RpcStreamHub.watchSession}。 */
   public watchSession(sessionId: string, afterSeq: string | number = 0, nodeId?: string): void {
+    this.registerSessionNode(sessionId, nodeId);
     this.streams.watchSession(sessionId, afterSeq, nodeId);
   }
 
   /** 取消指定会话实时流订阅并清理缓冲，详见 {@link RpcStreamHub.unwatchSession}。 */
-  public unwatchSession(sessionId: string): void {
-    this.streams.unwatchSession(sessionId);
+  public unwatchSession(sessionId: string, nodeId?: string): void {
+    this.streams.unwatchSession(sessionId, nodeId);
   }
 
   /** 下发会话对话或控制命令，详见 {@link SessionRpcService.sendSessionCommand}。 */
@@ -1112,8 +1345,8 @@ export class VerdorRpcFacade extends EventEmitter {
   }
 
   /** 取消指定后台任务输出流订阅，详见 {@link RpcStreamHub.unwatchBackground}。 */
-  public unwatchBackground(taskId: string): void {
-    this.streams.unwatchBackground(taskId);
+  public unwatchBackground(taskId: string, nodeId?: string): void {
+    this.streams.unwatchBackground(taskId, nodeId);
   }
 
   /** 向后台 PTY 写入标准输入数据，详见 {@link BackgroundRpcService.writePtyInput}。 */
@@ -1585,6 +1818,14 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.pluginService.getPluginView(req, nodeId);
   }
 
+  /** 按需拉取插件大载荷切片数据并执行 ETag 协商，详见 {@link PluginRpcService.queryPluginData}。 */
+  public queryPluginData(
+    req: QueryPluginDataInput,
+    nodeId?: string,
+  ): Promise<QueryPluginDataResult> {
+    return this.pluginService.queryPluginData(req, nodeId);
+  }
+
   /** 触发插件声明式 UI 动作，详见 {@link PluginRpcService.invokePluginAction}。 */
   public invokePluginAction(
     req: InvokePluginActionInput,
@@ -1593,12 +1834,28 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.pluginService.invokePluginAction(req, nodeId);
   }
 
-  /** 聚合获取工作区插件状态栏摘要列表（`workspaceRoot` 默认 `''`），详见 {@link PluginRpcService.listPluginBoardStatus}。 */
+  /** 聚合获取工作区或指定会话插件状态栏摘要列表，详见 {@link PluginRpcService.listPluginBoardStatus}。 */
   public listPluginBoardStatus(
-    workspaceRoot?: string,
+    reqOrWorkspaceRoot?: ListPluginBoardStatusInput,
     nodeId?: string,
   ): Promise<PluginBoardStatusItemDto[]> {
-    return this.pluginService.listPluginBoardStatus(workspaceRoot, nodeId);
+    return this.pluginService.listPluginBoardStatus(reqOrWorkspaceRoot, nodeId);
+  }
+
+  /** 将插件实体登记或置顶至会话实况看板「状态」分组，详见 {@link PluginRpcService.trackPluginBoardStatus}。 */
+  public trackPluginBoardStatus(
+    req: TrackPluginBoardStatusInput,
+    nodeId?: string,
+  ): Promise<TrackPluginBoardStatusResult> {
+    return this.pluginService.trackPluginBoardStatus(req, nodeId);
+  }
+
+  /** 从会话实况看板「状态」分组取消登记指定条目，详见 {@link PluginRpcService.untrackPluginBoardStatus}。 */
+  public untrackPluginBoardStatus(
+    req: UntrackPluginBoardStatusInput,
+    nodeId?: string,
+  ): Promise<UntrackPluginBoardStatusResult> {
+    return this.pluginService.untrackPluginBoardStatus(req, nodeId);
   }
 
   /** 扫描本机 Claude Code / Codex 插件缓存候选列表，详见 {@link PluginRpcService.scanLocalExternalPlugins}。 */
@@ -2001,4 +2258,227 @@ export class VerdorRpcFacade extends EventEmitter {
   ): Promise<RotateAutomationWebhookSecretResultDto> {
     return this.automationService.rotateAutomationWebhookSecret(req, nodeId);
   }
+}
+
+// ==============================
+// 私有 `forNode(nodeId)` 零拷贝节点作用域代理实现
+// ==============================
+
+const FACADE_PASSTHROUGH_METHODS = new Set<string>([
+  'getClientId',
+  'setClientLocale',
+  'connect',
+  'stageConnect',
+  'disconnect',
+  'disconnectNode',
+  'forNode',
+  'setBrowserAutomationController',
+  'setComputerController',
+  'stopComputerBridge',
+  'on',
+  'once',
+  'off',
+  'addListener',
+  'removeListener',
+  'removeAllListeners',
+  'emit',
+  'listeners',
+  'rawListeners',
+  'listenerCount',
+  'eventNames',
+  'setMaxListeners',
+  'getMaxListeners',
+  'prependListener',
+  'prependOnceListener',
+]);
+
+const FACADE_NODE_ID_ARG_INDEX: Readonly<Record<string, number>> = {
+  // 0 参（nodeId 在第 0 位）
+  handshake: 0,
+  getConfigSummary: 0,
+  getPlatformAICapabilityStatus: 0,
+  listProviderPresets: 0,
+  listModelRegistryOverview: 0,
+  getIdentity: 0,
+  getDiagnostics: 0,
+  listMcpServers: 0,
+  listTagDefinitions: 0,
+  listWorkspacePresets: 0,
+  listDirectCredentials: 0,
+  startSubscribeCallbacks: 0,
+  stopWatchNotices: 0,
+  stopSubscribeCallbacks: 0,
+  unwatchArtifactEvents: 0,
+  isLocalUdsTransport: 0,
+  startBrowserBridge: 0,
+  stopBrowserBridge: 0,
+  notifyBrowserTabsChanged: 0,
+  getOrCreateBrowserBridge: 0,
+  hasInFlightBrowserCommand: 0,
+  waitForBrowserBridgeIdle: 0,
+  detachBrowserBridgeForCutover: 0,
+  reattachBrowserBridgeAfterCutover: 0,
+  startComputerBridge: 0,
+  // 2 参（nodeId 在第 2 位）
+  installHarnessStream: 2,
+  startHarnessAuthStream: 2,
+  updateDaemon: 2,
+  createSessionStream: 2,
+  getSessionSnapshot: 2,
+  watchSession: 2,
+  generateContinuationSummaryStream: 2,
+  watchBackground: 2,
+  writePtyInput: 2,
+  killBackgroundTask: 2,
+  browserImportCookies: 2,
+  // 3 参（nodeId 在第 3 位）
+  listSessionMessages: 3,
+  resizePty: 3,
+  claimViewport: 3,
+  completeMention: 3,
+};
+
+const SUBSERVICE_NODE_ID_ARG_INDEX: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  nodeService: {
+    handshake: 0,
+    listDirectCredentials: 0,
+    installHarnessStream: 2,
+    startHarnessAuthStream: 2,
+    updateDaemon: 2,
+  },
+  sessionService: {
+    listTagDefinitions: 0,
+    createSessionStream: 2,
+    getSessionSnapshot: 2,
+    generateContinuationSummaryStream: 2,
+    listSessionMessages: 3,
+  },
+  backgroundService: {
+    writePtyInput: 2,
+    killBackgroundTask: 2,
+    resizePty: 3,
+    claimViewport: 3,
+  },
+  workspaceService: {
+    completeMention: 3,
+  },
+  configService: {
+    getConfigSummary: 0,
+    getPlatformAICapabilityStatus: 0,
+    listProviderPresets: 0,
+    listModelRegistryOverview: 0,
+    getIdentity: 0,
+    getDiagnostics: 0,
+    listMcpServers: 0,
+    getHubRelayStatus: 0,
+  },
+  pluginService: {
+    browserImportCookies: 2,
+  },
+  projectService: {
+    listWorkspacePresets: 0,
+  },
+  usageService: {},
+  automationService: {},
+  artifactService: {
+    pullArtifactBlob: 2,
+  },
+  streams: {
+    startSubscribeCallbacks: 0,
+    stopWatchNotices: 0,
+    stopSubscribeCallbacks: 0,
+    stopWatchArtifactEvents: 0,
+    unwatchArtifactEvents: 0,
+    stopNode: 0,
+    getNodeStreamSnapshot: 0,
+    detachNodeStreamsForCutover: 0,
+    reattachNodeStreams: 0,
+    watchSession: 2,
+    watchBackground: 2,
+  },
+};
+
+function invokeWithBoundNodeId(
+  target: object,
+  fn: (...args: unknown[]) => unknown,
+  args: unknown[],
+  nodeIdIndex: number,
+  boundNodeId: string,
+): unknown {
+  const nextArgs = [...args];
+  while (nextArgs.length < nodeIdIndex) {
+    nextArgs.push(undefined);
+  }
+  if (nextArgs[nodeIdIndex] === undefined || nextArgs[nodeIdIndex] === '') {
+    nextArgs[nodeIdIndex] = boundNodeId;
+  }
+  return fn.apply(target, nextArgs);
+}
+
+function createSubserviceProxy<T extends object>(
+  service: T,
+  argIndexMap: Readonly<Record<string, number>>,
+  boundNodeId: string,
+): T {
+  return new Proxy(service, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== 'function' || typeof prop !== 'string') {
+        return value;
+      }
+      if (prop === 'getCoalescer' || prop === 'isEndpointUnimplemented' || prop === 'clearUnimplementedCache') {
+        return value.bind(target);
+      }
+      const idx = Object.prototype.hasOwnProperty.call(argIndexMap, prop)
+        ? argIndexMap[prop]!
+        : 1;
+      const fn = value as (...args: unknown[]) => unknown;
+      return (...args: unknown[]) =>
+        invokeWithBoundNodeId(target, fn, args, idx, boundNodeId);
+    },
+  });
+}
+
+function createNodeScopedFacadeProxy(
+  facade: VerdorRpcFacade,
+  boundNodeId: string,
+): VerdorRpcFacade {
+  const subserviceCache = new Map<string, object>();
+  return new Proxy(facade, {
+    get(target, prop, receiver) {
+      if (prop === 'forNode') {
+        return (nextNodeId: string) => target.forNode(nextNodeId);
+      }
+      if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(SUBSERVICE_NODE_ID_ARG_INDEX, prop)) {
+        let cached = subserviceCache.get(prop);
+        if (!cached) {
+          const rawSub = Reflect.get(target, prop, target);
+          if (rawSub && typeof rawSub === 'object') {
+            cached = createSubserviceProxy(
+              rawSub as object,
+              SUBSERVICE_NODE_ID_ARG_INDEX[prop]!,
+              boundNodeId,
+            );
+            subserviceCache.set(prop, cached);
+          }
+        }
+        if (cached) {
+          return cached;
+        }
+      }
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== 'function' || typeof prop !== 'string') {
+        return value;
+      }
+      if (FACADE_PASSTHROUGH_METHODS.has(prop)) {
+        return value.bind(target);
+      }
+      const idx = Object.prototype.hasOwnProperty.call(FACADE_NODE_ID_ARG_INDEX, prop)
+        ? FACADE_NODE_ID_ARG_INDEX[prop]!
+        : 1;
+      const fn = value as (...args: unknown[]) => unknown;
+      return (...args: unknown[]) =>
+        invokeWithBoundNodeId(target, fn, args, idx, boundNodeId);
+    },
+  });
 }

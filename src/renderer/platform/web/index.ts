@@ -24,9 +24,14 @@ export {
   WEB_HUB_SESSION_STORAGE_KEY,
   WebHubClient,
   WebHubRpcError,
+  type WebHubActiveTunnelEntry,
   type WebHubClientOptions,
   type WebHubOpenRelaySessionTicket,
 } from './hub-client';
+export {
+  WEB_DEVICES_STORAGE_KEY,
+  WEB_PREFERENCES_STORAGE_KEY,
+} from './storage';
 export {
   BrowserWebSocketBinaryTransport,
   DEFAULT_BROWSER_RELAY_CONNECT_TIMEOUT_MS,
@@ -57,6 +62,7 @@ export {
   parseConnectEndStreamError,
 } from './streams';
 export {
+  getEndpointHostCacheKey,
   invokeConnectUnary,
   isVirtualRelayUrl,
   resolveEndpointFetcher,

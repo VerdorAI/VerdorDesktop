@@ -1,3 +1,12 @@
+/**
+ * `[Main]` 多节点并行流订阅编排中心（按 `nodeId` 隔离 `PerNodeStreamController`，支持单路代次切流重挂）。
+ *
+ * @remarks
+ * 对应设计与故障复盘见 `design/0001`、`design/0006`、`design/0082`、`BUG 0099`、`BUG 0109` 与 `BUG 0165`。
+ * 所有对外发射事件（`'notice'`、`'callbackFrame'`、`'sessionFrame'`、`'sessionSnapshotRefresh'`、
+ * `'backgroundFrame'`、`'artifactEvent'`、`'streamError'`）统一附带所属 `nodeId`。
+ */
+
 import { EventEmitter } from 'node:events';
 import * as grpc from '@grpc/grpc-js';
 import type {
@@ -15,9 +24,11 @@ import {
   type SerializedBackgroundFrame,
   type SessionSnapshotRefreshEvent,
   type WatchArtifactEventsInputDto,
+  type WithNodeId,
 } from '../../shared/types';
 import { logMainWarn } from '../app/logger';
 import {
+  DEFAULT_NODE_ID,
   formatGrpcError,
   getMainRuntimeProfile,
   type GrpcClientPool,
@@ -43,23 +54,18 @@ export {
 export type { SessionStreamCoalescerOptions } from './stream-coalescer';
 
 // ==============================
-// 导出帧序列化辅助与配置接口
+// 导出帧序列化辅助、切流快照与配置接口
 // ==============================
 
 /**
  * `[Main]` 将后台 PTY 服务端帧转换为可跨 Electron IPC 安全传输的结构化纯对象。
- *
- * @remarks
- * 会为 `ptyOutput.data` 构造独立视图或字节拷贝，并将缺省的联合分支统一显式归一化为 `null`，
- * 避免 `webContents.send` 结构化克隆或渲染进程反序列化出现原型污染或 `undefined` 差异。
- *
- * @param frame - 原始 gRPC `BackgroundServerFrame__Output` 消息
- * @returns 序列化后的 {@link SerializedBackgroundFrame} 对象
  */
 export function serializeBackgroundFrame(
   frame: BackgroundServerFrame__Output,
+  nodeId?: string,
 ): SerializedBackgroundFrame {
   return {
+    ...(nodeId ? { nodeId } : {}),
     taskId: frame.taskId,
     offset: frame.offset,
     timestampUnixMs: frame.timestampUnixMs,
@@ -87,6 +93,21 @@ export function serializeBackgroundFrame(
 }
 
 /**
+ * `[Main]` 单台设备在单路代次围栏切流（`CutoverFenceController`）期间捕获的精确流游标快照。
+ */
+export interface NodeStreamCutoverSnapshot {
+  readonly nodeId: string;
+  readonly hadNotices: boolean;
+  readonly lastNoticeId: string;
+  readonly lastNoticeDaemonEpoch: string;
+  readonly hadCallbacks: boolean;
+  readonly hadArtifactEvents: boolean;
+  readonly artifactEventsReq: WatchArtifactEventsInputDto | null;
+  readonly sessions: ReadonlyArray<{ readonly sessionId: string; readonly lastSeq: string }>;
+  readonly backgrounds: ReadonlyArray<{ readonly taskId: string; readonly lastOffset: string }>;
+}
+
+/**
  * `[Main]` {@link RpcStreamHub} 初始化配置参数。
  */
 export interface RpcStreamHubOptions {
@@ -95,11 +116,6 @@ export interface RpcStreamHubOptions {
 
   /**
    * 在会话流发生 `STREAM_GAP` 背压断流事件时用于拉取最新完整会话快照的异步回调。
-   *
-   * @param sessionId - 发生序号缺口的会话 ID
-   * @param recentEventLimit - 期望随快照一并返回的最近事件条数上限
-   * @param nodeId - 所属节点标识
-   * @returns 最新会话快照响应
    */
   fetchSessionSnapshot: (
     sessionId: string,
@@ -121,78 +137,99 @@ export interface RpcStreamHubOptions {
 }
 
 // ==============================
-// 私有流订阅状态定义
+// 私有每节点流控制器状态定义
 // ==============================
 
-// 单个活跃会话流订阅的运行态记录。
-interface SessionStreamEntry {
-  stream: grpc.ClientReadableStream<SessionServerFrame__Output>; // 底层 gRPC 只读服务端流句柄
-  lastSeq: bigint;                                               // 当前已观察到的最大帧序号
-  nodeId: string;                                                // 订阅所在节点的 pool 键名
-  receivedData: boolean;                                         // 是否已收到至少一帧有效服务端推送
-  isRecovery: boolean;                                           // 是否为断流恢复自动重建的流
-}
-
-// ==============================
-// 导出多路流订阅中心
-// ==============================
-
-/**
- * `[Main]` 统一管理 Notice、Session（含微批合并与 `STREAM_GAP` 自动恢复）及 Background PTY 服务端流订阅。
- *
- * @remarks
- * 继承自 `EventEmitter`，对外派发以下事件：
- * - `'notice'`: `(frame: NoticeFrame__Output)` — 守护进程全局通知帧；
- * - `'sessionFrame'`: `(frame: SessionServerFrame__Output)` — 经过 {@link SessionStreamCoalescer} 合并后的会话帧；
- * - `'sessionSnapshotRefresh'`: `(payload: SessionSnapshotRefreshEvent)` — 触发 `streamGap` 恢复后拉取的完整快照；
- * - `'backgroundFrame'`: `(frame: SerializedBackgroundFrame)` — 经 {@link serializeBackgroundFrame} 规范化的 PTY 帧；
- * - `'streamError'`: `({ stream, key?, error })` — 非 `CANCELLED` 类流异常或快照恢复失败通知。
- *
- * 断开连接或退出应用时应调用 {@link stopAll}，幂等取消全部底层 gRPC 流并清理合并器定时器。
- */
 const STREAM_GAP_RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000] as const;
 const QUICK_RECONNECT_RETRY_DELAYS_MS = [250, 500, 1_000, 2_000, 4_000, 8_000] as const;
+
+interface SessionStreamEntry {
+  stream: grpc.ClientReadableStream<SessionServerFrame__Output>;
+  lastSeq: bigint;
+  nodeId: string;
+  receivedData: boolean;
+  isRecovery: boolean;
+}
 
 interface GapRecoveryState {
   generation: number;
   retryTimer: ReturnType<typeof setTimeout> | null;
 }
 
+interface PerNodeStreamController {
+  readonly nodeId: string;
+  noticesStream: grpc.ClientReadableStream<NoticeFrame__Output> | null;
+  noticesRetryTimer: ReturnType<typeof setTimeout> | null;
+  noticesGen: number;
+  noticesActive: boolean;
+  lastNoticeId: string;
+  lastNoticeDaemonEpoch: string;
+  callbacksStream: grpc.ClientReadableStream<CallbackFrame__Output> | null;
+  callbacksRetryTimer: ReturnType<typeof setTimeout> | null;
+  callbacksGen: number;
+  callbacksActive: boolean;
+  artifactEventsStream: grpc.ClientReadableStream<WatchArtifactEventsResponse__Output> | null;
+  artifactEventsRetryTimer: ReturnType<typeof setTimeout> | null;
+  artifactEventsGen: number;
+  artifactEventsActive: boolean;
+  artifactEventsReq: WatchArtifactEventsInputDto | null;
+  readonly sessionStreams: Map<string, SessionStreamEntry>;
+  readonly sessionLastSeqs: Map<string, bigint>;
+  readonly gapRecoveryBySession: Map<string, GapRecoveryState>;
+  readonly sessionReconnectStep: Map<string, number>;
+  readonly backgroundStreams: Map<
+    string,
+    grpc.ClientReadableStream<BackgroundServerFrame__Output>
+  >;
+  readonly backgroundOffsets: Map<string, string>;
+  readonly backgroundRetryTimers: Map<string, ReturnType<typeof setTimeout>>;
+  readonly backgroundReconnectSteps: Map<string, number>;
+}
+
+function createNodeController(nodeId: string): PerNodeStreamController {
+  return {
+    nodeId,
+    noticesStream: null,
+    noticesRetryTimer: null,
+    noticesGen: 0,
+    noticesActive: false,
+    lastNoticeId: '0',
+    lastNoticeDaemonEpoch: '',
+    callbacksStream: null,
+    callbacksRetryTimer: null,
+    callbacksGen: 0,
+    callbacksActive: false,
+    artifactEventsStream: null,
+    artifactEventsRetryTimer: null,
+    artifactEventsGen: 0,
+    artifactEventsActive: false,
+    artifactEventsReq: null,
+    sessionStreams: new Map(),
+    sessionLastSeqs: new Map(),
+    gapRecoveryBySession: new Map(),
+    sessionReconnectStep: new Map(),
+    backgroundStreams: new Map(),
+    backgroundOffsets: new Map(),
+    backgroundRetryTimers: new Map(),
+    backgroundReconnectSteps: new Map(),
+  };
+}
+
+// ==============================
+// 导出多节点多路流订阅中心
+// ==============================
+
+/**
+ * `[Main]` 按 `nodeId` 隔离管理 Notice、Callback、Artifact、Session（含微批合并与 `STREAM_GAP` 自动恢复）
+ * 与 Background PTY 服务端流订阅的中心控制器。
+ */
 export class RpcStreamHub extends EventEmitter {
   private readonly pool: GrpcClientPool;
   private readonly fetchSessionSnapshot: RpcStreamHubOptions['fetchSessionSnapshot'];
   private readonly coalescer: SessionStreamCoalescer;
-  private readonly gapRecoveryBySession = new Map<string, GapRecoveryState>();
-  // 跨重建流保留连续退避步数，仅在新流真正收到首帧或显式取消订阅时清零，避免遇 ABORTED 独占锁零退避风暴（BUG 0165）。
-  private readonly sessionReconnectStep = new Map<string, number>();
+  private readonly controllers = new Map<string, PerNodeStreamController>();
   private gapRecoverySeq = 0;
 
-  private noticesStream: grpc.ClientReadableStream<NoticeFrame__Output> | null = null;
-  private noticesRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  private noticesGen = 0;
-  private lastNoticeId = '0';
-  private lastNoticeDaemonEpoch = '';
-  private callbacksStream: grpc.ClientReadableStream<CallbackFrame__Output> | null = null;
-  private callbacksRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  private callbacksGen = 0;
-  private artifactEventsStream: grpc.ClientReadableStream<WatchArtifactEventsResponse__Output> | null =
-    null;
-  private artifactEventsRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  private artifactEventsGen = 0;
-  private readonly sessionStreams = new Map<string, SessionStreamEntry>();
-  private readonly backgroundStreams = new Map<
-    string,
-    grpc.ClientReadableStream<BackgroundServerFrame__Output>
-  >();
-  private readonly backgroundOffsets = new Map<string, string>();
-  private readonly backgroundRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly backgroundReconnectSteps = new Map<string, number>();
-
-  /**
-   * 初始化多路流订阅编排中心与内部 {@link SessionStreamCoalescer}。
-   *
-   * @param options - 连接池、快照恢复回调与合并参数配置
-   */
   constructor(options: RpcStreamHubOptions) {
     super();
     this.pool = options.pool;
@@ -211,16 +248,12 @@ export class RpcStreamHub extends EventEmitter {
     return this.coalescer;
   }
 
+  // ==============================
+  // 通知、瞬时回调与产物事件流（按 nodeId 隔离）
+  // ==============================
+
   /**
-   * 启动或重启守护进程全局通知流订阅（`NoticeService.watchNotices`）。
-   *
-   * @remarks
-   * 启动新流前会先调用 {@link stopWatchNotices} 取消已有订阅；底层收到 `grpc.status.CANCELLED`
-   * 时静默忽略，其余错误通过 `'streamError'` 事件上报。
-   *
-   * @param afterNoticeId - 断点续订起始通知 ID（游标），默认为 `0`
-   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
-   * @throws Error 当指定节点未连接时由 `pool.require` 同步抛出
+   * 启动或重启指定节点的守护进程全局通知流订阅（`NoticeService.watchNotices`）。
    */
   public startWatchNotices(
     afterNoticeId: string | number = 0,
@@ -228,30 +261,33 @@ export class RpcStreamHub extends EventEmitter {
     attempt = 0,
   ): void {
     const conn = this.pool.require('NoticeService', nodeId);
-    this.stopWatchNotices();
-    const gen = ++this.noticesGen;
+    const ctrl = this.getOrCreateController(conn.nodeId);
+    this.stopWatchNotices(conn.nodeId);
+    const gen = ++ctrl.noticesGen;
+    ctrl.noticesActive = true;
+
     const effectiveAfter =
-      String(afterNoticeId || '0') !== '0' ? String(afterNoticeId) : this.lastNoticeId || '0';
+      String(afterNoticeId || '0') !== '0' ? String(afterNoticeId) : ctrl.lastNoticeId || '0';
 
     const stream = conn.notice.watchNotices(
       {
         afterNoticeId: effectiveAfter,
-        ...(this.lastNoticeDaemonEpoch ? { expectedDaemonEpoch: this.lastNoticeDaemonEpoch } : {}),
+        ...(ctrl.lastNoticeDaemonEpoch ? { expectedDaemonEpoch: ctrl.lastNoticeDaemonEpoch } : {}),
       },
       conn.buildMetadata(),
     );
-    this.noticesStream = stream;
+    ctrl.noticesStream = stream;
 
     const scheduleNoticeReconnect = () => {
-      if (this.noticesGen !== gen || !this.pool.has(conn.nodeId)) return;
-      if (this.noticesRetryTimer !== null) return;
+      if (ctrl.noticesGen !== gen || !this.pool.has(conn.nodeId)) return;
+      if (ctrl.noticesRetryTimer !== null) return;
       const delayMs =
         STREAM_GAP_RETRY_DELAYS_MS[Math.min(attempt, STREAM_GAP_RETRY_DELAYS_MS.length - 1)];
-      this.noticesRetryTimer = setTimeout(() => {
-        this.noticesRetryTimer = null;
-        if (this.noticesGen !== gen || !this.pool.has(conn.nodeId)) return;
+      ctrl.noticesRetryTimer = setTimeout(() => {
+        ctrl.noticesRetryTimer = null;
+        if (ctrl.noticesGen !== gen || !this.pool.has(conn.nodeId)) return;
         try {
-          this.startWatchNotices(this.lastNoticeId || '0', conn.nodeId, attempt + 1);
+          this.startWatchNotices(ctrl.lastNoticeId || '0', conn.nodeId, attempt + 1);
         } catch {
           // 节点已断开时停止自动重连
         }
@@ -259,26 +295,31 @@ export class RpcStreamHub extends EventEmitter {
     };
 
     stream.on('data', (frame: NoticeFrame__Output) => {
+      if (ctrl.noticesGen !== gen || ctrl.noticesStream !== stream) return;
       if (frame.noticeId && frame.noticeId !== '0') {
         try {
-          if (BigInt(frame.noticeId) > BigInt(this.lastNoticeId || '0')) {
-            this.lastNoticeId = frame.noticeId;
+          if (BigInt(frame.noticeId) > BigInt(ctrl.lastNoticeId || '0')) {
+            ctrl.lastNoticeId = frame.noticeId;
           }
         } catch {
-          this.lastNoticeId = frame.noticeId;
+          ctrl.lastNoticeId = frame.noticeId;
         }
       }
       if (frame.payload === 'heartbeat' && frame.heartbeat?.daemonEpoch) {
-        this.lastNoticeDaemonEpoch = frame.heartbeat.daemonEpoch;
+        ctrl.lastNoticeDaemonEpoch = frame.heartbeat.daemonEpoch;
       }
-      this.emit('notice', frame);
+      const tagged: WithNodeId<NoticeFrame__Output> = {
+        ...frame,
+        nodeId: conn.nodeId,
+      };
+      this.emit('notice', tagged);
     });
     stream.on('error', (err: grpc.ServiceError) => {
-      if (err.code === grpc.status.CANCELLED) {
+      if (err.code === grpc.status.CANCELLED || ctrl.noticesGen !== gen) {
         return;
       }
-      if (this.noticesStream === stream) {
-        this.noticesStream = null;
+      if (ctrl.noticesStream === stream) {
+        ctrl.noticesStream = null;
       }
       const formattedErr = serializeStructuredIpcError(formatGrpcError(err), {
         includeRedactedDetail: getMainRuntimeProfile() === 'isolated',
@@ -290,12 +331,12 @@ export class RpcStreamHub extends EventEmitter {
         attempt,
         error: message,
       });
-      this.emit('streamError', { stream: 'notices', error: message });
+      this.emit('streamError', { nodeId: conn.nodeId, stream: 'notices', error: message });
       scheduleNoticeReconnect();
     });
     stream.on('end', () => {
-      if (this.noticesStream === stream) {
-        this.noticesStream = null;
+      if (ctrl.noticesGen === gen && ctrl.noticesStream === stream) {
+        ctrl.noticesStream = null;
         logMainWarn('stream-hub', 'Notice stream ended unexpectedly, scheduling reconnect', {
           nodeId: conn.nodeId,
           attempt,
@@ -305,49 +346,47 @@ export class RpcStreamHub extends EventEmitter {
     });
   }
 
-  /** 幂等取消当前活跃的全局通知流订阅。 */
-  public stopWatchNotices(): void {
-    this.noticesGen += 1;
-    if (this.noticesRetryTimer !== null) {
-      clearTimeout(this.noticesRetryTimer);
-      this.noticesRetryTimer = null;
+  /** 幂等取消指定节点（省略时为当前活跃节点）的全局通知流订阅。 */
+  public stopWatchNotices(nodeId?: string): void {
+    const ctrl = this.controllers.get(this.resolveNodeId(nodeId));
+    if (!ctrl) return;
+    ctrl.noticesGen += 1;
+    ctrl.noticesActive = false;
+    if (ctrl.noticesRetryTimer !== null) {
+      clearTimeout(ctrl.noticesRetryTimer);
+      ctrl.noticesRetryTimer = null;
     }
-    if (this.noticesStream) {
-      const current = this.noticesStream;
-      this.noticesStream = null;
-      try {
-        current.cancel();
-      } catch {
-        // 忽略主动取消流时可能出现的竞态异常
-      }
+    if (ctrl.noticesStream) {
+      const current = ctrl.noticesStream;
+      ctrl.noticesStream = null;
+      safeCancelStream(current);
     }
   }
 
   /**
-   * 启动或重启守护进程瞬时回调流订阅（`CallbackService.subscribeCallbacks`）。
-   *
-   * @remarks
-   * 若远端为不支持 `CallbackService` 的旧版守护进程（返回 `UNIMPLEMENTED`），将静默停止重连且不上报错误。
+   * 启动或重启指定节点的守护进程瞬时回调流订阅（`CallbackService.subscribeCallbacks`）。
    */
   public startSubscribeCallbacks(nodeId?: string, attempt = 0): void {
     const conn = this.pool.require('CallbackService', nodeId);
-    this.stopSubscribeCallbacks();
-    const gen = ++this.callbacksGen;
+    const ctrl = this.getOrCreateController(conn.nodeId);
+    this.stopSubscribeCallbacks(conn.nodeId);
+    const gen = ++ctrl.callbacksGen;
+    ctrl.callbacksActive = true;
 
     const stream = conn.callback.subscribeCallbacks(
       { clientId: this.pool.getClientId() },
       conn.buildMetadata(),
     );
-    this.callbacksStream = stream;
+    ctrl.callbacksStream = stream;
 
     const scheduleCallbackReconnect = () => {
-      if (this.callbacksGen !== gen || !this.pool.has(conn.nodeId)) return;
-      if (this.callbacksRetryTimer !== null) return;
+      if (ctrl.callbacksGen !== gen || !this.pool.has(conn.nodeId)) return;
+      if (ctrl.callbacksRetryTimer !== null) return;
       const delayMs =
         STREAM_GAP_RETRY_DELAYS_MS[Math.min(attempt, STREAM_GAP_RETRY_DELAYS_MS.length - 1)];
-      this.callbacksRetryTimer = setTimeout(() => {
-        this.callbacksRetryTimer = null;
-        if (this.callbacksGen !== gen || !this.pool.has(conn.nodeId)) return;
+      ctrl.callbacksRetryTimer = setTimeout(() => {
+        ctrl.callbacksRetryTimer = null;
+        if (ctrl.callbacksGen !== gen || !this.pool.has(conn.nodeId)) return;
         try {
           this.startSubscribeCallbacks(conn.nodeId, attempt + 1);
         } catch {
@@ -357,17 +396,22 @@ export class RpcStreamHub extends EventEmitter {
     };
 
     stream.on('data', (frame: CallbackFrame__Output) => {
-      this.emit('callbackFrame', frame);
+      if (ctrl.callbacksGen !== gen || ctrl.callbacksStream !== stream) return;
+      const tagged: WithNodeId<CallbackFrame__Output> = {
+        ...frame,
+        nodeId: conn.nodeId,
+      };
+      this.emit('callbackFrame', tagged);
     });
     stream.on('error', (err: grpc.ServiceError) => {
-      if (err.code === grpc.status.CANCELLED) {
+      if (err.code === grpc.status.CANCELLED || ctrl.callbacksGen !== gen) {
         return;
       }
-      if (this.callbacksStream === stream) {
-        this.callbacksStream = null;
+      if (ctrl.callbacksStream === stream) {
+        ctrl.callbacksStream = null;
       }
       if (err.code === grpc.status.UNIMPLEMENTED) {
-        // 兼容未实现 CallbackService 的旧版 Daemon：静默停用回调流，不干扰主连接。
+        ctrl.callbacksActive = false;
         return;
       }
       logMainWarn('stream-hub', 'Callback stream error, scheduling reconnect', {
@@ -379,8 +423,8 @@ export class RpcStreamHub extends EventEmitter {
       scheduleCallbackReconnect();
     });
     stream.on('end', () => {
-      if (this.callbacksStream === stream) {
-        this.callbacksStream = null;
+      if (ctrl.callbacksGen === gen && ctrl.callbacksStream === stream) {
+        ctrl.callbacksStream = null;
         logMainWarn('stream-hub', 'Callback stream ended unexpectedly, scheduling reconnect', {
           nodeId: conn.nodeId,
           attempt,
@@ -390,29 +434,25 @@ export class RpcStreamHub extends EventEmitter {
     });
   }
 
-  /** 幂等取消当前活跃的瞬时回调流订阅。 */
-  public stopSubscribeCallbacks(): void {
-    this.callbacksGen += 1;
-    if (this.callbacksRetryTimer !== null) {
-      clearTimeout(this.callbacksRetryTimer);
-      this.callbacksRetryTimer = null;
+  /** 幂等取消指定节点的瞬时回调流订阅。 */
+  public stopSubscribeCallbacks(nodeId?: string): void {
+    const ctrl = this.controllers.get(this.resolveNodeId(nodeId));
+    if (!ctrl) return;
+    ctrl.callbacksGen += 1;
+    ctrl.callbacksActive = false;
+    if (ctrl.callbacksRetryTimer !== null) {
+      clearTimeout(ctrl.callbacksRetryTimer);
+      ctrl.callbacksRetryTimer = null;
     }
-    if (this.callbacksStream) {
-      const current = this.callbacksStream;
-      this.callbacksStream = null;
-      try {
-        current.cancel();
-      } catch {
-        // 忽略主动取消流时可能出现的竞态异常
-      }
+    if (ctrl.callbacksStream) {
+      const current = ctrl.callbacksStream;
+      ctrl.callbacksStream = null;
+      safeCancelStream(current);
     }
   }
 
   /**
-   * 订阅产物实时事件流（`ArtifactService.WatchArtifactEvents`），经白名单序列化后广播 `'artifactEvent'`。
-   *
-   * @remarks
-   * 若远端为不支持 `ArtifactService` 的旧版守护进程（返回 `UNIMPLEMENTED`），将静默停止重连且不上报错误。
+   * 订阅指定节点的产物实时事件流（`ArtifactService.WatchArtifactEvents`）。
    */
   public startWatchArtifactEvents(
     req: WatchArtifactEventsInputDto = {},
@@ -420,8 +460,11 @@ export class RpcStreamHub extends EventEmitter {
     attempt = 0,
   ): void {
     const conn = this.pool.require('ArtifactService', nodeId);
-    this.stopWatchArtifactEvents();
-    const gen = ++this.artifactEventsGen;
+    const ctrl = this.getOrCreateController(conn.nodeId);
+    this.stopWatchArtifactEvents(conn.nodeId);
+    const gen = ++ctrl.artifactEventsGen;
+    ctrl.artifactEventsActive = true;
+    ctrl.artifactEventsReq = { ...req };
 
     const stream = conn.artifact.watchArtifactEvents(
       {
@@ -431,16 +474,16 @@ export class RpcStreamHub extends EventEmitter {
       },
       conn.buildMetadata(),
     );
-    this.artifactEventsStream = stream;
+    ctrl.artifactEventsStream = stream;
 
     const scheduleReconnect = () => {
-      if (this.artifactEventsGen !== gen || !this.pool.has(conn.nodeId)) return;
-      if (this.artifactEventsRetryTimer !== null) return;
+      if (ctrl.artifactEventsGen !== gen || !this.pool.has(conn.nodeId)) return;
+      if (ctrl.artifactEventsRetryTimer !== null) return;
       const delayMs =
         STREAM_GAP_RETRY_DELAYS_MS[Math.min(attempt, STREAM_GAP_RETRY_DELAYS_MS.length - 1)];
-      this.artifactEventsRetryTimer = setTimeout(() => {
-        this.artifactEventsRetryTimer = null;
-        if (this.artifactEventsGen !== gen || !this.pool.has(conn.nodeId)) return;
+      ctrl.artifactEventsRetryTimer = setTimeout(() => {
+        ctrl.artifactEventsRetryTimer = null;
+        if (ctrl.artifactEventsGen !== gen || !this.pool.has(conn.nodeId)) return;
         try {
           this.startWatchArtifactEvents(req, conn.nodeId, attempt + 1);
         } catch {
@@ -450,17 +493,22 @@ export class RpcStreamHub extends EventEmitter {
     };
 
     stream.on('data', (frame: WatchArtifactEventsResponse__Output) => {
-      const serialized: ArtifactEventFrameDto = normalizeArtifactEventFrame(frame);
+      if (ctrl.artifactEventsGen !== gen || ctrl.artifactEventsStream !== stream) return;
+      const serialized: WithNodeId<ArtifactEventFrameDto> = {
+        ...normalizeArtifactEventFrame(frame),
+        nodeId: conn.nodeId,
+      };
       this.emit('artifactEvent', serialized);
     });
     stream.on('error', (err: grpc.ServiceError) => {
-      if (err.code === grpc.status.CANCELLED) {
+      if (err.code === grpc.status.CANCELLED || ctrl.artifactEventsGen !== gen) {
         return;
       }
-      if (this.artifactEventsStream === stream) {
-        this.artifactEventsStream = null;
+      if (ctrl.artifactEventsStream === stream) {
+        ctrl.artifactEventsStream = null;
       }
       if (err.code === grpc.status.UNIMPLEMENTED) {
+        ctrl.artifactEventsActive = false;
         return;
       }
       logMainWarn('stream-hub', 'Artifact events stream error, scheduling reconnect', {
@@ -472,87 +520,530 @@ export class RpcStreamHub extends EventEmitter {
       scheduleReconnect();
     });
     stream.on('end', () => {
-      if (this.artifactEventsStream === stream) {
-        this.artifactEventsStream = null;
+      if (ctrl.artifactEventsGen === gen && ctrl.artifactEventsStream === stream) {
+        ctrl.artifactEventsStream = null;
         scheduleReconnect();
       }
     });
   }
 
-  /** 幂等停止当前产物实时事件流订阅。 */
-  public stopWatchArtifactEvents(): void {
-    this.artifactEventsGen += 1;
-    if (this.artifactEventsRetryTimer !== null) {
-      clearTimeout(this.artifactEventsRetryTimer);
-      this.artifactEventsRetryTimer = null;
+  /** 幂等停止指定节点的产物实时事件流订阅。 */
+  public stopWatchArtifactEvents(nodeId?: string): void {
+    const ctrl = this.controllers.get(this.resolveNodeId(nodeId));
+    if (!ctrl) return;
+    ctrl.artifactEventsGen += 1;
+    ctrl.artifactEventsActive = false;
+    if (ctrl.artifactEventsRetryTimer !== null) {
+      clearTimeout(ctrl.artifactEventsRetryTimer);
+      ctrl.artifactEventsRetryTimer = null;
     }
-    if (this.artifactEventsStream) {
-      const current = this.artifactEventsStream;
-      this.artifactEventsStream = null;
-      try {
-        current.cancel();
-      } catch {
-        // 忽略取消底层流时的竞态异常
-      }
+    if (ctrl.artifactEventsStream) {
+      const current = ctrl.artifactEventsStream;
+      ctrl.artifactEventsStream = null;
+      safeCancelStream(current);
     }
   }
 
+  /** {@link startWatchArtifactEvents} 的规范命名别名。 */
+  public watchArtifactEvents(req: WatchArtifactEventsInputDto = {}, nodeId?: string): void {
+    this.startWatchArtifactEvents(req, nodeId);
+  }
+
+  /** {@link stopWatchArtifactEvents} 的规范命名别名。 */
+  public unwatchArtifactEvents(nodeId?: string): void {
+    this.stopWatchArtifactEvents(nodeId);
+  }
+
+  // ==============================
+  // 会话事件流与后台 PTY 流（按 nodeId 隔离）
+  // ==============================
+
   /**
-   * 订阅指定会话的事件推送流（`SessionService.watchSession`），并接入增量合并与断流恢复。
-   *
-   * @remarks
-   * - 同会话存在旧订阅时先调用 {@link unwatchSession} 取消旧流并清除残留合并缓冲。
-   * - 收到 `streamGap`（背压断路器触发）事件时，先由合并器冲刷先序帧，再异步触发快照拉取与
-   *   `sessionSnapshotRefresh`（`reason: 'stream_gap'`）事件并从 `snapshot.latestSeq || '0'` 重建订阅。
-   * - 流报错或正常结束时都会先冲刷当前会话合并缓冲，避免末尾未满窗口的文本增量丢失。
-   *
-   * @param sessionId - 目标会话 ID
-   * @param afterSeq - 断点续订起始事件序号，默认为 `0`
-   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
-   * @throws Error 当指定节点未连接时由 `pool.require` 同步抛出
+   * 订阅指定节点上目标会话的事件推送流（`SessionService.watchSession`）。
    */
   public watchSession(
     sessionId: string,
     afterSeq: string | number = 0,
     nodeId?: string,
   ): void {
-    this.sessionReconnectStep.delete(sessionId);
-    this.openSessionWatchStream(sessionId, afterSeq, nodeId, false);
+    const conn = this.pool.require('SessionService', nodeId);
+    const ctrl = this.getOrCreateController(conn.nodeId);
+    ctrl.sessionReconnectStep.delete(sessionId);
+    this.openSessionWatchStream(ctrl, sessionId, afterSeq, false, false);
   }
 
-  private detachSessionStream(sessionId: string): void {
-    this.cancelGapRecovery(sessionId);
-    this.coalescer.clear(sessionId);
-    const existing = this.sessionStreams.get(sessionId);
-    if (existing) {
-      this.sessionStreams.delete(sessionId);
-      try {
-        existing.stream.cancel();
-      } catch {
-        // 忽略取消底层流时可能出现的并发关闭异常
+  /**
+   * 幂等取消指定会话的推送流订阅并清除该会话微批缓冲。
+   */
+  public unwatchSession(sessionId: string, nodeId?: string): void {
+    if (nodeId !== undefined) {
+      const ctrl = this.controllers.get(this.resolveNodeId(nodeId));
+      if (!ctrl) return;
+      ctrl.sessionReconnectStep.delete(sessionId);
+      ctrl.sessionLastSeqs.delete(sessionId);
+      this.detachSessionStream(ctrl, sessionId, true);
+      return;
+    }
+    // 兼容旧单节点调用：优先当前活跃节点，否则按 sessionId 清理全部归属节点
+    const activeId = this.resolveNodeId(undefined);
+    const activeCtrl = this.controllers.get(activeId);
+    if (
+      activeCtrl &&
+      (activeCtrl.sessionStreams.has(sessionId) ||
+        activeCtrl.gapRecoveryBySession.has(sessionId) ||
+        activeCtrl.sessionLastSeqs.has(sessionId))
+    ) {
+      activeCtrl.sessionReconnectStep.delete(sessionId);
+      activeCtrl.sessionLastSeqs.delete(sessionId);
+      this.detachSessionStream(activeCtrl, sessionId, true);
+      return;
+    }
+    for (const ctrl of this.controllers.values()) {
+      if (
+        ctrl.sessionStreams.has(sessionId) ||
+        ctrl.gapRecoveryBySession.has(sessionId) ||
+        ctrl.sessionLastSeqs.has(sessionId)
+      ) {
+        ctrl.sessionReconnectStep.delete(sessionId);
+        ctrl.sessionLastSeqs.delete(sessionId);
+        this.detachSessionStream(ctrl, sessionId, true);
       }
     }
   }
 
+  /**
+   * 订阅指定节点上后台任务或终端 PTY 的输出推送流（`BackgroundService.watchBackground`）。
+   */
+  public watchBackground(
+    taskId: string,
+    afterOffset: string | number = 0,
+    nodeId?: string,
+    isRecovery = false,
+  ): void {
+    const conn = this.pool.require('BackgroundService', nodeId);
+    const ctrl = this.getOrCreateController(conn.nodeId);
+    this.cancelBackgroundStreamOnly(ctrl, taskId);
+    if (!isRecovery) {
+      ctrl.backgroundReconnectSteps.delete(taskId);
+    }
+    const resumeOffset = String(afterOffset || 0);
+    ctrl.backgroundOffsets.set(taskId, resumeOffset);
+
+    const stream = conn.background.watchBackground(
+      { taskId, afterOffset: resumeOffset },
+      conn.buildMetadata(),
+    );
+    ctrl.backgroundStreams.set(taskId, stream);
+    let sawTerminalError = false;
+
+    stream.on('data', (frame: BackgroundServerFrame__Output) => {
+      if (ctrl.backgroundStreams.get(taskId) !== stream) return;
+      ctrl.backgroundReconnectSteps.delete(taskId);
+      const serialized = serializeBackgroundFrame(frame, conn.nodeId);
+      if (serialized.offset) {
+        const prev = ctrl.backgroundOffsets.get(taskId) ?? '0';
+        try {
+          if (BigInt(serialized.offset) > BigInt(prev)) {
+            ctrl.backgroundOffsets.set(taskId, serialized.offset);
+          }
+        } catch {
+          ctrl.backgroundOffsets.set(taskId, serialized.offset);
+        }
+      }
+      this.emit('backgroundFrame', serialized);
+    });
+    stream.on('error', (err: grpc.ServiceError) => {
+      if (err.code === grpc.status.CANCELLED) {
+        return;
+      }
+      if (ctrl.backgroundStreams.get(taskId) !== stream) {
+        return;
+      }
+      sawTerminalError = true;
+      ctrl.backgroundStreams.delete(taskId);
+
+      const isNonRetryable =
+        err.code === grpc.status.NOT_FOUND ||
+        err.code === grpc.status.INVALID_ARGUMENT ||
+        err.code === grpc.status.UNAUTHENTICATED ||
+        err.code === grpc.status.PERMISSION_DENIED ||
+        err.code === grpc.status.FAILED_PRECONDITION;
+
+      if (!isNonRetryable && this.pool.has(conn.nodeId)) {
+        const step = ctrl.backgroundReconnectSteps.get(taskId) ?? 0;
+        ctrl.backgroundReconnectSteps.set(taskId, step + 1);
+        const delayMs =
+          QUICK_RECONNECT_RETRY_DELAYS_MS[
+            Math.min(step, QUICK_RECONNECT_RETRY_DELAYS_MS.length - 1)
+          ];
+        const latestOffset = ctrl.backgroundOffsets.get(taskId) ?? resumeOffset;
+        logMainWarn('stream-hub', 'Background watch stream interrupted; scheduling fast resume', {
+          taskId,
+          nodeId: conn.nodeId,
+          code: err.code,
+          delayMs,
+          latestOffset,
+        });
+        const timer = setTimeout(() => {
+          if (ctrl.backgroundRetryTimers.get(taskId) !== timer) {
+            return;
+          }
+          ctrl.backgroundRetryTimers.delete(taskId);
+          if (!this.pool.has(conn.nodeId)) {
+            return;
+          }
+          try {
+            this.watchBackground(taskId, latestOffset, conn.nodeId, true);
+          } catch {
+            // 连接已销毁时放弃重连
+          }
+        }, delayMs);
+        ctrl.backgroundRetryTimers.set(taskId, timer);
+        return;
+      }
+
+      ctrl.backgroundOffsets.delete(taskId);
+      ctrl.backgroundReconnectSteps.delete(taskId);
+      const formattedErr = serializeStructuredIpcError(formatGrpcError(err), {
+        includeRedactedDetail: getMainRuntimeProfile() === 'isolated',
+      });
+      const message = formattedErr.message;
+      logMainWarn('stream-hub', 'Background watch stream error', {
+        taskId,
+        nodeId: conn.nodeId,
+        code: err.code,
+        error: message,
+      });
+      this.emit('streamError', {
+        nodeId: conn.nodeId,
+        stream: 'background',
+        key: taskId,
+        error: message,
+      });
+    });
+    stream.on('end', () => {
+      if (ctrl.backgroundStreams.get(taskId) === stream) {
+        ctrl.backgroundStreams.delete(taskId);
+      }
+      if (!sawTerminalError) {
+        ctrl.backgroundOffsets.delete(taskId);
+        ctrl.backgroundReconnectSteps.delete(taskId);
+      }
+    });
+  }
+
+  /**
+   * 幂等取消指定后台任务的推送流订阅。
+   */
+  public unwatchBackground(taskId: string, nodeId?: string): void {
+    if (nodeId !== undefined) {
+      const ctrl = this.controllers.get(this.resolveNodeId(nodeId));
+      if (!ctrl) return;
+      this.cancelBackgroundStreamOnly(ctrl, taskId);
+      ctrl.backgroundOffsets.delete(taskId);
+      ctrl.backgroundReconnectSteps.delete(taskId);
+      return;
+    }
+    const activeCtrl = this.controllers.get(this.resolveNodeId(undefined));
+    if (
+      activeCtrl &&
+      (activeCtrl.backgroundStreams.has(taskId) || activeCtrl.backgroundOffsets.has(taskId))
+    ) {
+      this.cancelBackgroundStreamOnly(activeCtrl, taskId);
+      activeCtrl.backgroundOffsets.delete(taskId);
+      activeCtrl.backgroundReconnectSteps.delete(taskId);
+      return;
+    }
+    for (const ctrl of this.controllers.values()) {
+      if (ctrl.backgroundStreams.has(taskId) || ctrl.backgroundOffsets.has(taskId)) {
+        this.cancelBackgroundStreamOnly(ctrl, taskId);
+        ctrl.backgroundOffsets.delete(taskId);
+        ctrl.backgroundReconnectSteps.delete(taskId);
+      }
+    }
+  }
+
+  // ==============================
+  // 单节点停机与单路代次围栏切流重挂接口
+  // ==============================
+
+  /**
+   * 采集指定节点全部活跃观测流的精确水位快照（不中断流）。
+   */
+  public getNodeStreamSnapshot(nodeId: string): NodeStreamCutoverSnapshot {
+    const key = this.resolveNodeId(nodeId);
+    const ctrl = this.controllers.get(key);
+    if (!ctrl) {
+      return {
+        nodeId: key,
+        hadNotices: false,
+        lastNoticeId: '0',
+        lastNoticeDaemonEpoch: '',
+        hadCallbacks: false,
+        hadArtifactEvents: false,
+        artifactEventsReq: null,
+        sessions: [],
+        backgrounds: [],
+      };
+    }
+
+    const sessions: Array<{ sessionId: string; lastSeq: string }> = [];
+    const seenSessions = new Set<string>();
+    for (const [sessionId, entry] of ctrl.sessionStreams.entries()) {
+      seenSessions.add(sessionId);
+      const coalescerHigh = this.coalescer.getLastEmittedSeq(key, sessionId);
+      const maxSeq = entry.lastSeq > coalescerHigh ? entry.lastSeq : coalescerHigh;
+      sessions.push({ sessionId, lastSeq: maxSeq.toString() });
+    }
+    for (const [sessionId] of ctrl.gapRecoveryBySession.entries()) {
+      if (seenSessions.has(sessionId)) continue;
+      seenSessions.add(sessionId);
+      const saved = ctrl.sessionLastSeqs.get(sessionId) ?? 0n;
+      const coalescerHigh = this.coalescer.getLastEmittedSeq(key, sessionId);
+      const maxSeq = saved > coalescerHigh ? saved : coalescerHigh;
+      sessions.push({ sessionId, lastSeq: maxSeq.toString() });
+    }
+
+    const backgrounds: Array<{ taskId: string; lastOffset: string }> = [];
+    for (const [taskId, lastOffset] of ctrl.backgroundOffsets.entries()) {
+      if (ctrl.backgroundStreams.has(taskId) || ctrl.backgroundRetryTimers.has(taskId)) {
+        backgrounds.push({ taskId, lastOffset });
+      }
+    }
+
+    return {
+      nodeId: key,
+      hadNotices: ctrl.noticesActive || ctrl.noticesStream !== null,
+      lastNoticeId: ctrl.lastNoticeId || '0',
+      lastNoticeDaemonEpoch: ctrl.lastNoticeDaemonEpoch,
+      hadCallbacks: ctrl.callbacksActive || ctrl.callbacksStream !== null,
+      hadArtifactEvents: ctrl.artifactEventsActive || ctrl.artifactEventsStream !== null,
+      artifactEventsReq: ctrl.artifactEventsReq ? { ...ctrl.artifactEventsReq } : null,
+      sessions,
+      backgrounds,
+    };
+  }
+
+  /**
+   * 单路代次围栏切流步骤 3a：先冲刷该节点微批桶（保留 `lastEmittedSeq` 幂等水位！），
+   * 再立刻摘除监听器并取消旧通道上全部观测流，返回供新通道单路重挂的精确水位快照。
+   */
+  public detachNodeStreamsForCutover(nodeId: string): NodeStreamCutoverSnapshot {
+    const key = this.resolveNodeId(nodeId);
+    this.coalescer.flushNode(key);
+    const snapshot = this.getNodeStreamSnapshot(key);
+    const ctrl = this.controllers.get(key);
+    if (!ctrl) {
+      return snapshot;
+    }
+
+    // 1. 摘除旧通知流（保留 lastNoticeId 与 lastNoticeDaemonEpoch）
+    ctrl.noticesGen += 1;
+    ctrl.noticesActive = false;
+    if (ctrl.noticesRetryTimer !== null) {
+      clearTimeout(ctrl.noticesRetryTimer);
+      ctrl.noticesRetryTimer = null;
+    }
+    if (ctrl.noticesStream) {
+      const s = ctrl.noticesStream;
+      ctrl.noticesStream = null;
+      safeCancelStream(s);
+    }
+
+    // 2. 摘除旧回调流
+    ctrl.callbacksGen += 1;
+    ctrl.callbacksActive = false;
+    if (ctrl.callbacksRetryTimer !== null) {
+      clearTimeout(ctrl.callbacksRetryTimer);
+      ctrl.callbacksRetryTimer = null;
+    }
+    if (ctrl.callbacksStream) {
+      const s = ctrl.callbacksStream;
+      ctrl.callbacksStream = null;
+      safeCancelStream(s);
+    }
+
+    // 3. 摘除旧产物事件流
+    ctrl.artifactEventsGen += 1;
+    ctrl.artifactEventsActive = false;
+    if (ctrl.artifactEventsRetryTimer !== null) {
+      clearTimeout(ctrl.artifactEventsRetryTimer);
+      ctrl.artifactEventsRetryTimer = null;
+    }
+    if (ctrl.artifactEventsStream) {
+      const s = ctrl.artifactEventsStream;
+      ctrl.artifactEventsStream = null;
+      safeCancelStream(s);
+    }
+
+    // 4. 摘除旧会话流（严禁清空 coalescer.lastEmittedSeq，确保新旧边界 0 重复帧）
+    for (const [sid] of Array.from(ctrl.gapRecoveryBySession.entries())) {
+      this.cancelGapRecovery(ctrl, sid);
+    }
+    for (const [sid, entry] of Array.from(ctrl.sessionStreams.entries())) {
+      ctrl.sessionLastSeqs.set(sid, entry.lastSeq);
+      ctrl.sessionStreams.delete(sid);
+      safeCancelStream(entry.stream);
+    }
+
+    // 5. 摘除旧后台流（保留偏移量）
+    for (const [tid] of Array.from(ctrl.backgroundStreams.entries())) {
+      this.cancelBackgroundStreamOnly(ctrl, tid);
+    }
+    for (const [tid, timer] of Array.from(ctrl.backgroundRetryTimers.entries())) {
+      clearTimeout(timer);
+      ctrl.backgroundRetryTimers.delete(tid);
+    }
+
+    return snapshot;
+  }
+
+  /**
+   * 单路代次围栏切流步骤 3c：在已替换的 `nodeId` 新连接上凭精确水位单路重挂全部观测流。
+   */
+  public reattachNodeStreams(nodeId: string, snapshot?: NodeStreamCutoverSnapshot): void {
+    const key = this.resolveNodeId(nodeId);
+    const snap = snapshot ?? this.getNodeStreamSnapshot(key);
+    const ctrl = this.getOrCreateController(key);
+    ctrl.lastNoticeId = snap.lastNoticeId || '0';
+    ctrl.lastNoticeDaemonEpoch = snap.lastNoticeDaemonEpoch || '';
+
+    if (snap.hadNotices) {
+      this.startWatchNotices(snap.lastNoticeId || '0', key, 0);
+    }
+    if (snap.hadCallbacks) {
+      try {
+        this.startSubscribeCallbacks(key, 0);
+      } catch {
+        // 可选回调通道异常时不阻断主切流
+      }
+    }
+    if (snap.hadArtifactEvents) {
+      try {
+        this.startWatchArtifactEvents(snap.artifactEventsReq ?? {}, key, 0);
+      } catch {
+        // 可选产物事件流异常时不阻断主切流
+      }
+    }
+    for (const sess of snap.sessions) {
+      ctrl.sessionReconnectStep.delete(sess.sessionId);
+      this.openSessionWatchStream(ctrl, sess.sessionId, sess.lastSeq || '0', false, true);
+    }
+    for (const bg of snap.backgrounds) {
+      this.watchBackground(bg.taskId, bg.lastOffset || '0', key, true);
+    }
+  }
+
+  /**
+   * 仅停止并彻底清理单个节点的全部流订阅与微批状态（绝不影响其他并行在线节点）。
+   */
+  public stopNode(nodeId: string): void {
+    const key = this.resolveNodeId(nodeId);
+    this.coalescer.clearNode(key);
+    const ctrl = this.controllers.get(key);
+    if (!ctrl) {
+      return;
+    }
+
+    this.stopWatchNotices(key);
+    this.stopSubscribeCallbacks(key);
+    this.stopWatchArtifactEvents(key);
+
+    for (const [, entry] of ctrl.sessionStreams) {
+      safeCancelStream(entry.stream);
+    }
+    for (const [sid] of Array.from(ctrl.gapRecoveryBySession.entries())) {
+      this.cancelGapRecovery(ctrl, sid);
+    }
+    ctrl.sessionReconnectStep.clear();
+    ctrl.sessionLastSeqs.clear();
+    ctrl.sessionStreams.clear();
+
+    for (const timer of ctrl.backgroundRetryTimers.values()) {
+      clearTimeout(timer);
+    }
+    ctrl.backgroundRetryTimers.clear();
+    ctrl.backgroundOffsets.clear();
+    ctrl.backgroundReconnectSteps.clear();
+    for (const [, stream] of ctrl.backgroundStreams) {
+      safeCancelStream(stream);
+    }
+    ctrl.backgroundStreams.clear();
+    this.controllers.delete(key);
+  }
+
+  /**
+   * 幂等停止并取消所有节点的全部活跃流订阅，并清空微批合并器。
+   */
+  public stopAll(): void {
+    const nodeIds = Array.from(this.controllers.keys());
+    for (const id of nodeIds) {
+      this.stopNode(id);
+    }
+    this.coalescer.clear();
+  }
+
+  // ==============================
+  // 私有会话流与断流恢复编排辅助
+  // ==============================
+
+  private resolveNodeId(nodeId?: string): string {
+    const trimmed = typeof nodeId === 'string' ? nodeId.trim() : '';
+    if (trimmed) return trimmed;
+    return typeof this.pool.getActiveNodeId === 'function'
+      ? this.pool.getActiveNodeId() || DEFAULT_NODE_ID
+      : DEFAULT_NODE_ID;
+  }
+
+  private getOrCreateController(nodeId: string): PerNodeStreamController {
+    let ctrl = this.controllers.get(nodeId);
+    if (!ctrl) {
+      ctrl = createNodeController(nodeId);
+      this.controllers.set(nodeId, ctrl);
+    }
+    return ctrl;
+  }
+
+  private detachSessionStream(
+    ctrl: PerNodeStreamController,
+    sessionId: string,
+    clearCoalescerSeq: boolean,
+  ): void {
+    this.cancelGapRecovery(ctrl, sessionId);
+    if (clearCoalescerSeq) {
+      this.coalescer.clear(sessionId, ctrl.nodeId);
+    } else {
+      this.coalescer.flush(sessionId, ctrl.nodeId);
+    }
+    const existing = ctrl.sessionStreams.get(sessionId);
+    if (existing) {
+      ctrl.sessionStreams.delete(sessionId);
+      safeCancelStream(existing.stream);
+    }
+  }
+
   private nextSessionReconnectDelayMs(
+    ctrl: PerNodeStreamController,
     sessionId: string,
     delays: readonly number[],
   ): number {
-    const step = this.sessionReconnectStep.get(sessionId) ?? 0;
-    this.sessionReconnectStep.set(sessionId, step + 1);
+    const step = ctrl.sessionReconnectStep.get(sessionId) ?? 0;
+    ctrl.sessionReconnectStep.set(sessionId, step + 1);
     return delays[Math.min(step, delays.length - 1)];
   }
 
   private openSessionWatchStream(
+    ctrl: PerNodeStreamController,
     sessionId: string,
     afterSeq: string | number,
-    nodeId: string | undefined,
     isRecovery: boolean,
+    preserveCoalescerSeq: boolean,
   ): void {
-    const conn = this.pool.require('SessionService', nodeId);
-    this.detachSessionStream(sessionId);
+    const conn = this.pool.require('SessionService', ctrl.nodeId);
+    this.detachSessionStream(ctrl, sessionId, !preserveCoalescerSeq);
 
     const initialSeq = BigInt(afterSeq || 0);
+    ctrl.sessionLastSeqs.set(sessionId, initialSeq);
     const stream = conn.session.watchSession(
       { sessionId, afterSeq: initialSeq.toString() },
       conn.buildMetadata(),
@@ -564,29 +1055,35 @@ export class RpcStreamHub extends EventEmitter {
       receivedData: false,
       isRecovery,
     };
-    this.sessionStreams.set(sessionId, entry);
+    ctrl.sessionStreams.set(sessionId, entry);
 
     stream.on('data', (frame: SessionServerFrame__Output) => {
+      if (ctrl.sessionStreams.get(sessionId) !== entry) {
+        return;
+      }
       if (!entry.receivedData) {
         entry.receivedData = true;
-        this.sessionReconnectStep.delete(sessionId);
+        ctrl.sessionReconnectStep.delete(sessionId);
       }
       const seqNum = BigInt(frame.seq || '0');
       if (seqNum > entry.lastSeq) {
         entry.lastSeq = seqNum;
+        ctrl.sessionLastSeqs.set(sessionId, seqNum);
       }
 
-      // 经由微批合并器处理：非增量帧会同步刷新积压增量并零延迟透传。
-      this.coalescer.push(frame);
+      const taggedFrame: WithNodeId<SessionServerFrame__Output> = {
+        ...frame,
+        nodeId: entry.nodeId,
+      };
+      this.coalescer.push(taggedFrame);
 
-      // 服务端触发 STREAM_GAP 时拉取全量快照并基于最新序号重建流订阅。
       if (frame.event === 'streamGap' && frame.streamGap) {
         logMainWarn('stream-hub', 'Session stream gap detected, starting snapshot recovery', {
           sessionId,
           nodeId: entry.nodeId,
           lastSeq: entry.lastSeq.toString(),
         });
-        this.beginStreamGapRecovery(sessionId, entry.nodeId);
+        this.beginStreamGapRecovery(ctrl, sessionId);
       }
     });
 
@@ -594,12 +1091,13 @@ export class RpcStreamHub extends EventEmitter {
       if (err.code === grpc.status.CANCELLED) {
         return;
       }
-      this.coalescer.flush(sessionId);
-      // BUG 0099: 若当前会话已进入 StreamGap 恢复流程，吞掉伴随的 ResourceExhausted 断流错误，
-      // 绝不误发 streamError 污染 view.lastError 或意外暂停用户待发队列。
+      if (ctrl.sessionStreams.get(sessionId) !== entry) {
+        return;
+      }
+      this.coalescer.flush(sessionId, entry.nodeId);
       if (
         err.code === grpc.status.RESOURCE_EXHAUSTED &&
-        this.gapRecoveryBySession.has(sessionId)
+        ctrl.gapRecoveryBySession.has(sessionId)
       ) {
         return;
       }
@@ -620,33 +1118,35 @@ export class RpcStreamHub extends EventEmitter {
       });
       if (!isLifecycleLockAborted) {
         this.emit('streamError', {
+          nodeId: entry.nodeId,
           stream: 'session',
           key: sessionId,
           error: message,
         });
       }
-      // BUG 0109 / BUG 0165: 非 CANCELLED 的普通断流自动走快照重同步与重连；
-      // 遇 ABORTED（归档/删除生命周期独占锁）或恢复流未收首帧即连续断开时强制施加指数退避，
-      // 杜绝因只读 GetSessionSnapshot 立即成功而清零退避形成的 150ms 高频重连风暴。
-      const active = this.sessionStreams.get(sessionId);
+
+      const active = ctrl.sessionStreams.get(sessionId);
       if (active?.stream === stream) {
-        this.sessionStreams.delete(sessionId);
-        if (!this.gapRecoveryBySession.has(sessionId) && this.pool.has(entry.nodeId)) {
+        ctrl.sessionStreams.delete(sessionId);
+        if (!ctrl.gapRecoveryBySession.has(sessionId) && this.pool.has(entry.nodeId)) {
           const delayMs = isLifecycleLockAborted
-            ? this.nextSessionReconnectDelayMs(sessionId, STREAM_GAP_RETRY_DELAYS_MS)
+            ? this.nextSessionReconnectDelayMs(ctrl, sessionId, STREAM_GAP_RETRY_DELAYS_MS)
             : entry.isRecovery && !entry.receivedData
-              ? this.nextSessionReconnectDelayMs(sessionId, QUICK_RECONNECT_RETRY_DELAYS_MS)
+              ? this.nextSessionReconnectDelayMs(ctrl, sessionId, QUICK_RECONNECT_RETRY_DELAYS_MS)
               : 0;
-          this.beginStreamGapRecovery(sessionId, entry.nodeId, 'reconnect', delayMs);
+          this.beginStreamGapRecovery(ctrl, sessionId, 'reconnect', delayMs);
         }
       }
     });
 
     stream.on('end', () => {
-      this.coalescer.flush(sessionId);
-      const active = this.sessionStreams.get(sessionId);
+      if (ctrl.sessionStreams.get(sessionId) !== entry) {
+        return;
+      }
+      this.coalescer.flush(sessionId, entry.nodeId);
+      const active = ctrl.sessionStreams.get(sessionId);
       if (active?.stream === stream) {
-        this.sessionStreams.delete(sessionId);
+        ctrl.sessionStreams.delete(sessionId);
         logMainWarn('stream-hub', 'Session watch stream ended unexpectedly, scheduling recovery', {
           sessionId,
           nodeId: entry.nodeId,
@@ -654,284 +1154,96 @@ export class RpcStreamHub extends EventEmitter {
           isRecovery: entry.isRecovery,
           receivedData: entry.receivedData,
         });
-        if (!this.gapRecoveryBySession.has(sessionId) && this.pool.has(entry.nodeId)) {
+        if (!ctrl.gapRecoveryBySession.has(sessionId) && this.pool.has(entry.nodeId)) {
           const delayMs =
             entry.isRecovery && !entry.receivedData
-              ? this.nextSessionReconnectDelayMs(sessionId, QUICK_RECONNECT_RETRY_DELAYS_MS)
+              ? this.nextSessionReconnectDelayMs(ctrl, sessionId, QUICK_RECONNECT_RETRY_DELAYS_MS)
               : 0;
-          this.beginStreamGapRecovery(sessionId, entry.nodeId, 'reconnect', delayMs);
+          this.beginStreamGapRecovery(ctrl, sessionId, 'reconnect', delayMs);
         }
       }
     });
   }
 
-  /**
-   * 幂等取消指定会话的推送流订阅，并清除该会话尚未刷新的微批缓冲与定时器。
-   *
-   * @param sessionId - 目标会话 ID
-   */
-  public unwatchSession(sessionId: string): void {
-    this.sessionReconnectStep.delete(sessionId);
-    this.detachSessionStream(sessionId);
-  }
-
-  /**
-   * 订阅指定后台任务或终端 PTY 的输出推送流（`BackgroundService.watchBackground`）。
-   *
-   * @remarks
-   * 启动新流前会先调用 {@link unwatchBackground} 替换旧订阅；每帧输出均经
-   * {@link serializeBackgroundFrame} 转换后通过 `'backgroundFrame'` 事件派发。
-   *
-   * @param taskId - 后台任务唯一 ID
-   * @param afterOffset - 字节流断点续订偏移量，默认为 `0`
-   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
-   * @throws Error 当指定节点未连接时由 `pool.require` 同步抛出
-   */
-  public watchBackground(
-    taskId: string,
-    afterOffset: string | number = 0,
-    nodeId?: string,
-    isRecovery = false,
-  ): void {
-    const conn = this.pool.require('BackgroundService', nodeId);
-    this.cancelBackgroundStreamOnly(taskId);
-    if (!isRecovery) {
-      this.backgroundReconnectSteps.delete(taskId);
-    }
-    const resumeOffset = String(afterOffset || 0);
-    this.backgroundOffsets.set(taskId, resumeOffset);
-
-    const stream = conn.background.watchBackground(
-      { taskId, afterOffset: resumeOffset },
-      conn.buildMetadata(),
-    );
-    this.backgroundStreams.set(taskId, stream);
-    let sawTerminalError = false;
-
-    stream.on('data', (frame: BackgroundServerFrame__Output) => {
-      this.backgroundReconnectSteps.delete(taskId);
-      const serialized = serializeBackgroundFrame(frame);
-      if (serialized.offset) {
-        const prev = this.backgroundOffsets.get(taskId) ?? '0';
-        try {
-          if (BigInt(serialized.offset) > BigInt(prev)) {
-            this.backgroundOffsets.set(taskId, serialized.offset);
-          }
-        } catch {
-          this.backgroundOffsets.set(taskId, serialized.offset);
-        }
-      }
-      this.emit('backgroundFrame', serialized);
-    });
-    stream.on('error', (err: grpc.ServiceError) => {
-      if (err.code === grpc.status.CANCELLED) {
-        return;
-      }
-      sawTerminalError = true;
-      if (this.backgroundStreams.get(taskId) === stream) {
-        this.backgroundStreams.delete(taskId);
-      }
-      const isNonRetryable =
-        err.code === grpc.status.NOT_FOUND ||
-        err.code === grpc.status.INVALID_ARGUMENT ||
-        err.code === grpc.status.UNAUTHENTICATED ||
-        err.code === grpc.status.PERMISSION_DENIED ||
-        err.code === grpc.status.FAILED_PRECONDITION;
-
-      if (!isNonRetryable && this.pool.has(conn.nodeId)) {
-        const step = this.backgroundReconnectSteps.get(taskId) ?? 0;
-        this.backgroundReconnectSteps.set(taskId, step + 1);
-        const delayMs =
-          QUICK_RECONNECT_RETRY_DELAYS_MS[
-            Math.min(step, QUICK_RECONNECT_RETRY_DELAYS_MS.length - 1)
-          ];
-        const latestOffset = this.backgroundOffsets.get(taskId) ?? resumeOffset;
-        logMainWarn('stream-hub', 'Background watch stream interrupted; scheduling fast resume', {
-          taskId,
-          nodeId: conn.nodeId,
-          code: err.code,
-          delayMs,
-          latestOffset,
-        });
-        const timer = setTimeout(() => {
-          if (this.backgroundRetryTimers.get(taskId) !== timer) {
-            return;
-          }
-          this.backgroundRetryTimers.delete(taskId);
-          if (!this.pool.has(conn.nodeId)) {
-            return;
-          }
-          try {
-            this.watchBackground(taskId, latestOffset, conn.nodeId, true);
-          } catch {
-            // 连接已销毁时放弃重连
-          }
-        }, delayMs);
-        this.backgroundRetryTimers.set(taskId, timer);
-        return;
-      }
-
-      this.backgroundOffsets.delete(taskId);
-      this.backgroundReconnectSteps.delete(taskId);
-      const formattedErr = serializeStructuredIpcError(formatGrpcError(err), {
-        includeRedactedDetail: getMainRuntimeProfile() === 'isolated',
-      });
-      const message = formattedErr.message;
-      logMainWarn('stream-hub', 'Background watch stream error', {
-        taskId,
-        nodeId: conn.nodeId,
-        code: err.code,
-        error: message,
-      });
-      this.emit('streamError', {
-        stream: 'background',
-        key: taskId,
-        error: message,
-      });
-    });
-    stream.on('end', () => {
-      if (this.backgroundStreams.get(taskId) === stream) {
-        this.backgroundStreams.delete(taskId);
-      }
-      if (!sawTerminalError) {
-        this.backgroundOffsets.delete(taskId);
-        this.backgroundReconnectSteps.delete(taskId);
-      }
-    });
-  }
-
-  /**
-   * 幂等取消指定后台任务的推送流订阅。
-   *
-   * @param taskId - 目标后台任务 ID
-   */
-  public unwatchBackground(taskId: string): void {
-    this.cancelBackgroundStreamOnly(taskId);
-    this.backgroundOffsets.delete(taskId);
-    this.backgroundReconnectSteps.delete(taskId);
-  }
-
-  private cancelBackgroundStreamOnly(taskId: string): void {
-    const timer = this.backgroundRetryTimers.get(taskId);
+  private cancelBackgroundStreamOnly(ctrl: PerNodeStreamController, taskId: string): void {
+    const timer = ctrl.backgroundRetryTimers.get(taskId);
     if (timer) {
       clearTimeout(timer);
-      this.backgroundRetryTimers.delete(taskId);
+      ctrl.backgroundRetryTimers.delete(taskId);
     }
-    const existing = this.backgroundStreams.get(taskId);
+    const existing = ctrl.backgroundStreams.get(taskId);
     if (existing) {
-      this.backgroundStreams.delete(taskId);
-      try {
-        existing.cancel();
-      } catch {
-        // 忽略取消底层流时可能出现的并发关闭异常
-      }
+      ctrl.backgroundStreams.delete(taskId);
+      safeCancelStream(existing);
     }
   }
 
-  /**
-   * 幂等停止并取消所有活跃的通知流、会话流与后台 PTY 流，同时清理微批合并器定时器。
-   */
-  public stopAll(): void {
-    this.coalescer.clear();
-    this.stopWatchNotices();
-    this.stopSubscribeCallbacks();
-    this.stopWatchArtifactEvents();
-
-    for (const [, entry] of this.sessionStreams) {
-      try {
-        entry.stream.cancel();
-      } catch {
-        // 忽略批量清理时的取消异常
-      }
-    }
-    for (const [sid] of this.gapRecoveryBySession) {
-      this.cancelGapRecovery(sid);
-    }
-    this.sessionReconnectStep.clear();
-    this.sessionStreams.clear();
-
-    for (const timer of this.backgroundRetryTimers.values()) {
-      clearTimeout(timer);
-    }
-    this.backgroundRetryTimers.clear();
-    this.backgroundOffsets.clear();
-    this.backgroundReconnectSteps.clear();
-    for (const [, stream] of this.backgroundStreams) {
-      try {
-        stream.cancel();
-      } catch {
-        // 忽略批量清理时的取消异常
-      }
-    }
-    this.backgroundStreams.clear();
-  }
-
-  private cancelGapRecovery(sessionId: string): void {
-    const state = this.gapRecoveryBySession.get(sessionId);
+  private cancelGapRecovery(ctrl: PerNodeStreamController, sessionId: string): void {
+    const state = ctrl.gapRecoveryBySession.get(sessionId);
     if (state?.retryTimer) {
       clearTimeout(state.retryTimer);
     }
-    this.gapRecoveryBySession.delete(sessionId);
+    ctrl.gapRecoveryBySession.delete(sessionId);
   }
 
   private beginStreamGapRecovery(
+    ctrl: PerNodeStreamController,
     sessionId: string,
-    nodeId: string,
     reason: 'stream_gap' | 'reconnect' = 'stream_gap',
     initialDelayMs = 0,
   ): void {
-    this.cancelGapRecovery(sessionId);
+    this.cancelGapRecovery(ctrl, sessionId);
     const generation = ++this.gapRecoverySeq;
     const state: GapRecoveryState = { generation, retryTimer: null };
-    this.gapRecoveryBySession.set(sessionId, state);
+    ctrl.gapRecoveryBySession.set(sessionId, state);
     if (initialDelayMs > 0) {
       state.retryTimer = setTimeout(() => {
-        const current = this.gapRecoveryBySession.get(sessionId);
+        const current = ctrl.gapRecoveryBySession.get(sessionId);
         if (!current || current.generation !== generation) return;
         current.retryTimer = null;
-        void this.recoverSessionFromStreamGap(sessionId, nodeId, generation, 0, reason);
+        void this.recoverSessionFromStreamGap(ctrl, sessionId, generation, 0, reason);
       }, initialDelayMs);
       return;
     }
-    void this.recoverSessionFromStreamGap(sessionId, nodeId, generation, 0, reason);
+    void this.recoverSessionFromStreamGap(ctrl, sessionId, generation, 0, reason);
   }
 
-  // BUG 0099 / BUG 0109: 收到 streamGap 或普通断流后带取消守卫与指数退避重试拉取快照并重建 watchSession，
-  // 杜绝高负载或网络抖动导致实时事件流永久死亡。
   private async recoverSessionFromStreamGap(
+    ctrl: PerNodeStreamController,
     sessionId: string,
-    nodeId: string,
     generation: number,
     attempt: number,
     reason: 'stream_gap' | 'reconnect' = 'stream_gap',
   ): Promise<void> {
-    const current = this.gapRecoveryBySession.get(sessionId);
+    const nodeId = ctrl.nodeId;
+    const current = ctrl.gapRecoveryBySession.get(sessionId);
     if (!current || current.generation !== generation || !this.pool.has(nodeId)) {
       return;
     }
     try {
       const snapshot = await this.fetchSessionSnapshot(sessionId, 200, nodeId);
-      const latest = this.gapRecoveryBySession.get(sessionId);
+      const latest = ctrl.gapRecoveryBySession.get(sessionId);
       if (!latest || latest.generation !== generation || !this.pool.has(nodeId)) {
         return;
       }
-      this.cancelGapRecovery(sessionId);
-      const payload: SessionSnapshotRefreshEvent = {
+      this.cancelGapRecovery(ctrl, sessionId);
+      const payload: WithNodeId<SessionSnapshotRefreshEvent> = {
+        nodeId,
         sessionId,
         snapshot,
         reason,
       };
       this.emit('sessionSnapshotRefresh', payload);
-      // 若快照显示会话已完成归档，停止重连实时流，避免对只读归档会话空转订阅（BUG 0165）。
       if (Number(snapshot.session?.archivedUnixMs ?? 0) > 0) {
-        this.sessionReconnectStep.delete(sessionId);
+        ctrl.sessionReconnectStep.delete(sessionId);
         return;
       }
       if (this.pool.has(nodeId)) {
-        this.openSessionWatchStream(sessionId, snapshot.latestSeq || '0', nodeId, true);
+        this.coalescer.resetSessionSeq(nodeId, sessionId);
+        this.openSessionWatchStream(ctrl, sessionId, snapshot.latestSeq || '0', true, false);
       }
     } catch (err) {
-      const latest = this.gapRecoveryBySession.get(sessionId);
+      const latest = ctrl.gapRecoveryBySession.get(sessionId);
       if (!latest || latest.generation !== generation || !this.pool.has(nodeId)) {
         return;
       }
@@ -947,19 +1259,34 @@ export class RpcStreamHub extends EventEmitter {
       if (attempt < STREAM_GAP_RETRY_DELAYS_MS.length) {
         const delayMs = STREAM_GAP_RETRY_DELAYS_MS[attempt];
         latest.retryTimer = setTimeout(() => {
-          const state = this.gapRecoveryBySession.get(sessionId);
+          const state = ctrl.gapRecoveryBySession.get(sessionId);
           if (!state || state.generation !== generation) return;
           state.retryTimer = null;
-          void this.recoverSessionFromStreamGap(sessionId, nodeId, generation, attempt + 1, reason);
+          void this.recoverSessionFromStreamGap(ctrl, sessionId, generation, attempt + 1, reason);
         }, delayMs);
         return;
       }
-      this.cancelGapRecovery(sessionId);
+      this.cancelGapRecovery(ctrl, sessionId);
       this.emit('streamError', {
+        nodeId,
         stream: 'session',
         key: sessionId,
         error: `Stream recovery (${reason}) failed after ${attempt + 1} attempts: ${errMessage}`,
       });
     }
+  }
+}
+
+function safeCancelStream(stream: {
+  removeAllListeners?: () => unknown;
+  on?: (ev: string, fn: () => void) => unknown;
+  cancel: () => void;
+}): void {
+  try {
+    stream.removeAllListeners?.();
+    stream.on?.('error', () => {});
+    stream.cancel();
+  } catch {
+    // 忽略主动取消流时可能出现的并发关闭异常
   }
 }

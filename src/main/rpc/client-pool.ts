@@ -203,17 +203,23 @@ export interface GrpcClientPoolOptions {
 async function dialTransport(
   target: TransportTarget,
   hubDialDeps?: HubE2eeDialDeps,
+  opts?: { readonly timeoutMs?: number },
 ): Promise<DialedTransport> {
   switch (target.kind) {
     case 'uds':
       return dialUdsTransport(target.socketPath);
     case 'direct_tcp':
-      return dialDirectTlsTransport(target.config);
+      return dialDirectTlsTransport(target.config, opts);
     case 'ssh_tunnel':
       return dialSshTunnelTransport(target.config);
     case 'hub_zk_relay':
       return dialHubE2eeTransport(target.config, hubDialDeps);
   }
+}
+
+interface ConnectionInFlightState {
+  count: number;
+  waiters: Set<() => void>;
 }
 
 // ==============================
@@ -235,6 +241,7 @@ export class GrpcClientPool {
   private readonly hubDialDeps?: HubE2eeDialDeps;
   private readonly connections = new Map<string, NodeRpcConnection>();
   private readonly pendingOps = new Map<string, Promise<unknown>>();
+  private readonly inFlightByConn = new WeakMap<NodeRpcConnection, ConnectionInFlightState>();
   private activeNodeId: string = DEFAULT_NODE_ID;
   private clientLocale: SupportedLocale | null = null;
 
@@ -293,6 +300,23 @@ export class GrpcClientPool {
     return Array.from(this.connections.keys());
   }
 
+  /** 列出当前已建立连接的所有 `nodeId`（语义别名，供多设备连接管理器与切流控制器调用）。 */
+  public listConnectedNodeIds(): string[] {
+    return this.listNodeIds();
+  }
+
+  private resolveConnection(nodeId?: string): NodeRpcConnection | null {
+    const requested = (nodeId ?? '').trim();
+    if (!requested || requested === DEFAULT_NODE_ID) {
+      return (
+        this.connections.get(DEFAULT_NODE_ID) ??
+        this.connections.get(this.activeNodeId) ??
+        (this.connections.size === 1 ? Array.from(this.connections.values())[0]! : null)
+      );
+    }
+    return this.connections.get(requested) ?? null;
+  }
+
   /**
    * 判断指定节点是否存在已建立的 RPC 连接。
    *
@@ -300,7 +324,7 @@ export class GrpcClientPool {
    * @returns 存在连接返回 `true`，否则返回 `false`
    */
   public has(nodeId = this.activeNodeId): boolean {
-    return this.connections.has(nodeId);
+    return this.resolveConnection(nodeId) !== null;
   }
 
   /**
@@ -310,7 +334,133 @@ export class GrpcClientPool {
    * @returns 连接句柄或 `null`
    */
   public get(nodeId = this.activeNodeId): NodeRpcConnection | null {
-    return this.connections.get(nodeId) ?? null;
+    return this.resolveConnection(nodeId);
+  }
+
+  /** 获取指定节点的 RPC 连接句柄（{@link get} 的显式语义别名）。 */
+  public getConnection(nodeId = this.activeNodeId): NodeRpcConnection | null {
+    return this.get(nodeId);
+  }
+
+  /**
+   * 登记目标节点或连接句柄上的一笔在途请求/动作流引用计数，并返回幂等释放闭包。
+   *
+   * @remarks
+   * 供 Unary RPC 与 6 类不可重放动作流在单路代次切流（`CutoverFenceController`）期间追踪旧通道排空。
+   */
+  public trackInFlight(target: string | NodeRpcConnection = this.activeNodeId): () => void {
+    const conn = typeof target === 'string' ? this.resolveConnection(target) : target;
+    if (!conn) {
+      return () => undefined;
+    }
+    let state = this.inFlightByConn.get(conn);
+    if (!state) {
+      state = { count: 0, waiters: new Set() };
+      this.inFlightByConn.set(conn, state);
+    }
+    state.count += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.releaseInFlight(conn);
+    };
+  }
+
+  /** 释放指定节点或连接句柄上的一笔在途请求计数；归零时唤醒全部排空等待方。 */
+  public releaseInFlight(target: string | NodeRpcConnection = this.activeNodeId): void {
+    const conn = typeof target === 'string' ? this.connections.get(target) ?? null : target;
+    if (!conn) {
+      return;
+    }
+    const state = this.inFlightByConn.get(conn);
+    if (!state || state.count <= 0) {
+      return;
+    }
+    state.count -= 1;
+    if (state.count === 0 && state.waiters.size > 0) {
+      const pending = Array.from(state.waiters);
+      state.waiters.clear();
+      for (const wake of pending) {
+        wake();
+      }
+    }
+  }
+
+  /** 获取指定节点或连接句柄当前在途请求/动作流引用计数。 */
+  public getInFlightCount(target: string | NodeRpcConnection = this.activeNodeId): number {
+    const conn = typeof target === 'string' ? this.connections.get(target) ?? null : target;
+    if (!conn) return 0;
+    return this.inFlightByConn.get(conn)?.count ?? 0;
+  }
+
+  /**
+   * 等待指定旧连接上的全部在途请求/动作流引用计数归零，或在达到 `timeoutMs` 硬上限时返回 `false`。
+   */
+  public waitForConnectionDrain(conn: NodeRpcConnection, timeoutMs = 5 * 60_000): Promise<boolean> {
+    const state = this.inFlightByConn.get(conn);
+    if (!state || state.count <= 0) {
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const onDrained = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        state.waiters.delete(onDrained);
+        resolve(false);
+      }, Math.max(1, timeoutMs));
+      timer.unref?.();
+      state.waiters.add(onDrained);
+    });
+  }
+
+  /**
+   * 原子替换 `nodeId` 对应的出站连接句柄并返回被替换的旧连接（**不立即关闭旧连接**），
+   * 供 `CutoverFenceController` 接管旧通道在途排空后再安全关闭。
+   */
+  public swapConnection(nodeId: string, newConn: NodeRpcConnection): NodeRpcConnection | null {
+    // 若 newConn 此前挂在某个临时 staging 键下，先摘除避免重复引用
+    for (const [k, existing] of this.connections.entries()) {
+      if (existing === newConn && k !== nodeId) {
+        this.connections.delete(k);
+      }
+    }
+    const previous = this.connections.get(nodeId) ?? null;
+    const normalized: NodeRpcConnection =
+      newConn.nodeId === nodeId ? newConn : Object.assign(newConn, { nodeId });
+    this.connections.set(nodeId, normalized);
+    return previous === normalized ? null : previous;
+  }
+
+  /**
+   * 拨号并构造一个尚未注册进连接池的独立 {@link NodeRpcConnection}，绝不干扰任何既有节点，
+   * 供多路径 Happy-Eyeballs 竞速与单路代次切流预热使用。
+   */
+  public async dialUnregistered(
+    target: TransportTarget,
+    nodeId: string,
+    opts?: { readonly timeoutMs?: number },
+  ): Promise<NodeRpcConnection> {
+    const dialed = await dialTransport(target, this.hubDialDeps, opts);
+    try {
+      return this.buildNodeConnection(nodeId, dialed);
+    } catch (err) {
+      if (dialed.cleanup) {
+        try {
+          await dialed.cleanup();
+        } catch {
+          // 忽略回滚清理异常
+        }
+      }
+      throw err;
+    }
   }
 
   /**
@@ -322,7 +472,7 @@ export class GrpcClientPool {
    * @throws Error 当目标节点尚未连接时同步抛出
    */
   public require(serviceName: string, nodeId = this.activeNodeId): NodeRpcConnection {
-    const conn = this.connections.get(nodeId);
+    const conn = this.resolveConnection(nodeId);
     if (!conn) {
       throw new Error(`Not connected to VerdorDaemon (${serviceName} unavailable, node=${nodeId})`);
     }
@@ -383,6 +533,7 @@ export class GrpcClientPool {
   public promoteNode(
     stagingNodeId: string,
     targetNodeId = DEFAULT_NODE_ID,
+    activate = true,
   ): Promise<NodeRpcConnection> {
     return this.runSerialized(targetNodeId, async () => {
       const staged = this.connections.get(stagingNodeId);
@@ -397,7 +548,9 @@ export class GrpcClientPool {
         nodeId: targetNodeId,
       };
       this.connections.set(targetNodeId, promoted);
-      this.activeNodeId = targetNodeId;
+      if (activate) {
+        this.activeNodeId = targetNodeId;
+      }
 
       if (previous && previous !== staged) {
         await previous.close();
@@ -406,38 +559,59 @@ export class GrpcClientPool {
     });
   }
 
-  private connectInternal(
-    target: TransportTarget,
-    nodeId: string,
-    activate: boolean,
-  ): Promise<NodeRpcConnection> {
-    return this.runSerialized(nodeId, async () => {
-      await this.closeNodeInternal(nodeId);
+  private buildNodeConnection(nodeId: string, dialed: DialedTransport): NodeRpcConnection {
+    const v1 = this.pkg.verdor.core.v1;
+    const { dialTarget, credentials, channelOptions } = dialed;
 
-      const dialed = await dialTransport(target, this.hubDialDeps);
-      try {
-        const v1 = this.pkg.verdor.core.v1;
-        const { dialTarget, credentials, channelOptions } = dialed;
+    const node = new v1.NodeService(dialTarget, credentials, channelOptions);
+    const notice = new v1.NoticeService(dialTarget, credentials, channelOptions);
+    const callback = new v1.CallbackService(dialTarget, credentials, channelOptions);
+    const session = new v1.SessionService(dialTarget, credentials, channelOptions);
+    const background = new v1.BackgroundService(dialTarget, credentials, channelOptions);
+    const workspace = new v1.WorkspaceService(dialTarget, credentials, channelOptions);
+    const config = new v1.ConfigService(dialTarget, credentials, channelOptions);
+    const plugin = new v1.PluginService(dialTarget, credentials, channelOptions);
+    const project = new v1.ProjectService(dialTarget, credentials, channelOptions);
+    const usage = new v1.UsageService(dialTarget, credentials, channelOptions);
+    const browser = new v1.BrowserService(dialTarget, credentials, channelOptions);
+    const computer = new v1.ComputerService(dialTarget, credentials, channelOptions);
+    const automation = new v1.AutomationService(dialTarget, credentials, channelOptions);
+    const artifact = new v1.ArtifactService(dialTarget, credentials, channelOptions);
 
-        const node = new v1.NodeService(dialTarget, credentials, channelOptions);
-        const notice = new v1.NoticeService(dialTarget, credentials, channelOptions);
-        const callback = new v1.CallbackService(dialTarget, credentials, channelOptions);
-        const session = new v1.SessionService(dialTarget, credentials, channelOptions);
-        const background = new v1.BackgroundService(dialTarget, credentials, channelOptions);
-        const workspace = new v1.WorkspaceService(dialTarget, credentials, channelOptions);
-        const config = new v1.ConfigService(dialTarget, credentials, channelOptions);
-        const plugin = new v1.PluginService(dialTarget, credentials, channelOptions);
-        const project = new v1.ProjectService(dialTarget, credentials, channelOptions);
-        const usage = new v1.UsageService(dialTarget, credentials, channelOptions);
-        const browser = new v1.BrowserService(dialTarget, credentials, channelOptions);
-        const computer = new v1.ComputerService(dialTarget, credentials, channelOptions);
-        const automation = new v1.AutomationService(dialTarget, credentials, channelOptions);
-        const artifact = new v1.ArtifactService(dialTarget, credentials, channelOptions);
-
-        let closed = false;
-        const connection: NodeRpcConnection = {
-          nodeId,
-          dialed,
+    let closed = false;
+    return {
+      nodeId,
+      dialed,
+      node,
+      notice,
+      callback,
+      session,
+      background,
+      workspace,
+      config,
+      plugin,
+      project,
+      usage,
+      browser,
+      computer,
+      automation,
+      artifact,
+      buildMetadata: () => {
+        const md = new grpc.Metadata();
+        md.set(VERDOR_METADATA_KEYS.clientKind, 'desktop');
+        md.set(VERDOR_METADATA_KEYS.clientId, this.clientId);
+        md.set(VERDOR_METADATA_KEYS.clientLocale, this.getClientLocale());
+        return md;
+      },
+      buildCallOptions: (timeoutMs = DEFAULT_RPC_TIMEOUT_MS) => ({
+        deadline: new Date(Date.now() + timeoutMs),
+      }),
+      close: async () => {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        for (const client of [
           node,
           notice,
           callback,
@@ -452,49 +626,31 @@ export class GrpcClientPool {
           computer,
           automation,
           artifact,
-          buildMetadata: () => {
-            const md = new grpc.Metadata();
-            md.set(VERDOR_METADATA_KEYS.clientKind, 'desktop');
-            md.set(VERDOR_METADATA_KEYS.clientId, this.clientId);
-            md.set(VERDOR_METADATA_KEYS.clientLocale, this.getClientLocale());
-            return md;
-          },
-          buildCallOptions: (timeoutMs = DEFAULT_RPC_TIMEOUT_MS) => ({
-            deadline: new Date(Date.now() + timeoutMs),
-          }),
-          close: async () => {
-            if (closed) {
-              return;
-            }
-            closed = true;
-            for (const client of [
-              node,
-              notice,
-              callback,
-              session,
-              background,
-              workspace,
-              config,
-              plugin,
-              project,
-              usage,
-              browser,
-              computer,
-              automation,
-              artifact,
-            ]) {
-              try {
-                client.close();
-              } catch {
-                // 忽略通道关闭阶段的非致命异常，确保其余 Stub 与传输句柄继续释放
-              }
-            }
-            if (dialed.cleanup) {
-              await dialed.cleanup();
-            }
-          },
-        };
+        ]) {
+          try {
+            client.close();
+          } catch {
+            // 忽略通道关闭阶段的非致命异常，确保其余 Stub 与传输句柄继续释放
+          }
+        }
+        if (dialed.cleanup) {
+          await dialed.cleanup();
+        }
+      },
+    };
+  }
 
+  private connectInternal(
+    target: TransportTarget,
+    nodeId: string,
+    activate: boolean,
+  ): Promise<NodeRpcConnection> {
+    return this.runSerialized(nodeId, async () => {
+      await this.closeNodeInternal(nodeId);
+
+      const dialed = await dialTransport(target, this.hubDialDeps);
+      try {
+        const connection = this.buildNodeConnection(nodeId, dialed);
         this.connections.set(nodeId, connection);
         if (activate) {
           this.activeNodeId = nodeId;

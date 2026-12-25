@@ -709,6 +709,8 @@ export interface SendSessionCommandInput {
  * 提示渲染层状态仓库以完整快照替换局部陈旧时间线并继续增量订阅。
  */
 export interface SessionSnapshotRefreshEvent {
+  /** 可选归属节点 ID（多设备并行池下必填）。 */
+  nodeId?: string;
   /** 发生快照刷新的目标会话 ID。 */
   sessionId: string;
   /** 主进程重新拉取得到的完整会话快照。 */

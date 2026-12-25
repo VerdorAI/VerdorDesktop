@@ -20,10 +20,12 @@ import type {
   PluginActionApprovalDto,
   PluginActionApprovalStateDto,
   PluginBundleComponentDto,
+  PluginChromeModeDto,
   PluginInfoDto,
   PluginLifecycleStateDto,
   PluginMentionCandidateDto,
   PluginPermissionRiskTier,
+  PluginRegisteredViewDto,
   PluginRightSideInfoDto,
   PluginRuntimeKindDto,
   PluginSecretKeyStatusDto,
@@ -34,9 +36,18 @@ import type {
 } from './manifest';
 import { normalizeMarketPluginOrigin } from './market';
 import type {
+  ListPluginBoardStatusInput,
+  PluginBoardStatusItemDto,
+  PluginBoardStatusLifecycleDto,
+  PluginBoardStatusTrackSourceDto,
+  PluginUiEffectNoticeDto,
+  PluginUiNavigateTargetDto,
   PluginViewDocumentDto,
   PluginViewNodeDto,
   PluginViewPatchDto,
+  QueryPluginDataResult,
+  TrackPluginBoardStatusResult,
+  UntrackPluginBoardStatusResult,
 } from './view';
 
 // ==============================
@@ -69,6 +80,40 @@ export function normalizePluginSurface(raw: unknown): PluginSemanticSurface {
     return s;
   }
   return 'base';
+}
+
+/**
+ * 将插件右侧栏或视图文档声明的 `chromeMode` 归一化为 {@link PluginChromeModeDto}。
+ *
+ * @param raw - 原始边距模式字符串
+ * @returns `'edge'` 或默认 `'default'`
+ */
+export function normalizePluginChromeMode(raw: unknown): PluginChromeModeDto {
+  return asStr(raw).trim().toLowerCase() === 'edge' ? 'edge' : 'default';
+}
+
+/**
+ * 将单条预注册视图蓝图对象安全归一化为 {@link PluginRegisteredViewDto}。
+ *
+ * @param raw - 原始蓝图视图对象
+ * @returns 字段完整的只读 {@link PluginRegisteredViewDto}
+ */
+export function normalizePluginRegisteredView(raw: unknown): PluginRegisteredViewDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawSlot = asStr(r.slot).trim().toLowerCase();
+  return {
+    viewId: asStr(r.viewId ?? r.view_id).trim(),
+    slot: rawSlot === 'sheet' ? 'sheet' : 'compact',
+    title: asStr(r.title),
+    skeletonKind: asStr(r.skeletonKind ?? r.skeleton_kind).trim(),
+    staleAfterMs: Math.max(0, Math.trunc(asNum(r.staleAfterMs ?? r.stale_after_ms))),
+    optimisticTitleTemplate: asStr(
+      r.optimisticTitleTemplate ?? r.optimistic_title_template,
+    ),
+    optimisticSubtitleTemplate: asStr(
+      r.optimisticSubtitleTemplate ?? r.optimistic_subtitle_template,
+    ),
+  };
 }
 
 /**
@@ -184,53 +229,65 @@ export function normalizePluginLifecycleState(raw: unknown): PluginLifecycleStat
 export function normalizePluginInfo(raw: unknown): PluginInfoDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const rsRaw =
-    r.rightSide && typeof r.rightSide === 'object'
-      ? (r.rightSide as Record<string, unknown>)
+    (r.rightSide ?? r.right_side) && typeof (r.rightSide ?? r.right_side) === 'object'
+      ? ((r.rightSide ?? r.right_side) as Record<string, unknown>)
       : null;
 
   let rightSide: PluginRightSideInfoDto | undefined;
   if (rsRaw) {
-    const rawPolicy = asStr(rsRaw.sheetPolicy);
+    const rawPolicy = asStr(rsRaw.sheetPolicy ?? rsRaw.sheet_policy);
     const sheetPolicy =
       rawPolicy === 'sheet-on-select' || rawPolicy === 'sheet-on-open'
         ? rawPolicy
         : 'locked-compact';
+    const rawViews = rsRaw.registeredViews ?? rsRaw.registered_views;
     rightSide = {
       register: Boolean(rsRaw.register),
-      title: asStr(rsRaw.title) || asStr(r.displayName) || asStr(r.pluginId),
+      title: asStr(rsRaw.title) || asStr(r.displayName ?? r.display_name) || asStr(r.pluginId ?? r.plugin_id),
       icon: asStr(rsRaw.icon),
-      uiMode: asStr(rsRaw.uiMode) === 'html' ? 'html' : 'declarative',
+      uiMode: asStr(rsRaw.uiMode ?? rsRaw.ui_mode) === 'html' ? 'html' : 'declarative',
       entry: asStr(rsRaw.entry) || './ui/index.html',
-      sheetEnabled: Boolean(rsRaw.sheetEnabled),
+      sheetEnabled: Boolean(rsRaw.sheetEnabled ?? rsRaw.sheet_enabled),
       sheetPolicy,
-      defaultWidthRatio: asNum(rsRaw.defaultWidthRatio) || 0.75,
-      mobileFallback: asStr(rsRaw.mobileFallback),
-      tuiFallback: asStr(rsRaw.tuiFallback),
+      defaultWidthRatio: asNum(rsRaw.defaultWidthRatio ?? rsRaw.default_width_ratio) || 0.75,
+      mobileFallback: asStr(rsRaw.mobileFallback ?? rsRaw.mobile_fallback),
+      tuiFallback: asStr(rsRaw.tuiFallback ?? rsRaw.tui_fallback),
+      chromeMode: normalizePluginChromeMode(rsRaw.chromeMode ?? rsRaw.chrome_mode),
+      keepAlive: Boolean(rsRaw.keepAlive ?? rsRaw.keep_alive),
+      registeredViews: Array.isArray(rawViews)
+        ? rawViews.map(normalizePluginRegisteredView).filter((v) => Boolean(v.viewId))
+        : [],
     };
   }
 
+  const abilitiesProvides = Array.isArray(r.abilitiesProvides ?? r.abilities_provides)
+    ? ((r.abilitiesProvides ?? r.abilities_provides) as unknown[]).map(asStr).filter(Boolean)
+    : [];
+  const abilitiesUses = Array.isArray(r.abilitiesUses ?? r.abilities_uses)
+    ? ((r.abilitiesUses ?? r.abilities_uses) as unknown[]).map(asStr).filter(Boolean)
+    : [];
+  const supportsBoardTracking =
+    Boolean(r.supportsBoardTracking ?? r.supports_board_tracking) ||
+    abilitiesProvides.includes('board.status@v1');
+
   return {
-    pluginId: asStr(r.pluginId),
-    displayName: asStr(r.displayName) || asStr(r.pluginId),
+    pluginId: asStr(r.pluginId ?? r.plugin_id),
+    displayName: asStr(r.displayName ?? r.display_name) || asStr(r.pluginId ?? r.plugin_id),
     version: asStr(r.version) || '0.1.0',
     description: asStr(r.description),
     source: normalizePluginSourceKind(r.source),
-    workspaceRoot: asStr(r.workspaceRoot),
-    runtimeKind: normalizePluginRuntimeKind(r.runtimeKind),
+    workspaceRoot: asStr(r.workspaceRoot ?? r.workspace_root),
+    runtimeKind: normalizePluginRuntimeKind(r.runtimeKind ?? r.runtime_kind),
     state: normalizePluginLifecycleState(r.state),
     trusted: Boolean(r.trusted),
     enabled: Boolean(r.enabled),
-    manifestHash: asStr(r.manifestHash),
-    lastError: asStr(r.lastError),
-    abilitiesProvides: Array.isArray(r.abilitiesProvides)
-      ? r.abilitiesProvides.map(asStr).filter(Boolean)
-      : [],
-    abilitiesUses: Array.isArray(r.abilitiesUses)
-      ? r.abilitiesUses.map(asStr).filter(Boolean)
-      : [],
+    manifestHash: asStr(r.manifestHash ?? r.manifest_hash),
+    lastError: asStr(r.lastError ?? r.last_error),
+    abilitiesProvides,
+    abilitiesUses,
     permissions: Array.isArray(r.permissions) ? r.permissions.map(asStr).filter(Boolean) : [],
-    grantedPermissions: Array.isArray(r.grantedPermissions)
-      ? r.grantedPermissions.map(asStr).filter(Boolean)
+    grantedPermissions: Array.isArray(r.grantedPermissions ?? r.granted_permissions)
+      ? ((r.grantedPermissions ?? r.granted_permissions) as unknown[]).map(asStr).filter(Boolean)
       : [],
     grantRevision: asNum(r.grantRevision ?? r.grant_revision),
     pendingSensitivePermissions: Array.isArray(
@@ -246,16 +303,17 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
       : [],
     supportsMention: Boolean(r.supportsMention ?? r.supports_mention),
     supportsCommitMessage: Boolean(r.supportsCommitMessage ?? r.supports_commit_message),
+    supportsBoardTracking,
     ...(rightSide ? { rightSide } : {}),
     tools: Array.isArray(r.tools)
       ? r.tools.map((t) => {
           const item = (t && typeof t === 'object' ? t : {}) as Record<string, unknown>;
           return {
             name: asStr(item.name),
-            qualifiedName: asStr(item.qualifiedName),
+            qualifiedName: asStr(item.qualifiedName ?? item.qualified_name),
             description: asStr(item.description),
-            requiresApproval: Boolean(item.requiresApproval),
-            inputSchemaJson: asStr(item.inputSchemaJson),
+            requiresApproval: Boolean(item.requiresApproval ?? item.requires_approval),
+            inputSchemaJson: asStr(item.inputSchemaJson ?? item.input_schema_json),
           };
         })
       : [],
@@ -266,15 +324,22 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
             id: asStr(item.id),
             patterns: Array.isArray(item.patterns) ? item.patterns.map(asStr).filter(Boolean) : [],
             icon: asStr(item.icon),
+            openViewIdTemplate: asStr(
+              item.openViewIdTemplate ?? item.open_view_id_template,
+            ),
+            openSheet: Boolean(item.openSheet ?? item.open_sheet),
           };
         })
       : [],
-    ...(asStr(r.iconAssetPath) ? { iconAssetPath: asStr(r.iconAssetPath) } : {}),
+    ...(asStr(r.iconAssetPath ?? r.icon_asset_path)
+      ? { iconAssetPath: asStr(r.iconAssetPath ?? r.icon_asset_path) }
+      : {}),
     ...(r.origin && typeof r.origin === 'object'
       ? { origin: normalizeImportedPluginOrigin(r.origin) }
       : {}),
-    ...(r.marketOrigin && typeof r.marketOrigin === 'object'
-      ? { marketOrigin: normalizeMarketPluginOrigin(r.marketOrigin) }
+    ...((r.marketOrigin ?? r.market_origin) &&
+    typeof (r.marketOrigin ?? r.market_origin) === 'object'
+      ? { marketOrigin: normalizeMarketPluginOrigin(r.marketOrigin ?? r.market_origin) }
       : {}),
     bundleComponents: normalizePluginBundleComponents(r.bundleComponents ?? r.bundle_components),
     ...(asStr(r.readmeRelPath ?? r.readme_rel_path)
@@ -419,6 +484,10 @@ export function normalizePluginViewNode(raw: unknown): PluginViewNodeDto | null 
         .map(normalizePluginViewNode)
         .filter((c): c is PluginViewNodeDto => c !== null)
     : undefined;
+  const clientOnlyRaw = r.clientOnly ?? r.client_only;
+  const linkTargetId = asStr(r.linkTargetId ?? r.link_target_id);
+  const optimisticSheetJson = asStr(r.optimisticSheetJson ?? r.optimistic_sheet_json);
+  const dataKey = asStr(r.dataKey ?? r.data_key);
   return {
     id: asStr(r.id),
     kind: asStr(r.kind) || 'text',
@@ -426,14 +495,18 @@ export function normalizePluginViewNode(raw: unknown): PluginViewNodeDto | null 
     text: asStr(r.text),
     tone: normalizePluginTone(r.tone),
     surface: normalizePluginSurface(r.surface),
-    stateKey: asStr(r.stateKey),
-    visibleWhen: asStr(r.visibleWhen),
-    disabledWhen: asStr(r.disabledWhen),
-    actionId: asStr(r.actionId),
-    actionKind: asStr(r.actionKind),
-    actionPayloadJson: asStr(r.actionPayloadJson),
-    propsJson: asStr(r.propsJson),
+    stateKey: asStr(r.stateKey ?? r.state_key),
+    visibleWhen: asStr(r.visibleWhen ?? r.visible_when),
+    disabledWhen: asStr(r.disabledWhen ?? r.disabled_when),
+    actionId: asStr(r.actionId ?? r.action_id),
+    actionKind: asStr(r.actionKind ?? r.action_kind),
+    actionPayloadJson: asStr(r.actionPayloadJson ?? r.action_payload_json),
+    propsJson: asStr(r.propsJson ?? r.props_json),
     ...(children && children.length > 0 ? { children } : {}),
+    ...(typeof clientOnlyRaw === 'boolean' ? { clientOnly: clientOnlyRaw } : {}),
+    ...(linkTargetId ? { linkTargetId } : {}),
+    ...(optimisticSheetJson ? { optimisticSheetJson } : {}),
+    ...(dataKey ? { dataKey } : {}),
   };
 }
 
@@ -449,19 +522,30 @@ export function normalizePluginViewNode(raw: unknown): PluginViewNodeDto | null 
 export function normalizePluginViewDocument(raw: unknown): PluginViewDocumentDto | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
+  const rawFooter = r.footerActions ?? r.footer_actions;
+  const rawChromeMode = asStr(r.chromeMode ?? r.chrome_mode).trim().toLowerCase();
+  const chromeMode: PluginChromeModeDto | undefined =
+    rawChromeMode === 'edge' || rawChromeMode === 'default' ? rawChromeMode : undefined;
+  const rawStale = r.staleAfterMs ?? r.stale_after_ms;
+  const staleAfterMs =
+    rawStale !== undefined && rawStale !== null ? Math.max(0, Math.trunc(asNum(rawStale))) : undefined;
+  const rawRevalidating = r.revalidatingHint ?? r.revalidating_hint;
   return {
-    viewId: asStr(r.viewId),
-    layoutHash: asStr(r.layoutHash),
-    dataRev: asNum(r.dataRev),
+    viewId: asStr(r.viewId ?? r.view_id),
+    layoutHash: asStr(r.layoutHash ?? r.layout_hash),
+    dataRev: asNum(r.dataRev ?? r.data_rev),
     title: asStr(r.title),
     subtitle: asStr(r.subtitle),
-    stateJson: asStr(r.stateJson) || '{}',
+    stateJson: asStr(r.stateJson ?? r.state_json) || '{}',
     root: normalizePluginViewNode(r.root),
-    footerActions: Array.isArray(r.footerActions)
-      ? r.footerActions
+    footerActions: Array.isArray(rawFooter)
+      ? rawFooter
           .map(normalizePluginViewNode)
           .filter((n): n is PluginViewNodeDto => n !== null)
       : [],
+    ...(chromeMode !== undefined ? { chromeMode } : {}),
+    ...(staleAfterMs !== undefined ? { staleAfterMs } : {}),
+    ...(typeof rawRevalidating === 'boolean' ? { revalidatingHint: rawRevalidating } : {}),
   };
 }
 
@@ -503,6 +587,7 @@ const HIGH_RISK_PERMISSIONS = new Set<string>([
 ]);
 
 const SENSITIVE_PERMISSION_PREFIXES = [
+  'auth:',
   'workspace:',
   'git:',
   'project:',
@@ -523,6 +608,7 @@ export function classifyPluginPermissionRisk(permission: string): PluginPermissi
   const perm = permission.trim().toLowerCase();
   if (!perm) return 'standard';
   if (HIGH_RISK_PERMISSIONS.has(perm) || perm.startsWith('shell:')) return 'high_risk';
+  if (perm === 'ui:navigate') return 'sensitive';
   if (SENSITIVE_PERMISSION_PREFIXES.some((prefix) => perm.startsWith(prefix))) {
     return 'sensitive';
   }
@@ -538,6 +624,7 @@ const PLUGIN_PERMISSION_LABELS: Record<SupportedLocale, Record<string, string>> 
     'workspace:create': '提议新建项目文件（每次需您确认）',
     'git:status': '查看代码变更与分支状态',
     'git:diff': '查看文件差异内容',
+    'git:history': '浏览提交历史与分支对比',
     'git:worktrees': '查看独立工作目录列表',
     'git:stage': '暂存代码变更（每次需您确认）',
     'git:commit': '创建代码提交（每次需您确认）',
@@ -563,10 +650,12 @@ const PLUGIN_PERMISSION_LABELS: Record<SupportedLocale, Record<string, string>> 
     'mcp:catalog': '查看已接入工具服务摘要',
     'background:status': '查看后台任务运行状态',
     'storage:own': '保存扩展自身配置',
+    'auth:account': '管理扩展账号授权状态',
     'ui:toast': '显示界面提示通知',
     'ui:open_tab': '切换右侧扩展面板',
     'ui:open_sheet': '展开扩展详情视图',
     'ui:compose_quote': '向输入框填入引用内容',
+    'ui:navigate': '跳转至项目文件或变更面板',
     'events:session': '接收对话变更通知',
     'events:runtime': '接收对话运行状态通知',
     'events:turn': '接收回复进度与完成通知',
@@ -587,6 +676,7 @@ const PLUGIN_PERMISSION_LABELS: Record<SupportedLocale, Record<string, string>> 
     'workspace:create': 'Propose creating project files (requires your confirmation each time)',
     'git:status': 'View code changes and branch status',
     'git:diff': 'View file diffs',
+    'git:history': 'Browse commit history and branch comparisons',
     'git:worktrees': 'View isolated working directories',
     'git:stage': 'Stage code changes (requires your confirmation each time)',
     'git:commit': 'Create code commits (requires your confirmation each time)',
@@ -612,10 +702,12 @@ const PLUGIN_PERMISSION_LABELS: Record<SupportedLocale, Record<string, string>> 
     'mcp:catalog': 'View connected tool services summary',
     'background:status': 'View background task status',
     'storage:own': 'Save extension settings',
+    'auth:account': 'Manage extension account sign-in status',
     'ui:toast': 'Show in-app toast notifications',
     'ui:open_tab': 'Switch right-side extension panel',
     'ui:open_sheet': 'Open extension detail view',
     'ui:compose_quote': 'Insert quoted content into the composer',
+    'ui:navigate': 'Navigate to project files or changes panel',
     'events:session': 'Receive conversation update events',
     'events:runtime': 'Receive conversation runtime status events',
     'events:turn': 'Receive reply progress and completion events',
@@ -756,10 +848,196 @@ export function normalizePluginMentionCandidate(raw: unknown): PluginMentionCand
  */
 export function normalizePluginSecretKeyStatus(raw: unknown): PluginSecretKeyStatusDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const authMethod = asStr(r.authMethod ?? r.auth_method).trim();
+  const accountLogin = asStr(r.accountLogin ?? r.account_login).trim();
+  const accountHost = asStr(r.accountHost ?? r.account_host).trim();
   return {
     key: asStr(r.key),
     configured: Boolean(r.configured),
     updatedUnixMs: asNum(r.updatedUnixMs ?? r.updated_unix_ms),
+    ...(authMethod ? { authMethod } : {}),
+    ...(accountLogin ? { accountLogin } : {}),
+    ...(accountHost ? { accountHost } : {}),
+  };
+}
+
+/**
+ * 将原始宿主跳转目标安全归一化为 {@link PluginUiNavigateTargetDto}；非白名单模块或空对象返回 `null`。
+ */
+export function normalizePluginUiNavigateTarget(
+  raw: unknown,
+): PluginUiNavigateTargetDto | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const rawModule = asStr(r.module).trim().toLowerCase();
+  if (rawModule !== 'files' && rawModule !== 'git') {
+    return null;
+  }
+  return {
+    module: rawModule,
+    mountId: asStr(r.mountId ?? r.mount_id).trim(),
+    relativePath: asStr(r.relativePath ?? r.relative_path).trim(),
+    line: Math.max(0, Math.trunc(asNum(r.line))),
+    staged: Boolean(r.staged),
+  };
+}
+
+/**
+ * 将原始 `PluginUiEffectNotice`（兼容 gRPC camelCase 与 Connect JSON snake_case）归一化为 {@link PluginUiEffectNoticeDto}。
+ */
+export function normalizePluginUiEffectNotice(raw: unknown): PluginUiEffectNoticeDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawLevel = asStr(r.toastLevel ?? r.toast_level).trim().toLowerCase();
+  const toastLevel: 'info' | 'warning' | 'error' =
+    rawLevel === 'error' || rawLevel === 'warning' ? rawLevel : 'info';
+  const navigateTarget = normalizePluginUiNavigateTarget(
+    r.navigateTarget ?? r.navigate_target,
+  );
+  const rawRefreshBoard = r.refreshBoardStatus ?? r.refresh_board_status;
+  const sessionId = asStr(r.sessionId ?? r.session_id).trim();
+  return {
+    pluginId: asStr(r.pluginId ?? r.plugin_id).trim(),
+    workspaceRoot: asStr(r.workspaceRoot ?? r.workspace_root).trim(),
+    viewId: asStr(r.viewId ?? r.view_id).trim(),
+    openTab: Boolean(r.openTab ?? r.open_tab),
+    openSheet: Boolean(r.openSheet ?? r.open_sheet),
+    closeSheet: Boolean(r.closeSheet ?? r.close_sheet),
+    refreshView: Boolean(r.refreshView ?? r.refresh_view),
+    focusItemId: asStr(r.focusItemId ?? r.focus_item_id).trim(),
+    toastMessage: asStr(r.toastMessage ?? r.toast_message),
+    toastLevel,
+    ...(navigateTarget ? { navigateTarget } : {}),
+    ...(typeof rawRefreshBoard === 'boolean' ? { refreshBoardStatus: rawRefreshBoard } : {}),
+    ...(sessionId ? { sessionId } : {}),
+  };
+}
+
+/**
+ * 归一化看板状态生命周期字段（默认回退 `'active'`）。
+ */
+export function normalizePluginBoardStatusLifecycle(
+  raw: unknown,
+): PluginBoardStatusLifecycleDto {
+  return asStr(raw).trim().toLowerCase() === 'completed' ? 'completed' : 'active';
+}
+
+/**
+ * 归一化看板状态登记来源字段（默认回退 `'ambient'`）。
+ */
+export function normalizePluginBoardStatusTrackSource(
+  raw: unknown,
+): PluginBoardStatusTrackSourceDto {
+  const s = asStr(raw).trim().toLowerCase();
+  if (s === 'manual' || s === 'mcp') return s;
+  return 'ambient';
+}
+
+/**
+ * 将原始看板状态条目安全归一化为 {@link PluginBoardStatusItemDto}（完整补齐旧版守护进程缺失默认值）。
+ */
+export function normalizePluginBoardStatusItem(raw: unknown): PluginBoardStatusItemDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const pluginId = asStr(r.pluginId ?? r.plugin_id);
+  return {
+    pluginId,
+    id: asStr(r.id),
+    label: asStr(r.label),
+    value: asStr(r.value),
+    tone: normalizePluginTone(r.tone),
+    detail: asStr(r.detail),
+    actionId: asStr(r.actionId ?? r.action_id),
+    pluginDisplayName:
+      asStr(r.pluginDisplayName ?? r.plugin_display_name) || pluginId,
+    lifecycle: normalizePluginBoardStatusLifecycle(r.lifecycle),
+    trackSource: normalizePluginBoardStatusTrackSource(
+      r.trackSource ?? r.track_source,
+    ),
+    canonicalUrl: asStr(r.canonicalUrl ?? r.canonical_url).trim(),
+    openViewId: asStr(r.openViewId ?? r.open_view_id).trim(),
+    openSheet: Boolean(r.openSheet ?? r.open_sheet),
+    removable: Boolean(r.removable),
+    icon: asStr(r.icon).trim(),
+    updatedUnixMs: asNum(r.updatedUnixMs ?? r.updated_unix_ms),
+  };
+}
+
+/**
+ * 将历史字符串或新对象格式的 {@link ListPluginBoardStatusInput} 统一归一化为标准查询参数。
+ */
+export function normalizeListPluginBoardStatusInput(
+  input?: ListPluginBoardStatusInput,
+): {
+  readonly workspaceRoot: string;
+  readonly sessionId: string;
+  readonly nodeId?: string;
+} {
+  if (typeof input === 'string') {
+    return { workspaceRoot: input.trim(), sessionId: '' };
+  }
+  if (input && typeof input === 'object') {
+    const cleanNode = asStr(input.nodeId).trim();
+    return {
+      workspaceRoot: asStr(input.workspaceRoot).trim(),
+      sessionId: asStr(input.sessionId).trim(),
+      ...(cleanNode ? { nodeId: cleanNode } : {}),
+    };
+  }
+  return { workspaceRoot: '', sessionId: '' };
+}
+
+/**
+ * 将 `QueryPluginDataResponse` 原始载荷安全归一化为 {@link QueryPluginDataResult}。
+ */
+export function normalizeQueryPluginDataResponse(raw: unknown): QueryPluginDataResult {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const errorReason = asStr(r.errorReason ?? r.error_reason).trim();
+  const errorMetadata = asStringMap(r.errorMetadata ?? r.error_metadata);
+  return {
+    notModified: Boolean(r.notModified ?? r.not_modified),
+    etag: asStr(r.etag),
+    payloadJson: asStr(r.payloadJson ?? r.payload_json),
+    staleAfterMs: Math.max(0, Math.trunc(asNum(r.staleAfterMs ?? r.stale_after_ms))),
+    ...(errorReason ? { errorReason } : {}),
+    ...(errorMetadata ? { errorMetadata } : {}),
+  };
+}
+
+/**
+ * 将 `TrackPluginBoardStatusResponse` 原始载荷安全归一化为 {@link TrackPluginBoardStatusResult}。
+ */
+export function normalizeTrackPluginBoardStatusResponse(
+  raw: unknown,
+): TrackPluginBoardStatusResult {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const errorReason = asStr(r.errorReason ?? r.error_reason).trim();
+  const errorMetadata = asStringMap(r.errorMetadata ?? r.error_metadata);
+  const item =
+    r.item && typeof r.item === 'object' ? normalizePluginBoardStatusItem(r.item) : null;
+  const items = Array.isArray(r.items) ? r.items.map(normalizePluginBoardStatusItem) : [];
+  return {
+    ok: Boolean(r.ok),
+    item,
+    items,
+    ...(errorReason ? { errorReason } : {}),
+    ...(errorMetadata ? { errorMetadata } : {}),
+  };
+}
+
+/**
+ * 将 `UntrackPluginBoardStatusResponse` 原始载荷安全归一化为 {@link UntrackPluginBoardStatusResult}。
+ */
+export function normalizeUntrackPluginBoardStatusResponse(
+  raw: unknown,
+): UntrackPluginBoardStatusResult {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const errorReason = asStr(r.errorReason ?? r.error_reason).trim();
+  const errorMetadata = asStringMap(r.errorMetadata ?? r.error_metadata);
+  const items = Array.isArray(r.items) ? r.items.map(normalizePluginBoardStatusItem) : [];
+  return {
+    ok: Boolean(r.ok),
+    items,
+    ...(errorReason ? { errorReason } : {}),
+    ...(errorMetadata ? { errorMetadata } : {}),
   };
 }
 
@@ -780,4 +1058,13 @@ function asNum(v: unknown): number {
     if (Number.isFinite(n)) return n;
   }
   return 0;
+}
+
+// 安全提取非空字符串键值对字典，无有效项时返回 undefined。
+function asStringMap(v: unknown): Readonly<Record<string, string>> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const entries = Object.entries(v as Record<string, unknown>).filter(
+    (entry): entry is [string, string] => typeof entry[1] === 'string',
+  );
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }

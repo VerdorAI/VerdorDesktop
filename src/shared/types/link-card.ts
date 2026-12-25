@@ -157,6 +157,10 @@ export interface LinkCardData {
   readonly diffStats?: LinkCardDiffStatsData;
   /** 可选插件空白画布槽位配置（`custom-canvas` 模板）。 */
   readonly canvasSlot?: LinkCardCanvasSlotData;
+  /** 可选直开右侧插件视图的目标 `viewId`（点击胶囊免开浏览器直达插件，`design/0078`）。 */
+  readonly openViewId?: string;
+  /** 可选直开右侧插件时是否立即展开宽屏 Sheet（`design/0078`）。 */
+  readonly openSheet?: boolean;
 }
 
 /**
@@ -207,6 +211,10 @@ export interface PluginLinkPatternRule {
   readonly patterns: readonly string[];
   /** 可选关联图标名称。 */
   readonly icon?: string;
+  /** 可选点击命中链接胶囊时直开右侧插件视图的 `viewId` 插值模板（`design/0078`）。 */
+  readonly openViewIdTemplate?: string;
+  /** 可选点击命中链接胶囊直开插件时是否立即展开宽屏 Sheet（`design/0078`）。 */
+  readonly openSheet?: boolean;
 }
 
 // ==============================
@@ -403,6 +411,19 @@ export function normalizeProtoLinkCard(
   const author = normalizeAuthor(raw.author);
   const diffStats = normalizeDiffStats(raw.diffStats);
   const canvasSlot = normalizeCanvasSlot(raw.canvasSlot);
+  const rec = raw as Record<string, unknown>;
+  const rawOpenViewId =
+    typeof raw.openViewId === 'string'
+      ? raw.openViewId.trim()
+      : typeof rec.open_view_id === 'string'
+        ? rec.open_view_id.trim()
+        : '';
+  const rawOpenSheet =
+    typeof raw.openSheet === 'boolean'
+      ? raw.openSheet
+      : typeof rec.open_sheet === 'boolean'
+        ? rec.open_sheet
+        : undefined;
 
   let template = normalizeLinkCardTemplate(raw.template);
   // 若媒体图片被安全校验剥离或缺失，将媒体模板平稳降级为纯文本摘要模板
@@ -459,6 +480,8 @@ export function normalizeProtoLinkCard(
     ...(author ? { author } : {}),
     ...(diffStats ? { diffStats } : {}),
     ...(canvasSlot ? { canvasSlot } : {}),
+    ...(rawOpenViewId ? { openViewId: truncateText(rawOpenViewId, LINK_CARD_LIMITS.titleMaxLen) } : {}),
+    ...(rawOpenSheet !== undefined ? { openSheet: rawOpenSheet } : {}),
   };
 }
 

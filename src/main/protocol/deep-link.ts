@@ -17,8 +17,13 @@ import path from 'node:path';
 import type { App } from 'electron';
 import type { VerdorDeepLinkEvent } from '../../shared/contracts/apis/deep-link';
 import type { HubSessionSummary } from '../../shared/contracts/apis/hub';
+import type { DeviceRecord } from '../../shared/types/connection';
 import { assertSafeHubControlUrl, HUB_PAIRING_CODE_PREFIX } from '../../shared/relay';
 import { logMainInfo, logMainWarn } from '../app/logger';
+import {
+  classifyDirectEndpointKind,
+  filterSafeDirectEndpoints,
+} from '../routing/endpoint-verify';
 
 // ==============================
 // 导出常量、解析结果类型与控制器选项
@@ -62,6 +67,15 @@ export type ParsedVerdorDeepLink =
       readonly kind: 'hub_pair';
       readonly hubUrl: string;
       readonly pairingCode: string;
+      readonly codePrefix: string;
+      readonly label?: string;
+    }
+  | {
+      readonly kind: 'direct_pair';
+      readonly daemonId: string;
+      readonly certSha256: string;
+      readonly addrs: readonly string[];
+      readonly pairCode: string;
       readonly codePrefix: string;
       readonly label?: string;
     }
@@ -120,6 +134,8 @@ export interface DeepLinkControllerOptions {
     pairingCode: string,
     clientName?: string,
   ) => Promise<HubSessionSummary>;
+  /** 用户弹窗确认后，由主进程消费暂存的 `verdor://direct/pair` 链接并换发直连凭据的回调。 */
+  onConfirmDirectPair?: (pairUri: string, alias?: string) => Promise<DeviceRecord>;
   /** 可选时钟函数（供单元测试控制 TTL 过期判定，默认 `Date.now`）。 */
   now?: () => number;
   /** 临时配对码内存暂存槽 TTL（毫秒，默认 10 分钟）。 */
@@ -131,6 +147,15 @@ export interface DeepLinkControllerOptions {
 interface PendingPairSecretEntry {
   hubUrl: string;
   pairingCode: string;
+  label?: string;
+  expiresAtMs: number;
+}
+
+interface PendingDirectPairSecretEntry {
+  daemonId: string;
+  certSha256: string;
+  addrs: string[];
+  pairCode: string;
   label?: string;
   expiresAtMs: number;
 }
@@ -190,6 +215,21 @@ export function formatMaskedPairingCodePrefix(code: string): string {
   const trimmed = code.trim();
   if (!trimmed) return 'vhubn_••••';
   const visibleLen = Math.min(12, Math.max(HUB_PAIRING_CODE_PREFIX.length + 2, Math.floor(trimmed.length / 3)));
+  return `${trimmed.slice(0, visibleLen)}••••`;
+}
+
+const DIRECT_PAIR_CODE_PREFIX = 'vpair_';
+
+/**
+ * `[Main]` 将 `vpair_` 离线直连一次性配对码格式化为仅展示安全前缀的脱敏字符串（如 `vpair_Ab12Cd••••`）。
+ */
+export function formatMaskedDirectPairCodePrefix(code: string): string {
+  const trimmed = code.trim();
+  if (!trimmed) return `${DIRECT_PAIR_CODE_PREFIX}••••`;
+  const visibleLen = Math.min(
+    12,
+    Math.max(DIRECT_PAIR_CODE_PREFIX.length + 2, Math.floor(trimmed.length / 3)),
+  );
   return `${trimmed.slice(0, visibleLen)}••••`;
 }
 
@@ -335,6 +375,72 @@ export function parseVerdorDeepLink(rawUrl: string): ParsedVerdorDeepLink {
     return invalid('unknown_hub_path', '不支持的 VerdorHub 链接动作');
   }
 
+  // 2.5 verdor://direct/pair（离线直连高熵配对链接，design/0082）
+  if (host === 'direct') {
+    if (normalizedPath !== '/pair') {
+      return invalid('unknown_direct_path', '不支持的直连配对链接路径');
+    }
+
+    const daemonId = (parsed.searchParams.get('id') ?? '').trim();
+    if (!daemonId || daemonId.length > 128 || !SAFE_ENTITY_ID_RE.test(daemonId)) {
+      return invalid('invalid_direct_daemon_id', '直连配对链接缺少有效的设备标识');
+    }
+    if (containsForbiddenLongTermSecret(daemonId)) {
+      return invalid('long_term_secret_forbidden', '为保护凭证安全，不允许通过外部链接直接传递长期密钥');
+    }
+
+    const certSha256 = (parsed.searchParams.get('fp') ?? '').trim().toLowerCase();
+    if (!STRICT_SHA256_HEX_RE.test(certSha256)) {
+      return invalid('invalid_direct_fingerprint', '直连配对链接缺少有效的 64 位证书指纹');
+    }
+
+    let rawFragment = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : '';
+    if (rawFragment) {
+      const decodedFrag = safeDecodePath(rawFragment);
+      if (decodedFrag !== null) {
+        rawFragment = decodedFrag;
+      }
+    }
+    const rawCode = rawFragment.trim() || (parsed.searchParams.get('code') ?? '').trim();
+    if (containsForbiddenLongTermSecret(rawCode)) {
+      return invalid('long_term_secret_forbidden', '为保护凭证安全，不允许通过外部链接直接传递长期密钥');
+    }
+    if (
+      !rawCode.startsWith(DIRECT_PAIR_CODE_PREFIX) ||
+      rawCode.length < 16 ||
+      rawCode.length > 256 ||
+      !SAFE_CREDENTIAL_CODE_RE.test(rawCode)
+    ) {
+      return invalid('invalid_direct_pair_code', '直连配对链接缺少有效的一次性配对码');
+    }
+
+    const rawAddrs = parsed.searchParams.getAll('addr');
+    const safeEndpoints = filterSafeDirectEndpoints(
+      rawAddrs.map((addr) => ({
+        kind: classifyDirectEndpointKind(addr),
+        addr: addr.trim(),
+      })),
+    );
+    if (safeEndpoints.length === 0) {
+      return invalid('no_safe_direct_addrs', '直连配对链接不包含任何安全可用的候选设备地址');
+    }
+
+    const label = sanitizeShortLabel(parsed.searchParams.get('label') ?? '', 64);
+    if (containsForbiddenLongTermSecret(label)) {
+      return invalid('long_term_secret_forbidden', '为保护凭证安全，不允许通过外部链接直接传递长期密钥');
+    }
+
+    return {
+      kind: 'direct_pair',
+      daemonId,
+      certSha256,
+      addrs: safeEndpoints.map((ep) => ep.addr),
+      pairCode: rawCode,
+      codePrefix: formatMaskedDirectPairCodePrefix(rawCode),
+      ...(label ? { label } : {}),
+    };
+  }
+
   // 3. verdor://connect
   if (host === 'connect') {
     if (normalizedPath !== '') {
@@ -458,6 +564,7 @@ export class DeepLinkController {
     pairingCode: string,
     clientName?: string,
   ) => Promise<HubSessionSummary>;
+  private onConfirmDirectPair?: (pairUri: string, alias?: string) => Promise<DeviceRecord>;
   private readonly now: () => number;
   private readonly pairSecretTtlMs: number;
   private readonly logger: DeepLinkLogger;
@@ -465,6 +572,7 @@ export class DeepLinkController {
   private rendererAttached = false;
   private readonly pendingQueue: VerdorDeepLinkEvent[] = [];
   private readonly pendingPairSecrets = new Map<string, PendingPairSecretEntry>();
+  private readonly pendingDirectPairSecrets = new Map<string, PendingDirectPairSecretEntry>();
 
   constructor(options: DeepLinkControllerOptions = {}) {
     this.onFocusWindow = options.onFocusWindow;
@@ -472,6 +580,7 @@ export class DeepLinkController {
     this.isRendererReady = options.isRendererReady ?? (() => false);
     this.onOAuthCallback = options.onOAuthCallback;
     this.onConfirmHubPair = options.onConfirmHubPair;
+    this.onConfirmDirectPair = options.onConfirmDirectPair;
     this.now = options.now ?? (() => Date.now());
     this.pairSecretTtlMs =
       options.pairSecretTtlMs && options.pairSecretTtlMs > 0
@@ -507,6 +616,13 @@ export class DeepLinkController {
     fn: (hubUrl: string, pairingCode: string, clientName?: string) => Promise<HubSessionSummary>,
   ): void {
     this.onConfirmHubPair = fn;
+  }
+
+  /** 绑定用户确认离线直连配对后主进程消费链接并接入设备的处理函数。 */
+  public setDirectPairHandler(
+    fn: (pairUri: string, alias?: string) => Promise<DeviceRecord>,
+  ): void {
+    this.onConfirmDirectPair = fn;
   }
 
   /** 标记渲染窗口已关闭或重载，后续入站事件自动暂存直至新渲染实例完成 `takePending()` 握手。 */
@@ -592,6 +708,32 @@ export class DeepLinkController {
         this.logger.info('deep-link', 'Queued sanitized verdor://hub/pair confirmation', {
           kind: parsed.kind,
           hubHost: extractSafeHostForLog(parsed.hubUrl),
+          codePrefix: parsed.codePrefix,
+        });
+        break;
+      }
+      case 'direct_pair': {
+        this.pendingDirectPairSecrets.set(requestId, {
+          daemonId: parsed.daemonId,
+          certSha256: parsed.certSha256,
+          addrs: [...parsed.addrs],
+          pairCode: parsed.pairCode,
+          label: parsed.label,
+          expiresAtMs: this.now() + this.pairSecretTtlMs,
+        });
+        sanitizedEvent = {
+          kind: 'direct_pair',
+          requestId,
+          daemonId: parsed.daemonId,
+          certSha256: parsed.certSha256,
+          addrs: [...parsed.addrs],
+          codePrefix: parsed.codePrefix,
+          ...(parsed.label ? { label: parsed.label } : {}),
+        };
+        this.logger.info('deep-link', 'Queued sanitized verdor://direct/pair confirmation', {
+          kind: parsed.kind,
+          daemonId: parsed.daemonId,
+          addrCount: parsed.addrs.length,
           codePrefix: parsed.codePrefix,
         });
         break;
@@ -705,6 +847,51 @@ export class DeepLinkController {
   }
 
   /**
+   * 用户在离线直连配对弹窗点击确认后，由主进程按 `requestId` 原子取出并销毁 `vpair_` 暂存槽，
+   * 经 `ConnectionManager.consumeDirectPairLink` 换发长期直连凭据并接入设备。
+   */
+  public async confirmDirectPair(requestId: string, alias?: string): Promise<DeviceRecord> {
+    this.pruneExpiredPairSecrets();
+    const id = String(requestId ?? '').trim();
+    if (!id) {
+      throw new Error('缺少直连配对请求标识，请重新打开配对链接。');
+    }
+    const entry = this.pendingDirectPairSecrets.get(id);
+    if (!entry) {
+      throw new Error('该一次性直连配对请求已失效或已处理，请重新生成直连配对链接。');
+    }
+
+    // 单次消费即销毁并覆写内存字段，无论后续换牌成功与否都不允许重放
+    const daemonId = entry.daemonId;
+    const certSha256 = entry.certSha256;
+    const addrs = [...entry.addrs];
+    const pairCode = entry.pairCode;
+    const fallbackLabel = entry.label;
+    const expiresAtMs = entry.expiresAtMs;
+    this.wipeAndDeleteDirectPairSecret(id, entry);
+
+    if (this.now() > expiresAtMs) {
+      throw new Error('该一次性直连配对请求已过期，请重新生成直连配对链接。');
+    }
+    if (!this.onConfirmDirectPair) {
+      throw new Error('当前服务尚未准备就绪，请稍后重试。');
+    }
+
+    const params = new URLSearchParams();
+    params.set('id', daemonId);
+    params.set('fp', certSha256);
+    for (const addr of addrs) {
+      params.append('addr', addr);
+    }
+    if (fallbackLabel) {
+      params.set('label', fallbackLabel);
+    }
+    const reconstructedUri = `${VERDOR_DEEP_LINK_SCHEME}://direct/pair?${params.toString()}#${pairCode}`;
+    const resolvedAlias = (alias ?? '').trim() || fallbackLabel || undefined;
+    return this.onConfirmDirectPair(reconstructedUri, resolvedAlias);
+  }
+
+  /**
    * 用户取消或关闭确认弹窗时销毁指定 `requestId` 的暂存槽并覆写清零。
    */
   public dismiss(requestId: string): void {
@@ -713,6 +900,10 @@ export class DeepLinkController {
     const entry = this.pendingPairSecrets.get(id);
     if (entry) {
       this.wipeAndDeletePairSecret(id, entry);
+    }
+    const directEntry = this.pendingDirectPairSecrets.get(id);
+    if (directEntry) {
+      this.wipeAndDeleteDirectPairSecret(id, directEntry);
     }
     const queueIndex = this.pendingQueue.findIndex(
       (evt) => evt.kind !== 'rejected' && evt.requestId === id,
@@ -727,7 +918,15 @@ export class DeepLinkController {
    */
   public getPendingPairSecretCount(): number {
     this.pruneExpiredPairSecrets();
-    return this.pendingPairSecrets.size;
+    return this.pendingPairSecrets.size + this.pendingDirectPairSecrets.size;
+  }
+
+  /**
+   * 返回当前直连一次性配对码暂存槽数量（供单元测试精确断言）。
+   */
+  public getPendingDirectPairSecretCount(): number {
+    this.pruneExpiredPairSecrets();
+    return this.pendingDirectPairSecrets.size;
   }
 
   /**
@@ -739,6 +938,10 @@ export class DeepLinkController {
       this.wipeAndDeletePairSecret(id, entry);
     }
     this.pendingPairSecrets.clear();
+    for (const [id, entry] of this.pendingDirectPairSecrets.entries()) {
+      this.wipeAndDeleteDirectPairSecret(id, entry);
+    }
+    this.pendingDirectPairSecrets.clear();
     this.pendingQueue.length = 0;
   }
 
@@ -754,6 +957,11 @@ export class DeepLinkController {
         if (entry) {
           this.wipeAndDeletePairSecret(evicted.requestId, entry);
         }
+      } else if (evicted && evicted.kind === 'direct_pair') {
+        const entry = this.pendingDirectPairSecrets.get(evicted.requestId);
+        if (entry) {
+          this.wipeAndDeleteDirectPairSecret(evicted.requestId, entry);
+        }
       }
     }
     this.pendingQueue.push(event);
@@ -766,6 +974,11 @@ export class DeepLinkController {
         this.wipeAndDeletePairSecret(id, entry);
       }
     }
+    for (const [id, entry] of this.pendingDirectPairSecrets.entries()) {
+      if (current > entry.expiresAtMs) {
+        this.wipeAndDeleteDirectPairSecret(id, entry);
+      }
+    }
   }
 
   private wipeAndDeletePairSecret(id: string, entry: PendingPairSecretEntry): void {
@@ -773,6 +986,15 @@ export class DeepLinkController {
     entry.hubUrl = '';
     entry.label = undefined;
     this.pendingPairSecrets.delete(id);
+  }
+
+  private wipeAndDeleteDirectPairSecret(id: string, entry: PendingDirectPairSecretEntry): void {
+    entry.pairCode = '';
+    entry.daemonId = '';
+    entry.certSha256 = '';
+    entry.addrs.length = 0;
+    entry.label = undefined;
+    this.pendingDirectPairSecrets.delete(id);
   }
 }
 
@@ -783,7 +1005,8 @@ export class DeepLinkController {
 // eslint-disable-next-line no-control-regex
 const CONTROL_OR_BACKSLASH_RE = /[\u0000-\u001F\u007F\\]/;
 const PATH_TRAVERSAL_RE = /(?:^|\/)\.\.(?:\/|$)|%2e%2e/i;
-const LONG_TERM_TOKEN_RE = /(?:^|[/?#&=\s])vhub_[A-Za-z0-9_.-]+/i;
+const LONG_TERM_TOKEN_RE = /(?:vhub|vdir)_[A-Za-z0-9_.-]+/i;
+const STRICT_SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const JWT_PAYLOAD_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/;
 const SAFE_CREDENTIAL_CODE_RE = /^[A-Za-z0-9_.-]{8,256}$/;
 const SAFE_STATE_RE = /^[A-Za-z0-9_.-]{4,256}$/;
@@ -794,7 +1017,14 @@ const SAFE_HOST_PORT_RE = /^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(?::(\d{1,5}))?$/;
 
 function containsForbiddenLongTermSecret(value: string): boolean {
   if (!value) return false;
-  return LONG_TERM_TOKEN_RE.test(value) || JWT_PAYLOAD_RE.test(value);
+  if (LONG_TERM_TOKEN_RE.test(value) || JWT_PAYLOAD_RE.test(value)) {
+    return true;
+  }
+  const decoded = safeDecodePath(value);
+  if (decoded && decoded !== value) {
+    return LONG_TERM_TOKEN_RE.test(decoded) || JWT_PAYLOAD_RE.test(decoded);
+  }
+  return false;
 }
 
 function invalid(code: string, reason: string): ParsedVerdorDeepLink {

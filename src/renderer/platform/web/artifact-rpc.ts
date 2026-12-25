@@ -975,8 +975,10 @@ export async function consumeArtifactEventsStream(
   endpoint: ConnectEndpointConfig,
   signal: AbortSignal,
   onFrame: (frame: ArtifactEventFrameDto) => void,
+  nodeId?: string,
 ): Promise<'unimplemented' | 'reconnect' | 'stopped'> {
   if (!endpoint.baseUrl || signal.aborted) return 'stopped';
+  const effectiveNodeId = nodeId?.trim() || endpoint.nodeId?.trim() || undefined;
   const url = `${endpoint.baseUrl}/${ARTIFACT_SERVICE}/WatchArtifactEvents`;
 
   try {
@@ -1009,7 +1011,8 @@ export async function consumeArtifactEventsStream(
       'WatchArtifactEvents failed',
     )) {
       if (signal.aborted) return 'stopped';
-      onFrame(normalizeArtifactEventFrame(raw));
+      const normalized = normalizeArtifactEventFrame(raw);
+      onFrame(effectiveNodeId ? { ...normalized, nodeId: effectiveNodeId } : normalized);
     }
     return signal.aborted ? 'stopped' : 'reconnect';
   } catch (err) {

@@ -75,6 +75,7 @@ import {
   SystemNotificationChannel,
 } from './notifications';
 import { IPC_EVENTS } from '../shared/contracts/channels';
+import type { DevicesStateSnapshot } from '../shared/types/connection';
 import {
   normalizeUiLanguagePreference,
   resolveEffectiveLocale,
@@ -83,6 +84,8 @@ import { setMainLocale } from './i18n';
 import { setMainRuntimeProfile } from './rpc/client-pool';
 import {
   ArtifactDiskCache,
+  clearAllPluginOriginBindings,
+  clearPluginOriginBindingsForNode,
   DeepLinkController,
   registerArtifactProtocolHandler,
   registerDeepLinkProtocolClient,
@@ -331,6 +334,9 @@ if (hasSingleInstanceLock) {
     deepLinkController.setHubPairHandler((hubUrl, pairingCode, clientName) =>
       connectionManager.getHubService().pairWithLink(pairingCode, clientName, hubUrl),
     );
+    deepLinkController.setDirectPairHandler((pairUri, alias) =>
+      connectionManager.consumeDirectPairLink(pairUri, alias),
+    );
     const systemNotificationChannel = new SystemNotificationChannel({
       getMainWindow: () => windowManager?.getMainWindow() ?? null,
       onInteraction: (event) => {
@@ -355,6 +361,7 @@ if (hasSingleInstanceLock) {
               void notificationOrchestrator?.handleInteraction({
                 actionId: event.actionId,
                 notificationKey: event.notificationKey,
+                nodeId: event.nodeId,
                 sessionId: event.sessionId,
                 approvalId: event.approvalId,
               });
@@ -378,11 +385,24 @@ if (hasSingleInstanceLock) {
       focusMainWindow: () => {
         windowManager?.focusOrCreateMainWindow();
       },
-      getActiveNodeId: () => connectionManager.getState().handshake?.daemonId ?? null,
+      getActiveNodeId: () =>
+        connectionManager.getFocusedNodeId() ??
+        connectionManager.getState().handshake?.daemonId ??
+        null,
+      getDeviceAlias: (nodeId) => {
+        const dev = connectionManager
+          .listDevices()
+          .find((d) => d.deviceId === nodeId || d.daemonId === nodeId);
+        return dev ? dev.alias || dev.hostname || undefined : undefined;
+      },
+      getConnectedDeviceCount: () => connectionManager.getDevicesState().activeDeviceIds.length,
       systemChannel: systemNotificationChannel,
       notchChannel: notchIslandChannel,
-      submitQuickApproval: async ({ sessionId, approvalId, allowOnce }) => {
-        await connectionManager.getBridge().sendSessionCommand({
+      submitQuickApproval: async ({ sessionId, approvalId, allowOnce, nodeId }) => {
+        const targetBridge = nodeId
+          ? connectionManager.getBridge().forNode(nodeId)
+          : connectionManager.getBridge();
+        await targetBridge.sendSessionCommand({
           sessionId,
           resolveApproval: {
             approvalId,
@@ -416,6 +436,9 @@ if (hasSingleInstanceLock) {
     };
     const onPowerLock = () => notificationOrchestrator?.handleScreenLockChanged(true);
     const onPowerUnlock = () => notificationOrchestrator?.handleScreenLockChanged(false);
+    const onPowerResume = () => {
+      connectionManager.getRouteOrchestrator().onPowerResume();
+    };
     const onNativeThemeUpdated = () => {
       void notificationOrchestrator?.handlePreferencesUpdated();
     };
@@ -425,6 +448,7 @@ if (hasSingleInstanceLock) {
     updaterService.on('stateChanged', onUpdaterForNotifications);
     powerMonitor?.on?.('lock-screen', onPowerLock);
     powerMonitor?.on?.('unlock-screen', onPowerUnlock);
+    powerMonitor?.on?.('resume', onPowerResume);
     nativeTheme?.on?.('updated', onNativeThemeUpdated);
     void notificationOrchestrator.init();
 
@@ -500,6 +524,25 @@ if (hasSingleInstanceLock) {
     );
     const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
 
+    const prevConnectedNodeIds = new Set<string>(
+      connectionManager.getDevicesState().activeDeviceIds,
+    );
+    const onDevicesStateForCleanup = (snapshot: DevicesStateSnapshot) => {
+      const nextConnected = new Set<string>(snapshot?.activeDeviceIds ?? []);
+      for (const disconnectedNodeId of prevConnectedNodeIds) {
+        if (!nextConnected.has(disconnectedNodeId)) {
+          clearPluginOriginBindingsForNode(disconnectedNodeId);
+          artifactProtocolController.clearBindingsForNode(disconnectedNodeId);
+          notificationOrchestrator?.handleNodeDisconnected(disconnectedNodeId);
+        }
+      }
+      prevConnectedNodeIds.clear();
+      for (const activeNodeId of nextConnected) {
+        prevConnectedNodeIds.add(activeNodeId);
+      }
+    };
+    connectionManager.on('devicesStateChanged', onDevicesStateForCleanup);
+
     trayManager = new TrayManager({
       environmentLabel:
         runtimeCtx.profile === 'isolated'
@@ -539,12 +582,15 @@ if (hasSingleInstanceLock) {
       unregisterIpc: () => {
         connectionManager.off('notice', onNoticeForNotifications);
         connectionManager.off('stateChanged', onConnStateForNotifications);
+        connectionManager.off('devicesStateChanged', onDevicesStateForCleanup);
         updaterService.off('stateChanged', onUpdaterForNotifications);
         powerMonitor?.off?.('lock-screen', onPowerLock);
         powerMonitor?.off?.('unlock-screen', onPowerUnlock);
+        powerMonitor?.off?.('resume', onPowerResume);
         nativeTheme?.off?.('updated', onNativeThemeUpdated);
         browserAutomation.revokeAll('app_shutdown');
         deepLinkController.dispose();
+        clearAllPluginOriginBindings();
         uninstallQuitGuard();
         uninstallSessionPermissions();
         unregisterPluginProtocol();

@@ -210,6 +210,7 @@ export interface ArtifactOriginBinding {
   readonly originHash: string;
   readonly artifactId: string;
   readonly version: number;
+  readonly nodeId?: string;
   readonly daemonId: string;
   readonly updatedUnixMs: number;
 }
@@ -219,30 +220,37 @@ export interface ArtifactProtocolDependencies {
   readonly isOfflineOnly: () => boolean;
   /** 读取当前已连接节点 `daemonId`（用于校验跨机 Origin 归属）。 */
   readonly getDaemonId?: () => string;
-  /** 从 Daemon 获取产物指定版本文件清单。 */
+  /** 读取当前聚焦节点 `nodeId`（多设备并行池定向路由兜底）。 */
+  readonly getNodeId?: () => string;
+  /** 从归属节点 Daemon 获取产物指定版本文件清单。 */
   readonly getArtifactVersion: (req: {
     readonly artifactId: string;
     readonly version: number;
+    readonly nodeId?: string;
   }) => Promise<GetArtifactVersionResultDto>;
-  /** 经本地缓存优先 + Daemon `PullArtifactBlob` 拉取并校验 SHA-256。 */
+  /** 经本地缓存优先 + 归属节点 Daemon `PullArtifactBlob` 拉取并校验 SHA-256。 */
   readonly pullArtifactBlob: (req: {
     readonly blobSha256: string;
+    readonly nodeId?: string;
   }) => Promise<PullArtifactBlobResultDto>;
 }
 
 export interface ArtifactProtocolController {
   /** 处理单次 `verdor-artifact://` 请求（可直接用于单测无 Electron 环境验证）。 */
   readonly handleRequest: (request: Request) => Promise<Response>;
-  /** 显式将 `(artifactId, version, daemonId)` 绑定至对应专属 Origin 并返回安全预览 URL。 */
+  /** 显式将 `(artifactId, version, daemonId, nodeId)` 绑定至对应专属 Origin 并返回安全预览 URL。 */
   readonly bindPreviewUrl: (params: {
     readonly artifactId: string;
     readonly version: number;
     readonly assetPath?: string;
+    readonly nodeId?: string | null;
     readonly daemonId?: string | null;
   }) => { readonly url: string; readonly originHash: string };
   /** 查询当前已绑定的产物 Origin 归属（供网络守卫反查 `artifactId`）。 */
   readonly resolveOriginBinding: (originHash: string) => ArtifactOriginBinding | null;
-  /** 清空内存清单与 Origin 绑定（节点切换或断连时调用）。 */
+  /** 单节点断连时仅清理归属该 `nodeId` 的内存清单缓存与 Origin 绑定，绝不波及其他在线设备。 */
+  readonly clearBindingsForNode: (nodeId: string) => void;
+  /** 清空全部内存清单与 Origin 绑定（全量断连或退出时调用）。 */
   readonly clearBindings: () => void;
 }
 
@@ -275,6 +283,7 @@ export function createArtifactProtocolController(
 
   const bindPreviewUrl: ArtifactProtocolController['bindPreviewUrl'] = (params) => {
     const effectiveDaemonId = (params.daemonId ?? deps.getDaemonId?.() ?? '').trim();
+    const effectiveNodeId = (params.nodeId ?? deps.getNodeId?.() ?? '').trim() || undefined;
     const built = buildVerdorArtifactUrl({
       artifactId: params.artifactId,
       version: params.version,
@@ -285,6 +294,7 @@ export function createArtifactProtocolController(
       originHash: built.originHash,
       artifactId: params.artifactId.trim(),
       version: Math.max(0, Math.floor(params.version)),
+      ...(effectiveNodeId ? { nodeId: effectiveNodeId } : {}),
       daemonId: effectiveDaemonId,
       updatedUnixMs: Date.now(),
     });
@@ -294,6 +304,29 @@ export function createArtifactProtocolController(
   const resolveOriginBinding = (originHash: string): ArtifactOriginBinding | null =>
     originBindings.get(originHash.trim().toLowerCase()) ?? null;
 
+  const clearBindingsForNode = (nodeId: string): void => {
+    const target = (nodeId ?? '').trim();
+    if (!target) return;
+    const scopesToClear = new Set<string>([target]);
+    for (const [originHash, binding] of originBindings.entries()) {
+      const matchesNode =
+        binding.nodeId === target ||
+        (!binding.nodeId && binding.daemonId === target) ||
+        binding.daemonId === target;
+      if (matchesNode) {
+        if (binding.daemonId) scopesToClear.add(binding.daemonId);
+        if (binding.nodeId) scopesToClear.add(binding.nodeId);
+        originBindings.delete(originHash);
+      }
+    }
+    for (const cacheKey of Array.from(versionFilesCache.keys())) {
+      const sepIdx = cacheKey.indexOf('::');
+      if (sepIdx > 0 && scopesToClear.has(cacheKey.slice(0, sepIdx))) {
+        versionFilesCache.delete(cacheKey);
+      }
+    }
+  };
+
   const clearBindings = (): void => {
     originBindings.clear();
     versionFilesCache.clear();
@@ -302,13 +335,20 @@ export function createArtifactProtocolController(
   const loadVersionFiles = async (
     artifactId: string,
     version: number,
+    cacheScope: string,
+    nodeId?: string,
   ): Promise<readonly ArtifactVersionFileDto[]> => {
-    const cacheKey = `${artifactId}@v${version}`;
+    const normalizedScope = cacheScope.trim() || 'default';
+    const cacheKey = `${normalizedScope}::${artifactId}@v${version}`;
     if (version > 0) {
       const cached = versionFilesCache.get(cacheKey);
       if (cached) return cached;
     }
-    const res = await deps.getArtifactVersion({ artifactId, version });
+    const res = await deps.getArtifactVersion({
+      artifactId,
+      version,
+      ...(nodeId ? { nodeId } : {}),
+    });
     const files = res.files ?? [];
     if (version > 0 && files.length > 0) {
       if (versionFilesCache.size >= MAX_MANIFEST_CACHE_ENTRIES) {
@@ -332,31 +372,41 @@ export function createArtifactProtocolController(
     }
 
     const currentDaemonId = (deps.getDaemonId?.() ?? '').trim();
+    const currentNodeId = (deps.getNodeId?.() ?? '').trim() || undefined;
+    const existingBinding = originBindings.get(parsed.originHash);
     let artifactId = parsed.artifactId;
     let version = parsed.version;
+    let resolvedDaemonId = existingBinding?.daemonId ?? currentDaemonId;
+    let resolvedNodeId = existingBinding?.nodeId ?? currentNodeId;
 
     if (artifactId) {
-      if (!verifyOriginMatchesArtifact(parsed.originHash, artifactId, currentDaemonId)) {
+      if (existingBinding && existingBinding.artifactId !== artifactId) {
+        return new Response('Artifact origin mismatch', { status: 403 });
+      }
+      if (!verifyOriginMatchesArtifact(parsed.originHash, artifactId, resolvedDaemonId)) {
         return new Response('Artifact origin mismatch', { status: 403 });
       }
       originBindings.set(parsed.originHash, {
         originHash: parsed.originHash,
         artifactId,
-        version,
-        daemonId: currentDaemonId,
+        version: version > 0 ? version : (existingBinding?.version ?? 0),
+        ...(resolvedNodeId ? { nodeId: resolvedNodeId } : {}),
+        daemonId: resolvedDaemonId,
         updatedUnixMs: Date.now(),
       });
     } else {
-      const binding = originBindings.get(parsed.originHash);
-      if (!binding) {
+      if (!existingBinding) {
         return new Response('Unknown artifact origin', { status: 404 });
       }
-      artifactId = binding.artifactId;
-      version = version > 0 ? version : binding.version;
+      artifactId = existingBinding.artifactId;
+      version = version > 0 ? version : existingBinding.version;
+      resolvedDaemonId = existingBinding.daemonId;
+      resolvedNodeId = existingBinding.nodeId;
     }
 
     try {
-      const files = await loadVersionFiles(artifactId, version);
+      const cacheScope = resolvedDaemonId || resolvedNodeId || 'default';
+      const files = await loadVersionFiles(artifactId, version, cacheScope, resolvedNodeId);
       const targetFile = files.find((f) => normalizeAssetPath(f.path) === parsed.assetPath);
       if (!targetFile) {
         return new Response('Artifact asset not found', { status: 404 });
@@ -391,7 +441,10 @@ export function createArtifactProtocolController(
         return new Response(null, { status: 200, headers });
       }
 
-      const blob = await deps.pullArtifactBlob({ blobSha256: targetFile.blobSha256 });
+      const blob = await deps.pullArtifactBlob({
+        blobSha256: targetFile.blobSha256,
+        ...(resolvedNodeId ? { nodeId: resolvedNodeId } : {}),
+      });
       return new Response(Buffer.from(blob.bytes), { status: 200, headers });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -408,6 +461,7 @@ export function createArtifactProtocolController(
     handleRequest,
     bindPreviewUrl,
     resolveOriginBinding,
+    clearBindingsForNode,
     clearBindings,
   };
 }
@@ -431,13 +485,32 @@ export function registerArtifactProtocolHandler(
   const controller = createArtifactProtocolController({
     isOfflineOnly,
     getDaemonId: () => manager.getState().handshake?.daemonId ?? '',
-    getArtifactVersion: (req) => bridge.artifactService.getArtifactVersion(req),
-    pullArtifactBlob: (req) => bridge.artifactService.pullArtifactBlob(req, cache),
+    getNodeId: () =>
+      (typeof manager.getFocusedNodeId === 'function' ? manager.getFocusedNodeId() : null) ??
+      manager.getState().handshake?.daemonId ??
+      '',
+    getArtifactVersion: (req) => {
+      const scoped = req.nodeId ? bridge.forNode(req.nodeId) : bridge;
+      return scoped.artifactService.getArtifactVersion({
+        artifactId: req.artifactId,
+        version: req.version,
+      });
+    },
+    pullArtifactBlob: (req) => {
+      const scoped = req.nodeId ? bridge.forNode(req.nodeId) : bridge;
+      return scoped.artifactService.pullArtifactBlob({ blobSha256: req.blobSha256 }, cache);
+    },
   });
 
   const onConnState = (state: { status?: string }) => {
     if (state.status === 'disconnected') {
-      controller.clearBindings();
+      const activeCount =
+        typeof manager.getDevicesState === 'function'
+          ? manager.getDevicesState().activeDeviceIds.length
+          : 0;
+      if (activeCount === 0) {
+        controller.clearBindings();
+      }
     }
   };
   manager.on('stateChanged', onConnState);

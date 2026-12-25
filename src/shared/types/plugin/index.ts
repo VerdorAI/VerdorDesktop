@@ -16,7 +16,20 @@
  * @packageDocumentation
  */
 
+import { computeSha256Hex } from '../artifact';
+
+/**
+ * 为 `verdor-plugin://<originHash>/` 计算按 `(daemonId, pluginId)` 强隔离的 26 位小写十六进制 Origin 标识（`design/0082`）。
+ */
+export function computePluginOriginHash(daemonId: string, pluginId: string): string {
+  const cleanDaemon = daemonId.trim();
+  const cleanPlugin = pluginId.trim();
+  return computeSha256Hex(`${cleanDaemon}:${cleanPlugin}`).slice(0, 26);
+}
+
 export type {
+  BuildPluginAssetUrlInput,
+  BuildPluginAssetUrlResult,
   CompletePluginMentionInput,
   CompletePluginMentionResult,
   ExternalMcpServerPreviewDto,
@@ -44,11 +57,13 @@ export type {
   PluginActionApprovalDto,
   PluginActionApprovalStateDto,
   PluginBundleComponentDto,
+  PluginChromeModeDto,
   PluginInfoDto,
   PluginLifecycleStateDto,
   PluginLinkRuleInfoDto,
   PluginMentionCandidateDto,
   PluginPermissionRiskTier,
+  PluginRegisteredViewDto,
   PluginRightSideInfoDto,
   PluginRuntimeKindDto,
   PluginSecretKeyStatusDto,
@@ -83,10 +98,22 @@ export type {
   GetPluginViewResult,
   InvokePluginActionInput,
   InvokePluginActionResult,
+  ListPluginBoardStatusInput,
+  ListPluginBoardStatusParams,
   PluginBoardStatusItemDto,
+  PluginBoardStatusLifecycleDto,
+  PluginBoardStatusTrackSourceDto,
+  PluginUiEffectNoticeDto,
+  PluginUiNavigateTargetDto,
   PluginViewDocumentDto,
   PluginViewNodeDto,
   PluginViewPatchDto,
+  QueryPluginDataInput,
+  QueryPluginDataResult,
+  TrackPluginBoardStatusInput,
+  TrackPluginBoardStatusResult,
+  UntrackPluginBoardStatusInput,
+  UntrackPluginBoardStatusResult,
 } from './view';
 
 export {
@@ -98,21 +125,32 @@ export {
   normalizeExternalSourceKind,
   normalizeImportCompatibilityStatus,
   normalizeImportedPluginOrigin,
+  normalizeListPluginBoardStatusInput,
   normalizePluginActionApproval,
   normalizePluginActionApprovalState,
+  normalizePluginBoardStatusItem,
+  normalizePluginBoardStatusLifecycle,
+  normalizePluginBoardStatusTrackSource,
   normalizePluginBundleComponents,
+  normalizePluginChromeMode,
   normalizePluginInfo,
   normalizePluginLifecycleState,
   normalizePluginMentionCandidate,
+  normalizePluginRegisteredView,
   normalizePluginRuntimeKind,
   normalizePluginSecretKeyStatus,
   normalizePluginSlashCommandDescriptor,
   normalizePluginSourceKind,
   normalizePluginSurface,
   normalizePluginTone,
+  normalizePluginUiEffectNotice,
+  normalizePluginUiNavigateTarget,
   normalizePluginViewDocument,
   normalizePluginViewNode,
   normalizePluginViewPatch,
+  normalizeQueryPluginDataResponse,
+  normalizeTrackPluginBoardStatusResponse,
+  normalizeUntrackPluginBoardStatusResponse,
 } from './normalizers';
 
 export * from './market';

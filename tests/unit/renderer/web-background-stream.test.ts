@@ -323,7 +323,8 @@ describe('WebConnectAdapter 后台任务 RPC', () => {
       await vi.waitFor(() => expect(errors).toHaveLength(1));
       expect(frames).toHaveLength(1);
       expect(frames[0]?.ptyOutput?.data).toEqual(Uint8Array.of(65));
-      expect(errors[0]).toEqual({
+      expect(errors[0]).toMatchObject({
+        nodeId: 'daemon-web',
         stream: 'background',
         key: taskId,
         error: '[not_found] background task not found',
@@ -331,7 +332,8 @@ describe('WebConnectAdapter 后台任务 RPC', () => {
 
       await adapter.watchBackground(taskId, '5');
       await vi.waitFor(() => expect(errors).toHaveLength(2));
-      expect(errors[1]).toEqual({
+      expect(errors[1]).toMatchObject({
+        nodeId: 'daemon-web',
         stream: 'background',
         key: taskId,
         error: '[not_found] task missing on gateway',

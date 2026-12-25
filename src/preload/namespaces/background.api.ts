@@ -8,15 +8,19 @@
  *   返回的 `Unsubscribe` (`() => void`) 清理函数保证幂等性，支持安全多次调用。
  */
 
-import { ipcRenderer } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 import type {
   BackgroundTaskHistoryQuery,
   SerializedBackgroundFrame,
   TaskScope,
+  WithNodeId,
 } from '../../shared/types';
-import { subscribeIpcEvent } from './connection.api';
+import {
+  defaultPreloadInvoke,
+  subscribeIpcEvent,
+  type PreloadInvokeFn,
+} from './connection.api';
 
 // ==============================
 // 后台任务与 PTY 命名空间类型与实现
@@ -41,38 +45,42 @@ export type BackgroundPreloadApi = Pick<
 >;
 
 /**
- * `[Preload]` 挂载到 `window.verdor` 的后台任务与交互式 PTY 终端桥接实现。
- *
- * @remarks
- * `onBackgroundFrame` 返回的清理函数为幂等函数；停止接收特定任务输出流时，请同时配合调用
- * {@link BackgroundPreloadApi.unwatchBackground} 释放主进程侧的 gRPC 服务端流句柄。
+ * `[Preload]` 构造后台任务与交互式 PTY 终端白名单桥接实例（支持按节点注入受控 `invoke`）。
  */
-export const backgroundApi: BackgroundPreloadApi = {
-  createUserTerminal: (req) => ipcRenderer.invoke(IPC_INVOKE.backgroundCreateTerminal, req),
-  listBackgroundTasks: (req?: {
-    sessionId?: string;
-    workspaceRoot?: string;
-    scope?: TaskScope;
-    includeHistorical?: boolean;
-    includeAutomations?: boolean;
-  }) => ipcRenderer.invoke(IPC_INVOKE.backgroundList, req),
-  getBackgroundTaskHistory: (req: BackgroundTaskHistoryQuery) =>
-    ipcRenderer.invoke(IPC_INVOKE.backgroundGetHistory, req),
-  deleteBackgroundTaskHistory: (taskId: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.backgroundDeleteHistory, taskId),
-  watchBackground: (taskId: string, afterOffset?: string | number) =>
-    ipcRenderer.invoke(IPC_INVOKE.backgroundWatch, taskId, afterOffset),
-  unwatchBackground: (taskId: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.backgroundUnwatch, taskId),
-  writePtyInput: (taskId: string, data: string | Uint8Array) =>
-    ipcRenderer.invoke(IPC_INVOKE.backgroundWriteInput, taskId, data),
-  resizePty: (taskId: string, cols: number, rows: number) =>
-    ipcRenderer.invoke(IPC_INVOKE.backgroundResize, taskId, cols, rows),
-  claimViewport: (taskId: string, cols: number, rows: number) =>
-    ipcRenderer.invoke(IPC_INVOKE.backgroundClaimViewport, taskId, cols, rows),
-  killBackgroundTask: (taskId: string, force?: boolean) =>
-    ipcRenderer.invoke(IPC_INVOKE.backgroundKill, taskId, force),
+export function createBackgroundApi(
+  invoke: PreloadInvokeFn = defaultPreloadInvoke,
+): BackgroundPreloadApi {
+  return {
+    createUserTerminal: (req) => invoke(IPC_INVOKE.backgroundCreateTerminal, req),
+    listBackgroundTasks: (req?: {
+      sessionId?: string;
+      workspaceRoot?: string;
+      scope?: TaskScope;
+      includeHistorical?: boolean;
+      includeAutomations?: boolean;
+    }) => invoke(IPC_INVOKE.backgroundList, req),
+    getBackgroundTaskHistory: (req: BackgroundTaskHistoryQuery) =>
+      invoke(IPC_INVOKE.backgroundGetHistory, req),
+    deleteBackgroundTaskHistory: (taskId: string) =>
+      invoke(IPC_INVOKE.backgroundDeleteHistory, taskId),
+    watchBackground: (taskId: string, afterOffset?: string | number) =>
+      invoke(IPC_INVOKE.backgroundWatch, taskId, afterOffset),
+    unwatchBackground: (taskId: string) => invoke(IPC_INVOKE.backgroundUnwatch, taskId),
+    writePtyInput: (taskId: string, data: string | Uint8Array) =>
+      invoke(IPC_INVOKE.backgroundWriteInput, taskId, data),
+    resizePty: (taskId: string, cols: number, rows: number) =>
+      invoke(IPC_INVOKE.backgroundResize, taskId, cols, rows),
+    claimViewport: (taskId: string, cols: number, rows: number) =>
+      invoke(IPC_INVOKE.backgroundClaimViewport, taskId, cols, rows),
+    killBackgroundTask: (taskId: string, force?: boolean) =>
+      invoke(IPC_INVOKE.backgroundKill, taskId, force),
 
-  onBackgroundFrame: (cb) =>
-    subscribeIpcEvent<SerializedBackgroundFrame>(IPC_EVENTS.backgroundFrame, cb),
-};
+    onBackgroundFrame: (cb) =>
+      subscribeIpcEvent<WithNodeId<SerializedBackgroundFrame>>(IPC_EVENTS.backgroundFrame, cb),
+  };
+}
+
+/**
+ * `[Preload]` 挂载到 `window.verdor` 的后台任务与交互式 PTY 终端桥接实现。
+ */
+export const backgroundApi: BackgroundPreloadApi = createBackgroundApi();

@@ -55,6 +55,7 @@ import { registerBackgroundIpc } from './background.ipc';
 import { registerConfigIpc } from './config.ipc';
 import { registerConnectionIpc } from './connection.ipc';
 import { registerDeepLinkIpc } from './deep-link.ipc';
+import { registerDevicesIpc } from './devices.ipc';
 import { registerDiagnosticsIpc } from './diagnostics.ipc';
 import { registerHubIpc } from './hub.ipc';
 import { registerNotificationsIpc } from './notifications.ipc';
@@ -122,6 +123,8 @@ export function registerVerdorIpc(
   },
 ): () => void {
   const onStateChanged = (state: unknown) => broadcastToWindows(IPC_EVENTS.connectionState, state);
+  const onDevicesStateChanged = (snapshot: unknown) =>
+    broadcastToWindows(IPC_EVENTS.devicesStateChanged, snapshot);
   const onNotice = (frame: unknown) => broadcastToWindows(IPC_EVENTS.noticeFrame, frame);
   const onCallbackFrame = (frame: unknown) => broadcastToWindows(IPC_EVENTS.callbackFrame, frame);
   const onSessionFrame = (frame: unknown) => broadcastToWindows(IPC_EVENTS.sessionFrame, frame);
@@ -136,6 +139,7 @@ export function registerVerdorIpc(
     broadcastToWindows(IPC_EVENTS.updaterStateChanged, snapshot);
 
   manager.on('stateChanged', onStateChanged);
+  manager.on('devicesStateChanged', onDevicesStateChanged);
   manager.on('notice', onNotice);
   manager.on('callbackFrame', onCallbackFrame);
   manager.on('sessionFrame', onSessionFrame);
@@ -152,6 +156,7 @@ export function registerVerdorIpc(
       },
       onLocaleChanged: options?.onLocaleChanged,
     }),
+    ...registerDevicesIpc(manager),
     ...registerShellIpc(manager),
     ...registerSessionIpc(manager),
     ...registerBackgroundIpc(manager),
@@ -178,6 +183,7 @@ export function registerVerdorIpc(
     }
     disposed = true;
     manager.off('stateChanged', onStateChanged);
+    manager.off('devicesStateChanged', onDevicesStateChanged);
     manager.off('notice', onNotice);
     manager.off('callbackFrame', onCallbackFrame);
     manager.off('sessionFrame', onSessionFrame);

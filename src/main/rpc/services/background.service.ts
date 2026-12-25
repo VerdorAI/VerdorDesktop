@@ -188,7 +188,7 @@ export class BackgroundRpcService {
     nodeId?: string,
   ): Promise<DeleteBackgroundTaskHistoryResponse__Output> {
     const conn = this.pool.require('BackgroundService', nodeId);
-    this.streamHub?.unwatchBackground(taskId);
+    this.streamHub?.unwatchBackground(taskId, conn.nodeId);
     return new Promise((resolve, reject) => {
       conn.background.deleteBackgroundTaskHistory(
         { taskId },
@@ -321,7 +321,7 @@ export class BackgroundRpcService {
     nodeId?: string,
   ): Promise<ControlBackgroundResponse__Output> {
     const conn = this.pool.require('BackgroundService', nodeId);
-    this.streamHub?.unwatchBackground(taskId);
+    this.streamHub?.unwatchBackground(taskId, conn.nodeId);
     return new Promise((resolve, reject) => {
       conn.background.controlBackground(
         { taskId, killTask: { force } },

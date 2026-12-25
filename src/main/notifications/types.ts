@@ -72,6 +72,7 @@ export interface NotchHelperPresentToastParams {
   readonly category: NotificationCategoryKey;
   readonly title: string;
   readonly body: string;
+  readonly nodeId?: string;
   readonly sessionId?: string;
   readonly approvalId?: string;
   readonly autoDismissMs: number;
@@ -96,6 +97,7 @@ export interface NotchHelperActionEvent {
   readonly toastId?: string;
   readonly notificationKey?: string;
   readonly actionId: 'open' | 'approve_once' | 'deny' | 'mute_1h' | 'open_app';
+  readonly nodeId?: string;
   readonly sessionId?: string;
   readonly approvalId?: string;
 }

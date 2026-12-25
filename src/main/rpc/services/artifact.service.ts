@@ -411,48 +411,58 @@ export class ArtifactRpcService {
     }
 
     const conn = this.pool.require('ArtifactService', nodeId);
+    const releaseInFlight =
+      typeof this.pool.trackInFlight === 'function' ? this.pool.trackInFlight(conn) : () => {};
     const chunkBytes = Math.max(
       16 * 1024,
       Math.min(1024 * 1024, Math.floor(req.chunkBytes ?? ARTIFACT_PULL_CHUNK_BYTES)),
     );
 
-    const { bytes, totalBytes } = await new Promise<{
-      bytes: Uint8Array;
-      totalBytes: number;
-    }>((resolve, reject) => {
-      const stream = conn.artifact.pullArtifactBlob(
-        {
-          blobSha256: sha,
-          offset: String(startOffset),
-          chunkBytes,
-        },
-        conn.buildMetadata(),
-        conn.buildCallOptions(ARTIFACT_PULL_TIMEOUT_MS),
-      );
+    let bytes: Uint8Array;
+    let totalBytes: number;
+    try {
+      const pulled = await new Promise<{
+        bytes: Uint8Array;
+        totalBytes: number;
+      }>((resolve, reject) => {
+        const stream = conn.artifact.pullArtifactBlob(
+          {
+            blobSha256: sha,
+            offset: String(startOffset),
+            chunkBytes,
+          },
+          conn.buildMetadata(),
+          conn.buildCallOptions(ARTIFACT_PULL_TIMEOUT_MS),
+        );
 
-      const parts: Buffer[] = [];
-      let declaredTotal = 0;
+        const parts: Buffer[] = [];
+        let declaredTotal = 0;
 
-      stream.on('data', (frame: PullArtifactBlobResponse__Output) => {
-        const frameTotal = normalizeProtoUint64(frame.totalBytes, 0);
-        if (frameTotal > 0) declaredTotal = frameTotal;
-        if (frame.chunk && frame.chunk.length > 0) {
-          parts.push(Buffer.isBuffer(frame.chunk) ? frame.chunk : Buffer.from(frame.chunk));
-        }
-      });
+        stream.on('data', (frame: PullArtifactBlobResponse__Output) => {
+          const frameTotal = normalizeProtoUint64(frame.totalBytes, 0);
+          if (frameTotal > 0) declaredTotal = frameTotal;
+          if (frame.chunk && frame.chunk.length > 0) {
+            parts.push(Buffer.isBuffer(frame.chunk) ? frame.chunk : Buffer.from(frame.chunk));
+          }
+        });
 
-      stream.on('error', (err: grpc.ServiceError) => {
-        reject(formatGrpcError(err));
-      });
+        stream.on('error', (err: grpc.ServiceError) => {
+          reject(formatGrpcError(err));
+        });
 
-      stream.on('end', () => {
-        const combined = parts.length === 1 ? parts[0]! : Buffer.concat(parts);
-        resolve({
-          bytes: new Uint8Array(combined.buffer, combined.byteOffset, combined.byteLength),
-          totalBytes: declaredTotal || combined.byteLength,
+        stream.on('end', () => {
+          const combined = parts.length === 1 ? parts[0]! : Buffer.concat(parts);
+          resolve({
+            bytes: new Uint8Array(combined.buffer, combined.byteOffset, combined.byteLength),
+            totalBytes: declaredTotal || combined.byteLength,
+          });
         });
       });
-    });
+      bytes = pulled.bytes;
+      totalBytes = pulled.totalBytes;
+    } finally {
+      releaseInFlight();
+    }
 
     if (startOffset === 0) {
       const actualSha = crypto.createHash('sha256').update(bytes).digest('hex');

@@ -170,6 +170,8 @@ export interface DesktopUpdaterSnapshot {
   readonly checkedAt: string;
   readonly desktop: DesktopSelfUpdateInfo;
   readonly service: LinkedServiceUpdateInfo | null;
+  /** 多设备并行池下按 `nodeId` 索引的各已连设备服务更新摘要（`design/0082`）。 */
+  readonly servicesByNodeId?: Readonly<Record<string, LinkedServiceUpdateInfo>>;
   readonly bootstrap: DaemonBootstrapState;
 }
 
@@ -178,9 +180,15 @@ export interface DesktopUpdaterBridge {
   /** 获取当前内存缓存的联合更新快照。 */
   getUpdateState(): Promise<DesktopUpdaterSnapshot>;
   /** 发起联合更新检查（手动触发绕过 30 分钟同节点节流冷却；绝不自动下载或重启）。 */
-  checkForUpdates(): Promise<DesktopUpdaterSnapshot>;
+  checkForUpdates(options?: {
+    readonly force?: boolean;
+    readonly targetNodeId?: string;
+  }): Promise<DesktopUpdaterSnapshot>;
   /** 切换并持久化更新频道，连有本机或已授权服务时尽力联动同步频道后立即重检。 */
-  setUpdateChannel(channel: UpdateChannel): Promise<DesktopUpdaterSnapshot>;
+  setUpdateChannel(
+    channel: UpdateChannel,
+    options?: { readonly targetNodeId?: string },
+  ): Promise<DesktopUpdaterSnapshot>;
   /** 触发桌面端新安装包下载（`electron-updater` 或打开官方发版页）。 */
   downloadDesktopUpdate(): Promise<DesktopUpdaterSnapshot>;
   /** 当新安装包已就绪时立即退出并安装更新（支持在活跃对话确认后传入 `forceWhenBusy`）。 */
@@ -192,6 +200,7 @@ export interface DesktopUpdaterBridge {
   /** 用户显式触发已连设备服务更新（本机随应用替换 / 本机常驻或已授权远端流式升级）。 */
   updateLinkedService(options?: {
     readonly forceWhenBusy?: boolean;
+    readonly targetNodeId?: string;
   }): Promise<DesktopUpdaterSnapshot>;
   /** 首次启动缺少本机服务（或 `force: true` 强制修复覆盖）时，按宿主平台自动下载、验签并落盘至 `~/.verdor/bin/`。 */
   bootstrapLocalDaemon(options?: BootstrapLocalDaemonRequest): Promise<DaemonBootstrapState>;

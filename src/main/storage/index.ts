@@ -25,6 +25,12 @@
 
 export { DesktopStore, type WindowBoundsState } from './desktop-store';
 export {
+  DirectCredentialsSecurityError,
+  DirectCredentialsStore,
+  type DirectCredentialsSaveResult,
+  type StoredDirectCredential,
+} from './direct-credentials';
+export {
   HubSessionSecurityError,
   HubSessionStore,
   type HubSessionSaveResult,

@@ -1,148 +1,209 @@
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
-import type {
-  CheckMarketUpdatesInput,
-  CompletePluginMentionInput,
-  DaemonBrowserCookieEntry,
-  GetMarketItemInput,
-  GetPluginSecretStatusInput,
-  GetPluginViewInput,
-  InspectExternalPluginInput,
-  InspectMarketItemInput,
-  InstallExternalPluginInput,
-  InstallMarketItemInput,
-  InvokePluginActionInput,
-  InvokePluginSlashCommandInput,
-  ListMarketSourcesInput,
-  ListPendingPluginApprovalsInput,
-  ListPluginSlashCommandsInput,
-  ListPluginsInput,
-  PreviewLinkInput,
-  ReadPluginAssetInput,
-  ReadPluginBundleFileInput,
-  RemoveMarketSourceInput,
-  ResolvePluginApprovalInput,
-  ResolvePluginMentionInput,
-  ScanLocalExternalPluginsInput,
-  SearchMarketInput,
-  SetPluginSecretsInput,
-  SetPluginTrustInput,
-  SuggestPluginCommitMessageInput,
-  UninstallPluginInput,
-  UpdateImportedPluginInput,
-  UpsertMarketSourceInput,
+import {
+  normalizeListPluginBoardStatusInput,
+  type BuildPluginAssetUrlInput,
+  type CheckMarketUpdatesInput,
+  type CompletePluginMentionInput,
+  type DaemonBrowserCookieEntry,
+  type GetMarketItemInput,
+  type GetPluginSecretStatusInput,
+  type GetPluginViewInput,
+  type InspectExternalPluginInput,
+  type InspectMarketItemInput,
+  type InstallExternalPluginInput,
+  type InstallMarketItemInput,
+  type InvokePluginActionInput,
+  type InvokePluginSlashCommandInput,
+  type ListMarketSourcesInput,
+  type ListPendingPluginApprovalsInput,
+  type ListPluginBoardStatusInput,
+  type ListPluginSlashCommandsInput,
+  type ListPluginsInput,
+  type PreviewLinkInput,
+  type QueryPluginDataInput,
+  type ReadPluginAssetInput,
+  type ReadPluginBundleFileInput,
+  type RemoveMarketSourceInput,
+  type ResolvePluginApprovalInput,
+  type ResolvePluginMentionInput,
+  type ScanLocalExternalPluginsInput,
+  type SearchMarketInput,
+  type SetPluginSecretsInput,
+  type SetPluginTrustInput,
+  type SuggestPluginCommitMessageInput,
+  type TrackPluginBoardStatusInput,
+  type UninstallPluginInput,
+  type UntrackPluginBoardStatusInput,
+  type UpdateImportedPluginInput,
+  type UpsertMarketSourceInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
+import { registerPluginOriginBinding } from '../protocol/plugin-protocol';
+import {
+  extractScopedIpcArgs,
+  resolveDaemonIdForNode,
+  resolveScopedBridge,
+} from './node-scope';
 
 // ==============================
 // 导出插件与链接预览 IPC 注册函数
 // ==============================
 
 /**
- * `[Main]` 注册 `PluginService` 相关的链接预览、开放插件能力与受控共享 Cookie 同步 IPC 处理器。
+ * `[Main]` 注册 `PluginService` 相关的链接预览、开放插件能力、跨设备 Origin 绑定与受控共享 Cookie 同步 IPC 处理器。
  *
  * @param manager - 主进程 {@link ConnectionManager} 实例
  * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表
  */
 export function registerPluginIpc(manager: ConnectionManager): string[] {
-  const bridge = manager.getBridge();
+  const handleScoped = <R>(
+    channel: string,
+    fn: (bridge: ReturnType<ConnectionManager['getBridge']>, args: unknown[], nodeId?: string) => R,
+  ) => {
+    ipcMain.handle(channel, (_evt, ...rawArgs: unknown[]) => {
+      const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+      return fn(resolveScopedBridge(manager, nodeId), args, nodeId);
+    });
+  };
 
-  ipcMain.handle(IPC_INVOKE.pluginPreviewLink, (_evt, req: PreviewLinkInput) =>
-    bridge.previewLink(req),
+  handleScoped(IPC_INVOKE.pluginPreviewLink, (bridge, [req]) =>
+    bridge.previewLink(req as PreviewLinkInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginListPlugins, (_evt, req?: ListPluginsInput) =>
-    bridge.listPlugins(req),
+  handleScoped(IPC_INVOKE.pluginListPlugins, (bridge, [req]) =>
+    bridge.listPlugins(req as ListPluginsInput | undefined),
   );
-  ipcMain.handle(IPC_INVOKE.pluginSetTrust, (_evt, req: SetPluginTrustInput) =>
-    bridge.setPluginTrust(req),
+  handleScoped(IPC_INVOKE.pluginSetTrust, (bridge, [req]) =>
+    bridge.setPluginTrust(req as SetPluginTrustInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginReadAsset, (_evt, req: ReadPluginAssetInput) =>
-    bridge.readPluginAsset(req),
+  handleScoped(IPC_INVOKE.pluginReadAsset, (bridge, [req]) =>
+    bridge.readPluginAsset(req as ReadPluginAssetInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginReadBundleFile, (_evt, req: ReadPluginBundleFileInput) =>
-    bridge.readPluginBundleFile(req),
+  handleScoped(IPC_INVOKE.pluginReadBundleFile, (bridge, [req]) =>
+    bridge.readPluginBundleFile(req as ReadPluginBundleFileInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginGetView, (_evt, req: GetPluginViewInput) =>
-    bridge.getPluginView(req),
+  ipcMain.handle(IPC_INVOKE.pluginBuildAssetUrl, (_evt, ...rawArgs: unknown[]) => {
+    const { nodeId: scopedNodeId, args } = extractScopedIpcArgs(rawArgs);
+    const req = args[0] as BuildPluginAssetUrlInput;
+    const effectiveNodeId =
+      req.nodeId?.trim() ||
+      scopedNodeId ||
+      (typeof manager.getFocusedNodeId === 'function' ? manager.getFocusedNodeId() : null) ||
+      manager.getState().handshake?.daemonId ||
+      '';
+    const resolvedDaemonId =
+      req.daemonId?.trim() || resolveDaemonIdForNode(manager, effectiveNodeId) || effectiveNodeId;
+    return registerPluginOriginBinding({
+      ...req,
+      nodeId: effectiveNodeId || resolvedDaemonId,
+      daemonId: resolvedDaemonId,
+    });
+  });
+  handleScoped(IPC_INVOKE.pluginGetView, (bridge, [req]) =>
+    bridge.getPluginView(req as GetPluginViewInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginInvokeAction, (_evt, req: InvokePluginActionInput) =>
-    bridge.invokePluginAction(req),
+  handleScoped(IPC_INVOKE.pluginQueryData, (bridge, [req]) => {
+    const input = req as QueryPluginDataInput;
+    const targetBridge = input?.nodeId?.trim()
+      ? resolveScopedBridge(manager, input.nodeId)
+      : bridge;
+    return targetBridge.queryPluginData(input);
+  });
+  handleScoped(IPC_INVOKE.pluginInvokeAction, (bridge, [req]) =>
+    bridge.invokePluginAction(req as InvokePluginActionInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginListBoardStatus, (_evt, workspaceRoot?: string) =>
-    bridge.listPluginBoardStatus(workspaceRoot),
+  handleScoped(IPC_INVOKE.pluginListBoardStatus, (bridge, [reqOrWorkspaceRoot]) => {
+    const parsed = normalizeListPluginBoardStatusInput(
+      reqOrWorkspaceRoot as ListPluginBoardStatusInput | undefined,
+    );
+    const targetBridge = parsed.nodeId ? resolveScopedBridge(manager, parsed.nodeId) : bridge;
+    return targetBridge.listPluginBoardStatus(parsed);
+  });
+  handleScoped(IPC_INVOKE.pluginTrackBoardStatus, (bridge, [req]) => {
+    const input = req as TrackPluginBoardStatusInput;
+    const targetBridge = input?.nodeId?.trim()
+      ? resolveScopedBridge(manager, input.nodeId)
+      : bridge;
+    return targetBridge.trackPluginBoardStatus(input);
+  });
+  handleScoped(IPC_INVOKE.pluginUntrackBoardStatus, (bridge, [req]) => {
+    const input = req as UntrackPluginBoardStatusInput;
+    const targetBridge = input?.nodeId?.trim()
+      ? resolveScopedBridge(manager, input.nodeId)
+      : bridge;
+    return targetBridge.untrackPluginBoardStatus(input);
+  });
+  handleScoped(IPC_INVOKE.pluginScanLocalExternal, (bridge, [req]) =>
+    bridge.scanLocalExternalPlugins(req as ScanLocalExternalPluginsInput | undefined),
   );
-  ipcMain.handle(IPC_INVOKE.pluginScanLocalExternal, (_evt, req?: ScanLocalExternalPluginsInput) =>
-    bridge.scanLocalExternalPlugins(req),
+  handleScoped(IPC_INVOKE.pluginInspectExternal, (bridge, [req]) =>
+    bridge.inspectExternalPlugin(req as InspectExternalPluginInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginInspectExternal, (_evt, req: InspectExternalPluginInput) =>
-    bridge.inspectExternalPlugin(req),
+  handleScoped(IPC_INVOKE.pluginInstallExternal, (bridge, [req]) =>
+    bridge.installExternalPlugin(req as InstallExternalPluginInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginInstallExternal, (_evt, req: InstallExternalPluginInput) =>
-    bridge.installExternalPlugin(req),
+  handleScoped(IPC_INVOKE.pluginUpdateImported, (bridge, [req]) =>
+    bridge.updateImportedPlugin(req as UpdateImportedPluginInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginUpdateImported, (_evt, req: UpdateImportedPluginInput) =>
-    bridge.updateImportedPlugin(req),
+  handleScoped(IPC_INVOKE.pluginUninstall, (bridge, [req]) =>
+    bridge.uninstallPlugin(req as UninstallPluginInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginUninstall, (_evt, req: UninstallPluginInput) =>
-    bridge.uninstallPlugin(req),
+  handleScoped(IPC_INVOKE.pluginBrowserImportCookies, (bridge, [cookies, source]) =>
+    bridge.browserImportCookies(
+      cookies as readonly DaemonBrowserCookieEntry[],
+      source as string | undefined,
+    ),
   );
-  ipcMain.handle(
-    IPC_INVOKE.pluginBrowserImportCookies,
-    (_evt, cookies: readonly DaemonBrowserCookieEntry[], source?: string) =>
-      bridge.browserImportCookies(cookies, source),
+  handleScoped(IPC_INVOKE.pluginListMarketSources, (bridge, [req]) =>
+    bridge.listMarketSources(req as ListMarketSourcesInput | undefined),
   );
-  ipcMain.handle(IPC_INVOKE.pluginListMarketSources, (_evt, req?: ListMarketSourcesInput) =>
-    bridge.listMarketSources(req),
+  handleScoped(IPC_INVOKE.pluginUpsertMarketSource, (bridge, [req]) =>
+    bridge.upsertMarketSource(req as UpsertMarketSourceInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginUpsertMarketSource, (_evt, req: UpsertMarketSourceInput) =>
-    bridge.upsertMarketSource(req),
+  handleScoped(IPC_INVOKE.pluginRemoveMarketSource, (bridge, [req]) =>
+    bridge.removeMarketSource(req as RemoveMarketSourceInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginRemoveMarketSource, (_evt, req: RemoveMarketSourceInput) =>
-    bridge.removeMarketSource(req),
+  handleScoped(IPC_INVOKE.pluginSearchMarket, (bridge, [req]) =>
+    bridge.searchMarket(req as SearchMarketInput | undefined),
   );
-  ipcMain.handle(IPC_INVOKE.pluginSearchMarket, (_evt, req?: SearchMarketInput) =>
-    bridge.searchMarket(req),
+  handleScoped(IPC_INVOKE.pluginGetMarketItem, (bridge, [req]) =>
+    bridge.getMarketItem(req as GetMarketItemInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginGetMarketItem, (_evt, req: GetMarketItemInput) =>
-    bridge.getMarketItem(req),
+  handleScoped(IPC_INVOKE.pluginInspectMarketItem, (bridge, [req]) =>
+    bridge.inspectMarketItem(req as InspectMarketItemInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginInspectMarketItem, (_evt, req: InspectMarketItemInput) =>
-    bridge.inspectMarketItem(req),
+  handleScoped(IPC_INVOKE.pluginInstallMarketItem, (bridge, [req]) =>
+    bridge.installMarketItem(req as InstallMarketItemInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginInstallMarketItem, (_evt, req: InstallMarketItemInput) =>
-    bridge.installMarketItem(req),
+  handleScoped(IPC_INVOKE.pluginCheckMarketUpdates, (bridge, [req]) =>
+    bridge.checkMarketUpdates(req as CheckMarketUpdatesInput | undefined),
   );
-  ipcMain.handle(IPC_INVOKE.pluginCheckMarketUpdates, (_evt, req?: CheckMarketUpdatesInput) =>
-    bridge.checkMarketUpdates(req),
+  handleScoped(IPC_INVOKE.pluginListPendingApprovals, (bridge, [req]) =>
+    bridge.listPendingPluginApprovals(req as ListPendingPluginApprovalsInput | undefined),
   );
-  ipcMain.handle(
-    IPC_INVOKE.pluginListPendingApprovals,
-    (_evt, req?: ListPendingPluginApprovalsInput) => bridge.listPendingPluginApprovals(req),
+  handleScoped(IPC_INVOKE.pluginResolveApproval, (bridge, [req]) =>
+    bridge.resolvePluginApproval(req as ResolvePluginApprovalInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginResolveApproval, (_evt, req: ResolvePluginApprovalInput) =>
-    bridge.resolvePluginApproval(req),
+  handleScoped(IPC_INVOKE.pluginListSlashCommands, (bridge, [req]) =>
+    bridge.listPluginSlashCommands(req as ListPluginSlashCommandsInput | undefined),
   );
-  ipcMain.handle(IPC_INVOKE.pluginListSlashCommands, (_evt, req?: ListPluginSlashCommandsInput) =>
-    bridge.listPluginSlashCommands(req),
+  handleScoped(IPC_INVOKE.pluginInvokeSlashCommand, (bridge, [req]) =>
+    bridge.invokePluginSlashCommand(req as InvokePluginSlashCommandInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginInvokeSlashCommand, (_evt, req: InvokePluginSlashCommandInput) =>
-    bridge.invokePluginSlashCommand(req),
+  handleScoped(IPC_INVOKE.pluginCompleteMention, (bridge, [req]) =>
+    bridge.completePluginMention(req as CompletePluginMentionInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginCompleteMention, (_evt, req: CompletePluginMentionInput) =>
-    bridge.completePluginMention(req),
+  handleScoped(IPC_INVOKE.pluginResolveMention, (bridge, [req]) =>
+    bridge.resolvePluginMention(req as ResolvePluginMentionInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginResolveMention, (_evt, req: ResolvePluginMentionInput) =>
-    bridge.resolvePluginMention(req),
+  handleScoped(IPC_INVOKE.pluginSuggestCommitMessage, (bridge, [req]) =>
+    bridge.suggestPluginCommitMessage(req as SuggestPluginCommitMessageInput),
   );
-  ipcMain.handle(
-    IPC_INVOKE.pluginSuggestCommitMessage,
-    (_evt, req: SuggestPluginCommitMessageInput) => bridge.suggestPluginCommitMessage(req),
+  handleScoped(IPC_INVOKE.pluginGetSecretStatus, (bridge, [req]) =>
+    bridge.getPluginSecretStatus(req as GetPluginSecretStatusInput),
   );
-  ipcMain.handle(IPC_INVOKE.pluginGetSecretStatus, (_evt, req: GetPluginSecretStatusInput) =>
-    bridge.getPluginSecretStatus(req),
-  );
-  ipcMain.handle(IPC_INVOKE.pluginSetSecrets, (_evt, req: SetPluginSecretsInput) =>
-    bridge.setPluginSecrets(req),
+  handleScoped(IPC_INVOKE.pluginSetSecrets, (bridge, [req]) =>
+    bridge.setPluginSecrets(req as SetPluginSecretsInput),
   );
 
   return [
@@ -151,9 +212,13 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.pluginSetTrust,
     IPC_INVOKE.pluginReadAsset,
     IPC_INVOKE.pluginReadBundleFile,
+    IPC_INVOKE.pluginBuildAssetUrl,
     IPC_INVOKE.pluginGetView,
+    IPC_INVOKE.pluginQueryData,
     IPC_INVOKE.pluginInvokeAction,
     IPC_INVOKE.pluginListBoardStatus,
+    IPC_INVOKE.pluginTrackBoardStatus,
+    IPC_INVOKE.pluginUntrackBoardStatus,
     IPC_INVOKE.pluginScanLocalExternal,
     IPC_INVOKE.pluginInspectExternal,
     IPC_INVOKE.pluginInstallExternal,

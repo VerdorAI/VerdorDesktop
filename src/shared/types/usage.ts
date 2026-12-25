@@ -116,6 +116,8 @@ export interface ProviderQuotaSnapshotDto {
   readonly fetchStatus: QuotaFetchStatusDto;
   readonly planLabel: string;
   readonly maskedAccount: string;
+  /** 探针在脱敏前计算的 32 位小写十六进制不可逆匿名主体哈希（`design/0082` 跨设备配额环精确去重键；旧版 Daemon 或单测缺省时为空/未填）。 */
+  readonly accountIdentityHash?: string;
   readonly windows: readonly QuotaWindowDto[];
   readonly extraUsage: ExtraUsageInfoDto | null;
   readonly dataSource: string;
@@ -571,6 +573,9 @@ export function normalizeProviderQuotaSnapshot(raw: unknown): ProviderQuotaSnaps
     fetchStatus: normalizeQuotaFetchStatus(r.fetchStatus ?? r.fetch_status),
     planLabel: asStr(r.planLabel ?? r.plan_label),
     maskedAccount: asStr(r.maskedAccount ?? r.masked_account),
+    accountIdentityHash: asStr(r.accountIdentityHash ?? r.account_identity_hash)
+      .trim()
+      .toLowerCase(),
     windows: normalizedWindows,
     extraUsage: normalizeExtraUsageInfo(rawExtra),
     dataSource: asStr(r.dataSource ?? r.data_source),

@@ -23,103 +23,110 @@ import type {
   WatchWorkspaceDirsInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
+import { extractScopedIpcArgs, resolveScopedBridge } from './node-scope';
 
 // ==============================
 // 导出工作区服务 IPC 注册函数
 // ==============================
 
 /**
- * `[Main]` 注册 `WorkspaceService` 相关的全部主进程 IPC 处理器。
- *
- * @remarks
- * 包含文件/符号 `@` 引用自动补全（`limit` 缺省回退为 `20`）、Git 工作区变更状态查询、
- * Worktree 列表读取、Skills 列表获取与当前会话斜杠命令查询。
+ * `[Main]` 注册 `WorkspaceService` 相关的全部主进程 IPC 处理器（支持 `node-scope` 多设备定向路由）。
  *
  * @param manager - 主进程 {@link ConnectionManager} 实例
  * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表
  */
 export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
-  const bridge = manager.getBridge();
+  const handleScoped = <R>(
+    channel: string,
+    fn: (
+      bridge: ReturnType<ConnectionManager['getBridge']>,
+      args: unknown[],
+      nodeId?: string,
+    ) => R,
+  ) => {
+    ipcMain.handle(channel, (_evt, ...rawArgs: unknown[]) => {
+      const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+      return fn(resolveScopedBridge(manager, nodeId), args, nodeId);
+    });
+  };
 
-  ipcMain.handle(
-    IPC_INVOKE.workspaceCompleteMention,
-    (_evt, workspaceRoot: string, query: string, limit?: number) =>
-      bridge.completeMention(workspaceRoot, query, limit ?? 20),
+  handleScoped(IPC_INVOKE.workspaceCompleteMention, (bridge, [workspaceRoot, query, limit], nodeId) =>
+    bridge.completeMention(
+      workspaceRoot as string,
+      query as string,
+      (limit as number | undefined) ?? 20,
+      nodeId,
+    ),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceGetGitStatus, (_evt, workspaceRoot: string) =>
-    bridge.getGitStatus(workspaceRoot),
+  handleScoped(IPC_INVOKE.workspaceGetGitStatus, (bridge, [workspaceRoot]) =>
+    bridge.getGitStatus(workspaceRoot as string),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceListWorktrees, (_evt, workspaceRoot: string) =>
-    bridge.listWorktrees(workspaceRoot),
+  handleScoped(IPC_INVOKE.workspaceListWorktrees, (bridge, [workspaceRoot]) =>
+    bridge.listWorktrees(workspaceRoot as string),
   );
-  ipcMain.handle(
-    IPC_INVOKE.workspaceListSkills,
-    (_evt, workspaceRootOrInput: string | ListSkillsInput) =>
-      bridge.listSkills(workspaceRootOrInput),
+  handleScoped(IPC_INVOKE.workspaceListSkills, (bridge, [workspaceRootOrInput]) =>
+    bridge.listSkills(workspaceRootOrInput as string | ListSkillsInput),
   );
-  ipcMain.handle(
-    IPC_INVOKE.workspaceUpdateSessionSkills,
-    (_evt, req: UpdateSessionSkillsInput) => bridge.updateSessionSkills(req),
+  handleScoped(IPC_INVOKE.workspaceUpdateSessionSkills, (bridge, [req]) =>
+    bridge.updateSessionSkills(req as UpdateSessionSkillsInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceReadSkillContent, (_evt, req: ReadSkillContentInput) =>
-    bridge.readSkillContent(req),
+  handleScoped(IPC_INVOKE.workspaceReadSkillContent, (bridge, [req]) =>
+    bridge.readSkillContent(req as ReadSkillContentInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceScanLocalSkills, (_evt, req?: ScanLocalSkillsInput) =>
-    bridge.scanLocalSkills(req),
+  handleScoped(IPC_INVOKE.workspaceScanLocalSkills, (bridge, [req]) =>
+    bridge.scanLocalSkills(req as ScanLocalSkillsInput | undefined),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceImportSkill, (_evt, req: ImportSkillInput) =>
-    bridge.importSkill(req),
+  handleScoped(IPC_INVOKE.workspaceImportSkill, (bridge, [req]) =>
+    bridge.importSkill(req as ImportSkillInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceListCommands, (_evt, sessionId: string) =>
-    bridge.listCommands(sessionId),
+  handleScoped(IPC_INVOKE.workspaceListCommands, (bridge, [sessionId]) =>
+    bridge.listCommands(sessionId as string),
   );
 
-  ipcMain.handle(IPC_INVOKE.workspaceCreateWorktree, (_evt, req: CreateWorktreeInput) =>
-    bridge.createWorktree(req),
+  handleScoped(IPC_INVOKE.workspaceCreateWorktree, (bridge, [req]) =>
+    bridge.createWorktree(req as CreateWorktreeInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceRemoveWorktree, (_evt, req: RemoveWorktreeInput) =>
-    bridge.removeWorktree(req),
+  handleScoped(IPC_INVOKE.workspaceRemoveWorktree, (bridge, [req]) =>
+    bridge.removeWorktree(req as RemoveWorktreeInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceGetFileDiff, (_evt, req: GetFileDiffInput) =>
-    bridge.getFileDiff(req),
+  handleScoped(IPC_INVOKE.workspaceGetFileDiff, (bridge, [req]) =>
+    bridge.getFileDiff(req as GetFileDiffInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceListGitCommits, (_evt, req: ListGitCommitsInput) =>
-    bridge.listGitCommits(req),
+  handleScoped(IPC_INVOKE.workspaceListGitCommits, (bridge, [req]) =>
+    bridge.listGitCommits(req as ListGitCommitsInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceGetGitCommitDetail, (_evt, req: GetGitCommitDetailInput) =>
-    bridge.getGitCommitDetail(req),
+  handleScoped(IPC_INVOKE.workspaceGetGitCommitDetail, (bridge, [req]) =>
+    bridge.getGitCommitDetail(req as GetGitCommitDetailInput),
   );
-  ipcMain.handle(
-    IPC_INVOKE.workspaceGetGitCommitFileDiff,
-    (_evt, req: GetGitCommitFileDiffInput) => bridge.getGitCommitFileDiff(req),
+  handleScoped(IPC_INVOKE.workspaceGetGitCommitFileDiff, (bridge, [req]) =>
+    bridge.getGitCommitFileDiff(req as GetGitCommitFileDiffInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceStageFiles, (_evt, req: StageWorkspaceFilesInput) =>
-    bridge.stageWorkspaceFiles(req),
+  handleScoped(IPC_INVOKE.workspaceStageFiles, (bridge, [req]) =>
+    bridge.stageWorkspaceFiles(req as StageWorkspaceFilesInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceDiscardFiles, (_evt, req: DiscardWorkspaceFilesInput) =>
-    bridge.discardWorkspaceFiles(req),
+  handleScoped(IPC_INVOKE.workspaceDiscardFiles, (bridge, [req]) =>
+    bridge.discardWorkspaceFiles(req as DiscardWorkspaceFilesInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceCommitChanges, (_evt, req: CommitWorkspaceChangesInput) =>
-    bridge.commitWorkspaceChanges(req),
+  handleScoped(IPC_INVOKE.workspaceCommitChanges, (bridge, [req]) =>
+    bridge.commitWorkspaceChanges(req as CommitWorkspaceChangesInput),
   );
-  ipcMain.handle(
-    IPC_INVOKE.workspaceSuggestCommitMessage,
-    (_evt, req: SuggestCommitMessageInput) => bridge.suggestCommitMessage(req),
+  handleScoped(IPC_INVOKE.workspaceSuggestCommitMessage, (bridge, [req]) =>
+    bridge.suggestCommitMessage(req as SuggestCommitMessageInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceListDirectory, (_evt, req: ListDirectoryInput) =>
-    bridge.listDirectory(req),
+  handleScoped(IPC_INVOKE.workspaceListDirectory, (bridge, [req]) =>
+    bridge.listDirectory(req as ListDirectoryInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceReadFile, (_evt, req: ReadWorkspaceFileInput) =>
-    bridge.readWorkspaceFile(req),
+  handleScoped(IPC_INVOKE.workspaceReadFile, (bridge, [req]) =>
+    bridge.readWorkspaceFile(req as ReadWorkspaceFileInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceWriteFile, (_evt, req: WriteWorkspaceFileInput) =>
-    bridge.writeWorkspaceFile(req),
+  handleScoped(IPC_INVOKE.workspaceWriteFile, (bridge, [req]) =>
+    bridge.writeWorkspaceFile(req as WriteWorkspaceFileInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceReadExternalFile, (_evt, req: ReadExternalFileInput) =>
-    bridge.readExternalFile(req),
+  handleScoped(IPC_INVOKE.workspaceReadExternalFile, (bridge, [req]) =>
+    bridge.readExternalFile(req as ReadExternalFileInput),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceWatchDirs, (_evt, req: WatchWorkspaceDirsInput) =>
-    bridge.watchWorkspaceDirs(req),
+  handleScoped(IPC_INVOKE.workspaceWatchDirs, (bridge, [req]) =>
+    bridge.watchWorkspaceDirs(req as WatchWorkspaceDirsInput),
   );
 
   return [

@@ -15,6 +15,14 @@ import {
   isColorPalette,
   resolveTimelinePreferences,
 } from '@shared/types/preferences';
+import {
+  DEFAULT_ROUTING_POLICY,
+  isDeviceColorId,
+  isDeviceRoutePolicy,
+  sanitizeRoutingPolicy,
+  type DeviceUserMetadata,
+  type RoutingPolicy,
+} from '@shared/types/connection';
 import { isUiLanguagePreference } from '@shared/i18n/index';
 import { sanitizeFontPreferences } from '@shared/font-sanitize';
 import {
@@ -29,6 +37,12 @@ import type { DesktopPreferences, RemoteNodeProfile } from '@shared/types/index'
 
 const STORAGE_PROFILES_KEY = 'verdor.web.profiles.v1';
 const STORAGE_PREFERENCES_KEY = 'verdor.web.preferences.v1';
+const STORAGE_DEVICES_KEY = 'verdor.web.devices.v1';
+
+/** 纯 Web 端非密设备元数据持久化存储键（仅保存别名、语义色、路由偏好等非敏感字段）。 */
+export const WEB_DEVICES_STORAGE_KEY = STORAGE_DEVICES_KEY;
+/** 纯 Web 端偏好持久化存储键。 */
+export const WEB_PREFERENCES_STORAGE_KEY = STORAGE_PREFERENCES_KEY;
 
 // 浏览器局部存储最小接口抽象，便于兼容无 DOM 环境与受限沙盒。
 interface StorageLike {
@@ -93,8 +107,188 @@ function createDefaultPreferences(): DesktopPreferences {
     ambientBackgroundMode: 'dynamic',
     colorPalette: DEFAULT_COLOR_PALETTE,
     notifications: sanitizeNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES),
+    routing: DEFAULT_ROUTING_POLICY,
     ...DEFAULT_TIMELINE_PREFERENCES,
   };
+}
+
+function stripForbiddenSecretFields(prefs: DesktopPreferences): DesktopPreferences {
+  const clone = { ...prefs } as Record<string, unknown>;
+  delete clone.bearerToken;
+  delete clone.refreshToken;
+  delete clone.accessToken;
+  delete clone.relayToken;
+  delete clone.apiKey;
+  delete clone.secret;
+  return clone as unknown as DesktopPreferences;
+}
+
+/**
+ * 按严格白名单清洗单条非密设备个性化元数据，绝不写入任何令牌或凭据字段（`design/0082`）。
+ *
+ * @internal
+ */
+export function sanitizeDeviceUserMetadata(
+  input?: Partial<DeviceUserMetadata> | null,
+  fallback?: DeviceUserMetadata,
+): DeviceUserMetadata {
+  const src = input && typeof input === 'object' ? input : {};
+  const next: {
+    alias?: string;
+    colorToken?: DeviceUserMetadata['colorToken'];
+    autoConnect?: boolean;
+    routePolicy?: DeviceUserMetadata['routePolicy'];
+    allowBrowserCookieSync?: boolean;
+    lastKnownHostname?: string;
+    lastSeenUnixMs?: number;
+  } = {};
+
+  const rawAlias = typeof src.alias === 'string' ? src.alias : fallback?.alias;
+  if (typeof rawAlias === 'string') {
+    const trimmed = rawAlias.trim().slice(0, 64);
+    if (trimmed || typeof src.alias === 'string') {
+      next.alias = trimmed;
+    }
+  }
+
+  const candidateColor = src.colorToken ?? fallback?.colorToken;
+  if (isDeviceColorId(candidateColor)) {
+    next.colorToken = candidateColor;
+  }
+
+  if (typeof src.autoConnect === 'boolean') {
+    next.autoConnect = src.autoConnect;
+  } else if (typeof fallback?.autoConnect === 'boolean') {
+    next.autoConnect = fallback.autoConnect;
+  }
+
+  const candidateRoutePolicy = src.routePolicy ?? fallback?.routePolicy;
+  if (isDeviceRoutePolicy(candidateRoutePolicy)) {
+    next.routePolicy = candidateRoutePolicy;
+  }
+
+  if (typeof src.allowBrowserCookieSync === 'boolean') {
+    next.allowBrowserCookieSync = src.allowBrowserCookieSync;
+  } else if (typeof fallback?.allowBrowserCookieSync === 'boolean') {
+    next.allowBrowserCookieSync = fallback.allowBrowserCookieSync;
+  }
+
+  const rawHostname =
+    typeof src.lastKnownHostname === 'string' ? src.lastKnownHostname : fallback?.lastKnownHostname;
+  if (typeof rawHostname === 'string' && rawHostname.trim()) {
+    next.lastKnownHostname = rawHostname.trim().slice(0, 128);
+  }
+
+  const rawLastSeen =
+    typeof src.lastSeenUnixMs === 'number' ? src.lastSeenUnixMs : fallback?.lastSeenUnixMs;
+  if (typeof rawLastSeen === 'number' && Number.isFinite(rawLastSeen) && rawLastSeen >= 0) {
+    next.lastSeenUnixMs = Math.trunc(rawLastSeen);
+  }
+
+  return next;
+}
+
+/**
+ * 从 `localStorage` 读取按设备 ID 索引的非密个性化元数据字典。
+ *
+ * @internal
+ */
+export function readDevicesMetadataFromStorage(
+  memoryFallback: Readonly<Record<string, DeviceUserMetadata>> = {},
+): Record<string, DeviceUserMetadata> {
+  const storage = getSafeLocalStorage();
+  if (!storage) {
+    const out: Record<string, DeviceUserMetadata> = {};
+    for (const [k, v] of Object.entries(memoryFallback)) {
+      const key = k.trim();
+      if (!key) continue;
+      out[key] = sanitizeDeviceUserMetadata(v);
+    }
+    return out;
+  }
+  try {
+    const raw = storage.getItem(STORAGE_DEVICES_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, DeviceUserMetadata> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      const key = k.trim();
+      if (!key || !v || typeof v !== 'object' || Array.isArray(v)) continue;
+      out[key] = sanitizeDeviceUserMetadata(v as Partial<DeviceUserMetadata>);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * 将清洗后的非密设备元数据字典写入 `localStorage`（受限环境静默保留内存态）。
+ *
+ * @internal
+ */
+export function writeDevicesMetadataToStorage(
+  devices: Readonly<Record<string, DeviceUserMetadata>>,
+): void {
+  const storage = getSafeLocalStorage();
+  if (!storage) return;
+  const sanitized: Record<string, DeviceUserMetadata> = {};
+  for (const [k, v] of Object.entries(devices)) {
+    const key = k.trim();
+    if (!key) continue;
+    sanitized[key] = sanitizeDeviceUserMetadata(v);
+  }
+  try {
+    storage.setItem(STORAGE_DEVICES_KEY, JSON.stringify(sanitized));
+  } catch {
+    // 浏览器存储受限时静默保留内存态
+  }
+}
+
+/**
+ * 增量更新指定设备的非密个性化元数据并写回 `localStorage`。
+ *
+ * @internal
+ */
+export function patchDeviceMetadataInStorage(
+  memoryFallback: Readonly<Record<string, DeviceUserMetadata>>,
+  deviceId: string,
+  patch: Partial<DeviceUserMetadata>,
+): { all: Record<string, DeviceUserMetadata>; entry: DeviceUserMetadata } {
+  const cleanId = deviceId.trim();
+  const currentAll = readDevicesMetadataFromStorage(memoryFallback);
+  const entry = sanitizeDeviceUserMetadata(patch, currentAll[cleanId]);
+  const nextAll: Record<string, DeviceUserMetadata> = {
+    ...currentAll,
+    [cleanId]: entry,
+  };
+  writeDevicesMetadataToStorage(nextAll);
+  return { all: nextAll, entry };
+}
+
+/**
+ * 未握手档案首次握手晋升时，将 `profile:<id>` 下的非密元数据无损迁移至真实 `daemonId`。
+ *
+ * @internal
+ */
+export function migrateDeviceMetadataInStorage(
+  memoryFallback: Readonly<Record<string, DeviceUserMetadata>>,
+  fromDeviceId: string,
+  toDeviceId: string,
+): Record<string, DeviceUserMetadata> {
+  const fromKey = fromDeviceId.trim();
+  const toKey = toDeviceId.trim();
+  const currentAll = readDevicesMetadataFromStorage(memoryFallback);
+  if (!fromKey || !toKey || fromKey === toKey || !currentAll[fromKey]) {
+    return currentAll;
+  }
+  const merged = sanitizeDeviceUserMetadata(currentAll[toKey], currentAll[fromKey]);
+  const nextAll: Record<string, DeviceUserMetadata> = { ...currentAll };
+  delete nextAll[fromKey];
+  nextAll[toKey] = merged;
+  writeDevicesMetadataToStorage(nextAll);
+  return nextAll;
 }
 
 // ==============================
@@ -124,6 +318,9 @@ export function sanitizeProfileForStorage(
     ...(profile.remoteSocketPath ? { remoteSocketPath: profile.remoteSocketPath } : {}),
     ...(profile.sshPort !== undefined ? { sshPort: profile.sshPort } : {}),
     ...(profile.identityFile ? { identityFile: profile.identityFile } : {}),
+    ...(profile.lastKnownDaemonId?.trim()
+      ? { lastKnownDaemonId: profile.lastKnownDaemonId.trim() }
+      : {}),
     updatedUnixMs,
   };
 }
@@ -237,6 +434,7 @@ export function readPreferencesFromStorage(): DesktopPreferences {
         candidate.notifications,
         DEFAULT_NOTIFICATION_PREFERENCES,
       ),
+      routing: sanitizeRoutingPolicy(candidate.routing, DEFAULT_ROUTING_POLICY),
       realtimeDeliveryEnabled: candidate.realtimeDeliveryEnabled !== false,
       runningSendMode:
         candidate.runningSendMode === 'steer' || candidate.runningSendMode === 'follow_up'
@@ -283,7 +481,20 @@ export function readPreferencesFromStorage(): DesktopPreferences {
     } else {
       delete result.updateChannel;
     }
-    return result;
+    if (typeof candidate.viewScope === 'string' && candidate.viewScope.trim()) {
+      result.viewScope = candidate.viewScope.trim();
+    } else {
+      delete result.viewScope;
+    }
+    if (
+      typeof candidate.lastNewSessionDeviceId === 'string' &&
+      candidate.lastNewSessionDeviceId.trim()
+    ) {
+      result.lastNewSessionDeviceId = candidate.lastNewSessionDeviceId.trim();
+    } else {
+      delete result.lastNewSessionDeviceId;
+    }
+    return stripForbiddenSecretFields(result);
   } catch {
     return fallback;
   }
@@ -296,11 +507,15 @@ export function readPreferencesFromStorage(): DesktopPreferences {
  * @param prefs - 更新后的完整偏好对象
  */
 export function writePreferencesToStorage(prefs: DesktopPreferences): void {
+  const sanitized = stripForbiddenSecretFields({
+    ...prefs,
+    routing: sanitizeRoutingPolicy(prefs.routing, DEFAULT_ROUTING_POLICY),
+  });
   const storage = getSafeLocalStorage();
-  pendingPreferences = { ...prefs };
+  pendingPreferences = { ...sanitized };
   if (!storage) return;
   try {
-    storage.setItem(STORAGE_PREFERENCES_KEY, JSON.stringify(prefs));
+    storage.setItem(STORAGE_PREFERENCES_KEY, JSON.stringify(sanitized));
     pendingPreferences = undefined;
   } catch {
     // 受限 Web 上下文写入失败时静默降级为内存态
@@ -469,6 +684,32 @@ export function patchPreferencesInStorage(
       sanitizeNotificationPreferences(current.notifications, DEFAULT_NOTIFICATION_PREFERENCES),
     );
   }
-  writePreferencesToStorage(merged);
-  return merged;
+  if ('routing' in patch) {
+    merged.routing = sanitizeRoutingPolicy(
+      patch.routing as Partial<RoutingPolicy> | null | undefined,
+      sanitizeRoutingPolicy(current.routing, DEFAULT_ROUTING_POLICY),
+    );
+  } else {
+    merged.routing = sanitizeRoutingPolicy(current.routing, DEFAULT_ROUTING_POLICY);
+  }
+  if ('viewScope' in patch) {
+    if (typeof patch.viewScope === 'string' && patch.viewScope.trim()) {
+      merged.viewScope = patch.viewScope.trim();
+    } else {
+      delete merged.viewScope;
+    }
+  }
+  if ('lastNewSessionDeviceId' in patch) {
+    if (
+      typeof patch.lastNewSessionDeviceId === 'string' &&
+      patch.lastNewSessionDeviceId.trim()
+    ) {
+      merged.lastNewSessionDeviceId = patch.lastNewSessionDeviceId.trim();
+    } else {
+      delete merged.lastNewSessionDeviceId;
+    }
+  }
+  const cleanMerged = stripForbiddenSecretFields(merged);
+  writePreferencesToStorage(cleanMerged);
+  return cleanMerged;
 }

@@ -9,6 +9,7 @@ import type {
 } from '../../shared/contracts/apis/updater';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { DesktopUpdaterService } from '../updater';
+import { extractScopedIpcArgs } from './node-scope';
 
 // ==============================
 // 导出更新服务 IPC 注册器
@@ -19,41 +20,70 @@ import type { DesktopUpdaterService } from '../updater';
  */
 export function registerUpdaterIpc(updater: DesktopUpdaterService): string[] {
   ipcMain.handle(IPC_INVOKE.updaterGetState, () => updater.getState());
-  ipcMain.handle(IPC_INVOKE.updaterCheckAll, () => updater.checkAll({ force: true }));
-  ipcMain.handle(IPC_INVOKE.updaterSetChannel, (_event, channel: UpdateChannel) =>
-    updater.setUpdateChannel(channel),
-  );
+  ipcMain.handle(IPC_INVOKE.updaterCheckAll, (_event, ...rawArgs: unknown[]) => {
+    const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+    const options =
+      args[0] && typeof args[0] === 'object'
+        ? (args[0] as { readonly force?: boolean; readonly targetNodeId?: string })
+        : undefined;
+    return updater.checkAll({
+      force: options?.force ?? true,
+      targetNodeId: options?.targetNodeId ?? nodeId,
+    });
+  });
+  ipcMain.handle(IPC_INVOKE.updaterSetChannel, (_event, ...rawArgs: unknown[]) => {
+    const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+    const channel = args[0] as UpdateChannel;
+    const options =
+      args[1] && typeof args[1] === 'object'
+        ? (args[1] as { readonly targetNodeId?: string })
+        : undefined;
+    return updater.setUpdateChannel(channel, {
+      targetNodeId: options?.targetNodeId ?? nodeId,
+    });
+  });
   ipcMain.handle(IPC_INVOKE.updaterDownloadDesktop, () => updater.downloadDesktopUpdate());
-  ipcMain.handle(
-    IPC_INVOKE.updaterQuitAndInstall,
-    (_event, options?: { readonly forceWhenBusy?: boolean }) =>
-      updater.quitAndInstall(
-        options && typeof options === 'object'
-          ? { forceWhenBusy: Boolean(options.forceWhenBusy) }
-          : undefined,
-      ),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.updaterApplyBundledDaemon,
-    (_event, options?: { readonly forceWhenBusy?: boolean }) =>
-      updater.applyBundledDaemonUpdate(
-        options && typeof options === 'object'
-          ? { forceWhenBusy: Boolean(options.forceWhenBusy) }
-          : undefined,
-      ),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.updaterUpdateService,
-    (_event, options?: { readonly forceWhenBusy?: boolean }) =>
-      updater.updateLinkedService(options),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.updaterBootstrapDaemon,
-    (_event, options?: BootstrapLocalDaemonRequest) =>
-      updater.bootstrapLocalDaemon(
-        options && typeof options === 'object' ? { force: Boolean(options.force) } : undefined,
-      ),
-  );
+  ipcMain.handle(IPC_INVOKE.updaterQuitAndInstall, (_event, ...rawArgs: unknown[]) => {
+    const { args } = extractScopedIpcArgs(rawArgs);
+    const options =
+      args[0] && typeof args[0] === 'object'
+        ? (args[0] as { readonly forceWhenBusy?: boolean })
+        : undefined;
+    return updater.quitAndInstall(
+      options ? { forceWhenBusy: Boolean(options.forceWhenBusy) } : undefined,
+    );
+  });
+  ipcMain.handle(IPC_INVOKE.updaterApplyBundledDaemon, (_event, ...rawArgs: unknown[]) => {
+    const { args } = extractScopedIpcArgs(rawArgs);
+    const options =
+      args[0] && typeof args[0] === 'object'
+        ? (args[0] as { readonly forceWhenBusy?: boolean })
+        : undefined;
+    return updater.applyBundledDaemonUpdate(
+      options ? { forceWhenBusy: Boolean(options.forceWhenBusy) } : undefined,
+    );
+  });
+  ipcMain.handle(IPC_INVOKE.updaterUpdateService, (_event, ...rawArgs: unknown[]) => {
+    const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+    const options =
+      args[0] && typeof args[0] === 'object'
+        ? (args[0] as { readonly forceWhenBusy?: boolean; readonly targetNodeId?: string })
+        : undefined;
+    return updater.updateLinkedService({
+      forceWhenBusy: options ? Boolean(options.forceWhenBusy) : undefined,
+      targetNodeId: options?.targetNodeId ?? nodeId,
+    });
+  });
+  ipcMain.handle(IPC_INVOKE.updaterBootstrapDaemon, (_event, ...rawArgs: unknown[]) => {
+    const { args } = extractScopedIpcArgs(rawArgs);
+    const options =
+      args[0] && typeof args[0] === 'object'
+        ? (args[0] as BootstrapLocalDaemonRequest)
+        : undefined;
+    return updater.bootstrapLocalDaemon(
+      options ? { force: Boolean(options.force) } : undefined,
+    );
+  });
   ipcMain.handle(IPC_INVOKE.updaterSelectDaemonBinary, () => updater.selectLocalDaemonBinary());
 
   return [

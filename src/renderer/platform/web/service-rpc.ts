@@ -18,6 +18,10 @@ import {
   normalizeSessionRuntimeState,
   type ArchiveRequest,
   type ArchiveResponse,
+  type CreateDirectPairLinkResultDto,
+  type DirectCredentialSummaryDto,
+  type DirectEndpointHintDto,
+  type DirectLinkKind,
   type TurnAttachmentInput,
   normalizeApprovalExecution,
   normalizeAutomationRunDetail,
@@ -296,7 +300,11 @@ import {
   type WatchWorkspaceDirsResponse__Output,
   type WorktreeInfo__Output,
 } from '@shared/types/index';
-import { invokeConnectUnary, type ConnectEndpointConfig } from './rpc';
+import {
+  getEndpointHostCacheKey,
+  invokeConnectUnary,
+  type ConnectEndpointConfig,
+} from './rpc';
 import { normalizeSessionServerFrame } from './streams';
 
 // ==============================
@@ -2379,6 +2387,19 @@ export async function updateSettingsViaConnect(
     ...(req.locale !== undefined ? { locale: req.locale } : {}),
     ...(req.directListenAddr !== undefined ? { directListenAddr: req.directListenAddr } : {}),
     ...(req.directEnabled !== undefined ? { directEnabled: req.directEnabled } : {}),
+    ...(req.directAutoEnabled !== undefined ? { directAutoEnabled: req.directAutoEnabled } : {}),
+    ...(req.directAllowPublicWan !== undefined
+      ? { directAllowPublicWan: req.directAllowPublicWan }
+      : {}),
+    ...(req.directAdvertiseEndpointsToHub !== undefined
+      ? { directAdvertiseEndpointsToHub: req.directAdvertiseEndpointsToHub }
+      : {}),
+    ...(req.directLanBeaconEnabled !== undefined
+      ? { directLanBeaconEnabled: req.directLanBeaconEnabled }
+      : {}),
+    ...(req.directAdvertiseAddrs !== undefined
+      ? { directAdvertiseAddrs: { addrs: [...req.directAdvertiseAddrs] } }
+      : {}),
     ...(req.hubEndpoint !== undefined ? { hubEndpoint: req.hubEndpoint } : {}),
     ...(req.socketPath !== undefined ? { socketPath: req.socketPath } : {}),
     ...(req.updateChannel !== undefined ? { updateChannel: req.updateChannel } : {}),
@@ -2640,7 +2661,7 @@ export async function resolveModelMetadataViaConnect(
   if (queries.length === 0 && !req?.refreshCatalog) {
     return normalizeResolveModelMetadataResponse(undefined);
   }
-  const hostKey = endpoint.baseUrl ?? '__default__';
+  const hostKey = getEndpointHostCacheKey(endpoint) || '__default__';
   if (unimplementedHosts.has(hostKey)) {
     return createUnimplementedResolveModelMetadataResponse();
   }
@@ -3707,4 +3728,96 @@ export async function rotateAutomationWebhookSecretViaConnect(
     throw new Error('RotateAutomationWebhookSecret 返回空计划结果');
   }
   return normalizeRotateAutomationWebhookSecretResult(res);
+}
+
+// ==============================
+// NodeService 直连客户端凭据与离线配对链接 RPC（design/0082）
+// ==============================
+
+function parseSafeUnixMs(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return Math.trunc(raw);
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = Number(raw.trim());
+    if (Number.isFinite(parsed)) return Math.trunc(parsed);
+  }
+  return 0;
+}
+
+function normalizeDirectEndpointHintsFromNode(raw: unknown): DirectEndpointHintDto[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DirectEndpointHintDto[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as { kind?: unknown; addr?: unknown };
+    const kind = typeof rec.kind === 'string' ? rec.kind.trim().toLowerCase() : '';
+    const addr = typeof rec.addr === 'string' ? rec.addr.trim() : '';
+    if ((kind === 'lan' || kind === 'tailscale' || kind === 'custom') && addr) {
+      out.push({ kind: kind as DirectLinkKind, addr });
+    }
+  }
+  return out;
+}
+
+/** 列举目标节点已签发的脱敏客户端直连凭据摘要清单。 @internal */
+export async function listDirectCredentialsViaConnect(
+  endpoint: ConnectEndpointConfig,
+): Promise<DirectCredentialSummaryDto[]> {
+  const raw = await invokeConnectUnary<
+    Record<string, never>,
+    { credentials?: Array<Record<string, unknown>> }
+  >(endpoint, 'verdor.core.v1.NodeService', 'ListDirectCredentials', {});
+  const list = Array.isArray(raw?.credentials) ? raw.credentials : [];
+  return list
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => ({
+      credentialId: String(item.credentialId ?? item.credential_id ?? ''),
+      clientId: String(item.clientId ?? item.client_id ?? ''),
+      deviceName: String(item.deviceName ?? item.device_name ?? ''),
+      clientKind: String(item.clientKind ?? item.client_kind ?? ''),
+      tokenPrefix: String(item.tokenPrefix ?? item.token_prefix ?? ''),
+      createdUnixMs: parseSafeUnixMs(item.createdUnixMs ?? item.created_unix_ms),
+      lastUsedUnixMs: parseSafeUnixMs(item.lastUsedUnixMs ?? item.last_used_unix_ms),
+      expiresUnixMs: parseSafeUnixMs(item.expiresUnixMs ?? item.expires_unix_ms),
+    }));
+}
+
+/** 吊销目标节点上的指定客户端直连凭据。 @internal */
+export async function revokeDirectCredentialViaConnect(
+  endpoint: ConnectEndpointConfig,
+  credentialId: string,
+): Promise<boolean> {
+  const cleanId = credentialId.trim();
+  if (!cleanId) return false;
+  const raw = await invokeConnectUnary<
+    { credentialId: string },
+    { revoked?: unknown }
+  >(endpoint, 'verdor.core.v1.NodeService', 'RevokeDirectCredential', {
+    credentialId: cleanId,
+  });
+  return Boolean(raw?.revoked);
+}
+
+/** 在目标节点上签发一条一次性高熵离线直连配对链接。 @internal */
+export async function createDirectPairLinkViaConnect(
+  endpoint: ConnectEndpointConfig,
+  ttlSec?: number,
+): Promise<CreateDirectPairLinkResultDto> {
+  const payload: Record<string, unknown> = {};
+  if (typeof ttlSec === 'number' && Number.isFinite(ttlSec) && ttlSec > 0) {
+    payload.ttlSec = Math.trunc(ttlSec);
+  }
+  const raw = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.NodeService',
+    'CreateDirectPairLink',
+    payload,
+  );
+  return {
+    pairUri: String(raw?.pairUri ?? raw?.pair_uri ?? ''),
+    expiresUnixMs: parseSafeUnixMs(raw?.expiresUnixMs ?? raw?.expires_unix_ms),
+    certSha256: String(raw?.certSha256 ?? raw?.cert_sha256 ?? '').trim().toLowerCase(),
+    directEndpoints: normalizeDirectEndpointHintsFromNode(
+      raw?.directEndpoints ?? raw?.direct_endpoints,
+    ),
+  };
 }

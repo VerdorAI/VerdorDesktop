@@ -7,6 +7,7 @@
  * 纯 Web 适配器经 Connect-Web HTTP/1.1 实现完全对等的接口。
  */
 
+import type { WithNodeId } from '../../types/connection';
 import type {
   AbortArtifactBlobUploadInputDto,
   AbortArtifactBlobUploadResultDto,
@@ -131,7 +132,7 @@ export interface ArtifactAPI {
   clearCache(): Promise<ClearArtifactCacheResultDto>;
 
   /** 订阅 `WatchArtifactEvents` 实时推送事件帧（返回幂等注销函数）。 */
-  onArtifactEvent(cb: (frame: ArtifactEventFrameDto) => void): () => void;
+  onArtifactEvent(cb: (frame: WithNodeId<ArtifactEventFrameDto>) => void): () => void;
   /** 订阅网络守卫拦截产物外联请求的计数上报事件（返回幂等注销函数）。 */
   onArtifactNetworkBlocked(cb: (report: ArtifactBlockedRequestReport) => void): () => void;
 }

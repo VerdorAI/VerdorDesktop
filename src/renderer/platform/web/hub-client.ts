@@ -30,7 +30,12 @@ import {
   type KnownDaemonRecord,
   type TofuStore,
 } from '@shared/relay';
-import type { ConnectionConfig, ConnectionState } from '@shared/types/index';
+import type {
+  ConnectionConfig,
+  ConnectionState,
+  DirectEndpointHintDto,
+  DirectLinkKind,
+} from '@shared/types/index';
 import { createBrowserTofuStore, trustDaemonPubKeyInStore } from './hub-tofu-idb';
 
 // ==============================
@@ -108,12 +113,23 @@ export interface WebHubClientOptions {
   readonly sessionStorageImpl?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
   /** 通过 `WebConnectAdapter` 建立 `hub_zk_relay` 零知识工作台连接的回调。 */
   readonly connectViaRelay?: (config: ConnectionConfig) => Promise<ConnectionState>;
-  /** 当主动退出授权或页面卸载时清理活跃中继隧道与工作台连接的回调。 */
-  readonly onDisconnectTunnel?: () => Promise<void> | void;
+  /** 当主动退出授权或页面卸载时清理活跃中继隧道与工作台连接的回调（传入 `daemonIds` 时仅精准断开对应隧道）。 */
+  readonly onDisconnectTunnel?: (daemonIds?: readonly string[]) => Promise<void> | void;
   /** 可选覆盖网页 OAuth2 跳转行为（默认使用 `window.location.assign`，便于单元测试拦截断言）。 */
   readonly openAuthorizeUrl?: (authorizeUrl: string) => void;
   /** 可选覆盖网页 OAuth2 回调地址（默认 `${window.location.origin}/oauth/callback`）。 */
   readonly oauthRedirectUri?: string;
+  /** 可选通知回调：每次成功拉取 Hub 节点目录后同步多设备注册表缓存。 */
+  readonly onNodesListed?: (nodes: readonly HubNodeInfo[], scopedHubUrl?: string) => void;
+  /** 可选通知回调：每次解绑单个或全部 Hub 后通知上层清理对应目录缓存。 */
+  readonly onUnpaired?: (scopedHubUrl?: string) => void;
+}
+
+/** 单条已建立的纯 Web 零知识中继隧道追踪条目（按 `daemonId` 索引，支持多 Hub 并行建连）。 */
+export interface WebHubActiveTunnelEntry {
+  readonly daemonId: string;
+  readonly hubUrl: string;
+  readonly connectedAtUnixMs: number;
 }
 
 interface WebHubSessionSlot {
@@ -143,13 +159,15 @@ export class WebHubClient implements HubApi {
   private readonly now: () => number;
   private readonly sessionStorageImpl: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
   private readonly connectViaRelay?: (config: ConnectionConfig) => Promise<ConnectionState>;
-  private readonly onDisconnectTunnel?: () => Promise<void> | void;
+  private readonly onDisconnectTunnel?: (daemonIds?: readonly string[]) => Promise<void> | void;
   private readonly openAuthorizeUrl?: (authorizeUrl: string) => void;
   private readonly oauthRedirectUri?: string;
+  private readonly onNodesListed?: (nodes: readonly HubNodeInfo[], scopedHubUrl?: string) => void;
+  private readonly onUnpaired?: (scopedHubUrl?: string) => void;
 
   private loadedFromSessionStorage = false;
   private readonly slots = new Map<string, WebHubSessionSlot>();
-  private activeTunnelHubUrl = '';
+  private readonly activeTunnelsByDaemon = new Map<string, WebHubActiveTunnelEntry>();
   private callbackHandled = false;
   private sessionGeneration = 0;
   private disposed = false;
@@ -181,6 +199,8 @@ export class WebHubClient implements HubApi {
     this.onDisconnectTunnel = options.onDisconnectTunnel;
     this.openAuthorizeUrl = options.openAuthorizeUrl;
     this.oauthRedirectUri = options.oauthRedirectUri;
+    this.onNodesListed = options.onNodesListed;
+    this.onUnpaired = options.onUnpaired;
 
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('pagehide', this.handlePageUnload);
@@ -198,18 +218,64 @@ export class WebHubClient implements HubApi {
     return this.sessionGeneration;
   }
 
-  /** 同步当前活跃中继隧道归属的 Hub 地址（供直调 `adapter.connect` / `disconnect` 时对齐多 Hub 精准解绑）。 */
-  public setActiveTunnelHubUrl(hubUrl: string | null): void {
-    const trimmed = hubUrl?.trim() ?? '';
-    if (!trimmed) {
-      this.activeTunnelHubUrl = '';
+  /** 登记指定 `daemonId` 当前活跃中继隧道所归属的 Hub 地址（多设备并行互不覆盖）。 */
+  public registerActiveTunnel(daemonId: string, hubUrl: string): void {
+    const cleanDaemonId = daemonId.trim();
+    const trimmedHub = hubUrl.trim();
+    if (!cleanDaemonId || !trimmedHub) {
       return;
     }
+    let normalized = trimmedHub;
     try {
-      this.activeTunnelHubUrl = normalizeHubUrl(trimmed);
+      normalized = normalizeHubUrl(trimmedHub);
     } catch {
-      this.activeTunnelHubUrl = trimmed;
+      normalized = trimmedHub;
     }
+    this.activeTunnelsByDaemon.set(cleanDaemonId, {
+      daemonId: cleanDaemonId,
+      hubUrl: normalized,
+      connectedAtUnixMs: this.now(),
+    });
+  }
+
+  /** 移除指定 `daemonId` 的活跃中继隧道登记（不影响其他并行隧道）。 */
+  public unregisterActiveTunnel(daemonId: string): void {
+    const cleanDaemonId = daemonId.trim();
+    if (!cleanDaemonId) return;
+    this.activeTunnelsByDaemon.delete(cleanDaemonId);
+  }
+
+  /** 查询全部活跃中继隧道登记快照。 */
+  public getActiveTunnels(): readonly WebHubActiveTunnelEntry[] {
+    return Array.from(this.activeTunnelsByDaemon.values());
+  }
+
+  /** 查询指定 `daemonId` 当前中继隧道归属的 Hub 地址；未建连返回 `null`。 */
+  public getActiveTunnelHubUrl(daemonId: string): string | null {
+    const cleanDaemonId = daemonId.trim();
+    if (!cleanDaemonId) return null;
+    return this.activeTunnelsByDaemon.get(cleanDaemonId)?.hubUrl ?? null;
+  }
+
+  /**
+   * 同步活跃中继隧道归属的 Hub 地址（向后兼容接口；传入 `daemonId` 时精准维护单条隧道）。
+   */
+  public setActiveTunnelHubUrl(hubUrl: string | null, daemonId?: string): void {
+    const cleanDaemonId = daemonId?.trim() ?? '';
+    const trimmed = hubUrl?.trim() ?? '';
+    if (cleanDaemonId) {
+      if (!trimmed) {
+        this.unregisterActiveTunnel(cleanDaemonId);
+      } else {
+        this.registerActiveTunnel(cleanDaemonId, trimmed);
+      }
+      return;
+    }
+    if (!trimmed) {
+      this.activeTunnelsByDaemon.clear();
+      return;
+    }
+    this.registerActiveTunnel('__default__', trimmed);
   }
 
   /** 释放页面卸载监听器并清空内存中的敏感访问令牌（幂等）。 */
@@ -382,11 +448,19 @@ export class WebHubClient implements HubApi {
       }
       this.saveRefreshSessionToStorage();
 
-      const shouldDisconnect =
-        this.activeTunnelHubUrl === normalized ||
-        (!this.activeTunnelHubUrl && this.slots.size === 0);
-      if (shouldDisconnect) {
-        this.activeTunnelHubUrl = '';
+      const affectedDaemonIds: string[] = [];
+      for (const [dId, entry] of this.activeTunnelsByDaemon.entries()) {
+        if (entry.hubUrl === normalized) {
+          affectedDaemonIds.push(dId);
+          this.activeTunnelsByDaemon.delete(dId);
+        }
+      }
+
+      if (affectedDaemonIds.length > 0) {
+        if (this.onDisconnectTunnel) {
+          await Promise.resolve(this.onDisconnectTunnel(affectedDaemonIds)).catch(() => undefined);
+        }
+      } else if (this.activeTunnelsByDaemon.size === 0 && this.slots.size === 0) {
         if (this.onDisconnectTunnel) {
           await Promise.resolve(this.onDisconnectTunnel()).catch(() => undefined);
         }
@@ -395,6 +469,7 @@ export class WebHubClient implements HubApi {
       if (tokenToRevoke) {
         await this.tryRevokeOAuthToken(normalized, tokenToRevoke);
       }
+      this.onUnpaired?.(normalized);
       return;
     }
 
@@ -409,7 +484,7 @@ export class WebHubClient implements HubApi {
 
     this.advanceSessionGeneration();
     this.slots.clear();
-    this.activeTunnelHubUrl = '';
+    this.activeTunnelsByDaemon.clear();
     this.clearSessionStorageOnly();
     this.clearPendingOAuthState();
 
@@ -420,6 +495,7 @@ export class WebHubClient implements HubApi {
     await Promise.allSettled(
       toRevoke.map((item) => this.tryRevokeOAuthToken(item.hubUrl, item.token)),
     );
+    this.onUnpaired?.();
   }
 
   // ==============================
@@ -436,7 +512,9 @@ export class WebHubClient implements HubApi {
       if (!slot) {
         throw new WebHubRpcError('unauthenticated', '尚未登录该 VerdorHub，请先完成 OAuth2 授权登录');
       }
-      return this.listNodesForSlot(slot);
+      const list = await this.listNodesForSlot(slot);
+      this.onNodesListed?.(list, normalized);
+      return list;
     }
 
     const pairedSlots = Array.from(this.slots.values()).filter((s) => this.isSlotPaired(s));
@@ -449,7 +527,9 @@ export class WebHubClient implements HubApi {
     }
 
     if (pairedSlots.length === 1) {
-      return this.listNodesForSlot(pairedSlots[0]);
+      const list = await this.listNodesForSlot(pairedSlots[0]);
+      this.onNodesListed?.(list);
+      return list;
     }
 
     const results = await Promise.allSettled(pairedSlots.map((slot) => this.listNodesForSlot(slot)));
@@ -465,6 +545,7 @@ export class WebHubClient implements HubApi {
     if (merged.length === 0 && firstError) {
       throw firstError;
     }
+    this.onNodesListed?.(merged);
     return merged;
   }
 
@@ -651,7 +732,7 @@ export class WebHubClient implements HubApi {
       });
 
       if (globalGen !== this.sessionGeneration || slotGen !== slot.generation) {
-        await Promise.resolve(this.onDisconnectTunnel?.()).catch(() => undefined);
+        await Promise.resolve(this.onDisconnectTunnel?.([trimmedDaemonId])).catch(() => undefined);
         return {
           ok: false,
           error: '连接已中止：配对状态在建连期间已变更',
@@ -665,7 +746,7 @@ export class WebHubClient implements HubApi {
         };
       }
 
-      this.activeTunnelHubUrl = ticket.hubUrl;
+      this.registerActiveTunnel(trimmedDaemonId, ticket.hubUrl);
       return {
         ok: true,
         daemonId: trimmedDaemonId,
@@ -1062,12 +1143,13 @@ export class WebHubClient implements HubApi {
     const nodes = Array.isArray(raw.nodes) ? raw.nodes : [];
     return Promise.all(
       nodes.map(async (item): Promise<HubNodeInfo> => {
-        const daemonId = typeof item.daemonId === 'string' ? item.daemonId : '';
-        const rawPubKeyB64 =
-          typeof item.daemonStaticPubkey === 'string' ? item.daemonStaticPubkey.trim() : '';
+        const rawDaemonId = item.daemonId ?? item.daemon_id;
+        const daemonId = typeof rawDaemonId === 'string' ? rawDaemonId : '';
+        const rawPubKeyVal = item.daemonStaticPubkey ?? item.daemon_static_pubkey;
+        const rawPubKeyB64 = typeof rawPubKeyVal === 'string' ? rawPubKeyVal.trim() : '';
         let canonicalPubKeyB64 = rawPubKeyB64;
-        let fingerprint =
-          typeof item.pubkeyFingerprint === 'string' ? item.pubkeyFingerprint.trim() : '';
+        const rawFpVal = item.pubkeyFingerprint ?? item.pubkey_fingerprint;
+        let fingerprint = typeof rawFpVal === 'string' ? rawFpVal.trim() : '';
 
         if (rawPubKeyB64) {
           try {
@@ -1100,18 +1182,38 @@ export class WebHubClient implements HubApi {
           }
         }
 
+        const directEndpoints = decodeDirectEndpointHints(
+          item.directEndpoints ?? item.direct_endpoints,
+        );
+        const rawDirectCert = item.directCertSha256 ?? item.direct_cert_sha256;
+        const directCertSha256 =
+          typeof rawDirectCert === 'string' ? rawDirectCert.trim().toLowerCase() : '';
+        const directMetaTsMs = parseInt64(item.directMetaTsMs ?? item.direct_meta_ts_ms);
+        const directMetaSigB64 = decodeBytesFieldToB64(
+          item.directMetaSig ??
+            item.direct_meta_sig ??
+            item.directMetaSigB64 ??
+            item.direct_meta_sig_b64,
+        );
+        const rawOsArch = item.osArch ?? item.os_arch;
+        const rawRelayTokenId = item.relayTokenId ?? item.relay_token_id;
+
         return {
           hubUrl: currentHub,
           daemonId,
           hostname: typeof item.hostname === 'string' ? item.hostname : '',
-          osArch: typeof item.osArch === 'string' ? item.osArch : '',
+          osArch: typeof rawOsArch === 'string' ? rawOsArch : '',
           daemonStaticPubKeyB64: canonicalPubKeyB64,
           pubKeyFingerprint: fingerprint,
           online: Boolean(item.online),
-          lastSeenUnixMs: parseInt64(item.lastSeenUnixMs),
-          relayTokenId: typeof item.relayTokenId === 'string' ? item.relayTokenId : '',
+          lastSeenUnixMs: parseInt64(item.lastSeenUnixMs ?? item.last_seen_unix_ms),
+          relayTokenId: typeof rawRelayTokenId === 'string' ? rawRelayTokenId : '',
           trustedFingerprint,
           trustStatus,
+          ...(directEndpoints.length > 0 ? { directEndpoints } : {}),
+          ...(directCertSha256 ? { directCertSha256 } : {}),
+          ...(directMetaTsMs > 0 ? { directMetaTsMs } : {}),
+          ...(directMetaSigB64 ? { directMetaSigB64 } : {}),
         };
       }),
     );
@@ -1560,13 +1662,63 @@ interface RawOAuthTokenResponse {
 
 interface RawNodeInfo {
   daemonId?: unknown;
+  daemon_id?: unknown;
   hostname?: unknown;
   osArch?: unknown;
+  os_arch?: unknown;
   daemonStaticPubkey?: unknown;
+  daemon_static_pubkey?: unknown;
   pubkeyFingerprint?: unknown;
+  pubkey_fingerprint?: unknown;
   online?: unknown;
   lastSeenUnixMs?: unknown;
+  last_seen_unix_ms?: unknown;
   relayTokenId?: unknown;
+  relay_token_id?: unknown;
+  directEndpoints?: unknown;
+  direct_endpoints?: unknown;
+  directCertSha256?: unknown;
+  direct_cert_sha256?: unknown;
+  directMetaTsMs?: unknown;
+  direct_meta_ts_ms?: unknown;
+  directMetaSig?: unknown;
+  direct_meta_sig?: unknown;
+  directMetaSigB64?: unknown;
+  direct_meta_sig_b64?: unknown;
+}
+
+const MAX_DIRECT_ENDPOINT_HINTS = 8;
+
+function decodeDirectEndpointHints(raw: unknown): DirectEndpointHintDto[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: DirectEndpointHintDto[] = [];
+  for (const entry of raw) {
+    if (out.length >= MAX_DIRECT_ENDPOINT_HINTS) break;
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as { kind?: unknown; addr?: unknown };
+    const rawKind = typeof item.kind === 'string' ? item.kind.trim().toLowerCase() : '';
+    const addr = typeof item.addr === 'string' ? item.addr.trim() : '';
+    if (
+      (rawKind === 'lan' || rawKind === 'tailscale' || rawKind === 'custom') &&
+      addr.length > 0 &&
+      addr.length <= 128
+    ) {
+      out.push({ kind: rawKind as DirectLinkKind, addr });
+    }
+  }
+  return out;
+}
+
+function decodeBytesFieldToB64(raw: unknown): string {
+  if (typeof raw === 'string') {
+    return raw.trim();
+  }
+  if (raw instanceof Uint8Array && raw.byteLength > 0) {
+    return bytesToBase64(raw);
+  }
+  return '';
 }
 
 interface RawOpenRelaySessionResponse {

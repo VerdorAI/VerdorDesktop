@@ -35,6 +35,16 @@ export function registerDeepLinkIpc(controller: DeepLinkController): string[] {
     return controller.confirmHubPair(requestId, clientName);
   });
 
+  ipcMain.handle(IPC_INVOKE.deepLinkConfirmDirectPair, (_evt, req: unknown) => {
+    const obj = requireRecord(req, 'confirmDirectPair');
+    const requestId = requireString(obj.requestId, 'requestId');
+    const alias =
+      typeof obj.alias === 'string' && obj.alias.trim()
+        ? obj.alias.trim()
+        : undefined;
+    return controller.confirmDirectPair(requestId, alias);
+  });
+
   ipcMain.handle(IPC_INVOKE.deepLinkDismiss, (_evt, req: unknown) => {
     const obj = requireRecord(req, 'dismiss');
     const requestId = requireString(obj.requestId, 'requestId');
@@ -44,6 +54,7 @@ export function registerDeepLinkIpc(controller: DeepLinkController): string[] {
   return [
     IPC_INVOKE.deepLinkTakePending,
     IPC_INVOKE.deepLinkConfirmHubPair,
+    IPC_INVOKE.deepLinkConfirmDirectPair,
     IPC_INVOKE.deepLinkDismiss,
   ];
 }

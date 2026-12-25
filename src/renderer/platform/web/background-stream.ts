@@ -30,7 +30,9 @@ export async function consumeBackgroundStream(
   signal: AbortSignal,
   emit: (frame: SerializedBackgroundFrame) => void,
   onError?: (error: string) => void,
+  nodeId?: string,
 ): Promise<void> {
+  const effectiveNodeId = nodeId?.trim() || endpoint.nodeId?.trim() || undefined;
   const batch = new PtyOutputBatch(emit);
   const cancel = () => batch.clear();
   signal.addEventListener('abort', cancel, { once: true });
@@ -55,7 +57,9 @@ export async function consumeBackgroundStream(
     for await (const payload of readBackgroundPayloads(response.body, response.headers.get('Content-Type'), signal)) {
       if (signal.aborted) break;
       const frame = decodeBackgroundFrame(payload);
-      if (frame?.taskId === taskId) batch.push(frame);
+      if (frame?.taskId === taskId) {
+        batch.push(effectiveNodeId ? { ...frame, nodeId: effectiveNodeId } : frame);
+      }
     }
   } catch (err) {
     // 断流保留已收到的输出，先冲刷待合并字节再上报流级错误，由上层决定终态收敛或断点重连。

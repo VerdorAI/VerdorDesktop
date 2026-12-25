@@ -43,6 +43,8 @@ export interface ExportDiagnosticLogsOptions {
   readonly rendererLogs?: readonly RendererLogEntry[];
   /** 可选：附加到 `diagnostics.json` 的渲染层非敏感偏好摘要（如主题、动效档位）。 */
   readonly uiPreferences?: Readonly<Record<string, unknown>>;
+  /** 可选：多设备并行连接时显式指定需要打包采集的目标设备 ID 列表（缺省采集当前已连设备）。 */
+  readonly targetNodeIds?: readonly string[];
 }
 
 /** 导出压缩包内单份文件的摘要指标。 */

@@ -14,6 +14,7 @@ import type {
   DesktopBrowserBridge,
   DesktopComputerBridge,
   DesktopDeepLinkBridge,
+  DesktopDevicesBridge,
   DesktopDiagnosticsBridge,
   DesktopNotificationsBridge,
   DesktopProjectBridge,
@@ -23,12 +24,15 @@ import type {
   QuitGuardState,
   VerdorClient,
   VerdorDesktopApi,
+  VerdorNodeScopedClient,
   WindowFullscreenEvent,
   WindowMaximizedEvent,
   WindowVisibilityEvent,
 } from '@shared/contracts/desktop-api';
 import {
   DEFAULT_PROVIDER_PRESETS,
+  DEFAULT_ROUTING_POLICY,
+  computePluginOriginHash,
   createUnimplementedResolveModelMetadataResponse,
   deserializeStructuredIpcError,
   normalizeAutomationRunDetail,
@@ -58,6 +62,8 @@ import {
   type BatchDeleteTagDefinitionsResult,
   type BatchUpdateSessionTagsInput,
   type BatchUpdateSessionTagsResult,
+  type BuildPluginAssetUrlInput,
+  type BuildPluginAssetUrlResult,
   type CallbackFrame__Output,
   type CancelContinuationInput,
   type CancelContinuationResponse__Output,
@@ -98,14 +104,21 @@ import {
   type InvokePluginSlashCommandResult,
   type ListPendingPluginApprovalsInput,
   type ListPendingPluginApprovalsResult,
+  type ListPluginBoardStatusInput,
   type ListPluginSlashCommandsInput,
   type ListPluginSlashCommandsResult,
+  type QueryPluginDataInput,
+  type QueryPluginDataResult,
   type ResolvePluginApprovalInput,
   type ResolvePluginApprovalResult,
   type ResolvePluginMentionInput,
   type ResolvePluginMentionResult,
   type SuggestPluginCommitMessageInput,
   type SuggestPluginCommitMessageResult,
+  type TrackPluginBoardStatusInput,
+  type TrackPluginBoardStatusResult,
+  type UntrackPluginBoardStatusInput,
+  type UntrackPluginBoardStatusResult,
   type SuggestCommitMessageInput,
   type SuggestCommitMessageResponse__Output,
   type RefreshSessionRecapResponse__Output,
@@ -289,6 +302,7 @@ import {
   ProviderUsageDetailDto,
   RefreshProviderQuotaInput,
   RefreshProviderQuotaResult,
+  type WithNodeId,
 } from '@shared/types/index';
 
 // ==============================
@@ -307,6 +321,7 @@ import {
  */
 export class ElectronIpcAdapter implements VerdorClient {
   private readonly bridge: VerdorDesktopApi;
+  private readonly scopedAdapters = new Map<string, ElectronIpcAdapter>();
   private cachedRawBrowser: DesktopBrowserBridge | undefined;
   private cachedBrowserBridge: DesktopBrowserBridge | undefined;
   private readonly fallbackBootstrapListeners = new Set<
@@ -410,6 +425,27 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** VerdorHub 客户端配对、设备目录与零知识中继节点连接桥接（透传 `window.verdor.hub`）。 */
   get hub(): HubApi {
     return this.bridge.hub ?? FALLBACK_UNAVAILABLE_HUB_API;
+  }
+
+  /** 多设备并行连接池与智能选路桥接（透传 `window.verdor.devices`）。 */
+  get devices(): DesktopDevicesBridge {
+    return this.bridge.devices ?? FALLBACK_UNAVAILABLE_DEVICES_API;
+  }
+
+  /** 返回绑定目标设备 `nodeId` 的零拷贝定向路由客户端视图（缓存并包装 `window.verdor.forNode(nodeId)`）。 */
+  forNode(nodeId: string): VerdorNodeScopedClient {
+    const trimmed = typeof nodeId === 'string' ? nodeId.trim() : '';
+    if (!trimmed || typeof this.bridge.forNode !== 'function') {
+      return this;
+    }
+    const cached = this.scopedAdapters.get(trimmed);
+    if (cached) {
+      return cached;
+    }
+    const scopedBridge = this.bridge.forNode(trimmed);
+    const adapter = new ElectronIpcAdapter(scopedBridge);
+    this.scopedAdapters.set(trimmed, adapter);
+    return adapter;
   }
 
   /** Electron 操作系统级 `verdor://` 魔术地址冷热唤醒与零明文确认桥接（透传 `window.verdor.deepLink`）。 */
@@ -1727,6 +1763,40 @@ export class ElectronIpcAdapter implements VerdorClient {
   }
 
   /**
+   * 为插件静态界面注册按 `(daemonId, pluginId)` 隔离的 `verdor-plugin://<originHash>/` 访问路径；
+   * 若运行在旧版 Preload 下缺省该方法，则在本地兜底计算规范 `originHash` URL。
+   */
+  buildPluginAssetUrl(req: BuildPluginAssetUrlInput): Promise<BuildPluginAssetUrlResult> {
+    if (typeof this.bridge.buildPluginAssetUrl === 'function') {
+      return this.bridge.buildPluginAssetUrl(req);
+    }
+    const daemonId = (req.daemonId ?? '').trim() || (req.nodeId ?? '').trim() || 'local';
+    const pluginId = (req.pluginId ?? '').trim().toLowerCase();
+    const originHash = computePluginOriginHash(daemonId, pluginId);
+    const cleanEntry =
+      (req.entry ?? '')
+        .trim()
+        .replace(/^(?:\.\/)+/, '')
+        .replace(/^\/+/, '') || 'index.html';
+    const encodedEntry = cleanEntry
+      .split('/')
+      .filter(Boolean)
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    const query = new URLSearchParams();
+    query.set('pluginId', pluginId);
+    if (req.workspaceRoot?.trim()) {
+      query.set('workspaceRoot', req.workspaceRoot.trim());
+    }
+    const expectedOrigin = `verdor-plugin://${originHash}`;
+    return Promise.resolve({
+      url: `${expectedOrigin}/${encodedEntry || 'index.html'}?${query.toString()}`,
+      expectedOrigin,
+      originHash,
+    });
+  }
+
+  /**
    * 拉取插件声明式 SDUI 视图文档或增量补丁；桥接方法缺失时拒绝 Promise。
    */
   getPluginView(req: GetPluginViewInput): Promise<GetPluginViewResult> {
@@ -1734,6 +1804,31 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('PluginService.GetPluginView is unavailable'));
     }
     return this.bridge.getPluginView(req);
+  }
+
+  /**
+   * 按需拉取插件大载荷切片数据并支持 `knownEtag` 304 零重传协商；旧版 Preload 缺少该方法时优雅降级。
+   */
+  queryPluginData(req: QueryPluginDataInput): Promise<QueryPluginDataResult> {
+    const targetNode = req.nodeId?.trim();
+    if (targetNode && typeof this.bridge.forNode === 'function') {
+      const { nodeId: _ignored, ...rest } = req;
+      const scoped = this.forNode(targetNode);
+      if (typeof scoped.queryPluginData === 'function') {
+        return scoped.queryPluginData(rest);
+      }
+    }
+    if (typeof this.bridge.queryPluginData !== 'function') {
+      return Promise.resolve({
+        notModified: false,
+        etag: '',
+        payloadJson: '',
+        staleAfterMs: 0,
+        errorReason: 'UNSUPPORTED',
+        unimplemented: true,
+      });
+    }
+    return this.bridge.queryPluginData(req);
   }
 
   /**
@@ -1747,13 +1842,78 @@ export class ElectronIpcAdapter implements VerdorClient {
   }
 
   /**
-   * 聚合看板插件状态条目；旧版 Preload 缺少该方法时降级返回空数组。
+   * 聚合看板插件状态条目（兼容历史字符串与含 `sessionId` 的对象入参）；旧版 Preload 缺少该方法时降级返回空数组。
    */
-  listPluginBoardStatus(workspaceRoot?: string): Promise<PluginBoardStatusItemDto[]> {
+  listPluginBoardStatus(
+    reqOrWorkspaceRoot?: ListPluginBoardStatusInput,
+  ): Promise<PluginBoardStatusItemDto[]> {
+    if (
+      reqOrWorkspaceRoot &&
+      typeof reqOrWorkspaceRoot === 'object' &&
+      reqOrWorkspaceRoot.nodeId?.trim() &&
+      typeof this.bridge.forNode === 'function'
+    ) {
+      const { nodeId, ...rest } = reqOrWorkspaceRoot;
+      const scoped = this.forNode(nodeId.trim());
+      if (typeof scoped.listPluginBoardStatus === 'function') {
+        return scoped.listPluginBoardStatus(rest);
+      }
+    }
     if (typeof this.bridge.listPluginBoardStatus !== 'function') {
       return Promise.resolve([]);
     }
-    return this.bridge.listPluginBoardStatus(workspaceRoot);
+    return this.bridge.listPluginBoardStatus(reqOrWorkspaceRoot);
+  }
+
+  /**
+   * 将插件实体登记或置顶至会话实况看板「状态」分组；旧版 Preload 缺少该方法时降级返回 `UNSUPPORTED`。
+   */
+  trackPluginBoardStatus(
+    req: TrackPluginBoardStatusInput,
+  ): Promise<TrackPluginBoardStatusResult> {
+    const targetNode = req.nodeId?.trim();
+    if (targetNode && typeof this.bridge.forNode === 'function') {
+      const { nodeId: _ignored, ...rest } = req;
+      const scoped = this.forNode(targetNode);
+      if (typeof scoped.trackPluginBoardStatus === 'function') {
+        return scoped.trackPluginBoardStatus(rest);
+      }
+    }
+    if (typeof this.bridge.trackPluginBoardStatus !== 'function') {
+      return Promise.resolve({
+        ok: false,
+        item: null,
+        items: [],
+        errorReason: 'UNSUPPORTED',
+        unimplemented: true,
+      });
+    }
+    return this.bridge.trackPluginBoardStatus(req);
+  }
+
+  /**
+   * 从会话实况看板「状态」分组取消登记指定条目；旧版 Preload 缺少该方法时降级返回 `UNSUPPORTED`。
+   */
+  untrackPluginBoardStatus(
+    req: UntrackPluginBoardStatusInput,
+  ): Promise<UntrackPluginBoardStatusResult> {
+    const targetNode = req.nodeId?.trim();
+    if (targetNode && typeof this.bridge.forNode === 'function') {
+      const { nodeId: _ignored, ...rest } = req;
+      const scoped = this.forNode(targetNode);
+      if (typeof scoped.untrackPluginBoardStatus === 'function') {
+        return scoped.untrackPluginBoardStatus(rest);
+      }
+    }
+    if (typeof this.bridge.untrackPluginBoardStatus !== 'function') {
+      return Promise.resolve({
+        ok: false,
+        items: [],
+        errorReason: 'UNSUPPORTED',
+        unimplemented: true,
+      });
+    }
+    return this.bridge.untrackPluginBoardStatus(req);
   }
 
   scanLocalExternalPlugins(
@@ -2066,12 +2226,12 @@ export class ElectronIpcAdapter implements VerdorClient {
   }
 
   /** 订阅守护进程通知帧广播，返回幂等注销函数。 */
-  onNotice(cb: (frame: NoticeFrame__Output) => void): () => void {
+  onNotice(cb: (frame: WithNodeId<NoticeFrame__Output>) => void): () => void {
     return this.bridge.onNotice(cb);
   }
 
   /** 订阅守护进程纯内存瞬时回调流广播，返回幂等注销函数；旧版 Preload 缺省时静默降级。 */
-  onCallbackFrame(cb: (frame: CallbackFrame__Output) => void): () => void {
+  onCallbackFrame(cb: (frame: WithNodeId<CallbackFrame__Output>) => void): () => void {
     if (typeof this.bridge.onCallbackFrame === 'function') {
       return this.bridge.onCallbackFrame(cb);
     }
@@ -2079,7 +2239,7 @@ export class ElectronIpcAdapter implements VerdorClient {
   }
 
   /** 订阅会话流式事件帧推送，返回幂等注销函数。 */
-  onSessionFrame(cb: (frame: SessionServerFrame__Output) => void): () => void {
+  onSessionFrame(cb: (frame: WithNodeId<SessionServerFrame__Output>) => void): () => void {
     return this.bridge.onSessionFrame(cb);
   }
 
@@ -2128,17 +2288,19 @@ export class ElectronIpcAdapter implements VerdorClient {
   }
 
   /** 订阅会话断流补齐后的快照刷新事件，返回幂等注销函数。 */
-  onSessionSnapshotRefresh(cb: (payload: SessionSnapshotRefreshEvent) => void): () => void {
+  onSessionSnapshotRefresh(
+    cb: (payload: WithNodeId<SessionSnapshotRefreshEvent>) => void,
+  ): () => void {
     return this.bridge.onSessionSnapshotRefresh(cb);
   }
 
   /** 订阅后台任务与 PTY 输出帧推送，返回幂等注销函数。 */
-  onBackgroundFrame(cb: (frame: SerializedBackgroundFrame) => void): () => void {
+  onBackgroundFrame(cb: (frame: WithNodeId<SerializedBackgroundFrame>) => void): () => void {
     return this.bridge.onBackgroundFrame(cb);
   }
 
   /** 订阅主进程流订阅中心或快照补偿阶段的流式异常通知，返回幂等注销函数。 */
-  onStreamError(cb: (info: StreamErrorEvent) => void): () => void {
+  onStreamError(cb: (info: WithNodeId<StreamErrorEvent>) => void): () => void {
     if (typeof this.bridge.onStreamError === 'function') {
       return this.bridge.onStreamError(cb);
     }
@@ -2350,4 +2512,32 @@ const FALLBACK_UNAVAILABLE_HUB_API: HubApi = {
   getKnownDaemonTrust: () => Promise.resolve(null),
   trustDaemonPubKey: () => rejectHubUnavailable('trustDaemonPubKey'),
   forgetDaemonTrust: () => Promise.resolve(false),
+};
+
+const rejectDevicesUnavailable = (method: string): Promise<never> =>
+  Promise.reject(
+    new Error(`UNIMPLEMENTED: DevicesApi.${method}（当前桌面预加载桥接未提供多设备管理能力）`),
+  );
+
+const FALLBACK_UNAVAILABLE_DEVICES_API: DesktopDevicesBridge = {
+  listDevices: () => Promise.resolve([]),
+  getDevicesState: () =>
+    Promise.resolve({
+      devices: [],
+      routingPolicy: DEFAULT_ROUTING_POLICY,
+      localDeviceId: null,
+      activeDeviceIds: [],
+      maxSoftConcurrent: 6,
+      maxHardConcurrent: 12,
+    }),
+  connectDevice: () => rejectDevicesUnavailable('connectDevice'),
+  disconnectDevice: () => Promise.resolve(),
+  updateDeviceMeta: () => rejectDevicesUnavailable('updateDeviceMeta'),
+  setRoutingPolicy: () => Promise.resolve(DEFAULT_ROUTING_POLICY),
+  probeDeviceRoutes: () => rejectDevicesUnavailable('probeDeviceRoutes'),
+  listDirectCredentials: () => Promise.resolve([]),
+  revokeDirectCredential: () => Promise.resolve(false),
+  generateDirectPairLink: () => rejectDevicesUnavailable('generateDirectPairLink'),
+  consumeDirectPairLink: () => rejectDevicesUnavailable('consumeDirectPairLink'),
+  onDevicesStateChanged: () => () => {},
 };

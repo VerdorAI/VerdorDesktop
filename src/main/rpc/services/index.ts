@@ -30,7 +30,11 @@
 export { ArtifactRpcService } from './artifact.service';
 export { AutomationRpcService } from './automation.service';
 export { BackgroundRpcService } from './background.service';
-export { BrowserBridgeService } from './browser-bridge.service';
+export {
+  BrowserBridgeService,
+  type BrowserTabNodeFilter,
+  type NodeTaggedBrowserControlStateEvent,
+} from './browser-bridge.service';
 export {
   ComputerBridgeService,
   fromProtoControlState,

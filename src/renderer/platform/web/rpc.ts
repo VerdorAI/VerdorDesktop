@@ -80,6 +80,21 @@ export interface ConnectEndpointConfig {
   readonly clientId?: string | null;
   /** 可选自定义 `fetch` 实现，供单元测试或自定义凭据注入使用。 */
   readonly fetchImpl?: typeof globalThis.fetch;
+  /** 可选多设备槽位所属 `nodeId`（用于隔离虚拟中继主机缓存与事件帧标注，`design/0082`）。 */
+  readonly nodeId?: string;
+}
+
+/**
+ * 计算按 `(nodeId, baseUrl)` 隔离的端点缓存键，避免多个共享虚拟中继主机
+ * `http://verdor-relay.internal` 的远端设备互相污染降级能力缓存。
+ *
+ * @internal
+ */
+export function getEndpointHostCacheKey(endpoint: ConnectEndpointConfig): string {
+  const baseUrl = endpoint.baseUrl ?? '';
+  if (!baseUrl) return '';
+  const nodeId = endpoint.nodeId?.trim();
+  return nodeId ? `${nodeId}::${baseUrl}` : baseUrl;
 }
 
 /**

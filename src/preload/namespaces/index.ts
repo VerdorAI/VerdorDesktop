@@ -30,24 +30,32 @@
  * @packageDocumentation
  */
 
-export { artifactApi } from './artifact.api';
-export { automationApi } from './automation.api';
+export { artifactApi, createArtifactApi } from './artifact.api';
+export { automationApi, createAutomationApi } from './automation.api';
 export { browserApi } from './browser.api';
-export { backgroundApi, type BackgroundPreloadApi } from './background.api';
+export {
+  backgroundApi,
+  createBackgroundApi,
+  type BackgroundPreloadApi,
+} from './background.api';
 export { computerApi } from './computer.api';
-export { configApi, type ConfigPreloadApi } from './config.api';
+export { configApi, createConfigApi, type ConfigPreloadApi } from './config.api';
 export {
   connectionApi,
+  createConnectionApi,
+  defaultPreloadInvoke,
   subscribeIpcEvent,
   type ConnectionPreloadApi,
+  type PreloadInvokeFn,
 } from './connection.api';
 export { deepLinkApi, type DeepLinkPreloadApi } from './deep-link.api';
-export { diagnosticsApi } from './diagnostics.api';
+export { devicesApi, type DevicesPreloadApi } from './devices.api';
+export { createDiagnosticsApi, diagnosticsApi } from './diagnostics.api';
 export { hubApi, type HubPreloadApi } from './hub.api';
 export { notificationsApi } from './notifications.api';
-export { pluginApi, type PluginPreloadApi } from './plugin.api';
-export { projectApi } from './project.api';
-export { sessionApi, type SessionPreloadApi } from './session.api';
-export { updaterApi } from './updater.api';
-export { usageApi } from './usage.api';
-export { workspaceApi, type WorkspacePreloadApi } from './workspace.api';
+export { createPluginApi, pluginApi, type PluginPreloadApi } from './plugin.api';
+export { createProjectApi, projectApi } from './project.api';
+export { createSessionApi, sessionApi, type SessionPreloadApi } from './session.api';
+export { createUpdaterApi, updaterApi } from './updater.api';
+export { createUsageApi, usageApi } from './usage.api';
+export { createWorkspaceApi, workspaceApi, type WorkspacePreloadApi } from './workspace.api';

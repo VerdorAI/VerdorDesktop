@@ -17,7 +17,7 @@
  */
 
 import type { KnownDaemonRecord } from '../../relay/types';
-import type { ConnectionState } from '../../types/connection';
+import type { ConnectionState, DirectEndpointHintDto } from '../../types/connection';
 
 // ==============================
 // 导出 Hub 客户端配对枚举与状态模型
@@ -131,6 +131,14 @@ export interface HubNodeInfo {
   readonly trustedFingerprint: string | null;
   /** 本次下发公钥与本地 TOFU 信任库记录的比对状态。 */
   readonly trustStatus: HubDaemonTrustStatus;
+  /** 可选直连候选端点提示列表（Hub 零知识透传，仅用于客户端验签后加速选路）。 */
+  readonly directEndpoints?: readonly DirectEndpointHintDto[];
+  /** 可选直连叶证书 SHA-256 提示（仅用于变化侦测，权威钉扎须经 E2EE 通道核验）。 */
+  readonly directCertSha256?: string;
+  /** 直连候选元数据签名时间戳（Unix 毫秒）。 */
+  readonly directMetaTsMs?: number;
+  /** 不透明 ECDSA P-256 元数据签名（Base64 编码）。 */
+  readonly directMetaSigB64?: string;
 }
 
 /**

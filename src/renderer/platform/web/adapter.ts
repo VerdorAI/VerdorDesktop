@@ -9,9 +9,11 @@
 
 import type { Transport } from '@connectrpc/connect';
 import { normalizeUpdateChannel } from '@shared/contracts/apis/updater';
+import type { HubNodeInfo } from '@shared/contracts/apis/hub';
 import type {
   AutomationAPI,
   DesktopArtifactBridge,
+  DesktopDevicesBridge,
   DesktopDiagnosticsBridge,
   DesktopNotificationsBridge,
   DesktopProjectBridge,
@@ -19,7 +21,22 @@ import type {
   DesktopUsageBridge,
   HubApi,
   VerdorClient,
+  VerdorNodeScopedClient,
 } from '@shared/contracts/desktop-api';
+import {
+  DEFAULT_ROUTING_POLICY,
+  sanitizeRoutingPolicy,
+  type DeviceActiveLinkKind,
+  type DeviceRecord,
+  type DeviceRouteCandidateProbeDto,
+  type DeviceRouteProbeResultDto,
+  type DeviceUserMetadata,
+  type DevicesStateSnapshot,
+  type DirectEndpointHintDto,
+  type DirectLinkKind,
+  type RoutingPolicy,
+  type WithNodeId,
+} from '@shared/types/connection';
 import type {
   AutomationRunDetailDto,
   AutomationScheduleDto,
@@ -154,6 +171,7 @@ import type {
   ListGitCommitsResponse__Output,
   ListPendingPluginApprovalsInput,
   ListPendingPluginApprovalsResult,
+  ListPluginBoardStatusInput,
   ListPluginSlashCommandsInput,
   ListPluginSlashCommandsResult,
   ListPluginsInput,
@@ -178,6 +196,8 @@ import type {
   PreviewLinkInput,
   PreviewLinkResult,
   ProviderPreset__Output,
+  QueryPluginDataInput,
+  QueryPluginDataResult,
   ReadContinuationPreviewInput,
   ReadContinuationPreviewResponse__Output,
   ReadPluginAssetInput,
@@ -190,6 +210,10 @@ import type {
   ResolvePluginMentionResult,
   SuggestPluginCommitMessageInput,
   SuggestPluginCommitMessageResult,
+  TrackPluginBoardStatusInput,
+  TrackPluginBoardStatusResult,
+  UntrackPluginBoardStatusInput,
+  UntrackPluginBoardStatusResult,
   SuggestCommitMessageInput,
   SuggestCommitMessageResponse__Output,
   RefreshSessionRecapResponse__Output,
@@ -263,6 +287,7 @@ import {
   computeArtifactOriginHash,
   type ArtifactBlockedRequestReport,
 } from '@shared/types/artifact';
+import { pickDefaultDeviceColor } from '@/components/ui/device-color-registry';
 import * as artifactRpc from './artifact-rpc';
 import { WebArtifactBlobCache } from './artifact-rpc';
 import { UnsupportedInWebRuntimeError } from '../capabilities';
@@ -270,12 +295,15 @@ import { establishWebConnection, redialWebHubRelaySession } from './connection';
 import { WebHubClient } from './hub-client';
 import type { BrowserHubRelaySession, BrowserWebSocketFactory } from './hub-relay-fetch';
 import { WebNotificationsBridge } from './notifications';
-import { WebDiagnosticsBridge } from './diagnostics';
+import { WebDiagnosticsBridge, type WebDiagnosticsNodeHandle } from './diagnostics';
 import * as pluginRpc from './plugin-rpc';
-import { isVirtualRelayUrl, type ConnectEndpointConfig } from './rpc';
+import { isVirtualRelayUrl, normalizeBaseUrl, type ConnectEndpointConfig } from './rpc';
 import * as serviceRpc from './service-rpc';
 import {
+  migrateDeviceMetadataInStorage,
+  patchDeviceMetadataInStorage,
   patchPreferencesInStorage,
+  readDevicesMetadataFromStorage,
   readPreferencesFromStorage,
   readProfilesFromStorage,
   removeProfileFromStorage,
@@ -283,6 +311,30 @@ import {
 } from './storage';
 import { WebStreamHub } from './streams';
 import { WebUpdaterBridge } from './updater';
+
+const MAX_WEB_SOFT_CONCURRENT = 6;
+const MAX_WEB_HARD_CONCURRENT = 12;
+
+interface WebNodeSlot {
+  nodeId: string;
+  profileId?: string;
+  hubUrl?: string;
+  config: ConnectionConfig;
+  connectionState: ConnectionState;
+  connectTransport: Transport | null;
+  connectBaseUrl: string | null;
+  bearerToken: string | null;
+  activeFetchImpl: typeof globalThis.fetch | null;
+  activeRelaySession: BrowserHubRelaySession | null;
+  relayReconnectPromise: Promise<void> | null;
+  cancelRelayReconnect: (() => void) | null;
+  smoothedRelayLatencyMs: number | null;
+  readonly dynamicRelayFetch: typeof globalThis.fetch;
+  generation: number;
+  hubRelayDialInFlight: boolean;
+  directEndpoints: DirectEndpointHintDto[];
+  directCertSha256?: string;
+}
 
 // ==============================
 // 导出配置接口、Web 适配器类与工厂函数
@@ -375,6 +427,14 @@ export class WebConnectAdapter implements VerdorClient {
   /** 纯 Web SPA 诊断日志脱敏导出与浏览器原生 `.zip` 下载桥接（`design/0077`）。 */
   readonly diagnostics: DesktopDiagnosticsBridge;
 
+  /** 纯 Web 多设备并行连接池与路由策略桥接（`design/0082`，自动跳过自签直连）。 */
+  readonly devices: DesktopDevicesBridge;
+
+  /** 返回绑定目标设备 `nodeId` 的零拷贝轻量定向视图（`design/0082`）。 */
+  forNode(nodeId: string): VerdorNodeScopedClient {
+    return this.root.getOrCreateScopedClient(nodeId);
+  }
+
   /** 纯静态 Web 运行时不接管操作系统 `verdor://` 自定义协议，诚实降级为 `undefined`。 */
   readonly deepLink: undefined = undefined;
 
@@ -388,6 +448,15 @@ export class WebConnectAdapter implements VerdorClient {
    */
   readonly browser: undefined = undefined;
 
+  private readonly root: WebConnectAdapter;
+  private scopedNodeId: string | null = null;
+  private readonly scopedClientCache = new Map<string, VerdorNodeScopedClient>();
+  private readonly nodeSlots = new Map<string, WebNodeSlot>();
+  private readonly knownHubNodes = new Map<string, HubNodeInfo>();
+  private readonly inMemoryConnectHttpsTokens = new Map<string, string>();
+  private readonly devicesStateListeners = new Set<(snapshot: DevicesStateSnapshot) => void>();
+  private focusedNodeId: string | null = null;
+  private deviceMetadata: Record<string, DeviceUserMetadata> = {};
   private readonly updaterBridge: WebUpdaterBridge;
   private readonly notificationsBridge: WebNotificationsBridge;
   private readonly artifactBlobCache = new WebArtifactBlobCache();
@@ -396,28 +465,18 @@ export class WebConnectAdapter implements VerdorClient {
   >();
   private readonly artifactBlockedByOrigin = new Map<string, number>();
   private artifactTotalBlocked = 0;
-  private lastConnectConfig: ConnectionConfig | null = null;
   private connectionState: ConnectionState;
-  private connectTransport: Transport | null = null;
-  private connectBaseUrl: string | null = null;
-  private bearerToken: string | null = null;
-  private activeFetchImpl: typeof globalThis.fetch | null = null;
-  private activeRelaySession: BrowserHubRelaySession | null = null;
-  private relayReconnectPromise: Promise<void> | null = null;
-  private cancelRelayReconnect: (() => void) | null = null;
-  private smoothedRelayLatencyMs: number | null = null;
-  private readonly dynamicRelayFetch: typeof globalThis.fetch;
-  private connectGeneration = 0;
-  private hubRelayDialInFlight = false;
   private memoryProfiles: RemoteNodeProfile[] = [];
   private memoryPreferences: DesktopPreferences;
+  private readonly nowFn: () => number;
 
   /**
-   * 构造纯 Web Connect 适配器实例并恢复 `localStorage` 中的非敏感偏好与节点档案。
+   * 构造纯 Web Connect 适配器实例并恢复 `localStorage` 中的非敏感偏好、设备元数据与节点档案。
    *
    * @param options - 可选传输、批处理窗口与中继扩展配置
    */
   constructor(options: WebAdapterOptions = {}) {
+    this.root = this;
     this.fetchImpl = options.fetchImpl;
     this.hubZkRelayConnector = options.hubZkRelayConnector;
     this.webSocketFactory = options.webSocketFactory;
@@ -428,199 +487,22 @@ export class WebConnectAdapter implements VerdorClient {
       10,
       options.relayReconnectInitialBackoffMs ?? 600,
     );
-    this.dynamicRelayFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (!this.activeFetchImpl && this.relayReconnectPromise) {
-        await waitForPromiseOrAbortSignal(this.relayReconnectPromise, init?.signal);
-      }
-      const fn = this.activeFetchImpl;
-      if (!fn) {
-        throw new Error('中继加密隧道已关闭，请重新连接目标设备');
-      }
-      try {
-        return await fn(input, init);
-      } catch (err) {
-        const isPreSendClosed =
-          Boolean(err && typeof err === 'object' && (err as { relayPreSend?: boolean }).relayPreSend) &&
-          !init?.signal?.aborted;
-        if (isPreSendClosed) {
-          for (let tick = 0; tick < 4 && !this.relayReconnectPromise; tick++) {
-            await Promise.resolve();
-          }
-          if (this.relayReconnectPromise) {
-            await waitForPromiseOrAbortSignal(this.relayReconnectPromise, init?.signal);
-            const nextFn = this.activeFetchImpl;
-            if (nextFn && nextFn !== fn) {
-              return nextFn(input, init);
-            }
-          }
-        }
-        throw err;
-      }
-    }) as typeof globalThis.fetch;
+    this.nowFn = options.now ?? (() => Date.now());
     this.memoryPreferences = readPreferencesFromStorage();
     this.memoryProfiles = readProfilesFromStorage([]);
+    this.deviceMetadata = readDevicesMetadataFromStorage({});
     this.streamHub = new WebStreamHub(options.streamBatchWindowMs ?? 20);
-    this.streamHub.setSessionSnapshotFetcher((sid) => this.getSessionSnapshot(sid, 200));
-    this.connectionState = {
-      status: 'disconnected',
-      mode: null,
-      transportLabel: '',
-      endpointAddress: '',
-      clientId: this.memoryPreferences.clientId,
-      handshake: null,
-      harnesses: [],
-      error: null,
-      connectedAtUnixMs: null,
-    };
-    this.usage = {
-      getOverview: (req) => serviceRpc.getUsageOverviewViaConnect(this.getEndpointConfig(), req),
-      refreshQuota: (req) =>
-        serviceRpc.refreshProviderQuotaViaConnect(this.getEndpointConfig(), req),
-      getProviderDetail: (req) =>
-        serviceRpc.getProviderUsageDetailViaConnect(this.getEndpointConfig(), req),
-    };
-    this.automation = {
-      listAutomations: (req) => serviceRpc.listAutomationsViaConnect(this.getEndpointConfig(), req),
-      getAutomation: (scheduleId) =>
-        serviceRpc.getAutomationViaConnect(this.getEndpointConfig(), scheduleId),
-      createAutomation: (input) =>
-        serviceRpc.createAutomationViaConnect(this.getEndpointConfig(), input),
-      updateAutomation: (req) =>
-        serviceRpc.updateAutomationViaConnect(this.getEndpointConfig(), req),
-      deleteAutomation: (req) =>
-        serviceRpc.deleteAutomationViaConnect(this.getEndpointConfig(), req),
-      previewAutomationSchedule: (req) =>
-        serviceRpc.previewAutomationScheduleViaConnect(this.getEndpointConfig(), req),
-      runAutomation: (req) => serviceRpc.runAutomationViaConnect(this.getEndpointConfig(), req),
-      listAutomationRuns: (req) =>
-        serviceRpc.listAutomationRunsViaConnect(this.getEndpointConfig(), req),
-      getAutomationRun: (runId) =>
-        serviceRpc.getAutomationRunViaConnect(this.getEndpointConfig(), runId),
-      rotateAutomationWebhookSecret: (req) =>
-        serviceRpc.rotateAutomationWebhookSecretViaConnect(this.getEndpointConfig(), req),
-    };
-    this.artifact = {
-      listArtifacts: (req) => artifactRpc.listArtifactsViaConnect(this.getEndpointConfig(), req),
-      getArtifact: (req) => artifactRpc.getArtifactViaConnect(this.getEndpointConfig(), req),
-      listArtifactVersions: (req) =>
-        artifactRpc.listArtifactVersionsViaConnect(this.getEndpointConfig(), req),
-      getArtifactVersion: (req) =>
-        artifactRpc.getArtifactVersionViaConnect(this.getEndpointConfig(), req),
-      getArtifactDiff: (req) => artifactRpc.getArtifactDiffViaConnect(this.getEndpointConfig(), req),
-      uploadArtifactBlobChunk: (req) =>
-        artifactRpc.uploadArtifactBlobChunkViaConnect(this.getEndpointConfig(), req),
-      uploadArtifactBlob: (req) =>
-        artifactRpc.uploadArtifactBlobViaConnect(this.getEndpointConfig(), req),
-      abortArtifactBlobUpload: (req) =>
-        artifactRpc.abortArtifactBlobUploadViaConnect(this.getEndpointConfig(), req),
-      pullArtifactBlob: (req) =>
-        artifactRpc.pullArtifactBlobViaConnect(
-          this.getEndpointConfig(),
-          req,
-          this.artifactBlobCache,
-        ),
-      createArtifact: (req) => artifactRpc.createArtifactViaConnect(this.getEndpointConfig(), req),
-      updateArtifact: (req) => artifactRpc.updateArtifactViaConnect(this.getEndpointConfig(), req),
-      restoreArtifactVersion: (req) =>
-        artifactRpc.restoreArtifactVersionViaConnect(this.getEndpointConfig(), req),
-      renameArtifact: (req) => artifactRpc.renameArtifactViaConnect(this.getEndpointConfig(), req),
-      deleteArtifact: (req) => artifactRpc.deleteArtifactViaConnect(this.getEndpointConfig(), req),
-      restoreDeletedArtifact: (req) =>
-        artifactRpc.restoreDeletedArtifactViaConnect(this.getEndpointConfig(), req),
-      eraseArtifact: (req) => artifactRpc.eraseArtifactViaConnect(this.getEndpointConfig(), req),
-      purgeExpiredArtifacts: (req) =>
-        artifactRpc.purgeExpiredArtifactsViaConnect(this.getEndpointConfig(), req),
-      markArtifactSeen: (req) =>
-        artifactRpc.markArtifactSeenViaConnect(this.getEndpointConfig(), req),
-      watchArtifactEvents: async (req) =>
-        this.streamHub.startWatchArtifactEvents(req, this.getEndpointConfig()),
-      unwatchArtifactEvents: async () => {
-        this.streamHub.stopWatchArtifactEvents();
-      },
-      listCommentThreads: (req) =>
-        artifactRpc.listCommentThreadsViaConnect(this.getEndpointConfig(), req),
-      createCommentThread: (req) =>
-        artifactRpc.createCommentThreadViaConnect(this.getEndpointConfig(), req),
-      replyCommentThread: (req) =>
-        artifactRpc.replyCommentThreadViaConnect(this.getEndpointConfig(), req),
-      setCommentThreadResolved: (req) =>
-        artifactRpc.setCommentThreadResolvedViaConnect(this.getEndpointConfig(), req),
-      deleteCommentThread: (req) =>
-        artifactRpc.deleteCommentThreadViaConnect(this.getEndpointConfig(), req),
-      deleteUnsentComment: (req) =>
-        artifactRpc.deleteUnsentCommentViaConnect(this.getEndpointConfig(), req),
-      markCommentsSent: (req) =>
-        artifactRpc.markCommentsSentViaConnect(this.getEndpointConfig(), req),
-      listArtifactTypes: (req) =>
-        artifactRpc.listArtifactTypesViaConnect(this.getEndpointConfig(), req),
-      getArtifactTypeGuidance: (req) =>
-        artifactRpc.getArtifactTypeGuidanceViaConnect(this.getEndpointConfig(), req),
-      buildPreviewUrl: async (req) => {
-        const ref = buildCanonicalArtifactRef(req.artifactId, req.daemonId);
-        return {
-          url: '',
-          originHash: computeArtifactOriginHash(ref),
-        };
-      },
-      getSecurityStats: async () => {
-        const stats = this.artifactBlobCache.getStats();
-        return {
-          offlineOnly: readPreferencesFromStorage().artifactWebOfflineOnly === true,
-          totalBlockedCount: this.artifactTotalBlocked,
-          blockedByOrigin: Object.fromEntries(this.artifactBlockedByOrigin.entries()),
-          cacheEntryCount: stats.entryCount,
-          cacheTotalBytes: stats.totalBytes,
-          cacheMaxBytes: stats.maxBytes,
-        };
-      },
-      clearCache: async () => this.artifactBlobCache.clear(),
-      onArtifactEvent: (cb) => this.streamHub.onArtifactEvent(cb),
-      onArtifactNetworkBlocked: (cb) => {
-        this.artifactBlockedListeners.add(cb);
-        return () => {
-          this.artifactBlockedListeners.delete(cb);
-        };
-      },
-    };
-    this.project = {
-      registerRepo: (req) => serviceRpc.registerRepoViaConnect(this.getEndpointConfig(), req),
-      listRegisteredRepos: (query) =>
-        serviceRpc.listRegisteredReposViaConnect(this.getEndpointConfig(), query),
-      suggestRepoName: (repoId) =>
-        serviceRpc.suggestRepoNameViaConnect(this.getEndpointConfig(), repoId),
-      suggestRepoDescription: (repoId) =>
-        serviceRpc.suggestRepoDescriptionViaConnect(this.getEndpointConfig(), repoId),
-      inspectRegisteredRepo: (req) =>
-        serviceRpc.inspectRegisteredRepoViaConnect(this.getEndpointConfig(), req),
-      applyRepoName: (req) =>
-        serviceRpc.applyRepoNameViaConnect(this.getEndpointConfig(), req),
-      updateRegisteredRepo: (req) =>
-        serviceRpc.updateRegisteredRepoViaConnect(this.getEndpointConfig(), req),
-      batchUpdateRepoTags: (req) =>
-        serviceRpc.batchUpdateRepoTagsViaConnect(this.getEndpointConfig(), req),
-      unregisterRepo: (repoId) =>
-        serviceRpc.unregisterRepoViaConnect(this.getEndpointConfig(), repoId),
-      listWorkspacePresets: () => serviceRpc.listWorkspacePresetsViaConnect(this.getEndpointConfig()),
-      saveWorkspacePreset: (req) =>
-        serviceRpc.saveWorkspacePresetViaConnect(this.getEndpointConfig(), req),
-      deleteWorkspacePreset: (req) =>
-        serviceRpc.deleteWorkspacePresetViaConnect(this.getEndpointConfig(), req),
-      addWorkspaceToSession: (req) =>
-        serviceRpc.addWorkspaceToSessionViaConnect(this.getEndpointConfig(), req),
-      createProject: (req) => serviceRpc.createProjectViaConnect(this.getEndpointConfig(), req),
-      listProjects: (req) => serviceRpc.listProjectsViaConnect(this.getEndpointConfig(), req),
-      unarchiveProject: (projectId) => serviceRpc.unarchiveProjectViaConnect(this.getEndpointConfig(), projectId),
-      getProject: (projectId) => serviceRpc.getProjectViaConnect(this.getEndpointConfig(), projectId),
-      deleteProject: (req) => serviceRpc.deleteProjectViaConnect(this.getEndpointConfig(), req),
-      attachProjectMount: (req) =>
-        serviceRpc.attachProjectMountViaConnect(this.getEndpointConfig(), req),
-      detachProjectMount: (req) =>
-        serviceRpc.detachProjectMountViaConnect(this.getEndpointConfig(), req),
-      switchMountWorktree: (req) =>
-        serviceRpc.switchMountWorktreeViaConnect(this.getEndpointConfig(), req),
-      translateProjectPaths: (req) =>
-        serviceRpc.translateProjectPathsViaConnect(this.getEndpointConfig(), req),
-    };
+    this.streamHub.setSessionSnapshotFetcher((sid, nodeId) =>
+      nodeId ? this.forNode(nodeId).getSessionSnapshot(sid, 200) : this.getSessionSnapshot(sid, 200),
+    );
+    this.connectionState = this.createDisconnectedConnectionState();
+    this.usage = this.buildUsageBridge(() => this.getEndpointConfig());
+    this.automation = this.buildAutomationBridge(() => this.getEndpointConfig());
+    this.artifact = this.buildArtifactBridge(
+      () => this.getEndpointConfig(),
+      () => this.resolveTargetNodeId(),
+    );
+    this.project = this.buildProjectBridge(() => this.getEndpointConfig());
     this.hubClient = new WebHubClient({
       tofuStore: options.tofuStore,
       fetchImpl: options.fetchImpl,
@@ -628,21 +510,41 @@ export class WebConnectAdapter implements VerdorClient {
       sessionStorageImpl: options.hubSessionStorage,
       openAuthorizeUrl: options.hubOpenAuthorizeUrl,
       oauthRedirectUri: options.hubOAuthRedirectUri,
-      connectViaRelay: (config) => this.connect(config),
-      onDisconnectTunnel: async () => {
-        if (
-          this.activeRelaySession ||
-          this.hubRelayDialInFlight ||
-          isVirtualRelayUrl(this.connectBaseUrl)
-        ) {
-          await this.disconnect();
+      connectViaRelay: (config) =>
+        this.connectIntoPool(config, { preserveOtherSlots: true, focus: true }),
+      onDisconnectTunnel: async (daemonIds) => {
+        if (daemonIds && daemonIds.length > 0) {
+          for (const dId of daemonIds) {
+            if (dId === '__default__') {
+              await this.disconnectAllHubRelaySlots();
+            } else {
+              await this.disconnectSlot(dId);
+            }
+          }
+          return;
         }
+        await this.disconnectAllHubRelaySlots();
+      },
+      onNodesListed: (nodes, scopedHubUrl) => {
+        this.mergeKnownHubNodes(nodes, scopedHubUrl);
+      },
+      onUnpaired: (scopedHubUrl) => {
+        this.pruneKnownHubNodes(scopedHubUrl);
       },
     });
     this.hub = this.hubClient;
+    this.devices = this.buildDevicesBridge();
     this.updaterBridge = new WebUpdaterBridge({
-      getConnectionState: () => this.connectionState,
-      getEndpointConfig: () => this.getEndpointConfig(),
+      getConnectionState: (targetNodeId) =>
+        targetNodeId
+          ? this.getSlotConnectionState(targetNodeId)
+          : this.getFocusedConnectionState(),
+      getEndpointConfig: (targetNodeId) =>
+        this.getEndpointConfigForNode(targetNodeId ?? this.focusedNodeId),
+      listConnectedNodes: () =>
+        Array.from(this.nodeSlots.values())
+          .filter((slot) => slot.connectionState.status === 'connected')
+          .map((slot) => ({ nodeId: slot.nodeId, state: slot.connectionState })),
       readChannel: () =>
         normalizeUpdateChannel(readPreferencesFromStorage().updateChannel) ??
         normalizeUpdateChannel(this.memoryPreferences.updateChannel) ??
@@ -651,22 +553,29 @@ export class WebConnectAdapter implements VerdorClient {
         const next = patchPreferencesInStorage({ updateChannel: channel });
         this.memoryPreferences = { ...next, updateChannel: channel };
       },
-      syncRemoteChannel: async (channel) => {
-        const summary = await this.updateSettings({ updateChannel: channel });
+      syncRemoteChannel: async (channel, targetNodeId) => {
+        const targetClient = targetNodeId ? this.forNode(targetNodeId) : this;
+        const summary = await targetClient.updateSettings({ updateChannel: channel });
         const effective = normalizeUpdateChannel(summary?.updateChannel) ?? channel;
-        if (this.connectionState.status === 'connected' && this.connectionState.handshake) {
-          this.connectionState = {
-            ...this.connectionState,
+        const resolvedId = targetNodeId?.trim() || this.focusedNodeId;
+        const slot = resolvedId ? this.nodeSlots.get(resolvedId) : undefined;
+        if (slot && slot.connectionState.status === 'connected' && slot.connectionState.handshake) {
+          slot.connectionState = {
+            ...slot.connectionState,
             handshake: {
-              ...this.connectionState.handshake,
+              ...slot.connectionState.handshake,
               releaseChannel: effective,
             },
           };
-          this.streamHub.emitConnectionState(this.connectionState);
+          if (slot.nodeId === this.focusedNodeId) {
+            this.connectionState = slot.connectionState;
+            this.streamHub.emitConnectionState(slot.connectionState);
+          }
+          this.emitDevicesStateChanged();
         }
         return effective;
       },
-      reconnectLastNode: async () => this.reconnectLastConfig(),
+      reconnectLastNode: async (targetNodeId) => this.reconnectSlotConfig(targetNodeId),
       publicFetchImpl: options.fetchImpl,
       updateOrigin: options.updateOrigin,
       now: options.now,
@@ -682,53 +591,79 @@ export class WebConnectAdapter implements VerdorClient {
     });
     this.notifications = this.notificationsBridge;
     this.diagnostics = new WebDiagnosticsBridge({
-      getConnectionState: () => ({
-        ...this.connectionState,
-        harnesses: [...this.connectionState.harnesses],
-      }),
-      isConnected: () =>
-        this.connectionState.status === 'connected' && Boolean(this.connectBaseUrl),
+      getConnectionState: () => this.cloneConnectionState(this.getFocusedConnectionState()),
+      isConnected: () => {
+        const focused = this.focusedNodeId ? this.nodeSlots.get(this.focusedNodeId) : undefined;
+        return Boolean(focused && focused.connectionState.status === 'connected' && focused.connectBaseUrl);
+      },
       exportDaemonLogsRpc: (req) =>
         serviceRpc.exportDiagnosticLogsViaConnect(this.getEndpointConfig(), req),
       getDaemonDiagnosticsRpc: () =>
         serviceRpc.getDiagnosticsViaConnect(this.getEndpointConfig()),
       getDaemonIdentityRpc: () => serviceRpc.getIdentityViaConnect(this.getEndpointConfig()),
+      resolveTargetNodes: (targetNodeIds) => this.resolveDiagnosticHandles(targetNodeIds),
       now: options.now ? () => new Date(options.now!()) : undefined,
     });
     this.streamHub.setInternalNoticeObserver((frame) => {
       if (frame.daemonUpdate) {
         this.updaterBridge.handleNoticeFrame(frame);
       }
+      if (frame.directEndpointsChanged && frame.nodeId) {
+        const slot = this.nodeSlots.get(frame.nodeId);
+        if (slot) {
+          const nextEps: DirectEndpointHintDto[] = [];
+          for (const ep of frame.directEndpointsChanged.directEndpoints ?? []) {
+            const k = ep.kind?.trim().toLowerCase();
+            const addr = ep.addr?.trim();
+            if ((k === 'lan' || k === 'tailscale' || k === 'custom') && addr) {
+              nextEps.push({ kind: k as DirectLinkKind, addr });
+            }
+          }
+          slot.directEndpoints = nextEps;
+          if (frame.directEndpointsChanged.certSha256?.trim()) {
+            slot.directCertSha256 = frame.directEndpointsChanged.certSha256.trim().toLowerCase();
+          }
+          this.emitDevicesStateChanged();
+        }
+      }
       this.notificationsBridge.handleNoticeFrame(
         frame,
-        this.connectionState.handshake?.daemonId || undefined,
+        frame.nodeId || this.getFocusedConnectionState().handshake?.daemonId || undefined,
       );
     });
   }
 
   /** 将一条通知帧喂入内置通知分发器（便于测试或手动桥接）。 */
-  ingestNoticeFrame(frame: NoticeFrame__Output | Record<string, unknown>): void {
-    this.streamHub.ingestNoticeFrame(frame);
+  ingestNoticeFrame(frame: NoticeFrame__Output | Record<string, unknown>, nodeId?: string): void {
+    this.root.streamHub.ingestNoticeFrame(frame, nodeId ?? this.resolveTargetNodeId());
   }
 
   /** 获取当前活跃的 Connect-Web {@link Transport} 实例，供诊断或测试校验。 */
   getConnectTransport(): Transport | null {
-    return this.connectTransport;
+    return this.root.getSlotConnectTransport(this.resolveTargetNodeId());
   }
 
   /** 将一条原始会话帧喂入内置 16–32ms 微批器处理后通知订阅者。 */
-  ingestSessionFrame(frame: SessionServerFrame__Output): void {
-    this.streamHub.ingestSessionFrame(frame);
+  ingestSessionFrame(
+    frame: WithNodeId<SessionServerFrame__Output>,
+    nodeId?: string,
+  ): void {
+    this.root.streamHub.ingestSessionFrame(frame, nodeId ?? this.resolveTargetNodeId());
   }
 
   /** 立即冲刷微批队列中尚未派发的会话增量帧。 */
-  flushPendingSessionFrames(): void {
-    this.streamHub.flushPendingSessionFrames();
+  flushPendingSessionFrames(nodeId?: string): void {
+    this.root.streamHub.flushPendingSessionFrames(
+      nodeId ?? (this.scopedNodeId ?? undefined),
+    );
   }
 
-  /** 获取当前连接状态快照。 */
+  /** 获取当前（或定向节点）连接状态快照。 */
   async getConnectionState(): Promise<ConnectionState> {
-    return this.connectionState;
+    if (this.scopedNodeId !== null) {
+      return this.root.getSlotConnectionState(this.scopedNodeId);
+    }
+    return this.root.getFocusedConnectionState();
   }
 
   /** 纯浏览器环境不支持探测本机 UDS，恒抛出 {@link UnsupportedInWebRuntimeError}。 */
@@ -739,157 +674,42 @@ export class WebConnectAdapter implements VerdorClient {
     );
   }
 
-  /** 建立与远程 Connect HTTPS 或 Hub ZK Relay 守护进程节点的连接并完成握手。 */
+  /** 建立与远程 Connect HTTPS 或 Hub ZK Relay 守护进程节点的连接并完成握手（兼容单节点语义并同步入多活池）。 */
   async connect(config: ConnectionConfig): Promise<ConnectionState> {
-    const gen = ++this.connectGeneration;
-    const isHubRelay = config.mode === 'remote' && config.remote.transport === 'hub_zk_relay';
-    if (isHubRelay) {
-      this.hubRelayDialInFlight = true;
-    }
-
-    // 切换目标节点前原子清空全部活动端点与加密 fetchImpl，严防切换窗口回落至明网 globalThis.fetch
-    const previousRelay = this.clearActiveEndpointState();
-    this.smoothedRelayLatencyMs = null;
-    this.streamHub.abortAllStreamsAndFlush();
-    if (previousRelay) {
-      await previousRelay.close().catch(() => undefined);
-    }
-
-    if (gen !== this.connectGeneration) {
-      return this.connectionState;
-    }
-
-    try {
-      const state = await establishWebConnection(config, {
-        clientId: this.memoryPreferences.clientId,
-        fetchImpl: this.fetchImpl,
-        hubZkRelayConnector: this.hubZkRelayConnector,
-        hubRelayDeps: {
-          tofuStore: this.hubClient.getTofuStore(),
-          openRelaySession: (daemonId, hubUrl) => this.hubClient.openRelaySession(daemonId, hubUrl),
-          webSocketFactory: this.webSocketFactory,
-          createBinaryTransport: this.createRelayBinaryTransport,
-          yamuxOptions: this.yamuxOptions,
-          onRelayPingRtt: (session, rawRttMs) => this.handleRelayPingRtt(session, rawRttMs, gen),
-          onRelaySessionClosed: (session, err) => this.handleRelaySessionClosed(session, err),
-        },
-        getConnectionState: () => this.connectionState,
-        emitConnectionState: (next) => {
-          if (gen !== this.connectGeneration) {
-            return;
-          }
-          this.emitConnectionState(next);
-        },
-        onTransportReady: ({
-          connectBaseUrl,
-          bearerToken,
-          connectTransport,
-          activeFetchImpl,
-          relaySession,
-        }) => {
-          if (gen !== this.connectGeneration) {
-            if (relaySession) {
-              void relaySession.close().catch(() => undefined);
-            }
-            throw new Error('连接已取消：会话代际已变更');
-          }
-          this.connectBaseUrl = connectBaseUrl;
-          this.bearerToken = bearerToken;
-          this.connectTransport = connectTransport;
-          this.activeFetchImpl = activeFetchImpl ?? null;
-          this.activeRelaySession = relaySession ?? null;
-        },
-        onTransportCleared: () => {
-          if (gen !== this.connectGeneration) {
-            return;
-          }
-          this.clearActiveEndpointState();
-        },
-      });
-      if (gen !== this.connectGeneration) {
-        return this.connectionState;
-      }
-      if (state.status === 'connected') {
-        this.lastConnectConfig = config;
-        this.hubClient.setActiveTunnelHubUrl(
-          config.mode === 'remote' && config.remote.transport === 'hub_zk_relay'
-            ? config.remote.hubUrl
-            : null,
-        );
-      }
-      if (
-        state.status === 'connected' &&
-        this.connectBaseUrl &&
-        this.streamHub.hasNoticeListeners()
-      ) {
-        this.streamHub.startWatchNotices(this.getEndpointConfig(), 0);
-      }
-      if (
-        state.status === 'connected' &&
-        this.connectBaseUrl &&
-        this.streamHub.hasCallbackListeners()
-      ) {
-        this.streamHub.startSubscribeCallbacks(this.getEndpointConfig());
-      }
-      return state;
-    } catch (err) {
-      if (gen !== this.connectGeneration) {
-        return this.connectionState;
-      }
-      throw err;
-    } finally {
-      if (isHubRelay && gen === this.connectGeneration) {
-        this.hubRelayDialInFlight = false;
-      }
-    }
+    return this.root.connectIntoPool(config, {
+      preserveOtherSlots: false,
+      focus: true,
+    });
   }
 
-  /** 断开当前远端节点连接、关闭中继加密隧道、中止活动流并清空内存态 Bearer 令牌。 */
+  /** 断开当前聚焦（或定向节点）远端连接、关闭中继加密隧道、中止活动流并清空内存态 Bearer 令牌。 */
   async disconnect(): Promise<ConnectionState> {
-    this.connectGeneration += 1;
-    this.hubRelayDialInFlight = false;
-    const previousRelay = this.clearActiveEndpointState();
-    this.streamHub.abortAllStreamsAndFlush();
-
-    if (previousRelay) {
-      await previousRelay.close().catch(() => undefined);
+    if (this.scopedNodeId !== null) {
+      await this.root.disconnectSlot(this.scopedNodeId);
+      return this.root.createDisconnectedConnectionState();
     }
-
-    const nextState: ConnectionState = {
-      status: 'disconnected',
-      mode: null,
-      transportLabel: '',
-      endpointAddress: '',
-      clientId: this.memoryPreferences.clientId,
-      handshake: null,
-      harnesses: [],
-      error: null,
-      connectedAtUnixMs: null,
-      latencyMs: null,
-      reconnecting: false,
-      reconnectAttempt: 0,
-      lastPingUnixMs: null,
-    };
-    this.emitConnectionState(nextState);
-    return nextState;
+    return this.root.disconnectFocusedSlot();
   }
 
   /** 读取浏览器 `localStorage` 中保存的非敏感远程节点档案列表。 */
   async listProfiles(): Promise<RemoteNodeProfile[]> {
-    return readProfilesFromStorage(this.memoryProfiles);
+    return readProfilesFromStorage(this.root.memoryProfiles);
   }
 
   /** 清洗敏感字段后保存或更新远程节点地址档案至 `localStorage`。 */
   async saveProfile(profile: Omit<RemoteNodeProfile, 'updatedUnixMs'>): Promise<RemoteNodeProfile[]> {
-    const next = upsertProfileInStorage(this.memoryProfiles, profile);
-    this.memoryProfiles = next;
+    const next = upsertProfileInStorage(this.root.memoryProfiles, profile);
+    this.root.memoryProfiles = next;
+    this.root.emitDevicesStateChanged();
     return next;
   }
 
   /** 从 `localStorage` 删除指定 ID 的远程节点地址档案。 */
   async deleteProfile(id: string): Promise<RemoteNodeProfile[]> {
-    const next = removeProfileFromStorage(this.memoryProfiles, id);
-    this.memoryProfiles = next;
+    const next = removeProfileFromStorage(this.root.memoryProfiles, id);
+    this.root.memoryProfiles = next;
+    this.root.inMemoryConnectHttpsTokens.delete(id);
+    this.root.emitDevicesStateChanged();
     return next;
   }
 
@@ -901,7 +721,10 @@ export class WebConnectAdapter implements VerdorClient {
   /** 按局部补丁更新桌面 UI 偏好设置并写回 `localStorage`（保留既有 `clientId`）。 */
   async updatePreferences(patch: Partial<DesktopPreferences>): Promise<DesktopPreferences> {
     const next = patchPreferencesInStorage(patch);
-    this.memoryPreferences = next;
+    this.root.memoryPreferences = next;
+    if ('routing' in patch) {
+      this.root.emitDevicesStateChanged();
+    }
     return next;
   }
 
@@ -957,19 +780,24 @@ export class WebConnectAdapter implements VerdorClient {
     req: import('@shared/types/index').InstallHarnessInput,
     requestId?: string,
   ): Promise<{ requestId: string }> {
-    return this.streamHub.startInstallHarnessStream(req, this.getEndpointConfig(), requestId);
+    return this.root.streamHub.startInstallHarnessStream(
+      req,
+      this.getEndpointConfig(),
+      requestId,
+      this.resolveTargetNodeId(),
+    );
   }
 
   /** 中止远端托管安装进度流。 */
   async installHarnessStreamCancel(requestId: string): Promise<void> {
-    this.streamHub.cancelInstallHarnessStream(requestId);
+    this.root.streamHub.cancelInstallHarnessStream(requestId);
   }
 
   /** 订阅远端托管安装进度流事件帧。 */
   onHarnessInstallFrame(
     cb: (envelope: import('@shared/types/index').InstallHarnessStreamEnvelope) => void,
   ): () => void {
-    return this.streamHub.onHarnessInstallFrame(cb);
+    return this.root.streamHub.onHarnessInstallFrame(cb);
   }
 
   /** 卸载远端外部编码助手托管版本。 */
@@ -991,19 +819,24 @@ export class WebConnectAdapter implements VerdorClient {
     req: import('@shared/types/index').StartHarnessAuthInput,
     requestId?: string,
   ): Promise<{ requestId: string }> {
-    return this.streamHub.startHarnessAuthStream(req, this.getEndpointConfig(), requestId);
+    return this.root.streamHub.startHarnessAuthStream(
+      req,
+      this.getEndpointConfig(),
+      requestId,
+      this.resolveTargetNodeId(),
+    );
   }
 
   /** 中止远端外部编码助手流式认证。 */
   async startHarnessAuthStreamCancel(requestId: string): Promise<void> {
-    this.streamHub.cancelHarnessAuthStream(requestId);
+    this.root.streamHub.cancelHarnessAuthStream(requestId);
   }
 
   /** 订阅远端外部编码助手流式认证事件帧。 */
   onHarnessAuthFrame(
     cb: (envelope: import('@shared/types/index').StartHarnessAuthStreamEnvelope) => void,
   ): () => void {
-    return this.streamHub.onHarnessAuthFrame(cb);
+    return this.root.streamHub.onHarnessAuthFrame(cb);
   }
 
   /** 退出远端外部编码助手登录态。 */
@@ -1023,12 +856,17 @@ export class WebConnectAdapter implements VerdorClient {
     req: CreateSessionInput,
     requestId?: string,
   ): Promise<{ requestId: string }> {
-    return this.streamHub.startCreateSessionStream(req, this.getEndpointConfig(), requestId);
+    return this.root.streamHub.startCreateSessionStream(
+      req,
+      this.getEndpointConfig(),
+      requestId,
+      this.resolveTargetNodeId(),
+    );
   }
 
   /** 中止指定 `requestId` 对应的远端流式冷启动建会请求。 */
   async createSessionStreamCancel(requestId: string): Promise<void> {
-    this.streamHub.cancelCreateSessionStream(requestId);
+    this.root.streamHub.cancelCreateSessionStream(requestId);
   }
 
   /** 列出远端节点的会话摘要列表（默认 `includeSubsessions: false`）。 */
@@ -1146,18 +984,23 @@ export class WebConnectAdapter implements VerdorClient {
 
   /** 删除指定会话及可选 Worktree 清理（删除前先注销对应流订阅避免并发报错）。 */
   deleteSession(req: { sessionId: string; cleanupWorktree?: boolean; forceDirtyWorktree?: boolean }): Promise<DeleteSessionResponse__Output> {
-    this.streamHub.unwatchSession(req.sessionId);
+    this.root.streamHub.unwatchSession(req.sessionId, this.resolveTargetNodeId());
     return serviceRpc.deleteSessionViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 启动指定会话的 Connect-Web NDJSON 流式事件消费循环。 */
   async watchSession(sessionId: string, afterSeq: string | number = 0): Promise<{ watching: boolean }> {
-    return this.streamHub.watchSession(sessionId, afterSeq, this.getEndpointConfig());
+    return this.root.streamHub.watchSession(
+      sessionId,
+      afterSeq,
+      this.getEndpointConfig(),
+      this.resolveTargetNodeId(),
+    );
   }
 
   /** 中止并清理指定会话的流式监听。 */
   async unwatchSession(sessionId: string): Promise<void> {
-    this.streamHub.unwatchSession(sessionId);
+    this.root.streamHub.unwatchSession(sessionId, this.resolveTargetNodeId());
   }
 
   /** 向远端会话发送对话、插话、审批决策或斜杠命令。 */
@@ -1255,16 +1098,17 @@ export class WebConnectAdapter implements VerdorClient {
     req: GenerateContinuationSummaryInput,
     requestId?: string,
   ): Promise<{ requestId: string }> {
-    return this.streamHub.startGenerateContinuationSummaryStream(
+    return this.root.streamHub.startGenerateContinuationSummaryStream(
       req,
       this.getEndpointConfig(),
       requestId,
+      this.resolveTargetNodeId(),
     );
   }
 
   /** 中止指定 `requestId` 对应的远端流式摘要生成请求。 */
   async generateContinuationSummaryCancel(requestId: string): Promise<void> {
-    this.streamHub.cancelGenerateContinuationSummaryStream(requestId);
+    this.root.streamHub.cancelGenerateContinuationSummaryStream(requestId);
   }
 
   /** 最终显式确认后提交跨渠道对话接续。 */
@@ -1320,18 +1164,24 @@ export class WebConnectAdapter implements VerdorClient {
   deleteBackgroundTaskHistory(
     taskId: string,
   ): Promise<DeleteBackgroundTaskHistoryResponse__Output> {
-    this.streamHub.unwatchBackground(taskId);
+    this.root.streamHub.unwatchBackground(taskId, this.resolveTargetNodeId());
     return serviceRpc.deleteBackgroundTaskHistoryViaConnect(this.getEndpointConfig(), taskId);
   }
 
   /** 注册指定后台任务流的中止控制句柄。 */
   async watchBackground(taskId: string, afterOffset: string | number = 0): Promise<{ watching: boolean }> {
-    return this.streamHub.watchBackground(taskId, afterOffset, this.getEndpointConfig());
+    return this.root.streamHub.watchBackground(
+      taskId,
+      afterOffset,
+      this.getEndpointConfig(),
+      false,
+      this.resolveTargetNodeId(),
+    );
   }
 
   /** 取消并释放指定后台任务的中止控制句柄。 */
   async unwatchBackground(taskId: string): Promise<void> {
-    this.streamHub.unwatchBackground(taskId);
+    this.root.streamHub.unwatchBackground(taskId, this.resolveTargetNodeId());
   }
 
   /** 向远端 PTY 终端写入标准输入数据（自动将二进制字节解码为 UTF-8）。 */
@@ -1720,14 +1570,51 @@ export class WebConnectAdapter implements VerdorClient {
     return pluginRpc.getPluginViewViaConnect(this.getEndpointConfig(), req);
   }
 
+  /** 按需拉取插件大载荷切片数据并支持 `knownEtag` 304 零重传协商。 */
+  queryPluginData(req: QueryPluginDataInput): Promise<QueryPluginDataResult> {
+    const endpoint = req.nodeId?.trim()
+      ? this.root.getEndpointConfigForNode(req.nodeId.trim())
+      : this.getEndpointConfig();
+    return pluginRpc.queryPluginDataViaConnect(endpoint, req);
+  }
+
   /** 执行插件 SDUI 视图中的显式交互动作。 */
   invokePluginAction(req: InvokePluginActionInput): Promise<InvokePluginActionResult> {
     return pluginRpc.invokePluginActionViaConnect(this.getEndpointConfig(), req);
   }
 
-  /** 聚合工作区已启用的看板插件状态条目；未连接或异常时返回空数组。 */
-  listPluginBoardStatus(workspaceRoot?: string): Promise<PluginBoardStatusItemDto[]> {
-    return pluginRpc.listPluginBoardStatusViaConnect(this.getEndpointConfig(), workspaceRoot);
+  /** 聚合工作区或会话已启用的看板插件状态条目；未连接或异常时返回空数组。 */
+  listPluginBoardStatus(
+    reqOrWorkspaceRoot?: ListPluginBoardStatusInput,
+  ): Promise<PluginBoardStatusItemDto[]> {
+    const explicitNodeId =
+      reqOrWorkspaceRoot && typeof reqOrWorkspaceRoot === 'object'
+        ? reqOrWorkspaceRoot.nodeId?.trim()
+        : undefined;
+    const endpoint = explicitNodeId
+      ? this.root.getEndpointConfigForNode(explicitNodeId)
+      : this.getEndpointConfig();
+    return pluginRpc.listPluginBoardStatusViaConnect(endpoint, reqOrWorkspaceRoot);
+  }
+
+  /** 将插件实体登记或置顶至会话实况看板「状态」分组。 */
+  trackPluginBoardStatus(
+    req: TrackPluginBoardStatusInput,
+  ): Promise<TrackPluginBoardStatusResult> {
+    const endpoint = req.nodeId?.trim()
+      ? this.root.getEndpointConfigForNode(req.nodeId.trim())
+      : this.getEndpointConfig();
+    return pluginRpc.trackPluginBoardStatusViaConnect(endpoint, req);
+  }
+
+  /** 从会话实况看板「状态」分组取消登记指定条目。 */
+  untrackPluginBoardStatus(
+    req: UntrackPluginBoardStatusInput,
+  ): Promise<UntrackPluginBoardStatusResult> {
+    const endpoint = req.nodeId?.trim()
+      ? this.root.getEndpointConfigForNode(req.nodeId.trim())
+      : this.getEndpointConfig();
+    return pluginRpc.untrackPluginBoardStatusViaConnect(endpoint, req);
   }
 
   scanLocalExternalPlugins(
@@ -1906,57 +1793,74 @@ export class WebConnectAdapter implements VerdorClient {
 
   /** 订阅连接状态变更通知，返回幂等注销函数。 */
   onConnectionState(cb: (state: ConnectionState) => void): () => void {
-    return this.streamHub.onConnectionState(cb);
+    return this.root.streamHub.onConnectionState(cb);
   }
 
-  /** 订阅节点级轻量通知帧，返回幂等注销函数；已连接时自动启动 `WatchNotices` 流。 */
-  onNotice(cb: (frame: NoticeFrame__Output) => void): () => void {
-    const hadListeners = this.streamHub.hasNoticeListeners();
-    const unsub = this.streamHub.onNotice(cb);
-    if (!hadListeners && this.connectionState.status === 'connected' && this.connectBaseUrl) {
-      this.streamHub.startWatchNotices(this.getEndpointConfig(), 0);
+  /** 订阅节点级轻量通知帧，返回幂等注销函数；已连接时自动为全部在线节点启动 `WatchNotices` 流。 */
+  onNotice(cb: (frame: WithNodeId<NoticeFrame__Output>) => void): () => void {
+    const hadListeners = this.root.streamHub.hasNoticeListeners();
+    const unsub = this.root.streamHub.onNotice(cb);
+    if (!hadListeners) {
+      for (const slot of this.root.nodeSlots.values()) {
+        if (slot.connectionState.status === 'connected' && slot.connectBaseUrl) {
+          this.root.streamHub.startWatchNotices(
+            this.root.getEndpointConfigForNode(slot.nodeId),
+            0,
+            0,
+            slot.nodeId,
+          );
+        }
+      }
     }
     return unsub;
   }
 
-  /** 订阅节点级纯内存瞬时回调流帧，返回幂等注销函数；已连接时自动启动 `SubscribeCallbacks` 流。 */
-  onCallbackFrame(cb: (frame: CallbackFrame__Output) => void): () => void {
-    const hadListeners = this.streamHub.hasCallbackListeners();
-    const unsub = this.streamHub.onCallbackFrame(cb);
-    if (!hadListeners && this.connectionState.status === 'connected' && this.connectBaseUrl) {
-      this.streamHub.startSubscribeCallbacks(this.getEndpointConfig());
+  /** 订阅节点级纯内存瞬时回调流帧，返回幂等注销函数；已连接时自动为全部在线节点启动 `SubscribeCallbacks` 流。 */
+  onCallbackFrame(cb: (frame: WithNodeId<CallbackFrame__Output>) => void): () => void {
+    const hadListeners = this.root.streamHub.hasCallbackListeners();
+    const unsub = this.root.streamHub.onCallbackFrame(cb);
+    if (!hadListeners) {
+      for (const slot of this.root.nodeSlots.values()) {
+        if (slot.connectionState.status === 'connected' && slot.connectBaseUrl) {
+          this.root.streamHub.startSubscribeCallbacks(
+            this.root.getEndpointConfigForNode(slot.nodeId),
+            0,
+            slot.nodeId,
+          );
+        }
+      }
     }
     return unsub;
   }
 
   /** 订阅经微批合并后的会话流式事件帧，返回幂等注销函数。 */
-  onSessionFrame(cb: (frame: SessionServerFrame__Output) => void): () => void {
-    return this.streamHub.onSessionFrame(cb);
+  onSessionFrame(cb: (frame: WithNodeId<SessionServerFrame__Output>) => void): () => void {
+    return this.root.streamHub.onSessionFrame(cb);
   }
 
   /** 订阅流式冷启动建会事件帧，返回幂等注销函数。 */
   onSessionBootstrapFrame(cb: (envelope: CreateSessionStreamEnvelope) => void): () => void {
-    return this.streamHub.onSessionBootstrapFrame(cb);
+    return this.root.streamHub.onSessionBootstrapFrame(cb);
   }
 
   /** 订阅跨渠道对话接续流式摘要进度与最终草案帧，返回幂等注销函数。 */
   onContinuationSummaryFrame(cb: (envelope: ContinuationSummaryStreamEnvelope) => void): () => void {
-    return this.streamHub.onContinuationSummaryFrame(cb);
+    return this.root.streamHub.onContinuationSummaryFrame(cb);
   }
 
   /** 订阅会话断流补齐后的全量快照刷新通知，返回幂等注销函数。 */
-  onSessionSnapshotRefresh(cb: (payload: SessionSnapshotRefreshEvent) => void): () => void {
-    return this.streamHub.onSessionSnapshotRefresh(cb);
+  onSessionSnapshotRefresh(cb: (payload: WithNodeId<SessionSnapshotRefreshEvent>) => void): () => void {
+    return this.root.streamHub.onSessionSnapshotRefresh(cb);
   }
 
   /** 订阅后台任务与 PTY 输出帧，返回幂等注销函数。 */
-  onBackgroundFrame(cb: (frame: SerializedBackgroundFrame) => void): () => void {
-    return this.streamHub.onBackgroundFrame(cb);
+  onBackgroundFrame(cb: (frame: WithNodeId<SerializedBackgroundFrame>) => void): () => void {
+    return this.root.streamHub.onBackgroundFrame(cb);
   }
 
   /** 订阅流异常事件，返回幂等注销函数。 */
-  onStreamError(cb: (info: StreamErrorEvent) => void): () => void {
-    return this.streamHub.onStreamError(cb);
+  onStreamError(cb: (info: WithNodeId<StreamErrorEvent>) => void): () => void {
+    return this.root.streamHub.onStreamError(cb);
   }
 
   /** 纯 Web 运行时不存在桌面级进程退出快捷键，返回幂等空注销函数。 */
@@ -2000,116 +1904,1391 @@ export class WebConnectAdapter implements VerdorClient {
   /** 纯 Web 运行时不执行桌面窗口关闭隐藏。 */
   async closeWindow(): Promise<void> {}
 
-  /** 释放微批定时器、关闭中继加密隧道、清理 Hub 监听器并中止全部活动会话与后台流订阅（幂等）。 */
+  /** 释放微批定时器、关闭全部中继加密隧道、清理 Hub 监听器并中止全部活动会话与后台流订阅（幂等）。 */
   dispose(): void {
-    this.connectGeneration += 1;
-    this.hubRelayDialInFlight = false;
-    const activeRelay = this.clearActiveEndpointState();
-    if (activeRelay) {
-      void activeRelay.close().catch(() => undefined);
+    const root = this.root;
+    const relaysToClose: BrowserHubRelaySession[] = [];
+    for (const slot of root.nodeSlots.values()) {
+      slot.generation += 1;
+      slot.hubRelayDialInFlight = false;
+      const relay = root.clearSlotEndpointState(slot);
+      if (relay) relaysToClose.push(relay);
     }
-    this.updaterBridge.dispose();
-    this.notificationsBridge.dispose();
-    this.hubClient.dispose();
-    this.streamHub.dispose();
-    this.artifactBlockedListeners.clear();
+    root.nodeSlots.clear();
+    root.scopedClientCache.clear();
+    root.inMemoryConnectHttpsTokens.clear();
+    root.devicesStateListeners.clear();
+    root.focusedNodeId = null;
+    for (const relay of relaysToClose) {
+      void relay.close().catch(() => undefined);
+    }
+    root.updaterBridge.dispose();
+    root.notificationsBridge.dispose();
+    root.hubClient.dispose();
+    root.streamHub.dispose();
+    root.artifactBlockedListeners.clear();
   }
 
-  private async reconnectLastConfig(): Promise<ConnectionState> {
-    if (!this.lastConnectConfig) {
-      return this.connectionState;
+  // ==============================
+  // 私有定向代理、子桥接构造与多活节点槽管理
+  // ==============================
+
+  private resolveTargetNodeId(): string | undefined {
+    if (this.scopedNodeId !== null) {
+      return this.scopedNodeId;
     }
-    const cfg = this.lastConnectConfig;
-    if (cfg.mode === 'remote' && cfg.remote.transport === 'hub_zk_relay') {
-      // 清除已消费的一次性 relayToken，由 openRelaySession 重新申请
-      return this.connect({
-        ...cfg,
-        remote: {
-          ...cfg.remote,
-          relayToken: undefined,
+    return this.root.focusedNodeId ?? undefined;
+  }
+
+  private getOrCreateScopedClient(rawNodeId: string): VerdorNodeScopedClient {
+    const cleanId = rawNodeId.trim();
+    if (!cleanId) {
+      return this;
+    }
+    const cached = this.scopedClientCache.get(cleanId);
+    if (cached) {
+      return cached;
+    }
+    const view = Object.create(this) as WebConnectAdapter;
+    view.scopedNodeId = cleanId;
+    Object.defineProperties(view, {
+      usage: {
+        value: this.buildUsageBridge(() => this.getEndpointConfigForNode(cleanId)),
+        enumerable: true,
+      },
+      automation: {
+        value: this.buildAutomationBridge(() => this.getEndpointConfigForNode(cleanId)),
+        enumerable: true,
+      },
+      artifact: {
+        value: this.buildArtifactBridge(
+          () => this.getEndpointConfigForNode(cleanId),
+          () => cleanId,
+        ),
+        enumerable: true,
+      },
+      project: {
+        value: this.buildProjectBridge(() => this.getEndpointConfigForNode(cleanId)),
+        enumerable: true,
+      },
+      updater: {
+        value: this.buildScopedUpdaterBridge(cleanId),
+        enumerable: true,
+      },
+      diagnostics: {
+        value: this.buildScopedDiagnosticsBridge(cleanId),
+        enumerable: true,
+      },
+    });
+    this.scopedClientCache.set(cleanId, view);
+    return view;
+  }
+
+  private buildUsageBridge(getEndpoint: () => ConnectEndpointConfig): DesktopUsageBridge {
+    return {
+      getOverview: (req) => serviceRpc.getUsageOverviewViaConnect(getEndpoint(), req),
+      refreshQuota: (req) => serviceRpc.refreshProviderQuotaViaConnect(getEndpoint(), req),
+      getProviderDetail: (req) => serviceRpc.getProviderUsageDetailViaConnect(getEndpoint(), req),
+    };
+  }
+
+  private buildAutomationBridge(getEndpoint: () => ConnectEndpointConfig): AutomationAPI {
+    return {
+      listAutomations: (req) => serviceRpc.listAutomationsViaConnect(getEndpoint(), req),
+      getAutomation: (scheduleId) => serviceRpc.getAutomationViaConnect(getEndpoint(), scheduleId),
+      createAutomation: (input) => serviceRpc.createAutomationViaConnect(getEndpoint(), input),
+      updateAutomation: (req) => serviceRpc.updateAutomationViaConnect(getEndpoint(), req),
+      deleteAutomation: (req) => serviceRpc.deleteAutomationViaConnect(getEndpoint(), req),
+      previewAutomationSchedule: (req) =>
+        serviceRpc.previewAutomationScheduleViaConnect(getEndpoint(), req),
+      runAutomation: (req) => serviceRpc.runAutomationViaConnect(getEndpoint(), req),
+      listAutomationRuns: (req) => serviceRpc.listAutomationRunsViaConnect(getEndpoint(), req),
+      getAutomationRun: (runId) => serviceRpc.getAutomationRunViaConnect(getEndpoint(), runId),
+      rotateAutomationWebhookSecret: (req) =>
+        serviceRpc.rotateAutomationWebhookSecretViaConnect(getEndpoint(), req),
+    };
+  }
+
+  private buildArtifactBridge(
+    getEndpoint: () => ConnectEndpointConfig,
+    getNodeId: () => string | undefined,
+  ): DesktopArtifactBridge {
+    return {
+      listArtifacts: (req) => artifactRpc.listArtifactsViaConnect(getEndpoint(), req),
+      getArtifact: (req) => artifactRpc.getArtifactViaConnect(getEndpoint(), req),
+      listArtifactVersions: (req) => artifactRpc.listArtifactVersionsViaConnect(getEndpoint(), req),
+      getArtifactVersion: (req) => artifactRpc.getArtifactVersionViaConnect(getEndpoint(), req),
+      getArtifactDiff: (req) => artifactRpc.getArtifactDiffViaConnect(getEndpoint(), req),
+      uploadArtifactBlobChunk: (req) =>
+        artifactRpc.uploadArtifactBlobChunkViaConnect(getEndpoint(), req),
+      uploadArtifactBlob: (req) => artifactRpc.uploadArtifactBlobViaConnect(getEndpoint(), req),
+      abortArtifactBlobUpload: (req) =>
+        artifactRpc.abortArtifactBlobUploadViaConnect(getEndpoint(), req),
+      pullArtifactBlob: (req) =>
+        artifactRpc.pullArtifactBlobViaConnect(getEndpoint(), req, this.artifactBlobCache),
+      createArtifact: (req) => artifactRpc.createArtifactViaConnect(getEndpoint(), req),
+      updateArtifact: (req) => artifactRpc.updateArtifactViaConnect(getEndpoint(), req),
+      restoreArtifactVersion: (req) =>
+        artifactRpc.restoreArtifactVersionViaConnect(getEndpoint(), req),
+      renameArtifact: (req) => artifactRpc.renameArtifactViaConnect(getEndpoint(), req),
+      deleteArtifact: (req) => artifactRpc.deleteArtifactViaConnect(getEndpoint(), req),
+      restoreDeletedArtifact: (req) =>
+        artifactRpc.restoreDeletedArtifactViaConnect(getEndpoint(), req),
+      eraseArtifact: (req) => artifactRpc.eraseArtifactViaConnect(getEndpoint(), req),
+      purgeExpiredArtifacts: (req) =>
+        artifactRpc.purgeExpiredArtifactsViaConnect(getEndpoint(), req),
+      markArtifactSeen: (req) => artifactRpc.markArtifactSeenViaConnect(getEndpoint(), req),
+      watchArtifactEvents: async (req) =>
+        this.streamHub.startWatchArtifactEvents(req, getEndpoint(), 0, getNodeId()),
+      unwatchArtifactEvents: async () => {
+        this.streamHub.stopWatchArtifactEvents(getNodeId());
+      },
+      listCommentThreads: (req) => artifactRpc.listCommentThreadsViaConnect(getEndpoint(), req),
+      createCommentThread: (req) => artifactRpc.createCommentThreadViaConnect(getEndpoint(), req),
+      replyCommentThread: (req) => artifactRpc.replyCommentThreadViaConnect(getEndpoint(), req),
+      setCommentThreadResolved: (req) =>
+        artifactRpc.setCommentThreadResolvedViaConnect(getEndpoint(), req),
+      deleteCommentThread: (req) => artifactRpc.deleteCommentThreadViaConnect(getEndpoint(), req),
+      deleteUnsentComment: (req) => artifactRpc.deleteUnsentCommentViaConnect(getEndpoint(), req),
+      markCommentsSent: (req) => artifactRpc.markCommentsSentViaConnect(getEndpoint(), req),
+      listArtifactTypes: (req) => artifactRpc.listArtifactTypesViaConnect(getEndpoint(), req),
+      getArtifactTypeGuidance: (req) =>
+        artifactRpc.getArtifactTypeGuidanceViaConnect(getEndpoint(), req),
+      buildPreviewUrl: async (req) => {
+        const ref = buildCanonicalArtifactRef(req.artifactId, req.daemonId);
+        return {
+          url: '',
+          originHash: computeArtifactOriginHash(ref),
+        };
+      },
+      getSecurityStats: async () => {
+        const stats = this.artifactBlobCache.getStats();
+        return {
+          offlineOnly: readPreferencesFromStorage().artifactWebOfflineOnly === true,
+          totalBlockedCount: this.artifactTotalBlocked,
+          blockedByOrigin: Object.fromEntries(this.artifactBlockedByOrigin.entries()),
+          cacheEntryCount: stats.entryCount,
+          cacheTotalBytes: stats.totalBytes,
+          cacheMaxBytes: stats.maxBytes,
+        };
+      },
+      clearCache: async () => this.artifactBlobCache.clear(),
+      onArtifactEvent: (cb) => this.streamHub.onArtifactEvent(cb),
+      onArtifactNetworkBlocked: (cb) => {
+        this.artifactBlockedListeners.add(cb);
+        return () => {
+          this.artifactBlockedListeners.delete(cb);
+        };
+      },
+    };
+  }
+
+  private buildProjectBridge(getEndpoint: () => ConnectEndpointConfig): DesktopProjectBridge {
+    return {
+      registerRepo: (req) => serviceRpc.registerRepoViaConnect(getEndpoint(), req),
+      listRegisteredRepos: (query) =>
+        serviceRpc.listRegisteredReposViaConnect(getEndpoint(), query),
+      suggestRepoName: (repoId) => serviceRpc.suggestRepoNameViaConnect(getEndpoint(), repoId),
+      suggestRepoDescription: (repoId) =>
+        serviceRpc.suggestRepoDescriptionViaConnect(getEndpoint(), repoId),
+      inspectRegisteredRepo: (req) =>
+        serviceRpc.inspectRegisteredRepoViaConnect(getEndpoint(), req),
+      applyRepoName: (req) => serviceRpc.applyRepoNameViaConnect(getEndpoint(), req),
+      updateRegisteredRepo: (req) => serviceRpc.updateRegisteredRepoViaConnect(getEndpoint(), req),
+      batchUpdateRepoTags: (req) => serviceRpc.batchUpdateRepoTagsViaConnect(getEndpoint(), req),
+      unregisterRepo: (repoId) => serviceRpc.unregisterRepoViaConnect(getEndpoint(), repoId),
+      listWorkspacePresets: () => serviceRpc.listWorkspacePresetsViaConnect(getEndpoint()),
+      saveWorkspacePreset: (req) => serviceRpc.saveWorkspacePresetViaConnect(getEndpoint(), req),
+      deleteWorkspacePreset: (req) =>
+        serviceRpc.deleteWorkspacePresetViaConnect(getEndpoint(), req),
+      addWorkspaceToSession: (req) =>
+        serviceRpc.addWorkspaceToSessionViaConnect(getEndpoint(), req),
+      createProject: (req) => serviceRpc.createProjectViaConnect(getEndpoint(), req),
+      listProjects: (req) => serviceRpc.listProjectsViaConnect(getEndpoint(), req),
+      unarchiveProject: (projectId) =>
+        serviceRpc.unarchiveProjectViaConnect(getEndpoint(), projectId),
+      getProject: (projectId) => serviceRpc.getProjectViaConnect(getEndpoint(), projectId),
+      deleteProject: (req) => serviceRpc.deleteProjectViaConnect(getEndpoint(), req),
+      attachProjectMount: (req) => serviceRpc.attachProjectMountViaConnect(getEndpoint(), req),
+      detachProjectMount: (req) => serviceRpc.detachProjectMountViaConnect(getEndpoint(), req),
+      switchMountWorktree: (req) => serviceRpc.switchMountWorktreeViaConnect(getEndpoint(), req),
+      translateProjectPaths: (req) =>
+        serviceRpc.translateProjectPathsViaConnect(getEndpoint(), req),
+    };
+  }
+
+  private buildScopedUpdaterBridge(nodeId: string): DesktopUpdaterBridge {
+    return {
+      getUpdateState: () => this.updaterBridge.getUpdateState(),
+      checkForUpdates: (opts) =>
+        this.updaterBridge.checkForUpdates({
+          ...(opts ?? {}),
+          targetNodeId: opts?.targetNodeId ?? nodeId,
+        }),
+      setUpdateChannel: (channel, opts) =>
+        this.updaterBridge.setUpdateChannel(channel, {
+          targetNodeId: opts?.targetNodeId ?? nodeId,
+        }),
+      downloadDesktopUpdate: () => this.updaterBridge.downloadDesktopUpdate(),
+      quitAndInstallUpdate: (opts) => this.updaterBridge.quitAndInstallUpdate(opts),
+      applyBundledDaemonUpdate: (opts) => this.updaterBridge.applyBundledDaemonUpdate(opts),
+      updateLinkedService: (opts) =>
+        this.updaterBridge.updateLinkedService({
+          ...(opts ?? {}),
+          targetNodeId: opts?.targetNodeId ?? nodeId,
+        }),
+      bootstrapLocalDaemon: (opts) => this.updaterBridge.bootstrapLocalDaemon(opts),
+      selectLocalDaemonBinary: () => this.updaterBridge.selectLocalDaemonBinary(),
+      onUpdateStateChanged: (cb) => this.updaterBridge.onUpdateStateChanged(cb),
+    };
+  }
+
+  private buildScopedDiagnosticsBridge(nodeId: string): DesktopDiagnosticsBridge {
+    return {
+      exportLogs: (opts) =>
+        this.diagnostics.exportLogs({
+          ...opts,
+          targetNodeIds: opts.targetNodeIds?.length ? opts.targetNodeIds : [nodeId],
+        }),
+      openLogsDir: () => this.diagnostics.openLogsDir(),
+      revealLastExport: () => this.diagnostics.revealLastExport(),
+    };
+  }
+
+  private buildDevicesBridge(): DesktopDevicesBridge {
+    return {
+      listDevices: async () => {
+        await this.refreshKnownHubNodesBestEffort();
+        return this.buildDevicesSnapshot().devices as DeviceRecord[];
+      },
+      getDevicesState: async () => {
+        await this.refreshKnownHubNodesBestEffort();
+        return this.buildDevicesSnapshot();
+      },
+      connectDevice: (deviceId) => this.connectDeviceById(deviceId),
+      disconnectDevice: async (deviceId) => {
+        const cleanId = deviceId.trim();
+        if (!cleanId) return;
+        await this.disconnectSlot(cleanId);
+      },
+      updateDeviceMeta: async (deviceId, patch) => {
+        const cleanId = deviceId.trim();
+        if (!cleanId) {
+          throw new Error('设备 ID 不能为空');
+        }
+        const { all } = patchDeviceMetadataInStorage(this.deviceMetadata, cleanId, patch);
+        this.deviceMetadata = all;
+        this.emitDevicesStateChanged();
+        const snap = this.buildDevicesSnapshot();
+        return (
+          snap.devices.find((d) => d.deviceId === cleanId) ??
+          this.buildFallbackDeviceRecord(cleanId)
+        );
+      },
+      setRoutingPolicy: async (policy) => {
+        const current = this.getRoutingPolicy();
+        const next = sanitizeRoutingPolicy(policy, current);
+        const updatedPrefs = patchPreferencesInStorage({ routing: next });
+        this.memoryPreferences = updatedPrefs;
+        this.emitDevicesStateChanged();
+        return next;
+      },
+      probeDeviceRoutes: async (deviceId) => this.probeDeviceRoutesInWeb(deviceId),
+      listDirectCredentials: async (deviceId) => {
+        const cleanId = deviceId.trim();
+        if (!cleanId) return [];
+        return serviceRpc.listDirectCredentialsViaConnect(this.getEndpointConfigForNode(cleanId));
+      },
+      revokeDirectCredential: async (deviceId, credentialId) => {
+        const cleanId = deviceId.trim();
+        if (!cleanId) return false;
+        return serviceRpc.revokeDirectCredentialViaConnect(
+          this.getEndpointConfigForNode(cleanId),
+          credentialId,
+        );
+      },
+      generateDirectPairLink: async (deviceId, ttlSec) => {
+        const cleanId = deviceId.trim();
+        if (!cleanId) {
+          throw new Error('设备 ID 不能为空');
+        }
+        return serviceRpc.createDirectPairLinkViaConnect(
+          this.getEndpointConfigForNode(cleanId),
+          ttlSec,
+        );
+      },
+      consumeDirectPairLink: async (_uri, _alias) => {
+        throw new UnsupportedInWebRuntimeError(
+          'devices.consumeDirectPairLink',
+          '网页端暂不支持自签直连配对链接，请使用桌面端应用或在网页端通过中继加密连接接入设备。',
+        );
+      },
+      onDevicesStateChanged: (cb) => {
+        this.devicesStateListeners.add(cb);
+        return () => {
+          this.devicesStateListeners.delete(cb);
+        };
+      },
+    };
+  }
+
+  private createDisconnectedConnectionState(): ConnectionState {
+    return {
+      status: 'disconnected',
+      mode: null,
+      transportLabel: '',
+      endpointAddress: '',
+      clientId: this.memoryPreferences.clientId,
+      handshake: null,
+      harnesses: [],
+      error: null,
+      connectedAtUnixMs: null,
+      latencyMs: null,
+      reconnecting: false,
+      reconnectAttempt: 0,
+      lastPingUnixMs: null,
+    };
+  }
+
+  private cloneConnectionState(state: ConnectionState): ConnectionState {
+    return {
+      ...state,
+      harnesses: [...state.harnesses],
+    };
+  }
+
+  private getFocusedConnectionState(): ConnectionState {
+    if (this.focusedNodeId) {
+      const slot = this.nodeSlots.get(this.focusedNodeId);
+      if (slot) {
+        return slot.connectionState;
+      }
+    }
+    return this.connectionState;
+  }
+
+  private getSlotConnectionState(nodeId: string): ConnectionState {
+    const cleanId = nodeId.trim();
+    const slot = cleanId ? this.nodeSlots.get(cleanId) : undefined;
+    return slot ? slot.connectionState : this.createDisconnectedConnectionState();
+  }
+
+  private getSlotConnectTransport(nodeId?: string): Transport | null {
+    const cleanId = nodeId?.trim();
+    if (!cleanId) return null;
+    return this.nodeSlots.get(cleanId)?.connectTransport ?? null;
+  }
+
+  private createSlotDynamicRelayFetch(getSlot: () => WebNodeSlot): typeof globalThis.fetch {
+    return (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const slot = getSlot();
+      if (!slot.activeFetchImpl && slot.relayReconnectPromise) {
+        await waitForPromiseOrAbortSignal(slot.relayReconnectPromise, init?.signal);
+      }
+      const fn = slot.activeFetchImpl;
+      if (!fn) {
+        throw new Error('中继加密隧道已关闭，请重新连接目标设备');
+      }
+      try {
+        return await fn(input, init);
+      } catch (err) {
+        const isPreSendClosed =
+          Boolean(
+            err && typeof err === 'object' && (err as { relayPreSend?: boolean }).relayPreSend,
+          ) && !init?.signal?.aborted;
+        if (isPreSendClosed) {
+          for (let tick = 0; tick < 4 && !slot.relayReconnectPromise; tick++) {
+            await Promise.resolve();
+          }
+          if (slot.relayReconnectPromise) {
+            await waitForPromiseOrAbortSignal(slot.relayReconnectPromise, init?.signal);
+            const nextFn = slot.activeFetchImpl;
+            if (nextFn && nextFn !== fn) {
+              return nextFn(input, init);
+            }
+          }
+        }
+        throw err;
+      }
+    }) as typeof globalThis.fetch;
+  }
+
+  private resolveInitialSlotKey(config: ConnectionConfig, hint?: string): string {
+    if (hint?.trim()) {
+      return hint.trim();
+    }
+    if (config.mode === 'remote') {
+      if (config.remote.transport === 'hub_zk_relay' && config.remote.nodeId?.trim()) {
+        return config.remote.nodeId.trim();
+      }
+      const profiles = readProfilesFromStorage(this.memoryProfiles);
+      if (config.profileId?.trim()) {
+        const matched = profiles.find((p) => p.id === config.profileId);
+        if (matched?.lastKnownDaemonId?.trim()) {
+          return matched.lastKnownDaemonId.trim();
+        }
+        return `profile:${config.profileId.trim()}`;
+      }
+      if (config.remote.transport === 'connect_https') {
+        const normalizedUrl = normalizeBaseUrl(config.remote.baseUrl);
+        const matched = profiles.find(
+          (p) =>
+            p.transport === 'connect_https' &&
+            p.address &&
+            normalizeBaseUrl(p.address) === normalizedUrl,
+        );
+        if (matched) {
+          return matched.lastKnownDaemonId?.trim() || `profile:${matched.id}`;
+        }
+        return normalizedUrl ? `https:${normalizedUrl}` : `https:slot-${this.nowFn()}`;
+      }
+    }
+    return `slot-${this.nowFn()}`;
+  }
+
+  private countActiveSlots(excludeNodeId?: string): number {
+    let count = 0;
+    for (const slot of this.nodeSlots.values()) {
+      if (excludeNodeId && slot.nodeId === excludeNodeId) continue;
+      if (
+        slot.connectionState.status === 'connected' ||
+        slot.connectionState.status === 'connecting'
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  private async connectIntoPool(
+    config: ConnectionConfig,
+    opts: {
+      readonly preserveOtherSlots: boolean;
+      readonly focus: boolean;
+      readonly targetSlotKeyHint?: string;
+    },
+  ): Promise<ConnectionState> {
+    // 前置拦截纯 Web 不支持的模式/传输，严禁波及池内健康连接
+    if (config.mode === 'persistent') {
+      throw new UnsupportedInWebRuntimeError(
+        'connect(persistent)',
+        '网页端暂不支持直接连接本机服务，请连接远端设备或使用桌面端应用',
+      );
+    }
+    if (config.mode === 'ephemeral') {
+      throw new UnsupportedInWebRuntimeError(
+        'connect(ephemeral)',
+        '网页端暂不支持直接启动本机服务，请连接远端设备或使用桌面端应用',
+      );
+    }
+    if (config.remote.transport === 'ssh_tunnel') {
+      throw new UnsupportedInWebRuntimeError(
+        'connect(ssh_tunnel)',
+        '网页端暂不支持通过本机 SSH 隧道转发连接，请改用 HTTPS 直连或中继加密连接',
+      );
+    }
+    if (config.remote.transport === 'direct_tcp') {
+      throw new UnsupportedInWebRuntimeError(
+        'connect(direct_tcp)',
+        '网页端暂不支持 TLS 直连方式，请改用 HTTPS 直连或中继加密连接',
+      );
+    }
+
+    const initialKey = this.resolveInitialSlotKey(config, opts.targetSlotKeyHint);
+    if (opts.preserveOtherSlots) {
+      if (this.countActiveSlots(initialKey) >= MAX_WEB_HARD_CONCURRENT) {
+        throw new Error(
+          `同时在线设备数量已达上限（${MAX_WEB_HARD_CONCURRENT} 台），请先断开部分闲置设备后再接入。`,
+        );
+      }
+    } else {
+      // 兼容传统单节点 connect(config)：切入新目标前先清理旧的聚焦槽位
+      if (this.focusedNodeId && this.focusedNodeId !== initialKey) {
+        await this.disconnectSlot(this.focusedNodeId, { suppressFocusEmit: true });
+      }
+    }
+
+    const existing = this.nodeSlots.get(initialKey);
+    if (existing) {
+      existing.generation += 1;
+      const prevRelay = this.clearSlotEndpointState(existing);
+      this.streamHub.abortNodeStreamsAndFlush(existing.nodeId);
+      if (prevRelay) {
+        await prevRelay.close().catch(() => undefined);
+      }
+    }
+
+    let slotRef!: WebNodeSlot;
+    const slot: WebNodeSlot = existing ?? {
+      nodeId: initialKey,
+      profileId: config.profileId,
+      hubUrl: config.remote.transport === 'hub_zk_relay' ? config.remote.hubUrl : undefined,
+      config,
+      connectionState: this.createDisconnectedConnectionState(),
+      connectTransport: null,
+      connectBaseUrl: null,
+      bearerToken: null,
+      activeFetchImpl: null,
+      activeRelaySession: null,
+      relayReconnectPromise: null,
+      cancelRelayReconnect: null,
+      smoothedRelayLatencyMs: null,
+      dynamicRelayFetch: this.createSlotDynamicRelayFetch(() => slotRef),
+      generation: 0,
+      hubRelayDialInFlight: false,
+      directEndpoints: [],
+    };
+    slotRef = slot;
+    slot.config = config;
+    if (config.profileId) slot.profileId = config.profileId;
+    if (config.remote.transport === 'hub_zk_relay' && config.remote.hubUrl) {
+      slot.hubUrl = config.remote.hubUrl;
+    }
+    const gen = ++slot.generation;
+    const isHubRelay = config.remote.transport === 'hub_zk_relay';
+    if (isHubRelay) {
+      slot.hubRelayDialInFlight = true;
+    }
+    if (config.remote.transport === 'connect_https' && config.remote.bearerToken) {
+      const normalizedUrl = normalizeBaseUrl(config.remote.baseUrl);
+      if (normalizedUrl) {
+        this.inMemoryConnectHttpsTokens.set(normalizedUrl, config.remote.bearerToken);
+      }
+      if (config.profileId) {
+        this.inMemoryConnectHttpsTokens.set(config.profileId, config.remote.bearerToken);
+      }
+    }
+
+    this.nodeSlots.set(slot.nodeId, slot);
+    if (opts.focus || !this.focusedNodeId) {
+      this.focusedNodeId = slot.nodeId;
+    }
+
+    try {
+      const state = await establishWebConnection(config, {
+        clientId: this.memoryPreferences.clientId,
+        fetchImpl: this.fetchImpl,
+        hubZkRelayConnector: this.hubZkRelayConnector,
+        hubRelayDeps: {
+          tofuStore: this.hubClient.getTofuStore(),
+          openRelaySession: (daemonId, hubUrl) => this.hubClient.openRelaySession(daemonId, hubUrl),
+          webSocketFactory: this.webSocketFactory,
+          createBinaryTransport: this.createRelayBinaryTransport,
+          yamuxOptions: this.yamuxOptions,
+          onRelayPingRtt: (session, rawRttMs) =>
+            this.handleRelayPingRtt(slot, session, rawRttMs, gen),
+          onRelaySessionClosed: (session, err) =>
+            this.handleRelaySessionClosed(slot, session, err),
+        },
+        getConnectionState: () => slot.connectionState,
+        emitConnectionState: (next) => {
+          if (gen !== slot.generation) return;
+          this.updateSlotConnectionState(slot, next);
+        },
+        onTransportReady: ({
+          connectBaseUrl,
+          bearerToken,
+          connectTransport,
+          activeFetchImpl,
+          relaySession,
+        }) => {
+          if (gen !== slot.generation) {
+            if (relaySession) {
+              void relaySession.close().catch(() => undefined);
+            }
+            throw new Error('连接已取消：会话代际已变更');
+          }
+          slot.connectBaseUrl = connectBaseUrl;
+          slot.bearerToken = bearerToken;
+          slot.connectTransport = connectTransport;
+          slot.activeFetchImpl = activeFetchImpl ?? null;
+          slot.activeRelaySession = relaySession ?? null;
+        },
+        onTransportCleared: () => {
+          if (gen !== slot.generation) return;
+          this.clearSlotEndpointState(slot);
         },
       });
+
+      if (gen !== slot.generation) {
+        return slot.connectionState;
+      }
+
+      if (state.status === 'connected') {
+        const realDaemonId = state.handshake?.daemonId?.trim() || '';
+        if (realDaemonId && slot.nodeId !== realDaemonId) {
+          await this.promoteSlotIdentity(slot, realDaemonId);
+        }
+
+        if (config.remote.transport === 'connect_https' && config.remote.bearerToken) {
+          this.inMemoryConnectHttpsTokens.set(slot.nodeId, config.remote.bearerToken);
+        }
+
+        if (config.remote.transport === 'hub_zk_relay' && config.remote.hubUrl) {
+          this.hubClient.registerActiveTunnel(slot.nodeId, config.remote.hubUrl);
+        }
+
+        const hostname = state.handshake?.hostname?.trim();
+        if (hostname || state.connectedAtUnixMs) {
+          const { all } = patchDeviceMetadataInStorage(this.deviceMetadata, slot.nodeId, {
+            ...(hostname ? { lastKnownHostname: hostname } : {}),
+            lastSeenUnixMs: state.connectedAtUnixMs ?? this.nowFn(),
+          });
+          this.deviceMetadata = all;
+        }
+
+        const endpoint = this.getEndpointConfigForNode(slot.nodeId);
+        if (slot.connectBaseUrl && this.streamHub.hasNoticeListeners()) {
+          this.streamHub.startWatchNotices(endpoint, 0, 0, slot.nodeId);
+        }
+        if (slot.connectBaseUrl && this.streamHub.hasCallbackListeners()) {
+          this.streamHub.startSubscribeCallbacks(endpoint, 0, slot.nodeId);
+        }
+        this.emitDevicesStateChanged();
+      }
+      return state;
+    } catch (err) {
+      if (gen !== slot.generation) {
+        return slot.connectionState;
+      }
+      this.emitDevicesStateChanged();
+      throw err;
+    } finally {
+      if (isHubRelay && gen === slot.generation) {
+        slot.hubRelayDialInFlight = false;
+      }
     }
-    return this.connect(cfg);
   }
 
-  private clearActiveEndpointState(): BrowserHubRelaySession | null {
-    const previousRelay = this.activeRelaySession;
-    const cancelReconnect = this.cancelRelayReconnect;
-    this.cancelRelayReconnect = null;
-    this.relayReconnectPromise = null;
+  private async promoteSlotIdentity(slot: WebNodeSlot, realDaemonId: string): Promise<void> {
+    const oldKey = slot.nodeId;
+    if (!realDaemonId || oldKey === realDaemonId) {
+      return;
+    }
+    const existingTarget = this.nodeSlots.get(realDaemonId);
+    if (existingTarget && existingTarget !== slot) {
+      existingTarget.generation += 1;
+      const oldRelay = this.clearSlotEndpointState(existingTarget);
+      this.streamHub.abortNodeStreamsAndFlush(realDaemonId);
+      if (oldRelay) {
+        await oldRelay.close().catch(() => undefined);
+      }
+    }
+    this.nodeSlots.delete(oldKey);
+    slot.nodeId = realDaemonId;
+    this.nodeSlots.set(realDaemonId, slot);
+    if (this.focusedNodeId === oldKey) {
+      this.focusedNodeId = realDaemonId;
+    }
+    this.deviceMetadata = migrateDeviceMetadataInStorage(this.deviceMetadata, oldKey, realDaemonId);
+    if (slot.profileId) {
+      const profiles = readProfilesFromStorage(this.memoryProfiles);
+      const matched = profiles.find((p) => p.id === slot.profileId);
+      if (matched && matched.lastKnownDaemonId !== realDaemonId) {
+        const nextProfiles = upsertProfileInStorage(this.memoryProfiles, {
+          ...matched,
+          lastKnownDaemonId: realDaemonId,
+        });
+        this.memoryProfiles = nextProfiles;
+      }
+    }
+  }
+
+  private async disconnectSlot(
+    rawNodeId: string,
+    options?: { readonly suppressFocusEmit?: boolean },
+  ): Promise<void> {
+    const cleanId = rawNodeId.trim();
+    const slot = this.nodeSlots.get(cleanId);
+    if (!slot) {
+      return;
+    }
+    slot.generation += 1;
+    slot.hubRelayDialInFlight = false;
+    const prevRelay = this.clearSlotEndpointState(slot);
+    this.streamHub.abortNodeStreamsAndFlush(slot.nodeId);
+    this.nodeSlots.delete(slot.nodeId);
+    this.hubClient.unregisterActiveTunnel(slot.nodeId);
+
+    if (prevRelay) {
+      await prevRelay.close().catch(() => undefined);
+    }
+
+    const disconnectedState = this.createDisconnectedConnectionState();
+    this.updaterBridge.handleConnectionStateChanged(disconnectedState, slot.nodeId);
+
+    if (this.focusedNodeId === slot.nodeId) {
+      const nextConnected = Array.from(this.nodeSlots.values()).find(
+        (s) => s.connectionState.status === 'connected',
+      );
+      this.focusedNodeId = nextConnected ? nextConnected.nodeId : null;
+      if (!options?.suppressFocusEmit) {
+        const nextFocusState = nextConnected ? nextConnected.connectionState : disconnectedState;
+        this.connectionState = nextFocusState;
+        this.streamHub.emitConnectionState(nextFocusState);
+      }
+    }
+    this.emitDevicesStateChanged();
+  }
+
+  private async disconnectFocusedSlot(): Promise<ConnectionState> {
+    if (this.focusedNodeId && this.nodeSlots.has(this.focusedNodeId)) {
+      await this.disconnectSlot(this.focusedNodeId);
+    } else {
+      this.streamHub.abortAllStreamsAndFlush();
+      const nextState = this.createDisconnectedConnectionState();
+      this.connectionState = nextState;
+      this.streamHub.emitConnectionState(nextState);
+      this.updaterBridge.handleConnectionStateChanged(nextState);
+      this.emitDevicesStateChanged();
+    }
+    return this.createDisconnectedConnectionState();
+  }
+
+  private async disconnectAllHubRelaySlots(): Promise<void> {
+    const relayNodeIds: string[] = [];
+    for (const slot of this.nodeSlots.values()) {
+      const isRelay =
+        slot.activeRelaySession !== null ||
+        slot.hubRelayDialInFlight ||
+        isVirtualRelayUrl(slot.connectBaseUrl) ||
+        (slot.config.mode === 'remote' && slot.config.remote.transport === 'hub_zk_relay');
+      if (isRelay) {
+        relayNodeIds.push(slot.nodeId);
+      }
+    }
+    for (const nodeId of relayNodeIds) {
+      await this.disconnectSlot(nodeId);
+    }
+  }
+
+  private async reconnectSlotConfig(targetNodeId?: string): Promise<ConnectionState> {
+    const resolvedId = targetNodeId?.trim() || this.focusedNodeId;
+    const slot = resolvedId ? this.nodeSlots.get(resolvedId) : undefined;
+    if (!slot) {
+      return this.getFocusedConnectionState();
+    }
+    const cfg = slot.config;
+    const nextCfg: ConnectionConfig =
+      cfg.mode === 'remote' && cfg.remote.transport === 'hub_zk_relay'
+        ? {
+            ...cfg,
+            remote: {
+              ...cfg.remote,
+              relayToken: undefined,
+            },
+          }
+        : cfg;
+    return this.connectIntoPool(nextCfg, {
+      preserveOtherSlots: true,
+      focus: slot.nodeId === this.focusedNodeId,
+      targetSlotKeyHint: slot.nodeId,
+    });
+  }
+
+  private async connectDeviceById(rawDeviceId: string): Promise<DeviceRecord> {
+    const deviceId = rawDeviceId.trim();
+    if (!deviceId) {
+      throw new Error('目标设备 ID 不能为空');
+    }
+
+    const existingSlot = this.nodeSlots.get(deviceId);
+    if (existingSlot && existingSlot.connectionState.status === 'connected') {
+      const existingRecord = this.buildDevicesSnapshot().devices.find(
+        (d) => d.deviceId === deviceId,
+      );
+      if (existingRecord) return existingRecord;
+    }
+
+    if (this.countActiveSlots(deviceId) >= MAX_WEB_HARD_CONCURRENT) {
+      throw new Error(
+        `同时在线设备数量已达上限（${MAX_WEB_HARD_CONCURRENT} 台），请先断开部分闲置设备后再接入。`,
+      );
+    }
+
+    // 1. 优先复用已有槽位的连接配置（如断连后重连）
+    if (existingSlot) {
+      const cfg = existingSlot.config;
+      if (cfg.mode === 'remote' && cfg.remote.transport === 'hub_zk_relay') {
+        const res = await this.hubClient.connectNode(cfg.remote.nodeId || deviceId, {
+          hubUrl: cfg.remote.hubUrl || undefined,
+        });
+        if (!res.ok) {
+          throw Object.assign(new Error(res.error), res.mismatch ? { mismatch: res.mismatch } : {});
+        }
+        return (
+          this.buildDevicesSnapshot().devices.find((d) => d.deviceId === res.daemonId) ??
+          this.buildFallbackDeviceRecord(res.daemonId)
+        );
+      }
+      await this.connectIntoPool(cfg, {
+        preserveOtherSlots: true,
+        focus: !this.focusedNodeId,
+        targetSlotKeyHint: deviceId,
+      });
+      const latestSnap = this.buildDevicesSnapshot();
+      return (
+        latestSnap.devices.find((d) => d.deviceId === deviceId || d.profileId === existingSlot.profileId) ??
+        this.buildFallbackDeviceRecord(deviceId)
+      );
+    }
+
+    // 2. 匹配已知或可拉取的 VerdorHub 节点目录
+    let hubNode = this.findKnownHubNodeByDaemonId(deviceId);
+    if (!hubNode) {
+      await this.refreshKnownHubNodesBestEffort();
+      hubNode = this.findKnownHubNodeByDaemonId(deviceId);
+    }
+    if (hubNode) {
+      const res = await this.hubClient.connectNode(hubNode.daemonId, {
+        hubUrl: hubNode.hubUrl,
+      });
+      if (!res.ok) {
+        throw Object.assign(new Error(res.error), res.mismatch ? { mismatch: res.mismatch } : {});
+      }
+      return (
+        this.buildDevicesSnapshot().devices.find((d) => d.deviceId === res.daemonId) ??
+        this.buildFallbackDeviceRecord(res.daemonId)
+      );
+    }
+
+    // 3. 匹配已保存的 RemoteNodeProfile（严格拒绝自签 direct_tcp / ssh_tunnel，支持 connect_https）
+    const profiles = readProfilesFromStorage(this.memoryProfiles);
+    const strippedProfileId = deviceId.startsWith('profile:') ? deviceId.slice('profile:'.length) : deviceId;
+    const matchedProfile = profiles.find(
+      (p) =>
+        p.id === strippedProfileId ||
+        p.lastKnownDaemonId === deviceId ||
+        `profile:${p.id}` === deviceId,
+    );
+    if (matchedProfile) {
+      if (matchedProfile.transport === 'direct_tcp' || matchedProfile.transport === 'ssh_tunnel') {
+        throw new UnsupportedInWebRuntimeError(
+          `devices.connectDevice(${matchedProfile.transport})`,
+          '网页端暂不支持自签直连或 SSH 隧道，请改用 HTTPS 直连或中继加密连接',
+        );
+      }
+      if (matchedProfile.transport === 'connect_https') {
+        const baseUrl = normalizeBaseUrl(matchedProfile.address ?? '');
+        if (!baseUrl) {
+          throw new Error(`设备档案 ${matchedProfile.name || matchedProfile.id} 缺少有效的 HTTPS 服务地址`);
+        }
+        const bearerToken =
+          this.inMemoryConnectHttpsTokens.get(deviceId) ??
+          this.inMemoryConnectHttpsTokens.get(matchedProfile.id) ??
+          this.inMemoryConnectHttpsTokens.get(baseUrl) ??
+          '';
+        const state = await this.connectIntoPool(
+          {
+            mode: 'remote',
+            profileId: matchedProfile.id,
+            profileName: matchedProfile.name,
+            remote: {
+              transport: 'connect_https',
+              baseUrl,
+              bearerToken,
+            },
+          },
+          {
+            preserveOtherSlots: true,
+            focus: !this.focusedNodeId,
+            targetSlotKeyHint: deviceId,
+          },
+        );
+        const promotedId = state.handshake?.daemonId?.trim() || deviceId;
+        return (
+          this.buildDevicesSnapshot().devices.find((d) => d.deviceId === promotedId) ??
+          this.buildFallbackDeviceRecord(promotedId)
+        );
+      }
+    }
+
+    // 4. 若当前已有已配对 Hub，尝试按 daemonId 直接经 Hub 建连
+    const hasPaired = await this.hasPairedHubSession();
+    if (hasPaired) {
+      const res = await this.hubClient.connectNode(deviceId);
+      if (!res.ok) {
+        throw Object.assign(new Error(res.error), res.mismatch ? { mismatch: res.mismatch } : {});
+      }
+      return (
+        this.buildDevicesSnapshot().devices.find((d) => d.deviceId === res.daemonId) ??
+        this.buildFallbackDeviceRecord(res.daemonId)
+      );
+    }
+
+    throw new Error(`未找到可连接的远端设备：${deviceId}`);
+  }
+
+  private async probeDeviceRoutesInWeb(rawDeviceId: string): Promise<DeviceRouteProbeResultDto> {
+    const deviceId = rawDeviceId.trim();
+    const slot = this.nodeSlots.get(deviceId);
+    const hubNode = this.findKnownHubNodeByDaemonId(deviceId);
+    const candidates: DeviceRouteCandidateProbeDto[] = [];
+
+    if (slot && slot.connectionState.status === 'connected') {
+      const isRelay = slot.config.mode === 'remote' && slot.config.remote.transport === 'hub_zk_relay';
+      const activeLinkKind: DeviceActiveLinkKind = isRelay ? 'hub_zk_relay' : 'connect_https';
+      candidates.push({
+        kind: isRelay ? 'hub_zk_relay' : 'custom',
+        addr: slot.connectionState.endpointAddress || slot.connectBaseUrl || '',
+        reachable: true,
+        latencyMs: slot.connectionState.latencyMs ?? null,
+      });
+      return {
+        deviceId,
+        promoted: false,
+        activeLinkKind,
+        endpointAddress: slot.connectionState.endpointAddress,
+        latencyMs: slot.connectionState.latencyMs ?? null,
+        candidates,
+      };
+    }
+
+    if (hubNode) {
+      candidates.push({
+        kind: 'hub_zk_relay',
+        addr: hubNode.hubUrl ? `hub://${safeExtractHost(hubNode.hubUrl)}/${hubNode.daemonId}` : hubNode.daemonId,
+        reachable: hubNode.online,
+        latencyMs: null,
+        ...(hubNode.online ? {} : { error: '设备当前未在线' }),
+      });
+    }
+
+    return {
+      deviceId,
+      promoted: false,
+      activeLinkKind: 'disconnected',
+      endpointAddress: slot?.connectionState.endpointAddress ?? '',
+      latencyMs: null,
+      candidates,
+    };
+  }
+
+  private getRoutingPolicy(): RoutingPolicy {
+    return sanitizeRoutingPolicy(
+      readPreferencesFromStorage().routing ?? this.memoryPreferences.routing,
+      DEFAULT_ROUTING_POLICY,
+    );
+  }
+
+  private mergeKnownHubNodes(nodes: readonly HubNodeInfo[], scopedHubUrl?: string): void {
+    if (scopedHubUrl) {
+      const cleanScope = scopedHubUrl.replace(/\/+$/, '').toLowerCase();
+      for (const [key, entry] of Array.from(this.knownHubNodes.entries())) {
+        if ((entry.hubUrl ?? '').replace(/\/+$/, '').toLowerCase() === cleanScope) {
+          this.knownHubNodes.delete(key);
+        }
+      }
+    } else {
+      this.knownHubNodes.clear();
+    }
+    for (const node of nodes) {
+      if (!node.daemonId?.trim()) continue;
+      const key = `${(node.hubUrl ?? '').replace(/\/+$/, '').toLowerCase()}::${node.daemonId.trim()}`;
+      this.knownHubNodes.set(key, node);
+    }
+    this.emitDevicesStateChanged();
+  }
+
+  private pruneKnownHubNodes(scopedHubUrl?: string): void {
+    if (!scopedHubUrl) {
+      this.knownHubNodes.clear();
+    } else {
+      const cleanScope = scopedHubUrl.replace(/\/+$/, '').toLowerCase();
+      for (const [key, entry] of Array.from(this.knownHubNodes.entries())) {
+        if ((entry.hubUrl ?? '').replace(/\/+$/, '').toLowerCase() === cleanScope) {
+          this.knownHubNodes.delete(key);
+        }
+      }
+    }
+    this.emitDevicesStateChanged();
+  }
+
+  private findKnownHubNodeByDaemonId(daemonId: string): HubNodeInfo | undefined {
+    let fallback: HubNodeInfo | undefined;
+    for (const node of this.knownHubNodes.values()) {
+      if (node.daemonId !== daemonId) continue;
+      if (node.online) return node;
+      fallback ??= node;
+    }
+    return fallback;
+  }
+
+  private async refreshKnownHubNodesBestEffort(): Promise<void> {
+    try {
+      const paired = await this.hasPairedHubSession();
+      if (!paired) return;
+      await this.hubClient.listMyNodes();
+    } catch {
+      // Hub 离线或未授权时静默回退至已缓存目录与活跃槽位
+    }
+  }
+
+  private buildDevicesSnapshot(): DevicesStateSnapshot {
+    const metadataMap = readDevicesMetadataFromStorage(this.deviceMetadata);
+    this.deviceMetadata = metadataMap;
+    const profiles = readProfilesFromStorage(this.memoryProfiles);
+    const merged = new Map<
+      string,
+      {
+        deviceId: string;
+        daemonId: string | null;
+        profileId?: string;
+        hostname: string;
+        osArch?: string;
+        hubUrls: Set<string>;
+        onlineInHub: boolean;
+        hubLastSeenUnixMs: number | null;
+        directEndpoints: DirectEndpointHintDto[];
+        directCertSha256?: string;
+        profileAddress?: string;
+        slot?: WebNodeSlot;
+      }
+    >();
+
+    // 1. 融合已知 Hub 节点目录
+    for (const hubNode of this.knownHubNodes.values()) {
+      const id = hubNode.daemonId.trim();
+      if (!id) continue;
+      let acc = merged.get(id);
+      if (!acc) {
+        acc = {
+          deviceId: id,
+          daemonId: id,
+          hostname: hubNode.hostname || id,
+          osArch: hubNode.osArch || undefined,
+          hubUrls: new Set<string>(),
+          onlineInHub: false,
+          hubLastSeenUnixMs: null,
+          directEndpoints: [],
+        };
+        merged.set(id, acc);
+      }
+      if (hubNode.hubUrl) acc.hubUrls.add(hubNode.hubUrl);
+      if (hubNode.online) acc.onlineInHub = true;
+      if (hubNode.hostname && (!acc.hostname || acc.hostname === id)) {
+        acc.hostname = hubNode.hostname;
+      }
+      if (hubNode.osArch && !acc.osArch) {
+        acc.osArch = hubNode.osArch;
+      }
+      if (hubNode.lastSeenUnixMs > 0) {
+        acc.hubLastSeenUnixMs = Math.max(acc.hubLastSeenUnixMs ?? 0, hubNode.lastSeenUnixMs);
+      }
+      if (hubNode.directEndpoints && hubNode.directEndpoints.length > 0 && acc.directEndpoints.length === 0) {
+        acc.directEndpoints = [...hubNode.directEndpoints];
+      }
+      if (hubNode.directCertSha256 && !acc.directCertSha256) {
+        acc.directCertSha256 = hubNode.directCertSha256;
+      }
+    }
+
+    // 2. 融合已保存的 connect_https 档案（纯 Web 自动跳过自签 direct_tcp / ssh_tunnel）
+    for (const profile of profiles) {
+      if (profile.transport !== 'connect_https') continue;
+      const key = profile.lastKnownDaemonId?.trim() || `profile:${profile.id}`;
+      let acc = merged.get(key);
+      if (!acc) {
+        acc = {
+          deviceId: key,
+          daemonId: profile.lastKnownDaemonId?.trim() || null,
+          profileId: profile.id,
+          hostname: profile.name || key,
+          hubUrls: new Set<string>(),
+          onlineInHub: false,
+          hubLastSeenUnixMs: null,
+          directEndpoints: [],
+          profileAddress: profile.address,
+        };
+        merged.set(key, acc);
+      } else {
+        acc.profileId ??= profile.id;
+        acc.profileAddress ??= profile.address;
+      }
+    }
+
+    // 3. 融合多活池活跃槽位
+    for (const slot of this.nodeSlots.values()) {
+      const key = slot.nodeId;
+      let acc = merged.get(key);
+      const hs = slot.connectionState.handshake;
+      if (!acc) {
+        acc = {
+          deviceId: key,
+          daemonId: hs?.daemonId?.trim() || (key.startsWith('profile:') || key.startsWith('https:') ? null : key),
+          profileId: slot.profileId,
+          hostname: hs?.hostname?.trim() || key,
+          osArch:
+            hs?.daemonOs && hs?.daemonArch ? `${hs.daemonOs}/${hs.daemonArch}` : undefined,
+          hubUrls: new Set<string>(),
+          onlineInHub: false,
+          hubLastSeenUnixMs: null,
+          directEndpoints: [],
+        };
+        merged.set(key, acc);
+      }
+      acc.slot = slot;
+      if (hs?.daemonId?.trim()) acc.daemonId = hs.daemonId.trim();
+      if (hs?.hostname?.trim()) acc.hostname = hs.hostname.trim();
+      if (hs?.daemonOs && hs?.daemonArch) acc.osArch = `${hs.daemonOs}/${hs.daemonArch}`;
+      if (slot.hubUrl) acc.hubUrls.add(slot.hubUrl);
+      if (slot.profileId) acc.profileId = slot.profileId;
+      if (slot.directEndpoints.length > 0) acc.directEndpoints = [...slot.directEndpoints];
+      if (slot.directCertSha256) acc.directCertSha256 = slot.directCertSha256;
+    }
+
+    const devices: DeviceRecord[] = [];
+    for (const acc of merged.values()) {
+      const meta = metadataMap[acc.deviceId];
+      const slot = acc.slot;
+      const status = slot?.connectionState.status ?? 'disconnected';
+      const activeLinkKind: DeviceActiveLinkKind =
+        slot && (status === 'connected' || status === 'connecting')
+          ? slot.config.mode === 'remote' && slot.config.remote.transport === 'hub_zk_relay'
+            ? 'hub_zk_relay'
+            : 'connect_https'
+          : 'disconnected';
+      const transportLabel =
+        activeLinkKind === 'hub_zk_relay'
+          ? '中继加密连接'
+          : activeLinkKind === 'connect_https'
+            ? 'HTTPS 直连'
+            : '';
+      const hubUrls = Array.from(acc.hubUrls);
+      const endpointAddress =
+        slot?.connectionState.endpointAddress ||
+        acc.profileAddress ||
+        (hubUrls[0] && acc.daemonId ? `hub://${safeExtractHost(hubUrls[0])}/${acc.daemonId}` : '');
+
+      devices.push({
+        deviceId: acc.deviceId,
+        daemonId: acc.daemonId,
+        ...(acc.profileId ? { profileId: acc.profileId } : {}),
+        isLocal: false,
+        hostname: acc.hostname || meta?.lastKnownHostname || acc.deviceId,
+        ...(acc.osArch ? { osArch: acc.osArch } : {}),
+        alias: meta?.alias ?? '',
+        colorToken: meta?.colorToken ?? pickDefaultDeviceColor(acc.deviceId, false),
+        autoConnect: meta?.autoConnect ?? false,
+        routePolicy: meta?.routePolicy ?? 'inherit',
+        allowBrowserCookieSync: meta?.allowBrowserCookieSync ?? false,
+        status,
+        mode: slot ? slot.connectionState.mode : null,
+        isLocalTransport: false,
+        activeLinkKind,
+        transportLabel,
+        endpointAddress,
+        latencyMs: slot?.connectionState.latencyMs ?? null,
+        reconnecting: Boolean(slot?.connectionState.reconnecting),
+        reconnectAttempt: slot?.connectionState.reconnectAttempt ?? 0,
+        error: slot?.connectionState.error ?? null,
+        connectedAtUnixMs: slot?.connectionState.connectedAtUnixMs ?? null,
+        lastSeenUnixMs:
+          slot?.connectionState.connectedAtUnixMs ??
+          acc.hubLastSeenUnixMs ??
+          meta?.lastSeenUnixMs ??
+          null,
+        hubUrls,
+        onlineInHub: acc.onlineInHub,
+        directEndpoints: acc.directEndpoints,
+        ...(acc.directCertSha256 ? { directCertSha256: acc.directCertSha256 } : {}),
+        directAuthReady: false,
+        handshake: slot?.connectionState.handshake ?? null,
+        harnesses: slot ? [...slot.connectionState.harnesses] : [],
+      });
+    }
+
+    const activeDeviceIds = devices
+      .filter((d) => d.status === 'connected' || d.status === 'connecting')
+      .map((d) => d.deviceId);
+
+    return {
+      devices,
+      routingPolicy: this.getRoutingPolicy(),
+      localDeviceId: null,
+      activeDeviceIds,
+      maxSoftConcurrent: MAX_WEB_SOFT_CONCURRENT,
+      maxHardConcurrent: MAX_WEB_HARD_CONCURRENT,
+    };
+  }
+
+  private buildFallbackDeviceRecord(deviceId: string): DeviceRecord {
+    const meta = this.deviceMetadata[deviceId];
+    return {
+      deviceId,
+      daemonId: deviceId.startsWith('profile:') ? null : deviceId,
+      isLocal: false,
+      hostname: meta?.lastKnownHostname || deviceId,
+      alias: meta?.alias ?? '',
+      colorToken: meta?.colorToken ?? pickDefaultDeviceColor(deviceId, false),
+      autoConnect: meta?.autoConnect ?? false,
+      routePolicy: meta?.routePolicy ?? 'inherit',
+      allowBrowserCookieSync: meta?.allowBrowserCookieSync ?? false,
+      status: 'disconnected',
+      mode: null,
+      isLocalTransport: false,
+      activeLinkKind: 'disconnected',
+      transportLabel: '',
+      endpointAddress: '',
+      latencyMs: null,
+      reconnecting: false,
+      reconnectAttempt: 0,
+      error: null,
+      connectedAtUnixMs: null,
+      lastSeenUnixMs: meta?.lastSeenUnixMs ?? null,
+      hubUrls: [],
+      onlineInHub: false,
+      directEndpoints: [],
+      directAuthReady: false,
+      handshake: null,
+      harnesses: [],
+    };
+  }
+
+  private emitDevicesStateChanged(): void {
+    if (this.devicesStateListeners.size === 0) return;
+    const snapshot = this.buildDevicesSnapshot();
+    for (const listener of this.devicesStateListeners) {
+      listener(snapshot);
+    }
+  }
+
+  private resolveDiagnosticHandles(
+    targetNodeIds?: readonly string[],
+  ): readonly WebDiagnosticsNodeHandle[] {
+    const requested = (targetNodeIds ?? [])
+      .map((id) => id.trim())
+      .filter((id) => id.length > 0);
+    const ids =
+      requested.length > 0
+        ? requested
+        : Array.from(this.nodeSlots.values())
+            .filter((s) => s.connectionState.status === 'connected')
+            .map((s) => s.nodeId);
+
+    return ids.map((nodeId) => {
+      const endpointFn = () => this.getEndpointConfigForNode(nodeId);
+      return {
+        nodeId,
+        alias: this.deviceMetadata[nodeId]?.alias || undefined,
+        getConnectionState: () => this.cloneConnectionState(this.getSlotConnectionState(nodeId)),
+        isConnected: () => {
+          const slot = this.nodeSlots.get(nodeId);
+          return Boolean(slot && slot.connectionState.status === 'connected' && slot.connectBaseUrl);
+        },
+        exportDaemonLogsRpc: (req) => serviceRpc.exportDiagnosticLogsViaConnect(endpointFn(), req),
+        getDaemonDiagnosticsRpc: () => serviceRpc.getDiagnosticsViaConnect(endpointFn()),
+        getDaemonIdentityRpc: () => serviceRpc.getIdentityViaConnect(endpointFn()),
+      };
+    });
+  }
+
+  private clearSlotEndpointState(slot: WebNodeSlot): BrowserHubRelaySession | null {
+    const previousRelay = slot.activeRelaySession;
+    const cancelReconnect = slot.cancelRelayReconnect;
+    slot.cancelRelayReconnect = null;
+    slot.relayReconnectPromise = null;
     cancelReconnect?.();
-    this.activeRelaySession = null;
-    this.activeFetchImpl = null;
-    this.smoothedRelayLatencyMs = null;
-    this.connectTransport = null;
-    this.connectBaseUrl = null;
-    this.bearerToken = null;
-    this.hubClient.setActiveTunnelHubUrl(null);
+    slot.activeRelaySession = null;
+    slot.activeFetchImpl = null;
+    slot.smoothedRelayLatencyMs = null;
+    slot.connectTransport = null;
+    slot.connectBaseUrl = null;
+    slot.bearerToken = null;
+    this.hubClient.unregisterActiveTunnel(slot.nodeId);
     return previousRelay;
   }
 
   private getEndpointConfig(): ConnectEndpointConfig {
-    const baseUrl = this.connectBaseUrl;
+    const targetId = this.resolveTargetNodeId();
+    return this.root.getEndpointConfigForNode(targetId ?? null);
+  }
+
+  private getEndpointConfigForNode(nodeId: string | null | undefined): ConnectEndpointConfig {
+    const cleanId = nodeId?.trim();
+    const slot = cleanId ? this.nodeSlots.get(cleanId) : undefined;
+    if (!slot) {
+      const legacySelf = this as unknown as {
+        connectBaseUrl?: string | null;
+        bearerToken?: string | null;
+      };
+      const legacyBaseUrl = typeof legacySelf.connectBaseUrl === 'string' && legacySelf.connectBaseUrl
+        ? legacySelf.connectBaseUrl
+        : null;
+      return {
+        baseUrl: legacyBaseUrl,
+        bearerToken: typeof legacySelf.bearerToken === 'string' ? legacySelf.bearerToken : null,
+        clientId: this.memoryPreferences.clientId,
+        ...(cleanId ? { nodeId: cleanId } : {}),
+        ...(legacyBaseUrl ? { fetchImpl: this.fetchImpl } : {}),
+      };
+    }
+    const baseUrl = slot.connectBaseUrl;
     const relayFetchAvailable =
-      this.activeFetchImpl !== null || this.relayReconnectPromise !== null;
+      slot.activeFetchImpl !== null || slot.relayReconnectPromise !== null;
     return {
       baseUrl,
-      bearerToken: this.bearerToken,
+      bearerToken: slot.bearerToken,
       clientId: this.memoryPreferences.clientId,
-      // 虚拟中继主机严禁回落至普通明网 fetchImpl（重连期间经 dynamicRelayFetch 等待新隧道就绪）
+      nodeId: slot.nodeId,
+      // 虚拟中继主机严禁回落至普通明网 fetchImpl（重连期间经 slot.dynamicRelayFetch 等待新隧道就绪）
       fetchImpl: isVirtualRelayUrl(baseUrl)
         ? relayFetchAvailable
-          ? this.dynamicRelayFetch
+          ? slot.dynamicRelayFetch
           : undefined
-        : (this.activeFetchImpl ?? this.fetchImpl),
+        : (slot.activeFetchImpl ?? this.fetchImpl),
     };
   }
 
   private handleRelayPingRtt(
+    slot: WebNodeSlot,
     session: BrowserHubRelaySession,
     rawRttMs: number,
     expectedGen: number,
   ): void {
     if (
-      expectedGen !== this.connectGeneration ||
-      this.activeRelaySession !== session ||
-      this.connectionState.status !== 'connected'
+      expectedGen !== slot.generation ||
+      slot.activeRelaySession !== session ||
+      slot.connectionState.status !== 'connected'
     ) {
       return;
     }
     const clamped = Math.max(0, Math.round(rawRttMs));
     const smoothed =
-      this.smoothedRelayLatencyMs === null
+      slot.smoothedRelayLatencyMs === null
         ? clamped
-        : Math.max(0, Math.round(this.smoothedRelayLatencyMs * 0.7 + clamped * 0.3));
-    this.smoothedRelayLatencyMs = smoothed;
-    this.emitConnectionState({
-      ...this.connectionState,
+        : Math.max(0, Math.round(slot.smoothedRelayLatencyMs * 0.7 + clamped * 0.3));
+    slot.smoothedRelayLatencyMs = smoothed;
+    this.updateSlotConnectionState(slot, {
+      ...slot.connectionState,
       latencyMs: smoothed,
-      lastPingUnixMs: Date.now(),
+      lastPingUnixMs: this.nowFn(),
     });
   }
 
-  private handleRelaySessionClosed(session: BrowserHubRelaySession, err?: Error): void {
-    if (this.activeRelaySession !== session) {
+  private handleRelaySessionClosed(
+    slot: WebNodeSlot,
+    session: BrowserHubRelaySession,
+    err?: Error,
+  ): void {
+    if (slot.activeRelaySession !== session) {
       return;
     }
-    this.activeRelaySession = null;
-    this.activeFetchImpl = null;
+    slot.activeRelaySession = null;
+    slot.activeFetchImpl = null;
 
-    const cfg = this.lastConnectConfig;
+    const cfg = slot.config;
     if (
       this.maxRelayReconnectAttempts > 0 &&
       !this.hubZkRelayConnector &&
-      cfg?.mode === 'remote' &&
+      cfg.mode === 'remote' &&
       cfg.remote.transport === 'hub_zk_relay' &&
       cfg.remote.nodeId?.trim()
     ) {
-      if (this.relayReconnectPromise) {
+      if (slot.relayReconnectPromise) {
         return;
       }
-      // BUG 0184 (P0-2)：必须在同步栈内（任何 await 之前）立即挂载 relayReconnectPromise，
+      // BUG 0184 (P0-2)：必须在同步栈内（任何 await 之前）立即挂载 slot.relayReconnectPromise，
       // 确保同一微任务轮次被唤醒的 WatchSession / 并发 Unary RPC 零空窗挂起等待新隧道就绪！
       let resolveGate!: () => void;
       let rejectGate!: (reason: Error) => void;
@@ -2129,8 +3308,8 @@ export class WebConnectAdapter implements VerdorClient {
         };
       });
       void gate.catch(() => undefined);
-      this.relayReconnectPromise = gate;
-      this.cancelRelayReconnect = () => {
+      slot.relayReconnectPromise = gate;
+      slot.cancelRelayReconnect = () => {
         if (activeBackoffTimer !== null) {
           clearTimeout(activeBackoffTimer);
           activeBackoffTimer = null;
@@ -2150,10 +3329,11 @@ export class WebConnectAdapter implements VerdorClient {
           }, ms);
         });
 
-      const gen = this.connectGeneration;
+      const gen = slot.generation;
       const daemonId = cfg.remote.nodeId.trim();
       const hubUrl = cfg.remote.hubUrl?.trim() || undefined;
       void this.startRelayAutoReconnect({
+        slot,
         gen,
         daemonId,
         hubUrl,
@@ -2165,10 +3345,11 @@ export class WebConnectAdapter implements VerdorClient {
       return;
     }
 
-    this.failRelayConnectionTerminally(err);
+    this.failRelayConnectionTerminally(slot, err);
   }
 
   private async startRelayAutoReconnect(params: {
+    readonly slot: WebNodeSlot;
     readonly gen: number;
     readonly daemonId: string;
     readonly hubUrl: string | undefined;
@@ -2177,31 +3358,30 @@ export class WebConnectAdapter implements VerdorClient {
     readonly rejectGate: (reason: Error) => void;
     readonly sleepBackoff: (ms: number) => Promise<void>;
   }): Promise<void> {
-    const { gen, daemonId, hubUrl, initialErr, resolveGate, rejectGate, sleepBackoff } = params;
+    const { slot, gen, daemonId, hubUrl, initialErr, resolveGate, rejectGate, sleepBackoff } = params;
 
-    // 若浏览器当前未持有该 Hub 的已登录会话（例如外部注入一次性票据测试），立即解除重连门控并进入终态报错。
     const hasPairedSession = await this.hasPairedHubSession(hubUrl);
-    if (gen !== this.connectGeneration) {
+    if (gen !== slot.generation) {
       rejectGate(new Error('连接已取消'));
       return;
     }
     if (!hasPairedSession) {
-      this.cancelRelayReconnect = null;
-      this.relayReconnectPromise = null;
+      slot.cancelRelayReconnect = null;
+      slot.relayReconnectPromise = null;
       rejectGate(initialErr ?? new Error('中继加密隧道已断开'));
-      this.failRelayConnectionTerminally(initialErr);
+      this.failRelayConnectionTerminally(slot, initialErr);
       return;
     }
 
     let lastErr: Error | undefined = initialErr;
     for (let attempt = 1; attempt <= this.maxRelayReconnectAttempts; attempt++) {
-      if (gen !== this.connectGeneration) {
+      if (gen !== slot.generation) {
         rejectGate(new Error('连接已取消'));
         return;
       }
 
-      this.emitConnectionState({
-        ...this.connectionState,
+      this.updateSlotConnectionState(slot, {
+        ...slot.connectionState,
         reconnecting: true,
         reconnectAttempt: attempt,
       });
@@ -2213,7 +3393,7 @@ export class WebConnectAdapter implements VerdorClient {
       const jitter = 0.85 + Math.random() * 0.3;
       await sleepBackoff(Math.max(10, Math.round(baseDelay * jitter)));
 
-      if (gen !== this.connectGeneration) {
+      if (gen !== slot.generation) {
         rejectGate(new Error('连接已取消'));
         return;
       }
@@ -2230,28 +3410,29 @@ export class WebConnectAdapter implements VerdorClient {
             webSocketFactory: this.webSocketFactory,
             createBinaryTransport: this.createRelayBinaryTransport,
             yamuxOptions: this.yamuxOptions,
-            onRelayPingRtt: (s, rttMs) => this.handleRelayPingRtt(s, rttMs, gen),
-            onRelaySessionClosed: (s, closeErr) => this.handleRelaySessionClosed(s, closeErr),
+            onRelayPingRtt: (s, rttMs) => this.handleRelayPingRtt(slot, s, rttMs, gen),
+            onRelaySessionClosed: (s, closeErr) => this.handleRelaySessionClosed(slot, s, closeErr),
           },
         });
 
-        if (gen !== this.connectGeneration) {
+        if (gen !== slot.generation) {
           await redialed.relaySession.close().catch(() => undefined);
           rejectGate(new Error('连接已取消'));
           return;
         }
 
-        this.connectBaseUrl = 'http://verdor-relay.internal';
-        this.bearerToken = null;
-        this.connectTransport = redialed.connectTransport;
-        this.activeFetchImpl = redialed.relaySession.fetch;
-        this.activeRelaySession = redialed.relaySession;
-        this.hubClient.setActiveTunnelHubUrl(redialed.normalizedHubUrl);
-        this.cancelRelayReconnect = null;
-        this.relayReconnectPromise = null;
+        slot.connectBaseUrl = 'http://verdor-relay.internal';
+        slot.bearerToken = null;
+        slot.connectTransport = redialed.connectTransport;
+        slot.activeFetchImpl = redialed.relaySession.fetch;
+        slot.activeRelaySession = redialed.relaySession;
+        slot.hubUrl = redialed.normalizedHubUrl;
+        this.hubClient.registerActiveTunnel(slot.nodeId, redialed.normalizedHubUrl);
+        slot.cancelRelayReconnect = null;
+        slot.relayReconnectPromise = null;
 
-        this.emitConnectionState({
-          ...this.connectionState,
+        this.updateSlotConnectionState(slot, {
+          ...slot.connectionState,
           status: 'connected',
           handshake: redialed.handshake,
           reconnecting: false,
@@ -2261,11 +3442,12 @@ export class WebConnectAdapter implements VerdorClient {
 
         resolveGate();
 
+        const ep = this.getEndpointConfigForNode(slot.nodeId);
         if (this.streamHub.hasNoticeListeners()) {
-          this.streamHub.startWatchNotices(this.getEndpointConfig(), 0);
+          this.streamHub.startWatchNotices(ep, 0, 0, slot.nodeId);
         }
         if (this.streamHub.hasCallbackListeners()) {
-          this.streamHub.startSubscribeCallbacks(this.getEndpointConfig());
+          this.streamHub.startSubscribeCallbacks(ep, 0, slot.nodeId);
         }
         return;
       } catch (err) {
@@ -2276,16 +3458,16 @@ export class WebConnectAdapter implements VerdorClient {
       }
     }
 
-    if (gen !== this.connectGeneration) {
+    if (gen !== slot.generation) {
       rejectGate(new Error('连接已取消'));
       return;
     }
 
     const terminalErr = lastErr ?? initialErr ?? new Error('中继自动重连失败');
-    this.cancelRelayReconnect = null;
-    this.relayReconnectPromise = null;
+    slot.cancelRelayReconnect = null;
+    slot.relayReconnectPromise = null;
     rejectGate(terminalErr);
-    this.failRelayConnectionTerminally(terminalErr);
+    this.failRelayConnectionTerminally(slot, terminalErr);
   }
 
   private async hasPairedHubSession(hubUrl?: string): Promise<boolean> {
@@ -2306,16 +3488,16 @@ export class WebConnectAdapter implements VerdorClient {
     }
   }
 
-  private failRelayConnectionTerminally(err?: Error): void {
-    this.clearActiveEndpointState();
-    this.streamHub.abortAllStreamsAndFlush();
+  private failRelayConnectionTerminally(slot: WebNodeSlot, err?: Error): void {
+    this.clearSlotEndpointState(slot);
+    this.streamHub.abortNodeStreamsAndFlush(slot.nodeId);
 
     const message = err
       ? `中继加密隧道已断开：${err.message}`
       : '中继加密隧道已断开，请重新连接目标设备';
 
-    this.emitConnectionState({
-      ...this.connectionState,
+    this.updateSlotConnectionState(slot, {
+      ...slot.connectionState,
       status: 'error',
       handshake: null,
       harnesses: [],
@@ -2341,10 +3523,22 @@ export class WebConnectAdapter implements VerdorClient {
     return Promise.resolve('');
   }
 
-  private emitConnectionState(next: ConnectionState): void {
-    this.connectionState = next;
-    this.streamHub.emitConnectionState(next);
-    this.updaterBridge.handleConnectionStateChanged(next);
+  private updateSlotConnectionState(slot: WebNodeSlot, next: ConnectionState): void {
+    slot.connectionState = next;
+    if (this.focusedNodeId === slot.nodeId) {
+      this.connectionState = next;
+      this.streamHub.emitConnectionState(next);
+    }
+    this.updaterBridge.handleConnectionStateChanged(next, slot.nodeId);
+    this.emitDevicesStateChanged();
+  }
+}
+
+function safeExtractHost(urlStr: string): string {
+  try {
+    return new URL(urlStr).host || urlStr;
+  } catch {
+    return urlStr;
   }
 }
 

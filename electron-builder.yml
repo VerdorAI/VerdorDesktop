@@ -50,6 +50,7 @@ mac:
   category: public.app-category.developer-tools
   extendInfo:
     NSUserNotificationAlertStyle: banner
+    NSLocalNetworkUsageDescription: Verdor discovers and connects to your Verdor devices over your local network for low-latency encrypted collaboration.
   signIgnore:
     - "Contents/Helpers/verdor-computer-helper$"
     - "Contents/Helpers/verdor-notch-helper$"

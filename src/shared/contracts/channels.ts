@@ -31,6 +31,19 @@ export const IPC_INVOKE = {
   /** 连接与发现：断开当前守护进程连接并清理本地流/边车资源。 */
   connectionDisconnect: 'verdor:connection:disconnect',
 
+  /** 多设备并行池与智能选路（design/0082）。 */
+  devicesList: 'verdor:devices:list',
+  devicesGetState: 'verdor:devices:get-state',
+  devicesConnect: 'verdor:devices:connect',
+  devicesDisconnect: 'verdor:devices:disconnect',
+  devicesUpdateMeta: 'verdor:devices:update-meta',
+  devicesSetRoutingPolicy: 'verdor:devices:set-routing-policy',
+  devicesProbeRoutes: 'verdor:devices:probe-routes',
+  devicesListDirectCredentials: 'verdor:devices:list-direct-credentials',
+  devicesRevokeDirectCredential: 'verdor:devices:revoke-direct-credential',
+  devicesGenerateDirectPairLink: 'verdor:devices:generate-direct-pair-link',
+  devicesConsumeDirectPairLink: 'verdor:devices:consume-direct-pair-link',
+
   /** 桌面配置与档案：读取已保存的远程节点地址档案列表（不含密钥）。 */
   profilesList: 'verdor:profiles:list',
   /** 桌面配置与档案：新增或更新远程节点地址档案（不含密钥）。 */
@@ -362,12 +375,20 @@ export const IPC_INVOKE = {
   /** PluginService：按插件声明目录安全读取静态 UI 资源并支持 ETag 协商。 */
   pluginReadAsset: 'verdor:plugin:read-asset',
   pluginReadBundleFile: 'verdor:plugin:read-bundle-file',
+  /** PluginService：为插件界面注册按 `(daemonId, pluginId)` 隔离的 `verdor-plugin://<originHash>/` 访问路径（design/0082）。 */
+  pluginBuildAssetUrl: 'verdor:plugin:build-asset-url',
   /** PluginService：拉取插件声明式 SDUI 视图文档或增量补丁。 */
   pluginGetView: 'verdor:plugin:get-view',
+  /** PluginService：按需拉取插件大载荷数据切片并支持 ETag 304 协商缓存（design/0078）。 */
+  pluginQueryData: 'verdor:plugin:query-data',
   /** PluginService：触发插件 SDUI 视图动作或分页数据加载。 */
   pluginInvokeAction: 'verdor:plugin:invoke-action',
   /** PluginService：聚合所有提供 `board.status@v1` 能力的插件看板状态项。 */
   pluginListBoardStatus: 'verdor:plugin:list-board-status',
+  /** PluginService：将会话级插件实体登记或置顶至实况看板「状态」分组（design/0078）。 */
+  pluginTrackBoardStatus: 'verdor:plugin:track-board-status',
+  /** PluginService：从当前会话实况看板「状态」分组取消登记插件条目（design/0078）。 */
+  pluginUntrackBoardStatus: 'verdor:plugin:untrack-board-status',
   /** PluginService：只读扫描本机 Claude Code 与 Codex 插件缓存。 */
   pluginScanLocalExternal: 'verdor:plugin:scan-local-external',
   /** PluginService：探测外部插件/市场来源并生成兼容性与环境变量预览报告。 */
@@ -499,6 +520,8 @@ export const IPC_INVOKE = {
   deepLinkTakePending: 'verdor:deeplink:take-pending',
   /** DeepLinkController：用户弹窗确认后由主进程凭 `requestId` 直接完成 `verdor://hub/pair` 兑牌。 */
   deepLinkConfirmHubPair: 'verdor:deeplink:confirm-hub-pair',
+  /** DeepLinkController：用户弹窗确认后由主进程凭 `requestId` 消费 `verdor://direct/pair` 换发长期直连凭据（design/0082）。 */
+  deepLinkConfirmDirectPair: 'verdor:deeplink:confirm-direct-pair',
   /** DeepLinkController：用户取消或关闭确认弹窗后立即释放并清零对应暂存槽。 */
   deepLinkDismiss: 'verdor:deeplink:dismiss',
 
@@ -626,6 +649,8 @@ export const IPC_INVOKE = {
 export const IPC_EVENTS = {
   /** 守护进程连接状态变更推送事件。 */
   connectionState: 'verdor:event:connection-state',
+  /** 多设备并行池与路由策略状态变更推送事件（design/0082）。 */
+  devicesStateChanged: 'verdor:event:devices-state-changed',
   /** 守护进程级轻量通知帧（心跳、会话/审批/插件状态与 UI 副作用通知）。 */
   noticeFrame: 'verdor:event:notice-frame',
   /** 守护进程纯内存瞬时回调补充事件帧（如长耗时编辑流式进度与片段预览，不落盘）。 */

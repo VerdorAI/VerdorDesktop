@@ -4,14 +4,15 @@ import {
   DEFAULT_COALESCE_WINDOW_MS,
   SessionStreamCoalescer,
 } from '../../../src/main/rpc/stream-hub';
-import type { SessionServerFrame__Output } from '../../../src/shared/types';
+import type { SessionServerFrame__Output, WithNodeId } from '../../../src/shared/types';
 
 function makeTextDelta(
   seq: number,
   delta: string,
-  opts: { sessionId?: string; turnId?: string; itemId?: string; ts?: number } = {},
-): SessionServerFrame__Output {
+  opts: { nodeId?: string; sessionId?: string; turnId?: string; itemId?: string; ts?: number } = {},
+): WithNodeId<SessionServerFrame__Output> {
   return {
+    nodeId: opts.nodeId ?? 'test-node',
     sessionId: opts.sessionId ?? 'sess-1',
     seq: String(seq),
     timestampUnixMs: String(opts.ts ?? 1_700_000_000_000 + seq),
@@ -28,9 +29,10 @@ function makeTextDelta(
 function makeThinkingDelta(
   seq: number,
   delta: string,
-  opts: { sessionId?: string; turnId?: string; itemId?: string; ts?: number } = {},
-): SessionServerFrame__Output {
+  opts: { nodeId?: string; sessionId?: string; turnId?: string; itemId?: string; ts?: number } = {},
+): WithNodeId<SessionServerFrame__Output> {
   return {
+    nodeId: opts.nodeId ?? 'test-node',
     sessionId: opts.sessionId ?? 'sess-1',
     seq: String(seq),
     timestampUnixMs: String(opts.ts ?? 1_700_000_000_000 + seq),
@@ -131,7 +133,8 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
     expect(emitted).toHaveLength(0);
 
     // 紧接到达的审批请求必须先同步刷出前置增量，再按严格序号立即透传审批帧
-    const approvalFrame: SessionServerFrame__Output = {
+    const approvalFrame: WithNodeId<SessionServerFrame__Output> = {
+      nodeId: 'test-node',
       sessionId: 'sess-1',
       seq: '3',
       timestampUnixMs: String(Date.now()),
@@ -179,7 +182,8 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
     coalescer.push(makeTextDelta(4, 'Done!'));
     expect(emitted).toHaveLength(2);
 
-    const settledFrame: SessionServerFrame__Output = {
+    const settledFrame: WithNodeId<SessionServerFrame__Output> = {
+      nodeId: 'test-node',
       sessionId: 'sess-1',
       seq: '5',
       timestampUnixMs: String(Date.now()),
@@ -204,7 +208,8 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
     expect(emitted[3].seq).toBe('5');
 
     // streamGap 断层告警帧同样必须零延迟直通
-    const gapFrame: SessionServerFrame__Output = {
+    const gapFrame: WithNodeId<SessionServerFrame__Output> = {
+      nodeId: 'test-node',
       sessionId: 'sess-1',
       seq: '6',
       timestampUnixMs: String(Date.now()),

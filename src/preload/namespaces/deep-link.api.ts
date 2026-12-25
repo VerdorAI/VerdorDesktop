@@ -32,6 +32,9 @@ export const deepLinkApi: DeepLinkPreloadApi = {
   confirmHubPair: (requestId: string, clientName?: string) =>
     ipcRenderer.invoke(IPC_INVOKE.deepLinkConfirmHubPair, { requestId, clientName }),
 
+  confirmDirectPair: (requestId: string, alias?: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.deepLinkConfirmDirectPair, { requestId, alias }),
+
   dismiss: (requestId: string) =>
     ipcRenderer.invoke(IPC_INVOKE.deepLinkDismiss, { requestId }),
 

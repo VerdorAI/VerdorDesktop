@@ -7,6 +7,8 @@
 
 import type { IPC_INVOKE } from '../channels';
 import type {
+  BuildPluginAssetUrlInput,
+  BuildPluginAssetUrlResult,
   CheckMarketUpdatesInput,
   CheckMarketUpdatesResult,
   CompletePluginMentionInput,
@@ -33,6 +35,7 @@ import type {
   ListMarketSourcesResult,
   ListPendingPluginApprovalsInput,
   ListPendingPluginApprovalsResult,
+  ListPluginBoardStatusInput,
   ListPluginSlashCommandsInput,
   ListPluginSlashCommandsResult,
   ListPluginsInput,
@@ -44,6 +47,8 @@ import type {
   PluginInfoDto,
   PreviewLinkInput,
   PreviewLinkResult,
+  QueryPluginDataInput,
+  QueryPluginDataResult,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
   ReadPluginBundleFileInput,
@@ -63,8 +68,12 @@ import type {
   SetPluginTrustInput,
   SuggestPluginCommitMessageInput,
   SuggestPluginCommitMessageResult,
+  TrackPluginBoardStatusInput,
+  TrackPluginBoardStatusResult,
   UninstallPluginInput,
   UninstallPluginResult,
+  UntrackPluginBoardStatusInput,
+  UntrackPluginBoardStatusResult,
   UpdateImportedPluginInput,
   UpdateImportedPluginResult,
   UpsertMarketSourceInput,
@@ -136,6 +145,11 @@ export interface PluginPreviewBridge {
   readPluginBundleFile?(req: ReadPluginBundleFileInput): Promise<ReadPluginBundleFileResult>;
 
   /**
+   * 为插件静态界面注册按 `(daemonId, pluginId)` 隔离的 `verdor-plugin://<originHash>/` 访问路径并返回可信 Origin（`design/0082`）。
+   */
+  buildPluginAssetUrl?(req: BuildPluginAssetUrlInput): Promise<BuildPluginAssetUrlResult>;
+
+  /**
    * 获取插件声明式 SDUI 视图文档或基于 `(knownLayoutHash, knownDataRev)` 的增量补丁。
    *
    * @remarks
@@ -148,11 +162,23 @@ export interface PluginPreviewBridge {
   getPluginView?(req: GetPluginViewInput): Promise<GetPluginViewResult>;
 
   /**
+   * 按需拉取插件大载荷切片数据并执行基于 `knownEtag` 的 304 零重传缓存协商（`design/0078`）。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.pluginQueryData}；当远端旧版守护进程返回 `UNIMPLEMENTED` 时，
+   * 优雅降级返回 `{ notModified: false, etag: '', payloadJson: '', staleAfterMs: 0, errorReason: 'UNSUPPORTED' }`。
+   *
+   * @param req - 切片数据查询与缓存协商请求
+   * @returns 切片响应载荷或未变更标记
+   */
+  queryPluginData?(req: QueryPluginDataInput): Promise<QueryPluginDataResult>;
+
+  /**
    * 执行插件 SDUI 视图中的显式交互动作或触发游标分页加载。
    *
    * @remarks
    * 对应通道 {@link IPC_INVOKE.pluginInvokeAction}；可携带本地视图状态并接收面板开关、
-   * 引用回复文本等 UI 副作用指令。
+   * 引用回复文本、原生面板跳转（`navigateTarget`）等 UI 副作用指令。
    *
    * @param req - 插件动作调用参数
    * @returns 动作执行结果、增量补丁及 UI 控制指令
@@ -160,15 +186,42 @@ export interface PluginPreviewBridge {
   invokePluginAction?(req: InvokePluginActionInput): Promise<InvokePluginActionResult>;
 
   /**
-   * 聚合当前工作区中所有已启用 `board.status@v1` 插件上报的状态条目。
+   * 聚合当前工作区或指定会话中所有已启用 `board.status@v1` 插件上报的状态条目。
    *
    * @remarks
-   * 对应通道 {@link IPC_INVOKE.pluginListBoardStatus}；未连接或异常时返回空数组以保证看板可用性。
+   * 对应通道 {@link IPC_INVOKE.pluginListBoardStatus}；同时兼容历史字符串 `workspaceRoot`
+   * 与新对象 `{ workspaceRoot, sessionId, nodeId }` 入参，未连接或异常时返回空数组以保证看板可用性。
    *
-   * @param workspaceRoot - 可选工作区根目录；省略时默认空字符串
+   * @param reqOrWorkspaceRoot - 可选工作区路径字符串或含 `sessionId` 的对象参数
    * @returns 扁平化的插件看板状态条目列表
    */
-  listPluginBoardStatus?(workspaceRoot?: string): Promise<PluginBoardStatusItemDto[]>;
+  listPluginBoardStatus?(
+    reqOrWorkspaceRoot?: ListPluginBoardStatusInput,
+  ): Promise<PluginBoardStatusItemDto[]>;
+
+  /**
+   * 将插件实体登记或置顶至当前会话实况看板「状态」分组（`design/0078`）。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.pluginTrackBoardStatus}。
+   *
+   * @param req - 看板状态登记请求参数
+   * @returns 登记结果及更新后的会话看板状态列表
+   */
+  trackPluginBoardStatus?(req: TrackPluginBoardStatusInput): Promise<TrackPluginBoardStatusResult>;
+
+  /**
+   * 从当前会话实况看板「状态」分组取消登记指定条目（`design/0078`）。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.pluginUntrackBoardStatus}。
+   *
+   * @param req - 看板状态取消登记请求参数
+   * @returns 移除结果及剩余会话看板状态列表
+   */
+  untrackPluginBoardStatus?(
+    req: UntrackPluginBoardStatusInput,
+  ): Promise<UntrackPluginBoardStatusResult>;
 
   /** 只读扫描本机 Claude Code 与 Codex 插件缓存。 */
   scanLocalExternalPlugins?(
