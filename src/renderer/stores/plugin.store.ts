@@ -19,12 +19,14 @@ import {
   buildPluginDataSliceCacheKey,
   buildPluginViewCacheKey,
   canonicalizeSliceParamsJson,
+  normalizePluginNodeScope,
   normalizePluginWorkspaceScope,
   parseStateJsonSafe,
   sharedPluginDataSliceCache,
   sharedPluginViewCache,
   type CachedPluginViewEntry,
 } from '@/features/plugins/sdui/viewCache';
+import type { SduiPendingReviewDraft } from '@/features/plugins/sdui/primitives/SduiDiffReviewParts';
 import { getVerdorClient } from '@/platform/runtime';
 import { readActiveSessionIdFromBridge } from './activeSessionBridge';
 import { useConnectionStore } from './connection.store';
@@ -34,12 +36,13 @@ import {
   type PluginRightSideSlot,
   type PluginTabId,
 } from './ui.store';
+import { isBrowserAsyncRenderRuntime } from '@/lib/asyncRender';
 import { dispatchPluginNoticeFrame, syncRightSideSlots } from './plugin/helpers';
 import type {
   OptimisticPluginSheetSnapshot,
   PendingPluginComposeQuote,
   PluginNodeBucket,
-  PluginStoreState,
+  PluginStoreState as BasePluginStoreState,
   QueryPluginDataStoreInput,
 } from './plugin/types';
 
@@ -51,10 +54,87 @@ export type {
   OptimisticPluginSheetSnapshot,
   PendingPluginComposeQuote,
   PluginNodeBucket,
-  PluginStoreState,
   QueryPluginDataStoreInput,
 } from './plugin/types';
 export type { PluginRightSideSlot };
+
+/**
+ * 单个 SDUI 详情视图共享的审阅待发草稿队列与整体意见摘要（`spec/0008` 草稿零丢失）。
+ */
+export interface PluginViewReviewDraftState {
+  /** 待提交的行级审阅批注列表。 */
+  readonly comments: readonly SduiPendingReviewDraft[];
+  /** 审批浮层整体审阅总结草稿文本。 */
+  readonly summary: string;
+}
+
+type InvokePluginActionWithPaneParams = Parameters<BasePluginStoreState['invokePluginAction']>[0] & {
+  /** 可选发起动作的右侧分栏索引（缺省自动定位承载该 `pluginTabId` 的分栏）。 */
+  readonly paneIdx?: 0 | 1;
+};
+
+/**
+ * 扩展后的插件状态库契约（包含视图级审阅/回复草稿缓存与分栏透传）。
+ */
+export type PluginStoreState = Omit<BasePluginStoreState, 'invokePluginAction'> & {
+  /** 按 `${scopeKey}::${pluginId}::${viewId}` 缓存的 PR 审阅待发草稿与整体意见（跨 Tab 零丢失）。 */
+  reviewDraftsByView: Record<string, PluginViewReviewDraftState>;
+  /** 按 `${scopeKey}::${pluginId}::${viewId}` 缓存的讨论区评论回复草稿文本（跨 Tab 零丢失）。 */
+  replyDraftsByView: Record<string, string>;
+  /** 向指定视图审阅草稿队列追加单条行级批注。 */
+  addReviewDraft: (viewKey: string, draft: SduiPendingReviewDraft) => void;
+  /** 修改指定视图审阅草稿队列中的单条批注。 */
+  updateReviewDraft: (
+    viewKey: string,
+    draftId: string,
+    patch: Partial<Pick<SduiPendingReviewDraft, 'body' | 'line' | 'startLine' | 'side' | 'startSide'>>,
+  ) => void;
+  /** 移除指定视图审阅草稿队列中的单条批注。 */
+  removeReviewDraft: (viewKey: string, draftId: string) => void;
+  /** 更新指定视图的审批总结草稿文本。 */
+  setReviewDraftSummary: (viewKey: string, summary: string) => void;
+  /** 清空指定视图的全部待发审阅草稿与总结文本（仅在提交成功确认后调用）。 */
+  clearReviewDrafts: (viewKey: string) => void;
+  /** 更新指定视图讨论区回复草稿文本。 */
+  setReplyDraft: (viewKey: string, text: string) => void;
+  /** 清空指定视图讨论区回复草稿文本（仅在提交成功确认后调用）。 */
+  clearReplyDraft: (viewKey: string) => void;
+  /** 触发插件声明式视图动作（支持透传分栏索引 `paneIdx` 防一分二副分栏串扰）。 */
+  invokePluginAction: (
+    params: InvokePluginActionWithPaneParams,
+  ) => ReturnType<BasePluginStoreState['invokePluginAction']>;
+};
+
+const EMPTY_REVIEW_DRAFT_STATE: PluginViewReviewDraftState = Object.freeze({
+  comments: Object.freeze([]),
+  summary: '',
+});
+
+/**
+ * 规范化视图 ID（去除 `:rail` 语境导航后缀），保证左侧主画幅与右侧语境轨共享同一草稿键。
+ */
+export function normalizePluginDraftViewId(viewId?: string | null): string {
+  const clean = (viewId ?? '').trim() || 'main';
+  if (clean.endsWith(':rail')) {
+    return clean.slice(0, -':rail'.length) || 'main';
+  }
+  return clean;
+}
+
+/**
+ * 构造按节点、工作区、插件与视图强隔离的草稿缓存键 `${scopeKey}::${pluginId}::${viewId}`。
+ */
+export function buildPluginDraftViewKey(params: {
+  readonly nodeKey?: string | null;
+  readonly workspaceRoot?: string | null;
+  readonly pluginId?: string | null;
+  readonly viewId?: string | null;
+}): string {
+  const scopeKey = `${normalizePluginNodeScope(params.nodeKey ?? undefined)}::${normalizePluginWorkspaceScope(params.workspaceRoot ?? undefined)}`;
+  const cleanPluginId = (params.pluginId ?? '').trim() || '__standalone__';
+  const cleanViewId = normalizePluginDraftViewId(params.viewId);
+  return `${scopeKey}::${cleanPluginId}::${cleanViewId}`;
+}
 
 /**
  * 构造按设备节点与会话隔离的看板插件状态复合键 `${nodeKey || 'default'}::${sessionId || '__workspace__'}`。
@@ -75,6 +155,114 @@ export function buildPluginBoardSessionKey(
 const refreshPluginsGenByNode = new Map<string, number>();
 const refreshApprovalsGenByNode = new Map<string, number>();
 const refreshSlashGenByNode = new Map<string, number>();
+const loadPluginViewGenByKey = new Map<string, number>();
+const inFlightPluginViews = new Map<string, Promise<CachedPluginViewEntry | null>>();
+
+const LOCAL_SELECTION_ONLY_NODE_KINDS = new Set([
+  'diff_viewer',
+  'git_graph',
+  'file_tree',
+  'check_list',
+]);
+
+function collectClientOnlyStateKeysFromNode(
+  node: CachedPluginViewEntry['document']['root'],
+  out: Set<string>,
+): void {
+  if (!node) return;
+  if (node.clientOnly) {
+    const sk = node.stateKey?.trim();
+    if (sk) out.add(sk);
+    if (node.propsJson?.trim()) {
+      try {
+        const parsed = JSON.parse(node.propsJson) as Record<string, unknown>;
+        for (const propKey of ['filterStateKey', 'secondaryFilterKey', 'selectedStateKey']) {
+          const val = parsed[propKey];
+          if (typeof val === 'string' && val.trim()) {
+            out.add(val.trim());
+          }
+        }
+      } catch {
+        // 忽略畸形 propsJson
+      }
+    }
+  } else if (LOCAL_SELECTION_ONLY_NODE_KINDS.has(node.kind) && !node.actionId?.trim()) {
+    const sk = node.stateKey?.trim();
+    if (sk) out.add(sk);
+  }
+  for (const ch of node.children ?? []) {
+    collectClientOnlyStateKeysFromNode(ch, out);
+  }
+}
+
+function collectClientOnlyStateKeysFromDocument(
+  doc: CachedPluginViewEntry['document'] | null | undefined,
+  out: Set<string>,
+): void {
+  if (!doc) return;
+  collectClientOnlyStateKeysFromNode(doc.root, out);
+  for (const act of doc.footerActions ?? []) {
+    collectClientOnlyStateKeysFromNode(act, out);
+  }
+}
+
+function collectPreservedClientOnlyState(params: {
+  readonly cached: CachedPluginViewEntry | undefined;
+  readonly incomingDoc: CachedPluginViewEntry['document'] | null | undefined;
+  readonly pairedDoc?: CachedPluginViewEntry['document'] | null;
+  readonly viewId: string;
+}): Record<string, unknown> {
+  const { cached, incomingDoc, pairedDoc, viewId } = params;
+  if (!cached || cached.viewId !== viewId) return {};
+  const keys = new Set<string>();
+  collectClientOnlyStateKeysFromDocument(incomingDoc, keys);
+  collectClientOnlyStateKeysFromDocument(cached.document, keys);
+  collectClientOnlyStateKeysFromDocument(pairedDoc, keys);
+  if (keys.size === 0) return {};
+  const preserved: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(cached.state, key) && cached.state[key] !== undefined) {
+      preserved[key] = cached.state[key];
+    }
+  }
+  return preserved;
+}
+
+function resolvePluginTargetPaneIdx(pluginTabId: PluginTabId, explicitPaneIdx?: 0 | 1): 0 | 1 {
+  if (explicitPaneIdx === 0 || explicitPaneIdx === 1) {
+    return explicitPaneIdx;
+  }
+  const uiState = useUiStore.getState();
+  if (uiState.panes[1]?.activePluginTabId === pluginTabId) return 1;
+  if (uiState.panes[0]?.activePluginTabId === pluginTabId) return 0;
+  if (uiState.panes[1]?.openPluginTabs.includes(pluginTabId)) return 1;
+  return 0;
+}
+
+function findFirstWarmableDataKey(
+  node: CachedPluginViewEntry['document']['root'],
+): { readonly dataKey: string; readonly paramsJson: string } | null {
+  if (!node) return null;
+  if (node.kind === 'compact_list' && node.dataKey?.trim()) {
+    let paramsJson = '{}';
+    if (node.propsJson?.trim()) {
+      try {
+        const parsed = JSON.parse(node.propsJson) as { dataParams?: unknown };
+        if (parsed.dataParams && typeof parsed.dataParams === 'object') {
+          paramsJson = canonicalizeSliceParamsJson(JSON.stringify(parsed.dataParams));
+        }
+      } catch {
+        // 忽略无效 propsJson
+      }
+    }
+    return { dataKey: node.dataKey.trim(), paramsJson };
+  }
+  for (const ch of node.children ?? []) {
+    const hit = findFirstWarmableDataKey(ch);
+    if (hit) return hit;
+  }
+  return null;
+}
 
 function resolvePluginNodeKey(explicit?: string | null): string {
   const clean = (explicit ?? '').trim();
@@ -278,7 +466,142 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
   return {
   activeNodeId: 'default',
   byNode: {},
+  reviewDraftsByView: {},
+  replyDraftsByView: {},
   ...createEmptyPluginBucket(),
+
+  addReviewDraft: (viewKey, draft) => {
+    const key = viewKey.trim();
+    if (!key) return;
+    set((prev) => {
+      const existing = prev.reviewDraftsByView[key] ?? EMPTY_REVIEW_DRAFT_STATE;
+      return {
+        reviewDraftsByView: {
+          ...prev.reviewDraftsByView,
+          [key]: {
+            ...existing,
+            comments: [...existing.comments, draft],
+          },
+        },
+      };
+    });
+  },
+
+  updateReviewDraft: (viewKey, draftId, patch) => {
+    const key = viewKey.trim();
+    if (!key || !draftId) return;
+    set((prev) => {
+      const existing = prev.reviewDraftsByView[key];
+      if (!existing) return prev;
+      let changed = false;
+      const nextComments = existing.comments.map((item) => {
+        if (item.id !== draftId) return item;
+        changed = true;
+        return { ...item, ...patch };
+      });
+      if (!changed) return prev;
+      return {
+        reviewDraftsByView: {
+          ...prev.reviewDraftsByView,
+          [key]: {
+            ...existing,
+            comments: nextComments,
+          },
+        },
+      };
+    });
+  },
+
+  removeReviewDraft: (viewKey, draftId) => {
+    const key = viewKey.trim();
+    if (!key || !draftId) return;
+    set((prev) => {
+      const existing = prev.reviewDraftsByView[key];
+      if (!existing) return prev;
+      const nextComments = existing.comments.filter((item) => item.id !== draftId);
+      if (nextComments.length === existing.comments.length) return prev;
+      if (nextComments.length === 0 && !existing.summary) {
+        const nextMap = { ...prev.reviewDraftsByView };
+        delete nextMap[key];
+        return { reviewDraftsByView: nextMap };
+      }
+      return {
+        reviewDraftsByView: {
+          ...prev.reviewDraftsByView,
+          [key]: {
+            ...existing,
+            comments: nextComments,
+          },
+        },
+      };
+    });
+  },
+
+  setReviewDraftSummary: (viewKey, summary) => {
+    const key = viewKey.trim();
+    if (!key) return;
+    set((prev) => {
+      const existing = prev.reviewDraftsByView[key] ?? EMPTY_REVIEW_DRAFT_STATE;
+      if (existing.summary === summary) return prev;
+      if (!summary && existing.comments.length === 0) {
+        if (!(key in prev.reviewDraftsByView)) return prev;
+        const nextMap = { ...prev.reviewDraftsByView };
+        delete nextMap[key];
+        return { reviewDraftsByView: nextMap };
+      }
+      return {
+        reviewDraftsByView: {
+          ...prev.reviewDraftsByView,
+          [key]: {
+            ...existing,
+            summary,
+          },
+        },
+      };
+    });
+  },
+
+  clearReviewDrafts: (viewKey) => {
+    const key = viewKey.trim();
+    if (!key) return;
+    set((prev) => {
+      if (!(key in prev.reviewDraftsByView)) return prev;
+      const nextMap = { ...prev.reviewDraftsByView };
+      delete nextMap[key];
+      return { reviewDraftsByView: nextMap };
+    });
+  },
+
+  setReplyDraft: (viewKey, text) => {
+    const key = viewKey.trim();
+    if (!key) return;
+    set((prev) => {
+      if (!text) {
+        if (!(key in prev.replyDraftsByView)) return prev;
+        const nextMap = { ...prev.replyDraftsByView };
+        delete nextMap[key];
+        return { replyDraftsByView: nextMap };
+      }
+      if (prev.replyDraftsByView[key] === text) return prev;
+      return {
+        replyDraftsByView: {
+          ...prev.replyDraftsByView,
+          [key]: text,
+        },
+      };
+    });
+  },
+
+  clearReplyDraft: (viewKey) => {
+    const key = viewKey.trim();
+    if (!key) return;
+    set((prev) => {
+      if (!(key in prev.replyDraftsByView)) return prev;
+      const nextMap = { ...prev.replyDraftsByView };
+      delete nextMap[key];
+      return { replyDraftsByView: nextMap };
+    });
+  },
 
   refreshPlugins: async (workspaceRoot = '', nodeId) => {
     const targetNodeKey = resolvePluginNodeKey(nodeId);
@@ -307,11 +630,47 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
         lastError: null,
         unimplemented: Boolean(res.unimplemented),
       }));
-      if (targetNodeKey === get().activeNodeId || get().activeNodeId === 'default') {
+      const isActiveNode =
+        targetNodeKey === get().activeNodeId || get().activeNodeId === 'default';
+      if (isActiveNode) {
         syncRightSideSlots(plugins);
       }
       void get().refreshPluginSlashCommands({ workspaceRoot });
       void get().refreshPendingApprovals();
+      // 真实浏览器运行时在后台静默预热 keepAlive: true 的已启用 SDUI 插件主蓝图及首屏切片，
+      // 确保用户首次点开插件标签时 0ms 直接命中内存缓存，不出现同步等待插件感。
+      if (isActiveNode && isBrowserAsyncRenderRuntime()) {
+        for (const p of plugins) {
+          if (
+            !p.trusted ||
+            !p.enabled ||
+            !p.rightSide?.keepAlive ||
+            !p.abilitiesProvides.includes('ui.sdui@v1')
+          ) {
+            continue;
+          }
+          void get()
+            .loadPluginView({
+              pluginId: p.pluginId,
+              workspaceRoot,
+              viewId: 'main',
+              slot: 'compact',
+            })
+            .then((entry) => {
+              const slice = entry ? findFirstWarmableDataKey(entry.document.root) : null;
+              if (!slice) return;
+              void get()
+                .queryPluginData({
+                  pluginId: p.pluginId,
+                  workspaceRoot,
+                  dataKey: slice.dataKey,
+                  paramsJson: slice.paramsJson,
+                })
+                .catch(() => {});
+            })
+            .catch(() => {});
+        }
+      }
     } catch (err) {
       if (refreshPluginsGenByNode.get(targetNodeKey) !== gen) {
         return;
@@ -744,7 +1103,8 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     const targetNodeKey = resolvePluginNodeKey();
     const daemonId = resolvePluginDaemonId(targetNodeKey);
     const client = getScopedPluginClient(targetNodeKey);
-    if (typeof client.getPluginView !== 'function') {
+    const getPluginViewFn = client.getPluginView?.bind(client);
+    if (typeof getPluginViewFn !== 'function') {
       return null;
     }
     const wsScope = normalizePluginWorkspaceScope(workspaceRoot);
@@ -761,6 +1121,40 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       (allowCompatFallback ? compatCandidate : undefined) ??
       (await sharedPluginViewCache.get(key));
 
+    // 蓝图/视图处于 staleAfterMs 软新鲜度窗口内且非强制刷新时，0ms 直接复用内存缓存、零 RPC 不打插件。
+    const staleAfterMs = cached?.document.staleAfterMs ?? 0;
+    if (
+      !force &&
+      cached &&
+      staleAfterMs > 0 &&
+      Date.now() - cached.updatedAt < staleAfterMs
+    ) {
+      if (!get().views[key] || (wsScope === '__global__' && !get().views[compatKey])) {
+        commitNodeBucket(targetNodeKey, (b) => ({
+          views: putViewWithCompatKeys(
+            b.views,
+            pluginId,
+            viewId,
+            slot,
+            daemonId,
+            workspaceRoot,
+            cached,
+          ),
+        }));
+      }
+      return cached;
+    }
+
+    const inFlightKey = `${targetNodeKey}::${key}::${force ? '1' : '0'}`;
+    const existingInFlight = inFlightPluginViews.get(inFlightKey);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+
+    const genScopeKey = `${targetNodeKey}::${key}`;
+    const requestGen = (loadPluginViewGenByKey.get(genScopeKey) ?? 0) + 1;
+    loadPluginViewGenByKey.set(genScopeKey, requestGen);
+
     if (cached) {
       commitNodeBucket(targetNodeKey, (b) => ({
         revalidatingByViewKey: {
@@ -771,34 +1165,55 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       }));
     }
 
-    try {
-      const res = await client.getPluginView({
-        pluginId,
-        workspaceRoot,
-        sessionId,
-        viewId,
-        knownLayoutHash: !force && cached ? cached.layoutHash : '',
-        knownDataRev: !force && cached ? cached.dataRev : 0,
-        slot,
-        cursor,
-        pageSize,
-      });
+    const resolvePairedDocument = (): CachedPluginViewEntry['document'] | null => {
+      const viewsMap = get().views;
+      if (slot === 'sheet' && !viewId.endsWith(':rail')) {
+        const railViewId = `${viewId}:rail`;
+        const railScopedKey = buildPluginViewCacheKey(pluginId, railViewId, 'compact', daemonId, wsScope);
+        const railCompatKey = buildPluginViewCacheKey(pluginId, railViewId, 'compact');
+        return (viewsMap[railScopedKey] ?? (wsScope === '__global__' ? viewsMap[railCompatKey] : undefined))?.document ?? null;
+      }
+      if (slot === 'compact' && viewId.endsWith(':rail')) {
+        const sheetViewId = viewId.slice(0, -':rail'.length) || 'main';
+        const sheetScopedKey = buildPluginViewCacheKey(pluginId, sheetViewId, 'sheet', daemonId, wsScope);
+        const sheetCompatKey = buildPluginViewCacheKey(pluginId, sheetViewId, 'sheet');
+        return (viewsMap[sheetScopedKey] ?? (wsScope === '__global__' ? viewsMap[sheetCompatKey] : undefined))?.document ?? null;
+      }
+      return null;
+    };
 
-      if (res.notModified && cached) {
-        const normalizedCached: CachedPluginViewEntry =
-          cached.key === key &&
-          cached.daemonId === daemonId &&
-          cached.nodeKey === daemonId &&
-          cached.workspaceScope === wsScope
-            ? cached
-            : {
-                ...cached,
-                key,
-                daemonId,
-                nodeKey: daemonId,
-                workspaceScope: wsScope,
-              };
-        if (!get().views[key] || (wsScope === '__global__' && !get().views[compatKey])) {
+    let runLoad: Promise<CachedPluginViewEntry | null> | null = null;
+    runLoad = (async (): Promise<CachedPluginViewEntry | null> => {
+      try {
+        const res = await getPluginViewFn({
+          pluginId,
+          workspaceRoot,
+          sessionId,
+          viewId,
+          knownLayoutHash: !force && cached ? cached.layoutHash : '',
+          knownDataRev: !force && cached ? cached.dataRev : 0,
+          slot,
+          cursor,
+          pageSize,
+        });
+
+        // 若在途期间已触发更新一代请求，直接丢弃慢旧响应防止覆写新状态（P2-1）。
+        if (loadPluginViewGenByKey.get(genScopeKey) !== requestGen) {
+          return get().views[key] ?? cached ?? null;
+        }
+
+        const latestCached = get().views[key] ?? cached;
+
+        if (res.notModified && latestCached) {
+          const normalizedCached: CachedPluginViewEntry = {
+            ...latestCached,
+            key,
+            daemonId,
+            nodeKey: daemonId,
+            workspaceScope: wsScope,
+            updatedAt: Date.now(),
+          };
+          sharedPluginViewCache.set(normalizedCached);
           commitNodeBucket(targetNodeKey, (b) => ({
             views: putViewWithCompatKeys(
               b.views,
@@ -810,114 +1225,138 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
               normalizedCached,
             ),
           }));
+          return normalizedCached;
         }
-        return normalizedCached;
-      }
 
-      if (res.layoutUnchanged && cached) {
-        let nextEntry: CachedPluginViewEntry = {
-          ...cached,
-          key,
-          daemonId,
-          nodeKey: daemonId,
-          workspaceScope: wsScope,
-        };
-        if (res.document) {
-          const mergedState = {
-            ...cached.state,
-            ...parseStateJsonSafe(res.document.stateJson),
+        if (res.layoutUnchanged && latestCached) {
+          let nextEntry: CachedPluginViewEntry = {
+            ...latestCached,
+            key,
+            daemonId,
+            nodeKey: daemonId,
+            workspaceScope: wsScope,
           };
-          nextEntry = {
-            ...nextEntry,
-            dataRev: res.document.dataRev || cached.dataRev,
-            document: {
-              ...cached.document,
-              title: res.document.title || cached.document.title,
-              subtitle: res.document.subtitle || cached.document.subtitle,
-              dataRev: res.document.dataRev || cached.dataRev,
-              stateJson: JSON.stringify(mergedState),
-              ...(res.document.chromeMode !== undefined
-                ? { chromeMode: res.document.chromeMode }
-                : {}),
-              ...(res.document.staleAfterMs !== undefined
-                ? { staleAfterMs: res.document.staleAfterMs }
-                : {}),
-              ...(res.document.revalidatingHint !== undefined
-                ? { revalidatingHint: res.document.revalidatingHint }
-                : {}),
-            },
-            state: mergedState,
+          if (res.document) {
+            const serverState = parseStateJsonSafe(res.document.stateJson);
+            const preservedClientState = collectPreservedClientOnlyState({
+              cached: latestCached,
+              incomingDoc: res.document,
+              pairedDoc: resolvePairedDocument(),
+              viewId,
+            });
+            const mergedState = {
+              ...latestCached.state,
+              ...serverState,
+              ...preservedClientState,
+            };
+            nextEntry = {
+              ...nextEntry,
+              dataRev: res.document.dataRev || latestCached.dataRev,
+              document: {
+                ...latestCached.document,
+                title: res.document.title || latestCached.document.title,
+                subtitle: res.document.subtitle || latestCached.document.subtitle,
+                dataRev: res.document.dataRev || latestCached.dataRev,
+                stateJson: JSON.stringify(mergedState),
+                ...(res.document.chromeMode !== undefined
+                  ? { chromeMode: res.document.chromeMode }
+                  : {}),
+                ...(res.document.staleAfterMs !== undefined
+                  ? { staleAfterMs: res.document.staleAfterMs }
+                  : {}),
+                ...(res.document.revalidatingHint !== undefined
+                  ? { revalidatingHint: res.document.revalidatingHint }
+                  : {}),
+              },
+              state: mergedState,
+              updatedAt: Date.now(),
+            };
+          }
+          if (res.patches.length > 0) {
+            nextEntry = applyPluginViewPatches(nextEntry, res.patches);
+          }
+          sharedPluginViewCache.set(nextEntry);
+          commitNodeBucket(targetNodeKey, (b) => ({
+            views: putViewWithCompatKeys(
+              b.views,
+              pluginId,
+              viewId,
+              slot,
+              daemonId,
+              workspaceRoot,
+              nextEntry,
+            ),
+          }));
+          return nextEntry;
+        }
+
+        if (res.document) {
+          const serverInitialState = parseStateJsonSafe(res.document.stateJson);
+          const preservedClientState = collectPreservedClientOnlyState({
+            cached: latestCached,
+            incomingDoc: res.document,
+            pairedDoc: resolvePairedDocument(),
+            viewId,
+          });
+          const mergedInitialState = {
+            ...serverInitialState,
+            ...preservedClientState,
+          };
+          let nextEntry: CachedPluginViewEntry = {
+            key,
+            daemonId,
+            nodeKey: daemonId,
+            workspaceScope: wsScope,
+            pluginId,
+            viewId,
+            slot,
+            layoutHash: res.document.layoutHash,
+            dataRev: res.document.dataRev,
+            document: res.document,
+            state: mergedInitialState,
             updatedAt: Date.now(),
           };
-        }
-        if (res.patches.length > 0) {
-          nextEntry = applyPluginViewPatches(nextEntry, res.patches);
-        }
-        sharedPluginViewCache.set(nextEntry);
-        commitNodeBucket(targetNodeKey, (b) => ({
-          views: putViewWithCompatKeys(
-            b.views,
-            pluginId,
-            viewId,
-            slot,
-            daemonId,
-            workspaceRoot,
-            nextEntry,
-          ),
-        }));
-        return nextEntry;
-      }
-
-      if (res.document) {
-        const initialState = parseStateJsonSafe(res.document.stateJson);
-        let nextEntry: CachedPluginViewEntry = {
-          key,
-          daemonId,
-          nodeKey: daemonId,
-          workspaceScope: wsScope,
-          pluginId,
-          viewId,
-          slot,
-          layoutHash: res.document.layoutHash,
-          dataRev: res.document.dataRev,
-          document: res.document,
-          state: initialState,
-          updatedAt: Date.now(),
-        };
-        if (res.patches.length > 0) {
-          nextEntry = applyPluginViewPatches(nextEntry, res.patches);
-        }
-        sharedPluginViewCache.set(nextEntry);
-        commitNodeBucket(targetNodeKey, (b) => ({
-          views: putViewWithCompatKeys(
-            b.views,
-            pluginId,
-            viewId,
-            slot,
-            daemonId,
-            workspaceRoot,
-            nextEntry,
-          ),
-        }));
-        return nextEntry;
-      }
-
-      return cached ?? null;
-    } finally {
-      if (cached) {
-        commitNodeBucket(targetNodeKey, (b) => {
-          if (!b.revalidatingByViewKey[key] && !b.revalidatingByViewKey[compatKey]) {
-            return {};
+          if (res.patches.length > 0) {
+            nextEntry = applyPluginViewPatches(nextEntry, res.patches);
           }
-          const nextRevalidating = { ...b.revalidatingByViewKey };
-          delete nextRevalidating[key];
-          if (wsScope === '__global__') {
-            delete nextRevalidating[compatKey];
-          }
-          return { revalidatingByViewKey: nextRevalidating };
-        });
+          sharedPluginViewCache.set(nextEntry);
+          commitNodeBucket(targetNodeKey, (b) => ({
+            views: putViewWithCompatKeys(
+              b.views,
+              pluginId,
+              viewId,
+              slot,
+              daemonId,
+              workspaceRoot,
+              nextEntry,
+            ),
+          }));
+          return nextEntry;
+        }
+
+        return latestCached ?? null;
+      } finally {
+        if (runLoad && inFlightPluginViews.get(inFlightKey) === runLoad) {
+          inFlightPluginViews.delete(inFlightKey);
+        }
+        if (cached && loadPluginViewGenByKey.get(genScopeKey) === requestGen) {
+          commitNodeBucket(targetNodeKey, (b) => {
+            if (!b.revalidatingByViewKey[key] && !b.revalidatingByViewKey[compatKey]) {
+              return {};
+            }
+            const nextRevalidating = { ...b.revalidatingByViewKey };
+            delete nextRevalidating[key];
+            if (wsScope === '__global__') {
+              delete nextRevalidating[compatKey];
+            }
+            return { revalidatingByViewKey: nextRevalidating };
+          });
+        }
       }
-    }
+    })();
+
+    inFlightPluginViews.set(inFlightKey, runLoad);
+    return runLoad;
   },
 
   updateLocalViewState: (pluginId, viewId, slot, stateKey, value, workspaceRoot = '') => {
@@ -960,6 +1399,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     sessionId = '',
     viewId = 'main',
     slot = 'compact',
+    paneIdx,
     actionId,
     payloadJson = '{}',
     cursor = '',
@@ -1071,6 +1511,18 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
           daemonId,
           wsScope,
         );
+        const existingTarget = get().views[targetKey] ?? existing;
+        const preservedForAction = !isScopeMutation
+          ? collectPreservedClientOnlyState({
+              cached: existingTarget,
+              incomingDoc: res.updatedDocument,
+              viewId: targetViewId,
+            })
+          : {};
+        const mergedActionState = {
+          ...nextState,
+          ...preservedForAction,
+        };
         const nextEntry: CachedPluginViewEntry = {
           key: targetKey,
           daemonId,
@@ -1082,7 +1534,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
           layoutHash: res.updatedDocument.layoutHash,
           dataRev: res.updatedDocument.dataRev,
           document: res.updatedDocument,
-          state: nextState,
+          state: mergedActionState,
           updatedAt: Date.now(),
         };
         sharedPluginViewCache.set(nextEntry);
@@ -1144,14 +1596,15 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
         },
       }));
     }
+    const tabId: PluginTabId = `plugin:${pluginId}`;
+    const targetPaneIdx = resolvePluginTargetPaneIdx(tabId, paneIdx);
     if (res.ok && res.navigateTarget) {
-      useUiStore.getState().executePluginNavigateTarget(res.navigateTarget);
+      useUiStore.getState().executePluginNavigateTarget(res.navigateTarget, targetPaneIdx);
     }
     if (res.openSheet) {
-      const tabId: PluginTabId = `plugin:${pluginId}`;
-      useUiStore.getState().requestPluginSheetOpen(0, tabId, res.focusItemId || undefined);
+      useUiStore.getState().requestPluginSheetOpen(targetPaneIdx, tabId, res.focusItemId || undefined);
     } else if (res.closeSheet) {
-      useUiStore.getState().collapsePaneSheet(0);
+      useUiStore.getState().collapsePaneSheet(targetPaneIdx);
     }
 
     return res;
@@ -1221,6 +1674,12 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     refreshPluginsGenByNode.delete(clean);
     refreshApprovalsGenByNode.delete(clean);
     refreshSlashGenByNode.delete(clean);
+    const nodeGenPrefix = `${clean}::`;
+    for (const k of Array.from(loadPluginViewGenByKey.keys())) {
+      if (k.startsWith(nodeGenPrefix)) loadPluginViewGenByKey.delete(k);
+    }
+    const daemonScope = normalizePluginNodeScope(resolvePluginDaemonId(clean));
+    const draftPrefix = `${daemonScope}::`;
     sharedPluginDataSliceCache.invalidateByNode(resolvePluginDaemonId(clean));
     const wasActive = get().activeNodeId === clean;
     if (wasActive) {
@@ -1229,13 +1688,25 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     set((prev) => {
       const nextByNode = { ...prev.byNode };
       delete nextByNode[clean];
+      const nextReviewDrafts = Object.fromEntries(
+        Object.entries(prev.reviewDraftsByView).filter(([k]) => !k.startsWith(draftPrefix)),
+      );
+      const nextReplyDrafts = Object.fromEntries(
+        Object.entries(prev.replyDraftsByView).filter(([k]) => !k.startsWith(draftPrefix)),
+      );
       if (prev.activeNodeId === clean) {
         return {
           byNode: nextByNode,
+          reviewDraftsByView: nextReviewDrafts,
+          replyDraftsByView: nextReplyDrafts,
           ...createEmptyPluginBucket(),
         };
       }
-      return { byNode: nextByNode };
+      return {
+        byNode: nextByNode,
+        reviewDraftsByView: nextReviewDrafts,
+        replyDraftsByView: nextReplyDrafts,
+      };
     });
   },
 
@@ -1243,11 +1714,15 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     refreshPluginsGenByNode.clear();
     refreshApprovalsGenByNode.clear();
     refreshSlashGenByNode.clear();
+    loadPluginViewGenByKey.clear();
+    inFlightPluginViews.clear();
     sharedPluginDataSliceCache.clear();
     syncRightSideSlots([]);
     set({
       activeNodeId: 'default',
       byNode: {},
+      reviewDraftsByView: {},
+      replyDraftsByView: {},
       ...createEmptyPluginBucket(),
     });
   },

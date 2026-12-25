@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { interpolateSafeText } from '../safeExpr';
 import type { SduiNodeProps } from '../sduiStyles';
+import type { SduiActionHandler } from './context';
 
 // ==============================
 // 导出设备码授权卡原语属性契约
@@ -30,7 +31,9 @@ import type { SduiNodeProps } from '../sduiStyles';
 /**
  * {@link SduiDeviceAuthCardNode} 组件输入属性。
  */
-export interface SduiDeviceAuthCardProps extends SduiNodeProps {
+export interface SduiDeviceAuthCardProps extends Omit<SduiNodeProps, 'onAction'> {
+  /** 动作派发回调。 */
+  readonly onAction: SduiActionHandler;
   /** 已解析的节点 `propsJson` 字典。 */
   readonly props: Record<string, unknown>;
 }
@@ -50,8 +53,19 @@ export const SduiDeviceAuthCardNode: React.FC<SduiDeviceAuthCardProps> = ({
   onAction,
 }) => {
   const [copied, setCopied] = React.useState(false);
+  const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [patExpanded, setPatExpanded] = React.useState(props.status === 'no_client_id');
   const [localPat, setLocalPat] = React.useState('');
+
+  React.useEffect(
+    () => () => {
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   const accountLogin = String(props.accountLogin ?? '').trim();
   const status = String(props.status ?? '').trim().toLowerCase();
@@ -76,7 +90,11 @@ export const SduiDeviceAuthCardNode: React.FC<SduiDeviceAuthCardProps> = ({
     if (userCode && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(userCode).catch(() => {});
       setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopied(false);
+      }, 1800);
     }
     if (verificationUri) {
       onAction({

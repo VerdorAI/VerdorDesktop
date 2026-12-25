@@ -54,6 +54,8 @@ export interface PluginPaneContentProps {
    * @defaultValue false
    */
   fallbackToMainOnMissing?: boolean;
+  /** 当 `fallbackToMainOnMissing` 回退至 `'main'` 状态变化时通知外部壳层。 */
+  onFallbackToMainChange?: (fellBack: boolean) => void;
   /** 可选打开插件详情/凭据配置的快捷跳转回调（用于 `PLUGIN_SECRET_REQUIRED` 等恢复动作）。 */
   onOpenPluginDetail?: (pluginId: string) => void;
 }
@@ -135,6 +137,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   edgeChrome = false,
   sharedStateViewId,
   fallbackToMainOnMissing = false,
+  onFallbackToMainChange,
   onOpenPluginDetail,
 }) => {
   const { t, i18n } = useAppTranslation(['errors', 'market']);
@@ -154,6 +157,10 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
     fallbackToMainOnMissing && viewId !== 'main' && missingRailViewId === viewId,
   );
   const effectiveViewId = isFallingBackToMain ? 'main' : viewId;
+
+  React.useEffect(() => {
+    onFallbackToMainChange?.(isFallingBackToMain);
+  }, [isFallingBackToMain, onFallbackToMainChange]);
 
   const plugin = usePluginStore((s) => s.plugins.find((p) => p.pluginId === pluginId));
   const scopedCacheKey = buildPluginViewCacheKey({
@@ -243,9 +250,17 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
 
   const canOpenPluginDetail = Boolean(onOpenPluginDetail || (router && activeNodeId));
 
+  const prevRefreshNonceRef = React.useRef<number>(refreshNonce);
+  const loadGenRef = React.useRef<number>(0);
+
   const doLoad = React.useCallback(
-    async (force = false) => {
+    async (force = false, consumedNonce?: number) => {
       if (!plugin || !plugin.trusted || !plugin.enabled || !isSduiMode) return;
+      const gen = loadGenRef.current + 1;
+      loadGenRef.current = gen;
+      if (consumedNonce !== undefined) {
+        prevRefreshNonceRef.current = consumedNonce;
+      }
       const probingContextualRail =
         fallbackToMainOnMissing && !isFallingBackToMain && effectiveViewId !== 'main';
       setLoading(true);
@@ -259,6 +274,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
           slot,
           force,
         });
+        if (loadGenRef.current !== gen) return;
         if (
           probingContextualRail &&
           (!entry ||
@@ -269,13 +285,16 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
           setMissingRailViewId(viewId);
         }
       } catch (err) {
+        if (loadGenRef.current !== gen) return;
         if (probingContextualRail) {
           setMissingRailViewId(viewId);
         } else {
           setError({ raw: err });
         }
       } finally {
-        setLoading(false);
+        if (loadGenRef.current === gen) {
+          setLoading(false);
+        }
       }
     },
     [
@@ -293,25 +312,25 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
     ],
   );
 
-  const prevContextRef = React.useRef<string>('');
-  const prevRefreshNonceRef = React.useRef<number>(refreshNonce);
-
   React.useEffect(() => {
-    const contextSig = `${daemonKey}::${activeSessionId}::${workspaceRoot}::${effectiveViewId}`;
-    const shouldForce =
-      (prevContextRef.current !== '' && prevContextRef.current !== contextSig) ||
-      prevRefreshNonceRef.current !== refreshNonce;
-    prevContextRef.current = contextSig;
-    prevRefreshNonceRef.current = refreshNonce;
+    // 仅当收到显式 refreshNonce 失效信号时才穿透 staleAfterMs 强制重拉；
+    // prevRefreshNonceRef 移入真正执行的 doLoad 内更新，防止延迟调度被卸载取消时吞掉刷新信号（P2-1）。
+    const shouldForce = prevRefreshNonceRef.current !== refreshNonce;
 
-    if (!isBrowserAsyncRenderRuntime()) {
-      void doLoad(shouldForce);
-      return;
+    if (!isBrowserAsyncRenderRuntime() || !cachedView) {
+      void doLoad(shouldForce, refreshNonce);
+      return () => {
+        loadGenRef.current += 1;
+      };
     }
-    return scheduleAfterPaintTransition(() => {
-      void doLoad(shouldForce);
+    const cancelScheduled = scheduleAfterPaintTransition(() => {
+      void doLoad(shouldForce, refreshNonce);
     }, 1);
-  }, [activeSessionId, daemonKey, doLoad, effectiveViewId, refreshNonce, workspaceRoot]);
+    return () => {
+      cancelScheduled();
+      loadGenRef.current += 1;
+    };
+  }, [activeSessionId, daemonKey, doLoad, effectiveViewId, refreshNonce, workspaceRoot]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleStateChange = React.useCallback(
     (stateKey: string, value: unknown) => {
@@ -328,25 +347,26 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   );
 
   const handleAction = React.useCallback(
-    (act: SduiActionContext) => {
+    async (act: SduiActionContext): Promise<boolean> => {
       setActionError(null);
       if (act.actionKind === 'compose_quote') {
         const parsed = parseActionPayloadObject(act.payloadJson);
         if (typeof parsed.text === 'string' && parsed.text) {
           setPendingComposeQuote(parsed.text);
         }
-        return;
+        return true;
       }
       if (act.actionKind === 'open_link') {
         const parsed = parseActionPayloadObject(act.payloadJson);
         if (typeof parsed.url === 'string' && /^https?:\/\//i.test(parsed.url)) {
           window.open(parsed.url, '_blank', 'noopener,noreferrer');
         }
-        return;
+        return true;
       }
       if (act.actionKind === 'close_sheet') {
+        usePluginStore.getState().setOptimisticPluginSheet(pluginId, null);
         useUiStore.getState().collapsePaneSheet(paneIdx);
-        return;
+        return true;
       }
       if (act.actionKind === 'open_sheet') {
         const parsed = parseActionPayloadObject(act.payloadJson);
@@ -371,7 +391,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
           });
         }
         if (!parsed.callBackend || !act.actionId) {
-          return;
+          return true;
         }
       }
       if (act.actionKind === 'ui_navigate' || act.actionKind === 'ui:navigate') {
@@ -379,34 +399,34 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
         if (target) {
           useUiStore.getState().executePluginNavigateTarget(target, paneIdx);
         }
-        return;
+        return true;
       }
 
-      void invokePluginAction({
-        pluginId,
-        workspaceRoot,
-        sessionId: activeSessionId,
-        viewId: effectiveViewId,
-        slot,
-        actionId: act.actionId,
-        payloadJson: act.payloadJson,
-        cursor: act.cursor,
-      })
-        .then((res) => {
-          if (res?.navigateTarget) {
-            useUiStore.getState().executePluginNavigateTarget(res.navigateTarget, paneIdx);
-          }
-          if (res && !res.ok) {
-            setActionError({
-              raw: res.errorMessage || '',
-              ...(res.errorReason ? { errorReason: res.errorReason } : {}),
-              ...(res.errorMetadata ? { errorMetadata: res.errorMetadata } : {}),
-            });
-          }
-        })
-        .catch((err) => {
-          setActionError({ raw: err });
+      try {
+        const res = await invokePluginAction({
+          pluginId,
+          workspaceRoot,
+          sessionId: activeSessionId,
+          viewId: effectiveViewId,
+          slot,
+          paneIdx,
+          actionId: act.actionId,
+          payloadJson: act.payloadJson,
+          cursor: act.cursor,
         });
+        if (res && !res.ok) {
+          setActionError({
+            raw: res.errorMessage || '',
+            ...(res.errorReason ? { errorReason: res.errorReason } : {}),
+            ...(res.errorMetadata ? { errorMetadata: res.errorMetadata } : {}),
+          });
+          return false;
+        }
+        return res?.ok === true;
+      } catch (err) {
+        setActionError({ raw: err });
+        return false;
+      }
     },
     [
       activeSessionId,
@@ -435,11 +455,12 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       workspaceRoot,
       sessionId: activeSessionId,
       viewId: effectiveViewId,
+      ...(activeSharedSheetId ? { sharedStateViewId: activeSharedSheetId } : {}),
       slot,
       paneIdx,
       edgeChrome,
     }),
-    [activeSessionId, edgeChrome, effectiveViewId, paneIdx, pluginId, slot, workspaceRoot],
+    [activeSessionId, activeSharedSheetId, edgeChrome, effectiveViewId, paneIdx, pluginId, slot, workspaceRoot],
   );
 
   if (!plugin) {

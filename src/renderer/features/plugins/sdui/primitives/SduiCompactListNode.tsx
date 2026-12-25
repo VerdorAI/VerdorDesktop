@@ -29,10 +29,11 @@ import {
   type DraggablePluginEntityPayload,
 } from '@/components/label-drag';
 import { createInlineLabelPresentation } from '@/features/link-preview/resolveLabelPresentation';
+import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 import { TONE_BADGE_CLASS, type SduiNodeProps } from '../sduiStyles';
-import { useSduiDataSlice, useSduiHostContext } from './context';
+import { useSduiDataSlice, useSduiHostContext, type SduiActionHandler } from './context';
 
 // ==============================
 // 导出无框紧凑列表组件属性契约
@@ -41,7 +42,9 @@ import { useSduiDataSlice, useSduiHostContext } from './context';
 /**
  * {@link SduiCompactListNode} 无框紧凑列表属性。
  */
-export interface SduiCompactListNodeProps extends SduiNodeProps {
+export interface SduiCompactListNodeProps extends Omit<SduiNodeProps, 'onAction'> {
+  /** 动作派发回调。 */
+  readonly onAction: SduiActionHandler;
   /** 已解析的 `propsJson` 字典。 */
   readonly props: Record<string, unknown>;
 }
@@ -147,7 +150,7 @@ function renderSemanticRowIcon(iconKind: string): React.ReactNode {
     case 'draft':
       return <CircleDashed className={cn(cls, 'text-muted-foreground')} strokeWidth={1.85} />;
     case 'issue-open':
-      return <CircleDot className={cn(cls, 'text-[var(--verdor-amber)]')} strokeWidth={1.85} />;
+      return <CircleDot className={cn(cls, 'text-diff-add-fg')} strokeWidth={1.85} />;
     case 'issue-closed':
     case 'closed':
       return <CheckCircle2 className={cn(cls, 'text-[var(--label-plugin)]')} strokeWidth={1.85} />;
@@ -177,7 +180,8 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
   onAction,
 }) => {
   const { pluginId } = useSduiHostContext();
-  const { data: sliceData, loading } = useSduiDataSlice<unknown>(
+  const hoverPlate = useHoverPlate();
+  const { data: sliceData, loading, errorReason } = useSduiDataSlice<unknown>(
     node.dataKey,
     props.dataParams as Record<string, unknown> | undefined,
   );
@@ -230,7 +234,12 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
     });
   }, [allItems, filterFields, query, secondaryItemField, secondaryVal]);
 
-  const rowKey = typeof props.rowKey === 'string' && props.rowKey ? props.rowKey : 'id';
+  React.useEffect(() => {
+    hoverPlate.hide();
+  }, [hoverPlate.hide, filteredItems.length, query, secondaryVal]);
+
+  const rawRowKey = props.rowKey ?? props.row_key;
+  const rowKey = typeof rawRowKey === 'string' && rawRowKey.trim() ? rawRowKey.trim() : 'id';
   const selectedKey =
     typeof props.selectedStateKey === 'string' && props.selectedStateKey
       ? props.selectedStateKey
@@ -245,22 +254,46 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
 
   return (
     <div
+      ref={hoverPlate.containerRef}
+      onMouseLeave={hoverPlate.hide}
       data-sdui-node={node.id}
       data-sdui-kind="compact_list"
-      className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1.5 py-1 select-none"
+      className="relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1.5 py-1 select-none"
     >
+      <div
+        ref={hoverPlate.plateRef}
+        data-slot="sdui-compact-hover-plate"
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-0 rounded-md bg-accent/60 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
+      />
       {filteredItems.length === 0 ? (
-        <div className="px-2.5 py-6 text-center text-[12px] text-muted-foreground">
-          {loading ? '正在读取列表…' : emptyText}
-        </div>
+        loading ? (
+          <div className="space-y-1.5 px-2 py-2" aria-hidden="true">
+            <div className="h-9 w-full rounded-md bg-muted/40 animate-pulse" />
+            <div className="h-9 w-full rounded-md bg-muted/35 animate-pulse" />
+            <div className="h-9 w-full rounded-md bg-muted/30 animate-pulse" />
+          </div>
+        ) : (
+          <div className="px-2.5 py-6 text-center text-[12px] text-muted-foreground">
+            {errorReason ? '列表加载失败，请点击右上角刷新重试' : emptyText}
+          </div>
+        )
       ) : (
         filteredItems.map((item, idx) => {
           const itemId = String(item[rowKey] ?? item.id ?? idx);
           const isSelected = Boolean(selectedId && selectedId === itemId);
           const title = String(item.title ?? item.subject ?? item.label ?? itemId);
-          const subtitle = item.subtitle ? String(item.subtitle) : '';
+          const rawSubtitle = item.subtitle ? String(item.subtitle) : '';
           const numberText =
             item.number !== undefined && item.number !== null ? `#${String(item.number)}` : '';
+          // 标题行已展示 `#编号` 时，去除副标题开头重复的 `#编号 · `，避免同一行出现两次编号
+          const subtitle =
+            numberText && rawSubtitle.startsWith(numberText)
+              ? rawSubtitle
+                  .slice(numberText.length)
+                  .replace(/^\s*·\s*/, '')
+                  .trim()
+              : rawSubtitle;
           const iconKind = String(item.icon ?? item.statusIcon ?? item.state ?? '');
           const additions = typeof item.additions === 'number' ? item.additions : undefined;
           const deletions = typeof item.deletions === 'number' ? item.deletions : undefined;
@@ -276,6 +309,7 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
               type="button"
               data-sdui-compact-item={itemId}
               data-selected={isSelected ? 'true' : undefined}
+              onMouseEnter={(e) => hoverPlate.moveTo(e.currentTarget)}
               onPointerDown={
                 entity
                   ? (e) => {
@@ -331,14 +365,14 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
                 }
               }}
               className={cn(
-                'group relative flex w-full flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer',
-                isSelected ? 'bg-accent text-foreground' : 'hover:bg-accent/55',
+                'group relative z-[1] flex w-full flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-[background-color,color] duration-150 ease-out cursor-pointer',
+                isSelected ? 'bg-accent text-foreground' : 'text-foreground/90',
               )}
             >
               {isSelected ? (
                 <span
                   aria-hidden="true"
-                  className="absolute left-0.5 top-1.5 bottom-1.5 w-[2.5px] rounded-[1px] bg-emphasis"
+                  className="absolute inset-y-0 left-0 my-auto h-4 w-[2.5px] rounded-full bg-primary"
                 />
               ) : null}
               <div className="flex items-center justify-between gap-2">
@@ -358,8 +392,8 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
                 </div>
                 {additions !== undefined || deletions !== undefined ? (
                   <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px] tabular-nums">
-                    {additions ? <span className="text-[var(--diff-add-fg)]">+{additions}</span> : null}
-                    {deletions ? <span className="text-destructive">-{deletions}</span> : null}
+                    {additions ? <span className="text-diff-add-fg">+{additions}</span> : null}
+                    {deletions ? <span className="text-[var(--diff-del-fg)]">-{deletions}</span> : null}
                   </span>
                 ) : badge ? (
                   <span

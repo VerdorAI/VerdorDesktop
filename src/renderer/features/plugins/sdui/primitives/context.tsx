@@ -15,12 +15,22 @@ import {
   canonicalizeSliceParamsJson,
   sharedPluginDataSliceCache,
 } from '../viewCache';
+import type { SduiActionContext } from '../sduiStyles';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 
 // ==============================
 // 导出宿主上下文契约与 Hook
 // ==============================
+
+/**
+ * SDUI 交互节点动作派发回调契约：
+ * 宿主执行后端动作时返回 `Promise<boolean>`（确认 `res?.ok === true` 返回 `true`，失败/抛错返回 `false`），
+ * 同时向后兼容非异步/只读预览场景返回 `boolean | void`。
+ */
+export type SduiActionHandler = (
+  action: SduiActionContext,
+) => Promise<boolean> | boolean | void;
 
 /**
  * 注入至 SDUI 原语子树的宿主面板运行上下文。
@@ -34,6 +44,8 @@ export interface SduiHostContextValue {
   readonly sessionId: string;
   /** 当前声明式视图 ID。 */
   readonly viewId: string;
+  /** 可选共享状态与草稿的主 Sheet 视图 ID（如 `:rail` 绑定左侧主详情 `viewId`）。 */
+  readonly sharedStateViewId?: string;
   /** 当前挂载槽位（紧凑栏或展开详情 Sheet）。 */
   readonly slot: 'compact' | 'sheet';
   /** 所属右侧悬浮卡分栏索引（`0` 为主卡，`1` 为副卡）。 */
@@ -150,6 +162,11 @@ export function useSduiDataSlice<T = unknown>(
     });
   }, [cleanDataKey, daemonKey, paramsJson, pluginId, workspaceRoot]);
 
+  const refreshNonce = usePluginStore((s) =>
+    pluginId ? (s.refreshNonceByPlugin[pluginId] ?? 0) : 0,
+  );
+  const prevRefreshNonceRef = React.useRef(refreshNonce);
+
   const [payloadJson, setPayloadJson] = React.useState<string>(() =>
     sliceCacheKey ? (sharedPluginDataSliceCache.get(sliceCacheKey)?.payloadJson ?? '') : '',
   );
@@ -158,6 +175,9 @@ export function useSduiDataSlice<T = unknown>(
   const [reloadTick, setReloadTick] = React.useState(0);
 
   React.useEffect(() => {
+    const refreshBumped = prevRefreshNonceRef.current !== refreshNonce;
+    prevRefreshNonceRef.current = refreshNonce;
+
     if (!sliceCacheKey || !pluginId || !cleanDataKey) {
       setPayloadJson('');
       setLoading(false);
@@ -171,7 +191,7 @@ export function useSduiDataSlice<T = unknown>(
     }
 
     let cancelled = false;
-    setLoading(!syncEntry?.payloadJson);
+    setLoading(!syncEntry?.payloadJson && !refreshBumped);
     setErrorReason(undefined);
 
     void usePluginStore
@@ -182,7 +202,7 @@ export function useSduiDataSlice<T = unknown>(
         sessionId,
         dataKey: cleanDataKey,
         paramsJson,
-        force: reloadTick > 0,
+        force: reloadTick > 0 || refreshBumped,
       })
       .then((res) => {
         if (cancelled) return;
@@ -209,7 +229,16 @@ export function useSduiDataSlice<T = unknown>(
     return () => {
       cancelled = true;
     };
-  }, [cleanDataKey, paramsJson, pluginId, reloadTick, sessionId, sliceCacheKey, workspaceRoot]);
+  }, [
+    cleanDataKey,
+    paramsJson,
+    pluginId,
+    refreshNonce,
+    reloadTick,
+    sessionId,
+    sliceCacheKey,
+    workspaceRoot,
+  ]);
 
   const data = React.useMemo(() => parseSliceJsonSafe<T>(payloadJson), [payloadJson]);
   const reload = React.useCallback(() => {

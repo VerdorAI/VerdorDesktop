@@ -19,6 +19,7 @@ import {
   type CommitGraphRowLayout,
   type GraphCurveSegment,
 } from '@/features/right-side/git/commitGraphLayout';
+import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { formatRelativeTimeIntl } from '@/lib/formatIntl';
 import { cn } from '@/lib/utils';
 import type { SduiNodeProps } from '../sduiStyles';
@@ -214,6 +215,7 @@ export const SduiGitGraphNode: React.FC<SduiGitGraphNodeProps> = ({
   onStateChange,
   onAction,
 }) => {
+  const hoverPlate = useHoverPlate();
   const { data: sliceData, loading } = useSduiDataSlice<unknown>(
     node.dataKey,
     props.dataParams as Record<string, unknown> | undefined,
@@ -234,6 +236,10 @@ export const SduiGitGraphNode: React.FC<SduiGitGraphNodeProps> = ({
   const canDrillCommit = Boolean(drillActionId || openViewIdPrefix);
   const stateKey = node.stateKey || 'selected_commit';
   const selectedHash = typeof state[stateKey] === 'string' ? String(state[stateKey]) : '';
+
+  React.useEffect(() => {
+    hoverPlate.hide();
+  }, [hoverPlate.hide, commits.length, mode]);
 
   const { layouts, svgWidth } = React.useMemo(() => {
     const graphInputs = commits.map((c) => ({
@@ -300,11 +306,19 @@ export const SduiGitGraphNode: React.FC<SduiGitGraphNodeProps> = ({
 
   return (
     <div
+      ref={hoverPlate.containerRef}
+      onMouseLeave={hoverPlate.hide}
       data-sdui-node={node.id}
       data-sdui-kind="git_graph"
       data-graph-mode={mode}
-      className="min-h-0 flex-1 overflow-y-auto select-none"
+      className="relative min-h-0 flex-1 overflow-y-auto select-none"
     >
+      <div
+        ref={hoverPlate.plateRef}
+        data-slot="sdui-git-graph-hover-plate"
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-0 rounded-md bg-accent/55 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
+      />
       {commits.map((commit, idx) => {
         const layout = layouts[idx]!;
         const isSelected = selectedHash === commit.hash;
@@ -324,10 +338,11 @@ export const SduiGitGraphNode: React.FC<SduiGitGraphNodeProps> = ({
               key={commit.hash}
               data-sdui-commit-row={commit.hash}
               data-selected={isSelected ? 'true' : undefined}
+              onMouseEnter={(e) => hoverPlate.moveTo(e.currentTarget)}
               onClick={() => handleDrill(commit)}
               className={cn(
-                'group flex h-7 items-center text-[12px] tx-fast cursor-pointer',
-                isSelected ? 'bg-accent text-foreground' : 'hover:bg-accent/50',
+                'group relative z-[1] flex h-7 items-center text-[12px] tx-fast cursor-pointer',
+                isSelected ? 'bg-accent text-foreground' : 'text-foreground/90',
               )}
             >
               {/* 左侧镜像信息区（分支/HEAD 徽标紧贴中缝） */}
@@ -396,12 +411,19 @@ export const SduiGitGraphNode: React.FC<SduiGitGraphNodeProps> = ({
             key={commit.hash}
             data-sdui-commit-row={commit.hash}
             data-selected={isSelected ? 'true' : undefined}
+            onMouseEnter={(e) => hoverPlate.moveTo(e.currentTarget)}
             onClick={() => handleDrill(commit)}
             className={cn(
-              'group flex h-7 items-center gap-1.5 px-2.5 text-[12px] tx-fast cursor-pointer',
-              isSelected ? 'bg-accent text-foreground' : 'hover:bg-accent/50',
+              'group relative z-[1] flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] transition-[background-color,color] duration-150 ease-out cursor-pointer',
+              isSelected ? 'bg-accent text-foreground' : 'text-foreground/90',
             )}
           >
+            {isSelected ? (
+              <span
+                aria-hidden="true"
+                className="absolute inset-y-0 left-0 my-auto h-4 w-[2.5px] rounded-full bg-primary"
+              />
+            ) : null}
             <SduiCommitLaneSvg layout={layout} width={svgWidth} isHead={Boolean(commit.isHead)} />
             <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
               {commit.shortHash}

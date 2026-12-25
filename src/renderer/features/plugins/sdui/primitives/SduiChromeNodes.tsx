@@ -16,9 +16,22 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import { interpolateSafeText } from '../safeExpr';
 import type { SduiNodeProps } from '../sduiStyles';
-import { useSduiHostContext } from './context';
+import { useSduiHostContext, type SduiActionHandler } from './context';
 
 export { SduiCompactListNode, type SduiCompactListNodeProps } from './SduiCompactListNode';
+
+const SduiToolbarContext = React.createContext(false);
+
+/**
+ * 读取当前节点是否正处于 {@link SduiToolbarNode} 无框顶栏内。
+ *
+ * @remarks
+ * 顶栏本身已由底部发丝线与内容区隔离，子级按钮、选择器与角标据此自动切换为无框幽灵态，
+ * 避免“框里套框”的视觉冗余。
+ */
+export function useSduiInToolbar(): boolean {
+  return React.useContext(SduiToolbarContext);
+}
 
 // ==============================
 // 导出无框顶栏与分段控制条属性契约
@@ -41,7 +54,9 @@ export interface SduiToolbarNodeProps {
 /**
  * {@link SduiSegmentedNode} 无框分段控制条属性。
  */
-export interface SduiSegmentedNodeProps extends SduiNodeProps {
+export interface SduiSegmentedNodeProps extends Omit<SduiNodeProps, 'onAction'> {
+  /** 动作派发回调。 */
+  readonly onAction: SduiActionHandler;
   /** 已解析的 `propsJson` 字典。 */
   readonly props: Record<string, unknown>;
   /** 渲染激活子面板时的递归回调。 */
@@ -65,20 +80,24 @@ export const SduiToolbarNode: React.FC<SduiToolbarNodeProps> = ({
   const isSheetBar = slot === 'sheet' || props.variant === 'sheet' || props.size === 'sheet';
 
   return (
-    <div
-      data-sdui-node={node.id}
-      data-sdui-kind="toolbar"
-      className={cn(
-        'flex shrink-0 items-center justify-between gap-1.5 border-b border-border/60 px-2.5 select-none',
-        isSheetBar ? 'h-10' : 'h-9',
-      )}
-    >
-      {titleText && !React.Children.count(children) ? (
-        <span className="truncate text-[12.5px] font-medium text-foreground">{titleText}</span>
-      ) : (
-        children
-      )}
-    </div>
+    <SduiToolbarContext.Provider value={true}>
+      <div
+        data-sdui-node={node.id}
+        data-sdui-kind="toolbar"
+        className={cn(
+          'flex shrink-0 items-center justify-between gap-1.5 border-b border-border/60 px-2 select-none',
+          isSheetBar ? 'h-10' : 'h-9',
+        )}
+      >
+        {titleText && !React.Children.count(children) ? (
+          <span className="truncate px-1 text-[12.5px] font-medium text-foreground">
+            {titleText}
+          </span>
+        ) : (
+          children
+        )}
+      </div>
+    </SduiToolbarContext.Provider>
   );
 };
 
@@ -167,10 +186,22 @@ export const SduiSegmentedNode: React.FC<SduiSegmentedNodeProps> = ({
   const activeChildPanel =
     children.length > 0 ? (children.find((ch) => ch.id === currentValue) ?? null) : null;
 
+  const useDynamicGrid = isFullGrid && options.length > 1;
+  const gridTrackStyle = React.useMemo<React.CSSProperties | undefined>(
+    () =>
+      useDynamicGrid
+        ? ({
+            '--sdui-seg-cols': String(options.length),
+          } as React.CSSProperties)
+        : undefined,
+    [options.length, useDynamicGrid],
+  );
+
   return (
     <div
       data-sdui-node={node.id}
       data-sdui-kind="segmented"
+      style={gridTrackStyle}
       className={cn(props.flush ? '' : 'px-2.5 py-1.5', activeChildPanel && 'space-y-2')}
     >
       <SegmentedControl
@@ -179,11 +210,9 @@ export const SduiSegmentedNode: React.FC<SduiSegmentedNodeProps> = ({
         onChange={handleChange}
         ariaLabel={interpolateSafeText(node.label, state) || stateKey}
         size={props.size === 'xs' ? 'xs' : 'sm'}
-        layout={isFullGrid && options.length > 1 ? 'grid' : 'inline'}
+        layout={useDynamicGrid ? 'grid' : 'inline'}
         className={cn(
-          isFullGrid && options.length === 2 && 'grid-cols-2 w-full',
-          isFullGrid && options.length === 3 && 'grid-cols-3 w-full',
-          isFullGrid && options.length === 4 && 'grid-cols-4 w-full',
+          useDynamicGrid && 'w-full grid-cols-[repeat(var(--sdui-seg-cols),minmax(0,1fr))]',
         )}
       />
       {activeChildPanel && renderChildNode && (activeChildPanel.children?.length ?? 0) > 0 ? (

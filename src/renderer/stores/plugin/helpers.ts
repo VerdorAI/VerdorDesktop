@@ -193,8 +193,18 @@ export function dispatchPluginNoticeFrame(
       );
     }
 
+    const targetPaneIdx: 0 | 1 = effect.pluginId
+      ? (() => {
+          const tabId: PluginTabId = `plugin:${effect.pluginId}`;
+          if (ui.panes[1]?.activePluginTabId === tabId) return 1;
+          if (ui.panes[0]?.activePluginTabId === tabId) return 0;
+          if (ui.panes[1]?.openPluginTabs.includes(tabId)) return 1;
+          return 0;
+        })()
+      : 0;
+
     if (isFocused && effect.navigateTarget) {
-      ui.executePluginNavigateTarget(effect.navigateTarget);
+      ui.executePluginNavigateTarget(effect.navigateTarget, targetPaneIdx);
     }
 
     if (effect.pluginId) {
@@ -203,7 +213,7 @@ export function dispatchPluginNoticeFrame(
       if (isFocused) {
         if (effect.openTab) {
           ui.setRightOpen(true);
-          ui.openPluginInPane(0, tabId, {
+          ui.openPluginInPane(targetPaneIdx, tabId, {
             ...(effect.viewId || effect.focusItemId
               ? { viewId: effect.viewId || effect.focusItemId }
               : {}),
@@ -213,12 +223,12 @@ export function dispatchPluginNoticeFrame(
         if (effect.openSheet) {
           ui.setRightOpen(true);
           ui.requestPluginSheetOpen(
-            0,
+            targetPaneIdx,
             tabId,
             effect.focusItemId || effect.viewId || undefined,
           );
         } else if (effect.closeSheet) {
-          ui.collapsePaneSheet(0);
+          ui.collapsePaneSheet(targetPaneIdx);
         }
       }
       if (effect.refreshView) {

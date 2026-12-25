@@ -1,7 +1,11 @@
 import * as React from 'react';
 import type { PluginViewDocumentDto } from '@shared/types/index';
 import { cn } from '@/lib/utils';
-import { SduiHostContext, type SduiHostContextValue } from './primitives/context';
+import {
+  SduiHostContext,
+  type SduiActionHandler,
+  type SduiHostContextValue,
+} from './primitives/context';
 import { SduiNode } from './SduiNode';
 import type { SduiActionContext } from './sduiStyles';
 
@@ -10,6 +14,7 @@ import type { SduiActionContext } from './sduiStyles';
 // ==============================
 
 export type { SduiActionContext } from './sduiStyles';
+export type { SduiActionHandler } from './primitives/context';
 
 /**
  * {@link SduiRenderer} 声明式插件视图渲染器的输入属性。
@@ -21,8 +26,8 @@ export interface SduiRendererProps {
   state: Record<string, unknown>;
   /** 当表单输入、开关或选项卡变更本地状态时的受控回调。 */
   onStateChange: (stateKey: string, value: unknown) => void;
-  /** 当按钮、列表或表格行等交互节点触发动作时的统一派发回调。 */
-  onAction: (action: SduiActionContext) => void;
+  /** 当按钮、列表或表格行等交互节点触发动作时的统一派发回调（确认成功返回 `true`，失败返回 `false`）。 */
+  onAction: SduiActionHandler;
   /** 可选宿主面板作用域上下文（供 `dataKey` 切片拉取与本地跳转消费）。 */
   hostContext?: SduiHostContextValue;
   /** 是否以全出血无框 `edge` 模式渲染（去除外层卡片间距，由 `toolbar` 与原语直接接管边界）。 */
@@ -37,10 +42,23 @@ export interface SduiRendererProps {
 
 function rootLeadsWithFramelessBar(rootKind: string | undefined, firstChildKind: string | undefined): boolean {
   if (!rootKind) return false;
-  if (rootKind === 'toolbar' || rootKind === 'diff_viewer' || rootKind === 'git_graph' || rootKind === 'file_preview') {
+  if (
+    rootKind === 'toolbar' ||
+    rootKind === 'diff_viewer' ||
+    rootKind === 'git_graph' ||
+    rootKind === 'file_preview' ||
+    rootKind === 'comment_thread' ||
+    rootKind === 'entity_sidebar'
+  ) {
     return true;
   }
-  return rootKind === 'stack' && (firstChildKind === 'toolbar' || firstChildKind === 'diff_viewer');
+  return (
+    rootKind === 'stack' &&
+    (firstChildKind === 'toolbar' ||
+      firstChildKind === 'diff_viewer' ||
+      firstChildKind === 'comment_thread' ||
+      firstChildKind === 'entity_sidebar')
+  );
 }
 
 // ==============================
@@ -134,9 +152,21 @@ export const SduiRenderer: React.FC<SduiRendererProps> = ({
     </div>
   );
 
-  if (!hostContext) {
-    return content;
-  }
+  const resolvedHostContext = React.useMemo<SduiHostContextValue>(
+    () =>
+      hostContext ?? {
+        pluginId: '',
+        workspaceRoot: '',
+        sessionId: '',
+        viewId: document.viewId || 'main',
+        slot: 'compact',
+        paneIdx: 0,
+        edgeChrome: isEdge,
+      },
+    [document.viewId, hostContext, isEdge],
+  );
 
-  return <SduiHostContext.Provider value={hostContext}>{content}</SduiHostContext.Provider>;
+  return (
+    <SduiHostContext.Provider value={resolvedHostContext}>{content}</SduiHostContext.Provider>
+  );
 };

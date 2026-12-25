@@ -1,0 +1,856 @@
+/**
+ * `[Renderer]` SDUI 多文件代码审阅差异流的单文件隔离段落组件（`React.memo` + 活跃视窗按需挂载）。
+ *
+ * @remarks
+ * 1:1 复刻原生 `GitDiffSheet` 的 `GitDiffSection` / `GitDiffSectionBody` 双层性能架构：
+ * - 离屏文件仅渲染吸顶文件头与实测记忆高度占位符，绝不挂载重型 `@pierre/diffs` Shadow DOM 或发起 `QueryPluginData` 补丁拉取；
+ * - 仅处于活跃渲染窗口且未折叠时才挂载 {@link SduiDiffFileBody}，并经 `ResizeObserver` 持续回传真实高度防滚动跳动；
+ * - 仅在存在评论、待提交草稿或正在撰写批注时延迟执行 `useMemo(parseUnifiedDiff)`，纯浏览场景零多余解析；
+ * - 单文件段落附加 `contain: layout style` 隔离浏览器重排。
+ *
+ * @packageDocumentation
+ */
+
+import * as React from 'react';
+import {
+  ChevronRight,
+  ExternalLink,
+  MessageSquarePlus,
+  MessageSquareQuote,
+} from 'lucide-react';
+import {
+  DiffViewer,
+  parseUnifiedDiff,
+  type DiffLineAnnotation,
+  type SelectedLineRange,
+} from '@/components/common/DiffViewer';
+import { FileTypeColorIcon } from '@/components/icons';
+import { FileGitStatusBadge } from '@/features/right-side/files/FileGitStatusBadge';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { cn } from '@/lib/utils';
+import { usePluginStore } from '@/stores/plugin.store';
+import {
+  buildPluginDataSliceCacheKey,
+  sharedPluginDataSliceCache,
+} from '../viewCache';
+import type { SduiActionHandler } from './context';
+import {
+  findMatchingDiffLineElement,
+  SduiDiffLineThread,
+  type SduiDiffFileEntry,
+  type SduiDiffLineSide,
+  type SduiPendingReviewDraft,
+} from './SduiDiffReviewParts';
+
+// ==============================
+// 导出行级选区批注目标契约
+// ==============================
+
+/** 当前正处于行级批注撰写态的目标位置（保留增/删侧别、跨侧起点侧别、起止选区与指针坐标供悬浮浮卡锚定）。 */
+export interface SduiDiffComposeState {
+  readonly path: string;
+  readonly startLine: number;
+  readonly endLine: number;
+  readonly side: SduiDiffLineSide;
+  readonly startSide?: SduiDiffLineSide;
+  readonly range: SelectedLineRange | null;
+  readonly pointer?: { readonly x: number; readonly y: number };
+  readonly fromHeader: boolean;
+}
+
+// ==============================
+// 私有单文件补丁反序列化与首个有效行解析辅助
+// ==============================
+
+interface LazyPatchSnapshot {
+  readonly unifiedDiff: string;
+  readonly truncated?: boolean;
+}
+
+const EMPTY_DRAFTS: readonly SduiPendingReviewDraft[] = [];
+const FIRST_HUNK_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/;
+
+function resolveFirstValidDiffLine(
+  unifiedDiff: string | undefined,
+  fileStatus: string | undefined,
+): { readonly line: number; readonly side: SduiDiffLineSide } {
+  const fallbackSide: SduiDiffLineSide = fileStatus === 'D' ? 'deletions' : 'additions';
+  if (!unifiedDiff || !unifiedDiff.trim()) {
+    return { line: 1, side: fallbackSide };
+  }
+  const rawLines = unifiedDiff.replace(/\r\n/g, '\n').split('\n');
+  let inHunk = false;
+  let oldLine = 0;
+  let newLine = 0;
+  let hunkFallback: { readonly line: number; readonly side: SduiDiffLineSide } | null = null;
+
+  for (const raw of rawLines) {
+    const match = FIRST_HUNK_RE.exec(raw);
+    if (match) {
+      oldLine = Number.parseInt(match[1]!, 10);
+      newLine = Number.parseInt(match[2]!, 10);
+      inHunk = true;
+      if (!hunkFallback) {
+        hunkFallback =
+          newLine > 0
+            ? { line: newLine, side: 'additions' }
+            : { line: Math.max(1, oldLine), side: 'deletions' };
+      }
+      continue;
+    }
+    if (!inHunk) continue;
+    if (raw.startsWith('+') && !raw.startsWith('+++')) {
+      return { line: Math.max(1, newLine), side: 'additions' };
+    }
+    if (raw.startsWith('-') && !raw.startsWith('---')) {
+      return { line: Math.max(1, oldLine), side: 'deletions' };
+    }
+    if (raw.startsWith(' ')) {
+      if (newLine > 0) return { line: newLine, side: 'additions' };
+      if (oldLine > 0) return { line: oldLine, side: 'deletions' };
+    }
+  }
+  return hunkFallback ?? { line: 1, side: fallbackSide };
+}
+
+function parseLazyPatchPayload(payloadJson: string): LazyPatchSnapshot | null {
+  if (!payloadJson || !payloadJson.trim()) return null;
+  try {
+    const parsed = JSON.parse(payloadJson) as unknown;
+    if (typeof parsed === 'string') {
+      return { unifiedDiff: parsed };
+    }
+    if (parsed && typeof parsed === 'object') {
+      const rec = parsed as Record<string, unknown>;
+      const diff = String(rec.unifiedDiff ?? rec.patch ?? rec.diff ?? '');
+      return {
+        unifiedDiff: diff,
+        ...(typeof rec.truncated === 'boolean' ? { truncated: rec.truncated } : {}),
+      };
+    }
+  } catch {
+    return { unifiedDiff: payloadJson };
+  }
+  return null;
+}
+
+// ==============================
+// 导出单文件 Diff 段落属性与组件
+// ==============================
+
+/**
+ * {@link SduiDiffFileSection} 单文件审阅段落输入属性。
+ */
+export interface SduiDiffFileSectionProps {
+  readonly file: SduiDiffFileEntry;
+  readonly mode: 'unified' | 'split';
+  readonly collapsed: boolean;
+  readonly mountedInWindow: boolean;
+  readonly cachedBodyHeight: number;
+  readonly pluginId: string;
+  readonly daemonKey: string;
+  readonly workspaceRoot: string;
+  readonly sessionId: string;
+  readonly mountId: string;
+  readonly allowInlineComment: boolean;
+  readonly fileDrafts: readonly SduiPendingReviewDraft[];
+  readonly composing: SduiDiffComposeState | null;
+  readonly onAttachSection: (path: string, el: HTMLElement | null) => void;
+  readonly onMeasureBodyHeight: (path: string, height: number) => void;
+  readonly onToggleCollapse: (path: string) => void;
+  readonly onStartCompose: (target: SduiDiffComposeState) => void;
+  readonly onAddDraft: (
+    path: string,
+    line: number,
+    body: string,
+    meta?: {
+      readonly startLine?: number;
+      readonly side?: SduiDiffLineSide;
+      readonly startSide?: SduiDiffLineSide;
+    },
+  ) => void;
+  readonly onRemoveDraft: (draftId: string) => void;
+  readonly onCancelCompose: () => void;
+  readonly onAction: SduiActionHandler;
+}
+
+interface SduiDiffFileBodyProps
+  extends Pick<
+    SduiDiffFileSectionProps,
+    | 'file'
+    | 'mode'
+    | 'pluginId'
+    | 'daemonKey'
+    | 'workspaceRoot'
+    | 'sessionId'
+    | 'allowInlineComment'
+    | 'fileDrafts'
+    | 'composing'
+    | 'onMeasureBodyHeight'
+    | 'onStartCompose'
+    | 'onAddDraft'
+    | 'onRemoveDraft'
+    | 'onCancelCompose'
+  > {
+  readonly sectionElRef: React.RefObject<HTMLElement | null>;
+  readonly latestDiffRef: React.MutableRefObject<string>;
+  readonly pointerRef: React.RefObject<{ x: number; y: number } | undefined>;
+}
+
+interface AnnotationAnchorMeta {
+  readonly line: number;
+  readonly side: SduiDiffLineSide;
+}
+
+/**
+ * 仅在当前文件位于活跃挂载窗口且未折叠时才挂载的 Diff 正文子组件：
+ * 严格隔离单文件补丁拉取、`ResizeObserver` 高度测量与重型 `@pierre/diffs` 实例。
+ */
+const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
+  file,
+  mode,
+  pluginId,
+  daemonKey,
+  workspaceRoot,
+  sessionId,
+  allowInlineComment,
+  fileDrafts,
+  composing,
+  sectionElRef,
+  latestDiffRef,
+  pointerRef,
+  onMeasureBodyHeight,
+  onStartCompose,
+  onAddDraft,
+  onRemoveDraft,
+  onCancelCompose,
+}: SduiDiffFileBodyProps) {
+  const { t } = useAppTranslation('rightSide');
+  const bodyRef = React.useRef<HTMLDivElement>(null);
+  const patchKey = file.patchDataKey ?? '';
+  const sliceCacheKey = React.useMemo(() => {
+    if (!pluginId || !patchKey) return '';
+    return buildPluginDataSliceCacheKey({
+      nodeKey: daemonKey,
+      workspaceScope: workspaceRoot,
+      pluginId,
+      dataKey: patchKey,
+      paramsJson: '{}',
+    });
+  }, [daemonKey, patchKey, pluginId, workspaceRoot]);
+
+  const refreshNonce = usePluginStore((s) =>
+    pluginId ? (s.refreshNonceByPlugin[pluginId] ?? 0) : 0,
+  );
+  const prevRefreshNonceRef = React.useRef(refreshNonce);
+
+  const [lazySnap, setLazySnap] = React.useState<LazyPatchSnapshot | null>(() => {
+    if (file.unifiedDiff || !sliceCacheKey) return null;
+    const syncCached = sharedPluginDataSliceCache.get(sliceCacheKey);
+    return syncCached?.payloadJson ? parseLazyPatchPayload(syncCached.payloadJson) : null;
+  });
+  const [patchLoading, setPatchLoading] = React.useState(false);
+
+  // 仅在文件处于活跃视窗且未内联补丁时发起单文件切片按需拉取，refreshNonce 变化时清空旧补丁强制重拉（P2-1）。
+  React.useEffect(() => {
+    const refreshBumped = prevRefreshNonceRef.current !== refreshNonce;
+    prevRefreshNonceRef.current = refreshNonce;
+    if (refreshBumped) {
+      setLazySnap(null);
+    }
+
+    if (file.unifiedDiff || file.isBinary || !pluginId || !patchKey) {
+      setPatchLoading(false);
+      return;
+    }
+    if (!refreshBumped) {
+      const syncCached = sliceCacheKey ? sharedPluginDataSliceCache.get(sliceCacheKey) : undefined;
+      if (syncCached?.payloadJson) {
+        const snap = parseLazyPatchPayload(syncCached.payloadJson);
+        if (snap) {
+          setLazySnap(snap);
+          setPatchLoading(false);
+          return;
+        }
+      }
+    }
+
+    let cancelled = false;
+    setPatchLoading(true);
+    void usePluginStore
+      .getState()
+      .queryPluginData({
+        pluginId,
+        workspaceRoot,
+        sessionId,
+        dataKey: patchKey,
+        paramsJson: '{}',
+        force: refreshBumped,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const snap = parseLazyPatchPayload(res.payloadJson);
+        if (snap) setLazySnap(snap);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setPatchLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    file.isBinary,
+    file.unifiedDiff,
+    patchKey,
+    pluginId,
+    refreshNonce,
+    sessionId,
+    sliceCacheKey,
+    workspaceRoot,
+  ]);
+
+  // 持续回传当前文件正文实测高度，离屏卸载时精准占位防滚动条跳动。
+  React.useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const report = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 24) onMeasureBodyHeight(file.path, h);
+    };
+    report();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(report);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [file.path, onMeasureBodyHeight]);
+
+  const effectiveDiff = file.unifiedDiff || lazySnap?.unifiedDiff || '';
+  latestDiffRef.current = effectiveDiff;
+  const isTruncated = Boolean(file.truncated ?? lazySnap?.truncated);
+  const fileComments = file.comments ?? [];
+  const hasSavedAnnotations = fileComments.length > 0 || fileDrafts.length > 0;
+
+  // 仅针对已保存的远端评论与待发草稿解析双侧行号（新建撰写框由外层锚定悬浮浮卡承载，绝不撑开 Diff 代码行）。
+  const { firstValidLine, firstValidSide, parsedAdditionLines, parsedDeletionLines } = React.useMemo(() => {
+    const addSet = new Set<number>();
+    const delSet = new Set<number>();
+    let firstLine = 1;
+    let firstSide: SduiDiffLineSide = 'additions';
+    let foundFirst = false;
+    if (effectiveDiff && hasSavedAnnotations) {
+      const parsed = parseUnifiedDiff(effectiveDiff);
+      for (const ln of parsed.lines) {
+        if (ln.newLine && ln.newLine > 0) {
+          if (!foundFirst) {
+            firstLine = ln.newLine;
+            firstSide = 'additions';
+            foundFirst = true;
+          }
+          addSet.add(ln.newLine);
+        }
+        if (ln.oldLine && ln.oldLine > 0) {
+          if (!foundFirst) {
+            firstLine = ln.oldLine;
+            firstSide = 'deletions';
+            foundFirst = true;
+          }
+          delSet.add(ln.oldLine);
+        }
+      }
+    }
+    return {
+      firstValidLine: firstLine,
+      firstValidSide: firstSide,
+      parsedAdditionLines: addSet,
+      parsedDeletionLines: delSet,
+    };
+  }, [effectiveDiff, hasSavedAnnotations]);
+
+  const hasParsedLine = React.useCallback(
+    (line: number, side: SduiDiffLineSide) =>
+      side === 'deletions' ? parsedDeletionLines.has(line) : parsedAdditionLines.has(line),
+    [parsedAdditionLines, parsedDeletionLines],
+  );
+
+  const { lineAnnotations, unanchoredComments, unanchoredDrafts } = React.useMemo(() => {
+    if (!hasSavedAnnotations) {
+      return {
+        lineAnnotations: undefined as DiffLineAnnotation<AnnotationAnchorMeta>[] | undefined,
+        unanchoredComments: fileComments,
+        unanchoredDrafts: fileDrafts,
+      };
+    }
+    const anchoredMap = new Map<string, AnnotationAnchorMeta>();
+    const addAnchor = (line: number, side: SduiDiffLineSide) => {
+      const key = `${side}:${line}`;
+      if (!anchoredMap.has(key)) {
+        anchoredMap.set(key, { line, side });
+      }
+    };
+
+    const resolveCommentSide = (c: { line: number; side?: SduiDiffLineSide }): SduiDiffLineSide => {
+      if (c.side) return c.side;
+      if (parsedAdditionLines.has(c.line)) return 'additions';
+      if (parsedDeletionLines.has(c.line)) return 'deletions';
+      return 'additions';
+    };
+
+    for (const c of fileComments) {
+      const side = resolveCommentSide(c);
+      if (c.line > 0 && hasParsedLine(c.line, side)) {
+        addAnchor(c.line, side);
+      }
+    }
+    for (const d of fileDrafts) {
+      const side = resolveCommentSide(d);
+      if (d.line > 0 && hasParsedLine(d.line, side)) {
+        addAnchor(d.line, side);
+      }
+    }
+
+    const anns: DiffLineAnnotation<AnnotationAnchorMeta>[] = Array.from(anchoredMap.values())
+      .sort((a, b) => a.line - b.line || a.side.localeCompare(b.side))
+      .map((meta) => ({
+        lineNumber: meta.line,
+        side: meta.side,
+        metadata: meta,
+      }));
+
+    return {
+      lineAnnotations: anns.length > 0 ? anns : undefined,
+      unanchoredComments: fileComments.filter((c) => {
+        const side = resolveCommentSide(c);
+        return !anchoredMap.has(`${side}:${c.line}`);
+      }),
+      unanchoredDrafts: fileDrafts.filter((d) => {
+        const side = resolveCommentSide(d);
+        return !anchoredMap.has(`${side}:${d.line}`);
+      }),
+    };
+  }, [
+    fileComments,
+    fileDrafts,
+    hasParsedLine,
+    hasSavedAnnotations,
+    parsedAdditionLines,
+    parsedDeletionLines,
+  ]);
+
+  // 1:1 复刻原生 GitDiffSheet 的朱批批注行范围高亮（同时支持 additions / deletions 与跨侧选区）
+  const annotationCSS = React.useMemo(() => {
+    if (fileDrafts.length === 0) return '';
+    const lineSelectors = new Set<string>();
+    const gutterSelectors = new Set<string>();
+    const pushLineSelector = (ln: number, targetSide: SduiDiffLineSide) => {
+      if (!Number.isInteger(ln) || ln <= 0) return;
+      const isDel = targetSide === 'deletions';
+      const kind = isDel ? 'deletion' : 'addition';
+      lineSelectors.add(`[data-${kind}s] [data-line="${ln}"]`);
+      lineSelectors.add(`[data-line-type="change-${kind}"][data-line="${ln}"]`);
+      gutterSelectors.add(`[data-${kind}s] [data-column-number="${ln}"]`);
+      gutterSelectors.add(`[data-line-type="change-${kind}"][data-column-number="${ln}"]`);
+      if (!isDel) {
+        lineSelectors.add(`[data-line-type="context"][data-line="${ln}"]`);
+        gutterSelectors.add(`[data-line-type="context"][data-column-number="${ln}"]`);
+      }
+    };
+    for (const item of fileDrafts) {
+      const endSide: SduiDiffLineSide = item.side === 'deletions' ? 'deletions' : 'additions';
+      const startSide: SduiDiffLineSide = item.startSide ?? endSide;
+      if (startSide !== endSide) {
+        if (item.startLine && item.startLine > 0) pushLineSelector(item.startLine, startSide);
+        pushLineSelector(item.line, endSide);
+        continue;
+      }
+      const start =
+        item.startLine && item.startLine > 0 ? Math.min(item.startLine, item.line) : item.line;
+      const end = Math.max(start, item.line);
+      for (let ln = start; ln <= Math.min(end, start + 3000); ln += 1) {
+        pushLineSelector(ln, endSide);
+      }
+    }
+    if (!lineSelectors.size) return '';
+    return [
+      `${[...lineSelectors, ...gutterSelectors].join(',')} { background: color-mix(in oklch, var(--review) 12%, transparent); }`,
+      `${[...gutterSelectors].join(',')} { box-shadow: inset 3px 0 0 var(--review); }`,
+    ].join('\n');
+  }, [fileDrafts]);
+
+  const handleRenderAnnotation = React.useCallback(
+    (ann: DiffLineAnnotation<unknown>) => {
+      const meta = ann.metadata as AnnotationAnchorMeta | undefined;
+      const ln = meta?.line ?? Number(ann.lineNumber);
+      const side: SduiDiffLineSide =
+        meta?.side ?? (ann.side === 'deletions' ? 'deletions' : 'additions');
+      return (
+        <SduiDiffLineThread
+          filePath={file.path}
+          line={ln}
+          side={side}
+          comments={fileComments.filter((c) => c.line === ln && (c.side ?? 'additions') === side)}
+          pendingDrafts={fileDrafts.filter((d) => d.line === ln && (d.side ?? 'additions') === side)}
+          isComposing={false}
+          onAddDraft={(targetLn, body, draftMeta) => onAddDraft(file.path, targetLn, body, draftMeta)}
+          onRemoveDraft={onRemoveDraft}
+          onCancelCompose={onCancelCompose}
+        />
+      );
+    },
+    [file.path, fileComments, fileDrafts, onAddDraft, onCancelCompose, onRemoveDraft],
+  );
+
+  const composingRef = React.useRef(composing);
+  composingRef.current = composing;
+
+  const handleLineSelectionEnd = React.useMemo(
+    () =>
+      allowInlineComment
+        ? (range: SelectedLineRange | null) => {
+            if (!range) {
+              const cur = composingRef.current;
+              if (cur && !cur.fromHeader) {
+                onCancelCompose();
+              }
+              return;
+            }
+            const fallbackSide: SduiDiffLineSide = file.status === 'D' ? 'deletions' : 'additions';
+            const rawStartSide: SduiDiffLineSide = range.side ?? range.endSide ?? fallbackSide;
+            const rawEndSide: SduiDiffLineSide = range.endSide ?? range.side ?? fallbackSide;
+            let startLine = Math.trunc(range.start);
+            let endLine = Math.trunc(range.end);
+            let startSide: SduiDiffLineSide = rawStartSide;
+            let endSide: SduiDiffLineSide = rawEndSide;
+            if (startLine <= 0 && endLine <= 0) return;
+
+            if (rawStartSide === rawEndSide) {
+              const lo = Math.min(startLine, endLine);
+              const hi = Math.max(startLine, endLine);
+              startLine = lo;
+              endLine = hi;
+            } else {
+              // 跨增删侧（LEFT ↔ RIGHT）严禁直接把旧文件行号与新文件行号比大小混算；
+              // 若能通过 DOM compareDocumentPosition 确认由下往上反拖，则整体交换整对 (startLine, startSide) <-> (endLine, endSide)。
+              const sectionEl = sectionElRef.current ?? undefined;
+              const startEl = findMatchingDiffLineElement(sectionEl, startLine, startSide);
+              const endEl = findMatchingDiffLineElement(sectionEl, endLine, endSide);
+              if (
+                startEl &&
+                endEl &&
+                startEl !== endEl &&
+                typeof startEl.compareDocumentPosition === 'function' &&
+                typeof Node !== 'undefined' &&
+                (startEl.compareDocumentPosition(endEl) & Node.DOCUMENT_POSITION_PRECEDING) !== 0
+              ) {
+                [startLine, endLine] = [endLine, startLine];
+                [startSide, endSide] = [endSide, startSide];
+              }
+            }
+
+            if (endLine <= 0) return;
+            onStartCompose({
+              path: file.path,
+              startLine: Math.max(1, startLine),
+              endLine: Math.max(1, endLine),
+              side: endSide,
+              startSide,
+              range,
+              pointer: pointerRef.current,
+              fromHeader: false,
+            });
+          }
+        : undefined,
+    [allowInlineComment, file.path, file.status, onCancelCompose, onStartCompose, pointerRef, sectionElRef],
+  );
+
+  const showTopThread = unanchoredComments.length > 0 || unanchoredDrafts.length > 0;
+
+  return (
+    <div ref={bodyRef}>
+      {showTopThread ? (
+        <SduiDiffLineThread
+          filePath={file.path}
+          line={firstValidLine}
+          side={firstValidSide}
+          comments={unanchoredComments}
+          pendingDrafts={unanchoredDrafts}
+          isComposing={false}
+          onAddDraft={(ln, body, draftMeta) => onAddDraft(file.path, ln, body, draftMeta)}
+          onRemoveDraft={onRemoveDraft}
+          onCancelCompose={onCancelCompose}
+        />
+      ) : null}
+
+      {file.isBinary ? (
+        <div
+          data-slot="sdui-diff-binary-notice"
+          className="px-3.5 py-3 text-[12px] text-muted-foreground select-none"
+        >
+          {t('sdui.diff.binaryNotice')}
+        </div>
+      ) : (
+        <>
+          {isTruncated ? (
+            <div
+              data-slot="sdui-diff-truncated-notice"
+              className="border-b border-[var(--verdor-amber)]/30 bg-[var(--verdor-amber)]/10 px-3.5 py-2 text-[11.5px] text-[var(--verdor-amber)] select-none"
+            >
+              {t('sdui.diff.truncatedNotice')}
+            </div>
+          ) : null}
+          {patchLoading && !effectiveDiff ? (
+            <div className="space-y-1.5 px-3.5 py-3 select-none" aria-hidden="true">
+              <div className="h-3 w-3/4 rounded bg-muted/50 animate-pulse" />
+              <div className="h-3 w-1/2 rounded bg-muted/40 animate-pulse" />
+              <div className="h-3 w-2/3 rounded bg-muted/35 animate-pulse" />
+            </div>
+          ) : effectiveDiff ? (
+            <div className="select-text">
+              <DiffViewer
+                filePath={file.path}
+                diff={effectiveDiff}
+                mode={mode}
+                hideHeader
+                className="rounded-none border-0"
+                selectedLines={composing && !composing.fromHeader ? composing.range : null}
+                lineAnnotations={lineAnnotations}
+                annotationCSS={annotationCSS}
+                renderAnnotation={lineAnnotations ? handleRenderAnnotation : undefined}
+                onLineSelectionEnd={handleLineSelectionEnd}
+              />
+            </div>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+});
+
+/**
+ * `[Renderer]` 单文件审阅段落容器（含吸顶文件头、活跃窗口挂载门控与离屏高度占位）。
+ */
+export const SduiDiffFileSection = React.memo(function SduiDiffFileSection(
+  props: SduiDiffFileSectionProps,
+) {
+  const { t } = useAppTranslation('rightSide');
+  const {
+    file,
+    mode,
+    collapsed,
+    mountedInWindow,
+    cachedBodyHeight,
+    pluginId,
+    daemonKey,
+    workspaceRoot,
+    sessionId,
+    mountId,
+    allowInlineComment,
+    fileDrafts = EMPTY_DRAFTS,
+    composing,
+    onAttachSection,
+    onMeasureBodyHeight,
+    onToggleCollapse,
+    onStartCompose,
+    onAddDraft,
+    onRemoveDraft,
+    onCancelCompose,
+    onAction,
+  } = props;
+
+  const sectionElRef = React.useRef<HTMLElement | null>(null);
+  const latestDiffRef = React.useRef<string>(file.unifiedDiff || '');
+  if (file.unifiedDiff) {
+    latestDiffRef.current = file.unifiedDiff;
+  }
+  const pointerRef = React.useRef<{ x: number; y: number } | undefined>(undefined);
+
+  const setRef = React.useCallback(
+    (el: HTMLElement | null) => {
+      sectionElRef.current = el;
+      onAttachSection(file.path, el);
+    },
+    [file.path, onAttachSection],
+  );
+
+  const slashIdx = file.path.lastIndexOf('/');
+  const baseName = slashIdx >= 0 ? file.path.slice(slashIdx + 1) : file.path;
+  const dirPrefix = slashIdx >= 0 ? file.path.slice(0, slashIdx + 1) : '';
+  const isRenamed = Boolean(file.previousPath && file.previousPath !== file.path);
+
+  const handleHeaderAddComment = (event: React.MouseEvent<HTMLButtonElement>) => {
+    let diffSource = latestDiffRef.current || file.unifiedDiff || '';
+    if (!diffSource && pluginId && file.patchDataKey) {
+      const cacheKey = buildPluginDataSliceCacheKey({
+        nodeKey: daemonKey,
+        workspaceScope: workspaceRoot,
+        pluginId,
+        dataKey: file.patchDataKey,
+        paramsJson: '{}',
+      });
+      const cached = sharedPluginDataSliceCache.get(cacheKey);
+      diffSource = cached?.payloadJson ? (parseLazyPatchPayload(cached.payloadJson)?.unifiedDiff ?? '') : '';
+    }
+    const firstValid = resolveFirstValidDiffLine(diffSource, file.status);
+    onStartCompose({
+      path: file.path,
+      startLine: firstValid.line,
+      endLine: firstValid.line,
+      side: firstValid.side,
+      startSide: firstValid.side,
+      range: null,
+      pointer: { x: event.clientX, y: event.clientY },
+      fromHeader: true,
+    });
+  };
+
+  return (
+    <section
+      ref={setRef}
+      data-slot="sdui-diff-file-section"
+      data-sdui-diff-file={file.path}
+      data-mounted-in-window={mountedInWindow ? 'true' : 'false'}
+      style={{ contain: 'layout style' }}
+      className="min-w-0 bg-background"
+      onPointerUpCapture={(event) => {
+        pointerRef.current = { x: event.clientX, y: event.clientY };
+      }}
+    >
+      <header className="sticky top-0 z-[var(--z-local-float)] flex min-h-8 items-center justify-between gap-2 border-b border-border bg-background px-2 text-xs select-none">
+        <button
+          type="button"
+          aria-expanded={!collapsed}
+          onClick={() => onToggleCollapse(file.path)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+        >
+          <ChevronRight
+            className={cn(
+              'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-out',
+              !collapsed && 'rotate-90',
+            )}
+          />
+          <FileTypeColorIcon filePath={file.path} size={14} className="shrink-0" />
+          {isRenamed ? (
+            <span className="truncate font-mono text-[length:var(--code-font-size)] font-medium text-foreground select-text">
+              {`${file.previousPath} → ${file.path}`}
+            </span>
+          ) : (
+            <>
+              <span className="shrink-0 font-mono text-[length:var(--code-font-size)] font-medium text-foreground select-text">
+                {baseName}
+              </span>
+              {dirPrefix ? (
+                <span
+                  className="truncate font-mono text-[length:var(--code-font-size)] text-muted-foreground select-text"
+                  title={file.path}
+                >
+                  {dirPrefix}
+                </span>
+              ) : null}
+            </>
+          )}
+          <FileGitStatusBadge status={file.status} filePath={file.path} />
+          {!file.isBinary && (file.additions || file.deletions) ? (
+            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
+              {file.additions ? (
+                <span className="text-diff-add-fg">+{file.additions}</span>
+              ) : null}
+              {file.deletions ? (
+                <span className="text-[var(--diff-del-fg)]">-{file.deletions}</span>
+              ) : null}
+            </span>
+          ) : null}
+        </button>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {allowInlineComment ? (
+            <button
+              type="button"
+              data-sdui-add-comment={file.path}
+              onClick={handleHeaderAddComment}
+              className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <MessageSquarePlus className="size-3" strokeWidth={1.75} />
+              <span>{t('sdui.diff.commentBtn')}</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            data-sdui-quote-file={file.path}
+            onClick={() =>
+              void onAction({
+                actionId: 'quote_diff_file',
+                actionKind: 'compose_quote',
+                payloadJson: JSON.stringify({ text: `\`${file.path}\`` }),
+              })
+            }
+            className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          >
+            <MessageSquareQuote className="size-3" strokeWidth={1.75} />
+            <span>{t('sdui.diff.quoteFileBtn')}</span>
+          </button>
+          {mountId ? (
+            <button
+              type="button"
+              data-sdui-open-file={file.path}
+              onClick={() =>
+                void onAction({
+                  actionId: 'open_workspace_file',
+                  actionKind: 'ui_navigate',
+                  payloadJson: JSON.stringify({
+                    module: 'files',
+                    mountId,
+                    relativePath: file.path,
+                    line: 1,
+                    staged: false,
+                  }),
+                })
+              }
+              className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <ExternalLink className="size-3" strokeWidth={1.75} />
+              <span>{t('sdui.diff.openFileBtn')}</span>
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      {mountedInWindow ? (
+        <div
+          aria-hidden={collapsed || undefined}
+          className={cn(
+            'grid transition-[grid-template-rows,opacity] duration-200 ease-[var(--ease-panel)]',
+            collapsed ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100',
+          )}
+        >
+          <div className="min-h-0 overflow-hidden">
+            <SduiDiffFileBody
+              file={file}
+              mode={mode}
+              pluginId={pluginId}
+              daemonKey={daemonKey}
+              workspaceRoot={workspaceRoot}
+              sessionId={sessionId}
+              allowInlineComment={allowInlineComment}
+              fileDrafts={fileDrafts}
+              composing={composing}
+              sectionElRef={sectionElRef}
+              latestDiffRef={latestDiffRef}
+              pointerRef={pointerRef}
+              onMeasureBodyHeight={onMeasureBodyHeight}
+              onStartCompose={onStartCompose}
+              onAddDraft={onAddDraft}
+              onRemoveDraft={onRemoveDraft}
+              onCancelCompose={onCancelCompose}
+            />
+          </div>
+        </div>
+      ) : !collapsed ? (
+        <div
+          data-slot="sdui-diff-offscreen-placeholder"
+          style={{ height: `${cachedBodyHeight}px` }}
+          aria-hidden="true"
+        />
+      ) : null}
+    </section>
+  );
+});

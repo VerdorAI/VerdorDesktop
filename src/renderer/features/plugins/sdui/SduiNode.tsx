@@ -1,6 +1,19 @@
 import * as React from 'react';
-import { Check, ChevronDown, ChevronRight, ChevronsUpDown, Copy } from 'lucide-react';
-import type { PluginSemanticSurface, PluginSemanticTone } from '@shared/types/index';
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronsUpDown,
+  Copy,
+  RefreshCw,
+} from 'lucide-react';
+import type {
+  PluginSemanticSurface,
+  PluginSemanticTone,
+  PluginViewNodeDto,
+} from '@shared/types/index';
+import { SearchFilterInput } from '@/components/common/SearchFilterInput';
 import { VerdorMarkdown } from '@/components/markdown';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
@@ -10,12 +23,15 @@ import {
   SduiCompactListNode,
   SduiSegmentedNode,
   SduiToolbarNode,
+  useSduiInToolbar,
 } from './primitives/SduiChromeNodes';
+import { useSduiHostContext, type SduiActionHandler } from './primitives/context';
 import { SduiDiffViewerNode } from './primitives/SduiDiffViewerNode';
 import {
   SduiCheckListNode,
   SduiCommentThreadNode,
   SduiDeviceAuthCardNode,
+  SduiEntitySidebarNode,
 } from './primitives/SduiDomainNodes';
 import { SduiFilePreviewNode } from './primitives/SduiFilePreviewNode';
 import { SduiFileTreeNode } from './primitives/SduiFileTreeNode';
@@ -48,8 +64,38 @@ import {
  * @param nodeProps - 节点渲染属性，详见 {@link SduiNodeProps}
  * @returns 对应语义的原生 React 元素；当 `visibleWhen` 求值为 `false` 时返回 `null`
  */
-export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, onAction }) => {
+const VIEWPORT_FILL_NODE_KINDS = new Set([
+  'diff_viewer',
+  'file_tree',
+  'compact_list',
+  'git_graph',
+  'comment_thread',
+  'entity_sidebar',
+  'check_list',
+  'file_preview',
+]);
+
+function hasViewportFillDescendant(children: readonly PluginViewNodeDto[]): boolean {
+  for (const ch of children) {
+    if (VIEWPORT_FILL_NODE_KINDS.has(ch.kind)) return true;
+    if (ch.kind === 'stack' && ch.children?.length && hasViewportFillDescendant(ch.children)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * {@link SduiNode} 节点渲染属性（支持异步布尔返回值动作契约）。
+ */
+export type SduiNodeRenderProps = Omit<SduiNodeProps, 'onAction'> & {
+  onAction: SduiActionHandler;
+};
+
+export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateChange, onAction }) => {
   const { t } = useAppTranslation('market');
+  const { edgeChrome } = useSduiHostContext();
+  const inToolbar = useSduiInToolbar();
   const [localCollapsed, setLocalCollapsed] = React.useState(false);
   const [selectOpen, setSelectOpen] = React.useState(false);
 
@@ -183,6 +229,17 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
         />
       );
 
+    case 'entity_sidebar':
+      return (
+        <SduiEntitySidebarNode
+          node={node}
+          props={props}
+          state={state}
+          onStateChange={onStateChange}
+          onAction={onAction}
+        />
+      );
+
     case 'device_auth_card':
       return (
         <SduiDeviceAuthCardNode
@@ -196,6 +253,9 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
 
     case 'stack': {
       const dir = String(props.direction ?? 'col');
+      const isCompact = Boolean(props.compact);
+      const isEdgeViewportFill =
+        edgeChrome && dir === 'col' && !isCompact && hasViewportFillDescendant(children);
       return (
         <div
           data-sdui-node={node.id}
@@ -205,7 +265,13 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
               ? 'flex flex-wrap items-center gap-2'
               : dir === 'grid'
                 ? 'grid grid-cols-2 gap-2'
-                : 'flex flex-col gap-2',
+                : isEdgeViewportFill
+                  ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
+                  : isCompact && edgeChrome
+                    ? 'flex shrink-0 flex-col gap-1.5 border-b border-border/50 px-2.5 py-2'
+                    : edgeChrome
+                      ? 'flex flex-col gap-2 overflow-y-auto px-3 py-2.5'
+                      : 'flex flex-col gap-2',
             surfaceCls,
           )}
         >
@@ -342,6 +408,24 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
       );
 
     case 'badge':
+      if (inToolbar) {
+        return (
+          <span
+            data-sdui-node={node.id}
+            data-sdui-tone={tone}
+            className={cn(
+              'inline-flex w-fit shrink-0 items-center px-1.5 font-mono text-[11.5px] font-medium leading-4 tabular-nums',
+              tone === 'primary'
+                ? 'text-foreground/90'
+                : tone === 'muted' || tone === 'default'
+                  ? 'text-muted-foreground'
+                  : TONE_TEXT_CLASS[tone],
+            )}
+          >
+            {text || label}
+          </span>
+        );
+      }
       return (
         <span
           data-sdui-node={node.id}
@@ -579,12 +663,29 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
         </div>
       );
 
-    case 'button':
+    case 'button': {
+      const rawBtnLabel = label || text || t('plugins.sdui.execute');
+      const isGhostButton = inToolbar || props.variant === 'ghost';
+      const iconName = typeof props.icon === 'string' ? props.icon.trim().toLowerCase() : '';
+      const iconOnly = Boolean(props.iconOnly && iconName);
+      const hasLeadingBackArrow = isGhostButton && rawBtnLabel.startsWith('←');
+      const displayBtnLabel = hasLeadingBackArrow
+        ? rawBtnLabel.replace(/^←\s*/, '').trim() || rawBtnLabel
+        : rawBtnLabel;
+      const btnIcon =
+        iconName === 'refresh-cw' ? (
+          <RefreshCw className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+        ) : hasLeadingBackArrow ? (
+          <ArrowLeft className="size-3.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+        ) : null;
+
       return (
         <button
           type="button"
           data-sdui-node={node.id}
           disabled={disabled}
+          title={iconOnly ? rawBtnLabel : undefined}
+          aria-label={iconOnly ? rawBtnLabel : undefined}
           onClick={() =>
             onAction({
               actionId: node.actionId || node.id,
@@ -593,27 +694,72 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
             })
           }
           className={cn(
-            'inline-flex h-7 items-center justify-center rounded-md border px-2.5 text-[12px] font-medium tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
-            tone === 'primary'
-              ? 'border-primary bg-primary text-primary-foreground hover:opacity-90'
-              : tone === 'destructive'
-                ? 'border-destructive/40 bg-destructive/12 text-destructive hover:bg-destructive/20'
-                : 'border-border bg-card text-foreground hover:border-emphasis/50 hover:text-emphasis',
+            'inline-flex items-center justify-center gap-1.5 rounded-md text-[12px] font-medium tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
+            isGhostButton
+              ? tone === 'primary'
+                ? 'h-6.5 bg-primary px-2.5 text-[11.5px] text-primary-foreground hover:opacity-90'
+                : tone === 'destructive'
+                  ? 'h-7 px-2 text-destructive hover:bg-destructive/12'
+                  : cn(
+                      'h-7 text-muted-foreground hover:bg-accent/70 hover:text-foreground',
+                      iconOnly ? 'w-7 px-0' : 'px-2',
+                    )
+              : cn(
+                  'h-7 border px-2.5',
+                  tone === 'primary'
+                    ? 'border-primary bg-primary text-primary-foreground hover:opacity-90'
+                    : tone === 'destructive'
+                      ? 'border-destructive/40 bg-destructive/12 text-destructive hover:bg-destructive/20'
+                      : 'border-border bg-card text-foreground hover:border-emphasis/50 hover:text-emphasis',
+                ),
           )}
         >
-          {label || text || t('plugins.sdui.execute')}
+          {btnIcon}
+          {!iconOnly ? <span className="truncate">{displayBtnLabel}</span> : null}
         </button>
       );
+    }
 
-    case 'input':
     case 'search': {
+      const stateKey = node.stateKey || node.id;
+      const val = String(state[stateKey] ?? '');
+      const handleSearchVal = (nextVal: string) => {
+        onStateChange(stateKey, nextVal);
+        if (!node.clientOnly && node.actionId) {
+          onAction({
+            actionId: node.actionId,
+            actionKind: node.actionKind || 'call_plugin_action',
+            payloadJson: JSON.stringify({ value: nextVal, [stateKey]: nextVal }),
+          });
+        }
+      };
+      return (
+        <div
+          data-sdui-node={node.id}
+          className={cn('block space-y-1', props.variant === 'flush' && 'px-2.5 py-1')}
+        >
+          {label ? <span className="block text-[11.5px] text-muted-foreground">{label}</span> : null}
+          <SearchFilterInput
+            disabled={disabled}
+            value={val}
+            debounceMs={0}
+            placeholder={typeof props.placeholder === 'string' ? props.placeholder : ''}
+            onChange={handleSearchVal}
+            className="h-7.5 px-2"
+            inputClassName="text-[12px]"
+          />
+        </div>
+      );
+    }
+
+    case 'input': {
       const stateKey = node.stateKey || node.id;
       const val = String(state[stateKey] ?? '');
       return (
         <label data-sdui-node={node.id} className={cn('block space-y-1', props.variant === 'flush' && 'px-2.5 py-1')}>
           {label ? <span className="text-[11.5px] text-muted-foreground">{label}</span> : null}
           <input
-            type={node.kind === 'search' ? 'search' : 'text'}
+            type="text"
             disabled={disabled}
             value={val}
             placeholder={typeof props.placeholder === 'string' ? props.placeholder : ''}
@@ -628,7 +774,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                 });
               }
             }}
-            className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-[12px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none select-text"
+            className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-[12px] text-foreground placeholder:text-muted-foreground focus:border-ring/70 focus:outline-none select-text"
           />
         </label>
       );
@@ -655,7 +801,12 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                   type="button"
                   disabled={disabled}
                   data-sdui-select-trigger={node.id}
-                  className="flex h-8 w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-2.5 text-left text-[12px] text-foreground tx-fast cursor-pointer hover:border-emphasis/45 focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                  className={cn(
+                    'flex items-center justify-between gap-1.5 text-left text-[12px] text-foreground tx-fast cursor-pointer focus:outline-none disabled:cursor-not-allowed disabled:opacity-50',
+                    inToolbar
+                      ? 'h-7 min-w-0 max-w-full rounded-md px-2 hover:bg-accent/70'
+                      : 'h-8 w-full rounded-lg border border-border bg-card px-2.5 hover:border-emphasis/45 focus:border-primary',
+                  )}
                 />
               }
             >
