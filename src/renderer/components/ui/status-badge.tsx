@@ -60,7 +60,7 @@ const STATUS_DOT_TONE_CLASS: Readonly<
  * `[Renderer]` {@link StatusSpine} 卡片左侧 `2.5px` 绝对定位语义书脊条变体集合。
  */
 const statusSpineVariants = cva(
-  'pointer-events-none absolute left-[2px] top-2 bottom-2 w-[2.5px] rounded-full',
+  'verdor-status-spine pointer-events-none absolute left-[2px] top-2 bottom-2 w-[2.5px] rounded-full',
   {
     variants: {
       tone: {
@@ -83,6 +83,9 @@ const statusSpineVariants = cva(
   },
 );
 
+/** {@link StatusSpine} 支持的语义色阶联合类型。 */
+export type StatusSpineTone = NonNullable<VariantProps<typeof statusSpineVariants>['tone']>;
+
 /**
  * `[Renderer]` {@link StatusMicroBadge} 属性。
  */
@@ -100,7 +103,13 @@ export interface StatusMicroBadgeProps
  */
 export interface StatusSpineProps
   extends React.HTMLAttributes<HTMLSpanElement>,
-    VariantProps<typeof statusSpineVariants> {}
+    VariantProps<typeof statusSpineVariants> {
+  /**
+   * 当组件因跨分组迁移而新挂载且当前 `tone` 已变为 `'none'` 时，
+   * 传入上一帧的语义色阶以在首帧衔接并触发柔和淡出过渡（避免点击已读后竖线突兀闪没）。
+   */
+  readonly exitingTone?: StatusSpineTone | null;
+}
 
 // ==============================
 // 导出状态微标与书脊原语组件
@@ -147,18 +156,83 @@ const StatusMicroBadge = React.forwardRef<HTMLSpanElement, StatusMicroBadgeProps
 StatusMicroBadge.displayName = 'StatusMicroBadge';
 
 /**
- * `[Renderer]` 卡片左侧 `2.5px` 绝对定位语义书脊指示条（零布局占位，不挤压行内留白）。
+ * `[Renderer]` 卡片左侧 `2.5px` 绝对定位语义书脊指示条（零布局占位，支持平滑淡出、入场与色阶切换）。
+ *
+ * @remarks
+ * - 当 `tone` 由有色态切换为 `'none'` 时，内部自动保留上一有效色阶并切换 `data-spine-visible="false"`，
+ *   经纯 GPU `opacity + scaleY` 过渡柔和淡出，杜绝点击已读后竖线瞬间闪没；
+ * - 若卡片因跨分组迁移导致重新挂载且传入 `exitingTone`，首帧先以该色阶显现并在下一帧启动淡出，
+ *   保证跨分组飞行期间竖线淡出连贯不断裂。
  */
 const StatusSpine = React.forwardRef<HTMLSpanElement, StatusSpineProps>(
-  ({ className, tone = 'none', pulse = false, ...props }, ref) => (
-    <span
-      ref={ref}
-      aria-hidden="true"
-      data-slot="status-spine"
-      {...props}
-      className={cn(statusSpineVariants({ tone, pulse }), className)}
-    />
-  ),
+  ({ className, tone = 'none', pulse = false, exitingTone = null, ...props }, ref) => {
+    const resolvedTone: StatusSpineTone = tone ?? 'none';
+    const lastVisibleToneRef = React.useRef<StatusSpineTone>(
+      resolvedTone !== 'none'
+        ? resolvedTone
+        : exitingTone && exitingTone !== 'none'
+          ? exitingTone
+          : 'none',
+    );
+    if (resolvedTone !== 'none') {
+      lastVisibleToneRef.current = resolvedTone;
+    } else if (exitingTone && exitingTone !== 'none' && lastVisibleToneRef.current === 'none') {
+      lastVisibleToneRef.current = exitingTone;
+    }
+
+    const [exitingFrameActive, setExitingFrameActive] = React.useState(
+      () => resolvedTone === 'none' && Boolean(exitingTone && exitingTone !== 'none'),
+    );
+
+    // 仅处理跨分组新挂载时的首帧衔接淡出；同位更新（有色 -> none）直接由 DOM 切换 data-spine-visible 触发过渡，零回弹闪烁。
+    React.useEffect(() => {
+      if (resolvedTone !== 'none') {
+        if (exitingFrameActive) setExitingFrameActive(false);
+        return;
+      }
+      if (!exitingFrameActive) return;
+      if (
+        typeof window === 'undefined' ||
+        typeof window.requestAnimationFrame !== 'function' ||
+        (typeof document !== 'undefined' &&
+          (document.hidden || document.documentElement.dataset.motion === 'off'))
+      ) {
+        setExitingFrameActive(false);
+        return;
+      }
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          setExitingFrameActive(false);
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }, [exitingFrameActive, resolvedTone]);
+
+    const isVisible = resolvedTone !== 'none' || exitingFrameActive;
+    const paintTone: StatusSpineTone =
+      resolvedTone !== 'none' ? resolvedTone : lastVisibleToneRef.current;
+
+    return (
+      <span
+        ref={ref}
+        aria-hidden="true"
+        data-slot="status-spine"
+        {...props}
+        data-spine-visible={isVisible ? 'true' : 'false'}
+        className={cn(
+          statusSpineVariants({
+            tone: paintTone,
+            pulse: resolvedTone !== 'none' && Boolean(pulse),
+          }),
+          className,
+        )}
+      />
+    );
+  },
 );
 StatusSpine.displayName = 'StatusSpine';
 

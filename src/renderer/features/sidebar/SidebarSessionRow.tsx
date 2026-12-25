@@ -24,7 +24,7 @@ import type { HarnessInfo__Output, SessionSummary__Output } from '@shared/types/
 import { HarnessBrandIcon } from '@/components/icons';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { InlineTitleEditor } from '@/components/ui/inline-title-editor';
-import { StatusSpine } from '@/components/ui/status-badge';
+import { StatusSpine, type StatusSpineTone } from '@/components/ui/status-badge';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import type { resolveSessionBackgroundBrowserControlState } from '@/stores/browser.store';
@@ -63,6 +63,10 @@ export interface SidebarSessionRowProps {
   readonly displayTitle: string;
   /** 互斥状态指示器。 */
   readonly indicator: SidebarSessionIndicator;
+  /** 跨分组重挂载且刚由有色状态转为 `idle` 时的过渡淡出书脊色阶（用于平滑淡出已完成竖线）。 */
+  readonly exitingSpineTone?: StatusSpineTone | null;
+  /** 是否启用容器级滑动选中底板（客户端测量就绪后为 `true`，由底层滑板承托选中态高亮）。 */
+  readonly useFloatingActivePlate?: boolean;
   /** 是否为已置顶对话。 */
   readonly isPinned: boolean;
   /** 已挂载项目短标文案；自由对话时为 `null`。 */
@@ -128,6 +132,8 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   sectionId,
   displayTitle,
   indicator,
+  exitingSpineTone = null,
+  useFloatingActivePlate = false,
   isPinned,
   mountBadgeLabel,
   activeSubSessionCount,
@@ -185,11 +191,12 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
 
   const cardContent = (
     <>
-      {/* 左侧 2.5px 绝对定位语义书脊色（零布局挤压，左右视觉留白均衡） */}
+      {/* 左侧 2.5px 绝对定位语义书脊色（零布局挤压，支持平滑淡出/入场与跨组续淡） */}
       <StatusSpine
         data-slot="session-status-spine"
         data-indicator={indicator}
         tone={spineTone}
+        exitingTone={exitingSpineTone}
         pulse={indicator === 'running'}
       />
 
@@ -406,8 +413,9 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   return (
     <div
       data-slot="sidebar-session-row"
+      data-session-id={session.sessionId}
       data-hover-session-id={isArchiving || isEditing ? undefined : session.sessionId}
-      className="session-row group/s relative z-[1]"
+      className="session-row group/s relative z-[2]"
       onMouseEnter={(event) => {
         if (!isArchiving && !isEditing) {
           onHoverTarget(event.currentTarget);
@@ -450,6 +458,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             }
           }}
           data-sid={session.sessionId}
+          data-active={isActive ? 'true' : undefined}
           data-status-group={sectionId}
           data-indicator={indicator}
           data-archiving={isArchiving ? 'true' : undefined}
@@ -460,7 +469,13 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             isArchiving
               ? 'cursor-wait border-border/60 bg-muted/35 text-muted-foreground opacity-70'
               : isActive
-                ? 'cursor-pointer border-border bg-card text-foreground shadow-xs'
+                ? useFloatingActivePlate
+                  ? indicator === 'approval_needed'
+                    ? 'cursor-pointer border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/[0.06] text-foreground'
+                    : indicator === 'failed'
+                      ? 'cursor-pointer border-destructive/35 bg-destructive/[0.06] text-foreground'
+                      : 'cursor-pointer border-transparent bg-transparent text-foreground'
+                  : 'cursor-pointer border-border bg-card text-foreground shadow-xs'
                 : indicator === 'approval_needed'
                   ? 'cursor-pointer border-[var(--verdor-amber)]/25 bg-[var(--verdor-amber)]/[0.06] text-foreground hover:bg-[var(--verdor-amber)]/[0.11]'
                   : indicator === 'failed'

@@ -1041,6 +1041,21 @@ html[data-motion="off"] .settings-row-focus-pulse {
   clip-path: inset(-24px 0 -24px 0);
 }
 
+.verdor-status-spine {
+  transform-origin: center;
+  opacity: 1;
+  transform: scaleY(1);
+  transition:
+    opacity 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 220ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.verdor-status-spine[data-spine-visible="false"] {
+  opacity: 0;
+  transform: scaleY(0.38);
+}
+
 @keyframes verdor-spine-pulse {
   0%, 100% {
     opacity: 1;
@@ -1054,9 +1069,32 @@ html[data-motion="off"] .settings-row-focus-pulse {
   animation: verdor-spine-pulse 1.8s ease-in-out infinite;
 }
 
+html[data-motion="reduced"] .verdor-status-spine {
+  transition: opacity 120ms ease-out;
+}
+
+html[data-motion="reduced"] .verdor-status-spine[data-spine-visible="false"] {
+  transform: none;
+}
+
+html[data-motion="off"] .verdor-status-spine {
+  transition: none;
+}
+
 html[data-motion="reduced"] .verdor-spine-running,
 html[data-motion="off"] .verdor-spine-running {
   animation: none;
+}
+
+/* 侧栏卡片跨组/跃迁抽出态：临时提浮至队列上方并附着语义柔影，落地后即刻回收 */
+.session-row.verdor-sidebar-card-lifted {
+  z-index: 5;
+}
+
+.session-row.verdor-sidebar-card-lifted > button {
+  background-color: var(--card);
+  border-color: var(--border);
+  box-shadow: var(--shadow-float-composer);
 }
 
 .verdor-tag-pill {

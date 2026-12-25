@@ -53,6 +53,12 @@ import { SessionHoverLayer } from './SessionDetailHoverCard';
 import { SidebarSessionRow } from './SidebarSessionRow';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { StatusColorLegendHoverCard } from './StatusColorLegendHoverCard';
+import {
+  resolveSpineFadeTone,
+  useSidebarActivePlate,
+  useSidebarCardChoreography,
+} from './useSidebarMotion';
+import type { SidebarSessionIndicator } from '@/stores/ui.store';
 
 export {
   buildSidebarStatusSections,
@@ -181,6 +187,9 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const markSessionsReadBatch = useUiStore((s) => s.markSessionsReadBatch);
   const mergeRemoteReadSeqs = useUiStore((s) => s.mergeRemoteReadSeqs);
   const pushToast = useUiStore((s) => s.pushToast);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const isSidebarDragging = useUiStore((s) => s.sidebarDragging);
   const browserBySession = useBrowserStore((s) => s.bySession);
   const browserRemoteControlBySession = useBrowserStore((s) => s.remoteControlBySession);
 
@@ -594,6 +603,59 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     [activeNodeId, collapsedGroups, selectedFilterRepoId, sidebarKindFilter, sidebarQuery],
   );
 
+  // 记录上一帧每条会话的状态指示器，供跨分组迁移（如「已完成待查看」->「今天」）时续接左侧竖线平滑淡出。
+  const prevIndicatorBySessionRef = React.useRef<Map<string, SidebarSessionIndicator>>(new Map());
+  React.useEffect(() => {
+    const nextMap = new Map<string, SidebarSessionIndicator>();
+    for (const sec of sections) {
+      for (const item of sec.items) {
+        nextMap.set(item.session.sessionId, item.indicator);
+      }
+    }
+    prevIndicatorBySessionRef.current = nextMap;
+  }, [sections]);
+
+  const activePlateLayoutSig = React.useMemo(
+    () =>
+      sections
+        .map((sec) =>
+          collapsedGroups[sec.id]
+            ? `${sec.id}:c`
+            : `${sec.id}:${sec.items.map((it) => it.session.sessionId).join(',')}`,
+        )
+        .join('|'),
+    [collapsedGroups, sections],
+  );
+
+  const suppressActivePlate = Boolean(
+    activeSessionId &&
+      (Boolean(archivingSessionIds[activeSessionId]) ||
+        editingSession?.sessionId === activeSessionId),
+  );
+
+  const choreography = useSidebarCardChoreography({
+    containerRef: hoverPlate.containerRef,
+    sections,
+    collapsedGroups,
+    resetKey: hoverLayerResetKey,
+    resolvedMotionMode,
+    isWindowVisible,
+    disabled: isSidebarDragging || totalVisibleRows > LARGE_SESSION_LIST_THRESHOLD,
+    onWillAnimate: hoverPlate.hide,
+  });
+
+  const activePlate = useSidebarActivePlate({
+    containerRef: hoverPlate.containerRef,
+    activeSessionId,
+    suppressPlate: suppressActivePlate,
+    layoutSignature: activePlateLayoutSig,
+    resetKey: hoverLayerResetKey,
+    resolvedMotionMode,
+    isWindowVisible,
+    isDragging: isSidebarDragging,
+    lastLiftedIdsRef: choreography.lastLiftedIdsRef,
+  });
+
   React.useEffect(() => {
     hoverPlate.hide();
   }, [collapsedGroups, hoverPlate.hide, sections.length, selectedFilterRepoId, sidebarKindFilter, sidebarQuery]);
@@ -655,7 +717,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
             ref={hoverPlate.plateRef}
             data-slot="sidebar-hover-plate"
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 left-0 rounded-lg bg-sidebar-accent/70 opacity-0 transition-[transform,opacity] duration-150 ease-out"
+            className="pointer-events-none absolute top-0 left-0 z-0 rounded-lg bg-sidebar-accent/70 opacity-0 transition-[transform,opacity] duration-150 ease-out"
+          />
+          <div
+            ref={activePlate.plateRef}
+            data-slot="sidebar-active-plate"
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-0 z-[1] rounded-lg border border-border bg-card opacity-0 shadow-xs"
           />
           {sections.map((section) => {
             const collapsible =
@@ -676,7 +744,10 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                 data-status-group={section.id}
                 className="space-y-1"
               >
-                <div className="flex h-[22px] items-center justify-between px-2 text-[11px] font-medium text-muted-foreground select-none">
+                <div
+                  data-slot="sidebar-section-header"
+                  className="flex h-[22px] items-center justify-between px-2 text-[11px] font-medium text-muted-foreground select-none"
+                >
                   {collapsible ? (
                     <button
                       type="button"
@@ -812,6 +883,11 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                           )
                         : null;
 
+                      const exitingSpineTone = resolveSpineFadeTone(
+                        prevIndicatorBySessionRef.current.get(sid),
+                        item.indicator,
+                      );
+
                       return (
                         <SidebarSessionRow
                           key={sid}
@@ -819,6 +895,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                           sectionId={section.id}
                           displayTitle={item.displayTitle}
                           indicator={item.indicator}
+                          exitingSpineTone={exitingSpineTone}
+                          useFloatingActivePlate={activePlate.plateReady}
                           isPinned={item.isPinned}
                           mountBadgeLabel={item.mountBadge?.label ?? null}
                           activeSubSessionCount={item.activeSubSessionCount}

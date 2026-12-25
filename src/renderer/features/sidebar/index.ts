@@ -86,5 +86,19 @@ export {
   type SidebarStatusSection,
   type SidebarStatusSessionItem,
 } from './ProjectTree';
+export {
+  classifySidebarCardMoves,
+  indicatorToSpineTone,
+  resolveSpineFadeTone,
+  useSidebarActivePlate,
+  useSidebarCardChoreography,
+  type SidebarActivePlateHandle,
+  type SidebarCardChoreographyResult,
+  type SidebarCardLayoutSnapshot,
+  type SidebarCardMotionPlan,
+  type SidebarCardMotionRole,
+  type UseSidebarActivePlateOptions,
+  type UseSidebarCardChoreographyOptions,
+} from './useSidebarMotion';
 export { NodeSwitcher, type NodeSwitcherProps } from './NodeSwitcher';
 export { WorktreeList, type WorktreeListProps } from './WorktreeList';
