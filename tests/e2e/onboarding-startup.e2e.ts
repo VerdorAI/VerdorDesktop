@@ -470,6 +470,7 @@ describe('Onboarding & Startup Runtime E2E · Real Electron + Real VerdorDaemon'
             const txt = (editor?.textContent || '').trim();
             return txt ? txt : null;
           }
+          if (document.querySelector('[data-slot="timeline-async-blank"]')) return null;
           const timeline = document.querySelector('[data-slot="chat-timeline"]');
           const chatText = (timeline?.textContent || '').trim();
           return chatText ? chatText : null;

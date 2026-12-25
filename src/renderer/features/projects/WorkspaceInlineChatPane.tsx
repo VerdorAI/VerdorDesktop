@@ -19,6 +19,7 @@ import type {
   TurnAttachmentInput,
 } from '@shared/types/index';
 import { AuthGuideCard } from '@/features/approval';
+import { LabelTrashDropDock } from '@/components/label-drag';
 import {
   SessionChatPage,
   sanitizeBootstrapCopyText,
@@ -126,6 +127,7 @@ function sanitizeAuthGuideReason(rawText: string | undefined, fallback: string):
  */
 export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = ({
   workspace,
+  workspaceNodeId,
   repos,
   focusRepoId,
   sessionId,
@@ -136,11 +138,15 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
   const { t } = useAppTranslation('projects');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const harnesses = useConnectionStore((s) => s.connection.harnesses);
-  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const targetNodeId = (workspaceNodeId ?? '').trim() || activeNodeId || endpointAddress || 'default';
+  const targetDevice = devicesById[targetNodeId];
+  const fallbackHarnesses = useConnectionStore((s) => s.connection.harnesses);
+  const harnesses = targetDevice?.harnesses?.length ? targetDevice.harnesses : fallbackHarnesses;
+  const nodeKey = targetNodeId;
 
   const isNodeUnsupported = useProjectStore((s) => s.isNodeUnsupported);
-  const legacyDaemonMode = isNodeUnsupported(activeNodeId ?? undefined);
+  const legacyDaemonMode = isNodeUnsupported(targetNodeId);
 
   const sessions = useSessionStore((s) => s.sessions);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
@@ -169,13 +175,13 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
 
   const primaryWorkspaceRoot = scopedRepos[0]?.originRootPath ?? repos[0]?.originRootPath ?? '';
 
-  // 会话态确保同步选中目标会话
+  // 会话态确保同步选中目标会话（绑定所属设备节点）
   React.useEffect(() => {
     if (!sessionId) return;
     if (activeSessionId !== sessionId) {
-      void selectSession(sessionId);
+      void selectSession(sessionId, targetNodeId !== 'default' ? targetNodeId : undefined);
     }
-  }, [activeSessionId, selectSession, sessionId]);
+  }, [activeSessionId, selectSession, sessionId, targetNodeId]);
 
   const activeSessionSummary = React.useMemo(
     () => (sessionId ? sessions.find((s) => s.sessionId === sessionId) ?? null : null),
@@ -258,16 +264,22 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
   }, [draftKey, settleSubmitOutcome]);
 
   const cleanupUnstartedSession = React.useCallback(async (createdSessionId: string) => {
-    const client = getVerdorClient();
-    if (typeof client.deleteSession === 'function') {
+    const baseClient = getVerdorClient();
+    const scopedClient =
+      targetNodeId !== 'default' && typeof baseClient.forNode === 'function'
+        ? baseClient.forNode(targetNodeId)
+        : baseClient;
+    if (typeof scopedClient.deleteSession === 'function') {
       try {
-        await client.deleteSession({ sessionId: createdSessionId });
+        await scopedClient.deleteSession({ sessionId: createdSessionId });
       } catch {
         // 忽略回收异常
       }
     }
-    void useSessionStore.getState().refreshSessions();
-  }, []);
+    void useSessionStore
+      .getState()
+      .refreshSessions('', '', targetNodeId !== 'default' ? targetNodeId : undefined);
+  }, [targetNodeId]);
 
   const launchBootstrapStream = React.useCallback(
     (frozen: FrozenInlineTurn) => {
@@ -346,7 +358,12 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
                   attachments: frozen.payload.attachments,
                 });
 
-                await finalizeCreatedSession(created, frozen.workspaceRoot, frozen.firstMessage);
+                await finalizeCreatedSession(
+                  created,
+                  frozen.workspaceRoot,
+                  frozen.firstMessage,
+                  targetNodeId !== 'default' ? targetNodeId : undefined,
+                );
                 if (activeTokenRef.current !== token) {
                   useSessionStore
                     .getState()
@@ -467,6 +484,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
             })();
           },
         },
+        targetNodeId !== 'default' ? targetNodeId : undefined,
       );
 
       activeStreamRef.current = handle;
@@ -631,8 +649,9 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
       ) : (
         <div
           data-slot="workspace-inline-chat-new"
-          className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8 pb-16"
+          className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8 pb-16"
         >
+          <LabelTrashDropDock />
           <div className="flex w-full max-w-[740px] flex-col gap-3">
             <div className="mb-2 text-center">
               <div className="mb-3 inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
@@ -705,7 +724,7 @@ export const WorkspaceInlineChatPane: React.FC<WorkspaceInlineChatPaneProps> = (
                       className={cn(
                         'h-6 cursor-pointer rounded-full border px-2.5 text-[11.5px] tx-fast',
                         checked
-                          ? 'border-primary/45 bg-primary/12 font-medium text-primary'
+                          ? 'border-emphasis/45 bg-emphasis/12 font-medium text-emphasis'
                           : 'border-border bg-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground',
                       )}
                     >

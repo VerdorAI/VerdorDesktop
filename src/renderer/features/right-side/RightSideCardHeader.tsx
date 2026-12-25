@@ -4,6 +4,7 @@ import { ArrowLeft, ChevronsRight, PanelRightClose, X } from 'lucide-react';
 import { FileTypeColorIcon } from '@/components/icons';
 import {
   buildFileLabelDragDescriptor,
+  isPointInsideRect,
   shouldSuppressLabelDragClick,
   startPendingLabelDrag,
   useActiveLabelDrag,
@@ -301,6 +302,42 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
         ((effectiveActiveTab === 'git' && Boolean(pane.selectedItemPath)) ||
           (effectiveActiveTab === 'browser' && Boolean(browserActiveTab)))));
   const activeLabelDrag = useActiveLabelDrag();
+  const boardTabRef = React.useRef<HTMLDivElement | null>(null);
+  const [isBoardTabPluginDragHover, setIsBoardTabPluginDragHover] = React.useState(false);
+
+  // 当拖拽携带 pluginEntity 的标签悬停在顶栏「看板」页签上达 320ms 时自动切入看板以便一步落槽（design/0078 §8.2）。
+  React.useEffect(() => {
+    const isPluginDrag = Boolean(
+      !isMobileViewport &&
+        effectiveActiveTab !== 'board' &&
+        activeLabelDrag?.phase === 'dragging' &&
+        activeLabelDrag.source.chipPayload.pluginEntity,
+    );
+    if (!isPluginDrag || !activeLabelDrag) {
+      setIsBoardTabPluginDragHover((prev) => (prev ? false : prev));
+      return;
+    }
+    const el = boardTabRef.current;
+    const rect = el?.getBoundingClientRect();
+    const inside = Boolean(
+      rect &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        isPointInsideRect(activeLabelDrag.pointer, rect, 4),
+    );
+    setIsBoardTabPluginDragHover((prev) => (prev === inside ? prev : inside));
+  }, [activeLabelDrag, effectiveActiveTab, isMobileViewport]);
+
+  React.useEffect(() => {
+    if (!isBoardTabPluginDragHover || effectiveActiveTab === 'board') return;
+    const timer = window.setTimeout(() => {
+      setIsBoardTabPluginDragHover(false);
+      React.startTransition(() => {
+        openModuleInPane(paneIdx, 'board');
+      });
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [effectiveActiveTab, isBoardTabPluginDragHover, openModuleInPane, paneIdx]);
   const hasCustomWindowControls = showWindowControls && shouldRenderCustomWindowControls();
   const isElectronRuntime = detectRuntime() === 'electron';
   const hasMaximizedMacTrafficLights =
@@ -402,7 +439,24 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               return (
                 <div
                   key={tabId}
+                  ref={tabId === 'board' ? boardTabRef : undefined}
                   data-tab-id={tabId}
+                  data-plugin-drag-hover={
+                    tabId === 'board' && isBoardTabPluginDragHover ? 'true' : undefined
+                  }
+                  onPointerEnter={
+                    tabId === 'board' &&
+                    effectiveActiveTab !== 'board' &&
+                    activeLabelDrag?.phase === 'dragging' &&
+                    Boolean(activeLabelDrag.source.chipPayload.pluginEntity)
+                      ? () => setIsBoardTabPluginDragHover(true)
+                      : undefined
+                  }
+                  onPointerLeave={
+                    tabId === 'board' && isBoardTabPluginDragHover
+                      ? () => setIsBoardTabPluginDragHover(false)
+                      : undefined
+                  }
                   onPointerDown={
                     isMobileViewport ? undefined : (e) => startTabPointerDown(e, paneIdx, tabId)
                   }
@@ -410,7 +464,9 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     'group relative inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[12.5px] tx-fast',
                     isActive
                       ? 'border-border bg-accent/85 font-medium text-foreground'
-                      : 'border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+                      : tabId === 'board' && isBoardTabPluginDragHover
+                        ? 'border-emphasis/50 bg-emphasis/10 font-medium text-emphasis'
+                        : 'border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground',
                     isDraggingThis && 'opacity-45',
                   )}
                 >
@@ -435,7 +491,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   >
                     <RightModuleIcon
                       moduleId={tabId}
-                      className={cn('size-3.5 shrink-0', isActive ? 'text-primary' : '')}
+                      className={cn('size-3.5 shrink-0', isActive ? 'text-emphasis' : '')}
                     />
                     <span className="whitespace-nowrap">{tabLabel}</span>
                   </button>
@@ -516,7 +572,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   >
                     <RightPluginIcon
                       icon={slot.icon}
-                      className={cn('size-3.5 shrink-0', isActive ? 'text-primary' : '')}
+                      className={cn('size-3.5 shrink-0', isActive ? 'text-emphasis' : '')}
                     />
                     <span className="whitespace-nowrap">{slot.title}</span>
                   </button>

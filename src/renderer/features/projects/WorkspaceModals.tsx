@@ -23,11 +23,18 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { useCanOpenLocalFiles } from '@/lib/localFileActions';
 import { cn } from '@/lib/utils';
 import { presentError } from '@/lib/presentError';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useUiStore } from '@/stores/ui.store';
+import {
+  ProjectDeviceBadge,
+  ProjectTargetDeviceSelector,
+  listConnectedProjectDevices,
+} from './projectDeviceHelpers';
 
 // ==============================
 // 导出弹窗组件属性契约
@@ -38,12 +45,19 @@ export interface CreateWorkspaceDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly registeredRepos: readonly RegisteredRepo__Output[];
+  /** 多设备池下按 `nodeId` 分桶的仓库映射（用于严格锁死单设备虚拟工作区物理边界）。 */
+  readonly reposByNode?: Readonly<Record<string, readonly RegisteredRepo__Output[]>>;
+  /** 可选默认或锁定的所属设备节点 ID。 */
+  readonly targetNodeId?: string;
+  /** 是否锁定所属设备不允许切换（如从单项目详情页发起新建工作区时）。 */
+  readonly lockTargetDevice?: boolean;
   /** 可选预选项目 ID（如从单项目详情页点击「新建工作区并加入」时预勾选）。 */
   readonly initialRepoIds?: readonly string[];
   readonly onSubmit: (payload: {
     readonly name: string;
     readonly description: string;
     readonly repoIds: string[];
+    readonly nodeId?: string;
   }) => Promise<void>;
 }
 
@@ -52,6 +66,8 @@ export interface ManageWorkspaceReposDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly workspace: WorkspacePreset__Output | null;
+  /** 该工作区锁定的唯一所属设备节点 ID（严守单机 `p/<hash>` 物理边界）。 */
+  readonly targetNodeId?: string;
   readonly registeredRepos: readonly RegisteredRepo__Output[];
   readonly onSubmit: (repoIds: string[]) => Promise<void>;
 }
@@ -61,6 +77,8 @@ export interface EditWorkspaceDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly workspace: WorkspacePreset__Output | null;
+  /** 该工作区锁定的唯一所属设备节点 ID。 */
+  readonly targetNodeId?: string;
   readonly initialDescription: string;
   readonly onSave: (payload: {
     readonly name: string;
@@ -90,6 +108,8 @@ interface RepoMultiSelectListProps {
   readonly onToggle: (repoId: string) => void;
   /** 原位登记新本地项目成功后的回调（自动勾选并置顶可见）。 */
   readonly onRepoRegistered?: (repo: RegisteredRepo__Output) => void;
+  /** 可选目标设备 ID（用于定向原位登记与远端隐藏本机文件夹选择器）。 */
+  readonly targetNodeId?: string;
   readonly emptyText?: string;
 }
 
@@ -98,11 +118,18 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
   selectedIds,
   onToggle,
   onRepoRegistered,
+  targetNodeId,
   emptyText,
 }) => {
   const registerRepo = useProjectStore((s) => s.registerRepo);
   const pushToast = useUiStore((s) => s.pushToast);
+  const devices = useConnectionStore((s) => s.devices);
+  const connectionStatus = useConnectionStore((s) => s.connection.status);
   const capabilities = getPlatformCapabilities();
+  const canOpenLocalForTarget = useCanOpenLocalFiles(targetNodeId);
+  const canPickLocalDir =
+    capabilities.canSelectLocalDir &&
+    (devices.length > 0 || connectionStatus === 'connected' ? canOpenLocalForTarget : true);
 
   const { t, i18n } = useAppTranslation(['projects', 'errors']);
   const effectiveEmptyText = emptyText ?? t('workspaceModals.emptyReposDefault');
@@ -136,7 +163,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
 
   const handlePickInlineDir = async () => {
     setInlineError(null);
-    if (!capabilities.canSelectLocalDir) return;
+    if (!canPickLocalDir) return;
     try {
       const picked = await getVerdorClient().selectDirectory();
       if (picked) {
@@ -157,10 +184,13 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
     setInlineBusy(true);
     setInlineError(null);
     try {
-      const created = await registerRepo({
-        originRootPath: trimmedPath,
-        ...(inlineName.trim() ? { displayName: inlineName.trim() } : {}),
-      });
+      const created = await registerRepo(
+        {
+          originRootPath: trimmedPath,
+          ...(inlineName.trim() ? { displayName: inlineName.trim() } : {}),
+        },
+        targetNodeId,
+      );
       setInlinePath('');
       setInlineName('');
       setInlineAddOpen(false);
@@ -186,7 +216,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
             setInlineAddOpen((v) => !v);
             setInlineError(null);
           }}
-          className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[12px] font-medium text-primary tx-fast hover:bg-primary/10"
+          className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[12px] font-medium text-emphasis tx-fast hover:bg-emphasis/10"
         >
           <FolderPlus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
           <span>{inlineAddOpen ? t('workspaceModals.collapseInlineAdd') : t('workspaceModals.openInlineAdd')}</span>
@@ -196,7 +226,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
       {inlineAddOpen ? (
         <div
           data-slot="workspace-modal-inline-add-form"
-          className="min-w-0 space-y-2 rounded-lg border border-primary/40 bg-primary/6 p-3"
+          className="min-w-0 space-y-2 rounded-lg border border-emphasis/40 bg-emphasis/6 p-3"
         >
           <div className="text-[12px] font-medium text-foreground">
             {t('workspaceModals.inlineAddHeader')}
@@ -220,7 +250,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
                   : 'border-input focus:border-primary',
               )}
             />
-            {capabilities.canSelectLocalDir ? (
+            {canPickLocalDir ? (
               <Button
                 type="button"
                 variant="outline"
@@ -316,7 +346,7 @@ const RepoMultiSelectList: React.FC<RepoMultiSelectListProps> = ({
                     className={cn(
                       'flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left tx-fast',
                       checked
-                        ? 'border-primary/50 bg-primary/8'
+                        ? 'border-emphasis/50 bg-emphasis/8'
                         : 'border-border bg-card hover:bg-accent/60',
                     )}
                   >
@@ -363,16 +393,66 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
   open,
   onOpenChange,
   registeredRepos,
+  reposByNode,
+  targetNodeId,
+  lockTargetDevice = false,
   initialRepoIds,
   onSubmit,
 }) => {
   const { t, i18n } = useAppTranslation(['projects', 'errors']);
+  const devices = useConnectionStore((s) => s.devices);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const localDeviceId = useConnectionStore((s) => s.localDeviceId);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
+  const projectByNode = useProjectStore((s) => s.byNode);
+
+  const connectedDevices = React.useMemo(() => listConnectedProjectDevices(devices), [devices]);
+  const isMultiDevice = connectedDevices.length > 1;
+
+  const resolveInitialTargetDevice = React.useCallback((): string => {
+    const explicit = (targetNodeId ?? '').trim();
+    if (explicit) return explicit;
+    if (connectedDevices.length > 0) {
+      if (viewScope && viewScope !== 'all' && connectedDevices.some((d) => d.deviceId === viewScope)) {
+        return viewScope;
+      }
+      if (localDeviceId && connectedDevices.some((d) => d.deviceId === localDeviceId)) {
+        return localDeviceId;
+      }
+      if (focusedNodeId && connectedDevices.some((d) => d.deviceId === focusedNodeId)) {
+        return focusedNodeId;
+      }
+      return connectedDevices[0]!.deviceId;
+    }
+    return '';
+  }, [connectedDevices, focusedNodeId, localDeviceId, targetNodeId, viewScope]);
+
+  const [selectedNodeId, setSelectedNodeId] = React.useState<string>(() =>
+    resolveInitialTargetDevice(),
+  );
   const [name, setName] = React.useState('');
   const [description, setDescription] = React.useState('');
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<unknown>(null);
   const wasOpenRef = React.useRef(false);
+
+  const effectiveTargetNodeId = lockTargetDevice
+    ? (targetNodeId ?? '').trim() || selectedNodeId || resolveInitialTargetDevice()
+    : selectedNodeId || resolveInitialTargetDevice();
+
+  // 严守单机物理边界：仅展示归属当前唯一目标设备的项目库，绝不允许跨设备混选仓库
+  const scopedReposForTarget = React.useMemo<readonly RegisteredRepo__Output[]>(() => {
+    if (effectiveTargetNodeId) {
+      if (reposByNode) {
+        return reposByNode[effectiveTargetNodeId] ?? [];
+      }
+      if (isMultiDevice) {
+        return projectByNode[effectiveTargetNodeId]?.registeredRepos ?? [];
+      }
+    }
+    return registeredRepos;
+  }, [effectiveTargetNodeId, isMultiDevice, projectByNode, registeredRepos, reposByNode]);
 
   const presentedError = React.useMemo(
     () => (error ? presentError(error) : null),
@@ -388,6 +468,7 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
   // 仅在弹窗从关闭切至打开瞬间初始化草稿，避免打开期间父组件因原位登记重渲染而冲掉用户已勾选项目
   React.useEffect(() => {
     if (open && !wasOpenRef.current) {
+      setSelectedNodeId(resolveInitialTargetDevice());
       setName('');
       setDescription('');
       setSelectedIds(new Set(initialRepoIds ?? []));
@@ -395,7 +476,14 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
       setSubmitting(false);
     }
     wasOpenRef.current = open;
-  }, [initialRepoIds, open]);
+  }, [initialRepoIds, open, resolveInitialTargetDevice]);
+
+  const handleChangeTargetNode = React.useCallback((nextNodeId: string) => {
+    setSelectedNodeId(nextNodeId);
+    // 切换设备时立即清空已勾选项目，确保物理上绝不可能混入其他设备的 repoId
+    setSelectedIds(new Set());
+    setError(null);
+  }, []);
 
   const handleToggle = React.useCallback((repoId: string) => {
     setSelectedIds((prev) => {
@@ -416,17 +504,22 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
     setSubmitting(true);
     setError(null);
     try {
-      const orderedIds = registeredRepos
+      // 仅保留属于当前目标设备的合法项目 ID，二次兜底单设备边界
+      const validIdsOnTarget = new Set(scopedReposForTarget.map((r) => r.repoId));
+      const orderedIds = scopedReposForTarget
         .filter((r) => selectedIds.has(r.repoId))
         .map((r) => r.repoId);
       const orderedSet = new Set(orderedIds);
       for (const id of selectedIds) {
-        if (!orderedSet.has(id)) orderedIds.push(id);
+        if (!orderedSet.has(id) && (!isMultiDevice || validIdsOnTarget.has(id))) {
+          orderedIds.push(id);
+        }
       }
       await onSubmit({
         name: trimmedName,
         description: description.trim(),
         repoIds: orderedIds,
+        ...(effectiveTargetNodeId ? { nodeId: effectiveTargetNodeId } : {}),
       });
       onOpenChange(false);
     } catch (err) {
@@ -453,6 +546,26 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
           </DialogHeader>
 
           <div className="min-w-0 space-y-3">
+            {isMultiDevice ? (
+              <div className="space-y-1.5">
+                <ProjectTargetDeviceSelector
+                  devices={connectedDevices}
+                  value={effectiveTargetNodeId}
+                  onChange={handleChangeTargetNode}
+                  label={t('multiDevice.targetDeviceLabel')}
+                  disabled={submitting}
+                  locked={lockTargetDevice}
+                  dataSlot="workspace-target-device-selector"
+                />
+                <p
+                  data-slot="workspace-single-device-notice"
+                  className="text-[11.5px] leading-relaxed text-muted-foreground"
+                >
+                  {t('multiDevice.workspaceSingleDeviceNotice')}
+                </p>
+              </div>
+            ) : null}
+
             <div className="space-y-1.5">
               <label
                 htmlFor="create-ws-name"
@@ -518,8 +631,9 @@ export const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
                 )}
               >
                 <RepoMultiSelectList
-                  repos={registeredRepos}
+                  repos={scopedReposForTarget}
                   selectedIds={selectedIds}
+                  targetNodeId={effectiveTargetNodeId || undefined}
                   onToggle={(id) => {
                     handleToggle(id);
                     if (error) setError(null);
@@ -580,11 +694,16 @@ export const ManageWorkspaceReposDialog: React.FC<ManageWorkspaceReposDialogProp
   open,
   onOpenChange,
   workspace,
+  targetNodeId,
   registeredRepos,
   onSubmit,
 }) => {
   const { t, i18n } = useAppTranslation(['projects', 'errors']);
   const loadWorkspacePresets = useProjectStore((s) => s.loadWorkspacePresets);
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const connectedDevices = React.useMemo(() => listConnectedProjectDevices(devices), [devices]);
+  const lockedDevice = targetNodeId ? devicesById[targetNodeId] ?? null : null;
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<unknown>(null);
@@ -661,10 +780,23 @@ export const ManageWorkspaceReposDialog: React.FC<ManageWorkspaceReposDialogProp
         </DialogHeader>
 
         <div className="min-w-0 space-y-3 py-1">
+          {connectedDevices.length > 1 && lockedDevice ? (
+            <div
+              data-slot="workspace-single-device-notice"
+              className="flex flex-wrap items-center gap-2 rounded-lg border border-border/75 bg-muted/40 px-3 py-2 text-[11.5px] text-muted-foreground"
+            >
+              <span className="font-medium text-foreground">
+                {t('multiDevice.targetDeviceLabel')}
+              </span>
+              <ProjectDeviceBadge device={lockedDevice} />
+              <span>{t('multiDevice.workspaceSingleDeviceNotice')}</span>
+            </div>
+          ) : null}
           <div className={cn(repoIdsFieldError && 'rounded-lg border border-destructive/60 p-2')}>
             <RepoMultiSelectList
               repos={registeredRepos}
               selectedIds={selectedIds}
+              targetNodeId={targetNodeId}
               onToggle={(id) => {
                 handleToggle(id);
                 if (error) setError(null);
@@ -696,7 +828,7 @@ export const ManageWorkspaceReposDialog: React.FC<ManageWorkspaceReposDialogProp
                     data-slot="preset-revision-refresh-btn"
                     onClick={() => {
                       setError(null);
-                      void loadWorkspacePresets();
+                      void loadWorkspacePresets(targetNodeId);
                     }}
                     className="h-7 text-[11.5px]"
                   >
@@ -737,12 +869,17 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
   open,
   onOpenChange,
   workspace,
+  targetNodeId,
   initialDescription,
   onSave,
   onDelete,
 }) => {
   const { t, i18n } = useAppTranslation(['projects', 'errors']);
   const loadWorkspacePresets = useProjectStore((s) => s.loadWorkspacePresets);
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const connectedDevices = React.useMemo(() => listConnectedProjectDevices(devices), [devices]);
+  const lockedDevice = targetNodeId ? devicesById[targetNodeId] ?? null : null;
   const [name, setName] = React.useState('');
   const [description, setDescription] = React.useState('');
   const [confirmDelete, setConfirmDelete] = React.useState(false);
@@ -811,6 +948,19 @@ export const EditWorkspaceDialog: React.FC<EditWorkspaceDialogProps> = ({
           </DialogHeader>
 
           <div className="min-w-0 space-y-3">
+            {connectedDevices.length > 1 && lockedDevice ? (
+              <div
+                data-slot="workspace-single-device-notice"
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-border/75 bg-muted/40 px-3 py-2 text-[11.5px] text-muted-foreground"
+              >
+                <span className="font-medium text-foreground">
+                  {t('multiDevice.targetDeviceLabel')}
+                </span>
+                <ProjectDeviceBadge device={lockedDevice} />
+                <span>{t('multiDevice.workspaceSingleDeviceNotice')}</span>
+              </div>
+            ) : null}
+
             <div className="space-y-1.5">
               <label
                 htmlFor="edit-ws-name"

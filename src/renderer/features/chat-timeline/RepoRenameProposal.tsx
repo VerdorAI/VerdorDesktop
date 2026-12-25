@@ -5,18 +5,41 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 
 type Proposal = NonNullable<NoticeFrame__Output['repoRenameProposal']>;
 
+function getScopedRenameClient(nodeId?: string | null) {
+  const client = getVerdorClient();
+  const clean = (nodeId ?? '').trim();
+  if (clean && clean !== 'default' && typeof client.forNode === 'function') {
+    return client.forNode(clean);
+  }
+  return client;
+}
+
 /** 只响应当前节点和会话的服务端提案；普通文本、工具输出与自动批准都不能触发写入。 */
-export function RepoRenameProposal({ sessionId }: { sessionId: string }) {
-  const node = useConnectionStore((s) => `${s.activeNodeId}:${s.connection.endpointAddress}`);
+export function RepoRenameProposal({
+  sessionId,
+  nodeId,
+}: {
+  sessionId: string;
+  nodeId?: string;
+}) {
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+  const endpoint = useConnectionStore((s) => s.connection.endpointAddress);
+  const indexedNodeId = useSessionStore((s) => s.nodeIdBySessionId[sessionId]);
+  const sessionNodeId = (nodeId ?? '').trim() || indexedNodeId || focusedNodeId || '';
+  const node = `${sessionNodeId}:${endpoint}`;
   const [proposal, setProposal] = useState<Proposal | null>(null);
 
   useEffect(() => {
     setProposal(null);
     return getVerdorClient().onNotice((frame) => {
+      if (frame.nodeId && sessionNodeId && frame.nodeId !== sessionNodeId) {
+        return;
+      }
       const next = frame.repoRenameProposal;
       if (
         frame.payload === 'repoRenameProposal' && next?.sessionId === sessionId &&
@@ -25,7 +48,7 @@ export function RepoRenameProposal({ sessionId }: { sessionId: string }) {
         setProposal(next);
       }
     });
-  }, [sessionId, node]);
+  }, [sessionId, sessionNodeId, node]);
 
   useEffect(() => {
     if (!proposal) return;
@@ -38,12 +61,21 @@ export function RepoRenameProposal({ sessionId }: { sessionId: string }) {
     <RenameConfirmation
       key={proposal.proposalId}
       proposal={proposal}
+      sessionNodeId={sessionNodeId}
       dismiss={() => setProposal((current) => current === proposal ? null : current)}
     />
   );
 }
 
-function RenameConfirmation({ proposal, dismiss }: { proposal: Proposal; dismiss: () => void }) {
+function RenameConfirmation({
+  proposal,
+  sessionNodeId,
+  dismiss,
+}: {
+  proposal: Proposal;
+  sessionNodeId: string;
+  dismiss: () => void;
+}) {
   const { t } = useAppTranslation('chat');
   const [name, setName] = useState(proposal.suggestedName);
   const [saving, setSaving] = useState(false);
@@ -52,7 +84,7 @@ function RenameConfirmation({ proposal, dismiss }: { proposal: Proposal; dismiss
   const canApply = value && value !== proposal.currentName && Array.from(value).length <= 48;
 
   const apply = async () => {
-    const project = getVerdorClient().project;
+    const project = getScopedRenameClient(sessionNodeId).project;
     if (!project || !canApply || saving) return;
     setSaving(true);
     try {
@@ -68,7 +100,7 @@ function RenameConfirmation({ proposal, dismiss }: { proposal: Proposal; dismiss
       return;
     }
     dismiss();
-    void useProjectStore.getState().loadRegisteredRepos();
+    void useProjectStore.getState().loadRegisteredRepos('', sessionNodeId || undefined);
     useUiStore.getState().pushToast(t('repoRename.updatedToast'));
   };
 

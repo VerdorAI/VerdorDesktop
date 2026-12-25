@@ -12,6 +12,7 @@ import { useLocation, useNavigate } from '@tanstack/react-router';
 import { PanelLeftOpen, Pencil, Pin, Plus } from 'lucide-react';
 import type { RegisteredRepo__Output } from '@shared/types/index';
 import type { ProjectsCanvasMode, ProjectsCanvasTab, ProjectsSearch } from '@/app/routes';
+import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -25,9 +26,17 @@ import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import {
-  buildWorkdirSelectionKey,
+  lookupCanvasRepoGit,
+  lookupCanvasRepoWorktrees,
+  lookupSelectedWorkdir,
   useWorkspaceCanvasStore,
 } from '@/stores/workspace-canvas.store';
+import {
+  collectScopedProjectsData,
+  listConnectedProjectDevices,
+  ProjectDeviceBadge,
+  resolveProjectsEffectiveScope,
+} from './projectDeviceHelpers';
 import {
   aggregateWorkspaceStats,
   groupWorkspaces,
@@ -89,25 +98,105 @@ export const ProjectsCanvas: React.FC = () => {
   );
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const nodeKey = activeNodeId || 'default';
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const setViewScope = useConnectionStore((s) => s.setViewScope);
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+
+  const effectiveScope = resolveProjectsEffectiveScope(
+    viewScope,
+    devices,
+    focusedNodeId || activeNodeId,
+  );
+  const connectedDevices = React.useMemo(
+    () => listConnectedProjectDevices(devices),
+    [devices],
+  );
+  const showDeviceBadges = effectiveScope === 'all' && connectedDevices.length > 1;
+  const routeNodeParam =
+    devices.length > 0 ? effectiveScope : activeNodeId || focusedNodeId || '';
+  const nodeKey =
+    effectiveScope === 'all' ? 'all' : effectiveScope || activeNodeId || 'default';
+
+  // 从路由路径 `/nodes/$nodeId/projects` 同步外部直达时的设备范围（如 `/nodes/all/projects`）
+  const routeNodeSegment = React.useMemo(() => {
+    const match = location.pathname.match(/^\/nodes\/([^/]+)\/projects(?:\/|$)/);
+    return match ? decodeURIComponent(match[1]) : null;
+  }, [location.pathname]);
+
+  const lastSyncedRouteSegmentRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!routeNodeSegment || devices.length === 0) return;
+    if (lastSyncedRouteSegmentRef.current === routeNodeSegment) return;
+    lastSyncedRouteSegmentRef.current = routeNodeSegment;
+    if (routeNodeSegment === 'all' && viewScope !== 'all') {
+      setViewScope('all');
+    } else if (
+      routeNodeSegment !== 'all' &&
+      devicesById[routeNodeSegment] &&
+      viewScope !== routeNodeSegment
+    ) {
+      setViewScope(routeNodeSegment);
+    }
+  }, [devices.length, devicesById, routeNodeSegment, setViewScope, viewScope]);
 
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const sessionReadSeq = useUiStore((s) => s.sessionReadSeq);
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const workspacePresets = useProjectStore((s) => s.workspacePresets);
-  const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const projectActiveNodeId = useProjectStore((s) => s.activeNodeId);
+  const projectByNode = useProjectStore((s) => s.byNode);
+  const topLevelWorkspacePresets = useProjectStore((s) => s.workspacePresets);
+  const topLevelRegisteredRepos = useProjectStore((s) => s.registeredRepos);
   const loadingRepos = useProjectStore((s) => s.loadingRepos);
   const unsupportedByNode = useProjectStore((s) => s.unsupportedByNode);
-  const projectsById = useProjectStore((s) => s.projectsById);
+  const topLevelProjectsById = useProjectStore((s) => s.projectsById);
+  const loadForNode = useProjectStore((s) => s.loadForNode);
   const loadWorkspacePresets = useProjectStore((s) => s.loadWorkspacePresets);
   const loadRegisteredRepos = useProjectStore((s) => s.loadRegisteredRepos);
   const saveWorkspacePreset = useProjectStore((s) => s.saveWorkspacePreset);
   const deleteWorkspacePreset = useProjectStore((s) => s.deleteWorkspacePreset);
   const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
+  const projectNode = useProjectStore((s) => s.projectNode);
+
+  const scopedData = React.useMemo(
+    () =>
+      collectScopedProjectsData({
+        effectiveScope,
+        devices,
+        fallbackNodeId: focusedNodeId || activeNodeId || 'default',
+        projectActiveNodeId,
+        byNode: projectByNode,
+        topLevelRepos: topLevelRegisteredRepos,
+        topLevelPresets: topLevelWorkspacePresets,
+        topLevelProjectsById,
+      }),
+    [
+      activeNodeId,
+      devices,
+      effectiveScope,
+      focusedNodeId,
+      projectActiveNodeId,
+      projectByNode,
+      topLevelProjectsById,
+      topLevelRegisteredRepos,
+      topLevelWorkspacePresets,
+    ],
+  );
+  const workspacePresets = React.useMemo(
+    () => scopedData.scopedPresets.map((e) => e.preset),
+    [scopedData.scopedPresets],
+  );
+  const registeredRepos = React.useMemo(
+    () => scopedData.scopedRepos.map((e) => e.repo),
+    [scopedData.scopedRepos],
+  );
+  const projectsById = scopedData.projectsById;
 
   const sessions = useSessionStore((s) => s.sessions);
+  const sessionsByNode = useSessionStore((s) => s.sessionsByNode);
   const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
   const loadTagDefinitions = useSessionStore((s) => s.loadTagDefinitions);
   const setDraftTagIds = useSessionStore((s) => s.setDraftTagIds);
@@ -115,9 +204,17 @@ export const ProjectsCanvas: React.FC = () => {
   const repoGitByPath = useWorkspaceCanvasStore((s) => s.repoGitByPath);
   const repoWorktreesByPath = useWorkspaceCanvasStore((s) => s.repoWorktreesByPath);
   const selectedWorkdirByKey = useWorkspaceCanvasStore((s) => s.selectedWorkdirByKey);
-  const localMetaByWorkspaceId = useWorkspaceCanvasStore(
-    (s) => s.localMetaByNode[nodeKey],
-  );
+  const localMetaByNode = useWorkspaceCanvasStore((s) => s.localMetaByNode);
+  const localMetaByWorkspaceId = React.useMemo(() => {
+    if (!showDeviceBadges) {
+      return localMetaByNode[nodeKey];
+    }
+    const merged: Record<string, { readonly description?: string; readonly pinned?: boolean }> = {};
+    for (const dev of connectedDevices) {
+      Object.assign(merged, localMetaByNode[dev.deviceId] ?? {});
+    }
+    return merged;
+  }, [connectedDevices, localMetaByNode, nodeKey, showDeviceBadges]);
   const lastViewMemory = useWorkspaceCanvasStore((s) => s.lastViewByNode[nodeKey]);
   const setLastProjectsView = useWorkspaceCanvasStore((s) => s.setLastProjectsView);
   const refreshRepoPaths = useWorkspaceCanvasStore((s) => s.refreshRepoPaths);
@@ -128,14 +225,22 @@ export const ProjectsCanvas: React.FC = () => {
 
   const [createWsOpen, setCreateWsOpen] = React.useState(false);
   const [createWsInitialRepoIds, setCreateWsInitialRepoIds] = React.useState<string[]>([]);
+  const [createWsTargetNodeId, setCreateWsTargetNodeId] = React.useState<string | undefined>(
+    undefined,
+  );
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
   const [tagCreateTrigger, setTagCreateTrigger] = React.useState(0);
-  const [removingRepo, setRemovingRepo] = React.useState<RegisteredRepo__Output | null>(null);
+  const [removingRepoTarget, setRemovingRepoTarget] = React.useState<{
+    readonly repo: RegisteredRepo__Output;
+    readonly nodeId?: string;
+  } | null>(null);
   const [manageReposOpen, setManageReposOpen] = React.useState(false);
   const [editWsOpen, setEditWsOpen] = React.useState(false);
   const [createWorkdirOpen, setCreateWorkdirOpen] = React.useState(false);
-  const [createWorkdirTargetRepo, setCreateWorkdirTargetRepo] =
-    React.useState<RegisteredRepo__Output | null>(null);
+  const [createWorkdirTarget, setCreateWorkdirTarget] = React.useState<{
+    readonly repo: RegisteredRepo__Output;
+    readonly nodeId?: string;
+  } | null>(null);
   const [refreshingGit, setRefreshingGit] = React.useState(false);
 
   const search = (location.search ?? {}) as ProjectsSearch;
@@ -152,7 +257,32 @@ export const ProjectsCanvas: React.FC = () => {
       (!search.view &&
         !search.ws &&
         (lastViewMemory?.view === 'library' || workspacePresets.length === 0)));
-  const libraryUnsupported = Boolean(unsupportedByNode[nodeKey]);
+  const libraryUnsupported = React.useMemo(() => {
+    if (devices.length > 0 && effectiveScope === 'all' && connectedDevices.length > 0) {
+      return connectedDevices.every((dev) => Boolean(unsupportedByNode[dev.deviceId]));
+    }
+    return Boolean(unsupportedByNode[nodeKey]);
+  }, [connectedDevices, devices.length, effectiveScope, nodeKey, unsupportedByNode]);
+
+  const handleScopeChange = React.useCallback(
+    (nextScope: 'all' | string) => {
+      lastSyncedRouteSegmentRef.current = nextScope;
+      const nextSearch: ProjectsSearch = {};
+      if (isTagsView) {
+        nextSearch.view = 'tags';
+      } else if (isLibraryView) {
+        nextSearch.view = 'library';
+      } else if (search.tab && search.tab !== 'overview') {
+        nextSearch.tab = search.tab;
+      }
+      void navigate({
+        to: '/nodes/$nodeId/projects',
+        params: { nodeId: nextScope },
+        search: nextSearch,
+      });
+    },
+    [isLibraryView, isTagsView, navigate, search.tab],
+  );
 
   const allExistingTags = React.useMemo(() => {
     const set = new Set<string>();
@@ -166,10 +296,31 @@ export const ProjectsCanvas: React.FC = () => {
   }, [registeredRepos]);
 
   React.useEffect(() => {
+    if (devices.length > 0 && effectiveScope === 'all' && connectedDevices.length > 0) {
+      for (const dev of connectedDevices) {
+        void loadForNode(dev.deviceId);
+      }
+      void loadTagDefinitions();
+      return;
+    }
+    if (devices.length > 0 && effectiveScope !== 'all') {
+      void loadForNode(effectiveScope);
+      void loadTagDefinitions(effectiveScope);
+      return;
+    }
     void loadRegisteredRepos();
     void loadWorkspacePresets();
     void loadTagDefinitions();
-  }, [activeNodeId, loadRegisteredRepos, loadTagDefinitions, loadWorkspacePresets]);
+  }, [
+    activeNodeId,
+    connectedDevices,
+    devices.length,
+    effectiveScope,
+    loadForNode,
+    loadRegisteredRepos,
+    loadTagDefinitions,
+    loadWorkspacePresets,
+  ]);
 
   const reposById = React.useMemo<Record<string, RegisteredRepo__Output>>(() => {
     const map: Record<string, RegisteredRepo__Output> = {};
@@ -199,10 +350,61 @@ export const ProjectsCanvas: React.FC = () => {
     return defaultWs;
   }, [defaultWs, lastViewMemory, search.ws, workspacePresets]);
 
+  const activeWorkspaceNodeId = React.useMemo(() => {
+    if (!activeWorkspace) {
+      return effectiveScope !== 'all'
+        ? effectiveScope
+        : focusedNodeId || activeNodeId || undefined;
+    }
+    return (
+      scopedData.presetNodeById[activeWorkspace.workspaceId] ||
+      (effectiveScope !== 'all' ? effectiveScope : focusedNodeId || activeNodeId || undefined)
+    );
+  }, [
+    activeNodeId,
+    activeWorkspace,
+    effectiveScope,
+    focusedNodeId,
+    scopedData.presetNodeById,
+  ]);
+  const activeWorkspaceDevice = activeWorkspaceNodeId
+    ? devicesById[activeWorkspaceNodeId]
+    : undefined;
+  const activeWorkspaceSameNodeRepos = React.useMemo(() => {
+    if (activeWorkspaceNodeId && scopedData.reposByNode[activeWorkspaceNodeId]) {
+      return [...scopedData.reposByNode[activeWorkspaceNodeId]];
+    }
+    return registeredRepos;
+  }, [activeWorkspaceNodeId, registeredRepos, scopedData.reposByNode]);
+  const activeWorkspaceReposById = React.useMemo<Record<string, RegisteredRepo__Output>>(() => {
+    const map: Record<string, RegisteredRepo__Output> = {};
+    for (const repo of activeWorkspaceSameNodeRepos) {
+      map[repo.repoId] = repo;
+    }
+    return map;
+  }, [activeWorkspaceSameNodeRepos]);
+
   const detailRepo = React.useMemo(() => {
     if (!isLibraryView || !search.detailRepo) return null;
     return reposById[search.detailRepo] ?? null;
   }, [isLibraryView, reposById, search.detailRepo]);
+
+  const detailRepoNodeId = detailRepo
+    ? scopedData.repoNodeById[detailRepo.repoId] ||
+      (effectiveScope !== 'all' ? effectiveScope : focusedNodeId || activeNodeId || undefined)
+    : undefined;
+  const detailRepoWorkspaces = React.useMemo(() => {
+    if (detailRepoNodeId && scopedData.workspacesByNode[detailRepoNodeId]) {
+      return [...scopedData.workspacesByNode[detailRepoNodeId]];
+    }
+    return workspacePresets;
+  }, [detailRepoNodeId, scopedData.workspacesByNode, workspacePresets]);
+  const detailRepoSessions = React.useMemo(() => {
+    if (detailRepoNodeId && sessionsByNode[detailRepoNodeId]) {
+      return sessionsByNode[detailRepoNodeId];
+    }
+    return sessions;
+  }, [detailRepoNodeId, sessions, sessionsByNode]);
 
   // 记忆当前节点的最近一级视图，并在携带一次性 add=true 参数时自动拉起对应新建弹窗后清理 URL
   React.useEffect(() => {
@@ -216,12 +418,12 @@ export const ProjectsCanvas: React.FC = () => {
   }, [activeWorkspace, isLibraryView, isTagsView, nodeKey, setLastProjectsView]);
 
   React.useEffect(() => {
-    if (!search.add || !activeNodeId) return;
+    if (!search.add || !routeNodeParam) return;
     if (isTagsView) {
       setTagCreateTrigger((n) => n + 1);
       void navigate({
         to: '/nodes/$nodeId/projects',
-        params: { nodeId: activeNodeId },
+        params: { nodeId: routeNodeParam },
         search: {
           view: 'tags',
           ...(search.tag ? { tag: search.tag } : {}),
@@ -234,79 +436,93 @@ export const ProjectsCanvas: React.FC = () => {
     setAddProjectOpen(true);
     void navigate({
       to: '/nodes/$nodeId/projects',
-      params: { nodeId: activeNodeId },
+      params: { nodeId: routeNodeParam },
       search: { view: 'library' },
       replace: true,
     });
-  }, [activeNodeId, isTagsView, navigate, search.add, search.tag, search.tagTab]);
+  }, [isTagsView, navigate, routeNodeParam, search.add, search.tag, search.tagTab]);
 
   // 当项目库已加载完成但 URL 中的 detailRepo 已不存在时，自动静默清理悬空查询参数
   React.useEffect(() => {
-    if (!isLibraryView || !search.detailRepo || loadingRepos || detailRepo || !activeNodeId) return;
+    if (!isLibraryView || !search.detailRepo || loadingRepos || detailRepo || !routeNodeParam) return;
     void navigate({
       to: '/nodes/$nodeId/projects',
-      params: { nodeId: activeNodeId },
+      params: { nodeId: routeNodeParam },
       search: { view: 'library' },
       replace: true,
     });
-  }, [activeNodeId, detailRepo, isLibraryView, loadingRepos, navigate, search.detailRepo]);
+  }, [detailRepo, isLibraryView, loadingRepos, navigate, routeNodeParam, search.detailRepo]);
 
   const activeMeta = React.useMemo(
     () =>
       activeWorkspace
         ? resolveWorkspaceMeta(
             activeWorkspace,
-            localMetaByWorkspaceId?.[activeWorkspace.workspaceId],
+            (activeWorkspaceNodeId
+              ? localMetaByNode[activeWorkspaceNodeId]?.[activeWorkspace.workspaceId]
+              : undefined) ?? localMetaByWorkspaceId?.[activeWorkspace.workspaceId],
           )
         : { description: '', pinned: false },
-    [activeWorkspace, localMetaByWorkspaceId],
+    [activeWorkspace, activeWorkspaceNodeId, localMetaByNode, localMetaByWorkspaceId],
   );
 
   const resolvedRepos = React.useMemo<RegisteredRepo__Output[]>(() => {
     if (!activeWorkspace) return [];
     const list: RegisteredRepo__Output[] = [];
     for (const repoId of activeWorkspace.repoIds) {
-      const repo = reposById[repoId];
+      const repo = activeWorkspaceReposById[repoId] ?? reposById[repoId];
       if (repo) list.push(repo);
     }
     return list;
-  }, [activeWorkspace, reposById]);
+  }, [activeWorkspace, activeWorkspaceReposById, reposById]);
 
   const missingRepoIds = React.useMemo<string[]>(() => {
     if (!activeWorkspace) return [];
-    return activeWorkspace.repoIds.filter((repoId) => !reposById[repoId]);
-  }, [activeWorkspace, reposById]);
+    return activeWorkspace.repoIds.filter(
+      (repoId) => !activeWorkspaceReposById[repoId] && !reposById[repoId],
+    );
+  }, [activeWorkspace, activeWorkspaceReposById, reposById]);
 
   const focusRepoId = React.useMemo(() => {
     if (!activeWorkspace || !search.repo || search.repo === 'all') return null;
-    return activeWorkspace.repoIds.includes(search.repo) && reposById[search.repo]
+    return activeWorkspace.repoIds.includes(search.repo) &&
+      (activeWorkspaceReposById[search.repo] || reposById[search.repo])
       ? search.repo
       : null;
-  }, [activeWorkspace, reposById, search.repo]);
+  }, [activeWorkspace, activeWorkspaceReposById, reposById, search.repo]);
 
-  const selectedRepo = focusRepoId ? reposById[focusRepoId] ?? null : null;
+  const selectedRepo = focusRepoId
+    ? activeWorkspaceReposById[focusRepoId] ?? reposById[focusRepoId] ?? null
+    : null;
 
-  // 按需拉取当前工作区所有关联项目的 Git 与工作目录状态
+  // 按需拉取当前工作区所有关联项目的 Git 与工作目录状态（严格按所属设备路由）
   const activeRepoPaths = React.useMemo(() => {
     if (!activeWorkspace) return [];
     const paths = new Set<string>();
     for (const repo of resolvedRepos) {
       if (repo.originRootPath) paths.add(repo.originRootPath);
-      const selectedDir =
-        selectedWorkdirByKey[buildWorkdirSelectionKey(activeWorkspace.workspaceId, repo.repoId)];
+      const selectedDir = lookupSelectedWorkdir(
+        selectedWorkdirByKey,
+        activeWorkspace.workspaceId,
+        repo.repoId,
+        activeWorkspaceNodeId,
+      );
       if (selectedDir) paths.add(selectedDir);
     }
     return Array.from(paths);
-  }, [activeWorkspace, resolvedRepos, selectedWorkdirByKey]);
+  }, [activeWorkspace, activeWorkspaceNodeId, resolvedRepos, selectedWorkdirByKey]);
 
   React.useEffect(() => {
     if (activeRepoPaths.length === 0) return;
-    void refreshRepoPaths(activeRepoPaths);
-  }, [activeRepoPaths, refreshRepoPaths]);
+    void refreshRepoPaths(
+      activeRepoPaths,
+      activeWorkspaceNodeId ? { nodeId: activeWorkspaceNodeId } : undefined,
+    );
+  }, [activeRepoPaths, activeWorkspaceNodeId, refreshRepoPaths]);
 
   const updateSearch = React.useCallback(
     (patch: Partial<ProjectsSearch>) => {
-      if (!activeNodeId) return;
+      if (!routeNodeParam) return;
       const next: ProjectsSearch = {
         ...(activeWorkspace ? { ws: activeWorkspace.workspaceId } : {}),
         ...(search.repo ? { repo: search.repo } : {}),
@@ -325,27 +541,44 @@ export const ProjectsCanvas: React.FC = () => {
 
       void navigate({
         to: '/nodes/$nodeId/projects',
-        params: { nodeId: activeNodeId },
+        params: { nodeId: routeNodeParam },
         search: cleaned,
       });
     },
-    [activeNodeId, activeWorkspace, navigate, search.mode, search.repo, search.session, search.tab],
+    [activeWorkspace, navigate, routeNodeParam, search.mode, search.repo, search.session, search.tab],
   );
+
+  const activeWorkspaceSessionsSource = React.useMemo(() => {
+    if (activeWorkspaceNodeId && sessionsByNode[activeWorkspaceNodeId]) {
+      return sessionsByNode[activeWorkspaceNodeId];
+    }
+    return sessions;
+  }, [activeWorkspaceNodeId, sessions, sessionsByNode]);
 
   const allWorkspaceSessions = React.useMemo(
     () =>
       activeWorkspace
-        ? resolveWorkspaceSessions(activeWorkspace, sessions, projectsById, null)
+        ? resolveWorkspaceSessions(
+            activeWorkspace,
+            activeWorkspaceSessionsSource,
+            projectsById,
+            null,
+          )
         : [],
-    [activeWorkspace, projectsById, sessions],
+    [activeWorkspace, activeWorkspaceSessionsSource, projectsById],
   );
 
   const scopedSessions = React.useMemo(
     () =>
       activeWorkspace
-        ? resolveWorkspaceSessions(activeWorkspace, sessions, projectsById, focusRepoId)
+        ? resolveWorkspaceSessions(
+            activeWorkspace,
+            activeWorkspaceSessionsSource,
+            projectsById,
+            focusRepoId,
+          )
         : [],
-    [activeWorkspace, focusRepoId, projectsById, sessions],
+    [activeWorkspace, activeWorkspaceSessionsSource, focusRepoId, projectsById],
   );
 
   const allStats = React.useMemo(
@@ -357,9 +590,17 @@ export const ProjectsCanvas: React.FC = () => {
             repoWorktreesByPath,
             selectedWorkdirByKey,
             activeWorkspace.workspaceId,
+            activeWorkspaceNodeId,
           )
         : { totalChanged: 0, totalPlus: 0, totalMinus: 0, totalWorkdirs: 0, diffItems: [] },
-    [activeWorkspace, repoGitByPath, repoWorktreesByPath, resolvedRepos, selectedWorkdirByKey],
+    [
+      activeWorkspace,
+      activeWorkspaceNodeId,
+      repoGitByPath,
+      repoWorktreesByPath,
+      resolvedRepos,
+      selectedWorkdirByKey,
+    ],
   );
 
   const scopedStats = React.useMemo(() => {
@@ -371,9 +612,11 @@ export const ProjectsCanvas: React.FC = () => {
       repoWorktreesByPath,
       selectedWorkdirByKey,
       activeWorkspace.workspaceId,
+      activeWorkspaceNodeId,
     );
   }, [
     activeWorkspace,
+    activeWorkspaceNodeId,
     allStats,
     repoGitByPath,
     repoWorktreesByPath,
@@ -401,27 +644,32 @@ export const ProjectsCanvas: React.FC = () => {
 
   const handleTogglePin = React.useCallback(async () => {
     if (!activeWorkspace) return;
+    const targetNode = activeWorkspaceNodeId;
+    const metaNodeKey = targetNode || nodeKey;
     const nextPinned = !activeMeta.pinned;
     try {
-      const saved = await saveWorkspacePreset({
-        workspaceId: activeWorkspace.workspaceId,
-        expectedRevision: activeWorkspace.revision,
-        name: activeWorkspace.name,
-        repoIds: [...activeWorkspace.repoIds],
-        description: activeMeta.description,
-        pinned: nextPinned,
-      });
+      const saved = await saveWorkspacePreset(
+        {
+          workspaceId: activeWorkspace.workspaceId,
+          expectedRevision: activeWorkspace.revision,
+          name: activeWorkspace.name,
+          repoIds: [...activeWorkspace.repoIds],
+          description: activeMeta.description,
+          pinned: nextPinned,
+        },
+        targetNode,
+      );
       if (Boolean(saved.pinned) !== nextPinned) {
-        setLocalWorkspaceMeta(nodeKey, activeWorkspace.workspaceId, { pinned: nextPinned });
+        setLocalWorkspaceMeta(metaNodeKey, activeWorkspace.workspaceId, { pinned: nextPinned });
       } else {
-        setLocalWorkspaceMeta(nodeKey, activeWorkspace.workspaceId, { pinned: undefined });
+        setLocalWorkspaceMeta(metaNodeKey, activeWorkspace.workspaceId, { pinned: undefined });
       }
       pushToast(
         nextPinned ? t('canvas.pinnedToast', { name: activeWorkspace.name }) : t('canvas.unpinnedToast'),
       );
     } catch (err) {
       // 旧版 Daemon 拒绝空成员更新时仅在本地兜底置顶状态
-      setLocalWorkspaceMeta(nodeKey, activeWorkspace.workspaceId, { pinned: nextPinned });
+      setLocalWorkspaceMeta(metaNodeKey, activeWorkspace.workspaceId, { pinned: nextPinned });
       pushToast(
         /repo_ids is required/i.test(presentError(err).message)
           ? nextPinned
@@ -434,6 +682,7 @@ export const ProjectsCanvas: React.FC = () => {
     activeMeta.description,
     activeMeta.pinned,
     activeWorkspace,
+    activeWorkspaceNodeId,
     nodeKey,
     pushToast,
     saveWorkspacePreset,
@@ -444,14 +693,17 @@ export const ProjectsCanvas: React.FC = () => {
   const handleSaveRepos = React.useCallback(
     async (nextRepoIds: string[]) => {
       if (!activeWorkspace) return;
-      await saveWorkspacePreset({
-        workspaceId: activeWorkspace.workspaceId,
-        expectedRevision: activeWorkspace.revision,
-        name: activeWorkspace.name,
-        repoIds: nextRepoIds,
-        description: activeMeta.description,
-        pinned: activeMeta.pinned,
-      });
+      await saveWorkspacePreset(
+        {
+          workspaceId: activeWorkspace.workspaceId,
+          expectedRevision: activeWorkspace.revision,
+          name: activeWorkspace.name,
+          repoIds: nextRepoIds,
+          description: activeMeta.description,
+          pinned: activeMeta.pinned,
+        },
+        activeWorkspaceNodeId,
+      );
       if (focusRepoId && !nextRepoIds.includes(focusRepoId)) {
         updateSearch({ repo: undefined });
       }
@@ -461,6 +713,7 @@ export const ProjectsCanvas: React.FC = () => {
       activeMeta.description,
       activeMeta.pinned,
       activeWorkspace,
+      activeWorkspaceNodeId,
       focusRepoId,
       pushToast,
       saveWorkspacePreset,
@@ -500,45 +753,78 @@ export const ProjectsCanvas: React.FC = () => {
   );
 
   const handleCreateWorkspace = React.useCallback(
-    async (payload: { readonly name: string; readonly description: string; readonly repoIds: string[] }) => {
-      const saved = await saveWorkspacePreset({
-        workspaceId: '',
-        expectedRevision: '0',
-        name: payload.name,
-        repoIds: payload.repoIds,
-        description: payload.description,
-        pinned: false,
-      });
+    async (payload: {
+      readonly name: string;
+      readonly description: string;
+      readonly repoIds: string[];
+      readonly nodeId?: string;
+    }) => {
+      const targetNode =
+        payload.nodeId ||
+        createWsTargetNodeId ||
+        (effectiveScope !== 'all' ? effectiveScope : focusedNodeId || activeNodeId || undefined);
+      const saved = await saveWorkspacePreset(
+        {
+          workspaceId: '',
+          expectedRevision: '0',
+          name: payload.name,
+          repoIds: payload.repoIds,
+          description: payload.description,
+          pinned: false,
+        },
+        targetNode,
+      );
       if (payload.description && !(saved.description ?? '').trim()) {
-        setLocalWorkspaceMeta(nodeKey, saved.workspaceId, { description: payload.description });
+        setLocalWorkspaceMeta(targetNode || nodeKey, saved.workspaceId, {
+          description: payload.description,
+        });
       }
       pushToast(t('canvas.createdWsToast', { name: saved.name }));
       updateSearch({ ws: saved.workspaceId, repo: undefined, mode: undefined, session: undefined });
     },
-    [nodeKey, pushToast, saveWorkspacePreset, setLocalWorkspaceMeta, t, updateSearch],
+    [
+      activeNodeId,
+      createWsTargetNodeId,
+      effectiveScope,
+      focusedNodeId,
+      nodeKey,
+      pushToast,
+      saveWorkspacePreset,
+      setLocalWorkspaceMeta,
+      t,
+      updateSearch,
+    ],
   );
 
   const handleEditWorkspace = React.useCallback(
     async (payload: { readonly name: string; readonly description: string }) => {
       if (!activeWorkspace) return;
-      const saved = await saveWorkspacePreset({
-        workspaceId: activeWorkspace.workspaceId,
-        expectedRevision: activeWorkspace.revision,
-        name: payload.name,
-        repoIds: [...activeWorkspace.repoIds],
-        description: payload.description,
-        pinned: activeMeta.pinned,
-      });
+      const targetNode = activeWorkspaceNodeId;
+      const metaNodeKey = targetNode || nodeKey;
+      const saved = await saveWorkspacePreset(
+        {
+          workspaceId: activeWorkspace.workspaceId,
+          expectedRevision: activeWorkspace.revision,
+          name: payload.name,
+          repoIds: [...activeWorkspace.repoIds],
+          description: payload.description,
+          pinned: activeMeta.pinned,
+        },
+        targetNode,
+      );
       if (payload.description && !(saved.description ?? '').trim()) {
-        setLocalWorkspaceMeta(nodeKey, saved.workspaceId, { description: payload.description });
+        setLocalWorkspaceMeta(metaNodeKey, saved.workspaceId, {
+          description: payload.description,
+        });
       } else {
-        setLocalWorkspaceMeta(nodeKey, saved.workspaceId, { description: undefined });
+        setLocalWorkspaceMeta(metaNodeKey, saved.workspaceId, { description: undefined });
       }
       pushToast(t('canvas.updatedWsToast'));
     },
     [
       activeMeta.pinned,
       activeWorkspace,
+      activeWorkspaceNodeId,
       nodeKey,
       pushToast,
       saveWorkspacePreset,
@@ -549,15 +835,20 @@ export const ProjectsCanvas: React.FC = () => {
 
   const handleDeleteWorkspace = React.useCallback(async () => {
     if (!activeWorkspace) return;
-    await deleteWorkspacePreset({
-      workspaceId: activeWorkspace.workspaceId,
-      expectedRevision: activeWorkspace.revision,
-    });
-    clearLocalWorkspaceMeta(nodeKey, activeWorkspace.workspaceId);
+    const targetNode = activeWorkspaceNodeId;
+    await deleteWorkspacePreset(
+      {
+        workspaceId: activeWorkspace.workspaceId,
+        expectedRevision: activeWorkspace.revision,
+      },
+      targetNode,
+    );
+    clearLocalWorkspaceMeta(targetNode || nodeKey, activeWorkspace.workspaceId);
     pushToast(t('canvas.deletedWsToast', { name: activeWorkspace.name }));
     updateSearch({ ws: undefined, repo: undefined, mode: undefined, session: undefined });
   }, [
     activeWorkspace,
+    activeWorkspaceNodeId,
     clearLocalWorkspaceMeta,
     deleteWorkspacePreset,
     nodeKey,
@@ -568,15 +859,17 @@ export const ProjectsCanvas: React.FC = () => {
 
   const handleCreateWorkdir = React.useCallback(
     async (payload: { readonly branch: string; readonly baseRef?: string }) => {
-      const targetRepo = createWorkdirTargetRepo ?? selectedRepo;
+      const targetRepo = createWorkdirTarget?.repo ?? selectedRepo;
+      const targetNode = createWorkdirTarget?.nodeId ?? activeWorkspaceNodeId;
       if (!targetRepo) return;
       const created = await createWorktreeForRepo(
         targetRepo.originRootPath,
         payload.branch,
         payload.baseRef,
+        targetNode,
       );
       if (activeWorkspace && created.path) {
-        setSelectedWorkdir(activeWorkspace.workspaceId, targetRepo.repoId, created.path);
+        setSelectedWorkdir(activeWorkspace.workspaceId, targetRepo.repoId, created.path, targetNode);
       }
       pushToast(
         t('canvas.createdWorkdirToast', { name: targetRepo.displayName, branch: payload.branch }),
@@ -584,7 +877,8 @@ export const ProjectsCanvas: React.FC = () => {
     },
     [
       activeWorkspace,
-      createWorkdirTargetRepo,
+      activeWorkspaceNodeId,
+      createWorkdirTarget,
       createWorktreeForRepo,
       pushToast,
       selectedRepo,
@@ -595,79 +889,106 @@ export const ProjectsCanvas: React.FC = () => {
 
   const handleOpenLibraryView = React.useCallback(
     (detailRepoId?: string) => {
-      if (!activeNodeId) return;
+      if (!routeNodeParam) return;
       setLastProjectsView(nodeKey, { view: 'library' });
       void navigate({
         to: '/nodes/$nodeId/projects',
-        params: { nodeId: activeNodeId },
+        params: { nodeId: routeNodeParam },
         search: detailRepoId ? { view: 'library', detailRepo: detailRepoId } : { view: 'library' },
       });
     },
-    [activeNodeId, navigate, nodeKey, setLastProjectsView],
+    [navigate, nodeKey, routeNodeParam, setLastProjectsView],
   );
 
   const handleOpenTagsView = React.useCallback(
     (tagKey?: string, tagTab?: 'sessions' | 'projects') => {
-      if (!activeNodeId) return;
+      if (!routeNodeParam) return;
       setLastProjectsView(nodeKey, { view: 'tags' });
       const nextSearch: ProjectsSearch = { view: 'tags' };
       if (tagKey) nextSearch.tag = tagKey;
       if (tagTab && tagTab !== 'sessions') nextSearch.tagTab = tagTab;
       void navigate({
         to: '/nodes/$nodeId/projects',
-        params: { nodeId: activeNodeId },
+        params: { nodeId: routeNodeParam },
         search: nextSearch,
       });
     },
-    [activeNodeId, navigate, nodeKey, setLastProjectsView],
+    [navigate, nodeKey, routeNodeParam, setLastProjectsView],
   );
 
   const handleStartChatWithSingleRepo = React.useCallback(
-    (repoId: string) => {
-      if (!activeNodeId) return;
+    (repoId: string, repoNodeId?: string) => {
+      const concreteNode =
+        repoNodeId ||
+        scopedData.repoNodeById[repoId] ||
+        (effectiveScope !== 'all' ? effectiveScope : focusedNodeId || activeNodeId);
+      if (!concreteNode) return;
+      if (devices.length > 0) {
+        projectNode(concreteNode);
+      }
       setDraftRepoIds([repoId]);
-      void navigate({ to: '/nodes/$nodeId', params: { nodeId: activeNodeId } });
+      void navigate({ to: '/nodes/$nodeId', params: { nodeId: concreteNode } });
     },
-    [activeNodeId, navigate, setDraftRepoIds],
+    [
+      activeNodeId,
+      devices.length,
+      effectiveScope,
+      focusedNodeId,
+      navigate,
+      projectNode,
+      scopedData.repoNodeById,
+      setDraftRepoIds,
+    ],
   );
 
   const handleNewChatWithTag = React.useCallback(
-    (tagId?: string) => {
-      if (!activeNodeId) return;
+    (tagId?: string, targetNode?: string) => {
+      const concreteNode =
+        targetNode ||
+        (effectiveScope !== 'all' ? effectiveScope : focusedNodeId || activeNodeId);
+      if (!concreteNode) return;
       setDraftTagIds(tagId ? [tagId] : []);
-      void navigate({ to: '/nodes/$nodeId', params: { nodeId: activeNodeId } });
+      void navigate({ to: '/nodes/$nodeId', params: { nodeId: concreteNode } });
     },
-    [activeNodeId, navigate, setDraftTagIds],
+    [activeNodeId, effectiveScope, focusedNodeId, navigate, setDraftTagIds],
   );
 
   const handleOpenHomeSession = React.useCallback(
-    (sessionId: string) => {
-      if (!activeNodeId) return;
+    (sessionId: string, sessionNodeId?: string) => {
+      const concreteNode =
+        sessionNodeId ||
+        useSessionStore.getState().getSessionNodeId(sessionId) ||
+        (effectiveScope !== 'all' ? effectiveScope : focusedNodeId || activeNodeId);
+      if (!concreteNode) return;
       void navigate({
         to: '/nodes/$nodeId/sessions/$sessionId',
-        params: { nodeId: activeNodeId, sessionId },
+        params: { nodeId: concreteNode, sessionId },
       });
     },
-    [activeNodeId, navigate],
+    [activeNodeId, effectiveScope, focusedNodeId, navigate],
   );
 
-  const affectedWorkspacesForRemoving = React.useMemo(
-    () =>
-      removingRepo
-        ? workspacePresets.filter((w) => w.repoIds.includes(removingRepo.repoId))
-        : [],
-    [removingRepo, workspacePresets],
-  );
+  const affectedWorkspacesForRemoving = React.useMemo(() => {
+    if (!removingRepoTarget) return [];
+    const ownerList =
+      (removingRepoTarget.nodeId
+        ? scopedData.workspacesByNode[removingRepoTarget.nodeId]
+        : undefined) ?? workspacePresets;
+    return ownerList.filter((w) => w.repoIds.includes(removingRepoTarget.repo.repoId));
+  }, [removingRepoTarget, scopedData.workspacesByNode, workspacePresets]);
 
   const handleManualRefreshGit = React.useCallback(async () => {
     if (activeRepoPaths.length === 0) return;
     setRefreshingGit(true);
     try {
-      await refreshRepoPaths(activeRepoPaths, { force: true });
+      await refreshRepoPaths(activeRepoPaths, {
+        force: true,
+        ...(activeWorkspaceNodeId ? { nodeId: activeWorkspaceNodeId } : {}),
+      });
     } finally {
       setRefreshingGit(false);
     }
-  }, [activeRepoPaths, refreshRepoPaths]);
+  }, [activeRepoPaths, activeWorkspaceNodeId, refreshRepoPaths]);
 
   // 视图 0：「标签管理」同屏双栏画板（正式能力，无 Beta 标识）
   if (isTagsView) {
@@ -692,6 +1013,7 @@ export const ProjectsCanvas: React.FC = () => {
         onOpenSession={handleOpenHomeSession}
         onOpenRepoDetail={(repoId) => handleOpenLibraryView(repoId)}
         onNewChatWithTag={handleNewChatWithTag}
+        onScopeChange={handleScopeChange}
         externalCreateTrigger={tagCreateTrigger}
       />
     );
@@ -703,11 +1025,12 @@ export const ProjectsCanvas: React.FC = () => {
       <>
         {detailRepo ? (
           <ProjectDetailView
-            key={detailRepo.repoId}
+            key={detailRepoNodeId ? `${detailRepoNodeId}::${detailRepo.repoId}` : detailRepo.repoId}
             repo={detailRepo}
+            projectNodeId={detailRepoNodeId}
             existingTags={allExistingTags}
-            workspaces={workspacePresets}
-            sessions={sessions}
+            workspaces={detailRepoWorkspaces}
+            sessions={detailRepoSessions}
             projectsById={projectsById}
             sidebarOpen={sidebarOpen}
             isElectron={isElectron}
@@ -715,23 +1038,31 @@ export const ProjectsCanvas: React.FC = () => {
             isNarrowViewport={isNarrowViewport}
             onExpandSidebar={toggleSidebar}
             onBackToLibrary={() => handleOpenLibraryView()}
-            onStartChatWithRepo={handleStartChatWithSingleRepo}
-            onOpenSession={handleOpenHomeSession}
+            onStartChatWithRepo={(repoId) =>
+              handleStartChatWithSingleRepo(repoId, detailRepoNodeId)
+            }
+            onOpenSession={(sessionId) => handleOpenHomeSession(sessionId, detailRepoNodeId)}
             onCreateWorkspaceWithRepo={(repoId) => {
               setCreateWsInitialRepoIds([repoId]);
+              setCreateWsTargetNodeId(detailRepoNodeId);
               setCreateWsOpen(true);
             }}
             onOpenCreateWorkdir={(targetRepo) => {
-              setCreateWorkdirTargetRepo(targetRepo);
+              setCreateWorkdirTarget({ repo: targetRepo, nodeId: detailRepoNodeId });
               setCreateWorkdirOpen(true);
             }}
-            onRequestRemove={(targetRepo) => setRemovingRepo(targetRepo)}
+            onRequestRemove={(targetRepo) =>
+              setRemovingRepoTarget({ repo: targetRepo, nodeId: detailRepoNodeId })
+            }
             onManageAllTags={() => handleOpenTagsView()}
             onOpenTagDetail={(tagId) => handleOpenTagsView(tagId, 'sessions')}
           />
         ) : (
           <ProjectsLibraryView
             repos={registeredRepos}
+            repoNodeById={scopedData.repoNodeById}
+            showDeviceBadges={showDeviceBadges}
+            onScopeChange={handleScopeChange}
             loading={loadingRepos}
             unsupported={libraryUnsupported}
             sidebarOpen={sidebarOpen}
@@ -740,13 +1071,30 @@ export const ProjectsCanvas: React.FC = () => {
             isNarrowViewport={isNarrowViewport}
             onExpandSidebar={toggleSidebar}
             onRefresh={() => {
+              if (devices.length > 0 && effectiveScope === 'all' && connectedDevices.length > 0) {
+                for (const dev of connectedDevices) {
+                  void loadForNode(dev.deviceId);
+                }
+                void loadTagDefinitions();
+                return;
+              }
+              if (devices.length > 0 && effectiveScope !== 'all') {
+                void loadForNode(effectiveScope);
+                void loadTagDefinitions(effectiveScope);
+                return;
+              }
               void loadRegisteredRepos();
               void loadWorkspacePresets();
               void loadTagDefinitions();
             }}
             onOpenAddProject={() => setAddProjectOpen(true)}
             onOpenDetail={(repoId) => handleOpenLibraryView(repoId)}
-            onRequestRemove={(targetRepo) => setRemovingRepo(targetRepo)}
+            onRequestRemove={(targetRepo, repoNodeId) =>
+              setRemovingRepoTarget({
+                repo: targetRepo,
+                nodeId: repoNodeId || scopedData.repoNodeById[targetRepo.repoId],
+              })
+            }
             initialTagFilter={search.tagFilter}
             onOpenTagDetail={(tagId) => handleOpenTagsView(tagId, 'projects')}
             onManageTags={() => handleOpenTagsView()}
@@ -758,13 +1106,16 @@ export const ProjectsCanvas: React.FC = () => {
           onOpenChange={setAddProjectOpen}
           existingTags={allExistingTags}
           workspaces={workspacePresets}
+          workspacesByNode={scopedData.workspacesByNode}
+          initialTargetNodeId={effectiveScope !== 'all' ? effectiveScope : undefined}
         />
 
         <RemoveProjectDialog
-          repo={removingRepo}
+          repo={removingRepoTarget?.repo ?? null}
+          targetNodeId={removingRepoTarget?.nodeId}
           affectedWorkspaces={affectedWorkspacesForRemoving}
           onOpenChange={(open) => {
-            if (!open) setRemovingRepo(null);
+            if (!open) setRemovingRepoTarget(null);
           }}
           onRemoved={(removedId) => {
             if (detailRepo?.repoId === removedId) {
@@ -777,9 +1128,17 @@ export const ProjectsCanvas: React.FC = () => {
           open={createWsOpen}
           onOpenChange={(open) => {
             setCreateWsOpen(open);
-            if (!open) setCreateWsInitialRepoIds([]);
+            if (!open) {
+              setCreateWsInitialRepoIds([]);
+              setCreateWsTargetNodeId(undefined);
+            }
           }}
           registeredRepos={registeredRepos}
+          reposByNode={scopedData.reposByNode}
+          targetNodeId={
+            createWsTargetNodeId || (effectiveScope !== 'all' ? effectiveScope : undefined)
+          }
+          lockTargetDevice={Boolean(createWsTargetNodeId)}
           initialRepoIds={createWsInitialRepoIds}
           onSubmit={handleCreateWorkspace}
         />
@@ -788,9 +1147,9 @@ export const ProjectsCanvas: React.FC = () => {
           open={createWorkdirOpen}
           onOpenChange={(open) => {
             setCreateWorkdirOpen(open);
-            if (!open) setCreateWorkdirTargetRepo(null);
+            if (!open) setCreateWorkdirTarget(null);
           }}
-          repo={createWorkdirTargetRepo}
+          repo={createWorkdirTarget?.repo ?? null}
           onSubmit={handleCreateWorkdir}
         />
       </>
@@ -838,9 +1197,10 @@ export const ProjectsCanvas: React.FC = () => {
             </span>
           </div>
           <div
-            className="flex shrink-0 items-center gap-1"
+            className="flex shrink-0 items-center gap-2"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
+            <ContextualDeviceScopePill mode="scope" onScopeChange={handleScopeChange} />
             <Button type="button" size="sm" onClick={() => setCreateWsOpen(true)} className="shrink-0">
               {t('canvas.newWorkspaceBtn')}
             </Button>
@@ -862,6 +1222,8 @@ export const ProjectsCanvas: React.FC = () => {
           open={createWsOpen}
           onOpenChange={setCreateWsOpen}
           registeredRepos={registeredRepos}
+          reposByNode={scopedData.reposByNode}
+          targetNodeId={effectiveScope !== 'all' ? effectiveScope : undefined}
           onSubmit={handleCreateWorkspace}
         />
       </section>
@@ -902,6 +1264,13 @@ export const ProjectsCanvas: React.FC = () => {
             {activeWorkspace.name}
           </h1>
 
+          {showDeviceBadges && activeWorkspaceDevice ? (
+            <ProjectDeviceBadge
+              device={activeWorkspaceDevice}
+              dataSlot="workspace-header-device-badge"
+            />
+          ) : null}
+
           <span
             data-slot="projects-beta-label"
             aria-label={t('common.betaAria')}
@@ -921,6 +1290,8 @@ export const ProjectsCanvas: React.FC = () => {
           className="flex shrink-0 items-center gap-2"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
+          <ContextualDeviceScopePill mode="scope" onScopeChange={handleScopeChange} />
+
           <button
             type="button"
             data-slot="projects-pin-btn"
@@ -929,7 +1300,7 @@ export const ProjectsCanvas: React.FC = () => {
             title={activeMeta.pinned ? t('canvas.unpinAria') : t('canvas.pinAria')}
             className={cn(
               'flex size-7 cursor-pointer items-center justify-center rounded-md tx-fast hover:bg-sidebar-accent',
-              activeMeta.pinned ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+              activeMeta.pinned ? 'text-emphasis' : 'text-muted-foreground hover:text-foreground',
             )}
           >
             <Pin className="size-3.5" strokeWidth={1.75} />
@@ -1043,12 +1414,24 @@ export const ProjectsCanvas: React.FC = () => {
             {resolvedRepos.map((repo) => {
               const isSelected = focusRepoId === repo.repoId;
               const wdPath =
-                selectedWorkdirByKey[
-                  buildWorkdirSelectionKey(activeWorkspace.workspaceId, repo.repoId)
-                ] || repo.originRootPath;
-              const gitStatus = repoGitByPath[wdPath]?.status;
+                lookupSelectedWorkdir(
+                  selectedWorkdirByKey,
+                  activeWorkspace.workspaceId,
+                  repo.repoId,
+                  activeWorkspaceNodeId,
+                ) || repo.originRootPath;
+              const gitStatus = lookupCanvasRepoGit(
+                repoGitByPath,
+                activeWorkspaceNodeId,
+                wdPath,
+              )?.status;
               const changedCount = gitStatus?.changes?.length ?? 0;
-              const worktreeCount = repoWorktreesByPath[repo.originRootPath]?.items?.length ?? 0;
+              const worktreeCount =
+                lookupCanvasRepoWorktrees(
+                  repoWorktreesByPath,
+                  activeWorkspaceNodeId,
+                  repo.originRootPath,
+                )?.items?.length ?? 0;
               const extraDirs = Math.max(0, worktreeCount - 1);
 
               return (
@@ -1134,6 +1517,7 @@ export const ProjectsCanvas: React.FC = () => {
           {activeMode === 'chat' ? (
             <WorkspaceInlineChatPane
               workspace={activeWorkspace}
+              workspaceNodeId={activeWorkspaceNodeId}
               repos={resolvedRepos}
               focusRepoId={focusRepoId}
               sessionId={activeChatSessionId}
@@ -1202,8 +1586,9 @@ export const ProjectsCanvas: React.FC = () => {
               {activeTab === 'overview' ? (
                 <WorkspaceOverviewView
                   workspace={activeWorkspace}
+                  workspaceNodeId={activeWorkspaceNodeId}
                   repos={resolvedRepos}
-                  allRegisteredRepos={registeredRepos}
+                  allRegisteredRepos={activeWorkspaceSameNodeRepos}
                   selectedRepo={selectedRepo}
                   stats={scopedStats}
                   sessions={scopedSessions}
@@ -1212,12 +1597,17 @@ export const ProjectsCanvas: React.FC = () => {
                   repoGitByPath={repoGitByPath}
                   repoWorktreesByPath={repoWorktreesByPath}
                   selectedWorkdirByKey={selectedWorkdirByKey}
-                  reposById={reposById}
+                  reposById={activeWorkspaceReposById}
                   onQuickAttachRepo={handleQuickAttachRepo}
                   onOpenManageRepos={() => setManageReposOpen(true)}
                   onFocusRepo={(repoId) => updateSearch({ repo: repoId })}
                   onSwitchWorkdir={(repoId, dirPath) => {
-                    setSelectedWorkdir(activeWorkspace.workspaceId, repoId, dirPath);
+                    setSelectedWorkdir(
+                      activeWorkspace.workspaceId,
+                      repoId,
+                      dirPath,
+                      activeWorkspaceNodeId,
+                    );
                     pushToast(t('canvas.switchedWorkdirToast'));
                   }}
                   onOpenCreateWorkdir={() => setCreateWorkdirOpen(true)}
@@ -1232,6 +1622,7 @@ export const ProjectsCanvas: React.FC = () => {
                 />
               ) : activeTab === 'changes' ? (
                 <WorkspaceChangesView
+                  nodeId={activeWorkspaceNodeId}
                   selectedRepo={selectedRepo}
                   diffItems={scopedStats.diffItems}
                   refreshing={refreshingGit}
@@ -1240,6 +1631,7 @@ export const ProjectsCanvas: React.FC = () => {
               ) : (
                 <WorkspaceRelationBoard
                   workspace={activeWorkspace}
+                  workspaceNodeId={activeWorkspaceNodeId}
                   description={activeMeta.description}
                   repos={resolvedRepos}
                   selectedRepo={selectedRepo}
@@ -1264,9 +1656,17 @@ export const ProjectsCanvas: React.FC = () => {
         open={createWsOpen}
         onOpenChange={(open) => {
           setCreateWsOpen(open);
-          if (!open) setCreateWsInitialRepoIds([]);
+          if (!open) {
+            setCreateWsInitialRepoIds([]);
+            setCreateWsTargetNodeId(undefined);
+          }
         }}
         registeredRepos={registeredRepos}
+        reposByNode={scopedData.reposByNode}
+        targetNodeId={
+          createWsTargetNodeId || (effectiveScope !== 'all' ? effectiveScope : undefined)
+        }
+        lockTargetDevice={Boolean(createWsTargetNodeId)}
         initialRepoIds={createWsInitialRepoIds}
         onSubmit={handleCreateWorkspace}
       />
@@ -1275,7 +1675,8 @@ export const ProjectsCanvas: React.FC = () => {
         open={manageReposOpen}
         onOpenChange={setManageReposOpen}
         workspace={activeWorkspace}
-        registeredRepos={registeredRepos}
+        targetNodeId={activeWorkspaceNodeId}
+        registeredRepos={activeWorkspaceSameNodeRepos}
         onSubmit={handleSaveRepos}
       />
 
@@ -1283,6 +1684,7 @@ export const ProjectsCanvas: React.FC = () => {
         open={editWsOpen}
         onOpenChange={setEditWsOpen}
         workspace={activeWorkspace}
+        targetNodeId={activeWorkspaceNodeId}
         initialDescription={activeMeta.description}
         onSave={handleEditWorkspace}
         onDelete={handleDeleteWorkspace}
@@ -1292,9 +1694,9 @@ export const ProjectsCanvas: React.FC = () => {
         open={createWorkdirOpen}
         onOpenChange={(open) => {
           setCreateWorkdirOpen(open);
-          if (!open) setCreateWorkdirTargetRepo(null);
+          if (!open) setCreateWorkdirTarget(null);
         }}
-        repo={createWorkdirTargetRepo ?? selectedRepo}
+        repo={createWorkdirTarget?.repo ?? selectedRepo}
         onSubmit={handleCreateWorkdir}
       />
     </section>

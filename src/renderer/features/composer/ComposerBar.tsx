@@ -7,6 +7,7 @@
 
 import * as React from 'react';
 import type {
+  DeviceRecord,
   HarnessInfo__Output,
   HarnessKind,
   MentionCandidate__Output,
@@ -172,6 +173,14 @@ export interface ComposerBarProps {
    */
   sessionId?: string | null;
   /**
+   * 可选目标运行设备 ID（多设备在线时用于新建对话目标路由，或对话态绑定真实会话归属设备）。
+   */
+  targetNodeId?: string | null;
+  /**
+   * 欢迎/草稿态用户在工具栏「运行设备」胶囊中切换目标运行设备时的回调。
+   */
+  onTargetNodeChange?: (nodeId: string) => void;
+  /**
    * 显式覆盖 `@mention` 文件补全使用的工作区根目录路径。
    */
   workspaceRoot?: string;
@@ -322,10 +331,82 @@ const IMAGE_MIME_OR_EXT = /^image\/|\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i
 const EMPTY_PROTO_CONFIG_OPTIONS: readonly ProtoSessionConfigOption__Output[] = [];
 const EMPTY_PROTO_AVAILABLE_COMMANDS: readonly SlashCommandInfo__Output[] = [];
 
+/**
+ * 解析新建会话默认选中的目标运行设备 ID（`design/0082` · Stage 3B.2）。
+ *
+ * @remarks
+ * 优先级严格遵循：`viewScope !== 'all' ? viewScope : (lastNewSessionDeviceId || localDeviceId || firstConnected)`，
+ * 单节点或空设备池场景下平滑回落至 `focusedNodeId || activeNodeId`。
+ */
+export function resolveDefaultNewSessionTargetNodeId(state: {
+  readonly devices: readonly DeviceRecord[];
+  readonly devicesById: Readonly<Record<string, DeviceRecord>>;
+  readonly viewScope: 'all' | string;
+  readonly lastNewSessionDeviceId: string | null;
+  readonly localDeviceId: string | null;
+  readonly focusedNodeId: string | null;
+  readonly activeNodeId: string | null;
+}): string | null {
+  if (state.devices.length > 0) {
+    if (state.viewScope && state.viewScope !== 'all') {
+      const scoped = state.devicesById[state.viewScope];
+      if (scoped && scoped.status === 'connected' && !scoped.reconnecting) {
+        return scoped.deviceId;
+      }
+    }
+    if (state.lastNewSessionDeviceId) {
+      const last = state.devicesById[state.lastNewSessionDeviceId];
+      if (last && last.status === 'connected' && !last.reconnecting) {
+        return last.deviceId;
+      }
+    }
+    if (state.localDeviceId) {
+      const local = state.devicesById[state.localDeviceId];
+      if (local && local.status === 'connected' && !local.reconnecting) {
+        return local.deviceId;
+      }
+    }
+    const firstConnected = state.devices.find(
+      (dev) => dev.status === 'connected' && !dev.reconnecting,
+    );
+    if (firstConnected) return firstConnected.deviceId;
+    if (state.viewScope && state.viewScope !== 'all' && state.devicesById[state.viewScope]) {
+      return state.viewScope;
+    }
+    return state.focusedNodeId || state.activeNodeId || state.devices[0]?.deviceId || null;
+  }
+  return state.focusedNodeId || state.activeNodeId || null;
+}
+
 export const ComposerBar = React.memo(function ComposerBar(props: ComposerBarProps) {
-  const node = useConnectionStore((s) => s.activeNodeId || s.connection.endpointAddress || 'default');
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
+  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const lastNewSessionDeviceId = useConnectionStore((s) => s.lastNewSessionDeviceId);
+  const localDeviceId = useConnectionStore((s) => s.localDeviceId);
   const activeId = useSessionStore((s) => s.activeSessionId);
   const id = props.sessionId === undefined ? activeId : props.sessionId;
+  const sessionNodeId = useSessionStore((s) => (id ? s.nodeIdBySessionId[id] : undefined));
+  const explicitTargetNode = (props.targetNodeId ?? '').trim();
+  const node =
+    explicitTargetNode ||
+    (id
+      ? sessionNodeId || activeNodeId || endpointAddress || 'default'
+      : resolveDefaultNewSessionTargetNodeId({
+          devices,
+          devicesById,
+          viewScope,
+          lastNewSessionDeviceId,
+          localDeviceId,
+          focusedNodeId,
+          activeNodeId,
+        }) ||
+        activeNodeId ||
+        endpointAddress ||
+        'default');
   const draftKey = props.draftKey ?? (id ? sessionDraftKey(node, id) : welcomeDraftKey(node));
   return <DraftComposer key={draftKey} {...props} draftKey={draftKey} />;
 });
@@ -334,6 +415,8 @@ const DraftComposer = React.memo(function DraftComposer({
   draftKey,
   mode: propMode,
   sessionId: propSessionId,
+  targetNodeId: propTargetNodeId,
+  onTargetNodeChange,
   workspaceRoot: propWorkspaceRoot,
   draftMarkup: controlledDraftMarkup,
   syncVersion: controlledSyncVersion,
@@ -407,16 +490,134 @@ const DraftComposer = React.memo(function DraftComposer({
   );
   const sendCommand = useSessionStore((s) => s.sendCommand);
 
-  const harnesses = useConnectionStore((s) => s.connection.harnesses);
-  const connectionStatus = useConnectionStore((s) => s.connection.status);
-  const connectionMode = useConnectionStore((s) => s.connection.mode);
-  const isLocalTransport = useConnectionStore((s) => s.connection.isLocalTransport === true);
-  const connectionEndpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
+  const storeHarnesses = useConnectionStore((s) => s.connection.harnesses);
+  const storeConnectionStatus = useConnectionStore((s) => s.connection.status);
+  const storeConnectionMode = useConnectionStore((s) => s.connection.mode);
+  const storeIsLocalTransport = useConnectionStore((s) => s.connection.isLocalTransport === true);
+  const storeConnectionEndpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const localDeviceId = useConnectionStore((s) => s.localDeviceId);
+  const lastNewSessionDeviceId = useConnectionStore((s) => s.lastNewSessionDeviceId);
+  const setLastNewSessionDeviceId = useConnectionStore((s) => s.setLastNewSessionDeviceId);
   const storeConfigSummary = useConnectionStore((s) => s.configSummary);
   const storeConfigSummaryNodeId = useConnectionStore((s) => s.configSummaryNodeId);
+  const configSummaryByNode = useConnectionStore((s) => s.configSummaryByNode);
   const refreshConfigSummary = useConnectionStore((s) => s.refreshConfigSummary);
-  const isLocalDaemon = connectionMode !== 'remote';
+
+  const effectiveSessionId = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
+  const resolvedMode: 'welcome' | 'chat' =
+    propMode ?? (effectiveSessionId ? 'chat' : 'welcome');
+  const sessionNodeIdFromStore = useSessionStore((s) =>
+    effectiveSessionId ? s.nodeIdBySessionId[effectiveSessionId] : undefined,
+  );
+
+  const defaultWelcomeTargetNodeId = React.useMemo(
+    () =>
+      resolveDefaultNewSessionTargetNodeId({
+        devices,
+        devicesById,
+        viewScope,
+        lastNewSessionDeviceId,
+        localDeviceId,
+        focusedNodeId,
+        activeNodeId,
+      }),
+    [
+      activeNodeId,
+      devices,
+      devicesById,
+      focusedNodeId,
+      lastNewSessionDeviceId,
+      localDeviceId,
+      viewScope,
+    ],
+  );
+
+  const [internalTargetNodeId, setInternalTargetNodeId] = React.useState<string>(
+    () => (propTargetNodeId ?? '').trim() || defaultWelcomeTargetNodeId || activeNodeId || '',
+  );
+
+  React.useEffect(() => {
+    if (resolvedMode !== 'welcome' || propTargetNodeId !== undefined) return;
+    if (viewScope && viewScope !== 'all') {
+      const scoped = devicesById[viewScope];
+      if (scoped && scoped.status === 'connected' && !scoped.reconnecting) {
+        if (internalTargetNodeId !== scoped.deviceId) {
+          setInternalTargetNodeId(scoped.deviceId);
+        }
+        return;
+      }
+    }
+    const currentDevice = internalTargetNodeId ? devicesById[internalTargetNodeId] : undefined;
+    const currentStillConnected = Boolean(
+      currentDevice && currentDevice.status === 'connected' && !currentDevice.reconnecting,
+    );
+    if (
+      (!internalTargetNodeId || (devices.length > 0 && !currentStillConnected)) &&
+      defaultWelcomeTargetNodeId &&
+      internalTargetNodeId !== defaultWelcomeTargetNodeId
+    ) {
+      setInternalTargetNodeId(defaultWelcomeTargetNodeId);
+    }
+  }, [
+    defaultWelcomeTargetNodeId,
+    devices.length,
+    devicesById,
+    internalTargetNodeId,
+    propTargetNodeId,
+    resolvedMode,
+    viewScope,
+  ]);
+
+  const effectiveTargetNodeId =
+    resolvedMode === 'chat'
+      ? (propTargetNodeId ?? '').trim() || sessionNodeIdFromStore || activeNodeId || ''
+      : (propTargetNodeId ?? '').trim() ||
+        internalTargetNodeId ||
+        defaultWelcomeTargetNodeId ||
+        activeNodeId ||
+        '';
+
+  const targetDevice = effectiveTargetNodeId ? (devicesById[effectiveTargetNodeId] ?? null) : null;
+  const harnesses = targetDevice ? targetDevice.harnesses : storeHarnesses;
+  const connectionStatus = targetDevice ? targetDevice.status : storeConnectionStatus;
+  const connectionMode = targetDevice ? targetDevice.mode : storeConnectionMode;
+  const isLocalTransport = targetDevice
+    ? targetDevice.isLocalTransport === true
+    : storeIsLocalTransport;
+  const connectionEndpointAddress = targetDevice
+    ? targetDevice.endpointAddress
+    : storeConnectionEndpointAddress;
+  const isLocalDaemon = targetDevice
+    ? targetDevice.isLocal || targetDevice.mode !== 'remote'
+    : connectionMode !== 'remote';
+
+  const handleSelectTargetDevice = React.useCallback(
+    (nextDeviceId: string) => {
+      const clean = nextDeviceId.trim();
+      if (!clean) return;
+      setLastNewSessionDeviceId(clean);
+      if (propTargetNodeId === undefined) {
+        setInternalTargetNodeId(clean);
+      }
+      const projectStore = useProjectStore.getState();
+      if (typeof projectStore.projectNode === 'function') {
+        projectStore.projectNode(clean);
+      }
+      if (!projectStore.byNode?.[clean]?.loaded && typeof projectStore.loadForNode === 'function') {
+        void projectStore.loadForNode(clean).catch(() => {});
+      }
+      if (!useConnectionStore.getState().configSummaryByNode?.[clean]) {
+        void refreshConfigSummary(clean).catch(() => {});
+      }
+      onTargetNodeChange?.(clean);
+    },
+    [onTargetNodeChange, propTargetNodeId, refreshConfigSummary, setLastNewSessionDeviceId],
+  );
 
   const canUseComputerControl = getPlatformCapabilities().canUseComputerControl;
   const computerGateEligible =
@@ -452,18 +653,27 @@ const DraftComposer = React.memo(function DraftComposer({
   const openRightSideForFile = useWorkspaceStore((s) => s.openRightSideForFile);
   const openRightSideForFolder = useWorkspaceStore((s) => s.openRightSideForFolder);
 
-  const registeredRepos = useProjectStore((s) => s.registeredRepos);
-  const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
-  const projectsById = useProjectStore((s) => s.projectsById);
-  const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
+  const projectActiveNodeId = useProjectStore((s) => s.activeNodeId);
+  const projectByNode = useProjectStore((s) => s.byNode);
+  const storeRegisteredRepos = useProjectStore((s) => s.registeredRepos);
+  const storeDraftRepoIds = useProjectStore((s) => s.draftRepoIds);
+  const storeProjectsById = useProjectStore((s) => s.projectsById);
+  const storeActiveMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
+  const targetProjectBucket =
+    effectiveTargetNodeId &&
+    effectiveTargetNodeId !== projectActiveNodeId &&
+    projectByNode?.[effectiveTargetNodeId]
+      ? projectByNode[effectiveTargetNodeId]
+      : null;
+  const registeredRepos = targetProjectBucket?.registeredRepos ?? storeRegisteredRepos;
+  const draftRepoIds = targetProjectBucket?.draftRepoIds ?? storeDraftRepoIds;
+  const projectsById = targetProjectBucket?.projectsById ?? storeProjectsById;
+  const activeMountIdBySession =
+    targetProjectBucket?.activeMountIdBySession ?? storeActiveMountIdBySession;
   const pushToast = useUiStore((s) => s.pushToast);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const ambientBackgroundMode = useUiStore((s) => s.ambientBackgroundMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
-
-  const effectiveSessionId = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
-  const resolvedMode: 'welcome' | 'chat' =
-    propMode ?? (effectiveSessionId ? 'chat' : 'welcome');
 
   const browserSessionKey = effectiveSessionId ?? DEFAULT_BROWSER_SESSION_ID;
   const sessionBrowserByPane = useBrowserStore(
@@ -596,12 +806,16 @@ const DraftComposer = React.memo(function DraftComposer({
   const draftSkillNames = useSessionStore((s) => s.draftSkillNames);
   const setDraftSkillNames = useSessionStore((s) => s.setDraftSkillNames);
   const toggleDraftSkill = useSessionStore((s) => s.toggleDraftSkill);
-  const currentConfigNodeKey = activeNodeId || connectionEndpointAddress || 'default';
+  const currentConfigNodeKey = effectiveTargetNodeId || connectionEndpointAddress || 'default';
+  const targetNodeConfigSummary = effectiveTargetNodeId
+    ? (configSummaryByNode?.[effectiveTargetNodeId] ?? null)
+    : null;
   const configSummary =
-    storeConfigSummary &&
+    targetNodeConfigSummary ??
+    (storeConfigSummary &&
     (!storeConfigSummaryNodeId || storeConfigSummaryNodeId === currentConfigNodeKey)
       ? storeConfigSummary
-      : null;
+      : null);
   const [configOverridesByProvider, setConfigOverridesByProvider] = React.useState<
     Record<string, readonly SessionConfigOption[]>
   >(() => loadCachedProviderConfigOptions());
@@ -734,10 +948,10 @@ const DraftComposer = React.memo(function DraftComposer({
   // 拉取脱敏模型目录摘要到全局响应式 Store，驱动 Bamboo 三段式模型选择面板（设置修改时由全局 Store 即时同步）。
   React.useEffect(() => {
     if (connectionStatus !== 'connected') return;
-    void refreshConfigSummary().catch(() => {
+    void refreshConfigSummary(effectiveTargetNodeId || undefined).catch(() => {
       // 旧版或离线测试环境下静默回退，绝不阻塞输入。
     });
-  }, [activeNodeId, connectionEndpointAddress, connectionStatus, refreshConfigSummary]);
+  }, [connectionEndpointAddress, connectionStatus, effectiveTargetNodeId, refreshConfigSummary]);
 
   // 活跃会话或欢迎态预选项目变化时同步拉取斜杠命令与可用技能，确保底座技能按钮与 / 补全均非空。
   const draftSkillRoots = React.useMemo(() => {
@@ -915,7 +1129,7 @@ const DraftComposer = React.memo(function DraftComposer({
     sessionSummary?.accountId,
   ]);
 
-  const warmupNodeKey = activeNodeId || connectionEndpointAddress || 'default';
+  const warmupNodeKey = effectiveTargetNodeId || connectionEndpointAddress || 'default';
 
   const triggerProviderWarmup = React.useCallback(
     (target: NamedProviderEntry, forceRefresh = false, overrideAccountId?: string) => {
@@ -939,7 +1153,7 @@ const DraftComposer = React.memo(function DraftComposer({
           (opt) => opt.category === 'model' && (opt.choices?.length ?? 0) > 0,
         );
         if (forceRefresh) {
-          void refreshConfigSummary().catch(() => {});
+          void refreshConfigSummary(effectiveTargetNodeId || undefined).catch(() => {});
         }
         if (hasLiveModelChoices && !forceRefresh) {
           warmupGenRef.current += 1;
@@ -948,7 +1162,11 @@ const DraftComposer = React.memo(function DraftComposer({
         }
       }
 
-      const client = getVerdorClient();
+      const baseClient = getVerdorClient();
+      const client =
+        effectiveTargetNodeId && typeof baseClient.forNode === 'function'
+          ? baseClient.forNode(effectiveTargetNodeId)
+          : baseClient;
       if (typeof client.warmupHarness !== 'function') return;
 
       const targetPidLower = target.providerId.trim().toLowerCase();
@@ -1457,6 +1675,7 @@ const DraftComposer = React.memo(function DraftComposer({
   const resolvedModelCatalog = useResolvedModelsMetadata(modelMetadataQueries, {
     enabled: connectionStatus === 'connected',
     nodeKey: warmupNodeKey,
+    targetNodeId: effectiveTargetNodeId || undefined,
   });
   const activeConfigOptions = React.useMemo<readonly SessionConfigOption[]>(
     () =>
@@ -1792,15 +2011,18 @@ const DraftComposer = React.memo(function DraftComposer({
         const currentModelBeforePatch =
           fallbackBase.find((o) => o.category === 'model')?.currentValue ?? '';
         try {
-          const ack = await sendCommand({
-            sessionId: targetSessionId,
-            setConfigOption: {
-              optionId: patch.optionId,
-              isBool: typeof patch.value === 'boolean',
-              value: typeof patch.value === 'string' ? patch.value : '',
-              boolValue: typeof patch.value === 'boolean' ? patch.value : false,
+          const ack = await sendCommand(
+            {
+              sessionId: targetSessionId,
+              setConfigOption: {
+                optionId: patch.optionId,
+                isBool: typeof patch.value === 'boolean',
+                value: typeof patch.value === 'string' ? patch.value : '',
+                boolValue: typeof patch.value === 'boolean' ? patch.value : false,
+              },
             },
-          });
+            effectiveTargetNodeId ? { nodeId: effectiveTargetNodeId } : undefined,
+          );
           if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
             throw new Error(ack.message || t('submit.configSwitchFailed'));
           }
@@ -2154,7 +2376,11 @@ const DraftComposer = React.memo(function DraftComposer({
         typeof activeProvider.harnessKind === 'string' &&
         activeProvider.harnessKind !== 'HARNESS_KIND_UNSPECIFIED'
       ) {
-        const client = getVerdorClient();
+        const baseClient = getVerdorClient();
+        const client =
+          effectiveTargetNodeId && typeof baseClient.forNode === 'function'
+            ? baseClient.forNode(effectiveTargetNodeId)
+            : baseClient;
         if (typeof client.warmupHarness === 'function') {
           const targetProviderId = activeProvider.providerId;
           const targetScope = activeEffortCacheScope;
@@ -2305,6 +2531,19 @@ const DraftComposer = React.memo(function DraftComposer({
     updateDraft(draftKey, { files: readDraft(draftKey).files.filter((item) => item.id !== attachmentId) });
   }, [draftKey]);
 
+  const handleRestoreExternalFile = React.useCallback(
+    (attachment: ExternalAttachmentItem, index: number) => {
+      if (!mountedRef.current) return;
+      const cur = readDraft(draftKey).files;
+      if (cur.some((item) => item.id === attachment.id)) return;
+      const next = [...cur];
+      const clampedIdx = Math.max(0, Math.min(index, next.length));
+      next.splice(clampedIdx, 0, attachment);
+      updateDraft(draftKey, { files: next });
+    },
+    [draftKey],
+  );
+
   const handleClearExternalFiles = React.useCallback(() => {
     updateDraft(draftKey, { files: [] });
   }, [draftKey]);
@@ -2329,6 +2568,7 @@ const DraftComposer = React.memo(function DraftComposer({
     draftMarkup,
     setDraftWithSync,
     effectiveSessionId,
+    targetNodeId: effectiveTargetNodeId || undefined,
     effectiveWorkspaceRoot,
     fallbackWorkspaceRoot: mentionWorkspaceTargets[0]?.root ?? '',
     effectiveHarnessKind,
@@ -2575,17 +2815,20 @@ const DraftComposer = React.memo(function DraftComposer({
 
   const handleCompactContext = React.useCallback(() => {
     if (!effectiveSessionId || sendingCommand) return;
-    void sendCommand({
-      sessionId: effectiveSessionId,
-      slashCommand: {
-        name: 'compact',
-        args: [],
-        rawInput: '/compact',
+    void sendCommand(
+      {
+        sessionId: effectiveSessionId,
+        slashCommand: {
+          name: 'compact',
+          args: [],
+          rawInput: '/compact',
+        },
       },
-    }).catch((err) => {
+      effectiveTargetNodeId ? { nodeId: effectiveTargetNodeId } : undefined,
+    ).catch((err) => {
       pushToast(err instanceof Error ? err.message : t('submit.compactFailed'), 'error');
     });
-  }, [effectiveSessionId, pushToast, sendCommand, sendingCommand, t]);
+  }, [effectiveSessionId, effectiveTargetNodeId, pushToast, sendCommand, sendingCommand, t]);
 
   const handleSelectSlash = React.useCallback(
     (command: SlashCommandEntry) => {
@@ -2649,11 +2892,18 @@ const DraftComposer = React.memo(function DraftComposer({
       onProviderChange?.(nextProvider);
       onHarnessChange?.(nextProvider.harnessKind);
       if (nextProvider.usesCoreModelCatalog && connectionStatus === 'connected') {
-        void refreshConfigSummary().catch(() => {});
+        void refreshConfigSummary(effectiveTargetNodeId || undefined).catch(() => {});
       }
       triggerProviderWarmup(nextProvider, false);
     },
-    [connectionStatus, onHarnessChange, onProviderChange, refreshConfigSummary, triggerProviderWarmup],
+    [
+      connectionStatus,
+      effectiveTargetNodeId,
+      onHarnessChange,
+      onProviderChange,
+      refreshConfigSummary,
+      triggerProviderWarmup,
+    ],
   );
 
   const resolveChipMeta = React.useCallback(
@@ -2686,13 +2936,19 @@ const DraftComposer = React.memo(function DraftComposer({
   );
 
   const isDisconnected = connectionStatus !== 'connected' && !onSubmitDraft;
+  const composerDropZoneId = `composer-drop-zone-${dropZoneId}`;
   const { isDraggingAny: isLabelDragReady, isHovered: isLabelDropHovered } = useLabelDropZone({
-    id: `composer-drop-zone-${dropZoneId}`,
+    id: composerDropZoneId,
     kind: 'composer',
     priority: 0,
     elementRef: floatingCardRef,
     disabled: isDisconnected || isContinuationSending,
-    accepts: (payload) => !payload.browserTab || /^https?:\/\//i.test(payload.targetKey),
+    accepts: (payload, source) => {
+      if (source?.discard?.originContainerId === composerDropZoneId) {
+        return false;
+      }
+      return !payload.browserTab || /^https?:\/\//i.test(payload.targetKey);
+    },
     onDrop: (payload, point) => {
       if (!editorRef.current) return false;
       if (payload.pluginMeta) {
@@ -3352,7 +3608,7 @@ const DraftComposer = React.memo(function DraftComposer({
               <div
                 aria-hidden="true"
                 data-slot="composer-label-drop-hint"
-                className="pointer-events-none absolute -top-2.5 right-4 z-[6] inline-flex items-center rounded-md border border-primary/40 bg-card px-2 py-0.5 text-[11px] font-medium text-primary shadow-sm"
+                className="pointer-events-none absolute -top-2.5 right-4 z-[6] inline-flex items-center rounded-md border border-emphasis/40 bg-card px-2 py-0.5 text-[11px] font-medium text-emphasis shadow-sm"
               >
                 {t('input.dropHint')}
               </div>
@@ -3420,6 +3676,9 @@ const DraftComposer = React.memo(function DraftComposer({
                   quotes={visibleComposerQuotes}
                   onUpdateQuote={isStartupLocked ? undefined : updateComposerQuote}
                   onRemoveQuote={isStartupLocked ? undefined : removeComposerQuote}
+                  originContainerId={composerDropZoneId}
+                  disabled={isEditorDisabled}
+                  onRestoreQuote={isStartupLocked ? undefined : enqueueComposerQuote}
                 />
               </div>
             ) : null}
@@ -3484,12 +3743,17 @@ const DraftComposer = React.memo(function DraftComposer({
                   onChipClick={handleChipClick}
                   onExternalFiles={handleAddExternalFiles}
                   resolveChipMeta={resolveChipMeta}
+                  dropZoneId={composerDropZoneId}
+                  onRestoreMarkupFromUndo={(prevMarkup) => setDraftWithSync(prevMarkup)}
                 />
               </div>
               <ComposerAttachments
                 externalFiles={externalFiles}
                 onRemoveExternalFile={isStartupLocked ? undefined : handleRemoveExternalFile}
                 supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
+                originContainerId={composerDropZoneId}
+                disabled={isEditorDisabled}
+                onRestoreExternalFile={isStartupLocked ? undefined : handleRestoreExternalFile}
               />
             </div>
 
@@ -3497,6 +3761,9 @@ const DraftComposer = React.memo(function DraftComposer({
             <ComposerToolbar
               mode={resolvedMode}
               sessionId={effectiveSessionId}
+              targetNodeId={effectiveTargetNodeId || undefined}
+              targetDevices={devices}
+              onSelectTargetDevice={handleSelectTargetDevice}
               isDisconnected={isDisconnected}
               isSubmitting={isBusySubmitting}
               isTurnRunning={isTurnRunning}
@@ -3585,6 +3852,7 @@ const DraftComposer = React.memo(function DraftComposer({
           <SessionContextStrip
             mode={resolvedMode}
             sessionId={effectiveSessionId}
+            targetNodeId={effectiveTargetNodeId || undefined}
             providerId={activeProvider.providerId}
             accountId={activeAccountId}
             accountLabel={sessionSummary?.accountLabel || null}

@@ -22,8 +22,14 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatRelativeTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
-import { useArtifactStore } from '@/stores/artifact.store';
+import { type ArtifactWithNodeDto, useArtifactStore } from '@/stores/artifact.store';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
+import {
+  ArtifactDeviceBadge,
+  listArtifactCapableConnectedDevices,
+  resolveArtifactTargetNodeId,
+} from './artifactDeviceHelpers';
 
 // ==============================
 // 导出组件 Props 接口
@@ -37,6 +43,10 @@ export interface ArtifactTrashDrawerProps {
   readonly items?: readonly ArtifactSummaryDto[];
   /** 当前已注册产物类型目录（用于展示类型自然中文名）。 */
   readonly typesCatalog?: readonly ArtifactTypeDescriptorDto[];
+  /** 可选回收站查询范围（`'all'` 聚合多台已连接设备，或具体 `nodeId` 单机路由）。 */
+  readonly scopeNodeId?: string | null;
+  /** 可选多设备「全部设备」混排模式：展示轻量设备微标。 */
+  readonly showDeviceBadges?: boolean;
   /** 还原产物成功后的回调。 */
   readonly onRestored?: (artifactId: string) => void;
   /** 彻底删除产物成功后的回调。 */
@@ -57,68 +67,121 @@ export interface ArtifactTrashDrawerProps {
 export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
   items: externalItems,
   typesCatalog = [],
+  scopeNodeId,
+  showDeviceBadges = false,
   onRestored,
   onErased,
   onClose,
   className,
 }) => {
   const { t } = useAppTranslation('rightSide');
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
   const artifactsById = useArtifactStore((s) => s.artifactsById);
+  const nodeIdByArtifactId = useArtifactStore((s) => s.nodeIdByArtifactId);
   const restoreDeletedArtifact = useArtifactStore((s) => s.restoreDeletedArtifact);
   const eraseArtifact = useArtifactStore((s) => s.eraseArtifact);
   const purgeExpiredArtifacts = useArtifactStore((s) => s.purgeExpiredArtifacts);
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const [fetchedItems, setFetchedItems] = React.useState<ArtifactSummaryDto[]>([]);
+  const [fetchedItems, setFetchedItems] = React.useState<ArtifactWithNodeDto[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [busyId, setBusyId] = React.useState<string | null>(null);
-  const [confirmEraseItem, setConfirmEraseItem] = React.useState<ArtifactSummaryDto | null>(null);
+  const [confirmEraseItem, setConfirmEraseItem] = React.useState<ArtifactWithNodeDto | null>(null);
   const [confirmPurgeOpen, setConfirmPurgeOpen] = React.useState(false);
   const [purging, setPurging] = React.useState(false);
 
+  const capableConnectedDevices = React.useMemo(
+    () => listArtifactCapableConnectedDevices(devices),
+    [devices],
+  );
+  const isAllMultiDevice = scopeNodeId === 'all' && capableConnectedDevices.length > 0;
+
   const loadDeleted = React.useCallback(async () => {
-    const api = getVerdorClient().artifact;
-    if (!api) return;
+    const baseClient = getVerdorClient();
     setLoading(true);
     try {
-      const res = await api.listArtifacts({
+      if (isAllMultiDevice) {
+        const batches = await Promise.all(
+          capableConnectedDevices.map(async (dev) => {
+            const scopedApi =
+              typeof baseClient.forNode === 'function'
+                ? baseClient.forNode(dev.deviceId).artifact
+                : baseClient.artifact;
+            if (!scopedApi) return [] as ArtifactWithNodeDto[];
+            try {
+              const res = await scopedApi.listArtifacts({
+                onlyDeleted: true,
+                includeDeleted: true,
+              });
+              return res.artifacts.map((item) => ({ ...item, nodeId: dev.deviceId }));
+            } catch {
+              return [] as ArtifactWithNodeDto[];
+            }
+          }),
+        );
+        setFetchedItems(batches.flat());
+        return;
+      }
+
+      const targetNode =
+        scopeNodeId && scopeNodeId !== 'all' ? scopeNodeId : resolveArtifactTargetNodeId({});
+      const scopedApi =
+        targetNode && targetNode !== 'default' && typeof baseClient.forNode === 'function'
+          ? baseClient.forNode(targetNode).artifact
+          : baseClient.artifact;
+      if (!scopedApi) return;
+      const res = await scopedApi.listArtifacts({
         onlyDeleted: true,
         includeDeleted: true,
       });
-      setFetchedItems([...res.artifacts]);
+      setFetchedItems(res.artifacts.map((item) => ({ ...item, nodeId: targetNode })));
     } catch {
       // 保留本地已有删除条目快照
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [capableConnectedDevices, isAllMultiDevice, scopeNodeId]);
 
   React.useEffect(() => {
     if (externalItems !== undefined) return;
     void loadDeleted();
   }, [externalItems, loadDeleted]);
 
-  const deletedItems = React.useMemo(() => {
-    const map = new Map<string, ArtifactSummaryDto>();
+  const deletedItems = React.useMemo<ArtifactWithNodeDto[]>(() => {
+    const map = new Map<string, ArtifactWithNodeDto>();
+    const defaultNode =
+      scopeNodeId && scopeNodeId !== 'all' ? scopeNodeId : resolveArtifactTargetNodeId({});
     if (externalItems) {
       for (const item of externalItems) {
-        if (item.deletedUnixMs > 0) map.set(item.artifactId, item);
+        if (item.deletedUnixMs > 0) {
+          const nid =
+            (item as ArtifactWithNodeDto).nodeId ||
+            nodeIdByArtifactId[item.artifactId] ||
+            defaultNode;
+          map.set(`${nid}::${item.artifactId}`, { ...item, nodeId: nid });
+        }
       }
     } else {
       for (const item of fetchedItems) {
-        if (item.deletedUnixMs > 0) map.set(item.artifactId, item);
+        if (item.deletedUnixMs > 0) {
+          map.set(`${item.nodeId}::${item.artifactId}`, item);
+        }
       }
       for (const item of Object.values(artifactsById)) {
+        const nid = nodeIdByArtifactId[item.artifactId] || defaultNode;
+        if (scopeNodeId && scopeNodeId !== 'all' && nid !== scopeNodeId) continue;
+        const key = `${nid}::${item.artifactId}`;
         if (item.deletedUnixMs > 0) {
-          map.set(item.artifactId, item);
+          map.set(key, { ...item, nodeId: nid });
         } else {
           // 已在 Store 中还原的条目即时移出回收站列表
-          map.delete(item.artifactId);
+          map.delete(key);
         }
       }
     }
     return [...map.values()].sort((a, b) => b.deletedUnixMs - a.deletedUnixMs);
-  }, [artifactsById, externalItems, fetchedItems]);
+  }, [artifactsById, externalItems, fetchedItems, nodeIdByArtifactId, scopeNodeId]);
 
   const typeLabelMap = React.useMemo(() => {
     const map = new Map<string, string>();
@@ -140,11 +203,18 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
   );
 
   const handleRestore = React.useCallback(
-    async (item: ArtifactSummaryDto) => {
+    async (item: ArtifactWithNodeDto) => {
       if (busyId) return;
       setBusyId(item.artifactId);
+      const targetNode = resolveArtifactTargetNodeId({
+        explicitNodeId: item.nodeId,
+        artifact: item,
+      });
       try {
-        const restored = await restoreDeletedArtifact({ artifactId: item.artifactId });
+        const restored = await restoreDeletedArtifact(
+          { artifactId: item.artifactId },
+          targetNode,
+        );
         if (restored) {
           setFetchedItems((prev) => prev.filter((entry) => entry.artifactId !== item.artifactId));
           pushToast(t('artifacts.toasts.restored'));
@@ -168,8 +238,12 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
     if (!confirmEraseItem || busyId) return;
     const target = confirmEraseItem;
     setBusyId(target.artifactId);
+    const targetNode = resolveArtifactTargetNodeId({
+      explicitNodeId: target.nodeId,
+      artifact: target,
+    });
     try {
-      const res = await eraseArtifact({ artifactId: target.artifactId });
+      const res = await eraseArtifact({ artifactId: target.artifactId }, targetNode);
       if (res?.erased) {
         setFetchedItems((prev) => prev.filter((entry) => entry.artifactId !== target.artifactId));
         setConfirmEraseItem(null);
@@ -192,12 +266,25 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
     if (purging) return;
     setPurging(true);
     try {
-      const res = await purgeExpiredArtifacts();
-      setConfirmPurgeOpen(false);
-      if (res) {
-        pushToast(t('artifacts.toasts.purgedExpired', { count: res.purgedArtifacts }));
-        void loadDeleted();
+      let totalPurged = 0;
+      if (isAllMultiDevice) {
+        const results = await Promise.all(
+          capableConnectedDevices.map((dev) =>
+            purgeExpiredArtifacts(undefined, dev.deviceId).catch(() => null),
+          ),
+        );
+        for (const res of results) {
+          if (res) totalPurged += res.purgedArtifacts;
+        }
+      } else {
+        const targetNode =
+          scopeNodeId && scopeNodeId !== 'all' ? scopeNodeId : undefined;
+        const res = await purgeExpiredArtifacts(undefined, targetNode);
+        if (res) totalPurged += res.purgedArtifacts;
       }
+      setConfirmPurgeOpen(false);
+      pushToast(t('artifacts.toasts.purgedExpired', { count: totalPurged }));
+      void loadDeleted();
     } catch (err) {
       pushToast(
         t('artifacts.toasts.actionFailed', {
@@ -208,7 +295,16 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
     } finally {
       setPurging(false);
     }
-  }, [loadDeleted, purgeExpiredArtifacts, purging, pushToast, t]);
+  }, [
+    capableConnectedDevices,
+    isAllMultiDevice,
+    loadDeleted,
+    purgeExpiredArtifacts,
+    purging,
+    pushToast,
+    scopeNodeId,
+    t,
+  ]);
 
   return (
     <div
@@ -289,17 +385,28 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
           <ul className="space-y-2">
             {deletedItems.map((item) => {
               const isBusy = busyId === item.artifactId;
+              const itemDevice = item.nodeId ? devicesById[item.nodeId] : undefined;
               return (
                 <li
-                  key={item.artifactId}
+                  key={`${item.nodeId}::${item.artifactId}`}
                   data-slot="artifact-trash-item"
                   data-artifact-id={item.artifactId}
+                  data-node-id={item.nodeId || undefined}
                   className="rounded-lg border border-border/75 bg-card p-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[12.5px] font-medium text-foreground">
-                        {item.title}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-[12.5px] font-medium text-foreground">
+                          {item.title}
+                        </span>
+                        {showDeviceBadges && itemDevice ? (
+                          <ArtifactDeviceBadge
+                            device={itemDevice}
+                            compact
+                            dataSlot="artifact-trash-device-badge"
+                          />
+                        ) : null}
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                         <span>{resolveTypeLabel(item.typeName)}</span>

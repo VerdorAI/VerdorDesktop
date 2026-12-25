@@ -85,12 +85,26 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
   const { t } = useAppTranslation('market');
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const plugins = usePluginStore((s) => s.plugins);
-  const pluginsEnabled = usePluginStore((s) => s.pluginsEnabled);
-  const pluginsLoading = usePluginStore((s) => s.loading);
-  const pluginsUnimplemented = usePluginStore((s) => s.unimplemented);
+  const targetNodeId = useMarketStore((s) => s.targetNodeId);
+  const setTargetPluginTrust = useMarketStore((s) => s.setTargetPluginTrust);
+
+  const plugins = usePluginStore((s) =>
+    targetNodeId && s.byNode[targetNodeId] ? s.byNode[targetNodeId].plugins : s.plugins,
+  );
+  const pluginsEnabled = usePluginStore((s) =>
+    targetNodeId && s.byNode[targetNodeId]
+      ? s.byNode[targetNodeId].pluginsEnabled
+      : s.pluginsEnabled,
+  );
+  const pluginsLoading = usePluginStore((s) =>
+    targetNodeId && s.byNode[targetNodeId] ? s.byNode[targetNodeId].loading : s.loading,
+  );
+  const pluginsUnimplemented = usePluginStore((s) =>
+    targetNodeId && s.byNode[targetNodeId]
+      ? s.byNode[targetNodeId].unimplemented
+      : s.unimplemented,
+  );
   const refreshPlugins = usePluginStore((s) => s.refreshPlugins);
-  const setPluginTrust = usePluginStore((s) => s.setPluginTrust);
 
   const updates = useMarketStore((s) => s.updates);
   const updatesChecking = useMarketStore((s) => s.updatesChecking);
@@ -223,7 +237,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
       if (togglingPluginId) return;
       setTogglingPluginId(plugin.pluginId);
       try {
-        await setPluginTrust({
+        await setTargetPluginTrust({
           pluginId: plugin.pluginId,
           workspaceRoot: plugin.workspaceRoot,
           manifestHash: plugin.manifestHash,
@@ -244,7 +258,15 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
         setTogglingPluginId(null);
       }
     },
-    [loadMcpServers, loadSkills, pushToast, setPluginTrust, t, togglingPluginId, workspaceRoot],
+    [
+      loadMcpServers,
+      loadSkills,
+      pushToast,
+      setTargetPluginTrust,
+      t,
+      togglingPluginId,
+      workspaceRoot,
+    ],
   );
 
   const handleToggleMcp = React.useCallback(
@@ -293,11 +315,11 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
 
   const handleRefreshAll = React.useCallback(async () => {
     await Promise.allSettled([
-      refreshPlugins(workspaceRoot),
+      refreshPlugins(workspaceRoot, targetNodeId ?? undefined),
       loadMcpServers(),
       loadSkills(workspaceRoot),
     ]);
-  }, [loadMcpServers, loadSkills, refreshPlugins, workspaceRoot]);
+  }, [loadMcpServers, loadSkills, refreshPlugins, targetNodeId, workspaceRoot]);
 
   const subTabs: ReadonlyArray<{
     readonly id: MarketInstalledTab;
@@ -353,7 +375,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
         onClick={() => onSelect({ kind: 'plugin', pluginId: plugin.pluginId })}
         className={cn(
           'flex items-center justify-between gap-3 px-4 py-3 tx-fast cursor-pointer',
-          isSelected ? 'bg-primary/8' : 'hover:bg-accent/45',
+          isSelected ? 'bg-emphasis/8' : 'hover:bg-accent/45',
         )}
       >
         <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -361,7 +383,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             aria-hidden="true"
             className={cn(
               'mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/75 bg-secondary/65',
-              isAgent ? 'text-[var(--verdor-lapis)]' : 'text-primary',
+              isAgent ? 'text-[var(--verdor-lapis)]' : 'text-emphasis',
             )}
           >
             {isAgent ? (
@@ -393,7 +415,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                   {t('market.installed.securityYanked')}
                 </span>
               ) : updateInfo?.updateAvailable ? (
-                <span className="inline-flex items-center gap-1 rounded-sm border border-primary/35 bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+                <span className="inline-flex items-center gap-1 rounded-sm border border-emphasis/35 bg-emphasis/10 px-1.5 py-0.5 text-[10.5px] font-medium text-emphasis">
                   <ArrowUpCircle className="size-3" strokeWidth={1.75} />
                   <span>{t('market.installed.newVersion', { version: updateInfo.latestVersion })}</span>
                 </span>
@@ -640,7 +662,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
           {activeTab === 'all' && verdorPlugins.length > 0 ? (
             <div className="flex items-center justify-between px-0.5">
               <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
-                <Puzzle className="size-3.5 text-primary" strokeWidth={1.75} />
+                <Puzzle className="size-3.5 text-emphasis" strokeWidth={1.75} />
                 <span>{t('market.installed.tabs.plugins')}</span>
                 <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
                   {verdorPlugins.length}
@@ -649,7 +671,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenAddWizard({ track: 'verdor_plugin', pluginSubTab: 'git' })}
-                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:underline"
+                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-emphasis tx-fast cursor-pointer hover:underline"
               >
                 <Plus className="size-3" strokeWidth={1.75} />
                 <span>{t('market.installed.importPlugin')}</span>
@@ -679,7 +701,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             activeTab === 'plugins' ? (
               <EmptyState
                 bordered
-                icon={<Puzzle className="size-5 text-primary" strokeWidth={1.75} />}
+                icon={<Puzzle className="size-5 text-emphasis" strokeWidth={1.75} />}
                 title={
                   normalizedQuery
                     ? t('market.installed.emptyVerdorFiltered')
@@ -742,7 +764,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             </div>
           ) : mcpLoading && mcpServers.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-10 text-[13px] text-muted-foreground">
-              <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
+              <Loader2 className="size-4 animate-spin text-emphasis" strokeWidth={1.75} />
               <span>{t('market.installed.mcpLoading')}</span>
             </div>
           ) : filteredMcpServers.length === 0 ? (
@@ -787,7 +809,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                     onClick={() => onSelect({ kind: 'mcp', name: server.name })}
                     className={cn(
                       'flex items-center justify-between gap-3 px-4 py-3 tx-fast cursor-pointer',
-                      isSelected ? 'bg-primary/8' : 'hover:bg-accent/45',
+                      isSelected ? 'bg-emphasis/8' : 'hover:bg-accent/45',
                     )}
                   >
                     <div className="min-w-0 flex-1 space-y-1">
@@ -806,7 +828,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                           {formatMcpTransportLabel(server.transport)}
                         </span>
                         {isPluginManaged ? (
-                          <span className="text-[11px] text-primary">
+                          <span className="text-[11px] text-emphasis">
                             {t('market.installed.managedByPlugin', {
                               name: server.sourcePluginId || t('market.installed.extensionFallback'),
                             })}
@@ -909,7 +931,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             </div>
           ) : skillsLoading && skills.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-10 text-[13px] text-muted-foreground">
-              <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
+              <Loader2 className="size-4 animate-spin text-emphasis" strokeWidth={1.75} />
               <span>{t('market.installed.skillsLoading')}</span>
             </div>
           ) : standaloneSkills.length === 0 && bundledPluginSkills.length === 0 ? (
@@ -969,7 +991,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                           }
                           className={cn(
                             'flex w-full items-start justify-between gap-3 px-4 py-3 text-left tx-fast cursor-pointer',
-                            isSelected ? 'bg-primary/8' : 'hover:bg-accent/45',
+                            isSelected ? 'bg-emphasis/8' : 'hover:bg-accent/45',
                           )}
                         >
                           <div className="min-w-0 flex-1 space-y-1">
@@ -1014,7 +1036,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                       <strong className="font-semibold text-foreground">{bundledPluginSkills.length}</strong>{' '}
                       {t('market.installed.bundledSkillsTail')}
                     </span>
-                    <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-primary">
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-emphasis">
                       <span>
                         {pluginSkillsExpanded
                           ? t('market.installed.collapse')
@@ -1091,7 +1113,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
       !pluginsUnimplemented ? (
         <EmptyState
           bordered
-          icon={<Puzzle className="size-5 text-primary" strokeWidth={1.75} />}
+          icon={<Puzzle className="size-5 text-emphasis" strokeWidth={1.75} />}
           title={t('market.installed.emptyAllTitle')}
           description={t('market.installed.emptyAllDesc')}
           action={

@@ -41,9 +41,11 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatRelativeTime } from '@/lib/format';
 import { resolveEffectiveMotionMode, TRANSITION_INSTANT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
-import type { ArtifactListScope } from '@/stores/artifact.store';
+import type { ArtifactListScope, ArtifactWithNodeDto } from '@/stores/artifact.store';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { SheetContentLoading } from '../SheetContentLoading';
+import { ArtifactDeviceBadge } from './artifactDeviceHelpers';
 
 // ==============================
 // 导出类型与筛选辅助纯函数
@@ -74,6 +76,10 @@ export interface ArtifactListProps {
   readonly activeProjectId?: string | null;
   /** 当前已连接本机守护进程 ID（用于区分跨设备来源产物）。 */
   readonly currentDaemonId?: string | null;
+  /** 可选多设备「全部设备」混排模式：展示轻量设备色点 + 别名微标。 */
+  readonly showDeviceBadges?: boolean;
+  /** 可选按 `artifactId` 映射所属设备节点 ID。 */
+  readonly nodeIdByArtifactId?: Readonly<Record<string, string>>;
   /** 当前选中的产物 ID。 */
   readonly selectedArtifactId: string | null;
   /** 服务端注册的产物类型目录。 */
@@ -200,6 +206,8 @@ export const ArtifactList: React.FC<ArtifactListProps> = ({
   activeSessionId,
   activeProjectId,
   currentDaemonId,
+  showDeviceBadges = false,
+  nodeIdByArtifactId,
   selectedArtifactId,
   typesCatalog,
   writingByArtifactId,
@@ -220,6 +228,7 @@ export const ArtifactList: React.FC<ArtifactListProps> = ({
   className,
 }) => {
   const { t } = useAppTranslation('rightSide');
+  const devicesById = useConnectionStore((s) => s.devicesById);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
@@ -437,7 +446,7 @@ export const ArtifactList: React.FC<ArtifactListProps> = ({
                 className={cn(
                   'inline-flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-[11px] font-medium tx-fast',
                   active
-                    ? 'bg-primary/12 text-primary'
+                    ? 'bg-emphasis/12 text-emphasis'
                     : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
                 )}
               >
@@ -505,18 +514,25 @@ export const ArtifactList: React.FC<ArtifactListProps> = ({
               const isWriting = Boolean(writing?.live);
               const activeHold = holdsByArtifactId[item.artifactId] ?? item.activeHold;
               const isOfflineCached = Boolean(offlineCachedOnlyIds[item.artifactId]);
+              const itemNodeId =
+                (item as ArtifactWithNodeDto).nodeId || nodeIdByArtifactId?.[item.artifactId];
+              const itemDevice = itemNodeId ? devicesById[itemNodeId] : undefined;
               const isRemoteSource = Boolean(
-                item.daemonId && currentDaemonId && item.daemonId !== currentDaemonId,
+                !showDeviceBadges &&
+                  item.daemonId &&
+                  currentDaemonId &&
+                  item.daemonId !== currentDaemonId,
               );
               const typeLabel = resolveArtifactTypeDisplayName(item.typeName, typesCatalog, t);
               const isRenaming = renamingId === item.artifactId;
 
               return (
                 <div
-                  key={item.artifactId}
+                  key={itemNodeId ? `${itemNodeId}::${item.artifactId}` : item.artifactId}
                   role="listitem"
                   data-slot="artifact-list-item"
                   data-artifact-id={item.artifactId}
+                  data-node-id={itemNodeId || undefined}
                   data-selected={isSelected ? 'true' : 'false'}
                   data-unread={hasUnread ? 'true' : 'false'}
                   onMouseEnter={(event) => hoverPlate.moveTo(event.currentTarget)}
@@ -541,7 +557,7 @@ export const ArtifactList: React.FC<ArtifactListProps> = ({
                       <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">
                         {renderArtifactTypeIcon(
                           item.typeName,
-                          cn('size-3.5 shrink-0', isSelected ? 'text-primary' : 'text-muted-foreground'),
+                          cn('size-3.5 shrink-0', isSelected ? 'text-emphasis' : 'text-muted-foreground'),
                         )}
                       </span>
 
@@ -586,7 +602,7 @@ export const ArtifactList: React.FC<ArtifactListProps> = ({
                           )}
                         </div>
 
-                        {/* 第二行：自然类型名、版本、评论与时间 */}
+                        {/* 第二行：自然类型名、设备微标、版本、评论与时间 */}
                         <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted-foreground">
                           <span
                             data-slot="artifact-type-label"
@@ -594,6 +610,13 @@ export const ArtifactList: React.FC<ArtifactListProps> = ({
                           >
                             {typeLabel}
                           </span>
+                          {showDeviceBadges && itemDevice ? (
+                            <ArtifactDeviceBadge
+                              device={itemDevice}
+                              compact
+                              dataSlot="artifact-device-badge"
+                            />
+                          ) : null}
                           <span className="font-mono text-[10.5px] tabular">
                             {t('artifacts.badges.versionTag', { version: item.headVersion })}
                           </span>
@@ -603,7 +626,7 @@ export const ArtifactList: React.FC<ArtifactListProps> = ({
                               title={t('artifacts.badges.commentCount', {
                                 count: item.openCommentCount,
                               })}
-                              className="inline-flex items-center gap-0.5 text-[10.5px] text-primary tabular"
+                              className="inline-flex items-center gap-0.5 text-[10.5px] text-emphasis tabular"
                             >
                               <MessageSquare className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
                               <span>{item.openCommentCount}</span>

@@ -402,7 +402,11 @@ export class LinkPreviewCache {
     const invoke: PreviewLinkFetcher =
       params.fetcher ??
       ((req) => {
-        const client = getVerdorClient();
+        const base = getVerdorClient();
+        const client =
+          normalizedHost && normalizedHost !== 'default' && typeof base.forNode === 'function'
+            ? base.forNode(normalizedHost)
+            : base;
         if (typeof client.previewLink !== 'function') {
           return Promise.resolve(createUnimplementedResult());
         }

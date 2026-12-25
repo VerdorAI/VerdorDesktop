@@ -7,8 +7,13 @@ import { FolderGit2, MessageSquare } from 'lucide-react';
 import type { ModelUsageRowDto, ProjectUsageRowDto } from '@shared/types/index';
 import { AiBrandIcon } from '@/components/icons';
 import { getVerdorChartColor } from '@/components/ui/chart';
+import {
+  DEFAULT_LOCAL_DEVICE_COLOR,
+  resolveDeviceColorTone,
+} from '@/components/ui/device-color-registry';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import type { AggregatedProjectUsageRow } from '@/stores/usage.store';
 import {
   buildTokenComposition,
   formatUsageTokens,
@@ -22,8 +27,9 @@ import {
 
 export interface UsageRankingsProps {
   readonly topModels: readonly ModelUsageRowDto[];
-  readonly topProjects: readonly ProjectUsageRowDto[];
+  readonly topProjects: readonly (ProjectUsageRowDto | AggregatedProjectUsageRow)[];
   readonly selectedProviderId: string | null;
+  readonly showDeviceBadges?: boolean;
   readonly onSelectProvider: (providerId: string) => void;
 }
 
@@ -38,6 +44,7 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
   topModels,
   topProjects,
   selectedProviderId,
+  showDeviceBadges = false,
   onSelectProvider,
 }) => {
   const { t } = useAppTranslation('market');
@@ -217,6 +224,7 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
 
             <div className="space-y-0.5">
               {visibleProjects.map((row, idx) => {
+                const aggRow = row as Partial<AggregatedProjectUsageRow>;
                 const isFreeChat = !row.projectId.trim();
                 const displayName =
                   row.displayName.trim() ||
@@ -229,10 +237,15 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
                 const sharePct = totalProjectTokens > 0 ? (tokens / totalProjectTokens) * 100 : 0;
                 const costText = formatUsageUsd(row.usage.costUsd);
                 const projectColor = getVerdorChartColor(idx);
+                const deviceAlias = showDeviceBadges ? aggRow.deviceAlias : undefined;
+                const deviceDotColor = deviceAlias
+                  ? resolveDeviceColorTone(aggRow.deviceColorToken || DEFAULT_LOCAL_DEVICE_COLOR)
+                      .dotColor
+                  : null;
 
                 return (
                   <div
-                    key={row.projectId || '__free_chat__'}
+                    key={`${aggRow.nodeId ?? ''}::${row.projectId || '__free_chat__'}:${idx}`}
                     data-slot="usage-ranking-project-row"
                     className="-mx-2.5 flex flex-col gap-1.5 rounded-lg px-2.5 py-2 transition-colors duration-150 ease-out hover:bg-accent/45"
                   >
@@ -250,8 +263,23 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
                           )}
                         </span>
                         <div className="min-w-0">
-                          <div className="truncate text-[12.5px] font-medium text-foreground">
-                            {displayName}
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-[12.5px] font-medium text-foreground">
+                              {displayName}
+                            </span>
+                            {deviceAlias && deviceDotColor ? (
+                              <span
+                                data-slot="usage-ranking-project-device-badge"
+                                className="inline-flex max-w-[92px] shrink-0 items-center gap-1 rounded-sm bg-secondary px-1.5 py-px text-[10px] text-muted-foreground"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="size-[5px] shrink-0 rounded-full"
+                                  style={{ backgroundColor: deviceDotColor }}
+                                />
+                                <span className="truncate">{deviceAlias}</span>
+                              </span>
+                            ) : null}
                           </div>
                           <div className="truncate text-[11px] text-muted-foreground tabular">
                             {t('usage.rankings.projectSessionsTurns', {

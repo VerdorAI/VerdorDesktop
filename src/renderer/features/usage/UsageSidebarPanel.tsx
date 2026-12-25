@@ -30,6 +30,10 @@ import {
   type UsageTimeRangeKey,
 } from '@shared/types/index';
 import { AiBrandIcon } from '@/components/icons';
+import {
+  DEFAULT_LOCAL_DEVICE_COLOR,
+  resolveDeviceColorTone,
+} from '@/components/ui/device-color-registry';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { StatusSpine, type StatusSpineTone } from '@/components/ui/status-badge';
@@ -49,6 +53,7 @@ import {
 import {
   readCachedUsageOverview,
   useUsageStore,
+  type AggregatedProviderQuotaSnapshot,
 } from '@/stores/usage.store';
 import {
   computeRemainingPercent,
@@ -147,16 +152,21 @@ export const UsageSidebarPanel: React.FC<UsageSidebarPanelProps> = ({
   const openSettingsModal = useUiStore((s) => s.openSettingsModal);
   const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
 
+  const devices = useConnectionStore((s) => s.devices);
+  const viewScope = useConnectionStore((s) => s.viewScope);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
 
+  const byNode = useUsageStore((s) => s.byNode);
   const overview = useUsageStore((s) => s.overview);
   const activeRange = useUsageStore((s) => s.activeRange);
   const selectedProviderId = useUsageStore((s) => s.selectedProviderId);
+  const selectedProviderNodeId = useUsageStore((s) => s.selectedProviderNodeId);
   const loading = useUsageStore((s) => s.loading);
   const unsupportedByOldDaemon = useUsageStore((s) => s.unsupportedByOldDaemon);
   const setSelectedProviderId = useUsageStore((s) => s.setSelectedProviderId);
   const loadProviderDetail = useUsageStore((s) => s.loadProviderDetail);
+  const getAggregatedOverviewForScope = useUsageStore((s) => s.getAggregatedOverviewForScope);
 
   const [query, setQuery] = React.useState('');
   const [nodeSwitcherLocked, setNodeSwitcherLocked] = React.useState(false);
@@ -230,15 +240,35 @@ export const UsageSidebarPanel: React.FC<UsageSidebarPanelProps> = ({
     ? search.range
     : activeRange;
   const nodeKey = activeNodeId || endpointAddress || 'default';
+  const connectedDevices = React.useMemo(
+    () => devices.filter((d) => d.status === 'connected'),
+    [devices],
+  );
+  const effectiveScope: 'all' | string =
+    devices.length > 0 ? viewScope || 'all' : nodeKey;
+  const isMultiDeviceAll =
+    devices.length > 0 && effectiveScope === 'all' && connectedDevices.length > 1;
+  const routeNodeParam =
+    devices.length > 0
+      ? effectiveScope === 'all'
+        ? 'all'
+        : effectiveScope
+      : activeNodeId || 'default';
+
+  const aggregatedOverview = React.useMemo(
+    () => (devices.length > 0 ? getAggregatedOverviewForScope(effectiveScope) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [byNode, devices, effectiveScope, getAggregatedOverviewForScope],
+  );
 
   const cachedOverviewFallback = React.useMemo(
     () =>
-      !overview && !unsupportedByOldDaemon
+      !aggregatedOverview && !overview && !unsupportedByOldDaemon
         ? readCachedUsageOverview(nodeKey, effectiveRange)
         : null,
-    [effectiveRange, nodeKey, overview, unsupportedByOldDaemon],
+    [aggregatedOverview, effectiveRange, nodeKey, overview, unsupportedByOldDaemon],
   );
-  const displayOverview = overview ?? cachedOverviewFallback;
+  const displayOverview = aggregatedOverview ?? overview ?? cachedOverviewFallback;
   const providers = displayOverview?.providers ?? [];
 
   const providerAccountCounts = React.useMemo(() => {
@@ -277,19 +307,19 @@ export const UsageSidebarPanel: React.FC<UsageSidebarPanelProps> = ({
   const isOverviewSelected = !selectedScopeLower;
 
   const navigateUsageTarget = React.useCallback(
-    (nextProviderScope: string | null) => {
-      setSelectedProviderId(nextProviderScope);
+    (nextProviderScope: string | null, ownerNodeId?: string) => {
+      setSelectedProviderId(nextProviderScope, ownerNodeId ?? null);
       if (nextProviderScope) {
-        void loadProviderDetail(nextProviderScope, effectiveRange);
+        void loadProviderDetail(nextProviderScope, effectiveRange, undefined, ownerNodeId);
       }
-      if (activeNodeId) {
+      if (routeNodeParam) {
         const nextSearch: Record<string, string | undefined> = {
           range: effectiveRange,
           ...(nextProviderScope ? { provider: nextProviderScope } : {}),
         };
         void navigate({
           to: '/nodes/$nodeId/usage' as never,
-          params: { nodeId: activeNodeId } as never,
+          params: { nodeId: routeNodeParam } as never,
           search: nextSearch as never,
           replace: true,
         });
@@ -297,11 +327,11 @@ export const UsageSidebarPanel: React.FC<UsageSidebarPanelProps> = ({
       onNavigateDone?.();
     },
     [
-      activeNodeId,
       effectiveRange,
       loadProviderDetail,
       navigate,
       onNavigateDone,
+      routeNodeParam,
       setSelectedProviderId,
     ],
   );
@@ -518,11 +548,14 @@ export const UsageSidebarPanel: React.FC<UsageSidebarPanelProps> = ({
                   <span className="font-mono text-[10.5px] opacity-80">{livePlan.length}</span>
                 </div>
 
-                {livePlan.map((snap) => {
+                {livePlan.map((snap, idx) => {
+                  const aggSnap = snap as Partial<AggregatedProviderQuotaSnapshot>;
+                  const ownerNodeId = aggSnap.ownerNodeId;
                   const scopeKey = accountScopeKey(snap.providerId, snap.accountId);
                   const isSelected =
-                    selectedScopeLower === scopeKey ||
-                    selectedScopeLower === snap.providerId.trim().toLowerCase();
+                    (selectedScopeLower === scopeKey ||
+                      selectedScopeLower === snap.providerId.trim().toLowerCase()) &&
+                    (!selectedProviderNodeId || !ownerNodeId || selectedProviderNodeId === ownerNodeId);
                   const showAccountBadge =
                     (providerAccountCounts.get(snap.providerId.trim().toLowerCase()) ?? 0) > 1 ||
                     (Boolean(snap.accountId) && snap.accountId !== 'default');
@@ -544,15 +577,23 @@ export const UsageSidebarPanel: React.FC<UsageSidebarPanelProps> = ({
                     ? formatResetDisplay(primaryWin.resetsAtUnixMs, nowMs)
                     : '';
                   const leftSub = [snap.planLabel, winLabel].filter(Boolean).join(' · ');
+                  const sharedDots =
+                    isMultiDeviceAll && aggSnap.sharedDevices && aggSnap.sharedDevices.length > 1
+                      ? aggSnap.sharedDevices
+                      : null;
+                  const singleOwner =
+                    isMultiDeviceAll && !sharedDots && aggSnap.ownerDevice
+                      ? aggSnap.ownerDevice
+                      : null;
 
                   return (
                     <button
-                      key={scopeKey}
+                      key={`${ownerNodeId ?? ''}:${scopeKey}:${idx}`}
                       type="button"
                       data-slot="usage-sidebar-agent-item"
                       data-provider-scope={scopeKey}
                       aria-current={isSelected ? 'page' : undefined}
-                      onClick={() => navigateUsageTarget(scopeKey)}
+                      onClick={() => navigateUsageTarget(scopeKey, ownerNodeId)}
                       onMouseEnter={(event) => listHoverPlate.moveTo(event.currentTarget)}
                       onFocus={(event) => listHoverPlate.moveTo(event.currentTarget)}
                       className={cn(
@@ -575,6 +616,34 @@ export const UsageSidebarPanel: React.FC<UsageSidebarPanelProps> = ({
                             <span className="truncate text-[12.5px] font-medium text-foreground">
                               {snap.displayName || snap.providerId}
                             </span>
+                            {sharedDots ? (
+                              <span
+                                aria-hidden="true"
+                                className="inline-flex shrink-0 items-center -space-x-1"
+                              >
+                                {sharedDots.slice(0, 3).map((dev) => (
+                                  <span
+                                    key={dev.nodeId}
+                                    className="size-1.5 rounded-full ring-1 ring-sidebar"
+                                    style={{
+                                      backgroundColor: resolveDeviceColorTone(
+                                        dev.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                                      ).dotColor,
+                                    }}
+                                  />
+                                ))}
+                              </span>
+                            ) : singleOwner ? (
+                              <span
+                                aria-hidden="true"
+                                className="size-1.5 shrink-0 rounded-full"
+                                style={{
+                                  backgroundColor: resolveDeviceColorTone(
+                                    singleOwner.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                                  ).dotColor,
+                                }}
+                              />
+                            ) : null}
                             {showAccountBadge && snap.accountLabel ? (
                               <span className="shrink-0 rounded-sm bg-background px-1 py-px text-[10px] text-muted-foreground">
                                 {snap.accountLabel}
@@ -629,11 +698,14 @@ export const UsageSidebarPanel: React.FC<UsageSidebarPanelProps> = ({
                   <span className="font-mono text-[10.5px] opacity-80">{localOrPayg.length}</span>
                 </div>
 
-                {localOrPayg.map((snap) => {
+                {localOrPayg.map((snap, idx) => {
+                  const aggSnap = snap as Partial<AggregatedProviderQuotaSnapshot>;
+                  const ownerNodeId = aggSnap.ownerNodeId;
                   const scopeKey = accountScopeKey(snap.providerId, snap.accountId);
                   const isSelected =
-                    selectedScopeLower === scopeKey ||
-                    selectedScopeLower === snap.providerId.trim().toLowerCase();
+                    (selectedScopeLower === scopeKey ||
+                      selectedScopeLower === snap.providerId.trim().toLowerCase()) &&
+                    (!selectedProviderNodeId || !ownerNodeId || selectedProviderNodeId === ownerNodeId);
                   const showAccountBadge =
                     (providerAccountCounts.get(snap.providerId.trim().toLowerCase()) ?? 0) > 1 ||
                     (Boolean(snap.accountId) && snap.accountId !== 'default');
@@ -643,15 +715,16 @@ export const UsageSidebarPanel: React.FC<UsageSidebarPanelProps> = ({
                     snap.supportKind === 'pay_as_you_go'
                       ? t('usage.card.paygBadge')
                       : t('usage.card.localBadge');
+                  const singleOwner = isMultiDeviceAll ? aggSnap.ownerDevice : undefined;
 
                   return (
                     <button
-                      key={scopeKey}
+                      key={`${ownerNodeId ?? ''}:${scopeKey}:${idx}`}
                       type="button"
                       data-slot="usage-sidebar-agent-item"
                       data-provider-scope={scopeKey}
                       aria-current={isSelected ? 'page' : undefined}
-                      onClick={() => navigateUsageTarget(scopeKey)}
+                      onClick={() => navigateUsageTarget(scopeKey, ownerNodeId)}
                       onMouseEnter={(event) => listHoverPlate.moveTo(event.currentTarget)}
                       onFocus={(event) => listHoverPlate.moveTo(event.currentTarget)}
                       className={cn(
@@ -677,6 +750,17 @@ export const UsageSidebarPanel: React.FC<UsageSidebarPanelProps> = ({
                             <span className="truncate text-[12.5px] font-medium text-foreground">
                               {snap.displayName || snap.providerId}
                             </span>
+                            {singleOwner ? (
+                              <span
+                                aria-hidden="true"
+                                className="size-1.5 shrink-0 rounded-full"
+                                style={{
+                                  backgroundColor: resolveDeviceColorTone(
+                                    singleOwner.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                                  ).dotColor,
+                                }}
+                              />
+                            ) : null}
                             {showAccountBadge && snap.accountLabel ? (
                               <span className="shrink-0 rounded-sm bg-background px-1 py-px text-[10px] text-muted-foreground">
                                 {snap.accountLabel}

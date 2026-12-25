@@ -37,9 +37,9 @@ import { registerKeybindings } from '@/lib/keybindings';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { useArchiveStore } from '@/stores/archive.store';
-import { useConnectionStore } from '@/stores/connection.store';
+import { isDeviceConnected, useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useUiStore } from '@/stores/ui.store';
+import { isSessionPinned, useUiStore } from '@/stores/ui.store';
 import {
   ArchiveConfirmModal,
   type ArchiveConfirmDecision,
@@ -121,6 +121,35 @@ function getTwoModeRecoveryChoices(isExpired: boolean, mainBranch: string): read
   ];
 }
 
+function resolveSessionArchiveNodeId(sessionId: string): string | undefined {
+  const fromSessionStore = useSessionStore.getState().getSessionNodeId(sessionId);
+  if (fromSessionStore) return fromSessionStore;
+  const archiveState = useArchiveStore.getState();
+  for (const [nid, bucket] of Object.entries(archiveState.byNode)) {
+    if (bucket.items.some((item) => item.sessionId === sessionId)) {
+      return nid;
+    }
+  }
+  const conn = useConnectionStore.getState();
+  return conn.focusedNodeId || conn.activeNodeId || undefined;
+}
+
+function isArchiveSupportedOnNode(nodeId?: string): boolean {
+  const state = useArchiveStore.getState();
+  if (nodeId && state.byNode[nodeId]) {
+    return state.byNode[nodeId].supported;
+  }
+  return state.supported;
+}
+
+function isMultiNodeConnected(nodeId?: string): boolean {
+  const conn = useConnectionStore.getState();
+  if (conn.devices.length === 0) return conn.connection.status === 'connected';
+  if (nodeId && conn.devicesById[nodeId]) {
+    return conn.devicesById[nodeId].status === 'connected';
+  }
+  return conn.devices.some((d) => isDeviceConnected(d));
+}
 function resolveRestoreMountLabel(session: Session): string {
   const wtMount = session.mountedRepos.find((m) => m.isWorktree);
   return wtMount?.mountAlias || session.title || tArchive('untitled');
@@ -296,30 +325,52 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
       opts?: { readonly preserveDriftBanner?: boolean },
     ) => {
       const archiveStore = useArchiveStore.getState();
-      if (!archiveStore.previewSupported) {
+      const firstNodeId = targetSessions[0]
+        ? resolveSessionArchiveNodeId(targetSessions[0].sessionId)
+        : undefined;
+      const bucket = firstNodeId ? archiveStore.byNode[firstNodeId] : undefined;
+      const previewSupported = bucket ? bucket.previewSupported : archiveStore.previewSupported;
+      const retentionDays = bucket ? bucket.snapshotRetentionDays : archiveStore.snapshotRetentionDays;
+      if (!previewSupported) {
         if (modalGenRef.current !== gen) return;
         setModal((prev) => ({
           ...prev,
           loading: false,
           legacyMode: true,
           previewItems: targetSessions.map(buildLegacyPreviewItem),
-          snapshotRetentionDays: archiveStore.snapshotRetentionDays,
+          snapshotRetentionDays: retentionDays,
           ...(opts?.preserveDriftBanner ? {} : { driftError: null }),
         }));
         return;
       }
 
       try {
-        const resp = await archiveStore.preview(targetSessions.map((s) => s.sessionId));
+        const byNodeGroups = new Map<string, Session[]>();
+        for (const sess of targetSessions) {
+          const nid = resolveSessionArchiveNodeId(sess.sessionId) ?? '';
+          const group = byNodeGroups.get(nid) ?? [];
+          group.push(sess);
+          byNodeGroups.set(nid, group);
+        }
+        const responses = await Promise.all(
+          Array.from(byNodeGroups.entries()).map(([nid, group]) =>
+            archiveStore.preview(
+              group.map((s) => s.sessionId),
+              nid || undefined,
+            ),
+          ),
+        );
         if (modalGenRef.current !== gen) return;
+        const mergedItems = responses.flatMap((resp) => resp.items);
         const items =
-          resp.items.length > 0 ? resp.items : targetSessions.map(buildLegacyPreviewItem);
+          mergedItems.length > 0 ? mergedItems : targetSessions.map(buildLegacyPreviewItem);
+        const respRetention = responses[0]?.snapshotRetentionDays ?? retentionDays;
         setModal((prev) => ({
           ...prev,
           loading: false,
           legacyMode: false,
           previewItems: items,
-          snapshotRetentionDays: resp.snapshotRetentionDays,
+          snapshotRetentionDays: respRetention,
           submitError: null,
           ...(opts?.preserveDriftBanner ? {} : { driftError: null }),
         }));
@@ -422,10 +473,11 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
           closeArchiveModal();
           return;
         }
+        const targetNodeId = resolveSessionArchiveNodeId(target.sessionId);
         try {
           const response = decision.legacyMode
-            ? await archiveStore.archive(target.sessionId, Boolean(decision.request.force))
-            : await archiveStore.archive(decision.request);
+            ? await archiveStore.archive(target.sessionId, Boolean(decision.request.force), targetNodeId)
+            : await archiveStore.archive(decision.request, undefined, targetNodeId);
           if (modalGenRef.current !== submitGen) return;
 
           for (const queuedSession of decision.clearLocalQueues) {
@@ -468,11 +520,16 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
       let failed = 0;
       await Promise.all(
         plan.map(async (entry) => {
+          const entryNodeId = resolveSessionArchiveNodeId(entry.session.sessionId);
           try {
             if (decision.legacyMode) {
-              await archiveStore.archive(entry.session.sessionId, Boolean(entry.request.force));
+              await archiveStore.archive(
+                entry.session.sessionId,
+                Boolean(entry.request.force),
+                entryNodeId,
+              );
             } else {
-              await archiveStore.archive(entry.request);
+              await archiveStore.archive(entry.request, undefined, entryNodeId);
             }
             if (entry.clearLocalQueue) {
               clearLocalSessionQueues(entry.session);
@@ -498,14 +555,32 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
     [closeArchiveModal, exitActiveSession, loadModalPreview],
   );
 
+  const connectedDeviceIdsKey = useConnectionStore((s) =>
+    s.devices
+      .filter((d) => isDeviceConnected(d))
+      .map((d) => d.deviceId)
+      .sort()
+      .join(','),
+  );
+
   React.useEffect(() => {
-    void useArchiveStore.getState().load().catch(fail);
+    const conn = useConnectionStore.getState();
+    if (conn.devices.length > 0) {
+      const connected = conn.devices.filter((d) => isDeviceConnected(d));
+      if (connected.length > 0) {
+        void Promise.allSettled(
+          connected.map((dev) => useArchiveStore.getState().load(dev.deviceId)),
+        );
+      }
+    } else {
+      void useArchiveStore.getState().load().catch(fail);
+    }
     return () => {
       answer();
       closeArchiveModal();
       setUndo(null);
     };
-  }, [node, endpoint, status, answer, closeArchiveModal]);
+  }, [node, endpoint, status, connectedDeviceIdsKey, answer, closeArchiveModal]);
 
   React.useEffect(() => {
     if (!undo) return;
@@ -606,7 +681,7 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
                     className={cn(
                       'flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 tx-fast',
                       isSelected
-                        ? 'border-primary bg-primary/10'
+                        ? 'border-emphasis bg-emphasis/10'
                         : 'border-border bg-card hover:bg-accent/50',
                     )}
                   >
@@ -615,7 +690,7 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
                       className={cn(
                         'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border tx-fast focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                         isSelected
-                          ? 'border-primary text-primary'
+                          ? 'border-emphasis text-emphasis'
                           : 'border-input text-transparent',
                       )}
                     >
@@ -694,8 +769,13 @@ export function createArchiveActions(
 ): Actions {
   const inFlightSessions = new Set<string>();
   let promptChain: Promise<unknown> = Promise.resolve();
-  const current = () =>
-    useConnectionStore.getState().activeNodeId === node && useArchiveStore.getState().supported;
+  const current = (targetNodeId?: string) => {
+    const conn = useConnectionStore.getState();
+    if (conn.devices.length > 0) {
+      return isMultiNodeConnected(targetNodeId) && isArchiveSupportedOnNode(targetNodeId);
+    }
+    return conn.activeNodeId === node && useArchiveStore.getState().supported;
+  };
 
   // 确认对话框全局串行，防止同时弹多个对话框覆盖 resolve 回调；无弹窗的归档 RPC 不受阻塞。
   const askSerial = (prompt: Question): Promise<string | undefined> => {
@@ -748,56 +828,66 @@ export function createArchiveActions(
     original: Session,
     batch: boolean,
   ): Promise<'ok' | 'skipped' | 'failed' | 'aborted'> => {
-    if (!current()) return 'aborted';
-    const id = original.sessionId;
-    if (inFlightSessions.has(id) || useArchiveStore.getState().archivingSessionIds?.[id]) {
-      return batch ? 'skipped' : 'aborted';
-    }
-    const session = useSessionStore.getState().sessions.find((s) => s.sessionId === id) ?? original;
-    const guard = archiveGuard(session);
-    if (batch && guard !== 'idle') return 'skipped';
-    if (guard === 'queued') {
-      toast(tArchive('handleQueueFirst'));
-      return 'aborted';
-    }
-
-    inFlightSessions.add(id);
-    try {
-      const confirm = () =>
-        askSerial({
-          title: tArchive('confirmAbortTitle'),
-          detail: tArchive('confirmAbortDetail', {
-            title: session.title || tArchive('untitled'),
-          }),
-          choices: [['force', tArchive('confirmAbortChoice')]],
-        });
-      const force = guard === 'confirm';
-      if (force && (!(await confirm()) || !current())) return 'aborted';
-
-      try {
-        await useArchiveStore.getState().archive(id, force);
-      } catch (error) {
-        const reason = extractStructuredErrorReason(error);
-        const needsBusyConfirm =
-          reason === 'SESSION_BUSY_CONFIRM_REQUIRED' ||
-          (!reason && /running|pending approval|正在运行|待审批/i.test(String(error)));
-        if (!needsBusyConfirm || force) {
-          if (!batch && current()) fail(error);
-          return 'failed';
-        }
-        if (batch) return 'skipped';
-        if (!current() || !(await confirm()) || !current()) return 'aborted';
-        try {
-          await useArchiveStore.getState().archive(id, true);
-        } catch (retryError) {
-          if (current()) fail(retryError);
-          return 'failed';
-        }
+      const id = original.sessionId;
+      const targetNodeId = resolveSessionArchiveNodeId(id);
+      if (!current(targetNodeId)) return 'aborted';
+      if (
+        inFlightSessions.has(id) ||
+        useArchiveStore.getState().archivingSessionIds?.[id] ||
+        (targetNodeId && useArchiveStore.getState().byNode[targetNodeId]?.archivingSessionIds?.[id])
+      ) {
+        return batch ? 'skipped' : 'aborted';
       }
-      onExitActiveSession?.(id);
-      if (!batch && current()) setUndo(session);
-      return 'ok';
-    } finally {
+      const session = useSessionStore.getState().sessions.find((s) => s.sessionId === id) ?? original;
+      const guard = archiveGuard(session);
+      if (batch && guard !== 'idle') return 'skipped';
+      if (guard === 'queued') {
+        toast(tArchive('handleQueueFirst'));
+        return 'aborted';
+      }
+
+      inFlightSessions.add(id);
+      try {
+        const confirm = () =>
+          askSerial({
+            title: tArchive('confirmAbortTitle'),
+            detail: tArchive('confirmAbortDetail', {
+              title: session.title || tArchive('untitled'),
+            }),
+            choices: [['force', tArchive('confirmAbortChoice')]],
+          });
+        const force = guard === 'confirm';
+        if (force && (!(await confirm()) || !current(targetNodeId))) return 'aborted';
+
+        const callArchive = (sessionId: string, forceFlag: boolean) =>
+          targetNodeId
+            ? useArchiveStore.getState().archive(sessionId, forceFlag, targetNodeId)
+            : useArchiveStore.getState().archive(sessionId, forceFlag);
+
+        try {
+          await callArchive(id, force);
+        } catch (error) {
+          const reason = extractStructuredErrorReason(error);
+          const needsBusyConfirm =
+            reason === 'SESSION_BUSY_CONFIRM_REQUIRED' ||
+            (!reason && /running|pending approval|正在运行|待审批/i.test(String(error)));
+          if (!needsBusyConfirm || force) {
+            if (!batch && current(targetNodeId)) fail(error);
+            return 'failed';
+          }
+          if (batch) return 'skipped';
+          if (!current(targetNodeId) || !(await confirm()) || !current(targetNodeId)) return 'aborted';
+          try {
+            await callArchive(id, true);
+          } catch (retryError) {
+            if (current(targetNodeId)) fail(retryError);
+            return 'failed';
+          }
+        }
+        onExitActiveSession?.(id);
+        if (!batch && current(targetNodeId)) setUndo(session);
+        return 'ok';
+      } finally {
       inFlightSessions.delete(id);
     }
   };
@@ -825,9 +915,13 @@ export function createArchiveActions(
       const candidates: Session[] = [];
       for (const original of sessions) {
         const id = original.sessionId;
+        const targetNodeId = resolveSessionArchiveNodeId(id);
         const session =
           useSessionStore.getState().sessions.find((s) => s.sessionId === id) ?? original;
-        if (session.pinned || useUiStore.getState().pinnedSessionIds.includes(id)) {
+        if (
+          session.pinned ||
+          isSessionPinned(useUiStore.getState().pinnedSessionIds, targetNodeId, id)
+        ) {
           pinned += 1;
           continue;
         }
@@ -845,10 +939,18 @@ export function createArchiveActions(
     restore: (session, beforeSend) =>
       runSessionTask(session.sessionId, async () => {
         const id = session.sessionId;
-        if (!current() || (beforeSend && useSessionStore.getState().activeSessionId !== id)) {
+        const targetNodeId = resolveSessionArchiveNodeId(id);
+        if (!current(targetNodeId) || (beforeSend && useSessionStore.getState().activeSessionId !== id)) {
           return false;
         }
         const store = useArchiveStore.getState();
+        const callUnarchive = (
+          sessionId: string,
+          mode: Parameters<typeof store.unarchive>[1],
+        ) =>
+          targetNodeId
+            ? store.unarchive(sessionId, mode, targetNodeId)
+            : store.unarchive(sessionId, mode);
         const worktreeState = session.archiveWorktreeState;
 
         let usedRecoveryWizard = false;
@@ -859,24 +961,24 @@ export function createArchiveActions(
           const mode = await promptTwoModeRestore(session, beforeSend, isExpired);
           if (
             !mode ||
-            !current() ||
+            !current(targetNodeId) ||
             (beforeSend && useSessionStore.getState().activeSessionId !== id)
           ) {
             return false;
           }
-          await store.unarchive(id, mode);
+          await callUnarchive(id, mode);
         } else if (isThreeModeRestoreState(worktreeState)) {
           usedRecoveryWizard = true;
           const mode = await promptThreeModeRestore(session, beforeSend);
           if (
             !mode ||
-            !current() ||
+            !current(targetNodeId) ||
             (beforeSend && useSessionStore.getState().activeSessionId !== id)
           ) {
             return false;
           }
           try {
-            await store.unarchive(id, mode);
+            await callUnarchive(id, mode);
           } catch (error) {
             // 若在用户犹豫期间 30 天快照恰好过期，无缝降级为二模恢复向导。
             if (extractStructuredErrorReason(error) !== 'ARCHIVE_SNAPSHOT_EXPIRED') {
@@ -885,18 +987,18 @@ export function createArchiveActions(
             const fallbackMode = await promptTwoModeRestore(session, beforeSend, true);
             if (
               !fallbackMode ||
-              !current() ||
+              !current(targetNodeId) ||
               (beforeSend && useSessionStore.getState().activeSessionId !== id)
             ) {
               return false;
             }
-            await store.unarchive(id, fallbackMode);
+            await callUnarchive(id, fallbackMode);
           }
         } else {
           // 无受管工作树（UNSPECIFIED）或目录仍在磁盘（PRESENT）：零弹窗直接原位恢复。
           let missing = false;
           try {
-            await store.unarchive(id, 'ARCHIVE_RECOVERY_MODE_KEEP_EXISTING');
+            await callUnarchive(id, 'ARCHIVE_RECOVERY_MODE_KEEP_EXISTING');
           } catch (error) {
             const reason = extractStructuredErrorReason(error);
             const isMissingWorktree =
@@ -905,27 +1007,33 @@ export function createArchiveActions(
             if (!isMissingWorktree) throw error;
             missing = true;
           }
-          if (missing && current()) {
+          if (missing && current(targetNodeId)) {
             usedRecoveryWizard = true;
             const mode = session.hasArchiveSnapshot
               ? await promptThreeModeRestore(session, beforeSend)
               : await promptTwoModeRestore(session, beforeSend, false);
             if (
               !mode ||
-              !current() ||
+              !current(targetNodeId) ||
               (beforeSend && useSessionStore.getState().activeSessionId !== id)
             ) {
               return false;
             }
-            await store.unarchive(id, mode);
+            await callUnarchive(id, mode);
           }
         }
 
-        if (!current()) return false;
+        if (!current(targetNodeId)) return false;
         setUndo((prev) => (prev?.sessionId === id ? null : prev));
         store.setViewing(false);
         const sessionsState = useSessionStore.getState();
-        if (sessionsState.activeSessionId === id) await sessionsState.selectSession(id);
+        if (sessionsState.activeSessionId === id) {
+          if (targetNodeId) {
+            await sessionsState.selectSession(id, targetNodeId);
+          } else {
+            await sessionsState.selectSession(id);
+          }
+        }
         if (
           !usedRecoveryWizard &&
           worktreeState === 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED' &&
@@ -943,14 +1051,19 @@ export function createArchiveActions(
       }),
 
     async reclaim(session) {
+      const targetNodeId = resolveSessionArchiveNodeId(session.sessionId);
       await runSessionTask(session.sessionId, async () => {
         const ok = await askSerial({
           title: tArchive('reclaimTitle'),
           detail: tArchive('reclaimDetail'),
           choices: [['release', tArchive('reclaimAction')]],
         });
-        if (!ok || !current()) return false;
-        await useArchiveStore.getState().reclaim(session.sessionId);
+        if (!ok || !current(targetNodeId)) return false;
+        if (targetNodeId) {
+          await useArchiveStore.getState().reclaim(session.sessionId, targetNodeId);
+        } else {
+          await useArchiveStore.getState().reclaim(session.sessionId);
+        }
         return true;
       });
     },

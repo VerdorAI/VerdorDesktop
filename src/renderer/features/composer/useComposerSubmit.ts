@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useRouter } from '@tanstack/react-router';
 import {
   isSubSessionSummary,
   type DeliveryIntent,
@@ -99,6 +100,8 @@ export interface UseComposerSubmitOptions {
   setDraftWithSync: (nextMarkup: string, expectedSessionId?: string | null) => void;
   /** 当前生效的会话 ID；为 `null` / `undefined` 时进入草稿/新建会话模式。 */
   effectiveSessionId: string | null | undefined;
+  /** 可选目标设备节点 ID（多设备在线时定向建会、应用技能、发指令并跳转真实 `/nodes/$targetNodeId/sessions/$sessionId`）。 */
+  targetNodeId?: string | null;
   /** 当前有效工作区根目录路径，旧版 Daemon 降级时必填。 */
   effectiveWorkspaceRoot: string;
   /** 欢迎态无显式工作区根目录时的回退目录（如用户预选的第一个仓库根目录）。 */
@@ -285,6 +288,14 @@ function buildSubmissionSignature(params: {
   return `${params.sessionId}\0${params.intent}\0${params.prompt}\0${params.mentions.join(',')}\0${attachKey}`;
 }
 
+function useSafeComposerRouter() {
+  try {
+    return useRouter({ warn: false });
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * 若用户在欢迎态显式预选了技能子集，则在创建会话后、发送首条消息前应用技能启停名单。
  */
@@ -292,14 +303,24 @@ export async function applyDraftSkillSelection(
   sessionId: string,
   selectedSkillNames?: readonly string[],
   availableSkillNames?: readonly string[],
+  targetNodeId?: string | null,
 ): Promise<void> {
   if (!sessionId || !selectedSkillNames || selectedSkillNames.length === 0) {
     return;
   }
   const selectedSet = new Set(selectedSkillNames);
   const disabledSkillNames = (availableSkillNames ?? []).filter((name) => !selectedSet.has(name));
+  const baseClient = getVerdorClient();
+  const cleanNode = (targetNodeId ?? '').trim();
+  const client =
+    cleanNode && typeof baseClient.forNode === 'function'
+      ? baseClient.forNode(cleanNode)
+      : baseClient;
+  if (typeof client.updateSessionSkills !== 'function') {
+    return;
+  }
   try {
-    await getVerdorClient().updateSessionSkills({
+    await client.updateSessionSkills({
       sessionId,
       enabledSkillNames: [...selectedSet],
       disabledSkillNames,
@@ -317,6 +338,7 @@ export function useComposerSubmit({
   draftMarkup,
   setDraftWithSync,
   effectiveSessionId,
+  targetNodeId: propTargetNodeId,
   effectiveWorkspaceRoot,
   fallbackWorkspaceRoot = '',
   effectiveHarnessKind,
@@ -351,6 +373,11 @@ export function useComposerSubmit({
   onAuthRequired,
 }: UseComposerSubmitOptions): UseComposerSubmitResult {
   const { restore } = useArchiveActions();
+  const router = useSafeComposerRouter();
+  const effectiveTargetNodeId =
+    (propTargetNodeId ?? '').trim() ||
+    (effectiveSessionId ? useSessionStore.getState().getSessionNodeId(effectiveSessionId) : null) ||
+    undefined;
   const activeTurnId = useSessionStore((s) => s.view.activeTurnId);
   const sessionCaps = useSessionStore(
     (s) => s.view.capabilities ?? s.view.session?.harnessCapabilities ?? null,
@@ -433,19 +460,26 @@ export function useComposerSubmit({
     if (!effectiveSessionId || interrupting) return;
     setInterrupting(true);
     try {
-      await sendCommand({
-        sessionId: effectiveSessionId,
-        interrupt: {
-          ...(authoritativeActiveTurnId ? { turnId: authoritativeActiveTurnId } : {}),
-          reason: 'user_requested',
+      await sendCommand(
+        {
+          sessionId: effectiveSessionId,
+          interrupt: {
+            ...(authoritativeActiveTurnId ? { turnId: authoritativeActiveTurnId } : {}),
+            reason: 'user_requested',
+          },
         },
-      });
+        effectiveTargetNodeId ? { nodeId: effectiveTargetNodeId } : undefined,
+      );
     } catch (err) {
       if (isInterruptTargetChangedError(err)) {
         // 前端活跃轮状态滞后于服务端（如重连/重启后已收敛）时，立即重拉权威快照自愈 UI，避免停止按钮永久锁死。
         const refreshSession = useSessionStore.getState().selectSession;
         if (typeof refreshSession === 'function') {
-          void Promise.resolve(refreshSession(effectiveSessionId)).catch(() => {});
+          void Promise.resolve(
+            effectiveTargetNodeId
+              ? refreshSession(effectiveSessionId, effectiveTargetNodeId)
+              : refreshSession(effectiveSessionId),
+          ).catch(() => {});
         }
         return;
       }
@@ -453,7 +487,14 @@ export function useComposerSubmit({
     } finally {
       setInterrupting(false);
     }
-  }, [effectiveSessionId, authoritativeActiveTurnId, interrupting, sendCommand, pushToast]);
+  }, [
+    effectiveSessionId,
+    effectiveTargetNodeId,
+    authoritativeActiveTurnId,
+    interrupting,
+    sendCommand,
+    pushToast,
+  ]);
 
   const handleSubmit = React.useCallback(async (intent?: 'alternate'): Promise<ComposerSubmitOutcome> => {
     // 严格按用户选定的运行中模式（及 ⌘/Ctrl + Enter 单次反转）如实向后端透传意图，前端绝不改写或拦截。
@@ -709,7 +750,7 @@ export function useComposerSubmit({
       // 1. 草稿 / 欢迎态提交分支：尚无绑定会话时创建新会话或委托 onSubmitDraft 处理。
       if (!effectiveSessionId) {
         const projectState = useProjectStore.getState();
-        const legacyDaemonMode = projectState.isNodeUnsupported();
+        const legacyDaemonMode = projectState.isNodeUnsupported(effectiveTargetNodeId);
         if (!legacyDaemonMode && projectState.draftSelectionWarning) {
           pushToast(projectState.draftSelectionWarning, 'warning');
           return 'skipped';
@@ -764,20 +805,29 @@ export function useComposerSubmit({
             externalFiles[0]?.name?.slice(0, 48) ||
             tComposer('submit.attachmentChatTitle');
           const draftTagIds = useSessionStore.getState().draftTagIds;
-          const created = await createSession({
-            workspaceRoot: legacyDaemonMode ? effectiveWorkspaceRoot : '',
-            ...(legacyDaemonMode ? {} : { repoIds: [...projectState.draftRepoIds] }),
-            ...(draftTagIds.length > 0 ? { initialTagIds: [...draftTagIds] } : {}),
-            harnessKind: effectiveHarnessKind,
-            ...(effectiveProviderId ? { providerId: effectiveProviderId } : {}),
-            ...(effectiveAccountId ? { accountId: effectiveAccountId } : {}),
-            ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
-            ...(selectedModelId ? { modelId: selectedModelId } : {}),
-            ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
-            title: fallbackTitle,
-            titleIsPreview: true,
-            deferHarnessOpen: true,
-          }, finalPrompt || preparedAttachments.map((file) => file.name).join('\n'));
+          const targetBucket =
+            effectiveTargetNodeId && effectiveTargetNodeId !== projectState.activeNodeId
+              ? projectState.byNode[effectiveTargetNodeId]
+              : undefined;
+          const draftRepoIdsForTarget = targetBucket?.draftRepoIds ?? projectState.draftRepoIds;
+          const created = await createSession(
+            {
+              workspaceRoot: legacyDaemonMode ? effectiveWorkspaceRoot : '',
+              ...(legacyDaemonMode ? {} : { repoIds: [...draftRepoIdsForTarget] }),
+              ...(draftTagIds.length > 0 ? { initialTagIds: [...draftTagIds] } : {}),
+              harnessKind: effectiveHarnessKind,
+              ...(effectiveProviderId ? { providerId: effectiveProviderId } : {}),
+              ...(effectiveAccountId ? { accountId: effectiveAccountId } : {}),
+              ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
+              ...(selectedModelId ? { modelId: selectedModelId } : {}),
+              ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
+              title: fallbackTitle,
+              titleIsPreview: true,
+              deferHarnessOpen: true,
+            },
+            finalPrompt || preparedAttachments.map((file) => file.name).join('\n'),
+            effectiveTargetNodeId,
+          );
           const firstTurnClientCmdId = generateClientCmdId();
           const backupDraftForCreated = { markup: draftMarkup, files: [...externalFiles] };
           const backupQuotesForCreated = [...sessionScopedQuotes];
@@ -802,28 +852,43 @@ export function useComposerSubmit({
           removeSentQuotes();
 
           const connState = useConnectionStore.getState();
+          const createdNodeId =
+            effectiveTargetNodeId ||
+            connState.focusedNodeId ||
+            connState.activeNodeId ||
+            undefined;
           const createdDraftKey = sessionDraftKey(
-            connState.activeNodeId || connState.connection.endpointAddress || 'default',
+            createdNodeId || connState.connection.endpointAddress || 'default',
             created.sessionId,
           );
+          if (router && createdNodeId) {
+            void router.navigate({
+              to: '/nodes/$nodeId/sessions/$sessionId' as never,
+              params: { nodeId: createdNodeId, sessionId: created.sessionId } as never,
+            });
+          }
           void (async () => {
             try {
               await applyDraftSkillSelection(
                 created.sessionId,
                 selectedSkillNames,
                 availableSkillNames,
+                createdNodeId,
               );
-              const ack = await sendCommand({
-                sessionId: created.sessionId,
-                clientCmdId: firstTurnClientCmdId,
-                submitTurn: {
-                  prompt: finalPrompt,
-                  mentions,
-                  ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
-                  ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
-                  ...(selectedModelId ? { modelId: selectedModelId } : {}),
+              const ack = await sendCommand(
+                {
+                  sessionId: created.sessionId,
+                  clientCmdId: firstTurnClientCmdId,
+                  submitTurn: {
+                    prompt: finalPrompt,
+                    mentions,
+                    ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
+                    ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
+                    ...(selectedModelId ? { modelId: selectedModelId } : {}),
+                  },
                 },
-              });
+                createdNodeId ? { nodeId: createdNodeId } : undefined,
+              );
               if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
                 throw new Error(ack.message || tComposer('submit.sendFailed'));
               }
@@ -888,14 +953,17 @@ export function useComposerSubmit({
           return 'skipped';
         }
         try {
-          await sendCommand({
-            sessionId: effectiveSessionId,
-            slashCommand: {
-              name: parsedSlash.name,
-              args: parsedSlash.args,
-              rawInput: plainText,
+          await sendCommand(
+            {
+              sessionId: effectiveSessionId,
+              slashCommand: {
+                name: parsedSlash.name,
+                args: parsedSlash.args,
+                rawInput: plainText,
+              },
             },
-          });
+            effectiveTargetNodeId ? { nodeId: effectiveTargetNodeId } : undefined,
+          );
           clearSubmittedDraftAfterAck();
           return 'sent';
         } catch (err) {
@@ -1106,8 +1174,11 @@ export function useComposerSubmit({
       const sendWithLegacyFallback = async (): Promise<
         SendSessionCommandResponse__Output | undefined
       > => {
+        const nodeOpts = effectiveTargetNodeId ? { nodeId: effectiveTargetNodeId } : undefined;
         try {
-          return await sendCommand(deliverReq);
+          return nodeOpts
+            ? await sendCommand(deliverReq, nodeOpts)
+            : await sendCommand(deliverReq);
         } catch (err) {
           if (!isDeliverTurnUnsupportedError(err)) {
             throw err;
@@ -1125,17 +1196,23 @@ export function useComposerSubmit({
                 : {}),
               ...(effectiveModelOverride.modelId ? { modelId: effectiveModelOverride.modelId } : {}),
             };
-            return sendCommand({
+            return sendCommand(
+              {
+                sessionId: effectiveSessionId,
+                clientCmdId,
+                ...(steer ? { steer: legacyCmd } : { followUp: legacyCmd }),
+              },
+              nodeOpts,
+            );
+          }
+          return sendCommand(
+            {
               sessionId: effectiveSessionId,
               clientCmdId,
-              ...(steer ? { steer: legacyCmd } : { followUp: legacyCmd }),
-            });
-          }
-          return sendCommand({
-            sessionId: effectiveSessionId,
-            clientCmdId,
-            submitTurn: contentPayload,
-          });
+              submitTurn: contentPayload,
+            },
+            nodeOpts,
+          );
         }
       };
 
@@ -1406,6 +1483,8 @@ export function useComposerSubmit({
     composerQuotes,
     removeComposerQuote,
     effectiveSessionId,
+    effectiveTargetNodeId,
+    router,
     onClearDraft,
     setDraftWithSync,
     pushToast,

@@ -59,7 +59,13 @@ export function useOpenProjectsHub(): (target?: OpenProjectsHubTarget) => void {
       }
       useArchiveStore.getState().setViewing(false);
 
-      const nodeId = useConnectionStore.getState().activeNodeId;
+      const conn = useConnectionStore.getState();
+      const nodeId =
+        conn.devices.length > 0 && conn.viewScope === 'all'
+          ? 'all'
+          : (conn.viewScope && conn.viewScope !== 'all' ? conn.viewScope : null) ||
+            conn.focusedNodeId ||
+            conn.activeNodeId;
       if (!router) return;
 
       if (!nodeId) {

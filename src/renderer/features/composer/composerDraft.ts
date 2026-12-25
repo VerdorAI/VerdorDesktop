@@ -111,7 +111,44 @@ let globalHydrationCounter = 0;
 let activeDraftNodeKey: string | null = null;
 let lifecycleFlushBound = false;
 let draftPayloadHydrator: DraftPayloadHydrator | null = null;
-let unifiedCommentsModeProbe: (() => boolean) | null = null;
+let unifiedCommentsModeProbe: ((nodeKey?: string) => boolean) | null = null;
+let draftNodePoolProbe: ((nodeKey: string) => boolean | null) | null = null;
+
+function getScopedDraftClient(nodeKey: string | null | undefined) {
+  const client = getVerdorClient();
+  const clean = (nodeKey ?? '').trim();
+  if (clean && clean !== 'default' && typeof client.forNode === 'function') {
+    return client.forNode(clean);
+  }
+  return client;
+}
+
+/**
+ * 注册多设备池连接态探针（返回 `true` 表示该节点在并发池中在线、`false` 表示离线、`null` 表示非多节点池降级回单节点守卫）。
+ */
+export function registerDraftNodePoolProbe(
+  probe: ((nodeKey: string) => boolean | null) | null,
+): void {
+  draftNodePoolProbe = probe;
+}
+
+/** 单节点断连时取消该节点的未决草稿防抖定时器（保留其他在线节点的草稿与定时器）。 */
+export function resetDraftNode(nodeKey: string): void {
+  const clean = nodeKey.trim();
+  if (!clean) return;
+  for (const [k, timer] of persistTimers.entries()) {
+    if (parseDraftKeyToServerTarget(k)?.nodeKey === clean) {
+      clearTimeout(timer);
+      persistTimers.delete(k);
+      pendingServerSyncKeys.delete(k);
+    }
+  }
+  for (const k of [...pendingServerSyncKeys]) {
+    if (parseDraftKeyToServerTarget(k)?.nodeKey === clean) {
+      pendingServerSyncKeys.delete(k);
+    }
+  }
+}
 
 /**
  * 注册 `payload_json` 水合回调（由 `workspace.store.ts` 初始化时注入，避免 Store 循环依赖）。
@@ -127,7 +164,9 @@ export function registerDraftPayloadHydrator(hydrator: DraftPayloadHydrator | nu
  * 在 `artifacts.v1` 模式下，已落库至 SQLite `comment_threads` 的评论正文不再冗余双写至 `session_drafts`，
  * 仅保留轻量线程引用或未入库的 Git 行级批注。
  */
-export function registerUnifiedCommentsModeProbe(probe: (() => boolean) | null): void {
+export function registerUnifiedCommentsModeProbe(
+  probe: ((nodeKey?: string) => boolean) | null,
+): void {
   unifiedCommentsModeProbe = probe;
 }
 
@@ -195,28 +234,24 @@ export function insertInlineChipIntoDraft(
 export function setActiveDraftNodeKey(nodeKey: string | null): void {
   const normalized = nodeKey?.trim() || null;
   if (activeDraftNodeKey && activeDraftNodeKey !== normalized) {
-    // 节点已切换时立即取消尚未触发的旧节点防抖计时器，严禁将其落盘到新节点的 Daemon SQLite。
-    // 旧节点草稿的主动冲刷由 connection.store 在真正切换底层连接前调用 flushPendingDraftPersistence 完成。
+    // 若处于多节点并发池且旧节点仍在线，其防抖草稿由 locked `client.forNode(target.nodeKey)` 安全落盘，不取消定时器；
+    // 仅在单节点切换模式或旧节点已离线时取消其挂起定时器，防止跨节点串写（BUG 0133）。
     const prevNodeKey = activeDraftNodeKey;
-    for (const [k, timer] of persistTimers.entries()) {
-      if (parseDraftKeyToServerTarget(k)?.nodeKey === prevNodeKey) {
-        clearTimeout(timer);
-        persistTimers.delete(k);
-        pendingServerSyncKeys.delete(k);
-      }
-    }
-    for (const k of [...pendingServerSyncKeys]) {
-      if (parseDraftKeyToServerTarget(k)?.nodeKey === prevNodeKey) {
-        pendingServerSyncKeys.delete(k);
-      }
+    const prevPoolOnline = draftNodePoolProbe?.(prevNodeKey);
+    if (prevPoolOnline !== true) {
+      resetDraftNode(prevNodeKey);
     }
   }
   activeDraftNodeKey = normalized;
 }
 
 function matchesActiveNode(target: ParsedServerDraftTarget): boolean {
-  if (!activeDraftNodeKey) return true;
   if (!target.nodeKey) return true;
+  const poolResult = draftNodePoolProbe?.(target.nodeKey);
+  if (typeof poolResult === 'boolean') {
+    return poolResult;
+  }
+  if (!activeDraftNodeKey) return true;
   return target.nodeKey === activeDraftNodeKey;
 }
 
@@ -331,10 +366,10 @@ function stripRedundantPersistedReviewBodiesFromQuote(quote: ComposerQuote): Com
 export function serializeDraftPayloadJson(
   quotes: readonly ComposerQuote[] | undefined,
   reviewComments: readonly PendingReviewComment[] | undefined,
-  options?: { readonly unifiedCommentsMode?: boolean },
+  options?: { readonly unifiedCommentsMode?: boolean; readonly nodeKey?: string },
 ): string {
   const unifiedMode =
-    options?.unifiedCommentsMode ?? Boolean(unifiedCommentsModeProbe?.());
+    options?.unifiedCommentsMode ?? Boolean(unifiedCommentsModeProbe?.(options?.nodeKey));
   const sanitizedQuotes: ComposerQuote[] = [];
   if (quotes && quotes.length > 0) {
     for (const q of quotes) {
@@ -570,9 +605,9 @@ async function persistDraftNow(key: string): Promise<void> {
     pendingServerSyncKeys.delete(key);
     return;
   }
-  let client: ReturnType<typeof getVerdorClient> | null = null;
+  let client: ReturnType<typeof getScopedDraftClient> | null = null;
   try {
-    client = getVerdorClient();
+    client = getScopedDraftClient(target.nodeKey);
   } catch {
     return;
   }
@@ -580,7 +615,9 @@ async function persistDraftNow(key: string): Promise<void> {
 
   const current = readDraft(key);
   const expectedVersion = localMutationVersion.get(key) ?? 0;
-  const payloadJson = serializeDraftPayloadJson(current.quotes, current.reviewComments);
+  const payloadJson = serializeDraftPayloadJson(current.quotes, current.reviewComments, {
+    nodeKey: target.nodeKey,
+  });
   const hasContent = Boolean(current.markup.trim() || current.files.length > 0 || payloadJson);
   try {
     if (!hasContent) {
@@ -591,7 +628,7 @@ async function persistDraftNow(key: string): Promise<void> {
     }
     if (typeof client.upsertComposerDraft !== 'function') return;
     const attachments = await serializeExternalFilesForDraft(current.files);
-    // 异步读取 File 期间若用户继续编辑或已切换至其他节点，放弃陈旧版本。
+    // 异步读取 File 期间若用户继续编辑或目标节点已离线，放弃陈旧版本。
     if ((localMutationVersion.get(key) ?? 0) !== expectedVersion || !matchesActiveNode(target)) {
       return;
     }
@@ -835,9 +872,9 @@ export async function loadDraftFromServer(key: string): Promise<boolean> {
   }
   const target = parseDraftKeyToServerTarget(key);
   if (!target || !matchesActiveNode(target)) return false;
-  let client: ReturnType<typeof getVerdorClient> | null = null;
+  let client: ReturnType<typeof getScopedDraftClient> | null = null;
   try {
-    client = getVerdorClient();
+    client = getScopedDraftClient(target.nodeKey);
   } catch {
     return false;
   }
@@ -881,5 +918,6 @@ export function resetComposerDraftStoreForTests(): void {
   localMutationVersion.clear();
   globalHydrationCounter = 0;
   activeDraftNodeKey = null;
+  draftNodePoolProbe = null;
   notifyAll();
 }

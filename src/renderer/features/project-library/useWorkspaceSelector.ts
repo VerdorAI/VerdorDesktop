@@ -10,6 +10,7 @@ export function useWorkspaceSelector(
   nodeKey: string,
   draft: boolean,
   session?: SessionSummary__Output | null,
+  targetNodeId?: string,
 ) {
   const openProjectsHub = useOpenProjectsHub();
   const shared = useSessionStore((s) => !draft && s.sessions.some((other) =>
@@ -22,9 +23,9 @@ export function useWorkspaceSelector(
   const busy = useProjectStore((s) => !draft && s.addingWorkspace);
   const refresh = React.useCallback(() => {
     const state = useProjectStore.getState();
-    void state.loadRegisteredRepos();
-    if (enabled) void state.loadWorkspacePresets();
-  }, [enabled]);
+    void state.loadRegisteredRepos('', targetNodeId);
+    if (enabled) void state.loadWorkspacePresets(targetNodeId);
+  }, [enabled, targetNodeId]);
 
   React.useEffect(() => {
     if (open) refresh();
@@ -39,12 +40,17 @@ export function useWorkspaceSelector(
       if (draft) {
         state.addWorkspaceToDraft(preset);
       } else if (session && !state.addingWorkspace) {
-        await state.addWorkspaceToSession({
+        const req = {
           sessionId: session.sessionId,
           expectedProjectId: session.projectId,
           workspaceId: preset.workspaceId,
           expectedRevision: preset.revision,
-        });
+        };
+        if (targetNodeId) {
+          await state.addWorkspaceToSession(req, targetNodeId);
+        } else {
+          await state.addWorkspaceToSession(req);
+        }
       }
     },
   };

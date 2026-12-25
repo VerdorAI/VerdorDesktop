@@ -41,19 +41,58 @@
   },
   "activity": {
     "verbs": {
-      "thinking": { "active": "Thinking", "done": "Thought" },
-      "read": { "active": "Reading", "done": "Read" },
-      "search": { "active": "Searching", "done": "Searched" },
-      "edit": { "active": "Editing", "done": "Edited" },
-      "exec": { "active": "Running", "done": "Ran" },
-      "subagent": { "active": "Starting subagent", "done": "Started subagent" },
-      "subsession": { "active": "Creating sub-session", "done": "Created sub-session" },
-      "git_commit": { "active": "Committing", "done": "Committed" },
-      "git_push": { "active": "Pushing", "done": "Pushed" },
-      "git_switch_repo": { "active": "Switching repo", "done": "Switched repo" },
-      "approval": { "active": "Awaiting approval", "done": "Approved" },
-      "question": { "active": "Asking", "done": "Asked" },
-      "tool": { "active": "Calling", "done": "Called" }
+      "thinking": {
+        "active": "Thinking",
+        "done": "Thought"
+      },
+      "read": {
+        "active": "Reading",
+        "done": "Read"
+      },
+      "search": {
+        "active": "Searching",
+        "done": "Searched"
+      },
+      "edit": {
+        "active": "Editing",
+        "done": "Edited"
+      },
+      "exec": {
+        "active": "Running",
+        "done": "Ran"
+      },
+      "subagent": {
+        "active": "Starting subagent",
+        "done": "Started subagent"
+      },
+      "subsession": {
+        "active": "Creating sub-session",
+        "done": "Created sub-session"
+      },
+      "git_commit": {
+        "active": "Committing",
+        "done": "Committed"
+      },
+      "git_push": {
+        "active": "Pushing",
+        "done": "Pushed"
+      },
+      "git_switch_repo": {
+        "active": "Switching repo",
+        "done": "Switched repo"
+      },
+      "approval": {
+        "active": "Awaiting approval",
+        "done": "Approved"
+      },
+      "question": {
+        "active": "Asking",
+        "done": "Asked"
+      },
+      "tool": {
+        "active": "Calling",
+        "done": "Called"
+      }
     },
     "compact": {
       "active": "Compacting context",
@@ -1139,6 +1178,12 @@
       "detailParallelWorktree": "Attach parallel isolated directory: {{path}}",
       "sensitiveAction": "Sensitive action"
     }
+  },
+  "multiDevice": {
+    "runningOnDevice": "Running on {{device}}",
+    "deviceOfflineNotice": "Device \"{{device}}\" is offline or reconnecting. You can resume once it reconnects.",
+    "reconnectDeviceAction": "Reconnect",
+    "targetDeviceBadgeAria": "Device: {{device}}"
   },
   "dragTrash": {
     "regionAriaLabel": "Drag-to-remove drop zone",

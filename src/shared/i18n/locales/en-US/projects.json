@@ -511,5 +511,12 @@
     "editSyncNote": "Changes to name, icon, or color apply to {{sessions}} conversations and {{repos}} projects.",
     "iconSearchPlaceholder": "Search all Lucide icons (e.g. bug, rocket, database)…",
     "legacyUpgradeHint": "This connected service version does not support this batch tag action yet. Please update the local service."
+  },
+  "multiDevice": {
+    "targetDeviceLabel": "Target Device",
+    "targetDeviceHint": "Repositories and workspace presets live on a single device and appear together under All Devices.",
+    "workspaceSingleDeviceNotice": "A virtual workspace can only combine repositories from the same device.",
+    "tagCrossDeviceCount": "Across {{devices}} devices · {{count}} items",
+    "addProjectSelectDevice": "Select device to register project"
   }
 }

@@ -22,6 +22,8 @@ export interface WorkspaceChangesViewProps {
   readonly diffItems: readonly WorkspaceAggregatedDiffItem[];
   readonly refreshing: boolean;
   readonly onRefresh: () => void;
+  /** 该工作区所属的设备节点 ID（定向路由 `getFileDiff`）。 */
+  readonly nodeId?: string;
 }
 
 // ==============================
@@ -60,6 +62,7 @@ export const WorkspaceChangesView: React.FC<WorkspaceChangesViewProps> = ({
   diffItems,
   refreshing,
   onRefresh,
+  nodeId,
 }) => {
   const { t } = useAppTranslation('projects');
   const [expandedKeys, setExpandedKeys] = React.useState<Set<string>>(() => new Set());
@@ -86,7 +89,16 @@ export const WorkspaceChangesView: React.FC<WorkspaceChangesViewProps> = ({
         [rowKey]: { loading: true, content: null, error: null },
       }));
       try {
-        const resp = await getVerdorClient().getFileDiff({
+        const baseClient = getVerdorClient();
+        const cleanNode = (nodeId ?? '').trim();
+        const scopedClient =
+          cleanNode && cleanNode !== 'default' && typeof baseClient.forNode === 'function'
+            ? baseClient.forNode(cleanNode)
+            : baseClient;
+        if (typeof scopedClient.getFileDiff !== 'function') {
+          throw new Error('当前连接暂不支持读取文件差异');
+        }
+        const resp = await scopedClient.getFileDiff({
           workspaceRoot: item.workdirPath,
           relativePath: item.change.path,
           staged: Boolean(item.change.staged),
@@ -114,7 +126,7 @@ export const WorkspaceChangesView: React.FC<WorkspaceChangesViewProps> = ({
         }));
       }
     },
-    [diffCache, expandedKeys, t],
+    [diffCache, expandedKeys, nodeId, t],
   );
 
   return (

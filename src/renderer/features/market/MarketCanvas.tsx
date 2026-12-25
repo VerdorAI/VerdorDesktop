@@ -15,6 +15,7 @@ import { Globe, PanelLeftOpen, Plus } from 'lucide-react';
 import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
+import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
@@ -28,7 +29,10 @@ import {
 import { cn } from '@/lib/utils';
 import { isMacPlatform } from '@/lib/keybindings';
 import { getPlatformCapabilities } from '@/platform/runtime';
-import { useConnectionStore } from '@/stores/connection.store';
+import {
+  resolvePreferredTargetNodeId,
+  useConnectionStore,
+} from '@/stores/connection.store';
 import {
   useMarketStore,
   type MarketAddTrack,
@@ -97,9 +101,16 @@ export const MarketCanvas: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const localDeviceId = useConnectionStore((s) => s.localDeviceId);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const connection = useConnectionStore((s) => s.connection);
+  const nodes = useConnectionStore((s) => s.nodes);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const activeWorkspaceRoot = useSessionStore(
+  const rawWorkspaceRoot = useSessionStore(
     (s) => s.view.session?.workspaceRoot || s.draftWorkspaceRoot || '',
   );
 
@@ -108,7 +119,82 @@ export const MarketCanvas: React.FC = () => {
   const marketDetailWidthPx = useUiStore((s) => s.marketDetailWidthPx);
   const setMarketDetailWidthPx = useUiStore((s) => s.setMarketDetailWidthPx);
 
-  const plugins = usePluginStore((s) => s.plugins);
+  const targetNodeId = useMarketStore((s) => s.targetNodeId);
+  const setTargetNodeId = useMarketStore((s) => s.setTargetNodeId);
+
+  const connectedDevices = React.useMemo(
+    () => devices.filter((d) => d.status === 'connected'),
+    [devices],
+  );
+  const routeNodeId = React.useMemo(() => {
+    const match = location.pathname.match(/^\/nodes\/([^/]+)\/market(?:\/|$)/);
+    if (!match?.[1]) return null;
+    const decoded = decodeURIComponent(match[1]).trim();
+    return decoded && decoded !== 'all' ? decoded : null;
+  }, [location.pathname]);
+
+  const preferredTargetNodeId = React.useMemo(
+    () =>
+      resolvePreferredTargetNodeId({
+        devices,
+        devicesById,
+        localDeviceId,
+        viewScope,
+        focusedNodeId,
+        activeNodeId,
+        connection,
+        nodes,
+      }),
+    [activeNodeId, connection, devices, devicesById, focusedNodeId, localDeviceId, nodes, viewScope],
+  );
+
+  const isTargetNodeConnected = React.useCallback(
+    (candidate: string | null | undefined): candidate is string => {
+      const clean = (candidate ?? '').trim();
+      if (!clean || clean === 'all') return false;
+      if (devices.length === 0) return true;
+      return devicesById[clean]?.status === 'connected';
+    },
+    [devices.length, devicesById],
+  );
+
+  // 市场严格锁定单台目标设备（永不为 'all'）：优先当前受控 targetNodeId -> 路由 nodeId -> 首选在线设备
+  const effectiveTargetNodeId = React.useMemo<string | null>(() => {
+    if (isTargetNodeConnected(targetNodeId)) return targetNodeId;
+    if (isTargetNodeConnected(routeNodeId)) return routeNodeId;
+    if (isTargetNodeConnected(preferredTargetNodeId)) return preferredTargetNodeId;
+    if (isTargetNodeConnected(activeNodeId)) return activeNodeId;
+    return connectedDevices[0]?.deviceId ?? preferredTargetNodeId ?? activeNodeId ?? null;
+  }, [
+    activeNodeId,
+    connectedDevices,
+    isTargetNodeConnected,
+    preferredTargetNodeId,
+    routeNodeId,
+    targetNodeId,
+  ]);
+
+  const targetDevice = React.useMemo(
+    () => (effectiveTargetNodeId ? devicesById[effectiveTargetNodeId] ?? null : null),
+    [devicesById, effectiveTargetNodeId],
+  );
+  const targetDeviceAlias = React.useMemo(() => {
+    if (!targetDevice) return effectiveTargetNodeId ?? '';
+    return targetDevice.alias?.trim() || targetDevice.hostname?.trim() || targetDevice.deviceId;
+  }, [effectiveTargetNodeId, targetDevice]);
+  const showTargetDeviceBanner = connectedDevices.length > 1 && Boolean(targetDevice);
+
+  // 当市场目标设备与主工作台当前聚焦设备不一致时，不把另一台设备的本机路径泄漏给目标设备
+  const activeWorkspaceRoot =
+    effectiveTargetNodeId && focusedNodeId && effectiveTargetNodeId !== focusedNodeId
+      ? ''
+      : rawWorkspaceRoot;
+
+  const plugins = usePluginStore((s) =>
+    effectiveTargetNodeId && s.byNode[effectiveTargetNodeId]
+      ? s.byNode[effectiveTargetNodeId].plugins
+      : s.plugins,
+  );
   const refreshPlugins = usePluginStore((s) => s.refreshPlugins);
 
   const sources = useMarketStore((s) => s.sources);
@@ -199,16 +285,46 @@ export const MarketCanvas: React.FC = () => {
     }
   }, [search.item, search.plugin, search.view]);
 
-  // 节点切换时并行刷新已安装资产、市场源与更新状态
-  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const lastRouteNodeIdRef = React.useRef<string | null>(routeNodeId);
+
+  // 外部路由进入特定 /nodes/$nodeId/market 或初始化时，将单机目标设备同步到 market.store（绝不断开其他设备）
+  React.useEffect(() => {
+    const routeChanged = routeNodeId !== lastRouteNodeIdRef.current;
+    lastRouteNodeIdRef.current = routeNodeId;
+
+    if (routeChanged && isTargetNodeConnected(routeNodeId) && routeNodeId !== targetNodeId) {
+      setWideRead(false);
+      setSelection(null);
+      void setTargetNodeId(routeNodeId, { workspaceRoot: activeWorkspaceRoot, reload: false });
+      return;
+    }
+
+    if (effectiveTargetNodeId && targetNodeId !== effectiveTargetNodeId) {
+      void setTargetNodeId(effectiveTargetNodeId, {
+        workspaceRoot: activeWorkspaceRoot,
+        reload: false,
+      });
+    }
+  }, [
+    activeWorkspaceRoot,
+    effectiveTargetNodeId,
+    isTargetNodeConnected,
+    routeNodeId,
+    setTargetNodeId,
+    targetNodeId,
+  ]);
+
+  // 目标设备切换时并行刷新该设备的已安装资产、市场源与更新状态
+  const nodeKey = effectiveTargetNodeId || activeNodeId || endpointAddress || 'default';
   React.useEffect(() => {
     void loadSources(false);
-    void refreshPlugins(activeWorkspaceRoot);
+    void refreshPlugins(activeWorkspaceRoot, effectiveTargetNodeId ?? undefined);
     void loadMcpServers();
     void loadSkills(activeWorkspaceRoot);
     void checkUpdates();
   }, [
     nodeKey,
+    effectiveTargetNodeId,
     activeWorkspaceRoot,
     loadSources,
     refreshPlugins,
@@ -217,7 +333,7 @@ export const MarketCanvas: React.FC = () => {
     checkUpdates,
   ]);
 
-  // 切换主市场分区或节点时，自动按目标市场加载目录（Verdor 市场 vs Claude / Codex 市场）
+  // 切换主市场分区或目标设备时，自动按目标市场加载目录（Verdor 市场 vs Claude / Codex 市场）
   React.useEffect(() => {
     if (activeTab === 'verdor') {
       setEcosystem('verdor_plugin');
@@ -260,8 +376,12 @@ export const MarketCanvas: React.FC = () => {
   }, [selection, wideRead]);
 
   const updateRouteSearch = React.useCallback(
-    (patch: Partial<{ view: ActiveMarketTab; tab: MarketInstalledTab; item?: string }>) => {
-      if (!activeNodeId) return;
+    (
+      patch: Partial<{ view: ActiveMarketTab; tab: MarketInstalledTab; item?: string }>,
+      overrideNodeId?: string,
+    ) => {
+      const routeTarget = overrideNodeId || effectiveTargetNodeId || activeNodeId;
+      if (!routeTarget) return;
       const nextView = patch.view ?? activeTab;
       const nextSearch: Record<string, string | undefined> = {
         view: nextView,
@@ -270,12 +390,27 @@ export const MarketCanvas: React.FC = () => {
       };
       void navigate({
         to: '/nodes/$nodeId/market' as never,
-        params: { nodeId: activeNodeId } as never,
+        params: { nodeId: routeTarget } as never,
         search: nextSearch as never,
         replace: true,
       });
     },
-    [activeNodeId, activeTab, installedTab, navigate],
+    [activeNodeId, activeTab, effectiveTargetNodeId, installedTab, navigate],
+  );
+
+  const handleTargetDeviceChange = React.useCallback(
+    (nextNodeId: string) => {
+      const clean = nextNodeId.trim();
+      if (!clean || clean === 'all') return;
+      setWideRead(false);
+      setSelection(null);
+      lastRouteNodeIdRef.current = clean;
+      const nextWorkspaceRoot =
+        focusedNodeId && clean !== focusedNodeId ? '' : rawWorkspaceRoot;
+      void setTargetNodeId(clean, { workspaceRoot: nextWorkspaceRoot, reload: false });
+      updateRouteSearch({}, clean);
+    },
+    [focusedNodeId, rawWorkspaceRoot, setTargetNodeId, updateRouteSearch],
   );
 
   const handleSelectActiveTab = React.useCallback(
@@ -521,13 +656,14 @@ export const MarketCanvas: React.FC = () => {
             className="flex min-w-0 shrink-0 items-center gap-1.5"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
-            {!isCompactTopbar ? (
-              <ContextualDeviceScopePill
-                compact={false}
-                popoverTitle={t('market.canvas.devicePopoverTitle')}
-                switchToastPrefix={t('market.canvas.deviceSwitchToastPrefix')}
-              />
-            ) : null}
+            <ContextualDeviceScopePill
+              mode="target"
+              value={effectiveTargetNodeId}
+              onChange={handleTargetDeviceChange}
+              compact={isCompactTopbar}
+              popoverTitle={t('market.canvas.devicePopoverTitle')}
+              switchToastPrefix={t('market.canvas.deviceSwitchToastPrefix')}
+            />
             {!isMobileViewport ? (
               <Button
                 type="button"
@@ -540,7 +676,7 @@ export const MarketCanvas: React.FC = () => {
                 className={cn(
                   'shrink-0 whitespace-nowrap',
                   isCompactTopbar && 'px-2.5',
-                  isSourcesDrawerActive && 'border-primary/50 bg-primary/8 text-primary',
+                  isSourcesDrawerActive && 'border-emphasis/50 bg-emphasis/8 text-emphasis',
                 )}
               >
                 <Globe className="size-3.5" strokeWidth={1.75} />
@@ -570,6 +706,24 @@ export const MarketCanvas: React.FC = () => {
         {/* Market LSide 唯一主滚动容器 */}
         <div className="contain-panel min-h-0 flex-1 overflow-y-auto px-6 py-6">
           <div className="mx-auto w-full max-w-[1040px]">
+            {showTargetDeviceBanner && targetDevice ? (
+              <div
+                data-slot="market-target-device-banner"
+                data-target-node-id={targetDevice.deviceId}
+                className="mb-4 flex items-center gap-2 rounded-lg border border-border/75 bg-secondary/35 px-3 py-2 text-[12px] text-muted-foreground"
+              >
+                <span
+                  aria-hidden="true"
+                  className="size-2 shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: resolveDeviceColorTone(targetDevice.colorToken).dotColor,
+                  }}
+                />
+                <span className="min-w-0 truncate">
+                  {t('market.targetDeviceBanner', { device: targetDeviceAlias })}
+                </span>
+              </div>
+            ) : null}
             {activeTab === 'installed' ? (
               <MarketInstalledView
                 activeTab={installedTab}

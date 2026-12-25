@@ -99,6 +99,8 @@ export interface SessionContextStripProps {
   mode: 'welcome' | 'chat';
   /** 当前活跃会话 ID（欢迎态为 `null`）。 */
   sessionId?: string | null;
+  /** 可选目标运行设备 ID（多设备下用于隔离模型元信息解析、绑定写回与设备状态判断）。 */
+  targetNodeId?: string | null;
   /** 当前选中的智能体/服务商 ID（支持首条消息前草稿态直接查询剩余额度）。 */
   providerId?: string | null;
   /** 当前会话或草稿绑定的账号 ID（`design/0068`，省略时按当前会话或默认账号解析）。 */
@@ -376,6 +378,7 @@ function resolveEngineSettingsNavigation(
  */
 export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   mode,
+  targetNodeId: propTargetNodeId,
   providerId: propProviderId,
   accountId: propAccountId,
   accountLabel: propAccountLabel,
@@ -391,6 +394,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const { t } = useAppTranslation('composer');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const connection = useConnectionStore((s) => s.connection);
+  const devicesById = useConnectionStore((s) => s.devicesById);
   const sessionSummary = useSessionStore((s) => s.view.session);
   const sessionUsage = useSessionStore((s) => s.view?.sessionUsage ?? null);
   const latestTurnUsage = useSessionStore((s) => s.view?.latestTurnUsage ?? null);
@@ -506,7 +510,13 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
 
   const isWelcome = mode === 'welcome';
   const popSide = isWelcome ? 'bottom' : 'top';
-  const nodeKey = activeNodeId || connection.endpointAddress || 'default';
+  const effectiveTargetNodeId = (propTargetNodeId ?? '').trim() || activeNodeId || '';
+  const targetDevice = effectiveTargetNodeId ? (devicesById[effectiveTargetNodeId] ?? null) : null;
+  const effectiveHarnesses = targetDevice ? targetDevice.harnesses : connection.harnesses;
+  const effectiveConnected = targetDevice
+    ? targetDevice.status === 'connected'
+    : connection.status === 'connected';
+  const nodeKey = effectiveTargetNodeId || connection.endpointAddress || 'default';
 
   const effectiveProviderId = resolveEffectiveProviderId(
     propProviderId,
@@ -515,10 +525,10 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   );
   const currentHarness = React.useMemo(
     () =>
-      connection.harnesses.find(
+      effectiveHarnesses.find(
         (h) => h.id.trim().toLowerCase() === effectiveProviderId,
       ) ?? null,
-    [connection.harnesses, effectiveProviderId],
+    [effectiveHarnesses, effectiveProviderId],
   );
   const enabledEngineAccounts = React.useMemo<readonly HarnessAccountSummary__Output[]>(
     () => (currentHarness?.accounts ?? []).filter((acct) => acct.enabled),
@@ -652,14 +662,14 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   // 选定助手或切节点时受控单账号检查（缺失或超过 5 分钟时自动同步）
   React.useEffect(() => {
     if (!effectiveProviderId || !isLiveCandidate || usageUnsupported) return;
-    if (connection.status !== 'connected') return;
+    if (!effectiveConnected) return;
     void ensureProviderQuota(effectiveProviderId, {
       accountId: effectiveAccountId,
       force: false,
       maxAgeMs: QUOTA_OPEN_AUTO_REFRESH_AGE_MS,
     });
   }, [
-    connection.status,
+    effectiveConnected,
     effectiveAccountId,
     effectiveProviderId,
     ensureProviderQuota,
@@ -675,12 +685,17 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       !effectiveProviderId ||
       !isLiveCandidate ||
       usageUnsupported ||
-      connection.status !== 'connected'
+      !effectiveConnected
     ) {
       return;
     }
     const timer = window.setInterval(() => {
-      if (useConnectionStore.getState().connection.status !== 'connected') return;
+      const connState = useConnectionStore.getState();
+      const targetDev = effectiveTargetNodeId ? connState.devicesById[effectiveTargetNodeId] : null;
+      const liveConnected = targetDev
+        ? targetDev.status === 'connected'
+        : connState.connection.status === 'connected';
+      if (!liveConnected) return;
       setNowMs(Date.now());
       void ensureProviderQuota(effectiveProviderId, {
         accountId: effectiveAccountId,
@@ -690,9 +705,10 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     }, QUOTA_AUTO_POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [
-    connection.status,
+    effectiveConnected,
     effectiveAccountId,
     effectiveProviderId,
+    effectiveTargetNodeId,
     ensureProviderQuota,
     isLiveCandidate,
     nodeKey,
@@ -708,7 +724,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       !effectiveProviderId ||
       !isLiveCandidate ||
       usageUnsupported ||
-      connection.status !== 'connected'
+      !effectiveConnected
     ) {
       return;
     }
@@ -719,7 +735,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       });
     }
   }, [
-    connection.status,
+    effectiveConnected,
     effectiveAccountId,
     effectiveProviderId,
     ensureProviderQuota,
@@ -752,7 +768,12 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     const delay = Math.min(earliestReset - current + 500, 60 * 60 * 1000);
     const timer = window.setTimeout(() => {
       setNowMs(Date.now());
-      if (useConnectionStore.getState().connection.status === 'connected') {
+      const connState = useConnectionStore.getState();
+      const targetDev = effectiveTargetNodeId ? connState.devicesById[effectiveTargetNodeId] : null;
+      const liveConnected = targetDev
+        ? targetDev.status === 'connected'
+        : connState.connection.status === 'connected';
+      if (liveConnected) {
         void ensureProviderQuota(effectiveProviderId, {
           accountId: effectiveAccountId,
           force: false,
@@ -760,7 +781,13 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       }
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [effectiveAccountId, effectiveProviderId, ensureProviderQuota, providerSnapshot]);
+  }, [
+    effectiveAccountId,
+    effectiveProviderId,
+    effectiveTargetNodeId,
+    ensureProviderQuota,
+    providerSnapshot,
+  ]);
 
   // 打开合并浮卡时：若上次同步已超过 5 分钟（或尚未同步）立即自动刷新
   React.useEffect(() => {
@@ -770,7 +797,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       effectiveProviderId &&
       isLiveCandidate &&
       !usageUnsupported &&
-      connection.status === 'connected'
+      effectiveConnected
     ) {
       void ensureProviderQuota(effectiveProviderId, {
         accountId: effectiveAccountId,
@@ -779,7 +806,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       });
     }
   }, [
-    connection.status,
+    effectiveConnected,
     effectiveAccountId,
     effectiveProviderId,
     ensureProviderQuota,
@@ -849,8 +876,9 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     ],
   );
   const fallbackMetadataMap = useResolvedModelsMetadata(fallbackQueries, {
-    enabled: !isWelcome && propModelMetadata === undefined && connection.status === 'connected',
+    enabled: !isWelcome && propModelMetadata === undefined && effectiveConnected,
     nodeKey,
+    targetNodeId: effectiveTargetNodeId || undefined,
   });
   const resolvedModelMeta = React.useMemo(() => {
     if (propModelMetadata !== undefined) return propModelMetadata;
@@ -976,7 +1004,11 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const handleBindCatalogCandidate = React.useCallback(
     async (candidate: ModelCatalogCandidate__Output) => {
       if (!bindingModelId) return;
-      const client = getVerdorClient();
+      const baseClient = getVerdorClient();
+      const client =
+        effectiveTargetNodeId && typeof baseClient.forNode === 'function'
+          ? baseClient.forNode(effectiveTargetNodeId)
+          : baseClient;
       if (typeof client?.upsertModelCatalogBinding !== 'function') {
         setBindingError(t('contextStrip.bindUnsupported'));
         return;
@@ -1018,13 +1050,17 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         }
       }
     },
-    [bindingAccountId, bindingModelId, bindingScopeProviderId, nodeKey, t],
+    [bindingAccountId, bindingModelId, bindingScopeProviderId, effectiveTargetNodeId, nodeKey, t],
   );
 
   const handleSaveManualContextWindow = React.useCallback(
     async (tokens: number) => {
       if (!bindingModelId) return;
-      const client = getVerdorClient();
+      const baseClient = getVerdorClient();
+      const client =
+        effectiveTargetNodeId && typeof baseClient.forNode === 'function'
+          ? baseClient.forNode(effectiveTargetNodeId)
+          : baseClient;
       if (typeof client?.upsertModelCatalogBinding !== 'function') {
         setBindingError(t('contextStrip.manualWindowUnsupported'));
         return;
@@ -1066,7 +1102,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         }
       }
     },
-    [bindingAccountId, bindingModelId, bindingScopeProviderId, nodeKey, t],
+    [bindingAccountId, bindingModelId, bindingScopeProviderId, effectiveTargetNodeId, nodeKey, t],
   );
 
   const handleOpenEngineSettings = React.useCallback(() => {
@@ -1111,12 +1147,13 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
 
   const handleOpenUsageForProvider = React.useCallback(() => {
     closePanel();
-    if (!activeNodeId || typeof window === 'undefined') return;
+    const targetNode = effectiveTargetNodeId || activeNodeId;
+    if (!targetNode || typeof window === 'undefined') return;
     const query = effectiveScopeKey
       ? `?provider=${encodeURIComponent(effectiveScopeKey)}`
       : '';
-    window.location.hash = `#/nodes/${encodeURIComponent(activeNodeId)}/usage${query}`;
-  }, [activeNodeId, closePanel, effectiveScopeKey]);
+    window.location.hash = `#/nodes/${encodeURIComponent(targetNode)}/usage${query}`;
+  }, [activeNodeId, closePanel, effectiveScopeKey, effectiveTargetNodeId]);
 
   const handleManualRefreshQuota = React.useCallback(() => {
     if (!effectiveProviderId || isRefreshingProvider || isCoolingDown) return;

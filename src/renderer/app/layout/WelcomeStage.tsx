@@ -10,6 +10,7 @@ import { AnimatePresence, animate, m } from 'motion/react';
 import { useNavigate } from '@tanstack/react-router';
 import { Compass, History, Laptop, Sparkles, Wrench } from 'lucide-react';
 import { VerdorBrandIcon } from '@/components/icons';
+import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
 import { TagPill } from '@/components/ui/tag-pill';
 import type {
   BootstrapAuthRequiredEvent__Output,
@@ -32,13 +33,19 @@ import {
   type ComposerSubmitOutcome,
   type NamedProviderEntry,
 } from '@/features/composer/index';
+import { resolveDefaultNewSessionTargetNodeId } from '@/features/composer/ComposerBar';
 import {
   rememberDraftModelPreference,
   rememberProviderSelection,
   restoreDraftProvider,
 } from '@/features/composer/providerCatalog';
 import { AcpAuthDialog } from '@/features/settings/index';
+import {
+  resolveDeviceDisplayName,
+  resolveDeviceLinkLabel,
+} from '@/features/sidebar/deviceDisplayHelpers';
 import { extractProjectName } from '@/lib/format';
+import { useCanOpenLocalFiles } from '@/lib/localFileActions';
 import {
   computeLaunchEmblemFlipDelta,
   consumeLaunchEmblemSnapshot,
@@ -132,6 +139,7 @@ interface FrozenPendingTurn {
   readonly payload: WelcomeDraftSubmitPayload;
   readonly model: Pick<WelcomeDraftSubmitPayload, 'modelProvider' | 'modelId'>;
   readonly firstMessage: string;
+  readonly targetNodeId: string;
   readonly workspaceRoot: string;
   readonly repoIds: readonly string[];
   readonly initialTagIds: readonly string[];
@@ -200,14 +208,108 @@ const welcomeActionClass =
  */
 export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, className }) => {
   const { t } = useAppTranslation('nav');
+  const { t: tCommon } = useAppTranslation('common');
   const navigate = useNavigate();
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
   const nodes = useConnectionStore((s) => s.nodes);
-  const connectionStatus = useConnectionStore((s) => s.connection.status);
-  const connectionMode = useConnectionStore((s) => s.connection.mode);
-  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const harnesses = useConnectionStore((s) => s.connection.harnesses);
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const localDeviceId = useConnectionStore((s) => s.localDeviceId);
+  const lastNewSessionDeviceId = useConnectionStore((s) => s.lastNewSessionDeviceId);
+  const setLastNewSessionDeviceId = useConnectionStore((s) => s.setLastNewSessionDeviceId);
+  const refreshConfigSummary = useConnectionStore((s) => s.refreshConfigSummary);
+  const storeConnectionStatus = useConnectionStore((s) => s.connection.status);
+  const storeConnectionMode = useConnectionStore((s) => s.connection.mode);
+  const storeEndpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
+  const storeHarnesses = useConnectionStore((s) => s.connection.harnesses);
+
+  const defaultTargetNodeId = React.useMemo(
+    () =>
+      resolveDefaultNewSessionTargetNodeId({
+        devices,
+        devicesById,
+        viewScope,
+        lastNewSessionDeviceId,
+        localDeviceId,
+        focusedNodeId,
+        activeNodeId,
+      }),
+    [
+      activeNodeId,
+      devices,
+      devicesById,
+      focusedNodeId,
+      lastNewSessionDeviceId,
+      localDeviceId,
+      viewScope,
+    ],
+  );
+
+  const [selectedTargetNodeId, setSelectedTargetNodeId] = React.useState<string>(
+    () => defaultTargetNodeId || activeNodeId || '',
+  );
+
+  React.useEffect(() => {
+    if (viewScope && viewScope !== 'all') {
+      const scoped = devicesById[viewScope];
+      if (scoped && scoped.status === 'connected' && !scoped.reconnecting) {
+        if (selectedTargetNodeId !== scoped.deviceId) {
+          setSelectedTargetNodeId(scoped.deviceId);
+        }
+        return;
+      }
+    }
+    const currentDevice = selectedTargetNodeId ? devicesById[selectedTargetNodeId] : undefined;
+    const currentStillConnected = Boolean(
+      currentDevice && currentDevice.status === 'connected' && !currentDevice.reconnecting,
+    );
+    if (
+      (!selectedTargetNodeId || (devices.length > 0 && !currentStillConnected)) &&
+      defaultTargetNodeId &&
+      selectedTargetNodeId !== defaultTargetNodeId
+    ) {
+      setSelectedTargetNodeId(defaultTargetNodeId);
+    }
+  }, [defaultTargetNodeId, devices.length, devicesById, selectedTargetNodeId, viewScope]);
+
+  const effectiveTargetNodeId = selectedTargetNodeId || defaultTargetNodeId || activeNodeId || '';
+  const targetDevice = effectiveTargetNodeId ? (devicesById[effectiveTargetNodeId] ?? null) : null;
+  const connectionStatus = targetDevice ? targetDevice.status : storeConnectionStatus;
+  const connectionMode = targetDevice ? targetDevice.mode : storeConnectionMode;
+  const endpointAddress = targetDevice ? targetDevice.endpointAddress : storeEndpointAddress;
+  const harnesses = targetDevice ? targetDevice.harnesses : storeHarnesses;
+
+  const handleSelectTargetNode = React.useCallback(
+    (nextNodeId: string) => {
+      const clean = nextNodeId.trim();
+      if (!clean) return;
+      setSelectedTargetNodeId(clean);
+      setLastNewSessionDeviceId(clean);
+      const projectStore = useProjectStore.getState();
+      if (typeof projectStore.projectNode === 'function') {
+        projectStore.projectNode(clean);
+      }
+      if (!projectStore.byNode?.[clean]?.loaded && typeof projectStore.loadForNode === 'function') {
+        void projectStore.loadForNode(clean).catch(() => {});
+      }
+      if (!useConnectionStore.getState().configSummaryByNode?.[clean]) {
+        void refreshConfigSummary(clean).catch(() => {});
+      }
+    },
+    [refreshConfigSummary, setLastNewSessionDeviceId],
+  );
+
+  React.useEffect(() => {
+    if (!effectiveTargetNodeId || connectionStatus !== 'connected') return;
+    const projectStore = useProjectStore.getState();
+    if (!projectStore.byNode?.[effectiveTargetNodeId]?.loaded && typeof projectStore.loadForNode === 'function') {
+      void projectStore.loadForNode(effectiveTargetNodeId).catch(() => {});
+    }
+  }, [connectionStatus, effectiveTargetNodeId]);
+
   const sessions = useSessionStore((s) => s.sessions);
   const tagDefinitions = useSessionStore((s) => s.tagDefinitions);
   const draftTagIds = useSessionStore((s) => s.draftTagIds);
@@ -227,13 +329,24 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const finalizeCreatedSession = useSessionStore((s) => s.finalizeCreatedSession);
   const sendCommand = useSessionStore((s) => s.sendCommand);
 
-  const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
-  const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const projectActiveNodeId = useProjectStore((s) => s.activeNodeId);
+  const projectByNode = useProjectStore((s) => s.byNode);
+  const storeDraftRepoIds = useProjectStore((s) => s.draftRepoIds);
+  const storeRegisteredRepos = useProjectStore((s) => s.registeredRepos);
+  const targetProjectBucket =
+    effectiveTargetNodeId &&
+    effectiveTargetNodeId !== projectActiveNodeId &&
+    projectByNode?.[effectiveTargetNodeId]
+      ? projectByNode[effectiveTargetNodeId]
+      : null;
+  const draftRepoIds = targetProjectBucket?.draftRepoIds ?? storeDraftRepoIds;
+  const registeredRepos = targetProjectBucket?.registeredRepos ?? storeRegisteredRepos;
   const unsupportedByNode = useProjectStore((s) => s.unsupportedByNode);
   const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
 
-  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const nodeKey = effectiveTargetNodeId || endpointAddress || 'default';
   const legacyDaemonMode = Boolean(unsupportedByNode[nodeKey]);
+  const canOpenLocalOnTarget = useCanOpenLocalFiles(effectiveTargetNodeId || undefined);
 
   const setWorkspaceRoot = useWorkspaceStore((s) => s.setWorkspaceRoot);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
@@ -683,9 +796,14 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     ? extractProjectName(effectiveWorkspaceRoot)
     : t('app.welcome.chooseWorkspace');
 
+  const allowLocalDirectoryPicker =
+    devices.length > 0
+      ? capabilities.canSelectLocalDir && canOpenLocalOnTarget
+      : capabilities.canSelectLocalDir;
+
   const handleChooseWorkspace = React.useCallback(async () => {
     setError(null);
-    if (capabilities.canSelectLocalDir) {
+    if (allowLocalDirectoryPicker) {
       try {
         const token = activeTokenRef.current;
         const picked = await getVerdorClient().selectDirectory();
@@ -701,7 +819,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     }
     setManualPath(effectiveWorkspaceRoot);
     setPathDialogOpen(true);
-  }, [capabilities.canSelectLocalDir, effectiveWorkspaceRoot, openNewSessionDraft, setWorkspaceRoot]);
+  }, [allowLocalDirectoryPicker, effectiveWorkspaceRoot, openNewSessionDraft, setWorkspaceRoot]);
 
   const handleConfirmManualPath = React.useCallback(
     (e: React.FormEvent) => {
@@ -716,8 +834,12 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   );
 
   const cleanupUnstartedSession = React.useCallback(
-    async (sessionId: string, fallbackWorkspaceRoot: string) => {
-      const client = getVerdorClient();
+    async (sessionId: string, fallbackWorkspaceRoot: string, targetNodeId?: string) => {
+      const baseClient = getVerdorClient();
+      const client =
+        targetNodeId && typeof baseClient.forNode === 'function'
+          ? baseClient.forNode(targetNodeId)
+          : baseClient;
       if (typeof client.deleteSession === 'function') {
         try {
           await client.deleteSession({ sessionId });
@@ -729,7 +851,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       if (store.activeSessionId === sessionId) {
         store.openNewSessionDraft(legacyDaemonMode ? fallbackWorkspaceRoot : '');
       }
-      void store.refreshSessions();
+      void store.refreshSessions('', '', targetNodeId || undefined);
     },
     [legacyDaemonMode],
   );
@@ -741,6 +863,13 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       completedDispatchedRef.current = false;
       pendingEnterChatRef.current = null;
       submittingRef.current = true;
+      const bootstrapTargetNodeId =
+        frozen.targetNodeId ||
+        effectiveTargetNodeId ||
+        activeNodeId ||
+        useConnectionStore.getState().activeNodeId ||
+        '';
+      const bootstrapNodeKey = bootstrapTargetNodeId || nodeKey;
 
       setError(null);
       setAuthGuide(null);
@@ -826,13 +955,22 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   attachments: frozen.payload.attachments,
                 });
 
-                await finalizeCreatedSession(created, frozen.workspaceRoot, frozen.firstMessage);
+                await finalizeCreatedSession(
+                  created,
+                  frozen.workspaceRoot,
+                  frozen.firstMessage,
+                  bootstrapTargetNodeId || undefined,
+                );
                 sessionFinalized = true;
                 if (activeTokenRef.current !== token) {
                   useSessionStore
                     .getState()
                     .rollbackOptimisticUserTurn(created.sessionId, clientCmdId);
-                  void cleanupUnstartedSession(created.sessionId, frozen.workspaceRoot);
+                  void cleanupUnstartedSession(
+                    created.sessionId,
+                    frozen.workspaceRoot,
+                    bootstrapTargetNodeId || undefined,
+                  );
                   return;
                 }
 
@@ -842,11 +980,16 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   frozen.model.modelProvider && frozen.model.modelId
                     ? `${frozen.model.modelProvider}::${frozen.model.modelId}`
                     : frozen.model.modelId || created.modelId || '';
-                rememberProviderSelection(committedProviderId, nodeKey);
+                rememberProviderSelection(committedProviderId, bootstrapNodeKey);
                 if (committedModelValue) {
-                  rememberDraftModelPreference(committedProviderId, committedModelValue, nodeKey, {
-                    rememberProvider: true,
-                  });
+                  rememberDraftModelPreference(
+                    committedProviderId,
+                    committedModelValue,
+                    bootstrapNodeKey,
+                    {
+                      rememberProvider: true,
+                    },
+                  );
                 }
 
                 if (!legacyDaemonMode) {
@@ -858,7 +1001,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
                 const capturedDraftKey = draftKey;
                 const capturedFrozenDraft = frozen.draft;
-                const createdSessionDraftKey = sessionDraftKey(nodeKey, created.sessionId);
+                const createdSessionDraftKey = sessionDraftKey(bootstrapNodeKey, created.sessionId);
                 consumeDraft(capturedDraftKey, capturedFrozenDraft, { keepPreviewUrls: true });
                 setSyncVersion((v) => v + 1);
 
@@ -882,14 +1025,18 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                       created.sessionId,
                       frozen.payload.selectedSkillNames,
                       frozen.payload.availableSkillNames,
+                      bootstrapTargetNodeId || undefined,
                     );
                     let confirmedTurnId = '';
                     try {
-                      const ack = await sendCommand({
-                        sessionId: created.sessionId,
-                        clientCmdId,
-                        submitTurn: submitTurnPayload,
-                      });
+                      const ack = await sendCommand(
+                        {
+                          sessionId: created.sessionId,
+                          clientCmdId,
+                          submitTurn: submitTurnPayload,
+                        },
+                        bootstrapTargetNodeId ? { nodeId: bootstrapTargetNodeId } : undefined,
+                      );
                       if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
                         throw new Error(ack.message || t('app.welcome.messageSendFailed'));
                       }
@@ -942,8 +1089,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   }
                 })();
 
-                const targetNodeId =
-                  activeNodeId || useConnectionStore.getState().activeNodeId;
+                const targetNodeId = bootstrapTargetNodeId;
                 if (!targetNodeId) {
                   return;
                 }
@@ -952,6 +1098,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   if (activeTokenRef.current !== token) return;
                   const initialSanitizeCtx = buildSessionRightSideSanitizeContext(created);
                   hydrateSessionFromServer(created.sessionId, null, initialSanitizeCtx, {
+                    nodeId: targetNodeId,
                     isCurrentActive: true,
                     persistIfDefaultCreated: true,
                   });
@@ -984,7 +1131,11 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   .getState()
                   .rollbackOptimisticUserTurn(created.sessionId, clientCmdId);
                 if (sessionFinalized) {
-                  void cleanupUnstartedSession(created.sessionId, frozen.workspaceRoot);
+                  void cleanupUnstartedSession(
+                    created.sessionId,
+                    frozen.workspaceRoot,
+                    bootstrapTargetNodeId || undefined,
+                  );
                 }
                 submittingRef.current = false;
                 settleSubmitOutcome('failed');
@@ -1010,6 +1161,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             })();
           },
         },
+        bootstrapTargetNodeId || undefined,
       );
 
       activeStreamRef.current = streamHandle;
@@ -1018,6 +1170,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       activeNodeId,
       cleanupUnstartedSession,
       draftKey,
+      effectiveTargetNodeId,
       finalizeCreatedSession,
       legacyDaemonMode,
       navigate,
@@ -1068,7 +1221,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       const token = activeTokenRef.current;
       let workspace = legacyDaemonMode ? effectiveWorkspaceRoot.trim() : '';
       if (legacyDaemonMode && !workspace) {
-        if (capabilities.canSelectLocalDir) {
+        if (allowLocalDirectoryPicker) {
           try {
             const picked = await getVerdorClient().selectDirectory();
             if (token !== activeTokenRef.current || draft !== readDraft(draftKey)) return 'skipped';
@@ -1097,6 +1250,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         draft,
         model,
         firstMessage: payload.prompt || payload.attachments?.map((file) => file.name).join('\n') || rawTitle,
+        targetNodeId: effectiveTargetNodeId,
         payload: {
           ...payload,
           providerId: effectivePid,
@@ -1117,10 +1271,11 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       });
     },
     [
-      capabilities.canSelectLocalDir,
+      allowLocalDirectoryPicker,
       draftKey,
       draftRepoIds,
       draftTagIds,
+      effectiveTargetNodeId,
       effectiveWorkspaceRoot,
       harnesses,
       launchBootstrapStream,
@@ -1163,36 +1318,52 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
   const latestSession = sessions[0] ?? null;
   const activeNode = React.useMemo(
-    () => (activeNodeId ? nodes.find((n) => n.nodeId === activeNodeId) ?? null : null),
-    [activeNodeId, nodes],
+    () => (effectiveTargetNodeId ? nodes.find((n) => n.nodeId === effectiveTargetNodeId) ?? null : null),
+    [effectiveTargetNodeId, nodes],
   );
-  const welcomeDeviceLabel =
-    activeNode?.label?.trim() ||
-    (connectionMode === 'remote' ? t('app.welcome.remoteDevice') : t('app.welcome.localDevice'));
+  const targetDeviceTone = targetDevice ? resolveDeviceColorTone(targetDevice.colorToken) : null;
+  const welcomeDeviceLabel = targetDevice
+    ? resolveDeviceDisplayName(targetDevice, tCommon('deviceScope.linkLocal'))
+    : activeNode?.label?.trim() ||
+      (connectionMode === 'remote' ? t('app.welcome.remoteDevice') : t('app.welcome.localDevice'));
   const welcomeReadinessMeta = React.useMemo(() => {
+    if (targetDevice && connectionStatus === 'connected' && !targetDevice.reconnecting) {
+      return {
+        label:
+          devices.length > 1
+            ? resolveDeviceLinkLabel(targetDevice, tCommon)
+            : t('app.welcome.statusReady'),
+        dotClass: 'ring-2 ring-primary/15',
+        dotColor: targetDeviceTone?.dotColor,
+      };
+    }
     if (connectionStatus === 'connected') {
       return {
         label: t('app.welcome.statusReady'),
         dotClass: 'bg-primary ring-2 ring-primary/20',
+        dotColor: undefined,
       };
     }
     if (connectionStatus === 'connecting') {
       return {
         label: t('app.welcome.statusConnecting'),
         dotClass: 'bg-amber dot-running',
+        dotColor: undefined,
       };
     }
     if (connectionStatus === 'error') {
       return {
         label: t('app.welcome.statusError'),
         dotClass: 'bg-destructive',
+        dotColor: undefined,
       };
     }
     return {
       label: t('app.welcome.statusDisconnected'),
       dotClass: 'bg-muted-foreground/65',
+      dotColor: undefined,
     };
-  }, [connectionStatus, t]);
+  }, [connectionStatus, devices.length, t, tCommon, targetDevice, targetDeviceTone?.dotColor]);
 
   const activeProviderDisplayName =
     frozenTurn?.providerName ||
@@ -1296,6 +1467,11 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   <span
                     aria-hidden="true"
                     className={cn('size-1.5 shrink-0 rounded-full', welcomeReadinessMeta.dotClass)}
+                    style={
+                      welcomeReadinessMeta.dotColor
+                        ? { backgroundColor: welcomeReadinessMeta.dotColor }
+                        : undefined
+                    }
                   />
                   <span className="max-w-[180px] truncate">{welcomeDeviceLabel}</span>
                   <span>{welcomeReadinessMeta.label}</span>
@@ -1344,6 +1520,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
               className="mt-7 w-full"
             >
               <WelcomeProjectCard
+                targetNodeId={effectiveTargetNodeId || undefined}
                 legacyDaemonMode={legacyDaemonMode}
                 legacyWorkspaceRoot={effectiveWorkspaceRoot}
                 onChooseLegacyWorkspace={() => void handleChooseWorkspace()}
@@ -1407,6 +1584,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           <ComposerBar
             mode="welcome"
             sessionId={null}
+            targetNodeId={effectiveTargetNodeId || undefined}
+            onTargetNodeChange={handleSelectTargetNode}
             workspaceRoot={effectiveWorkspaceRoot}
             draftKey={draftKey}
             draftMarkup={draftMarkup}
@@ -1475,10 +1654,15 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 animate={{ opacity: 1, y: 0 }}
                 transition={buildSuggestionTransition(0)}
                 onClick={() => {
-                  if (latestSession && activeNodeId) {
+                  const latestNodeId = latestSession
+                    ? useSessionStore.getState().getSessionNodeId(latestSession.sessionId) ||
+                      effectiveTargetNodeId ||
+                      activeNodeId
+                    : null;
+                  if (latestSession && latestNodeId) {
                     void navigate({
                       to: '/nodes/$nodeId/sessions/$sessionId',
-                      params: { nodeId: activeNodeId, sessionId: latestSession.sessionId },
+                      params: { nodeId: latestNodeId, sessionId: latestSession.sessionId },
                     });
                   } else {
                     setDraftMarkup(t('app.welcome.suggestionExplorePrompt'));
@@ -1491,7 +1675,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   <History className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 ) : (
                   <Compass
-                    className="size-3.5 shrink-0 text-primary"
+                    className="size-3.5 shrink-0 text-emphasis"
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />

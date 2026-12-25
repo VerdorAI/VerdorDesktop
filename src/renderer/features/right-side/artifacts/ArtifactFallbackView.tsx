@@ -25,6 +25,7 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatBytes } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useArtifactStore } from '@/stores/artifact.store';
+import { resolveArtifactTargetNodeId } from './artifactDeviceHelpers';
 import type { ArtifactFallbackReason, ArtifactFallbackViewProps } from './viewer-types';
 
 // ==============================
@@ -76,6 +77,7 @@ function pickInitialFile(files: readonly ArtifactVersionFileDto[]): ArtifactVers
  */
 export const ArtifactFallbackView: React.FC<ArtifactFallbackViewProps> = ({
   artifact,
+  artifactNodeId,
   version,
   files,
   reason = 'raw_inspect',
@@ -87,6 +89,10 @@ export const ArtifactFallbackView: React.FC<ArtifactFallbackViewProps> = ({
   const { t } = useAppTranslation('rightSide');
   const pullBlob = useArtifactStore((s) => s.pullBlob);
   const blobCacheBySha = useArtifactStore((s) => s.blobCacheBySha);
+  const resolvedNodeId = resolveArtifactTargetNodeId({
+    explicitNodeId: artifactNodeId,
+    artifact,
+  });
 
   const [selectedPath, setSelectedPath] = React.useState<string>(
     () => pickInitialFile(files)?.path ?? '',
@@ -124,6 +130,7 @@ export const ArtifactFallbackView: React.FC<ArtifactFallbackViewProps> = ({
         const res = await pullBlob(selectedFile.blobSha256, {
           artifactId: artifact.artifactId,
           bypassCache,
+          nodeId: resolvedNodeId,
         });
         if (!res) {
           setLoadFailed(true);
@@ -134,7 +141,7 @@ export const ArtifactFallbackView: React.FC<ArtifactFallbackViewProps> = ({
         setLoadingSha((prev) => (prev === selectedFile.blobSha256 ? null : prev));
       }
     },
-    [artifact.artifactId, isDeclaredBinary, pullBlob, selectedFile],
+    [artifact.artifactId, isDeclaredBinary, pullBlob, resolvedNodeId, selectedFile],
   );
 
   React.useEffect(() => {
@@ -203,7 +210,7 @@ export const ArtifactFallbackView: React.FC<ArtifactFallbackViewProps> = ({
               />
             ) : (
               <Puzzle
-                className="mt-0.5 size-4 shrink-0 text-primary"
+                className="mt-0.5 size-4 shrink-0 text-emphasis"
                 strokeWidth={1.75}
                 aria-hidden="true"
               />
@@ -332,7 +339,7 @@ export const ArtifactFallbackView: React.FC<ArtifactFallbackViewProps> = ({
                       className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
                     >
                       {copied ? (
-                        <Check className="size-3 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                        <Check className="size-3 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
                       ) : (
                         <Copy className="size-3" strokeWidth={1.75} aria-hidden="true" />
                       )}

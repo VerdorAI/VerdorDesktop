@@ -124,17 +124,24 @@ export function resetModelMetadataCatalogCacheForTests(): void {
 
 /**
  * 批量向 `ConfigService.ResolveModelMetadata` 解析当前可见模型列表与会话模型的上下文窗口、
- * 来源标识及未命中推荐候选，按 `(nodeKey, accountId)` 隔离缓存并响应 `ConfigChangedNotice` 即时失效。
+ * 来源标识及未命中推荐候选，按 `(targetNodeId || nodeKey, accountId)` 严格隔离缓存，
+ * 并定向通过 `client.forNode(targetNodeId)` 调用目标设备，杜绝跨设备模型元数据串缓存。
  */
 export function useResolvedModelsMetadata(
   queries: readonly ModelMetadataQueryInput[],
   options: {
     readonly enabled?: boolean;
     readonly nodeKey?: string;
+    readonly targetNodeId?: string | null;
   } = {},
 ): ReadonlyMap<string, ResolvedModelMetadata__Output> {
   const enabled = options.enabled ?? true;
-  const nodeKey = (options.nodeKey || 'default').trim() || 'default';
+  const rawTargetNodeId = (options.targetNodeId ?? '').trim();
+  const rawNodeKey = (options.nodeKey ?? '').trim();
+  const nodeKey = rawTargetNodeId || rawNodeKey || 'default';
+  const rpcTargetNodeId =
+    rawTargetNodeId ||
+    (rawNodeKey && rawNodeKey !== 'default' && rawNodeKey !== 'default-node' ? rawNodeKey : '');
   const [catalogVersion, setCatalogVersion] = React.useState(getCatalogVersionSnapshot);
   React.useEffect(() => {
     setCatalogVersion(getCatalogVersionSnapshot());
@@ -167,7 +174,11 @@ export function useResolvedModelsMetadata(
     const initialSnapshot = buildSnapshotForQueries(nodeKey, queries, now);
     setResolvedMap(initialSnapshot);
 
-    const client = getVerdorClient();
+    const baseClient = getVerdorClient();
+    const client =
+      rpcTargetNodeId && typeof baseClient?.forNode === 'function'
+        ? baseClient.forNode(rpcTargetNodeId)
+        : baseClient;
     if (typeof client?.resolveModelMetadata !== 'function') {
       return;
     }
@@ -232,7 +243,7 @@ export function useResolvedModelsMetadata(
     };
     // normalizedKey 与 catalogVersion 完整表达查询指纹与配置失效代次，避免重复发包。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, nodeKey, normalizedKey, catalogVersion]);
+  }, [enabled, nodeKey, rpcTargetNodeId, normalizedKey, catalogVersion]);
 
   return resolvedMap;
 }

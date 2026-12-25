@@ -137,6 +137,7 @@ class PluginViewerErrorBoundary extends React.Component<
  */
 export const PluginArtifactViewer: React.FC<PluginArtifactViewerProps> = ({
   artifact,
+  artifactNodeId,
   version,
   files,
   typeDescriptor,
@@ -176,6 +177,7 @@ export const PluginArtifactViewer: React.FC<PluginArtifactViewerProps> = ({
     return (
       <ArtifactFallbackView
         artifact={artifact}
+        artifactNodeId={artifactNodeId}
         version={version}
         files={files}
         reason={reason}
@@ -209,7 +211,7 @@ export const PluginArtifactViewer: React.FC<PluginArtifactViewerProps> = ({
     >
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-3.5">
         <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">
-          <Puzzle className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+          <Puzzle className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
           <span className="truncate font-medium text-foreground">{displayTypeName}</span>
         </div>
 
@@ -242,6 +244,7 @@ export const PluginArtifactViewer: React.FC<PluginArtifactViewerProps> = ({
       {inspectRaw ? (
         <ArtifactFallbackView
           artifact={artifact}
+          artifactNodeId={artifactNodeId}
           version={version}
           files={files}
           reason="raw_inspect"

@@ -27,6 +27,10 @@ import type {
   AutomationTriggerKindDto,
 } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
+import {
+  DEFAULT_LOCAL_DEVICE_COLOR,
+  resolveDeviceColorTone,
+} from '@/components/ui/device-color-registry';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -40,6 +44,7 @@ import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import {
   useAutomationStore,
+  type AutomationScheduleWithNode,
   type AutomationTriggerFilter,
 } from '@/stores/automation.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -148,26 +153,65 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
   const settingsModalOpen = useUiStore((s) => s.settingsModalOpen);
   const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
 
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const viewScope = useConnectionStore((s) => s.viewScope);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
 
+  const byNode = useAutomationStore((s) => s.byNode);
   const schedules = useAutomationStore((s) => s.schedules);
   const selectedScheduleId = useAutomationStore((s) => s.selectedScheduleId);
+  const selectedScheduleNodeId = useAutomationStore((s) => s.selectedScheduleNodeId);
   const triggerFilter = useAutomationStore((s) => s.triggerFilter);
   const loading = useAutomationStore((s) => s.loading);
   const unsupportedByOldDaemon = useAutomationStore((s) => s.unsupportedByOldDaemon);
   const setTriggerFilter = useAutomationStore((s) => s.setTriggerFilter);
   const selectSchedule = useAutomationStore((s) => s.selectSchedule);
+  const getSchedulesForScope = useAutomationStore((s) => s.getSchedulesForScope);
+  const loadForNode = useAutomationStore((s) => s.loadForNode);
+  const loadForConnectedNodes = useAutomationStore((s) => s.loadForConnectedNodes);
   const loadAutomations = useAutomationStore((s) => s.loadAutomations);
 
   const [query, setQuery] = React.useState('');
   const [nodeSwitcherLocked, setNodeSwitcherLocked] = React.useState(false);
   const listHoverPlate = useHoverPlate();
 
-  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const connectedDevices = React.useMemo(
+    () => devices.filter((d) => d.status === 'connected'),
+    [devices],
+  );
+  const connectedIdsKey = React.useMemo(
+    () => connectedDevices.map((d) => d.deviceId).sort().join(','),
+    [connectedDevices],
+  );
+  const effectiveScope: 'all' | string =
+    devices.length > 0 ? viewScope || 'all' : activeNodeId || endpointAddress || 'default';
+  const isMultiDeviceAll = devices.length > 0 && effectiveScope === 'all' && connectedDevices.length > 1;
+  const routeNodeParam =
+    devices.length > 0
+      ? effectiveScope === 'all'
+        ? 'all'
+        : effectiveScope
+      : activeNodeId || 'default';
+
   React.useEffect(() => {
+    if (devices.length > 0) {
+      if (effectiveScope === 'all') {
+        void loadForConnectedNodes({ silent: true });
+      } else {
+        void loadForNode(effectiveScope, { silent: true });
+      }
+      return;
+    }
     void loadAutomations({ silent: true });
-  }, [loadAutomations, nodeKey]);
+  }, [connectedIdsKey, devices.length, effectiveScope, loadAutomations, loadForConnectedNodes, loadForNode]);
+
+  const scopedSchedules = React.useMemo<readonly AutomationScheduleWithNode[]>(
+    () => getSchedulesForScope(effectiveScope),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [byNode, devices, effectiveScope, getSchedulesForScope, schedules],
+  );
 
   React.useEffect(() => {
     onOverlayLockChange?.(nodeSwitcherLocked);
@@ -228,10 +272,10 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
   };
 
   const handleCreateSchedule = React.useCallback(() => {
-    if (!activeNodeId || unsupportedByOldDaemon) return;
+    if (!routeNodeParam || unsupportedByOldDaemon) return;
     void navigate({
       to: '/nodes/$nodeId/automations' as never,
-      params: { nodeId: activeNodeId } as never,
+      params: { nodeId: routeNodeParam } as never,
       search: {
         ...(selectedScheduleId ? { schedule: selectedScheduleId } : {}),
         ...(searchObj.tab ? { tab: searchObj.tab } : {}),
@@ -240,21 +284,21 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
     });
     onNavigateDone?.();
   }, [
-    activeNodeId,
     navigate,
     onNavigateDone,
+    routeNodeParam,
     searchObj.tab,
     selectedScheduleId,
     unsupportedByOldDaemon,
   ]);
 
   const handleSelectSchedule = React.useCallback(
-    (scheduleId: string) => {
-      selectSchedule(scheduleId);
-      if (activeNodeId) {
+    (scheduleId: string, scheduleNodeId: string) => {
+      selectSchedule(scheduleId, scheduleNodeId);
+      if (routeNodeParam) {
         void navigate({
           to: '/nodes/$nodeId/automations' as never,
-          params: { nodeId: activeNodeId } as never,
+          params: { nodeId: routeNodeParam } as never,
           search: {
             schedule: scheduleId,
             ...(searchObj.tab ? { tab: searchObj.tab } : {}),
@@ -264,7 +308,7 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
       }
       onNavigateDone?.();
     },
-    [activeNodeId, navigate, onNavigateDone, searchObj.tab, selectSchedule],
+    [navigate, onNavigateDone, routeNodeParam, searchObj.tab, selectSchedule],
   );
 
   const handleOpenNodes = React.useCallback(() => {
@@ -287,7 +331,7 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
 
   const filtered = React.useMemo(() => {
     const keyword = query.trim().toLowerCase();
-    return schedules.filter((item) => {
+    return scopedSchedules.filter((item) => {
       if (triggerFilter !== 'all' && item.triggerKind !== triggerFilter) {
         return false;
       }
@@ -298,7 +342,7 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
         summarizeScheduleTrigger(item).toLowerCase().includes(keyword)
       );
     });
-  }, [query, schedules, triggerFilter]);
+  }, [query, scopedSchedules, triggerFilter]);
 
   const enabledList = React.useMemo(
     () => filtered.filter((item) => item.enabled),
@@ -323,7 +367,7 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
     [t, locale],
   );
 
-  const renderGroup = (label: string, items: readonly AutomationScheduleDto[]) => {
+  const renderGroup = (label: string, items: readonly AutomationScheduleWithNode[]) => {
     if (items.length === 0) return null;
     return (
       <div key={label} className="space-y-0.5">
@@ -333,21 +377,31 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
         </div>
 
         {items.map((schedule) => {
-          const isSelected = schedule.scheduleId === selectedScheduleId;
+          const isSelected =
+            schedule.scheduleId === selectedScheduleId &&
+            (!selectedScheduleNodeId || selectedScheduleNodeId === schedule.nodeId);
           const spine = spineToneForSchedule(schedule, isSelected);
           const latestStatus = schedule.latestRun
             ? getRunStatusPresentation(schedule.latestRun.state)
             : null;
           const timeStampMs = schedule.latestRun?.triggeredUnixMs || schedule.updatedUnixMs;
+          const ownerDevice = isMultiDeviceAll ? devicesById[schedule.nodeId] : undefined;
+          const ownerTone = ownerDevice
+            ? resolveDeviceColorTone(ownerDevice.colorToken || DEFAULT_LOCAL_DEVICE_COLOR)
+            : null;
+          const ownerAlias = ownerDevice
+            ? ownerDevice.alias?.trim() || ownerDevice.hostname?.trim() || ownerDevice.deviceId
+            : '';
 
           return (
             <button
-              key={schedule.scheduleId}
+              key={`${schedule.nodeId}::${schedule.scheduleId}`}
               type="button"
               data-slot="automation-schedule-item"
               data-schedule-id={schedule.scheduleId}
+              data-node-id={schedule.nodeId}
               aria-current={isSelected ? 'page' : undefined}
-              onClick={() => handleSelectSchedule(schedule.scheduleId)}
+              onClick={() => handleSelectSchedule(schedule.scheduleId, schedule.nodeId)}
               onMouseEnter={(event) => listHoverPlate.moveTo(event.currentTarget)}
               onFocus={(event) => listHoverPlate.moveTo(event.currentTarget)}
               className={cn(
@@ -375,6 +429,19 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
                 ) : null}
               </div>
               <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                {ownerTone && ownerAlias ? (
+                  <span
+                    data-slot="automation-row-device-badge"
+                    className="inline-flex max-w-[82px] shrink-0 items-center gap-1 text-[10.5px] text-foreground/80"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="size-[6px] shrink-0 rounded-full"
+                      style={{ backgroundColor: ownerTone.dotColor }}
+                    />
+                    <span className="truncate">{ownerAlias}</span>
+                  </span>
+                ) : null}
                 <span className="min-w-0 flex-1 truncate">
                   {summarizeScheduleTrigger(schedule)}
                 </span>
@@ -461,7 +528,7 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
             <button
               type="button"
               onClick={() => onPinSidebar?.()}
-              className="flex size-7 cursor-pointer items-center justify-center rounded-md text-primary tx-fast hover:bg-sidebar-accent"
+              className="flex size-7 cursor-pointer items-center justify-center rounded-md text-emphasis tx-fast hover:bg-sidebar-accent"
               aria-label={t('automation.sidebar.pinAria')}
               title={t('automation.sidebar.pinAria')}
             >
@@ -536,7 +603,7 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
           <div className="px-2.5 py-6 text-[12px] leading-relaxed text-muted-foreground">
             {t('automation.sidebar.unsupported')}
           </div>
-        ) : loading && schedules.length === 0 ? (
+        ) : loading && scopedSchedules.length === 0 ? (
           <div className="px-2.5 py-6 text-[12px] text-muted-foreground">{t('automation.sidebar.loading')}</div>
         ) : filtered.length > 0 ? (
           <div

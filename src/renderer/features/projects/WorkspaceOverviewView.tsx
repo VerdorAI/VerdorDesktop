@@ -28,7 +28,9 @@ import { resolveRepoTags } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import {
-  buildWorkdirSelectionKey,
+  lookupCanvasRepoGit,
+  lookupCanvasRepoWorktrees,
+  lookupSelectedWorkdir,
   useWorkspaceCanvasStore,
   type RepoGitSnapshot,
   type RepoWorktreesSnapshot,
@@ -53,6 +55,8 @@ function useSafeRouter() {
 /** {@link WorkspaceOverviewView} 组件属性。 */
 export interface WorkspaceOverviewViewProps {
   readonly workspace: WorkspacePreset__Output;
+  /** 该工作区所属的设备节点 ID。 */
+  readonly workspaceNodeId?: string;
   readonly repos: readonly RegisteredRepo__Output[];
   readonly allRegisteredRepos: readonly RegisteredRepo__Output[];
   readonly selectedRepo: RegisteredRepo__Output | null;
@@ -144,6 +148,7 @@ function formatSessionReposLabel(
  */
 export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
   workspace,
+  workspaceNodeId,
   repos,
   allRegisteredRepos,
   selectedRepo,
@@ -234,12 +239,19 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
   }, [activeSessionTagId, sessions]);
 
   const selectedWorkdir = selectedRepo
-    ? selectedWorkdirByKey[buildWorkdirSelectionKey(workspace.workspaceId, selectedRepo.repoId)] ||
-      selectedRepo.originRootPath
+    ? lookupSelectedWorkdir(
+        selectedWorkdirByKey,
+        workspace.workspaceId,
+        selectedRepo.repoId,
+        workspaceNodeId,
+      ) || selectedRepo.originRootPath
     : '';
-  const selectedGit = selectedWorkdir ? repoGitByPath[selectedWorkdir]?.status ?? null : null;
+  const selectedGit = selectedWorkdir
+    ? lookupCanvasRepoGit(repoGitByPath, workspaceNodeId, selectedWorkdir)?.status ?? null
+    : null;
   const selectedWorktrees = selectedRepo
-    ? repoWorktreesByPath[selectedRepo.originRootPath]?.items ?? []
+    ? lookupCanvasRepoWorktrees(repoWorktreesByPath, workspaceNodeId, selectedRepo.originRootPath)
+        ?.items ?? []
     : [];
 
   const resolvedWorkdirs = React.useMemo(() => {
@@ -531,7 +543,7 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                       </div>
                       <div className="shrink-0">
                         {wd.active ? (
-                          <span className="text-[11.5px] text-primary">{t('overview.inUse')}</span>
+                          <span className="text-[11.5px] text-emphasis">{t('overview.inUse')}</span>
                         ) : (
                           <Button
                             type="button"
@@ -548,10 +560,13 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                   ))
                 : repos.map((repo) => {
                     const wdPath =
-                      selectedWorkdirByKey[
-                        buildWorkdirSelectionKey(workspace.workspaceId, repo.repoId)
-                      ] || repo.originRootPath;
-                    const gitSnap = repoGitByPath[wdPath];
+                      lookupSelectedWorkdir(
+                        selectedWorkdirByKey,
+                        workspace.workspaceId,
+                        repo.repoId,
+                        workspaceNodeId,
+                      ) || repo.originRootPath;
+                    const gitSnap = lookupCanvasRepoGit(repoGitByPath, workspaceNodeId, wdPath);
                     const changedCount = gitSnap?.status?.changes?.length ?? 0;
                     const branchLabel =
                       gitSnap?.status?.branch ||
@@ -679,7 +694,7 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                   className={cn(
                     'h-5 cursor-pointer rounded-md border px-2 text-[11px] leading-none tx-fast',
                     activeSessionTagId === 'all'
-                      ? 'border-primary bg-primary/12 font-medium text-primary'
+                      ? 'border-emphasis bg-emphasis/12 font-medium text-emphasis'
                       : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
                   )}
                 >
@@ -711,7 +726,7 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveSessionTagId('all')}
-                        className="cursor-pointer text-[12px] font-medium text-primary hover:underline"
+                        className="cursor-pointer text-[12px] font-medium text-emphasis hover:underline"
                       >
                         查看全部对话
                       </button>
@@ -809,7 +824,7 @@ export const WorkspaceOverviewView: React.FC<WorkspaceOverviewViewProps> = ({
                         {statusLabel ? (
                           <span
                             className={cn(
-                              visualStatus === 'running' && 'text-primary',
+                              visualStatus === 'running' && 'text-emphasis',
                               visualStatus === 'attention' && 'text-amber',
                               visualStatus === 'unread' && 'text-done',
                             )}

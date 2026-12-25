@@ -62,7 +62,15 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { resolveRepoTags, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
+import {
+  lookupCanvasRepoGit,
+  lookupCanvasRepoWorktrees,
+  useWorkspaceCanvasStore,
+} from '@/stores/workspace-canvas.store';
+import {
+  ProjectDeviceBadge,
+  listConnectedProjectDevices,
+} from './projectDeviceHelpers';
 import { RepoAvatar } from './RepoAvatar';
 
 // ==============================
@@ -80,6 +88,8 @@ function useSafeRouter() {
 /** {@link ProjectDetailView} 组件输入属性。 */
 export interface ProjectDetailViewProps {
   readonly repo: RegisteredRepo__Output;
+  /** 该项目真实归属的设备节点 ID（用于多设备定向 RPC 与本机 Finder 门控）。 */
+  readonly projectNodeId?: string;
   /** 兼容保留的既有项目字符串标签池（升级为全局标签库后可选）。 */
   readonly existingTags?: readonly string[];
   readonly workspaces: readonly WorkspacePreset__Output[];
@@ -164,6 +174,7 @@ function isSafeHttpsUrl(raw?: string | null): boolean {
  */
 export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   repo,
+  projectNodeId,
   workspaces,
   sessions,
   projectsById,
@@ -184,9 +195,18 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   const router = useSafeRouter();
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const nodeKey = activeNodeId || endpointAddress || 'default';
-  const summary = useConnectionStore((s) =>
-    s.configSummaryNodeId === nodeKey ? s.configSummary : null,
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const resolvedProjectNodeId =
+    (projectNodeId ?? '').trim() || activeNodeId || endpointAddress || 'default';
+  const nodeKey = resolvedProjectNodeId;
+  const connectedDevices = React.useMemo(() => listConnectedProjectDevices(devices), [devices]);
+  const ownerDevice = devicesById[resolvedProjectNodeId] ?? null;
+
+  const summary = useConnectionStore(
+    (s) =>
+      s.configSummaryByNode[resolvedProjectNodeId] ??
+      (s.configSummaryNodeId === resolvedProjectNodeId ? s.configSummary : null),
   );
   const refreshConfigSummary = useConnectionStore((s) => s.refreshConfigSummary);
 
@@ -204,7 +224,17 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   const refreshRepoPaths = useWorkspaceCanvasStore((s) => s.refreshRepoPaths);
   const setLastProjectsView = useWorkspaceCanvasStore((s) => s.setLastProjectsView);
 
-  const canOpenLocalFiles = useCanOpenLocalFiles();
+  // 显式传入项目真实所属设备节点，确保远端项目在多活池本机在线时绝不误露 Finder/系统打开按钮
+  const canOpenLocalFiles = useCanOpenLocalFiles(resolvedProjectNodeId);
+
+  const getScopedProjectClient = React.useCallback(() => {
+    const base = getVerdorClient();
+    const clean = resolvedProjectNodeId.trim();
+    if (clean && clean !== 'default' && typeof base.forNode === 'function') {
+      return base.forNode(clean).project;
+    }
+    return base.project;
+  }, [resolvedProjectNodeId]);
 
   const { t, i18n, locale } = useAppTranslation(['projects', 'errors']);
 
@@ -281,7 +311,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
 
   const runInspect = React.useCallback(
     async (refreshIcon = false) => {
-      const client = getVerdorClient().project;
+      const client = getScopedProjectClient();
       const gen = ++inspectGenRef.current;
       if (typeof client?.inspectRegisteredRepo !== 'function') {
         setInspectUnsupported(true);
@@ -297,7 +327,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         if (inspectGenRef.current !== gen) return;
         setInspection(res);
         if (refreshIcon) {
-          void loadRegisteredRepos();
+          void loadRegisteredRepos('', resolvedProjectNodeId);
           pushToast(
             res.repo.gitMeta?.hostKind === 'github' && res.repo.iconDataUrl
               ? t('detail.inspectSyncedGithubToast')
@@ -317,7 +347,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         }
       }
     },
-    [loadRegisteredRepos, pushToast, repo.repoId, t],
+    [getScopedProjectClient, loadRegisteredRepos, pushToast, repo.repoId, resolvedProjectNodeId, t],
   );
 
   React.useEffect(() => {
@@ -328,11 +358,11 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
     setSaving(false);
     setTogglingWsId(null);
     setFormError(null);
-    void refreshConfigSummary();
-    void loadTagDefinitions();
+    void refreshConfigSummary(resolvedProjectNodeId);
+    void loadTagDefinitions(resolvedProjectNodeId);
     void runInspect(false);
     if (repo.originRootPath) {
-      void refreshRepoPaths([repo.originRootPath]);
+      void refreshRepoPaths([repo.originRootPath], { nodeId: resolvedProjectNodeId });
     }
     return () => {
       inspectGenRef.current += 1;
@@ -341,11 +371,22 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       saveGenRef.current += 1;
       wsToggleGenRef.current += 1;
     };
-  }, [loadTagDefinitions, repo.repoId, repo.originRootPath, refreshConfigSummary, refreshRepoPaths, runInspect]);
+  }, [
+    loadTagDefinitions,
+    repo.repoId,
+    repo.originRootPath,
+    refreshConfigSummary,
+    refreshRepoPaths,
+    resolvedProjectNodeId,
+    runInspect,
+  ]);
 
   const effectiveRepo = inspection?.repo ?? repo;
-  const gitStatus = repoGitByPath[repo.originRootPath]?.status ?? null;
-  const worktrees = repoWorktreesByPath[repo.originRootPath]?.items ?? [];
+  const gitStatus =
+    lookupCanvasRepoGit(repoGitByPath, resolvedProjectNodeId, repo.originRootPath)?.status ?? null;
+  const worktrees =
+    lookupCanvasRepoWorktrees(repoWorktreesByPath, resolvedProjectNodeId, repo.originRootPath)
+      ?.items ?? [];
   const gitMeta = effectiveRepo.gitMeta;
   const isGitRepo = Boolean(gitMeta?.isGitRepo || gitStatus?.isGitRepo);
   const hostKind = gitMeta?.hostKind || (isGitRepo ? 'local' : 'none');
@@ -368,13 +409,13 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
     modelReady &&
       bamboo?.features?.project_rename === true &&
       (supportedCaps.length === 0 || supportedCaps.includes('project_rename')) &&
-      typeof getVerdorClient().project?.suggestRepoName === 'function',
+      typeof getScopedProjectClient()?.suggestRepoName === 'function',
   );
   const canSuggestDesc = Boolean(
     modelReady &&
       bamboo?.features?.project_description === true &&
       (supportedCaps.length === 0 || supportedCaps.includes('project_description')) &&
-      typeof getVerdorClient().project?.suggestRepoDescription === 'function',
+      typeof getScopedProjectClient()?.suggestRepoDescription === 'function',
   );
 
   const isDirty =
@@ -465,26 +506,29 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         .filter(Boolean);
       const mergedTagNames = Array.from(new Set([...selectedTagNames, ...legacyTagNames]));
 
-      const updated = await updateRegisteredRepo({
-        repoId: repo.repoId,
-        expectedRevision: repo.revision,
-        displayName: trimmedName,
-        description: descDraft.trim(),
-        // 新版服务优先消费 tagIds + updateTagIds；旧版服务忽略未知字段平滑回退至 tags + updateTags；
-        // 当存在旧版未匹配到全局库的遗留纯字符串标签时，保留 tags 写路径避免误清空。
-        ...(legacyTagNames.length === 0
-          ? { tagIds: selectedTagIds, updateTagIds: true }
-          : {}),
-        tags: mergedTagNames,
-        updateTags: true,
-      });
+      const updated = await updateRegisteredRepo(
+        {
+          repoId: repo.repoId,
+          expectedRevision: repo.revision,
+          displayName: trimmedName,
+          description: descDraft.trim(),
+          // 新版服务优先消费 tagIds + updateTagIds；旧版服务忽略未知字段平滑回退至 tags + updateTags；
+          // 当存在旧版未匹配到全局库的遗留纯字符串标签时，保留 tags 写路径避免误清空。
+          ...(legacyTagNames.length === 0
+            ? { tagIds: selectedTagIds, updateTagIds: true }
+            : {}),
+          tags: mergedTagNames,
+          updateTags: true,
+        },
+        resolvedProjectNodeId,
+      );
       if (saveGenRef.current !== gen) return;
       setTagsTouched(false);
       pushToast(t('detail.savedToast', { name: updated.displayName }));
     } catch (err) {
       if (saveGenRef.current !== gen) return;
       setFormError(err);
-      void loadRegisteredRepos();
+      void loadRegisteredRepos('', resolvedProjectNodeId);
     } finally {
       if (saveGenRef.current === gen) {
         setSaving(false);
@@ -493,7 +537,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   };
 
   const handleSuggestName = async () => {
-    const project = getVerdorClient().project;
+    const project = getScopedProjectClient();
     if (!project?.suggestRepoName || suggestingName) return;
     const gen = ++nameSuggestGenRef.current;
     setSuggestingName(true);
@@ -518,7 +562,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   };
 
   const handleGenerateDescription = async () => {
-    const project = getVerdorClient().project;
+    const project = getScopedProjectClient();
     if (!project?.suggestRepoDescription || generatingDesc) return;
     const gen = ++descSuggestGenRef.current;
     setGeneratingDesc(true);
@@ -554,11 +598,11 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   };
 
   const handleRevealPath = async (targetPath: string) => {
-    await revealLocalPathWithFeedback(targetPath);
+    await revealLocalPathWithFeedback(targetPath, resolvedProjectNodeId);
   };
 
   const handleOpenRuleFile = async (targetPath: string) => {
-    await openLocalFileWithFeedback(targetPath);
+    await openLocalFileWithFeedback(targetPath, resolvedProjectNodeId);
   };
 
   const handleToggleWorkspace = async (ws: WorkspacePreset__Output) => {
@@ -570,14 +614,17 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       : [...ws.repoIds, repo.repoId];
     setTogglingWsId(ws.workspaceId);
     try {
-      await saveWorkspacePreset({
-        workspaceId: ws.workspaceId,
-        expectedRevision: ws.revision,
-        name: ws.name,
-        repoIds: nextIds,
-        description: ws.description,
-        pinned: ws.pinned,
-      });
+      await saveWorkspacePreset(
+        {
+          workspaceId: ws.workspaceId,
+          expectedRevision: ws.revision,
+          name: ws.name,
+          repoIds: nextIds,
+          description: ws.description,
+          pinned: ws.pinned,
+        },
+        resolvedProjectNodeId,
+      );
       if (wsToggleGenRef.current !== gen) return;
       pushToast(
         has
@@ -696,9 +743,14 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
             <div className="flex min-w-0 flex-1 items-center gap-3.5">
               <RepoAvatar repo={effectiveRepo} size="lg" />
               <div className="min-w-0 flex-1">
-                <h2 className="truncate text-[20px] font-semibold tracking-[-0.015em] text-foreground">
-                  {repo.displayName}
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="truncate text-[20px] font-semibold tracking-[-0.015em] text-foreground">
+                    {repo.displayName}
+                  </h2>
+                  {ownerDevice && connectedDevices.length > 1 ? (
+                    <ProjectDeviceBadge device={ownerDevice} dataSlot="project-detail-device-badge" />
+                  ) : null}
+                </div>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
                   {hostKind === 'github' && remoteSlug && safeRemoteWebUrl ? (
                     <a
@@ -712,7 +764,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                     </a>
                   ) : isGitRepo ? (
                     <span className="inline-flex items-center gap-1 rounded-sm bg-muted px-2 py-0.5 text-[11.5px] text-foreground">
-                      <GitBranch className="size-3 text-primary" strokeWidth={1.75} />
+                      <GitBranch className="size-3 text-emphasis" strokeWidth={1.75} />
                       <span>{remoteSlug || t('common.localGitRepo')}</span>
                     </span>
                   ) : (
@@ -776,7 +828,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   data-slot="project-detail-refresh-btn"
                   onClick={() => {
                     setFormError(null);
-                    void loadRegisteredRepos();
+                    void loadRegisteredRepos('', resolvedProjectNodeId);
                   }}
                   className="h-6.5 shrink-0 text-[11.5px]"
                 >
@@ -827,7 +879,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                       size="sm"
                       disabled={suggestingName || saving}
                       onClick={() => void handleSuggestName()}
-                      className="h-8 shrink-0 px-2.5 text-[12px] text-primary"
+                      className="h-8 shrink-0 px-2.5 text-[12px] text-emphasis"
                     >
                       {suggestingName ? (
                         <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} />
@@ -885,7 +937,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   className="h-6.5 shrink-0 px-2 text-[12px]"
                 >
                   {copiedPath ? (
-                    <Check className="size-3.5 text-primary" strokeWidth={2} />
+                    <Check className="size-3.5 text-emphasis" strokeWidth={2} />
                   ) : (
                     <Copy className="size-3.5" strokeWidth={1.75} />
                   )}
@@ -921,11 +973,14 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                     if (formError) setFormError(null);
                   }}
                   onCreateTag={async (payload) => {
-                    const created = await upsertTagDefinition({
-                      name: payload.name,
-                      icon: payload.icon,
-                      colorToken: payload.colorToken,
-                    });
+                    const created = await upsertTagDefinition(
+                      {
+                        name: payload.name,
+                        icon: payload.icon,
+                        colorToken: payload.colorToken,
+                      },
+                      resolvedProjectNodeId,
+                    );
                     setTagsTouched(true);
                     pushToast(`已新建标签「${created.name || payload.name}」`);
                     return created;
@@ -977,7 +1032,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                       : t('detail.genDescTitleDisabled')
                   }
                   onClick={() => void handleGenerateDescription()}
-                  className="h-7.5 shrink-0 px-2.5 text-[12px] text-primary"
+                  className="h-7.5 shrink-0 px-2.5 text-[12px] text-emphasis"
                 >
                   {generatingDesc ? (
                     <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} />
@@ -1206,7 +1261,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                       {inspection?.projectSkills.map((skill) => (
                         <span
                           key={skill}
-                          className="rounded-sm bg-primary/12 px-2 py-0.5 text-[11.5px] font-medium text-primary"
+                          className="rounded-sm bg-emphasis/12 px-2 py-0.5 text-[11.5px] font-medium text-emphasis"
                         >
                           {skill}
                         </span>
@@ -1259,8 +1314,8 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                         className={cn(
                           'inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[12.5px] tx-fast',
                           has
-                            ? 'border-primary bg-primary/12 font-medium text-primary'
-                            : 'border-border bg-card text-foreground hover:border-primary/60',
+                            ? 'border-emphasis bg-emphasis/12 font-medium text-emphasis'
+                            : 'border-border bg-card text-foreground hover:border-emphasis/60',
                           busy && 'opacity-65',
                         )}
                       >

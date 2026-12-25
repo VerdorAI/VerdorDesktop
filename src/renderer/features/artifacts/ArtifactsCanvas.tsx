@@ -26,9 +26,11 @@ import {
   MessageSquare,
   PanelLeftOpen,
   Pencil,
+  Plus,
   Puzzle,
   RefreshCw,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import {
   buildCanonicalArtifactRef,
@@ -40,6 +42,14 @@ import type { ArtifactsCanvasView, ArtifactsSearch } from '@/app/routes';
 import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { InlineTitleEditor } from '@/components/ui/inline-title-editor';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { ArtifactDiffView } from '@/features/right-side/artifacts/ArtifactDiffView';
@@ -47,6 +57,14 @@ import { ArtifactFallbackView } from '@/features/right-side/artifacts/ArtifactFa
 import { filterVisibleArtifacts } from '@/features/right-side/artifacts/ArtifactList';
 import { ArtifactTrashDrawer } from '@/features/right-side/artifacts/ArtifactTrashDrawer';
 import { ArtifactVersionHistory } from '@/features/right-side/artifacts/ArtifactVersionHistory';
+import {
+  ArtifactDeviceBadge,
+  ArtifactTargetDeviceSelector,
+  listArtifactCapableConnectedDevices,
+  listConnectedArtifactDevices,
+  resolveArtifactsEffectiveScope,
+  resolveArtifactTargetNodeId,
+} from '@/features/right-side/artifacts/artifactDeviceHelpers';
 import { DocumentArtifactViewer } from '@/features/right-side/artifacts/DocumentArtifactViewer';
 import { PluginArtifactViewer } from '@/features/right-side/artifacts/PluginArtifactViewer';
 import { WebArtifactViewer } from '@/features/right-side/artifacts/WebArtifactViewer';
@@ -57,6 +75,7 @@ import { getPlatformCapabilities } from '@/platform/runtime';
 import {
   artifactVersionDetailKey,
   commentTargetKey,
+  type ArtifactWithNodeDto,
   useArtifactStore,
 } from '@/stores/artifact.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -77,12 +96,12 @@ const EMPTY_THREADS = Object.freeze([]) as readonly never[];
 
 function renderDetailTypeIcon(typeName: string): React.ReactNode {
   if (typeName === 'document') {
-    return <FileText className="size-4 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />;
+    return <FileText className="size-4 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />;
   }
   if (typeName === 'web') {
-    return <Globe className="size-4 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />;
+    return <Globe className="size-4 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />;
   }
-  return <Puzzle className="size-4 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />;
+  return <Puzzle className="size-4 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />;
 }
 
 // ==============================
@@ -97,15 +116,62 @@ export const ArtifactsCanvas: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const setViewScope = useConnectionStore((s) => s.setViewScope);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const isConnected = useConnectionStore((s) => s.connection.status === 'connected');
-  const hasArtifactsCapability = useConnectionStore((s) =>
+  const legacyConnected = useConnectionStore((s) => s.connection.status === 'connected');
+  const legacyHasArtifactsCapability = useConnectionStore((s) =>
     hasArtifactsV1Capability(s.connection.handshake?.capabilities),
   );
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
 
+  const effectiveScope = React.useMemo(
+    () => resolveArtifactsEffectiveScope(viewScope, devices, activeNodeId),
+    [activeNodeId, devices, viewScope],
+  );
+  const connectedDevices = React.useMemo(
+    () => listConnectedArtifactDevices(devices),
+    [devices],
+  );
+  const capableDevices = React.useMemo(
+    () => listArtifactCapableConnectedDevices(devices),
+    [devices],
+  );
+  const isMultiDeviceAll = effectiveScope === 'all' && devices.length > 0;
+  const routeNodeParam =
+    effectiveScope === 'all' ? 'all' : effectiveScope || activeNodeId || 'default';
+  const targetSingleNodeId =
+    effectiveScope !== 'all'
+      ? effectiveScope
+      : focusedNodeId || activeNodeId || capableDevices[0]?.deviceId || 'default';
+
+  // 从外部直达 `/nodes/$nodeId/artifacts`（含 `/nodes/all/artifacts`）同步视角范围
+  const routeNodeSegment = React.useMemo(() => {
+    const match = location.pathname.match(/^\/nodes\/([^/]+)\/artifacts(?:\/|$)/);
+    return match ? decodeURIComponent(match[1]) : null;
+  }, [location.pathname]);
+  const lastSyncedRouteSegmentRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!routeNodeSegment || devices.length === 0) return;
+    if (lastSyncedRouteSegmentRef.current === routeNodeSegment) return;
+    lastSyncedRouteSegmentRef.current = routeNodeSegment;
+    if (routeNodeSegment === 'all' && viewScope !== 'all') {
+      setViewScope('all');
+    } else if (
+      routeNodeSegment !== 'all' &&
+      devicesById[routeNodeSegment] &&
+      viewScope !== routeNodeSegment
+    ) {
+      setViewScope(routeNodeSegment);
+    }
+  }, [devices.length, devicesById, routeNodeSegment, setViewScope, viewScope]);
+
   const sessions = useSessionStore((s) => s.sessions);
+  const sessionsByNode = useSessionStore((s) => s.sessionsByNode);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
 
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
@@ -115,24 +181,29 @@ export const ArtifactsCanvas: React.FC = () => {
   const artifactWebOfflineOnly = useUiStore((s) => s.artifactWebOfflineOnly);
   const setArtifactWebOfflineOnly = useUiStore((s) => s.setArtifactWebOfflineOnly);
 
-  const artifacts = useArtifactStore((s) => s.artifacts);
-  const artifactsById = useArtifactStore((s) => s.artifactsById);
-  const loadingList = useArtifactStore((s) => s.loadingList);
+  const byNode = useArtifactStore((s) => s.byNode);
+  const nodeIdByArtifactId = useArtifactStore((s) => s.nodeIdByArtifactId);
+  const topArtifacts = useArtifactStore((s) => s.artifacts);
+  const topArtifactsById = useArtifactStore((s) => s.artifactsById);
+  const topLoadingList = useArtifactStore((s) => s.loadingList);
   const filters = useArtifactStore((s) => s.filters);
   const selectedArtifactId = useArtifactStore((s) => s.selectedArtifactId);
+  const selectedArtifactNodeId = useArtifactStore((s) => s.selectedArtifactNodeId);
   const selectedVersion = useArtifactStore((s) => s.selectedVersion);
-  const versionsByArtifactId = useArtifactStore((s) => s.versionsByArtifactId);
-  const versionDetailByKey = useArtifactStore((s) => s.versionDetailByKey);
-  const offlineCachedOnlyIds = useArtifactStore((s) => s.offlineCachedOnlyIds);
-  const writingByArtifactId = useArtifactStore((s) => s.writingByArtifactId);
-  const holdsByArtifactId = useArtifactStore((s) => s.holdsByArtifactId);
-  const typesCatalog = useArtifactStore((s) => s.typesCatalog);
-  const typesLoaded = useArtifactStore((s) => s.typesLoaded);
-  const commentsByTargetKey = useArtifactStore((s) => s.commentsByTargetKey);
+  const topVersionsByArtifactId = useArtifactStore((s) => s.versionsByArtifactId);
+  const topVersionDetailByKey = useArtifactStore((s) => s.versionDetailByKey);
+  const topOfflineCachedOnlyIds = useArtifactStore((s) => s.offlineCachedOnlyIds);
+  const topWritingByArtifactId = useArtifactStore((s) => s.writingByArtifactId);
+  const topHoldsByArtifactId = useArtifactStore((s) => s.holdsByArtifactId);
+  const topTypesCatalog = useArtifactStore((s) => s.typesCatalog);
+  const topTypesLoaded = useArtifactStore((s) => s.typesLoaded);
+  const topCommentsByTargetKey = useArtifactStore((s) => s.commentsByTargetKey);
   const blockedRequestsByOrigin = useArtifactStore((s) => s.blockedRequestsByOrigin);
-  const unimplemented = useArtifactStore((s) => s.unimplemented);
-  const watching = useArtifactStore((s) => s.watching);
+  const topUnimplemented = useArtifactStore((s) => s.unimplemented);
+  const topWatching = useArtifactStore((s) => s.watching);
 
+  const getArtifactsForScope = useArtifactStore((s) => s.getArtifactsForScope);
+  const loadForNode = useArtifactStore((s) => s.loadForNode);
   const setFilters = useArtifactStore((s) => s.setFilters);
   const selectArtifact = useArtifactStore((s) => s.selectArtifact);
   const loadArtifacts = useArtifactStore((s) => s.loadArtifacts);
@@ -140,6 +211,8 @@ export const ArtifactsCanvas: React.FC = () => {
   const loadArtifactVersions = useArtifactStore((s) => s.loadArtifactVersions);
   const loadArtifactVersion = useArtifactStore((s) => s.loadArtifactVersion);
   const restoreArtifactVersion = useArtifactStore((s) => s.restoreArtifactVersion);
+  const createArtifact = useArtifactStore((s) => s.createArtifact);
+  const uploadBlob = useArtifactStore((s) => s.uploadBlob);
   const renameArtifact = useArtifactStore((s) => s.renameArtifact);
   const deleteArtifact = useArtifactStore((s) => s.deleteArtifact);
   const markArtifactSeen = useArtifactStore((s) => s.markArtifactSeen);
@@ -149,7 +222,57 @@ export const ArtifactsCanvas: React.FC = () => {
 
   const search = (location.search ?? {}) as ArtifactsSearch;
   const isTrashView = search.view === 'trash';
-  const isUnsupported = !hasArtifactsCapability || unimplemented;
+
+  const isConnected = React.useMemo(() => {
+    if (devices.length === 0) return legacyConnected;
+    if (effectiveScope === 'all') return connectedDevices.length > 0;
+    return devicesById[effectiveScope]?.status === 'connected';
+  }, [connectedDevices.length, devices.length, devicesById, effectiveScope, legacyConnected]);
+
+  const hasArtifactsCapability = React.useMemo(() => {
+    if (devices.length === 0) return legacyHasArtifactsCapability;
+    if (effectiveScope === 'all') return capableDevices.length > 0;
+    return hasArtifactsV1Capability(devicesById[effectiveScope]?.handshake?.capabilities);
+  }, [
+    capableDevices.length,
+    devices.length,
+    devicesById,
+    effectiveScope,
+    legacyHasArtifactsCapability,
+  ]);
+
+  const isUnsupported = React.useMemo(() => {
+    if (devices.length === 0) return !legacyHasArtifactsCapability || topUnimplemented;
+    if (effectiveScope === 'all') {
+      return connectedDevices.length > 0 && capableDevices.length === 0;
+    }
+    return !hasArtifactsCapability || Boolean(byNode[effectiveScope]?.unimplemented);
+  }, [
+    byNode,
+    capableDevices.length,
+    connectedDevices.length,
+    devices.length,
+    effectiveScope,
+    hasArtifactsCapability,
+    legacyHasArtifactsCapability,
+    topUnimplemented,
+  ]);
+
+  const loadingList = React.useMemo(() => {
+    if (devices.length === 0 || effectiveScope === 'all') return topLoadingList;
+    return byNode[effectiveScope]?.loadingList ?? topLoadingList;
+  }, [byNode, devices.length, effectiveScope, topLoadingList]);
+
+  const artifacts = React.useMemo<ArtifactWithNodeDto[]>(() => {
+    if (devices.length > 0) {
+      return getArtifactsForScope(effectiveScope);
+    }
+    const fallbackNode = activeNodeId || 'default';
+    return topArtifacts.map((item) => ({
+      ...item,
+      nodeId: nodeIdByArtifactId[item.artifactId] || fallbackNode,
+    }));
+  }, [activeNodeId, byNode, devices.length, effectiveScope, getArtifactsForScope, nodeIdByArtifactId, topArtifacts]);
 
   const [subView, setSubView] = React.useState<DetailSubView>(() =>
     search.view && search.view !== 'trash' ? search.view : 'viewer',
@@ -159,6 +282,18 @@ export const ArtifactsCanvas: React.FC = () => {
     readonly to: number;
   } | null>(null);
   const [renamingHeader, setRenamingHeader] = React.useState(false);
+  const [createDialogOpen, setCreateDialogOpen] = React.useState(false);
+  const [createTargetNodeId, setCreateTargetNodeId] = React.useState<string>(() => targetSingleNodeId);
+  const [createTitle, setCreateTitle] = React.useState('');
+  const [createTypeName, setCreateTypeName] = React.useState<'document' | 'web'>('document');
+  const [createContent, setCreateContent] = React.useState('');
+  const [createUploadFile, setCreateUploadFile] = React.useState<{
+    readonly name: string;
+    readonly bytes: Uint8Array;
+    readonly mimeType: string;
+  } | null>(null);
+  const [creatingArtifact, setCreatingArtifact] = React.useState(false);
+  const createFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [viewportWidth, setViewportWidth] = React.useState<number>(() =>
     typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440,
   );
@@ -170,9 +305,16 @@ export const ArtifactsCanvas: React.FC = () => {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const capableDeviceIdsKey = React.useMemo(
+    () => capableDevices.map((d) => d.deviceId).join('|'),
+    [capableDevices],
+  );
+  const nodeKey =
+    effectiveScope === 'all'
+      ? `all:${capableDeviceIdsKey}`
+      : effectiveScope || activeNodeId || endpointAddress || 'default';
 
-  // 进入全局产物页时确保全设备产物列表、类型目录与实时事件订阅就绪。
+  // 进入全局产物页或切换视角时，按当前视角范围并行加载产物列表、类型目录并开启实时事件订阅。
   React.useEffect(() => {
     if (!isConnected || isUnsupported) return;
     if (filters.scope !== 'all' || filters.sessionId || filters.projectId) {
@@ -185,30 +327,46 @@ export const ArtifactsCanvas: React.FC = () => {
     } else if (search.type !== undefined && search.type !== filters.typeName) {
       setFilters({ typeName: search.type });
     }
-    void loadArtifacts({
+    const listReq = {
       sessionId: '',
       projectId: '',
       typeName: search.type ?? filters.typeName,
       query: filters.query,
       onlyDeleted: false,
       includeDeleted: false,
-    });
-    if (!typesLoaded) {
+    };
+    if (isMultiDeviceAll) {
+      for (const dev of capableDevices) {
+        void loadForNode(dev.deviceId, listReq);
+      }
+      return;
+    }
+    if (devices.length > 0 && effectiveScope !== 'all') {
+      void loadForNode(effectiveScope, listReq);
+      return;
+    }
+    void loadArtifacts(listReq);
+    if (!topTypesLoaded) {
       void loadTypes(workspaceRoot);
     }
-    if (!watching) {
+    if (!topWatching) {
       void startWatch();
     }
   }, [
+    capableDeviceIdsKey,
+    devices.length,
+    effectiveScope,
     isConnected,
+    isMultiDeviceAll,
     isUnsupported,
     loadArtifacts,
+    loadForNode,
     loadTypes,
     nodeKey,
     search.type,
     startWatch,
-    typesLoaded,
-    watching,
+    topTypesLoaded,
+    topWatching,
     workspaceRoot,
   ]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -218,22 +376,34 @@ export const ArtifactsCanvas: React.FC = () => {
       const targetVer =
         typeof search.version === 'number' && search.version > 0 ? search.version : null;
       if (selectedArtifactId !== search.artifact || (targetVer !== null && selectedVersion !== targetVer)) {
-        selectArtifact(search.artifact, targetVer);
+        const ownerNode =
+          nodeIdByArtifactId[search.artifact] ??
+          (effectiveScope !== 'all' ? effectiveScope : undefined);
+        selectArtifact(search.artifact, targetVer, ownerNode);
       }
     }
     if (search.view && search.view !== 'trash') {
       setSubView(search.view);
     }
-  }, [search.artifact, search.version, search.view, selectArtifact, selectedArtifactId, selectedVersion]);
+  }, [
+    effectiveScope,
+    nodeIdByArtifactId,
+    search.artifact,
+    search.version,
+    search.view,
+    selectArtifact,
+    selectedArtifactId,
+    selectedVersion,
+  ]);
 
-  const visibleItems = React.useMemo(
+  const visibleItems = React.useMemo<ArtifactWithNodeDto[]>(
     () =>
       filterVisibleArtifacts({
         artifacts,
         typeFilter: filters.typeName,
         query: filters.query,
         scope: 'all',
-      }),
+      }) as ArtifactWithNodeDto[],
     [artifacts, filters.query, filters.typeName],
   );
 
@@ -251,23 +421,50 @@ export const ArtifactsCanvas: React.FC = () => {
 
   // 决定当前展示的目标产物：优先 URL 指定 → Store 选中且存活 → 列表首项自动聚焦。
   const requestedId = (search.artifact || selectedArtifactId || '').trim();
-  const activeArtifact: ArtifactSummaryDto | null = React.useMemo(() => {
+  const activeArtifact: ArtifactWithNodeDto | null = React.useMemo(() => {
     if (requestedId) {
-      const fromMap = artifactsById[requestedId];
-      if (fromMap && fromMap.deletedUnixMs <= 0) return fromMap;
       const fromVisible = visibleItems.find((item) => item.artifactId === requestedId);
       if (fromVisible) return fromVisible;
+      const fromScoped = artifacts.find(
+        (item) => item.artifactId === requestedId && item.deletedUnixMs <= 0,
+      );
+      if (fromScoped) return fromScoped;
+      const fromMap = topArtifactsById[requestedId];
+      if (fromMap && fromMap.deletedUnixMs <= 0) {
+        const nid =
+          nodeIdByArtifactId[requestedId] ||
+          selectedArtifactNodeId ||
+          (effectiveScope !== 'all' ? effectiveScope : targetSingleNodeId);
+        return { ...fromMap, nodeId: nid };
+      }
     }
     return visibleItems[0] ?? null;
-  }, [artifactsById, requestedId, visibleItems]);
+  }, [
+    artifacts,
+    effectiveScope,
+    nodeIdByArtifactId,
+    requestedId,
+    selectedArtifactNodeId,
+    targetSingleNodeId,
+    topArtifactsById,
+    visibleItems,
+  ]);
 
   const activeArtifactId = activeArtifact?.artifactId ?? (requestedId || null);
+  const activeArtifactNodeId = resolveArtifactTargetNodeId({
+    explicitNodeId: activeArtifact?.nodeId ?? selectedArtifactNodeId,
+    artifact: activeArtifact,
+    artifactId: activeArtifactId,
+    fallbackNodeId: effectiveScope !== 'all' ? effectiveScope : targetSingleNodeId,
+  });
+  const activeArtifactDevice = devicesById[activeArtifactNodeId] ?? null;
+  const activeNodeBucket = byNode[activeArtifactNodeId];
 
   // 当列表已加载但 Store 尚无有效选中项时，自动对齐选中首个可见产物，避免进入全局产物页出现空白主区。
   React.useEffect(() => {
     if (isTrashView || isUnsupported) return;
     if (!selectedArtifactId && activeArtifact) {
-      selectArtifact(activeArtifact.artifactId, null);
+      selectArtifact(activeArtifact.artifactId, null, activeArtifact.nodeId);
     }
   }, [activeArtifact, isTrashView, isUnsupported, selectArtifact, selectedArtifactId]);
 
@@ -287,6 +484,28 @@ export const ArtifactsCanvas: React.FC = () => {
     activeArtifact && effectiveVersion < activeArtifact.headVersion,
   );
   const isReadOnly = Boolean(activeArtifact && activeArtifact.deletedUnixMs > 0);
+
+  const versionsByArtifactId = activeNodeBucket
+    ? activeNodeBucket.versionsByArtifactId
+    : topVersionsByArtifactId;
+  const versionDetailByKey = activeNodeBucket
+    ? activeNodeBucket.versionDetailByKey
+    : topVersionDetailByKey;
+  const holdsByArtifactId = activeNodeBucket
+    ? activeNodeBucket.holdsByArtifactId
+    : topHoldsByArtifactId;
+  const writingByArtifactId = activeNodeBucket
+    ? activeNodeBucket.writingByArtifactId
+    : topWritingByArtifactId;
+  const offlineCachedOnlyIds = activeNodeBucket
+    ? activeNodeBucket.offlineCachedOnlyIds
+    : topOfflineCachedOnlyIds;
+  const typesCatalog = activeNodeBucket?.typesCatalog.length
+    ? activeNodeBucket.typesCatalog
+    : topTypesCatalog;
+  const commentsByTargetKey = activeNodeBucket
+    ? activeNodeBucket.commentsByTargetKey
+    : topCommentsByTargetKey;
 
   const activeVersions = activeArtifact
     ? versionsByArtifactId[activeArtifact.artifactId] ?? EMPTY_VERSIONS
@@ -332,9 +551,12 @@ export const ArtifactsCanvas: React.FC = () => {
   ).trim();
   const sourceSessionTitle = React.useMemo(() => {
     if (!sourceSessionId) return '';
-    const match = sessions.find((s) => s.sessionId === sourceSessionId);
+    const nodeSessions = sessionsByNode[activeArtifactNodeId] ?? sessions;
+    const match =
+      nodeSessions.find((s) => s.sessionId === sourceSessionId) ??
+      sessions.find((s) => s.sessionId === sourceSessionId);
     return match?.title?.trim() || '';
-  }, [sessions, sourceSessionId]);
+  }, [activeArtifactNodeId, sessions, sessionsByNode, sourceSessionId]);
 
   // 切换选中产物时重置子视图与重命名态，并拉取最新元信息、版本历史与评论线程。
   React.useEffect(() => {
@@ -348,15 +570,19 @@ export const ArtifactsCanvas: React.FC = () => {
 
   React.useEffect(() => {
     if (isTrashView || !activeArtifactId || !isConnected || isUnsupported) return;
-    void refreshArtifact(activeArtifactId);
-    void loadArtifactVersions(activeArtifactId);
-    void loadCommentThreads({
-      targetKind: 'ARTIFACT',
-      targetId: activeArtifactId,
-      includeResolved: true,
-    });
+    void refreshArtifact(activeArtifactId, false, activeArtifactNodeId);
+    void loadArtifactVersions(activeArtifactId, activeArtifactNodeId);
+    void loadCommentThreads(
+      {
+        targetKind: 'ARTIFACT',
+        targetId: activeArtifactId,
+        includeResolved: true,
+      },
+      activeArtifactNodeId,
+    );
   }, [
     activeArtifactId,
+    activeArtifactNodeId,
     isConnected,
     isTrashView,
     isUnsupported,
@@ -369,10 +595,11 @@ export const ArtifactsCanvas: React.FC = () => {
     if (isTrashView || !activeArtifact || !isConnected || isUnsupported) return;
     const detailKey = artifactVersionDetailKey(activeArtifact.artifactId, effectiveVersion);
     if (!versionDetailByKey[detailKey]) {
-      void loadArtifactVersion(activeArtifact.artifactId, effectiveVersion);
+      void loadArtifactVersion(activeArtifact.artifactId, effectiveVersion, activeArtifactNodeId);
     }
   }, [
     activeArtifact,
+    activeArtifactNodeId,
     effectiveVersion,
     isConnected,
     isTrashView,
@@ -385,13 +612,18 @@ export const ArtifactsCanvas: React.FC = () => {
   React.useEffect(() => {
     if (isTrashView || !activeArtifact) return;
     if (activeArtifact.headVersion > activeArtifact.seenVersion) {
-      void markArtifactSeen(activeArtifact.artifactId, activeArtifact.headVersion);
+      void markArtifactSeen(
+        activeArtifact.artifactId,
+        activeArtifact.headVersion,
+        activeArtifactNodeId,
+      );
     }
-  }, [activeArtifact, isTrashView, markArtifactSeen]);
+  }, [activeArtifact, activeArtifactNodeId, isTrashView, markArtifactSeen]);
 
   const updateRouteSearch = React.useCallback(
-    (patch: Partial<ArtifactsSearch> & { readonly clearView?: boolean }) => {
-      if (!activeNodeId) return;
+    (patch: Partial<ArtifactsSearch> & { readonly clearView?: boolean; readonly nodeParam?: string }) => {
+      const targetParam = patch.nodeParam || routeNodeParam;
+      if (!targetParam) return;
       const nextArtifact =
         patch.artifact !== undefined ? patch.artifact : activeArtifact?.artifactId;
       const nextType = patch.type !== undefined ? patch.type : filters.typeName;
@@ -404,7 +636,7 @@ export const ArtifactsCanvas: React.FC = () => {
             : undefined;
       void navigate({
         to: '/nodes/$nodeId/artifacts' as never,
-        params: { nodeId: activeNodeId } as never,
+        params: { nodeId: targetParam } as never,
         search: {
           ...(nextArtifact ? { artifact: nextArtifact } : {}),
           ...(patch.version && patch.version > 0 ? { version: patch.version } : {}),
@@ -414,31 +646,62 @@ export const ArtifactsCanvas: React.FC = () => {
         replace: true,
       });
     },
-    [activeArtifact?.artifactId, activeNodeId, filters.typeName, isTrashView, navigate],
+    [activeArtifact?.artifactId, filters.typeName, isTrashView, navigate, routeNodeParam],
+  );
+
+  const handleDeviceScopeChange = React.useCallback(
+    (nextScope: 'all' | string) => {
+      const targetParam = nextScope === 'all' ? 'all' : nextScope;
+      void navigate({
+        to: '/nodes/$nodeId/artifacts' as never,
+        params: { nodeId: targetParam } as never,
+        search: {
+          ...(filters.typeName ? { type: filters.typeName } : {}),
+          ...(isTrashView ? { view: 'trash' as const } : {}),
+        } as never,
+        replace: true,
+      });
+    },
+    [filters.typeName, isTrashView, navigate],
   );
 
   const handleRefresh = React.useCallback(() => {
     if (isUnsupported) return;
-    void loadArtifacts({
+    const listReq = {
       sessionId: '',
       projectId: '',
       typeName: filters.typeName,
       query: filters.query,
       onlyDeleted: false,
       includeDeleted: false,
-    });
+    };
+    if (isMultiDeviceAll) {
+      for (const dev of capableDevices) {
+        void loadForNode(dev.deviceId, listReq);
+      }
+    } else if (devices.length > 0 && effectiveScope !== 'all') {
+      void loadForNode(effectiveScope, listReq);
+    } else {
+      void loadArtifacts(listReq);
+    }
     if (activeArtifact && !isTrashView) {
-      void refreshArtifact(activeArtifact.artifactId);
-      void loadArtifactVersions(activeArtifact.artifactId);
+      void refreshArtifact(activeArtifact.artifactId, false, activeArtifactNodeId);
+      void loadArtifactVersions(activeArtifact.artifactId, activeArtifactNodeId);
     }
   }, [
     activeArtifact,
+    activeArtifactNodeId,
+    capableDevices,
+    devices.length,
+    effectiveScope,
     filters.query,
     filters.typeName,
+    isMultiDeviceAll,
     isTrashView,
     isUnsupported,
     loadArtifactVersions,
     loadArtifacts,
+    loadForNode,
     refreshArtifact,
   ]);
 
@@ -451,12 +714,146 @@ export const ArtifactsCanvas: React.FC = () => {
     }
   }, [isTrashView, isUnsupported, updateRouteSearch]);
 
+  const handleOpenCreateDialog = React.useCallback(() => {
+    const preferred =
+      effectiveScope !== 'all'
+        ? effectiveScope
+        : capableDevices[0]?.deviceId || targetSingleNodeId;
+    setCreateTargetNodeId(preferred);
+    setCreateTitle('');
+    setCreateTypeName('document');
+    setCreateContent('');
+    setCreateUploadFile(null);
+    setCreateDialogOpen(true);
+  }, [capableDevices, effectiveScope, targetSingleNodeId]);
+
+  const handleCreateFilePicked = React.useCallback(
+    async (event: React.ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const lower = file.name.toLowerCase();
+      const inferredType: 'document' | 'web' =
+        lower.endsWith('.html') || lower.endsWith('.htm') ? 'web' : 'document';
+      const inferredMime =
+        file.type ||
+        (inferredType === 'web' ? 'text/html; charset=utf-8' : 'text/markdown; charset=utf-8');
+      setCreateUploadFile({ name: file.name, bytes: buf, mimeType: inferredMime });
+      setCreateTypeName(inferredType);
+      if (!createTitle.trim()) {
+        setCreateTitle(file.name.replace(/\.[^.]+$/, '') || file.name);
+      }
+      if (buf.byteLength <= 131_072) {
+        try {
+          setCreateContent(new TextDecoder('utf-8', { fatal: false }).decode(buf));
+        } catch {
+          // 保留二进制字节走 Blob 上传
+        }
+      }
+    },
+    [createTitle],
+  );
+
+  const handleSubmitCreateArtifact = React.useCallback(
+    async (event: React.FormEvent) => {
+      event.preventDefault();
+      const trimmedTitle = createTitle.trim();
+      if (!trimmedTitle) {
+        pushToast(t('artifacts.create.titleRequired'), 'error');
+        return;
+      }
+      if (creatingArtifact) return;
+      setCreatingArtifact(true);
+      const targetNode =
+        createTargetNodeId && createTargetNodeId !== 'all'
+          ? createTargetNodeId
+          : capableDevices[0]?.deviceId || targetSingleNodeId;
+      try {
+        const defaultPath = createTypeName === 'web' ? 'index.html' : 'document.md';
+        const defaultMime =
+          createTypeName === 'web' ? 'text/html; charset=utf-8' : 'text/markdown; charset=utf-8';
+        let fileEntry: {
+          readonly path: string;
+          readonly inlineContent?: string;
+          readonly blobSha256?: string;
+          readonly mimeType: string;
+        };
+        if (createUploadFile && createUploadFile.bytes.byteLength > 131_072) {
+          const uploaded = await uploadBlob({ bytes: createUploadFile.bytes }, targetNode);
+          if (!uploaded?.blobSha256) {
+            throw new Error(t('artifacts.viewer.loadFailed'));
+          }
+          fileEntry = {
+            path: createUploadFile.name || defaultPath,
+            blobSha256: uploaded.blobSha256,
+            mimeType: createUploadFile.mimeType || defaultMime,
+          };
+        } else {
+          const fallbackContent =
+            createTypeName === 'web'
+              ? createContent || `<!doctype html><html><body><h1>${trimmedTitle}</h1></body></html>`
+              : createContent || `# ${trimmedTitle}\n`;
+          fileEntry = {
+            path: createUploadFile?.name || defaultPath,
+            inlineContent: fallbackContent,
+            mimeType: createUploadFile?.mimeType || defaultMime,
+          };
+        }
+        const created = await createArtifact(
+          {
+            title: trimmedTitle,
+            typeName: createTypeName,
+            files: [fileEntry],
+          },
+          targetNode,
+        );
+        if (created?.artifact) {
+          setCreateDialogOpen(false);
+          selectArtifact(created.artifact.artifactId, null, targetNode);
+          updateRouteSearch({ artifact: created.artifact.artifactId, clearView: true });
+          pushToast(t('artifacts.create.createdToast'));
+        }
+      } catch (err) {
+        pushToast(
+          t('artifacts.toasts.actionFailed', {
+            reason: err instanceof Error ? err.message : String(err),
+          }),
+          'error',
+        );
+      } finally {
+        setCreatingArtifact(false);
+      }
+    },
+    [
+      capableDevices,
+      createArtifact,
+      createContent,
+      createTargetNodeId,
+      createTitle,
+      createTypeName,
+      createUploadFile,
+      creatingArtifact,
+      pushToast,
+      selectArtifact,
+      t,
+      targetSingleNodeId,
+      updateRouteSearch,
+      uploadBlob,
+    ],
+  );
+
   const handleRename = React.useCallback(
     async (artifactId: string, nextTitle: string) => {
       const trimmed = nextTitle.trim();
       if (!trimmed) return;
+      const targetNode = resolveArtifactTargetNodeId({
+        explicitNodeId: activeArtifactNodeId,
+        artifactId,
+        fallbackNodeId: targetSingleNodeId,
+      });
       try {
-        const updated = await renameArtifact({ artifactId, title: trimmed });
+        const updated = await renameArtifact({ artifactId, title: trimmed }, targetNode);
         if (updated) {
           pushToast(t('artifacts.toasts.renamed'));
         }
@@ -469,13 +866,18 @@ export const ArtifactsCanvas: React.FC = () => {
         );
       }
     },
-    [pushToast, renameArtifact, t],
+    [activeArtifactNodeId, pushToast, renameArtifact, t, targetSingleNodeId],
   );
 
   const handleDelete = React.useCallback(
     async (item: ArtifactSummaryDto) => {
+      const targetNode = resolveArtifactTargetNodeId({
+        explicitNodeId: activeArtifactNodeId,
+        artifact: item,
+        fallbackNodeId: targetSingleNodeId,
+      });
       try {
-        const deleted = await deleteArtifact({ artifactId: item.artifactId });
+        const deleted = await deleteArtifact({ artifactId: item.artifactId }, targetNode);
         if (deleted) {
           if (activeArtifact?.artifactId === item.artifactId) {
             selectArtifact(null, null);
@@ -492,24 +894,40 @@ export const ArtifactsCanvas: React.FC = () => {
         );
       }
     },
-    [activeArtifact?.artifactId, deleteArtifact, pushToast, selectArtifact, t, updateRouteSearch],
+    [
+      activeArtifact?.artifactId,
+      activeArtifactNodeId,
+      deleteArtifact,
+      pushToast,
+      selectArtifact,
+      t,
+      targetSingleNodeId,
+      updateRouteSearch,
+    ],
   );
 
   const handleRestoreVersion = React.useCallback(
     async (targetVersion: number, note?: string) => {
       if (!activeArtifact) return;
       try {
-        const res = await restoreArtifactVersion({
-          artifactId: activeArtifact.artifactId,
-          targetVersion,
-          baseVersion: activeArtifact.headVersion,
-          sessionId: sourceSessionId || activeSessionId || undefined,
-          note,
-        });
+        const res = await restoreArtifactVersion(
+          {
+            artifactId: activeArtifact.artifactId,
+            targetVersion,
+            baseVersion: activeArtifact.headVersion,
+            sessionId: sourceSessionId || activeSessionId || undefined,
+            note,
+          },
+          activeArtifactNodeId,
+        );
         if (res?.artifact) {
           setSubView('viewer');
-          void loadArtifactVersions(activeArtifact.artifactId);
-          void markArtifactSeen(activeArtifact.artifactId, res.artifact.headVersion);
+          void loadArtifactVersions(activeArtifact.artifactId, activeArtifactNodeId);
+          void markArtifactSeen(
+            activeArtifact.artifactId,
+            res.artifact.headVersion,
+            activeArtifactNodeId,
+          );
           pushToast(
             t('artifacts.toasts.versionRestored', { version: res.artifact.headVersion }),
           );
@@ -525,6 +943,7 @@ export const ArtifactsCanvas: React.FC = () => {
     },
     [
       activeArtifact,
+      activeArtifactNodeId,
       activeSessionId,
       loadArtifactVersions,
       markArtifactSeen,
@@ -553,39 +972,65 @@ export const ArtifactsCanvas: React.FC = () => {
   }, [activeArtifact, effectiveVersion, subView]);
 
   const handleOpenSourceSession = React.useCallback(() => {
-    if (!activeNodeId || !sourceSessionId) return;
+    const concreteNode =
+      activeArtifactNodeId && activeArtifactNodeId !== 'all'
+        ? activeArtifactNodeId
+        : targetSingleNodeId;
+    if (!concreteNode || !sourceSessionId) return;
     void navigate({
       to: '/nodes/$nodeId/sessions/$sessionId' as never,
-      params: { nodeId: activeNodeId, sessionId: sourceSessionId } as never,
+      params: { nodeId: concreteNode, sessionId: sourceSessionId } as never,
     });
-  }, [activeNodeId, navigate, sourceSessionId]);
+  }, [activeArtifactNodeId, navigate, sourceSessionId, targetSingleNodeId]);
 
   const handleOpenMarket = React.useCallback(
     (pluginId?: string) => {
-      if (!activeNodeId) return;
+      const concreteNode =
+        activeArtifactNodeId && activeArtifactNodeId !== 'all'
+          ? activeArtifactNodeId
+          : targetSingleNodeId;
+      if (!concreteNode) return;
       void navigate({
         to: '/nodes/$nodeId/market' as never,
-        params: { nodeId: activeNodeId } as never,
+        params: { nodeId: concreteNode } as never,
         search: (pluginId
           ? { view: 'discover', section: 'plugins', plugin: pluginId }
           : { view: 'discover', section: 'plugins' }) as never,
       });
     },
-    [activeNodeId, navigate],
+    [activeArtifactNodeId, navigate, targetSingleNodeId],
   );
 
   const handleResetFilters = React.useCallback(() => {
     setFilters({ scope: 'all', sessionId: '', projectId: '', typeName: '', query: '' });
-    void loadArtifacts({
+    const listReq = {
       sessionId: '',
       projectId: '',
       typeName: '',
       query: '',
       onlyDeleted: false,
       includeDeleted: false,
-    });
+    };
+    if (isMultiDeviceAll) {
+      for (const dev of capableDevices) {
+        void loadForNode(dev.deviceId, listReq);
+      }
+    } else if (devices.length > 0 && effectiveScope !== 'all') {
+      void loadForNode(effectiveScope, listReq);
+    } else {
+      void loadArtifacts(listReq);
+    }
     updateRouteSearch({ type: '' });
-  }, [loadArtifacts, setFilters, updateRouteSearch]);
+  }, [
+    capableDevices,
+    devices.length,
+    effectiveScope,
+    isMultiDeviceAll,
+    loadArtifacts,
+    loadForNode,
+    setFilters,
+    updateRouteSearch,
+  ]);
 
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
@@ -644,7 +1089,7 @@ export const ArtifactsCanvas: React.FC = () => {
           activeVersion={effectiveVersion}
           readOnly={isReadOnly}
           onSelectVersion={(ver) => {
-            selectArtifact(activeArtifact.artifactId, ver);
+            selectArtifact(activeArtifact.artifactId, ver, activeArtifactNodeId);
             setSubView('viewer');
           }}
           onCompareVersions={handleOpenDiff}
@@ -660,6 +1105,7 @@ export const ArtifactsCanvas: React.FC = () => {
       return (
         <ArtifactDiffView
           artifactId={activeArtifact.artifactId}
+          artifactNodeId={activeArtifactNodeId}
           fromVersion={fromVer}
           toVersion={toVer}
           versions={activeVersions}
@@ -673,6 +1119,7 @@ export const ArtifactsCanvas: React.FC = () => {
       return (
         <ArtifactFallbackView
           artifact={activeArtifact}
+          artifactNodeId={activeArtifactNodeId}
           version={effectiveVersion}
           files={activeFiles}
           reason="raw_inspect"
@@ -686,6 +1133,7 @@ export const ArtifactsCanvas: React.FC = () => {
       return (
         <DocumentArtifactViewer
           artifact={activeArtifact}
+          artifactNodeId={activeArtifactNodeId}
           version={effectiveVersion}
           versionMeta={activeVersionMeta}
           files={activeFiles}
@@ -696,9 +1144,9 @@ export const ArtifactsCanvas: React.FC = () => {
           isWriting={Boolean(activeWriting?.live)}
           threads={activeThreads}
           onSavedVersion={(nextVer) => {
-            selectArtifact(activeArtifact.artifactId, null);
-            void loadArtifactVersions(activeArtifact.artifactId);
-            void markArtifactSeen(activeArtifact.artifactId, nextVer);
+            selectArtifact(activeArtifact.artifactId, null, activeArtifactNodeId);
+            void loadArtifactVersions(activeArtifact.artifactId, activeArtifactNodeId);
+            void markArtifactSeen(activeArtifact.artifactId, nextVer, activeArtifactNodeId);
           }}
           onOpenDiff={handleOpenDiff}
           onInspectRawFiles={() => setSubView('raw')}
@@ -710,6 +1158,7 @@ export const ArtifactsCanvas: React.FC = () => {
       return (
         <WebArtifactViewer
           artifact={activeArtifact}
+          artifactNodeId={activeArtifactNodeId}
           version={effectiveVersion}
           versionMeta={activeVersionMeta}
           files={activeFiles}
@@ -727,6 +1176,7 @@ export const ArtifactsCanvas: React.FC = () => {
     return (
       <PluginArtifactViewer
         artifact={activeArtifact}
+        artifactNodeId={activeArtifactNodeId}
         version={effectiveVersion}
         versionMeta={activeVersionMeta}
         files={activeFiles}
@@ -785,7 +1235,7 @@ export const ArtifactsCanvas: React.FC = () => {
                   <span aria-hidden="true" className="text-muted-foreground/45">
                     ·
                   </span>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 text-primary">
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-emphasis">
                     <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
                     <span>{t('artifacts.global.unreadCount', { count: unreadTotalCount })}</span>
                   </span>
@@ -800,10 +1250,25 @@ export const ArtifactsCanvas: React.FC = () => {
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           <ContextualDeviceScopePill
+            mode="scope"
             compact={isMobileViewport}
             popoverTitle={t('artifacts.global.devicePopoverTitle')}
             switchToastPrefix={t('artifacts.global.deviceSwitchToastPrefix')}
+            onScopeChange={handleDeviceScopeChange}
           />
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-slot="artifacts-topbar-create-btn"
+            disabled={isUnsupported || !isConnected}
+            onClick={handleOpenCreateDialog}
+            className="h-8 gap-1.5 px-2.5 text-[12px]"
+          >
+            <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <span className="hidden sm:inline">{t('artifacts.create.openButton')}</span>
+          </Button>
 
           <Button
             type="button"
@@ -875,15 +1340,10 @@ export const ArtifactsCanvas: React.FC = () => {
         >
           <ArtifactTrashDrawer
             typesCatalog={typesCatalog}
+            scopeNodeId={effectiveScope}
+            showDeviceBadges={isMultiDeviceAll && capableDevices.length > 1}
             onRestored={() => {
-              void loadArtifacts({
-                sessionId: '',
-                projectId: '',
-                typeName: filters.typeName,
-                query: filters.query,
-                onlyDeleted: false,
-                includeDeleted: false,
-              });
+              handleRefresh();
             }}
             onClose={() => updateRouteSearch({ clearView: true })}
             className="mx-auto w-full max-w-[920px]"
@@ -945,7 +1405,7 @@ export const ArtifactsCanvas: React.FC = () => {
                   className={cn(
                     'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-1.5 font-mono text-[11px] tabular tx-fast',
                     subView === 'history'
-                      ? 'border-primary/40 bg-primary/10 text-primary'
+                      ? 'border-emphasis/40 bg-emphasis/10 text-emphasis'
                       : 'border-border/80 bg-card text-muted-foreground hover:bg-accent hover:text-foreground',
                   )}
                 >
@@ -953,6 +1413,13 @@ export const ArtifactsCanvas: React.FC = () => {
                   <span>{t('artifacts.badges.versionTag', { version: effectiveVersion })}</span>
                   <ChevronDown className="size-3 opacity-75" strokeWidth={1.75} aria-hidden="true" />
                 </button>
+
+                {isMultiDeviceAll && activeArtifactDevice ? (
+                  <ArtifactDeviceBadge
+                    device={activeArtifactDevice}
+                    dataSlot="artifacts-detail-device-badge"
+                  />
+                ) : null}
 
                 {isOfflineCached ? (
                   <StatusMicroBadge
@@ -965,7 +1432,7 @@ export const ArtifactsCanvas: React.FC = () => {
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
-                {sourceSessionId && activeNodeId ? (
+                {sourceSessionId && (activeArtifactNodeId || targetSingleNodeId) ? (
                   <button
                     type="button"
                     data-slot="artifacts-open-source-session-btn"
@@ -1078,8 +1545,8 @@ export const ArtifactsCanvas: React.FC = () => {
               <button
                 type="button"
                 data-slot="artifacts-detail-back-latest-btn"
-                onClick={() => selectArtifact(activeArtifact.artifactId, null)}
-                className="shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-[11.5px] font-medium text-primary tx-fast hover:bg-primary/10"
+                onClick={() => selectArtifact(activeArtifact.artifactId, null, activeArtifactNodeId)}
+                className="shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-[11.5px] font-medium text-emphasis tx-fast hover:bg-emphasis/10"
               >
                 {t('artifacts.history.backToLatest')}
               </button>
@@ -1090,6 +1557,134 @@ export const ArtifactsCanvas: React.FC = () => {
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{renderDetailBody()}</div>
         </div>
       )}
+
+      {/* 新建/导入产物弹窗（多设备下首位选择目标设备） */}
+      <Dialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
+        <DialogContent data-slot="create-artifact-dialog" className="max-w-[460px]">
+          <form onSubmit={(e) => void handleSubmitCreateArtifact(e)} className="space-y-4">
+            <DialogHeader>
+              <DialogTitle>{t('artifacts.create.dialogTitle')}</DialogTitle>
+              <DialogDescription>{t('artifacts.create.dialogDesc')}</DialogDescription>
+            </DialogHeader>
+
+            {capableDevices.length > 0 ? (
+              <ArtifactTargetDeviceSelector
+                devices={capableDevices}
+                value={createTargetNodeId}
+                onChange={setCreateTargetNodeId}
+                label={t('artifacts.targetDeviceLabel')}
+                disabled={creatingArtifact}
+              />
+            ) : null}
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="create-artifact-title-input"
+                className="block text-[12px] font-medium text-foreground"
+              >
+                {t('artifacts.create.titleLabel')}
+              </label>
+              <input
+                id="create-artifact-title-input"
+                data-slot="create-artifact-title-input"
+                type="text"
+                value={createTitle}
+                onChange={(e) => setCreateTitle(e.target.value)}
+                placeholder={t('artifacts.create.titlePlaceholder')}
+                className="h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none select-text"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="block text-[12px] font-medium text-foreground">
+                {t('artifacts.create.typeLabel')}
+              </span>
+              <div className="flex items-center gap-2">
+                {(['document', 'web'] as const).map((kind) => {
+                  const selected = createTypeName === kind;
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      data-slot={`create-artifact-type-${kind}`}
+                      aria-pressed={selected}
+                      onClick={() => setCreateTypeName(kind)}
+                      className={cn(
+                        'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-[12px] tx-fast',
+                        selected
+                          ? 'border-emphasis bg-emphasis/10 font-medium text-foreground'
+                          : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground',
+                      )}
+                    >
+                      {renderDetailTypeIcon(kind)}
+                      <span>{t(`artifacts.types.${kind}`)}</span>
+                    </button>
+                  );
+                })}
+
+                <input
+                  ref={createFileInputRef}
+                  type="file"
+                  className="hidden"
+                  onChange={(e) => void handleCreateFilePicked(e)}
+                />
+                <button
+                  type="button"
+                  data-slot="create-artifact-upload-btn"
+                  onClick={() => createFileInputRef.current?.click()}
+                  className="ml-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-[12px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+                >
+                  <Upload className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{t('artifacts.create.uploadFileBtn')}</span>
+                </button>
+              </div>
+              {createUploadFile ? (
+                <p className="text-[11.5px] text-emphasis">
+                  {t('artifacts.create.uploadFileLoaded', { name: createUploadFile.name })}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="create-artifact-content-input"
+                className="block text-[12px] font-medium text-foreground"
+              >
+                {t('artifacts.create.contentLabel')}
+              </label>
+              <textarea
+                id="create-artifact-content-input"
+                data-slot="create-artifact-content-input"
+                rows={4}
+                value={createContent}
+                onChange={(e) => setCreateContent(e.target.value)}
+                placeholder={t('artifacts.create.contentPlaceholder')}
+                className="w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-[12.5px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none select-text"
+              />
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={creatingArtifact}
+                onClick={() => setCreateDialogOpen(false)}
+              >
+                {t('artifacts.actions.cancel')}
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                data-slot="create-artifact-submit-btn"
+                disabled={creatingArtifact || !createTitle.trim()}
+              >
+                {creatingArtifact ? t('artifacts.create.submitting') : t('artifacts.create.submit')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

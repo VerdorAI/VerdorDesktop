@@ -35,6 +35,7 @@ import type {
   SessionSummary__Output,
   SessionTagDefinition__Output,
 } from '@shared/types/index';
+import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -47,9 +48,20 @@ import { formatRelativeTime } from '@/lib/format';
 import { formatRelativeTimeIntl } from '@/lib/formatIntl';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
+import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 import { resolveRepoTags, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
+import {
+  aggregateCrossDeviceTags,
+  collectScopedProjectsData,
+  listConnectedProjectDevices,
+  ProjectDeviceBadge,
+  ProjectTargetDeviceSelector,
+  resolveProjectsEffectiveScope,
+  type AggregatedNormalizedTag,
+} from './projectDeviceHelpers';
 import { RepoAvatar } from './RepoAvatar';
 import {
   AttachReposToTagModal,
@@ -102,11 +114,13 @@ export interface TagsSplitViewProps {
   /** 切换右侧「对话｜项目」分栏的回调。 */
   readonly onChangeTagTab: (tab: 'sessions' | 'projects') => void;
   /** 点击对话行打开对应会话详情页的回调。 */
-  readonly onOpenSession: (sessionId: string) => void;
+  readonly onOpenSession: (sessionId: string, nodeId?: string) => void;
   /** 点击项目行或「详情」进入单项目详情页的回调。 */
-  readonly onOpenRepoDetail: (repoId: string) => void;
+  readonly onOpenRepoDetail: (repoId: string, nodeId?: string) => void;
   /** 点击「新建对话」跳回首页新对话舞台并可选预带标签的回调。 */
-  readonly onNewChatWithTag: (tagId?: string) => void;
+  readonly onNewChatWithTag: (tagId?: string, nodeId?: string) => void;
+  /** 顶栏上下文设备范围胶囊切换回调。 */
+  readonly onScopeChange?: (nextScope: 'all' | string) => void;
   /** 可选外部递增触发器：当用户从侧栏 `+` 菜单点击「新建全局标签」时直接拉起新建弹窗。 */
   readonly externalCreateTrigger?: number;
 }
@@ -182,7 +196,7 @@ const CompactCheckbox: React.FC<CompactCheckboxProps> = ({
         'inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm border tx-fast',
         filled
           ? 'border-primary bg-primary text-primary-foreground'
-          : 'border-input bg-background text-transparent hover:border-primary/70',
+          : 'border-input bg-background text-transparent hover:border-emphasis/70',
       )}
     >
       {indeterminate ? (
@@ -214,14 +228,66 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
   onOpenSession,
   onOpenRepoDetail,
   onNewChatWithTag,
+  onScopeChange,
   externalCreateTrigger,
 }) => {
-  const { locale } = useAppTranslation('projects');
+  const { t, locale } = useAppTranslation('projects');
   const { archive } = useArchiveActions();
 
+  // ---- 多设备连接上下文 ----
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+
+  const effectiveScope = resolveProjectsEffectiveScope(
+    viewScope,
+    devices,
+    focusedNodeId || activeNodeId,
+  );
+  const connectedDevices = React.useMemo(
+    () => listConnectedProjectDevices(devices),
+    [devices],
+  );
+  const isMultiDeviceAll = effectiveScope === 'all' && connectedDevices.length > 1;
+  const singleScopeNodeId =
+    devices.length > 0 && effectiveScope !== 'all' ? effectiveScope : undefined;
+
+  // 多设备「全部设备」视角下用于写操作（新建/编辑/合并/删除全局标签）的显式目标设备
+  const [writeTargetNodeId, setWriteTargetNodeId] = React.useState<string>(() => {
+    if (singleScopeNodeId) return singleScopeNodeId;
+    if (focusedNodeId && connectedDevices.some((d) => d.deviceId === focusedNodeId)) {
+      return focusedNodeId;
+    }
+    return connectedDevices[0]?.deviceId || focusedNodeId || activeNodeId || '';
+  });
+
+  React.useEffect(() => {
+    if (singleScopeNodeId) {
+      setWriteTargetNodeId(singleScopeNodeId);
+      return;
+    }
+    if (
+      connectedDevices.length > 0 &&
+      !connectedDevices.some((d) => d.deviceId === writeTargetNodeId)
+    ) {
+      const next =
+        (focusedNodeId && connectedDevices.some((d) => d.deviceId === focusedNodeId)
+          ? focusedNodeId
+          : connectedDevices[0]?.deviceId) || '';
+      setWriteTargetNodeId(next);
+    }
+  }, [connectedDevices, focusedNodeId, singleScopeNodeId, writeTargetNodeId]);
+
+  const effectiveWriteNodeId = isMultiDeviceAll
+    ? writeTargetNodeId || connectedDevices[0]?.deviceId || undefined
+    : singleScopeNodeId;
+
   // ---- Store 订阅 ----
-  const sessions = useSessionStore((s) => s.sessions);
-  const tagDefinitions = useSessionStore((s) => s.tagDefinitions);
+  const topLevelSessions = useSessionStore((s) => s.sessions);
+  const sessionsByNode = useSessionStore((s) => s.sessionsByNode);
+  const storeTagDefinitions = useSessionStore((s) => s.tagDefinitions);
   const loadingTagDefinitions = useSessionStore((s) => s.loadingTagDefinitions);
   const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
   const pendingDecisionBySession = useSessionStore((s) => s.pendingDecisionBySession);
@@ -232,10 +298,135 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
   const mergeTagDefinitions = useSessionStore((s) => s.mergeTagDefinitions);
   const batchUpdateSessionTags = useSessionStore((s) => s.batchUpdateSessionTags);
 
-  const registeredRepos = useProjectStore((s) => s.registeredRepos);
-  const projectsById = useProjectStore((s) => s.projectsById);
+  const projectActiveNodeId = useProjectStore((s) => s.activeNodeId);
+  const projectByNode = useProjectStore((s) => s.byNode);
+  const topLevelRegisteredRepos = useProjectStore((s) => s.registeredRepos);
+  const topLevelWorkspacePresets = useProjectStore((s) => s.workspacePresets);
+  const topLevelProjectsById = useProjectStore((s) => s.projectsById);
+  const loadForNode = useProjectStore((s) => s.loadForNode);
   const loadRegisteredRepos = useProjectStore((s) => s.loadRegisteredRepos);
   const batchUpdateRepoTags = useProjectStore((s) => s.batchUpdateRepoTags);
+
+  const scopedProjects = React.useMemo(
+    () =>
+      collectScopedProjectsData({
+        effectiveScope,
+        devices,
+        fallbackNodeId: focusedNodeId || activeNodeId || 'default',
+        projectActiveNodeId,
+        byNode: projectByNode,
+        topLevelRepos: topLevelRegisteredRepos,
+        topLevelPresets: topLevelWorkspacePresets,
+        topLevelProjectsById,
+      }),
+    [
+      activeNodeId,
+      devices,
+      effectiveScope,
+      focusedNodeId,
+      projectActiveNodeId,
+      projectByNode,
+      topLevelProjectsById,
+      topLevelRegisteredRepos,
+      topLevelWorkspacePresets,
+    ],
+  );
+
+  // 按设备拉取各自全局标签定义（多设备「全部设备」混排时用于归一化聚合与写入路由）
+  const [tagDefsByNode, setTagDefsByNode] = React.useState<
+    Record<string, SessionTagDefinition__Output[]>
+  >({});
+
+  const refreshMultiDeviceTagDefinitions = React.useCallback(async () => {
+    if (!isMultiDeviceAll) return;
+    const baseClient = getVerdorClient();
+    const entries = await Promise.all(
+      connectedDevices.map(async (dev) => {
+        const scopedClient =
+          typeof baseClient.forNode === 'function' ? baseClient.forNode(dev.deviceId) : baseClient;
+        if (typeof scopedClient.listTagDefinitions !== 'function') {
+          return [dev.deviceId, [] as SessionTagDefinition__Output[]] as const;
+        }
+        try {
+          const res = await scopedClient.listTagDefinitions();
+          return [dev.deviceId, [...(res ?? [])]] as const;
+        } catch {
+          return [dev.deviceId, [] as SessionTagDefinition__Output[]] as const;
+        }
+      }),
+    );
+    const nextMap: Record<string, SessionTagDefinition__Output[]> = {};
+    for (const [nid, defs] of entries) {
+      nextMap[nid] = [...defs];
+    }
+    setTagDefsByNode(nextMap);
+  }, [connectedDevices, isMultiDeviceAll]);
+
+  const tagDefinitions = React.useMemo<SessionTagDefinition__Output[]>(() => {
+    if (isMultiDeviceAll && effectiveWriteNodeId && tagDefsByNode[effectiveWriteNodeId]) {
+      return tagDefsByNode[effectiveWriteNodeId];
+    }
+    return storeTagDefinitions;
+  }, [effectiveWriteNodeId, isMultiDeviceAll, storeTagDefinitions, tagDefsByNode]);
+
+  // 构造当前作用域下的会话清单与 sessionId -> nodeId 映射
+  const { sessions, scopedSessions, sessionNodeById } = React.useMemo(() => {
+    const nodeMap: Record<string, string> = {};
+    const fallbackNode = focusedNodeId || activeNodeId || 'default';
+    if (devices.length === 0) {
+      const entries = topLevelSessions.map((session) => {
+        nodeMap[session.sessionId] = fallbackNode;
+        return { nodeId: fallbackNode, session };
+      });
+      return {
+        sessions: topLevelSessions,
+        scopedSessions: entries,
+        sessionNodeById: nodeMap,
+      };
+    }
+
+    const targetIds =
+      effectiveScope === 'all'
+        ? connectedDevices.map((d) => d.deviceId)
+        : [effectiveScope];
+    const entries: Array<{ readonly nodeId: string; readonly session: SessionSummary__Output }> =
+      [];
+    const seen = new Set<string>();
+    for (const nid of targetIds) {
+      const nodeList =
+        sessionsByNode[nid] ??
+        (nid === fallbackNode ? topLevelSessions : []);
+      for (const session of nodeList) {
+        const key = `${nid}::${session.sessionId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        entries.push({ nodeId: nid, session });
+        if (!nodeMap[session.sessionId]) {
+          nodeMap[session.sessionId] = nid;
+        }
+      }
+    }
+    return {
+      sessions: entries.map((e) => e.session),
+      scopedSessions: entries,
+      sessionNodeById: nodeMap,
+    };
+  }, [
+    activeNodeId,
+    connectedDevices,
+    devices.length,
+    effectiveScope,
+    focusedNodeId,
+    sessionsByNode,
+    topLevelSessions,
+  ]);
+
+  const registeredRepos = React.useMemo(
+    () => scopedProjects.scopedRepos.map((e) => e.repo),
+    [scopedProjects.scopedRepos],
+  );
+  const projectsById = scopedProjects.projectsById;
+  const repoNodeById = scopedProjects.repoNodeById;
 
   const localSessionAliases = useUiStore((s) => s.localSessionAliases);
   const sessionReadSeq = useUiStore((s) => s.sessionReadSeq);
@@ -276,10 +467,31 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
   const [attachReposOpen, setAttachReposOpen] = React.useState(false);
   const [deleteSessionsModalOpen, setDeleteSessionsModalOpen] = React.useState(false);
 
-  // 进入视图时刷新一次全局标签定义，保障计数与跨窗口状态最新
+  // 进入视图时刷新全局标签定义与多设备项目/标签分桶
   React.useEffect(() => {
-    void loadTagDefinitions();
-  }, [loadTagDefinitions]);
+    if (isMultiDeviceAll) {
+      for (const dev of connectedDevices) {
+        void loadForNode(dev.deviceId);
+      }
+      void refreshMultiDeviceTagDefinitions();
+      if (effectiveWriteNodeId) {
+        void loadTagDefinitions(effectiveWriteNodeId);
+      }
+      return;
+    }
+    void loadTagDefinitions(singleScopeNodeId);
+    if (singleScopeNodeId) {
+      void loadForNode(singleScopeNodeId);
+    }
+  }, [
+    connectedDevices,
+    effectiveWriteNodeId,
+    isMultiDeviceAll,
+    loadForNode,
+    loadTagDefinitions,
+    refreshMultiDeviceTagDefinitions,
+    singleScopeNodeId,
+  ]);
 
   // 响应侧栏 `+` 菜单的「新建全局标签」外部拉起信号
   const prevExternalTriggerRef = React.useRef<number>(externalCreateTrigger ?? 0);
@@ -308,15 +520,64 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
     return map;
   }, [registeredRepos]);
 
+  // 跨设备归一化标签聚合条目（仅在「全部设备」且 > 1 台在线设备时激活）
+  const crossDeviceTags = React.useMemo<readonly AggregatedNormalizedTag[]>(() => {
+    if (!isMultiDeviceAll) return [];
+    return aggregateCrossDeviceTags({
+      scopedRepos: scopedProjects.scopedRepos,
+      scopedSessions,
+      tagDefsByNode,
+      fallbackTagDefs: storeTagDefinitions,
+    });
+  }, [
+    isMultiDeviceAll,
+    scopedProjects.scopedRepos,
+    scopedSessions,
+    storeTagDefinitions,
+    tagDefsByNode,
+  ]);
+
+  const crossTagByKey = React.useMemo(() => {
+    const map = new Map<string, AggregatedNormalizedTag>();
+    for (const item of crossDeviceTags) {
+      map.set(item.key, item);
+    }
+    return map;
+  }, [crossDeviceTags]);
+
   const effectiveSelection = React.useMemo(() => {
     if (selectedTagKey === TAG_SELECTION_ALL || selectedTagKey === TAG_SELECTION_UNTAGGED) {
       return selectedTagKey;
+    }
+    if (isMultiDeviceAll) {
+      if (selectedTagKey && crossTagByKey.has(selectedTagKey)) {
+        return selectedTagKey;
+      }
+      if (selectedTagKey) {
+        const matchedByTagId = crossDeviceTags.find((entry) =>
+          entry.tagIds.includes(selectedTagKey),
+        );
+        if (matchedByTagId) return matchedByTagId.key;
+      }
+      return crossDeviceTags[0]?.key ?? TAG_SELECTION_ALL;
     }
     if (selectedTagKey && tagById.has(selectedTagKey)) {
       return selectedTagKey;
     }
     return tagDefinitions[0]?.tagId ?? TAG_SELECTION_ALL;
-  }, [selectedTagKey, tagById, tagDefinitions]);
+  }, [
+    crossDeviceTags,
+    crossTagByKey,
+    isMultiDeviceAll,
+    selectedTagKey,
+    tagById,
+    tagDefinitions,
+  ]);
+
+  const activeCrossTag = React.useMemo<AggregatedNormalizedTag | null>(() => {
+    if (!isMultiDeviceAll) return null;
+    return crossTagByKey.get(effectiveSelection) ?? null;
+  }, [crossTagByKey, effectiveSelection, isMultiDeviceAll]);
 
   const activeTag = React.useMemo<SessionTagDefinition__Output | null>(() => {
     if (
@@ -325,8 +586,26 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
     ) {
       return null;
     }
+    if (isMultiDeviceAll && activeCrossTag) {
+      const targetTagId =
+        (effectiveWriteNodeId ? activeCrossTag.tagIdByNode[effectiveWriteNodeId] : undefined) ||
+        activeCrossTag.tagIds[0] ||
+        '';
+      const existing = targetTagId ? tagById.get(targetTagId) : undefined;
+      if (existing) return existing;
+      return {
+        tagId: targetTagId || activeCrossTag.key,
+        name: activeCrossTag.displayName,
+        icon: activeCrossTag.icon,
+        colorToken: activeCrossTag.colorToken,
+        sessionCount: activeCrossTag.sessionCount,
+        repoCount: activeCrossTag.repoCount,
+        createdUnixMs: '0',
+        updatedUnixMs: '0',
+      };
+    }
     return tagById.get(effectiveSelection) ?? null;
-  }, [effectiveSelection, tagById]);
+  }, [activeCrossTag, effectiveSelection, effectiveWriteNodeId, isMultiDeviceAll, tagById]);
 
   const effectiveTab: 'sessions' | 'projects' = activeTag ? activeTagTab : 'sessions';
 
@@ -340,13 +619,34 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
     ) {
       return;
     }
+    if (isMultiDeviceAll) {
+      const valid =
+        crossTagByKey.has(selectedTagKey) ||
+        crossDeviceTags.some((entry) => entry.tagIds.includes(selectedTagKey));
+      if (!valid) {
+        const fallback = crossDeviceTags[0]?.key ?? TAG_SELECTION_ALL;
+        setSelectedSessionIds(new Set());
+        setSelectedRepoIds(new Set());
+        onSelectTagKey(fallback);
+      }
+      return;
+    }
     if (!tagById.has(selectedTagKey)) {
       const fallback = tagDefinitions[0]?.tagId ?? TAG_SELECTION_ALL;
       setSelectedSessionIds(new Set());
       setSelectedRepoIds(new Set());
       onSelectTagKey(fallback);
     }
-  }, [loadingTagDefinitions, onSelectTagKey, selectedTagKey, tagById, tagDefinitions]);
+  }, [
+    crossDeviceTags,
+    crossTagByKey,
+    isMultiDeviceAll,
+    loadingTagDefinitions,
+    onSelectTagKey,
+    selectedTagKey,
+    tagById,
+    tagDefinitions,
+  ]);
 
   // 切换选中标签或分栏时重置右侧局部筛选与多选集
   React.useEffect(() => {
@@ -390,52 +690,93 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
     [selectedLeftTagIds, tagDefinitions],
   );
 
+  const filteredCrossDeviceTags = React.useMemo(() => {
+    if (!isMultiDeviceAll) return [];
+    const q = leftQuery.trim().toLowerCase();
+    return crossDeviceTags.filter((entry) => {
+      if (leftColorFilter !== 'all' && (entry.colorToken || 'neutral') !== leftColorFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return entry.displayName.toLowerCase().includes(q);
+    });
+  }, [crossDeviceTags, isMultiDeviceAll, leftColorFilter, leftQuery]);
+
   // ---- 右侧「对话」数据 ----
-  const baseSessions = React.useMemo(
-    () =>
-      filterSessionsForTagSelection(
-        sessions,
-        effectiveSelection,
+  const baseSessions = React.useMemo(() => {
+    if (isMultiDeviceAll && activeCrossTag) {
+      return filterSessionsForTagSelection(
+        sessions.filter((session) =>
+          (session.tags ?? []).some(
+            (binding) => binding.name.trim().toLowerCase() === activeCrossTag.normName,
+          ),
+        ),
+        TAG_SELECTION_ALL,
         '',
         'all',
         pendingApprovalBySession,
         pendingDecisionBySession,
         reposById,
         localSessionAliases,
-      ),
-    [
+      );
+    }
+    return filterSessionsForTagSelection(
+      sessions,
       effectiveSelection,
-      localSessionAliases,
+      '',
+      'all',
       pendingApprovalBySession,
       pendingDecisionBySession,
       reposById,
-      sessions,
-    ],
-  );
+      localSessionAliases,
+    );
+  }, [
+    activeCrossTag,
+    effectiveSelection,
+    isMultiDeviceAll,
+    localSessionAliases,
+    pendingApprovalBySession,
+    pendingDecisionBySession,
+    reposById,
+    sessions,
+  ]);
 
-  const visibleSessions = React.useMemo(
-    () =>
-      filterSessionsForTagSelection(
-        sessions,
-        effectiveSelection,
+  const visibleSessions = React.useMemo(() => {
+    if (isMultiDeviceAll && activeCrossTag) {
+      return filterSessionsForTagSelection(
+        baseSessions,
+        TAG_SELECTION_ALL,
         sessionQuery,
         sessionStatusFilter,
         pendingApprovalBySession,
         pendingDecisionBySession,
         reposById,
         localSessionAliases,
-      ),
-    [
+      );
+    }
+    return filterSessionsForTagSelection(
+      sessions,
       effectiveSelection,
-      localSessionAliases,
+      sessionQuery,
+      sessionStatusFilter,
       pendingApprovalBySession,
       pendingDecisionBySession,
       reposById,
-      sessionQuery,
-      sessionStatusFilter,
-      sessions,
-    ],
-  );
+      localSessionAliases,
+    );
+  }, [
+    activeCrossTag,
+    baseSessions,
+    effectiveSelection,
+    isMultiDeviceAll,
+    localSessionAliases,
+    pendingApprovalBySession,
+    pendingDecisionBySession,
+    reposById,
+    sessionQuery,
+    sessionStatusFilter,
+    sessions,
+  ]);
 
   const baseSessionIdSet = React.useMemo(
     () => new Set(baseSessions.map((item) => item.sessionId)),
@@ -457,18 +798,44 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
     visibleSessionSelectedCount > 0 && !allVisibleSessionsSelected;
 
   // ---- 右侧「项目」数据 ----
-  const baseRepos = React.useMemo(
-    () => (activeTag ? filterReposForTag(registeredRepos, activeTag.tagId, tagDefinitions, '') : []),
-    [activeTag, registeredRepos, tagDefinitions],
-  );
+  const baseRepos = React.useMemo(() => {
+    if (isMultiDeviceAll && activeCrossTag) {
+      return scopedProjects.scopedRepos
+        .filter(({ nodeId, repo }) => {
+          const defs = tagDefsByNode[nodeId] ?? storeTagDefinitions;
+          return resolveRepoTags(repo, defs).some(
+            (ref) => ref.name.trim().toLowerCase() === activeCrossTag.normName,
+          );
+        })
+        .map((e) => e.repo);
+    }
+    return activeTag ? filterReposForTag(registeredRepos, activeTag.tagId, tagDefinitions, '') : [];
+  }, [
+    activeCrossTag,
+    activeTag,
+    isMultiDeviceAll,
+    registeredRepos,
+    scopedProjects.scopedRepos,
+    storeTagDefinitions,
+    tagDefinitions,
+    tagDefsByNode,
+  ]);
 
-  const visibleRepos = React.useMemo(
-    () =>
-      activeTag
-        ? filterReposForTag(registeredRepos, activeTag.tagId, tagDefinitions, repoQuery)
-        : [],
-    [activeTag, registeredRepos, repoQuery, tagDefinitions],
-  );
+  const visibleRepos = React.useMemo(() => {
+    if (isMultiDeviceAll && activeCrossTag) {
+      const q = repoQuery.trim().toLowerCase();
+      if (!q) return baseRepos;
+      return baseRepos.filter(
+        (repo) =>
+          repo.displayName.toLowerCase().includes(q) ||
+          repo.originRootPath.toLowerCase().includes(q) ||
+          (repo.description ?? '').toLowerCase().includes(q),
+      );
+    }
+    return activeTag
+      ? filterReposForTag(registeredRepos, activeTag.tagId, tagDefinitions, repoQuery)
+      : [];
+  }, [activeCrossTag, activeTag, baseRepos, isMultiDeviceAll, registeredRepos, repoQuery, tagDefinitions]);
 
   const selectedReposList = React.useMemo(
     () => baseRepos.filter((repo) => selectedRepoIds.has(repo.repoId)),
@@ -498,8 +865,22 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
 
   // ---- 辅助：同步刷新关联仓储 ----
   const syncAfterTagDefinitionMutation = React.useCallback(() => {
-    void loadRegisteredRepos();
-  }, [loadRegisteredRepos]);
+    if (isMultiDeviceAll) {
+      for (const dev of connectedDevices) {
+        void loadForNode(dev.deviceId);
+      }
+      void refreshMultiDeviceTagDefinitions();
+      return;
+    }
+    void loadRegisteredRepos('', singleScopeNodeId);
+  }, [
+    connectedDevices,
+    isMultiDeviceAll,
+    loadForNode,
+    loadRegisteredRepos,
+    refreshMultiDeviceTagDefinitions,
+    singleScopeNodeId,
+  ]);
 
   // ---- 左列交互回调 ----
   const handleSelectLeftKey = React.useCallback(
@@ -543,15 +924,18 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
   // ---- 全局标签 CRUD 回调 ----
   const handleSubmitTagEditor = React.useCallback(
     async (payload: TagEditorSubmitPayload) => {
-      const saved = await upsertTagDefinition({
-        ...(payload.tagId ? { tagId: payload.tagId } : {}),
-        name: payload.name,
-        icon: payload.icon,
-        colorToken: payload.colorToken,
-      });
+      const saved = await upsertTagDefinition(
+        {
+          ...(payload.tagId ? { tagId: payload.tagId } : {}),
+          name: payload.name,
+          icon: payload.icon,
+          colorToken: payload.colorToken,
+        },
+        effectiveWriteNodeId,
+      );
       syncAfterTagDefinitionMutation();
       if (payload.tagId) {
-        void refreshSessions();
+        void refreshSessions('', '', effectiveWriteNodeId);
         pushToast(`已更新标签「${saved.name}」`);
       } else {
         onSelectTagKey(saved.tagId);
@@ -560,6 +944,7 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
       }
     },
     [
+      effectiveWriteNodeId,
       onChangeTagTab,
       onSelectTagKey,
       pushToast,
@@ -571,7 +956,10 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
 
   const handleConfirmMergeTags = React.useCallback(
     async (sourceTagIds: string[], targetTagId: string) => {
-      const res = await mergeTagDefinitions({ sourceTagIds, targetTagId });
+      const res = await mergeTagDefinitions(
+        { sourceTagIds, targetTagId },
+        effectiveWriteNodeId,
+      );
       syncAfterTagDefinitionMutation();
       const targetName = res.targetTag?.name || tagById.get(targetTagId)?.name || '目标标签';
       setSelectedLeftTagIds(new Set());
@@ -585,6 +973,7 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
     },
     [
       effectiveSelection,
+      effectiveWriteNodeId,
       mergeTagDefinitions,
       onSelectTagKey,
       pushToast,
@@ -595,7 +984,7 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
 
   const handleConfirmDeleteTags = React.useCallback(
     async (tagIds: string[]) => {
-      const res = await batchDeleteTagDefinitions(tagIds);
+      const res = await batchDeleteTagDefinitions(tagIds, effectiveWriteNodeId);
       syncAfterTagDefinitionMutation();
       const deletedSet = new Set(tagIds);
       setSelectedLeftTagIds(new Set());
@@ -610,6 +999,7 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
     [
       batchDeleteTagDefinitions,
       effectiveSelection,
+      effectiveWriteNodeId,
       onSelectTagKey,
       pushToast,
       syncAfterTagDefinitionMutation,
@@ -641,24 +1031,53 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
 
   const handleRemoveSessionsFromCurrentTag = React.useCallback(async () => {
     if (!activeTag || selectedSessionsList.length === 0) return;
-    const tagId = activeTag.tagId;
     const tagName = activeTag.name;
-    const targetSessionIds = selectedSessionsList.map((item) => item.sessionId);
+
+    // 按所属设备分组路由，确保每条会话仅对其所在设备发起标签写操作
+    const groups = new Map<string, { readonly tagId: string; readonly sessionIds: string[] }>();
+    for (const item of selectedSessionsList) {
+      const ownerNode = sessionNodeById[item.sessionId] || singleScopeNodeId || '';
+      const resolvedTagId = isMultiDeviceAll
+        ? activeCrossTag?.tagIdByNode[ownerNode] ||
+          (item.tags ?? []).find(
+            (b) => b.name.trim().toLowerCase() === (activeCrossTag?.normName ?? ''),
+          )?.tagId ||
+          activeTag.tagId
+        : activeTag.tagId;
+      if (!resolvedTagId) continue;
+      const existing = groups.get(ownerNode) ?? { tagId: resolvedTagId, sessionIds: [] };
+      existing.sessionIds.push(item.sessionId);
+      groups.set(ownerNode, existing);
+    }
+    if (groups.size === 0) return;
 
     try {
-      const res = await batchUpdateSessionTags({
-        sessionIds: targetSessionIds,
-        removeTagIds: [tagId],
-      });
+      let updated = 0;
+      for (const [ownerNode, group] of groups.entries()) {
+        const res = await batchUpdateSessionTags(
+          {
+            sessionIds: group.sessionIds,
+            removeTagIds: [group.tagId],
+          },
+          ownerNode || undefined,
+        );
+        updated += res.updatedCount || group.sessionIds.length;
+      }
       setSelectedSessionIds(new Set());
-      const updated = res.updatedCount || targetSessionIds.length;
       pushToast(`已将 ${updated} 条对话移出「${tagName}」`, 'info', {
         label: '撤销',
         onClick: () => {
-          void batchUpdateSessionTags({
-            sessionIds: targetSessionIds,
-            addTagIds: [tagId],
-          })
+          void Promise.all(
+            Array.from(groups.entries()).map(([ownerNode, group]) =>
+              batchUpdateSessionTags(
+                {
+                  sessionIds: group.sessionIds,
+                  addTagIds: [group.tagId],
+                },
+                ownerNode || undefined,
+              ),
+            ),
+          )
             .then(() => {
               pushToast(`已撤销移出「${tagName}」`);
             })
@@ -670,14 +1089,30 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
     } catch (err) {
       pushToast(presentError(err).message || '移出标签失败', 'error');
     }
-  }, [activeTag, batchUpdateSessionTags, pushToast, selectedSessionsList]);
+  }, [
+    activeCrossTag,
+    activeTag,
+    batchUpdateSessionTags,
+    isMultiDeviceAll,
+    pushToast,
+    selectedSessionsList,
+    sessionNodeById,
+    singleScopeNodeId,
+  ]);
 
   const handleArchiveSelectedSessions = React.useCallback(async () => {
     if (selectedSessionsList.length === 0) return;
     await archive([...selectedSessionsList], true);
     setSelectedSessionIds(new Set());
-    void loadTagDefinitions();
-  }, [archive, loadTagDefinitions, selectedSessionsList]);
+    void loadTagDefinitions(effectiveWriteNodeId);
+    void refreshMultiDeviceTagDefinitions();
+  }, [
+    archive,
+    effectiveWriteNodeId,
+    loadTagDefinitions,
+    refreshMultiDeviceTagDefinitions,
+    selectedSessionsList,
+  ]);
 
   const handleConfirmBatchDeleteSessions = React.useCallback(
     async (options: { readonly cleanupWorktree: boolean; readonly forceDirtyWorktree: boolean }) => {
@@ -688,11 +1123,13 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
       const deleteSession = useSessionStore.getState().deleteSession;
 
       for (const session of targets) {
+        const ownerNode = sessionNodeById[session.sessionId] || singleScopeNodeId;
         try {
           await deleteSession({
             sessionId: session.sessionId,
             cleanupWorktree: options.cleanupWorktree,
             forceDirtyWorktree: options.forceDirtyWorktree,
+            ...(ownerNode ? { nodeId: ownerNode } : {}),
           });
           succeeded += 1;
         } catch {
@@ -701,8 +1138,9 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
       }
 
       setSelectedSessionIds(new Set());
-      void loadTagDefinitions();
-      void refreshSessions();
+      void loadTagDefinitions(effectiveWriteNodeId);
+      void refreshMultiDeviceTagDefinitions();
+      void refreshSessions('', '', effectiveWriteNodeId);
 
       if (failed === 0) {
         pushToast(`已永久删除 ${succeeded} 条对话`);
@@ -712,7 +1150,16 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
         pushToast(`批量删除失败（共 ${failed} 条）`, 'error');
       }
     },
-    [loadTagDefinitions, pushToast, refreshSessions, selectedSessionsList],
+    [
+      effectiveWriteNodeId,
+      loadTagDefinitions,
+      pushToast,
+      refreshMultiDeviceTagDefinitions,
+      refreshSessions,
+      selectedSessionsList,
+      sessionNodeById,
+      singleScopeNodeId,
+    ],
   );
 
   // ---- 右侧「项目」批量动作 ----
@@ -740,10 +1187,13 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
   const handleAttachReposToCurrentTag = React.useCallback(
     async (repoIdsToAdd: string[]) => {
       if (!activeTag || repoIdsToAdd.length === 0) return;
-      const res = await batchUpdateRepoTags({
-        repoIds: repoIdsToAdd,
-        addTagIds: [activeTag.tagId],
-      });
+      const res = await batchUpdateRepoTags(
+        {
+          repoIds: repoIdsToAdd,
+          addTagIds: [activeTag.tagId],
+        },
+        effectiveWriteNodeId,
+      );
       const suffix =
         res.skippedLimitCount > 0
           ? `（${res.skippedLimitCount} 个项目已达标签上限）`
@@ -752,49 +1202,78 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
         `已为 ${res.updatedCount || repoIdsToAdd.length} 个项目添加「${activeTag.name}」${suffix}`,
       );
     },
-    [activeTag, batchUpdateRepoTags, pushToast],
+    [activeTag, batchUpdateRepoTags, effectiveWriteNodeId, pushToast],
   );
 
   const handleRemoveReposFromCurrentTag = React.useCallback(
     async (repoIds: readonly string[]) => {
       if (!activeTag || repoIds.length === 0) return;
-      const tagId = activeTag.tagId;
       const tagName = activeTag.name;
-      const ids = [...repoIds];
+      const groups = new Map<string, { readonly tagId: string; readonly ids: string[] }>();
+      for (const id of repoIds) {
+        const ownerNode = repoNodeById[id] || singleScopeNodeId || '';
+        const resolvedTagId = isMultiDeviceAll
+          ? activeCrossTag?.tagIdByNode[ownerNode] || activeTag.tagId
+          : activeTag.tagId;
+        if (!resolvedTagId) continue;
+        const g = groups.get(ownerNode) ?? { tagId: resolvedTagId, ids: [] };
+        g.ids.push(id);
+        groups.set(ownerNode, g);
+      }
+      if (groups.size === 0) return;
+
       try {
-        const res = await batchUpdateRepoTags({
-          repoIds: ids,
-          removeTagIds: [tagId],
-        });
+        let updated = 0;
+        for (const [ownerNode, g] of groups.entries()) {
+          const res = await batchUpdateRepoTags(
+            {
+              repoIds: g.ids,
+              removeTagIds: [g.tagId],
+            },
+            ownerNode || undefined,
+          );
+          updated += res.updatedCount || g.ids.length;
+        }
         setSelectedRepoIds((prev) => {
           const next = new Set(prev);
-          for (const id of ids) next.delete(id);
+          for (const id of repoIds) next.delete(id);
           return next;
         });
-        pushToast(
-          `已将 ${res.updatedCount || ids.length} 个项目移出「${tagName}」`,
-          'info',
-          {
-            label: '撤销',
-            onClick: () => {
-              void batchUpdateRepoTags({
-                repoIds: ids,
-                addTagIds: [tagId],
+        pushToast(`已将 ${updated} 个项目移出「${tagName}」`, 'info', {
+          label: '撤销',
+          onClick: () => {
+            void Promise.all(
+              Array.from(groups.entries()).map(([ownerNode, g]) =>
+                batchUpdateRepoTags(
+                  {
+                    repoIds: g.ids,
+                    addTagIds: [g.tagId],
+                  },
+                  ownerNode || undefined,
+                ),
+              ),
+            )
+              .then(() => {
+                pushToast(`已撤销移出「${tagName}」`);
               })
-                .then(() => {
-                  pushToast(`已撤销移出「${tagName}」`);
-                })
-                .catch((err) => {
-                  pushToast(presentError(err).message || '撤销失败', 'error');
-                });
-            },
+              .catch((err) => {
+                pushToast(presentError(err).message || '撤销失败', 'error');
+              });
           },
-        );
+        });
       } catch (err) {
         pushToast(presentError(err).message || '移出项目标签失败', 'error');
       }
     },
-    [activeTag, batchUpdateRepoTags, pushToast],
+    [
+      activeCrossTag,
+      activeTag,
+      batchUpdateRepoTags,
+      isMultiDeviceAll,
+      pushToast,
+      repoNodeById,
+      singleScopeNodeId,
+    ],
   );
 
   // ---- 统一批量改标提交 ----
@@ -812,11 +1291,14 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
             : [];
 
       if (retagState.kind === 'sessions') {
-        const res = await batchUpdateSessionTags({
-          sessionIds: targetIds,
-          addTagIds,
-          removeTagIds,
-        });
+        const res = await batchUpdateSessionTags(
+          {
+            sessionIds: targetIds,
+            addTagIds,
+            removeTagIds,
+          },
+          effectiveWriteNodeId,
+        );
         setSelectedSessionIds(new Set());
         const notes: string[] = [];
         if (res.skippedArchivedCount > 0) {
@@ -828,11 +1310,14 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
         const suffix = notes.length > 0 ? `（${notes.join('，')}）` : '';
         pushToast(`已更新 ${res.updatedCount || targetIds.length} 条对话的标签${suffix}`);
       } else {
-        const res = await batchUpdateRepoTags({
-          repoIds: targetIds,
-          addTagIds,
-          removeTagIds,
-        });
+        const res = await batchUpdateRepoTags(
+          {
+            repoIds: targetIds,
+            addTagIds,
+            removeTagIds,
+          },
+          effectiveWriteNodeId,
+        );
         setSelectedRepoIds(new Set());
         const suffix =
           res.skippedLimitCount > 0
@@ -841,7 +1326,14 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
         pushToast(`已更新 ${res.updatedCount || targetIds.length} 个项目的标签${suffix}`);
       }
     },
-    [activeTag, batchUpdateRepoTags, batchUpdateSessionTags, pushToast, retagState],
+    [
+      activeTag,
+      batchUpdateRepoTags,
+      batchUpdateSessionTags,
+      effectiveWriteNodeId,
+      pushToast,
+      retagState,
+    ],
   );
 
   // ---- 弹窗预计算影响数 ----
@@ -919,6 +1411,8 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
           className="flex shrink-0 items-center gap-2"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
+          <ContextualDeviceScopePill mode="scope" onScopeChange={onScopeChange} />
+
           <Button
             type="button"
             variant={leftBulkMode ? 'default' : 'outline'}
@@ -1120,19 +1614,110 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
             ) : null}
 
             <div className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] font-medium text-muted-foreground">
-              <span>全部标签（{filteredLeftTags.length}）</span>
-              {leftBulkMode && filteredLeftTags.length > 0 ? (
+              <span>
+                全部标签（{isMultiDeviceAll ? filteredCrossDeviceTags.length : filteredLeftTags.length}）
+              </span>
+              {!isMultiDeviceAll && leftBulkMode && filteredLeftTags.length > 0 ? (
                 <button
                   type="button"
                   onClick={handleToggleAllLeftVisible}
-                  className="cursor-pointer rounded-sm px-1.5 py-0.5 text-[11px] font-normal text-primary tx-fast hover:bg-primary/10"
+                  className="cursor-pointer rounded-sm px-1.5 py-0.5 text-[11px] font-normal text-emphasis tx-fast hover:bg-emphasis/10"
                 >
                   {allLeftVisibleSelected ? '取消全选' : '全选'}
                 </button>
               ) : null}
             </div>
 
-            {filteredLeftTags.length === 0 ? (
+            {isMultiDeviceAll ? (
+              <div
+                data-slot="tags-write-target-device"
+                className="mx-1 mb-1.5 rounded-lg border border-border/60 bg-muted/35 p-2"
+              >
+                <ProjectTargetDeviceSelector
+                  devices={connectedDevices}
+                  value={effectiveWriteNodeId ?? ''}
+                  onChange={setWriteTargetNodeId}
+                  label={t('multiDevice.targetDeviceLabel')}
+                  dataSlot="tags-write-target-device-selector"
+                />
+              </div>
+            ) : null}
+
+            {isMultiDeviceAll ? (
+              filteredCrossDeviceTags.length === 0 ? (
+                <div className="px-2.5 py-6 text-center text-[12px] text-muted-foreground">
+                  {crossDeviceTags.length === 0 ? '还没有全局标签' : '没有匹配的标签'}
+                </div>
+              ) : (
+                filteredCrossDeviceTags.map((entry) => {
+                  const isSelected = effectiveSelection === entry.key;
+                  const targetTagId =
+                    (effectiveWriteNodeId ? entry.tagIdByNode[effectiveWriteNodeId] : undefined) ||
+                    entry.tagIds[0];
+                  const editableTag = targetTagId ? tagById.get(targetTagId) : undefined;
+                  return (
+                    <div
+                      key={entry.key}
+                      data-slot="tags-left-row"
+                      data-tag-key={entry.key}
+                      className={cn(
+                        'group relative flex min-h-[44px] items-center justify-between gap-1.5 rounded-lg py-1.5 pr-1.5 pl-3 tx-fast',
+                        isSelected ? 'bg-accent' : 'hover:bg-accent/55',
+                      )}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'pointer-events-none absolute top-2 bottom-2 left-0 w-[2.5px] rounded-full',
+                          isSelected ? 'bg-primary' : 'bg-transparent',
+                        )}
+                      />
+                      <button
+                        type="button"
+                        aria-current={isSelected ? 'page' : undefined}
+                        onClick={() => handleSelectLeftKey(entry.key)}
+                        className="flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 text-left"
+                      >
+                        <TagPill
+                          name={entry.displayName}
+                          icon={entry.icon}
+                          colorToken={entry.colorToken}
+                          size="sm"
+                          className="pointer-events-none"
+                        />
+                        <span
+                          data-slot="tags-cross-device-count"
+                          className="truncate pl-0.5 text-[11px] text-muted-foreground tabular-nums"
+                        >
+                          {t('multiDevice.tagCrossDeviceCount', {
+                            devices: Math.max(1, entry.deviceIds.length),
+                            count: entry.totalCount,
+                          })}
+                        </span>
+                      </button>
+
+                      {editableTag ? (
+                        <div className="hidden shrink-0 items-center gap-0.5 group-hover:inline-flex group-focus-within:inline-flex">
+                          <button
+                            type="button"
+                            title="编辑标签"
+                            aria-label={`编辑标签「${entry.displayName}」`}
+                            data-slot="tags-left-edit-btn"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setEditorState({ open: true, mode: 'edit', tag: editableTag });
+                            }}
+                            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-background hover:text-foreground"
+                          >
+                            <Pencil className="size-3" strokeWidth={1.8} aria-hidden="true" />
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })
+              )
+            ) : filteredLeftTags.length === 0 ? (
               <div className="px-2.5 py-6 text-center text-[12px] text-muted-foreground">
                 {tagDefinitions.length === 0 ? '还没有全局标签' : '没有匹配的标签'}
               </div>
@@ -1498,7 +2083,7 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
                   {selectedSessionsList.length > 0 ? (
                     <div
                       data-slot="tags-sessions-bulk-bar"
-                      className="sticky top-0 z-[var(--z-local-float)] flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-primary/35 bg-card/95 px-3.5 py-2 shadow-xs backdrop-blur-sm"
+                      className="sticky top-0 z-[var(--z-local-float)] flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emphasis/35 bg-card/95 px-3.5 py-2 shadow-xs backdrop-blur-sm"
                     >
                       <div className="flex items-center gap-2 text-[12.5px] font-medium text-foreground">
                         <span className="tabular-nums">
@@ -1644,14 +2229,22 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
                           (binding) => !activeTag || binding.tagId !== activeTag.tagId,
                         );
 
+                        const sessionNodeId = sessionNodeById[session.sessionId];
+                        const sessionDevice = sessionNodeId ? devicesById[sessionNodeId] : undefined;
+
                         return (
                           <div
-                            key={session.sessionId}
+                            key={
+                              sessionNodeId
+                                ? `${sessionNodeId}::${session.sessionId}`
+                                : session.sessionId
+                            }
                             data-slot="tags-session-row"
                             data-session-id={session.sessionId}
+                            data-node-id={sessionNodeId || undefined}
                             className={cn(
                               'relative flex items-center justify-between gap-3 rounded-lg py-2.5 pr-3 pl-3.5 tx-fast',
-                              checked ? 'bg-primary/8' : 'hover:bg-accent/50',
+                              checked ? 'bg-emphasis/8' : 'hover:bg-accent/50',
                             )}
                           >
                             <StatusSpine
@@ -1671,11 +2264,11 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
                               <div
                                 role="button"
                                 tabIndex={0}
-                                onClick={() => onOpenSession(session.sessionId)}
+                                onClick={() => onOpenSession(session.sessionId, sessionNodeId)}
                                 onKeyDown={(event) => {
                                   if (event.key === 'Enter' || event.key === ' ') {
                                     event.preventDefault();
-                                    onOpenSession(session.sessionId);
+                                    onOpenSession(session.sessionId, sessionNodeId);
                                   }
                                 }}
                                 className="min-w-0 flex-1 cursor-pointer space-y-1 text-left"
@@ -1684,11 +2277,18 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
                                   <span className="truncate text-[13.5px] font-medium text-foreground">
                                     {titleText}
                                   </span>
+                                  {isMultiDeviceAll && sessionDevice ? (
+                                    <ProjectDeviceBadge
+                                      device={sessionDevice}
+                                      compact
+                                      dataSlot="tags-item-device-badge"
+                                    />
+                                  ) : null}
                                   {statusText ? (
                                     <span
                                       className={cn(
                                         'shrink-0 text-[11px] font-medium',
-                                        visualStatus === 'running' && 'text-primary',
+                                        visualStatus === 'running' && 'text-emphasis',
                                         visualStatus === 'attention' && 'text-amber',
                                         visualStatus === 'unread' && 'text-done',
                                       )}
@@ -1734,7 +2334,7 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                onClick={() => onOpenSession(session.sessionId)}
+                                onClick={() => onOpenSession(session.sessionId, sessionNodeId)}
                                 className="h-7 shrink-0 bg-background px-2.5 text-[12px]"
                               >
                                 打开
@@ -1804,7 +2404,7 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
                   {selectedReposList.length > 0 && activeTag ? (
                     <div
                       data-slot="tags-repos-bulk-bar"
-                      className="sticky top-0 z-[var(--z-local-float)] flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-primary/35 bg-card/95 px-3.5 py-2 shadow-xs backdrop-blur-sm"
+                      className="sticky top-0 z-[var(--z-local-float)] flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emphasis/35 bg-card/95 px-3.5 py-2 shadow-xs backdrop-blur-sm"
                     >
                       <div className="flex items-center gap-2 text-[12.5px] font-medium text-foreground">
                         <span className="tabular-nums">
@@ -1891,19 +2491,28 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
                     ) : (
                       visibleRepos.map((repo) => {
                         const checked = selectedRepoIds.has(repo.repoId);
-                        const repoTags = resolveRepoTags(repo, tagDefinitions);
+                        const repoNodeId = repoNodeById[repo.repoId];
+                        const repoDevice = repoNodeId ? devicesById[repoNodeId] : undefined;
+                        const nodeDefs =
+                          (repoNodeId ? tagDefsByNode[repoNodeId] : undefined) ?? tagDefinitions;
+                        const repoTags = resolveRepoTags(repo, nodeDefs);
                         const otherTags = repoTags.filter(
-                          (ref) => !activeTag || ref.tagId !== activeTag.tagId,
+                          (ref) =>
+                            !activeTag ||
+                            (isMultiDeviceAll && activeCrossTag
+                              ? ref.name.trim().toLowerCase() !== activeCrossTag.normName
+                              : ref.tagId !== activeTag.tagId),
                         );
 
                         return (
                           <div
-                            key={repo.repoId}
+                            key={repoNodeId ? `${repoNodeId}::${repo.repoId}` : repo.repoId}
                             data-slot="tags-repo-row"
                             data-repo-id={repo.repoId}
+                            data-node-id={repoNodeId || undefined}
                             className={cn(
                               'flex items-center justify-between gap-3 rounded-lg px-3 py-2.5 tx-fast',
-                              checked ? 'bg-primary/8' : 'hover:bg-accent/50',
+                              checked ? 'bg-emphasis/8' : 'hover:bg-accent/50',
                             )}
                           >
                             <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -1917,11 +2526,11 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
                               <div
                                 role="button"
                                 tabIndex={0}
-                                onClick={() => onOpenRepoDetail(repo.repoId)}
+                                onClick={() => onOpenRepoDetail(repo.repoId, repoNodeId)}
                                 onKeyDown={(event) => {
                                   if (event.key === 'Enter' || event.key === ' ') {
                                     event.preventDefault();
-                                    onOpenRepoDetail(repo.repoId);
+                                    onOpenRepoDetail(repo.repoId, repoNodeId);
                                   }
                                 }}
                                 className="min-w-0 flex-1 cursor-pointer space-y-0.5 text-left"
@@ -1930,6 +2539,13 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
                                   <span className="truncate text-[13.5px] font-medium text-foreground">
                                     {repo.displayName}
                                   </span>
+                                  {isMultiDeviceAll && repoDevice ? (
+                                    <ProjectDeviceBadge
+                                      device={repoDevice}
+                                      compact
+                                      dataSlot="tags-item-device-badge"
+                                    />
+                                  ) : null}
                                   {repo.gitMeta?.currentBranch ? (
                                     <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
                                       {repo.gitMeta.currentBranch}
@@ -1968,7 +2584,7 @@ export const TagsSplitView: React.FC<TagsSplitViewProps> = ({
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                onClick={() => onOpenRepoDetail(repo.repoId)}
+                                onClick={() => onOpenRepoDetail(repo.repoId, repoNodeId)}
                                 className="h-7 shrink-0 bg-background px-2.5 text-[12px]"
                               >
                                 详情

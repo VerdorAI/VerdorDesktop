@@ -29,6 +29,7 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useArtifactStore } from '@/stores/artifact.store';
 import { useUiStore } from '@/stores/ui.store';
+import { resolveArtifactTargetNodeId } from './artifactDeviceHelpers';
 import type { UnifiedCommentThreadPopoverProps } from './viewer-types';
 
 // ==============================
@@ -107,6 +108,7 @@ export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverPr
   onOpenChange,
   targetKind,
   targetId,
+  artifactNodeId,
   targetTitle,
   sessionId,
   anchor,
@@ -119,6 +121,10 @@ export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverPr
   className,
 }) => {
   const { t } = useAppTranslation('rightSide');
+  const resolvedNodeId = resolveArtifactTargetNodeId({
+    explicitNodeId: artifactNodeId,
+    artifactId: targetKind === 'ARTIFACT' ? targetId : undefined,
+  });
   const [newBody, setNewBody] = React.useState('');
   const [creating, setCreating] = React.useState(false);
   const [replyDrafts, setReplyDrafts] = React.useState<Record<string, string>>({});
@@ -165,13 +171,16 @@ export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverPr
     if (!body || creating || readOnly || !targetId.trim()) return;
     setCreating(true);
     try {
-      const created = await useArtifactStore.getState().createCommentThread({
-        targetKind,
-        targetId: targetId.trim(),
-        creatorSessionId: (sessionId ?? '').trim(),
-        anchor,
-        body,
-      });
+      const created = await useArtifactStore.getState().createCommentThread(
+        {
+          targetKind,
+          targetId: targetId.trim(),
+          creatorSessionId: (sessionId ?? '').trim(),
+          anchor,
+          body,
+        },
+        resolvedNodeId,
+      );
       if (!created) {
         useUiStore.getState().pushToast(t('artifacts.comments.createFailedToast'), 'error');
         return;
@@ -183,7 +192,18 @@ export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverPr
     } finally {
       setCreating(false);
     }
-  }, [anchor, creating, newBody, onThreadCreated, readOnly, sessionId, t, targetId, targetKind]);
+  }, [
+    anchor,
+    creating,
+    newBody,
+    onThreadCreated,
+    readOnly,
+    resolvedNodeId,
+    sessionId,
+    t,
+    targetId,
+    targetKind,
+  ]);
 
   const handleReplyThread = React.useCallback(
     async (threadId: string) => {
@@ -191,12 +211,15 @@ export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverPr
       if (!body || readOnly || busyThreadIds[threadId]) return;
       setThreadBusy(threadId, true);
       try {
-        const res = await useArtifactStore.getState().replyCommentThread({
-          threadId,
-          authorKind: 'USER',
-          authorSessionId: (sessionId ?? '').trim(),
-          body,
-        });
+        const res = await useArtifactStore.getState().replyCommentThread(
+          {
+            threadId,
+            authorKind: 'USER',
+            authorSessionId: (sessionId ?? '').trim(),
+            body,
+          },
+          resolvedNodeId,
+        );
         if (!res?.thread) {
           useUiStore.getState().pushToast(t('artifacts.comments.replyFailedToast'), 'error');
           return;
@@ -213,7 +236,16 @@ export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverPr
         setThreadBusy(threadId, false);
       }
     },
-    [busyThreadIds, onThreadUpdated, readOnly, replyDrafts, sessionId, setThreadBusy, t],
+    [
+      busyThreadIds,
+      onThreadUpdated,
+      readOnly,
+      replyDrafts,
+      resolvedNodeId,
+      sessionId,
+      setThreadBusy,
+      t,
+    ],
   );
 
   const handleToggleResolved = React.useCallback(
@@ -222,10 +254,13 @@ export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverPr
       setThreadBusy(thread.threadId, true);
       try {
         const nextResolved = thread.status !== 'RESOLVED';
-        const updated = await useArtifactStore.getState().setCommentThreadResolved({
-          threadId: thread.threadId,
-          resolved: nextResolved,
-        });
+        const updated = await useArtifactStore.getState().setCommentThreadResolved(
+          {
+            threadId: thread.threadId,
+            resolved: nextResolved,
+          },
+          resolvedNodeId,
+        );
         if (updated) {
           onThreadUpdated?.(updated);
         }
@@ -242,7 +277,7 @@ export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverPr
         setThreadBusy(thread.threadId, false);
       }
     },
-    [busyThreadIds, onThreadUpdated, readOnly, setThreadBusy, t],
+    [busyThreadIds, onThreadUpdated, readOnly, resolvedNodeId, setThreadBusy, t],
   );
 
   const handleDeleteThread = React.useCallback(
@@ -256,11 +291,11 @@ export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverPr
         if (isUnsent && thread.entries.length === 1 && firstEntry?.commentId) {
           deleted = await useArtifactStore
             .getState()
-            .deleteUnsentComment({ commentId: firstEntry.commentId });
+            .deleteUnsentComment({ commentId: firstEntry.commentId }, resolvedNodeId);
         } else {
           deleted = await useArtifactStore
             .getState()
-            .deleteCommentThread({ threadId: thread.threadId });
+            .deleteCommentThread({ threadId: thread.threadId }, resolvedNodeId);
         }
         if (deleted) {
           onThreadDeleted?.(thread.threadId);
@@ -273,7 +308,7 @@ export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverPr
         setThreadBusy(thread.threadId, false);
       }
     },
-    [busyThreadIds, onThreadDeleted, readOnly, setThreadBusy, t],
+    [busyThreadIds, onThreadDeleted, readOnly, resolvedNodeId, setThreadBusy, t],
   );
 
   const handleDeleteUnsentEntry = React.useCallback(
@@ -283,7 +318,7 @@ export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverPr
       try {
         const deleted = await useArtifactStore
           .getState()
-          .deleteUnsentComment({ commentId });
+          .deleteUnsentComment({ commentId }, resolvedNodeId);
         if (deleted) {
           const remainingEntries = thread.entries.filter((e) => e.commentId !== commentId);
           if (remainingEntries.length === 0) {
@@ -300,7 +335,7 @@ export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverPr
         setThreadBusy(thread.threadId, false);
       }
     },
-    [busyThreadIds, onThreadDeleted, onThreadUpdated, readOnly, setThreadBusy, t],
+    [busyThreadIds, onThreadDeleted, onThreadUpdated, readOnly, resolvedNodeId, setThreadBusy, t],
   );
 
   if (!open) return null;
@@ -538,13 +573,13 @@ export const UnifiedCommentThreadPopover: React.FC<UnifiedCommentThreadPopoverPr
                         data-author-kind={entry.authorKind}
                         className={cn(
                           'rounded-md px-2 py-1.5',
-                          isAgent ? 'bg-primary/8' : 'bg-muted/40',
+                          isAgent ? 'bg-emphasis/8' : 'bg-muted/40',
                         )}
                       >
                         <div className="mb-0.5 flex items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
                           <span className="inline-flex items-center gap-1 font-medium text-foreground/85">
                             {isAgent ? (
-                              <Bot className="size-3 text-primary" strokeWidth={1.75} />
+                              <Bot className="size-3 text-emphasis" strokeWidth={1.75} />
                             ) : (
                               <User className="size-3 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
                             )}

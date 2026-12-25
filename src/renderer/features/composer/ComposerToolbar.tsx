@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   ArrowUp,
   AtSign,
+  Check,
+  ChevronDown,
   Hash,
   Loader2,
   Paperclip,
@@ -11,7 +13,8 @@ import {
   SlashSquare,
   Square,
 } from 'lucide-react';
-import type { MentionCandidate__Output } from '@shared/types/index';
+import type { DeviceRecord, MentionCandidate__Output } from '@shared/types/index';
+import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
 import {
   PopoverActionRow,
   PopoverSearchRow,
@@ -50,6 +53,12 @@ export interface ComposerToolbarProps {
   mode: 'welcome' | 'chat';
   /** 当前会话 ID（欢迎态为 `null`）。 */
   sessionId?: string | null;
+  /** 可选目标运行设备 ID（多设备在线时用于驱动模型配置与新建会话目标选择）。 */
+  targetNodeId?: string | null;
+  /** 可选多设备清单（欢迎/草稿态存在 2 台及以上已连接设备时渲染「运行设备」选择胶囊）。 */
+  targetDevices?: readonly DeviceRecord[];
+  /** 用户在「运行设备」胶囊中切换新建对话目标设备时的回调。 */
+  onSelectTargetDevice?: (deviceId: string) => void;
   /** 是否处于断连状态。 */
   isDisconnected: boolean;
   /** 当前是否处于发送/建会提交中。 */
@@ -137,6 +146,44 @@ export interface ComposerToolbarProps {
 
 type PlusMenuView = 'root' | 'mention' | 'hash' | 'slash';
 
+function resolveToolbarDeviceName(
+  device: Pick<DeviceRecord, 'deviceId' | 'alias' | 'hostname' | 'isLocal'>,
+  localFallback: string,
+): string {
+  return device.alias.trim() || device.hostname.trim() || (device.isLocal ? localFallback : device.deviceId);
+}
+
+function resolveToolbarDeviceLinkLabel(
+  device: Pick<DeviceRecord, 'status' | 'reconnecting' | 'isLocal' | 'isLocalTransport' | 'activeLinkKind'>,
+  tCommon: (key: string) => string,
+): string {
+  if (device.reconnecting) return tCommon('deviceScope.reconnectingTag');
+  if (device.status === 'connecting') return tCommon('statusIndicator.connecting');
+  if (device.status === 'disconnected' || device.status === 'error') {
+    return tCommon('deviceScope.linkDisconnected');
+  }
+  switch (device.activeLinkKind) {
+    case 'local_uds':
+      return tCommon('deviceScope.linkLocal');
+    case 'lan':
+      return tCommon('deviceScope.linkLan');
+    case 'tailscale':
+      return tCommon('deviceScope.linkTailscale');
+    case 'custom_direct':
+      return tCommon('deviceScope.linkDirect');
+    case 'ssh_tunnel':
+      return tCommon('deviceScope.linkSsh');
+    case 'connect_https':
+      return tCommon('deviceScope.linkHttps');
+    case 'hub_zk_relay':
+      return tCommon('deviceScope.linkRelay');
+    default:
+      return device.isLocal || device.isLocalTransport
+        ? tCommon('deviceScope.linkLocal')
+        : tCommon('deviceScope.linkDisconnected');
+  }
+}
+
 // ==============================
 // 导出极简底部操作行组件（零 border-t / 零 hr）
 // ==============================
@@ -154,6 +201,9 @@ type PlusMenuView = 'root' | 'mention' | 'hash' | 'slash';
 export function ComposerToolbar({
   mode,
   sessionId = null,
+  targetNodeId = null,
+  targetDevices = [],
+  onSelectTargetDevice,
   isDisconnected,
   isSubmitting = false,
   isTurnRunning,
@@ -194,9 +244,11 @@ export function ComposerToolbar({
   onSubmit,
 }: ComposerToolbarProps) {
   const { t } = useAppTranslation('composer');
+  const { t: tCommon } = useAppTranslation('common');
   const [plusOpen, setPlusOpen] = React.useState(false);
   const [plusView, setPlusView] = React.useState<PlusMenuView>('root');
   const [slashQuery, setSlashQuery] = React.useState('');
+  const [targetDeviceOpen, setTargetDeviceOpen] = React.useState(false);
 
   React.useEffect(() => {
     if (!plusOpen) return;
@@ -205,6 +257,36 @@ export function ComposerToolbar({
       useUiStore.getState().setPopoverOpen(false);
     };
   }, [plusOpen]);
+
+  React.useEffect(() => {
+    if (!targetDeviceOpen) return;
+    useUiStore.getState().setPopoverOpen(true);
+    return () => {
+      useUiStore.getState().setPopoverOpen(false);
+    };
+  }, [targetDeviceOpen]);
+
+  const connectedTargetDevices = React.useMemo(
+    () => targetDevices.filter((d) => d.status === 'connected'),
+    [targetDevices],
+  );
+  const showTargetDeviceCapsule =
+    mode === 'welcome' &&
+    Boolean(onSelectTargetDevice) &&
+    connectedTargetDevices.length > 1;
+  const activeTargetDevice = React.useMemo(
+    () =>
+      (targetNodeId ? targetDevices.find((d) => d.deviceId === targetNodeId) : undefined) ??
+      connectedTargetDevices[0] ??
+      null,
+    [connectedTargetDevices, targetDevices, targetNodeId],
+  );
+  const activeTargetDeviceName = activeTargetDevice
+    ? resolveToolbarDeviceName(activeTargetDevice, t('targetDevice.localBadge'))
+    : '';
+  const activeTargetDeviceTone = activeTargetDevice
+    ? resolveDeviceColorTone(activeTargetDevice.colorToken)
+    : null;
 
   const handlePlusOpenChange = React.useCallback((nextOpen: boolean) => {
     setPlusOpen(nextOpen);
@@ -269,7 +351,7 @@ export function ComposerToolbar({
             title={t('toolbar.plusTitle')}
             className={cn(
               'flex size-7 items-center justify-center rounded-md border border-border/80 bg-muted/40 text-foreground/85 tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45',
-              plusOpen && 'border-primary/45 bg-accent text-foreground',
+              plusOpen && 'border-emphasis/45 bg-accent text-foreground',
             )}
           >
             <Plus
@@ -312,7 +394,7 @@ export function ComposerToolbar({
                         !supportsImage && 'opacity-70',
                       )}
                     >
-                      <Paperclip className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+                      <Paperclip className="size-4 shrink-0 text-emphasis" strokeWidth={1.75} />
                       <span className="min-w-0">
                         <span className="block font-medium text-foreground">
                           {t('toolbar.addFilesTitle')}
@@ -368,7 +450,7 @@ export function ComposerToolbar({
                       className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer hover:bg-accent"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
-                        <Hash className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+                        <Hash className="size-4 shrink-0 text-emphasis" strokeWidth={1.75} />
                         <span className="min-w-0">
                           <span className="block font-medium text-foreground">{t('toolbar.hashTitle')}</span>
                           <span className="block truncate text-[11px] text-muted-foreground">
@@ -626,6 +708,111 @@ export function ComposerToolbar({
           disabled={isDisconnected || isSubmitting}
           reopening={permissionSwitching}
         />
+
+        {showTargetDeviceCapsule && activeTargetDevice && activeTargetDeviceTone ? (
+          <Popover.Root open={targetDeviceOpen} onOpenChange={setTargetDeviceOpen}>
+            <Popover.Trigger
+              type="button"
+              disabled={isSubmitting}
+              data-slot="composer-target-device-trigger"
+              data-target-node-id={activeTargetDevice.deviceId}
+              aria-label={`${t('targetDevice.label')}：${activeTargetDeviceName}`}
+              title={`${t('targetDevice.label')}：${activeTargetDeviceName}`}
+              className={cn(
+                'inline-flex h-7 max-w-[168px] items-center gap-1.5 rounded-md border border-border/80 bg-muted/40 px-2 text-[12px] text-foreground tx-fast cursor-pointer hover:bg-accent disabled:pointer-events-none disabled:opacity-45',
+                targetDeviceOpen && 'border-emphasis/45 bg-accent',
+              )}
+            >
+              <span
+                data-slot="composer-target-device-dot"
+                aria-hidden="true"
+                style={{ backgroundColor: activeTargetDeviceTone.dotColor }}
+                className="size-[6px] shrink-0 rounded-full"
+              />
+              <span className="truncate font-medium">{activeTargetDeviceName}</span>
+              <ChevronDown
+                className={cn(
+                  'size-3 shrink-0 text-muted-foreground transition-transform duration-150',
+                  targetDeviceOpen && 'rotate-180',
+                )}
+                strokeWidth={1.75}
+              />
+            </Popover.Trigger>
+
+            <Popover.Portal>
+              <Popover.Positioner
+                side={popSide}
+                align="start"
+                sideOffset={8}
+                collisionPadding={12}
+                className="z-[var(--z-popover)]"
+              >
+                <Popover.Popup
+                  data-slot="composer-target-device-popover"
+                  className="composer-baseui-popup popover-glass w-[min(300px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none"
+                >
+                  <PopoverSectionLabel title={t('targetDevice.popoverTitle')} />
+                  <p className="px-2 pb-1.5 text-[11px] leading-snug text-muted-foreground">
+                    {t('targetDevice.switchHint')}
+                  </p>
+                  <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                    {targetDevices.map((dev) => {
+                      const devConnected = dev.status === 'connected';
+                      const isSelected = dev.deviceId === activeTargetDevice.deviceId;
+                      const devName = resolveToolbarDeviceName(dev, t('targetDevice.localBadge'));
+                      const devTone = resolveDeviceColorTone(dev.colorToken);
+                      const devLink = resolveToolbarDeviceLinkLabel(dev, tCommon);
+                      return (
+                        <button
+                          key={dev.deviceId}
+                          type="button"
+                          disabled={!devConnected}
+                          data-slot={`composer-target-device-option-${dev.deviceId}`}
+                          aria-pressed={isSelected}
+                          title={!devConnected ? t('targetDevice.offlineDisabled') : undefined}
+                          onClick={() => {
+                            setTargetDeviceOpen(false);
+                            onSelectTargetDevice?.(dev.deviceId);
+                          }}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45',
+                            isSelected && 'bg-accent/70',
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              aria-hidden="true"
+                              style={{ backgroundColor: devTone.dotColor }}
+                              className="size-2 shrink-0 rounded-full"
+                            />
+                            <span className="min-w-0">
+                              <span className="flex items-center gap-1.5">
+                                <span className="truncate font-medium text-foreground">
+                                  {devName}
+                                </span>
+                                {dev.isLocal ? (
+                                  <span className="shrink-0 rounded-sm bg-muted px-1 py-0.5 text-[10px] leading-none text-muted-foreground">
+                                    {t('targetDevice.localBadge')}
+                                  </span>
+                                ) : null}
+                              </span>
+                              <span className="block truncate text-[10.5px] text-muted-foreground">
+                                {devConnected ? devLink : t('targetDevice.offlineDisabled')}
+                              </span>
+                            </span>
+                          </span>
+                          {isSelected ? (
+                            <Check className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.85} />
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+        ) : null}
       </div>
 
       {/* 右侧严格按认知顺序：Provider 与模型/Effort/速度合一选项框 → 单槽位主动作按钮（与同排控件等高 `size-7`） */}
@@ -636,6 +823,7 @@ export function ComposerToolbar({
         <ModelConfigPopover
           mode={mode}
           sessionId={sessionId}
+          targetNodeId={targetNodeId}
           provider={activeProvider}
           providers={providers}
           readOnlyProvider={!canSwitchProvider}

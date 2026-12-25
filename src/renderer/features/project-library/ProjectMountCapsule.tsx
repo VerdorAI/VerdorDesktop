@@ -56,6 +56,8 @@ import { useUiStore } from '@/stores/ui.store';
 export interface ProjectMountCapsuleProps {
   /** 模式：`'session'` 作用于当前活跃会话（实时调 RPC 增删挂载），`'draft'` 作用于新建会话草稿预选。 */
   mode?: 'session' | 'draft';
+  /** 可选目标设备节点 ID（缺省按活跃会话归属节点或聚焦节点解析）。 */
+  targetNodeId?: string | null;
   /** Popover 相对触发胶囊的对齐方向，默认 `'start'`。 */
   align?: 'start' | 'end';
   /** 可选附加根容器类名。 */
@@ -108,6 +110,7 @@ type PendingForceAction =
  */
 export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
   mode = 'session',
+  targetNodeId: propTargetNodeId,
   align = 'start',
   className,
 }) => {
@@ -115,6 +118,21 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const session = useSessionStore((s) => s.view.session);
+  const sessionNodeId = useSessionStore((s) =>
+    s.view.session?.sessionId ? s.nodeIdBySessionId[s.view.session.sessionId] : undefined,
+  );
+  const effectiveTargetNodeId =
+    (propTargetNodeId ?? '').trim() ||
+    (mode === 'session' ? (sessionNodeId ?? '') : '') ||
+    activeNodeId ||
+    '';
+  const getScopedClient = React.useCallback(() => {
+    const base = getVerdorClient();
+    return effectiveTargetNodeId && typeof base.forNode === 'function'
+      ? base.forNode(effectiveTargetNodeId)
+      : base;
+  }, [effectiveTargetNodeId]);
+
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
   const projectsById = useProjectStore((s) => s.projectsById);
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
@@ -130,7 +148,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
 
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const nodeKey = effectiveTargetNodeId || endpointAddress || 'default';
   const unsupported = Boolean(unsupportedByNode[nodeKey]);
 
   const isSessionMode = mode === 'session' && Boolean(session?.projectId);
@@ -200,7 +218,13 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     }
   }, [mode, mountPopoverRequestId]);
 
-  const workspace = useWorkspaceSelector(open && !unsupported, nodeKey, mode === 'draft', session);
+  const workspace = useWorkspaceSelector(
+    open && !unsupported,
+    nodeKey,
+    mode === 'draft',
+    session,
+    effectiveTargetNodeId || undefined,
+  );
 
   // 广播全局 Popover 遮挡态（确保原生嵌入式浏览器冻结不穿透 Z-30 浮层）。
   React.useEffect(() => {
@@ -264,18 +288,25 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     setErrorText(null);
     setForceConflict(null);
     setBusyKey(repoId);
+    const explicitNode = effectiveTargetNodeId || undefined;
     try {
       if (existingMount) {
-        await detachMount({
-          projectId: session.projectId,
-          mountId: existingMount.mountId,
-        });
+        await detachMount(
+          {
+            projectId: session.projectId,
+            mountId: existingMount.mountId,
+          },
+          explicitNode,
+        );
         pushToast(t('capsule.unlinkedToast', { name: existingMount.mountAlias }));
       } else {
-        const res = await attachMount({
-          projectId: session.projectId,
-          repoId,
-        });
+        const res = await attachMount(
+          {
+            projectId: session.projectId,
+            repoId,
+          },
+          explicitNode,
+        );
         pushToast(t('capsule.linkedToast', { name: res.mount?.mountAlias || t('common.projectFallback') }));
       }
     } catch (err) {
@@ -314,7 +345,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
 
     setLoadingWtMountId(mount.mountId);
     try {
-      const list = await getVerdorClient().listWorktrees(targetPath);
+      const list = await getScopedClient().listWorktrees(targetPath);
       setWorktreesByMountId((prev) => ({ ...prev, [mount.mountId]: list }));
     } catch {
       setWorktreesByMountId((prev) => ({ ...prev, [mount.mountId]: [] }));
@@ -332,9 +363,10 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     setErrorText(null);
     setForceConflict(null);
     setBusyKey('__clear__');
+    const explicitNode = effectiveTargetNodeId || undefined;
     try {
       for (const m of mounts) {
-        await detachMount({ projectId: session.projectId, mountId: m.mountId });
+        await detachMount({ projectId: session.projectId, mountId: m.mountId }, explicitNode);
       }
       pushToast(t('capsule.clearedAllToast'));
     } catch (err) {
@@ -353,15 +385,19 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     setErrorText(null);
     setForceConflict(null);
     setBusyKey(`wt:${mount.mountId}`);
+    const explicitNode = effectiveTargetNodeId || undefined;
     try {
-      const res = await switchWorktree({
-        projectId: session.projectId,
-        mountId: mount.mountId,
-        targetWorktreePath: opts.targetWorktreePath,
-        createBranch: opts.createBranch,
-        resetToOrigin: opts.resetToOrigin,
-        force: opts.force,
-      });
+      const res = await switchWorktree(
+        {
+          projectId: session.projectId,
+          mountId: mount.mountId,
+          targetWorktreePath: opts.targetWorktreePath,
+          createBranch: opts.createBranch,
+          resetToOrigin: opts.resetToOrigin,
+          force: opts.force,
+        },
+        explicitNode,
+      );
       const branchLabel =
         res.mount?.activeWorktreeBranch || (opts.resetToOrigin ? t('common.mainDir') : t('common.worktree'));
       pushToast(t('capsule.switchedBranchToast', { name: mount.mountAlias, branch: branchLabel }));
@@ -400,13 +436,18 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     setForceConflict(null);
     setBusyKey(`wt:${mount.mountId}`);
     const originRoot = mount.originRootPath || mount.activeTargetPath;
+    const explicitNode = effectiveTargetNodeId || undefined;
+    const scopedClient = getScopedClient();
     let createdWorktreePath = '';
     try {
       let targetPath = opts.targetWorktreePath?.trim() || '';
       let targetBranch = opts.worktreeBranch?.trim() || '';
       if (opts.createBranch?.trim()) {
         const branchName = opts.createBranch.trim();
-        const created = await getVerdorClient().createWorktree({
+        if (typeof scopedClient.createWorktree !== 'function') {
+          return;
+        }
+        const created = await scopedClient.createWorktree({
           workspaceRoot: originRoot,
           branch: branchName,
         });
@@ -417,17 +458,20 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
       if (!targetPath) {
         return;
       }
-      const res = await attachMount({
-        projectId: session.projectId,
-        repoId: mount.repoId,
-        worktreePath: targetPath,
-        worktreeBranch: targetBranch || undefined,
-      });
+      const res = await attachMount(
+        {
+          projectId: session.projectId,
+          repoId: mount.repoId,
+          worktreePath: targetPath,
+          worktreeBranch: targetBranch || undefined,
+        },
+        explicitNode,
+      );
       createdWorktreePath = '';
       pushToast(t('capsule.attachedParallelToast', { name: res.mount?.mountAlias || targetBranch || t('common.worktree') }));
     } catch (err) {
-      if (createdWorktreePath && originRoot) {
-        void getVerdorClient()
+      if (createdWorktreePath && originRoot && typeof scopedClient.removeWorktree === 'function') {
+        void scopedClient
           .removeWorktree({
             workspaceRoot: originRoot,
             worktreePath: createdWorktreePath,
@@ -445,14 +489,18 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     if (!forceConflict) return;
     const { action } = forceConflict;
     setForceConflict(null);
+    const explicitNode = effectiveTargetNodeId || undefined;
     if (action.kind === 'detach') {
       setBusyKey(action.mountId);
       try {
-        await detachMount({
-          projectId: action.projectId,
-          mountId: action.mountId,
-          force: true,
-        });
+        await detachMount(
+          {
+            projectId: action.projectId,
+            mountId: action.mountId,
+            force: true,
+          },
+          explicitNode,
+        );
         pushToast(t('capsule.forceUnlinkedToast', { name: action.alias }));
       } catch (err) {
         setErrorText(err instanceof Error ? err.message : String(err));
@@ -541,16 +589,16 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
           capsuleDisplay.hasMissing
             ? 'border-amber/50 bg-amber/10 text-amber hover:bg-amber/15'
             : capsuleDisplay.empty
-              ? 'border-dashed border-border bg-transparent text-muted-foreground hover:border-primary/50 hover:bg-accent hover:text-foreground'
+              ? 'border-dashed border-border bg-transparent text-muted-foreground hover:border-emphasis/50 hover:bg-accent hover:text-foreground'
               : 'border-border bg-card/85 text-foreground hover:bg-accent',
         )}
       >
         {capsuleDisplay.hasMissing ? (
           <AlertTriangle className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
         ) : capsuleDisplay.empty ? (
-          <FolderPlus className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+          <FolderPlus className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
         ) : (
-          <FolderGit2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+          <FolderGit2 className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
         )}
 
         <span className="min-w-0 truncate font-mono text-[12px]">{capsuleDisplay.label}</span>
@@ -563,7 +611,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
         ) : null}
 
         {capsuleDisplay.extraCount > 0 ? (
-          <span className="shrink-0 rounded-full bg-primary/12 px-1.5 py-0.2 font-mono text-[10.5px] font-medium text-primary tabular">
+          <span className="shrink-0 rounded-full bg-emphasis/12 px-1.5 py-0.2 font-mono text-[10.5px] font-medium text-emphasis tabular">
             +{capsuleDisplay.extraCount}
           </span>
         ) : null}

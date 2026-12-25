@@ -35,6 +35,10 @@ import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceS
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
 import {
+  DEFAULT_LOCAL_DEVICE_COLOR,
+  resolveDeviceColorTone,
+} from '@/components/ui/device-color-registry';
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -47,8 +51,14 @@ import { SPRING_VELVET_CARD, resolveVelvetTransition } from '@/lib/motion';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
-import { useAutomationStore } from '@/stores/automation.store';
-import { useConnectionStore } from '@/stores/connection.store';
+import {
+  useAutomationStore,
+  type AutomationScheduleWithNode,
+} from '@/stores/automation.store';
+import {
+  resolvePreferredTargetNodeId,
+  useConnectionStore,
+} from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { MOBILE_BREAKPOINT_PX, useUiStore } from '@/stores/ui.store';
@@ -64,6 +74,16 @@ import { WebhookSecretModal } from './WebhookSecretModal';
 type DetailTab = 'config' | 'runs';
 
 const NARROW_SIDEBAR_BREAKPOINT = 1024;
+
+function parseAutomationsRouteNodeId(pathname: string): string | null {
+  const match = pathname.match(/^\/nodes\/([^/]+)\/automations(?:\/|$)/);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
 
 function TriggerIcon({
   kind,
@@ -92,13 +112,23 @@ export const AutomationCanvas: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const localDeviceId = useConnectionStore((s) => s.localDeviceId);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const setViewScope = useConnectionStore((s) => s.setViewScope);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const connection = useConnectionStore((s) => s.connection);
+  const nodes = useConnectionStore((s) => s.nodes);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const connectionMode = useConnectionStore((s) => s.connection.mode);
   const handshakeEphemeral = useConnectionStore((s) => s.connection.handshake?.ephemeral ?? false);
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
-  const isEphemeralRuntime = connectionMode === 'ephemeral' || handshakeEphemeral;
+
+  const projectByNode = useProjectStore((s) => s.byNode);
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const sessionsByNode = useSessionStore((s) => s.sessionsByNode);
   const sessions = useSessionStore((s) => s.sessions);
 
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
@@ -107,13 +137,15 @@ export const AutomationCanvas: React.FC = () => {
   const openSettingsModal = useUiStore((s) => s.openSettingsModal);
   const pushToast = useUiStore((s) => s.pushToast);
 
+  const byNode = useAutomationStore((s) => s.byNode);
   const schedules = useAutomationStore((s) => s.schedules);
-  const automationEnabled = useAutomationStore((s) => s.automationEnabled);
-  const webhookEnabled = useAutomationStore((s) => s.webhookEnabled);
-  const webhookListenAddr = useAutomationStore((s) => s.webhookListenAddr);
-  const activeRunCount = useAutomationStore((s) => s.activeRunCount);
-  const maxConcurrentRuns = useAutomationStore((s) => s.maxConcurrentRuns);
+  const topAutomationEnabled = useAutomationStore((s) => s.automationEnabled);
+  const topWebhookEnabled = useAutomationStore((s) => s.webhookEnabled);
+  const topWebhookListenAddr = useAutomationStore((s) => s.webhookListenAddr);
+  const topActiveRunCount = useAutomationStore((s) => s.activeRunCount);
+  const topMaxConcurrentRuns = useAutomationStore((s) => s.maxConcurrentRuns);
   const selectedScheduleId = useAutomationStore((s) => s.selectedScheduleId);
+  const selectedScheduleNodeId = useAutomationStore((s) => s.selectedScheduleNodeId);
   const runsByScheduleId = useAutomationStore((s) => s.runsByScheduleId);
   const nextCursorByScheduleId = useAutomationStore((s) => s.nextCursorByScheduleId);
   const runDetailById = useAutomationStore((s) => s.runDetailById);
@@ -121,10 +153,13 @@ export const AutomationCanvas: React.FC = () => {
   const runsLoadingScheduleId = useAutomationStore((s) => s.runsLoadingScheduleId);
   const runDetailLoadingId = useAutomationStore((s) => s.runDetailLoadingId);
   const mutating = useAutomationStore((s) => s.mutating);
-  const error = useAutomationStore((s) => s.error);
-  const unsupportedByOldDaemon = useAutomationStore((s) => s.unsupportedByOldDaemon);
+  const topError = useAutomationStore((s) => s.error);
+  const topUnsupportedByOldDaemon = useAutomationStore((s) => s.unsupportedByOldDaemon);
 
   const selectSchedule = useAutomationStore((s) => s.selectSchedule);
+  const getSchedulesForScope = useAutomationStore((s) => s.getSchedulesForScope);
+  const loadForNode = useAutomationStore((s) => s.loadForNode);
+  const loadForConnectedNodes = useAutomationStore((s) => s.loadForConnectedNodes);
   const loadAutomations = useAutomationStore((s) => s.loadAutomations);
   const loadRuns = useAutomationStore((s) => s.loadRuns);
   const loadRunDetail = useAutomationStore((s) => s.loadRunDetail);
@@ -143,8 +178,10 @@ export const AutomationCanvas: React.FC = () => {
     search.tab === 'runs' ? 'runs' : 'config',
   );
   const [formOpen, setFormOpen] = React.useState(false);
-  const [editingSchedule, setEditingSchedule] = React.useState<AutomationScheduleDto | null>(null);
-  const [deleteTarget, setDeleteTarget] = React.useState<AutomationScheduleDto | null>(null);
+  const [editingSchedule, setEditingSchedule] = React.useState<AutomationScheduleWithNode | null>(
+    null,
+  );
+  const [deleteTarget, setDeleteTarget] = React.useState<AutomationScheduleWithNode | null>(null);
   const [secretModal, setSecretModal] = React.useState<{
     readonly open: boolean;
     readonly scheduleTitle: string;
@@ -171,11 +208,185 @@ export const AutomationCanvas: React.FC = () => {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const connectedDevices = React.useMemo(
+    () => devices.filter((d) => d.status === 'connected'),
+    [devices],
+  );
+  const connectedIdsKey = React.useMemo(
+    () => connectedDevices.map((d) => d.deviceId).sort().join(','),
+    [connectedDevices],
+  );
+  const preferredTargetNodeId = React.useMemo(
+    () =>
+      resolvePreferredTargetNodeId({
+        devices,
+        devicesById,
+        localDeviceId,
+        viewScope,
+        focusedNodeId,
+        activeNodeId,
+        connection,
+        nodes,
+      }),
+    [activeNodeId, connection, devices, devicesById, focusedNodeId, localDeviceId, nodes, viewScope],
+  );
+
+  const routeNodeId = parseAutomationsRouteNodeId(location.pathname);
+  const effectiveScope: 'all' | string =
+    devices.length > 0
+      ? viewScope || routeNodeId || 'all'
+      : activeNodeId || endpointAddress || 'default';
+  const isAllScope = devices.length > 0 && effectiveScope === 'all';
+  const isMultiDeviceAll = isAllScope && connectedDevices.length > 1;
+  const routeTargetNodeParam =
+    devices.length > 0
+      ? effectiveScope === 'all'
+        ? 'all'
+        : effectiveScope
+      : activeNodeId || 'default';
+
+  // 路由与 viewScope 双向同步：外部路径变更时回写 viewScope；侧栏切换 viewScope 时同步 URL
+  const lastRouteNodeRef = React.useRef<string | null>(routeNodeId);
+  React.useEffect(() => {
+    if (devices.length === 0 || !routeNodeId) {
+      lastRouteNodeRef.current = routeNodeId;
+      return;
+    }
+    if (lastRouteNodeRef.current !== routeNodeId) {
+      lastRouteNodeRef.current = routeNodeId;
+      if (routeNodeId !== viewScope) {
+        setViewScope(routeNodeId);
+      }
+      return;
+    }
+    if (viewScope && routeNodeId !== viewScope) {
+      lastRouteNodeRef.current = viewScope;
+      void navigate({
+        to: '/nodes/$nodeId/automations' as never,
+        params: { nodeId: viewScope } as never,
+        search: {
+          ...(selectedScheduleId ? { schedule: selectedScheduleId } : {}),
+          tab: detailTab,
+        } as never,
+        replace: true,
+      });
+    }
+  }, [detailTab, devices.length, navigate, routeNodeId, selectedScheduleId, setViewScope, viewScope]);
 
   React.useEffect(() => {
+    if (devices.length > 0) {
+      if (effectiveScope === 'all') {
+        void loadForConnectedNodes();
+      } else {
+        void loadForNode(effectiveScope);
+      }
+      return;
+    }
     void loadAutomations();
-  }, [loadAutomations, nodeKey]);
+  }, [connectedIdsKey, devices.length, effectiveScope, loadAutomations, loadForConnectedNodes, loadForNode]);
+
+  const scopedSchedules = React.useMemo<readonly AutomationScheduleWithNode[]>(
+    () => getSchedulesForScope(effectiveScope),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [byNode, devices, effectiveScope, getSchedulesForScope, schedules],
+  );
+
+  // 汇总当前视角的总控运行指标与不支持降级状态
+  const scopeSummary = React.useMemo(() => {
+    if (devices.length === 0) {
+      return {
+        automationEnabled: topAutomationEnabled,
+        webhookEnabled: topWebhookEnabled,
+        webhookListenAddr: topWebhookListenAddr,
+        activeRunCount: topActiveRunCount,
+        maxConcurrentRuns: topMaxConcurrentRuns,
+        error: topError,
+        unsupportedByOldDaemon: topUnsupportedByOldDaemon,
+      };
+    }
+    if (!isAllScope) {
+      const bucket = byNode[effectiveScope];
+      if (!bucket) {
+        return {
+          automationEnabled: topAutomationEnabled,
+          webhookEnabled: topWebhookEnabled,
+          webhookListenAddr: topWebhookListenAddr,
+          activeRunCount: topActiveRunCount,
+          maxConcurrentRuns: topMaxConcurrentRuns,
+          error: topError,
+          unsupportedByOldDaemon: topUnsupportedByOldDaemon,
+        };
+      }
+      return {
+        automationEnabled: bucket.automationEnabled,
+        webhookEnabled: bucket.webhookEnabled,
+        webhookListenAddr: bucket.webhookListenAddr,
+        activeRunCount: bucket.activeRunCount,
+        maxConcurrentRuns: bucket.maxConcurrentRuns,
+        error: bucket.error,
+        unsupportedByOldDaemon: bucket.unsupportedByOldDaemon,
+      };
+    }
+
+    const activeBuckets = connectedDevices
+      .map((d) => byNode[d.deviceId])
+      .filter((b): b is NonNullable<typeof b> => Boolean(b));
+    if (activeBuckets.length === 0) {
+      return {
+        automationEnabled: topAutomationEnabled,
+        webhookEnabled: topWebhookEnabled,
+        webhookListenAddr: topWebhookListenAddr,
+        activeRunCount: topActiveRunCount,
+        maxConcurrentRuns: topMaxConcurrentRuns,
+        error: topError,
+        unsupportedByOldDaemon: topUnsupportedByOldDaemon,
+      };
+    }
+    const supportedBuckets = activeBuckets.filter((b) => !b.unsupportedByOldDaemon);
+    const allUnsupported = activeBuckets.every((b) => b.loaded && b.unsupportedByOldDaemon);
+    return {
+      automationEnabled: supportedBuckets.some((b) => b.automationEnabled),
+      webhookEnabled: supportedBuckets.some((b) => b.webhookEnabled),
+      webhookListenAddr: supportedBuckets.find((b) => b.webhookListenAddr)?.webhookListenAddr ?? '',
+      activeRunCount: supportedBuckets.reduce((sum, b) => sum + b.activeRunCount, 0),
+      maxConcurrentRuns: supportedBuckets.reduce((sum, b) => sum + b.maxConcurrentRuns, 0),
+      error: activeBuckets.find((b) => b.error)?.error ?? null,
+      unsupportedByOldDaemon: allUnsupported,
+    };
+  }, [
+    byNode,
+    connectedDevices,
+    devices.length,
+    effectiveScope,
+    isAllScope,
+    topActiveRunCount,
+    topAutomationEnabled,
+    topError,
+    topMaxConcurrentRuns,
+    topUnsupportedByOldDaemon,
+    topWebhookEnabled,
+    topWebhookListenAddr,
+  ]);
+
+  const {
+    automationEnabled,
+    webhookEnabled,
+    activeRunCount,
+    maxConcurrentRuns,
+    error,
+    unsupportedByOldDaemon,
+  } = scopeSummary;
+
+  const isEphemeralRuntime = React.useMemo(() => {
+    if (devices.length === 0) {
+      return connectionMode === 'ephemeral' || handshakeEphemeral;
+    }
+    if (isAllScope) {
+      return connectedDevices.some((d) => d.mode === 'ephemeral' || Boolean(d.handshake?.ephemeral));
+    }
+    const scopedDevice = devicesById[effectiveScope];
+    return Boolean(scopedDevice && (scopedDevice.mode === 'ephemeral' || scopedDevice.handshake?.ephemeral));
+  }, [connectedDevices, connectionMode, devices.length, devicesById, effectiveScope, handshakeEphemeral, isAllScope]);
 
   // 同步外部深链参数 `?schedule=` / `?tab=` / `?create=true`
   React.useEffect(() => {
@@ -192,14 +403,20 @@ export const AutomationCanvas: React.FC = () => {
   }, [search.create, search.schedule, search.tab, selectSchedule, unsupportedByOldDaemon]);
 
   const updateRouteSearch = React.useCallback(
-    (patch: { schedule?: string | null; tab?: DetailTab; create?: boolean }) => {
-      if (!activeNodeId) return;
+    (patch: {
+      schedule?: string | null;
+      tab?: DetailTab;
+      create?: boolean;
+      nodeIdOverride?: string;
+    }) => {
+      const targetParam = patch.nodeIdOverride ?? routeTargetNodeParam;
+      if (!targetParam) return;
       const nextSchedule =
         patch.schedule !== undefined ? patch.schedule : selectedScheduleId;
       const nextTab = patch.tab ?? detailTab;
       void navigate({
         to: '/nodes/$nodeId/automations' as never,
-        params: { nodeId: activeNodeId } as never,
+        params: { nodeId: targetParam } as never,
         search: {
           ...(nextSchedule ? { schedule: nextSchedule } : {}),
           tab: nextTab,
@@ -208,32 +425,56 @@ export const AutomationCanvas: React.FC = () => {
         replace: true,
       });
     },
-    [activeNodeId, detailTab, navigate, selectedScheduleId],
+    [detailTab, navigate, routeTargetNodeParam, selectedScheduleId],
   );
 
-  const selectedSchedule = React.useMemo(() => {
-    if (!selectedScheduleId) return schedules[0] ?? null;
+  const handleScopeChange = React.useCallback(
+    (nextScope: 'all' | string) => {
+      lastRouteNodeRef.current = nextScope;
+      updateRouteSearch({ nodeIdOverride: nextScope });
+    },
+    [updateRouteSearch],
+  );
+
+  const selectedSchedule = React.useMemo<AutomationScheduleWithNode | null>(() => {
+    if (!selectedScheduleId) return scopedSchedules[0] ?? null;
+    if (selectedScheduleNodeId) {
+      const exact = scopedSchedules.find(
+        (item) =>
+          item.scheduleId === selectedScheduleId && item.nodeId === selectedScheduleNodeId,
+      );
+      if (exact) return exact;
+    }
     return (
-      schedules.find((item) => item.scheduleId === selectedScheduleId) ??
-      schedules[0] ??
+      scopedSchedules.find((item) => item.scheduleId === selectedScheduleId) ??
+      scopedSchedules[0] ??
       null
     );
-  }, [schedules, selectedScheduleId]);
+  }, [scopedSchedules, selectedScheduleId, selectedScheduleNodeId]);
+
+  const selectedOwnerBucket = selectedSchedule ? byNode[selectedSchedule.nodeId] : undefined;
+  const selectedOwnerDevice = selectedSchedule ? devicesById[selectedSchedule.nodeId] : undefined;
+  const selectedWebhookListenAddr =
+    selectedOwnerBucket?.webhookListenAddr || scopeSummary.webhookListenAddr;
 
   // 切换选中计划或标签时复位顶栏滚动发丝线状态
   React.useEffect(() => {
     setScrolledTop(false);
-  }, [detailTab, selectedSchedule?.scheduleId]);
+  }, [detailTab, selectedSchedule?.nodeId, selectedSchedule?.scheduleId]);
 
-  // 选中计划变更或切换到「运行记录」时自动加载运行历史
+  // 选中计划变更或切换到「运行记录」时自动定向加载其归属设备的运行历史
   React.useEffect(() => {
     if (!selectedSchedule || unsupportedByOldDaemon) return;
-    if (detailTab === 'runs' || !runsByScheduleId[selectedSchedule.scheduleId]) {
+    const existingRuns =
+      byNode[selectedSchedule.nodeId]?.runsBySchedule[selectedSchedule.scheduleId] ??
+      runsByScheduleId[selectedSchedule.scheduleId];
+    if (detailTab === 'runs' || !existingRuns) {
       void loadRuns(selectedSchedule.scheduleId, {
-        silent: Boolean(runsByScheduleId[selectedSchedule.scheduleId]),
+        silent: Boolean(existingRuns),
+        nodeId: selectedSchedule.nodeId,
       });
     }
-  }, [detailTab, loadRuns, runsByScheduleId, selectedSchedule, unsupportedByOldDaemon]);
+  }, [byNode, detailTab, loadRuns, runsByScheduleId, selectedSchedule, unsupportedByOldDaemon]);
 
   const handleChangeTab = React.useCallback(
     (nextTab: DetailTab) => {
@@ -248,7 +489,7 @@ export const AutomationCanvas: React.FC = () => {
     setFormOpen(true);
   }, []);
 
-  const handleOpenEdit = React.useCallback((schedule: AutomationScheduleDto) => {
+  const handleOpenEdit = React.useCallback((schedule: AutomationScheduleWithNode) => {
     setEditingSchedule(schedule);
     setFormOpen(true);
   }, []);
@@ -264,14 +505,16 @@ export const AutomationCanvas: React.FC = () => {
   const handleFormSaved = React.useCallback(
     ({
       schedule,
+      nodeId,
       webhookSecret,
     }: {
       readonly schedule: AutomationScheduleDto;
+      readonly nodeId?: string;
       readonly webhookSecret?: string;
     }) => {
       setFormOpen(false);
       setEditingSchedule(null);
-      selectSchedule(schedule.scheduleId);
+      selectSchedule(schedule.scheduleId, nodeId);
       updateRouteSearch({ schedule: schedule.scheduleId, create: false });
       pushToast(
         editingSchedule ? t('automation.canvas.toastUpdated') : t('automation.canvas.toastCreated'),
@@ -290,9 +533,9 @@ export const AutomationCanvas: React.FC = () => {
   );
 
   const handleToggleEnabled = React.useCallback(
-    async (schedule: AutomationScheduleDto) => {
+    async (schedule: AutomationScheduleWithNode) => {
       try {
-        const updated = await toggleEnabled(schedule, !schedule.enabled);
+        const updated = await toggleEnabled(schedule, !schedule.enabled, schedule.nodeId);
         pushToast(
           updated.enabled
             ? t('automation.canvas.toastEnabled', { title: updated.title })
@@ -309,9 +552,9 @@ export const AutomationCanvas: React.FC = () => {
   );
 
   const handleRunNow = React.useCallback(
-    async (schedule: AutomationScheduleDto) => {
+    async (schedule: AutomationScheduleWithNode) => {
       try {
-        const res = await runNow(schedule);
+        const res = await runNow(schedule, schedule.nodeId);
         setDetailTab('runs');
         updateRouteSearch({ schedule: schedule.scheduleId, tab: 'runs' });
         pushToast(
@@ -333,7 +576,7 @@ export const AutomationCanvas: React.FC = () => {
     if (!deleteTarget) return;
     const target = deleteTarget;
     try {
-      await deleteAutomation(target);
+      await deleteAutomation(target, target.nodeId);
       setDeleteTarget(null);
       pushToast(t('automation.canvas.toastDeleted', { title: target.title }));
     } catch (err) {
@@ -345,9 +588,9 @@ export const AutomationCanvas: React.FC = () => {
   }, [deleteAutomation, deleteTarget, pushToast, t]);
 
   const handleRotateSecret = React.useCallback(
-    async (schedule: AutomationScheduleDto) => {
+    async (schedule: AutomationScheduleWithNode) => {
       try {
-        const res = await rotateWebhookSecret(schedule);
+        const res = await rotateWebhookSecret(schedule, schedule.nodeId);
         setSecretModal({
           open: true,
           scheduleTitle: res.schedule.title,
@@ -365,15 +608,28 @@ export const AutomationCanvas: React.FC = () => {
     [pushToast, rotateWebhookSecret, t],
   );
 
+  const handleRefresh = React.useCallback(() => {
+    if (devices.length > 0) {
+      if (effectiveScope === 'all') {
+        void loadForConnectedNodes();
+      } else {
+        void loadForNode(effectiveScope);
+      }
+      return;
+    }
+    void loadAutomations();
+  }, [devices.length, effectiveScope, loadAutomations, loadForConnectedNodes, loadForNode]);
+
   const handleOpenSession = React.useCallback(
     (sessionId: string) => {
-      if (!activeNodeId || !sessionId) return;
+      const targetNodeId = selectedSchedule?.nodeId || preferredTargetNodeId || activeNodeId;
+      if (!targetNodeId || !sessionId) return;
       void navigate({
         to: '/nodes/$nodeId/sessions/$sessionId' as never,
-        params: { nodeId: activeNodeId, sessionId } as never,
+        params: { nodeId: targetNodeId, sessionId } as never,
       });
     },
-    [activeNodeId, navigate],
+    [activeNodeId, navigate, preferredTargetNodeId, selectedSchedule?.nodeId],
   );
 
   const handleCopyEndpoint = React.useCallback(async (path: string) => {
@@ -396,38 +652,46 @@ export const AutomationCanvas: React.FC = () => {
   const needsTrafficLightOffset = isElectron && isMacPlatform() && showExpandSidebarBtn;
 
   const selectedRuns = selectedSchedule
-    ? runsByScheduleId[selectedSchedule.scheduleId] ?? []
+    ? selectedOwnerBucket?.runsBySchedule[selectedSchedule.scheduleId] ??
+      runsByScheduleId[selectedSchedule.scheduleId] ??
+      []
     : [];
   const selectedNextCursor = selectedSchedule
-    ? nextCursorByScheduleId[selectedSchedule.scheduleId] ?? ''
+    ? selectedOwnerBucket?.nextCursorBySchedule[selectedSchedule.scheduleId] ??
+      nextCursorByScheduleId[selectedSchedule.scheduleId] ??
+      ''
     : '';
+  const selectedRunDetails = selectedOwnerBucket?.runDetailById ?? runDetailById;
   const isSelectedRunsLoading = Boolean(
     selectedSchedule && runsLoadingScheduleId === selectedSchedule.scheduleId,
   );
 
   const resolvedRepoLabel = React.useMemo(() => {
     if (!selectedSchedule?.gitTrigger?.repoId) return '';
-    const repo = registeredRepos.find((r) => r.repoId === selectedSchedule.gitTrigger?.repoId);
+    const ownerRepos = projectByNode[selectedSchedule.nodeId]?.registeredRepos ?? registeredRepos;
+    const repo = ownerRepos.find((r) => r.repoId === selectedSchedule.gitTrigger?.repoId);
     return repo ? `${repo.displayName || repo.originRootPath}` : selectedSchedule.gitTrigger.repoId;
-  }, [registeredRepos, selectedSchedule?.gitTrigger?.repoId]);
+  }, [projectByNode, registeredRepos, selectedSchedule?.gitTrigger?.repoId, selectedSchedule?.nodeId]);
 
   const resolvedSessionTitle = React.useMemo(() => {
     if (!selectedSchedule?.targetSessionId) return '';
-    const sess = sessions.find((s) => s.sessionId === selectedSchedule.targetSessionId);
+    const ownerSessions = sessionsByNode[selectedSchedule.nodeId] ?? sessions;
+    const sess = ownerSessions.find((s) => s.sessionId === selectedSchedule.targetSessionId);
     return sess?.title || selectedSchedule.targetSessionId;
-  }, [selectedSchedule?.targetSessionId, sessions]);
+  }, [selectedSchedule?.nodeId, selectedSchedule?.targetSessionId, sessions, sessionsByNode]);
 
   const resolvedEngineLabel = React.useMemo(() => {
     if (!selectedSchedule?.harnessKind && !selectedSchedule?.providerId) {
       return t('automation.canvas.defaultEngine');
     }
-    const match = harnesses.find(
+    const ownerHarnesses = selectedOwnerDevice?.harnesses ?? harnesses;
+    const match = ownerHarnesses.find(
       (h) =>
         (selectedSchedule.providerId && h.id === selectedSchedule.providerId) ||
         h.kind === selectedSchedule.harnessKind,
     );
     return match?.displayName || selectedSchedule.providerId || selectedSchedule.harnessKind;
-  }, [harnesses, selectedSchedule?.harnessKind, selectedSchedule?.providerId, t]);
+  }, [harnesses, selectedOwnerDevice?.harnesses, selectedSchedule?.harnessKind, selectedSchedule?.providerId, t]);
 
   const detailTabOptions = React.useMemo<
     ReadonlyArray<{ readonly value: DetailTab; readonly label: string }>
@@ -524,9 +788,9 @@ export const AutomationCanvas: React.FC = () => {
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           <ContextualDeviceScopePill
+            mode="scope"
             compact={isMobileViewport}
-            popoverTitle={t('automation.canvas.devicePopoverTitle')}
-            switchToastPrefix={t('automation.canvas.deviceSwitchToastPrefix')}
+            onScopeChange={handleScopeChange}
           />
 
           <Button
@@ -537,7 +801,7 @@ export const AutomationCanvas: React.FC = () => {
             disabled={loading}
             aria-label={t('automation.canvas.refreshAria')}
             title={t('automation.canvas.refreshAria')}
-            onClick={() => void loadAutomations()}
+            onClick={handleRefresh}
             className="size-8 px-0 text-muted-foreground hover:text-foreground"
           >
             <RefreshCw
@@ -646,7 +910,7 @@ export const AutomationCanvas: React.FC = () => {
                 className="min-h-0 flex-1 overflow-y-auto px-6 pt-6 pb-10"
               >
                 <m.div
-                  key={selectedSchedule.scheduleId}
+                  key={`${selectedSchedule.nodeId}::${selectedSchedule.scheduleId}`}
                   initial={{ opacity: 0.7 }}
                   animate={{ opacity: 1 }}
                   transition={cardTransition}
@@ -660,11 +924,37 @@ export const AutomationCanvas: React.FC = () => {
                           <h2 className="truncate text-[20px] font-medium tracking-[-0.02em] text-foreground">
                             {selectedSchedule.title || t('automation.canvas.untitledSchedule')}
                           </h2>
+                          {isMultiDeviceAll && selectedOwnerDevice ? (
+                            <span
+                              data-slot="automation-schedule-device-badge"
+                              className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-medium text-foreground"
+                              style={{
+                                backgroundColor: resolveDeviceColorTone(
+                                  selectedOwnerDevice.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                                ).softBg,
+                              }}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="size-1.5 rounded-full"
+                                style={{
+                                  backgroundColor: resolveDeviceColorTone(
+                                    selectedOwnerDevice.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                                  ).dotColor,
+                                }}
+                              />
+                              <span className="max-w-[140px] truncate">
+                                {selectedOwnerDevice.alias?.trim() ||
+                                  selectedOwnerDevice.hostname?.trim() ||
+                                  selectedOwnerDevice.deviceId}
+                              </span>
+                            </span>
+                          ) : null}
                           <span
                             className={cn(
                               'inline-flex shrink-0 items-center gap-1.5 text-[12px]',
                               selectedSchedule.enabled
-                                ? 'text-primary'
+                                ? 'text-emphasis'
                                 : 'text-muted-foreground',
                             )}
                           >
@@ -858,9 +1148,9 @@ export const AutomationCanvas: React.FC = () => {
                                 <div className="min-w-0">
                                   <div className="text-[11.5px] text-muted-foreground">
                                     {t('automation.canvas.endpointPathLabel')}
-                                    {webhookListenAddr
+                                    {selectedWebhookListenAddr
                                       ? t('automation.canvas.listenAddrSuffix', {
-                                          addr: webhookListenAddr,
+                                          addr: selectedWebhookListenAddr,
                                         })
                                       : ''}
                                   </div>
@@ -881,7 +1171,7 @@ export const AutomationCanvas: React.FC = () => {
                                     }
                                   >
                                     {copiedEndpoint ? (
-                                      <Check className="size-3.5 text-primary" strokeWidth={2} />
+                                      <Check className="size-3.5 text-emphasis" strokeWidth={2} />
                                     ) : (
                                       <Copy className="size-3.5" strokeWidth={1.75} />
                                     )}
@@ -956,7 +1246,7 @@ export const AutomationCanvas: React.FC = () => {
                                     onClick={() =>
                                       handleOpenSession(selectedSchedule.targetSessionId)
                                     }
-                                    className="shrink-0 text-[12px] text-primary hover:underline cursor-pointer"
+                                    className="shrink-0 text-[12px] text-emphasis hover:underline cursor-pointer"
                                   >
                                     {t('automation.canvas.goToSession')}
                                   </button>
@@ -1017,13 +1307,14 @@ export const AutomationCanvas: React.FC = () => {
                       runs={selectedRuns}
                       loading={isSelectedRunsLoading}
                       hasMore={Boolean(selectedNextCursor)}
-                      runDetailById={runDetailById}
+                      runDetailById={selectedRunDetails}
                       runDetailLoadingId={runDetailLoadingId}
-                      onLoadDetail={(runId) => void loadRunDetail(runId)}
+                      onLoadDetail={(runId) => void loadRunDetail(runId, selectedSchedule.nodeId)}
                       onLoadMore={() =>
                         void loadRuns(selectedSchedule.scheduleId, {
                           cursor: selectedNextCursor,
                           append: true,
+                          nodeId: selectedSchedule.nodeId,
                         })
                       }
                       onOpenSession={handleOpenSession}
@@ -1039,7 +1330,9 @@ export const AutomationCanvas: React.FC = () => {
                   aria-hidden="true"
                 />
                 <h2 className="mt-3 text-[15px] font-medium text-foreground">
-                  {t('automation.canvas.emptyTitle')}
+                  {isMultiDeviceAll
+                    ? t('automation.allDevicesEmpty')
+                    : t('automation.canvas.emptyTitle')}
                 </h2>
                 <p className="mt-1 max-w-sm text-[12.5px] leading-relaxed text-muted-foreground">
                   {t('automation.canvas.emptyDesc')}
@@ -1060,6 +1353,8 @@ export const AutomationCanvas: React.FC = () => {
       <AutomationFormModal
         open={formOpen}
         editingSchedule={editingSchedule}
+        editingNodeId={editingSchedule?.nodeId ?? null}
+        defaultTargetNodeId={isAllScope ? preferredTargetNodeId : effectiveScope}
         onClose={handleCloseForm}
         onSaved={handleFormSaved}
       />

@@ -16,7 +16,8 @@ import { StatusSpine } from '@/components/ui/status-badge';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
-  buildWorkdirSelectionKey,
+  lookupCanvasRepoGit,
+  lookupSelectedWorkdir,
   type RepoGitSnapshot,
 } from '@/stores/workspace-canvas.store';
 
@@ -27,6 +28,8 @@ import {
 /** {@link WorkspaceRelationBoard} 组件属性。 */
 export interface WorkspaceRelationBoardProps {
   readonly workspace: WorkspacePreset__Output;
+  /** 该工作区所属的设备节点 ID。 */
+  readonly workspaceNodeId?: string;
   readonly description: string;
   readonly repos: readonly RegisteredRepo__Output[];
   readonly selectedRepo: RegisteredRepo__Output | null;
@@ -95,6 +98,7 @@ function statusLabelFor(
  */
 export const WorkspaceRelationBoard: React.FC<WorkspaceRelationBoardProps> = ({
   workspace,
+  workspaceNodeId,
   description,
   repos,
   selectedRepo,
@@ -142,7 +146,7 @@ export const WorkspaceRelationBoard: React.FC<WorkspaceRelationBoardProps> = ({
       nextEdges.push({
         key: `repo:${repo.repoId}`,
         d: `M${x1},${y1} C${cx},${y1} ${cx},${hy} ${hxLeft},${hy}`,
-        stroke: isFocused ? 'var(--primary)' : 'var(--border)',
+        stroke: isFocused ? 'var(--emphasis)' : 'var(--border)',
         strokeWidth: isFocused ? 1.8 : 1.25,
       });
     }
@@ -211,10 +215,13 @@ export const WorkspaceRelationBoard: React.FC<WorkspaceRelationBoardProps> = ({
         <div className="relative z-[1] flex min-w-0 flex-col gap-3.5">
           {repos.map((repo) => {
             const wdPath =
-              selectedWorkdirByKey[
-                buildWorkdirSelectionKey(workspace.workspaceId, repo.repoId)
-              ] || repo.originRootPath;
-            const gitStatus = repoGitByPath[wdPath]?.status;
+              lookupSelectedWorkdir(
+                selectedWorkdirByKey,
+                workspace.workspaceId,
+                repo.repoId,
+                workspaceNodeId,
+              ) || repo.originRootPath;
+            const gitStatus = lookupCanvasRepoGit(repoGitByPath, workspaceNodeId, wdPath)?.status;
             const changedCount = gitStatus?.changes?.length ?? 0;
             const isActive = selectedRepo?.repoId === repo.repoId;
 
@@ -230,8 +237,8 @@ export const WorkspaceRelationBoard: React.FC<WorkspaceRelationBoardProps> = ({
                 className={cn(
                   'flex w-full cursor-pointer flex-col items-stretch gap-0.5 rounded-xl border bg-card px-3.5 py-3 text-left shadow-2xs tx-fast',
                   isActive
-                    ? 'border-primary'
-                    : 'border-border/85 hover:border-primary/55',
+                    ? 'border-emphasis'
+                    : 'border-border/85 hover:border-emphasis/55',
                 )}
               >
                 <span className="truncate text-[13px] font-medium text-foreground">
@@ -251,7 +258,7 @@ export const WorkspaceRelationBoard: React.FC<WorkspaceRelationBoardProps> = ({
           <div
             ref={hubRef}
             data-slot="workspace-board-hub"
-            className="flex flex-col gap-1 rounded-xl border border-primary/45 bg-card px-4 py-4 shadow-2xs"
+            className="flex flex-col gap-1 rounded-xl border border-emphasis/45 bg-card px-4 py-4 shadow-2xs"
           >
             <div className="truncate text-[14px] font-medium text-foreground">
               {workspace.name}
@@ -289,7 +296,7 @@ export const WorkspaceRelationBoard: React.FC<WorkspaceRelationBoardProps> = ({
                   type="button"
                   data-slot="workspace-board-session-node"
                   onClick={() => onOpenSession(sess.sessionId)}
-                  className="relative flex w-full cursor-pointer flex-col items-stretch gap-0.5 rounded-xl border border-border/85 bg-card py-3 pr-3.5 pl-4 text-left shadow-2xs tx-fast hover:border-primary/55"
+                  className="relative flex w-full cursor-pointer flex-col items-stretch gap-0.5 rounded-xl border border-border/85 bg-card py-3 pr-3.5 pl-4 text-left shadow-2xs tx-fast hover:border-emphasis/55"
                 >
                   <StatusSpine
                     tone={spineTone}

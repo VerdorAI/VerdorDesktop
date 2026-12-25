@@ -132,10 +132,13 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const { t } = useAppTranslation('market');
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const plugins = usePluginStore((s) => s.plugins);
-  const setPluginTrust = usePluginStore((s) => s.setPluginTrust);
-  const updateImportedPlugin = usePluginStore((s) => s.updateImportedPlugin);
-  const uninstallPlugin = usePluginStore((s) => s.uninstallPlugin);
+  const targetNodeId = useMarketStore((s) => s.targetNodeId);
+  const plugins = usePluginStore((s) =>
+    targetNodeId && s.byNode[targetNodeId] ? s.byNode[targetNodeId].plugins : s.plugins,
+  );
+  const setTargetPluginTrust = useMarketStore((s) => s.setTargetPluginTrust);
+  const updateTargetImportedPlugin = useMarketStore((s) => s.updateTargetImportedPlugin);
+  const uninstallTargetPlugin = useMarketStore((s) => s.uninstallTargetPlugin);
 
   const sources = useMarketStore((s) => s.sources);
   const detailByKey = useMarketStore((s) => s.detailByKey);
@@ -264,7 +267,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         return {
           title: detail?.summary.displayName || selection.listingId,
           subtitle: t('market.rside.subtitle.catalog'),
-          icon: <Package className="size-4 text-primary" strokeWidth={1.75} />,
+          icon: <Package className="size-4 text-emphasis" strokeWidth={1.75} />,
         };
       }
       case 'plugin': {
@@ -272,7 +275,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         return {
           title: plugin?.displayName || selection.pluginId,
           subtitle: t('market.rside.subtitle.plugin'),
-          icon: <Package className="size-4 text-primary" strokeWidth={1.75} />,
+          icon: <Package className="size-4 text-emphasis" strokeWidth={1.75} />,
         };
       }
       case 'mcp':
@@ -303,27 +306,27 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         return {
           title: t('market.rside.title.sources'),
           subtitle: t('market.rside.subtitle.sources'),
-          icon: <Globe className="size-4 text-primary" strokeWidth={1.75} />,
+          icon: <Globe className="size-4 text-emphasis" strokeWidth={1.75} />,
         };
       case 'source': {
         const src = sources.find((s) => s.id === selection.sourceId);
         return {
           title: src?.name || selection.sourceId,
           subtitle: t('market.rside.subtitle.source'),
-          icon: <Globe className="size-4 text-primary" strokeWidth={1.75} />,
+          icon: <Globe className="size-4 text-emphasis" strokeWidth={1.75} />,
         };
       }
       case 'source_create':
         return {
           title: t('market.rside.title.sourceCreate'),
           subtitle: t('market.rside.subtitle.source'),
-          icon: <Globe className="size-4 text-primary" strokeWidth={1.75} />,
+          icon: <Globe className="size-4 text-emphasis" strokeWidth={1.75} />,
         };
       case 'add':
         return {
           title: t('market.rside.title.add'),
           subtitle: t('market.rside.subtitle.add'),
-          icon: <Plus className="size-4 text-primary" strokeWidth={1.75} />,
+          icon: <Plus className="size-4 text-emphasis" strokeWidth={1.75} />,
         };
     }
   }, [detailByKey, plugins, selection, sources, t]);
@@ -453,7 +456,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     if (isLoading && !detail) {
       return (
         <div className="flex items-center justify-center gap-2 py-16 text-[13px] text-muted-foreground">
-          <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
+          <Loader2 className="size-4 animate-spin text-emphasis" strokeWidth={1.75} />
           <span>{t('market.rside.loadingDetail')}</span>
         </div>
       );
@@ -634,7 +637,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 href={detail.homepage}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-primary tx-fast hover:underline"
+                className="inline-flex items-center gap-1 text-emphasis tx-fast hover:underline"
               >
                 <ExternalLink className="size-3" strokeWidth={1.75} />
                 <span>{t('market.rside.homepage')}</span>
@@ -661,7 +664,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         {summary.installed && !summary.updateAvailable ? (
           <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-secondary/35 p-3">
             <div className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-              <CheckCircle2 className="size-4 text-primary" strokeWidth={1.75} />
+              <CheckCircle2 className="size-4 text-emphasis" strokeWidth={1.75} />
               <span>{t('market.rside.installedOnDevice')}</span>
             </div>
             <Button
@@ -682,7 +685,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         ) : !summary.yanked ? (
           <section
             data-slot="market-rside-preflight"
-            className="space-y-3 rounded-lg border border-primary/35 bg-primary/5 p-3.5 text-[12.5px]"
+            className="space-y-3 rounded-lg border border-emphasis/35 bg-emphasis/5 p-3.5 text-[12.5px]"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="font-semibold text-foreground">
@@ -692,7 +695,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               </div>
               {inspectLoading ? (
                 <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground">
-                  <Loader2 className="size-3 animate-spin text-primary" strokeWidth={1.75} />
+                  <Loader2 className="size-3 animate-spin text-emphasis" strokeWidth={1.75} />
                   <span>{t('market.rside.inspectingPackage')}</span>
                 </span>
               ) : null}
@@ -977,7 +980,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
           {fileLoading && !fileDoc ? (
             <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted-foreground">
-              <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
+              <Loader2 className="size-4 animate-spin text-emphasis" strokeWidth={1.75} />
               <span>{t('market.rside.loadingBundleFile')}</span>
             </div>
           ) : bundleFileError && !fileDoc ? (
@@ -1033,11 +1036,14 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       setPluginActionBusy(true);
       try {
         // BUG 0115：与 ExtensionsSection 统一安全策略——先 checkOnly 预审，严禁硬编码 approveExecution: true 绕过本机执行审批！
-        const checkRes = await updateImportedPlugin({
-          pluginId: plugin.pluginId,
-          checkOnly: true,
-          approveExecution: false,
-        });
+        const checkRes = await updateTargetImportedPlugin(
+          {
+            pluginId: plugin.pluginId,
+            checkOnly: true,
+            approveExecution: false,
+          },
+          workspaceRoot,
+        );
         const displayName = plugin.displayName || plugin.pluginId;
         if (!checkRes.updateAvailable) {
           pushToast(t('market.rside.toastAlreadyLatest', { name: displayName }));
@@ -1047,11 +1053,14 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           pushToast(t('market.rside.toastUpdateNeedsExecApproval', { name: displayName }), 'warning');
           return;
         }
-        const res = await updateImportedPlugin({
-          pluginId: plugin.pluginId,
-          checkOnly: false,
-          approveExecution: false,
-        });
+        const res = await updateTargetImportedPlugin(
+          {
+            pluginId: plugin.pluginId,
+            checkOnly: false,
+            approveExecution: false,
+          },
+          workspaceRoot,
+        );
         if (res.updated) {
           pushToast(t('market.rside.toastUpdated', { name: displayName }));
         } else if (!res.updateAvailable) {
@@ -1067,7 +1076,10 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     const handleUninstall = async () => {
       setDangerBusy(true);
       try {
-        const res = await uninstallPlugin({ pluginId: plugin.pluginId, purgeData: false });
+        const res = await uninstallTargetPlugin(
+          { pluginId: plugin.pluginId, purgeData: false },
+          workspaceRoot,
+        );
         if (res.removed) {
           pushToast(t('market.rside.toastUninstalled', { name: plugin.displayName || plugin.pluginId }));
           onSelect(null);
@@ -1096,7 +1108,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       const nextEnabled = !plugin.enabled;
       setTogglingPluginEnabled(true);
       try {
-        await setPluginTrust({
+        await setTargetPluginTrust({
           pluginId: plugin.pluginId,
           workspaceRoot: plugin.workspaceRoot,
           manifestHash: plugin.manifestHash,
@@ -1134,7 +1146,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       const nextGranted = plugin.permissions.filter((p) => selectedPermissionSet.has(p));
       setSavingPluginPermissions(true);
       try {
-        await setPluginTrust({
+        await setTargetPluginTrust({
           pluginId: plugin.pluginId,
           workspaceRoot: plugin.workspaceRoot,
           manifestHash: plugin.manifestHash,
@@ -1181,7 +1193,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 untrusted
                   ? 'border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 text-[var(--verdor-amber)]'
                   : plugin.enabled
-                    ? 'border-primary/30 bg-primary/10 text-primary'
+                    ? 'border-emphasis/30 bg-emphasis/10 text-emphasis'
                     : 'border-border bg-secondary text-muted-foreground',
               )}
             >
@@ -1469,7 +1481,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             <div className="text-[12px] font-semibold text-foreground">{t('market.rside.pluginReadmeTitle')}</div>
             {readmeLoading && !readmeDoc ? (
               <div className="flex items-center gap-2 py-4 text-[12px] text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin text-primary" strokeWidth={1.75} />
+                <Loader2 className="size-3.5 animate-spin text-emphasis" strokeWidth={1.75} />
                 <span>{t('market.rside.loadingReadme')}</span>
               </div>
             ) : readmeDoc?.content ? (
@@ -1556,7 +1568,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             {formatMcpTransportLabel(server.transport)}
           </span>
           {isPluginManaged ? (
-            <span className="rounded-sm border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+            <span className="rounded-sm border border-emphasis/30 bg-emphasis/10 px-2 py-0.5 text-[11px] font-medium text-emphasis">
               {t('market.rside.injectedByPlugin', {
                 name: server.sourcePluginId || t('market.installed.extensionFallback'),
               })}
@@ -1570,7 +1582,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
         {/* 伴生插件直达卡片 */}
         {isPluginManaged && server.sourcePluginId ? (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2.5 text-[12px]">
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-emphasis/25 bg-emphasis/5 px-3 py-2.5 text-[12px]">
             <span className="text-muted-foreground">
               {t('market.rside.managedByPluginLead')}{' '}
               <span className="font-medium text-foreground">{server.sourcePluginId}</span>
@@ -1767,7 +1779,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               <button
                 type="button"
                 onClick={() => onSelect({ kind: 'plugin', pluginId: preview.sourcePluginId })}
-                className="rounded-sm border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/15"
+                className="rounded-sm border border-emphasis/30 bg-emphasis/10 px-2 py-0.5 text-[11px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/15"
               >
                 {t('market.rside.fromPlugin', { id: preview.sourcePluginId })}
               </button>
@@ -1794,7 +1806,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               className={cn(
                 'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11.5px] tx-fast cursor-pointer',
                 !selectedSkillRefPath
-                  ? 'border-primary/45 bg-primary/10 font-medium text-primary'
+                  ? 'border-emphasis/45 bg-emphasis/10 font-medium text-emphasis'
                   : 'border-border bg-card text-muted-foreground hover:text-foreground',
               )}
             >
@@ -1809,7 +1821,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 className={cn(
                   'inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-[11px] tx-fast cursor-pointer',
                   selectedSkillRefPath === refPath
-                    ? 'border-primary/45 bg-primary/10 font-medium text-primary'
+                    ? 'border-emphasis/45 bg-emphasis/10 font-medium text-emphasis'
                     : 'border-border bg-card text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -1821,7 +1833,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
         {isLoading && !shownMarkdown ? (
           <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted-foreground">
-            <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
+            <Loader2 className="size-4 animate-spin text-emphasis" strokeWidth={1.75} />
             <span>{t('market.rside.loadingSkill')}</span>
           </div>
         ) : skillContentError && !shownMarkdown ? (

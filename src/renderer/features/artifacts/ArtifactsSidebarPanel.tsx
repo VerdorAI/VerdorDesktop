@@ -49,6 +49,13 @@ import {
   filterVisibleArtifacts,
   resolveArtifactTypeDisplayName,
 } from '@/features/right-side/artifacts/ArtifactList';
+import {
+  ArtifactDeviceBadge,
+  listArtifactCapableConnectedDevices,
+  listConnectedArtifactDevices,
+  resolveArtifactsEffectiveScope,
+  resolveArtifactTargetNodeId,
+} from '@/features/right-side/artifacts/artifactDeviceHelpers';
 import { NodeSwitcher } from '@/features/sidebar';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatRelativeTimeIntl } from '@/lib/formatIntl';
@@ -56,7 +63,7 @@ import { isMacPlatform } from '@/lib/keybindings';
 import { resolveEffectiveMotionMode, TRANSITION_INSTANT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
-import { useArtifactStore } from '@/stores/artifact.store';
+import { type ArtifactWithNodeDto, useArtifactStore } from '@/stores/artifact.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
   ACTIVITY_BAR_WIDTH,
@@ -128,18 +135,48 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const pushToast = useUiStore((s) => s.pushToast);
 
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const currentDaemonId = useConnectionStore((s) => s.connection.handshake?.daemonId ?? '');
-  const isConnected = useConnectionStore((s) => s.connection.status === 'connected');
-  const hasArtifactsCapability = useConnectionStore((s) =>
+  const legacyDaemonId = useConnectionStore((s) => s.connection.handshake?.daemonId ?? '');
+  const legacyConnected = useConnectionStore((s) => s.connection.status === 'connected');
+  const legacyHasArtifactsCapability = useConnectionStore((s) =>
     hasArtifactsV1Capability(s.connection.handshake?.capabilities),
   );
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
 
-  const artifacts = useArtifactStore((s) => s.artifacts);
-  const loadingList = useArtifactStore((s) => s.loadingList);
-  const nextCursor = useArtifactStore((s) => s.nextCursor);
+  const effectiveScope = React.useMemo(
+    () => resolveArtifactsEffectiveScope(viewScope, devices, activeNodeId),
+    [activeNodeId, devices, viewScope],
+  );
+  const connectedDevices = React.useMemo(
+    () => listConnectedArtifactDevices(devices),
+    [devices],
+  );
+  const capableDevices = React.useMemo(
+    () => listArtifactCapableConnectedDevices(devices),
+    [devices],
+  );
+  const isMultiDeviceAll = effectiveScope === 'all' && devices.length > 0;
+  const showDeviceBadges = isMultiDeviceAll && capableDevices.length > 1;
+  const routeNodeParam =
+    effectiveScope === 'all' ? 'all' : effectiveScope || activeNodeId || 'default';
+  const targetSingleNodeId =
+    effectiveScope !== 'all'
+      ? effectiveScope
+      : focusedNodeId || activeNodeId || capableDevices[0]?.deviceId || 'default';
+  const currentDaemonId =
+    (effectiveScope !== 'all' ? devicesById[effectiveScope]?.handshake?.daemonId : undefined) ||
+    legacyDaemonId;
+
+  const byNode = useArtifactStore((s) => s.byNode);
+  const nodeIdByArtifactId = useArtifactStore((s) => s.nodeIdByArtifactId);
+  const topArtifacts = useArtifactStore((s) => s.artifacts);
+  const topLoadingList = useArtifactStore((s) => s.loadingList);
+  const topNextCursor = useArtifactStore((s) => s.nextCursor);
   const filters = useArtifactStore((s) => s.filters);
   const selectedArtifactId = useArtifactStore((s) => s.selectedArtifactId);
   const typesCatalog = useArtifactStore((s) => s.typesCatalog);
@@ -147,9 +184,11 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
   const writingByArtifactId = useArtifactStore((s) => s.writingByArtifactId);
   const holdsByArtifactId = useArtifactStore((s) => s.holdsByArtifactId);
   const offlineCachedOnlyIds = useArtifactStore((s) => s.offlineCachedOnlyIds);
-  const unimplemented = useArtifactStore((s) => s.unimplemented);
+  const topUnimplemented = useArtifactStore((s) => s.unimplemented);
   const watching = useArtifactStore((s) => s.watching);
 
+  const getArtifactsForScope = useArtifactStore((s) => s.getArtifactsForScope);
+  const loadForNode = useArtifactStore((s) => s.loadForNode);
   const setFilters = useArtifactStore((s) => s.setFilters);
   const selectArtifact = useArtifactStore((s) => s.selectArtifact);
   const loadArtifacts = useArtifactStore((s) => s.loadArtifacts);
@@ -161,7 +200,73 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
 
   const searchObj = (location.search ?? {}) as ArtifactsSearch;
   const isTrashView = searchObj.view === 'trash';
-  const isUnsupported = !hasArtifactsCapability || unimplemented;
+
+  const isConnected = React.useMemo(() => {
+    if (devices.length === 0) return legacyConnected;
+    if (effectiveScope === 'all') return connectedDevices.length > 0;
+    return devicesById[effectiveScope]?.status === 'connected';
+  }, [connectedDevices.length, devices.length, devicesById, effectiveScope, legacyConnected]);
+
+  const hasArtifactsCapability = React.useMemo(() => {
+    if (devices.length === 0) return legacyHasArtifactsCapability;
+    if (effectiveScope === 'all') return capableDevices.length > 0;
+    return hasArtifactsV1Capability(devicesById[effectiveScope]?.handshake?.capabilities);
+  }, [
+    capableDevices.length,
+    devices.length,
+    devicesById,
+    effectiveScope,
+    legacyHasArtifactsCapability,
+  ]);
+
+  const isUnsupported = React.useMemo(() => {
+    if (devices.length === 0) return !legacyHasArtifactsCapability || topUnimplemented;
+    if (effectiveScope === 'all') {
+      return connectedDevices.length > 0 && capableDevices.length === 0;
+    }
+    return !hasArtifactsCapability || Boolean(byNode[effectiveScope]?.unimplemented);
+  }, [
+    byNode,
+    capableDevices.length,
+    connectedDevices.length,
+    devices.length,
+    effectiveScope,
+    hasArtifactsCapability,
+    legacyHasArtifactsCapability,
+    topUnimplemented,
+  ]);
+
+  const loadingList = React.useMemo(() => {
+    if (devices.length === 0 || effectiveScope === 'all') return topLoadingList;
+    return byNode[effectiveScope]?.loadingList ?? topLoadingList;
+  }, [byNode, devices.length, effectiveScope, topLoadingList]);
+
+  const nextCursor = React.useMemo(() => {
+    if (isMultiDeviceAll) return '';
+    if (devices.length > 0 && effectiveScope !== 'all') {
+      return byNode[effectiveScope]?.nextCursor ?? '';
+    }
+    return topNextCursor;
+  }, [byNode, devices.length, effectiveScope, isMultiDeviceAll, topNextCursor]);
+
+  const artifacts = React.useMemo<ArtifactWithNodeDto[]>(() => {
+    if (devices.length > 0) {
+      return getArtifactsForScope(effectiveScope);
+    }
+    const fallbackNode = activeNodeId || 'default';
+    return topArtifacts.map((item) => ({
+      ...item,
+      nodeId: nodeIdByArtifactId[item.artifactId] || fallbackNode,
+    }));
+  }, [
+    activeNodeId,
+    byNode,
+    devices.length,
+    effectiveScope,
+    getArtifactsForScope,
+    nodeIdByArtifactId,
+    topArtifacts,
+  ]);
 
   const [queryInput, setQueryInput] = React.useState(filters.query);
   const [renamingId, setRenamingId] = React.useState<string | null>(null);
@@ -169,7 +274,7 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
   const [contextMenu, setContextMenu] = React.useState<{
     readonly x: number;
     readonly y: number;
-    readonly item: ArtifactSummaryDto;
+    readonly item: ArtifactWithNodeDto;
   } | null>(null);
 
   const listHoverPlate = useHoverPlate();
@@ -207,34 +312,75 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
     };
   }, []);
 
-  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const capableDeviceIdsKey = React.useMemo(
+    () => capableDevices.map((d) => d.deviceId).join('|'),
+    [capableDevices],
+  );
+  const nodeKey =
+    effectiveScope === 'all'
+      ? `all:${capableDeviceIdsKey}`
+      : effectiveScope || activeNodeId || endpointAddress || 'default';
   const activeTypeFilter = filters.typeName;
 
-  // 切换节点或首次进入全局产物页时，确保以全设备范围拉取产物并建立实时订阅。
+  const dispatchListReload = React.useCallback(
+    (listReq: {
+      readonly sessionId: string;
+      readonly projectId: string;
+      readonly typeName: string;
+      readonly query: string;
+      readonly cursor?: string;
+      readonly onlyDeleted: boolean;
+      readonly includeDeleted: boolean;
+    }, append = false) => {
+      if (isMultiDeviceAll) {
+        for (const dev of capableDevices) {
+          void loadForNode(dev.deviceId, listReq);
+        }
+        return;
+      }
+      if (devices.length > 0 && effectiveScope !== 'all') {
+        if (append) {
+          void loadArtifacts(listReq, { append: true, nodeId: effectiveScope });
+        } else {
+          void loadForNode(effectiveScope, listReq);
+        }
+        return;
+      }
+      void loadArtifacts(listReq, append ? { append: true } : undefined);
+    },
+    [capableDevices, devices.length, effectiveScope, isMultiDeviceAll, loadArtifacts, loadForNode],
+  );
+
+  // 切换节点/视角或首次进入全局产物页时，确保按当前视角拉取产物并建立实时订阅。
   React.useEffect(() => {
     if (!isConnected || isUnsupported) return;
     if (filters.scope !== 'all' || filters.sessionId || filters.projectId) {
       setFilters({ scope: 'all', sessionId: '', projectId: '' });
     }
-    void loadArtifacts({
+    const listReq = {
       sessionId: '',
       projectId: '',
       typeName: activeTypeFilter,
       query: filters.query,
       onlyDeleted: false,
       includeDeleted: false,
-    });
-    if (!typesLoaded) {
-      void loadTypes(workspaceRoot);
-    }
-    if (!watching) {
-      void startWatch();
+    };
+    dispatchListReload(listReq);
+    if (devices.length === 0) {
+      if (!typesLoaded) {
+        void loadTypes(workspaceRoot);
+      }
+      if (!watching) {
+        void startWatch();
+      }
     }
   }, [
     activeTypeFilter,
+    capableDeviceIdsKey,
+    devices.length,
+    dispatchListReload,
     isConnected,
     isUnsupported,
-    loadArtifacts,
     loadTypes,
     nodeKey,
     startWatch,
@@ -278,14 +424,14 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
     [canResize, integrated, setSidebarWidth],
   );
 
-  const visibleItems = React.useMemo(
+  const visibleItems = React.useMemo<ArtifactWithNodeDto[]>(
     () =>
       filterVisibleArtifacts({
         artifacts,
         typeFilter: filters.typeName,
         query: queryInput,
         scope: 'all',
-      }),
+      }) as ArtifactWithNodeDto[],
     [artifacts, filters.typeName, queryInput],
   );
 
@@ -338,7 +484,7 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
         clearTimeout(debounceTimerRef.current);
       }
       debounceTimerRef.current = setTimeout(() => {
-        void loadArtifacts({
+        dispatchListReload({
           sessionId: '',
           projectId: '',
           typeName: useArtifactStore.getState().filters.typeName,
@@ -348,13 +494,13 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
         });
       }, 180);
     },
-    [loadArtifacts, setFilters],
+    [dispatchListReload, setFilters],
   );
 
   const handleTypeFilterChange = React.useCallback(
     (nextType: string) => {
       setFilters({ scope: 'all', sessionId: '', projectId: '', typeName: nextType });
-      void loadArtifacts({
+      dispatchListReload({
         sessionId: '',
         projectId: '',
         typeName: nextType,
@@ -362,10 +508,10 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
         onlyDeleted: false,
         includeDeleted: false,
       });
-      if (activeNodeId) {
+      if (routeNodeParam) {
         void navigate({
           to: '/nodes/$nodeId/artifacts' as never,
-          params: { nodeId: activeNodeId } as never,
+          params: { nodeId: routeNodeParam } as never,
           search: {
             ...(selectedArtifactId ? { artifact: selectedArtifactId } : {}),
             ...(nextType ? { type: nextType } : {}),
@@ -375,13 +521,21 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
         });
       }
     },
-    [activeNodeId, isTrashView, loadArtifacts, navigate, queryInput, selectedArtifactId, setFilters],
+    [
+      dispatchListReload,
+      isTrashView,
+      navigate,
+      queryInput,
+      routeNodeParam,
+      selectedArtifactId,
+      setFilters,
+    ],
   );
 
   const handleResetFilters = React.useCallback(() => {
     setQueryInput('');
     setFilters({ scope: 'all', sessionId: '', projectId: '', typeName: '', query: '' });
-    void loadArtifacts({
+    dispatchListReload({
       sessionId: '',
       projectId: '',
       typeName: '',
@@ -389,21 +543,21 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
       onlyDeleted: false,
       includeDeleted: false,
     });
-    if (activeNodeId) {
+    if (routeNodeParam) {
       void navigate({
         to: '/nodes/$nodeId/artifacts' as never,
-        params: { nodeId: activeNodeId } as never,
+        params: { nodeId: routeNodeParam } as never,
         search: {
           ...(selectedArtifactId ? { artifact: selectedArtifactId } : {}),
         } as never,
         replace: true,
       });
     }
-  }, [activeNodeId, loadArtifacts, navigate, selectedArtifactId, setFilters]);
+  }, [dispatchListReload, navigate, routeNodeParam, selectedArtifactId, setFilters]);
 
   const handleRefresh = React.useCallback(() => {
     if (isUnsupported) return;
-    void loadArtifacts({
+    dispatchListReload({
       sessionId: '',
       projectId: '',
       typeName: filters.typeName,
@@ -411,11 +565,11 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
       onlyDeleted: false,
       includeDeleted: false,
     });
-  }, [filters.typeName, isUnsupported, loadArtifacts, queryInput]);
+  }, [dispatchListReload, filters.typeName, isUnsupported, queryInput]);
 
   const handleLoadMore = React.useCallback(() => {
     if (!nextCursor) return;
-    void loadArtifacts(
+    dispatchListReload(
       {
         sessionId: '',
         projectId: '',
@@ -425,15 +579,15 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
         onlyDeleted: false,
         includeDeleted: false,
       },
-      { append: true },
+      true,
     );
-  }, [filters.typeName, loadArtifacts, nextCursor, queryInput]);
+  }, [dispatchListReload, filters.typeName, nextCursor, queryInput]);
 
   const handleToggleTrash = React.useCallback(() => {
-    if (!activeNodeId || isUnsupported) return;
+    if (!routeNodeParam || isUnsupported) return;
     void navigate({
       to: '/nodes/$nodeId/artifacts' as never,
-      params: { nodeId: activeNodeId } as never,
+      params: { nodeId: routeNodeParam } as never,
       search: (isTrashView
         ? {
             ...(selectedArtifactId ? { artifact: selectedArtifactId } : {}),
@@ -447,18 +601,31 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
       replace: true,
     });
     onNavigateDone?.();
-  }, [activeNodeId, filters.typeName, isTrashView, isUnsupported, navigate, onNavigateDone, selectedArtifactId]);
+  }, [
+    filters.typeName,
+    isTrashView,
+    isUnsupported,
+    navigate,
+    onNavigateDone,
+    routeNodeParam,
+    selectedArtifactId,
+  ]);
 
   const handleSelectArtifact = React.useCallback(
-    (item: ArtifactSummaryDto) => {
-      selectArtifact(item.artifactId, null);
+    (item: ArtifactWithNodeDto) => {
+      const targetNode = resolveArtifactTargetNodeId({
+        explicitNodeId: item.nodeId,
+        artifact: item,
+        fallbackNodeId: targetSingleNodeId,
+      });
+      selectArtifact(item.artifactId, null, targetNode);
       if (item.headVersion > item.seenVersion) {
-        void markArtifactSeen(item.artifactId, item.headVersion);
+        void markArtifactSeen(item.artifactId, item.headVersion, targetNode);
       }
-      if (activeNodeId) {
+      if (routeNodeParam) {
         void navigate({
           to: '/nodes/$nodeId/artifacts' as never,
-          params: { nodeId: activeNodeId } as never,
+          params: { nodeId: routeNodeParam } as never,
           search: {
             artifact: item.artifactId,
             ...(filters.typeName ? { type: filters.typeName } : {}),
@@ -468,15 +635,28 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
       }
       onNavigateDone?.();
     },
-    [activeNodeId, filters.typeName, markArtifactSeen, navigate, onNavigateDone, selectArtifact],
+    [
+      filters.typeName,
+      markArtifactSeen,
+      navigate,
+      onNavigateDone,
+      routeNodeParam,
+      selectArtifact,
+      targetSingleNodeId,
+    ],
   );
 
   const handleRename = React.useCallback(
-    async (artifactId: string, nextTitle: string) => {
+    async (artifactId: string, nextTitle: string, ownerNodeId?: string) => {
       const trimmed = nextTitle.trim();
       if (!trimmed) return;
+      const targetNode = resolveArtifactTargetNodeId({
+        explicitNodeId: ownerNodeId,
+        artifactId,
+        fallbackNodeId: targetSingleNodeId,
+      });
       try {
-        const updated = await renameArtifact({ artifactId, title: trimmed });
+        const updated = await renameArtifact({ artifactId, title: trimmed }, targetNode);
         if (updated) {
           pushToast(t('artifacts.toasts.renamed'));
         }
@@ -489,13 +669,18 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
         );
       }
     },
-    [pushToast, renameArtifact, t],
+    [pushToast, renameArtifact, t, targetSingleNodeId],
   );
 
   const handleDelete = React.useCallback(
-    async (item: ArtifactSummaryDto) => {
+    async (item: ArtifactWithNodeDto) => {
+      const targetNode = resolveArtifactTargetNodeId({
+        explicitNodeId: item.nodeId,
+        artifact: item,
+        fallbackNodeId: targetSingleNodeId,
+      });
       try {
-        const deleted = await deleteArtifact({ artifactId: item.artifactId });
+        const deleted = await deleteArtifact({ artifactId: item.artifactId }, targetNode);
         if (deleted) {
           if (selectedArtifactId === item.artifactId) {
             selectArtifact(null, null);
@@ -511,44 +696,54 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
         );
       }
     },
-    [deleteArtifact, pushToast, selectArtifact, selectedArtifactId, t],
+    [deleteArtifact, pushToast, selectArtifact, selectedArtifactId, t, targetSingleNodeId],
   );
 
   const handleOpenSourceSession = React.useCallback(
-    (item: ArtifactSummaryDto) => {
+    (item: ArtifactWithNodeDto) => {
       const targetSessionId = (item.latestSessionId || item.creatorSessionId || '').trim();
-      if (!activeNodeId || !targetSessionId) return;
+      const targetNode = resolveArtifactTargetNodeId({
+        explicitNodeId: item.nodeId,
+        artifact: item,
+        fallbackNodeId: targetSingleNodeId,
+      });
+      if (!targetNode || targetNode === 'all' || !targetSessionId) return;
       void navigate({
         to: '/nodes/$nodeId/sessions/$sessionId' as never,
-        params: { nodeId: activeNodeId, sessionId: targetSessionId } as never,
+        params: { nodeId: targetNode, sessionId: targetSessionId } as never,
       });
       onNavigateDone?.();
     },
-    [activeNodeId, navigate, onNavigateDone],
+    [navigate, onNavigateDone, targetSingleNodeId],
   );
 
   const handleOpenNodes = React.useCallback(() => {
-    if (activeNodeId) {
+    if (activeNodeId || devices.length > 0) {
       useUiStore.getState().openSettingsModal('devices');
     } else {
       void navigate({ to: '/connect' });
     }
     onNavigateDone?.();
-  }, [activeNodeId, navigate, onNavigateDone]);
+  }, [activeNodeId, devices.length, navigate, onNavigateDone]);
 
   const handleOpenSettings = React.useCallback(() => {
-    if (activeNodeId) {
+    if (activeNodeId || devices.length > 0) {
       useUiStore.getState().openSettingsModal('appearance');
     } else {
       void navigate({ to: '/connect' });
     }
     onNavigateDone?.();
-  }, [activeNodeId, navigate, onNavigateDone]);
+  }, [activeNodeId, devices.length, navigate, onNavigateDone]);
 
   const contextMenuItems = React.useMemo<ContextMenuActionItem[]>(() => {
     if (!contextMenu) return [];
     const target = contextMenu.item;
     const sourceSid = (target.latestSessionId || target.creatorSessionId || '').trim();
+    const targetNode = resolveArtifactTargetNodeId({
+      explicitNodeId: target.nodeId,
+      artifact: target,
+      fallbackNodeId: targetSingleNodeId,
+    });
     const items: ContextMenuActionItem[] = [
       {
         kind: 'item',
@@ -561,7 +756,7 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
         },
       },
     ];
-    if (sourceSid && activeNodeId) {
+    if (sourceSid && targetNode && targetNode !== 'all') {
       items.push({
         kind: 'item',
         id: 'open-session',
@@ -590,10 +785,10 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
       },
     );
     return items;
-  }, [activeNodeId, contextMenu, handleDelete, handleOpenSourceSession, t]);
+  }, [contextMenu, handleDelete, handleOpenSourceSession, t, targetSingleNodeId]);
 
   const openMenuForButton = React.useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>, item: ArtifactSummaryDto) => {
+    (event: React.MouseEvent<HTMLButtonElement>, item: ArtifactWithNodeDto) => {
       event.preventDefault();
       event.stopPropagation();
       const rect = event.currentTarget.getBoundingClientRect();
@@ -613,7 +808,7 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
 
   const hasActiveFilter = Boolean(filters.typeName.trim() || queryInput.trim());
 
-  const renderGroup = (label: string, items: readonly ArtifactSummaryDto[]) => {
+  const renderGroup = (label: string, items: readonly ArtifactWithNodeDto[]) => {
     if (items.length === 0) return null;
     return (
       <div key={label} className="space-y-0.5">
@@ -623,6 +818,8 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
         </div>
 
         {items.map((item) => {
+          const itemNodeId = item.nodeId || nodeIdByArtifactId[item.artifactId] || targetSingleNodeId;
+          const itemDevice = devicesById[itemNodeId];
           const isSelected = !isTrashView && selectedArtifactId === item.artifactId;
           const hasUnread = item.headVersion > item.seenVersion;
           const writing = writingByArtifactId[item.artifactId];
@@ -630,7 +827,10 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
           const activeHold = holdsByArtifactId[item.artifactId] ?? item.activeHold;
           const isOfflineCached = Boolean(offlineCachedOnlyIds[item.artifactId]);
           const isRemoteSource = Boolean(
-            item.daemonId && currentDaemonId && item.daemonId !== currentDaemonId,
+            !showDeviceBadges &&
+              item.daemonId &&
+              currentDaemonId &&
+              item.daemonId !== currentDaemonId,
           );
           const typeLabel = resolveArtifactTypeDisplayName(item.typeName, typesCatalog, t);
           const isRenaming = renamingId === item.artifactId;
@@ -644,9 +844,10 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
 
           return (
             <div
-              key={item.artifactId}
+              key={`${itemNodeId}::${item.artifactId}`}
               data-slot="artifacts-sidebar-item"
               data-artifact-id={item.artifactId}
+              data-device-id={itemNodeId}
               data-selected={isSelected ? 'true' : 'false'}
               data-unread={hasUnread ? 'true' : 'false'}
               onMouseEnter={(event) => listHoverPlate.moveTo(event.currentTarget)}
@@ -678,7 +879,7 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
                   <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
                     {renderTypeIcon(
                       item.typeName,
-                      cn('size-3.5 shrink-0', isSelected ? 'text-primary' : 'text-muted-foreground'),
+                      cn('size-3.5 shrink-0', isSelected ? 'text-emphasis' : 'text-muted-foreground'),
                     )}
                   </span>
 
@@ -702,7 +903,7 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
                             setRenamingId(null);
                             const trimmed = next.trim();
                             if (trimmed && trimmed !== item.title) {
-                              void handleRename(item.artifactId, trimmed);
+                              void handleRename(item.artifactId, trimmed, itemNodeId);
                             }
                           }}
                           onCancel={() => setRenamingId(null)}
@@ -730,12 +931,19 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
                       <span className="shrink-0 font-mono text-[10.5px] tabular">
                         {t('artifacts.badges.versionTag', { version: item.headVersion })}
                       </span>
+                      {showDeviceBadges && itemDevice ? (
+                        <ArtifactDeviceBadge
+                          device={itemDevice}
+                          compact
+                          dataSlot="artifacts-sidebar-device-badge"
+                        />
+                      ) : null}
                       {item.openCommentCount > 0 ? (
                         <span
                           title={t('artifacts.badges.commentCount', {
                             count: item.openCommentCount,
                           })}
-                          className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] text-primary tabular"
+                          className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] text-emphasis tabular"
                         >
                           <MessageSquare className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
                           <span>{item.openCommentCount}</span>
@@ -917,7 +1125,7 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
             <button
               type="button"
               onClick={() => onPinSidebar?.()}
-              className="flex size-7 cursor-pointer items-center justify-center rounded-md text-primary tx-fast hover:bg-sidebar-accent"
+              className="flex size-7 cursor-pointer items-center justify-center rounded-md text-emphasis tx-fast hover:bg-sidebar-accent"
               aria-label={t('artifacts.global.pinSidebar')}
               title={t('artifacts.global.pinSidebar')}
             >
@@ -996,7 +1204,7 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
                 className={cn(
                   'inline-flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-[11px] font-medium tx-fast',
                   active
-                    ? 'bg-primary/12 text-primary'
+                    ? 'bg-emphasis/12 text-emphasis'
                     : 'text-muted-foreground hover:bg-sidebar-accent hover:text-foreground',
                 )}
               >

@@ -711,7 +711,8 @@
         "never": "尚未同步",
         "synced": "已同步"
       }
-    }
+    },
+    "targetDeviceBanner": "当前正在管理「{{device}}」上的扩展与技能，切换设备不会断开工作台中的其他连接。"
   },
   "plugins": {
     "pane": {
@@ -1174,7 +1175,9 @@
         "webhookWithHint": "外部回调（密钥尾号 {{hint}}）",
         "webhook": "外部回调触发"
       }
-    }
+    },
+    "targetDeviceLabel": "执行设备",
+    "allDevicesEmpty": "已连接设备上暂无自动化计划"
   },
   "usage": {
     "sidebar": {
@@ -1453,6 +1456,9 @@
         "daysAgo": "{{count}} 天前",
         "date": "{{month}} 月 {{day}} 日"
       }
-    }
+    },
+    "allDevicesAggregated": "已汇总 {{count}} 台已连接设备的本地消耗；相同账号的订阅配额环已自动合并去重。",
+    "sharedByDevices": "由 {{devices}} 共用",
+    "deviceBreakdownTitle": "按设备拆解"
   }
 }

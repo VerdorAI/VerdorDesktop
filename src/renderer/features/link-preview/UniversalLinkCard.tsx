@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
+  computePluginOriginHash,
   LINK_CARD_LIMITS,
   normalizePluginViewDocument,
   normalizePluginViewNode,
@@ -30,6 +31,8 @@ import {
 import { SduiRenderer } from '@/features/plugins/sdui/SduiRenderer';
 import { parseStateJsonSafe } from '@/features/plugins/sdui/viewCache';
 import { cn } from '@/lib/utils';
+import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 
 // ==============================
 // 导出卡片属性与语义色板映射
@@ -83,9 +86,9 @@ export function getLinkCardToneStyle(tone: LinkCardToneKind): LinkCardToneTokens
   switch (tone) {
     case 'primary':
       return {
-        color: 'var(--primary)',
-        backgroundColor: 'color-mix(in srgb, var(--primary) 13%, transparent)',
-        borderColor: 'color-mix(in srgb, var(--primary) 34%, transparent)',
+        color: 'var(--emphasis)',
+        backgroundColor: 'color-mix(in srgb, var(--emphasis) 13%, transparent)',
+        borderColor: 'color-mix(in srgb, var(--emphasis) 34%, transparent)',
       };
     case 'amber':
       return {
@@ -194,19 +197,21 @@ export function parseCustomCanvasSduiDocument(
 }
 
 /**
- * 校验并构造 `custom-canvas` 受控轻量 `<iframe sandbox="allow-scripts">` 的 `verdor-plugin://` 地址。
+ * 校验并构造 `custom-canvas` 受控轻量 `<iframe sandbox="allow-scripts">` 的按 `(daemonId, pluginId)` 隔离的 `verdor-plugin://<originHash>/` 地址。
  *
  * @remarks
  * 严禁路径穿越（`..` / `%2e%2e`）、反斜杠、空字节及绝对协议注入；仅当 `pluginId` 与 `iframePath`
- * 同时合法时返回 `verdor-plugin://<pluginId>/<iframePath>`，否则返回 `null`。
+ * 同时合法时返回 `verdor-plugin://<originHash>/<iframePath>`，否则返回 `null`。
  *
  * @param pluginId - 关联插件唯一标识
  * @param iframePath - 槽位声明的相对资产路径
- * @returns 合法的 `verdor-plugin://` URL 或 `null`
+ * @param daemonId - 归属守护进程 ID（缺省回退 `'local'`）
+ * @returns 合法的按设备与插件隔离的 `verdor-plugin://` URL 或 `null`
  */
 export function buildSafePluginCanvasIframeSrc(
   pluginId: string | undefined | null,
   iframePath: string | undefined | null,
+  daemonId = 'local',
 ): string | null {
   if (!pluginId || !iframePath) return null;
   const cleanPluginId = pluginId.trim();
@@ -239,7 +244,8 @@ export function buildSafePluginCanvasIframeSrc(
     return null;
   }
 
-  return `verdor-plugin://${encodeURIComponent(cleanPluginId)}/${trimmedPath}`;
+  const originHash = computePluginOriginHash((daemonId || 'local').trim() || 'local', cleanPluginId);
+  return `verdor-plugin://${originHash}/${trimmedPath}`;
 }
 
 // ==============================
@@ -566,14 +572,59 @@ function CustomCanvasCard({
     Math.max(LINK_CARD_LIMITS.canvasMinHeightPx, slot.maxHeightPx || LINK_CARD_LIMITS.canvasDefaultHeightPx),
   );
 
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const handshakeDaemonId = useConnectionStore((s) => s.connection.handshake?.daemonId);
+  const targetDaemonId =
+    (focusedNodeId ? devicesById[focusedNodeId]?.daemonId : undefined) ||
+    handshakeDaemonId ||
+    focusedNodeId ||
+    'local';
+
   const sduiDoc = React.useMemo(
     () => parseCustomCanvasSduiDocument(slot.sduiViewJson),
     [slot.sduiViewJson],
   );
-  const iframeSrc = React.useMemo(
-    () => buildSafePluginCanvasIframeSrc(pluginId, slot.iframePath),
-    [pluginId, slot.iframePath],
+  const fallbackIframeSrc = React.useMemo(
+    () => buildSafePluginCanvasIframeSrc(pluginId, slot.iframePath, targetDaemonId),
+    [pluginId, slot.iframePath, targetDaemonId],
   );
+  const [iframeSrc, setIframeSrc] = React.useState<string | null>(fallbackIframeSrc);
+
+  React.useEffect(() => {
+    setIframeSrc(fallbackIframeSrc);
+    if (!fallbackIframeSrc || !pluginId || !slot.iframePath || sduiDoc || inert) {
+      return;
+    }
+    let cancelled = false;
+    let client;
+    try {
+      const base = getVerdorClient();
+      client =
+        focusedNodeId && typeof base.forNode === 'function' ? base.forNode(focusedNodeId) : base;
+    } catch {
+      return;
+    }
+    if (typeof client.buildPluginAssetUrl !== 'function') {
+      return;
+    }
+    void client
+      .buildPluginAssetUrl({
+        ...(focusedNodeId ? { nodeId: focusedNodeId } : {}),
+        daemonId: targetDaemonId,
+        pluginId,
+        entry: slot.iframePath,
+      })
+      .then((res) => {
+        if (!cancelled && res?.url) {
+          setIframeSrc(res.url);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [fallbackIframeSrc, focusedNodeId, inert, pluginId, sduiDoc, slot.iframePath, targetDaemonId]);
 
   const [sduiState, setSduiState] = React.useState<Record<string, unknown>>(() =>
     parseStateJsonSafe(sduiDoc?.stateJson),

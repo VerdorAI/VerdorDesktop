@@ -18,6 +18,7 @@ import { resolveEffectiveMotionMode, TRANSITION_INSTANT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useArtifactStore } from '@/stores/artifact.store';
 import { useUiStore } from '@/stores/ui.store';
+import { resolveArtifactTargetNodeId } from './artifactDeviceHelpers';
 import { resolveArtifactTypeDisplayName } from './ArtifactList';
 
 // ==============================
@@ -192,15 +193,15 @@ export interface ArtifactSessionCardProps {
 
 function renderCardTypeIcon(typeName: string): React.ReactNode {
   if (typeName === 'document') {
-    return <FileText className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />;
+    return <FileText className="size-3.5 text-emphasis" strokeWidth={1.75} aria-hidden="true" />;
   }
   if (typeName === 'web') {
-    return <Globe className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />;
+    return <Globe className="size-3.5 text-emphasis" strokeWidth={1.75} aria-hidden="true" />;
   }
   if (typeName) {
-    return <Puzzle className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />;
+    return <Puzzle className="size-3.5 text-emphasis" strokeWidth={1.75} aria-hidden="true" />;
   }
-  return <Layers className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />;
+  return <Layers className="size-3.5 text-emphasis" strokeWidth={1.75} aria-hidden="true" />;
 }
 
 /**
@@ -240,14 +241,18 @@ export const ArtifactSessionCard: React.FC<ArtifactSessionCardProps> = ({
     }
     const artifactStore = useArtifactStore.getState();
     const existing = artifactStore.artifactsById[data.artifactId];
+    const targetNodeId = resolveArtifactTargetNodeId({
+      artifact: existing,
+      artifactId: data.artifactId,
+    });
     const targetVersion =
       resolvedVersion > 0 && existing && resolvedVersion < existing.headVersion
         ? resolvedVersion
         : null;
-    artifactStore.selectArtifact(data.artifactId, targetVersion);
+    artifactStore.selectArtifact(data.artifactId, targetVersion, targetNodeId);
     const seenTarget = Math.max(resolvedVersion, existing?.headVersion ?? 0);
     if (seenTarget > 0) {
-      void artifactStore.markArtifactSeen(data.artifactId, seenTarget);
+      void artifactStore.markArtifactSeen(data.artifactId, seenTarget, targetNodeId);
     }
     const ui = useUiStore.getState();
     ui.openModuleInPane(0, 'artifacts');
@@ -273,7 +278,7 @@ export const ArtifactSessionCard: React.FC<ArtifactSessionCardProps> = ({
         className,
       )}
     >
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10">
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-emphasis/10">
         {renderCardTypeIcon(resolvedTypeName)}
       </span>
 
@@ -309,7 +314,7 @@ export const ArtifactSessionCard: React.FC<ArtifactSessionCardProps> = ({
         </span>
       </span>
 
-      <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-primary/90 tx-fast group-hover/card:text-primary">
+      <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-emphasis/90 tx-fast group-hover/card:text-emphasis">
         <span>{t('artifacts.sessionCard.openArtifact')}</span>
         <ArrowUpRight
           className="size-3.5 transition-transform duration-150 ease-out group-hover/card:translate-x-0.5 group-hover/card:-translate-y-0.5"

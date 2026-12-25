@@ -12,6 +12,7 @@ export interface AutomationSelectOption {
   readonly value: string;
   readonly label: string;
   readonly description?: string;
+  readonly dotColor?: string;
   readonly disabled?: boolean;
 }
 
@@ -73,12 +74,19 @@ export const AutomationSelect: React.FC<AutomationSelectProps> = ({
           'inline-flex h-8.5 w-full items-center justify-between gap-2 rounded-lg border border-input bg-background px-2.5 text-[12.5px] text-foreground tx-fast cursor-pointer select-none',
           'hover:bg-accent/55 focus-visible:border-primary/65 focus-visible:outline-none',
           'disabled:cursor-not-allowed disabled:opacity-55',
-          open && 'border-primary/60 bg-accent/40',
+          open && 'border-emphasis/60 bg-accent/40',
           className,
         )}
       >
-        <span className={cn('truncate text-left', !selected && 'text-muted-foreground')}>
-          {selected ? selected.label : resolvedPlaceholder}
+        <span className={cn('flex min-w-0 items-center gap-2 truncate text-left', !selected && 'text-muted-foreground')}>
+          {selected?.dotColor ? (
+            <span
+              aria-hidden="true"
+              className="size-2 shrink-0 rounded-full"
+              style={{ backgroundColor: selected.dotColor }}
+            />
+          ) : null}
+          <span className="truncate">{selected ? selected.label : resolvedPlaceholder}</span>
         </span>
         <ChevronDown
           className={cn(
@@ -122,21 +130,30 @@ export const AutomationSelect: React.FC<AutomationSelectProps> = ({
                   className={cn(
                     'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
                     isSelected
-                      ? 'bg-primary/10 font-medium text-foreground'
+                      ? 'bg-emphasis/10 font-medium text-foreground'
                       : 'text-foreground hover:bg-accent/70',
                   )}
                 >
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate leading-5">{opt.label}</span>
-                    {opt.description ? (
-                      <span className="block truncate text-[11px] font-normal text-muted-foreground">
-                        {opt.description}
-                      </span>
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
+                    {opt.dotColor ? (
+                      <span
+                        aria-hidden="true"
+                        className="size-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: opt.dotColor }}
+                      />
                     ) : null}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate leading-5">{opt.label}</span>
+                      {opt.description ? (
+                        <span className="block truncate text-[11px] font-normal text-muted-foreground">
+                          {opt.description}
+                        </span>
+                      ) : null}
+                    </span>
                   </span>
                   {isSelected ? (
                     <Check
-                      className="size-3.5 shrink-0 text-primary"
+                      className="size-3.5 shrink-0 text-emphasis"
                       strokeWidth={2}
                       aria-hidden="true"
                     />

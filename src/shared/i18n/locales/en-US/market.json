@@ -711,7 +711,8 @@
         "never": "Never synced",
         "synced": "Synced"
       }
-    }
+    },
+    "targetDeviceBanner": "Managing extensions and skills on \"{{device}}\". Switching target devices keeps all other workbench connections active."
   },
   "plugins": {
     "pane": {
@@ -1174,7 +1175,9 @@
         "webhookWithHint": "Webhook (ending {{hint}})",
         "webhook": "Webhook trigger"
       }
-    }
+    },
+    "targetDeviceLabel": "Execution Device",
+    "allDevicesEmpty": "No automation schedules across connected devices"
   },
   "usage": {
     "sidebar": {
@@ -1453,6 +1456,9 @@
         "daysAgo": "{{count}}d ago",
         "date": "{{month}}/{{day}}"
       }
-    }
+    },
+    "allDevicesAggregated": "Aggregated local usage across {{count}} connected devices; shared subscription quota rings are automatically deduplicated.",
+    "sharedByDevices": "Shared by {{devices}}",
+    "deviceBreakdownTitle": "Breakdown by Device"
   }
 }

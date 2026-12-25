@@ -44,7 +44,7 @@ import { ReadonlyParagraphGutter } from '@/components/markdown-editor/ReadonlyPa
 import type { ParagraphReviewDraftTarget } from '@/components/markdown-editor/ReviewDraftPopover';
 import { LocalFileActionsMenuButton } from '@/components/ui/local-file-actions-menu';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
-import { resolvePhysicalLocalPath } from '@/lib/localFileActions';
+import { resolvePhysicalLocalPath, useCanOpenLocalFiles } from '@/lib/localFileActions';
 import {
   EASE_OUT_EXPO,
   TRANSITION_REDUCED_FADE,
@@ -222,6 +222,10 @@ export function FilePreviewSheet({
   const activeSessionId = useSessionStore((state) => state.activeSessionId);
   const activeSessionObj = useSessionStore((state) => state.view.session);
   const connectionState = useConnectionStore((state) => state.connection);
+  const targetLocalNodeId =
+    useSessionStore((state) => state.activeSessionKey?.nodeId ?? null) ??
+    useConnectionStore((state) => state.focusedNodeId ?? state.activeNodeId);
+  const canOpenLocalFiles = useCanOpenLocalFiles(targetLocalNodeId);
   const projectsById = useProjectStore((state) => state.projectsById);
   const registeredRepos = useProjectStore((state) => state.registeredRepos);
   const allPendingReviews = useWorkspaceStore((state) => state.pendingReviewComments);
@@ -732,7 +736,7 @@ export function FilePreviewSheet({
                   fileDraft?.saveState === 'conflict' || fileDraft?.saveState === 'deleted'
                     ? 'bg-amber/14 text-amber-foreground'
                     : fileDraft?.saveState === 'dirty'
-                      ? 'bg-primary/12 text-primary'
+                      ? 'bg-emphasis/12 text-emphasis'
                       : 'text-muted-foreground',
                 )}
               >
@@ -782,7 +786,7 @@ export function FilePreviewSheet({
             >
               <span
                 data-slot="source-editor-dirty-badge"
-                className="inline-flex shrink-0 items-center gap-1 rounded bg-primary/12 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
+                className="inline-flex shrink-0 items-center gap-1 rounded bg-emphasis/12 px-1.5 py-0.5 text-[10.5px] font-medium text-emphasis"
               >
                 <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
                 {t('files.preview.unsavedChanges')}
@@ -869,7 +873,7 @@ export function FilePreviewSheet({
                 className={cn(
                   button,
                   'inline-flex items-center gap-1',
-                  globalCodeWrap && 'bg-accent text-primary',
+                  globalCodeWrap && 'bg-accent text-emphasis',
                 )}
                 onClick={() => ui().toggleCodeWrap()}
               >
@@ -880,7 +884,7 @@ export function FilePreviewSheet({
                 data-slot="source-copy-btn"
                 title={t('files.preview.copyFileContent')}
                 aria-label={t('files.preview.copyFileContent')}
-                className={cn(button, 'inline-flex items-center gap-1', copiedContent && 'text-primary')}
+                className={cn(button, 'inline-flex items-center gap-1', copiedContent && 'text-emphasis')}
                 onClick={() => void handleCopySourceContent()}
               >
                 {copiedContent ? <Check className="size-3.5" /> : <ClipboardCopy className="size-3.5" />}
@@ -973,7 +977,7 @@ export function FilePreviewSheet({
           data-slot="file-preview-find-btn"
           disabled={findViewMode === 'none'}
           aria-pressed={findController.open}
-          className={cn(button, findController.open && 'bg-accent text-primary')}
+          className={cn(button, findController.open && 'bg-accent text-emphasis')}
           title={
             findViewMode === 'source' && canWrite
               ? t('files.preview.findAndReplaceShortcut')
@@ -1009,20 +1013,22 @@ export function FilePreviewSheet({
         >
           <Copy className="size-3.5" />
         </button>
-        <LocalFileActionsMenuButton
-          physicalPath={resolvePhysicalLocalPath({
-            filePath: path,
-            workspaceRoot: isExternal ? undefined : root,
-          })}
-          dataSlot="file-preview-local-actions"
-          buttonClassName={button}
-        />
+        {canOpenLocalFiles ? (
+          <LocalFileActionsMenuButton
+            physicalPath={resolvePhysicalLocalPath({
+              filePath: path,
+              workspaceRoot: isExternal ? undefined : root,
+            })}
+            dataSlot="file-preview-local-actions"
+            buttonClassName={button}
+          />
+        ) : null}
         {onToggleMaximize ? (
           <button
             type="button"
             data-slot="file-preview-maximize-btn"
             aria-pressed={isMaximized}
-            className={cn(button, 'cursor-pointer tx-fast', isMaximized && 'bg-accent text-primary')}
+            className={cn(button, 'cursor-pointer tx-fast', isMaximized && 'bg-accent text-emphasis')}
             title={isMaximized ? t('files.preview.exitMaximizeShortcut') : t('files.preview.maximizeInApp')}
             aria-label={isMaximized ? t('files.preview.exitMaximize') : t('files.preview.maximizeInApp')}
             onClick={onToggleMaximize}

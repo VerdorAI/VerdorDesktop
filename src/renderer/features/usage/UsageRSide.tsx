@@ -33,6 +33,10 @@ import {
   type VerdorTrendCategory,
   type VerdorTrendSeries,
 } from '@/components/ui/chart';
+import {
+  DEFAULT_LOCAL_DEVICE_COLOR,
+  resolveDeviceColorTone,
+} from '@/components/ui/device-color-registry';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SettingsSectionDivider } from '@/components/ui/setting-row';
 import { SheetContentLoading } from '@/features/right-side/SheetContentLoading';
@@ -42,7 +46,11 @@ import { useDeferredMount } from '@/lib/asyncRender';
 import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
-import { parseUsageScopeKey, type UsageChartMetric } from '@/stores/usage.store';
+import {
+  parseUsageScopeKey,
+  type UsageChartMetric,
+  type UsageDeviceRef,
+} from '@/stores/usage.store';
 import type { UsageChartMode } from './DailyTrendChart';
 import {
   buildRateLimitNotice,
@@ -86,11 +94,17 @@ export interface UsageRSideProps {
   readonly nowMs?: number;
   /** 可选由总览下传的每日/每小时分桶兜底（详情 RPC 在途时即可即时绘制该助手趋势）。 */
   readonly fallbackBuckets?: readonly UsageDailyBucketDto[];
+  /** 多设备聚合视图下归属主设备 ID（用于高消耗会话精准跳往 `/nodes/$nodeId/sessions/$sessionId`）。 */
+  readonly ownerNodeId?: string;
+  /** 多设备聚合视图下是否展示所属或共用设备徽标。 */
+  readonly showDeviceOwnership?: boolean;
+  readonly ownerDevice?: UsageDeviceRef;
+  readonly sharedDevices?: readonly UsageDeviceRef[];
   /** 兼容历史属性。 */
   readonly showWindowControls?: boolean;
   readonly onClose: () => void;
   readonly onRefreshProvider: (providerId: string) => void;
-  readonly onOpenSession: (sessionId: string) => void;
+  readonly onOpenSession: (sessionId: string, nodeId?: string) => void;
   readonly onManageAuth: () => void;
 }
 
@@ -155,6 +169,10 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
   refreshing,
   nowMs = Date.now(),
   fallbackBuckets,
+  ownerNodeId,
+  showDeviceOwnership = false,
+  ownerDevice,
+  sharedDevices,
   onRefreshProvider,
   onOpenSession,
   onManageAuth,
@@ -338,6 +356,52 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
               {planLabel ? (
                 <span className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-[11px] text-muted-foreground">
                   {planLabel}
+                </span>
+              ) : null}
+              {showDeviceOwnership && sharedDevices && sharedDevices.length > 1 ? (
+                <span
+                  data-slot="usage-rside-shared-devices"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-secondary/75 px-2 py-0.5 text-[11px] text-muted-foreground"
+                >
+                  <span aria-hidden="true" className="inline-flex items-center -space-x-1">
+                    {sharedDevices.slice(0, 4).map((dev) => (
+                      <span
+                        key={dev.nodeId}
+                        className="size-2 rounded-full ring-1 ring-background"
+                        style={{
+                          backgroundColor: resolveDeviceColorTone(
+                            dev.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                          ).dotColor,
+                        }}
+                      />
+                    ))}
+                  </span>
+                  <span>
+                    {t('usage.sharedByDevices', {
+                      devices: sharedDevices.map((d) => d.alias).join('、'),
+                    })}
+                  </span>
+                </span>
+              ) : showDeviceOwnership && ownerDevice ? (
+                <span
+                  data-slot="usage-rside-owner-device"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] text-foreground"
+                  style={{
+                    backgroundColor: resolveDeviceColorTone(
+                      ownerDevice.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                    ).softBg,
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full"
+                    style={{
+                      backgroundColor: resolveDeviceColorTone(
+                        ownerDevice.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                      ).dotColor,
+                    }}
+                  />
+                  <span>{ownerDevice.alias}</span>
                 </span>
               ) : null}
             </div>
@@ -976,7 +1040,11 @@ export const UsageRSide: React.FC<UsageRSideProps> = ({
                           key={sess.sessionId}
                           type="button"
                           data-slot="usage-rside-session-row"
-                          onClick={() => React.startTransition(() => onOpenSession(sess.sessionId))}
+                          onClick={() =>
+                            React.startTransition(() =>
+                              onOpenSession(sess.sessionId, ownerNodeId),
+                            )
+                          }
                           className="group -mx-2.5 flex w-[calc(100%+1.25rem)] cursor-pointer items-start justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors duration-150 ease-out hover:bg-accent/45"
                         >
                           <div className="min-w-0 flex-1">

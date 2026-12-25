@@ -1,3 +1,4 @@
+import type { VerdorClient } from '@shared/contracts/desktop-api';
 import {
   extractFirstLine,
   resolveLanguageMetadata,
@@ -79,6 +80,8 @@ export interface FilePreviewWindow {
  * 向文件片段提供器发起读取请求时的参数结构。
  */
 export interface FileSnippetReadParams {
+  /** 可选目标设备节点标识（用于多设备并发池路由与 LRU 缓存隔离）。 */
+  readonly nodeId?: string;
   /** 当前工作区根目录路径。 */
   readonly workspaceRoot: string;
   /** 目标文件的相对或绝对路径。 */
@@ -91,6 +94,19 @@ export interface FileSnippetReadParams {
   readonly endLine?: number;
   /** 是否允许读取白名单位图图片二进制载荷（缺省按文件扩展名自动判定）。 */
   readonly allowImage?: boolean;
+}
+
+/**
+ * 构造按节点隔离的文件片段缓存复合键 `${nodeId || 'default'}::${workspaceRoot}\n${filePath}`，
+ * 防止两台设备上相同 `(workspaceRoot, filePath)` 路径在共享 LRU 缓存中发生碰撞（`design/0082`）。
+ */
+export function buildFileSnippetCacheKey(
+  nodeId: string | null | undefined,
+  workspaceRoot: string,
+  filePath: string,
+): string {
+  const normalizedNode = (nodeId ?? '').trim() || 'default';
+  return `${normalizedNode}::${workspaceRoot}\n${filePath}`;
 }
 
 /**
@@ -944,6 +960,7 @@ async function readWorkspaceCandidateSnippet(
  */
 export const defaultSessionFileSnippetSource: FileSnippetSource = {
   async readFileSnippetOutcome({
+    nodeId: explicitNodeId,
     workspaceRoot,
     filePath,
     baseDir,
@@ -961,9 +978,22 @@ export const defaultSessionFileSnippetSource: FileSnippetSource = {
     };
 
     if (resolvedTarget) {
-      const client = getVerdorClient();
-      const { activeNodeId, connection } = useConnectionStore.getState();
-      const nodeId = activeNodeId ?? deriveNodeIdFromConnection(connection);
+      const baseClient = getVerdorClient();
+      const { focusedNodeId, activeNodeId, connection } = useConnectionStore.getState();
+      const explicitClean = (explicitNodeId ?? '').trim();
+      const routeNodeId =
+        explicitClean ||
+        (focusedNodeId && focusedNodeId !== 'default' && focusedNodeId !== 'default-node'
+          ? focusedNodeId
+          : '') ||
+        (activeNodeId && activeNodeId !== 'default' && activeNodeId !== 'default-node'
+          ? activeNodeId
+          : '');
+      const nodeId = routeNodeId || deriveNodeIdFromConnection(connection);
+      const client: VerdorClient =
+        routeNodeId && routeNodeId !== 'default' && typeof baseClient.forNode === 'function'
+          ? (baseClient.forNode(routeNodeId) as VerdorClient)
+          : baseClient;
 
       if (resolvedTarget.kind === 'workspace') {
         const primary = await readWorkspaceCandidateSnippet(

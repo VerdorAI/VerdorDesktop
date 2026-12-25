@@ -90,6 +90,8 @@ export interface ModelConfigPopoverProps {
   mode: 'welcome' | 'chat';
   /** 当前会话 ID（欢迎态为 `null`；用于 `incidents/0008` 切会话脏回包守卫）。 */
   sessionId?: string | null;
+  /** 可选目标设备节点 ID（多设备下严格按 `client.forNode(targetNodeId)` 预热与读取智能体账号）。 */
+  targetNodeId?: string | null;
   /** 当前活跃具名 Provider 元信息。 */
   provider: NamedProviderEntry;
   /** 合并进同一选项框内的候选 Provider 列表；传入后以左右双栏呈现。 */
@@ -224,7 +226,7 @@ function renderHighlightedLabel(label: string, query: string): React.ReactNode {
   return (
     <>
       {label.slice(0, index)}
-      <span className="text-primary">{label.slice(index, index + keyword.length)}</span>
+      <span className="text-emphasis">{label.slice(index, index + keyword.length)}</span>
       {label.slice(index + keyword.length)}
     </>
   );
@@ -244,6 +246,7 @@ function formatEffortDisplay(choice: SessionConfigChoice): string {
 export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   mode,
   sessionId = null,
+  targetNodeId = null,
   provider,
   providers,
   readOnlyProvider,
@@ -276,7 +279,13 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
   const [accountStripOpen, setAccountStripOpen] = React.useState(false);
 
-  const connectionHarnesses = useConnectionStore((s) => s.connection.harnesses);
+  const connectionHarnesses = useConnectionStore((s) => {
+    const clean = (targetNodeId ?? '').trim();
+    if (clean && s.devicesById[clean]) {
+      return s.devicesById[clean].harnesses;
+    }
+    return s.connection.harnesses;
+  });
   const snapshotsByProvider = useUsageStore((s) => s.snapshotsByProvider);
 
   const configOptions = React.useMemo(
@@ -380,9 +389,15 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   }, [open]);
 
   // 预览不写入会话或草稿。按 (nodeId, providerId, authStatus, catalogRev) 独立缓存目录。
-  const connected = useConnectionStore((s) => s.connection.status === 'connected');
+  const connected = useConnectionStore((s) => {
+    const clean = (targetNodeId ?? '').trim();
+    if (clean && s.devicesById[clean]) {
+      return s.devicesById[clean].status === 'connected';
+    }
+    return s.connection.status === 'connected';
+  });
   const activeNodeKey = useConnectionStore(
-    (s) => s.activeNodeId || s.connection.endpointAddress || 'default',
+    (s) => (targetNodeId ?? '').trim() || s.activeNodeId || s.connection.endpointAddress || 'default',
   );
   const { providerId, harnessKind, authStatus } = inspectedProvider;
   const catalog = isPreviewingOtherInChat ? inspectedProvider.configOptions : configOptions;
@@ -428,7 +443,12 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
 
     void (async () => {
       try {
-        const client = getVerdorClient();
+        const baseClient = getVerdorClient();
+        const cleanNode = (targetNodeId ?? '').trim();
+        const client =
+          cleanNode && typeof baseClient.forNode === 'function'
+            ? baseClient.forNode(cleanNode)
+            : baseClient;
         const result =
           typeof reqHarnessKind === 'string'
             ? await client.warmupHarness?.({
@@ -1214,7 +1234,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
           isPreviewingOtherInChat &&
             !canSelectContinuationTarget &&
             'disabled:cursor-default disabled:opacity-100',
-          isPendingModel ? 'bg-primary/10 text-foreground' : 'text-foreground/95',
+          isPendingModel ? 'bg-emphasis/10 text-foreground' : 'text-foreground/95',
         )}
       >
         <ModelBrandIcon
@@ -1232,15 +1252,15 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
             {renderHighlightedLabel(choice.label, query)}
           </span>
           {isBusy && selected ? (
-            <Loader2 className="size-3.5 shrink-0 spin-slow text-primary" />
+            <Loader2 className="size-3.5 shrink-0 spin-slow text-emphasis" />
           ) : selected ? (
             <Check
               data-slot="model-choice-check"
-              className="size-3.5 shrink-0 text-primary"
+              className="size-3.5 shrink-0 text-emphasis"
               strokeWidth={2.4}
             />
           ) : isPendingModel ? (
-            <span className="shrink-0 rounded-sm bg-primary/14 px-1 py-0.5 text-[10px] font-medium text-primary">
+            <span className="shrink-0 rounded-sm bg-emphasis/14 px-1 py-0.5 text-[10px] font-medium text-emphasis">
               {t('modelConfig.railPendingBadge')}
             </span>
           ) : null}
@@ -1312,7 +1332,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         })}
         className={cn(
           'inline-flex h-7 max-w-[240px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border/75 bg-muted/45 px-2.5 text-[12.5px] text-foreground/90 tx-fast cursor-pointer hover:bg-accent/80 disabled:pointer-events-none disabled:opacity-50 sm:max-w-[300px]',
-          open && 'border-primary/45 bg-accent/80',
+          open && 'border-emphasis/45 bg-accent/80',
           className,
         )}
       >
@@ -1332,7 +1352,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         <span
           className={cn(
             'truncate font-medium',
-            open ? 'text-primary' : 'text-foreground',
+            open ? 'text-emphasis' : 'text-foreground',
           )}
         >
           {warmingUp && !triggerSummary.hydrated ? t('modelConfig.loadingModels') : triggerSummary.model}
@@ -1340,7 +1360,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         {warmingUp && !triggerSummary.hydrated ? (
           <Loader2
             data-slot="model-config-warmup-spinner"
-            className="size-3 shrink-0 spin-slow text-primary"
+            className="size-3 shrink-0 spin-slow text-emphasis"
             aria-label={t('modelConfig.loadingModelsAriaLabel')}
           />
         ) : (
@@ -1356,7 +1376,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
             {showModelSwitchSpinner ? (
               <Loader2
                 data-slot="model-config-effort-spinner"
-                className="size-3 shrink-0 spin-slow text-primary"
+                className="size-3 shrink-0 spin-slow text-emphasis"
                 aria-label={
                   showEffortSpinner
                     ? t('modelConfig.effortUpdatingAriaLabel')
@@ -1491,7 +1511,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                     {warmingUp && !isPreviewingOtherInChat && configOptions.length > 0 ? (
                       <Loader2
                         data-slot="model-config-refreshing-badge"
-                        className="size-3 shrink-0 spin-slow text-primary"
+                        className="size-3 shrink-0 spin-slow text-emphasis"
                         aria-label={t('modelConfig.refreshingAriaLabel')}
                       />
                     ) : null}
@@ -1628,7 +1648,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                             isSelectedAcct
                               ? 'bg-card text-foreground shadow-2xs'
                               : isPendingAcct
-                                ? 'bg-primary/12 text-primary'
+                                ? 'bg-emphasis/12 text-emphasis'
                                 : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
                           )}
                         >
@@ -1832,7 +1852,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                       ) : previewLoading ? (
                         <>
                           <Loader2
-                            className="size-3.5 shrink-0 spin-slow text-primary"
+                            className="size-3.5 shrink-0 spin-slow text-emphasis"
                             aria-hidden="true"
                           />
                           <span>
@@ -1897,7 +1917,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                       className="mx-1.5 my-2 flex items-center gap-2 rounded-lg bg-muted/45 px-3 py-3 text-[12px] text-muted-foreground"
                     >
                       <Loader2
-                        className="size-3.5 shrink-0 spin-slow text-primary"
+                        className="size-3.5 shrink-0 spin-slow text-emphasis"
                         strokeWidth={1.75}
                       />
                       <span>
@@ -1911,7 +1931,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                     >
                       <div className="flex items-start gap-2">
                         <Sparkles
-                          className="mt-0.5 size-3.5 shrink-0 text-primary"
+                          className="mt-0.5 size-3.5 shrink-0 text-emphasis"
                           strokeWidth={1.75}
                         />
                         <div className="min-w-0 space-y-0.5">
@@ -1967,7 +1987,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                             setOpen(false);
                             onForkToWelcome();
                           }}
-                          className="bg-primary/10 text-primary hover:bg-primary/16 hover:text-primary"
+                          className="bg-emphasis/10 text-emphasis hover:bg-emphasis/16 hover:text-emphasis"
                           trailing={<ArrowRight className="size-3.5" strokeWidth={1.75} />}
                         >
                           {t('modelConfig.forkWithProvider', {
@@ -1998,7 +2018,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           </span>
                           {showEffortSpinner ? (
                             <Loader2
-                              className="size-3.5 shrink-0 spin-slow text-primary"
+                              className="size-3.5 shrink-0 spin-slow text-emphasis"
                               aria-label={t('modelConfig.effortUpdatingAriaLabel')}
                             />
                           ) : null}

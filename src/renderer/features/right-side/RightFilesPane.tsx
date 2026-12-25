@@ -53,6 +53,7 @@ import {
   useCanOpenLocalFiles,
 } from '@/lib/localFileActions';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import {
   resolveActiveMountForSession,
@@ -113,7 +114,7 @@ const EMPTY_MENTIONS_CACHE: Record<string, readonly MentionCandidate__Output[]> 
 /** 兜底静默对账周期（ms）：配合 watcher + Git 增量感知 + 回合结算刷新，避免高频多仓轮询（BUG 0087）。 */
 const FALLBACK_REVALIDATE_INTERVAL_MS = 12_000;
 const MOUNT_NODE_SEP = '::';
-const action = 'rounded p-1 text-muted-foreground hover:bg-accent hover:text-primary cursor-pointer';
+const action = 'rounded p-1 text-muted-foreground hover:bg-accent hover:text-emphasis cursor-pointer';
 
 function encodeMountNodeId(mountId: string, relPath: string): string {
   return `${mountId}${MOUNT_NODE_SEP}${relPath}`;
@@ -387,7 +388,20 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const mentionsCache = useWorkspaceStore((state) => (flat ? state.mentionsCache : EMPTY_MENTIONS_CACHE));
   const ws = useWorkspaceStore.getState;
   const ui = useUiStore.getState;
+  const activeNodeId = useSessionStore((s) => s.activeSessionKey?.nodeId ?? null);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+  const targetLocalNodeId = activeNodeId ?? focusedNodeId;
+  const canOpenLocalFiles = useCanOpenLocalFiles(targetLocalNodeId);
+  const isRemoteNode = useConnectionStore((s) => {
+    const nid = (targetLocalNodeId ?? '').trim();
+    if (s.devices.length > 0 && nid) {
+      const dev = s.devicesById[nid];
+      return Boolean(dev && !dev.isLocalTransport);
+    }
+    return s.connection.status === 'connected' && s.connection.isLocalTransport === false;
+  });
   const canPickLocalFile =
+    !isRemoteNode &&
     getPlatformCapabilities().runtime === 'electron' &&
     typeof getVerdorClient().selectFile === 'function';
   const [isExternalDragOver, setIsExternalDragOver] = React.useState(false);
@@ -1053,7 +1067,6 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   };
 
   // 单实例受控右键菜单状态（顶层唯一挂载，不包裹 FileTree 任何行，零抽屉动画回归，BUG 0172）
-  const canOpenLocalFiles = useCanOpenLocalFiles();
   const [treeContextMenu, setTreeContextMenu] = React.useState<{
     readonly x: number;
     readonly y: number;
@@ -1139,7 +1152,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
           dataSlot: 'file-tree-ctx-open-default',
           icon: <ExternalLink className="size-3.5" strokeWidth={1.75} />,
           onSelect: () => {
-            void openLocalFileWithFeedback(physicalPath);
+            void openLocalFileWithFeedback(physicalPath, targetLocalNodeId);
           },
         });
       }
@@ -1150,7 +1163,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
         dataSlot: 'file-tree-ctx-reveal',
         icon: <FolderOpen className="size-3.5" strokeWidth={1.75} />,
         onSelect: () => {
-          void revealLocalPathWithFeedback(physicalPath);
+          void revealLocalPathWithFeedback(physicalPath, targetLocalNodeId);
         },
       });
     }
@@ -1326,7 +1339,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
               <mark
                 key={idx}
                 data-slot="file-search-match-highlight"
-                className="rounded-xs bg-primary/18 px-0.5 text-foreground"
+                className="rounded-xs bg-emphasis/18 px-0.5 text-foreground"
               >
                 {seg.text}
               </mark>
@@ -1388,7 +1401,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       onDrop={handleDrop}
       className={cn(
         'flex min-h-0 flex-1 overflow-hidden',
-        isExternalDragOver && 'ring-2 ring-inset ring-primary/50 bg-accent/15',
+        isExternalDragOver && 'ring-2 ring-inset ring-emphasis/50 bg-accent/15',
         className,
       )}
     >
@@ -1619,7 +1632,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                             {m?.isMissing ? (
                               <AlertTriangle className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
                             ) : (
-                              <FolderGit2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                              <FolderGit2 className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
                             )}
                           </>
                         );
@@ -2009,7 +2022,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                           {m?.isMissing || hasRootError ? (
                             <AlertTriangle className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
                           ) : (
-                            <FolderGit2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                            <FolderGit2 className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
                           )}
                         </>
                       );

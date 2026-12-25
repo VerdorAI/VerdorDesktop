@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/dialog';
 import { UnifiedTagPicker } from '@/components/ui/unified-tag-picker';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { useCanOpenLocalFiles } from '@/lib/localFileActions';
 import { isProviderReady } from '@/lib/modelProviderUtils';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
@@ -37,6 +38,10 @@ import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
+import {
+  ProjectTargetDeviceSelector,
+  listConnectedProjectDevices,
+} from './projectDeviceHelpers';
 
 // ==============================
 // 导出属性契约与私有路由辅助
@@ -56,10 +61,14 @@ export interface AddProjectDialogProps {
   readonly onOpenChange: (open: boolean) => void;
   /** 兼容保留的既有字符串标签池（升级全局标签库后可选）。 */
   readonly existingTags?: readonly string[];
-  /** 可选直接加入的虚拟工作区列表。 */
+  /** 可选直接加入的虚拟工作区列表（单设备兼容入口）。 */
   readonly workspaces: readonly WorkspacePreset__Output[];
-  /** 登记成功后的可选回调（返回新登记项目）。 */
-  readonly onCreated?: (repo: RegisteredRepo__Output) => void;
+  /** 多设备池下按 `nodeId` 分桶的虚拟工作区列表（严格仅展示所选目标设备的预设）。 */
+  readonly workspacesByNode?: Readonly<Record<string, readonly WorkspacePreset__Output[]>>;
+  /** 可选默认预选的目标设备 ID。 */
+  readonly initialTargetNodeId?: string;
+  /** 登记成功后的可选回调（返回新登记项目及归属设备 ID）。 */
+  readonly onCreated?: (repo: RegisteredRepo__Output, nodeId?: string) => void;
   /** 可选点击「管理全部标签 ↗」跳转至「标签管理」的回调。 */
   readonly onManageAllTags?: () => void;
 }
@@ -67,6 +76,8 @@ export interface AddProjectDialogProps {
 /** {@link RemoveProjectDialog} 组件输入属性。 */
 export interface RemoveProjectDialogProps {
   readonly repo: RegisteredRepo__Output | null;
+  /** 待移出项目真实所属的设备节点 ID。 */
+  readonly targetNodeId?: string;
   readonly affectedWorkspaces: readonly WorkspacePreset__Output[];
   readonly onOpenChange: (open: boolean) => void;
   readonly onRemoved?: (repoId: string) => void;
@@ -83,16 +94,55 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
   open,
   onOpenChange,
   workspaces,
+  workspacesByNode,
+  initialTargetNodeId,
   onCreated,
   onManageAllTags,
 }) => {
   const router = useSafeRouter();
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
+  const localDeviceId = useConnectionStore((s) => s.localDeviceId);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const devices = useConnectionStore((s) => s.devices);
+  const connectionStatus = useConnectionStore((s) => s.connection.status);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const nodeKey = activeNodeId || endpointAddress || 'default';
 
-  const summary = useConnectionStore((s) =>
-    s.configSummaryNodeId === nodeKey ? s.configSummary : null,
+  const connectedDevices = React.useMemo(() => listConnectedProjectDevices(devices), [devices]);
+  const isMultiDevice = connectedDevices.length > 1;
+
+  const resolveDefaultDeviceId = React.useCallback((): string => {
+    if (connectedDevices.length > 0) {
+      const explicit = (initialTargetNodeId ?? '').trim();
+      if (explicit && connectedDevices.some((d) => d.deviceId === explicit)) return explicit;
+      if (viewScope && viewScope !== 'all' && connectedDevices.some((d) => d.deviceId === viewScope)) {
+        return viewScope;
+      }
+      if (localDeviceId && connectedDevices.some((d) => d.deviceId === localDeviceId)) {
+        return localDeviceId;
+      }
+      if (focusedNodeId && connectedDevices.some((d) => d.deviceId === focusedNodeId)) {
+        return focusedNodeId;
+      }
+      return connectedDevices[0]!.deviceId;
+    }
+    return (initialTargetNodeId ?? '').trim() || activeNodeId || endpointAddress || 'default';
+  }, [activeNodeId, connectedDevices, endpointAddress, focusedNodeId, initialTargetNodeId, localDeviceId, viewScope]);
+
+  const [selectedDeviceId, setSelectedDeviceId] = React.useState<string>(() =>
+    resolveDefaultDeviceId(),
+  );
+
+  const effectiveNodeId =
+    connectedDevices.length > 0
+      ? selectedDeviceId || resolveDefaultDeviceId()
+      : activeNodeId || endpointAddress || 'default';
+  const nodeKey = effectiveNodeId;
+
+  const summary = useConnectionStore(
+    (s) =>
+      s.configSummaryByNode[effectiveNodeId] ??
+      (s.configSummaryNodeId === effectiveNodeId ? s.configSummary : null),
   );
   const refreshConfigSummary = useConnectionStore((s) => s.refreshConfigSummary);
   const registerRepo = useProjectStore((s) => s.registerRepo);
@@ -105,6 +155,21 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
   const pushToast = useUiStore((s) => s.pushToast);
 
   const capabilities = getPlatformCapabilities();
+  const canOpenLocalForTarget = useCanOpenLocalFiles(effectiveNodeId);
+  // 远端设备严格禁止弹出本机 OS 文件夹选择器，改为手动路径输入；兼容旧版未连单测态
+  const canPickLocalDir =
+    capabilities.canSelectLocalDir &&
+    (devices.length > 0 || connectionStatus === 'connected' ? canOpenLocalForTarget : true);
+
+  const scopedWorkspaces = React.useMemo(() => {
+    if (workspacesByNode) {
+      return workspacesByNode[effectiveNodeId] ?? [];
+    }
+    if (connectedDevices.length > 1) {
+      return useProjectStore.getState().byNode[effectiveNodeId]?.workspacePresets ?? [];
+    }
+    return workspaces;
+  }, [connectedDevices.length, effectiveNodeId, workspaces, workspacesByNode]);
 
   const bamboo = summary?.bambooCapabilities;
   const supportedCaps = summary?.supportedPlatformCapabilities ?? [];
@@ -168,6 +233,8 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
 
   React.useEffect(() => {
     if (!open) return;
+    const defaultId = resolveDefaultDeviceId();
+    setSelectedDeviceId(defaultId);
     setOriginRootPath('');
     setDisplayName('');
     setDescription('');
@@ -176,9 +243,21 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
     setJoinWorkspaceIds(new Set());
     setFormError(null);
     setSubmitting(false);
-    void refreshConfigSummary();
-    void loadTagDefinitions();
-  }, [loadTagDefinitions, open, refreshConfigSummary]);
+    void refreshConfigSummary(defaultId);
+    void loadTagDefinitions(defaultId);
+  }, [loadTagDefinitions, open, refreshConfigSummary, resolveDefaultDeviceId]);
+
+  const handleChangeTargetDevice = React.useCallback(
+    (nextDeviceId: string) => {
+      setSelectedDeviceId(nextDeviceId);
+      setJoinWorkspaceIds(new Set());
+      setSelectedTagIds([]);
+      setFormError(null);
+      void refreshConfigSummary(nextDeviceId);
+      void loadTagDefinitions(nextDeviceId);
+    },
+    [loadTagDefinitions, refreshConfigSummary],
+  );
 
   const handleManageAllTags = React.useCallback(() => {
     onOpenChange(false);
@@ -197,7 +276,7 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
 
   const handlePickDirectory = async () => {
     setFormError(null);
-    if (!capabilities.canSelectLocalDir) return;
+    if (!canPickLocalDir) return;
     try {
       const picked = await getVerdorClient().selectDirectory();
       if (picked) {
@@ -238,17 +317,21 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
         .filter(Boolean);
 
       const requestDescription = allowDescription && generateDescription && !description.trim();
-      const created = await registerRepo({
-        ...(requestDescription ? { generateDescription: true } : {}),
-        originRootPath: trimmedPath,
-        ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
-        ...(description.trim() ? { description: description.trim() } : {}),
-        ...(selectedTagIds.length > 0 ? { tagIds: selectedTagIds } : {}),
-        tags: selectedTagNames,
-      });
+      const targetNodeArg = connectedDevices.length > 0 ? effectiveNodeId : undefined;
+      const created = await registerRepo(
+        {
+          ...(requestDescription ? { generateDescription: true } : {}),
+          originRootPath: trimmedPath,
+          ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
+          ...(description.trim() ? { description: description.trim() } : {}),
+          ...(selectedTagIds.length > 0 ? { tagIds: selectedTagIds } : {}),
+          tags: selectedTagNames,
+        },
+        targetNodeArg,
+      );
 
-      // 登记成功后依次将新项目加入用户勾选的虚拟工作区；部分失败绝不重复登记
-      const targetWorkspaces = workspaces.filter((w) => joinWorkspaceIds.has(w.workspaceId));
+      // 登记成功后依次将新项目加入用户勾选的同设备虚拟工作区；部分失败绝不重复登记
+      const targetWorkspaces = scopedWorkspaces.filter((w) => joinWorkspaceIds.has(w.workspaceId));
       const joinedNames: string[] = [];
       const failedNames: string[] = [];
 
@@ -258,14 +341,17 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
           continue;
         }
         try {
-          await saveWorkspacePreset({
-            workspaceId: ws.workspaceId,
-            expectedRevision: ws.revision,
-            name: ws.name,
-            repoIds: [...ws.repoIds, created.repoId],
-            description: ws.description,
-            pinned: ws.pinned,
-          });
+          await saveWorkspacePreset(
+            {
+              workspaceId: ws.workspaceId,
+              expectedRevision: ws.revision,
+              name: ws.name,
+              repoIds: [...ws.repoIds, created.repoId],
+              description: ws.description,
+              pinned: ws.pinned,
+            },
+            targetNodeArg,
+          );
           joinedNames.push(ws.name);
         } catch {
           failedNames.push(ws.name);
@@ -273,7 +359,7 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
       }
 
       if (failedNames.length > 0) {
-        void loadWorkspacePresets();
+        void loadWorkspacePresets(targetNodeArg);
         pushToast(
           t('libraryModals.addedJoinPartialFailToast', {
             name: created.displayName,
@@ -294,7 +380,7 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
         pushToast(t('libraryModals.addedProjectToast', { name: created.displayName }));
       }
 
-      onCreated?.(created);
+      onCreated?.(created, targetNodeArg);
       onOpenChange(false);
     } catch (err) {
       setFormError(err);
@@ -315,6 +401,18 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
           </DialogHeader>
 
           <div className="space-y-3">
+            {isMultiDevice ? (
+              <ProjectTargetDeviceSelector
+                devices={connectedDevices}
+                value={effectiveNodeId}
+                onChange={handleChangeTargetDevice}
+                label={t('multiDevice.targetDeviceLabel')}
+                hint={t('multiDevice.addProjectSelectDevice')}
+                disabled={submitting}
+                dataSlot="add-project-target-device"
+              />
+            ) : null}
+
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
@@ -323,8 +421,11 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
                 >
                   {t('libraryModals.pathLabel')}
                 </label>
-                {!capabilities.canSelectLocalDir ? (
-                  <span className="text-[11px] text-muted-foreground">
+                {!canPickLocalDir ? (
+                  <span
+                    data-slot="add-project-manual-path-hint"
+                    className="text-[11px] text-muted-foreground"
+                  >
                     {t('libraryModals.webPathHint')}
                   </span>
                 ) : null}
@@ -351,11 +452,12 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
                       : 'border-input focus:border-primary',
                   )}
                 />
-                {capabilities.canSelectLocalDir ? (
+                {canPickLocalDir ? (
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
+                    data-slot="add-project-pick-dir-btn"
                     disabled={submitting}
                     onClick={() => void handlePickDirectory()}
                     className="shrink-0"
@@ -424,11 +526,14 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
                 selectedTagIds={selectedTagIds}
                 onChange={setSelectedTagIds}
                 onCreateTag={async (payload) => {
-                  const created = await upsertTagDefinition({
-                    name: payload.name,
-                    icon: payload.icon,
-                    colorToken: payload.colorToken,
-                  });
+                  const created = await upsertTagDefinition(
+                    {
+                      name: payload.name,
+                      icon: payload.icon,
+                      colorToken: payload.colorToken,
+                    },
+                    connectedDevices.length > 0 ? effectiveNodeId : undefined,
+                  );
                   pushToast(`已新建标签「${created.name || payload.name}」`);
                   return created;
                 }}
@@ -484,13 +589,13 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
               ) : null}
             </div>
 
-            {workspaces.length > 0 ? (
+            {scopedWorkspaces.length > 0 ? (
               <div className="space-y-1.5">
                 <span className="block text-[12px] font-medium text-foreground">
                   {t('libraryModals.joinWorkspacesLabel')}
                 </span>
                 <div className="flex flex-wrap gap-1.5">
-                  {workspaces.map((ws) => {
+                  {scopedWorkspaces.map((ws) => {
                     const active = joinWorkspaceIds.has(ws.workspaceId);
                     return (
                       <button
@@ -502,7 +607,7 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
                         className={cn(
                           'inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[12px] tx-fast',
                           active
-                            ? 'border-primary bg-primary/12 font-medium text-primary'
+                            ? 'border-emphasis bg-emphasis/12 font-medium text-emphasis'
                             : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground',
                         )}
                       >
@@ -564,6 +669,7 @@ AddProjectDialog.displayName = 'AddProjectDialog';
  */
 export const RemoveProjectDialog: React.FC<RemoveProjectDialogProps> = ({
   repo,
+  targetNodeId,
   affectedWorkspaces,
   onOpenChange,
   onRemoved,
@@ -594,7 +700,7 @@ export const RemoveProjectDialog: React.FC<RemoveProjectDialogProps> = ({
     setRemoving(true);
     setRemoveError(null);
     try {
-      await unregisterRepo(target.repoId);
+      await unregisterRepo(target.repoId, targetNodeId);
       onOpenChange(false);
       onRemoved?.(target.repoId);
       pushToast(t('libraryModals.removedToast', { name: target.displayName }));

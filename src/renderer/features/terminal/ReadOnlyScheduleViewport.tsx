@@ -8,6 +8,7 @@ import {
   Play,
   Repeat,
 } from 'lucide-react';
+import type { VerdorClient } from '@shared/contracts/desktop-api';
 import {
   isTaskStatusActive,
   normalizeAutomationSchedule,
@@ -22,6 +23,7 @@ import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useAutomationStore } from '@/stores/automation.store';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -128,6 +130,25 @@ function generateRunRequestId(): string {
  * 不挂载 `@xterm/xterm` 与任何键盘输入框；展示触发规则、下次触发倒计时、触发统计、
  * 原生自动化快捷控制与结构化执行时间线，内容区域显式启用 `select-text` 便于复制与引用。
  */
+function getScopedScheduleClient(targetNodeId?: string | null): VerdorClient {
+  const client = getVerdorClient();
+  const clean = (targetNodeId ?? '').trim();
+  if (clean && clean !== 'default' && typeof client.forNode === 'function') {
+    return client.forNode(clean) as VerdorClient;
+  }
+  return client;
+}
+
+function resolveScheduleTargetNodeId(sessionId?: string | null): string | undefined {
+  const sid = (sessionId ?? '').trim();
+  if (sid) {
+    const indexed = useSessionStore.getState().getSessionNodeId(sid);
+    if (indexed) return indexed;
+  }
+  const conn = useConnectionStore.getState();
+  return conn.focusedNodeId || conn.activeNodeId || undefined;
+}
+
 export function ReadOnlyScheduleViewport({
   task,
   connected = true,
@@ -159,7 +180,8 @@ export function ReadOnlyScheduleViewport({
 
   useEffect(() => {
     if (!connected || !automationId || hasLinkedSchedule) return;
-    const client = getVerdorClient();
+    const lockedNodeId = resolveScheduleTargetNodeId(task.sessionId || sessionId);
+    const client = getScopedScheduleClient(lockedNodeId);
     const api = typeof client.getAutomation === 'function' ? client : client.automation;
     if (!api || typeof api.getAutomation !== 'function') return;
     let cancelled = false;
@@ -180,7 +202,7 @@ export function ReadOnlyScheduleViewport({
     return () => {
       cancelled = true;
     };
-  }, [connected, automationId, hasLinkedSchedule]);
+  }, [connected, automationId, hasLinkedSchedule, task.sessionId, sessionId]);
 
   useEffect(() => {
     if (!hasValidNextFire) return;
@@ -210,7 +232,9 @@ export function ReadOnlyScheduleViewport({
     await useTerminalStore.getState().loadTaskHistory(task.taskId, { force: true });
   };
 
-  const resolveAutomationSchedule = async (): Promise<AutomationScheduleDto | null> => {
+  const resolveAutomationSchedule = async (
+    lockedNodeId?: string,
+  ): Promise<AutomationScheduleDto | null> => {
     const existing =
       linkedSchedule ??
       (automationId
@@ -218,7 +242,7 @@ export function ReadOnlyScheduleViewport({
         : undefined);
     if (existing) return existing;
     if (!automationId) return null;
-    const client = getVerdorClient();
+    const client = getScopedScheduleClient(lockedNodeId);
     const api = typeof client.getAutomation === 'function' ? client : client.automation;
     if (api && typeof api.getAutomation === 'function') {
       const raw = await api.getAutomation(automationId);
@@ -234,9 +258,10 @@ export function ReadOnlyScheduleViewport({
 
   const handleToggleAutomation = async () => {
     if (!automationId || automationBusy) return;
+    const lockedNodeId = resolveScheduleTargetNodeId(task.sessionId || sessionId);
     setAutomationBusy(true);
     try {
-      const schedule = await resolveAutomationSchedule();
+      const schedule = await resolveAutomationSchedule(lockedNodeId);
       if (!schedule) {
         throw new Error(t('terminal.schedule.automationActionFailed'));
       }
@@ -259,13 +284,14 @@ export function ReadOnlyScheduleViewport({
 
   const handleRunAutomationNow = async () => {
     if (!automationId || automationBusy) return;
+    const lockedNodeId = resolveScheduleTargetNodeId(task.sessionId || sessionId);
     setAutomationBusy(true);
     try {
-      const schedule = await resolveAutomationSchedule();
+      const schedule = await resolveAutomationSchedule(lockedNodeId);
       if (schedule) {
         await useAutomationStore.getState().runNow(schedule);
       } else {
-        const client = getVerdorClient();
+        const client = getScopedScheduleClient(lockedNodeId);
         const api = typeof client.runAutomation === 'function' ? client : client.automation;
         if (!api || typeof api.runAutomation !== 'function') {
           throw new Error(t('terminal.schedule.automationActionFailed'));
@@ -554,8 +580,17 @@ export function ReadOnlyScheduleViewport({
                           variant="ghost"
                           size="sm"
                           data-slot="schedule-open-linked-session"
-                          onClick={() => void useSessionStore.getState().selectSession(event.linkedSessionId)}
-                          className="h-6 gap-1 px-2 text-[11px] text-primary hover:text-primary"
+                          onClick={() => {
+                            const lockedNodeId = resolveScheduleTargetNodeId(task.sessionId || sessionId);
+                            if (lockedNodeId) {
+                              void useSessionStore
+                                .getState()
+                                .selectSession(event.linkedSessionId, lockedNodeId);
+                            } else {
+                              void useSessionStore.getState().selectSession(event.linkedSessionId);
+                            }
+                          }}
+                          className="h-6 gap-1 px-2 text-[11px] text-emphasis hover:text-emphasis"
                         >
                           <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
                           <span>{t('terminal.schedule.openLinkedSession')}</span>

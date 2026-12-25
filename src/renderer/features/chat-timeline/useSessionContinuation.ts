@@ -11,6 +11,7 @@
  */
 
 import * as React from 'react';
+import type { VerdorClient } from '@shared/contracts/desktop-api';
 import {
   isSubSessionSummary,
   resolveEffectiveSessionControlMode,
@@ -141,6 +142,15 @@ interface InFlightCommitState {
   readonly targetProviderId?: string;
   readonly targetModelValue?: string;
   readonly startedAtMs: number;
+}
+
+function getScopedContinuationClient(targetNodeId?: string | null): VerdorClient {
+  const client = getVerdorClient();
+  const clean = (targetNodeId ?? '').trim();
+  if (clean && clean !== 'default' && typeof client.forNode === 'function') {
+    return client.forNode(clean) as VerdorClient;
+  }
+  return client;
 }
 
 function createClientUuid(): string {
@@ -460,6 +470,7 @@ export function useSessionContinuation({
   const preparedDraftSigRef = React.useRef('');
   const activeSummaryStreamRef = React.useRef<{
     readonly requestId: string;
+    readonly nodeId: string;
     readonly unsubscribe: () => void;
   } | null>(null);
   const committingRef = React.useRef(false);
@@ -496,7 +507,7 @@ export function useSessionContinuation({
     activeSummaryStreamRef.current = null;
     active.unsubscribe();
     if (sendCancelRpc) {
-      const client = getVerdorClient();
+      const client = getScopedContinuationClient(active.nodeId);
       if (typeof client.generateContinuationSummaryCancel === 'function') {
         void client.generateContinuationSummaryCancel(active.requestId).catch(() => {});
       }
@@ -670,7 +681,8 @@ export function useSessionContinuation({
       }
 
       try {
-        const res = await getVerdorClient().prepareContinuation({
+        const targetNodeId = (nodeKey || '').trim();
+        const res = await getScopedContinuationClient(targetNodeId).prepareContinuation({
           sessionId: targetSessionId,
           // 只读预览始终按 Daemon 权威最新段创建，避免客户端摘要段号短暂滞后误报 HISTORY_DRIFT。
           expectedSegmentId: '0',
@@ -752,7 +764,7 @@ export function useSessionContinuation({
         return null;
       }
     },
-    [draftKey, markNodeUnsupported],
+    [draftKey, markNodeUnsupported, nodeKey],
   );
 
   // 会话从忙碌转为空闲或完成新一轮消息后，自动将 waiting_idle 恢复为就绪预览态。
@@ -805,9 +817,10 @@ export function useSessionContinuation({
       if (!targetSessionId || committingRef.current) return;
 
       cleanupSummaryStream(true);
+      const targetNodeId = (nodeKey || '').trim();
       const stalePreviewId = prepareResponse?.previewId;
       if (stalePreviewId) {
-        void getVerdorClient()
+        void getScopedContinuationClient(targetNodeId)
           .cancelContinuation({
             sessionId: targetSessionId,
             previewId: stalePreviewId,
@@ -843,7 +856,7 @@ export function useSessionContinuation({
 
       void runPrepare(target, [], draftVersionRef.current);
     },
-    [cleanupSummaryStream, prepareResponse?.previewId, runPrepare],
+    [cleanupSummaryStream, nodeKey, prepareResponse?.previewId, runPrepare],
   );
 
   const handleToggleHistoryAttachment = React.useCallback(
@@ -865,10 +878,11 @@ export function useSessionContinuation({
     const previewId = prepareResponse?.previewId?.trim();
     const targetSessionId = activeSessionIdRef.current?.trim();
     if (!previewId || !targetSessionId || previewLoading) return;
+    const targetNodeId = (nodeKey || '').trim();
     const myGen = ++previewGenRef.current;
     setPreviewLoading(true);
     try {
-      const res = await getVerdorClient().readContinuationPreview({
+      const res = await getScopedContinuationClient(targetNodeId).readContinuationPreview({
         previewId,
         cursor: previewCursor,
         pageSize: 20,
@@ -932,6 +946,7 @@ export function useSessionContinuation({
     }
   }, [
     markNodeUnsupported,
+    nodeKey,
     prepareResponse?.previewId,
     previewCursor,
     previewLoading,
@@ -962,7 +977,8 @@ export function useSessionContinuation({
     setSummaryProgress(null);
     setErrorState(null);
 
-    const client = getVerdorClient();
+    const targetNodeId = (nodeKey || '').trim();
+    const client = getScopedContinuationClient(targetNodeId);
     const finishStream = () => {
       if (settled) return;
       settled = true;
@@ -1086,6 +1102,7 @@ export function useSessionContinuation({
 
     activeSummaryStreamRef.current = {
       requestId: summaryRequestId,
+      nodeId: targetNodeId,
       unsubscribe,
     };
 
@@ -1238,8 +1255,9 @@ export function useSessionContinuation({
         setPhase('sending_preparing');
         setErrorState(null);
 
+        const targetNodeId = (nodeKey || '').trim();
         try {
-          const res = await getVerdorClient().commitContinuation({
+          const res = await getScopedContinuationClient(targetNodeId).commitContinuation({
             sessionId: targetSessionId,
             previewId: prep.previewId,
             operationId,
@@ -1398,6 +1416,7 @@ export function useSessionContinuation({
       finalizeCommitted,
       isLocalDaemon,
       markNodeUnsupported,
+      nodeKey,
       onPushToast,
       onRefreshSession,
       prepareResponse,
@@ -1437,10 +1456,11 @@ export function useSessionContinuation({
           Date.now() - inFlight.startedAtMs >= CONTINUATION_FORCE_CANCEL_AFTER_MS;
         if (!canForceEscape) return;
         const targetSessionId = activeSessionIdRef.current?.trim();
+        const targetNodeId = (nodeKey || '').trim();
         const opId = inFlight?.operationId ?? '';
         resetLocalContinuationState();
         if (targetSessionId && opId) {
-          void getVerdorClient()
+          void getScopedContinuationClient(targetNodeId)
             .cancelContinuation({
               sessionId: targetSessionId,
               operationId: opId,
@@ -1452,6 +1472,7 @@ export function useSessionContinuation({
         return;
       }
       const targetSessionId = activeSessionIdRef.current?.trim();
+      const targetNodeId = (nodeKey || '').trim();
       const targetName =
         selectedTarget?.provider.displayName || tChat('continuation.targetChannelFallback');
       const stalePreviewId = prepareResponse?.previewId;
@@ -1461,7 +1482,7 @@ export function useSessionContinuation({
       resetLocalContinuationState();
 
       if (targetSessionId && stalePreviewId) {
-        void getVerdorClient()
+        void getScopedContinuationClient(targetNodeId)
           .cancelContinuation({
             sessionId: targetSessionId,
             previewId: stalePreviewId,
@@ -1479,6 +1500,7 @@ export function useSessionContinuation({
     },
     [
       generatedSummaryText,
+      nodeKey,
       onPushToast,
       prepareResponse?.previewId,
       resetLocalContinuationState,
@@ -1497,8 +1519,9 @@ export function useSessionContinuation({
         '';
       if (!targetSessionId || !opId) return;
 
+      const targetNodeId = (nodeKey || '').trim();
       try {
-        await getVerdorClient().cancelContinuation({
+        await getScopedContinuationClient(targetNodeId).cancelContinuation({
           sessionId: targetSessionId,
           operationId: opId,
           abandonReconcile: true,

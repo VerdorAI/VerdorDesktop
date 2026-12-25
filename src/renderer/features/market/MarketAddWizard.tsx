@@ -47,6 +47,7 @@ import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { useCanOpenLocalFiles } from '@/lib/localFileActions';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
@@ -121,7 +122,7 @@ function formatCompatLabel(status: ImportCompatibilityStatusDto): string {
 function renderCompatIcon(status: ImportCompatibilityStatusDto): React.ReactNode {
   switch (status) {
     case 'supported':
-      return <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-primary" strokeWidth={1.75} />;
+      return <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />;
     case 'degraded':
       return <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-[var(--verdor-amber)]" strokeWidth={1.75} />;
     case 'preserved':
@@ -165,13 +166,16 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
   const pushToast = useUiStore((s) => s.pushToast);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const targetNodeId = useMarketStore((s) => s.targetNodeId);
+  const effectiveTargetNodeId = targetNodeId || activeNodeId || null;
+  const nodeKey = effectiveTargetNodeId || endpointAddress || 'default';
   const activeNodeKeyRef = React.useRef(nodeKey);
   activeNodeKeyRef.current = nodeKey;
+  const canOpenTargetLocalFiles = useCanOpenLocalFiles(effectiveTargetNodeId);
 
-  const scanLocalExternalPlugins = usePluginStore((s) => s.scanLocalExternalPlugins);
-  const inspectExternalPlugin = usePluginStore((s) => s.inspectExternalPlugin);
-  const installExternalPlugin = usePluginStore((s) => s.installExternalPlugin);
+  const scanLocalExternalPlugins = useMarketStore((s) => s.scanTargetLocalExternalPlugins);
+  const inspectExternalPlugin = useMarketStore((s) => s.inspectTargetExternalPlugin);
+  const installExternalPlugin = useMarketStore((s) => s.installTargetExternalPlugin);
   const refreshPlugins = usePluginStore((s) => s.refreshPlugins);
 
   const upsertMcpServer = useMarketStore((s) => s.upsertMcpServer);
@@ -311,18 +315,21 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
       for (const [k, v] of Object.entries(pluginEnvDraft)) {
         if (v.trim()) cleanedEnv[k] = v.trim();
       }
-      const res = await installExternalPlugin({
-        sourceKind: pluginSourceKind,
-        location: pluginInspection.sourceLocation || pluginLocation,
-        pluginSelector: pluginSelector || pluginInspection.externalKey,
-        pluginId: pluginIdDraft.trim() || pluginInspection.suggestedPluginId,
-        envValues: cleanedEnv,
-        approveExecution: pluginApproveExec,
-        overwriteExisting: pluginOverwrite,
-      });
+      const res = await installExternalPlugin(
+        {
+          sourceKind: pluginSourceKind,
+          location: pluginInspection.sourceLocation || pluginLocation,
+          pluginSelector: pluginSelector || pluginInspection.externalKey,
+          pluginId: pluginIdDraft.trim() || pluginInspection.suggestedPluginId,
+          envValues: cleanedEnv,
+          approveExecution: pluginApproveExec,
+          overwriteExisting: pluginOverwrite,
+        },
+        workspaceRoot,
+      );
       pushToast(t('market.wizard.toastPluginImported', { name: res.plugin.displayName || res.plugin.pluginId }));
       await Promise.allSettled([
-        refreshPlugins(workspaceRoot),
+        refreshPlugins(workspaceRoot, effectiveTargetNodeId ?? undefined),
         loadMcpServers(),
         loadSkills(workspaceRoot),
       ]);
@@ -333,6 +340,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
       setInstallingPlugin(false);
     }
   }, [
+    effectiveTargetNodeId,
     installingPlugin,
     installExternalPlugin,
     loadMcpServers,
@@ -348,6 +356,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
     pluginSourceKind,
     pushToast,
     refreshPlugins,
+    t,
     workspaceRoot,
   ]);
 
@@ -439,11 +448,15 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
     !pluginInspection?.suggestedPluginId;
 
   return (
-    <div data-slot="market-add-wizard" className="space-y-4 text-[12.5px]">
+    <div
+      data-slot="market-add-wizard"
+      data-target-local-files={canOpenTargetLocalFiles ? 'true' : 'false'}
+      className="space-y-4 text-[12.5px]"
+    >
       {/* 快捷入口：订阅整个 Claude / Codex 或 Verdor 市场源 */}
       <div className="flex items-center justify-between gap-3 rounded-lg border border-border/80 bg-secondary/35 px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <Globe className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+          <Globe className="size-4 shrink-0 text-emphasis" strokeWidth={1.75} />
           <div className="min-w-0">
             <div className="text-[12px] font-medium text-foreground">{t('market.wizard.subscribeWholeTitle')}</div>
             <div className="truncate text-[11px] text-muted-foreground">
@@ -480,12 +493,12 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
             className={cn(
               'flex flex-col items-start gap-1 rounded-lg border p-3 text-left tx-fast cursor-pointer',
               track === 'verdor_plugin'
-                ? 'border-primary/55 bg-primary/8 ring-1 ring-primary/20'
+                ? 'border-emphasis/55 bg-emphasis/8 ring-1 ring-emphasis/20'
                 : 'border-border bg-background/60 hover:border-border/90 hover:bg-accent/40',
             )}
           >
             <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
-              <Puzzle className="size-3.5 text-primary" strokeWidth={1.75} />
+              <Puzzle className="size-3.5 text-emphasis" strokeWidth={1.75} />
               <span>{t('market.wizard.trackPluginTitle')}</span>
             </span>
             <span className="text-[11px] leading-snug text-muted-foreground">
@@ -770,7 +783,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                   {pluginInspection.mcpServers.length > 0 ? (
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-1.5 text-[12px] font-medium text-foreground">
-                        <Terminal className="size-3.5 text-primary" strokeWidth={1.75} />
+                        <Terminal className="size-3.5 text-emphasis" strokeWidth={1.75} />
                         <span>{t('market.wizard.builtinMcpTitle', { count: pluginInspection.mcpServers.length })}</span>
                       </div>
                       <div className="space-y-1.5 rounded-lg border border-border bg-muted/20 p-2.5 text-[11.5px]">
@@ -797,7 +810,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                   {pluginInspection.envRequirements.length > 0 ? (
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-1.5 text-[12px] font-medium text-foreground">
-                        <KeyRound className="size-3.5 text-primary" strokeWidth={1.75} />
+                        <KeyRound className="size-3.5 text-emphasis" strokeWidth={1.75} />
                         <span>{t('market.wizard.envConfigTitle')}</span>
                       </div>
                       <div className="space-y-2 rounded-lg border border-border p-3">
@@ -920,7 +933,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
 
               {scanningPlugins ? (
                 <div className="flex items-center gap-2 py-8 text-[12.5px] text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
+                  <Loader2 className="size-4 animate-spin text-emphasis" strokeWidth={1.75} />
                   <span>{t('market.wizard.scanningLocalPlugins')}</span>
                 </div>
               ) : pluginCandidates.length === 0 ? (
@@ -1036,7 +1049,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                           className={cn(
                             'h-8 rounded-md border px-2 text-[12px] tx-fast cursor-pointer',
                             active
-                              ? 'border-primary/50 bg-primary/10 font-medium text-primary'
+                              ? 'border-emphasis/50 bg-emphasis/10 font-medium text-emphasis'
                               : 'border-border bg-background text-muted-foreground hover:text-foreground',
                           )}
                         >
@@ -1327,7 +1340,7 @@ export const MarketAddWizard: React.FC<MarketAddWizardProps> = ({
                                 {formatSkillOriginSourceLabel(cand.sourceOrigin)}
                               </span>
                               {cand.alreadyManaged ? (
-                                <span className="rounded-sm border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10.5px] text-primary">
+                                <span className="rounded-sm border border-emphasis/30 bg-emphasis/10 px-1.5 py-0.5 text-[10.5px] text-emphasis">
                                   {t('market.wizard.alreadyManaged')}
                                 </span>
                               ) : null}

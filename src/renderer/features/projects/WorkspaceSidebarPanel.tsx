@@ -50,6 +50,12 @@ import {
   useUiStore,
 } from '@/stores/ui.store';
 import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
+import {
+  collectScopedProjectsData,
+  listConnectedProjectDevices,
+  ProjectDeviceBadge,
+  resolveProjectsEffectiveScope,
+} from './projectDeviceHelpers';
 import type { WorkspaceSidebarPanelProps } from './types';
 import {
   deriveWorkspaceActivityState,
@@ -105,24 +111,92 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
   const pushToast = useUiStore((s) => s.pushToast);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const nodeKey = activeNodeId || 'default';
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
 
-  const workspacePresets = useProjectStore((s) => s.workspacePresets);
-  const registeredRepos = useProjectStore((s) => s.registeredRepos);
-  const projectsById = useProjectStore((s) => s.projectsById);
+  const effectiveScope = resolveProjectsEffectiveScope(
+    viewScope,
+    devices,
+    focusedNodeId || activeNodeId,
+  );
+  const connectedDevices = React.useMemo(
+    () => listConnectedProjectDevices(devices),
+    [devices],
+  );
+  const showDeviceBadges = effectiveScope === 'all' && connectedDevices.length > 1;
+  const routeNodeParam =
+    devices.length > 0
+      ? effectiveScope
+      : activeNodeId || focusedNodeId || '';
+  const nodeKey =
+    effectiveScope === 'all'
+      ? 'all'
+      : effectiveScope || activeNodeId || 'default';
+
+  const projectActiveNodeId = useProjectStore((s) => s.activeNodeId);
+  const projectByNode = useProjectStore((s) => s.byNode);
+  const topLevelWorkspacePresets = useProjectStore((s) => s.workspacePresets);
+  const topLevelRegisteredRepos = useProjectStore((s) => s.registeredRepos);
+  const topLevelProjectsById = useProjectStore((s) => s.projectsById);
   const loadingPresets = useProjectStore((s) => s.loadingPresets);
+  const loadForNode = useProjectStore((s) => s.loadForNode);
   const loadWorkspacePresets = useProjectStore((s) => s.loadWorkspacePresets);
   const loadRegisteredRepos = useProjectStore((s) => s.loadRegisteredRepos);
   const saveWorkspacePreset = useProjectStore((s) => s.saveWorkspacePreset);
 
+  const scopedData = React.useMemo(
+    () =>
+      collectScopedProjectsData({
+        effectiveScope,
+        devices,
+        fallbackNodeId: focusedNodeId || activeNodeId || 'default',
+        projectActiveNodeId,
+        byNode: projectByNode,
+        topLevelRepos: topLevelRegisteredRepos,
+        topLevelPresets: topLevelWorkspacePresets,
+        topLevelProjectsById,
+      }),
+    [
+      activeNodeId,
+      devices,
+      effectiveScope,
+      focusedNodeId,
+      projectActiveNodeId,
+      projectByNode,
+      topLevelProjectsById,
+      topLevelRegisteredRepos,
+      topLevelWorkspacePresets,
+    ],
+  );
+  const workspacePresets = React.useMemo(
+    () => scopedData.scopedPresets.map((item) => item.preset),
+    [scopedData.scopedPresets],
+  );
+  const registeredRepos = React.useMemo(
+    () => scopedData.scopedRepos.map((item) => item.repo),
+    [scopedData.scopedRepos],
+  );
+  const projectsById = scopedData.projectsById;
+
   const sessions = useSessionStore((s) => s.sessions);
+  const sessionsByNode = useSessionStore((s) => s.sessionsByNode);
   const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
   const tagDefinitions = useSessionStore((s) => s.tagDefinitions);
   const loadTagDefinitions = useSessionStore((s) => s.loadTagDefinitions);
 
-  const localMetaByWorkspaceId = useWorkspaceCanvasStore(
-    (s) => s.localMetaByNode[nodeKey],
-  );
+  const localMetaByNode = useWorkspaceCanvasStore((s) => s.localMetaByNode);
+  const localMetaByWorkspaceId = React.useMemo(() => {
+    if (!showDeviceBadges) {
+      return localMetaByNode[nodeKey];
+    }
+    const merged: Record<string, { readonly description?: string; readonly pinned?: boolean }> = {};
+    for (const dev of connectedDevices) {
+      Object.assign(merged, localMetaByNode[dev.deviceId] ?? {});
+    }
+    return merged;
+  }, [connectedDevices, localMetaByNode, nodeKey, showDeviceBadges]);
   const setLocalWorkspaceMeta = useWorkspaceCanvasStore((s) => s.setLocalWorkspaceMeta);
 
   const [query, setQuery] = React.useState('');
@@ -132,10 +206,31 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
   const listHoverPlate = useHoverPlate();
 
   React.useEffect(() => {
+    if (devices.length > 0 && effectiveScope === 'all' && connectedDevices.length > 0) {
+      for (const dev of connectedDevices) {
+        void loadForNode(dev.deviceId);
+      }
+      void loadTagDefinitions();
+      return;
+    }
+    if (devices.length > 0 && effectiveScope !== 'all') {
+      void loadForNode(effectiveScope);
+      void loadTagDefinitions(effectiveScope);
+      return;
+    }
     void loadRegisteredRepos();
     void loadWorkspacePresets();
     void loadTagDefinitions();
-  }, [activeNodeId, loadRegisteredRepos, loadTagDefinitions, loadWorkspacePresets]);
+  }, [
+    activeNodeId,
+    connectedDevices,
+    devices.length,
+    effectiveScope,
+    loadForNode,
+    loadRegisteredRepos,
+    loadTagDefinitions,
+    loadWorkspacePresets,
+  ]);
 
   React.useEffect(() => {
     onOverlayLockChange?.(createOpen || plusMenuOpen || nodeSwitcherLocked);
@@ -257,50 +352,50 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
   );
 
   const handleSelectLibrary = React.useCallback(() => {
-    if (!activeNodeId) return;
+    if (!routeNodeParam) return;
     setLastProjectsView(nodeKey, { view: 'library' });
     void navigate({
       to: '/nodes/$nodeId/projects',
-      params: { nodeId: activeNodeId },
+      params: { nodeId: routeNodeParam },
       search: { view: 'library' },
     });
     onNavigateDone?.();
-  }, [activeNodeId, navigate, nodeKey, onNavigateDone, setLastProjectsView]);
+  }, [navigate, nodeKey, onNavigateDone, routeNodeParam, setLastProjectsView]);
 
   const handleSelectTags = React.useCallback(() => {
-    if (!activeNodeId) return;
+    if (!routeNodeParam) return;
     setLastProjectsView(nodeKey, { view: 'tags' });
     void navigate({
       to: '/nodes/$nodeId/projects',
-      params: { nodeId: activeNodeId },
+      params: { nodeId: routeNodeParam },
       search: { view: 'tags' },
     });
     onNavigateDone?.();
-  }, [activeNodeId, navigate, nodeKey, onNavigateDone, setLastProjectsView]);
+  }, [navigate, nodeKey, onNavigateDone, routeNodeParam, setLastProjectsView]);
 
   const handlePlusNewTag = React.useCallback(() => {
     setPlusMenuOpen(false);
-    if (!activeNodeId) return;
+    if (!routeNodeParam) return;
     setLastProjectsView(nodeKey, { view: 'tags' });
     void navigate({
       to: '/nodes/$nodeId/projects',
-      params: { nodeId: activeNodeId },
+      params: { nodeId: routeNodeParam },
       search: { view: 'tags', add: true },
     });
     onNavigateDone?.();
-  }, [activeNodeId, navigate, nodeKey, onNavigateDone, setLastProjectsView]);
+  }, [navigate, nodeKey, onNavigateDone, routeNodeParam, setLastProjectsView]);
 
   const handlePlusAddRepo = React.useCallback(() => {
     setPlusMenuOpen(false);
-    if (!activeNodeId) return;
+    if (!routeNodeParam) return;
     setLastProjectsView(nodeKey, { view: 'library' });
     void navigate({
       to: '/nodes/$nodeId/projects',
-      params: { nodeId: activeNodeId },
+      params: { nodeId: routeNodeParam },
       search: { view: 'library', add: true },
     });
     onNavigateDone?.();
-  }, [activeNodeId, navigate, nodeKey, onNavigateDone, setLastProjectsView]);
+  }, [navigate, nodeKey, onNavigateDone, routeNodeParam, setLastProjectsView]);
 
   const handlePlusNewWorkspace = React.useCallback(() => {
     setPlusMenuOpen(false);
@@ -309,11 +404,11 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
 
   const handleSelectWorkspace = React.useCallback(
     (workspaceId: string) => {
-      if (!activeNodeId) return;
+      if (!routeNodeParam) return;
       setLastProjectsView(nodeKey, { view: 'workspace', workspaceId });
       void navigate({
         to: '/nodes/$nodeId/projects',
-        params: { nodeId: activeNodeId },
+        params: { nodeId: routeNodeParam },
         search: {
           ws: workspaceId,
           ...(searchObj.tab ? { tab: searchObj.tab } : {}),
@@ -321,29 +416,50 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
       });
       onNavigateDone?.();
     },
-    [activeNodeId, navigate, nodeKey, onNavigateDone, searchObj.tab, setLastProjectsView],
+    [navigate, nodeKey, onNavigateDone, routeNodeParam, searchObj.tab, setLastProjectsView],
   );
 
   const handleCreateWorkspace = React.useCallback(
-    async (payload: { readonly name: string; readonly description: string; readonly repoIds: string[] }) => {
-      const saved = await saveWorkspacePreset({
-        workspaceId: '',
-        expectedRevision: '0',
-        name: payload.name,
-        repoIds: payload.repoIds,
-        description: payload.description,
-        pinned: false,
-      });
+    async (payload: {
+      readonly name: string;
+      readonly description: string;
+      readonly repoIds: string[];
+      readonly nodeId?: string;
+    }) => {
+      const targetNode =
+        payload.nodeId ||
+        (effectiveScope !== 'all' ? effectiveScope : focusedNodeId || activeNodeId || undefined);
+      const saved = await saveWorkspacePreset(
+        {
+          workspaceId: '',
+          expectedRevision: '0',
+          name: payload.name,
+          repoIds: payload.repoIds,
+          description: payload.description,
+          pinned: false,
+        },
+        targetNode,
+      );
       // 若旧版守护进程忽略了 description 字段，自动回落至本地兜底元数据
       if (payload.description && !(saved.description ?? '').trim()) {
-        setLocalWorkspaceMeta(nodeKey, saved.workspaceId, {
+        setLocalWorkspaceMeta(targetNode || nodeKey, saved.workspaceId, {
           description: payload.description,
         });
       }
       pushToast(t('canvas.createdWsToast', { name: saved.name }));
       handleSelectWorkspace(saved.workspaceId);
     },
-    [handleSelectWorkspace, nodeKey, pushToast, saveWorkspacePreset, setLocalWorkspaceMeta, t],
+    [
+      activeNodeId,
+      effectiveScope,
+      focusedNodeId,
+      handleSelectWorkspace,
+      nodeKey,
+      pushToast,
+      saveWorkspacePreset,
+      setLocalWorkspaceMeta,
+      t,
+    ],
   );
 
   const handleOpenNodes = React.useCallback(() => {
@@ -387,8 +503,16 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
         </div>
 
         {items.map((ws) => {
-          const meta = resolveWorkspaceMeta(ws, localMetaByWorkspaceId?.[ws.workspaceId]);
-          const related = resolveWorkspaceSessions(ws, sessions, projectsById);
+          const wsNodeId = scopedData.presetNodeById[ws.workspaceId];
+          const wsDevice = wsNodeId ? devicesById[wsNodeId] : undefined;
+          const wsNodeSessions =
+            wsNodeId && sessionsByNode[wsNodeId] ? sessionsByNode[wsNodeId] : sessions;
+          const meta = resolveWorkspaceMeta(
+            ws,
+            (wsNodeId ? localMetaByNode[wsNodeId]?.[ws.workspaceId] : undefined) ??
+              localMetaByWorkspaceId?.[ws.workspaceId],
+          );
+          const related = resolveWorkspaceSessions(ws, wsNodeSessions, projectsById);
           const activity = deriveWorkspaceActivityState(
             related,
             pendingApprovalBySession,
@@ -421,10 +545,11 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
 
           return (
             <button
-              key={ws.workspaceId}
+              key={wsNodeId ? `${wsNodeId}::${ws.workspaceId}` : ws.workspaceId}
               type="button"
               data-slot="workspace-sidebar-row"
               data-workspace-id={ws.workspaceId}
+              data-node-id={wsNodeId || undefined}
               aria-current={isSelected ? 'page' : undefined}
               onClick={() => handleSelectWorkspace(ws.workspaceId)}
               onMouseEnter={(event) => listHoverPlate.moveTo(event.currentTarget)}
@@ -448,6 +573,13 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
                 </span>
               </div>
               <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                {showDeviceBadges && wsDevice ? (
+                  <ProjectDeviceBadge
+                    device={wsDevice}
+                    compact
+                    dataSlot="workspace-sidebar-device-badge"
+                  />
+                ) : null}
                 <span className="min-w-0 flex-1 truncate">{metaParts.join(' · ')}</span>
                 {meta.pinned ? (
                   <Pin
@@ -578,7 +710,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
             <button
               type="button"
               onClick={() => onPinSidebar?.()}
-              className="flex size-7 cursor-pointer items-center justify-center rounded-md text-primary tx-fast hover:bg-sidebar-accent"
+              className="flex size-7 cursor-pointer items-center justify-center rounded-md text-emphasis tx-fast hover:bg-sidebar-accent"
               aria-label={t('sidebar.pinSidebar')}
               title={t('sidebar.pinSidebar')}
             >
@@ -649,7 +781,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
           )}
         >
           <span className="flex min-w-0 items-center gap-2">
-            <Folder className="size-[15px] shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+            <Folder className="size-[15px] shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
             <span className="truncate">{t('library.allProjects')}</span>
           </span>
           <span
@@ -673,7 +805,7 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
           )}
         >
           <span className="flex min-w-0 items-center gap-2">
-            <Tag className="size-[15px] shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+            <Tag className="size-[15px] shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
             <span className="truncate">{t('sidebar.tagManagement')}</span>
           </span>
           <span
@@ -802,6 +934,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
         open={createOpen}
         onOpenChange={setCreateOpen}
         registeredRepos={registeredRepos}
+        reposByNode={scopedData.reposByNode}
+        targetNodeId={effectiveScope !== 'all' ? effectiveScope : undefined}
         onSubmit={handleCreateWorkspace}
       />
     </aside>

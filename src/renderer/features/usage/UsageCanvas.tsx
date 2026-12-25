@@ -32,22 +32,31 @@ import {
 import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
+import {
+  DEFAULT_LOCAL_DEVICE_COLOR,
+  resolveDeviceColorTone,
+} from '@/components/ui/device-color-registry';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SettingsSectionDivider } from '@/components/ui/setting-row';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
-import { useConnectionStore } from '@/stores/connection.store';
+import {
+  resolvePreferredTargetNodeId,
+  useConnectionStore,
+} from '@/stores/connection.store';
 import {
   MOBILE_BREAKPOINT_PX,
   useUiStore,
 } from '@/stores/ui.store';
 import {
+  buildNodeProviderDetailKey,
   parseUsageScopeKey,
   readCachedProviderUsageDetail,
   readCachedUsageOverview,
   useUsageStore,
+  type AggregatedProviderQuotaSnapshot,
 } from '@/stores/usage.store';
 import { DailyTrendChart } from './DailyTrendChart';
 import { CompactLocalUsageCard, QuotaRingCard } from './QuotaRingCard';
@@ -56,6 +65,8 @@ import { UsageRSide } from './UsageRSide';
 import {
   formatCooldownRemaining,
   formatFreshness,
+  formatUsageTokens,
+  formatUsageUsd,
   partitionProviderSnapshots,
   QUOTA_AUTO_POLL_INTERVAL_MS,
   QUOTA_MANUAL_REFRESH_COOLDOWN_MS,
@@ -63,10 +74,20 @@ import {
 } from './usageHelpers';
 
 // ==============================
-// 私有断点常量
+// 私有断点常量与路由解析
 // ==============================
 
 const NARROW_SIDEBAR_BREAKPOINT = 1024;
+
+function parseUsageRouteNodeId(pathname: string): string | null {
+  const match = pathname.match(/^\/nodes\/([^/]+)\/usage(?:\/|$)/);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
 
 // ==============================
 // 导出无框用量主画布组件
@@ -80,7 +101,15 @@ export const UsageCanvas: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const localDeviceId = useConnectionStore((s) => s.localDeviceId);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const setViewScope = useConnectionStore((s) => s.setViewScope);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const connection = useConnectionStore((s) => s.connection);
+  const nodes = useConnectionStore((s) => s.nodes);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
 
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
@@ -88,14 +117,16 @@ export const UsageCanvas: React.FC = () => {
   const openSettingsModal = useUiStore((s) => s.openSettingsModal);
   const pushToast = useUiStore((s) => s.pushToast);
 
+  const byNode = useUsageStore((s) => s.byNode);
   const overview = useUsageStore((s) => s.overview);
   const activeRange = useUsageStore((s) => s.activeRange);
   const chartMetric = useUsageStore((s) => s.chartMetric);
   const selectedProviderId = useUsageStore((s) => s.selectedProviderId);
+  const selectedProviderNodeId = useUsageStore((s) => s.selectedProviderNodeId);
   const detailByProvider = useUsageStore((s) => s.detailByProvider);
   const loading = useUsageStore((s) => s.loading);
-  const error = useUsageStore((s) => s.error);
-  const unsupportedByOldDaemon = useUsageStore((s) => s.unsupportedByOldDaemon);
+  const topError = useUsageStore((s) => s.error);
+  const topUnsupportedByOldDaemon = useUsageStore((s) => s.unsupportedByOldDaemon);
   const detailLoadingProviderId = useUsageStore((s) => s.detailLoadingProviderId);
   const detailError = useUsageStore((s) => s.detailError);
   const refreshingIds = useUsageStore((s) => s.refreshingIds);
@@ -105,8 +136,10 @@ export const UsageCanvas: React.FC = () => {
   const setChartMetric = useUsageStore((s) => s.setChartMetric);
   const setSelectedProviderId = useUsageStore((s) => s.setSelectedProviderId);
   const loadOverview = useUsageStore((s) => s.loadOverview);
-  const refreshQuota = useUsageStore((s) => s.refreshQuota);
+  const loadForScope = useUsageStore((s) => s.loadForScope);
+  const refreshQuotaForScope = useUsageStore((s) => s.refreshQuotaForScope);
   const loadProviderDetail = useUsageStore((s) => s.loadProviderDetail);
+  const getAggregatedOverviewForScope = useUsageStore((s) => s.getAggregatedOverviewForScope);
 
   const search = (location.search ?? {}) as {
     range?: string;
@@ -137,39 +170,154 @@ export const UsageCanvas: React.FC = () => {
       ? search.provider.trim()
       : null;
 
+  const connectedDevices = React.useMemo(
+    () => devices.filter((d) => d.status === 'connected'),
+    [devices],
+  );
+  const connectedIdsKey = React.useMemo(
+    () => connectedDevices.map((d) => d.deviceId).sort().join(','),
+    [connectedDevices],
+  );
+  const preferredTargetNodeId = React.useMemo(
+    () =>
+      resolvePreferredTargetNodeId({
+        devices,
+        devicesById,
+        localDeviceId,
+        viewScope,
+        focusedNodeId,
+        activeNodeId,
+        connection,
+        nodes,
+      }),
+    [activeNodeId, connection, devices, devicesById, focusedNodeId, localDeviceId, nodes, viewScope],
+  );
+
   const nodeKey = activeNodeId || endpointAddress || 'default';
+  const routeNodeId = parseUsageRouteNodeId(location.pathname);
+  const effectiveScope: 'all' | string =
+    devices.length > 0 ? viewScope || routeNodeId || 'all' : nodeKey;
+  const isAllScope = devices.length > 0 && effectiveScope === 'all';
+  const isMultiDeviceAll = isAllScope && connectedDevices.length > 1;
+  const routeTargetNodeParam =
+    devices.length > 0
+      ? effectiveScope === 'all'
+        ? 'all'
+        : effectiveScope
+      : activeNodeId || 'default';
+
+  // 路由与 viewScope 双向同步：外部路由跳转回写 viewScope；侧栏/胶囊切换同步 URL
+  const lastRouteNodeRef = React.useRef<string | null>(routeNodeId);
+  React.useEffect(() => {
+    if (devices.length === 0 || !routeNodeId) {
+      lastRouteNodeRef.current = routeNodeId;
+      return;
+    }
+    if (lastRouteNodeRef.current !== routeNodeId) {
+      lastRouteNodeRef.current = routeNodeId;
+      if (routeNodeId !== viewScope) {
+        setViewScope(routeNodeId);
+      }
+      return;
+    }
+    if (viewScope && routeNodeId !== viewScope) {
+      lastRouteNodeRef.current = viewScope;
+      void navigate({
+        to: '/nodes/$nodeId/usage' as never,
+        params: { nodeId: viewScope } as never,
+        search: { range: routeRange ?? activeRange } as never,
+        replace: true,
+      });
+    }
+  }, [activeRange, devices.length, navigate, routeNodeId, routeRange, setViewScope, viewScope]);
 
   React.useEffect(() => {
     const targetRange = routeRange ?? useUsageStore.getState().activeRange;
     if (routeRange && useUsageStore.getState().activeRange !== routeRange) {
       setActiveRange(routeRange);
     }
+    if (devices.length > 0) {
+      void loadForScope(effectiveScope, targetRange);
+      return;
+    }
     void loadOverview(targetRange);
-  }, [nodeKey, routeRange, loadOverview, setActiveRange]);
+  }, [connectedIdsKey, devices.length, effectiveScope, loadForScope, loadOverview, nodeKey, routeRange, setActiveRange]);
+
+  const unsupportedByOldDaemon = React.useMemo(() => {
+    if (devices.length === 0) return topUnsupportedByOldDaemon;
+    if (!isAllScope) {
+      return byNode[effectiveScope]?.unsupportedByOldDaemon ?? topUnsupportedByOldDaemon;
+    }
+    const buckets = connectedDevices
+      .map((d) => byNode[d.deviceId])
+      .filter((b): b is NonNullable<typeof b> => Boolean(b));
+    return buckets.length > 0 && buckets.every((b) => b.unsupportedByOldDaemon);
+  }, [byNode, connectedDevices, devices.length, effectiveScope, isAllScope, topUnsupportedByOldDaemon]);
+
+  const error = React.useMemo(() => {
+    if (devices.length === 0) return topError;
+    if (!isAllScope) {
+      return byNode[effectiveScope]?.error ?? topError;
+    }
+    for (const d of connectedDevices) {
+      if (byNode[d.deviceId]?.error) return byNode[d.deviceId]!.error;
+    }
+    return topError;
+  }, [byNode, connectedDevices, devices.length, effectiveScope, isAllScope, topError]);
 
   React.useEffect(() => {
     if (typeof window === 'undefined' || unsupportedByOldDaemon) return undefined;
     const timer = window.setInterval(() => {
-      if (useConnectionStore.getState().connection.status !== 'connected') return;
+      const conn = useConnectionStore.getState();
+      const hasConnected =
+        conn.devices.length > 0
+          ? conn.devices.some((d) => d.status === 'connected')
+          : conn.connection.status === 'connected';
+      if (!hasConnected) return;
       const targetRange = useUsageStore.getState().activeRange;
-      void loadOverview(targetRange);
+      if (conn.devices.length > 0) {
+        void loadForScope(effectiveScope, targetRange);
+      } else {
+        void loadOverview(targetRange);
+      }
     }, QUOTA_AUTO_POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [loadOverview, nodeKey, unsupportedByOldDaemon]);
+  }, [effectiveScope, loadForScope, loadOverview, nodeKey, unsupportedByOldDaemon]);
 
   React.useEffect(() => {
     if (!routeProvider) return;
-    setSelectedProviderId(routeProvider);
-    void loadProviderDetail(routeProvider, routeRange ?? useUsageStore.getState().activeRange);
-  }, [routeProvider, routeRange, nodeKey, setSelectedProviderId, loadProviderDetail]);
+    const owner = selectedProviderNodeId || (!isAllScope ? effectiveScope : preferredTargetNodeId);
+    setSelectedProviderId(routeProvider, owner);
+    void loadProviderDetail(
+      routeProvider,
+      routeRange ?? useUsageStore.getState().activeRange,
+      undefined,
+      owner ?? undefined,
+    );
+  }, [
+    effectiveScope,
+    isAllScope,
+    loadProviderDetail,
+    nodeKey,
+    preferredTargetNodeId,
+    routeProvider,
+    routeRange,
+    selectedProviderNodeId,
+    setSelectedProviderId,
+  ]);
 
   React.useEffect(() => {
     setSelectedDayKey(null);
-  }, [activeRange, nodeKey]);
+  }, [activeRange, effectiveScope, nodeKey]);
 
   const updateRouteSearch = React.useCallback(
-    (patch: { range?: UsageTimeRangeKey; provider?: string | null }) => {
-      if (!activeNodeId) return;
+    (patch: {
+      range?: UsageTimeRangeKey;
+      provider?: string | null;
+      nodeIdOverride?: string;
+    }) => {
+      const targetParam = patch.nodeIdOverride ?? routeTargetNodeParam;
+      if (!targetParam) return;
       const nextRange = patch.range ?? activeRange;
       const nextProvider =
         patch.provider !== undefined ? patch.provider : selectedProviderId;
@@ -179,12 +327,21 @@ export const UsageCanvas: React.FC = () => {
       };
       void navigate({
         to: '/nodes/$nodeId/usage' as never,
-        params: { nodeId: activeNodeId } as never,
+        params: { nodeId: targetParam } as never,
         search: nextSearch as never,
         replace: true,
       });
     },
-    [activeNodeId, activeRange, navigate, selectedProviderId],
+    [activeRange, navigate, routeTargetNodeParam, selectedProviderId],
+  );
+
+  const handleScopeChange = React.useCallback(
+    (nextScope: 'all' | string) => {
+      lastRouteNodeRef.current = nextScope;
+      setSelectedProviderId(null, null);
+      updateRouteSearch({ nodeIdOverride: nextScope, provider: null });
+    },
+    [setSelectedProviderId, updateRouteSearch],
   );
 
   const handleSelectRange = React.useCallback(
@@ -196,21 +353,33 @@ export const UsageCanvas: React.FC = () => {
   );
 
   const handleSelectProvider = React.useCallback(
-    (providerId: string) => {
+    (providerId: string, ownerNodeId?: string) => {
       const trimmed = providerId.trim();
       if (!trimmed) return;
-      setSelectedProviderId(trimmed);
-      void loadProviderDetail(trimmed);
+      const resolvedOwner =
+        ownerNodeId?.trim() ||
+        (!isAllScope && devices.length > 0 ? effectiveScope : preferredTargetNodeId) ||
+        undefined;
+      setSelectedProviderId(trimmed, resolvedOwner ?? null);
+      void loadProviderDetail(trimmed, undefined, undefined, resolvedOwner);
       updateRouteSearch({ provider: trimmed });
       if (scrollStageRef.current) {
         scrollStageRef.current.scrollTop = 0;
       }
     },
-    [loadProviderDetail, setSelectedProviderId, updateRouteSearch],
+    [
+      devices.length,
+      effectiveScope,
+      isAllScope,
+      loadProviderDetail,
+      preferredTargetNodeId,
+      setSelectedProviderId,
+      updateRouteSearch,
+    ],
   );
 
   const handleBackToOverview = React.useCallback(() => {
-    setSelectedProviderId(null);
+    setSelectedProviderId(null, null);
     updateRouteSearch({ provider: null });
     if (scrollStageRef.current) {
       scrollStageRef.current.scrollTop = 0;
@@ -251,7 +420,7 @@ export const UsageCanvas: React.FC = () => {
   const handleRefreshAll = React.useCallback(async () => {
     if (refreshingAll) return;
     setLastManualRefreshMs(Date.now());
-    const result = await refreshQuota(undefined, true);
+    const result = await refreshQuotaForScope(effectiveScope, { force: true });
     setNowMs(Date.now());
     if (!result) return;
     if (result.refreshedCount > 0) {
@@ -259,16 +428,21 @@ export const UsageCanvas: React.FC = () => {
     } else if (result.skippedCooldownCount > 0) {
       pushToast(t('usage.canvas.toastCooldownAll'));
     }
-  }, [pushToast, refreshQuota, refreshingAll, t]);
+  }, [effectiveScope, pushToast, refreshQuotaForScope, refreshingAll, t]);
 
   const handleRefreshProvider = React.useCallback(
-    async (scopeOrProviderId: string) => {
+    async (scopeOrProviderId: string, ownerNodeId?: string) => {
       const parsed = parseUsageScopeKey(scopeOrProviderId);
-      const result = await refreshQuota(
-        parsed.providerId || scopeOrProviderId,
-        true,
-        parsed.accountId,
-      );
+      const targetNode =
+        ownerNodeId?.trim() ||
+        selectedProviderNodeId ||
+        (!isAllScope && devices.length > 0 ? effectiveScope : undefined);
+      const result = await refreshQuotaForScope(targetNode || effectiveScope, {
+        providerId: parsed.providerId || scopeOrProviderId,
+        force: true,
+        accountId: parsed.accountId,
+        targetNodeId: targetNode,
+      });
       setNowMs(Date.now());
       if (!result) return;
       if (result.refreshedCount > 0) {
@@ -277,18 +451,31 @@ export const UsageCanvas: React.FC = () => {
         pushToast(t('usage.canvas.toastCooldownOne'));
       }
     },
-    [pushToast, refreshQuota, t],
+    [devices.length, effectiveScope, isAllScope, pushToast, refreshQuotaForScope, selectedProviderNodeId, t],
   );
 
   const handleOpenSession = React.useCallback(
-    (sessionId: string) => {
-      if (!activeNodeId || !sessionId) return;
+    (sessionId: string, sessionNodeId?: string) => {
+      const targetNodeId =
+        sessionNodeId?.trim() ||
+        selectedProviderNodeId ||
+        (!isAllScope && devices.length > 0 ? effectiveScope : preferredTargetNodeId) ||
+        activeNodeId;
+      if (!targetNodeId || !sessionId) return;
       void navigate({
         to: '/nodes/$nodeId/sessions/$sessionId' as never,
-        params: { nodeId: activeNodeId, sessionId } as never,
+        params: { nodeId: targetNodeId, sessionId } as never,
       });
     },
-    [activeNodeId, navigate],
+    [
+      activeNodeId,
+      devices.length,
+      effectiveScope,
+      isAllScope,
+      navigate,
+      preferredTargetNodeId,
+      selectedProviderNodeId,
+    ],
   );
 
   const handleManageAgents = React.useCallback(() => {
@@ -311,15 +498,25 @@ export const UsageCanvas: React.FC = () => {
   const needsCollapsedToggleOffset = !isNarrowViewport && !sidebarOpen;
 
   const effectiveRange = routeRange ?? activeRange;
+  const aggregatedOverview = React.useMemo(
+    () => (devices.length > 0 ? getAggregatedOverviewForScope(effectiveScope) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [byNode, devices, effectiveScope, getAggregatedOverviewForScope],
+  );
   const cachedOverviewFallback = React.useMemo(
     () =>
-      !overview && !unsupportedByOldDaemon
+      !aggregatedOverview && !overview && !unsupportedByOldDaemon
         ? readCachedUsageOverview(nodeKey, effectiveRange)
         : null,
-    [effectiveRange, nodeKey, overview, unsupportedByOldDaemon],
+    [aggregatedOverview, effectiveRange, nodeKey, overview, unsupportedByOldDaemon],
   );
-  const displayOverview = overview ?? cachedOverviewFallback;
+  const displayOverview = aggregatedOverview ?? overview ?? cachedOverviewFallback;
   const isInitialUncachedLoading = loading && !displayOverview;
+  const deviceBreakdownTotals = aggregatedOverview?.deviceTotals ?? [];
+  const totalDeviceBreakdownTokens = React.useMemo(
+    () => deviceBreakdownTotals.reduce((sum, item) => sum + item.totalTokens, 0),
+    [deviceBreakdownTotals],
+  );
 
   const providers = displayOverview?.providers ?? [];
   const { livePlan, localOrPayg } = React.useMemo(
@@ -385,12 +582,30 @@ export const UsageCanvas: React.FC = () => {
   const selectedSnapshot = React.useMemo(() => {
     if (!selectedProviderId) return null;
     const lower = selectedProviderId.trim().toLowerCase();
+    if (selectedProviderNodeId) {
+      const exactNodeMatch = providers.find((p) => {
+        const agg = p as Partial<AggregatedProviderQuotaSnapshot>;
+        const matchesKey =
+          accountScopeKey(p.providerId, p.accountId) === lower ||
+          p.providerId.trim().toLowerCase() === lower;
+        return matchesKey && agg.ownerNodeId === selectedProviderNodeId;
+      });
+      if (exactNodeMatch) return exactNodeMatch;
+    }
     return (
       providers.find((p) => accountScopeKey(p.providerId, p.accountId) === lower) ??
       providers.find((p) => p.providerId.trim().toLowerCase() === lower) ??
       null
     );
-  }, [providers, selectedProviderId]);
+  }, [providers, selectedProviderId, selectedProviderNodeId]);
+
+  const selectedAggregatedMeta = selectedSnapshot as Partial<AggregatedProviderQuotaSnapshot> | null;
+  const effectiveSelectedOwnerNodeId =
+    selectedAggregatedMeta?.ownerNodeId ||
+    selectedProviderNodeId ||
+    (!isAllScope && devices.length > 0 ? effectiveScope : preferredTargetNodeId) ||
+    activeNodeId ||
+    undefined;
 
   const selectedSnapshotCooldownMs = React.useMemo(
     () => (selectedProviderId ? resolveManualRefreshCooldownMs(selectedSnapshot, nowMs) : 0),
@@ -409,11 +624,18 @@ export const UsageCanvas: React.FC = () => {
 
   const selectedDetail = React.useMemo(() => {
     if (!selectedProviderId) return null;
+    const ownerId = effectiveSelectedOwnerNodeId;
+    if (ownerId) {
+      const byNodeDetail =
+        byNode[ownerId]?.detailByProvider[selectedProviderId] ??
+        detailByProvider[buildNodeProviderDetailKey(ownerId, selectedProviderId)];
+      if (byNodeDetail) return byNodeDetail;
+    }
     return (
       detailByProvider[selectedProviderId] ??
-      readCachedProviderUsageDetail(nodeKey, effectiveRange, selectedProviderId)
+      readCachedProviderUsageDetail(ownerId || nodeKey, effectiveRange, selectedProviderId)
     );
-  }, [detailByProvider, effectiveRange, nodeKey, selectedProviderId]);
+  }, [byNode, detailByProvider, effectiveRange, effectiveSelectedOwnerNodeId, nodeKey, selectedProviderId]);
 
   const isSelectedRefreshing = Boolean(
     selectedProviderId && refreshingIds.includes(selectedProviderId),
@@ -518,9 +740,9 @@ export const UsageCanvas: React.FC = () => {
           />
 
           <ContextualDeviceScopePill
+            mode="scope"
             compact={isMobileViewport}
-            popoverTitle={t('usage.canvas.devicePopoverTitle')}
-            switchToastPrefix={t('usage.canvas.deviceSwitchToastPrefix')}
+            onScopeChange={handleScopeChange}
           />
 
           <Button
@@ -621,7 +843,9 @@ export const UsageCanvas: React.FC = () => {
                   variant="outline"
                   size="sm"
                   className="mt-4"
-                  onClick={() => void loadOverview()}
+                  onClick={() =>
+                    void (devices.length > 0 ? loadForScope(effectiveScope) : loadOverview())
+                  }
                 >
                   {t('usage.canvas.retry')}
                 </Button>
@@ -665,8 +889,14 @@ export const UsageCanvas: React.FC = () => {
                 refreshing={isSelectedRefreshing}
                 nowMs={nowMs}
                 fallbackBuckets={displayOverview?.dailyBuckets}
+                ownerNodeId={effectiveSelectedOwnerNodeId}
+                showDeviceOwnership={isMultiDeviceAll}
+                ownerDevice={selectedAggregatedMeta?.ownerDevice}
+                sharedDevices={selectedAggregatedMeta?.sharedDevices}
                 onClose={handleBackToOverview}
-                onRefreshProvider={(id) => void handleRefreshProvider(id)}
+                onRefreshProvider={(id) =>
+                  void handleRefreshProvider(id, effectiveSelectedOwnerNodeId)
+                }
                 onOpenSession={handleOpenSession}
                 onManageAuth={handleManageAgents}
               />
@@ -695,8 +925,33 @@ export const UsageCanvas: React.FC = () => {
             ) : (
               /* 视图 A：全局总览三章无框书斋账本 */
               <div className="space-y-0">
+                {/* 多设备聚合视角说明条（全部设备且在线 > 1 台时呈现） */}
+                {isMultiDeviceAll ? (
+                  <div
+                    data-slot="usage-all-devices-banner"
+                    className="mb-5 flex flex-wrap items-center gap-2 rounded-lg bg-secondary/45 px-3.5 py-2 text-[12px] text-muted-foreground"
+                  >
+                    <span aria-hidden="true" className="inline-flex shrink-0 items-center -space-x-1">
+                      {connectedDevices.slice(0, 4).map((dev) => (
+                        <span
+                          key={dev.deviceId}
+                          className="size-2 rounded-full ring-1 ring-background"
+                          style={{
+                            backgroundColor: resolveDeviceColorTone(
+                              dev.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                            ).dotColor,
+                          }}
+                        />
+                      ))}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      {t('usage.allDevicesAggregated', { count: connectedDevices.length })}
+                    </span>
+                  </div>
+                ) : null}
+
                 {/* 第一章：无框四维英雄数字带 + 四色光谱 + ECharts 6 柔底趋势台 */}
-                <section data-slot="usage-local-section">
+                <section data-slot="usage-local-section" className="space-y-5">
                   <DailyTrendChart
                     summary={displayOverview?.localSummary}
                     buckets={displayOverview?.dailyBuckets ?? []}
@@ -706,6 +961,87 @@ export const UsageCanvas: React.FC = () => {
                     selectedDayKey={selectedDayKey}
                     onSelectDayKey={setSelectedDayKey}
                   />
+
+                  {/* 多设备按设备色标本地消耗拆解条 */}
+                  {isMultiDeviceAll && deviceBreakdownTotals.length > 1 ? (
+                    <div
+                      data-slot="usage-device-breakdown"
+                      className="space-y-2.5 rounded-xl bg-secondary/40 px-4.5 py-3.5"
+                    >
+                      <div className="flex items-baseline justify-between gap-2">
+                        <h3 className="text-[12.5px] font-medium text-foreground">
+                          {t('usage.deviceBreakdownTitle')}
+                        </h3>
+                        <span className="font-mono text-[11px] text-muted-foreground tabular">
+                          {formatUsageTokens(totalDeviceBreakdownTokens)}
+                        </span>
+                      </div>
+
+                      {totalDeviceBreakdownTokens > 0 ? (
+                        <div
+                          aria-hidden="true"
+                          className="flex h-[5px] w-full gap-0.5 overflow-hidden rounded-full bg-foreground/[0.08]"
+                        >
+                          {deviceBreakdownTotals.map((dev) => {
+                            const share = (dev.totalTokens / totalDeviceBreakdownTokens) * 100;
+                            if (share <= 0) return null;
+                            const tone = resolveDeviceColorTone(
+                              dev.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                            );
+                            return (
+                              <span
+                                key={`bar:${dev.nodeId}`}
+                                className="h-full rounded-full"
+                                style={{
+                                  width: `${Math.max(share, 2)}%`,
+                                  backgroundColor: tone.dotColor,
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+                      ) : null}
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {deviceBreakdownTotals.map((dev) => {
+                          const tone = resolveDeviceColorTone(
+                            dev.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                          );
+                          const sharePct =
+                            totalDeviceBreakdownTokens > 0
+                              ? (dev.totalTokens / totalDeviceBreakdownTokens) * 100
+                              : 0;
+                          const costText = formatUsageUsd(dev.total.costUsd);
+                          return (
+                            <div
+                              key={dev.nodeId}
+                              data-slot="usage-device-breakdown-row"
+                              data-node-id={dev.nodeId}
+                              className="flex items-center justify-between gap-2 rounded-lg bg-background/60 px-3 py-2 text-[12px]"
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <span
+                                  aria-hidden="true"
+                                  className="size-2 shrink-0 rounded-full"
+                                  style={{ backgroundColor: tone.dotColor }}
+                                />
+                                <span className="truncate font-medium text-foreground">
+                                  {dev.alias}
+                                </span>
+                                <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
+                                  {sharePct.toFixed(1)}%
+                                </span>
+                              </span>
+                              <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground tabular">
+                                {formatUsageTokens(dev.totalTokens)}
+                                {costText !== '—' ? ` · ${costText}` : ''}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
                 </section>
 
                 <SettingsSectionDivider className="my-7" />
@@ -741,7 +1077,8 @@ export const UsageCanvas: React.FC = () => {
                       </div>
 
                       <div className="space-y-0.5">
-                        {livePlan.map((snap) => {
+                        {livePlan.map((snap, idx) => {
+                          const aggSnap = snap as Partial<AggregatedProviderQuotaSnapshot>;
                           const scopeKey = accountScopeKey(snap.providerId, snap.accountId);
                           const showAccountBadge =
                             (providerAccountCounts.get(snap.providerId.trim().toLowerCase()) ?? 0) >
@@ -749,11 +1086,19 @@ export const UsageCanvas: React.FC = () => {
                             (Boolean(snap.accountId) && snap.accountId !== 'default');
                           return (
                             <QuotaRingCard
-                              key={scopeKey}
+                              key={`${aggSnap.ownerNodeId ?? ''}:${scopeKey}:${idx}`}
                               snapshot={snap}
                               activeRange={effectiveRange}
-                              selected={selectedProviderId === scopeKey}
+                              selected={
+                                selectedProviderId === scopeKey &&
+                                (!selectedProviderNodeId ||
+                                  !aggSnap.ownerNodeId ||
+                                  selectedProviderNodeId === aggSnap.ownerNodeId)
+                              }
                               showAccountBadge={showAccountBadge}
+                              showDeviceOwnership={isMultiDeviceAll}
+                              ownerDevice={aggSnap.ownerDevice}
+                              sharedDevices={aggSnap.sharedDevices}
                               nowMs={nowMs}
                               onSelect={handleSelectProvider}
                               onManageAuth={handleManageAgents}
@@ -775,7 +1120,8 @@ export const UsageCanvas: React.FC = () => {
                           <span className="text-[12px] text-muted-foreground">
                             {t('usage.canvas.localPaygTitle')}：
                           </span>
-                          {localOrPayg.map((snap) => {
+                          {localOrPayg.map((snap, idx) => {
+                            const aggSnap = snap as Partial<AggregatedProviderQuotaSnapshot>;
                             const scopeKey = accountScopeKey(snap.providerId, snap.accountId);
                             const showAccountBadge =
                               (providerAccountCounts.get(snap.providerId.trim().toLowerCase()) ??
@@ -783,11 +1129,19 @@ export const UsageCanvas: React.FC = () => {
                               (Boolean(snap.accountId) && snap.accountId !== 'default');
                             return (
                               <CompactLocalUsageCard
-                                key={scopeKey}
+                                key={`${aggSnap.ownerNodeId ?? ''}:${scopeKey}:${idx}`}
                                 snapshot={snap}
                                 activeRange={effectiveRange}
-                                selected={selectedProviderId === scopeKey}
+                                selected={
+                                  selectedProviderId === scopeKey &&
+                                  (!selectedProviderNodeId ||
+                                    !aggSnap.ownerNodeId ||
+                                    selectedProviderNodeId === aggSnap.ownerNodeId)
+                                }
                                 showAccountBadge={showAccountBadge}
+                                showDeviceOwnership={isMultiDeviceAll}
+                                ownerDevice={aggSnap.ownerDevice}
+                                sharedDevices={aggSnap.sharedDevices}
                                 onSelect={handleSelectProvider}
                               />
                             );
@@ -823,6 +1177,7 @@ export const UsageCanvas: React.FC = () => {
                   topModels={displayOverview?.topModels ?? []}
                   topProjects={displayOverview?.topProjects ?? []}
                   selectedProviderId={selectedProviderId}
+                  showDeviceBadges={isMultiDeviceAll}
                   onSelectProvider={handleSelectProvider}
                 />
               </div>

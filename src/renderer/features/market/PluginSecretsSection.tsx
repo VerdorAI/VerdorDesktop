@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
-import { usePluginStore } from '@/stores/plugin.store';
+import { useMarketStore } from '@/stores/market.store';
 import { useUiStore } from '@/stores/ui.store';
 import { extractPluginSecretKeys, formatPluginSecretKeyLabel } from './marketHelpers';
 
@@ -38,8 +38,9 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
 }) => {
   const { t } = useAppTranslation('market');
   const pushToast = useUiStore((s) => s.pushToast);
-  const getPluginSecretStatus = usePluginStore((s) => s.getPluginSecretStatus);
-  const setPluginSecrets = usePluginStore((s) => s.setPluginSecrets);
+  const targetNodeId = useMarketStore((s) => s.targetNodeId);
+  const getPluginSecretStatus = useMarketStore((s) => s.getTargetPluginSecretStatus);
+  const setPluginSecrets = useMarketStore((s) => s.setTargetPluginSecrets);
 
   const declaredKeys = React.useMemo(
     () => extractPluginSecretKeys(plugin.permissions),
@@ -56,7 +57,7 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
 
   const effectiveWorkspaceRoot = plugin.workspaceRoot || workspaceRoot;
-  const targetKey = `${plugin.pluginId}:${plugin.workspaceRoot}`;
+  const targetKey = `${targetNodeId ?? ''}:${plugin.pluginId}:${plugin.workspaceRoot}`;
   const mountedRef = React.useRef(true);
   const activeTargetRef = React.useRef(targetKey);
   activeTargetRef.current = targetKey;
@@ -108,7 +109,7 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [declaredKeys, effectiveWorkspaceRoot, getPluginSecretStatus, plugin.pluginId]);
+  }, [declaredKeys, effectiveWorkspaceRoot, getPluginSecretStatus, plugin.pluginId, targetNodeId]);
 
   if (declaredKeys.length === 0) return null;
 
@@ -186,12 +187,12 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
     >
       <div className="flex items-center justify-between gap-2">
         <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-foreground">
-          <KeyRound className="size-3.5 text-primary" strokeWidth={1.75} />
+          <KeyRound className="size-3.5 text-emphasis" strokeWidth={1.75} />
           <span>{t('market.secrets.title')}</span>
         </div>
         {loading ? (
           <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-            <Loader2 className="size-3 animate-spin text-primary" strokeWidth={1.75} />
+            <Loader2 className="size-3 animate-spin text-emphasis" strokeWidth={1.75} />
             <span>{t('market.secrets.checking')}</span>
           </span>
         ) : (
@@ -236,7 +237,7 @@ export const PluginSecretsSection: React.FC<PluginSecretsSectionProps> = ({
                     className={cn(
                       'shrink-0 rounded-sm border px-1.5 py-0.5 text-[10.5px] font-medium',
                       configured
-                        ? 'border-primary/30 bg-primary/10 text-primary'
+                        ? 'border-emphasis/30 bg-emphasis/10 text-emphasis'
                         : 'border-border bg-secondary text-muted-foreground',
                     )}
                   >

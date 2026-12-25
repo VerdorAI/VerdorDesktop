@@ -40,7 +40,7 @@ import {
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
-import { detectRuntime, getVerdorClient } from '@/platform/runtime';
+import { detectRuntime } from '@/platform/runtime';
 import {
   artifactVersionDetailKey,
   commentTargetKey,
@@ -58,6 +58,7 @@ import {
   PendingReview,
   projectArtifactThreadToPendingReview,
 } from '../git/PendingReview';
+import { resolveArtifactTargetNodeId } from './artifactDeviceHelpers';
 import { UnifiedCommentThreadPopover } from './UnifiedCommentThreadPopover';
 import type { WebArtifactViewerProps } from './viewer-types';
 
@@ -123,6 +124,7 @@ function formatCompactBytes(bytes: number): string {
 
 export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
   artifact,
+  artifactNodeId,
   version,
   versionMeta,
   files,
@@ -141,6 +143,10 @@ export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
 
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const effectiveSessionId = (sessionId ?? activeSessionId ?? '').trim();
+  const resolvedNodeId = resolveArtifactTargetNodeId({
+    explicitNodeId: artifactNodeId,
+    artifact,
+  });
 
   const detailKey = artifactVersionDetailKey(artifact.artifactId, version);
   const cachedVersionDetail = useArtifactStore((s) => s.versionDetailByKey[detailKey]);
@@ -202,25 +208,32 @@ export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
   React.useEffect(() => {
     if (files.length > 0 || cachedVersionDetail?.files?.length) return;
     if (!artifact.artifactId || version <= 0) return;
-    void useArtifactStore.getState().loadArtifactVersion(artifact.artifactId, version);
-  }, [artifact.artifactId, cachedVersionDetail?.files?.length, files.length, version]);
+    void useArtifactStore
+      .getState()
+      .loadArtifactVersion(artifact.artifactId, version, resolvedNodeId);
+  }, [artifact.artifactId, cachedVersionDetail?.files?.length, files.length, resolvedNodeId, version]);
 
   // 自动加载评论线程
   React.useEffect(() => {
     if (threads !== undefined || !artifact.artifactId) return;
-    void useArtifactStore.getState().loadCommentThreads({
-      targetKind: 'ARTIFACT',
-      targetId: artifact.artifactId,
-      includeResolved: true,
-    });
-  }, [artifact.artifactId, threads]);
+    void useArtifactStore.getState().loadCommentThreads(
+      {
+        targetKind: 'ARTIFACT',
+        targetId: artifact.artifactId,
+        includeResolved: true,
+      },
+      resolvedNodeId,
+    );
+  }, [artifact.artifactId, resolvedNodeId, threads]);
 
   // 推进已读水位
   React.useEffect(() => {
     if (!isHistoricalVersion && version > artifact.seenVersion) {
-      void useArtifactStore.getState().markArtifactSeen(artifact.artifactId, version);
+      void useArtifactStore
+        .getState()
+        .markArtifactSeen(artifact.artifactId, version, resolvedNodeId);
     }
-  }, [artifact.artifactId, artifact.seenVersion, isHistoricalVersion, version]);
+  }, [artifact.artifactId, artifact.seenVersion, isHistoricalVersion, resolvedNodeId, version]);
 
   // 切换纯离线模式或版本时，为 Web SPA 生成新 nonce 并重载沙箱
   React.useEffect(() => {
@@ -229,7 +242,7 @@ export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
     setSandboxNonce(generateSandboxNonce());
   }, [artifact.artifactId, effectiveOfflineOnly, reloadNonce, version]);
 
-  // Electron 运行时经 @/platform 获取 verdor-artifact:// 专属 Origin 协议地址
+  // Electron 运行时经 @/platform 获取 verdor-artifact:// 专属 Origin 协议地址（显式绑定 { nodeId, daemonId }）
   React.useEffect(() => {
     if (!isElectronRuntime) {
       setElectronPreviewUrl('');
@@ -238,19 +251,18 @@ export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
     let cancelled = false;
     setLoadingSandbox(true);
     setSandboxError(null);
-    const artifactApi = getVerdorClient().artifact;
-    if (!artifactApi?.buildPreviewUrl) {
-      setElectronPreviewUrl('');
-      setLoadingSandbox(false);
-      return;
-    }
-    void artifactApi
-      .buildPreviewUrl({
-        artifactId: artifact.artifactId,
-        version,
-        assetPath: 'index.html',
-        daemonId: artifact.daemonId,
-      })
+    void useArtifactStore
+      .getState()
+      .buildPreviewUrl(
+        {
+          nodeId: resolvedNodeId,
+          daemonId: artifact.daemonId || resolvedNodeId,
+          artifactId: artifact.artifactId,
+          version,
+          assetPath: 'index.html',
+        },
+        resolvedNodeId,
+      )
       .then((res) => {
         if (cancelled) return;
         setElectronPreviewUrl(res?.url ?? '');
@@ -265,7 +277,7 @@ export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [artifact.artifactId, artifact.daemonId, isElectronRuntime, reloadNonce, version]);
+  }, [artifact.artifactId, artifact.daemonId, isElectronRuntime, reloadNonce, resolvedNodeId, version]);
 
   // 关闭遗留的 Web MessagePort
   const disposeActivePort = React.useCallback(() => {
@@ -292,7 +304,7 @@ export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
       for (const file of filesToMount) {
         const pulled = await useArtifactStore
           .getState()
-          .pullBlob(file.blobSha256, { artifactId: artifact.artifactId });
+          .pullBlob(file.blobSha256, { artifactId: artifact.artifactId, nodeId: resolvedNodeId });
         if (pulled) {
           vfsFiles.push({
             path: file.path,
@@ -310,7 +322,7 @@ export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
         files: vfsFiles,
       });
     },
-    [artifact.artifactId, effectiveOfflineOnly],
+    [artifact.artifactId, effectiveOfflineOnly, resolvedNodeId],
   );
 
   // 若文件清单在握手完成后才异步就绪，自动补推一次 VFS 挂载帧
@@ -460,7 +472,10 @@ export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
     setSourceConflictLatest(null);
     void useArtifactStore
       .getState()
-      .pullBlob(selectedSourceFile.blobSha256, { artifactId: artifact.artifactId })
+      .pullBlob(selectedSourceFile.blobSha256, {
+        artifactId: artifact.artifactId,
+        nodeId: resolvedNodeId,
+      })
       .then((res) => {
         if (cancelled) return;
         const text = res ? new TextDecoder('utf-8').decode(res.bytes) : '';
@@ -475,25 +490,28 @@ export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [artifact.artifactId, mode, selectedSourceFile, selectedSourceIsBinary]);
+  }, [artifact.artifactId, mode, resolvedNodeId, selectedSourceFile, selectedSourceIsBinary]);
 
   const handleSaveSourceFile = React.useCallback(
     async (overrideBaseVersion?: number) => {
       if (!selectedSourceFile || !canEditSource || sourceSaving) return;
       setSourceSaving(true);
       try {
-        const res = await useArtifactStore.getState().updateArtifact({
-          artifactId: artifact.artifactId,
-          baseVersion: overrideBaseVersion ?? version,
-          sessionId: effectiveSessionId,
-          files: [
-            {
-              path: selectedSourceFile.path,
-              inlineContent: sourceDraftText,
-              mimeType: selectedSourceFile.mimeType || 'text/plain; charset=utf-8',
-            },
-          ],
-        });
+        const res = await useArtifactStore.getState().updateArtifact(
+          {
+            artifactId: artifact.artifactId,
+            baseVersion: overrideBaseVersion ?? version,
+            sessionId: effectiveSessionId,
+            files: [
+              {
+                path: selectedSourceFile.path,
+                inlineContent: sourceDraftText,
+                mimeType: selectedSourceFile.mimeType || 'text/plain; charset=utf-8',
+              },
+            ],
+          },
+          resolvedNodeId,
+        );
         if (!res) return;
         if (res.conflict) {
           setSourceConflictLatest(
@@ -521,6 +539,7 @@ export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
       artifact.headVersion,
       canEditSource,
       effectiveSessionId,
+      resolvedNodeId,
       selectedSourceFile,
       sourceDraftText,
       sourceSaving,
@@ -653,7 +672,7 @@ export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
             className={cn(
               'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium tx-fast cursor-pointer',
               effectiveOfflineOnly
-                ? 'border-primary/45 bg-primary/12 text-primary'
+                ? 'border-emphasis/45 bg-emphasis/12 text-emphasis'
                 : 'border-border bg-secondary text-muted-foreground hover:bg-accent hover:text-foreground',
             )}
           >
@@ -969,6 +988,7 @@ export const WebArtifactViewer: React.FC<WebArtifactViewerProps> = ({
                   onOpenChange={setCommentsPopoverOpen}
                   targetKind="ARTIFACT"
                   targetId={artifact.artifactId}
+                  artifactNodeId={resolvedNodeId}
                   targetTitle={artifact.title}
                   sessionId={effectiveSessionId}
                   anchor={commentAnchor}

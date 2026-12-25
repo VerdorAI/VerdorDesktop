@@ -29,6 +29,8 @@ import {
 export interface DocumentArtifactViewerProps {
   /** 当前审阅或编辑的产物摘要。 */
   readonly artifact: ArtifactSummaryDto;
+  /** 可选产物真实归属的设备节点 ID（用于多设备定向 RPC 路由）。 */
+  readonly artifactNodeId?: string | null;
   /** 当前展示的版本号（可为最新版本或历史只读版本）。 */
   readonly version: number;
   /** 当前版本的元信息摘要；加载中或离线降级时可为 `null`。 */
@@ -63,6 +65,8 @@ export interface DocumentArtifactViewerProps {
 export interface WebArtifactViewerProps {
   /** 当前预览的产物摘要。 */
   readonly artifact: ArtifactSummaryDto;
+  /** 可选产物真实归属的设备节点 ID（用于 `buildPreviewUrl` 与多设备定向 RPC 路由）。 */
+  readonly artifactNodeId?: string | null;
   /** 当前展示的版本号。 */
   readonly version: number;
   /** 当前版本元信息摘要。 */
@@ -99,6 +103,8 @@ export interface UnifiedCommentThreadPopoverProps {
   readonly targetKind: CommentTargetKind;
   /** 统一评论目标 ID（产物 ID 或 {@link buildWorkspaceFileTargetId} 生成的工作区文件标识）。 */
   readonly targetId: string;
+  /** 可选目标真实归属的设备节点 ID（用于评论读写多设备定向路由）。 */
+  readonly artifactNodeId?: string | null;
   /** 可选展示标题。 */
   readonly targetTitle?: string;
   /** 当前活跃对话 ID（用于隔离待发草稿归属）。 */
@@ -135,6 +141,8 @@ export type ArtifactFallbackReason =
 export interface ArtifactFallbackViewProps {
   /** 当前产物摘要。 */
   readonly artifact: ArtifactSummaryDto;
+  /** 可选产物真实归属的设备节点 ID（用于 Blob 拉取多设备定向路由）。 */
+  readonly artifactNodeId?: string | null;
   /** 当前展示的版本号。 */
   readonly version: number;
   /** 当前版本的原始文件清单。 */
@@ -157,6 +165,8 @@ export interface ArtifactFallbackViewProps {
 export interface PluginArtifactViewerProps {
   /** 当前产物摘要。 */
   readonly artifact: ArtifactSummaryDto;
+  /** 可选产物真实归属的设备节点 ID（透传至降级视图与插件上下文）。 */
+  readonly artifactNodeId?: string | null;
   /** 当前展示的版本号。 */
   readonly version: number;
   /** 当前版本元信息摘要。 */

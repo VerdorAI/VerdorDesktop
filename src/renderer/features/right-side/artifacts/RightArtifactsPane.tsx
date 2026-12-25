@@ -51,6 +51,7 @@ import { ArtifactFallbackView } from './ArtifactFallbackView';
 import { ArtifactList, type ArtifactVisibleScope } from './ArtifactList';
 import { ArtifactTrashDrawer } from './ArtifactTrashDrawer';
 import { ArtifactVersionHistory } from './ArtifactVersionHistory';
+import { resolveArtifactTargetNodeId } from './artifactDeviceHelpers';
 import { DocumentArtifactViewer } from './DocumentArtifactViewer';
 import { PluginArtifactViewer } from './PluginArtifactViewer';
 import { WebArtifactViewer } from './WebArtifactViewer';
@@ -83,12 +84,12 @@ const EMPTY_THREADS = Object.freeze([]) as readonly never[];
 
 function renderSheetTypeIcon(typeName: string): React.ReactNode {
   if (typeName === 'document') {
-    return <FileText className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />;
+    return <FileText className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />;
   }
   if (typeName === 'web') {
-    return <Globe className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />;
+    return <Globe className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />;
   }
-  return <Puzzle className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />;
+  return <Puzzle className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />;
 }
 
 // ==============================
@@ -114,24 +115,26 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
     router = null;
   }
 
-  // 1. 订阅产物 Store、会话上下文与连接能力
-  const artifacts = useArtifactStore((s) => s.artifacts);
-  const artifactsById = useArtifactStore((s) => s.artifactsById);
-  const nextCursor = useArtifactStore((s) => s.nextCursor);
-  const loadingList = useArtifactStore((s) => s.loadingList);
+  // 1. 订阅产物 Store、会话上下文与连接能力（严格按当前会话归属设备分桶路由）
+  const byNode = useArtifactStore((s) => s.byNode);
+  const nodeIdByArtifactId = useArtifactStore((s) => s.nodeIdByArtifactId);
+  const topArtifacts = useArtifactStore((s) => s.artifacts);
+  const topArtifactsById = useArtifactStore((s) => s.artifactsById);
+  const topNextCursor = useArtifactStore((s) => s.nextCursor);
+  const topLoadingList = useArtifactStore((s) => s.loadingList);
   const filters = useArtifactStore((s) => s.filters);
   const selectedArtifactId = useArtifactStore((s) => s.selectedArtifactId);
   const selectedVersion = useArtifactStore((s) => s.selectedVersion);
-  const versionsByArtifactId = useArtifactStore((s) => s.versionsByArtifactId);
-  const versionDetailByKey = useArtifactStore((s) => s.versionDetailByKey);
-  const offlineCachedOnlyIds = useArtifactStore((s) => s.offlineCachedOnlyIds);
-  const writingByArtifactId = useArtifactStore((s) => s.writingByArtifactId);
-  const holdsByArtifactId = useArtifactStore((s) => s.holdsByArtifactId);
-  const typesCatalog = useArtifactStore((s) => s.typesCatalog);
-  const typesLoaded = useArtifactStore((s) => s.typesLoaded);
-  const commentsByTargetKey = useArtifactStore((s) => s.commentsByTargetKey);
+  const topVersionsByArtifactId = useArtifactStore((s) => s.versionsByArtifactId);
+  const topVersionDetailByKey = useArtifactStore((s) => s.versionDetailByKey);
+  const topOfflineCachedOnlyIds = useArtifactStore((s) => s.offlineCachedOnlyIds);
+  const topWritingByArtifactId = useArtifactStore((s) => s.writingByArtifactId);
+  const topHoldsByArtifactId = useArtifactStore((s) => s.holdsByArtifactId);
+  const topTypesCatalog = useArtifactStore((s) => s.typesCatalog);
+  const topTypesLoaded = useArtifactStore((s) => s.typesLoaded);
+  const topCommentsByTargetKey = useArtifactStore((s) => s.commentsByTargetKey);
   const blockedRequestsByOrigin = useArtifactStore((s) => s.blockedRequestsByOrigin);
-  const watching = useArtifactStore((s) => s.watching);
+  const topWatching = useArtifactStore((s) => s.watching);
 
   const setFilters = useArtifactStore((s) => s.setFilters);
   const selectArtifact = useArtifactStore((s) => s.selectArtifact);
@@ -148,19 +151,57 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
   const startWatch = useArtifactStore((s) => s.startWatch);
 
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const activeSessionNodeId = useSessionStore((s) => s.activeSessionKey?.nodeId ?? null);
   const session = useSessionStore((s) => s.view.session);
   const activeProjectId = session?.projectId ?? '';
   const isArchivedSession = Boolean(
     session?.archivedUnixMs && Number(session.archivedUnixMs) > 0,
   );
 
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const currentDaemonId = useConnectionStore((s) => s.connection.handshake?.daemonId ?? '');
-  const isConnected = useConnectionStore((s) => s.connection.status === 'connected');
-  const hasArtifactsCapability = useConnectionStore((s) =>
+  const legacyDaemonId = useConnectionStore((s) => s.connection.handshake?.daemonId ?? '');
+  const legacyConnected = useConnectionStore((s) => s.connection.status === 'connected');
+  const legacyHasArtifacts = useConnectionStore((s) =>
     hasArtifactsV1Capability(s.connection.handshake?.capabilities),
   );
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+
+  const sessionNodeId =
+    (activeSessionNodeId || focusedNodeId || activeNodeId || '').trim() || 'default';
+  const sessionDevice = devices.length > 0 ? devicesById[sessionNodeId] : undefined;
+  const isConnected =
+    devices.length > 0 ? sessionDevice?.status === 'connected' : legacyConnected;
+  const hasArtifactsCapability =
+    devices.length > 0
+      ? hasArtifactsV1Capability(sessionDevice?.handshake?.capabilities)
+      : legacyHasArtifacts;
+  const currentDaemonId = sessionDevice?.handshake?.daemonId ?? legacyDaemonId;
+
+  const nodeBucket = devices.length > 0 ? byNode[sessionNodeId] : undefined;
+  const artifacts = nodeBucket ? nodeBucket.artifacts : topArtifacts;
+  const artifactsById = nodeBucket ? nodeBucket.artifactsById : topArtifactsById;
+  const nextCursor = nodeBucket ? nodeBucket.nextCursor : topNextCursor;
+  const loadingList = nodeBucket ? nodeBucket.loadingList : topLoadingList;
+  const versionsByArtifactId = nodeBucket
+    ? nodeBucket.versionsByArtifactId
+    : topVersionsByArtifactId;
+  const versionDetailByKey = nodeBucket ? nodeBucket.versionDetailByKey : topVersionDetailByKey;
+  const offlineCachedOnlyIds = nodeBucket
+    ? nodeBucket.offlineCachedOnlyIds
+    : topOfflineCachedOnlyIds;
+  const writingByArtifactId = nodeBucket
+    ? nodeBucket.writingByArtifactId
+    : topWritingByArtifactId;
+  const holdsByArtifactId = nodeBucket ? nodeBucket.holdsByArtifactId : topHoldsByArtifactId;
+  const typesCatalog = nodeBucket ? nodeBucket.typesCatalog : topTypesCatalog;
+  const typesLoaded = nodeBucket ? nodeBucket.typesLoaded : topTypesLoaded;
+  const commentsByTargetKey = nodeBucket
+    ? nodeBucket.commentsByTargetKey
+    : topCommentsByTargetKey;
+  const watching = nodeBucket ? nodeBucket.watching : topWatching;
 
   const selectItemForSheet = useUiStore((s) => s.selectItemForSheet);
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
@@ -186,8 +227,14 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
   const activeArtifact: ArtifactSummaryDto | null = activeArtifactId
     ? artifactsById[activeArtifactId] ??
       artifacts.find((entry) => entry.artifactId === activeArtifactId) ??
+      topArtifactsById[activeArtifactId] ??
       null
     : null;
+  const activeArtifactNodeId = resolveArtifactTargetNodeId({
+    artifact: activeArtifact,
+    artifactId: activeArtifactId,
+    fallbackNodeId: sessionNodeId,
+  });
 
   const isOverlaySheet = pane.sheetOpen && !inlineDetail;
   const showDetail = Boolean(activeArtifactId && (isOverlaySheet || inlineDetail));
@@ -276,12 +323,12 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
 
   React.useEffect(() => {
     if (!isConnected || !hasArtifactsCapability) return;
-    void loadArtifacts(buildListRequest());
+    void loadArtifacts(buildListRequest(), { nodeId: sessionNodeId });
     if (!typesLoaded) {
-      void loadTypes(workspaceRoot);
+      void loadTypes(workspaceRoot, sessionNodeId);
     }
     if (!watching) {
-      void startWatch();
+      void startWatch(undefined, sessionNodeId);
     }
   }, [
     buildListRequest,
@@ -289,6 +336,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
     isConnected,
     loadArtifacts,
     loadTypes,
+    sessionNodeId,
     startWatch,
     typesLoaded,
     watching,
@@ -302,21 +350,25 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
     setDiffRange(null);
     setRenamingHeader(false);
     if (selectedArtifactId !== activeArtifactId) {
-      selectArtifact(activeArtifactId, null);
+      selectArtifact(activeArtifactId, null, activeArtifactNodeId);
     }
   }, [activeArtifactId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   React.useEffect(() => {
     if (!showDetail || !activeArtifactId || !isConnected || !hasArtifactsCapability) return;
-    void refreshArtifact(activeArtifactId);
-    void loadArtifactVersions(activeArtifactId);
-    void loadCommentThreads({
-      targetKind: 'ARTIFACT',
-      targetId: activeArtifactId,
-      includeResolved: true,
-    });
+    void refreshArtifact(activeArtifactId, false, activeArtifactNodeId);
+    void loadArtifactVersions(activeArtifactId, activeArtifactNodeId);
+    void loadCommentThreads(
+      {
+        targetKind: 'ARTIFACT',
+        targetId: activeArtifactId,
+        includeResolved: true,
+      },
+      activeArtifactNodeId,
+    );
   }, [
     activeArtifactId,
+    activeArtifactNodeId,
     hasArtifactsCapability,
     isConnected,
     loadArtifactVersions,
@@ -329,10 +381,11 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
     if (!showDetail || !activeArtifact || !isConnected || !hasArtifactsCapability) return;
     const detailKey = artifactVersionDetailKey(activeArtifact.artifactId, effectiveVersion);
     if (!versionDetailByKey[detailKey]) {
-      void loadArtifactVersion(activeArtifact.artifactId, effectiveVersion);
+      void loadArtifactVersion(activeArtifact.artifactId, effectiveVersion, activeArtifactNodeId);
     }
   }, [
     activeArtifact,
+    activeArtifactNodeId,
     effectiveVersion,
     hasArtifactsCapability,
     isConnected,
@@ -345,24 +398,32 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
   React.useEffect(() => {
     if (!showDetail || !activeArtifact) return;
     if (activeArtifact.headVersion > activeArtifact.seenVersion) {
-      void markArtifactSeen(activeArtifact.artifactId, activeArtifact.headVersion);
+      void markArtifactSeen(
+        activeArtifact.artifactId,
+        activeArtifact.headVersion,
+        activeArtifactNodeId,
+      );
     }
-  }, [activeArtifact, markArtifactSeen, showDetail]);
+  }, [activeArtifact, activeArtifactNodeId, markArtifactSeen, showDetail]);
 
   // 6. 交互处理动作
   const handleSelectArtifact = React.useCallback(
     (item: ArtifactSummaryDto) => {
+      const targetNode = resolveArtifactTargetNodeId({
+        artifact: item,
+        fallbackNodeId: sessionNodeId,
+      });
       setTrashOpen(false);
       setSheetSubView('viewer');
       setDiffRange(null);
       setRenamingHeader(false);
-      selectArtifact(item.artifactId, null);
+      selectArtifact(item.artifactId, null, targetNode);
       selectItemForSheet(paneIdx, item.artifactId);
       if (item.headVersion > item.seenVersion) {
-        void markArtifactSeen(item.artifactId, item.headVersion);
+        void markArtifactSeen(item.artifactId, item.headVersion, targetNode);
       }
     },
-    [markArtifactSeen, paneIdx, selectArtifact, selectItemForSheet],
+    [markArtifactSeen, paneIdx, selectArtifact, selectItemForSheet, sessionNodeId],
   );
 
   const handleScopeChange = React.useCallback(
@@ -372,17 +433,17 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
         sessionId: nextScope === 'session' ? (activeSessionId ?? '') : '',
         projectId: nextScope === 'project' ? activeProjectId : '',
       });
-      void loadArtifacts(buildListRequest({ scope: nextScope }));
+      void loadArtifacts(buildListRequest({ scope: nextScope }), { nodeId: sessionNodeId });
     },
-    [activeProjectId, activeSessionId, buildListRequest, loadArtifacts, setFilters],
+    [activeProjectId, activeSessionId, buildListRequest, loadArtifacts, sessionNodeId, setFilters],
   );
 
   const handleTypeFilterChange = React.useCallback(
     (nextType: string) => {
       setFilters({ typeName: nextType });
-      void loadArtifacts(buildListRequest({ typeName: nextType }));
+      void loadArtifacts(buildListRequest({ typeName: nextType }), { nodeId: sessionNodeId });
     },
-    [buildListRequest, loadArtifacts, setFilters],
+    [buildListRequest, loadArtifacts, sessionNodeId, setFilters],
   );
 
   const handleQueryChange = React.useCallback(
@@ -395,9 +456,9 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
 
   const handleQueryDebouncedChange = React.useCallback(
     (nextQuery: string) => {
-      void loadArtifacts(buildListRequest({ query: nextQuery }));
+      void loadArtifacts(buildListRequest({ query: nextQuery }), { nodeId: sessionNodeId });
     },
-    [buildListRequest, loadArtifacts],
+    [buildListRequest, loadArtifacts, sessionNodeId],
   );
 
   const handleResetFilters = React.useCallback(() => {
@@ -409,27 +470,33 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
       typeName: '',
       query: '',
     });
-    void loadArtifacts(buildListRequest({ scope: 'all', typeName: '', query: '' }));
-  }, [buildListRequest, loadArtifacts, setFilters]);
+    void loadArtifacts(buildListRequest({ scope: 'all', typeName: '', query: '' }), {
+      nodeId: sessionNodeId,
+    });
+  }, [buildListRequest, loadArtifacts, sessionNodeId, setFilters]);
 
   const handleRefreshList = React.useCallback(() => {
-    void loadArtifacts(buildListRequest());
-  }, [buildListRequest, loadArtifacts]);
+    void loadArtifacts(buildListRequest(), { nodeId: sessionNodeId });
+  }, [buildListRequest, loadArtifacts, sessionNodeId]);
 
   const handleLoadMore = React.useCallback(() => {
     if (!nextCursor) return;
     void loadArtifacts(
       { ...buildListRequest(), cursor: nextCursor },
-      { append: true },
+      { append: true, nodeId: sessionNodeId },
     );
-  }, [buildListRequest, loadArtifacts, nextCursor]);
+  }, [buildListRequest, loadArtifacts, nextCursor, sessionNodeId]);
 
   const handleRename = React.useCallback(
     async (artifactId: string, nextTitle: string) => {
       const trimmed = nextTitle.trim();
       if (!trimmed) return;
+      const targetNode = resolveArtifactTargetNodeId({
+        artifactId,
+        fallbackNodeId: sessionNodeId,
+      });
       try {
-        const updated = await renameArtifact({ artifactId, title: trimmed });
+        const updated = await renameArtifact({ artifactId, title: trimmed }, targetNode);
         if (updated) {
           pushToast(t('artifacts.toasts.renamed'));
         }
@@ -442,13 +509,17 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
         );
       }
     },
-    [pushToast, renameArtifact, t],
+    [pushToast, renameArtifact, sessionNodeId, t],
   );
 
   const handleDelete = React.useCallback(
     async (item: ArtifactSummaryDto) => {
+      const targetNode = resolveArtifactTargetNodeId({
+        artifact: item,
+        fallbackNodeId: sessionNodeId,
+      });
       try {
-        const deleted = await deleteArtifact({ artifactId: item.artifactId });
+        const deleted = await deleteArtifact({ artifactId: item.artifactId }, targetNode);
         if (deleted) {
           if (activeArtifactId === item.artifactId) {
             selectArtifact(null, null);
@@ -465,24 +536,40 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
         );
       }
     },
-    [activeArtifactId, collapsePaneSheet, deleteArtifact, paneIdx, pushToast, selectArtifact, t],
+    [
+      activeArtifactId,
+      collapsePaneSheet,
+      deleteArtifact,
+      paneIdx,
+      pushToast,
+      selectArtifact,
+      sessionNodeId,
+      t,
+    ],
   );
 
   const handleRestoreVersion = React.useCallback(
     async (targetVersion: number, note?: string) => {
       if (!activeArtifact) return;
       try {
-        const res = await restoreArtifactVersion({
-          artifactId: activeArtifact.artifactId,
-          targetVersion,
-          baseVersion: activeArtifact.headVersion,
-          sessionId: activeSessionId ?? undefined,
-          note,
-        });
+        const res = await restoreArtifactVersion(
+          {
+            artifactId: activeArtifact.artifactId,
+            targetVersion,
+            baseVersion: activeArtifact.headVersion,
+            sessionId: activeSessionId ?? undefined,
+            note,
+          },
+          activeArtifactNodeId,
+        );
         if (res?.artifact) {
           setSheetSubView('viewer');
-          void loadArtifactVersions(activeArtifact.artifactId);
-          void markArtifactSeen(activeArtifact.artifactId, res.artifact.headVersion);
+          void loadArtifactVersions(activeArtifact.artifactId, activeArtifactNodeId);
+          void markArtifactSeen(
+            activeArtifact.artifactId,
+            res.artifact.headVersion,
+            activeArtifactNodeId,
+          );
           pushToast(
             t('artifacts.toasts.versionRestored', { version: res.artifact.headVersion }),
           );
@@ -498,6 +585,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
     },
     [
       activeArtifact,
+      activeArtifactNodeId,
       activeSessionId,
       loadArtifactVersions,
       markArtifactSeen,
@@ -529,17 +617,23 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
 
   const handleOpenMarket = React.useCallback(
     (pluginId?: string) => {
-      if (router && activeNodeId) {
+      const marketNodeId =
+        activeArtifactNodeId && activeArtifactNodeId !== 'all'
+          ? activeArtifactNodeId
+          : sessionNodeId !== 'all'
+            ? sessionNodeId
+            : activeNodeId;
+      if (router && marketNodeId) {
         void router.navigate({
           to: '/nodes/$nodeId/market' as never,
-          params: { nodeId: activeNodeId } as never,
+          params: { nodeId: marketNodeId } as never,
           search: (pluginId
             ? { view: 'discover', section: 'plugins', plugin: pluginId }
             : { view: 'discover', section: 'plugins' }) as never,
         });
       }
     },
-    [activeNodeId, router],
+    [activeArtifactNodeId, activeNodeId, router, sessionNodeId],
   );
 
   const renderDetailBody = (): React.ReactNode => {
@@ -559,7 +653,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
           activeVersion={effectiveVersion}
           readOnly={isReadOnly}
           onSelectVersion={(ver) => {
-            selectArtifact(activeArtifact.artifactId, ver);
+            selectArtifact(activeArtifact.artifactId, ver, activeArtifactNodeId);
             setSheetSubView('viewer');
           }}
           onCompareVersions={handleOpenDiff}
@@ -575,6 +669,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
       return (
         <ArtifactDiffView
           artifactId={activeArtifact.artifactId}
+          artifactNodeId={activeArtifactNodeId}
           fromVersion={fromVer}
           toVersion={toVer}
           versions={activeVersions}
@@ -588,6 +683,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
       return (
         <ArtifactFallbackView
           artifact={activeArtifact}
+          artifactNodeId={activeArtifactNodeId}
           version={effectiveVersion}
           files={activeFiles}
           reason="raw_inspect"
@@ -601,6 +697,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
       return (
         <DocumentArtifactViewer
           artifact={activeArtifact}
+          artifactNodeId={activeArtifactNodeId}
           version={effectiveVersion}
           versionMeta={activeVersionMeta}
           files={activeFiles}
@@ -611,9 +708,9 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
           isWriting={Boolean(activeWriting?.live)}
           threads={activeThreads}
           onSavedVersion={(nextVer) => {
-            selectArtifact(activeArtifact.artifactId, null);
-            void loadArtifactVersions(activeArtifact.artifactId);
-            void markArtifactSeen(activeArtifact.artifactId, nextVer);
+            selectArtifact(activeArtifact.artifactId, null, activeArtifactNodeId);
+            void loadArtifactVersions(activeArtifact.artifactId, activeArtifactNodeId);
+            void markArtifactSeen(activeArtifact.artifactId, nextVer, activeArtifactNodeId);
           }}
           onOpenDiff={handleOpenDiff}
           onInspectRawFiles={() => setSheetSubView('raw')}
@@ -625,6 +722,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
       return (
         <WebArtifactViewer
           artifact={activeArtifact}
+          artifactNodeId={activeArtifactNodeId}
           version={effectiveVersion}
           versionMeta={activeVersionMeta}
           files={activeFiles}
@@ -642,6 +740,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
     return (
       <PluginArtifactViewer
         artifact={activeArtifact}
+        artifactNodeId={activeArtifactNodeId}
         version={effectiveVersion}
         versionMeta={activeVersionMeta}
         files={activeFiles}
@@ -723,7 +822,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
                   className={cn(
                     'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-1.5 font-mono text-[11px] tabular tx-fast',
                     sheetSubView === 'history'
-                      ? 'border-primary/40 bg-primary/10 text-primary'
+                      ? 'border-emphasis/40 bg-emphasis/10 text-emphasis'
                       : 'border-border/80 bg-card text-muted-foreground hover:bg-accent hover:text-foreground',
                   )}
                 >
@@ -850,7 +949,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
                 type="button"
                 data-slot="artifact-back-latest-btn"
                 onClick={() => selectArtifact(activeArtifact.artifactId, null)}
-                className="shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-[11.5px] font-medium text-primary tx-fast hover:bg-primary/10"
+                className="shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-[11.5px] font-medium text-emphasis tx-fast hover:bg-emphasis/10"
               >
                 {t('artifacts.history.backToLatest')}
               </button>
@@ -874,8 +973,9 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
           {trashOpen ? (
             <ArtifactTrashDrawer
               typesCatalog={typesCatalog}
+              scopeNodeId={sessionNodeId}
               onRestored={() => {
-                void loadArtifacts(buildListRequest());
+                void loadArtifacts(buildListRequest(), { nodeId: sessionNodeId });
               }}
               onClose={() => setTrashOpen(false)}
             />
@@ -890,6 +990,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
               activeSessionId={activeSessionId}
               activeProjectId={activeProjectId}
               currentDaemonId={currentDaemonId}
+              nodeIdByArtifactId={nodeIdByArtifactId}
               selectedArtifactId={activeArtifactId}
               typesCatalog={typesCatalog}
               writingByArtifactId={writingByArtifactId}

@@ -30,6 +30,7 @@ import {
   resolveVelvetTransition,
 } from '@/lib/motion';
 import { presentError } from '@/lib/presentError';
+import { useCanOpenLocalFiles } from '@/lib/localFileActions';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -51,6 +52,8 @@ const COLLAPSE_STORAGE_KEY = 'verdor.welcome-project-card.collapsed';
  * {@link WelcomeProjectCard} 组件属性。
  */
 export interface WelcomeProjectCardProps {
+  /** 可选草稿目标设备 ID（多设备在线时联动对应设备的项目库、工作区预设、本机选目录门控与技能列表）。 */
+  targetNodeId?: string | null;
   /** 是否处于旧版单目录服务降级模式（无项目库与工作区接口）。 */
   legacyDaemonMode?: boolean;
   /** 旧版单目录降级模式下当前选中的目录路径。 */
@@ -225,6 +228,7 @@ function writeCollapsedPreference(collapsed: boolean): void {
  * `[Renderer]` 首页欢迎舞台「素笺双栏」快速工作区与项目选择卡（`design/0074`）。
  */
 export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
+  targetNodeId: propTargetNodeId,
   legacyDaemonMode = false,
   legacyWorkspaceRoot = '',
   onChooseLegacyWorkspace,
@@ -235,14 +239,38 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
 }) => {
   const { t } = useAppTranslation('projects');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const devicesById = useConnectionStore((s) => s.devicesById);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
 
-  const registeredRepos = useProjectStore((s) => s.registeredRepos);
-  const workspacePresets = useProjectStore((s) => s.workspacePresets);
-  const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
-  const presetsUnsupported = useProjectStore((s) => s.presetsUnsupported);
-  const loadingRepos = useProjectStore((s) => s.loadingRepos);
+  const effectiveTargetNodeId = (propTargetNodeId ?? '').trim() || activeNodeId || '';
+  const targetDevice = effectiveTargetNodeId ? devicesById[effectiveTargetNodeId] : undefined;
+  const targetConnected = targetDevice
+    ? targetDevice.status === 'connected'
+    : connectionStatus === 'connected';
+  const targetConnecting = targetDevice
+    ? targetDevice.status === 'connecting'
+    : connectionStatus === 'connecting';
+  const canOpenLocalDirForTarget = useCanOpenLocalFiles(effectiveTargetNodeId || undefined);
+
+  const projectActiveNodeId = useProjectStore((s) => s.activeNodeId);
+  const projectByNode = useProjectStore((s) => s.byNode);
+  const topRegisteredRepos = useProjectStore((s) => s.registeredRepos);
+  const topWorkspacePresets = useProjectStore((s) => s.workspacePresets);
+  const topDraftRepoIds = useProjectStore((s) => s.draftRepoIds);
+  const topPresetsUnsupported = useProjectStore((s) => s.presetsUnsupported);
+  const topLoadingRepos = useProjectStore((s) => s.loadingRepos);
+
+  const targetBucket =
+    effectiveTargetNodeId && effectiveTargetNodeId !== projectActiveNodeId
+      ? projectByNode[effectiveTargetNodeId]
+      : undefined;
+  const registeredRepos = targetBucket?.registeredRepos ?? topRegisteredRepos;
+  const workspacePresets = targetBucket?.workspacePresets ?? topWorkspacePresets;
+  const draftRepoIds = targetBucket?.draftRepoIds ?? topDraftRepoIds;
+  const presetsUnsupported = targetBucket?.presetsUnsupported ?? topPresetsUnsupported;
+  const loadingRepos = targetBucket?.loadingRepos ?? topLoadingRepos;
+
   const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
   const toggleDraftRepoId = useProjectStore((s) => s.toggleDraftRepoId);
   const loadRegisteredRepos = useProjectStore((s) => s.loadRegisteredRepos);
@@ -253,7 +281,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
 
-  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const nodeKey = effectiveTargetNodeId || endpointAddress || 'default';
   const capabilities = getPlatformCapabilities();
 
   const [hoveredWsId, setHoveredWsId] = React.useState<string | null>(null);
@@ -273,12 +301,20 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
   const heightAnimControlsRef = React.useRef<ReturnType<typeof animate> | null>(null);
   const heightAnimGenRef = React.useRef(0);
 
-  // 连接就绪或切换节点时拉取完整项目库与工作区预设，避免左栏空等浮层触发。
+  // 连接就绪或切换目标设备时拉取对应设备的项目库与工作区预设，避免左栏空等浮层触发。
   React.useEffect(() => {
-    if (legacyDaemonMode || connectionStatus !== 'connected') return;
-    void loadRegisteredRepos();
-    void loadWorkspacePresets();
-  }, [connectionStatus, legacyDaemonMode, loadRegisteredRepos, loadWorkspacePresets, nodeKey]);
+    if (legacyDaemonMode || !targetConnected) return;
+    const explicitNode = effectiveTargetNodeId || undefined;
+    void loadRegisteredRepos('', explicitNode);
+    void loadWorkspacePresets(explicitNode);
+  }, [
+    effectiveTargetNodeId,
+    legacyDaemonMode,
+    loadRegisteredRepos,
+    loadWorkspacePresets,
+    nodeKey,
+    targetConnected,
+  ]);
 
   // 节点切换时清空局部悬停与筛选词。
   React.useEffect(() => {
@@ -334,7 +370,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
   }, [registeredRepos, searchQuery]);
 
   const showWorkspaceRail = !presetsUnsupported && workspacePresets.length > 0;
-  const isReadOnly = disabled || connectionStatus === 'connecting';
+  const isReadOnly = disabled || targetConnecting;
 
   // 卸载时清理任何在途高度弹簧，避免离屏残留内联样式。
   React.useEffect(() => {
@@ -477,7 +513,8 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
 
   const handleAddProject = React.useCallback(async () => {
     if (isReadOnly || addingRepo) return;
-    if (!capabilities.canSelectLocalDir) {
+    // 严格遵守多机本机文件门控：仅当目标草稿设备确为本机直连时才拉起本机 OS 目录选择器，远端设备转入手动/项目库流程。
+    if (!capabilities.canSelectLocalDir || !canOpenLocalDirForTarget) {
       handleOpenSettings();
       return;
     }
@@ -485,7 +522,8 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
     try {
       const picked = await getVerdorClient().selectDirectory();
       if (!picked) return;
-      const created = await registerRepo({ originRootPath: picked });
+      const explicitNode = effectiveTargetNodeId || undefined;
+      const created = await registerRepo({ originRootPath: picked }, explicitNode);
       if (created.repoId && !useProjectStore.getState().draftRepoIds.includes(created.repoId)) {
         toggleDraftRepoId(created.repoId);
       }
@@ -495,12 +533,24 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
     } finally {
       setAddingRepo(false);
     }
-  }, [addingRepo, capabilities.canSelectLocalDir, handleOpenSettings, isReadOnly, pushToast, registerRepo, t, toggleDraftRepoId]);
+  }, [
+    addingRepo,
+    canOpenLocalDirForTarget,
+    capabilities.canSelectLocalDir,
+    effectiveTargetNodeId,
+    handleOpenSettings,
+    isReadOnly,
+    pushToast,
+    registerRepo,
+    t,
+    toggleDraftRepoId,
+  ]);
 
   const skillsNode = (
     <div className={cn(isReadOnly && 'pointer-events-none opacity-55')}>
       <SessionSkillsPopover
         mode="draft"
+        targetNodeId={effectiveTargetNodeId || undefined}
         align="end"
         triggerLabel={t('welcome.skills')}
         triggerVariant="ghost"
@@ -523,7 +573,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
         )}
       >
         <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
-          <FolderOpen className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+          <FolderOpen className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
           <span className="truncate text-foreground">
             {folderName ? t('welcome.legacySelected', { name: folderName }) : t('welcome.legacyUnselected')}
           </span>
@@ -845,7 +895,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                                   : isIncluded
                                     ? 'border-primary bg-primary'
                                     : isPartial
-                                      ? 'border-primary/70 bg-transparent'
+                                      ? 'border-emphasis/70 bg-transparent'
                                       : 'border-muted-foreground/35 bg-transparent group-hover:border-foreground/60',
                               )}
                             />

@@ -19,6 +19,7 @@ import { formatBytes } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { artifactDiffKey, useArtifactStore } from '@/stores/artifact.store';
 import { SheetContentLoading } from '../SheetContentLoading';
+import { resolveArtifactTargetNodeId } from './artifactDeviceHelpers';
 
 // ==============================
 // 导出组件 Props 接口
@@ -30,6 +31,8 @@ import { SheetContentLoading } from '../SheetContentLoading';
 export interface ArtifactDiffViewProps {
   /** 目标产物 ID。 */
   readonly artifactId: string;
+  /** 可选产物真实归属的设备节点 ID（用于多设备定向路由）。 */
+  readonly artifactNodeId?: string | null;
   /** 基准起始版本号。 */
   readonly fromVersion: number;
   /** 对比目标版本号。 */
@@ -80,6 +83,7 @@ function getChangeBadgeStyle(kind: ArtifactDiffChangeKind): {
  */
 export const ArtifactDiffView: React.FC<ArtifactDiffViewProps> = ({
   artifactId,
+  artifactNodeId,
   fromVersion,
   toVersion,
   versions = [],
@@ -91,6 +95,10 @@ export const ArtifactDiffView: React.FC<ArtifactDiffViewProps> = ({
   const diffKey = artifactDiffKey(artifactId, fromVersion, toVersion);
   const diff = useArtifactStore((s) => s.diffByKey[diffKey] ?? null);
   const loadArtifactDiff = useArtifactStore((s) => s.loadArtifactDiff);
+  const resolvedNodeId = resolveArtifactTargetNodeId({
+    explicitNodeId: artifactNodeId,
+    artifactId,
+  });
 
   const [loading, setLoading] = React.useState(false);
 
@@ -102,13 +110,13 @@ export const ArtifactDiffView: React.FC<ArtifactDiffViewProps> = ({
     }
     let active = true;
     setLoading(true);
-    void loadArtifactDiff(artifactId, fromVersion, toVersion).finally(() => {
+    void loadArtifactDiff(artifactId, fromVersion, toVersion, resolvedNodeId).finally(() => {
       if (active) setLoading(false);
     });
     return () => {
       active = false;
     };
-  }, [artifactId, diff, fromVersion, loadArtifactDiff, toVersion]);
+  }, [artifactId, diff, fromVersion, loadArtifactDiff, resolvedNodeId, toVersion]);
 
   const sortedVersionNums = React.useMemo(() => {
     const set = new Set<number>();
@@ -137,7 +145,7 @@ export const ArtifactDiffView: React.FC<ArtifactDiffViewProps> = ({
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-muted/25 px-3.5 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <GitCompareArrows
-            className="size-3.5 shrink-0 text-primary"
+            className="size-3.5 shrink-0 text-emphasis"
             strokeWidth={1.75}
             aria-hidden="true"
           />

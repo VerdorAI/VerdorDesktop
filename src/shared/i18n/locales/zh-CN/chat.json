@@ -41,19 +41,58 @@
   },
   "activity": {
     "verbs": {
-      "thinking": { "active": "思考中", "done": "已思考" },
-      "read": { "active": "读取中", "done": "已读取" },
-      "search": { "active": "检索中", "done": "已检索" },
-      "edit": { "active": "编辑中", "done": "已编辑" },
-      "exec": { "active": "执行中", "done": "已执行" },
-      "subagent": { "active": "创建子代理中", "done": "已创建子代理" },
-      "subsession": { "active": "创建子会话中", "done": "已创建子会话" },
-      "git_commit": { "active": "提交中", "done": "已提交" },
-      "git_push": { "active": "推送中", "done": "已推送" },
-      "git_switch_repo": { "active": "切换仓库中", "done": "已切换仓库" },
-      "approval": { "active": "等待审批", "done": "已审批" },
-      "question": { "active": "提问中", "done": "已提问" },
-      "tool": { "active": "调用中", "done": "已调用" }
+      "thinking": {
+        "active": "思考中",
+        "done": "已思考"
+      },
+      "read": {
+        "active": "读取中",
+        "done": "已读取"
+      },
+      "search": {
+        "active": "检索中",
+        "done": "已检索"
+      },
+      "edit": {
+        "active": "编辑中",
+        "done": "已编辑"
+      },
+      "exec": {
+        "active": "执行中",
+        "done": "已执行"
+      },
+      "subagent": {
+        "active": "创建子代理中",
+        "done": "已创建子代理"
+      },
+      "subsession": {
+        "active": "创建子会话中",
+        "done": "已创建子会话"
+      },
+      "git_commit": {
+        "active": "提交中",
+        "done": "已提交"
+      },
+      "git_push": {
+        "active": "推送中",
+        "done": "已推送"
+      },
+      "git_switch_repo": {
+        "active": "切换仓库中",
+        "done": "已切换仓库"
+      },
+      "approval": {
+        "active": "等待审批",
+        "done": "已审批"
+      },
+      "question": {
+        "active": "提问中",
+        "done": "已提问"
+      },
+      "tool": {
+        "active": "调用中",
+        "done": "已调用"
+      }
     },
     "compact": {
       "active": "压缩上下文中",
@@ -1139,6 +1178,12 @@
       "detailParallelWorktree": "并列挂载独立目录：{{path}}",
       "sensitiveAction": "敏感操作"
     }
+  },
+  "multiDevice": {
+    "runningOnDevice": "运行于 {{device}}",
+    "deviceOfflineNotice": "设备「{{device}}」当前离线或正在重连，恢复连接后可继续发送。",
+    "reconnectDeviceAction": "重新连接",
+    "targetDeviceBadgeAria": "所属设备：{{device}}"
   },
   "dragTrash": {
     "regionAriaLabel": "拖拽移除回收区",

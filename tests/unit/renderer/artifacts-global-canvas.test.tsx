@@ -28,8 +28,10 @@ vi.mock('@tanstack/react-router', async (original) => ({
 }));
 
 vi.mock('@/stores/connection.store', async (original) => {
-  const { useConnectionStore: store } = await original<typeof import('@/stores/connection.store')>();
+  const actual = await original<typeof import('@/stores/connection.store')>();
+  const { useConnectionStore: store } = actual;
   return {
+    ...actual,
     useConnectionStore: Object.assign(
       (select: (s: ReturnType<typeof store.getState>) => unknown) => select(store.getState()),
       store,

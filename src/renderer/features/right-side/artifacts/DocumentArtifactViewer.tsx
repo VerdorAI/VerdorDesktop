@@ -63,6 +63,7 @@ import {
   PendingReview,
   projectArtifactThreadToPendingReview,
 } from '../git/PendingReview';
+import { resolveArtifactTargetNodeId } from './artifactDeviceHelpers';
 import { UnifiedCommentThreadPopover } from './UnifiedCommentThreadPopover';
 import type { DocumentArtifactViewerProps } from './viewer-types';
 
@@ -172,6 +173,7 @@ function normalizeArtifactRelativeImagePath(
 
 export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
   artifact,
+  artifactNodeId,
   version,
   versionMeta,
   files,
@@ -190,6 +192,10 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
   const markdownScale = useUiStore((s) => s.markdownScale);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const effectiveSessionId = (sessionId ?? activeSessionId ?? '').trim();
+  const resolvedNodeId = resolveArtifactTargetNodeId({
+    explicitNodeId: artifactNodeId,
+    artifact,
+  });
 
   const detailKey = artifactVersionDetailKey(artifact.artifactId, version);
   const cachedVersionDetail = useArtifactStore((s) => s.versionDetailByKey[detailKey]);
@@ -248,19 +254,24 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
   React.useEffect(() => {
     if (files.length > 0 || cachedVersionDetail?.files?.length) return;
     if (!artifact.artifactId || version <= 0) return;
-    void useArtifactStore.getState().loadArtifactVersion(artifact.artifactId, version);
-  }, [artifact.artifactId, cachedVersionDetail?.files?.length, files.length, version]);
+    void useArtifactStore
+      .getState()
+      .loadArtifactVersion(artifact.artifactId, version, resolvedNodeId);
+  }, [artifact.artifactId, cachedVersionDetail?.files?.length, files.length, resolvedNodeId, version]);
 
   // 同步加载当前产物的统一评论线程（若未由外部传入）
   React.useEffect(() => {
     if (threads !== undefined) return;
     if (!artifact.artifactId) return;
-    void useArtifactStore.getState().loadCommentThreads({
-      targetKind: 'ARTIFACT',
-      targetId: artifact.artifactId,
-      includeResolved: true,
-    });
-  }, [artifact.artifactId, threads]);
+    void useArtifactStore.getState().loadCommentThreads(
+      {
+        targetKind: 'ARTIFACT',
+        targetId: artifact.artifactId,
+        includeResolved: true,
+      },
+      resolvedNodeId,
+    );
+  }, [artifact.artifactId, resolvedNodeId, threads]);
 
   // 关联工作区文件时，尽力读取磁盘当前 sha256 作为受控双向同步的 linkedExpectedSha256 乐观锁基线
   const refreshLinkedWorkspaceSha = React.useCallback(async (): Promise<string> => {
@@ -277,7 +288,17 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
       return fallbackSha;
     }
     try {
-      const res = await getVerdorClient().readWorkspaceFile({
+      const baseClient = getVerdorClient();
+      const scopedClient =
+        resolvedNodeId && resolvedNodeId !== 'default' && typeof baseClient.forNode === 'function'
+          ? baseClient.forNode(resolvedNodeId)
+          : baseClient;
+      if (typeof scopedClient.readWorkspaceFile !== 'function') {
+        const fallbackSha = docFile?.blobSha256 ?? '';
+        setLinkedExpectedSha256(fallbackSha);
+        return fallbackSha;
+      }
+      const res = await scopedClient.readWorkspaceFile({
         workspaceRoot: mountRoot,
         relativePath: artifact.linkedRelativePath,
         maxBytes: 4096,
@@ -290,7 +311,13 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
       setLinkedExpectedSha256(fallbackSha);
       return fallbackSha;
     }
-  }, [artifact.linkedMountId, artifact.linkedRelativePath, docFile?.blobSha256, hasLinkedFile]);
+  }, [
+    artifact.linkedMountId,
+    artifact.linkedRelativePath,
+    docFile?.blobSha256,
+    hasLinkedFile,
+    resolvedNodeId,
+  ]);
 
   React.useEffect(() => {
     if (!hasLinkedFile) {
@@ -322,7 +349,7 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
     setLoadFailed(false);
     void useArtifactStore
       .getState()
-      .pullBlob(docFile.blobSha256, { artifactId: artifact.artifactId })
+      .pullBlob(docFile.blobSha256, { artifactId: artifact.artifactId, nodeId: resolvedNodeId })
       .then((res) => {
         if (cancelled) return;
         if (!res) {
@@ -341,7 +368,9 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
         setPulledFromCache(res.fromCache);
         setLoading(false);
         if (!isHistoricalVersion && version > artifact.seenVersion) {
-          void useArtifactStore.getState().markArtifactSeen(artifact.artifactId, version);
+          void useArtifactStore
+            .getState()
+            .markArtifactSeen(artifact.artifactId, version, resolvedNodeId);
         }
       })
       .catch(() => {
@@ -359,6 +388,7 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
     docFile?.blobSha256,
     isHistoricalVersion,
     reloadNonce,
+    resolvedNodeId,
     version,
   ]);
 
@@ -372,21 +402,24 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
         const expectedLinkedSha = hasLinkedFile
           ? linkedExpectedSha256 || (await refreshLinkedWorkspaceSha())
           : '';
-        const res = await useArtifactStore.getState().updateArtifact({
-          artifactId: artifact.artifactId,
-          baseVersion: baseVer,
-          sessionId: effectiveSessionId,
-          files: [
-            {
-              path: docFile.path,
-              inlineContent: draftContent,
-              mimeType: docFile.mimeType || 'text/markdown; charset=utf-8',
-            },
-          ],
-          ...(hasLinkedFile && expectedLinkedSha
-            ? { linkedExpectedSha256: expectedLinkedSha }
-            : {}),
-        });
+        const res = await useArtifactStore.getState().updateArtifact(
+          {
+            artifactId: artifact.artifactId,
+            baseVersion: baseVer,
+            sessionId: effectiveSessionId,
+            files: [
+              {
+                path: docFile.path,
+                inlineContent: draftContent,
+                mimeType: docFile.mimeType || 'text/markdown; charset=utf-8',
+              },
+            ],
+            ...(hasLinkedFile && expectedLinkedSha
+              ? { linkedExpectedSha256: expectedLinkedSha }
+              : {}),
+          },
+          resolvedNodeId,
+        );
         if (!res) {
           useUiStore
             .getState()
@@ -447,6 +480,7 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
       linkedExpectedSha256,
       onSavedVersion,
       refreshLinkedWorkspaceSha,
+      resolvedNodeId,
       saving,
       t,
     ],
@@ -460,13 +494,16 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
     try {
       const detail = await useArtifactStore
         .getState()
-        .loadArtifactVersion(artifact.artifactId, latestVer);
+        .loadArtifactVersion(artifact.artifactId, latestVer, resolvedNodeId);
       const latestDocFile = detail ? findPrimaryDocumentFile(detail.files) : null;
       let latestText = savedContent;
       if (latestDocFile?.blobSha256) {
         const pulled = await useArtifactStore
           .getState()
-          .pullBlob(latestDocFile.blobSha256, { artifactId: artifact.artifactId });
+          .pullBlob(latestDocFile.blobSha256, {
+            artifactId: artifact.artifactId,
+            nodeId: resolvedNodeId,
+          });
         if (pulled) {
           latestText = decodeUtf8(pulled.bytes);
         }
@@ -485,7 +522,7 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
     } catch {
       setConflictState((prev) => (prev ? { ...prev, loadingLatest: false } : prev));
     }
-  }, [artifact.artifactId, conflictState, savedContent]);
+  }, [artifact.artifactId, conflictState, resolvedNodeId, savedContent]);
 
   const handleCopyContent = React.useCallback(async () => {
     try {
@@ -503,30 +540,33 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
     (target: ParagraphReviewDraftTarget, comment: string) => {
       void useArtifactStore
         .getState()
-        .createCommentThread({
-          targetKind: 'ARTIFACT',
-          targetId: artifact.artifactId,
-          creatorSessionId: effectiveSessionId,
-          anchor: {
-            artifactId: artifact.artifactId,
-            version,
-            path: docFile?.path || 'document.md',
-            blockIndex: target.startBlock,
-            startBlock: target.startBlock,
-            endBlock: target.endBlock,
-            startLine: target.approxStartLine,
-            endLine: target.approxEndLine,
-            blockTextHash: target.blockTextHash,
-            quoteText: target.quoteText ?? '',
-            anchorKind: 'paragraph',
+        .createCommentThread(
+          {
+            targetKind: 'ARTIFACT',
+            targetId: artifact.artifactId,
+            creatorSessionId: effectiveSessionId,
+            anchor: {
+              artifactId: artifact.artifactId,
+              version,
+              path: docFile?.path || 'document.md',
+              blockIndex: target.startBlock,
+              startBlock: target.startBlock,
+              endBlock: target.endBlock,
+              startLine: target.approxStartLine,
+              endLine: target.approxEndLine,
+              blockTextHash: target.blockTextHash,
+              quoteText: target.quoteText ?? '',
+              anchorKind: 'paragraph',
+            },
+            body: comment,
           },
-          body: comment,
-        })
+          resolvedNodeId,
+        )
         .catch(() => {
           useUiStore.getState().pushToast(t('artifacts.comments.createFailedToast'), 'error');
         });
     },
-    [artifact.artifactId, docFile?.path, effectiveSessionId, t, version],
+    [artifact.artifactId, docFile?.path, effectiveSessionId, resolvedNodeId, t, version],
   );
 
   // 将当前文档产物归属当前会话的未发送线程（含已发线程内待发追问）投影为块级待发批注胶囊
@@ -554,7 +594,7 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
         if (!matched?.blobSha256) return null;
         const pulled = await useArtifactStore
           .getState()
-          .pullBlob(matched.blobSha256, { artifactId: artifact.artifactId });
+          .pullBlob(matched.blobSha256, { artifactId: artifact.artifactId, nodeId: resolvedNodeId });
         if (!pulled) return null;
         return {
           bytes: pulled.bytes,
@@ -562,7 +602,7 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
         };
       },
     }),
-    [artifact.artifactId, docFile?.path, effectiveFiles],
+    [artifact.artifactId, docFile?.path, effectiveFiles, resolvedNodeId],
   );
 
   const handleRemoveEditorComment = React.useCallback(
@@ -570,12 +610,16 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
       const matched = editorPendingComments.find((item) => item.id === id);
       if (!matched) return;
       if (matched.commentId) {
-        void useArtifactStore.getState().deleteUnsentComment({ commentId: matched.commentId });
+        void useArtifactStore
+          .getState()
+          .deleteUnsentComment({ commentId: matched.commentId }, resolvedNodeId);
       } else if (matched.threadId) {
-        void useArtifactStore.getState().deleteCommentThread({ threadId: matched.threadId });
+        void useArtifactStore
+          .getState()
+          .deleteCommentThread({ threadId: matched.threadId }, resolvedNodeId);
       }
     },
-    [editorPendingComments],
+    [editorPendingComments, resolvedNodeId],
   );
 
   // 底部 PendingReview 悬浮坞：聚合当前会话工作区待发批注与本产物未发评论
@@ -733,7 +777,7 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
             onClick={() => void handleCopyContent()}
             className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
-            {copied ? <Check className="size-3.5 text-primary" /> : <ClipboardCopy className="size-3.5" />}
+            {copied ? <Check className="size-3.5 text-emphasis" /> : <ClipboardCopy className="size-3.5" />}
           </button>
 
           {onInspectRawFiles ? (
@@ -812,9 +856,9 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
       ) : effectiveWriting ? (
         <div
           data-slot="document-artifact-writing-banner"
-          className="flex items-center gap-2 border-b border-border/70 bg-primary/8 px-3 py-1.5 text-[11.5px] text-foreground"
+          className="flex items-center gap-2 border-b border-border/70 bg-emphasis/8 px-3 py-1.5 text-[11.5px] text-foreground"
         >
-          <Sparkles className="size-3.5 text-primary" strokeWidth={1.75} />
+          <Sparkles className="size-3.5 text-emphasis" strokeWidth={1.75} />
           <span>{t('artifacts.viewer.writingBanner')}</span>
         </div>
       ) : null}
@@ -929,6 +973,7 @@ export const DocumentArtifactViewer: React.FC<DocumentArtifactViewerProps> = ({
               onOpenChange={setCommentsPopoverOpen}
               targetKind="ARTIFACT"
               targetId={artifact.artifactId}
+              artifactNodeId={resolvedNodeId}
               targetTitle={artifact.title}
               sessionId={effectiveSessionId}
               anchor={commentAnchorDraft}

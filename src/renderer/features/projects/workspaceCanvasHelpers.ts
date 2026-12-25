@@ -10,10 +10,13 @@ import type {
   SessionSummary__Output,
   WorkspacePreset__Output,
 } from '@shared/types/index';
-import type {
-  LocalWorkspaceMeta,
-  RepoGitSnapshot,
-  RepoWorktreesSnapshot,
+import {
+  lookupCanvasRepoGit,
+  lookupCanvasRepoWorktrees,
+  lookupSelectedWorkdir,
+  type LocalWorkspaceMeta,
+  type RepoGitSnapshot,
+  type RepoWorktreesSnapshot,
 } from '@/stores/workspace-canvas.store';
 
 // ==============================
@@ -293,6 +296,7 @@ export function aggregateWorkspaceStats(
   repoWorktreesByPath: Readonly<Record<string, RepoWorktreesSnapshot>>,
   selectedWorkdirByKey: Readonly<Record<string, string>>,
   workspaceId: string,
+  nodeId?: string | null,
 ): WorkspaceAggregatedStats {
   let totalChanged = 0;
   let totalPlus = 0;
@@ -301,17 +305,19 @@ export function aggregateWorkspaceStats(
   const diffItems: WorkspaceAggregatedDiffItem[] = [];
 
   for (const repo of repos) {
-    const selectionKey = `${workspaceId}::${repo.repoId}`;
-    const workdirPath = selectedWorkdirByKey[selectionKey] || repo.originRootPath;
+    const workdirPath =
+      lookupSelectedWorkdir(selectedWorkdirByKey, workspaceId, repo.repoId, nodeId) ||
+      repo.originRootPath;
 
-    const worktreeItems = repoWorktreesByPath[repo.originRootPath]?.items ?? [];
+    const worktreeItems =
+      lookupCanvasRepoWorktrees(repoWorktreesByPath, nodeId, repo.originRootPath)?.items ?? [];
     if (worktreeItems.length > 0) {
       totalWorkdirs += worktreeItems.length;
     } else if (repo.originRootPath) {
       totalWorkdirs += 1;
     }
 
-    const gitStatus = repoGitByPath[workdirPath]?.status;
+    const gitStatus = lookupCanvasRepoGit(repoGitByPath, nodeId, workdirPath)?.status;
     const changes = gitStatus?.changes ?? [];
     for (const change of changes) {
       totalChanged += 1;

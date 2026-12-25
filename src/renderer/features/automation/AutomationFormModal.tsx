@@ -25,9 +25,14 @@ import type {
   AutomationTimeRuleDto,
   AutomationTimeRuleKindDto,
   AutomationTriggerKindDto,
+  GetConfigSummaryResponse__Output,
   PreviewAutomationScheduleResultDto,
 } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
+import {
+  DEFAULT_LOCAL_DEVICE_COLOR,
+  resolveDeviceColorTone,
+} from '@/components/ui/device-color-registry';
 import {
   Dialog,
   DialogContent,
@@ -37,8 +42,12 @@ import {
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SettingsSwitch } from '@/features/settings/components/SettingRow';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { getVerdorClient } from '@/platform/runtime';
 import { useAutomationStore } from '@/stores/automation.store';
-import { useConnectionStore } from '@/stores/connection.store';
+import {
+  resolvePreferredTargetNodeId,
+  useConnectionStore,
+} from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import {
@@ -53,9 +62,14 @@ import { AutomationSelect, type AutomationSelectOption } from './AutomationSelec
 export interface AutomationFormModalProps {
   readonly open: boolean;
   readonly editingSchedule: AutomationScheduleDto | null;
+  /** 编辑模式下计划归属的设备 ID（只读锁定，确保编辑发往原属节点）。 */
+  readonly editingNodeId?: string | null;
+  /** 新建模式下默认预选的执行设备 ID。 */
+  readonly defaultTargetNodeId?: string | null;
   readonly onClose: () => void;
   readonly onSaved: (result: {
     readonly schedule: AutomationScheduleDto;
+    readonly nodeId?: string;
     readonly webhookSecret?: string;
   }) => void;
 }
@@ -84,6 +98,8 @@ function composeEverySeconds(value: number, unit: IntervalUnit): number {
 export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
   open,
   editingSchedule,
+  editingNodeId,
+  defaultTargetNodeId,
   onClose,
   onSaved,
 }) => {
@@ -92,10 +108,83 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
   const updateAutomation = useAutomationStore((s) => s.updateAutomation);
   const previewSchedule = useAutomationStore((s) => s.previewSchedule);
 
-  const harnesses = useConnectionStore((s) => s.connection.harnesses);
-  const configSummary = useConnectionStore((s) => s.configSummary);
-  const registeredRepos = useProjectStore((s) => s.registeredRepos);
-  const sessions = useSessionStore((s) => s.sessions);
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const localDeviceId = useConnectionStore((s) => s.localDeviceId);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const connection = useConnectionStore((s) => s.connection);
+  const nodes = useConnectionStore((s) => s.nodes);
+  const topHarnesses = useConnectionStore((s) => s.connection.harnesses);
+  const topConfigSummary = useConnectionStore((s) => s.configSummary);
+  const configSummaryByNode = useConnectionStore((s) => s.configSummaryByNode);
+
+  const projectByNode = useProjectStore((s) => s.byNode);
+  const topRegisteredRepos = useProjectStore((s) => s.registeredRepos);
+  const loadProjectForNode = useProjectStore((s) => s.loadForNode);
+  const sessionsByNode = useSessionStore((s) => s.sessionsByNode);
+  const topSessions = useSessionStore((s) => s.sessions);
+
+  const connectedDevices = React.useMemo(
+    () => devices.filter((d) => d.status === 'connected'),
+    [devices],
+  );
+  const preferredTargetNodeId = React.useMemo(
+    () =>
+      resolvePreferredTargetNodeId({
+        devices,
+        devicesById,
+        localDeviceId,
+        viewScope,
+        focusedNodeId,
+        activeNodeId,
+        connection,
+        nodes,
+      }),
+    [activeNodeId, connection, devices, devicesById, focusedNodeId, localDeviceId, nodes, viewScope],
+  );
+
+  const [targetNodeId, setTargetNodeId] = React.useState<string>('');
+  const [fetchedConfigByNode, setFetchedConfigByNode] = React.useState<
+    Readonly<Record<string, GetConfigSummaryResponse__Output>>
+  >({});
+
+  const effectiveTargetNodeId = React.useMemo(() => {
+    if (editingSchedule) {
+      return (
+        editingNodeId?.trim() ||
+        preferredTargetNodeId ||
+        activeNodeId ||
+        ''
+      );
+    }
+    const clean = targetNodeId.trim();
+    if (clean && clean !== 'all') return clean;
+    const cleanDefault = defaultTargetNodeId?.trim();
+    if (cleanDefault && cleanDefault !== 'all') return cleanDefault;
+    return preferredTargetNodeId || connectedDevices[0]?.deviceId || activeNodeId || '';
+  }, [
+    activeNodeId,
+    connectedDevices,
+    defaultTargetNodeId,
+    editingNodeId,
+    editingSchedule,
+    preferredTargetNodeId,
+    targetNodeId,
+  ]);
+
+  const targetDevice = effectiveTargetNodeId ? devicesById[effectiveTargetNodeId] : undefined;
+  const harnesses = targetDevice ? targetDevice.harnesses : topHarnesses;
+  const configSummary =
+    (effectiveTargetNodeId
+      ? configSummaryByNode[effectiveTargetNodeId] ?? fetchedConfigByNode[effectiveTargetNodeId]
+      : null) ?? topConfigSummary;
+  const registeredRepos =
+    (effectiveTargetNodeId && projectByNode[effectiveTargetNodeId]?.registeredRepos) ||
+    topRegisteredRepos;
+  const sessions =
+    (effectiveTargetNodeId && sessionsByNode[effectiveTargetNodeId]) || topSessions;
 
   const defaultTimezone = React.useMemo(() => resolveLocalTimezone(), []);
 
@@ -131,12 +220,19 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
   const [submitting, setSubmitting] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
 
-  // 打开弹窗时初始化表单
+  // 打开弹窗时初始化表单（含默认执行设备）
+  const prevOpenRef = React.useRef(false);
   React.useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!open || !justOpened) return;
+
     setFormError(null);
     setPreview(null);
     if (editingSchedule) {
+      const ownerNode =
+        editingNodeId?.trim() || preferredTargetNodeId || activeNodeId || '';
+      setTargetNodeId(ownerNode);
       setTitle(editingSchedule.title);
       setInstructionText(editingSchedule.instructionText);
       setEnabled(editingSchedule.enabled);
@@ -166,6 +262,18 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
       );
       setMaxRetries(String(Math.max(0, Math.min(5, editingSchedule.maxRetries))));
     } else {
+      const initialNode =
+        (defaultTargetNodeId?.trim() && defaultTargetNodeId !== 'all'
+          ? defaultTargetNodeId.trim()
+          : '') ||
+        preferredTargetNodeId ||
+        connectedDevices[0]?.deviceId ||
+        activeNodeId ||
+        '';
+      setTargetNodeId(initialNode);
+      const initialRepos =
+        (initialNode && projectByNode[initialNode]?.registeredRepos) || topRegisteredRepos;
+      const initialSessions = (initialNode && sessionsByNode[initialNode]) || topSessions;
       setTitle('');
       setInstructionText('');
       setEnabled(true);
@@ -176,17 +284,95 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
       setEveryUnit('hours');
       setCronText('0 9 * * 1-5');
       setTimezone(defaultTimezone);
-      setGitRepoId(registeredRepos[0]?.repoId ?? '');
+      setGitRepoId(initialRepos[0]?.repoId ?? '');
       setGitBranch('main');
       setSessionMode('new_session');
-      setTargetSessionId(sessions[0]?.sessionId ?? '');
-      setWorkspaceRoot(registeredRepos[0]?.originRootPath ?? '');
+      setTargetSessionId(initialSessions[0]?.sessionId ?? '');
+      setWorkspaceRoot(initialRepos[0]?.originRootPath ?? '');
       setHarnessKind('');
       setProviderId('');
       setModelSelection('');
       setMaxRetries('1');
     }
-  }, [defaultTimezone, editingSchedule, open, registeredRepos, sessions]);
+  }, [
+    activeNodeId,
+    connectedDevices,
+    defaultTargetNodeId,
+    defaultTimezone,
+    editingNodeId,
+    editingSchedule,
+    open,
+    preferredTargetNodeId,
+    projectByNode,
+    sessionsByNode,
+    topRegisteredRepos,
+    topSessions,
+  ]);
+
+  // 动态按所选执行设备加载该设备的项目库与模型目录，确保新建跨机计划时选项精准匹配目标节点
+  React.useEffect(() => {
+    if (!open || !effectiveTargetNodeId || effectiveTargetNodeId === 'all') return;
+    if (!projectByNode[effectiveTargetNodeId]?.loaded) {
+      void loadProjectForNode(effectiveTargetNodeId).catch(() => {});
+    }
+    if (
+      configSummaryByNode[effectiveTargetNodeId] ||
+      fetchedConfigByNode[effectiveTargetNodeId]
+    ) {
+      return;
+    }
+    const baseClient = getVerdorClient();
+    const scopedClient =
+      typeof baseClient.forNode === 'function'
+        ? baseClient.forNode(effectiveTargetNodeId)
+        : baseClient;
+    if (typeof scopedClient.getConfigSummary !== 'function') return;
+
+    let cancelled = false;
+    void scopedClient
+      .getConfigSummary()
+      .then((summary) => {
+        if (cancelled) return;
+        setFetchedConfigByNode((prev) => ({ ...prev, [effectiveTargetNodeId]: summary }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    configSummaryByNode,
+    effectiveTargetNodeId,
+    fetchedConfigByNode,
+    loadProjectForNode,
+    open,
+    projectByNode,
+  ]);
+
+  const handleSelectTargetNode = React.useCallback(
+    (nextNodeId: string) => {
+      const clean = nextNodeId.trim();
+      if (!clean || clean === targetNodeId) return;
+      setTargetNodeId(clean);
+      const nextRepos = projectByNode[clean]?.registeredRepos ?? [];
+      const nextSessions = sessionsByNode[clean] ?? [];
+      setGitRepoId(nextRepos[0]?.repoId ?? '');
+      setWorkspaceRoot(nextRepos[0]?.originRootPath ?? '');
+      setTargetSessionId(nextSessions[0]?.sessionId ?? '');
+      setHarnessKind('');
+      setProviderId('');
+      setModelSelection('');
+    },
+    [projectByNode, sessionsByNode, targetNodeId],
+  );
+
+  const deviceOptions = React.useMemo<readonly AutomationSelectOption[]>(() => {
+    return connectedDevices.map((dev) => ({
+      value: dev.deviceId,
+      label: dev.alias?.trim() || dev.hostname?.trim() || dev.deviceId,
+      description: dev.hostname && dev.alias && dev.hostname !== dev.alias ? dev.hostname : undefined,
+      dotColor: resolveDeviceColorTone(dev.colorToken || DEFAULT_LOCAL_DEVICE_COLOR).dotColor,
+    }));
+  }, [connectedDevices]);
 
   const currentTimeRule = React.useMemo<AutomationTimeRuleDto>(() => {
     return {
@@ -210,7 +396,10 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
     let cancelled = false;
     setPreviewLoading(true);
     const timer = window.setTimeout(() => {
-      void previewSchedule({ timeRule: currentTimeRule, count: 3 })
+      void previewSchedule(
+        { timeRule: currentTimeRule, count: 3 },
+        effectiveTargetNodeId || undefined,
+      )
         .then((res) => {
           if (cancelled) return;
           setPreview(res);
@@ -232,7 +421,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [currentTimeRule, open, previewSchedule, t, triggerKind]);
+  }, [currentTimeRule, effectiveTargetNodeId, open, previewSchedule, t, triggerKind]);
 
   const triggerOptions = React.useMemo<
     ReadonlyArray<{ readonly value: AutomationTriggerKindDto; readonly label: React.ReactNode }>
@@ -499,16 +688,20 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
       setFormError(null);
       try {
         if (editingSchedule) {
-          const updated = await updateAutomation({
-            scheduleId: editingSchedule.scheduleId,
-            expectedRevision: editingSchedule.revision,
-            input,
-          });
-          onSaved({ schedule: updated });
+          const updated = await updateAutomation(
+            {
+              scheduleId: editingSchedule.scheduleId,
+              expectedRevision: editingSchedule.revision,
+              input,
+            },
+            effectiveTargetNodeId || undefined,
+          );
+          onSaved({ schedule: updated, nodeId: effectiveTargetNodeId || undefined });
         } else {
-          const created = await createAutomation(input);
+          const created = await createAutomation(input, effectiveTargetNodeId || undefined);
           onSaved({
             schedule: created.schedule,
+            nodeId: effectiveTargetNodeId || undefined,
             webhookSecret: created.webhookSecret,
           });
         }
@@ -522,6 +715,7 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
       createAutomation,
       currentTimeRule,
       editingSchedule,
+      effectiveTargetNodeId,
       enabled,
       gitBranch,
       gitRepoId,
@@ -585,6 +779,22 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
               </button>
             </div>
           </div>
+
+          {/* 0. 多设备在线时首位选择执行设备（新建可选，编辑锁定原归属设备） */}
+          {!editingSchedule && connectedDevices.length > 1 ? (
+            <div className="space-y-1">
+              <div className="text-[12px] font-medium text-muted-foreground">
+                {t('automation.targetDeviceLabel')}
+              </div>
+              <AutomationSelect
+                ariaLabel={t('automation.targetDeviceLabel')}
+                dataSlot="automation-target-device-select"
+                value={effectiveTargetNodeId}
+                onValueChange={handleSelectTargetNode}
+                options={deviceOptions}
+              />
+            </div>
+          ) : null}
 
           {/* 1. 计划标题与任务指令：直接落在单表面上，零冗余装饰框 */}
           <div className="space-y-3">
@@ -735,12 +945,12 @@ export const AutomationFormModal: React.FC<AutomationFormModalProps> = ({
                         ) : null}
                       </span>
                       {previewLoading ? (
-                        <span className="inline-flex items-center gap-1 text-primary">
+                        <span className="inline-flex items-center gap-1 text-emphasis">
                           <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
                           {t('automation.form.validating')}
                         </span>
                       ) : preview?.valid ? (
-                        <span className="inline-flex items-center gap-1 text-primary">
+                        <span className="inline-flex items-center gap-1 text-emphasis">
                           <CheckCircle2 className="size-3" strokeWidth={1.75} />
                           {t('automation.form.ruleValid')}
                         </span>

@@ -16,8 +16,13 @@ import {
   type UsageTimeRangeKey,
 } from '@shared/types/index';
 import { AiBrandIcon } from '@/components/icons';
+import {
+  DEFAULT_LOCAL_DEVICE_COLOR,
+  resolveDeviceColorTone,
+} from '@/components/ui/device-color-registry';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import type { UsageDeviceRef } from '@/stores/usage.store';
 import {
   buildRateLimitNotice,
   computeRemainingPercent,
@@ -46,10 +51,16 @@ export interface QuotaRingCardProps {
   readonly selected: boolean;
   /** 当同引擎存在多个账号或当前为非默认受管账号时显式展示账号别名徽章（`design/0068`）。 */
   readonly showAccountBadge?: boolean;
+  /** 「全部设备」多机聚合模式下是否展示所属设备或共用设备色标。 */
+  readonly showDeviceOwnership?: boolean;
+  /** 单设备归属元信息（未合并时展示单设备语义色点与别名）。 */
+  readonly ownerDevice?: UsageDeviceRef;
+  /** 经 `accountIdentityHash` 精确去重合并多台设备时的共用设备清单。 */
+  readonly sharedDevices?: readonly UsageDeviceRef[];
   readonly nowMs?: number;
   /** 兼容历史属性（无框单列横表模式下无需跨列补空）。 */
   readonly spanFullOnTwo?: boolean;
-  readonly onSelect: (providerScopeKey: string) => void;
+  readonly onSelect: (providerScopeKey: string, ownerNodeId?: string) => void;
   readonly onManageAuth?: (providerId: string) => void;
 }
 
@@ -58,7 +69,10 @@ export interface CompactLocalUsageCardProps {
   readonly activeRange: UsageTimeRangeKey;
   readonly selected: boolean;
   readonly showAccountBadge?: boolean;
-  readonly onSelect: (providerScopeKey: string) => void;
+  readonly showDeviceOwnership?: boolean;
+  readonly ownerDevice?: UsageDeviceRef;
+  readonly sharedDevices?: readonly UsageDeviceRef[];
+  readonly onSelect: (providerScopeKey: string, ownerNodeId?: string) => void;
 }
 
 // ==============================
@@ -189,6 +203,9 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
   activeRange,
   selected,
   showAccountBadge = false,
+  showDeviceOwnership = false,
+  ownerDevice,
+  sharedDevices,
   nowMs = Date.now(),
   onSelect,
   onManageAuth,
@@ -229,8 +246,11 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
   ]);
 
   const handleRowActivate = () => {
-    onSelect(scopeKey);
+    onSelect(scopeKey, ownerDevice?.nodeId);
   };
+
+  const hasSharedDevices = Boolean(showDeviceOwnership && sharedDevices && sharedDevices.length > 1);
+  const hasSingleOwnerBadge = Boolean(showDeviceOwnership && !hasSharedDevices && ownerDevice);
 
   return (
     <div
@@ -284,6 +304,47 @@ export const QuotaRingCard: React.FC<QuotaRingCardProps> = ({
             {subLineText ? (
               <div className="mt-0.5 truncate text-[11.5px] text-muted-foreground select-text">
                 {subLineText}
+              </div>
+            ) : null}
+            {hasSharedDevices && sharedDevices ? (
+              <div
+                data-slot="quota-shared-devices-badge"
+                className="mt-1 inline-flex max-w-full items-center gap-1.5 text-[10.5px] text-muted-foreground"
+              >
+                <span aria-hidden="true" className="inline-flex shrink-0 items-center -space-x-1">
+                  {sharedDevices.slice(0, 4).map((dev) => (
+                    <span
+                      key={dev.nodeId}
+                      className="size-2 rounded-full ring-1 ring-background"
+                      style={{
+                        backgroundColor: resolveDeviceColorTone(
+                          dev.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                        ).dotColor,
+                      }}
+                    />
+                  ))}
+                </span>
+                <span className="truncate">
+                  {t('usage.sharedByDevices', {
+                    devices: sharedDevices.map((d) => d.alias).join('、'),
+                  })}
+                </span>
+              </div>
+            ) : hasSingleOwnerBadge && ownerDevice ? (
+              <div
+                data-slot="quota-owner-device-badge"
+                className="mt-1 inline-flex max-w-full items-center gap-1.5 text-[10.5px] text-muted-foreground"
+              >
+                <span
+                  aria-hidden="true"
+                  className="size-[6px] shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: resolveDeviceColorTone(
+                      ownerDevice.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                    ).dotColor,
+                  }}
+                />
+                <span className="truncate">{ownerDevice.alias}</span>
               </div>
             ) : null}
           </div>
@@ -390,6 +451,9 @@ export const CompactLocalUsageCard: React.FC<CompactLocalUsageCardProps> = ({
   activeRange,
   selected,
   showAccountBadge = false,
+  showDeviceOwnership = false,
+  ownerDevice,
+  sharedDevices,
   onSelect,
 }) => {
   const { t } = useAppTranslation('market');
@@ -400,6 +464,8 @@ export const CompactLocalUsageCard: React.FC<CompactLocalUsageCardProps> = ({
   const subtitle = isPayg ? t('usage.card.paygSubtitle') : t('usage.card.localSubtitle');
   const totalTokens = sumUsageTokens(snapshot.rangeLocalUsage);
   const costText = formatUsageUsd(snapshot.rangeLocalUsage.costUsd);
+  const hasShared = Boolean(showDeviceOwnership && sharedDevices && sharedDevices.length > 1);
+  const hasOwner = Boolean(showDeviceOwnership && !hasShared && ownerDevice);
 
   return (
     <button
@@ -413,7 +479,7 @@ export const CompactLocalUsageCard: React.FC<CompactLocalUsageCardProps> = ({
         sessions: snapshot.rangeSessionCount,
         turns: snapshot.rangeTurnCount,
       })}`}
-      onClick={() => onSelect(scopeKey)}
+      onClick={() => onSelect(scopeKey, ownerDevice?.nodeId)}
       className={cn(
         'inline-flex cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-left transition-colors duration-150 ease-out select-none',
         selected ? 'bg-emphasis/12 text-foreground' : 'bg-secondary/45 hover:bg-accent',
@@ -431,6 +497,43 @@ export const CompactLocalUsageCard: React.FC<CompactLocalUsageCardProps> = ({
       {showAccountBadge && snapshot.accountLabel ? (
         <span className="rounded-sm bg-background/80 px-1 py-px text-[10px] text-muted-foreground">
           {snapshot.accountLabel}
+        </span>
+      ) : null}
+      {hasShared && sharedDevices ? (
+        <span
+          data-slot="compact-shared-devices-dots"
+          className="inline-flex shrink-0 items-center -space-x-1"
+          title={t('usage.sharedByDevices', {
+            devices: sharedDevices.map((d) => d.alias).join('、'),
+          })}
+        >
+          {sharedDevices.slice(0, 3).map((dev) => (
+            <span
+              key={dev.nodeId}
+              className="size-1.5 rounded-full ring-1 ring-background"
+              style={{
+                backgroundColor: resolveDeviceColorTone(
+                  dev.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+                ).dotColor,
+              }}
+            />
+          ))}
+        </span>
+      ) : hasOwner && ownerDevice ? (
+        <span
+          data-slot="compact-owner-device-badge"
+          className="inline-flex max-w-[90px] items-center gap-1 rounded-sm bg-background/80 px-1.5 py-px text-[10px] text-muted-foreground"
+        >
+          <span
+            aria-hidden="true"
+            className="size-[5px] shrink-0 rounded-full"
+            style={{
+              backgroundColor: resolveDeviceColorTone(
+                ownerDevice.colorToken || DEFAULT_LOCAL_DEVICE_COLOR,
+              ).dotColor,
+            }}
+          />
+          <span className="truncate">{ownerDevice.alias}</span>
         </span>
       ) : null}
       <span className="text-[11px] text-muted-foreground">{badgeText}</span>

@@ -29,6 +29,7 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { useArchiveStore } from '@/stores/archive.store';
+import { useSessionStore } from '@/stores/session.store';
 import { useArchiveActions } from './ArchiveProvider';
 import {
   computeSnapshotDaysRemaining,
@@ -44,7 +45,15 @@ import {
 
 /** 只读归档历史也可由深链接直接进入，不依赖归档箱是否展开。 */
 export function useArchivedSession(sessionId?: string | null, summary?: Session | null) {
-  const archived = useArchiveStore((s) => s.items.find((item) => item.sessionId === sessionId));
+  const archived = useArchiveStore((s) => {
+    const direct = s.items.find((item) => item.sessionId === sessionId);
+    if (direct) return direct;
+    for (const bucket of Object.values(s.byNode)) {
+      const found = bucket.items.find((item) => item.sessionId === sessionId);
+      if (found) return found;
+    }
+    return undefined;
+  });
   return archived ?? (summary?.sessionId === sessionId && Number(summary?.archivedUnixMs) ? summary : null);
 }
 
@@ -56,9 +65,10 @@ function useSnapshot(sessionId: string, mountKey?: string) {
   const [result, setResult] = React.useState<Response>();
   const [error, setError] = React.useState('');
   const getSnapshot = useArchiveStore((s) => s.getSnapshot);
+  const sessionNodeId = useSessionStore((s) => s.nodeIdBySessionId[sessionId]);
   React.useEffect(() => {
     let active = true;
-    void getSnapshot(sessionId, mountKey !== undefined, mountKey).then(
+    void getSnapshot(sessionId, mountKey !== undefined, mountKey, sessionNodeId).then(
       (value) => {
         if (active) setResult(value);
       },
@@ -69,7 +79,7 @@ function useSnapshot(sessionId: string, mountKey?: string) {
     return () => {
       active = false;
     };
-  }, [getSnapshot, sessionId, mountKey]);
+  }, [getSnapshot, sessionId, mountKey, sessionNodeId]);
   return { result, error };
 }
 

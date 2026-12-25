@@ -24,6 +24,7 @@ import {
   Tags,
 } from 'lucide-react';
 import type { RegisteredRepo__Output, RepoTagRef__Output } from '@shared/types/index';
+import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
 import { TagPill } from '@/components/ui/tag-pill';
@@ -39,7 +40,15 @@ import {
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
+import {
+  lookupCanvasRepoGit,
+  useWorkspaceCanvasStore,
+} from '@/stores/workspace-canvas.store';
+import {
+  makeNormalizedTagKey,
+  ProjectDeviceBadge,
+  repoRefsMatchNormalizedTagKey,
+} from './projectDeviceHelpers';
 import { RepoAvatar } from './RepoAvatar';
 
 // ==============================
@@ -71,6 +80,12 @@ function useSafeRouter() {
 /** {@link ProjectsLibraryView} 组件输入属性。 */
 export interface ProjectsLibraryViewProps {
   readonly repos: readonly RegisteredRepo__Output[];
+  /** 可选按 `repoId` 映射所属设备 ID（多设备混排时用于路由 RPC、Git 快照与展示设备微标）。 */
+  readonly repoNodeById?: Readonly<Record<string, string>>;
+  /** 多设备「全部设备」混排视角开关：为 true 时展示设备色点微标并按归一化标签名聚合筛选。 */
+  readonly showDeviceBadges?: boolean;
+  /** 顶栏上下文设备范围胶囊切换回调（同步 `/nodes/all/projects` 与 `/nodes/$nodeId/projects`）。 */
+  readonly onScopeChange?: (nextScope: 'all' | string) => void;
   readonly loading: boolean;
   readonly unsupported: boolean;
   readonly sidebarOpen: boolean;
@@ -80,8 +95,8 @@ export interface ProjectsLibraryViewProps {
   readonly onExpandSidebar: () => void;
   readonly onRefresh: () => void;
   readonly onOpenAddProject: () => void;
-  readonly onOpenDetail: (repoId: string) => void;
-  readonly onRequestRemove: (repo: RegisteredRepo__Output) => void;
+  readonly onOpenDetail: (repoId: string, nodeId?: string) => void;
+  readonly onRequestRemove: (repo: RegisteredRepo__Output, nodeId?: string) => void;
   /** 可选初始筛选的全局标签 ID（对应 URL `tagFilter`）。 */
   readonly initialTagFilter?: string;
   /** 可选点击行内标签胶囊直达「标签管理」对应标签的回调。 */
@@ -97,6 +112,9 @@ export interface ProjectsLibraryViewProps {
  */
 export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
   repos,
+  repoNodeById,
+  showDeviceBadges = false,
+  onScopeChange,
   loading,
   unsupported,
   sidebarOpen,
@@ -116,6 +134,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
   const { t } = useAppTranslation('projects');
   const router = useSafeRouter();
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const devicesById = useConnectionStore((s) => s.devicesById);
   const nodeKey = activeNodeId || 'default';
 
   const tagDefinitions = useSessionStore((s) => s.tagDefinitions);
@@ -159,7 +178,8 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
     for (const repo of repos) {
       const refs = resolvedTagsByRepoId.get(repo.repoId) ?? [];
       for (const ref of refs) {
-        const key = tagFilterKeyForRef(ref);
+        // 多设备「全部设备」混排视角按归一化标签名（name.trim().toLowerCase()）跨设备聚合
+        const key = showDeviceBadges ? makeNormalizedTagKey(ref.name) : tagFilterKeyForRef(ref);
         if (!map.has(key)) {
           map.set(key, {
             key,
@@ -172,7 +192,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
       }
     }
     return Array.from(map.values());
-  }, [repos, resolvedTagsByRepoId]);
+  }, [repos, resolvedTagsByRepoId, showDeviceBadges]);
 
   React.useEffect(() => {
     if (activeTagKey === 'all') return;
@@ -201,8 +221,13 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
     const q = query.trim().toLowerCase();
     return repos.filter((repo) => {
       const refs = resolvedTagsByRepoId.get(repo.repoId) ?? [];
-      if (activeTagKey !== 'all' && !refs.some((ref) => tagFilterKeyForRef(ref) === activeTagKey)) {
-        return false;
+      if (activeTagKey !== 'all') {
+        const matchedTag = showDeviceBadges && activeTagKey.startsWith('norm:')
+          ? repoRefsMatchNormalizedTagKey(refs, activeTagKey)
+          : refs.some((ref) => tagFilterKeyForRef(ref) === activeTagKey);
+        if (!matchedTag) {
+          return false;
+        }
       }
       if (!q) return true;
       return (
@@ -212,7 +237,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
         refs.some((ref) => ref.name.toLowerCase().includes(q))
       );
     });
-  }, [activeTagKey, query, repos, resolvedTagsByRepoId]);
+  }, [activeTagKey, query, repos, resolvedTagsByRepoId, showDeviceBadges]);
 
   const selectedIdsList = React.useMemo(
     () => Array.from(selectedRepoIds),
@@ -297,30 +322,46 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
     if (selectedIdsList.length === 0 || inlineBatchTagIds.length === 0 || batchSubmitting) return;
     setBatchSubmitting(true);
     try {
-      const result = await batchUpdateRepoTags({
-        repoIds: selectedIdsList,
-        ...(inlineBatchAction === 'add'
-          ? { addTagIds: inlineBatchTagIds }
-          : { removeTagIds: inlineBatchTagIds }),
-      });
-      if (result.skippedLimitCount > 0) {
+      const idsByNode = new Map<string, string[]>();
+      for (const repoId of selectedIdsList) {
+        const ownerNode = repoNodeById?.[repoId] || '';
+        const list = idsByNode.get(ownerNode) ?? [];
+        list.push(repoId);
+        idsByNode.set(ownerNode, list);
+      }
+      let totalUpdated = 0;
+      let totalSkipped = 0;
+      for (const [ownerNode, nodeRepoIds] of idsByNode.entries()) {
+        const result = await batchUpdateRepoTags(
+          {
+            repoIds: nodeRepoIds,
+            ...(inlineBatchAction === 'add'
+              ? { addTagIds: inlineBatchTagIds }
+              : { removeTagIds: inlineBatchTagIds }),
+          },
+          ownerNode || undefined,
+        );
+        totalUpdated += result.updatedCount;
+        totalSkipped += result.skippedLimitCount;
+      }
+      if (totalSkipped > 0) {
         pushToast(
           inlineBatchAction === 'add'
             ? t('tags.batchReposAddedPartialToast', {
-                count: result.updatedCount,
-                skipped: result.skippedLimitCount,
+                count: totalUpdated,
+                skipped: totalSkipped,
               })
             : t('tags.batchReposRemovedPartialToast', {
-                count: result.updatedCount,
-                skipped: result.skippedLimitCount,
+                count: totalUpdated,
+                skipped: totalSkipped,
               }),
           'warning',
         );
       } else {
         pushToast(
           inlineBatchAction === 'add'
-            ? t('tags.batchReposAddedToast', { count: result.updatedCount })
-            : t('tags.batchReposRemovedToast', { count: result.updatedCount }),
+            ? t('tags.batchReposAddedToast', { count: totalUpdated })
+            : t('tags.batchReposRemovedToast', { count: totalUpdated }),
         );
       }
       setInlineBatchTagIds([]);
@@ -340,6 +381,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
     inlineBatchAction,
     inlineBatchTagIds,
     pushToast,
+    repoNodeById,
     selectedIdsList,
     t,
   ]);
@@ -384,6 +426,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
           className="flex shrink-0 items-center gap-2"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
+          <ContextualDeviceScopePill mode="scope" onScopeChange={onScopeChange} />
           <Button
             type="button"
             variant="outline"
@@ -395,7 +438,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
             className={cn(
               'h-[29px] shrink-0 text-[12.5px]',
               bulkMode
-                ? 'border-primary/50 bg-primary/12 text-primary hover:bg-primary/18 hover:text-primary'
+                ? 'border-emphasis/50 bg-emphasis/12 text-emphasis hover:bg-emphasis/18 hover:text-emphasis'
                 : 'bg-background',
             )}
           >
@@ -500,7 +543,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
                         className={cn(
                           'h-5 cursor-pointer rounded-md border px-2 text-[11px] leading-none tx-fast',
                           activeTagKey === 'all'
-                            ? 'border-primary bg-primary/12 font-medium text-primary'
+                            ? 'border-emphasis bg-emphasis/12 font-medium text-emphasis'
                             : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
                         )}
                       >
@@ -539,7 +582,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
               {bulkMode ? (
                 <div
                   data-slot="projects-library-bulk-bar"
-                  className="sticky top-0 z-[var(--z-local-float)] space-y-2.5 rounded-xl border border-primary/35 bg-card/95 px-3.5 py-2.5 shadow-sm backdrop-blur-sm"
+                  className="sticky top-0 z-[var(--z-local-float)] space-y-2.5 rounded-xl border border-emphasis/35 bg-card/95 px-3.5 py-2.5 shadow-sm backdrop-blur-sm"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
@@ -686,7 +729,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
                                 className={cn(
                                   'inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md border px-1.5 tx-fast',
                                   picked
-                                    ? 'border-primary/65 bg-primary/12 text-foreground'
+                                    ? 'border-emphasis/65 bg-emphasis/12 text-foreground'
                                     : 'border-border/70 bg-background/80 text-muted-foreground hover:border-border hover:bg-muted/60',
                                 )}
                               >
@@ -700,7 +743,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
                                   {def.name}
                                 </span>
                                 {picked ? (
-                                  <Check className="size-3 text-primary" strokeWidth={2.25} aria-hidden="true" />
+                                  <Check className="size-3 text-emphasis" strokeWidth={2.25} aria-hidden="true" />
                                 ) : null}
                               </button>
                             );
@@ -712,7 +755,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
                           <button
                             type="button"
                             onClick={handleNavigateToTags}
-                            className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-primary hover:underline"
+                            className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-emphasis hover:underline"
                           >
                             <span>{t('tags.goCreateTag')}</span>
                             <ArrowUpRight className="size-3" strokeWidth={1.85} aria-hidden="true" />
@@ -736,21 +779,28 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
                 ) : (
                   filtered.map((repo) => {
                     const checked = selectedRepoIds.has(repo.repoId);
+                    const repoNodeId = repoNodeById?.[repo.repoId];
+                    const repoDevice = repoNodeId ? devicesById[repoNodeId] : undefined;
                     const resolvedTags = resolvedTagsByRepoId.get(repo.repoId) ?? [];
                     const visibleTags = resolvedTags.slice(0, MAX_INLINE_REPO_TAGS);
                     const overflowTagCount = Math.max(0, resolvedTags.length - visibleTags.length);
-                    const gitSnap = repoGitByPath[repo.originRootPath]?.status;
+                    const gitSnap = lookupCanvasRepoGit(
+                      repoGitByPath,
+                      repoNodeId || activeNodeId,
+                      repo.originRootPath,
+                    )?.status;
                     const branchLabel = repo.gitMeta?.currentBranch || gitSnap?.branch || '';
                     const changedCount = gitSnap?.changes?.length ?? 0;
 
                     return (
                       <div
-                        key={repo.repoId}
+                        key={repoNodeId ? `${repoNodeId}::${repo.repoId}` : repo.repoId}
                         data-slot="registered-repo-row"
                         data-repo-id={repo.repoId}
+                        data-node-id={repoNodeId || undefined}
                         className={cn(
                           'flex items-center justify-between gap-4 rounded-lg px-3.5 py-3 tx-fast hover:bg-accent/55',
-                          bulkMode && checked && 'bg-primary/8',
+                          bulkMode && checked && 'bg-emphasis/8',
                         )}
                       >
                         <div
@@ -758,14 +808,14 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
                           tabIndex={0}
                           onClick={() => {
                             if (bulkMode) toggleSelectRepo(repo.repoId);
-                            else onOpenDetail(repo.repoId);
+                            else onOpenDetail(repo.repoId, repoNodeId);
                           }}
                           onKeyDown={(event) => {
                             if (event.target !== event.currentTarget) return;
                             if (event.key === 'Enter' || event.key === ' ') {
                               event.preventDefault();
                               if (bulkMode) toggleSelectRepo(repo.repoId);
-                              else onOpenDetail(repo.repoId);
+                              else onOpenDetail(repo.repoId, repoNodeId);
                             }
                           }}
                           className="flex min-w-0 flex-1 cursor-pointer items-center gap-3.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
@@ -792,6 +842,13 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
                               <span className="truncate text-[14px] font-medium text-foreground">
                                 {repo.displayName}
                               </span>
+
+                              {showDeviceBadges && repoDevice ? (
+                                <ProjectDeviceBadge
+                                  device={repoDevice}
+                                  dataSlot="project-device-badge"
+                                />
+                              ) : null}
 
                               {branchLabel ? (
                                 <span className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-muted-foreground">
@@ -859,7 +916,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
                             size="sm"
                             data-slot="registered-repo-detail-btn"
                             aria-label={t('library.detailAria', { name: repo.displayName })}
-                            onClick={() => onOpenDetail(repo.repoId)}
+                            onClick={() => onOpenDetail(repo.repoId, repoNodeId)}
                             className="h-7 shrink-0 whitespace-nowrap bg-background px-2.5 text-[12px]"
                           >
                             {t('library.detail')}
@@ -870,7 +927,7 @@ export const ProjectsLibraryView: React.FC<ProjectsLibraryViewProps> = ({
                             size="sm"
                             data-slot="registered-repo-remove-btn"
                             aria-label={t('library.removeAria', { name: repo.displayName })}
-                            onClick={() => onRequestRemove(repo)}
+                            onClick={() => onRequestRemove(repo, repoNodeId)}
                             className="h-7 shrink-0 whitespace-nowrap px-2.5 text-[12px] text-destructive hover:bg-destructive/10 hover:text-destructive"
                           >
                             {t('common.remove')}

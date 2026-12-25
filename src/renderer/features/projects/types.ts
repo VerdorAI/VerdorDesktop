@@ -35,6 +35,8 @@ export interface WorkspaceSidebarPanelProps {
 export interface WorkspaceInlineChatPaneProps {
   /** 当前选中的工作区预设。 */
   workspace: WorkspacePreset__Output;
+  /** 该工作区所属的唯一设备节点 ID。 */
+  workspaceNodeId?: string;
   /** 当前工作区关联的已登记项目列表。 */
   repos: readonly RegisteredRepo__Output[];
   /** 当前聚焦的单项目 ID；`null` 表示工作区总览态。 */
