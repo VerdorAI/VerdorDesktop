@@ -39,6 +39,7 @@ import {
   useUiStore,
   type PluginTabId,
   type ResolvedMotionMode,
+  type RightPaneState,
   type RightSidePluginSlot,
 } from '@/stores/ui.store';
 import { RightArtifactsPane } from './artifacts/RightArtifactsPane';
@@ -533,6 +534,26 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     paneBodyReady,
   ]);
 
+  const hiddenKeepAlivePluginPane = React.useMemo<RightPaneState>(
+    () => ({
+      ...pane,
+      sheetOpen: false,
+      selectedItemPath: null,
+    }),
+    // 隐藏态保活插件冻结副本仅同步非选区结构字段，严禁透传其他模块（文件/变更/产物）的 selectedItemPath / sheetOpen（P1-9）。
+    [
+      pane.activePluginTabId,
+      pane.activeTab,
+      pane.customSheetWidth,
+      pane.fsFilter,
+      pane.fsViewMode,
+      pane.openFileTabs,
+      pane.openPluginTabs,
+      pane.openTabs,
+      pane.selectedItemRoot,
+    ],
+  );
+
   // 按 pane.openPluginTabs 稳定顺序输出当前处于 LRU 保活池的插件槽位，避免切标签重排 DOM 导致滚动位置重置。
   const keepAlivePluginSlotsToMount = React.useMemo(() => {
     const lru = mountedKeepAlivePluginTabs.filter((id) =>
@@ -921,7 +942,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       data-mobile-sheet-fullscreen={isMobileFullscreenSheet ? 'true' : 'false'}
       data-drop-target={isCrossPaneDropHighlight ? 'true' : undefined}
       className={cn(
-        'contain-panel tx-sheet absolute right-0 flex flex-col overflow-hidden bg-card text-card-foreground',
+        'contain-panel tx-sheet absolute right-0 flex flex-col overflow-hidden bg-card text-card-foreground [-webkit-app-region:no-drag]',
         isMobileViewport || isFilePreviewMaximized
           ? 'inset-0 rounded-none border-0'
           : floatingShellVariants({ surface: 'card' }),
@@ -1008,6 +1029,8 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
             const isPluginVisible =
               activePluginSlot?.tabId === pluginSlot.tabId &&
               (!browserRuntime || isPaneLiveVisible);
+            const isolatedPane =
+              pane.activePluginTabId === pluginSlot.tabId ? pane : hiddenKeepAlivePluginPane;
             return (
               <React.Activity
                 key={pluginSlot.tabId}
@@ -1024,7 +1047,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
                 >
                   <RightPluginSlotPane
                     paneIdx={paneIdx}
-                    pane={pane}
+                    pane={isolatedPane}
                     slot={pluginSlot}
                     isMobileViewport={isMobileViewport}
                     inlineDetail={isInlineDetail}

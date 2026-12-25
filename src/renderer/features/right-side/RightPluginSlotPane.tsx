@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { m } from 'motion/react';
-import { ChevronsRight } from 'lucide-react';
+import { ArrowLeft, ChevronsRight } from 'lucide-react';
 import { PluginPaneContent } from '@/features/plugins/PluginPaneContent';
 import { useActivePluginDaemonKey } from '@/features/plugins/sdui/primitives/context';
 import { buildPluginViewCacheKey } from '@/features/plugins/sdui/viewCache';
@@ -88,7 +88,9 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const hasLivePlugin = usePluginStore((s) =>
     s.plugins.some((p) => p.pluginId === slot.pluginId),
   );
-  const sheetViewId = pane.selectedItemPath || 'main';
+  const rawSelectedViewId = (pane.selectedItemPath ?? '').trim();
+  const hasSelectedDetail = Boolean(rawSelectedViewId && rawSelectedViewId !== 'main');
+  const sheetViewId = hasSelectedDetail ? rawSelectedViewId : 'main';
   const scopedSheetKey = buildPluginViewCacheKey({
     nodeKey: daemonKey,
     workspaceScope: workspaceRoot,
@@ -152,7 +154,21 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const isOverlaySheet = allowSheet && pane.sheetOpen && !inlineDetail;
   const showSheet = allowSheet && (isOverlaySheet || inlineDetail);
   const hideCompactList = isMobileViewport && showSheet;
-  const showContextualRail = showSheet && isEdgeChrome && sheetViewId !== 'main';
+  const showContextualRail = showSheet && isEdgeChrome && hasSelectedDetail;
+  const [railFellBackToMain, setRailFellBackToMain] = React.useState(false);
+
+  React.useEffect(() => {
+    setRailFellBackToMain(false);
+  }, [sheetViewId, showContextualRail]);
+
+  const requiresSelectionForDetail = isEdgeChrome || slot.sheet.policy === 'sheet-on-select';
+  const showEmptySheetState =
+    showSheet && hasLivePlugin && requiresSelectionForDetail && !hasSelectedDetail;
+  const showInlineCloseButton =
+    !isMobileViewport &&
+    inlineDetail &&
+    hasSelectedDetail &&
+    (!isEdgeChrome || railFellBackToMain);
   const showLegacyExpandTrigger =
     allowSheet && !showSheet && !isEdgeChrome && slot.sheet.policy !== 'sheet-on-select';
 
@@ -198,6 +214,40 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                 >
                   <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 </button>
+              ) : showInlineCloseButton ? (
+                <button
+                  type="button"
+                  data-slot="right-plugin-inline-close-btn"
+                  onClick={() => collapsePaneSheet(paneIdx)}
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  title={t('shell.backToList')}
+                  aria-label={t('shell.backToList')}
+                >
+                  <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{t('shell.backToList')}</span>
+                </button>
+              ) : null}
+            </div>
+          ) : isEdgeChrome && showInlineCloseButton ? (
+            <div
+              data-slot="right-plugin-inline-back-bar"
+              className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-2.5 text-[12px] select-none"
+            >
+              <button
+                type="button"
+                data-slot="right-plugin-inline-close-btn"
+                onClick={() => collapsePaneSheet(paneIdx)}
+                className="inline-flex h-6.5 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                title={t('shell.backToList')}
+                aria-label={t('shell.backToList')}
+              >
+                <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>{t('shell.backToList')}</span>
+              </button>
+              {sheetDocTitle ? (
+                <span className="truncate text-[11.5px] text-muted-foreground">
+                  {sheetDocTitle}
+                </span>
               ) : null}
             </div>
           ) : null}
@@ -205,11 +255,20 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
           <div
             data-plugin-view-slot="sheet"
             className={cn(
-              'min-h-0 flex-1 overflow-y-auto text-[12.5px]',
-              isEdgeChrome ? 'flex flex-col' : 'p-4',
+              'min-h-0 flex-1 text-[12.5px]',
+              isEdgeChrome || showEmptySheetState
+                ? 'flex flex-col overflow-hidden'
+                : 'overflow-y-auto p-4',
             )}
           >
-            {!contentReady ? (
+            {showEmptySheetState ? (
+              <div
+                data-slot="right-plugin-sheet-empty"
+                className="flex min-h-0 flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground select-none"
+              >
+                {t('shell.selectPluginItemHint')}
+              </div>
+            ) : !contentReady ? (
               <SheetContentLoading
                 variant="plugin"
                 label={t('shell.preparingExtensionView')}
@@ -244,8 +303,8 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
           data-slot="right-plugin-list"
           data-contextual-rail={showContextualRail ? 'true' : undefined}
           className={cn(
-            'flex min-w-0 flex-col overflow-y-auto bg-background',
-            !isEdgeChrome && 'p-3',
+            'flex min-h-0 min-w-0 flex-col bg-background',
+            isEdgeChrome ? 'overflow-hidden' : 'overflow-y-auto p-3',
             showSheet
               ? cn(isEdgeChrome ? 'w-[280px]' : 'w-[292px]', 'shrink-0 border-l border-border')
               : 'w-full flex-1',
@@ -255,8 +314,8 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
             <div
               data-plugin-view-slot="compact"
               className={cn(
-                'min-w-0 flex-1 text-[12px]',
-                isEdgeChrome ? 'flex flex-col' : 'space-y-2.5',
+                'min-h-0 min-w-0 flex-1 text-[12px]',
+                isEdgeChrome ? 'flex flex-col overflow-hidden' : 'space-y-2.5',
               )}
             >
               {showContextualRail ? (
@@ -267,6 +326,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                   viewId={`${sheetViewId}:rail`}
                   sharedStateViewId={sheetViewId}
                   fallbackToMainOnMissing
+                  onFallbackToMainChange={setRailFellBackToMain}
                   paneIdx={paneIdx}
                   edgeChrome
                 />

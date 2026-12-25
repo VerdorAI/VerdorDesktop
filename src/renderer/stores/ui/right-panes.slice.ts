@@ -258,31 +258,84 @@ function preservesSelectedItemAcrossSwitch(
   return isFileDomain(prevTab) && isFileDomain(nextTab);
 }
 
-// 统一计算页签切换后的 Sheet 展开态与选中路径：`sheet-on-select` 保持已展开的 Sheet，`sheet-optional`（终端）与 `locked-compact`（看板）默认归位紧凑态；
-// 宽屏内嵌直显态下恒保持 `sheetOpen: false`，由面板容器直接平铺呈现详情。
+// 统一计算页签切换后的 Sheet 展开态与选中路径：
+// - 切向 `files` 且未继承选区时，若已有打开文件标签则自动恢复最近/活跃文件，避免切回丢失预览；
+// - 切向依赖选中条目的 `sheet-on-select` 模块（插件 / `artifacts` / 无文件 `files`）且无有效选中项时，自动归位 `sheetOpen: false` 防空壳遮罩死态；
+// - `sheet-optional`（终端）与 `locked-compact`（看板）默认归位紧凑态；宽屏内嵌直显态恒保持 `sheetOpen: false`。
 function resolveSheetStateOnTabSwitch(
   prevTab: RightSideTabId | null,
   nextTab: RightSideTabId | null,
-  target: Pick<RightPaneState, 'sheetOpen' | 'selectedItemPath' | 'openFileTabs'>,
+  target: Pick<
+    RightPaneState,
+    'sheetOpen' | 'selectedItemPath' | 'selectedItemRoot' | 'openFileTabs' | 'fsViewMode'
+  >,
   pluginSlots: Readonly<Record<string, RightSidePluginSlot>>,
   inlineDetailActive = false,
-): { sheetOpen: boolean; selectedItemPath: string | null } {
+): {
+  sheetOpen: boolean;
+  selectedItemPath: string | null;
+  selectedItemRoot?: string | null;
+  fsViewMode?: RightPaneState['fsViewMode'];
+} {
   const allowSheet = isSheetAllowedTab(nextTab, pluginSlots);
   const policy = getRightSideTabPolicy(nextTab, pluginSlots);
   const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, nextTab, target);
   const leavingExternalFiles =
     prevTab === 'files' && nextTab !== 'files' && isExternalSelectedItem(target);
+
+  const restoredFileTab =
+    nextTab === 'files' && !keepsSelection && target.openFileTabs.length > 0
+      ? ([...target.openFileTabs]
+          .reverse()
+          .find((tab) => target.selectedItemRoot && tab.root === target.selectedItemRoot) ??
+        target.openFileTabs[target.openFileTabs.length - 1] ??
+        null)
+      : null;
+
+  const selectedItemPath = allowSheet
+    ? keepsSelection
+      ? target.selectedItemPath
+      : (restoredFileTab?.path ?? null)
+    : null;
+
+  const requiresSelectionForSheet =
+    nextTab === 'files' ||
+    nextTab === 'artifacts' ||
+    (isPluginTabId(nextTab) && policy === 'sheet-on-select');
+
   const sheetOpen = inlineDetailActive
     ? false
     : policy === 'sheet-on-open'
       ? true
-      : allowSheet && policy !== 'sheet-optional' && !leavingExternalFiles
+      : allowSheet &&
+          policy !== 'sheet-optional' &&
+          !leavingExternalFiles &&
+          (!requiresSelectionForSheet || Boolean(selectedItemPath))
         ? target.sheetOpen
         : false;
+
   return {
     sheetOpen,
-    selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
+    selectedItemPath,
+    ...(restoredFileTab
+      ? {
+          selectedItemRoot: restoredFileTab.root || null,
+          fsViewMode: restoredFileTab.mode,
+        }
+      : {}),
   };
+}
+
+function shouldClearSelectionOnCollapse(pane: RightPaneState): boolean {
+  return Boolean(pane.activePluginTabId || getEffectiveActiveTab(pane) === 'artifacts');
+}
+
+function clearOptimisticSheetForPane(pane: RightPaneState): void {
+  if (!pane.activePluginTabId) return;
+  const pluginId = pane.activePluginTabId.slice('plugin:'.length).trim();
+  if (pluginId) {
+    optimisticPluginSheetSink?.(pluginId, null);
+  }
 }
 
 let nextTabTransferSeq = 1;
@@ -339,17 +392,14 @@ function removeTabFromPane(
   }
 
   const effectiveTab: RightSideTabId | null = activePluginTabId ?? activeTab;
-  const allowSheet = isSheetAllowedTab(effectiveTab, pluginSlots);
-  const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, effectiveTab, pane);
-  const leavingExternalFiles = prevTab === 'files' && effectiveTab !== 'files' && isExternalSelectedItem(pane);
+  const sheetState = resolveSheetStateOnTabSwitch(prevTab, effectiveTab, pane, pluginSlots, false);
   return {
     ...pane,
     openTabs,
     openPluginTabs,
     activeTab,
     activePluginTabId,
-    sheetOpen: allowSheet && !leavingExternalFiles ? pane.sheetOpen : false,
-    selectedItemPath: allowSheet && keepsSelection ? pane.selectedItemPath : null,
+    ...sheetState,
   };
 }
 
@@ -940,9 +990,11 @@ export const createRightPanesSlice: StateCreator<
           : baseSheetState.sheetOpen;
     const resolvedSelectedPath = explicitViewId
       ? explicitViewId
-      : options?.openSheet === true && allowPluginSheet
-        ? target.selectedItemPath || 'main'
-        : baseSheetState.selectedItemPath;
+      : options?.openSheet === false
+        ? null
+        : options?.openSheet === true && allowPluginSheet
+          ? target.selectedItemPath || 'main'
+          : baseSheetState.selectedItemPath;
 
     if (options?.openSheet === false) {
       optimisticPluginSheetSink?.(slot.pluginId, null);
@@ -1704,11 +1756,20 @@ export const createRightPanesSlice: StateCreator<
   },
 
   collapsePaneSheet: (paneIdx) => {
+    clearOptimisticSheetForPane(get().panes[paneIdx]);
     set((prev) => {
       const target = prev.panes[paneIdx];
       const exitMax = prev.filePreviewMaximizedPane === paneIdx;
-      if (!target.sheetOpen && !exitMax) return prev;
-      const nextPane: RightPaneState = { ...target, sheetOpen: false };
+      const shouldClearSelection = shouldClearSelectionOnCollapse(target);
+      const clearInlineDetail = Boolean(
+        shouldClearSelection && target.selectedItemPath && !target.sheetOpen,
+      );
+      if (!target.sheetOpen && !exitMax && !clearInlineDetail) return prev;
+      const nextPane: RightPaneState = {
+        ...target,
+        sheetOpen: false,
+        ...(shouldClearSelection ? { selectedItemPath: null } : {}),
+      };
       const panes: [RightPaneState, RightPaneState] =
         paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
       return {
@@ -1719,19 +1780,30 @@ export const createRightPanesSlice: StateCreator<
   },
 
   collapseAllSheets: () => {
+    const currentPanes = get().panes;
+    clearOptimisticSheetForPane(currentPanes[0]);
+    clearOptimisticSheetForPane(currentPanes[1]);
     set((prev) => {
-      if (
-        !prev.panes[0].sheetOpen &&
-        !prev.panes[1].sheetOpen &&
-        prev.filePreviewMaximizedPane === null
-      ) {
+      const clearSel0 = shouldClearSelectionOnCollapse(prev.panes[0]);
+      const clearSel1 = shouldClearSelectionOnCollapse(prev.panes[1]);
+      const needsClear0 = prev.panes[0].sheetOpen || (clearSel0 && Boolean(prev.panes[0].selectedItemPath));
+      const needsClear1 = prev.panes[1].sheetOpen || (clearSel1 && Boolean(prev.panes[1].selectedItemPath));
+      if (!needsClear0 && !needsClear1 && prev.filePreviewMaximizedPane === null) {
         return prev;
       }
       return {
         filePreviewMaximizedPane: null,
         panes: [
-          { ...prev.panes[0], sheetOpen: false },
-          { ...prev.panes[1], sheetOpen: false },
+          {
+            ...prev.panes[0],
+            sheetOpen: false,
+            ...(clearSel0 ? { selectedItemPath: null } : {}),
+          },
+          {
+            ...prev.panes[1],
+            sheetOpen: false,
+            ...(clearSel1 ? { selectedItemPath: null } : {}),
+          },
         ],
       };
     });

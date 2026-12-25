@@ -725,7 +725,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
                 : { duration: 0.16, ease: EASE_OUT_EXPO }
             }
             className={cn(
-              'fixed inset-0 z-[var(--z-sheet-float)] select-none bg-foreground/10 dark:bg-black/35',
+              'fixed inset-0 z-[var(--z-sheet-float)] select-none bg-foreground/10 dark:bg-black/35 [-webkit-app-region:no-drag]',
               isLabelDragging ? 'pointer-events-none' : 'pointer-events-auto cursor-default',
             )}
             onPointerDown={(event) => {

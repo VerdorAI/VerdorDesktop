@@ -403,8 +403,10 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
           data-pane-header={paneIdx}
           data-file-preview-maximized={isFilePreviewMaximized ? 'true' : undefined}
           style={
-            enableHeaderDrag
-              ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
+            isElectronRuntime
+              ? ({
+                  WebkitAppRegion: enableHeaderDrag ? 'drag' : 'no-drag',
+                } as React.CSSProperties)
               : undefined
           }
           className={cn(
@@ -413,13 +415,19 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             enableHeaderDrag && 'verdor-drag-region',
           )}
         >
-          {/* 可横向滚动的可关闭与可拖拽分栏模块/插件标签列表 */}
-          <div
-            role="tablist"
-            data-pane-tablist={paneIdx}
-            aria-label={t('shell.paneTablistAria', { index: paneIdx + 1 })}
-            className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-          >
+          {/* 外层 flex-1 保留空白拖窗走廊，仅内层真实页签轨道阻断 drag（spec/0008 条款 3，P1-12） */}
+          <div className="flex min-w-0 flex-1 items-center">
+            <div
+              role="tablist"
+              data-pane-tablist={paneIdx}
+              aria-label={t('shell.paneTablistAria', { index: paneIdx + 1 })}
+              style={
+                isElectronRuntime
+                  ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties)
+                  : undefined
+              }
+              className="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto"
+            >
             {pane.openTabs.map((tabId, tabIdx) => {
               const meta = getRightSideModuleMeta(tabId);
               const tabLabel = t(`modules.${tabId}`, { defaultValue: meta.label });
@@ -603,10 +611,18 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                 placement="inline"
               />
             ) : null}
+            </div>
           </div>
 
           {/* 右侧控制按钮组：常驻添加模块弹出菜单 + 收起 Sheet + 关闭右侧面板 / 移动端关闭 */}
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div
+            style={
+              isElectronRuntime
+                ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties)
+                : undefined
+            }
+            className="flex shrink-0 items-center gap-0.5"
+          >
             <RightModulePickerPopover
               paneIdx={paneIdx}
               pane={pane}

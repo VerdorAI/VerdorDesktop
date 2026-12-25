@@ -26,6 +26,7 @@ import {
   Pencil,
   Puzzle,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   buildCanonicalArtifactRef,
@@ -237,7 +238,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
   });
 
   const isOverlaySheet = pane.sheetOpen && !inlineDetail;
-  const showDetail = Boolean(activeArtifactId && (isOverlaySheet || inlineDetail));
+  const showDetail = inlineDetail || Boolean(activeArtifactId && isOverlaySheet);
   const hideCompactList = isMobileViewport && showDetail;
 
   const effectiveScope: ArtifactVisibleScope =
@@ -919,16 +920,29 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
                   </>
                 ) : null}
 
-                {isOverlaySheet && !isMobileViewport ? (
+                {!isMobileViewport && (isOverlaySheet || inlineDetail) ? (
                   <button
                     type="button"
-                    data-slot="artifact-collapse-sheet-btn"
-                    aria-label={t('shell.collapseDetail')}
-                    title={t('shell.collapseDetail')}
-                    onClick={() => collapsePaneSheet(paneIdx)}
+                    data-slot={
+                      isOverlaySheet ? 'artifact-collapse-sheet-btn' : 'artifact-close-inline-btn'
+                    }
+                    aria-label={
+                      isOverlaySheet ? t('shell.collapseDetail') : t('artifacts.actions.close')
+                    }
+                    title={
+                      isOverlaySheet ? t('shell.collapseDetail') : t('artifacts.actions.close')
+                    }
+                    onClick={() => {
+                      selectArtifact(null, null);
+                      collapsePaneSheet(paneIdx);
+                    }}
                     className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
                   >
-                    <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    {isOverlaySheet ? (
+                      <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    )}
                   </button>
                 ) : null}
               </div>

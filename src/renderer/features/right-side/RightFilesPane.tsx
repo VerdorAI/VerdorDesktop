@@ -1805,7 +1805,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                       }}
                       className={cn(
                         'group relative flex items-center gap-1.5 rounded-md px-2 text-xs',
-                        isRowSelected && 'bg-accent',
+                        isRowSelected &&
+                          "bg-accent before:absolute before:inset-y-0 before:left-0 before:my-auto before:h-4 before:w-[2.5px] before:content-[''] before:rounded-full before:bg-primary",
                       )}
                       style={{ height: rowHeight }}
                     >

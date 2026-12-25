@@ -249,7 +249,8 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
     expect(useUiStore.getState().panes[0].selectedItemPath).toBeNull();
 
-    // 2d. 切入支持 Sheet 的插件槽位保持展开，切入 locked-compact 插件槽位自动收缩
+    // 2d. 切入无选中条目的 sheet-on-select 插件自动归位紧凑列表（防 75% 空白 Sheet）；
+    // 选中具体条目后展开，再切入 locked-compact 插件槽位自动收缩
     store.registerRightSidePluginSlot({
       pluginId: 'demo-sheet-plugin',
       title: '演示详情',
@@ -263,6 +264,8 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
       sheet: { enabled: false, policy: 'locked-compact' },
     });
     store.openPluginInPane(0, 'demo-sheet-plugin');
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+    store.selectItemForSheet(0, 'pr-1');
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
     store.openPluginInPane(0, 'demo-compact-plugin');
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
