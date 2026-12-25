@@ -5,7 +5,9 @@
  */
 
 import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MotionFeatureBoundary } from '@/lib/motion';
 import type { HookDispatcher } from './helpers/settings-test-harness';
 import { findElement, mountHookHarness } from './helpers/settings-test-harness';
 
@@ -49,6 +51,7 @@ vi.mock('zustand', async () => {
 });
 
 import { ReadonlyParagraphGutter } from '@/components/markdown-editor/ReadonlyParagraphGutter';
+import { ReviewBatchStage } from '@/components/common/MediaLightboxModal';
 import { InlineReviewCommentEditor } from '@/components/ui/inline-review-comment-editor';
 import { ComposerAttachments } from '@/features/composer/ComposerAttachments';
 import { resetComposerDraftStoreForTests } from '@/features/composer/composerDraft';
@@ -315,57 +318,78 @@ describe('BUG 0177 · 审阅批注原位二次编辑全链路', () => {
       dockHarness.unmount();
     }
 
-    // 3. ComposerAttachments 审阅芯片展开、编辑单条与删空移除整枚芯片
+    // 3. ComposerAttachments 右侧堆叠与真实 ReviewBatchStage 原位编辑、实时同步 Store 及删空回退
     const reviewItem: PendingReviewComment = useWorkspaceStore.getState().pendingReviewComments[0]!;
     const reviewQuotePayload = buildReviewQuoteUpdate([reviewItem]);
-    const onUpdateQuote = vi.fn();
-    const onRemoveQuote = vi.fn();
+    const quoteObj = {
+      id: 'quote-review-1',
+      kind: 'review_comments' as const,
+      sourceSessionId: 'sess-ui',
+      ...reviewQuotePayload,
+    };
+    useWorkspaceStore.setState({ composerQuotes: [quoteObj] });
 
-    const trayOuter = ComposerAttachments({
-      quotes: [
-        {
-          id: 'quote-review-1',
-          kind: 'code',
-          sourceSessionId: 'sess-ui',
-          ...reviewQuotePayload,
-        },
-      ],
-      onUpdateQuote,
-      onRemoveQuote,
+    const onUpdateQuote = vi.fn((quoteId: string, patch: Record<string, unknown>) => {
+      useWorkspaceStore.getState().updateComposerQuote(quoteId, patch);
     });
-    const quoteTrayEl = findElement(
-      trayOuter,
-      (el) => typeof el.type === 'function' && (el.type as { name?: string }).name === 'QuoteTray',
-    )!;
-    expect(quoteTrayEl).not.toBeNull();
+    const onRemoveQuote = vi.fn((quoteId: string) => {
+      useWorkspaceStore.getState().removeComposerQuote(quoteId);
+    });
+    const onRemoveItem = vi.fn();
 
-    const trayHarness = mountHookHarness(
-      hookBridge,
-      quoteTrayEl.type as React.FC<Record<string, unknown>>,
-      quoteTrayEl.props as Record<string, unknown>,
+    const stackHtml = renderToStaticMarkup(
+      <MotionFeatureBoundary>
+        <ComposerAttachments
+          quotes={[quoteObj]}
+          onUpdateQuote={onUpdateQuote}
+          onRemoveQuote={onRemoveQuote}
+        />
+      </MotionFeatureBoundary>,
     );
-    try {
-      const toggle = findElement(
-        trayHarness.getTree(),
-        (el) => el.props['data-slot'] === 'composer-review-quote-toggle',
-      )!;
-      expect(toggle).not.toBeNull();
-      (toggle.props.onClick as () => void)();
-      let tree = trayHarness.rerender();
-      expect(findElement(tree, (el) => el.props['data-slot'] === 'composer-review-quote-list')).not.toBeNull();
+    expect(stackHtml).toContain('data-slot="composer-attachment-stack"');
+    expect(stackHtml).toContain('data-stack-mode="fan"');
+    expect(stackHtml).not.toContain('composer-attachments-tray');
 
-      const editBtn = findElement(tree, (el) => el.props['data-slot'] === 'review-comment-edit-btn')!;
+    const reviewStage = mountHookHarness(hookBridge, ReviewBatchStage, {
+      item: {
+        id: 'quote:quote-review-1',
+        kind: 'review_comments',
+        name: quoteObj.label,
+        quote: quoteObj,
+        onUpdateQuote,
+        onRemoveQuote,
+      },
+      onClose: vi.fn(),
+      onRemoveItem,
+    });
+    try {
+      const editBtn = findElement(
+        reviewStage.getTree(),
+        (el) => el.props['data-slot'] === 'review-comment-edit-btn',
+      )!;
+      expect(editBtn).not.toBeNull();
       (editBtn.props.onClick as () => void)();
-      tree = trayHarness.rerender();
+      let tree = reviewStage.rerender();
       const editor = findElement(tree, (el) => el.type === InlineReviewCommentEditor)!;
       (editor.props.onSave as (text: string) => void)('输入舱二次修改的审阅意见');
+      tree = reviewStage.rerender();
 
       expect(onUpdateQuote).toHaveBeenCalledTimes(1);
-      const patch = onUpdateQuote.mock.calls[0]?.[1] as { snippet?: string; label?: string };
-      expect(patch.label).toBe('审阅意见 · 1 条');
-      expect(patch.snippet).toContain('输入舱二次修改的审阅意见');
+      const live = useWorkspaceStore.getState().composerQuotes[0];
+      expect(live?.label).toBe('审阅意见 · 1 条');
+      expect(live?.snippet).toContain('输入舱二次修改的审阅意见');
+      expect(collectText(tree)).toContain('输入舱二次修改的审阅意见');
+
+      // 删除末条审阅意见：调用 onRemoveQuote + onRemoveItem（而非强关整组画廊）
+      const delBtn = findElement(
+        tree,
+        (el) => el.props['aria-label'] === '移除该条批注',
+      )!;
+      (delBtn.props.onClick as () => void)();
+      expect(onRemoveQuote).toHaveBeenCalledWith('quote-review-1');
+      expect(onRemoveItem).toHaveBeenCalledTimes(1);
     } finally {
-      trayHarness.unmount();
+      reviewStage.unmount();
     }
   });
 });

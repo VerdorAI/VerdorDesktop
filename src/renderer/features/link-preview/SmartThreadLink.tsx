@@ -6,6 +6,8 @@ import type {
   PluginLinkPatternRule,
 } from '@shared/types/index';
 import type { DraggableLabelChipPayload } from '@/components/label-drag';
+import { isImageFilePath } from '@/components/common/mediaAssetLoader';
+import { openMediaLightbox } from '@/components/common/mediaLightbox.store';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -382,7 +384,22 @@ export function ResolvedSmartThreadLink({
       return;
     }
     if (route.kind === 'file') {
-      useWorkspaceStore.getState().openRightSideForFile(rawFilePath ?? route.file.filePath, 0, {
+      const targetPath = rawFilePath ?? route.file.filePath;
+      if (isImageFilePath(targetPath)) {
+        const name = targetPath.split(/[\\/]/).pop() || targetPath;
+        openMediaLightbox([
+          {
+            id: `md-smart-img:${targetPath}`,
+            kind: 'image',
+            name,
+            localPath: targetPath,
+            baseDir,
+            workspaceRoot: originWorkspaceRoot ?? workspaceRoot,
+          },
+        ]);
+        return;
+      }
+      useWorkspaceStore.getState().openRightSideForFile(targetPath, 0, {
         baseDir,
         workspaceRoot: originWorkspaceRoot ?? workspaceRoot,
         startLine: route.file.startLine,
@@ -459,7 +476,22 @@ export function ResolvedSmartThreadLink({
         });
       } else if (route.kind === 'file') {
         e.preventDefault();
-        useWorkspaceStore.getState().openRightSideForFile(rawFilePath ?? route.file.filePath, 0, {
+        const targetPath = rawFilePath ?? route.file.filePath;
+        if (isImageFilePath(targetPath)) {
+          const name = targetPath.split(/[\\/]/).pop() || targetPath;
+          openMediaLightbox([
+            {
+              id: `md-smart-img:${targetPath}`,
+              kind: 'image',
+              name,
+              localPath: targetPath,
+              baseDir,
+              workspaceRoot: originWorkspaceRoot ?? workspaceRoot,
+            },
+          ]);
+          return;
+        }
+        useWorkspaceStore.getState().openRightSideForFile(targetPath, 0, {
           baseDir,
           workspaceRoot: originWorkspaceRoot ?? workspaceRoot,
           startLine: route.file.startLine,

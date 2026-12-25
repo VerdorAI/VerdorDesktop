@@ -45,6 +45,8 @@ import {
   useWorkspaceStore,
 } from '@/stores/workspace.store';
 import { BrowserUseRimContent, selectActiveBrowserRimTarget } from './BrowserUseRimContent';
+import { isImageFilePath } from '@/components/common/mediaAssetLoader';
+import { openMediaLightbox } from '@/components/common/mediaLightbox.store';
 import { ComposerAttachments, formatAttachmentBytes, type ExternalAttachmentItem } from './ComposerAttachments';
 import { ComputerUseRimContent, selectComputerConfirmation } from './ComputerUseRimContent';
 import {
@@ -2922,17 +2924,39 @@ const DraftComposer = React.memo(function DraftComposer({
         openRightSideForFolder(targetKey.slice(7));
       } else if (targetKey.startsWith('dir:')) {
         openRightSideForFolder(targetKey.slice(4));
+      } else if (targetKey.startsWith('img:') || targetKey.startsWith('image:')) {
+        const imgPath = targetKey.startsWith('img:') ? targetKey.slice(4) : targetKey.slice(6);
+        const name = imgPath.split(/[\\/]/).pop() || imgPath;
+        openMediaLightbox([
+          {
+            id: `chip-img:${imgPath}`,
+            kind: 'image',
+            name,
+            localPath: imgPath,
+            workspaceRoot: effectiveWorkspaceRoot || undefined,
+          },
+        ]);
       } else if (targetKey.startsWith('file:') || targetKey.startsWith('diff:')) {
-        openRightSideForFile(targetKey.slice(5));
-      } else if (targetKey.startsWith('img:')) {
-        openRightSideForFile(targetKey.slice(4));
-      } else if (targetKey.startsWith('image:')) {
-        openRightSideForFile(targetKey.slice(6));
+        const rawPath = targetKey.slice(5);
+        if (targetKey.startsWith('file:') && isImageFilePath(rawPath)) {
+          const name = rawPath.split(/[\\/]/).pop() || rawPath;
+          openMediaLightbox([
+            {
+              id: `chip-img:${rawPath}`,
+              kind: 'image',
+              name,
+              localPath: rawPath,
+              workspaceRoot: effectiveWorkspaceRoot || undefined,
+            },
+          ]);
+        } else {
+          openRightSideForFile(rawPath);
+        }
       } else if (/^https?:\/\//i.test(targetKey)) {
         useBrowserStore.getState().openUrlInRightBrowser(targetKey);
       }
     },
-    [openRightSideForFile, openRightSideForFolder],
+    [effectiveWorkspaceRoot, openRightSideForFile, openRightSideForFolder],
   );
 
   const isDisconnected = connectionStatus !== 'connected' && !onSubmitDraft;
@@ -3508,7 +3532,10 @@ const DraftComposer = React.memo(function DraftComposer({
       style={style}
       className={cn(
         resolvedMode === 'chat'
-          ? 'composer-fade-mask relative z-[var(--z-local-float)] shrink-0 px-6 pt-2 pb-4'
+          ? cn(
+              'composer-fade-mask relative z-[var(--z-local-float)] shrink-0 px-6 pt-2',
+              showContextStrip ? 'pb-2' : 'pb-4',
+            )
           : 'relative z-[var(--z-local-float)] w-full',
         className,
       )}
@@ -3516,10 +3543,10 @@ const DraftComposer = React.memo(function DraftComposer({
       <CorridorColumn
         data-slot="composer-bar-inner"
         style={composerMaxWidthStyle}
-        className="relative mx-auto w-full space-y-2.5"
+        className="relative mx-auto w-full"
       >
         {topDockSlot ? (
-          <div data-slot="composer-top-dock-slot" className="w-full space-y-2">
+          <div data-slot="composer-top-dock-slot" className="mb-2.5 w-full space-y-2">
             {topDockSlot}
           </div>
         ) : null}
@@ -3669,20 +3696,7 @@ const DraftComposer = React.memo(function DraftComposer({
               }}
             />
 
-            {/* 代码摘录、审阅意见、浏览器标注与扩展预览保留在正文上方（严禁显示整文件引用），等待发送期间保持只读可见，发送确认后再清空。 */}
-            {visibleComposerQuotes.length > 0 ? (
-              <div className={cn(isStartupLocked && 'pointer-events-none select-none opacity-75')}>
-                <ComposerAttachments
-                  quotes={visibleComposerQuotes}
-                  onUpdateQuote={isStartupLocked ? undefined : updateComposerQuote}
-                  onRemoveQuote={isStartupLocked ? undefined : removeComposerQuote}
-                  originContainerId={composerDropZoneId}
-                  disabled={isEditorDisabled}
-                  onRestoreQuote={isStartupLocked ? undefined : enqueueComposerQuote}
-                />
-              </div>
-            ) : null}
-
+            {/* 顶栏彻底废弃：外部图片/文件、审阅意见、GitHub/扩展实体引用与代码摘录统一收口至右侧堆叠区 */}
             <div
               data-slot="composer-writing-area"
               className={cn(
@@ -3751,9 +3765,13 @@ const DraftComposer = React.memo(function DraftComposer({
                 externalFiles={externalFiles}
                 onRemoveExternalFile={isStartupLocked ? undefined : handleRemoveExternalFile}
                 supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
+                quotes={visibleComposerQuotes}
+                onUpdateQuote={isStartupLocked ? undefined : updateComposerQuote}
+                onRemoveQuote={isStartupLocked ? undefined : removeComposerQuote}
                 originContainerId={composerDropZoneId}
                 disabled={isEditorDisabled}
                 onRestoreExternalFile={isStartupLocked ? undefined : handleRestoreExternalFile}
+                onRestoreQuote={isStartupLocked ? undefined : enqueueComposerQuote}
               />
             </div>
 
@@ -3839,7 +3857,7 @@ const DraftComposer = React.memo(function DraftComposer({
         </div>
 
         {selectionWarning ? (
-          <div role="alert" data-slot="draft-selection-warning" className="flex items-center gap-2 rounded-md bg-amber/10 px-3 py-2 text-xs text-foreground">
+          <div role="alert" data-slot="draft-selection-warning" className="mt-2 flex items-center gap-2 rounded-md bg-amber/10 px-3 py-2 text-xs text-foreground">
             <span className="min-w-0 flex-1 break-words">{selectionWarning}</span>
             <button type="button" className="shrink-0 cursor-pointer underline"
               onClick={() => useProjectStore.getState().clearDraftSelectionWarning()}>
@@ -3886,6 +3904,7 @@ const DraftComposer = React.memo(function DraftComposer({
             onCompactContext={effectiveSessionId ? handleCompactContext : undefined}
             compactDisabled={isDisconnected || sendingCommand}
             leftSlot={contextStripLeftSlot}
+            className="mt-1.5"
           />
         ) : null}
       </CorridorColumn>

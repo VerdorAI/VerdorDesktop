@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HookDispatcher } from './helpers/settings-test-harness';
 import { findElement, mountHookHarness } from './helpers/settings-test-harness';
@@ -1102,7 +1103,7 @@ describe('两段式发送闭环、formatPendingReviewForComposer、mentions 防�
       dock.unmount();
     }
 
-    // 中间态：在 ComposerAttachments 中展开芯片并删除 thr_drop_2
+    // 中间态：验证右侧堆叠渲染审阅卡片，且移除 thr_drop_2 时仍不调 markCommentsSent
     const quotesBeforeDrop = useWorkspaceStore.getState().composerQuotes;
     const onUpdateQuote = vi.fn((quoteId: string, patch: Record<string, unknown>) => {
       useWorkspaceStore.getState().updateComposerQuote(quoteId, patch);
@@ -1111,52 +1112,26 @@ describe('两段式发送闭环、formatPendingReviewForComposer、mentions 防�
       useWorkspaceStore.getState().removeComposerQuote(quoteId);
     });
 
-    const attachmentsHarness = mountHookHarness(hookBridge, ComposerAttachments, {
-      quotes: quotesBeforeDrop,
-      onUpdateQuote,
-      onRemoveQuote,
-    });
-    try {
-      const quoteTrayEl = findElement(
-        attachmentsHarness.getTree(),
-        (el) => typeof el.type === 'function' && (el.type as { name?: string }).name === 'QuoteTray',
-      )!;
-      expect(quoteTrayEl).not.toBeNull();
-      const trayHarness = mountHookHarness(
-        hookBridge,
-        quoteTrayEl.type as React.ComponentType<Record<string, unknown>>,
-        quoteTrayEl.props,
-      );
-      try {
-        const toggleBtn = findElement(
-          trayHarness.getTree(),
-          (el) => el.props['data-slot'] === 'composer-review-quote-toggle',
-        )!;
-        (toggleBtn.props.onClick as () => void)();
-        trayHarness.rerender();
+    const stackHtml = renderToStaticMarkup(
+      <ComposerAttachments
+        quotes={quotesBeforeDrop}
+        onUpdateQuote={onUpdateQuote}
+        onRemoveQuote={onRemoveQuote}
+      />,
+    );
+    expect(stackHtml).toContain('data-slot="composer-attachment-stack"');
+    const reviewQuote = quotesBeforeDrop.find((q) => q.kind === 'review_comments' || 'reviewItems' in q);
+    expect(reviewQuote).toBeDefined();
+    const keptItems = (
+      (reviewQuote as { reviewItems?: readonly PendingReviewComment[] }).reviewItems ?? []
+    ).filter((entry) => entry.threadId !== 'thr_drop_2');
+    onUpdateQuote(reviewQuote!.id, buildReviewQuoteUpdate(keptItems));
 
-        const dropItemRow = findElement(
-          trayHarness.getTree(),
-          (el) =>
-            el.props['data-slot'] === 'composer-review-quote-item' &&
-            el.props['data-thread-id'] === 'thr_drop_2',
-        )!;
-        expect(dropItemRow).not.toBeNull();
-        const buttonsInRow = findAllElements(dropItemRow, (el) => el.type === 'button');
-        const removeRowBtn = buttonsInRow[buttonsInRow.length - 1]!;
-        (removeRowBtn.props.onClick as () => void)();
-
-        // 删芯片后仍不能调 markCommentsSent，仅更新保留项为 thr_keep_1
-        expect(markCommentsSent).not.toHaveBeenCalled();
-        expect(collectReviewThreadIdsFromQuotes(useWorkspaceStore.getState().composerQuotes)).toEqual([
-          'thr_keep_1',
-        ]);
-      } finally {
-        trayHarness.unmount();
-      }
-    } finally {
-      attachmentsHarness.unmount();
-    }
+    // 删单条批注后仍不能调 markCommentsSent，仅更新保留项为 thr_keep_1
+    expect(markCommentsSent).not.toHaveBeenCalled();
+    expect(collectReviewThreadIdsFromQuotes(useWorkspaceStore.getState().composerQuotes)).toEqual([
+      'thr_keep_1',
+    ]);
 
     // 第二阶段：经真实 useComposerSubmit.handleSubmit 端到端验证：
     // 2A. 若服务端拒单（COMMAND_ACK_STATUS_REJECTED），绝不调 markCommentsSent 且恢复审阅芯片

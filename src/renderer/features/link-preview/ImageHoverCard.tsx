@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { ArrowUpRight, Image as ImageIcon } from 'lucide-react';
+import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
@@ -7,11 +8,67 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 // 导出本地图片识别与组件属性
 // ==============================
 
-const BITMAP_IMAGE_EXTENSION_RE = /\.(?:png|jpe?g|webp)$/i;
+const BITMAP_IMAGE_EXTENSION_RE = /\.(?:png|jpe?g|gif|webp|ico)$/i;
 const SVG_EXTENSION_RE = /\.svgz?(?:$|[?#])/i;
+const SCHEME_PREFIX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const BLOB_ID_RE = /^[A-Za-z0-9-]+$/;
+const SAFE_DATA_IMAGE_URL_RE =
+  /^data:image\/(?:png|jpeg|gif|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i;
+const SAFE_APP_BLOB_URL_RE =
+  /^blob:app:\/\/[a-z0-9][a-z0-9._-]{0,63}\/[A-Za-z0-9-]+$/i;
+const SAFE_LOCALHOST_BLOB_URL_RE =
+  /^blob:https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?\/[A-Za-z0-9-]+$/i;
+const SAFE_PLUGIN_URL_RE = /^verdor-plugin:\/\/[a-z0-9][a-z0-9._-]{0,63}\/(.+)$/i;
+
+function hasPathTraversalOrUnsafeSegment(pathPart: string): boolean {
+  if (!pathPart || /[\0\\]/.test(pathPart)) return true;
+  return pathPart.split('/').some((seg) => seg === '..');
+}
+
+function isSafeDecodedBitmapPath(rawPathWithQuery: string): boolean {
+  if (!rawPathWithQuery || /[\0\\]/.test(rawPathWithQuery)) return false;
+  const rawPath = rawPathWithQuery.split(/[?#]/, 1)[0] ?? '';
+  if (!rawPath || hasPathTraversalOrUnsafeSegment(rawPath)) return false;
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(rawPath);
+  } catch {
+    return false;
+  }
+  if (!decodedPath || hasPathTraversalOrUnsafeSegment(decodedPath)) return false;
+  if (SCHEME_PREFIX_RE.test(decodedPath) || decodedPath.startsWith('//')) {
+    return false;
+  }
+  if (SVG_EXTENSION_RE.test(rawPath) || SVG_EXTENSION_RE.test(decodedPath)) {
+    return false;
+  }
+  return BITMAP_IMAGE_EXTENSION_RE.test(rawPath) && BITMAP_IMAGE_EXTENSION_RE.test(decodedPath);
+}
+
+function isSafeSameOriginBlobUrl(trimmed: string): boolean {
+  if (/^blob:(?:null|file:\/\/)\/[A-Za-z0-9-]+$/i.test(trimmed)) {
+    return true;
+  }
+  if (SAFE_APP_BLOB_URL_RE.test(trimmed)) {
+    return true;
+  }
+  const currentOrigin =
+    typeof window !== 'undefined' && typeof window.location?.origin === 'string'
+      ? window.location.origin.trim()
+      : '';
+  if (currentOrigin && currentOrigin !== 'null') {
+    const prefix = `blob:${currentOrigin}/`;
+    if (trimmed.startsWith(prefix)) {
+      const id = trimmed.slice(prefix.length);
+      return BLOB_ID_RE.test(id);
+    }
+    return false;
+  }
+  return SAFE_LOCALHOST_BLOB_URL_RE.test(trimmed);
+}
 
 /**
- * 判断文件路径是否指向本地常见位图图像格式（仅放行 PNG / JPEG / WebP，拒绝 SVG，`design/0015 §2`）。
+ * 判断文件路径是否指向本地常见安全位图图像格式（拒绝 SVG，`design/0015 §2`）。
  *
  * @param filePath - 工作区相对或绝对文件路径
  * @returns 命中安全位图扩展名时返回 `true`
@@ -42,6 +99,10 @@ export interface ImageHoverCardProps {
   readonly formatLabel?: string;
   /** 是否以只读惰性态渲染（嵌于右键菜单预览头时禁用按钮交互）。 @defaultValue `false` */
   readonly inert?: boolean;
+  /** 是否以大略缩模式渲染（用于 macOS Quick Look 等高清晰预览场景）。 @defaultValue `false` */
+  readonly large?: boolean;
+  /** 自定义打开按钮的提示文案与无障碍标签（默认 `'在侧栏打开图片'`）。 */
+  readonly openLabel?: string;
   /** 点击打开动作时的回调；省略且存在 `filePath` 时默认在 Right Side 打开。 */
   readonly onOpenInRightSide?: (filePath: string) => void;
   /** 追加至卡片根容器的自定义 CSS 类名。 */
@@ -56,44 +117,39 @@ export interface ImageHoverCardProps {
  * `[Renderer]` 严格校验图片预览 URL 白名单（M10 收紧规则）。
  *
  * @remarks
- * - 仅放行 `data:image/(png|jpeg|webp);base64,...`；
- * - 对 `blob:`、`verdor-plugin://` 及受控本地相对位图路径严格排除 `.svg` / `.svgz`、
- *   路径穿越（`..`）、`javascript:` 及任何外部 `http(s)://` 未代理地址。
+ * - 放行安全位图 Base64 Data URL（`png`/`jpeg`/`gif`/`webp`/`x-icon`/`vnd.microsoft.icon`）；
+ * - `blob:` 严格校验同源或本机安全来源（`blob:null/`、`blob:file:///`、`blob:app://` 与当前 `window.location.origin`），
+ *   绝不放行任意外部跨域 `blob:https://...`；
+ * - 对 `verdor-plugin://` 与相对路径同时校验原始串与 `decodeURIComponent` 结果，彻底阻断编码路径穿越、
+ *   `\0`/`\`/嵌套协议头及 `.svg` / `.svgz`。
  */
 export function isSafeImagePreviewSrc(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return false;
 
-  // 1. 严格位图 Base64 Data URL 白名单（与 CardImageProxy 对齐：仅 PNG / JPEG / WebP）
-  if (/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+  // 1. 严格位图 Base64 Data URL 白名单（与 FileHoverCard / IMAGE_TYPES 对齐）
+  if (SAFE_DATA_IMAGE_URL_RE.test(trimmed)) {
     return true;
   }
 
-  // 2. 禁止任何其他 data:（含 data:image/svg+xml）、javascript:、http(s):、file: 等未校验协议
-  if (/^blob:(?:null|https?:\/\/[^/\s]+|verdor-plugin:\/\/[^/\s]+)\/[A-Za-z0-9-]+$/i.test(trimmed)) {
-    return true;
+  // 2. 同源及本机受控 blob: Object URL（严禁跨域外部 blob:）
+  if (/^blob:/i.test(trimmed)) {
+    return isSafeSameOriginBlobUrl(trimmed);
   }
 
-  if (/^verdor-plugin:\/\/[a-z0-9][a-z0-9._-]{0,63}\/[^\0\\]+$/i.test(trimmed)) {
-    if (/(?:^|\/)\.\.(?:\/|$)|%2e%2e/i.test(trimmed)) return false;
-    const withoutQuery = trimmed.split(/[?#]/)[0] ?? '';
-    return !SVG_EXTENSION_RE.test(withoutQuery) && BITMAP_IMAGE_EXTENSION_RE.test(withoutQuery);
+  // 3. 受控插件本地位图资产协议（原始与解码双重路径穿越校验）
+  const pluginMatch = SAFE_PLUGIN_URL_RE.exec(trimmed);
+  if (pluginMatch) {
+    return isSafeDecodedBitmapPath(pluginMatch[1] ?? '');
   }
 
-  // 3. 禁止任意协议前缀与双斜杠网络路径
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith('//')) {
+  // 4. 禁止任意其他协议前缀（含裸 file://、javascript:、http(s)://）与双斜杠网络路径
+  if (SCHEME_PREFIX_RE.test(trimmed) || trimmed.startsWith('//')) {
     return false;
   }
 
-  // 4. 相对/同源静态路径必须无穿越且命中安全位图后缀（严禁 .svg / .svgz）
-  if (/[\0\\]/.test(trimmed) || /(?:^|\/)\.\.(?:\/|$)|%2e%2e/i.test(trimmed)) {
-    return false;
-  }
-  const cleanPath = trimmed.split(/[?#]/)[0] ?? '';
-  if (SVG_EXTENSION_RE.test(cleanPath)) {
-    return false;
-  }
-  return BITMAP_IMAGE_EXTENSION_RE.test(cleanPath);
+  // 5. 相对/同源静态位图路径（原始与解码双重校验，严禁穿越与 .svg / .svgz）
+  return isSafeDecodedBitmapPath(trimmed);
 }
 
 function formatCompactFileSize(bytes?: number): string {
@@ -126,9 +182,13 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
   fileSizeBytes,
   formatLabel,
   inert = false,
+  large = false,
+  openLabel,
   onOpenInRightSide,
   className,
 }: ImageHoverCardProps) {
+  const { t } = useAppTranslation('common');
+  const resolvedOpenLabel = openLabel ?? t('imageHover.openInSidebar');
   const [measuredDims, setMeasuredDims] = React.useState<{ width: number; height: number } | null>(
     null,
   );
@@ -139,7 +199,18 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
     setLoadFailed(false);
   }, [src]);
 
-  const safeSrc = React.useMemo(() => (isSafeImagePreviewSrc(src) ? src.trim() : ''), [src]);
+  const safeSrc = React.useMemo(() => {
+    const trimmed = src.trim();
+    if (!trimmed) return '';
+    if (
+      /^blob:/i.test(trimmed) &&
+      (SVG_EXTENSION_RE.test(name.trim()) ||
+        (filePath ? SVG_EXTENSION_RE.test(filePath.trim()) : false))
+    ) {
+      return '';
+    }
+    return isSafeImagePreviewSrc(trimmed) ? trimmed : '';
+  }, [filePath, name, src]);
 
   const handleImageLoad = React.useCallback((e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
@@ -188,7 +259,10 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
       data-inert={inert ? 'true' : undefined}
       inert={inert || undefined}
       className={cn(
-        'popover-glass group/hc w-[min(344px,calc(100vw-24px))] max-w-[344px] overflow-hidden rounded-xl border border-[var(--popover-border,var(--border))] text-popover-foreground select-none',
+        'popover-glass group/hc overflow-hidden rounded-xl border border-[var(--popover-border,var(--border))] text-popover-foreground select-none',
+        large
+          ? 'w-[min(420px,calc(100vw-24px))] max-w-[420px]'
+          : 'w-[min(344px,calc(100vw-24px))] max-w-[344px]',
         inert && 'pointer-events-none select-none',
         className,
       )}
@@ -200,9 +274,14 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
           data-slot="image-hover-preview"
           onLoad={handleImageLoad}
           onError={handleImageError}
+          onClick={canOpen && large ? handleOpen : undefined}
           referrerPolicy="no-referrer"
           draggable={false}
-          className="block max-h-[240px] w-full border-b border-[var(--hovercard-hairline)] bg-[var(--hovercard-well)] object-cover"
+          className={cn(
+            'block w-full border-b border-[var(--hovercard-hairline)] bg-[var(--hovercard-well)]',
+            large ? 'max-h-[min(360px,50vh)] object-contain' : 'max-h-[240px] object-cover',
+            canOpen && large && 'cursor-zoom-in',
+          )}
         />
       ) : (
         <div
@@ -210,7 +289,7 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
           className="flex h-[148px] w-full flex-col items-center justify-center gap-1.5 border-b border-[var(--hovercard-hairline)] bg-[var(--hovercard-well)] px-4 text-center text-[11.5px] text-muted-foreground"
         >
           <ImageIcon className="size-5 text-muted-foreground/70" strokeWidth={1.6} />
-          <span>图片预览暂不可用</span>
+          <span>{t('imageHover.previewUnavailable')}</span>
         </div>
       )}
 
@@ -248,8 +327,8 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
               data-slot="image-hover-open"
               onClick={handleOpen}
               className="-my-1 -mr-[7px] inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer group-hover/hc:text-foreground hover:bg-foreground/[0.06] hover:text-foreground"
-              title="在侧栏打开图片"
-              aria-label="在侧栏打开图片"
+              title={resolvedOpenLabel}
+              aria-label={resolvedOpenLabel}
             >
               <ArrowUpRight className="size-[13px]" strokeWidth={1.75} aria-hidden="true" />
             </button>

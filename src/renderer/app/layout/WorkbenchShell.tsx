@@ -13,6 +13,8 @@ import { ToastViewport } from '@/components/common/ToastViewport';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { MagicSendGenieOverlay } from '@/components/ui/magic-send-genie';
 import { serializeEditorToMarkup } from '@/features/composer';
+import { GlobalMediaLightboxHost } from '@/components/common/MediaLightboxModal';
+import { useMediaLightboxStore } from '@/components/common/mediaLightbox.store';
 import { DiagnosticsModal } from '@/features/harness-config';
 import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
 import { resolveFloatingBoardMetrics } from '@/features/right-side/board/boardPlacement';
@@ -338,6 +340,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         preventDefault: false,
         handler: (event) => {
           const ui = useUiStore.getState();
+          const lightbox = useMediaLightboxStore.getState();
           const dismissed = dismissTopmostEscapeLayer([
             {
               id: 'export-logs-modal',
@@ -363,6 +366,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               id: 'command-palette',
               isActive: () => ui.commandPaletteOpen,
               dismiss: () => ui.setCommandPaletteOpen(false),
+            },
+            {
+              id: 'media-lightbox',
+              isActive: () => lightbox.open,
+              dismiss: () => lightbox.close(),
             },
             {
               id: 'file-preview-maximized',
@@ -858,6 +866,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       <SettingsModal activityBar={<ActivityBar settings />} />
       <DiagnosticsModal />
       <ExportLogsDialog />
+      <GlobalMediaLightboxHost />
       <ToastViewport />
     </div>
     </ArchiveProvider>

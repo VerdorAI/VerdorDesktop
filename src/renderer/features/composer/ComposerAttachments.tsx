@@ -1,53 +1,61 @@
+/**
+ * `[Renderer]` 输入舱右侧统一媒体与结构化引用堆叠坞（垂直笔直向上纯缩略图列 / 网格 + Quick Look + 大屏查看器，`design/0086`）。
+ *
+ * @remarks
+ * - 彻底废弃输入舱顶部托盘（`composer-attachments-tray`），所有外部图片、外部文件、审阅意见批次、
+ *   GitHub Issue/PR 插件引用、代码摘录与网页标注全部收口于正文右侧自然微错叠卡片堆；
+ * - 一次发布的审阅意见保留为 1 张独立审阅卡（带条数角标），多次发布独立并存；
+ * - 点击堆叠按数量自适应展开：`<= 8` 张采用垂直笔直向上纯缩略图列（Fan），`> 8` 张自动切至毛玻璃网格（Grid）；
+ * - 展开后悬停 1.2s 或按空格键（`Space`）弹出带指向箭头的 Quick Look 大略缩浮卡；直接点击卡片进入全屏大屏查看器（绝不跳转文件系统）。
+ */
+
 import * as React from 'react';
-import {
-  AlertCircle,
-  ChevronDown,
-  ChevronRight,
-  Image as ImageIcon,
-  Loader2,
-  MessageSquareQuote,
-  MousePointerClick,
-  Pencil,
-  Puzzle,
-  X,
-} from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { m } from 'motion/react';
+import { ChevronDown, X } from 'lucide-react';
 import {
   extractFileLineRangeFromPath,
   formatFileLineRangeLabel,
   hasExplicitLineRangeInText,
 } from '@shared/types/index';
-import { FileTypeColorIcon } from '@/components/icons';
+import {
+  openMediaLightbox,
+  useMediaLightboxStore,
+  type MediaLightboxItem,
+} from '@/components/common/mediaLightbox.store';
+import { MediaStackThumbCard } from '@/components/common/MediaStackThumbCard';
+import {
+  QuickLookPreviewBubble,
+  useQuickLookController,
+} from '@/components/common/QuickLookPreviewBubble';
 import {
   shouldSuppressLabelDragClick,
   startPendingLabelDrag,
 } from '@/components/label-drag';
 import { createInlineLabelPresentation } from '@/features/link-preview/resolveLabelPresentation';
-import {
-  InlineReviewCommentEditor,
-  shouldEnterInlineEditOnBodyClick,
-} from '@/components/ui/inline-review-comment-editor';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { SPRING_VELVET_CARD, resolveVelvetTransition } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { useUiStore } from '@/stores/ui.store';
 import {
-  buildReviewQuoteUpdate,
   isReviewCommentsQuote,
   type CodeComposerQuote,
   type ComposerQuote,
-  type PendingReviewComment,
   type ReviewCommentsComposerQuote,
 } from '@/stores/workspace.store';
-import { isArtifactReviewComment } from '@/stores/workspace/helpers';
 import { formatAttachmentBytes } from './composerDraft';
 
 export { formatAttachmentBytes };
 
 // ==============================
-// 导出外部附件与托盘属性契约
+// 导出常量与外部附件/堆叠契约
 // ==============================
 
+/** 右侧堆叠超过该阈值后，点击默认由垂直笔直向上纯缩略图列（Fan）自动切换为网格（Grid，`design/0086`）。 */
+export const COMPOSER_STACK_GRID_THRESHOLD = 8;
+
 /**
- * 拖入、粘贴或经 `+` 菜单上传的真实外部附件条目（显示在正文右侧，与行内引用严格分流）。
+ * 拖入、粘贴或经 `+` 菜单上传的真实外部附件条目（统一收口于正文右侧堆叠坞）。
  */
 export interface ExternalAttachmentItem {
   /** 本地唯一标识。 */
@@ -80,7 +88,7 @@ export interface ComposerAttachmentsProps {
   onRemoveExternalFile?: (attachmentId: string) => void;
   /** 当前 Provider 是否支持多模态图像输入（不支持时诚实提示仅作非图像附件）。 */
   supportsMultimodalImage?: boolean;
-  /** 从右侧工作区视图回注的代码选区片段（保留兼容，内部严禁绘制横向分割线）。 */
+  /** 从右侧工作区视图回注的审阅意见批次、GitHub/扩展实体引用、代码摘录与网页标注。 */
   quotes?: readonly ComposerQuote[];
   /** 更新待发送审阅意见等结构化引用载荷时触发（BUG 0176 / 0177）。 */
   onUpdateQuote?: (
@@ -89,7 +97,7 @@ export interface ComposerAttachmentsProps {
       | Partial<Omit<CodeComposerQuote, 'id' | 'kind'>>
       | Partial<Omit<ReviewCommentsComposerQuote, 'id' | 'kind'>>,
   ) => void;
-  /** 点击代码选区芯片移除按钮时触发。 */
+  /** 点击引用移除按钮时触发。 */
   onRemoveQuote?: (quoteId: string) => void;
   /** 所属输入舱投放区唯一标识（用于拖拽拎出附件/摘录时豁免自源重投，`design/0084`）。 */
   originContainerId?: string;
@@ -101,18 +109,82 @@ export interface ComposerAttachmentsProps {
   onRestoreQuote?: (quote: ComposerQuote) => void;
 }
 
-function AttachmentIcon({ attachment }: { attachment: ExternalAttachmentItem }) {
-  if (attachment.kind === 'file') {
-    return <FileTypeColorIcon filePath={attachment.name} size={18} />;
-  }
-  return attachment.previewUrl ? (
-    <img src={attachment.previewUrl} alt="" draggable={false} className="size-full object-cover" />
-  ) : (
-    <ImageIcon className="size-4" strokeWidth={1.75} />
-  );
+// ==============================
+// 私有统一堆叠条目建模与自然错叠几何计算
+// ==============================
+
+interface ComposerStackEntry {
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly badgeText?: string;
+  readonly warningTone?: boolean;
+  readonly lightboxItem: MediaLightboxItem;
+  readonly onRemove?: () => void;
+  readonly onStartDrag: (event: React.PointerEvent<HTMLElement>) => void;
 }
 
-/** 外部附件在正文右侧堆叠，展开后按原顺序查看和移除。代码摘录仍在正文上方。 */
+function resolveCodeQuoteDisplay(quote: CodeComposerQuote | ReviewCommentsComposerQuote): {
+  readonly displayName: string;
+  readonly lineRange?: string;
+} {
+  const parsedFromLabel = extractFileLineRangeFromPath(quote.label);
+  const rawStart = 'startLine' in quote ? quote.startLine : undefined;
+  const rawEnd = 'endLine' in quote ? quote.endLine : undefined;
+  const effectiveStart = rawStart ?? parsedFromLabel?.startLine;
+  const effectiveEnd = rawEnd ?? parsedFromLabel?.endLine;
+  const formattedRange = formatFileLineRangeLabel(effectiveStart, effectiveEnd);
+  const cleanPath = (quote.filePath || '').trim().replace(/\\/g, '/');
+  const baseName = cleanPath.split('/').filter(Boolean).pop() || cleanPath;
+  const labelWithoutLine = quote.label
+    .trim()
+    .replace(/(?:#L\d+(?:C\d+)?(?:[-–]L?\d+(?:C\d+)?)?|:(?:L?\d+(?:[-–]L?\d+|:\d+)?))$/i, '')
+    .trim();
+  const labelMatchesPath =
+    !labelWithoutLine ||
+    labelWithoutLine.replace(/\\/g, '/') === cleanPath ||
+    labelWithoutLine.replace(/\\/g, '/') === baseName;
+
+  if (formattedRange) {
+    const displayName = labelMatchesPath
+      ? baseName || labelWithoutLine || quote.label
+      : hasExplicitLineRangeInText(quote.label, effectiveStart)
+        ? labelWithoutLine || baseName || quote.label
+        : quote.label;
+    return { displayName, lineRange: formattedRange };
+  }
+  return {
+    displayName:
+      baseName && quote.label.trim().replace(/\\/g, '/') === cleanPath ? baseName : quote.label,
+  };
+}
+
+/** 模拟自然随意堆叠摞起来的微倾与偏移参数（最多展示顶部 3 层）。 */
+function getCollapsedPileTransform(indexFromBack: number, visibleCount: number): React.CSSProperties {
+  if (visibleCount <= 1) {
+    return { transform: 'rotate(-1.5deg)', zIndex: 3 };
+  }
+  if (visibleCount === 2) {
+    return indexFromBack === 0
+      ? { transform: 'translate(-5px, -2px) rotate(-7deg)', zIndex: 1 }
+      : { transform: 'translate(2px, 1px) rotate(2deg)', zIndex: 2 };
+  }
+  if (indexFromBack === 0) {
+    return { transform: 'translate(-7px, -3px) rotate(-9deg)', zIndex: 1 };
+  }
+  if (indexFromBack === 1) {
+    return { transform: 'translate(5px, -2px) rotate(6deg)', zIndex: 2 };
+  }
+  return { transform: 'translate(0px, 1px) rotate(-1.5deg)', zIndex: 3 };
+}
+
+// ==============================
+// 导出输入舱右侧统一媒体与引用堆叠组件
+// ==============================
+
+/**
+ * `[Renderer]` 输入舱正文右侧的统一媒体/附件/审阅/扩展引用堆叠坞。
+ */
 export function ComposerAttachments({
   externalFiles = [],
   onRemoveExternalFile,
@@ -126,569 +198,627 @@ export function ComposerAttachments({
   onRestoreQuote,
 }: ComposerAttachmentsProps) {
   const { t } = useAppTranslation('composer');
-  const visibleQuotes = quotes.filter((quote) => (quote.kind as string) !== 'file');
-  if (externalFiles.length === 0 && visibleQuotes.length === 0) {
+  const motionMode = useUiStore((s) => s.resolvedMotionMode);
+  const [expanded, setExpanded] = React.useState(false);
+  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const overlayRef = React.useRef<HTMLDivElement | null>(null);
+  const [anchorRect, setAnchorRect] = React.useState<DOMRect | null>(null);
+  const quickLookCtrl = useQuickLookController({ enabled: expanded });
+  const dismissQuickLook = quickLookCtrl.dismissQuickLook;
+
+  const visibleQuotes = React.useMemo(
+    () => quotes.filter((quote) => (quote.kind as string) !== 'file'),
+    [quotes],
+  );
+
+  const stackEntries = React.useMemo<ComposerStackEntry[]>(() => {
+    const out: ComposerStackEntry[] = [];
+
+    externalFiles.forEach((att, idx) => {
+      const imageUnsupported = att.kind === 'image' && !supportsMultimodalImage;
+      const fileType = att.isWorkspaceFile
+        ? t('attachments.typeWorkspaceRef')
+        : att.kind === 'file' && att.localPath
+          ? t('attachments.typeLocalPath')
+          : att.metaLabel;
+      const unsupportedNotice = imageUnsupported
+        ? att.localPath
+          ? t('attachments.imageUnsupportedWithPath')
+          : t('attachments.imageUnsupported')
+        : undefined;
+      const subtitle = unsupportedNotice || [fileType, att.sizeLabel].filter(Boolean).join(' · ');
+
+      const lightboxItem: MediaLightboxItem =
+        att.kind === 'image'
+          ? {
+              id: `ext:${att.id}`,
+              kind: 'image',
+              name: att.name,
+              src: att.previewUrl,
+              localPath: att.localPath,
+              sizeLabel: att.sizeLabel,
+              metaLabel: att.metaLabel,
+              mimeType: att.file?.type,
+              unsupportedNotice,
+            }
+          : {
+              id: `ext:${att.id}`,
+              kind: 'file',
+              name: att.name,
+              localPath: att.localPath,
+              sizeLabel: att.sizeLabel,
+              metaLabel: fileType,
+              mimeType: att.file?.type,
+              file: att.file,
+              allowOpenInFiles: Boolean(att.localPath),
+            };
+
+      out.push({
+        id: `ext:${att.id}`,
+        title: att.name,
+        subtitle,
+        warningTone: imageUnsupported,
+        lightboxItem,
+        onRemove: onRemoveExternalFile ? () => onRemoveExternalFile(att.id) : undefined,
+        onStartDrag: (event) => {
+          if (disabled || !onRemoveExternalFile) return;
+          const target = event.target as HTMLElement | null;
+          if (target?.closest?.('button[data-attachment-remove="true"]')) return;
+          dismissQuickLook();
+          const targetKey = `${att.kind === 'image' ? 'img' : 'file'}:${att.localPath || att.name}`;
+          startPendingLabelDrag(event, {
+            sourceId: `composer-attachment:${originContainerId || 'composer'}:${att.id}`,
+            presentation: createInlineLabelPresentation({
+              kind: att.kind === 'image' ? 'image' : 'file',
+              displayName: att.name,
+              targetKey,
+            }),
+            chipPayload: { targetKey, displayName: att.name },
+            compact: true,
+            discard: {
+              kind: 'composer-attachment',
+              originContainerId,
+              itemLabel: att.name,
+              confirmHint: t('trash.removeAttachment'),
+              onDiscard: () => {
+                onRemoveExternalFile(att.id);
+                return onRestoreExternalFile ? () => onRestoreExternalFile(att, idx) : undefined;
+              },
+            },
+          });
+        },
+      });
+    });
+
+    for (const quote of visibleQuotes) {
+      const makeQuoteDrag = (displayName: string, lineRange?: string) => (
+        event: React.PointerEvent<HTMLElement>,
+      ) => {
+        if (disabled || !onRemoveQuote) return;
+        const target = event.target as HTMLElement | null;
+        if (target?.closest?.('button[data-attachment-remove="true"]')) return;
+        dismissQuickLook();
+        const isPlugin = quote.kind === 'plugin_mention';
+        const filePath = 'filePath' in quote && quote.filePath ? quote.filePath : displayName;
+        const targetKey = isPlugin ? `plugin:${quote.id}` : `diff:${filePath}`;
+        startPendingLabelDrag(event, {
+          sourceId: `composer-quote:${originContainerId || 'composer'}:${quote.id}`,
+          presentation: createInlineLabelPresentation({
+            kind: isPlugin ? 'plugin' : 'diff',
+            displayName,
+            ...(lineRange ? { lineRange } : {}),
+            targetKey,
+          }),
+          chipPayload: { targetKey, displayName },
+          compact: true,
+          discard: {
+            kind: 'composer-quote',
+            originContainerId,
+            itemLabel: displayName,
+            confirmHint: t('trash.removeQuote'),
+            onDiscard: () => {
+              onRemoveQuote(quote.id);
+              return onRestoreQuote ? () => onRestoreQuote(quote) : undefined;
+            },
+          },
+        });
+      };
+
+      if (isReviewCommentsQuote(quote) && quote.reviewItems && quote.reviewItems.length > 0) {
+        const count = quote.reviewItems.length;
+        const firstPath = quote.reviewItems[0]?.filePath ?? '';
+        out.push({
+          id: `quote:${quote.id}`,
+          title: quote.label,
+          subtitle: firstPath ? `${firstPath}${count > 1 ? ` · ${count}` : ''}` : '',
+          badgeText: t('mediaStack.kindReviewBadge'),
+          lightboxItem: {
+            id: `quote:${quote.id}`,
+            kind: 'review_comments',
+            name: quote.label,
+            quote,
+            onUpdateQuote: onUpdateQuote
+              ? (qId, patch) => onUpdateQuote(qId, patch)
+              : undefined,
+            onRemoveQuote,
+          },
+          onRemove: onRemoveQuote ? () => onRemoveQuote(quote.id) : undefined,
+          onStartDrag: makeQuoteDrag(quote.label),
+        });
+        continue;
+      }
+
+      if (quote.kind === 'plugin_mention') {
+        const title = quote.title || quote.label;
+        const badge = quote.pluginDisplayName || quote.pluginId;
+        const subtitle =
+          quote.status === 'resolving'
+            ? t('attachments.resolvingPreview')
+            : quote.status === 'failed'
+              ? quote.errorMessage || t('attachments.resolveFailed')
+              : badge;
+        out.push({
+          id: `quote:${quote.id}`,
+          title,
+          subtitle,
+          badgeText: badge,
+          warningTone: quote.status === 'failed',
+          lightboxItem: {
+            id: `quote:${quote.id}`,
+            kind: 'plugin_mention',
+            name: title,
+            quote,
+            onRemoveQuote,
+          },
+          onRemove: onRemoveQuote ? () => onRemoveQuote(quote.id) : undefined,
+          onStartDrag: makeQuoteDrag(title),
+        });
+        continue;
+      }
+
+      if (quote.kind === 'browser_annotation') {
+        out.push({
+          id: `quote:${quote.id}`,
+          title: quote.label,
+          subtitle: quote.selector || quote.url,
+          badgeText: t('mediaStack.kindBrowserBadge'),
+          lightboxItem: {
+            id: `quote:${quote.id}`,
+            kind: 'browser_annotation',
+            name: quote.label,
+            quote,
+            onRemoveQuote,
+          },
+          onRemove: onRemoveQuote ? () => onRemoveQuote(quote.id) : undefined,
+          onStartDrag: makeQuoteDrag(quote.label),
+        });
+        continue;
+      }
+
+      const { displayName, lineRange } = resolveCodeQuoteDisplay(quote);
+      out.push({
+        id: `quote:${quote.id}`,
+        title: lineRange ? `${displayName}:${lineRange}` : displayName,
+        subtitle: quote.filePath,
+        badgeText: t('mediaStack.kindCodeBadge'),
+        lightboxItem: {
+          id: `quote:${quote.id}`,
+          kind: 'code_quote',
+          name: displayName,
+          lineRange,
+          quote,
+          onRemoveQuote,
+        },
+        onRemove: onRemoveQuote ? () => onRemoveQuote(quote.id) : undefined,
+        onStartDrag: makeQuoteDrag(displayName, lineRange),
+      });
+    }
+
+    return out;
+  }, [
+    disabled,
+    dismissQuickLook,
+    externalFiles,
+    onRemoveExternalFile,
+    onRemoveQuote,
+    onRestoreExternalFile,
+    onRestoreQuote,
+    onUpdateQuote,
+    originContainerId,
+    supportsMultimodalImage,
+    t,
+    visibleQuotes,
+  ]);
+
+  React.useEffect(() => {
+    const activeId = quickLookCtrl.quickLook?.item.id;
+    if (!activeId) return;
+    if (!stackEntries.some((entry) => entry.id === activeId)) {
+      dismissQuickLook();
+    }
+  }, [dismissQuickLook, quickLookCtrl.quickLook?.item.id, stackEntries]);
+
+  React.useEffect(() => {
+    if (stackEntries.length === 0 && expanded) {
+      setExpanded(false);
+    }
+  }, [expanded, stackEntries.length]);
+
+  // 展开态跟踪触发按钮位置，自适应窗口缩放
+  React.useLayoutEffect(() => {
+    if (!expanded || typeof window === 'undefined') return;
+    const syncRect = () => {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (rect) setAnchorRect(rect);
+    };
+    syncRect();
+    window.addEventListener('resize', syncRect);
+    window.addEventListener('scroll', syncRect, true);
+    return () => {
+      window.removeEventListener('resize', syncRect);
+      window.removeEventListener('scroll', syncRect, true);
+    };
+  }, [expanded, stackEntries.length]);
+
+  // 点击外部或按 Escape 自动收起（保留 Quick Look 浮卡、右键/本地文件菜单与全屏灯箱内的点击交互）
+  React.useEffect(() => {
+    if (!expanded) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+      const keepOpen = path.some((node) => {
+        if (!(node instanceof Element)) return false;
+        if (triggerRef.current?.contains(node) || overlayRef.current?.contains(node)) return true;
+        const slot = node.getAttribute('data-slot');
+        if (slot === 'quick-look-preview-bubble' || slot === 'media-lightbox-dialog') return true;
+        const role = node.getAttribute('role');
+        if (role === 'menu' || role === 'menuitem') return true;
+        return node.hasAttribute('data-local-file-actions-menu');
+      });
+      if (!keepOpen) {
+        quickLookCtrl.dismissQuickLook();
+        setExpanded(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const ui = useUiStore.getState();
+      if (
+        useMediaLightboxStore.getState().open ||
+        ui.modalOpenCount > 0 ||
+        ui.commandPaletteOpen
+      ) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.closest?.(
+          '[data-slot="inline-review-comment-textarea"], input, textarea, [contenteditable="true"]',
+        )
+      ) {
+        return;
+      }
+      if (quickLookCtrl.quickLook) {
+        event.preventDefault();
+        event.stopPropagation();
+        quickLookCtrl.dismissQuickLook();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      setExpanded(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [expanded, quickLookCtrl]);
+
+  if (stackEntries.length === 0) {
     return null;
   }
 
-  const startAttachmentDrag = (
-    event: React.PointerEvent<HTMLElement>,
-    att: ExternalAttachmentItem,
-    idx: number,
-  ) => {
-    if (disabled || !onRemoveExternalFile) return;
-    const target = event.target as HTMLElement | null;
-    if (target?.closest?.('button[data-attachment-remove="true"]')) return;
-    const targetKey = `${att.kind === 'image' ? 'img' : 'file'}:${att.localPath || att.name}`;
-    startPendingLabelDrag(event, {
-      sourceId: `composer-attachment:${originContainerId || 'composer'}:${att.id}`,
-      presentation: createInlineLabelPresentation({
-        kind: att.kind === 'image' ? 'image' : 'file',
-        displayName: att.name,
-        targetKey,
-      }),
-      chipPayload: {
-        targetKey,
-        displayName: att.name,
-      },
-      compact: true,
-      discard: {
-        kind: 'composer-attachment',
-        originContainerId,
-        itemLabel: att.name,
-        confirmHint: t('trash.removeAttachment'),
-        onDiscard: () => {
-          onRemoveExternalFile(att.id);
-          return onRestoreExternalFile ? () => onRestoreExternalFile(att, idx) : undefined;
-        },
-      },
-    });
+  const hasUnsupported =
+    !supportsMultimodalImage && externalFiles.some((file) => file.kind === 'image');
+  const isGridMode = stackEntries.length > COMPOSER_STACK_GRID_THRESHOLD;
+  const visiblePile = stackEntries.slice(-3);
+  const allLightboxItems = stackEntries.map((entry) => entry.lightboxItem);
+  const springTransition = resolveVelvetTransition(motionMode, SPRING_VELVET_CARD);
+
+  const openEntryFullscreen = (entryIdx: number) => {
+    quickLookCtrl.dismissQuickLook();
+    openMediaLightbox(allLightboxItems, entryIdx);
   };
 
-  const hasUnsupported = !supportsMultimodalImage && externalFiles.some((file) => file.kind === 'image');
+  // 计算垂直缩略图列与网格浮层锚定坐标，并严格钳位至视口上/左边界
+  const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const viewportH = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const availAbove = anchorRect ? Math.max(160, Math.floor(anchorRect.top - 24)) : 460;
+  const overlayMaxHeight = Math.min(460, availAbove);
+  const overlayWidth = isGridMode ? Math.min(560, Math.max(240, viewportW - 32)) : 72;
+  const rawRightEdgePx = anchorRect ? viewportW - anchorRect.right : 20;
+  const rightEdgePx = Math.max(
+    12,
+    Math.min(Math.max(12, viewportW - overlayWidth - 12), rawRightEdgePx),
+  );
+  const bottomAnchorPx = anchorRect ? Math.max(16, viewportH - anchorRect.top + 12) : 96;
+
   return (
     <>
-      {externalFiles.length > 0 ? (
-        <Popover>
-          <PopoverTrigger
-            type="button"
-            data-slot="composer-attachment-stack"
-            aria-label={t('attachments.viewStackAriaLabel', {
-              count: externalFiles.length,
-              unsupportedSuffix: hasUnsupported ? t('attachments.viewStackUnsupportedSuffix') : '',
-            })}
-            onPointerDown={
-              externalFiles.length === 1
-                ? (e) => startAttachmentDrag(e, externalFiles[0]!, 0)
-                : undefined
-            }
-            onClick={(e) => {
-              if (shouldSuppressLabelDragClick()) {
-                e.preventDefault();
-                e.stopPropagation();
-              }
-            }}
-            className="relative flex h-12 shrink-0 cursor-pointer items-center rounded-lg focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {externalFiles.slice(-3).map((file) => (
-              <span
-                key={file.id}
-                aria-hidden="true"
-                className={cn(
-                  'flex size-10 shrink-0 -ml-8 first:ml-0 items-center justify-center overflow-hidden rounded-lg border bg-card shadow-sm',
-                  hasUnsupported ? 'border-amber' : 'border-border',
-                )}
-              >
-                <AttachmentIcon attachment={file} />
-              </span>
-            ))}
-            {externalFiles.length > 1 ? (
-              <span aria-hidden="true" className="absolute -right-1 bottom-0 min-w-4 rounded-full bg-foreground px-1 text-center text-[10px] leading-4 text-background tabular-nums">
-                {externalFiles.length}
-              </span>
-            ) : null}
-          </PopoverTrigger>
-          <PopoverContent side="top" align="end" aria-label={t('attachments.popoverAriaLabel')} className="max-h-[min(50vh,320px)] max-w-[calc(100vw-2rem)] space-y-1 overflow-y-auto">
-            {externalFiles.map((att, idx) => (
-              <AttachmentRow
-                key={att.id}
-                att={att}
-                imageUnsupported={att.kind === 'image' && !supportsMultimodalImage}
-                onRemoveExternalFile={onRemoveExternalFile}
-                onPointerDown={(e) => startAttachmentDrag(e, att, idx)}
-              />
-            ))}
-          </PopoverContent>
-        </Popover>
-      ) : null}
-      {visibleQuotes.length > 0 ? (
-        <QuoteTray
-          quotes={visibleQuotes}
-          onUpdateQuote={onUpdateQuote}
-          onRemoveQuote={onRemoveQuote}
-          originContainerId={originContainerId}
-          disabled={disabled}
-          onRestoreQuote={onRestoreQuote}
-        />
-      ) : null}
-    </>
-  );
-}
-
-function AttachmentRow({ att, imageUnsupported, onRemoveExternalFile, onPointerDown }: {
-  att: ExternalAttachmentItem;
-  imageUnsupported: boolean;
-  onRemoveExternalFile?: ComposerAttachmentsProps['onRemoveExternalFile'];
-  onPointerDown?: React.PointerEventHandler<HTMLDivElement>;
-}) {
-  const { t } = useAppTranslation('composer');
-  const fileType = att.isWorkspaceFile
-    ? t('attachments.typeWorkspaceRef')
-    : att.kind === 'file' && att.localPath
-      ? t('attachments.typeLocalPath')
-      : att.metaLabel;
-  const description = imageUnsupported
-    ? att.localPath
-      ? t('attachments.imageUnsupportedWithPath')
-      : t('attachments.imageUnsupported')
-    : [fileType, att.sizeLabel].filter(Boolean).join(' · ');
-
-  return (
-    <div
-      data-slot="composer-external-attachment"
-      data-attachment-kind={att.kind}
-      onPointerDown={onPointerDown}
-      className={cn('flex items-center gap-2 rounded-md p-1.5 text-xs', imageUnsupported && 'bg-amber-soft')}
-    >
-      <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted">
-        <AttachmentIcon attachment={att} />
-      </div>
-      <div className="min-w-0 flex-1 leading-tight" title={att.name}>
-        <div className="truncate font-medium text-foreground">{att.name}</div>
-        <div className="mt-0.5 text-[11px] text-muted-foreground">{description}</div>
-      </div>
-      {onRemoveExternalFile ? (
-        <button
-          type="button"
-          data-attachment-remove="true"
-          onClick={() => onRemoveExternalFile(att.id)}
-          aria-label={t('attachments.removeExternalAriaLabel', { name: att.name })}
-          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
-        >
-          <X className="size-3.5" strokeWidth={1.75} />
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-function formatQuoteReviewLocation(item: PendingReviewComment): string {
-  const artifactVerSuffix =
-    isArtifactReviewComment(item) && item.artifactVersion && item.artifactVersion > 0
-      ? ` · v${item.artifactVersion}`
-      : '';
-  if (item.anchorKind === 'paragraph') {
-    const startBlock = Math.max(1, item.startBlock ?? 1);
-    const endBlock = Math.max(startBlock, item.endBlock ?? startBlock);
-    const blockLabel = endBlock > startBlock ? `§${startBlock}–§${endBlock}` : `§${startBlock}`;
-    return `${item.filePath}${artifactVerSuffix} · ${blockLabel}`;
-  }
-  if (isArtifactReviewComment(item) && !(item.startLine > 0)) {
-    return `${item.filePath}${artifactVerSuffix}`;
-  }
-  const lineLabel =
-    item.endLine > item.startLine ? `L${item.startLine}–L${item.endLine}` : `L${item.startLine}`;
-  return `${item.filePath}${artifactVerSuffix}:${lineLabel}`;
-}
-
-function QuoteTray({
-  quotes = [],
-  onUpdateQuote,
-  onRemoveQuote,
-  originContainerId,
-  disabled = false,
-  onRestoreQuote,
-}: Pick<
-  ComposerAttachmentsProps,
-  | 'quotes'
-  | 'onUpdateQuote'
-  | 'onRemoveQuote'
-  | 'originContainerId'
-  | 'disabled'
-  | 'onRestoreQuote'
->) {
-  const { t } = useAppTranslation('composer');
-  const [expandedIds, setExpandedIds] = React.useState<ReadonlySet<string>>(() => new Set());
-  const [editingReviewKey, setEditingReviewKey] = React.useState<string | null>(null);
-  const toggleExpanded = React.useCallback((id: string) => {
-    setExpandedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
-
-  const startQuoteDrag = (
-    event: React.PointerEvent<HTMLElement>,
-    quote: ComposerQuote,
-    displayName: string,
-    lineRange?: string,
-  ) => {
-    if (disabled || !onRemoveQuote) return;
-    const target = event.target as HTMLElement | null;
-    if (target?.closest?.('button, input, textarea, [contenteditable="true"]')) return;
-    const isPlugin = quote.kind === 'plugin_mention';
-    const filePath = 'filePath' in quote && quote.filePath ? quote.filePath : displayName;
-    const targetKey = isPlugin ? `plugin:${quote.id}` : `diff:${filePath}`;
-    startPendingLabelDrag(event, {
-      sourceId: `composer-quote:${originContainerId || 'composer'}:${quote.id}`,
-      presentation: createInlineLabelPresentation({
-        kind: isPlugin ? 'plugin' : 'diff',
-        displayName,
-        ...(lineRange ? { lineRange } : {}),
-        targetKey,
-      }),
-      chipPayload: {
-        targetKey,
-        displayName,
-      },
-      compact: true,
-      discard: {
-        kind: 'composer-quote',
-        originContainerId,
-        itemLabel: displayName,
-        confirmHint: t('trash.removeQuote'),
-        onDiscard: () => {
-          onRemoveQuote(quote.id);
-          return onRestoreQuote ? () => onRestoreQuote(quote) : undefined;
-        },
-      },
-    });
-  };
-
-  return (
-    <div data-slot="composer-attachments-tray" className="flex flex-wrap items-start gap-2 px-3.5 pt-3.5 sm:px-4">
-      {quotes.map((quote) => {
-        if (isReviewCommentsQuote(quote) && quote.reviewItems && quote.reviewItems.length > 0) {
-          const expanded = expandedIds.has(quote.id);
-          const items = quote.reviewItems;
-          const handleUpdateReviewItem = (itemId: string, nextComment: string) => {
-            if (!onUpdateQuote) return;
-            const nextItems = items.map((entry) =>
-              entry.id === itemId ? { ...entry, comment: nextComment } : entry,
-            );
-            onUpdateQuote(quote.id, buildReviewQuoteUpdate(nextItems));
-          };
-          const handleRemoveReviewItem = (itemId: string) => {
-            const nextItems = items.filter((entry) => entry.id !== itemId);
-            if (nextItems.length === 0) {
-              onRemoveQuote?.(quote.id);
-              return;
-            }
-            onUpdateQuote?.(quote.id, buildReviewQuoteUpdate(nextItems));
-          };
-
-          return (
-            <div
-              key={quote.id}
-              data-slot="composer-review-quote-card"
-              data-expanded={expanded ? 'true' : 'false'}
-              onPointerDown={(e) => startQuoteDrag(e, quote, quote.label)}
-              className="flex max-w-full flex-col gap-1.5 rounded-lg border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/8 px-2.5 py-1.5 text-[11.5px] text-foreground"
-            >
-              <div className="flex items-center gap-1.5 leading-none">
-                <MessageSquareQuote
-                  className="size-3.5 shrink-0 text-[var(--verdor-lapis)]"
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
-                <span className="max-w-[220px] truncate font-medium leading-[1.35]">
-                  {quote.label}
-                </span>
-                <button
-                  type="button"
-                  data-slot="composer-review-quote-toggle"
-                  aria-expanded={expanded}
-                  onClick={() => toggleExpanded(quote.id)}
-                  className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10.5px] text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:bg-accent"
-                >
-                  {expanded ? (
-                    <ChevronDown className="size-3" aria-hidden="true" />
-                  ) : (
-                    <ChevronRight className="size-3" aria-hidden="true" />
-                  )}
-                  <span>{expanded ? t('attachments.collapse') : t('attachments.viewAndEdit')}</span>
-                </button>
-                {onRemoveQuote ? (
-                  <button
-                    type="button"
-                    onClick={() => onRemoveQuote(quote.id)}
-                    aria-label={t('attachments.removeQuoteAriaLabel', { label: quote.label })}
-                    title={t('attachments.removeAllReviewCommentsTitle')}
-                    className="ml-auto flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                  >
-                    <X className="size-3" strokeWidth={1.75} />
-                  </button>
-                ) : null}
-              </div>
-
-              {expanded ? (
-                <ul
-                  data-slot="composer-review-quote-list"
-                  className="max-h-48 w-[min(420px,calc(100vw-64px))] space-y-1.5 overflow-y-auto pt-1"
-                >
-                  {items.map((item) => {
-                    const rowKey = `${quote.id}::${item.id}`;
-                    const isEditing = editingReviewKey === rowKey;
-                    const loc = formatQuoteReviewLocation(item);
-                    return (
-                      <li
-                        key={item.id}
-                        data-slot="composer-review-quote-item"
-                        data-thread-id={item.threadId ?? undefined}
-                        data-target-kind={item.targetKind ?? undefined}
-                        className="rounded-md border border-border/70 bg-card/90 px-2 py-1.5"
-                      >
-                        <div className="mb-0.5 flex items-center justify-between gap-2">
-                          <span
-                            className="truncate font-mono text-[10.5px] text-[var(--verdor-lapis)]"
-                            title={loc}
-                          >
-                            {loc}
-                          </span>
-                          {!isEditing ? (
-                            <div className="flex shrink-0 items-center gap-0.5">
-                              {onUpdateQuote ? (
-                                <button
-                                  type="button"
-                                  data-slot="review-comment-edit-btn"
-                                  aria-label={t('attachments.editCommentAriaLabel')}
-                                  title={t('attachments.editCommentAriaLabel')}
-                                  onClick={() => setEditingReviewKey(rowKey)}
-                                  className="rounded p-0.5 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                                >
-                                  <Pencil className="size-3" strokeWidth={1.75} />
-                                </button>
-                              ) : null}
-                              {onRemoveQuote || onUpdateQuote ? (
-                                <button
-                                  type="button"
-                                  aria-label={t('attachments.removeCommentAriaLabel')}
-                                  title={t('attachments.removeCommentAriaLabel')}
-                                  onClick={() => handleRemoveReviewItem(item.id)}
-                                  className="rounded p-0.5 text-muted-foreground tx-fast cursor-pointer hover:text-destructive"
-                                >
-                                  <X className="size-3" strokeWidth={1.75} />
-                                </button>
-                              ) : null}
-                            </div>
-                          ) : null}
-                        </div>
-                        {isEditing && onUpdateQuote ? (
-                          <InlineReviewCommentEditor
-                            initialValue={item.comment}
-                            compact
-                            onSave={(nextText) => {
-                              handleUpdateReviewItem(item.id, nextText);
-                              setEditingReviewKey(null);
-                            }}
-                            onCancel={() => setEditingReviewKey(null)}
-                            onRemove={() => {
-                              handleRemoveReviewItem(item.id);
-                              setEditingReviewKey(null);
-                            }}
-                          />
-                        ) : (
-                          <p
-                            title={onUpdateQuote ? t('attachments.clickToEditCommentTitle') : undefined}
-                            onClick={() => {
-                              if (onUpdateQuote && shouldEnterInlineEditOnBodyClick()) {
-                                setEditingReviewKey(rowKey);
-                              }
-                            }}
-                            className={cn(
-                              'select-text whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-foreground/90',
-                              onUpdateQuote && 'cursor-text',
-                            )}
-                          >
-                            {item.comment}
-                          </p>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
-            </div>
-          );
+      <button
+        ref={triggerRef}
+        type="button"
+        data-slot="composer-attachment-stack"
+        data-stack-expanded={expanded ? 'true' : 'false'}
+        data-stack-mode={isGridMode ? 'grid' : 'fan'}
+        aria-expanded={expanded}
+        aria-label={
+          expanded
+            ? t('mediaStack.collapseStackAria')
+            : t('attachments.viewStackAriaLabel', {
+                count: stackEntries.length,
+                unsupportedSuffix: hasUnsupported
+                  ? t('attachments.viewStackUnsupportedSuffix')
+                  : '',
+              })
         }
-
-        if (quote.kind === 'plugin_mention') {
-          const previewText = (quote.previewMarkdown || quote.resolvedContext || '').trim();
-          const expanded = expandedIds.has(quote.id);
-          return (
-            <div
-              key={quote.id}
-              data-slot="composer-plugin-mention-card"
-              data-status={quote.status}
-              onPointerDown={(e) => startQuoteDrag(e, quote, quote.title || quote.label)}
-              className={cn(
-                'flex max-w-full flex-col gap-1 rounded-lg border px-2.5 py-1.5 text-[11.5px] text-foreground',
-                quote.status === 'failed'
-                  ? 'border-destructive/40 bg-destructive/10'
-                  : 'border-emphasis/30 bg-emphasis/8',
-              )}
-            >
-              <div className="flex items-center gap-1.5 leading-none">
-                {quote.status === 'resolving' ? (
-                  <Loader2 className="size-3.5 shrink-0 spin-slow text-emphasis" aria-hidden="true" />
-                ) : quote.status === 'failed' ? (
-                  <AlertCircle className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
-                ) : (
-                  <Puzzle className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.8} aria-hidden="true" />
-                )}
-                <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
-                  {quote.pluginDisplayName || quote.pluginId}
-                </span>
-                <span className="max-w-[220px] truncate font-medium leading-[1.35]">
-                  {quote.title || quote.label}
-                </span>
-                {quote.status === 'resolving' ? (
-                  <span className="text-[10.5px] text-muted-foreground">{t('attachments.resolvingPreview')}</span>
-                ) : quote.status === 'failed' ? (
-                  <span className="text-[10.5px] text-destructive">
-                    {quote.errorMessage || t('attachments.resolveFailed')}
-                  </span>
-                ) : previewText ? (
-                  <button
-                    type="button"
-                    onClick={() => toggleExpanded(quote.id)}
-                    className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10.5px] text-emphasis cursor-pointer hover:bg-emphasis/10"
-                  >
-                    {expanded ? (
-                      <ChevronDown className="size-3" aria-hidden="true" />
-                    ) : (
-                      <ChevronRight className="size-3" aria-hidden="true" />
-                    )}
-                    <span>{expanded ? t('attachments.collapsePreview') : t('attachments.viewPreview')}</span>
-                  </button>
-                ) : null}
-                {onRemoveQuote ? (
-                  <button
-                    type="button"
-                    onClick={() => onRemoveQuote(quote.id)}
-                    aria-label={t('attachments.removePluginMentionAriaLabel', { label: quote.label })}
-                    title={t('attachments.removePluginMentionTitle')}
-                    className="ml-auto flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                  >
-                    <X className="size-3" strokeWidth={1.75} />
-                  </button>
-                ) : null}
-              </div>
-              {quote.status === 'ready' && previewText ? (
-                <div
-                  data-slot="composer-plugin-mention-preview"
-                  className={cn(
-                    'select-text whitespace-pre-wrap break-words rounded border border-border/60 bg-background/80 px-2 py-1 font-mono text-[11px] leading-snug text-muted-foreground',
-                    expanded ? 'max-h-40 overflow-y-auto' : 'line-clamp-2 max-w-[360px]',
-                  )}
-                >
-                  {previewText}
-                </div>
-              ) : null}
-            </div>
-          );
+        onPointerDown={
+          stackEntries.length === 1 ? (e) => stackEntries[0]!.onStartDrag(e) : undefined
         }
-
-        const isBrowserAnnotation = quote.kind === 'browser_annotation';
-        let quoteDisplayName = quote.label;
-        let quoteLineRange: string | undefined;
-        let quoteTooltip = isBrowserAnnotation
-          ? `${quote.selector} (${quote.url})`
-          : quote.filePath;
-
-        if (!isBrowserAnnotation) {
-          const parsedFromLabel = extractFileLineRangeFromPath(quote.label);
-          const rawStart = 'startLine' in quote ? quote.startLine : undefined;
-          const rawEnd = 'endLine' in quote ? quote.endLine : undefined;
-          const effectiveStart = rawStart ?? parsedFromLabel?.startLine;
-          const effectiveEnd = rawEnd ?? parsedFromLabel?.endLine;
-          const formattedRange = formatFileLineRangeLabel(effectiveStart, effectiveEnd);
-          const cleanPath = (quote.filePath || '').trim().replace(/\\/g, '/');
-          const baseName = cleanPath.split('/').filter(Boolean).pop() || cleanPath;
-          const labelWithoutLine = quote.label
-            .trim()
-            .replace(/(?:#L\d+(?:C\d+)?(?:[-–]L?\d+(?:C\d+)?)?|:(?:L?\d+(?:[-–]L?\d+|:\d+)?))$/i, '')
-            .trim();
-          const labelMatchesPath =
-            !labelWithoutLine ||
-            labelWithoutLine.replace(/\\/g, '/') === cleanPath ||
-            labelWithoutLine.replace(/\\/g, '/') === baseName;
-
-          if (formattedRange) {
-            quoteDisplayName = labelMatchesPath
-              ? baseName || labelWithoutLine || quote.label
-              : hasExplicitLineRangeInText(quote.label, effectiveStart)
-                ? labelWithoutLine || baseName || quote.label
-                : quote.label;
-            quoteLineRange = formattedRange;
-            quoteTooltip = cleanPath ? `${cleanPath} (${formattedRange})` : quote.label;
-          } else if (baseName && quote.label.trim().replace(/\\/g, '/') === cleanPath) {
-            quoteDisplayName = baseName;
+        onClick={(e) => {
+          if (shouldSuppressLabelDragClick()) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
           }
-        }
-
-        return (
+          setExpanded((prev) => !prev);
+        }}
+        className="group relative flex h-[50px] w-[56px] shrink-0 cursor-pointer items-center justify-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring select-none"
+      >
+        {expanded ? (
           <span
-            key={quote.id}
-            data-slot={isBrowserAnnotation ? 'composer-browser-annotation-chip' : 'composer-quote-chip'}
-            title={quoteTooltip}
-            onPointerDown={(e) => startQuoteDrag(e, quote, quoteDisplayName, quoteLineRange)}
-            className={cn(
-              'inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] leading-none text-foreground',
-              isBrowserAnnotation
-                ? 'border-emphasis/35 bg-emphasis/10'
-                : 'border-border/80 bg-secondary/75 font-mono',
-            )}
+            aria-hidden="true"
+            data-slot="composer-attachment-stack-collapse"
+            className="flex size-11 items-center justify-center rounded-xl border border-border/80 bg-accent/75 text-foreground shadow-xs tx-fast group-hover:bg-accent"
           >
-            {isBrowserAnnotation ? (
-              <MousePointerClick className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.8} aria-hidden="true" />
-            ) : (
-              <FileTypeColorIcon filePath={quote.filePath} size={13} className="block shrink-0" />
-            )}
-            <span className="inline-flex min-w-0 items-baseline">
-              <span
-                data-slot={isBrowserAnnotation ? undefined : 'composer-quote-name'}
-                className="max-w-[180px] truncate leading-[1.35]"
-              >
-                {quoteDisplayName}
-              </span>
-              {quoteLineRange ? (
-                <span
-                  data-slot="composer-quote-line-range"
-                  className="shrink-0 font-normal tabular leading-[1.35] text-muted-foreground"
-                >
-                  :{quoteLineRange}
-                </span>
-              ) : null}
-            </span>
-            {onRemoveQuote ? (
-              <button
-                type="button"
-                onClick={() => onRemoveQuote(quote.id)}
-                aria-label={t('attachments.removeQuoteAriaLabel', {
-                  label: quoteLineRange ? `${quoteDisplayName} ${quoteLineRange}` : quoteDisplayName,
-                })}
-                title={t('attachments.removeQuoteTitle')}
-                className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-              >
-                <X className="size-3" strokeWidth={1.75} />
-              </button>
-            ) : null}
+            <ChevronDown className="size-4.5" strokeWidth={2} />
           </span>
-        );
-      })}
-    </div>
+        ) : (
+          <>
+            {visiblePile.map((entry, idx) => (
+              <span
+                key={entry.id}
+                aria-hidden="true"
+                style={getCollapsedPileTransform(idx, visiblePile.length)}
+                className="pointer-events-none absolute transition-transform duration-150 ease-out group-hover:scale-[1.04]"
+              >
+                <MediaStackThumbCard
+                  item={entry.lightboxItem}
+                  size="sm"
+                  warningTone={entry.warningTone}
+                  className="shadow-md"
+                />
+              </span>
+            ))}
+            {stackEntries.length > 1 ? (
+              <span
+                aria-hidden="true"
+                data-slot="composer-attachment-stack-count"
+                className="absolute -right-1 -bottom-0.5 z-[4] flex h-5 min-w-5 items-center justify-center rounded-full bg-foreground px-1.5 font-mono text-[10.5px] font-semibold leading-none text-background shadow-sm tabular-nums"
+              >
+                {stackEntries.length}
+              </span>
+            ) : null}
+          </>
+        )}
+      </button>
+
+      {expanded && anchorRect && typeof document !== 'undefined'
+        ? createPortal(
+            isGridMode ? (
+              /* > 8 项：macOS Dock 风格毛玻璃网格浮层 */
+              <m.div
+                ref={overlayRef}
+                data-slot="composer-media-grid"
+                role="dialog"
+                aria-label={t('mediaStack.gridAriaLabel')}
+                initial={motionMode === 'off' ? false : { opacity: 0, y: 10, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={springTransition}
+                style={{
+                  position: 'fixed',
+                  right: rightEdgePx,
+                  bottom: bottomAnchorPx,
+                  maxHeight: overlayMaxHeight,
+                }}
+                className="z-[var(--z-popover)] flex w-[min(560px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl border border-border bg-popover/94 text-popover-foreground shadow-2xl backdrop-blur-xl select-none"
+              >
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-4 py-2.5 text-xs">
+                  <span className="font-medium text-foreground">
+                    {t('mediaStack.gridHeaderTitle', { count: stackEntries.length })}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      quickLookCtrl.dismissQuickLook();
+                      setExpanded(false);
+                    }}
+                    aria-label={t('mediaStack.collapseStackAria')}
+                    className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  >
+                    <X className="size-3.5" strokeWidth={1.8} />
+                  </button>
+                </div>
+
+                <div className="grid min-h-0 flex-1 grid-cols-4 gap-2.5 overflow-y-auto p-3.5 sm:grid-cols-5">
+                  {stackEntries.map((entry, idx) => (
+                    <div
+                      key={entry.id}
+                      data-slot="composer-stack-item"
+                      data-item-kind={entry.lightboxItem.kind}
+                      data-quick-look-trigger="true"
+                      tabIndex={0}
+                      title={entry.title}
+                      aria-label={entry.title}
+                      onPointerDown={entry.onStartDrag}
+                      onMouseEnter={(e) =>
+                        quickLookCtrl.handleItemEnter(entry.lightboxItem, e.currentTarget)
+                      }
+                      onMouseLeave={() => quickLookCtrl.handleItemLeave(entry.id)}
+                      onFocus={(e) =>
+                        quickLookCtrl.handleItemEnter(entry.lightboxItem, e.currentTarget)
+                      }
+                      onBlur={() => quickLookCtrl.handleItemLeave(entry.id)}
+                      onClick={(e) => {
+                        if (shouldSuppressLabelDragClick()) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          return;
+                        }
+                        openEntryFullscreen(idx);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          openEntryFullscreen(idx);
+                        }
+                      }}
+                      className="group relative flex items-center justify-center rounded-xl p-1.5 tx-fast cursor-pointer hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <div className="relative">
+                        <MediaStackThumbCard
+                          item={entry.lightboxItem}
+                          size="lg"
+                          warningTone={entry.warningTone}
+                          className="transition-transform duration-150 ease-out group-hover:scale-[1.04]"
+                        />
+                        {entry.onRemove ? (
+                          <button
+                            type="button"
+                            data-attachment-remove="true"
+                            aria-label={t('attachments.removeExternalAriaLabel', {
+                              name: entry.title,
+                            })}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              quickLookCtrl.dismissQuickLook();
+                              entry.onRemove?.();
+                            }}
+                            className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground opacity-0 shadow-sm tx-fast cursor-pointer group-hover:opacity-100 focus-visible:opacity-100 hover:bg-destructive hover:text-destructive-foreground"
+                          >
+                            <X className="size-3" strokeWidth={2} />
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </m.div>
+            ) : (
+              /* <= 8 项：垂直笔直向上展开的纯缩略图列（无文件名胶囊干扰正文，`design/0086`） */
+              <div
+                ref={overlayRef}
+                data-slot="composer-media-fan"
+                role="dialog"
+                aria-label={t('mediaStack.fanAriaLabel')}
+                style={{
+                  position: 'fixed',
+                  right: rightEdgePx,
+                  bottom: bottomAnchorPx,
+                  maxHeight: overlayMaxHeight,
+                }}
+                className="pointer-events-auto z-[var(--z-popover)] flex flex-col-reverse items-center gap-2 overflow-y-auto px-2 py-1 select-none"
+              >
+                {stackEntries.map((entry, idx) => {
+                  const itemTransition = resolveVelvetTransition(motionMode, SPRING_VELVET_CARD, {
+                    delaySec: idx * 0.022,
+                  });
+
+                  return (
+                    <m.div
+                      key={entry.id}
+                      data-slot="composer-stack-item"
+                      data-item-kind={entry.lightboxItem.kind}
+                      data-quick-look-trigger="true"
+                      tabIndex={0}
+                      title={entry.title}
+                      aria-label={entry.title}
+                      initial={
+                        motionMode === 'off'
+                          ? false
+                          : { opacity: 0, y: 14, scale: 0.9 }
+                      }
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      transition={itemTransition}
+                      onPointerDown={entry.onStartDrag}
+                      onMouseEnter={(e) =>
+                        quickLookCtrl.handleItemEnter(entry.lightboxItem, e.currentTarget)
+                      }
+                      onMouseLeave={() => quickLookCtrl.handleItemLeave(entry.id)}
+                      onFocus={(e) =>
+                        quickLookCtrl.handleItemEnter(entry.lightboxItem, e.currentTarget)
+                      }
+                      onBlur={() => quickLookCtrl.handleItemLeave(entry.id)}
+                      onClick={(e) => {
+                        if (shouldSuppressLabelDragClick()) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          return;
+                        }
+                        openEntryFullscreen(idx);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          openEntryFullscreen(idx);
+                        }
+                      }}
+                      className="pointer-events-auto group relative flex cursor-pointer items-center justify-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <MediaStackThumbCard
+                        item={entry.lightboxItem}
+                        size="md"
+                        warningTone={entry.warningTone}
+                        className="shadow-md transition-transform duration-150 ease-out group-hover:scale-[1.05]"
+                      />
+                      {entry.onRemove ? (
+                        <button
+                          type="button"
+                          data-attachment-remove="true"
+                          aria-label={t('attachments.removeExternalAriaLabel', {
+                            name: entry.title,
+                          })}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            quickLookCtrl.dismissQuickLook();
+                            entry.onRemove?.();
+                          }}
+                          className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground opacity-0 shadow-sm tx-fast cursor-pointer group-hover:opacity-100 focus-visible:opacity-100 hover:bg-destructive hover:text-destructive-foreground"
+                        >
+                          <X className="size-3" strokeWidth={2} />
+                        </button>
+                      ) : null}
+                    </m.div>
+                  );
+                })}
+              </div>
+            ),
+            document.body,
+          )
+        : null}
+
+      <QuickLookPreviewBubble
+        target={quickLookCtrl.quickLook}
+        preferredSide={isGridMode ? 'top' : 'left'}
+        onOpenFullscreen={(item) => {
+          const idx = stackEntries.findIndex((e) => e.lightboxItem.id === item.id);
+          openEntryFullscreen(idx >= 0 ? idx : 0);
+        }}
+        onPointerEnter={quickLookCtrl.handleBubbleEnter}
+        onPointerLeave={quickLookCtrl.handleBubbleLeave}
+        onClose={quickLookCtrl.dismissQuickLook}
+      />
+    </>
   );
 }

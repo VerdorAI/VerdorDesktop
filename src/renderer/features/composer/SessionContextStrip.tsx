@@ -1298,7 +1298,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       data-slot="session-context-strip"
       data-mode={mode}
       className={cn(
-        'flex min-h-[26px] items-center justify-between gap-2 px-1.5 pt-1.5 text-[11.5px] text-muted-foreground select-none',
+        'relative z-[1] flex min-h-6 items-center justify-between gap-2 px-1.5 text-[11.5px] text-muted-foreground select-none',
         className,
       )}
     >

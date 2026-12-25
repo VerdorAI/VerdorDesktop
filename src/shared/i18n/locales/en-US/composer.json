@@ -586,5 +586,30 @@
     "removeFromDraft": "Release to remove from draft",
     "removeAttachment": "Release to remove attachment",
     "removeQuote": "Release to remove quote"
+  },
+  "mediaStack": {
+    "gridHeaderTitle": "Attachments & references · {{count}}",
+    "fanAriaLabel": "Fan view of attachments and references",
+    "gridAriaLabel": "Grid view of attachments and references",
+    "collapseStackAria": "Collapse attachments and references",
+    "expandTimelineAria": "Expand {{count}} message attachments",
+    "collapseTimelineAria": "Collapse message attachments",
+    "loadingPreview": "Loading preview…",
+    "imageLoadUnavailable": "Full image preview unavailable",
+    "imageTooLargePreview": "Image exceeds the preview size limit",
+    "emptyPreview": "No preview content available",
+    "previewTruncatedNotice": "Showing first 64 KB of text",
+    "openInFilesPanel": "Open in Files panel",
+    "fitWindow": "Fit window",
+    "actualSize": "1:1 actual size",
+    "prevItemAria": "Previous item",
+    "nextItemAria": "Next item",
+    "closeLightboxAria": "Close fullscreen preview",
+    "openFullscreenAria": "View {{name}} fullscreen",
+    "openFullscreenTitle": "Fullscreen preview",
+    "reviewBatchSummary": "This batch has {{count}} review comments you can edit or remove individually",
+    "kindReviewBadge": "Review",
+    "kindCodeBadge": "Snippet",
+    "kindBrowserBadge": "Web note"
   }
 }

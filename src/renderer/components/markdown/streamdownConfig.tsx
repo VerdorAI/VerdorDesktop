@@ -43,6 +43,8 @@ import {
 import { useResolvedWorkspaceLink } from '@/features/link-preview/useResolvedWorkspaceLink';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { isImageFilePath } from '@/components/common/mediaAssetLoader';
+import { openMediaLightbox } from '@/components/common/mediaLightbox.store';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { AdaptiveMarkdownTable } from './blocks/AdaptiveMarkdownTable';
@@ -343,9 +345,24 @@ export function InlineRefChipLink({
       return;
     }
     if (resolved.route.kind === 'file') {
+      const targetPath = resolved.rawTargetPath ?? resolved.route.file.filePath;
+      if (isImageFilePath(targetPath)) {
+        const name = targetPath.split(/[\\/]/).pop() || targetPath;
+        openMediaLightbox([
+          {
+            id: `md-chip-img:${targetPath}`,
+            kind: 'image',
+            name,
+            localPath: targetPath,
+            baseDir,
+            workspaceRoot: resolved.originWorkspaceRoot,
+          },
+        ]);
+        return;
+      }
       useWorkspaceStore
         .getState()
-        .openRightSideForFile(resolved.rawTargetPath ?? resolved.route.file.filePath, 0, {
+        .openRightSideForFile(targetPath, 0, {
           baseDir,
           workspaceRoot: resolved.originWorkspaceRoot,
           startLine: resolved.route.file.startLine,
@@ -757,17 +774,28 @@ function NoPrefetchSmartLink({
         }
         if (resolvedLocal.route.kind === 'file') {
           e.preventDefault();
-          useWorkspaceStore
-            .getState()
-            .openRightSideForFile(
-              resolvedLocal.rawTargetPath ?? resolvedLocal.route.file.filePath,
-              0,
+          const targetPath = resolvedLocal.rawTargetPath ?? resolvedLocal.route.file.filePath;
+          if (isImageFilePath(targetPath)) {
+            const name = targetPath.split(/[\\/]/).pop() || targetPath;
+            openMediaLightbox([
               {
+                id: `md-link-img:${targetPath}`,
+                kind: 'image',
+                name,
+                localPath: targetPath,
                 baseDir,
                 workspaceRoot: resolvedLocal.originWorkspaceRoot,
-                startLine: resolvedLocal.route.file.startLine,
               },
-            );
+            ]);
+            return;
+          }
+          useWorkspaceStore
+            .getState()
+            .openRightSideForFile(targetPath, 0, {
+              baseDir,
+              workspaceRoot: resolvedLocal.originWorkspaceRoot,
+              startLine: resolvedLocal.route.file.startLine,
+            });
           return;
         }
         if (

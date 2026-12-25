@@ -211,17 +211,29 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
 
     it('拦截不安全协议、任意 .svg 路径与未校验外部来源，仅放行安全位图白名单（M10）', () => {
       expect(isSafeImagePreviewSrc(SAMPLE_PNG_DATA_URL)).toBe(true);
+      expect(isSafeImagePreviewSrc('data:image/gif;base64,R0lGODlhAQABAAAAACw=')).toBe(true);
+      expect(isSafeImagePreviewSrc('data:image/x-icon;base64,AAABAAE=')).toBe(true);
+      expect(isSafeImagePreviewSrc('blob:file:///a1b2c3d4-e5f6-7890-abcd-ef1234567890')).toBe(true);
+      expect(isSafeImagePreviewSrc('blob:app://verdor/a1b2c3d4-e5f6-7890-abcd-ef1234567890')).toBe(true);
+      expect(isSafeImagePreviewSrc('blob:null/a1b2c3d4-e5f6-7890-abcd-ef1234567890')).toBe(true);
       expect(isSafeImagePreviewSrc('assets/composer-sketch.webp')).toBe(true);
       expect(isSafeImagePreviewSrc('verdor-plugin://demo/assets/thumb.png')).toBe(true);
 
-      // M10 严格拒绝 SVG（含相对路径与插件路径）、外部 HTTP(S) 直连、路径穿越与 javascript:
+      // M10 严格拒绝 SVG（含相对路径、插件路径与 .svg blob:）、跨域 blob:、裸 file://、编码路径穿越与 javascript:
       expect(isSafeImagePreviewSrc('data:image/svg+xml;base64,PHN2Zy8+')).toBe(false);
       expect(isSafeImagePreviewSrc('assets/icon.svg')).toBe(false);
       expect(isSafeImagePreviewSrc('assets/icon.svg?v=1')).toBe(false);
       expect(isSafeImagePreviewSrc('verdor-plugin://demo/assets/icon.svg')).toBe(false);
       expect(isSafeImagePreviewSrc('https://evil.example/a.png')).toBe(false);
+      expect(isSafeImagePreviewSrc('blob:https://evil.example/a1b2c3d4-e5f6-7890-abcd-ef1234567890')).toBe(false);
+      expect(isSafeImagePreviewSrc('file:///tmp/secret.png')).toBe(false);
       expect(isSafeImagePreviewSrc('javascript:alert(1)')).toBe(false);
       expect(isSafeImagePreviewSrc('../secret.png')).toBe(false);
+      expect(isSafeImagePreviewSrc('..%2fsecret.png')).toBe(false);
+      expect(isSafeImagePreviewSrc('.%2e/secret.png')).toBe(false);
+      expect(isSafeImagePreviewSrc('%2e./secret.png')).toBe(false);
+      expect(isSafeImagePreviewSrc('verdor-plugin://demo/..%2fsecret.png')).toBe(false);
+      expect(isSafeImagePreviewSrc('assets/%E0%A4%A.png')).toBe(false);
       expect(isLocalImageFilePath('assets/icon.svg')).toBe(false);
 
       const svgPathHtml = renderToStaticMarkup(
@@ -232,6 +244,16 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       );
       expect(svgPathHtml).toContain('data-slot="image-hover-fallback"');
       expect(svgPathHtml).not.toContain('<img');
+
+      const svgBlobHtml = renderToStaticMarkup(
+        React.createElement(ImageHoverCard, {
+          src: 'blob:file:///a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+          name: 'evil.svg',
+          filePath: 'assets/evil.svg',
+        }),
+      );
+      expect(svgBlobHtml).toContain('data-slot="image-hover-fallback"');
+      expect(svgBlobHtml).not.toContain('<img');
     });
   });
 

@@ -18,6 +18,8 @@ import {
   Wrench,
 } from 'lucide-react';
 import { CodeBlock } from '@/components/common/CodeBlock';
+import { isImageFilePath } from '@/components/common/mediaAssetLoader';
+import { openMediaLightbox } from '@/components/common/mediaLightbox.store';
 import { MountLabel } from '@/components/common/MountLabel';
 import { VerdorMarkdown } from '@/components/markdown';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
@@ -462,9 +464,22 @@ export const TimelineStep = React.memo(function TimelineStep({
         }
         return;
       }
+      if (isImageFilePath(cleanTarget)) {
+        const name = cleanTarget.split(/[\\/]/).pop() || cleanTarget;
+        openMediaLightbox([
+          {
+            id: `tl-step-img:${cleanTarget}`,
+            kind: 'image',
+            name,
+            localPath: cleanTarget,
+            workspaceRoot: workspaceRoot || undefined,
+          },
+        ]);
+        return;
+      }
       wsState.openRightSideForFile(cleanTarget, 0);
     },
-    [currentSession, onOpenDiff, rawFilePath],
+    [currentSession, onOpenDiff, rawFilePath, workspaceRoot],
   );
 
   const handleOpenRightSideFileOrDiff = React.useCallback(
@@ -478,9 +493,22 @@ export const TimelineStep = React.memo(function TimelineStep({
         openRightSideForEditedOrExternal(rawFilePath);
         return;
       }
+      if (isImageFilePath(rawFilePath)) {
+        const name = rawFilePath.split(/[\\/]/).pop() || rawFilePath;
+        openMediaLightbox([
+          {
+            id: `tl-step-img:${rawFilePath}`,
+            kind: 'image',
+            name,
+            localPath: rawFilePath,
+            workspaceRoot: workspaceRoot || undefined,
+          },
+        ]);
+        return;
+      }
       useWorkspaceStore.getState().openRightSideForFile(rawFilePath, 0);
     },
-    [rawFilePath, toolVerb, openRightSideForEditedOrExternal],
+    [rawFilePath, toolVerb, openRightSideForEditedOrExternal, workspaceRoot],
   );
 
   // 分支 1：深度推理 / 思考步骤（保留轻量折叠）

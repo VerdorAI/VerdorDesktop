@@ -586,5 +586,30 @@
     "removeFromDraft": "松手立即从草稿移除",
     "removeAttachment": "松手立即移除附件",
     "removeQuote": "松手立即移除引用摘录"
+  },
+  "mediaStack": {
+    "gridHeaderTitle": "附件与引用 · {{count}} 项",
+    "fanAriaLabel": "扇形展开的附件与引用",
+    "gridAriaLabel": "网格展开的附件与引用",
+    "collapseStackAria": "收起附件与引用",
+    "expandTimelineAria": "展开 {{count}} 个消息附件",
+    "collapseTimelineAria": "收起消息附件",
+    "loadingPreview": "正在载入预览…",
+    "imageLoadUnavailable": "暂无法载入原图预览",
+    "imageTooLargePreview": "图片体积超过预览上限，暂无法加载原图",
+    "emptyPreview": "暂无可预览内容",
+    "previewTruncatedNotice": "仅预览前 64 KB 文本内容",
+    "openInFilesPanel": "在文件面板中打开",
+    "fitWindow": "适应窗口",
+    "actualSize": "1:1 原尺寸",
+    "prevItemAria": "上一项",
+    "nextItemAria": "下一项",
+    "closeLightboxAria": "关闭大屏预览",
+    "openFullscreenAria": "大屏查看 {{name}}",
+    "openFullscreenTitle": "大屏查看",
+    "reviewBatchSummary": "本批次包含 {{count}} 条审阅意见，可逐条编辑或移除",
+    "kindReviewBadge": "审阅",
+    "kindCodeBadge": "摘录",
+    "kindBrowserBadge": "页面标注"
   }
 }

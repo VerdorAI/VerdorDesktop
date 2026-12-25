@@ -363,6 +363,15 @@ describe('ComposerDockedRim 并发动画修复与输入舱左下角计划胶囊'
     expect(leftSlotIdx).toBeGreaterThan(-1);
     expect(planTriggerIdx).toBeGreaterThan(leftSlotIdx);
     expect(composerHtml).not.toContain('data-slot="docked-plan-rim-shell"');
+    // 底座带单源间距防回退：不与外层重复叠加 pt-1.5，对话态按是否有底栏区分 pb-2 / pb-4
+    expect(composerHtml).toContain('pb-2');
+    expect(composerHtml).toMatch(/data-slot="session-context-strip"[^>]*mt-1\.5/);
+    expect(composerHtml).not.toMatch(/data-slot="session-context-strip"[^>]*pt-1\.5/);
+
+    const noStripHtml = renderToStaticMarkup(
+      <ComposerBar mode="chat" draftKey="test:no-strip" showContextStrip={false} />,
+    );
+    expect(noStripHtml).toContain('pb-4');
 
     const pageHtml = renderToStaticMarkup(
       <SessionChatPage sessionId="sess-plan-strip" planEntries={samplePlanEntries} />,

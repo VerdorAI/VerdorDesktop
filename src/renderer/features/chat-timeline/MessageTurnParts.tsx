@@ -15,10 +15,8 @@ import {
   CornerDownRight,
   Eye,
   FileCode2,
-  FileText,
   GitFork,
   History,
-  Image as ImageIcon,
   Layers,
   MessageCircleQuestion,
   MessageSquareText,
@@ -53,6 +51,7 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ReviewCommentsCard } from './ReviewCommentsCard';
 import { parseReviewCommentsMessage } from './reviewCommentsMessage';
+import { TimelineMediaStack } from './TimelineMediaStack';
 
 // ==============================
 // 导出前置上下文变更解析器与格式化辅助
@@ -100,93 +99,6 @@ export function parseContextDeltaPrefix(text: string): ParsedContextDeltaPrefix 
 // 导出用户消息、回执、署名与底栏操作组件
 // ==============================
 
-function formatUserAttachmentSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-const UserMessageAttachments: React.FC<{ readonly attachments: readonly TimelineAttachment[] }> = ({
-  attachments,
-}) => {
-  const { t } = useAppTranslation('chat');
-  if (attachments.length === 0) return null;
-  return (
-    <div data-slot="user-message-attachments" className="flex flex-wrap items-center gap-2 select-none">
-      {attachments.map((att, idx) => {
-        const isImage =
-          att.kind === 'ATTACHMENT_KIND_IMAGE' ||
-          att.mimeType.toLowerCase().startsWith('image/');
-        const sizeLabel = formatUserAttachmentSize(att.sizeBytes);
-        const localPath = (att.localPath ?? '').trim();
-        const isInteractiveFile = Boolean(localPath);
-        const cardBody = (
-          <>
-            {isImage && att.thumbnailDataUrl ? (
-              <img
-                src={att.thumbnailDataUrl}
-                alt={att.name}
-                className="size-10 shrink-0 rounded-lg border border-border/70 object-cover"
-              />
-            ) : (
-              <div className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border/70 bg-card text-muted-foreground">
-                {isImage ? (
-                  <ImageIcon className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                ) : (
-                  <FileText className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                )}
-              </div>
-            )}
-            <div className="min-w-0 leading-tight">
-              <div className="max-w-[180px] truncate font-medium text-foreground">{att.name}</div>
-              <div className="font-mono text-[10px] text-muted-foreground">
-                {[
-                  att.kind === 'ATTACHMENT_KIND_FILE_LINK'
-                    ? t('message.attachmentLocalPath')
-                    : isImage
-                      ? t('message.attachmentImage')
-                      : t('message.attachmentFile'),
-                  sizeLabel,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </div>
-            </div>
-          </>
-        );
-        if (isInteractiveFile) {
-          return (
-            <button
-              key={`${att.name}-${idx}`}
-              type="button"
-              data-slot="user-message-attachment"
-              data-open-file="true"
-              data-attachment-kind={att.kind}
-              title={t('message.previewFileTitle', { path: localPath })}
-              aria-label={t('message.previewFileTitle', { path: localPath })}
-              onClick={() => useWorkspaceStore.getState().openRightSideForFile(localPath, 0)}
-              className="flex max-w-full cursor-pointer items-center gap-2 rounded-md border border-border/75 bg-background/65 py-1.5 pr-2.5 pl-1.5 text-left text-[11.5px] tx-fast hover:border-border hover:bg-accent/65"
-            >
-              {cardBody}
-            </button>
-          );
-        }
-        return (
-          <div
-            key={`${att.name}-${idx}`}
-            data-slot="user-message-attachment"
-            title={att.localPath || att.name}
-            className="flex max-w-full items-center gap-2 rounded-md border border-border/75 bg-background/65 py-1.5 pr-2.5 pl-1.5 text-[11.5px]"
-          >
-            {cardBody}
-          </div>
-        );
-      })}
-    </div>
-  );
-};
-
 export const UserMessageContent: React.FC<{
   readonly text: string;
   readonly attachments?: readonly TimelineAttachment[];
@@ -213,7 +125,7 @@ export const UserMessageContent: React.FC<{
   if (!parsed) {
     return (
       <div className={hasAttachments && bodyText.trim() ? 'space-y-2' : undefined}>
-        {hasAttachments && attachments ? <UserMessageAttachments attachments={attachments} /> : null}
+        {hasAttachments && attachments ? <TimelineMediaStack attachments={attachments} /> : null}
         {renderedBody}
       </div>
     );
@@ -221,7 +133,7 @@ export const UserMessageContent: React.FC<{
 
   return (
     <div className="space-y-2">
-      {hasAttachments && attachments ? <UserMessageAttachments attachments={attachments} /> : null}
+      {hasAttachments && attachments ? <TimelineMediaStack attachments={attachments} /> : null}
       <div data-slot="user-context-delta" className="space-y-1.5">
         <button
           type="button"
@@ -589,19 +501,28 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
       </div>
     ) : null;
 
+  const hasAttachments = Boolean(item.attachments && item.attachments.length > 0);
+  const hasBodyText = Boolean(item.text.trim());
+
   return (
     <div className="group flex flex-col items-end">
-      <div
-        ref={userBubbleRef}
-        data-slot="user-message"
-        className={userBubbleClassName()}
-      >
-        <UserMessageContent
-          text={item.text}
-          attachments={item.attachments}
-          mentions={item.mentions}
-        />
-      </div>
+      {hasAttachments && item.attachments ? (
+        <TimelineMediaStack attachments={item.attachments} />
+      ) : null}
+      {hasBodyText || !hasAttachments ? (
+        <div
+          ref={userBubbleRef}
+          data-slot="user-message"
+          className={userBubbleClassName()}
+        >
+          <UserMessageContent
+            text={item.text}
+            mentions={item.mentions}
+          />
+        </div>
+      ) : (
+        <div ref={userBubbleRef} data-slot="user-message" className="sr-only" />
+      )}
       {renderActions('justify-end')}
     </div>
   );
@@ -625,6 +546,7 @@ export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
   }
 
   const isSteer = subKind === 'steer';
+  const hasAttachments = Boolean(item.attachments && item.attachments.length > 0);
   const node = (
     <div
       ref={bubbleRef}
@@ -649,7 +571,14 @@ export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
       </div>
     </div>
   );
-  return <div className="flex justify-end">{node}</div>;
+  return (
+    <div className="flex flex-col items-end">
+      {hasAttachments && item.attachments ? (
+        <TimelineMediaStack attachments={item.attachments} />
+      ) : null}
+      {node}
+    </div>
+  );
 });
 
 /** 轮次尾部轻量操作栏（复制回复 + 预览检查点）。 */

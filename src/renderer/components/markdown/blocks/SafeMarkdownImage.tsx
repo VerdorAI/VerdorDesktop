@@ -3,9 +3,8 @@
  */
 
 import * as React from 'react';
-import { Dialog } from '@base-ui/react/dialog';
-import { Image as ImageIcon, ImageOff, Maximize2, Minimize2, X } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { Image as ImageIcon, ImageOff } from 'lucide-react';
+import { openMediaLightbox } from '@/components/common/mediaLightbox.store';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
 import { createPreviewUrl } from '@/stores/workspace/helpers';
@@ -275,13 +274,6 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
   const [workspaceStatus, setWorkspaceStatus] = React.useState<
     'idle' | 'loading' | 'loaded' | 'error'
   >('idle');
-  const [lightboxOpen, setLightboxOpen] = React.useState(false);
-  const [actualSizeMode, setActualSizeMode] = React.useState(false);
-  const [naturalSize, setNaturalSize] = React.useState<{
-    readonly width: number;
-    readonly height: number;
-  } | null>(null);
-  const modalWasOpenRef = React.useRef(false);
 
   const trimmedSrc = (src ?? '').trim();
   const isRemoteHttp = REMOTE_HTTP_URL_RE.test(trimmedSrc);
@@ -299,77 +291,32 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
     return resolveSafeMarkdownImageTarget(trimmedSrc, baseDir, workspaceRoot);
   }, [trimmedSrc, isRemoteHttp, isForbiddenProtocol, baseDir, workspaceRoot]);
 
-  const syncModalOcclusion = React.useCallback((nextOpen: boolean) => {
-    if (modalWasOpenRef.current !== nextOpen) {
-      modalWasOpenRef.current = nextOpen;
-      useUiStore.getState().adjustModalOpenCount(nextOpen ? 1 : -1);
-    }
-  }, []);
-
-  const handleLightboxChange = React.useCallback(
-    (nextOpen: boolean) => {
-      setLightboxOpen(nextOpen);
-      syncModalOcclusion(nextOpen);
-      if (nextOpen) {
-        setActualSizeMode(false);
-      }
-    },
-    [syncModalOcclusion],
-  );
-
-  React.useEffect(() => {
-    return () => {
-      if (modalWasOpenRef.current) {
-        modalWasOpenRef.current = false;
-        useUiStore.getState().adjustModalOpenCount(-1);
-      }
-    };
-  }, []);
-
-  // 地址变化时重置远程临时放行、错误状态并收起可能已打开的灯箱
+  // 地址变化时重置远程临时放行与错误状态
   React.useEffect(() => {
     setRemoteAllowedByUser(false);
     setRemoteError(false);
-    setNaturalSize(null);
-    handleLightboxChange(false);
-  }, [trimmedSrc, handleLightboxChange]);
+  }, [trimmedSrc]);
 
   const blockRemoteInArtifact = Boolean(artifactImageResolver?.blockRemoteImages);
 
-  const canRenderRemoteLightbox =
-    imagePolicy !== 'alt-only' &&
-    Boolean(trimmedSrc) &&
-    !isForbiddenProtocol &&
-    isRemoteHttp &&
-    !blockRemoteInArtifact &&
-    (webPreviewEnabled || remoteAllowedByUser) &&
-    !remoteError;
-  const canRenderArtifactLightbox =
-    imagePolicy !== 'alt-only' &&
-    Boolean(artifactImageResolver) &&
-    Boolean(trimmedSrc) &&
-    !isForbiddenProtocol &&
-    !isRemoteHttp &&
-    artifactImageStatus === 'loaded' &&
-    Boolean(artifactImageUrl);
-  const canRenderWorkspaceLightbox =
-    !artifactImageResolver &&
-    imagePolicy === 'workspace-and-guarded-remote' &&
-    Boolean(trimmedSrc) &&
-    !isForbiddenProtocol &&
-    !isRemoteHttp &&
-    Boolean(safeImageTarget) &&
-    workspaceStatus === 'loaded' &&
-    Boolean(workspaceUrl);
-  const canRenderLightbox =
-    canRenderRemoteLightbox || canRenderArtifactLightbox || canRenderWorkspaceLightbox;
-
-  // 若灯箱在打开状态下因错误/权限/策略切换消失，立即归还模态遮挡计数防泄漏
-  React.useEffect(() => {
-    if (!canRenderLightbox && (lightboxOpen || modalWasOpenRef.current)) {
-      handleLightboxChange(false);
-    }
-  }, [canRenderLightbox, lightboxOpen, handleLightboxChange]);
+  const openInlineImageLightbox = React.useCallback(
+    (resolvedSrc: string, isRemoteImage: boolean) => {
+      const pathStem = trimmedSrc.split(/[?#]/, 1)[0]?.split(/[\\/]/).pop() ?? '';
+      const name = alt?.trim() || title?.trim() || pathStem || '图片预览';
+      openMediaLightbox([
+        {
+          id: `md-inline-img:${trimmedSrc || resolvedSrc}`,
+          kind: 'image',
+          name,
+          src: resolvedSrc,
+          localPath: !isRemoteImage && !artifactImageResolver ? trimmedSrc || undefined : undefined,
+          baseDir: !isRemoteImage && !artifactImageResolver ? baseDir : undefined,
+          workspaceRoot: !isRemoteImage && !artifactImageResolver ? workspaceRoot : undefined,
+        },
+      ]);
+    },
+    [alt, artifactImageResolver, baseDir, title, trimmedSrc, workspaceRoot],
+  );
 
   // 优先解析内置文档产物随包相对路径图片（如 `images/a.png`），卸载或切换地址时必 revokeObjectURL
   React.useEffect(() => {
@@ -505,13 +452,6 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
     };
   }, [artifactImageResolver, imagePolicy, isRemoteHttp, isForbiddenProtocol, safeImageTarget]);
 
-  const handleImageLoad = React.useCallback((event: React.SyntheticEvent<HTMLImageElement>) => {
-    const img = event.currentTarget;
-    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-      setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
-    }
-  }, []);
-
   // 1. alt-only 策略：仅呈现克制行内占位胶囊
   if (imagePolicy === 'alt-only') {
     const cleanAlt = alt?.trim();
@@ -593,15 +533,8 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
         alt={alt}
         title={title}
         isRemote
-        naturalSize={naturalSize}
-        lightboxOpen={lightboxOpen}
-        actualSizeMode={actualSizeMode}
-        onOpenLightbox={() => handleLightboxChange(true)}
-        onLightboxChange={handleLightboxChange}
-        onToggleActualSize={() => setActualSizeMode((prev) => !prev)}
-        onLoad={handleImageLoad}
+        onOpenLightbox={() => openInlineImageLightbox(trimmedSrc, true)}
         onError={() => {
-          handleLightboxChange(false);
           setRemoteError(true);
         }}
       />
@@ -628,15 +561,8 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
           alt={alt}
           title={title}
           isRemote={false}
-          naturalSize={naturalSize}
-          lightboxOpen={lightboxOpen}
-          actualSizeMode={actualSizeMode}
-          onOpenLightbox={() => handleLightboxChange(true)}
-          onLightboxChange={handleLightboxChange}
-          onToggleActualSize={() => setActualSizeMode((prev) => !prev)}
-          onLoad={handleImageLoad}
+          onOpenLightbox={() => openInlineImageLightbox(artifactImageUrl, false)}
           onError={() => {
-            handleLightboxChange(false);
             setArtifactImageStatus('error');
           }}
         />
@@ -719,15 +645,8 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
       alt={alt}
       title={title}
       isRemote={false}
-      naturalSize={naturalSize}
-      lightboxOpen={lightboxOpen}
-      actualSizeMode={actualSizeMode}
-      onOpenLightbox={() => handleLightboxChange(true)}
-      onLightboxChange={handleLightboxChange}
-      onToggleActualSize={() => setActualSizeMode((prev) => !prev)}
-      onLoad={handleImageLoad}
+      onOpenLightbox={() => openInlineImageLightbox(workspaceUrl, false)}
       onError={() => {
-        handleLightboxChange(false);
         setWorkspaceStatus('error');
       }}
     />
@@ -735,7 +654,7 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
 });
 
 // ==============================
-// 私有图片与灯箱呈现子组件
+// 私有内联图片触发器（点击统一进入全局无框 MediaLightboxModal）
 // ==============================
 
 interface RenderImageWithLightboxProps {
@@ -743,13 +662,7 @@ interface RenderImageWithLightboxProps {
   readonly alt?: string;
   readonly title?: string;
   readonly isRemote: boolean;
-  readonly naturalSize: { readonly width: number; readonly height: number } | null;
-  readonly lightboxOpen: boolean;
-  readonly actualSizeMode: boolean;
   readonly onOpenLightbox: () => void;
-  readonly onLightboxChange: (open: boolean) => void;
-  readonly onToggleActualSize: () => void;
-  readonly onLoad: (event: React.SyntheticEvent<HTMLImageElement>) => void;
   readonly onError: () => void;
 }
 
@@ -758,111 +671,28 @@ function RenderImageWithLightbox({
   alt,
   title,
   isRemote,
-  naturalSize,
-  lightboxOpen,
-  actualSizeMode,
   onOpenLightbox,
-  onLightboxChange,
-  onToggleActualSize,
-  onLoad,
   onError,
 }: RenderImageWithLightboxProps) {
   const caption = alt?.trim() || title?.trim() || '图片预览';
 
   return (
-    <>
-      <button
-        type="button"
-        data-slot="markdown-image-trigger"
-        onClick={onOpenLightbox}
-        className="group my-2 inline-block max-w-full overflow-hidden rounded-md border border-border/80 bg-muted/20 p-0 text-left tx-fast cursor-zoom-in hover:border-emphasis/45"
-        aria-label={`放大查看图片：${caption}`}
-      >
-        <img
-          src={resolvedSrc}
-          alt={alt ?? ''}
-          title={title}
-          referrerPolicy={isRemote ? 'no-referrer' : undefined}
-          loading="lazy"
-          onLoad={onLoad}
-          onError={onError}
-          className="block max-h-[420px] max-w-full object-contain"
-        />
-      </button>
-
-      <Dialog.Root open={lightboxOpen} onOpenChange={onLightboxChange}>
-        <Dialog.Portal>
-          <Dialog.Backdrop className="fixed inset-0 z-[var(--z-modal)] bg-background/85 transition-opacity duration-150 ease-out" />
-          <Dialog.Popup
-            data-slot="markdown-image-lightbox"
-            className="fixed inset-4 z-[var(--z-modal)] flex flex-col overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-lg outline-none"
-          >
-            <div className="flex items-center justify-between gap-3 border-b border-border bg-muted/50 px-4 py-2.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <ImageIcon
-                  className="size-4 shrink-0 text-emphasis"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-                <Dialog.Title className="truncate text-[13px] font-medium text-foreground">
-                  {caption}
-                </Dialog.Title>
-                {naturalSize ? (
-                  <span
-                    data-slot="markdown-image-dimensions"
-                    className="shrink-0 font-mono text-[11.5px] text-muted-foreground tabular"
-                  >
-                    {naturalSize.width} × {naturalSize.height}
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  onClick={onToggleActualSize}
-                  className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                  aria-pressed={actualSizeMode}
-                >
-                  {actualSizeMode ? (
-                    <>
-                      <Minimize2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      <span>适应窗口</span>
-                    </>
-                  ) : (
-                    <>
-                      <Maximize2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      <span>1:1 原尺寸</span>
-                    </>
-                  )}
-                </button>
-
-                <Dialog.Close
-                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                  aria-label="关闭图片预览"
-                >
-                  <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                </Dialog.Close>
-              </div>
-            </div>
-
-            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-background/60 p-6">
-              <img
-                src={resolvedSrc}
-                alt={alt ?? ''}
-                title={title}
-                referrerPolicy={isRemote ? 'no-referrer' : undefined}
-                className={cn(
-                  'block',
-                  actualSizeMode
-                    ? 'max-h-none max-w-none'
-                    : 'max-h-[calc(100vh-140px)] max-w-full object-contain',
-                )}
-              />
-            </div>
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
-    </>
+    <button
+      type="button"
+      data-slot="markdown-image-trigger"
+      onClick={onOpenLightbox}
+      className="group my-2 inline-block max-w-full overflow-hidden rounded-md border border-border/80 bg-muted/20 p-0 text-left tx-fast cursor-zoom-in hover:border-emphasis/45"
+      aria-label={`放大查看图片：${caption}`}
+    >
+      <img
+        src={resolvedSrc}
+        alt={alt ?? ''}
+        title={title}
+        referrerPolicy={isRemote ? 'no-referrer' : undefined}
+        loading="lazy"
+        onError={onError}
+        className="block max-h-[420px] max-w-full object-contain"
+      />
+    </button>
   );
 }
