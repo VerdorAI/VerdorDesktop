@@ -1139,5 +1139,23 @@
       "detailParallelWorktree": "Attach parallel isolated directory: {{path}}",
       "sensitiveAction": "Sensitive action"
     }
+  },
+  "dragTrash": {
+    "regionAriaLabel": "Drag-to-remove drop zone",
+    "idleTitle": "Drag here to remove",
+    "idleSubDefault": "Drop a draft reference, attachment, or board status item here to remove it",
+    "subRemoveDraftItem": "Remove \"{{label}}\" from current draft",
+    "subUntrackBoardItem": "Untrack \"{{label}}\" from board status",
+    "armedUndoSuffix": "Undo available after release",
+    "pillReady": "↑ Drag to remove",
+    "pillApproaching": "Move up",
+    "pillArmed": "Release to remove",
+    "dropDiscardChip": "Release to remove from draft",
+    "dropDiscardAttachment": "Release to remove attachment",
+    "dropDiscardQuote": "Release to remove quote",
+    "dropUntrackBoard": "Release to remove from board status",
+    "discardedDraftToast": "Removed \"{{label}}\" from draft",
+    "discardedBoardToast": "Removed \"{{label}}\" from board status",
+    "undoAction": "Undo"
   }
 }

@@ -13,6 +13,7 @@ src/renderer/components/
 ├── index.ts                # 组件层聚合出口
 ├── common/                 # 跨业务复合组件（CodeBlock / DiffViewer / MermaidDiagram / CommandPalette / QuitGuardHud / ToastViewport / VirtualList）
 ├── icons/                  # 多色品牌/文件/Harness 图标网关（aiBrandRegistry / fileTypeIconRegistry / NativeHarnessIcons）
+├── label-drag/             # 物理随风摇曳标签拖拽、投放区注册表与对话顶部悬浮拖拽回收坞（LabelTrashDropDock · design/0084）
 ├── layout/                 # 跨面板复用布局组件（SessionSkillsPopover）
 ├── markdown/               # 统一四层 Markdown 渲染引擎（VerdorMarkdown / preprocessor / streamPacer / profiles / streamdownConfig / blocks/）
 └── ui/                     # @base-ui/react 无头原语、anchored-portal、modal-layer-context 与 Prompt-Kit 复合原语
@@ -25,6 +26,7 @@ src/renderer/components/
 | 调整或扩展基础交互原语 | `ui/` (`index.ts`) | 基于 `@base-ui/react` 与 `m.*`，提供标准 `data-slot` 与 `ModalLayerContext` 遮挡计数 |
 | 修改统一 Markdown 渲染、表格或代码块 | `markdown/` (`VerdorMarkdown.tsx` + `blocks/`) | 含 `profiles.ts`、`preprocessor.ts`、`streamPacer.ts`、`AdaptiveMarkdownTable.tsx`、`FencedCodeRouter.tsx` |
 | 新增 AI 品牌或文件/目录类型图标 | `icons/` (`aiBrandRegistry.ts` / `fileTypeIconRegistry.ts`) | 分 Tier 0/1/2 按需加载，唯一允许导入第三方静态 SVG 资产包的收口模块 |
+| 修改物理标签拖拽或对话顶部悬浮回收坞 | `label-drag/` (`manager.ts` / `LabelTrashDropDock.tsx`) | 支持正向投放区（输入舱/编辑器/看板状态）与逆向 `discard` 可移除契约、防自吞与 4s 撤回（`design/0084`） |
 | 修改 `⌘K` 命令面板、Diff 视图或退出胶囊 | `common/` (`CommandPalette.tsx` / `DiffViewer.tsx` / `pierreDiffConfig.tsx` / `QuitGuardHud.tsx`) | `CodeBlock` 经 `useHighlightedCodeLines.tsx` 复用 `code-editor/` Lezer 高亮；`DiffViewer` 经 `pierreDiffConfig.tsx` 单点懒加载 `@pierre/diffs` 并绑定 Verdor 双主题语义色盘（`spec/0011`） |
 
 ## 约定

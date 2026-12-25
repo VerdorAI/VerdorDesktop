@@ -18,6 +18,11 @@ import {
 } from '@shared/types/index';
 import { FileTypeColorIcon } from '@/components/icons';
 import {
+  shouldSuppressLabelDragClick,
+  startPendingLabelDrag,
+} from '@/components/label-drag';
+import { createInlineLabelPresentation } from '@/features/link-preview/resolveLabelPresentation';
+import {
   InlineReviewCommentEditor,
   shouldEnterInlineEditOnBodyClick,
 } from '@/components/ui/inline-review-comment-editor';
@@ -86,6 +91,14 @@ export interface ComposerAttachmentsProps {
   ) => void;
   /** 点击代码选区芯片移除按钮时触发。 */
   onRemoveQuote?: (quoteId: string) => void;
+  /** 所属输入舱投放区唯一标识（用于拖拽拎出附件/摘录时豁免自源重投，`design/0084`）。 */
+  originContainerId?: string;
+  /** 是否处于发送锁定或只读禁用态（禁用时不挂载可移除拖拽契约）。 */
+  disabled?: boolean;
+  /** 从顶部回收坞撤回被移除的外部附件时的恢复回调。 */
+  onRestoreExternalFile?: (attachment: ExternalAttachmentItem, index: number) => void;
+  /** 从顶部回收坞撤回被移除的代码/审阅引用摘录时的恢复回调。 */
+  onRestoreQuote?: (quote: ComposerQuote) => void;
 }
 
 function AttachmentIcon({ attachment }: { attachment: ExternalAttachmentItem }) {
@@ -107,12 +120,50 @@ export function ComposerAttachments({
   quotes = [],
   onUpdateQuote,
   onRemoveQuote,
+  originContainerId,
+  disabled = false,
+  onRestoreExternalFile,
+  onRestoreQuote,
 }: ComposerAttachmentsProps) {
   const { t } = useAppTranslation('composer');
   const visibleQuotes = quotes.filter((quote) => (quote.kind as string) !== 'file');
   if (externalFiles.length === 0 && visibleQuotes.length === 0) {
     return null;
   }
+
+  const startAttachmentDrag = (
+    event: React.PointerEvent<HTMLElement>,
+    att: ExternalAttachmentItem,
+    idx: number,
+  ) => {
+    if (disabled || !onRemoveExternalFile) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest?.('button[data-attachment-remove="true"]')) return;
+    const targetKey = `${att.kind === 'image' ? 'img' : 'file'}:${att.localPath || att.name}`;
+    startPendingLabelDrag(event, {
+      sourceId: `composer-attachment:${originContainerId || 'composer'}:${att.id}`,
+      presentation: createInlineLabelPresentation({
+        kind: att.kind === 'image' ? 'image' : 'file',
+        displayName: att.name,
+        targetKey,
+      }),
+      chipPayload: {
+        targetKey,
+        displayName: att.name,
+      },
+      compact: true,
+      discard: {
+        kind: 'composer-attachment',
+        originContainerId,
+        itemLabel: att.name,
+        confirmHint: t('trash.removeAttachment'),
+        onDiscard: () => {
+          onRemoveExternalFile(att.id);
+          return onRestoreExternalFile ? () => onRestoreExternalFile(att, idx) : undefined;
+        },
+      },
+    });
+  };
 
   const hasUnsupported = !supportsMultimodalImage && externalFiles.some((file) => file.kind === 'image');
   return (
@@ -126,6 +177,17 @@ export function ComposerAttachments({
               count: externalFiles.length,
               unsupportedSuffix: hasUnsupported ? t('attachments.viewStackUnsupportedSuffix') : '',
             })}
+            onPointerDown={
+              externalFiles.length === 1
+                ? (e) => startAttachmentDrag(e, externalFiles[0]!, 0)
+                : undefined
+            }
+            onClick={(e) => {
+              if (shouldSuppressLabelDragClick()) {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }}
             className="relative flex h-12 shrink-0 cursor-pointer items-center rounded-lg focus-visible:ring-2 focus-visible:ring-ring"
           >
             {externalFiles.slice(-3).map((file) => (
@@ -147,12 +209,13 @@ export function ComposerAttachments({
             ) : null}
           </PopoverTrigger>
           <PopoverContent side="top" align="end" aria-label={t('attachments.popoverAriaLabel')} className="max-h-[min(50vh,320px)] max-w-[calc(100vw-2rem)] space-y-1 overflow-y-auto">
-            {externalFiles.map((att) => (
+            {externalFiles.map((att, idx) => (
               <AttachmentRow
                 key={att.id}
                 att={att}
                 imageUnsupported={att.kind === 'image' && !supportsMultimodalImage}
                 onRemoveExternalFile={onRemoveExternalFile}
+                onPointerDown={(e) => startAttachmentDrag(e, att, idx)}
               />
             ))}
           </PopoverContent>
@@ -163,16 +226,20 @@ export function ComposerAttachments({
           quotes={visibleQuotes}
           onUpdateQuote={onUpdateQuote}
           onRemoveQuote={onRemoveQuote}
+          originContainerId={originContainerId}
+          disabled={disabled}
+          onRestoreQuote={onRestoreQuote}
         />
       ) : null}
     </>
   );
 }
 
-function AttachmentRow({ att, imageUnsupported, onRemoveExternalFile }: {
+function AttachmentRow({ att, imageUnsupported, onRemoveExternalFile, onPointerDown }: {
   att: ExternalAttachmentItem;
   imageUnsupported: boolean;
   onRemoveExternalFile?: ComposerAttachmentsProps['onRemoveExternalFile'];
+  onPointerDown?: React.PointerEventHandler<HTMLDivElement>;
 }) {
   const { t } = useAppTranslation('composer');
   const fileType = att.isWorkspaceFile
@@ -190,6 +257,7 @@ function AttachmentRow({ att, imageUnsupported, onRemoveExternalFile }: {
     <div
       data-slot="composer-external-attachment"
       data-attachment-kind={att.kind}
+      onPointerDown={onPointerDown}
       className={cn('flex items-center gap-2 rounded-md p-1.5 text-xs', imageUnsupported && 'bg-amber-soft')}
     >
       <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted">
@@ -202,6 +270,7 @@ function AttachmentRow({ att, imageUnsupported, onRemoveExternalFile }: {
       {onRemoveExternalFile ? (
         <button
           type="button"
+          data-attachment-remove="true"
           onClick={() => onRemoveExternalFile(att.id)}
           aria-label={t('attachments.removeExternalAriaLabel', { name: att.name })}
           className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
@@ -236,7 +305,18 @@ function QuoteTray({
   quotes = [],
   onUpdateQuote,
   onRemoveQuote,
-}: Pick<ComposerAttachmentsProps, 'quotes' | 'onUpdateQuote' | 'onRemoveQuote'>) {
+  originContainerId,
+  disabled = false,
+  onRestoreQuote,
+}: Pick<
+  ComposerAttachmentsProps,
+  | 'quotes'
+  | 'onUpdateQuote'
+  | 'onRemoveQuote'
+  | 'originContainerId'
+  | 'disabled'
+  | 'onRestoreQuote'
+>) {
   const { t } = useAppTranslation('composer');
   const [expandedIds, setExpandedIds] = React.useState<ReadonlySet<string>>(() => new Set());
   const [editingReviewKey, setEditingReviewKey] = React.useState<string | null>(null);
@@ -248,6 +328,44 @@ function QuoteTray({
       return next;
     });
   }, []);
+
+  const startQuoteDrag = (
+    event: React.PointerEvent<HTMLElement>,
+    quote: ComposerQuote,
+    displayName: string,
+    lineRange?: string,
+  ) => {
+    if (disabled || !onRemoveQuote) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest?.('button, input, textarea, [contenteditable="true"]')) return;
+    const isPlugin = quote.kind === 'plugin_mention';
+    const filePath = 'filePath' in quote && quote.filePath ? quote.filePath : displayName;
+    const targetKey = isPlugin ? `plugin:${quote.id}` : `diff:${filePath}`;
+    startPendingLabelDrag(event, {
+      sourceId: `composer-quote:${originContainerId || 'composer'}:${quote.id}`,
+      presentation: createInlineLabelPresentation({
+        kind: isPlugin ? 'plugin' : 'diff',
+        displayName,
+        ...(lineRange ? { lineRange } : {}),
+        targetKey,
+      }),
+      chipPayload: {
+        targetKey,
+        displayName,
+      },
+      compact: true,
+      discard: {
+        kind: 'composer-quote',
+        originContainerId,
+        itemLabel: displayName,
+        confirmHint: t('trash.removeQuote'),
+        onDiscard: () => {
+          onRemoveQuote(quote.id);
+          return onRestoreQuote ? () => onRestoreQuote(quote) : undefined;
+        },
+      },
+    });
+  };
 
   return (
     <div data-slot="composer-attachments-tray" className="flex flex-wrap items-start gap-2 px-3.5 pt-3.5 sm:px-4">
@@ -276,6 +394,7 @@ function QuoteTray({
               key={quote.id}
               data-slot="composer-review-quote-card"
               data-expanded={expanded ? 'true' : 'false'}
+              onPointerDown={(e) => startQuoteDrag(e, quote, quote.label)}
               className="flex max-w-full flex-col gap-1.5 rounded-lg border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/8 px-2.5 py-1.5 text-[11.5px] text-foreground"
             >
               <div className="flex items-center gap-1.5 leading-none">
@@ -413,20 +532,21 @@ function QuoteTray({
               key={quote.id}
               data-slot="composer-plugin-mention-card"
               data-status={quote.status}
+              onPointerDown={(e) => startQuoteDrag(e, quote, quote.title || quote.label)}
               className={cn(
                 'flex max-w-full flex-col gap-1 rounded-lg border px-2.5 py-1.5 text-[11.5px] text-foreground',
                 quote.status === 'failed'
                   ? 'border-destructive/40 bg-destructive/10'
-                  : 'border-primary/30 bg-primary/8',
+                  : 'border-emphasis/30 bg-emphasis/8',
               )}
             >
               <div className="flex items-center gap-1.5 leading-none">
                 {quote.status === 'resolving' ? (
-                  <Loader2 className="size-3.5 shrink-0 spin-slow text-primary" aria-hidden="true" />
+                  <Loader2 className="size-3.5 shrink-0 spin-slow text-emphasis" aria-hidden="true" />
                 ) : quote.status === 'failed' ? (
                   <AlertCircle className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
                 ) : (
-                  <Puzzle className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+                  <Puzzle className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.8} aria-hidden="true" />
                 )}
                 <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
                   {quote.pluginDisplayName || quote.pluginId}
@@ -444,7 +564,7 @@ function QuoteTray({
                   <button
                     type="button"
                     onClick={() => toggleExpanded(quote.id)}
-                    className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10.5px] text-primary cursor-pointer hover:bg-primary/10"
+                    className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10.5px] text-emphasis cursor-pointer hover:bg-emphasis/10"
                   >
                     {expanded ? (
                       <ChevronDown className="size-3" aria-hidden="true" />
@@ -524,15 +644,16 @@ function QuoteTray({
             key={quote.id}
             data-slot={isBrowserAnnotation ? 'composer-browser-annotation-chip' : 'composer-quote-chip'}
             title={quoteTooltip}
+            onPointerDown={(e) => startQuoteDrag(e, quote, quoteDisplayName, quoteLineRange)}
             className={cn(
               'inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] leading-none text-foreground',
               isBrowserAnnotation
-                ? 'border-primary/35 bg-primary/10'
+                ? 'border-emphasis/35 bg-emphasis/10'
                 : 'border-border/80 bg-secondary/75 font-mono',
             )}
           >
             {isBrowserAnnotation ? (
-              <MousePointerClick className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+              <MousePointerClick className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.8} aria-hidden="true" />
             ) : (
               <FileTypeColorIcon filePath={quote.filePath} size={13} className="block shrink-0" />
             )}

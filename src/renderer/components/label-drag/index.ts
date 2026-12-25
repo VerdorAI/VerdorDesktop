@@ -1,10 +1,11 @@
 /**
- * `[Renderer]` 幽篁桌面端物理随风摇曳 Label 拖拽动画模块统一出口。
+ * `[Renderer]` 幽篁桌面端物理随风摇曳 Label 拖拽动画与顶部悬浮回收坞模块统一出口。
  *
  * @packageDocumentation
  */
 
 export { LabelDragOverlay } from './LabelDragOverlay';
+export { LabelTrashDropDock, type LabelTrashDropDockProps } from './LabelTrashDropDock';
 export {
   OVERLAY_SHEET_BOTTOM_ESCAPE_MARGIN_PX,
   OVERLAY_SHEET_LEFT_ESCAPE_MARGIN_PX,
@@ -29,6 +30,8 @@ export {
 } from './editorDrop';
 export {
   cancelActiveLabelDrag,
+  dismissActiveLabelDiscardUndo,
+  getActiveLabelDiscardUndoSnapshot,
   getActiveLabelDragSnapshot,
   hasActiveDropZoneOfKind,
   registerLabelDropZone,
@@ -36,6 +39,8 @@ export {
   shouldSuppressLabelDragClick,
   startPendingLabelDrag,
   subscribeLabelDrag,
+  triggerActiveLabelDiscardUndo,
+  useActiveLabelDiscardUndo,
   useActiveLabelDrag,
   useIsLabelDragSource,
   useLabelDropZone,
@@ -54,11 +59,17 @@ export {
   type WindSwayOutput,
 } from './physics';
 export type {
+  ActiveLabelDiscardUndoEntry,
   ActiveLabelDragSession,
   DragPoint,
   DragRect,
   DraggableLabelChipPayload,
+  DraggableLabelDiscardDescriptor,
   DraggableLabelSource,
+  DraggablePluginEntityPayload,
+  LabelDiscardKind,
+  LabelDiscardResult,
+  LabelDiscardUndoFn,
   LabelDragOutcome,
   LabelDragPhase,
   LabelDropZoneKind,

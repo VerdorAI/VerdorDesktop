@@ -46,6 +46,87 @@ export interface DraggableLabelChipPayload {
     readonly leadingIcon?: string;
     readonly badgeText?: string;
   };
+  /** 可选：插件结构化实体标识（供拖入实况看板「状态」分组完成会话级人工登记置顶，`design/0078`）。 */
+  readonly pluginEntity?: DraggablePluginEntityPayload;
+}
+
+/**
+ * 关联到可拖拽插件胶囊上的结构化实体载荷。
+ */
+export interface DraggablePluginEntityPayload {
+  /** 实体归属插件 ID（如 `'verdor-github'`）。 */
+  readonly pluginId: string;
+  /** 规范化外部 URL。 */
+  readonly canonicalUrl: string;
+  /** 插件内实体目标键。 */
+  readonly targetKey: string;
+  /** 可选命中的链接匹配规则 ID。 */
+  readonly ruleId?: string;
+  /** 可选链接匹配提取的结构化参数映射。 */
+  readonly params?: Readonly<Record<string, string>>;
+  /** 可选直开右侧插件视图的目标 `viewId`。 */
+  readonly openViewId?: string;
+}
+
+/** 可移除拖拽源语义分类（`design/0084`）。 */
+export type LabelDiscardKind =
+  | 'composer-chip'
+  | 'composer-attachment'
+  | 'composer-quote'
+  | 'board-status'
+  | 'custom';
+
+/** 移除完成后的轻量撤回恢复闭包。 */
+export type LabelDiscardUndoFn = () => void | Promise<void>;
+
+/** `onDiscard` 可选返回的结构化撤回描述。 */
+export interface LabelDiscardResult {
+  /** 可选自定义移除完成提示语。 */
+  readonly message?: string;
+  /** 可选 4 秒非模态撤回恢复回调。 */
+  readonly onUndo?: LabelDiscardUndoFn;
+}
+
+/**
+ * 挂载在可移除拖拽源上的逆向移除契约（`design/0084`）。
+ *
+ * @remarks
+ * 仅当 `DraggableLabelSource.discard` 存在时，对话舞台顶部 `<LabelTrashDropDock />` 才会按需唤醒；
+ * 只读历史消息胶囊与物理磁盘文件不传此字段，确保顶部回收坞 100% 静默隐藏。
+ */
+export interface DraggableLabelDiscardDescriptor {
+  /** 移除源类别。 */
+  readonly kind: LabelDiscardKind;
+  /** 源所属投放容器 ID（用于豁免原容器自吞重投）。 */
+  readonly originContainerId?: string;
+  /** 当前拎起对象的可读短名称（用于在回收坞副标题与撤回浮条中回显）。 */
+  readonly itemLabel?: string;
+  /** 悬停锁定回收坞时展示的精确确认文案（如「松手立即从草稿移除」「松手立即移出看板状态」）。 */
+  readonly confirmHint: string;
+  /**
+   * 在回收坞内松手时执行的移除回调；返回 `false` 时视为取消并触发回弹，
+   * 返回恢复函数或 `{ onUndo }` 时自动展示 4 秒非模态「撤回」浮条。
+   */
+  readonly onDiscard: () =>
+    | boolean
+    | void
+    | LabelDiscardUndoFn
+    | LabelDiscardResult
+    | Promise<boolean | void | LabelDiscardUndoFn | LabelDiscardResult>;
+}
+
+/** 最近一次拖拽移除产生的可撤回快照条目。 */
+export interface ActiveLabelDiscardUndoEntry {
+  /** 单调递增撤回条目序号。 */
+  readonly id: number;
+  /** 移除源类别。 */
+  readonly kind: LabelDiscardKind;
+  /** 被移除对象的可读短名称。 */
+  readonly itemLabel: string;
+  /** 可选自定义提示语覆盖。 */
+  readonly message?: string;
+  /** 点击「撤回」时执行的恢复回调。 */
+  readonly onUndo: LabelDiscardUndoFn;
 }
 
 /** 视口坐标系下的二维点坐标。 */
@@ -80,13 +161,15 @@ export interface DraggableLabelSource {
   readonly grabOffset: DragPoint;
   /** 是否采用紧凑胶囊视觉尺度。 */
   readonly compact?: boolean;
+  /** 可选逆向移除契约；未提供时视为只读源，绝不唤醒顶部回收坞（`design/0084`）。 */
+  readonly discard?: DraggableLabelDiscardDescriptor;
 }
 
 /** 物理拖拽会话当前阶段。 */
 export type LabelDragPhase = 'dragging' | 'settling';
 
-/** 物理拖拽释放结算结果：成功落入对话区或取消回弹原位。 */
-export type LabelDragOutcome = 'dropped' | 'cancelled';
+/** 物理拖拽释放结算结果：成功落入目标投放区、落入顶部回收坞消散或取消回弹原位。 */
+export type LabelDragOutcome = 'dropped' | 'discarded' | 'cancelled';
 
 /**
  * 全局唯一的活跃物理 Label 拖拽会话快照。
@@ -106,29 +189,43 @@ export interface ActiveLabelDragSession {
   readonly pointer: DragPoint;
   /** 当前指针悬停命中的有效投放区 ID；未命中时为 `null`。 */
   readonly hoveredZoneId: string | null;
+  /** 当前指针悬停命中的有效投放区语义分类；未命中时为 `null`。 */
+  readonly hoveredZoneKind?: LabelDropZoneKind | null;
   /** 命中并落入投放区时的最终释放点坐标。 */
   readonly dropPoint?: DragPoint;
 }
 
-/** 投放区语义分类（用于覆盖式 Sheet 自动收起决策与重叠区消歧）。 */
-export type LabelDropZoneKind = 'composer' | 'editor' | 'git-stage' | 'browser-tab-list' | 'custom';
+/** 投放区语义分类（用于覆盖式 Sheet 自动收起决策、重叠区消歧与顶部回收坞联动）。 */
+export type LabelDropZoneKind =
+  | 'composer'
+  | 'editor'
+  | 'git-stage'
+  | 'browser-tab-list'
+  | 'board-status'
+  | 'trash'
+  | 'custom';
 
 /**
- * 可承接物理 Label 投放的目标区域注册项（如对话输入框卡片、代码/Markdown 编辑器或 Git 暂存分组）。
+ * 可承接物理 Label 投放的目标区域注册项（如对话输入框卡片、代码/Markdown 编辑器、实况看板状态或顶部回收坞）。
  */
 export interface LabelDropZoneRegistration {
   /** 投放区唯一标识。 */
   readonly id: string;
   /** 可选语义分类（默认 `'custom'`）。 */
   readonly kind?: LabelDropZoneKind;
-  /** 可选命中优先级（数值越大越优先命中，默认 `0`；用于上层浮层/编辑器优先于底层输入舱）。 */
+  /** 可选命中优先级（数值越大越优先命中，默认 `0`；用于上层浮层/回收坞优先于底层区域）。 */
   readonly priority?: number;
+  /** 可选外扩磁吸命中热区边距（像素，默认 `8`；顶部回收坞可设为 `22` 遵循费茨定律）。 */
+  readonly hitSlopPx?: number;
   /** 返回投放区承载 DOM 元素用于视口命中检测。 */
   readonly getElement: () => HTMLElement | null;
   /** 可选实时禁用判断（如输入框处于离线/发送锁定态或编辑器只读时返回 `true`）。 */
   readonly isDisabled?: () => boolean;
-  /** 可选载荷准入过滤；返回 `false` 时当前投放区跳过命中，交由下层投放区承接。 */
-  readonly accepts?: (payload: DraggableLabelChipPayload) => boolean;
+  /** 可选载荷与源准入过滤；返回 `false` 时当前投放区跳过命中，交由下层投放区承接。 */
+  readonly accepts?: (
+    payload: DraggableLabelChipPayload,
+    source?: DraggableLabelSource,
+  ) => boolean;
   /**
    * 拖拽标签在当前投放区内松手时触发的落点回调。
    * 返回 `false` 表示拒绝承接并触发回弹归位；其余情况视为成功承接并执行吸入动画。

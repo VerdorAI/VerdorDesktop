@@ -1139,5 +1139,23 @@
       "detailParallelWorktree": "并列挂载独立目录：{{path}}",
       "sensitiveAction": "敏感操作"
     }
+  },
+  "dragTrash": {
+    "regionAriaLabel": "拖拽移除回收区",
+    "idleTitle": "拖到此处移除",
+    "idleSubDefault": "将输入舱引用芯片、附件或看板状态拖入此处即可移除",
+    "subRemoveDraftItem": "从当前输入草稿移除「{{label}}」",
+    "subUntrackBoardItem": "从看板「状态」取消登记「{{label}}」",
+    "armedUndoSuffix": "松手后支持撤回",
+    "pillReady": "↑ 拖入移除",
+    "pillApproaching": "继续上移",
+    "pillArmed": "松手确认",
+    "dropDiscardChip": "松手立即从草稿移除",
+    "dropDiscardAttachment": "松手立即移除附件",
+    "dropDiscardQuote": "松手立即移除引用摘录",
+    "dropUntrackBoard": "松手立即移出看板状态",
+    "discardedDraftToast": "已从草稿移除「{{label}}」",
+    "discardedBoardToast": "已移出看板状态「{{label}}」",
+    "undoAction": "撤回"
   }
 }

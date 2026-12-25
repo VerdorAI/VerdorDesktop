@@ -61,6 +61,7 @@ import {
   consumePendingGenieMessage,
   markPendingGenieMessage,
 } from '@/components/ui/magic-send-genie';
+import { LabelTrashDropDock } from '@/components/label-drag';
 import { AcpAuthDialog } from '@/features/settings/index';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
@@ -2120,7 +2121,7 @@ export function SessionChatPage({
             className="mx-auto flex w-full items-center justify-between gap-2 rounded-lg border border-border/80 bg-card/95 px-3 py-2 text-[12px] text-foreground shadow-xs select-none"
           >
             <div className="flex min-w-0 items-center gap-2">
-              <RotateCw className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+              <RotateCw className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
               <span className="truncate font-medium">{t('rollback.redoAvailable')}</span>
               <span className="font-mono text-[11px] text-muted-foreground tabular">
                 {t('rollback.redoSteps', { count: sessionRedoCount })}
@@ -2131,7 +2132,7 @@ export function SessionChatPage({
               data-slot="rollback-redo-btn"
               disabled={redoingRollback}
               onClick={() => void handleRedoRollback()}
-              className="rounded-md bg-primary/10 px-2.5 py-1 text-[11.5px] font-medium text-primary tx-fast select-none hover:bg-primary/18 disabled:opacity-55 cursor-pointer"
+              className="rounded-md bg-emphasis/10 px-2.5 py-1 text-[11.5px] font-medium text-emphasis tx-fast select-none hover:bg-emphasis/18 disabled:opacity-55 cursor-pointer"
             >
               {redoingRollback ? t('rollback.redoRestoring') : t('rollback.redoAction')}
             </button>
@@ -2721,6 +2722,7 @@ export function SessionChatPage({
         className,
       )}
     >
+      <LabelTrashDropDock reserveRightPx={effectiveColumnBoardReservePx} />
       {activeSubagentId ? (
         <SubagentConversationView
           subagentId={activeSubagentId}
@@ -2740,7 +2742,7 @@ export function SessionChatPage({
               <button
                 type="button"
                 onClick={() => void selectSession(spawnedBySessionId)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/85 px-2.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast hover:border-primary/35 hover:text-foreground"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/85 px-2.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast hover:border-emphasis/35 hover:text-foreground"
               >
                 <span>{t('sessionPage.spawnedFrom', { title: spawnedBySessionTitle })}</span>
                 <ArrowUpRight className="size-3" strokeWidth={1.75} aria-hidden="true" />

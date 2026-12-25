@@ -149,24 +149,32 @@ interface LabelDragGhostProps {
 }
 
 const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode }) => {
-  const { source, pointer, phase, outcome, hoveredZoneId } = session;
+  const { source, pointer, phase, outcome, hoveredZoneId, hoveredZoneKind, dropPoint } = session;
   const isFullMotion = effectiveMode === 'full';
   const isOverDropZone = phase === 'dragging' && Boolean(hoveredZoneId);
+  const isOverTrash =
+    (phase === 'dragging' && hoveredZoneKind === 'trash') ||
+    (phase === 'settling' && outcome === 'discarded');
 
   const origin = React.useMemo(
     () => computeSwayTransformOrigin(source.grabOffset, source.sourceRect),
     [source.grabOffset, source.sourceRect],
   );
 
-  // 目标左上角坐标：保持鼠标抓取偏移不变，起拖帧零跳变
+  // 目标左上角坐标：常规拖拽保持鼠标抓取偏移零跳变；回收坞移除时向图标座圆心收缩吸附
+  const discardAnchor = dropPoint ?? pointer;
   const targetLeft =
     phase === 'settling' && outcome === 'cancelled'
       ? source.sourceRect.left
-      : pointer.x - source.grabOffset.x;
+      : phase === 'settling' && outcome === 'discarded'
+        ? discardAnchor.x - source.sourceRect.width / 2
+        : pointer.x - source.grabOffset.x;
   const targetTop =
     phase === 'settling' && outcome === 'cancelled'
       ? source.sourceRect.top
-      : pointer.y - source.grabOffset.y;
+      : phase === 'settling' && outcome === 'discarded'
+        ? discardAnchor.y - source.sourceRect.height / 2
+        : pointer.y - source.grabOffset.y;
 
   const rawX = useMotionValue(source.sourceRect.left);
   const rawY = useMotionValue(source.sourceRect.top);
@@ -227,9 +235,11 @@ const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode 
 
   const settleAnimate =
     phase === 'settling'
-      ? outcome === 'dropped'
-        ? { opacity: 0, scale: isFullMotion ? 0.72 : 0.96 }
-        : { opacity: 0, scale: 1 }
+      ? outcome === 'discarded'
+        ? { opacity: 0, scale: isFullMotion ? 0.36 : 0.92 }
+        : outcome === 'dropped'
+          ? { opacity: 0, scale: isFullMotion ? 0.72 : 0.96 }
+          : { opacity: 0, scale: 1 }
       : { opacity: 1, scale: 1 };
 
   const settleTransition =
@@ -237,7 +247,7 @@ const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode 
       ? TRANSITION_INSTANT
       : effectiveMode === 'reduced'
         ? TRANSITION_REDUCED_FADE
-        : outcome === 'dropped'
+        : outcome === 'dropped' || outcome === 'discarded'
           ? SPRING_LABEL_DRAG_ABSORB
           : SPRING_LABEL_DRAG_RETURN;
 
@@ -266,6 +276,7 @@ const LabelDragGhost: React.FC<LabelDragGhostProps> = ({ session, effectiveMode 
         animate={settleAnimate}
         transition={settleTransition}
         data-over-dropzone={isOverDropZone ? 'true' : 'false'}
+        data-over-trash={isOverTrash ? 'true' : undefined}
         className={cn(
           'verdor-drag-label-card',
           toneClass,

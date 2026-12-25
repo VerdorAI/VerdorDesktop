@@ -11,13 +11,22 @@
 
 import * as React from 'react';
 import { useUiStore } from '@/stores/ui.store';
-import { prefetchMarkdownTitleForDrag } from './fileDragAdapter';
+import {
+  prefetchMarkdownTitleForDrag,
+  shouldAutoCollapseOverlaySheetOnDrag as baseShouldAutoCollapseOverlaySheetOnDrag,
+} from './fileDragAdapter';
 import { hasExceededDragThreshold, isPointInsideRect } from './physics';
 import type {
+  ActiveLabelDiscardUndoEntry,
   ActiveLabelDragSession,
   DragPoint,
+  DragRect,
   DraggableLabelChipPayload,
+  DraggableLabelDiscardDescriptor,
   DraggableLabelSource,
+  LabelDiscardResult,
+  LabelDiscardUndoFn,
+  LabelDragOutcome,
   LabelDropZoneKind,
   LabelDropZoneRegistration,
 } from './types';
@@ -36,11 +45,15 @@ interface PendingPointerDrag {
 const SETTLE_DROP_DURATION_MS = 190;
 const SETTLE_CANCEL_DURATION_MS = 320;
 const CLICK_SUPPRESS_WINDOW_MS = 320;
+const DISCARD_UNDO_DURATION_MS = 4000;
 
 let activeSession: ActiveLabelDragSession | null = null;
 let pendingDrag: PendingPointerDrag | null = null;
+let activeDiscardUndo: ActiveLabelDiscardUndoEntry | null = null;
 let sessionCounter = 0;
+let undoCounter = 0;
 let settleTimer: ReturnType<typeof setTimeout> | null = null;
+let undoTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressClickUntilMs = 0;
 
 const listeners = new Set<() => void>();
@@ -74,23 +87,72 @@ function clearSettleTimer(): void {
   }
 }
 
+function clearUndoTimer(): void {
+  if (undoTimer !== null) {
+    clearTimeout(undoTimer);
+    undoTimer = null;
+  }
+}
+
+function recordDiscardUndo(source: DraggableLabelSource, outcomeValue: unknown): void {
+  let onUndo: LabelDiscardUndoFn | undefined;
+  let message: string | undefined;
+
+  if (typeof outcomeValue === 'function') {
+    onUndo = outcomeValue as LabelDiscardUndoFn;
+  } else if (outcomeValue && typeof outcomeValue === 'object') {
+    const candidate = outcomeValue as LabelDiscardResult;
+    if (typeof candidate.onUndo === 'function') {
+      onUndo = candidate.onUndo;
+    }
+    if (typeof candidate.message === 'string' && candidate.message.trim()) {
+      message = candidate.message.trim();
+    }
+  }
+
+  if (!onUndo) return;
+
+  clearUndoTimer();
+  const entryId = ++undoCounter;
+  activeDiscardUndo = {
+    id: entryId,
+    kind: source.discard?.kind ?? 'custom',
+    itemLabel:
+      source.discard?.itemLabel?.trim() ||
+      source.presentation.displayName?.trim() ||
+      source.chipPayload.targetKey,
+    ...(message ? { message } : {}),
+    onUndo,
+  };
+  undoTimer = setTimeout(() => {
+    undoTimer = null;
+    if (activeDiscardUndo && activeDiscardUndo.id === entryId) {
+      activeDiscardUndo = null;
+      emitChange();
+    }
+  }, DISCARD_UNDO_DURATION_MS);
+  emitChange();
+}
+
 function hitTestDropZone(
   point: DragPoint,
-  payload?: DraggableLabelChipPayload,
+  source?: DraggableLabelSource,
 ): LabelDropZoneRegistration | null {
   let bestZone: LabelDropZoneRegistration | null = null;
   let bestPriority = Number.NEGATIVE_INFINITY;
+  const payload = source?.chipPayload;
 
   for (const zone of dropZones.values()) {
     if (zone.isDisabled?.()) continue;
-    if (payload && zone.accepts && !zone.accepts(payload)) continue;
+    if (zone.kind === 'trash' && !source?.discard) continue;
+    if (payload && zone.accepts && !zone.accepts(payload, source)) continue;
     const priority = zone.priority ?? 0;
     if (priority < bestPriority) continue;
     const el = zone.getElement();
     if (!el || !el.isConnected) continue;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
-    if (isPointInsideRect(point, rect, 8)) {
+    if (isPointInsideRect(point, rect, zone.hitSlopPx ?? 8)) {
       bestZone = zone;
       bestPriority = priority;
     }
@@ -99,16 +161,24 @@ function hitTestDropZone(
 }
 
 /**
- * 判断当前是否存在处于挂载且可用状态的指定类型投放区（例如 `'editor'`）。
+ * 判断当前是否存在处于挂载且可用状态的指定类型投放区（例如 `'editor'`、`'board-status'` 或 `'trash'`）。
  */
 export function hasActiveDropZoneOfKind(
   kind: LabelDropZoneKind,
   payload?: DraggableLabelChipPayload,
+  source?: DraggableLabelSource,
 ): boolean {
+  const effectiveSource = source ?? activeSession?.source;
+  const effectivePayload = payload ?? effectiveSource?.chipPayload;
+  if (kind === 'trash' && effectiveSource && !effectiveSource.discard) {
+    return false;
+  }
   for (const zone of dropZones.values()) {
     if ((zone.kind ?? 'custom') !== kind) continue;
     if (zone.isDisabled?.()) continue;
-    if (payload && zone.accepts && !zone.accepts(payload)) continue;
+    if (effectivePayload && zone.accepts && !zone.accepts(effectivePayload, effectiveSource)) {
+      continue;
+    }
     const el = zone.getElement();
     if (!el || !el.isConnected) continue;
     const rect = el.getBoundingClientRect();
@@ -117,6 +187,32 @@ export function hasActiveDropZoneOfKind(
     }
   }
   return false;
+}
+
+/**
+ * 判定覆盖式 Sheet 在当前物理 Label 拖拽状态下是否应自动收起以露出主对话舞台顶部回收坞与右侧实况看板。
+ */
+export function shouldAutoCollapseOverlaySheetOnDrag(params: {
+  readonly isOverlaySheet: boolean;
+  readonly dragSession: ActiveLabelDragSession | null;
+  readonly hasActiveEditorDropZone: boolean;
+  readonly isHoveredOnEditorZone: boolean;
+  readonly sheetRect: DragRect | null;
+}): boolean {
+  const { isOverlaySheet, dragSession } = params;
+  if (!isOverlaySheet || !dragSession || dragSession.phase !== 'dragging') {
+    return false;
+  }
+  if (
+    Boolean(dragSession.source.discard) ||
+    hasActiveDropZoneOfKind('trash', dragSession.source.chipPayload, dragSession.source) ||
+    (Boolean(dragSession.source.chipPayload.pluginEntity) &&
+      (hasActiveDropZoneOfKind('board-status', dragSession.source.chipPayload, dragSession.source) ||
+        !params.isHoveredOnEditorZone))
+  ) {
+    return true;
+  }
+  return baseShouldAutoCollapseOverlaySheetOnDrag(params);
 }
 
 function detachGlobalListeners(): void {
@@ -138,7 +234,7 @@ function attachGlobalListeners(): void {
 }
 
 function finishDragSession(
-  outcome: 'dropped' | 'cancelled',
+  outcome: LabelDragOutcome,
   dropPoint?: DragPoint,
 ): void {
   detachGlobalListeners();
@@ -162,6 +258,7 @@ function finishDragSession(
     phase: 'settling',
     outcome,
     hoveredZoneId: null,
+    hoveredZoneKind: null,
     dropPoint: dropPoint ?? activeSession.pointer,
   };
   emitChange();
@@ -170,7 +267,7 @@ function finishDragSession(
   const settleMs =
     ui.resolvedMotionMode === 'reduced'
       ? 120
-      : outcome === 'dropped'
+      : outcome === 'dropped' || outcome === 'discarded'
         ? SETTLE_DROP_DURATION_MS
         : SETTLE_CANCEL_DURATION_MS;
 
@@ -205,7 +302,7 @@ function handleGlobalPointerMove(event: PointerEvent): void {
     setBodyDraggingFlag(true);
     clearSettleTimer();
 
-    const hovered = hitTestDropZone(point, activated.source.chipPayload);
+    const hovered = hitTestDropZone(point, activated.source);
     activeSession = {
       sessionId: ++sessionCounter,
       phase: 'dragging',
@@ -213,6 +310,7 @@ function handleGlobalPointerMove(event: PointerEvent): void {
       startedAtMs: nowMs(),
       pointer: point,
       hoveredZoneId: hovered?.id ?? null,
+      hoveredZoneKind: hovered?.kind ?? null,
     };
     activated.onActivate?.();
     prefetchMarkdownTitleForDrag(activated.source.chipPayload);
@@ -222,15 +320,32 @@ function handleGlobalPointerMove(event: PointerEvent): void {
   }
 
   if (activeSession && activeSession.phase === 'dragging') {
-    const hovered = hitTestDropZone(point, activeSession.source.chipPayload);
+    const hovered = hitTestDropZone(point, activeSession.source);
     activeSession = {
       ...activeSession,
       pointer: point,
       hoveredZoneId: hovered?.id ?? null,
+      hoveredZoneKind: hovered?.kind ?? null,
     };
     emitChange();
     event.preventDefault();
   }
+}
+
+function resolveTrashDropCenterPoint(
+  zone: LabelDropZoneRegistration,
+  fallbackPoint: DragPoint,
+): DragPoint {
+  const el = zone.getElement();
+  const badgeEl = el?.querySelector?.('[data-slot="label-trash-icon-badge"]') as HTMLElement | null;
+  const rect = (badgeEl ?? el)?.getBoundingClientRect();
+  if (rect && rect.width > 0 && rect.height > 0) {
+    return {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    };
+  }
+  return fallbackPoint;
 }
 
 function handleGlobalPointerUp(event: PointerEvent): void {
@@ -248,8 +363,38 @@ function handleGlobalPointerUp(event: PointerEvent): void {
   const point: DragPoint = { x: event.clientX, y: event.clientY };
   suppressClickUntilMs = nowMs() + CLICK_SUPPRESS_WINDOW_MS;
 
-  const targetZone = hitTestDropZone(point, activeSession.source.chipPayload);
+  const targetZone = hitTestDropZone(point, activeSession.source);
   if (targetZone) {
+    if (targetZone.kind === 'trash' && activeSession.source.discard) {
+      const zoneAccepted = targetZone.onDrop(activeSession.source.chipPayload, point);
+      if (zoneAccepted !== false) {
+        const capturedSource = activeSession.source;
+        const trashCenter = resolveTrashDropCenterPoint(targetZone, point);
+        const discardOutcome = capturedSource.discard!.onDiscard();
+        if (discardOutcome !== false) {
+          if (
+            discardOutcome &&
+            typeof (discardOutcome as Promise<unknown>).then === 'function'
+          ) {
+            finishDragSession('discarded', trashCenter);
+            void (discardOutcome as Promise<unknown>)
+              .then((resolved) => {
+                if (resolved !== false) {
+                  recordDiscardUndo(capturedSource, resolved);
+                }
+              })
+              .catch(() => {});
+            return;
+          }
+          recordDiscardUndo(capturedSource, discardOutcome);
+          finishDragSession('discarded', trashCenter);
+          return;
+        }
+      }
+      finishDragSession('cancelled', point);
+      return;
+    }
+
     const accepted = targetZone.onDrop(activeSession.source.chipPayload, point);
     if (accepted !== false) {
       finishDragSession('dropped', point);
@@ -309,6 +454,8 @@ export function startPendingLabelDrag(
     readonly presentation: InlineLabelPresentation;
     readonly chipPayload: DraggableLabelChipPayload;
     readonly compact?: boolean;
+    readonly targetElement?: HTMLElement | null;
+    readonly discard?: DraggableLabelDiscardDescriptor;
     readonly onActivate?: () => void;
   },
 ): void {
@@ -318,7 +465,7 @@ export function startPendingLabelDrag(
   }
   if (typeof window === 'undefined') return;
 
-  const el = event.currentTarget;
+  const el = params.targetElement ?? event.currentTarget;
   const rect = el.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return;
 
@@ -346,6 +493,7 @@ export function startPendingLabelDrag(
       pointerStart,
       grabOffset,
       compact: params.compact,
+      ...(params.discard ? { discard: params.discard } : {}),
     },
     onActivate: params.onActivate,
   };
@@ -410,12 +558,60 @@ export function subscribeLabelDrag(listener: () => void): () => void {
 export function resetLabelDragManagerForTests(): void {
   detachGlobalListeners();
   clearSettleTimer();
+  clearUndoTimer();
   activeSession = null;
   pendingDrag = null;
+  activeDiscardUndo = null;
   suppressClickUntilMs = 0;
   dropZones.clear();
   setBodyDraggingFlag(false);
   emitChange();
+}
+
+/**
+ * 读取最近一次拖拽移除产生的可撤回快照条目。
+ */
+export function getActiveLabelDiscardUndoSnapshot(): ActiveLabelDiscardUndoEntry | null {
+  return activeDiscardUndo;
+}
+
+/**
+ * 关闭当前非模态拖拽移除撤回提示。
+ */
+export function dismissActiveLabelDiscardUndo(entryId?: number): void {
+  if (!activeDiscardUndo) return;
+  if (entryId !== undefined && activeDiscardUndo.id !== entryId) return;
+  clearUndoTimer();
+  activeDiscardUndo = null;
+  emitChange();
+}
+
+/**
+ * 立即执行最近一次拖拽移除的撤回恢复闭包并关闭提示条。
+ */
+export async function triggerActiveLabelDiscardUndo(): Promise<void> {
+  const current = activeDiscardUndo;
+  if (!current) return;
+  clearUndoTimer();
+  activeDiscardUndo = null;
+  emitChange();
+  await current.onUndo();
+}
+
+/**
+ * 订阅最近一次拖拽移除产生的 4 秒非模态撤回状态。
+ */
+export function useActiveLabelDiscardUndo(): ActiveLabelDiscardUndoEntry | null {
+  const [entry, setEntry] = React.useState<ActiveLabelDiscardUndoEntry | null>(() =>
+    getActiveLabelDiscardUndoSnapshot(),
+  );
+  React.useEffect(() => {
+    setEntry(getActiveLabelDiscardUndoSnapshot());
+    return subscribeLabelDrag(() => {
+      setEntry(getActiveLabelDiscardUndoSnapshot());
+    });
+  }, []);
+  return entry;
 }
 
 /**
@@ -449,9 +645,13 @@ export function useLabelDropZone(options: {
   readonly id: string;
   readonly kind?: LabelDropZoneKind;
   readonly priority?: number;
+  readonly hitSlopPx?: number;
   readonly elementRef: React.RefObject<HTMLElement | null>;
   readonly disabled?: boolean;
-  readonly accepts?: (payload: DraggableLabelChipPayload) => boolean;
+  readonly accepts?: (
+    payload: DraggableLabelChipPayload,
+    source?: DraggableLabelSource,
+  ) => boolean;
   readonly onDrop: (payload: DraggableLabelChipPayload, point: DragPoint) => boolean | void;
 }): {
   /** 当前是否存在任意活跃的物理 Label 拖拽会话（且满足本投放区准入条件）。 */
@@ -461,7 +661,7 @@ export function useLabelDropZone(options: {
   /** 当 `isHovered === true` 时的实时指针视口坐标，供编辑器渲染落点插入线。 */
   readonly hoverPoint: DragPoint | null;
 } {
-  const { id, kind, priority, elementRef, disabled = false, accepts, onDrop } = options;
+  const { id, kind, priority, hitSlopPx, elementRef, disabled = false, accepts, onDrop } = options;
   const onDropRef = React.useRef(onDrop);
   onDropRef.current = onDrop;
   const disabledRef = React.useRef(disabled);
@@ -474,16 +674,20 @@ export function useLabelDropZone(options: {
       id,
       kind,
       priority,
+      ...(hitSlopPx !== undefined ? { hitSlopPx } : {}),
       getElement: () => elementRef.current,
       isDisabled: () => disabledRef.current,
-      accepts: (payload) => (acceptsRef.current ? acceptsRef.current(payload) : true),
+      accepts: (payload, source) =>
+        acceptsRef.current ? acceptsRef.current(payload, source) : true,
       onDrop: (payload, point) => onDropRef.current(payload, point),
     });
-  }, [elementRef, id, kind, priority]);
+  }, [elementRef, hitSlopPx, id, kind, priority]);
 
   const session = useActiveLabelDrag();
   const acceptsCurrent =
-    !session || !acceptsRef.current || acceptsRef.current(session.source.chipPayload);
+    !session ||
+    !acceptsRef.current ||
+    acceptsRef.current(session.source.chipPayload, session.source);
   const isDraggingAny = Boolean(
     session && session.phase === 'dragging' && !disabled && acceptsCurrent,
   );
