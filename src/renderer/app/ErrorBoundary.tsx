@@ -146,7 +146,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             <button
               type="button"
               onClick={this.handleReset}
-              className="rounded-lg bg-[var(--primary,#e8e5de)] px-3.5 py-2 text-xs font-medium text-[var(--primary-foreground,#161513)]"
+              className="rounded-lg bg-[var(--primary,#d4cfc4)] px-3.5 py-2 text-xs font-medium text-[var(--primary-foreground,#161513)]"
             >
               {t('app.errorBoundary.reload')}
             </button>

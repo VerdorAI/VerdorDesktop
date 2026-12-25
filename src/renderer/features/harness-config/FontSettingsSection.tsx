@@ -200,7 +200,7 @@ export function FontSettingsSection() {
               <span className="truncate font-mono text-[length:var(--code-font-size)] text-muted-foreground">
                 src/utils/format.ts
               </span>
-              <span className="shrink-0 font-mono text-[length:var(--code-font-size)] text-primary">
+              <span className="shrink-0 font-mono text-[length:var(--code-font-size)] text-emphasis">
                 M
               </span>
             </div>

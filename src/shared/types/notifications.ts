@@ -251,7 +251,7 @@ const STRICT_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 export const BUILTIN_NOTCH_THEME_COLORS: Readonly<Record<'qinqi' | 'moon', NotchThemeColors>> =
   Object.freeze({
     qinqi: Object.freeze({
-      primary: '#e8e5de',
+      primary: '#d4cfc4',
       primaryForeground: '#161513',
       amber: '#d9a24d',
       destructive: '#e26a7a',

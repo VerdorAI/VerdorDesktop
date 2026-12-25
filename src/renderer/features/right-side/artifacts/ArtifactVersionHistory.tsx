@@ -123,7 +123,7 @@ export const ArtifactVersionHistory: React.FC<ArtifactVersionHistoryProps> = ({
       {/* 顶栏 */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-muted/25 px-3.5 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <History className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+          <History className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
           <span className="text-[12.5px] font-medium text-foreground">
             {t('artifacts.history.title')}
           </span>
@@ -223,7 +223,7 @@ export const ArtifactVersionHistory: React.FC<ArtifactVersionHistoryProps> = ({
                   className={cn(
                     'rounded-lg border p-3 tx-fast',
                     isActive
-                      ? 'border-primary/45 bg-primary/5'
+                      ? 'border-emphasis/45 bg-emphasis/5'
                       : 'border-border/75 bg-card hover:border-border',
                   )}
                 >
@@ -297,7 +297,7 @@ export const ArtifactVersionHistory: React.FC<ArtifactVersionHistoryProps> = ({
                           setConfirmRestoreVersion(isConfirmingRestore ? null : ver.version);
                           setRestoreNote('');
                         }}
-                        className="ml-auto inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-medium text-primary tx-fast hover:bg-primary/10"
+                        className="ml-auto inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-medium text-emphasis tx-fast hover:bg-emphasis/10"
                       >
                         <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
                         <span>{t('artifacts.history.restoreAsNew')}</span>

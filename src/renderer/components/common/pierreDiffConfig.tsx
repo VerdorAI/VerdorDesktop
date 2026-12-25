@@ -122,14 +122,14 @@ export function buildPierreThemeUnsafeCSS({
       box-shadow: inset 3px 0 0 var(--review);
     }
     [data-verdor-find-active-line="true"] {
-      box-shadow: inset 3px 0 0 var(--primary);
+      box-shadow: inset 3px 0 0 var(--emphasis);
     }
     ::highlight(verdor-find-match) {
       background-color: color-mix(in oklch, var(--amber, var(--verdor-amber)) 30%, transparent);
       color: inherit;
     }
     ::highlight(verdor-find-current) {
-      background-color: color-mix(in oklch, var(--primary) 42%, transparent);
+      background-color: color-mix(in oklch, var(--emphasis) 42%, transparent);
       color: inherit;
     }
     ${extraCSS}

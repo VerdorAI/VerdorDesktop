@@ -155,7 +155,7 @@ export const InlineContextWindowEditor: React.FC<InlineContextWindowEditorProps>
                 className={cn(
                   'h-6 rounded-md border px-2 font-mono text-[11px] font-medium cursor-pointer tx-fast',
                   active
-                    ? 'border-primary/50 bg-primary/12 text-primary'
+                    ? 'border-emphasis/50 bg-emphasis/12 text-emphasis'
                     : 'border-border bg-card text-muted-foreground hover:border-input hover:text-foreground',
                 )}
               >

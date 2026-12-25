@@ -178,14 +178,14 @@ const ReasoningTrigger = React.forwardRef<HTMLButtonElement, ReasoningTriggerPro
       >
         {!hideIcon ? (
           isStreaming ? (
-            <Loader2 className="size-3.5 shrink-0 text-primary spin-slow" strokeWidth={1.75} />
+            <Loader2 className="size-3.5 shrink-0 text-emphasis spin-slow" strokeWidth={1.75} />
           ) : (
             <Lightbulb className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
           )
         ) : null}
         {children ?? (
           <>
-            <span className={cn('font-medium', isStreaming ? 'text-primary' : 'text-foreground/85')}>
+            <span className={cn('font-medium', isStreaming ? 'text-emphasis' : 'text-foreground/85')}>
               {label ?? (isStreaming ? t('ui.reasoning.thinking') : t('ui.reasoning.thought'))}
             </span>
             {durationLabel ? (

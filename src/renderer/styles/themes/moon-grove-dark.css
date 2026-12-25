@@ -27,6 +27,7 @@ html[data-palette="moon"].dark,
 
   --primary: #a3b8da;
   --primary-foreground: #10151f;
+  --emphasis: var(--primary); /* 选中 / 强调色：月魄主色已有色相，直接沿用 */
 
   --secondary: #20232a;
   --secondary-foreground: #e6e7ea;
@@ -78,8 +79,26 @@ html[data-palette="moon"].dark,
   --label-image: #b8a3f0;
   --label-session: var(--verdor-amber);
   --label-link: #b4c6e4;
-  --label-plugin: #a9b4f5;
-  --label-plugin-indigo: #a9b4f5;
+  --label-plugin: #e095bc;
+  --label-plugin-indigo: #d29ce6;
+
+  /* 8 档设备语义色板（夜黛 · 月魄夜色色阶，design/0082） */
+  --device-tone-bamboo: #6bc4b0;
+  --device-tone-bamboo-soft: rgba(107, 196, 176, 0.16);
+  --device-tone-lapis: #8fb4e6;
+  --device-tone-lapis-soft: rgba(143, 180, 230, 0.16);
+  --device-tone-amber: #dfb46b;
+  --device-tone-amber-soft: rgba(223, 180, 107, 0.16);
+  --device-tone-vermilion: #e67d75;
+  --device-tone-vermilion-soft: rgba(230, 125, 117, 0.16);
+  --device-tone-wisteria: #c0a0e8;
+  --device-tone-wisteria-soft: rgba(192, 160, 232, 0.16);
+  --device-tone-moss: #94c772;
+  --device-tone-moss-soft: rgba(148, 199, 114, 0.16);
+  --device-tone-indigo: #9eaaf2;
+  --device-tone-indigo-soft: rgba(158, 170, 242, 0.16);
+  --device-tone-terracotta: #e39878;
+  --device-tone-terracotta-soft: rgba(227, 152, 120, 0.16);
 
   /* 全局统一环境画布与对话动态光晕（夜黛 · 清冷月光，严禁绿色底光） */
   --verdor-ambient-orb-primary: radial-gradient(

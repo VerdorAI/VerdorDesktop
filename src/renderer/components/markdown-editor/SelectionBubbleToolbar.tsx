@@ -59,7 +59,7 @@ export function SelectionBubbleToolbar({
     cn(
       'inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium tx-fast cursor-pointer',
       active
-        ? 'bg-primary/14 text-primary'
+        ? 'bg-emphasis/14 text-emphasis'
         : 'text-foreground/85 hover:bg-accent hover:text-foreground',
     );
 

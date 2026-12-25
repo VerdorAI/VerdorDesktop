@@ -51,7 +51,7 @@ const ALERT_VISUAL_MAP: Record<MarkdownAlertKind, AlertKindVisualConfig> = {
   tip: {
     defaultTitle: '提示',
     Icon: Lightbulb,
-    colorToken: 'var(--primary)',
+    colorToken: 'var(--emphasis)',
   },
   important: {
     defaultTitle: '重要',

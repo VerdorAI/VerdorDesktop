@@ -536,7 +536,7 @@ export function AskUserQuestionCard({
         <div className="flex min-w-0 items-center gap-1.5">
           <span
             aria-hidden="true"
-            className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-primary/12 text-primary"
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-emphasis/12 text-emphasis"
           >
             <MessageCircleQuestion className="size-3.5" strokeWidth={1.75} />
           </span>
@@ -561,10 +561,10 @@ export function AskUserQuestionCard({
               onClick={handleFillRecommended}
               data-slot="ask-question-apply-recommended"
               className={cn(
-                'inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast',
+                'inline-flex items-center gap-1 rounded-md border border-emphasis/25 bg-emphasis/10 px-2 py-0.5 text-[11px] font-medium text-emphasis tx-fast',
                 isLocked
                   ? 'cursor-not-allowed opacity-50'
-                  : 'cursor-pointer hover:bg-primary/15',
+                  : 'cursor-pointer hover:bg-emphasis/15',
               )}
             >
               <Sparkles className="size-3" strokeWidth={1.75} aria-hidden="true" />
@@ -613,7 +613,7 @@ export function AskUserQuestionCard({
               className={cn(
                 'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium tx-fast tabular',
                 isCurrent
-                  ? 'border-primary/60 bg-primary/12 text-primary'
+                  ? 'border-emphasis/60 bg-emphasis/12 text-emphasis'
                   : answered
                     ? 'border-border/80 bg-secondary/70 text-foreground hover:bg-accent'
                     : skipped
@@ -623,7 +623,7 @@ export function AskUserQuestionCard({
               )}
             >
               {answered ? (
-                <Check className="size-3 shrink-0 text-primary" strokeWidth={2.25} aria-hidden="true" />
+                <Check className="size-3 shrink-0 text-emphasis" strokeWidth={2.25} aria-hidden="true" />
               ) : null}
               <span className="max-w-[140px] truncate">{pillLabel}</span>
             </button>
@@ -640,9 +640,9 @@ export function AskUserQuestionCard({
           className={cn(
             'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium tx-fast',
             isReviewStep
-              ? 'border-primary/60 bg-primary/12 text-primary'
+              ? 'border-emphasis/60 bg-emphasis/12 text-emphasis'
               : allAnswered
-                ? 'border-primary/30 bg-primary/8 text-primary hover:bg-primary/14'
+                ? 'border-emphasis/30 bg-emphasis/8 text-emphasis hover:bg-emphasis/14'
                 : 'border-border/60 bg-background/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
             isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
           )}
@@ -686,8 +686,8 @@ export function AskUserQuestionCard({
                   className={cn(
                     'flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left tx-fast',
                     answer
-                      ? 'border-border/80 bg-background/70 hover:border-primary/45 hover:bg-accent/45'
-                      : 'border-dashed border-border/80 bg-muted/35 hover:border-primary/45 hover:bg-accent/45',
+                      ? 'border-border/80 bg-background/70 hover:border-emphasis/45 hover:bg-accent/45'
+                      : 'border-dashed border-border/80 bg-muted/35 hover:border-emphasis/45 hover:bg-accent/45',
                     isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
                   )}
                 >
@@ -695,7 +695,7 @@ export function AskUserQuestionCard({
                     className={cn(
                       'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium tabular',
                       answer
-                        ? 'bg-primary/15 text-primary'
+                        ? 'bg-emphasis/15 text-emphasis'
                         : 'bg-muted text-muted-foreground',
                     )}
                   >
@@ -780,7 +780,7 @@ export function AskUserQuestionCard({
                   className={cn(
                     'flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left tx-fast',
                     selected
-                      ? 'border-primary/60 bg-primary/10 text-foreground'
+                      ? 'border-emphasis/60 bg-emphasis/10 text-foreground'
                       : 'border-border/80 bg-background/60 text-foreground hover:border-border hover:bg-accent/55',
                     isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
                   )}
@@ -808,7 +808,7 @@ export function AskUserQuestionCard({
                     <span className="flex flex-wrap items-center gap-1.5 text-[13px] leading-snug">
                       <span className="font-medium text-foreground">{option.label}</span>
                       {option.recommended ? (
-                        <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+                        <span className="rounded-full bg-emphasis/15 px-1.5 py-0.5 text-[10.5px] font-medium text-emphasis">
                           {t('approval.ask.recommended')}
                         </span>
                       ) : null}
@@ -836,7 +836,7 @@ export function AskUserQuestionCard({
               className={cn(
                 'rounded-lg border px-3 py-2 tx-fast',
                 currentDraft.customEnabled
-                  ? 'border-primary/60 bg-primary/5'
+                  ? 'border-emphasis/60 bg-emphasis/5'
                   : 'border-border/80 bg-background/60 hover:bg-accent/40',
               )}
             >

@@ -361,7 +361,7 @@ export const ChatStageResizeHandles: React.FC<ChatStageResizeHandlesProps> = Rea
               data-slot="chat-stage-width-chip"
               aria-live="polite"
               className={cn(
-                'pointer-events-none absolute top-3 z-[2] rounded-full border border-primary/30 bg-popover px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-primary shadow-sm transition-opacity duration-150',
+                'pointer-events-none absolute top-3 z-[2] rounded-full border border-emphasis/30 bg-popover px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-emphasis shadow-sm transition-opacity duration-150',
                 activeEdge === 'left' ? 'left-1.5' : 'right-1.5',
               )}
             >

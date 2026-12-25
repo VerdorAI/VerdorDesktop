@@ -368,8 +368,8 @@ describe('FileGitStatusBadge · 无边框正方形语义状态标签与事件隔
 
     const cases: Array<[string, keyof typeof FILE_GIT_STATUS_META, string]> = [
       ['M', 'M', 'bg-amber/14 text-amber'],
-      ['A.', 'A', 'bg-primary/14 text-primary'],
-      ['??', 'A', 'bg-primary/14 text-primary'],
+      ['A.', 'A', 'bg-emphasis/14 text-emphasis'],
+      ['??', 'A', 'bg-emphasis/14 text-emphasis'],
       ['D', 'D', 'bg-destructive/14 text-destructive'],
       ['R', 'R', 'bg-review/14 text-review'],
       ['UU', 'C', 'bg-amber/22 text-amber font-semibold'],

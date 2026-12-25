@@ -95,7 +95,7 @@ export const MountRepoSwitcher: React.FC<MountRepoSwitcherProps> = ({
               isDisabled
                 ? 'cursor-not-allowed bg-muted/40 text-muted-foreground opacity-55'
                 : isActive
-                  ? 'cursor-pointer bg-primary/14 font-medium text-primary'
+                  ? 'cursor-pointer bg-emphasis/14 font-medium text-emphasis'
                   : 'cursor-pointer bg-muted/50 text-muted-foreground hover:bg-accent hover:text-foreground',
               isMissing && !isActive && 'text-amber',
             )}
@@ -170,7 +170,7 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
         className,
       )}
     >
-      <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+      <div className="flex size-10 items-center justify-center rounded-xl bg-emphasis/10 text-emphasis">
         <FolderPlus className="size-4" strokeWidth={1.75} />
       </div>
       <div className="space-y-1">

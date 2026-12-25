@@ -679,7 +679,7 @@ export function MarkdownWysiwygEditor({
         onMouseLeave={() => setHoveredBlock(null)}
         className={cn(
           'relative rounded-lg',
-          isLabelDropHovered && 'ring-1 ring-inset ring-primary/45',
+          isLabelDropHovered && 'ring-1 ring-inset ring-emphasis/45',
         )}
       >
         {/* 划选文本浮层评论触发胶囊（独立浮层，零挤压正文流） */}
@@ -933,7 +933,7 @@ export function MarkdownWysiwygEditor({
                       title={t('markdownEditor.donePreviewTitle')}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => commitEditingBlock(true)}
-                      className="inline-flex h-5 items-center gap-1 rounded bg-primary/12 px-1.5 font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
+                      className="inline-flex h-5 items-center gap-1 rounded bg-emphasis/12 px-1.5 font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/20"
                     >
                       <Check className="size-3" strokeWidth={2} />
                       <span>{t('markdownEditor.done')}</span>
@@ -1087,11 +1087,11 @@ export function MarkdownWysiwygEditor({
                     'verdor-md-block-shell group relative rounded-lg transition-colors duration-150 ease-out',
                     isHighlighted && 'verdor-md-block-highlight',
                     dropHoveredBlockIndex === block.blockIndex &&
-                      'bg-primary/8 ring-1 ring-primary/45',
+                      'bg-emphasis/8 ring-1 ring-emphasis/45',
                     isEditingSingleListItem
                       ? 'bg-transparent'
                       : isEditing
-                        ? 'bg-muted/28 ring-1 ring-primary/22'
+                        ? 'bg-muted/28 ring-1 ring-emphasis/22'
                         : isHovered
                           ? 'bg-muted/22'
                           : 'bg-transparent',

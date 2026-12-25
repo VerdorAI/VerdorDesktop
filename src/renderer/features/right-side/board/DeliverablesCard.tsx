@@ -159,7 +159,7 @@ export function DeliverablesCard({
                 <button
                   type="button"
                   aria-label={t('board.deliverables.quoteAria', { title: resolvedTitle })}
-                  className={`${boardActionClass} shrink-0 hover:text-primary`}
+                  className={`${boardActionClass} shrink-0 hover:text-emphasis`}
                   onClick={() => {
                     insertFileReferenceIntoActiveComposer({
                       filePath: linkedPath,
@@ -199,7 +199,7 @@ export function DeliverablesCard({
             <button
               type="button"
               aria-label={t('board.deliverables.quoteAria', { title: item.title })}
-              className={`${boardActionClass} shrink-0 hover:text-primary`}
+              className={`${boardActionClass} shrink-0 hover:text-emphasis`}
               onClick={() => {
                 insertFileReferenceIntoActiveComposer({
                   filePath: item.relativePath,

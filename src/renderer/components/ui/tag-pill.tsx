@@ -90,7 +90,7 @@ export const TagPill: React.FC<TagPillProps> = ({
     'inline-flex max-w-full shrink-0 items-center leading-none whitespace-nowrap tx-fast',
     sizeSpec.root,
     interactive && 'cursor-pointer hover:brightness-95 dark:hover:brightness-110',
-    active && 'ring-1.5 ring-primary/65 ring-offset-1 ring-offset-background',
+    active && 'ring-1.5 ring-emphasis/65 ring-offset-1 ring-offset-background',
     disabled && 'opacity-60',
     onRemove && 'pr-1',
     className,

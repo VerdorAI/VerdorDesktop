@@ -79,7 +79,7 @@ const toggleBtn = (active: boolean) =>
   cn(
     'inline-flex size-6 shrink-0 items-center justify-center rounded-sm tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-40',
     active
-      ? 'bg-primary/15 text-primary ring-1 ring-inset ring-primary/30'
+      ? 'bg-emphasis/15 text-emphasis ring-1 ring-inset ring-emphasis/30'
       : 'text-muted-foreground hover:bg-accent hover:text-foreground',
   );
 

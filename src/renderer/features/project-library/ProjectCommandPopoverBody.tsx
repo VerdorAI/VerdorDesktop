@@ -461,7 +461,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                   await onSwitchWorktree(mount, { resetToOrigin: true });
                   onClose?.();
                 }}
-                className="shrink-0 text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
+                className="shrink-0 text-[11px] font-normal text-emphasis hover:underline cursor-pointer disabled:opacity-50"
               >
                 {t('popover.resetToMain')}
               </button>
@@ -479,7 +479,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
               await onSwitchWorktree(mount, { resetToOrigin: true });
               onClose?.();
             }}
-            className="shrink-0 text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
+            className="shrink-0 text-[11px] font-normal text-emphasis hover:underline cursor-pointer disabled:opacity-50"
           >
             {t('popover.resetToMain')}
           </button>
@@ -490,7 +490,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
       <div className="mt-1 max-h-[220px] overflow-y-auto">
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-6 text-[12px] text-muted-foreground">
-            <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.8} />
+            <Loader2 className="size-3.5 spin-slow text-emphasis" strokeWidth={1.8} />
             <span>{t('popover.loadingWorktrees')}</span>
           </div>
         ) : worktrees.length === 0 ? (
@@ -517,7 +517,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                   className={cn(
                     'group flex w-full items-center gap-1 rounded-md px-1.5 py-1 tx-fast',
                     isCurrent
-                      ? 'bg-primary/10 text-primary'
+                      ? 'bg-emphasis/10 text-emphasis'
                       : 'text-foreground/90 hover:bg-accent/70',
                   )}
                 >
@@ -536,7 +536,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                       className={cn(
                         'mt-0.5 size-3.5 shrink-0',
                         isCurrent
-                          ? 'text-primary'
+                          ? 'text-emphasis'
                           : 'text-muted-foreground group-hover:text-foreground',
                       )}
                       strokeWidth={1.8}
@@ -561,7 +561,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                     </div>
                   </button>
                   {isCurrent ? (
-                    <span className="inline-flex shrink-0 items-center px-1 text-primary">
+                    <span className="inline-flex shrink-0 items-center px-1 text-emphasis">
                       <Check className="size-3.5" strokeWidth={2.2} />
                     </span>
                   ) : alreadyMountedElsewhere ? (
@@ -584,7 +584,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                         });
                         onClose?.();
                       }}
-                      className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-sm border border-border/80 bg-card/85 px-1.5 text-[10.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:opacity-50"
+                      className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-sm border border-border/80 bg-card/85 px-1.5 text-[10.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:border-emphasis/40 hover:bg-emphasis/10 hover:text-emphasis disabled:opacity-50"
                     >
                       <Plus className="size-2.5" strokeWidth={2} />
                       <span>{t('popover.attachParallel')}</span>
@@ -635,7 +635,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
               className={cn(
                 'inline-flex h-6 shrink-0 items-center gap-0.5 rounded-sm px-1.5 text-[11px] font-medium tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
                 newBranchName.trim()
-                  ? 'border border-primary/30 bg-card text-primary hover:bg-primary/10'
+                  ? 'border border-emphasis/30 bg-card text-emphasis hover:bg-emphasis/10'
                   : 'text-muted-foreground',
               )}
             >
@@ -650,7 +650,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
             className={cn(
               'inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-[11px] font-medium tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
               newBranchName.trim()
-                ? 'bg-primary/14 text-primary hover:bg-primary/20'
+                ? 'bg-emphasis/14 text-emphasis hover:bg-emphasis/20'
                 : 'text-muted-foreground',
             )}
           >
@@ -962,7 +962,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                       onClose?.();
                       onOpenProjectSettings(missingMounts[0]?.repoId || undefined);
                     }}
-                    className="font-medium text-primary underline-offset-4 hover:underline cursor-pointer"
+                    className="font-medium text-emphasis underline-offset-4 hover:underline cursor-pointer"
                   >
                     {t('popover.viewProjectDetail')}
                   </button>
@@ -1022,7 +1022,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
               <ErrorMessage error={workspaceError} action={t('popover.updateWorkspaceFailed')} />
               <button
                 type="button"
-                className="shrink-0 cursor-pointer text-primary hover:underline"
+                className="shrink-0 cursor-pointer text-emphasis hover:underline"
                 onClick={() => {
                   setActionError(null);
                   workspace.refresh();
@@ -1074,7 +1074,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                           onCloseWorktree?.();
                           void onClearAll();
                         }}
-                        className="shrink-0 text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
+                        className="shrink-0 text-[11px] font-normal text-emphasis hover:underline cursor-pointer disabled:opacity-50"
                       >
                         {t('popover.clearAllLinks')}
                       </button>
@@ -1095,7 +1095,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                     !trimmedQuery && workspace && workspace.presets.length > 5 ? (
                       <button
                         type="button"
-                        className="shrink-0 cursor-pointer font-normal text-primary hover:underline"
+                        className="shrink-0 cursor-pointer font-normal text-emphasis hover:underline"
                         onClick={() => setShowAll(!showAll)}
                       >
                         {showAll ? t('popover.collapseList') : t('popover.viewAllList')}
@@ -1145,7 +1145,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
               onClose?.();
               onOpenProjectSettings();
             }}
-            icon={<FolderPlus className="size-3.5 text-primary" strokeWidth={1.75} />}
+            icon={<FolderPlus className="size-3.5 text-emphasis" strokeWidth={1.75} />}
           >
             {t('popover.addLocalFolder')}
           </PopoverActionRow>

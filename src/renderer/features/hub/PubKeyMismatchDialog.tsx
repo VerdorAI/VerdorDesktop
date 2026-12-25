@@ -145,7 +145,7 @@ export const PubKeyMismatchDialog: React.FC<PubKeyMismatchDialogProps> = ({
         {/* 宿主机核对指引 */}
         <div className="space-y-2 rounded-lg border border-border bg-muted/45 px-3.5 py-3 text-[12.5px] leading-relaxed text-muted-foreground">
           <div className="flex items-center gap-1.5 font-medium text-foreground">
-            <Terminal className="size-3.5 text-primary" strokeWidth={1.75} />
+            <Terminal className="size-3.5 text-emphasis" strokeWidth={1.75} />
             <span>如何安全核对设备指纹</span>
           </div>
           <p>
@@ -162,7 +162,7 @@ export const PubKeyMismatchDialog: React.FC<PubKeyMismatchDialogProps> = ({
             >
               {copiedCmd ? (
                 <>
-                  <Check className="size-3 text-primary" strokeWidth={2} />
+                  <Check className="size-3 text-emphasis" strokeWidth={2} />
                   <span>已复制</span>
                 </>
               ) : (

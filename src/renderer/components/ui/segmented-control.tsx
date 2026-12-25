@@ -122,7 +122,7 @@ const TONE_ACTIVE_PILL_CLASS: Readonly<Record<SegmentedControlTone, string>> = {
   default: 'rounded-md bg-background shadow-2xs ring-1 ring-border/60 dark:bg-card',
   bordered: 'rounded-md bg-card shadow-2xs ring-1 ring-border/60',
   sidebar: 'rounded-md bg-sidebar-accent',
-  primary: 'rounded-sm bg-primary/12 ring-1 ring-primary/20',
+  primary: 'rounded-sm bg-emphasis/12 ring-1 ring-emphasis/20',
   surface: 'rounded-md bg-card shadow-xs ring-1 ring-border/55',
 };
 
@@ -130,7 +130,7 @@ const TONE_ACTIVE_TEXT_CLASS: Readonly<Record<SegmentedControlTone, string>> = {
   default: 'font-medium text-foreground',
   bordered: 'font-medium text-foreground',
   sidebar: 'font-medium text-foreground',
-  primary: 'font-medium text-primary',
+  primary: 'font-medium text-emphasis',
   surface: 'font-semibold text-foreground',
 };
 

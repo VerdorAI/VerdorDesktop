@@ -319,7 +319,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
             </span>
           ) : null}
           {isStreamingIncomplete ? (
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-primary">
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-emphasis">
               <span aria-hidden="true" className="size-1.5 rounded-full bg-primary dot-running" />
               <span>{t('mermaid.drawing')}</span>
             </span>
@@ -339,7 +339,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
                 className={cn(
                   'rounded px-1 py-0.5 tx-fast cursor-pointer',
                   viewMode === 'diagram'
-                    ? 'font-medium text-primary'
+                    ? 'font-medium text-emphasis'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
                 aria-pressed={viewMode === 'diagram'}
@@ -353,7 +353,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
                 className={cn(
                   'rounded px-1 py-0.5 tx-fast cursor-pointer',
                   viewMode === 'source'
-                    ? 'font-medium text-primary'
+                    ? 'font-medium text-emphasis'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
                 aria-pressed={viewMode === 'source'}
@@ -395,7 +395,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
             title={copied ? t('actions.copied') : t('mermaid.copySourceTitle')}
           >
             {copied ? (
-              <Check className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
+              <Check className="size-3.5 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
             ) : (
               <Copy className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             )}
@@ -450,7 +450,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
               <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-4 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
                   <GitFork
-                    className="size-4 shrink-0 text-primary"
+                    className="size-4 shrink-0 text-emphasis"
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />

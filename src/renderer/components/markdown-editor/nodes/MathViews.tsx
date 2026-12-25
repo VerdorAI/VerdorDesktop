@@ -53,7 +53,7 @@ export function MathBlockView({ node, updateAttributes, selected }: NodeViewProp
       className={cn(
         'my-3 rounded-lg px-3 py-2.5 transition-colors',
         editing ? 'border border-border bg-muted/35' : 'bg-muted/20 hover:bg-muted/35',
-        selected && !editing && 'ring-1 ring-primary/40',
+        selected && !editing && 'ring-1 ring-emphasis/40',
       )}
     >
       {editing ? (
@@ -139,7 +139,7 @@ export function InlineMathView({ node, updateAttributes, selected }: NodeViewPro
               commit();
             }
           }}
-          className="inline-block min-w-[64px] rounded border border-primary/50 bg-background px-1.5 py-0.5 font-mono text-[12px] text-foreground outline-none select-text"
+          className="inline-block min-w-[64px] rounded border border-emphasis/50 bg-background px-1.5 py-0.5 font-mono text-[12px] text-foreground outline-none select-text"
         />
       ) : (
         <span
@@ -156,7 +156,7 @@ export function InlineMathView({ node, updateAttributes, selected }: NodeViewPro
           title={t('markdownEditor.math.clickToEditInline')}
           className={cn(
             'cursor-pointer rounded px-0.5 hover:bg-muted/60',
-            selected && 'bg-primary/15',
+            selected && 'bg-emphasis/15',
           )}
           dangerouslySetInnerHTML={{ __html: html }}
         />

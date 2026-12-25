@@ -46,7 +46,7 @@ export function WorkspaceImageView({ node, updateAttributes, editor, selected }:
       contentEditable={false}
       className={cn(
         'my-3 flex flex-col items-start gap-1.5 rounded-lg p-1 select-none',
-        selected && 'ring-1 ring-primary/45',
+        selected && 'ring-1 ring-emphasis/45',
       )}
     >
       <SafeMarkdownImage
@@ -71,7 +71,7 @@ export function WorkspaceImageView({ node, updateAttributes, editor, selected }:
             }
           }}
           placeholder={t('markdownEditor.image.altPlaceholder')}
-          className="w-full max-w-sm rounded border border-primary/50 bg-background px-2 py-0.5 text-[11.5px] text-foreground outline-none select-text"
+          className="w-full max-w-sm rounded border border-emphasis/50 bg-background px-2 py-0.5 text-[11.5px] text-foreground outline-none select-text"
         />
       ) : (
         <button

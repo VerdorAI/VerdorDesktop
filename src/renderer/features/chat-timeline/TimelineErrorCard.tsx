@@ -421,7 +421,7 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
                   >
                     {copiedDetails ? (
                       <>
-                        <Check className="size-3 text-primary" strokeWidth={1.9} aria-hidden="true" />
+                        <Check className="size-3 text-emphasis" strokeWidth={1.9} aria-hidden="true" />
                         <span>{t('errors.card.copied')}</span>
                       </>
                     ) : (
@@ -457,7 +457,7 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
               data-slot="turn-failed-direct-retry-btn"
               disabled={retryDirectDisabled || retryingDirect}
               onClick={() => void handleRetryDirect()}
-              className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-3 py-1.5 text-[12px] font-medium text-primary shadow-2xs tx-fast hover:bg-primary/16 disabled:cursor-not-allowed disabled:opacity-55"
+              className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-emphasis/40 bg-emphasis/10 px-3 py-1.5 text-[12px] font-medium text-emphasis shadow-2xs tx-fast hover:bg-emphasis/16 disabled:cursor-not-allowed disabled:opacity-55"
             >
               {retryingDirect ? (
                 <Loader2 className="size-3.5 shrink-0 animate-spin" strokeWidth={1.75} aria-hidden="true" />
@@ -474,10 +474,10 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
               data-slot="timeline-error-resync-btn"
               disabled={resyncing}
               onClick={() => void handleResync()}
-              className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border/85 bg-card/90 px-3 py-1.5 text-[12px] text-foreground shadow-2xs tx-fast hover:border-primary/45 hover:bg-accent/55 disabled:cursor-not-allowed disabled:opacity-55"
+              className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border/85 bg-card/90 px-3 py-1.5 text-[12px] text-foreground shadow-2xs tx-fast hover:border-emphasis/45 hover:bg-accent/55 disabled:cursor-not-allowed disabled:opacity-55"
             >
               <RefreshCw
-                className={cn('size-3.5 shrink-0 text-primary/85', resyncing && 'animate-spin')}
+                className={cn('size-3.5 shrink-0 text-emphasis/85', resyncing && 'animate-spin')}
                 strokeWidth={1.75}
                 aria-hidden="true"
               />
@@ -490,7 +490,7 @@ export const TimelineErrorCard: React.FC<TimelineErrorCardProps> = ({
               type="button"
               data-slot="turn-failed-retry-btn"
               onClick={onFillComposer}
-              className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border/85 bg-card/90 px-3 py-1.5 text-[12px] text-foreground shadow-2xs tx-fast hover:border-primary/45 hover:bg-accent/55"
+              className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border/85 bg-card/90 px-3 py-1.5 text-[12px] text-foreground shadow-2xs tx-fast hover:border-emphasis/45 hover:bg-accent/55"
             >
               <PencilLine className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
               <span>{effectiveFillComposerLabel}</span>

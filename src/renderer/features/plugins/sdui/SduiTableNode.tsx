@@ -155,7 +155,7 @@ export const SduiTableNode: React.FC<SduiTableNodeProps> = ({
               cursor: nextCursor,
             })
           }
-          className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground cursor-pointer hover:border-primary/50 hover:text-primary"
+          className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground cursor-pointer hover:border-emphasis/50 hover:text-emphasis"
         >
           {t('plugins.sdui.loadMore')}
         </button>

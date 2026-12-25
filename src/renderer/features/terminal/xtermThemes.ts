@@ -9,7 +9,7 @@ export type XtermTone = 'dark' | 'light';
  * 幽篁终端按「配色 × 明暗」组织的 ANSI 色板。
  *
  * @remarks
- * 光标与选区跟随各配色主色；ANSI 八色保留程序输出约定的色相（含低饱和 green），
+ * 光标跟随各配色主色，选区跟随选中强调色（`--emphasis`）；ANSI 八色保留程序输出约定的色相（含低饱和 green），
  * 只把明度与彩度收敛到对应配色的画布上，确保 `ls --color`、测试报告等输出仍可辨认。
  */
 export const VERDOR_XTERM_THEMES = {
@@ -33,8 +33,8 @@ export const VERDOR_XTERM_THEMES = {
   },
   qinqi: {
     dark: {
-      background: '#141413', foreground: '#EAE8E3', cursor: '#E8E5DE', cursorAccent: '#141413',
-      selectionBackground: '#E8E5DE2E',
+      background: '#141413', foreground: '#EAE8E3', cursor: '#D4CFC4', cursorAccent: '#141413',
+      selectionBackground: '#86A6D633',
       black: '#1B1B19', red: '#E26A7A', green: '#8DB89C', yellow: '#D9A24D',
       blue: '#86A6D6', magenta: '#C4A3D6', cyan: '#7FBFD4', white: '#EAE8E3',
       brightBlack: '#7C7A74', brightRed: '#F0A5AF', brightGreen: '#AED0BA', brightYellow: '#EBC07E',
@@ -51,7 +51,7 @@ export const VERDOR_XTERM_THEMES = {
   },
 } satisfies Record<ColorPalette, Record<XtermTone, ITheme>>;
 
-/** 幽篁终端按「配色 × 明暗」组织的搜索高亮装饰（普通命中取副色，当前命中取主色）。 */
+/** 幽篁终端按「配色 × 明暗」组织的搜索高亮装饰（普通命中取副色，当前命中取选中强调色）。 */
 export const VERDOR_XTERM_SEARCH = {
   moon: {
     dark: {
@@ -66,7 +66,7 @@ export const VERDOR_XTERM_SEARCH = {
   qinqi: {
     dark: {
       matchBackground: '#4A3523', matchOverviewRuler: '#E58266',
-      activeMatchBackground: '#3A3A36', activeMatchBorder: '#E8E5DE', activeMatchColorOverviewRuler: '#E8E5DE',
+      activeMatchBackground: '#2A364B', activeMatchBorder: '#86A6D6', activeMatchColorOverviewRuler: '#86A6D6',
     },
     light: {
       matchBackground: '#F2D9CF', matchOverviewRuler: '#A43E28',

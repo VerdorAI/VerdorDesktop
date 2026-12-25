@@ -172,7 +172,7 @@ export const LucideIconPicker: React.FC<LucideIconPickerProps> = ({
                 className={cn(
                   'inline-flex h-8 w-full cursor-pointer items-center justify-center rounded-md border tx-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   isSelected
-                    ? 'border-primary bg-primary/14 text-primary shadow-xs'
+                    ? 'border-emphasis bg-emphasis/14 text-emphasis shadow-xs'
                     : 'border-transparent bg-transparent text-muted-foreground hover:border-border/70 hover:bg-muted/70 hover:text-foreground',
                 )}
               >
@@ -208,7 +208,7 @@ export const LucideIconPicker: React.FC<LucideIconPickerProps> = ({
             disabled={disabled}
             data-slot="lucide-icon-picker-more"
             onClick={() => setVisibleCount((prev) => prev + DEFAULT_PAGE_SIZE)}
-            className="shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/10"
+            className="shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium text-emphasis tx-fast hover:bg-emphasis/10"
           >
             加载更多（余 {remainingCount}）
           </button>

@@ -843,8 +843,8 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
               )}
               style={{ top: 'calc(52% + 5px)' }}
             >
-              <Rows2 className="size-5 text-primary" strokeWidth={1.75} />
-              <span className="text-[12px] font-medium text-primary">{t('shell.dropToSplit')}</span>
+              <Rows2 className="size-5 text-emphasis" strokeWidth={1.75} />
+              <span className="text-[12px] font-medium text-emphasis">{t('shell.dropToSplit')}</span>
             </div>
           ) : null}
         </div>
@@ -862,9 +862,9 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
               }}
             >
               {draggingGhostInfo.isPlugin ? (
-                <RightPluginIcon icon={draggingGhostInfo.icon} className="size-3.5 text-primary" />
+                <RightPluginIcon icon={draggingGhostInfo.icon} className="size-3.5 text-emphasis" />
               ) : (
-                <RightModuleIcon moduleId={draggingGhostInfo.moduleId} className="size-3.5 text-primary" />
+                <RightModuleIcon moduleId={draggingGhostInfo.moduleId} className="size-3.5 text-emphasis" />
               )}
               <span className="whitespace-nowrap">{draggingGhostInfo.label}</span>
             </div>,

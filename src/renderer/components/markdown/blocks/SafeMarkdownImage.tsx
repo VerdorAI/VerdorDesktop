@@ -775,7 +775,7 @@ function RenderImageWithLightbox({
         type="button"
         data-slot="markdown-image-trigger"
         onClick={onOpenLightbox}
-        className="group my-2 inline-block max-w-full overflow-hidden rounded-md border border-border/80 bg-muted/20 p-0 text-left tx-fast cursor-zoom-in hover:border-primary/45"
+        className="group my-2 inline-block max-w-full overflow-hidden rounded-md border border-border/80 bg-muted/20 p-0 text-left tx-fast cursor-zoom-in hover:border-emphasis/45"
         aria-label={`放大查看图片：${caption}`}
       >
         <img
@@ -800,7 +800,7 @@ function RenderImageWithLightbox({
             <div className="flex items-center justify-between gap-3 border-b border-border bg-muted/50 px-4 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
                 <ImageIcon
-                  className="size-4 shrink-0 text-primary"
+                  className="size-4 shrink-0 text-emphasis"
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />

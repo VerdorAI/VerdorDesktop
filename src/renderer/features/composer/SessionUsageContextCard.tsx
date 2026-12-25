@@ -209,7 +209,7 @@ const QuotaLiquidCard: React.FC<QuotaLiquidCardProps> = ({
       ? 'border-destructive/35 bg-card/75'
       : isWarning
         ? 'border-[var(--verdor-amber)]/35 bg-card/75'
-        : 'border-primary/28 bg-card/75';
+        : 'border-emphasis/28 bg-card/75';
 
   const liquidFillClass = stale
     ? 'bg-muted-foreground/15'
@@ -443,7 +443,7 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
               {effectiveContextUsage.compacted ? (
                 <span
                   data-slot="context-strip-compacted-badge"
-                  className="shrink-0 rounded-md bg-primary/12 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
+                  className="shrink-0 rounded-md bg-emphasis/12 px-1.5 py-0.5 text-[10.5px] font-medium text-emphasis"
                 >
                   {t('contextStrip.compactedBadge').replace(/^·\s*/, '')}
                 </span>
@@ -673,7 +673,7 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
                         return (
                           <span>
                             {t('contextStrip.breakdownThought')}{' '}
-                            <span className="font-mono text-primary">
+                            <span className="font-mono text-emphasis">
                               {formatCompactTokensLocal(lastReqSource.thoughtTokens ?? 0)}
                             </span>
                           </span>
@@ -751,7 +751,7 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
                     className={cn(
                       'font-mono font-medium',
                       (effectiveContextUsage.thoughtTokens ?? 0) > 0
-                        ? 'text-primary'
+                        ? 'text-emphasis'
                         : 'text-foreground',
                     )}
                   >
@@ -849,7 +849,7 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
                 className="flex h-7.5 w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 text-[12px] text-foreground/90 tx-fast hover:bg-accent/70 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <span className="inline-flex items-center gap-2">
-                  <Minimize2 className="size-3.5 text-primary" strokeWidth={1.8} aria-hidden="true" />
+                  <Minimize2 className="size-3.5 text-emphasis" strokeWidth={1.8} aria-hidden="true" />
                   <span>{t('contextStrip.compactContext')}</span>
                 </span>
                 <span className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
@@ -1050,7 +1050,7 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
                             label: bestSwitchCandidate.label,
                           });
                         }}
-                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-primary/35 bg-primary/10 px-2.5 py-2 text-left text-[11.5px] font-medium text-primary tx-fast hover:bg-primary/15"
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-emphasis/35 bg-emphasis/10 px-2.5 py-2 text-left text-[11.5px] font-medium text-emphasis tx-fast hover:bg-emphasis/15"
                       >
                         <span className="truncate">
                           {t('contextStrip.switchAccountCta', {
@@ -1122,7 +1122,7 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
                                     label: other.label,
                                   });
                                 }}
-                                className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-medium text-primary tx-fast hover:bg-primary/10"
+                                className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-medium text-emphasis tx-fast hover:bg-emphasis/10"
                               >
                                 {t('contextStrip.switchAction')}
                               </button>
@@ -1170,7 +1170,7 @@ export const SessionUsageContextCard: React.FC<SessionUsageContextCardProps> = (
                   type="button"
                   data-slot="context-strip-quota-all-link"
                   onClick={onOpenUsageForProvider}
-                  className="inline-flex h-6 cursor-pointer items-center rounded-md px-1.5 text-[11px] font-medium text-primary tx-fast hover:underline"
+                  className="inline-flex h-6 cursor-pointer items-center rounded-md px-1.5 text-[11px] font-medium text-emphasis tx-fast hover:underline"
                 >
                   {t('contextStrip.viewAllUsage')}
                 </button>

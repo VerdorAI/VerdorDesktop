@@ -63,7 +63,7 @@ const NO_DRAG_STYLE: React.CSSProperties = {
 } as React.CSSProperties;
 
 const BASE_INPUT_CLASS =
-  'min-w-0 w-full select-text rounded-md border border-primary/55 bg-background/95 text-foreground placeholder:text-muted-foreground/60 transition-[border-color,box-shadow,background-color] duration-150 ease-out focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:cursor-wait disabled:opacity-65';
+  'min-w-0 w-full select-text rounded-md border border-emphasis/55 bg-background/95 text-foreground placeholder:text-muted-foreground/60 transition-[border-color,box-shadow,background-color] duration-150 ease-out focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:cursor-wait disabled:opacity-65';
 
 function isImeComposingKeyEvent(
   event: React.KeyboardEvent<HTMLInputElement>,

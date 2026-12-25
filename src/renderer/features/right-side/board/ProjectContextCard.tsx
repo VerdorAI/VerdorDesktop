@@ -66,7 +66,7 @@ export function ProjectContextCard({
       ? 'text-destructive'
       : ctxSeverity === 'warning'
         ? 'text-amber'
-        : 'text-primary';
+        : 'text-emphasis';
   const rulesSep = locale === 'zh-CN' ? '、' : ', ';
   const details = [
     [t('board.project.detailRules'), project.instructionFiles.join(rulesSep)],
@@ -118,7 +118,7 @@ export function ProjectContextCard({
       <div className="relative overflow-hidden rounded-[inherit] px-[13px] pt-[17px] pb-3 @[327px]:px-4">
         <ProjectLandscape />
         <div className="relative flex items-center gap-[9px] @[327px]:gap-[11px]">
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-primary/15 bg-primary/10 text-primary">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-emphasis/15 bg-emphasis/10 text-emphasis">
             <Layers className="size-[21px]" aria-hidden="true" />
           </span>
           <div className="min-w-0">

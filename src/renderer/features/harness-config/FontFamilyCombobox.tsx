@@ -310,7 +310,7 @@ export function FontFamilyCombobox({
               {t('fonts.monoBadge')}
             </span>
           ) : null}
-          {isActive ? <Check className="size-3.5 text-primary" strokeWidth={2} /> : null}
+          {isActive ? <Check className="size-3.5 text-emphasis" strokeWidth={2} /> : null}
         </span>
       </button>
     );
@@ -325,7 +325,7 @@ export function FontFamilyCombobox({
           data-slot={dataSlot ? `${dataSlot}-trigger` : undefined}
           className={cn(
             'inline-flex h-8 w-[216px] items-center justify-between gap-2 rounded-md border border-input bg-background/80 px-2.5 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/55 focus-visible:border-primary/65 focus-visible:outline-none',
-            open && 'border-primary/60 bg-accent/40',
+            open && 'border-emphasis/60 bg-accent/40',
           )}
         >
           <span className="min-w-0 flex-1 truncate text-left">{triggerLabel}</span>
@@ -397,7 +397,7 @@ export function FontFamilyCombobox({
                           </span>
                         </span>
                         {value === defaultOption.value ? (
-                          <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} />
+                          <Check className="size-3.5 shrink-0 text-emphasis" strokeWidth={2} />
                         ) : null}
                       </button>
                     ) : null}
@@ -429,7 +429,7 @@ export function FontFamilyCombobox({
                             </span>
                           </span>
                           {isActive ? (
-                            <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} />
+                            <Check className="size-3.5 shrink-0 text-emphasis" strokeWidth={2} />
                           ) : null}
                         </button>
                       );
@@ -452,7 +452,7 @@ export function FontFamilyCombobox({
                         disabled={loadingFonts}
                         data-slot="font-combobox-load-local"
                         onClick={() => void runDiscovery(true)}
-                        className="rounded px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10 disabled:opacity-50"
+                        className="rounded px-1.5 py-0.5 text-[11px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/10 disabled:opacity-50"
                       >
                         {loadingFonts ? t('fonts.loadingLocalShort') : t('fonts.loadLocalBtn')}
                       </button>
@@ -560,7 +560,7 @@ export function FontFamilyCombobox({
                         {!sanitizedManual ? (
                           <span className="text-destructive">{t('fonts.manualInvalidChars')}</span>
                         ) : manualAvailable ? (
-                          <span className="text-primary">{t('fonts.manualAvailable')}</span>
+                          <span className="text-emphasis">{t('fonts.manualAvailable')}</span>
                         ) : (
                           <span className="text-muted-foreground">
                             {t('fonts.manualFallbackHint')}

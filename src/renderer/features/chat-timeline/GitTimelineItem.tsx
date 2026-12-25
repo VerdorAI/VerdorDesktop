@@ -1106,7 +1106,7 @@ function GitTransferStatusRow({
         ) : isRunning ? (
           <ArrowUp className="size-3 shrink-0 text-lapis" strokeWidth={1.75} />
         ) : context === 'inline_push' ? (
-          <Check className="size-3 shrink-0 text-primary" strokeWidth={2} />
+          <Check className="size-3 shrink-0 text-emphasis" strokeWidth={2} />
         ) : null}
 
         {context === 'standalone_push' && !isRunning && !isError ? (
@@ -1125,7 +1125,7 @@ function GitTransferStatusRow({
         ) : (
           <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             {isToggleable && !isRunning ? (
-              <Check className="size-3 shrink-0 text-primary" strokeWidth={2} />
+              <Check className="size-3 shrink-0 text-emphasis" strokeWidth={2} />
             ) : null}
             <span
               className={cn(
@@ -1197,7 +1197,7 @@ function GitTransferStatusRow({
                     )}
                   >
                     {stageCompleted ? (
-                      <Check className="size-2.5 shrink-0 text-primary" strokeWidth={2.2} />
+                      <Check className="size-2.5 shrink-0 text-emphasis" strokeWidth={2.2} />
                     ) : null}
                     <span>{t(`git.stages.${stage.key}`, { defaultValue: stage.label })}</span>
                     {stage.total > 0 ? (

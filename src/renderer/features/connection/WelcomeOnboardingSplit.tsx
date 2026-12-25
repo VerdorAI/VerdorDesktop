@@ -145,7 +145,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
       <div className="flex flex-col justify-between px-7 py-8 sm:px-11 lg:py-9 lg:pr-10 lg:pl-[52px]">
         <div className="my-auto max-w-[468px] space-y-5">
           <div>
-            <div className="mb-3 inline-flex items-center gap-2 font-serif text-[13px] tracking-[0.14em] text-primary">
+            <div className="mb-3 inline-flex items-center gap-2 font-serif text-[13px] tracking-[0.14em] text-emphasis">
               <span aria-hidden="true" className="h-[1px] w-5 bg-primary/55" />
               <span>{t('connection.onboarding.eyebrow')}</span>
             </div>
@@ -271,7 +271,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
                     >
                       {copyState === 'copied' ? (
                         <>
-                          <Check className="size-3 text-primary" strokeWidth={1.75} />
+                          <Check className="size-3 text-emphasis" strokeWidth={1.75} />
                           <span>{t('connection.onboarding.copiedDiagnostics')}</span>
                         </>
                       ) : (
@@ -310,7 +310,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
               type="button"
               data-slot="onboarding-other-nodes-btn"
               onClick={onExploreManualNodes}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-2 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-primary"
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-2 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-emphasis"
             >
               <span>{t('connection.onboarding.connectOtherDevices')}</span>
               <ChevronDown className="size-3.5" strokeWidth={1.75} />
@@ -369,7 +369,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
               <span className="truncate text-[12.5px] font-semibold text-card-foreground">
                 {runtimeTitle}
               </span>
-              <span className="shrink-0 rounded-sm border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+              <span className="shrink-0 rounded-sm border border-emphasis/20 bg-emphasis/10 px-1.5 py-0.5 text-[10.5px] font-medium text-emphasis">
                 {runtimeBadge}
               </span>
             </div>
@@ -418,15 +418,15 @@ function LaunchModePaperOption({
       className={cn(
         'group relative flex w-full items-start justify-between gap-3.5 rounded-lg border px-4.5 py-4 text-left tx-fast cursor-pointer',
         active
-          ? 'border-primary bg-card ring-1 ring-primary/60'
-          : 'border-border bg-card/85 hover:-translate-y-[1px] hover:border-primary/45 hover:bg-card hover:shadow-sm',
+          ? 'border-emphasis bg-card ring-1 ring-emphasis/60'
+          : 'border-border bg-card/85 hover:-translate-y-[1px] hover:border-emphasis/45 hover:bg-card hover:shadow-sm',
       )}
     >
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2 text-[14.5px] font-semibold text-card-foreground">
           <span>{title}</span>
           {badge ? (
-            <span className="rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+            <span className="rounded-full border border-emphasis/20 bg-emphasis/10 px-2 py-0.5 text-[11px] font-medium text-emphasis">
               {badge}
             </span>
           ) : null}

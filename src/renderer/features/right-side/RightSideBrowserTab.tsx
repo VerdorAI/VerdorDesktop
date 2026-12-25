@@ -139,7 +139,7 @@ const BrowserTabFavicon: React.FC<{
     >
       {isLoading ? (
         <Loader2
-          className={cn(fallbackIconClass, 'animate-spin text-primary')}
+          className={cn(fallbackIconClass, 'animate-spin text-emphasis')}
           strokeWidth={1.8}
           aria-hidden="true"
         />
@@ -745,7 +745,7 @@ export const RightSideBrowserTab: React.FC<{
                 onClick={handleToggleAnnotation}
                 className={cn(
                   toolbarIconButton,
-                  isAnnotatingCurrent && 'bg-primary/15 text-primary',
+                  isAnnotatingCurrent && 'bg-emphasis/15 text-emphasis',
                 )}
               >
                 <MousePointerClick className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -1000,10 +1000,10 @@ export const RightSideBrowserTab: React.FC<{
             onSubmit={handleConfirmAnnotation}
             className="flex shrink-0 items-center gap-2 border-t border-border/80 bg-card/90 px-3 py-2"
           >
-            <MousePointerClick className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+            <MousePointerClick className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.8} aria-hidden="true" />
             <span
               title={activePendingAnnotation.selector}
-              className="max-w-[160px] shrink-0 truncate rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10.5px] text-primary"
+              className="max-w-[160px] shrink-0 truncate rounded bg-emphasis/10 px-1.5 py-0.5 font-mono text-[10.5px] text-emphasis"
             >
               {activePendingAnnotation.accessibleName || activePendingAnnotation.selector}
             </span>
@@ -1050,7 +1050,7 @@ export const RightSideBrowserTab: React.FC<{
         onDrop={handleTabListDrop}
         className={cn(
           'flex min-h-0 flex-col overflow-hidden bg-card/50 transition-[width] duration-150 ease-out',
-          dropIndicator?.kind === 'link' && 'bg-primary/5 ring-1 ring-inset ring-primary/35',
+          dropIndicator?.kind === 'link' && 'bg-emphasis/5 ring-1 ring-inset ring-emphasis/35',
           showBrowserView
             ? isCompactRail
               ? 'w-[50px] shrink-0 border-l border-border'
@@ -1264,7 +1264,7 @@ export const RightSideBrowserTab: React.FC<{
                   className={cn(
                     'flex flex-col items-center gap-3 rounded-lg border border-dashed px-4 py-6 text-center tx-fast',
                     dropIndicator?.kind === 'link'
-                      ? 'border-primary/60 bg-primary/8'
+                      ? 'border-emphasis/60 bg-emphasis/8'
                       : 'border-border/80 bg-background/40',
                   )}
                 >

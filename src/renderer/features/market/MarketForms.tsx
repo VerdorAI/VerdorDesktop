@@ -199,7 +199,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
                   <span
                     className={cn(
                       'inline-flex items-center gap-1 text-[11.5px]',
-                      jsonFeedback.ok ? 'text-primary' : 'text-destructive',
+                      jsonFeedback.ok ? 'text-emphasis' : 'text-destructive',
                     )}
                   >
                     {jsonFeedback.ok ? <CheckCircle2 className="size-3.5 shrink-0" /> : null}
@@ -258,7 +258,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
               className={cn(
                 'h-8 rounded-md border px-2.5 text-[12px] tx-fast cursor-pointer',
                 transport === opt.id
-                  ? 'border-primary/50 bg-primary/10 font-medium text-primary'
+                  ? 'border-emphasis/50 bg-emphasis/10 font-medium text-emphasis'
                   : 'border-border bg-background text-muted-foreground hover:text-foreground',
               )}
             >
@@ -556,7 +556,7 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
             className={cn(
               'flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left tx-fast cursor-pointer disabled:opacity-60',
               marketType === 'verdor'
-                ? 'border-primary/55 bg-primary/10 text-foreground'
+                ? 'border-emphasis/55 bg-emphasis/10 text-foreground'
                 : 'border-border bg-background text-muted-foreground hover:text-foreground',
             )}
           >
@@ -648,7 +648,7 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
                 className={cn(
                   'h-8 rounded-md border px-2.5 text-[12px] tx-fast cursor-pointer disabled:opacity-60',
                   kind === opt.id
-                    ? 'border-primary/50 bg-primary/10 font-medium text-primary'
+                    ? 'border-emphasis/50 bg-emphasis/10 font-medium text-emphasis'
                     : 'border-border bg-background text-muted-foreground hover:text-foreground',
                 )}
               >

@@ -278,7 +278,7 @@ export const ComputerUseRimContent: React.FC<ComputerUseRimContentProps> = ({
           <Laptop
             className={cn(
               'size-3.5 shrink-0',
-              isUnknown ? 'text-destructive' : isAwaitingElevation ? 'text-amber' : 'text-primary',
+              isUnknown ? 'text-destructive' : isAwaitingElevation ? 'text-amber' : 'text-emphasis',
             )}
             strokeWidth={1.8}
             aria-hidden="true"

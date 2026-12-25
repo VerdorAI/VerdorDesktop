@@ -265,7 +265,7 @@ html[data-theme="dark"] .composer-chip-line-range {
 }
 
 .composer-editable::highlight(composer-md-marker) {
-  color: color-mix(in srgb, var(--primary) 78%, var(--muted-foreground));
+  color: color-mix(in srgb, var(--emphasis) 78%, var(--muted-foreground));
 }
 
 .composer-editable::highlight(composer-md-strong) {
@@ -274,7 +274,7 @@ html[data-theme="dark"] .composer-chip-line-range {
 }
 
 .composer-editable::highlight(composer-md-emphasis) {
-  color: color-mix(in srgb, var(--foreground) 72%, var(--primary));
+  color: color-mix(in srgb, var(--foreground) 72%, var(--emphasis));
 }
 
 .composer-editable::highlight(composer-md-strike) {
@@ -294,7 +294,7 @@ html[data-theme="dark"] .composer-chip-line-range {
 }
 
 .composer-editable::highlight(composer-md-block) {
-  color: color-mix(in srgb, var(--primary) 82%, var(--foreground));
+  color: color-mix(in srgb, var(--emphasis) 82%, var(--foreground));
   background-color: color-mix(in srgb, var(--muted) 68%, transparent);
   text-shadow: none;
 }

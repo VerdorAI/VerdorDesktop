@@ -223,7 +223,7 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
             data-slot="auth-guide-start-auth"
             onClick={onStartInteractiveAuth}
             disabled={isWorking}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-2.5 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/16 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-emphasis/40 bg-emphasis/10 px-2.5 text-[12px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/16 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <KeyRound className="size-3.5" strokeWidth={1.75} />
             <span>{t('approval.authGuide.startAuth')}</span>
@@ -234,7 +234,7 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
             data-slot="auth-guide-open-browser"
             onClick={handleOpenBrowserAuth}
             disabled={isWorking}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-2.5 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/16 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-emphasis/40 bg-emphasis/10 px-2.5 text-[12px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/16 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <ExternalLink className="size-3.5" strokeWidth={1.75} />
             <span>

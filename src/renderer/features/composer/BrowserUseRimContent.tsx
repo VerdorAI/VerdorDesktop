@@ -245,7 +245,7 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
           <Globe
             className={cn(
               'size-3.5 shrink-0',
-              isHuman ? 'text-amber' : isStandby ? 'text-muted-foreground' : 'text-primary',
+              isHuman ? 'text-amber' : isStandby ? 'text-muted-foreground' : 'text-emphasis',
             )}
             strokeWidth={1.8}
             aria-hidden="true"

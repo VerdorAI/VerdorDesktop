@@ -59,7 +59,7 @@ const LEVEL_STYLES: Record<
 > = {
   info: {
     icon: Info,
-    iconClassName: 'text-primary',
+    iconClassName: 'text-emphasis',
     borderClassName: 'border-border',
   }, // 普通提示信息
   warning: {
@@ -132,7 +132,7 @@ const ToastItem: React.FC<ToastItemProps> = React.memo(
               toast.action?.onClick();
               onDismiss(toast.id);
             }}
-            className="shrink-0 cursor-pointer rounded-md bg-primary/10 px-2 py-0.5 text-[11.5px] font-medium text-primary tx-fast select-none hover:bg-primary/18"
+            className="shrink-0 cursor-pointer rounded-md bg-emphasis/10 px-2 py-0.5 text-[11.5px] font-medium text-emphasis tx-fast select-none hover:bg-emphasis/18"
           >
             {toast.action.label}
           </button>

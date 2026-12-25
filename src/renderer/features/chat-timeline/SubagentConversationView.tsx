@@ -317,12 +317,12 @@ export function SubagentConversationView({
 
             <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground">
               {isRunning ? (
-                <Loader2 className="size-3.5 shrink-0 spin-slow text-primary" strokeWidth={1.75} />
+                <Loader2 className="size-3.5 shrink-0 spin-slow text-emphasis" strokeWidth={1.75} />
               ) : (
                 <Bot
                   className={cn(
                     'size-3.5 shrink-0',
-                    isApproval ? 'text-amber' : isFailed ? 'text-destructive' : 'text-primary',
+                    isApproval ? 'text-amber' : isFailed ? 'text-destructive' : 'text-emphasis',
                   )}
                   strokeWidth={1.75}
                 />
@@ -345,7 +345,7 @@ export function SubagentConversationView({
                 isApproval
                   ? 'bg-amber/12 text-amber'
                   : isRunning
-                    ? 'bg-primary/10 text-primary'
+                    ? 'bg-emphasis/10 text-emphasis'
                     : isFailed
                       ? 'bg-destructive/10 text-destructive'
                       : 'bg-muted/75 text-muted-foreground',
@@ -413,7 +413,7 @@ export function SubagentConversationView({
                 data-slot="subagent-live-progress"
                 className="flex items-center gap-2 text-[12.5px] text-muted-foreground"
               >
-                <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
+                <Loader2 className="size-3.5 spin-slow text-emphasis" strokeWidth={1.75} />
                 <span>
                   {hasRichProgress
                     ? t('subagent.liveProgressRich')
@@ -465,7 +465,7 @@ export function SubagentConversationView({
               'shrink-0 cursor-pointer rounded-md px-2.5 py-1 text-[12px] font-medium tx-fast',
               hasPendingApprovalsInMain
                 ? 'bg-primary text-primary-foreground hover:opacity-90'
-                : 'text-primary hover:bg-primary/10',
+                : 'text-emphasis hover:bg-emphasis/10',
             )}
           >
             {hasPendingApprovalsInMain ? t('subagent.gotoMainApproval') : t('subagent.backToMain')}

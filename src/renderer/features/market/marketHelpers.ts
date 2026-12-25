@@ -46,7 +46,7 @@ export function getTrustTierMeta(rawTier: string | undefined): TrustTierMeta {
         label: mt('market.helpers.trustTier.T0.label'),
         shortLabel: mt('market.helpers.trustTier.T0.shortLabel'),
         description: mt('market.helpers.trustTier.T0.description'),
-        badgeClass: 'border-primary/30 bg-primary/10 text-primary',
+        badgeClass: 'border-emphasis/30 bg-emphasis/10 text-emphasis',
       };
     case 'T1':
       return {
@@ -100,7 +100,7 @@ export function getMarketScopeMeta(rawScope: string | undefined): MarketScopeMet
         label: mt('market.helpers.scope.verdor_plugin.label'),
         shortLabel: mt('market.helpers.scope.verdor_plugin.shortLabel'),
         description: mt('market.helpers.scope.verdor_plugin.description'),
-        badgeClass: 'border-primary/35 bg-primary/10 text-primary',
+        badgeClass: 'border-emphasis/35 bg-emphasis/10 text-emphasis',
       };
     case 'agent_plugin':
       return {
@@ -378,12 +378,12 @@ export function getVerificationBadgeMeta(raw: string | undefined): VerificationB
     case 'official':
       return {
         label: mt('market.helpers.verification.official'),
-        badgeClass: 'border-primary/30 bg-primary/12 text-primary',
+        badgeClass: 'border-emphasis/30 bg-emphasis/12 text-emphasis',
       };
     case 'verified':
       return {
         label: mt('market.helpers.verification.verified'),
-        badgeClass: 'border-primary/25 bg-primary/8 text-primary',
+        badgeClass: 'border-emphasis/25 bg-emphasis/8 text-emphasis',
       };
     default:
       return {
@@ -678,7 +678,7 @@ export function getMcpStatusMeta(server: McpServerSummaryDto): McpStatusMeta {
     return {
       label: mt('market.helpers.mcpStatus.connected'),
       dotClass: 'bg-primary',
-      textClass: 'text-primary',
+      textClass: 'text-emphasis',
     };
   }
   if (status === 'connecting') {

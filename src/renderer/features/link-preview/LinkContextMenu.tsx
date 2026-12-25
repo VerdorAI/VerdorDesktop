@@ -262,7 +262,7 @@ export function LinkContextMenu({
                   data-slot="link-context-file-header"
                   className="pointer-events-none select-none flex items-center gap-2 rounded-lg border border-border/70 bg-muted/45 px-2.5 py-2"
                 >
-                  <FileCode2 className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+                  <FileCode2 className="size-4 shrink-0 text-emphasis" strokeWidth={1.75} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-mono text-[12px] font-medium text-foreground">
                       {route.file.filePath}

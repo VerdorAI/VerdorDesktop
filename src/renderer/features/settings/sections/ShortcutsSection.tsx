@@ -388,14 +388,14 @@ export const ShortcutsSection: React.FC<ShortcutsSectionProps> = ({ focusRowId }
                             className={cn(
                               'inline-flex h-7 items-center gap-1 rounded-md border px-2 tx-fast cursor-pointer',
                               isRecording
-                                ? 'border-primary bg-primary/12 text-primary ring-2 ring-primary/20'
+                                ? 'border-emphasis bg-emphasis/12 text-emphasis ring-2 ring-emphasis/20'
                                 : isConflict
                                   ? 'border-[var(--verdor-amber)]/50 bg-[var(--verdor-amber)]/10'
                                   : 'border-border bg-background hover:border-input hover:bg-accent/70',
                             )}
                           >
                             {isRecording ? (
-                              <span className="px-1 text-[11.5px] font-medium text-primary">
+                              <span className="px-1 text-[11.5px] font-medium text-emphasis">
                                 {t('sections.shortcuts.recordingPrompt')}
                               </span>
                             ) : (

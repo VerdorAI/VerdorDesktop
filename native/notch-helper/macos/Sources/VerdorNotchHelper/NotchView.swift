@@ -225,9 +225,9 @@ private struct NotchThemePalette {
     let compactStrokeOpacity: Double
     let expandedStrokeOpacity: Double
 
-    /// 琴漆朱批 · 漆夜（默认兜底）：月白丝弦 `#E8E5DE` 为主色、金徽 `#D9A24D` 待确认、胭脂 `#E26A7A` 危险。
+    /// 琴漆朱批 · 漆夜（默认兜底）：象牙丝弦 `#D4CFC4` 为主色、金徽 `#D9A24D` 待确认、胭脂 `#E26A7A` 危险。
     static let qinqi = NotchThemePalette(
-        primary: Color(red: 232 / 255, green: 229 / 255, blue: 222 / 255),          // #E8E5DE 月白丝弦
+        primary: Color(red: 212 / 255, green: 207 / 255, blue: 196 / 255),          // #D4CFC4 象牙丝弦
         primaryForeground: Color(red: 22 / 255, green: 21 / 255, blue: 19 / 255),   // #161513 浓墨
         amber: Color(red: 217 / 255, green: 162 / 255, blue: 77 / 255),             // #D9A24D 金徽
         destructive: Color(red: 226 / 255, green: 106 / 255, blue: 122 / 255),      // #E26A7A 胭脂

@@ -952,7 +952,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                   className="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground"
                 >
                   <span className="flex min-w-0 items-center gap-1.5 truncate">
-                    <Sparkles className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
+                    <Sparkles className="size-3 shrink-0 text-emphasis" strokeWidth={1.75} />
                     <span className="truncate">
                       {t('continuationDock.emptyDraftSuggestionPrefix', { suggestion: suggestionText })}
                     </span>
@@ -961,7 +961,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                     type="button"
                     data-slot="continuation-apply-suggestion-btn"
                     onClick={() => onApplyEmptyDraftSuggestion(suggestionText)}
-                    className="shrink-0 rounded bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
+                    className="shrink-0 rounded bg-emphasis/12 px-1.5 py-0.5 text-[11px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/20"
                   >
                     {t('continuationDock.applySuggestion')}
                   </button>
@@ -1000,7 +1000,7 @@ export const ContinuationConfirmDock = React.forwardRef<
 
               {previewLoading && previewRecords.length === 0 ? (
                 <div className="flex items-center gap-2 py-1.5 text-[11.5px] text-muted-foreground">
-                  <Loader2 className="size-3.5 spin-slow text-primary" aria-hidden="true" />
+                  <Loader2 className="size-3.5 spin-slow text-emphasis" aria-hidden="true" />
                   <span>{t('continuationDock.loadingPreview')}</span>
                 </div>
               ) : previewRecords.length > 0 ? (
@@ -1055,7 +1055,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                         data-slot="continuation-preview-load-more"
                         disabled={previewLoading}
                         onClick={() => void onLoadPreview()}
-                        className="inline-flex h-6 items-center gap-1 rounded-md bg-muted px-2 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-accent disabled:opacity-50"
+                        className="inline-flex h-6 items-center gap-1 rounded-md bg-muted px-2 text-[11px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-accent disabled:opacity-50"
                       >
                         {previewLoading ? (
                           <Loader2 className="size-3 spin-slow" aria-hidden="true" />
@@ -1159,7 +1159,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                   type="button"
                   data-slot="continuation-open-settings-btn"
                   onClick={onOpenSettings}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emphasis/12 px-2 py-0.5 text-[11px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/20"
                 >
                   <Settings className="size-3" strokeWidth={1.8} aria-hidden="true" />
                   <span>{t('continuationDock.openSettings')}</span>
@@ -1234,7 +1234,7 @@ export const ContinuationConfirmDock = React.forwardRef<
         >
           {isSending || isGenerating || isPreparingPreview ? (
             <Loader2
-              className="size-3.5 shrink-0 spin-slow text-primary"
+              className="size-3.5 shrink-0 spin-slow text-emphasis"
               strokeWidth={1.9}
               aria-hidden="true"
             />
@@ -1252,7 +1252,7 @@ export const ContinuationConfirmDock = React.forwardRef<
             />
           ) : (
             <ArrowRightLeft
-              className="size-3.5 shrink-0 text-primary"
+              className="size-3.5 shrink-0 text-emphasis"
               strokeWidth={1.9}
               aria-hidden="true"
             />
@@ -1263,7 +1263,7 @@ export const ContinuationConfirmDock = React.forwardRef<
               data-slot="continuation-sending-status"
               role="status"
               aria-live="polite"
-              className="truncate font-medium text-primary"
+              className="truncate font-medium text-emphasis"
             >
               {sendingStatusText}
             </span>
@@ -1272,7 +1272,7 @@ export const ContinuationConfirmDock = React.forwardRef<
               data-slot="continuation-summary-progress"
               role="status"
               aria-live="polite"
-              className="truncate font-medium text-primary"
+              className="truncate font-medium text-emphasis"
             >
               {generatingStatusText}
             </span>
@@ -1322,7 +1322,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                   type="button"
                   data-slot="continuation-primary-btn"
                   onClick={() => void onGenerateSummary?.()}
-                  className="inline-flex h-6 items-center gap-1 rounded-md bg-primary/12 px-2 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/20"
+                  className="inline-flex h-6 items-center gap-1 rounded-md bg-emphasis/12 px-2 text-[11.5px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/20"
                 >
                   <Sparkles className="size-3" strokeWidth={1.8} aria-hidden="true" />
                   <span>{t('continuationDock.generateSummary')}</span>
@@ -1391,7 +1391,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                     (!isSummaryAllowed && !summarizeBeforeSend)
                       ? 'cursor-not-allowed text-muted-foreground'
                       : summarizeBeforeSend
-                        ? 'cursor-pointer font-medium text-primary'
+                        ? 'cursor-pointer font-medium text-emphasis'
                         : 'cursor-pointer text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -1411,7 +1411,7 @@ export const ContinuationConfirmDock = React.forwardRef<
                   className={cn(
                     'inline-flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer',
                     previewOpen
-                      ? 'bg-primary/12 text-primary'
+                      ? 'bg-emphasis/12 text-emphasis'
                       : 'text-muted-foreground hover:bg-accent hover:text-foreground',
                   )}
                 >

@@ -90,7 +90,7 @@ function formatCompatLabel(status: ImportCompatibilityStatusDto): string {
 function renderCompatIcon(status: ImportCompatibilityStatusDto): React.ReactNode {
   switch (status) {
     case 'supported':
-      return <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-primary" strokeWidth={1.75} />;
+      return <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />;
     case 'degraded':
       return <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber" strokeWidth={1.75} />;
     case 'preserved':
@@ -520,7 +520,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                         {inspection.mcpServers.length > 0 ? (
                           <div className="space-y-2">
                             <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-                              <Terminal className="size-3.5 text-primary" strokeWidth={1.75} />
+                              <Terminal className="size-3.5 text-emphasis" strokeWidth={1.75} />
                               <span>
                                 {t('plugins.externalImport.builtinMcpTitle', {
                                   count: inspection.mcpServers.length,
@@ -550,7 +550,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                         {inspection.envRequirements.length > 0 ? (
                           <div className="space-y-2">
                             <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-                              <KeyRound className="size-3.5 text-primary" strokeWidth={1.75} />
+                              <KeyRound className="size-3.5 text-emphasis" strokeWidth={1.75} />
                               <span>{t('plugins.externalImport.envTitle')}</span>
                             </div>
                             <div className="space-y-2 rounded-lg border border-border p-3">
@@ -733,7 +733,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                             className={cn(
                               'h-9 truncate rounded-md border px-2 text-[12px] tx-fast cursor-pointer',
                               sourceKind === opt.id
-                                ? 'border-primary/50 bg-primary/10 font-medium text-primary'
+                                ? 'border-emphasis/50 bg-emphasis/10 font-medium text-emphasis'
                                 : 'border-border bg-background text-muted-foreground hover:text-foreground',
                             )}
                           >

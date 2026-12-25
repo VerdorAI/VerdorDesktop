@@ -217,7 +217,7 @@ export const UnifiedTagPicker: React.FC<UnifiedTagPickerProps> = ({
               disabled={disabled}
               onClick={onManageAllTags}
               data-slot="unified-tag-picker-manage-link"
-              className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-primary tx-fast hover:underline disabled:pointer-events-none disabled:opacity-50"
+              className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-emphasis tx-fast hover:underline disabled:pointer-events-none disabled:opacity-50"
             >
               <span>管理全部标签</span>
               <ArrowUpRight className="size-3" strokeWidth={2} aria-hidden="true" />
@@ -260,7 +260,7 @@ export const UnifiedTagPicker: React.FC<UnifiedTagPickerProps> = ({
               className={cn(
                 'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-[12px] font-medium tx-fast',
                 creating
-                  ? 'border-primary/40 bg-primary/10 text-primary'
+                  ? 'border-emphasis/40 bg-emphasis/10 text-emphasis'
                   : 'border-border/80 bg-background text-foreground hover:bg-muted/70',
               )}
             >
@@ -291,7 +291,7 @@ export const UnifiedTagPicker: React.FC<UnifiedTagPickerProps> = ({
                   className={cn(
                     'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-[12px] tx-fast',
                     isSelected
-                      ? 'border-primary/60 bg-primary/10 text-foreground'
+                      ? 'border-emphasis/60 bg-emphasis/10 text-foreground'
                       : 'border-border/70 bg-background/80 text-muted-foreground hover:border-border hover:bg-muted/60 hover:text-foreground',
                     blocked && 'cursor-not-allowed opacity-45',
                   )}
@@ -304,7 +304,7 @@ export const UnifiedTagPicker: React.FC<UnifiedTagPickerProps> = ({
                     className="pointer-events-none"
                   />
                   {isSelected ? (
-                    <Check className="size-3 text-primary" strokeWidth={2.25} aria-hidden="true" />
+                    <Check className="size-3 text-emphasis" strokeWidth={2.25} aria-hidden="true" />
                   ) : null}
                 </button>
               );
@@ -369,7 +369,7 @@ export const UnifiedTagPicker: React.FC<UnifiedTagPickerProps> = ({
                       className={cn(
                         'inline-flex size-6 cursor-pointer items-center justify-center rounded-full border tx-fast',
                         selected
-                          ? 'border-primary bg-primary/10'
+                          ? 'border-emphasis bg-emphasis/10'
                           : 'border-transparent hover:bg-muted',
                       )}
                     >
@@ -401,7 +401,7 @@ export const UnifiedTagPicker: React.FC<UnifiedTagPickerProps> = ({
                         className={cn(
                           'inline-flex size-7 cursor-pointer items-center justify-center rounded-md border tx-fast',
                           selected
-                            ? 'border-primary bg-primary/14 text-primary'
+                            ? 'border-emphasis bg-emphasis/14 text-emphasis'
                             : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
                         )}
                       >
@@ -414,7 +414,7 @@ export const UnifiedTagPicker: React.FC<UnifiedTagPickerProps> = ({
                   type="button"
                   disabled={submittingCreate}
                   onClick={() => setShowAllIcons((prev) => !prev)}
-                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-primary tx-fast hover:bg-primary/10"
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-emphasis tx-fast hover:bg-emphasis/10"
                 >
                   <span>{showAllIcons ? '收起图标库' : '更多图标'}</span>
                   {showAllIcons ? (

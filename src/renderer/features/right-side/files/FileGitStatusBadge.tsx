@@ -53,8 +53,8 @@ function createFileGitStatusMeta(
 /** 六类文件系统 Git 状态的语义 Token 视觉配置表（严格无外框描边、零硬编码 Hex）。 */
 export const FILE_GIT_STATUS_META: Readonly<Record<FileGitStatusCode, FileGitStatusMeta>> = {
   M: createFileGitStatusMeta('M', 'bg-amber/14 text-amber', 'hover:bg-amber/24'),
-  A: createFileGitStatusMeta('A', 'bg-primary/14 text-primary', 'hover:bg-primary/24'),
-  U: createFileGitStatusMeta('U', 'bg-primary/14 text-primary', 'hover:bg-primary/24'),
+  A: createFileGitStatusMeta('A', 'bg-emphasis/14 text-emphasis', 'hover:bg-emphasis/24'),
+  U: createFileGitStatusMeta('U', 'bg-emphasis/14 text-emphasis', 'hover:bg-emphasis/24'),
   D: createFileGitStatusMeta('D', 'bg-destructive/14 text-destructive', 'hover:bg-destructive/24'),
   R: createFileGitStatusMeta('R', 'bg-review/14 text-review', 'hover:bg-review/24'),
   C: createFileGitStatusMeta('C', 'bg-amber/22 text-amber font-semibold', 'hover:bg-amber/32'),

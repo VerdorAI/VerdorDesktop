@@ -68,7 +68,7 @@ export function parseSduiProps(raw: string | undefined): Record<string, unknown>
  */
 export const TONE_TEXT_CLASS: Record<PluginSemanticTone, string> = {
   default: 'text-foreground',            // 默认正文前景色
-  primary: 'text-primary',               // 主品牌强调色
+  primary: 'text-emphasis',               // 主品牌强调色
   muted: 'text-muted-foreground',        // 次要辅助文本色
   destructive: 'text-destructive',       // 危险/告警语义色
   amber: 'text-[var(--verdor-amber)]',   // 琥珀提示/待审批语义色
@@ -81,7 +81,7 @@ export const TONE_TEXT_CLASS: Record<PluginSemanticTone, string> = {
  */
 export const TONE_BADGE_CLASS: Record<PluginSemanticTone, string> = {
   default: 'border-border bg-muted/60 text-foreground',                                                // 中性默认徽章
-  primary: 'border-primary/25 bg-primary/12 text-primary',                                             // 主品牌高亮徽章
+  primary: 'border-emphasis/25 bg-emphasis/12 text-emphasis',                                             // 主品牌高亮徽章
   muted: 'border-border/70 bg-muted/40 text-muted-foreground',                                         // 柔和辅助徽章
   destructive: 'border-destructive/30 bg-destructive/12 text-destructive',                             // 危险告警徽章
   amber: 'border-[var(--verdor-amber)]/30 bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]',     // 琥珀警示徽章

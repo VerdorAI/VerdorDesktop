@@ -20,7 +20,7 @@ const floatingShellVariants = cva('overflow-hidden rounded-xl border', {
       sidebar: 'border-sidebar-border bg-sidebar text-sidebar-foreground shadow-[var(--shadow-float-panel)]',
       card: 'border-border bg-card text-card-foreground',
       dropzone:
-        'border-2 border-dashed border-primary/70 bg-primary/10 backdrop-blur-[2px]',
+        'border-2 border-dashed border-emphasis/70 bg-emphasis/10 backdrop-blur-[2px]',
     },
   },
   defaultVariants: {

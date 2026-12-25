@@ -7,7 +7,7 @@ export const ProjectLandscape = memo(function ProjectLandscape() {
     <svg
       aria-hidden="true"
       viewBox="0 0 180 106"
-      className="pointer-events-none absolute top-0 right-0 h-[85px] w-36 text-primary [mask-image:linear-gradient(to_right,transparent_20%,currentColor_73%),linear-gradient(to_bottom,currentColor_30%,transparent_66%)] [mask-composite:intersect] @[327px]:h-[106px] @[327px]:w-[180px]"
+      className="pointer-events-none absolute top-0 right-0 h-[85px] w-36 text-emphasis [mask-image:linear-gradient(to_right,transparent_20%,currentColor_73%),linear-gradient(to_bottom,currentColor_30%,transparent_66%)] [mask-composite:intersect] @[327px]:h-[106px] @[327px]:w-[180px]"
       fill="currentColor"
     >
       <defs>

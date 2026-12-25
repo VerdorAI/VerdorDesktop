@@ -353,7 +353,7 @@ export const SettingsSelect: React.FC<SettingsSelectProps> = ({
           </span>
         </span>
         {isSelected ? (
-          <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} aria-hidden="true" />
+          <Check className="size-3.5 shrink-0 text-emphasis" strokeWidth={2} aria-hidden="true" />
         ) : null}
       </button>
     );
@@ -375,7 +375,7 @@ export const SettingsSelect: React.FC<SettingsSelectProps> = ({
           'inline-flex h-8 min-w-[116px] max-w-full items-center justify-between gap-2 rounded-md border border-input bg-background/80 px-2.5 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer',
           'hover:bg-accent/55 focus-visible:border-primary/65 focus-visible:outline-none',
           'disabled:cursor-not-allowed disabled:opacity-55',
-          open && 'border-primary/60 bg-accent/40',
+          open && 'border-emphasis/60 bg-accent/40',
           className,
         )}
       >

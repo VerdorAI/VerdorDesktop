@@ -633,7 +633,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                   setManualMode((prev) => !prev);
                   setActionError(null);
                 }}
-                className="inline-flex items-center gap-1 text-[11.5px] text-primary tx-fast cursor-pointer hover:underline"
+                className="inline-flex items-center gap-1 text-[11.5px] text-emphasis tx-fast cursor-pointer hover:underline"
               >
                 <KeyRound className="size-3" strokeWidth={1.75} />
                 <span>
@@ -716,9 +716,9 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
             parsedPreview.ok ? (
               <div
                 data-slot="hub-pairing-preview"
-                className="flex items-center gap-1.5 rounded-md border border-primary/30 bg-primary/8 px-2.5 py-1.5 text-[11.5px] text-foreground"
+                className="flex items-center gap-1.5 rounded-md border border-emphasis/30 bg-emphasis/8 px-2.5 py-1.5 text-[11.5px] text-foreground"
               >
-                <CheckCircle2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                <CheckCircle2 className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
                 <span className="truncate">
                   {t('connection.hub.recognizedServiceUrl')}
                   <code className="select-text font-mono">{parsedPreview.parsed.hubUrl}</code>
@@ -780,7 +780,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                   setPreferOAuthForm(false);
                   setActionError(null);
                 }}
-                className="text-[11.5px] text-primary tx-fast cursor-pointer hover:underline"
+                className="text-[11.5px] text-emphasis tx-fast cursor-pointer hover:underline"
               >
                 {t('connection.hub.switchToPairLink')}
               </button>
@@ -790,7 +790,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                 data-slot="hub-reprobe-local-btn"
                 disabled={probingLocal}
                 onClick={() => void probeLocalDaemon().catch(() => {})}
-                className="inline-flex items-center gap-1 text-[11.5px] text-primary tx-fast cursor-pointer hover:underline disabled:opacity-60"
+                className="inline-flex items-center gap-1 text-[11.5px] text-emphasis tx-fast cursor-pointer hover:underline disabled:opacity-60"
               >
                 <RotateCw
                   className={cn('size-3', probingLocal && 'animate-spin')}
@@ -833,9 +833,9 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
             oauthUrlPreview.ok ? (
               <div
                 data-slot="hub-oauth-preview"
-                className="flex items-center gap-1.5 rounded-md border border-primary/30 bg-primary/8 px-2.5 py-1.5 text-[11.5px] text-foreground"
+                className="flex items-center gap-1.5 rounded-md border border-emphasis/30 bg-emphasis/8 px-2.5 py-1.5 text-[11.5px] text-foreground"
               >
-                <CheckCircle2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                <CheckCircle2 className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
                 <span className="truncate">
                   {t('connection.hub.oauthRedirectHint')}
                   <code className="select-text font-mono">{oauthUrlPreview.hubUrl}</code>
@@ -900,7 +900,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
         data-slot="hub-account-card"
         className={cn(
           'rounded-lg border bg-card p-4 tx-fast select-none',
-          isHubConnected || pairedCount > 0 ? 'border-primary/40' : 'border-border',
+          isHubConnected || pairedCount > 0 ? 'border-emphasis/40' : 'border-border',
           className,
         )}
       >
@@ -1240,7 +1240,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                               className={cn(
                                 'flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5 tx-fast',
                                 isCurrent
-                                  ? 'border-primary/45 bg-primary/6'
+                                  ? 'border-emphasis/45 bg-emphasis/6'
                                   : 'border-border bg-background/60',
                               )}
                             >
@@ -1302,7 +1302,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                                     </span>
                                   ) : null}
                                   {node.trustStatus === 'trusted' ? (
-                                    <span className="inline-flex items-center gap-1 text-primary">
+                                    <span className="inline-flex items-center gap-1 text-emphasis">
                                       <ShieldCheck className="size-3" strokeWidth={1.75} />
                                       <span>{t('connection.hub.fingerprintTrusted')}</span>
                                     </span>

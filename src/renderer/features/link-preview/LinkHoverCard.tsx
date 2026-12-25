@@ -441,7 +441,7 @@ export function LinkHoverCard({
   const linkClassName = cn(
     bareTrigger
       ? 'thread-link inline-flex max-w-full align-baseline no-underline cursor-pointer'
-      : 'thread-link text-primary underline decoration-primary/40 underline-offset-4 hover:decoration-primary cursor-pointer',
+      : 'thread-link text-emphasis underline decoration-emphasis/40 underline-offset-4 hover:decoration-emphasis cursor-pointer',
     className,
   );
 

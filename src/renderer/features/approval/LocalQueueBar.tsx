@@ -615,14 +615,14 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
       {item.editing ? (
         <span
           data-slot="local-queue-editing-badge"
-          className="mr-1.5 rounded bg-primary/14 px-1 py-0.5 text-[10.5px] font-medium text-primary"
+          className="mr-1.5 rounded bg-emphasis/14 px-1 py-0.5 text-[10.5px] font-medium text-emphasis"
         >
           {t('approval.localQueue.editingBadge')}
         </span>
       ) : item.sending ? (
         <span>{t('approval.localQueue.sendingPrefix')}</span>
       ) : item.insertNext ? (
-        <span className="mr-1.5 rounded bg-primary/10 px-1 py-0.5 text-[10.5px] text-primary">
+        <span className="mr-1.5 rounded bg-emphasis/10 px-1 py-0.5 text-[10.5px] text-emphasis">
           {t('approval.localQueue.priorityBadge')}
         </span>
       ) : null}
@@ -671,7 +671,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
                   : t('approval.localQueue.sendNowTitle')
               }
               onClick={() => onSendNowItem(item.id)}
-              className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-primary/14 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
+              className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-emphasis/14 hover:text-emphasis disabled:pointer-events-none disabled:opacity-40"
             >
               <SendHorizontal className="size-3.5" strokeWidth={1.75} />
             </button>
@@ -778,7 +778,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
               aria-label={t('approval.localQueue.resumeTitle')}
               title={t('approval.localQueue.resumeTitle')}
               onClick={onResume}
-              className="flex size-6 cursor-pointer items-center justify-center rounded-md text-primary tx-fast hover:bg-primary/14"
+              className="flex size-6 cursor-pointer items-center justify-center rounded-md text-emphasis tx-fast hover:bg-emphasis/14"
             >
               <Play className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>

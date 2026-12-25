@@ -484,7 +484,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
           disabled={!activeFile}
           title={t('git.diffSheet.findInDiffTitle')}
           aria-label={t('git.diffSheet.findInDiffAria')}
-          className={cn(iconButton, findController.open && 'bg-accent text-primary')}
+          className={cn(iconButton, findController.open && 'bg-accent text-emphasis')}
           onClick={findController.toggleFind}
         >
           <Search className="size-3.5" />

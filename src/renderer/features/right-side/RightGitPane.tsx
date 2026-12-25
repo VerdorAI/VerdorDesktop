@@ -138,7 +138,7 @@ function GitStageDropSection({
       data-drop-hovered={isHovered ? 'true' : undefined}
       className={cn(
         'rounded-md tx-fast',
-        isHovered && 'bg-primary/6 ring-1 ring-inset ring-primary/45',
+        isHovered && 'bg-emphasis/6 ring-1 ring-inset ring-emphasis/45',
       )}
     >
       {children}
@@ -1113,7 +1113,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       <div data-slot="right-git-list" className={cn('flex min-w-0 flex-col overflow-hidden',
         anySheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
         <div className="flex h-9 shrink-0 items-center gap-1.5 px-2 text-xs select-none">
-          <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+          <GitBranch className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
           <span
             className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]"
             title={branchTitle}
@@ -1222,7 +1222,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                 {t('git.pane.unstage')}
               </button>
             </div>}
-            {feedback && <div role="status" className="flex items-center gap-2 px-2 py-1 text-xs text-primary">
+            {feedback && <div role="status" className="flex items-center gap-2 px-2 py-1 text-xs text-emphasis">
               <span className="mr-auto">{feedback.text}</span>
               {feedback.undo && <button className={action} type="button" disabled={busy} onClick={feedback.undo}>{t('git.pane.undo')}</button>}
               <button type="button" className={action} aria-label={t('git.pane.dismissTipAria')} onClick={() => setFeedback(null)}>
@@ -1280,7 +1280,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                             className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
                           >
                             <Chevron className="size-3 shrink-0 text-muted-foreground" />
-                            <FolderGit2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                            <FolderGit2 className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
                             <span
                               className={cn(
                                 'truncate font-mono text-[12px]',

@@ -37,7 +37,7 @@ export function WorkspaceCommandRow({ row, focused, disabled, onHover, onAction 
         </button>
         <button type="button" data-slot="workspace-action" aria-label={t('popover.wsRowActionAria', { name: preset.name, action })}
           disabled={disabled || (!repair && !count)} onClick={onAction}
-          className="shrink-0 cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10 disabled:cursor-default disabled:text-muted-foreground">
+          className="shrink-0 cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-emphasis hover:bg-emphasis/10 disabled:cursor-default disabled:text-muted-foreground">
           {action}
         </button>
       </div>

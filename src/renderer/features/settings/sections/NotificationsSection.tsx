@@ -302,7 +302,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
             type="button"
             data-slot="settings-notifications-resume-mute"
             onClick={handleResumeMute}
-            className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
+            className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:border-emphasis/50 hover:text-emphasis"
           >
             {t('sections.notifications.resumeMute')}
           </button>
@@ -317,7 +317,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
         >
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <Bell
-              className="mt-0.5 size-4 shrink-0 text-primary"
+              className="mt-0.5 size-4 shrink-0 text-emphasis"
               strokeWidth={1.75}
               aria-hidden="true"
             />
@@ -366,7 +366,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
               type="button"
               data-slot="settings-notifications-open-os-settings"
               onClick={handleOpenOsSettings}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:border-emphasis/50 hover:text-emphasis"
             >
               <span>{t('sections.notifications.openOsSettings')}</span>
               <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
@@ -397,9 +397,9 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
               data-slot="settings-notifications-send-test"
               disabled={!notifications.enabled || testing}
               onClick={() => void handleSendTest()}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:bg-accent/60 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-emphasis/50 hover:bg-accent/60 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <Send className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
+              <Send className="size-3.5 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
               <span>{testing ? t('sections.notifications.sendingTest') : testButtonLabel}</span>
             </button>
           </div>
@@ -426,7 +426,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ focu
             data-slot="settings-notifications-test-feedback"
             className="mt-1 flex items-center gap-1.5 px-0.5 text-[12px] text-muted-foreground"
           >
-            <Sparkles className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+            <Sparkles className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
             <span>{testFeedback}</span>
           </div>
         ) : null}
@@ -749,7 +749,7 @@ const MacosStylePickerGrid: React.FC<MacosStylePickerGridProps> = ({
         className={cn(
           'group relative flex flex-col rounded-lg bg-card/70 p-3 text-left tx-fast cursor-pointer disabled:cursor-not-allowed',
           value === 'system'
-            ? 'border-[1.5px] border-primary'
+            ? 'border-[1.5px] border-emphasis'
             : 'border border-border/80 hover:border-foreground/30',
         )}
       >
@@ -800,7 +800,7 @@ const MacosStylePickerGrid: React.FC<MacosStylePickerGridProps> = ({
         className={cn(
           'group relative flex flex-col rounded-lg bg-card/70 p-3 text-left tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
           value === 'notch'
-            ? 'border-[1.5px] border-primary'
+            ? 'border-[1.5px] border-emphasis'
             : 'border border-border/80 hover:border-foreground/30',
         )}
       >

@@ -85,7 +85,7 @@ export const RepoAvatar: React.FC<RepoAvatarProps> = ({ repo, size = 'sm', class
             className="size-full object-cover"
           />
         ) : isGitRepo ? (
-          <FolderGit2 className={cn(iconClass, 'text-primary')} strokeWidth={1.75} aria-hidden="true" />
+          <FolderGit2 className={cn(iconClass, 'text-emphasis')} strokeWidth={1.75} aria-hidden="true" />
         ) : (
           <Folder className={cn(iconClass, 'text-muted-foreground')} strokeWidth={1.75} aria-hidden="true" />
         )}
@@ -105,7 +105,7 @@ export const RepoAvatar: React.FC<RepoAvatarProps> = ({ repo, size = 'sm', class
         <span
           aria-hidden="true"
           className={cn(
-            'absolute flex items-center justify-center rounded-full border border-border bg-background text-primary',
+            'absolute flex items-center justify-center rounded-full border border-border bg-background text-emphasis',
             cornerClass,
           )}
         >

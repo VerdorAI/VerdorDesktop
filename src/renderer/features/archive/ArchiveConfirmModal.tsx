@@ -277,7 +277,7 @@ function WorktreeRadioChoice({
         selected && danger
           ? 'border-destructive bg-destructive/10'
           : selected
-            ? 'border-primary bg-primary/10'
+            ? 'border-emphasis bg-emphasis/10'
             : 'border-border bg-popover hover:bg-accent/50',
       )}
     >
@@ -289,7 +289,7 @@ function WorktreeRadioChoice({
           selected && danger
             ? 'border-destructive text-destructive'
             : selected
-              ? 'border-primary text-primary'
+              ? 'border-emphasis text-emphasis'
               : 'border-input text-transparent',
         )}
       >

@@ -30,7 +30,7 @@ interface AlertMeta {
 
 const ALERT_META_LIST: readonly AlertMeta[] = [
   { kind: 'note', Icon: Info, colorToken: 'var(--verdor-lapis)' },
-  { kind: 'tip', Icon: Lightbulb, colorToken: 'var(--primary)' },
+  { kind: 'tip', Icon: Lightbulb, colorToken: 'var(--emphasis)' },
   { kind: 'important', Icon: BookmarkCheck, colorToken: 'var(--label-image)' },
   { kind: 'warning', Icon: AlertTriangle, colorToken: 'var(--verdor-amber)' },
   { kind: 'caution', Icon: ShieldAlert, colorToken: 'var(--destructive)' },

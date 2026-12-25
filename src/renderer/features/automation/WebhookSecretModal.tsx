@@ -71,7 +71,7 @@ export const WebhookSecretModal: React.FC<WebhookSecretModalProps> = ({
       >
         <div className="space-y-1.5 pr-7">
           <DialogTitle className="flex items-center gap-2 text-[15.5px] font-medium">
-            <KeyRound className="size-4 text-primary" strokeWidth={1.75} aria-hidden="true" />
+            <KeyRound className="size-4 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
             <span>
               {isRotation
                 ? t('automation.webhookModal.titleRotated')
@@ -115,7 +115,7 @@ export const WebhookSecretModal: React.FC<WebhookSecretModalProps> = ({
                 className="h-7 shrink-0 px-2"
               >
                 {copiedSecret ? (
-                  <Check className="size-3.5 text-primary" strokeWidth={2} />
+                  <Check className="size-3.5 text-emphasis" strokeWidth={2} />
                 ) : (
                   <Copy className="size-3.5" strokeWidth={1.75} />
                 )}
@@ -145,7 +145,7 @@ export const WebhookSecretModal: React.FC<WebhookSecretModalProps> = ({
                   className="h-7 shrink-0 px-2"
                 >
                   {copiedPath ? (
-                    <Check className="size-3.5 text-primary" strokeWidth={2} />
+                    <Check className="size-3.5 text-emphasis" strokeWidth={2} />
                   ) : (
                     <Copy className="size-3.5" strokeWidth={1.75} />
                   )}

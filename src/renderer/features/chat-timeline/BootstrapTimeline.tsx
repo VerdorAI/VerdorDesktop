@@ -227,10 +227,10 @@ function renderPhaseIcon(step: BootstrapStepItem): React.ReactNode {
     return <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.75} />;
   }
   if (step.status === 'running') {
-    return <Loader2 className="size-3.5 text-primary spin-slow" strokeWidth={1.75} />;
+    return <Loader2 className="size-3.5 text-emphasis spin-slow" strokeWidth={1.75} />;
   }
   if (step.phase === 'ready') {
-    return <CheckCircle2 className="size-3.5 text-primary" strokeWidth={1.75} />;
+    return <CheckCircle2 className="size-3.5 text-emphasis" strokeWidth={1.75} />;
   }
 
   switch (step.phase) {
@@ -247,7 +247,7 @@ function renderPhaseIcon(step: BootstrapStepItem): React.ReactNode {
     case 'acp_handshake':
       return <PlugZap className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     default:
-      return <Check className="size-3.5 text-primary" strokeWidth={1.85} />;
+      return <Check className="size-3.5 text-emphasis" strokeWidth={1.85} />;
   }
 }
 
@@ -461,7 +461,7 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
             onClick={() => setCollapsed((v) => !v)}
             className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
           >
-            <CheckCircle2 className="size-3.5 text-primary" strokeWidth={1.75} />
+            <CheckCircle2 className="size-3.5 text-emphasis" strokeWidth={1.75} />
             <span>
               {completedCount > 0 && computedTotalMs > 0
                 ? t('bootstrap.summaryWithStepsAndDuration', {

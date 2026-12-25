@@ -509,7 +509,7 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({
                   <span
                     className={cn(
                       'inline-flex items-center gap-1.5 transition-colors duration-200',
-                      isDone && 'text-primary',
+                      isDone && 'text-emphasis',
                       isActive && 'font-medium text-foreground',
                       !isDone && !isActive && 'text-muted-foreground/65',
                     )}

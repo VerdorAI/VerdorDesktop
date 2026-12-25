@@ -362,7 +362,7 @@ export const TagEditorModal: React.FC<TagEditorModalProps> = ({
                     className={cn(
                       'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[12px] tx-fast',
                       selected
-                        ? 'border-primary bg-primary/10 font-medium text-foreground'
+                        ? 'border-emphasis bg-emphasis/10 font-medium text-foreground'
                         : 'border-border/75 bg-background text-muted-foreground hover:bg-accent hover:text-foreground',
                     )}
                   >
@@ -656,7 +656,7 @@ export const MergeTagsModal: React.FC<MergeTagsModalProps> = ({
                       className={cn(
                         'flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left tx-fast',
                         selected
-                          ? 'border-primary bg-primary/10'
+                          ? 'border-emphasis bg-emphasis/10'
                           : 'border-border/80 bg-card hover:bg-accent/55',
                       )}
                     >
@@ -1077,7 +1077,7 @@ export const BatchRetagModal: React.FC<BatchRetagModalProps> = ({
                       className={cn(
                         'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2 text-[12px] tx-fast',
                         picked
-                          ? 'border-primary bg-primary/10 text-foreground'
+                          ? 'border-emphasis bg-emphasis/10 text-foreground'
                           : 'border-border/75 bg-background text-muted-foreground hover:border-border hover:bg-muted/60 hover:text-foreground',
                       )}
                     >
@@ -1090,7 +1090,7 @@ export const BatchRetagModal: React.FC<BatchRetagModalProps> = ({
                       />
                       {picked ? (
                         <Check
-                          className="size-3.5 text-primary"
+                          className="size-3.5 text-emphasis"
                           strokeWidth={2.25}
                           aria-hidden="true"
                         />
@@ -1367,7 +1367,7 @@ export const AttachReposToTagModal: React.FC<AttachReposToTagModalProps> = ({
                       alreadyAttached
                         ? 'cursor-not-allowed border-border/60 bg-muted/35 opacity-65'
                         : checked
-                          ? 'cursor-pointer border-primary/55 bg-primary/8'
+                          ? 'cursor-pointer border-emphasis/55 bg-emphasis/8'
                           : 'cursor-pointer border-border bg-card hover:bg-accent/55',
                     )}
                   >

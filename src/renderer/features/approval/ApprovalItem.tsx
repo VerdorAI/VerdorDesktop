@@ -652,7 +652,7 @@ export function ApprovalItem({
                     'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
                     isDetachMountAction || expandsParentScope
                       ? 'bg-amber/12 text-amber'
-                      : 'bg-primary/12 text-primary',
+                      : 'bg-emphasis/12 text-emphasis',
                   )}
                 >
                   {isDetachMountAction ? (
@@ -837,7 +837,7 @@ export function ApprovalItem({
                 onClick={() =>
                   void handleAction('APPROVAL_DECISION_KIND_ALLOW', { selectedValue: opt })
                 }
-                className="inline-flex h-8 items-center rounded-md border border-border bg-card px-3 text-[12.5px] font-medium text-foreground tx-fast select-none hover:border-primary/40 hover:bg-primary/8 disabled:opacity-55 cursor-pointer"
+                className="inline-flex h-8 items-center rounded-md border border-border bg-card px-3 text-[12.5px] font-medium text-foreground tx-fast select-none hover:border-emphasis/40 hover:bg-emphasis/8 disabled:opacity-55 cursor-pointer"
               >
                 {opt}
               </button>
@@ -1041,11 +1041,11 @@ export function ApprovalItem({
               isDetachMountAction ? (
                 <FolderMinus className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} aria-hidden="true" />
               ) : isWorkspaceMountAction ? (
-                <Layers className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+                <Layers className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.8} aria-hidden="true" />
               ) : isWorktreeMountAction ? (
-                <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+                <GitBranch className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.8} aria-hidden="true" />
               ) : (
-                <FolderPlus className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+                <FolderPlus className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.8} aria-hidden="true" />
               )
             ) : archiveApproval ? (
               <Archive className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} aria-hidden="true" />
@@ -1083,7 +1083,7 @@ export function ApprovalItem({
                 data-slot="approval-subagent-badge"
                 className="inline-flex items-center gap-1 rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-medium text-foreground"
               >
-                <Bot className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
+                <Bot className="size-3 shrink-0 text-emphasis" strokeWidth={1.75} />
                 <span>
                   {t('approval.item.fromSubagentLabel', {
                     label: subagentLabel || t('approval.item.subagentFallback'),
@@ -1117,7 +1117,7 @@ export function ApprovalItem({
                 type="button"
                 data-slot="approval-inspect-subagent-btn"
                 onClick={() => useSessionStore.getState().focusExternalSubagent(subagentId)}
-                className="cursor-pointer rounded-sm px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/10"
+                className="cursor-pointer rounded-sm px-1.5 py-0.5 text-[11px] font-medium text-emphasis tx-fast hover:bg-emphasis/10"
               >
                 {t('approval.item.inspectProcess')}
               </button>
@@ -1189,7 +1189,7 @@ export function ApprovalItem({
       className={cn(
         'rounded-xl border bg-card p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] select-none',
         askQuestionMeta
-          ? 'border-primary/35'
+          ? 'border-emphasis/35'
           : expandsParentScope
             ? 'border-amber/55'
             : 'border-amber/35',
@@ -1283,7 +1283,7 @@ export function ApprovalItem({
             data-slot="approval-subagent-badge"
             className="inline-flex items-center gap-1 rounded-full bg-background/85 px-2 py-0.5 text-[11px] font-medium text-foreground"
           >
-            <Bot className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
+            <Bot className="size-3 shrink-0 text-emphasis" strokeWidth={1.75} />
             <span>
               {t('approval.item.fromSubagentLabel', {
                 label: subagentLabel || t('approval.item.subagentFallback'),
@@ -1294,7 +1294,7 @@ export function ApprovalItem({
             type="button"
             data-slot="approval-inspect-subagent-btn"
             onClick={() => useSessionStore.getState().focusExternalSubagent(subagentId)}
-            className="shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/10"
+            className="shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-emphasis tx-fast hover:bg-emphasis/10"
           >
             {t('approval.item.inspectProcess')}
           </button>

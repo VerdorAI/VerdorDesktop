@@ -785,7 +785,7 @@ function NoPrefetchSmartLink({
         }
       }}
       className={cn(
-        'text-primary underline decoration-primary/40 underline-offset-2 tx-fast hover:decoration-primary cursor-pointer',
+        'text-emphasis underline decoration-emphasis/40 underline-offset-2 tx-fast hover:decoration-emphasis cursor-pointer',
         className,
       )}
       {...rest}
@@ -825,7 +825,7 @@ function ExternalSafeOnlyLink({
       target="_blank"
       rel="noopener noreferrer"
       className={cn(
-        'text-primary underline decoration-primary/40 underline-offset-2 tx-fast hover:decoration-primary',
+        'text-emphasis underline decoration-emphasis/40 underline-offset-2 tx-fast hover:decoration-emphasis',
         className,
       )}
       {...rest}

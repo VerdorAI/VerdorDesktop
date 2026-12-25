@@ -119,7 +119,7 @@ export const TagChipsInput: React.FC<TagChipsInputProps> = ({
           <span
             key={tag}
             data-slot="tag-chip-item"
-            className="inline-flex h-6 items-center gap-1 rounded-md bg-primary/12 pr-1 pl-2 text-[12px] font-medium text-primary"
+            className="inline-flex h-6 items-center gap-1 rounded-md bg-emphasis/12 pr-1 pl-2 text-[12px] font-medium text-emphasis"
           >
             <span className="max-w-[160px] truncate">{tag}</span>
             <button
@@ -130,7 +130,7 @@ export const TagChipsInput: React.FC<TagChipsInputProps> = ({
                 event.stopPropagation();
                 removeTag(tag);
               }}
-              className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-primary/75 tx-fast hover:bg-primary/15 hover:text-primary disabled:pointer-events-none"
+              className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-emphasis/75 tx-fast hover:bg-emphasis/15 hover:text-emphasis disabled:pointer-events-none"
             >
               <X className="size-3" strokeWidth={2} aria-hidden="true" />
             </button>
@@ -160,7 +160,7 @@ export const TagChipsInput: React.FC<TagChipsInputProps> = ({
               aria-label={t('ui.tagChips.confirmAddAria')}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => commitDraft(draft)}
-              className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-md bg-primary/12 px-2 text-[11.5px] font-medium text-primary tx-fast hover:bg-primary/20"
+              className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-md bg-emphasis/12 px-2 text-[11.5px] font-medium text-emphasis tx-fast hover:bg-emphasis/20"
             >
               <Plus className="size-3" strokeWidth={2} aria-hidden="true" />
               <span>{t('actions.add')}</span>
@@ -179,7 +179,7 @@ export const TagChipsInput: React.FC<TagChipsInputProps> = ({
               disabled={disabled}
               data-slot="tag-chip-suggestion"
               onClick={() => commitDraft(tag)}
-              className="inline-flex h-[22px] cursor-pointer items-center gap-0.5 rounded-full border border-dashed border-border px-2 text-[11px] text-muted-foreground tx-fast hover:border-solid hover:border-primary hover:text-primary disabled:pointer-events-none"
+              className="inline-flex h-[22px] cursor-pointer items-center gap-0.5 rounded-full border border-dashed border-border px-2 text-[11px] text-muted-foreground tx-fast hover:border-solid hover:border-emphasis hover:text-emphasis disabled:pointer-events-none"
             >
               <Plus className="size-2.5" strokeWidth={2} aria-hidden="true" />
               <span>{tag}</span>

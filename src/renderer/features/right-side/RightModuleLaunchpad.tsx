@@ -12,9 +12,9 @@ import {
 import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
 
 const MODULE_ICON_TONE: Readonly<Record<RightSideModuleId, string>> = {
-  git: 'bg-primary/12 text-primary',
+  git: 'bg-emphasis/12 text-emphasis',
   files: 'bg-[var(--verdor-lapis)]/12 text-lapis',
-  artifacts: 'bg-primary/12 text-primary',
+  artifacts: 'bg-emphasis/12 text-emphasis',
   board: 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]',
   terminal: 'bg-muted text-muted-foreground',
   browser: 'bg-[var(--verdor-plum)]/12 text-[var(--verdor-plum)]',
@@ -102,7 +102,7 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
                 type="button"
                 data-pane-open-mod={mod.id}
                 onClick={() => React.startTransition(() => openModuleInPane(paneIdx, mod.id))}
-                className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-border bg-background/60 px-3 py-2.5 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/55"
+                className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-border bg-background/60 px-3 py-2.5 text-left tx-fast cursor-pointer hover:border-emphasis/45 hover:bg-accent/55"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span
@@ -152,10 +152,10 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
                         openPluginInPane(paneIdx, slot.tabId);
                       })
                     }
-                    className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-border bg-background/60 px-3 py-2.5 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/55"
+                    className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-border bg-background/60 px-3 py-2.5 text-left tx-fast cursor-pointer hover:border-emphasis/45 hover:bg-accent/55"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-emphasis/12 text-emphasis">
                         <RightPluginIcon icon={slot.icon} className="size-4" />
                       </span>
                       <div className="min-w-0">

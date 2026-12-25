@@ -75,7 +75,7 @@ export const ThemePickerGrid: React.FC<ThemePickerGridProps> = ({
           >
             <div className={cn(
               'relative mb-2 h-16 w-full overflow-hidden rounded-lg ring-1 ring-border sm:h-24',
-              active ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : 'group-hover:ring-foreground/30',
+              active ? 'ring-2 ring-emphasis ring-offset-2 ring-offset-background' : 'group-hover:ring-foreground/30',
             )}>
               {card.value === 'light' ? (
                 <MiniDesktopThemeCanvas tone="light" palette={colorPalette} />
@@ -177,7 +177,7 @@ export const ColorPalettePickerGrid: React.FC<ColorPalettePickerGridProps> = ({
           >
             <div className={cn(
               'relative mb-2 h-16 w-full overflow-hidden rounded-lg ring-1 ring-border sm:h-24',
-              active ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : 'group-hover:ring-foreground/30',
+              active ? 'ring-2 ring-emphasis ring-offset-2 ring-offset-background' : 'group-hover:ring-foreground/30',
             )}>
               <MiniDesktopThemeCanvas tone={tone} palette={card.value} />
             </div>
@@ -250,7 +250,7 @@ export const BoardPlacementPickerGrid: React.FC<BoardPlacementPickerGridProps> =
         className={cn(
           'flex flex-col rounded-lg bg-card/70 p-2.5 text-left tx-fast cursor-pointer',
           value === 'embedded'
-            ? 'border-[1.5px] border-primary'
+            ? 'border-[1.5px] border-emphasis'
             : 'border border-border/80 hover:border-foreground/30',
         )}
       >
@@ -289,7 +289,7 @@ export const BoardPlacementPickerGrid: React.FC<BoardPlacementPickerGridProps> =
         className={cn(
           'flex flex-col rounded-lg bg-card/70 p-2.5 text-left tx-fast cursor-pointer',
           value === 'floating'
-            ? 'border-[1.5px] border-primary'
+            ? 'border-[1.5px] border-emphasis'
             : 'border border-border/80 hover:border-foreground/30',
         )}
       >
@@ -307,13 +307,13 @@ export const BoardPlacementPickerGrid: React.FC<BoardPlacementPickerGridProps> =
                 width: `${previewWidthPct}%`,
                 height: `${previewHeightPct}%`,
               }}
-              className="absolute right-1.5 bottom-1.5 flex flex-col justify-between rounded-sm border border-primary/55 bg-card/95 p-1.5 shadow-sm"
+              className="absolute right-1.5 bottom-1.5 flex flex-col justify-between rounded-sm border border-emphasis/55 bg-card/95 p-1.5 shadow-sm"
             >
               <div className="space-y-1">
                 <div className="h-1 w-8 rounded-full bg-primary" />
                 <div className="h-1 w-full rounded-full bg-muted-foreground/30" />
               </div>
-              <div className="truncate rounded-xs border border-dashed border-primary/50 px-1 py-0.5 text-center font-mono text-[8.5px] leading-none text-primary tabular-nums">
+              <div className="truncate rounded-xs border border-dashed border-emphasis/50 px-1 py-0.5 text-center font-mono text-[8.5px] leading-none text-emphasis tabular-nums">
                 {floatingBoardWidthPx}px · {floatingOverlayHeightPct}%
               </div>
             </div>

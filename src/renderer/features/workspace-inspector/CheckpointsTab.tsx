@@ -390,7 +390,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
             'rounded-lg border px-3 py-2 text-[12px]',
             feedback.kind === 'error'
               ? 'border-destructive/30 bg-destructive/8 text-destructive'
-              : 'border-primary/30 bg-primary/8 text-primary',
+              : 'border-emphasis/30 bg-emphasis/8 text-emphasis',
           )}
         >
           {feedback.text}
@@ -399,7 +399,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
 
       {loadingList && checkpoints.length === 0 ? (
         <div className="flex items-center justify-center gap-2 py-8 text-[12px] text-muted-foreground">
-          <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
+          <Loader2 className="size-3.5 spin-slow text-emphasis" strokeWidth={1.75} />
           <span>正在加载检查点…</span>
         </div>
       ) : checkpoints.length === 0 ? (
@@ -429,7 +429,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
                 data-turn-id={cp.turnId}
                 className={cn(
                   'rounded-lg border bg-card p-3 tx-fast',
-                  isExpanded ? 'border-primary/45' : 'border-border',
+                  isExpanded ? 'border-emphasis/45' : 'border-border',
                 )}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -485,7 +485,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
                         mode: 'ROLLBACK_MODE_CONVERSATION_AND_FILES',
                       })
                     }
-                    className="inline-flex h-6 items-center gap-1 rounded-md bg-primary/10 px-2 text-[11px] font-medium text-primary tx-fast hover:bg-primary/18 disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
+                    className="inline-flex h-6 items-center gap-1 rounded-md bg-emphasis/10 px-2 text-[11px] font-medium text-emphasis tx-fast hover:bg-emphasis/18 disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
                   >
                     <RotateCcw className="size-3" strokeWidth={1.75} />
                     <span>对话与文件</span>
@@ -566,7 +566,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
 
                     {loadingDiff ? (
                       <div className="flex items-center gap-2 py-4 text-[11.5px] text-muted-foreground">
-                        <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
+                        <Loader2 className="size-3.5 spin-slow text-emphasis" strokeWidth={1.75} />
                         <span>正在计算与当前工作区的差异…</span>
                       </div>
                     ) : diffBinary && !diffText.trim() ? (

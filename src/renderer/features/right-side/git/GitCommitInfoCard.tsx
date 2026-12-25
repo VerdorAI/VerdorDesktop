@@ -95,7 +95,7 @@ function getRefDotColor(ref: GitRefDecoration__Output): string {
   if (kind === 'remote' || full.startsWith('refs/remotes/')) {
     return 'var(--muted-foreground)';
   }
-  return 'var(--primary)';
+  return 'var(--emphasis)';
 }
 
 async function copyTextSafe(text: string): Promise<boolean> {

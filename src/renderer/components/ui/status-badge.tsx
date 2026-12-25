@@ -20,7 +20,7 @@ const statusMicroBadgeVariants = cva(
       tone: {
         amber: 'text-[var(--verdor-amber)]',
         destructive: 'text-destructive',
-        primary: 'text-primary',
+        primary: 'text-emphasis',
         lapis: 'text-[var(--verdor-lapis)]',
         done: 'text-[var(--verdor-done)]',
         muted: 'text-muted-foreground',
@@ -33,7 +33,7 @@ const statusMicroBadgeVariants = cva(
     compoundVariants: [
       { tone: 'amber', appearance: 'soft', className: 'bg-[var(--verdor-amber)]/14' },
       { tone: 'destructive', appearance: 'soft', className: 'bg-destructive/14' },
-      { tone: 'primary', appearance: 'soft', className: 'bg-primary/14' },
+      { tone: 'primary', appearance: 'soft', className: 'bg-emphasis/14' },
       { tone: 'lapis', appearance: 'soft', className: 'bg-[var(--verdor-lapis)]/14' },
       { tone: 'done', appearance: 'soft', className: 'bg-[var(--verdor-done)]/14' },
       { tone: 'muted', appearance: 'soft', className: 'bg-muted' },

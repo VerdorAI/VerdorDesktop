@@ -342,7 +342,7 @@ export const AdaptiveMarkdownTable = React.memo(function AdaptiveMarkdownTable({
                 className={cn(
                   'rounded px-1 py-0.5 tx-fast cursor-pointer',
                   effectiveMode === 'compact'
-                    ? 'font-medium text-primary'
+                    ? 'font-medium text-emphasis'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -356,7 +356,7 @@ export const AdaptiveMarkdownTable = React.memo(function AdaptiveMarkdownTable({
                 className={cn(
                   'rounded px-1 py-0.5 tx-fast cursor-pointer',
                   effectiveMode === 'stacked'
-                    ? 'font-medium text-primary'
+                    ? 'font-medium text-emphasis'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -373,7 +373,7 @@ export const AdaptiveMarkdownTable = React.memo(function AdaptiveMarkdownTable({
             className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
             {copied ? (
-              <Check className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
+              <Check className="size-3.5 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
             ) : (
               <Copy className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             )}
@@ -423,7 +423,7 @@ export const AdaptiveMarkdownTable = React.memo(function AdaptiveMarkdownTable({
                       className={cn(
                         'rounded px-1.5 py-0.5 tx-fast cursor-pointer',
                         effectiveMode === 'compact'
-                          ? 'font-medium text-primary'
+                          ? 'font-medium text-emphasis'
                           : 'text-muted-foreground hover:text-foreground',
                       )}
                     >
@@ -436,7 +436,7 @@ export const AdaptiveMarkdownTable = React.memo(function AdaptiveMarkdownTable({
                       className={cn(
                         'rounded px-1.5 py-0.5 tx-fast cursor-pointer',
                         effectiveMode === 'stacked'
-                          ? 'font-medium text-primary'
+                          ? 'font-medium text-emphasis'
                           : 'text-muted-foreground hover:text-foreground',
                       )}
                     >

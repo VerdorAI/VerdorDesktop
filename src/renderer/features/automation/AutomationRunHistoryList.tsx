@@ -180,7 +180,7 @@ export const AutomationRunHistoryList: React.FC<AutomationRunHistoryListProps> =
                   size="sm"
                   data-slot="automation-open-session-btn"
                   onClick={() => onOpenSession(run.sessionId)}
-                  className="h-7 px-2 text-[12px] text-primary hover:text-primary"
+                  className="h-7 px-2 text-[12px] text-emphasis hover:text-emphasis"
                 >
                   <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                   <span>{t('automation.runs.openSession')}</span>

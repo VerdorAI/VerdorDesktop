@@ -103,7 +103,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
       <div data-slot="market-sources-unimplemented" className="py-12">
         <EmptyState
           bordered
-          icon={<Globe className="size-5 text-primary" strokeWidth={1.75} />}
+          icon={<Globe className="size-5 text-emphasis" strokeWidth={1.75} />}
           title={t('market.sources.unimplementedTitle')}
           description={t('market.sources.unimplementedDesc')}
         />
@@ -122,7 +122,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
         onClick={() => onSelect({ kind: 'source', sourceId: source.id })}
         className={cn(
           'flex items-center justify-between gap-3 px-3.5 py-3 tx-fast cursor-pointer',
-          isSelected ? 'bg-primary/8' : 'hover:bg-accent/50',
+          isSelected ? 'bg-emphasis/8' : 'hover:bg-accent/50',
         )}
       >
         <div className="min-w-0 flex-1 space-y-1">
@@ -131,7 +131,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
               {source.name}
             </span>
             {source.builtin ? (
-              <span className="inline-flex items-center gap-1 rounded-sm border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+              <span className="inline-flex items-center gap-1 rounded-sm border border-emphasis/30 bg-emphasis/10 px-1.5 py-0.5 text-[10.5px] font-medium text-emphasis">
                 <ShieldCheck className="size-2.5" strokeWidth={1.75} />
                 <span>{t('market.sources.officialBuiltin')}</span>
               </span>
@@ -237,7 +237,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
         </div>
       ) : sourcesLoading && sources.length === 0 ? (
         <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted-foreground">
-          <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
+          <Loader2 className="size-4 animate-spin text-emphasis" strokeWidth={1.75} />
           <span>{t('market.sources.loading')}</span>
         </div>
       ) : (
@@ -268,7 +268,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
           <section data-slot="market-sources-group-verdor" className="space-y-2">
             <div className="flex items-center justify-between px-0.5">
               <div className="flex items-center gap-1.5 text-[12px] font-semibold text-foreground">
-                <Puzzle className="size-3.5 text-primary" strokeWidth={1.75} />
+                <Puzzle className="size-3.5 text-emphasis" strokeWidth={1.75} />
                 <span>{t('market.sources.verdorGroupTitle')}</span>
                 <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
                   {verdorSources.length}

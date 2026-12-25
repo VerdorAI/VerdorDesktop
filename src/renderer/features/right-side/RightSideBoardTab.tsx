@@ -28,7 +28,7 @@ export function RightSideBoardTab({ paneIdx = 0 }: { paneIdx?: 0 | 1 } = {}) {
             className={`${boardActionClass} border border-border bg-card px-2.5 text-foreground`}
             onClick={() => setPlacement('embedded')}
           >
-            <PanelRight className="size-3.5 text-primary" aria-hidden="true" />
+            <PanelRight className="size-3.5 text-emphasis" aria-hidden="true" />
             <span>{t('shell.dockToRight')}</span>
           </button>
           <button

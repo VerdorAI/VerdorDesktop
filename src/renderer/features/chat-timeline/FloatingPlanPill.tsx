@@ -340,7 +340,7 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
           </span>
         </div>
         {allDone ? (
-          <span className="text-[11px] font-medium text-primary">{t('plan.allDone')}</span>
+          <span className="text-[11px] font-medium text-emphasis">{t('plan.allDone')}</span>
         ) : resolvedHasFailed ? (
           <span className="text-[11px] font-medium text-destructive">{t('plan.hasFailed')}</span>
         ) : resolvedAllSkipped ? (
@@ -384,7 +384,7 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
                 aria-hidden="true"
               >
                 {isCompleted ? (
-                  <Check className="size-3.5 text-primary" strokeWidth={2.2} />
+                  <Check className="size-3.5 text-emphasis" strokeWidth={2.2} />
                 ) : isSkipped ? (
                   <Minus className="size-3.5 text-muted-foreground/65" strokeWidth={2} />
                 ) : isFailed ? (
@@ -513,12 +513,12 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
           data-plan-completed={allDone ? 'true' : 'false'}
           data-plan-open={open ? 'true' : 'false'}
           style={{ boxShadow: 'var(--shadow-popover)' }}
-          className="pointer-events-auto inline-flex max-w-[min(520px,calc(100vw-32px))] items-center gap-2 rounded-full border border-border/85 bg-card/98 px-3.5 py-1.5 text-[12px] text-foreground tx-fast cursor-pointer hover:border-primary/45 hover:bg-card"
+          className="pointer-events-auto inline-flex max-w-[min(520px,calc(100vw-32px))] items-center gap-2 rounded-full border border-border/85 bg-card/98 px-3.5 py-1.5 text-[12px] text-foreground tx-fast cursor-pointer hover:border-emphasis/45 hover:bg-card"
         >
           {allDone ? (
             <Check
               data-slot="plan-all-done-icon"
-              className="size-3.5 shrink-0 text-primary"
+              className="size-3.5 shrink-0 text-emphasis"
               strokeWidth={2.2}
             />
           ) : hasFailed && inProgressCount === 0 ? (
@@ -795,7 +795,7 @@ export const ContextStripPlanPill = React.memo(function ContextStripPlanPill({
         {allDone ? (
           <Check
             data-slot="context-strip-plan-all-done-icon"
-            className="size-3 shrink-0 text-primary"
+            className="size-3 shrink-0 text-emphasis"
             strokeWidth={2.2}
             aria-hidden="true"
           />
@@ -970,7 +970,7 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
           {allDone ? (
             <Check
               data-slot="docked-plan-all-done-icon"
-              className="size-3.5 shrink-0 text-primary"
+              className="size-3.5 shrink-0 text-emphasis"
               strokeWidth={2.2}
               aria-hidden="true"
             />

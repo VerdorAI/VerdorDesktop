@@ -22,7 +22,7 @@ const dots = {
   muted: 'bg-muted-foreground',
 };
 const tags = {
-  primary: 'bg-primary/10 text-primary',
+  primary: 'bg-emphasis/10 text-emphasis',
   lapis: 'bg-lapis/10 text-lapis',
   amber: 'bg-amber/10 text-amber',
   destructive: 'bg-destructive/10 text-destructive',

@@ -267,7 +267,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
         className={cn(
           'group flex items-start gap-3.5 rounded-xl border bg-card p-3.5 text-left tx-fast cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
           active
-            ? 'border-primary/65 bg-card shadow-xs ring-1 ring-primary/20'
+            ? 'border-emphasis/65 bg-card shadow-xs ring-1 ring-emphasis/20'
             : 'border-border/80 hover:border-border hover:bg-accent/30',
         )}
       >
@@ -280,7 +280,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
               ? eco === 'codex'
                 ? 'text-foreground'
                 : 'text-[var(--verdor-lapis)]'
-              : 'text-primary',
+              : 'text-emphasis',
           )}
         >
           {isAgentMarket ? (
@@ -301,7 +301,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
             {isOfficial ? (
               <ShieldCheck
                 aria-label={t('market.discover.officialVerified')}
-                className="size-3.5 shrink-0 text-primary"
+                className="size-3.5 shrink-0 text-emphasis"
                 strokeWidth={2}
               />
             ) : null}
@@ -339,7 +339,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
             </span>
           ) : item.installed && !item.updateAvailable ? (
             <span className="inline-flex h-7 items-center gap-1 rounded-md bg-secondary/80 px-2.5 text-[11.5px] font-medium text-muted-foreground">
-              <Check className="size-3 text-primary" strokeWidth={2} />
+              <Check className="size-3 text-emphasis" strokeWidth={2} />
               <span>{t('market.discover.installed')}</span>
             </span>
           ) : item.updateAvailable ? (
@@ -351,7 +351,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
               onClick={() => onSelectListing(item)}
               className="h-7 px-2.5 text-[12px]"
             >
-              <ArrowUpCircle className="size-3.5 text-primary" strokeWidth={1.75} />
+              <ArrowUpCircle className="size-3.5 text-emphasis" strokeWidth={1.75} />
               <span>{t('market.discover.upgrade')}</span>
             </Button>
           ) : canQuickInstall ? (
@@ -396,7 +396,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
         className="mx-auto flex max-w-[540px] flex-col items-center justify-center py-16 text-center"
       >
         <EmptyState
-          icon={<Store className="size-5 text-primary" strokeWidth={1.75} />}
+          icon={<Store className="size-5 text-emphasis" strokeWidth={1.75} />}
           title={t('market.discover.unimplementedTitle')}
           description={t('market.discover.unimplementedDescription')}
           action={
@@ -599,7 +599,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
               <button
                 type="button"
                 onClick={handleClearFilters}
-                className="text-primary tx-fast cursor-pointer hover:underline"
+                className="text-emphasis tx-fast cursor-pointer hover:underline"
               >
                 {t('market.discover.clearFilters')}
               </button>
@@ -673,7 +673,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
       {/* 加载态 / 空态 / Codex 风格分组或网格 */}
       {searchLoading && visibleItems.length === 0 ? (
         <div className="flex items-center justify-center gap-2 py-16 text-[13px] text-muted-foreground">
-          <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
+          <Loader2 className="size-4 animate-spin text-emphasis" strokeWidth={1.75} />
           <span>{t('market.discover.loadingCatalog')}</span>
         </div>
       ) : visibleItems.length === 0 ? (
@@ -684,7 +684,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
               isAgentMarket ? (
                 <Boxes className="size-5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
               ) : (
-                <Package className="size-5 text-primary" strokeWidth={1.75} />
+                <Package className="size-5 text-emphasis" strokeWidth={1.75} />
               )
             }
             title={

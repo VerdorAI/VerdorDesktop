@@ -392,7 +392,7 @@ export function CodeBlock({
             );
             // 反例已修（spec/0008）：禁止用 inset box-shadow 画导引条（表格行上会弯成弧），改独立 2px 直条元素
             const highlightBar = isHighlighted
-              ? "relative before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:content-[''] before:bg-[var(--primary)]"
+              ? "relative before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:content-[''] before:bg-emphasis"
               : undefined;
             const spans = highlightedLines?.[idx];
 
@@ -405,7 +405,7 @@ export function CodeBlock({
                   data-annotated={lineAnnotations?.length ? "true" : undefined}
                   className={cn(
                     "hover:bg-muted/40",
-                    isHighlighted && "bg-primary/10",
+                    isHighlighted && "bg-emphasis/10",
                   )}
                 >
                   {showLineNumbers ? (
@@ -482,7 +482,7 @@ export function CodeBlock({
                           <button
                             type="button"
                             data-slot="code-block-selection-popover"
-                            className="m-1 rounded bg-accent px-2 py-1 font-sans text-xs text-primary cursor-pointer"
+                            className="m-1 rounded bg-accent px-2 py-1 font-sans text-xs text-emphasis cursor-pointer"
                             onClick={() => {
                               onQuoteLines(
                                 selectedBounds.start,
@@ -578,7 +578,7 @@ export function CodeBlock({
             {isStreamingIncomplete ? (
               <span
                 data-slot="code-block-streaming-badge"
-                className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-primary"
+                className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-emphasis"
               >
                 <span
                   aria-hidden="true"
@@ -599,7 +599,7 @@ export function CodeBlock({
                   "inline-flex items-center gap-1 rounded px-1.5 text-[11px] tx-fast cursor-pointer",
                   actionBtnHeight,
                   expanded
-                    ? "font-medium text-primary hover:bg-muted/60"
+                    ? "font-medium text-emphasis hover:bg-muted/60"
                     : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                 )}
               >
@@ -617,7 +617,7 @@ export function CodeBlock({
                 "inline-flex items-center gap-1 rounded px-1.5 text-[11px] tx-fast cursor-pointer hover:bg-muted/60",
                 actionBtnHeight,
                 effectiveWrap
-                  ? "font-medium text-primary"
+                  ? "font-medium text-emphasis"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -641,11 +641,11 @@ export function CodeBlock({
               {copied ? (
                 <>
                   <Check
-                    className="size-3.5 text-primary"
+                    className="size-3.5 text-emphasis"
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
-                  <span className="text-primary">{t("actions.copied")}</span>
+                  <span className="text-emphasis">{t("actions.copied")}</span>
                 </>
               ) : (
                 <>
@@ -703,7 +703,7 @@ export function CodeBlock({
             data-slot="code-block-expand-toggle"
             onClick={() => setExpanded((prev) => !prev)}
             aria-expanded={expanded}
-            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-3 py-0.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/35 hover:bg-primary/10 hover:text-primary"
+            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-3 py-0.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-emphasis/35 hover:bg-emphasis/10 hover:text-emphasis"
           >
             {expanded ? (
               <>
@@ -740,7 +740,7 @@ export function CodeBlock({
             data-slot="code-block-expand-toggle"
             onClick={() => setExpanded((prev) => !prev)}
             aria-expanded={expanded}
-            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-3 py-0.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/35 hover:bg-primary/10 hover:text-primary"
+            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-3 py-0.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-emphasis/35 hover:bg-emphasis/10 hover:text-emphasis"
           >
             {expanded ? (
               <>

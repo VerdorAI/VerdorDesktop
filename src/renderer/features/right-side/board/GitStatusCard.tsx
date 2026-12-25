@@ -68,15 +68,15 @@ export function GitStatusCard({ git, scope, paneIdx }: GitStatusCardProps) {
         onClick={() => openBoardChanges(multi || row.root !== focusRoot ? row.root : null, paneIdx)}
         className="group/branch flex h-8 w-full items-center gap-[5px] rounded-md px-1.5 text-left text-xs transition-colors duration-150 hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary @[331px]:gap-[7px]"
       >
-        <GitBranch aria-hidden="true" className={`size-[15px] shrink-0 ${row.dirty ? 'text-primary' : 'text-muted-foreground'}`} />
+        <GitBranch aria-hidden="true" className={`size-[15px] shrink-0 ${row.dirty ? 'text-emphasis' : 'text-muted-foreground'}`} />
         {multi ? <strong className="flex-1 truncate font-medium">{row.name}</strong> : null}
         <code className={multi ? 'max-w-[35%] truncate text-[11.5px] text-muted-foreground' : 'flex-1 truncate'}>
           {row.branch}
         </code>
-        {row.ahead > 0 ? <span className="shrink-0 font-mono text-[11px] text-primary">↑{row.ahead}</span> : null}
+        {row.ahead > 0 ? <span className="shrink-0 font-mono text-[11px] text-emphasis">↑{row.ahead}</span> : null}
         {row.behind > 0 ? <span className="shrink-0 font-mono text-[11px] text-muted-foreground">↓{row.behind}</span> : null}
         {!multi && row.branch !== row.hint ? <span className="shrink-0 text-muted-foreground">{row.hint}</span> : null}
-        <ChevronRight aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground group-hover/branch:text-primary" />
+        <ChevronRight aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground group-hover/branch:text-emphasis" />
       </button>
     );
   }
@@ -88,7 +88,7 @@ export function GitStatusCard({ git, scope, paneIdx }: GitStatusCardProps) {
         {quiet.length > 1 ? (
           <details className="group/quiet">
             <summary className="flex h-7 cursor-pointer items-center gap-[7px] rounded-md px-1.5 text-[11.5px] text-muted-foreground hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary">
-              <CircleCheck aria-hidden="true" className="size-[13px] text-primary" />
+              <CircleCheck aria-hidden="true" className="size-[13px] text-emphasis" />
               {active.length
                 ? t('board.gitStatus.otherCleanCount', { count: quiet.length })
                 : t('board.gitStatus.cleanCount', { count: quiet.length })}

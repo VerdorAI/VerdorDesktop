@@ -309,7 +309,7 @@ function classifyRefKind(ref: GitRefDecoration__Output): NormalizedRefKind {
 function getRefBadgeClass(ref: GitRefDecoration__Output): string {
   const kind = classifyRefKind(ref);
   if (kind === 'head' || ref.isCurrent) {
-    return 'border-primary/40 bg-primary/14 text-primary';
+    return 'border-emphasis/40 bg-emphasis/14 text-emphasis';
   }
   if (kind === 'tag') {
     return 'border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]';
@@ -749,7 +749,7 @@ const GitHistoryRow = React.memo(function GitHistoryRow({
                   }}
                   className={cn(
                     'flex h-full w-full cursor-pointer items-stretch text-left tx-fast select-none outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
-                    selected && 'bg-primary/12 text-foreground',
+                    selected && 'bg-emphasis/12 text-foreground',
                   )}
                 />
               }
@@ -924,7 +924,7 @@ const GitHistoryRow = React.memo(function GitHistoryRow({
               onClick={() => appendCommitReferenceToComposerDraft(commit)}
               className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
             >
-              <MessageSquarePlus className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
+              <MessageSquarePlus className="size-3.5 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
               <span>{t('git.history.quoteToChat')}</span>
             </ContextMenu.Item>
           </ContextMenu.Popup>
@@ -1229,7 +1229,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                 onClick={() => handleSelectRefFilter('')}
                 className={cn(
                   'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast hover:bg-accent',
-                  !bucket.refFilter && 'bg-primary/10 font-medium text-primary',
+                  !bucket.refFilter && 'bg-emphasis/10 font-medium text-emphasis',
                 )}
               >
                 <span className="truncate">{t('git.history.allBranches')}</span>
@@ -1253,7 +1253,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                         onClick={() => handleSelectRefFilter(ref.fullRef)}
                         className={cn(
                           'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left tx-fast hover:bg-accent',
-                          selected && 'bg-primary/10 font-medium text-primary',
+                          selected && 'bg-emphasis/10 font-medium text-emphasis',
                         )}
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
@@ -1284,7 +1284,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                         onClick={() => handleSelectRefFilter(ref.fullRef)}
                         className={cn(
                           'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left tx-fast hover:bg-accent',
-                          selected && 'bg-primary/10 font-medium text-primary',
+                          selected && 'bg-emphasis/10 font-medium text-emphasis',
                         )}
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
@@ -1315,7 +1315,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                         onClick={() => handleSelectRefFilter(ref.fullRef)}
                         className={cn(
                           'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left tx-fast hover:bg-accent',
-                          selected && 'bg-primary/10 font-medium text-primary',
+                          selected && 'bg-emphasis/10 font-medium text-emphasis',
                         )}
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
@@ -1468,7 +1468,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
                   <button
                     type="button"
                     onClick={splitHeader.onExitWorktree}
-                    className="cursor-pointer font-medium text-foreground hover:text-primary"
+                    className="cursor-pointer font-medium text-foreground hover:text-emphasis"
                   >
                     {t('git.pane.backToMainRepo')}
                   </button>
@@ -1484,7 +1484,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               className="flex w-[280px] shrink-0 flex-col justify-between gap-1 border-l border-border px-2 py-1"
             >
               <div className="flex h-6 items-center gap-1.5 text-xs">
-                <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                <GitBranch className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
                 <span
                   className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]"
                   title={splitHeader.branchTitle}
@@ -1571,7 +1571,7 @@ export const GitHistoryView: React.FC<GitHistoryViewProps> = ({
               type="button"
               data-slot="git-history-stale-banner"
               onClick={handleRefresh}
-              className="flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border-b border-primary/20 bg-primary/8 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/14"
+              className="flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border-b border-emphasis/20 bg-emphasis/8 px-2 py-0.5 text-[11px] font-medium text-emphasis tx-fast hover:bg-emphasis/14"
             >
               <RefreshCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
               <span>{t('git.history.updatedRefresh')}</span>

@@ -161,7 +161,7 @@ function renderFallbackNode(
  * @example
  * ```tsx
  * <AiBrandIcon providerId="claude-code" size={16} framed />
- * <AiBrandIcon brand="mcp" variant="mono" size={16} className="text-primary" />
+ * <AiBrandIcon brand="mcp" variant="mono" size={16} className="text-emphasis" />
  * ```
  */
 export const AiBrandIcon: React.FC<AiBrandIconProps> = ({

@@ -167,7 +167,7 @@ const ToolTrigger = React.forwardRef<HTMLButtonElement, ToolTriggerProps>(
 
     const verbColorClass =
       status === 'running'
-        ? 'text-primary'
+        ? 'text-emphasis'
         : status === 'error'
           ? 'text-destructive'
           : 'text-foreground';
@@ -189,7 +189,7 @@ const ToolTrigger = React.forwardRef<HTMLButtonElement, ToolTriggerProps>(
       >
         <span className="flex min-w-0 flex-1 items-center gap-2">
           {status === 'running' && !icon ? (
-            <Loader2 className="size-3.5 shrink-0 text-primary spin-slow" strokeWidth={1.75} />
+            <Loader2 className="size-3.5 shrink-0 text-emphasis spin-slow" strokeWidth={1.75} />
           ) : icon ? (
             <span className="inline-flex shrink-0 items-center justify-center">{icon}</span>
           ) : null}

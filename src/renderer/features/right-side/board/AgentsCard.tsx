@@ -93,7 +93,7 @@ function AgentRow({ agent, activeSubagentId, onFocusSession, onInspectSubagent,
       data-subagent-status={agent.status}
       data-subagent-inspecting={inspecting || undefined}
       data-subagent-fresh={fresh || undefined}
-      className={`rounded-md transition-colors duration-300 ${inspecting ? 'bg-primary/10' : fresh ? 'bg-primary/12 ring-1 ring-primary/25' : ''}`}
+      className={`rounded-md transition-colors duration-300 ${inspecting ? 'bg-emphasis/10' : fresh ? 'bg-emphasis/12 ring-1 ring-emphasis/25' : ''}`}
     >
       <BoardActivity
         session={agent.session}
@@ -163,7 +163,7 @@ export function AgentsCard({ agents, embedded = false, overlay = false, ...callb
       collapsible open={open} onToggle={() => setCollapsedAt(open ? revealSeq : undefined)}
       ariaLabel={open ? t('board.agents.collapseAria') : t('board.agents.expandAria')}
       liveTone={online.some((agent) => agent.status === 'approval') ? 'amber' : liveCount ? 'primary' : null}
-      badge={liveCount ? <span className="text-[11.5px] text-primary">{t('board.agents.runningCount', { count: liveCount })}</span> : null}
+      badge={liveCount ? <span className="text-[11.5px] text-emphasis">{t('board.agents.runningCount', { count: liveCount })}</span> : null}
       aside={agents.totalCount}
     >
       {cancelledCount > 0 && <span className="sr-only">{t('board.agents.cancelledCountSr', { count: cancelledCount })}</span>}

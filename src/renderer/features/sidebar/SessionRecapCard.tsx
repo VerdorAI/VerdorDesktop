@@ -129,7 +129,7 @@ function VisibleRecap({ sessionId, preview }: { sessionId: string; preview: bool
             {active && turnId ? (
               <button
                 type="button"
-                className="cursor-pointer text-primary tx-fast hover:underline"
+                className="cursor-pointer text-emphasis tx-fast hover:underline"
                 onClick={() => setMissingTurn(locateTurn(turnId) ? '' : turnId)}
               >
                 {t('sidebar.recap.viewSource', { source })}
@@ -175,7 +175,7 @@ function VisibleRecap({ sessionId, preview }: { sessionId: string; preview: bool
           {active && turnId && (
             <button
               type="button"
-              className="cursor-pointer text-primary hover:underline"
+              className="cursor-pointer text-emphasis hover:underline"
               onClick={() => setMissingTurn(locateTurn(turnId) ? '' : turnId)}
             >
               {t('sidebar.recap.viewSource', { source })}

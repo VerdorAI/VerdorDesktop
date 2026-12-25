@@ -190,7 +190,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
             data-slot="atelier-replay-btn"
             onClick={handleReplay}
             className={cn(
-              'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/12 px-2.5 text-[11.5px] font-medium text-primary tx-fast cursor-pointer',
+              'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-emphasis/30 bg-emphasis/12 px-2.5 text-[11.5px] font-medium text-emphasis tx-fast cursor-pointer',
               'hover:bg-primary hover:text-primary-foreground',
             )}
           >
@@ -240,7 +240,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
           <div className="px-1.5 pb-1 text-[0.9em] font-medium text-muted-foreground">
             {t('preview.sidebar.workbench')}
           </div>
-          <div className="truncate rounded-md bg-primary/14 px-2 py-1 font-medium text-foreground">
+          <div className="truncate rounded-md bg-emphasis/14 px-2 py-1 font-medium text-foreground">
             {t('preview.sidebar.activeChat')}
           </div>
           <div className="flex items-center justify-between gap-1 rounded-md px-2 py-1 text-muted-foreground">
@@ -356,7 +356,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
             className={cn(
               'overflow-x-auto rounded-lg border border-border bg-muted/55 px-2.5 py-2 text-foreground',
               onInspectRow &&
-                'cursor-pointer tx-fast hover:border-primary/45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary',
+                'cursor-pointer tx-fast hover:border-emphasis/45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary',
             )}
           >
             <pre

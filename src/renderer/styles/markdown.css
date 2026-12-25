@@ -324,13 +324,13 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 
 .verdor-markdown .verdor-md-heading-anchor:hover {
   opacity: 1;
-  color: var(--primary);
+  color: var(--emphasis);
   background: color-mix(in srgb, var(--muted) 75%, transparent);
 }
 
 @keyframes verdor-md-heading-flash {
   0% {
-    background-color: color-mix(in srgb, var(--primary) 16%, transparent);
+    background-color: color-mix(in srgb, var(--emphasis) 16%, transparent);
   }
   100% {
     background-color: transparent;
@@ -428,7 +428,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 }
 
 .verdor-markdown ul > li::marker {
-  color: color-mix(in srgb, var(--primary) 62%, var(--muted-foreground));
+  color: color-mix(in srgb, var(--emphasis) 62%, var(--muted-foreground));
 }
 
 .verdor-markdown ul ul,
@@ -1114,7 +1114,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
   position: relative;
   border-radius: var(--verdor-radius-md);
   background: color-mix(in srgb, var(--muted) 32%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 24%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--emphasis) 24%, transparent);
 }
 
 .verdor-markdown-editor .verdor-md-list-sibling-chunk {
@@ -1169,7 +1169,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 }
 
 .verdor-markdown-editor .verdor-md-edit-input::selection {
-  background: color-mix(in srgb, var(--primary) 24%, transparent);
+  background: color-mix(in srgb, var(--emphasis) 24%, transparent);
 }
 
 /* 标题编辑态：严格保持与 styles/markdown.css §4 相同的字号、字体、字重与行高，绝不缩小 */
@@ -1265,7 +1265,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 
 /* 底层镜面纯绘制着色：严禁修改字宽、font-weight 或 padding，100% 遵循渲染器语义 Token */
 .verdor-markdown-editor .verdor-md-edit-tok-marker {
-  color: color-mix(in srgb, var(--primary) 76%, var(--muted-foreground));
+  color: color-mix(in srgb, var(--emphasis) 76%, var(--muted-foreground));
 }
 
 .verdor-markdown-editor .verdor-md-edit-tok-strong {
@@ -1274,7 +1274,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 }
 
 .verdor-markdown-editor .verdor-md-edit-tok-emphasis {
-  color: color-mix(in srgb, var(--foreground) 72%, var(--primary));
+  color: color-mix(in srgb, var(--foreground) 72%, var(--emphasis));
 }
 
 .verdor-markdown-editor .verdor-md-edit-tok-strike {
@@ -1289,7 +1289,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 }
 
 .verdor-markdown-editor .verdor-md-edit-tok-block {
-  color: color-mix(in srgb, var(--primary) 82%, var(--foreground));
+  color: color-mix(in srgb, var(--emphasis) 82%, var(--foreground));
 }
 
 .verdor-markdown-editor .verdor-md-edit-tok-link {
@@ -1362,11 +1362,11 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 
 .verdor-markdown-editor .verdor-md-inline-comment-badge-pending {
   border-radius: 9999px;
-  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  background: color-mix(in srgb, var(--emphasis) 14%, transparent);
   padding: 0.05rem 0.45rem;
   font-size: 10.5px;
   font-weight: 500;
-  color: var(--primary);
+  color: var(--emphasis);
 }
 
 .verdor-markdown-editor .verdor-md-inline-comment-remove {

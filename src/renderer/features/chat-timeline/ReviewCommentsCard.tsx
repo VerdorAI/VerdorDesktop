@@ -198,7 +198,7 @@ export const ReviewCommentsCard: React.FC<ReviewCommentsCardProps> = ({
               defaultSide="top"
               defaultAlign="start"
               triggerWrapperClassName="min-w-0 max-w-full"
-              className="inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 text-left font-mono text-[11.5px] font-medium text-foreground tx-fast hover:bg-accent/80 hover:text-primary"
+              className="inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 text-left font-mono text-[11.5px] font-medium text-foreground tx-fast hover:bg-accent/80 hover:text-emphasis"
               onLinkClick={(e) => {
                 e.preventDefault();
                 handleOpenFile(slice.group.rawPath);
@@ -315,7 +315,7 @@ export const ReviewCommentsCard: React.FC<ReviewCommentsCardProps> = ({
             className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
           >
             {copied ? (
-              <Check className="size-3 text-primary" strokeWidth={2} aria-hidden="true" />
+              <Check className="size-3 text-emphasis" strokeWidth={2} aria-hidden="true" />
             ) : (
               <Copy className="size-3" strokeWidth={1.75} aria-hidden="true" />
             )}

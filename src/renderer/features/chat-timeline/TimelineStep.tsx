@@ -787,7 +787,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                 {t('activity.step.aborted')}
               </span>
             ) : childCompleted && !isRunning ? (
-              <span data-slot="subsession-completed" className="shrink-0 text-xs text-primary">
+              <span data-slot="subsession-completed" className="shrink-0 text-xs text-emphasis">
                 {t('activity.step.completed')}
               </span>
             ) : null}
@@ -1317,7 +1317,7 @@ export function renderVerbIcon(
     return <MessageCircleQuestion className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
   }
   if (isRunning) {
-    return <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />;
+    return <Loader2 className="size-3.5 spin-slow text-emphasis" strokeWidth={1.75} />;
   }
   switch (verb) {
     case 'thinking':
@@ -1362,7 +1362,7 @@ function formatInputPreview(inputJson: string): string {
 export function ApprovalGrantedTag() {
   const { t } = useAppTranslation('chat');
   return (
-    <span data-slot="approval-granted" className="shrink-0 rounded bg-primary/10 px-1.5 text-[11px] text-primary">
+    <span data-slot="approval-granted" className="shrink-0 rounded bg-emphasis/10 px-1.5 text-[11px] text-emphasis">
       {t('activity.step.approvalGranted')}
     </span>
   );

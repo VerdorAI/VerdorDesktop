@@ -190,7 +190,7 @@ describe('NotchHelperClient · 安全定位校验与 NDJSON-RPC 通信', () => {
     expect(viewSource).toContain('parseHexColor');
     expect(viewSource).toContain('static let qinqi');
     expect(viewSource).toContain('static let moon');
-    expect(viewSource).toContain('#E8E5DE');
+    expect(viewSource).toContain('#D4CFC4');
     expect(viewSource).toContain('#A3B8DA');
     expect(viewSource).toContain('#56C46B');
     expect(mainSource).toContain('color_palette');

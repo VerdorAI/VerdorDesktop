@@ -42,7 +42,7 @@ export const AskCollapsedRimContent: React.FC<AskCollapsedRimContentProps> = Rea
       <DockedRimRow className="py-1.5 text-[11.5px]">
         <div className="flex min-w-0 items-center gap-2">
           <MessageCircleQuestion
-            className="size-3.5 shrink-0 text-primary"
+            className="size-3.5 shrink-0 text-emphasis"
             strokeWidth={1.8}
             aria-hidden="true"
           />
@@ -56,7 +56,7 @@ export const AskCollapsedRimContent: React.FC<AskCollapsedRimContentProps> = Rea
           type="button"
           data-slot="ask-question-expand"
           onClick={onExpand}
-          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/20"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-emphasis/12 px-2 py-0.5 text-[11px] font-medium text-emphasis tx-fast hover:bg-emphasis/20"
         >
           <span>{t('rim.askExpand')}</span>
           <ChevronUp className="size-3" strokeWidth={2} aria-hidden="true" />
@@ -112,7 +112,7 @@ export const QueueCollapsedRimContent: React.FC<QueueCollapsedRimContentProps> =
               ? t('rim.queueExpandAriaWithCount', { count: totalCount })
               : t('rim.queueExpandAria')
           }
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left tx-fast hover:text-primary"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left tx-fast hover:text-emphasis"
         >
           <span
             aria-hidden="true"
@@ -137,7 +137,7 @@ export const QueueCollapsedRimContent: React.FC<QueueCollapsedRimContentProps> =
           onClick={onExpand}
           aria-label={t('rim.queueExpandAria')}
           title={t('rim.queueExpandTitle')}
-          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/18"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm bg-emphasis/10 px-2 py-0.5 text-[11px] font-medium text-emphasis tx-fast hover:bg-emphasis/18"
         >
           <span>{t('rim.queueExpand')}</span>
           <ChevronUp className="size-3" strokeWidth={2} aria-hidden="true" />
@@ -289,7 +289,7 @@ export const RemoteQueueItemActions: React.FC<RemoteQueueItemActionsProps> = Rea
             title={sendTitle}
             disabled={sendDisabled}
             onClick={() => onAction(send.action, deliveryId)}
-            className="flex size-6 items-center justify-center rounded-sm tx-fast cursor-pointer hover:bg-primary/14 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
+            className="flex size-6 items-center justify-center rounded-sm tx-fast cursor-pointer hover:bg-emphasis/14 hover:text-emphasis disabled:pointer-events-none disabled:opacity-40"
           >
             <SendIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
           </button>
@@ -438,7 +438,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
               {t('rim.remoteQueue.steerBadge')}
             </span>
           ) : (
-            <span className="shrink-0 rounded-sm bg-primary/12 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+            <span className="shrink-0 rounded-sm bg-emphasis/12 px-1.5 py-0.5 text-[10px] font-medium text-emphasis">
               {t('rim.remoteQueue.followUpBadge')}
             </span>
           )}
@@ -486,7 +486,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
                   : t('rim.remoteQueue.expandAllAria', { count })
               }
               onClick={() => setExpanded((prev) => !prev)}
-              className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left font-medium text-foreground tx-fast hover:text-primary"
+              className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left font-medium text-foreground tx-fast hover:text-emphasis"
             >
               {summary}
               {expanded ? (
@@ -519,7 +519,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
                 title={t('rim.remoteQueue.resume')}
                 disabled={busy || hasBlockingGate}
                 onClick={() => onQueueAction('resume', '')}
-                className="flex size-6 cursor-pointer items-center justify-center rounded-md text-primary tx-fast hover:bg-primary/14 disabled:opacity-40"
+                className="flex size-6 cursor-pointer items-center justify-center rounded-md text-emphasis tx-fast hover:bg-emphasis/14 disabled:opacity-40"
               >
                 <Play className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               </button>
@@ -545,7 +545,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
                 title={busy ? t('rim.remoteQueue.processing') : t('rim.remoteQueue.retrieveAll')}
                 disabled={busy}
                 onClick={() => onQueueAction('all', '')}
-                className="flex size-6 cursor-pointer items-center justify-center rounded-md tx-fast hover:bg-primary/14 hover:text-primary disabled:opacity-40"
+                className="flex size-6 cursor-pointer items-center justify-center rounded-md tx-fast hover:bg-emphasis/14 hover:text-emphasis disabled:opacity-40"
               >
                 {busy ? (
                   <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} aria-hidden="true" />
@@ -563,7 +563,7 @@ export const RemoteQueueRimContent: React.FC<RemoteQueueRimContentProps> = React
                 ? t('rim.remoteQueue.unknownState')
                 : t('rim.remoteQueue.unsentState')}
               {draft.reason ? `（${draft.reason}）` : ''}：{draft.text}
-              <div className="flex gap-3 text-primary select-none">
+              <div className="flex gap-3 text-emphasis select-none">
                 <button
                   type="button"
                   disabled={busy}

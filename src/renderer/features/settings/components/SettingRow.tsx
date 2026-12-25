@@ -346,7 +346,7 @@ export const SettingsCheckbox = React.forwardRef<HTMLInputElement, SettingsCheck
           className={cn(
             'inline-flex size-4 items-center justify-center rounded-sm border border-input bg-background text-transparent tx-fast',
             'peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground',
-            'peer-hover:border-primary/60',
+            'peer-hover:border-emphasis/60',
             'peer-focus-visible:ring-2 peer-focus-visible:ring-ring/50 peer-focus-visible:ring-offset-1 peer-focus-visible:ring-offset-background',
             'peer-disabled:cursor-not-allowed peer-disabled:opacity-50',
           )}

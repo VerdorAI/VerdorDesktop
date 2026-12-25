@@ -541,13 +541,13 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
             <div className="flex min-w-0 flex-1 items-center gap-2">
               {showGenerating ? (
                 <Loader2
-                  className="size-3.5 shrink-0 animate-spin text-primary"
+                  className="size-3.5 shrink-0 animate-spin text-emphasis"
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
               ) : (
                 <FileText
-                  className="size-3.5 shrink-0 text-primary"
+                  className="size-3.5 shrink-0 text-emphasis"
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
@@ -586,7 +586,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
               {showRecapContent && doneItems.length > 0 && showGenerating ? (
                 <span
                   data-slot="session-recap-inline-status"
-                  className="shrink-0 rounded-sm bg-primary/12 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
+                  className="shrink-0 rounded-sm bg-emphasis/12 px-1.5 py-0.5 text-[10.5px] font-medium text-emphasis"
                 >
                   {t('recap.updating')}
                 </span>
@@ -735,12 +735,12 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
                   'group/na inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-left text-[12px] text-foreground shadow-2xs tx-fast disabled:cursor-not-allowed disabled:opacity-55',
                   isPrimaryChoice
                     ? 'border-primary/35 bg-primary/[0.04] hover:border-primary/55 hover:bg-primary/[0.08]'
-                    : 'border-border/85 bg-card/90 hover:border-primary/45 hover:bg-accent/55',
+                    : 'border-border/85 bg-card/90 hover:border-emphasis/45 hover:bg-accent/55',
                 )}
               >
                 {isSendingThis ? (
                   <Loader2
-                    className="size-3.5 shrink-0 animate-spin text-primary"
+                    className="size-3.5 shrink-0 animate-spin text-emphasis"
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
@@ -749,8 +749,8 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
                     className={cn(
                       'size-3.5 shrink-0 tx-fast',
                       isPrimaryChoice
-                        ? 'text-primary'
-                        : 'text-muted-foreground/80 group-hover/na:text-primary/80',
+                        ? 'text-emphasis'
+                        : 'text-muted-foreground/80 group-hover/na:text-emphasis/80',
                     )}
                     strokeWidth={1.75}
                     aria-hidden="true"
@@ -758,7 +758,7 @@ export const SessionRecapBar: React.FC<SessionRecapBarProps> = ({
                 )}
                 <span className="min-w-0 break-words leading-snug">{action}</span>
                 <ArrowRight
-                  className="size-3 shrink-0 text-muted-foreground/70 transition-transform duration-150 ease-out group-hover/na:translate-x-0.5 group-hover/na:text-primary"
+                  className="size-3 shrink-0 text-muted-foreground/70 transition-transform duration-150 ease-out group-hover/na:translate-x-0.5 group-hover/na:text-emphasis"
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />

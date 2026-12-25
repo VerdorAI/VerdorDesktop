@@ -79,7 +79,7 @@ const compactActionButton =
   'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border/80 bg-background/70 px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45';
 
 const expandSheetPill =
-  'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/15';
+  'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-emphasis/35 bg-emphasis/10 px-2 text-[11px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/15';
 
 function renderCategoryIcon(category: TaskCategory__Output, className = 'size-3 shrink-0 text-muted-foreground') {
   switch (category) {
@@ -833,7 +833,7 @@ export function RightSideTerminalTab({
                 className={cn(
                   'relative flex h-7 min-w-28 flex-1 items-center gap-1.5 rounded-md border border-border bg-background/80 px-2 text-left tx-fast cursor-pointer',
                   'hover:bg-accent/50 focus-visible:border-primary/60 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-55',
-                  selectorOpen && 'border-primary/55 bg-accent/40',
+                  selectorOpen && 'border-emphasis/55 bg-accent/40',
                 )}
               >
                 <span
@@ -911,7 +911,7 @@ export function RightSideTerminalTab({
                             className={cn(
                               'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer',
                               isSelected
-                                ? 'bg-primary/10 text-foreground'
+                                ? 'bg-emphasis/10 text-foreground'
                                 : 'text-foreground hover:bg-accent/65',
                             )}
                           >
@@ -949,7 +949,7 @@ export function RightSideTerminalTab({
                             </StatusMicroBadge>
                             {isSelected ? (
                               <Check
-                                className="size-3 shrink-0 text-primary"
+                                className="size-3 shrink-0 text-emphasis"
                                 strokeWidth={2}
                                 aria-hidden="true"
                               />
@@ -1143,7 +1143,7 @@ export function RightSideTerminalTab({
                           className={cn(
                             'group flex items-center gap-2 rounded-md border px-2.5 py-2 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                             isSelected
-                              ? 'border-primary/40 bg-primary/8 text-foreground'
+                              ? 'border-emphasis/40 bg-emphasis/8 text-foreground'
                               : 'border-transparent bg-background/50 text-foreground hover:border-border/70 hover:bg-accent/45',
                           )}
                         >

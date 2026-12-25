@@ -285,7 +285,7 @@ describe('BUG 0143 · 文件悬浮预览与右侧源码高亮统一及 YAML 双�
         muted: '#222220',
         mutedForeground: '#97948d',
         primary: '#86a6d6',
-        uiPrimary: '#e8e5de',
+        uiPrimary: '#d4cfc4',
         lapis: '#e58266',
         amber: '#d9a24d',
         plum: '#c4a3d6',

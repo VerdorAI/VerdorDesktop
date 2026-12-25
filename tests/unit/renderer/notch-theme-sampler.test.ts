@@ -58,7 +58,7 @@ describe('sampleNotchThemeColors · 内置双配色与未来插件主题动态�
   it('无 DOM 环境下按内置配色返回标准暗底基准色板', () => {
     const qinqi = sampleNotchThemeColors({ resolvedTheme: 'light', colorPalette: 'qinqi' });
     const moon = sampleNotchThemeColors({ resolvedTheme: 'dark', colorPalette: 'moon' });
-    expect(qinqi.primary).toBe('#e8e5de');
+    expect(qinqi.primary).toBe('#d4cfc4');
     expect(qinqi.done).toBe('#56c46b');
     expect(moon.primary).toBe('#a3b8da');
     expect(moon.amber).toBe('#e3905f');

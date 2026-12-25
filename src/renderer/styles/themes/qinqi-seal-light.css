@@ -5,6 +5,8 @@
  *
  * 默认配色（未声明 `data-palette` 或 `html[data-palette="qinqi"]` 时生效），作为全部语义令牌的基底；
  * `--verdor-lapis` 语义为「副强调色」，本配色取朱批；`--syntax-anchor-primary` 为语法色盘提供彩色锚点（主色为无彩浓墨）。
+ * `--emphasis` 语义为「选中 / 强调色」（选中浅底、强调文字与描边），实心填充与焦点环仍走 `--primary`；
+ * 素笺浓墨与正文已有足够层次，直接沿用主色。
  */
 :root,
 html[data-theme="light"],
@@ -28,6 +30,7 @@ html[data-theme="light"],
 
   --primary: #23211e;
   --primary-foreground: #f7f6f3;
+  --emphasis: var(--primary);
 
   --secondary: #ebeae5;
   --secondary-foreground: #1c1b19;
@@ -83,8 +86,26 @@ html[data-theme="light"],
   --label-image: #5f4b9e;
   --label-session: #7f5212;
   --label-link: #3c6194;
-  --label-plugin: #4552a8;
-  --label-plugin-indigo: #4552a8;
+  --label-plugin: #8e3562;
+  --label-plugin-indigo: #7b3d8f;
+
+  /* 8 档设备语义色板（素笺 · 幽篁东方低饱和色阶，确保点标/徽标对比度 >= 4.5:1，design/0082） */
+  --device-tone-bamboo: #2e6b54;
+  --device-tone-bamboo-soft: rgba(46, 107, 84, 0.12);
+  --device-tone-lapis: #355d94;
+  --device-tone-lapis-soft: rgba(53, 93, 148, 0.12);
+  --device-tone-amber: #946016;
+  --device-tone-amber-soft: rgba(148, 96, 22, 0.12);
+  --device-tone-vermilion: #a43e28;
+  --device-tone-vermilion-soft: rgba(164, 62, 40, 0.12);
+  --device-tone-wisteria: #6b4e8c;
+  --device-tone-wisteria-soft: rgba(107, 78, 140, 0.12);
+  --device-tone-moss: #4d6b2f;
+  --device-tone-moss-soft: rgba(77, 107, 47, 0.12);
+  --device-tone-indigo: #42519c;
+  --device-tone-indigo-soft: rgba(66, 81, 156, 0.12);
+  --device-tone-terracotta: #9c4a3c;
+  --device-tone-terracotta-soft: rgba(156, 74, 60, 0.12);
 
   /* 全局统一环境画布与对话动态光晕（素笺 · 极淡墨晕，几乎无彩） */
   --verdor-ambient-orb-primary: radial-gradient(

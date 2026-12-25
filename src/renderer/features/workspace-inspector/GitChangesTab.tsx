@@ -37,7 +37,7 @@ interface EnrichedChangedFile {
 // Git 状态码到中文展示标签与色阶样式映射
 const STATUS_BADGE_MAP: Record<string, { label: string; toneClass: string }> = {
   M: { label: '已修改', toneClass: 'text-amber' },            // 内容已编辑
-  A: { label: '新增', toneClass: 'text-primary' },            // 新增跟踪文件
+  A: { label: '新增', toneClass: 'text-emphasis' },            // 新增跟踪文件
   D: { label: '删除', toneClass: 'text-destructive' },        // 已移除文件
   R: { label: '重命名', toneClass: 'text-muted-foreground' }, // 路径重命名
   '??': { label: '未跟踪', toneClass: 'text-muted-foreground' }, // 未跟踪文件

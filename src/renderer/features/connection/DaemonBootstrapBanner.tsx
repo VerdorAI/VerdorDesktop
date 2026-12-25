@@ -96,14 +96,14 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
         'space-y-3 rounded-lg border px-3.5 py-3 text-[12.5px]',
         isError
           ? 'border-destructive/35 bg-destructive/8 text-foreground'
-          : 'border-primary/30 bg-card text-foreground',
+          : 'border-emphasis/30 bg-card text-foreground',
         className,
       )}
     >
       <div className="flex items-start justify-between gap-2.5">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {isPreparing ? (
-            <Loader2 className="size-4 shrink-0 animate-spin text-primary" strokeWidth={1.75} />
+            <Loader2 className="size-4 shrink-0 animate-spin text-emphasis" strokeWidth={1.75} />
           ) : null}
           <span
             data-slot="daemon-bootstrap-headline"
@@ -115,7 +115,7 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
         {bootstrap.status === 'downloading' ? (
           <span
             data-slot="daemon-bootstrap-percent"
-            className="shrink-0 font-mono text-[12px] tabular text-primary"
+            className="shrink-0 font-mono text-[12px] tabular text-emphasis"
           >
             {displayProgress}%
           </span>

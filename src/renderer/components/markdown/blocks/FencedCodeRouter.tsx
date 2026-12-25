@@ -375,7 +375,7 @@ const FencedDiffBlock = React.memo(function FencedDiffBlock({
             <FileTypeColorIcon filePath={title} size={14} className="shrink-0" aria-hidden="true" />
           ) : (
             <FileDiff
-              className="size-3.5 shrink-0 text-primary/80"
+              className="size-3.5 shrink-0 text-emphasis/80"
               strokeWidth={1.75}
               aria-hidden="true"
             />
@@ -384,7 +384,7 @@ const FencedDiffBlock = React.memo(function FencedDiffBlock({
             {title || '代码差异'}
           </span>
           {diffStats.additions > 0 ? (
-            <span className="shrink-0 font-mono font-medium text-primary tabular">
+            <span className="shrink-0 font-mono font-medium text-emphasis tabular">
               +{diffStats.additions}
             </span>
           ) : null}
@@ -403,7 +403,7 @@ const FencedDiffBlock = React.memo(function FencedDiffBlock({
               className={cn(
                 'rounded px-1 py-0.5 tx-fast cursor-pointer',
                 viewMode === 'diff'
-                  ? 'font-medium text-primary'
+                  ? 'font-medium text-emphasis'
                   : 'text-muted-foreground hover:text-foreground',
               )}
               aria-pressed={viewMode === 'diff'}
@@ -417,7 +417,7 @@ const FencedDiffBlock = React.memo(function FencedDiffBlock({
               className={cn(
                 'rounded px-1 py-0.5 tx-fast cursor-pointer',
                 viewMode === 'source'
-                  ? 'font-medium text-primary'
+                  ? 'font-medium text-emphasis'
                   : 'text-muted-foreground hover:text-foreground',
               )}
               aria-pressed={viewMode === 'source'}
@@ -434,7 +434,7 @@ const FencedDiffBlock = React.memo(function FencedDiffBlock({
             title={copied ? '已复制' : '复制补丁'}
           >
             {copied ? (
-              <Check className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
+              <Check className="size-3.5 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
             ) : (
               <Copy className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             )}

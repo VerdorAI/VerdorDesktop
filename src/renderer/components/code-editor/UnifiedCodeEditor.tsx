@@ -675,7 +675,7 @@ function UnifiedCodeEditorInner({
       data-drop-hovered={isLabelDropHovered ? 'true' : undefined}
       className={cn(
         'verdor-code-editor',
-        isLabelDropHovered && 'ring-1 ring-inset ring-primary/50',
+        isLabelDropHovered && 'ring-1 ring-inset ring-emphasis/50',
       )}
       onKeyDownCapture={(ev) => {
         if (ev.key === 'Escape' && (reviewDraftRange || selectionBubble || editingComment)) {
@@ -750,7 +750,7 @@ function UnifiedCodeEditorInner({
             }}
           >
             {copiedAction === 'code' ? (
-              <Check className="size-3.5 text-primary" strokeWidth={2} />
+              <Check className="size-3.5 text-emphasis" strokeWidth={2} />
             ) : (
               <Copy className="size-3.5" strokeWidth={1.75} />
             )}
@@ -772,7 +772,7 @@ function UnifiedCodeEditorInner({
             }}
           >
             {copiedAction === 'ref' ? (
-              <Check className="size-3.5 text-primary" strokeWidth={2} />
+              <Check className="size-3.5 text-emphasis" strokeWidth={2} />
             ) : (
               <Link2 className="size-3.5" strokeWidth={1.75} />
             )}
@@ -784,7 +784,7 @@ function UnifiedCodeEditorInner({
               data-slot="code-editor-bubble-quote-btn"
               title="引用到对话"
               aria-label="引用到对话"
-              className="inline-flex size-7 items-center justify-center rounded-md text-primary tx-fast cursor-pointer hover:bg-accent"
+              className="inline-flex size-7 items-center justify-center rounded-md text-emphasis tx-fast cursor-pointer hover:bg-accent"
               onMouseDown={(ev) => {
                 ev.preventDefault();
                 onQuoteLines(

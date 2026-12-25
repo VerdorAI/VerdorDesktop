@@ -182,7 +182,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
                 className={cn(
                   'rounded px-1.5 py-0.5 text-[11px]',
                   supported
-                    ? 'bg-primary/12 text-primary'
+                    ? 'bg-emphasis/12 text-emphasis'
                     : 'bg-muted text-muted-foreground/70 line-through',
                 )}
               >
@@ -266,7 +266,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
                       {isSelected ? (
-                        <Check className="size-3.5 text-primary" strokeWidth={2} />
+                        <Check className="size-3.5 text-emphasis" strokeWidth={2} />
                       ) : null}
                     </span>
                   </button>
@@ -322,7 +322,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
                       {isSelected ? (
-                        <Check className="size-3.5 text-primary" strokeWidth={2} />
+                        <Check className="size-3.5 text-emphasis" strokeWidth={2} />
                       ) : null}
                     </span>
                   </button>
@@ -348,7 +348,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
               className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/60 hover:text-foreground"
             >
               <span className="inline-flex items-center gap-1.5">
-                <Settings className="size-3.5 text-primary" strokeWidth={1.75} />
+                <Settings className="size-3.5 text-emphasis" strokeWidth={1.75} />
                 <span>{t('provider.installMore')}</span>
               </span>
               <span className="font-mono text-[10.5px] text-muted-foreground/80">
@@ -421,7 +421,7 @@ export const ProviderSelectorPopover: React.FC<ProviderSelectorPopoverProps> = (
         }
         className={cn(
           'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md border border-border/85 bg-muted/35 px-2 text-[12px] text-foreground tx-fast cursor-pointer hover:bg-accent',
-          open && 'border-primary/50 bg-accent/80',
+          open && 'border-emphasis/50 bg-accent/80',
           className,
         )}
       >

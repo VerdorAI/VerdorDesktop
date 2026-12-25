@@ -187,7 +187,7 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
                     moduleId={mod.id}
                     className={cn(
                       'size-3.5 shrink-0',
-                      isActive ? 'text-primary' : 'text-muted-foreground',
+                      isActive ? 'text-emphasis' : 'text-muted-foreground',
                     )}
                   />
                   <span className="truncate">{t(`modules.${mod.id}`)}</span>
@@ -195,7 +195,7 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
                 <span className="flex shrink-0 items-center gap-1.5">
                   {isOpen ? (
                     <Check
-                      className="size-3.5 text-primary"
+                      className="size-3.5 text-emphasis"
                       strokeWidth={1.75}
                       aria-hidden="true"
                     />
@@ -234,7 +234,7 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
                         icon={slot.icon}
                         className={cn(
                           'size-3.5 shrink-0',
-                          isActive ? 'text-primary' : 'text-muted-foreground',
+                          isActive ? 'text-emphasis' : 'text-muted-foreground',
                         )}
                       />
                       <span className="truncate">{slot.title}</span>
@@ -242,7 +242,7 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
                     <span className="flex shrink-0 items-center gap-1.5">
                       {isOpen ? (
                         <Check
-                          className="size-3.5 text-primary"
+                          className="size-3.5 text-emphasis"
                           strokeWidth={1.75}
                           aria-hidden="true"
                         />

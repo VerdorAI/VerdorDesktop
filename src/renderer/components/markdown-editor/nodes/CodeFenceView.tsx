@@ -139,7 +139,7 @@ export function CodeFenceView({ node, updateAttributes, editor, getPos }: NodeVi
             aria-label={t('markdownEditor.codeFence.copyCodeAria')}
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
-            {copied ? <Check className="size-3 text-primary" /> : <Copy className="size-3" />}
+            {copied ? <Check className="size-3 text-emphasis" /> : <Copy className="size-3" />}
             <span>
               {copied
                 ? t('markdownEditor.codeFence.copied')

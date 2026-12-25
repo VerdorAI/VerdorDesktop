@@ -130,7 +130,7 @@ function PermissionToneIcon({
     case 'auto':
       return (
         <ShieldCheck
-          className={cn('size-3.5 shrink-0 text-primary', className)}
+          className={cn('size-3.5 shrink-0 text-emphasis', className)}
           strokeWidth={1.85}
         />
       );
@@ -280,7 +280,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
             label: (
               <>
                 {showSpinner && selected ? (
-                  <Loader2 className="size-3 shrink-0 spin-slow text-primary" strokeWidth={1.85} />
+                  <Loader2 className="size-3 shrink-0 spin-slow text-emphasis" strokeWidth={1.85} />
                 ) : null}
                 <span>{shortLabel}</span>
               </>
@@ -311,7 +311,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
           activeTone === 'yolo'
             ? 'border-amber-soft bg-amber-soft font-medium text-foreground hover:opacity-90'
             : 'border-border/80 bg-muted/40 text-foreground/85 hover:bg-accent hover:text-foreground',
-          open && activeTone !== 'yolo' && 'border-primary/45 bg-accent text-foreground',
+          open && activeTone !== 'yolo' && 'border-emphasis/45 bg-accent text-foreground',
           className,
         )}
       >
@@ -319,7 +319,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
           <Loader2
             className={cn(
               'size-3.5 shrink-0 spin-slow',
-              activeTone === 'yolo' ? 'text-amber' : 'text-primary',
+              activeTone === 'yolo' ? 'text-amber' : 'text-emphasis',
             )}
             strokeWidth={1.85}
           />
@@ -376,7 +376,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
                       selected
                         ? choiceTone === 'yolo'
                           ? 'bg-amber-soft text-foreground'
-                          : 'bg-primary/10 text-foreground'
+                          : 'bg-emphasis/10 text-foreground'
                         : 'text-foreground/90 hover:bg-accent/70',
                     )}
                   >
@@ -403,7 +403,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
                         <Check
                           className={cn(
                             'size-3.5',
-                            choiceTone === 'yolo' ? 'text-amber' : 'text-primary',
+                            choiceTone === 'yolo' ? 'text-amber' : 'text-emphasis',
                           )}
                           strokeWidth={2.25}
                         />

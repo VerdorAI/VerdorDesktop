@@ -340,7 +340,7 @@ export const ContinuationMarkerRow = React.memo(function ContinuationMarkerRow({
                   type="button"
                   data-slot="continuation-marker-jump-source-btn"
                   onClick={() => onJumpToSource(marker)}
-                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-primary/10 px-2.5 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/18"
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-emphasis/10 px-2.5 text-[11.5px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/18"
                 >
                   <ArrowUpLeft className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
                   <span>{t('continuation.jumpToSource')}</span>

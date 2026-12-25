@@ -432,7 +432,7 @@ export const SlashCommandListContent: React.FC<{
                     !cmd.available
                       ? 'text-muted-foreground'
                       : isSkill || isActive
-                        ? 'text-primary'
+                        ? 'text-emphasis'
                         : 'text-muted-foreground',
                   )}
                 >
@@ -466,7 +466,7 @@ export const SlashCommandListContent: React.FC<{
                           className={cn(
                             'rounded-sm px-1.5 py-0.5 text-[10px] font-medium leading-none',
                             isSkill
-                              ? 'bg-primary/10 text-primary'
+                              ? 'bg-emphasis/10 text-emphasis'
                               : 'bg-muted/80 text-muted-foreground',
                           )}
                         >

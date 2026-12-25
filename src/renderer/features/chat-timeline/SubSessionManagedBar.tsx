@@ -188,7 +188,7 @@ export const SubSessionManagedBar: React.FC<SubSessionManagedBarProps> = ({
               aria-hidden="true"
               className={cn(
                 'inline-flex size-5 shrink-0 items-center justify-center rounded-full',
-                isTurnRunning ? 'bg-primary/12 text-primary' : 'bg-muted text-muted-foreground',
+                isTurnRunning ? 'bg-emphasis/12 text-emphasis' : 'bg-muted text-muted-foreground',
               )}
             >
               <Sparkles className="size-3" strokeWidth={1.85} />

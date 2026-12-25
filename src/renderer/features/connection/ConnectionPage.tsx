@@ -111,7 +111,7 @@ function ConnectionErrorBanner({ detail }: ConnectionErrorBannerProps) {
             >
               {copyState === 'copied' ? (
                 <>
-                  <Check className="size-3 text-primary" strokeWidth={1.75} />
+                  <Check className="size-3 text-emphasis" strokeWidth={1.75} />
                   <span>{t('connection.errorBanner.copiedDiagnostics')}</span>
                 </>
               ) : (
@@ -729,7 +729,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
           >
             <div className="mx-auto w-full max-w-[720px] space-y-4">
               <div className="space-y-1">
-                <div className="inline-flex items-center gap-2 font-serif text-[12px] tracking-[0.12em] text-primary">
+                <div className="inline-flex items-center gap-2 font-serif text-[12px] tracking-[0.12em] text-emphasis">
                   <span aria-hidden="true" className="h-[1px] w-4 bg-primary/50" />
                   <span>{t('connection.page.connectOtherDevices')}</span>
                 </div>
@@ -779,7 +779,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
             {isConnected ? (
               <div
                 data-slot="connected-node-summary"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/35 bg-card px-4 py-3"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emphasis/35 bg-card px-4 py-3"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <StatusIndicator

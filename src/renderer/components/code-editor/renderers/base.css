@@ -404,7 +404,7 @@
 
 /* 统一悬浮查找高亮与当前命中标记（BUG 0139） */
 .verdor-code-editor .verdor-cm-find-scope {
-  background-color: color-mix(in oklch, var(--primary) 8%, transparent);
+  background-color: color-mix(in oklch, var(--emphasis) 8%, transparent);
 }
 
 .verdor-code-editor .verdor-cm-find-match {
@@ -413,8 +413,8 @@
 }
 
 .verdor-code-editor .verdor-cm-find-match-current {
-  background-color: color-mix(in oklch, var(--primary) 38%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 75%, transparent);
+  background-color: color-mix(in oklch, var(--emphasis) 38%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--emphasis) 75%, transparent);
   border-radius: 2px;
 }
 
@@ -490,7 +490,7 @@
 }
 
 .verdor-code-editor.verdor-code-editor--static [data-verdor-find-active-line="true"] {
-  box-shadow: inset 3px 0 0 var(--primary);
+  box-shadow: inset 3px 0 0 var(--emphasis);
 }
 
 .verdor-code-editor.verdor-code-editor--static .verdor-diff-inline-add {

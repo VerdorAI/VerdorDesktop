@@ -172,7 +172,7 @@ export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
                 className={cn(
                   'rounded-lg border p-3.5 tx-fast',
                   isCurrentSessionWt
-                    ? 'border-primary/40 bg-background/70'
+                    ? 'border-emphasis/40 bg-background/70'
                     : 'border-border bg-card',
                 )}
               >
@@ -181,7 +181,7 @@ export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
                     <GitBranch
                       className={cn(
                         'size-3.5 shrink-0',
-                        isCurrentSessionWt ? 'text-primary' : 'text-muted-foreground',
+                        isCurrentSessionWt ? 'text-emphasis' : 'text-muted-foreground',
                       )}
                       strokeWidth={1.75}
                     />
@@ -194,7 +194,7 @@ export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
                     className={cn(
                       'shrink-0 text-[12px]',
                       isCurrentSessionWt
-                        ? 'font-medium text-primary'
+                        ? 'font-medium text-emphasis'
                         : wt.dirty
                           ? 'text-amber'
                           : 'text-muted-foreground',

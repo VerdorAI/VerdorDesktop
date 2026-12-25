@@ -31,6 +31,8 @@
 
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  /* 选中 / 强调色（选中浅底、强调文字与描边）；实心填充与焦点环仍走 primary */
+  --color-emphasis: var(--emphasis);
 
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -1108,9 +1110,9 @@ html[data-motion="off"] .verdor-spine-running {
 }
 
 .verdor-tag-bamboo {
-  background: color-mix(in srgb, var(--primary) 13%, transparent);
-  border-color: color-mix(in srgb, var(--primary) 24%, transparent);
-  color: var(--primary);
+  background: color-mix(in srgb, var(--emphasis) 13%, transparent);
+  border-color: color-mix(in srgb, var(--emphasis) 24%, transparent);
+  color: var(--emphasis);
 }
 
 .verdor-tag-lapis {
@@ -1145,7 +1147,7 @@ html[data-motion="off"] .verdor-spine-running {
 
 .verdor-tag-stack-front.verdor-tag-bamboo,
 .verdor-tag-stack-layer.verdor-tag-bamboo {
-  background: color-mix(in srgb, var(--primary) 15%, var(--card));
+  background: color-mix(in srgb, var(--emphasis) 15%, var(--card));
 }
 
 .verdor-tag-stack-front.verdor-tag-lapis,
@@ -2681,12 +2683,12 @@ html[data-motion='off'] .session-row-actions {
 }
 
 ::highlight(verdor-find-current) {
-  background-color: color-mix(in oklch, var(--primary) 42%, transparent);
+  background-color: color-mix(in oklch, var(--emphasis) 42%, transparent);
   color: inherit;
 }
 
 [data-verdor-find-active-line='true'] {
-  box-shadow: inset 2px 0 0 var(--primary);
+  box-shadow: inset 2px 0 0 var(--emphasis);
 }
 
 /* ============================================================================

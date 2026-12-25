@@ -164,7 +164,7 @@ export function RemoteNodeForms({
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1 sm:col-span-2">
             <label className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
-              <Lock className="size-3 text-primary" strokeWidth={1.75} />
+              <Lock className="size-3 text-emphasis" strokeWidth={1.75} />
               {t('connection.remote.certSha256Label')}
             </label>
             <input

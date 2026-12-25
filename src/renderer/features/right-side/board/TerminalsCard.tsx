@@ -113,7 +113,7 @@ function portButton(item: LiveTerminalItem, t: TranslateFn) {
       type="button"
       aria-label={t('board.terminals.previewPortAria', { port: previewPort })}
       onClick={() => useBrowserStore.getState().openUrlInRightBrowser(previewUrl)}
-      className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] text-primary hover:bg-primary/20"
+      className="inline-flex items-center gap-1 rounded bg-emphasis/10 px-1.5 py-0.5 font-mono text-[11px] text-emphasis hover:bg-emphasis/20"
     >
       <Globe size={12} aria-hidden />:{previewPort}
     </button>

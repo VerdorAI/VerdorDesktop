@@ -640,7 +640,7 @@ export const FlowTimelineBlockView: React.FC<FlowTimelineBlockViewProps> = React
               <LiveCollapsedTicker tickerKey={agg.latestTickerKey} text={agg.latestTickerText} />
             ) : null}
             {projection.running ? (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emphasis/10 px-1.5 py-0.5 text-[10.5px] font-medium text-emphasis">
                 <span aria-hidden="true" className="size-1.5 rounded-full bg-primary dot-running" />
                 {t('timeline.inProgress')}
               </span>

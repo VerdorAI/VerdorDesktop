@@ -97,7 +97,7 @@ export const ReleaseNotesDialog: React.FC<ReleaseNotesDialogProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <span
               aria-hidden="true"
-              className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary"
+              className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-emphasis/25 bg-emphasis/10 text-emphasis"
             >
               <Sparkles className="size-3.5" strokeWidth={1.75} />
             </span>

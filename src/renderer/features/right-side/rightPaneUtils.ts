@@ -86,10 +86,10 @@ export const GIT_STATUS_BADGE_MAP: Readonly<
   Record<string, { label: string; toneClass: string }>
 > = {
   M: createStatusBadge('M', 'text-amber'),
-  A: createStatusBadge('A', 'text-primary'),
+  A: createStatusBadge('A', 'text-emphasis'),
   D: createStatusBadge('D', 'text-destructive'),
   R: createStatusBadge('R', 'text-muted-foreground'),
-  '??': createStatusBadge('??', 'text-primary'),
+  '??': createStatusBadge('??', 'text-emphasis'),
 };
 
 // ==============================

@@ -109,7 +109,7 @@ export const MotionMicroDemo: React.FC<MotionMicroDemoProps> = ({ motionMode, cl
         type="button"
         data-slot="settings-motion-replay-btn"
         onClick={handleReplay}
-        className="inline-flex h-7 shrink-0 items-center rounded-md border border-border/80 bg-background/80 px-2.5 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-accent/70"
+        className="inline-flex h-7 shrink-0 items-center rounded-md border border-border/80 bg-background/80 px-2.5 text-[12px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-accent/70"
       >
         {t('components.microDemo.motion.replay')}
       </button>

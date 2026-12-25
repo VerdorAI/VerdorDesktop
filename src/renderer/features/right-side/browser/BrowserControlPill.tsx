@@ -205,7 +205,7 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
             : t('browser.pill.pausedByDevtoolsClosed');
 
   const leadingIcon = isAnnotating ? (
-    <MousePointerClick className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+    <MousePointerClick className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.8} aria-hidden="true" />
   ) : isDevTools ? (
     <Wrench className="size-3.5 shrink-0 text-destructive" strokeWidth={1.8} aria-hidden="true" />
   ) : null;

@@ -504,7 +504,7 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
                       type="button"
                       data-slot="turn-rollback-preview-diff-btn"
                       onClick={handleOpenCheckpoints}
-                      className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/10 cursor-pointer"
+                      className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-emphasis tx-fast hover:bg-emphasis/10 cursor-pointer"
                     >
                       <Eye className="size-3" strokeWidth={1.75} />
                       <span>{t('rollback.previewDiff')}</span>
@@ -522,7 +522,7 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
                   onClick={() => selectRollbackMode('ROLLBACK_MODE_CONVERSATION_AND_FILES')}
                   className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left tx-fast hover:bg-accent disabled:pointer-events-none disabled:opacity-45 cursor-pointer"
                 >
-                  <RotateCcw className="mt-0.5 size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                  <RotateCcw className="mt-0.5 size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
                   <div className="min-w-0 flex-1">
                     <div className="text-[12.5px] font-medium text-foreground">{t('rollback.modeBoth')}</div>
                     <div className="text-[11px] leading-snug text-muted-foreground">
@@ -631,7 +631,7 @@ export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
       data-slot="steer-message"
       className="max-w-[78%] rounded-lg border border-border/80 bg-secondary/75 px-3.5 py-2 text-[13.5px] leading-[1.55] text-foreground"
     >
-      <div className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-primary">
+      <div className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-emphasis">
         {isSteer ? (
           <>
             <Zap className="size-3" strokeWidth={1.75} />
@@ -707,8 +707,8 @@ export const TurnFooterActions = React.memo(function TurnFooterActions({
       >
         {copied ? (
           <>
-            <Check className="size-3.5 text-primary" strokeWidth={1.75} />
-            <span className="text-primary">{t('timeline.copied')}</span>
+            <Check className="size-3.5 text-emphasis" strokeWidth={1.75} />
+            <span className="text-emphasis">{t('timeline.copied')}</span>
           </>
         ) : (
           <Copy className="size-3.5" strokeWidth={1.75} />

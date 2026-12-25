@@ -294,7 +294,7 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
           data-slot="local-daemon-persistent-card"
           className={cn(
             'rounded-lg border bg-card p-4 tx-fast',
-            isPersistentConnected ? 'border-primary/45' : 'border-border',
+            isPersistentConnected ? 'border-emphasis/45' : 'border-border',
           )}
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -499,7 +499,7 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
                 >
                   {copyState === 'copied' ? (
                     <>
-                      <Check className="size-3 text-primary" strokeWidth={1.75} />
+                      <Check className="size-3 text-emphasis" strokeWidth={1.75} />
                       <span>{t('connection.localDaemon.copiedDiagnostics')}</span>
                     </>
                   ) : (
