@@ -391,6 +391,7 @@ export function detectGitEvent(
   command: string,
   output: string,
   prevRepoContext?: RepoContext | null,
+  options?: { readonly isError?: boolean },
 ): GitEventMetadata | null {
   // 1. 显式声明的 Git 专用工具名称
   if (
@@ -400,7 +401,7 @@ export function detectGitEvent(
   ) {
     return {
       kind: 'git_commit',
-      commit: parseGitCommit(input, command, output, prevRepoContext),
+      commit: parseGitCommit(input, command, output, prevRepoContext, options?.isError),
     };
   }
 
@@ -411,7 +412,7 @@ export function detectGitEvent(
   ) {
     return {
       kind: 'git_push',
-      push: parseGitPush(input, command, output, prevRepoContext),
+      push: parseGitPush(input, command, output, prevRepoContext, options?.isError),
     };
   }
 
@@ -434,13 +435,13 @@ export function detectGitEvent(
     if (GIT_COMMIT_CMD_RE.test(command)) {
       return {
         kind: 'git_commit',
-        commit: parseGitCommit(input, command, output, prevRepoContext),
+        commit: parseGitCommit(input, command, output, prevRepoContext, options?.isError),
       };
     }
     if (GIT_PUSH_CMD_RE.test(command)) {
       return {
         kind: 'git_push',
-        push: parseGitPush(input, command, output, prevRepoContext),
+        push: parseGitPush(input, command, output, prevRepoContext, options?.isError),
       };
     }
     if (GIT_SWITCH_CMD_RE.test(command)) {
@@ -488,13 +489,19 @@ export function sanitizeGitCommandOutput(
   const normalized = output.replace(/\r\n/g, '\n');
   const rawLines = normalized.split('\n');
   const hasCommitMeta = gitEvent?.kind === 'git_commit';
-  const hasMultiRepoCommits = Boolean(
+  const hasBatchCommits = Boolean(
     gitEvent?.kind === 'git_commit' && gitEvent.commit.entries && gitEvent.commit.entries.length > 1,
   );
   const hasPushMeta =
     gitEvent?.kind === 'git_push' ||
-    (gitEvent?.kind === 'git_commit' && Boolean(gitEvent.commit.inlinePush));
+    (gitEvent?.kind === 'git_commit' &&
+      (Boolean(gitEvent.commit.inlinePush) ||
+        Boolean(gitEvent.commit.entries?.some((entry) => Boolean(entry.inlinePush)))));
   const shortHash = gitEvent?.kind === 'git_commit' ? gitEvent.commit.shortHash : '';
+  const batchShortHashes =
+    gitEvent?.kind === 'git_commit' && gitEvent.commit.entries
+      ? gitEvent.commit.entries.map((entry) => entry.shortHash).filter(Boolean)
+      : [];
 
   const kept: string[] = [];
   let commitIndex = 0;
@@ -520,10 +527,10 @@ export function sanitizeGitCommandOutput(
     if (hasCommitMeta && COMMIT_HEADER_RE.test(line)) {
       commitIndex++;
       statsShown = false;
-      if (commitIndex === 1 || hasMultiRepoCommits) continue;
+      if (commitIndex === 1 || hasBatchCommits) continue;
     }
-    // 单仓提交仅清洗首个提交块，保持 BUG 0074 后续同仓提交可查；多仓批量提交则全部已结构化展示。
-    if (hasCommitMeta && (hasMultiRepoCommits || commitIndex === (hasHeader ? 1 : 0))) {
+    // 单仓单提交清洗首块；单次命令内多次提交（同仓或多仓批量）均已结构化平铺展示，清洗全部提交块样板并保留外围附加日志。
+    if (hasCommitMeta && (hasBatchCommits ? commitIndex >= 1 : commitIndex === (hasHeader ? 1 : 0))) {
       if (!statsShown && COMMIT_STATS_RE.test(line)) {
         statsShown = true;
         continue;
@@ -531,7 +538,14 @@ export function sanitizeGitCommandOutput(
       if (/^(?:create|delete)\s+mode\s+\d+\s+.+$/i.test(line)) continue;
       if (/^rename\s+.+?\s*\(\d+%\)$/i.test(line)) continue;
       // 命令末尾附带的 `git rev-parse --short HEAD` 纯哈希回显行。
-      if (/^[0-9a-f]{7,40}$/i.test(line) && (!shortHash || line.startsWith(shortHash))) continue;
+      if (
+        /^[0-9a-f]{7,40}$/i.test(line) &&
+        (!shortHash ||
+          line.startsWith(shortHash) ||
+          batchShortHashes.some((h) => line.startsWith(h)))
+      ) {
+        continue;
+      }
     }
 
     if (hasPushMeta || hasCommitMeta) {
@@ -587,15 +601,45 @@ interface CommandGitStep {
   readonly message?: string;
 }
 
+function extractPushPositionalTokens(tail: string): string[] {
+  const rawTokens = tokenizeSimpleShellSegment(tail);
+  const positional: string[] = [];
+  for (let i = 0; i < rawTokens.length; i += 1) {
+    const tok = rawTokens[i]!;
+    if (!tok) continue;
+    if (SHELL_REDIRECT_PREFIX_RE.test(tok)) {
+      const stripped = tok.replace(SHELL_REDIRECT_PREFIX_RE, '');
+      if (stripped.length === 0) i += 1;
+      continue;
+    }
+    if (tok.startsWith('-')) {
+      if (tok === '--repo' || tok === '--receive-pack' || tok === '--exec' || tok === '-o' || tok === '--push-option') {
+        i += 1;
+      }
+      continue;
+    }
+    positional.push(tok);
+  }
+  return positional;
+}
+
+function normalizePushBranchRefspec(rawBranch: string | undefined): string | undefined {
+  const trimmed = (rawBranch ?? '').trim();
+  if (!trimmed) return undefined;
+  const colonIdx = trimmed.lastIndexOf(':');
+  const candidate = colonIdx >= 0 ? trimmed.slice(colonIdx + 1) : trimmed;
+  return candidate.replace(/^\+/, '').replace(/^refs\/(?:heads|tags)\//, '').trim() || undefined;
+}
+
 /** 按复合命令分隔符拆解每条 `git commit` / `git push` 子命令并精准绑定各自的 `-C` 或前序 `cd` 仓库。 */
 function extractCommandGitSteps(command: string): CommandGitStep[] {
   if (!command) return [];
   const steps: CommandGitStep[] = [];
   let currentCdRepo = '';
-  // 按 && / || / ; / 换行分段，保留引号内的内容不拆分
+  // 按 && / || / | / ; / 换行分段，保留引号内的内容不拆分
   const segments = splitShellCommandSegments(command);
   for (const rawSeg of segments) {
-    const seg = rawSeg.trim();
+    const seg = rawSeg.trim().replace(/^[({\s]+/, '').replace(/[)}\s]+$/, '').trim();
     if (!seg) continue;
 
     const cdMatch = seg.match(/^(?:cd|pushd)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/);
@@ -628,14 +672,13 @@ function extractCommandGitSteps(command: string): CommandGitStep[] {
         ...(message ? { message } : {}),
       });
     } else {
-      const positionalTokens = tail
-        .split(/\s+/)
-        .filter((tok) => tok.length > 0 && !tok.startsWith('-'));
+      const positionalTokens = extractPushPositionalTokens(tail);
+      const branch = normalizePushBranchRefspec(positionalTokens[1]);
       steps.push({
         kind: 'push',
         ...(stepRepo ? { repo: stepRepo } : {}),
         ...(positionalTokens[0] ? { remote: positionalTokens[0] } : {}),
-        ...(positionalTokens[1] ? { branch: positionalTokens[1] } : {}),
+        ...(branch ? { branch } : {}),
       });
     }
   }
@@ -663,7 +706,13 @@ function splitShellCommandSegments(command: string): string[] {
       buf = '';
       continue;
     }
-    if ((ch === '&' && command[i + 1] === '&') || (ch === '|' && command[i + 1] === '|')) {
+    if (ch === '|') {
+      parts.push(buf);
+      buf = '';
+      if (command[i + 1] === '|') i += 1;
+      continue;
+    }
+    if (ch === '&' && command[i + 1] === '&') {
       parts.push(buf);
       buf = '';
       i += 1;
@@ -849,12 +898,12 @@ function parseGitProgressStages(output: string): {
     }
   }
 
-  // 计算单调综合进度（识别 To / range / [new tag] / [new branch] / [deleted] / up-to-date 视为 100%）
+  // 计算单调综合进度（识别 To / range / [new tag] / [new branch] / [deleted] / 中文等价与 up-to-date 视为 100%）
   const hasPushDoneMarker =
     /^\s*To\s+\S+/m.test(flat) ||
     /[0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40}\s+\S+\s+->\s+\S+/i.test(flat) ||
-    /^\s*\*\s*\[new\s+(?:tag|branch)\]\s+\S+\s+->\s+\S+/im.test(flat) ||
-    /^\s*-\s*\[deleted\]\s+\S+/im.test(flat) ||
+    /^\s*\*\s*\[(?:new\s+(?:tag|branch)|新标签|新分支)\]\s+\S+\s+->\s+\S+/im.test(flat) ||
+    /^\s*-\s*\[(?:deleted|已删除)\]\s+\S+/im.test(flat) ||
     /^\s*(?:Everything up-to-date|一切都是最新的)\s*$/im.test(flat);
 
   let overallPercent = 0;
@@ -903,11 +952,15 @@ function isGitProgressOrPushBoilerplateLine(line: string): boolean {
   if (/^Total\s+\d+\s+\(delta\s+\d+\)/i.test(line)) return true;
   if (/^总共\s*\d+\s*[（(]差异\s*\d+[）)]/.test(line)) return true;
   if (/^remote:\s*$/i.test(line)) return true;
-  if (/^(?:\+\s*)?[0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40}\s+\S+\s+->\s+\S+(?:\s+\(forced update\))?$/i.test(line)) {
+  if (
+    /^(?:\+\s*)?[0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40}\s+\S+\s+->\s+\S+(?:\s+(?:\(forced update\)|[（(]强制更新[）)]))?$/i.test(
+      line,
+    )
+  ) {
     return true;
   }
-  if (/^\*\s*\[new\s+(?:branch|tag)\]\s+\S+\s+->\s+\S+$/i.test(line)) return true;
-  if (/^-\s*\[deleted\]\s+\S+$/i.test(line)) return true;
+  if (/^\*\s*\[(?:new\s+(?:branch|tag)|新分支|新标签)\]\s+\S+\s+->\s+\S+$/i.test(line)) return true;
+  if (/^-\s*\[(?:deleted|已删除)\]\s+\S+$/i.test(line)) return true;
   if (/^(?:Everything up-to-date|一切都是最新的)$/i.test(line)) return true;
   if (/^To\s+\S+$/i.test(line)) return true;
   return false;
@@ -964,12 +1017,11 @@ function extractPushRemoteAndBranchFromCommand(command: string): {
   const pushMatch = command.match(/\bgit\s+(?:-C\s+(?:"[^"]+"|'[^']+'|\S+)\s+)?push\b([^;&|\n]*)/);
   if (!pushMatch) return {};
   const tail = (pushMatch[1] ?? '').trim();
-  const positionalTokens = tail
-    .split(/\s+/)
-    .filter((tok) => tok.length > 0 && !tok.startsWith('-'));
+  const positionalTokens = extractPushPositionalTokens(tail);
+  const branch = normalizePushBranchRefspec(positionalTokens[1]);
   return {
     ...(positionalTokens[0] ? { remote: positionalTokens[0] } : {}),
-    ...(positionalTokens[1] ? { branch: positionalTokens[1] } : {}),
+    ...(branch ? { branch } : {}),
   };
 }
 
@@ -994,17 +1046,17 @@ function parsePushRefUpdatesFromBlock(blockText: string): ParsedPushRefUpdate[] 
     const line = rawLine.trim();
     if (!line) continue;
 
-    const newTag = line.match(/^\*\s*\[new tag\]\s+\S+\s+->\s+(\S+)$/i);
+    const newTag = line.match(/^\*\s*\[(?:new tag|新标签)\]\s+\S+\s+->\s+(\S+)$/i);
     if (newTag?.[1]) {
       updates.push({ refKind: 'tag', branch: newTag[1] });
       continue;
     }
-    const newBranch = line.match(/^\*\s*\[new branch\]\s+\S+\s+->\s+(\S+)$/i);
+    const newBranch = line.match(/^\*\s*\[(?:new branch|新分支)\]\s+\S+\s+->\s+(\S+)$/i);
     if (newBranch?.[1]) {
       updates.push({ refKind: 'new_branch', branch: newBranch[1] });
       continue;
     }
-    const deleted = line.match(/^-\s*\[deleted\]\s+(\S+)$/i);
+    const deleted = line.match(/^-\s*\[(?:deleted|已删除)\]\s+(\S+)$/i);
     if (deleted?.[1]) {
       updates.push({ refKind: 'deleted', branch: deleted[1] });
       continue;
@@ -1014,7 +1066,9 @@ function parsePushRefUpdatesFromBlock(blockText: string): ParsedPushRefUpdate[] 
       updates.push({ refKind: 'force_update', branch: forceRange[2], refRange: forceRange[1] });
       continue;
     }
-    const normalRange = line.match(/^([0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40})\s+\S+\s+->\s+(\S+)$/i);
+    const normalRange = line.match(
+      /^([0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40})\s+\S+\s+->\s+(\S+)(?:\s+(?:\(forced update\)|[（(]强制更新[）)]))?$/i,
+    );
     if (normalRange?.[1] && normalRange?.[2]) {
       updates.push({
         refKind: normalRange[1].includes('...') ? 'force_update' : 'commit',
@@ -1042,8 +1096,8 @@ function splitPushOutputBlocks(output: string): ParsedPushOutputBlock[] {
     /^(?:remote:\s*)?(?:Enumerating objects|枚举对象中)\s*[:：]/i.test(trimmed);
 
   const isRefResultLine = (trimmed: string): boolean =>
-    /^\*\s*\[new\s+(?:tag|branch)\]\s+/i.test(trimmed) ||
-    /^-\s*\[deleted\]\s+/i.test(trimmed) ||
+    /^\*\s*\[(?:new\s+(?:tag|branch)|新标签|新分支)\]\s+/i.test(trimmed) ||
+    /^-\s*\[(?:deleted|已删除)\]\s+/i.test(trimmed) ||
     /^(?:\+\s*)?[0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40}\s+\S+\s+->\s+\S+/i.test(trimmed) ||
     /^(?:Everything up-to-date|一切都是最新的)$/i.test(trimmed);
 
@@ -1116,9 +1170,11 @@ function buildMultiPushEntries(
   fallbackRemote: string,
   fallbackBranch: string,
   commitCountHint: number | undefined,
+  isError = false,
 ): GitPushTargetEntry[] {
   const entries: GitPushTargetEntry[] = [];
-  const count = Math.max(blocks.length, pushSteps.length);
+  // 命令失败时仅依据真实产出的推送块构造条目，不为未执行或失败中断的后续 pushSteps 伪造成功提交。
+  const count = isError ? blocks.length : Math.max(blocks.length, pushSteps.length);
   for (let i = 0; i < count; i += 1) {
     const step = pushSteps[i];
     const block = blocks[i];
@@ -1181,6 +1237,7 @@ function parseGitCommit(
   command: string,
   output: string,
   prevRepoContext?: RepoContext | null,
+  isError = false,
 ): GitCommitMetadata {
   const allSteps = extractCommandGitSteps(command);
   const commitSteps = allSteps.filter((s) => s.kind === 'commit');
@@ -1234,23 +1291,56 @@ function parseGitCommit(
   const distinctPushRepos = new Set(pushBlocks.map((b) => b.repoFromRemote).filter(Boolean));
   const isMultiRepoBatch = distinctCommitRepos.size > 1 || distinctPushRepos.size > 1;
 
+  // 单次命令内产出多个 commit 头（无论跨多仓库还是同仓库连续多次提交）统一提取结构化 entries。
   let batchEntries: GitCommitBatchEntry[] | undefined;
-  if (isMultiRepoBatch && headerMatches.length > 1) {
-    batchEntries = headerMatches.map((hm, idx) => {
+  if (headerMatches.length > 1) {
+    const rawChunks = headerMatches.map((hm, idx) => {
       const start = (hm.index ?? 0) + hm[0].length;
       const nextStart = headerMatches[idx + 1]?.index ?? output.length;
       const chunk = output.slice(start, nextStart);
+      return { hm, chunk, entryPushBlocks: splitPushOutputBlocks(chunk) };
+    });
+    const chunksWithPushCount = rawChunks.filter((c) => c.entryPushBlocks.length > 0).length;
+    const lastChunkIdx = rawChunks.length - 1;
+    // 先连续提交多次、最后在末尾统一推送（含同仓单/多引用或先全仓提交再统一多仓推送）时，
+    // 归口到顶层 inlinePush 统一平铺呈现，避免把整批推送错贴在最后一条 commit 下或漏掉后续推送。
+    const isTrailingUnifiedPushOnly =
+      chunksWithPushCount === 1 &&
+      rawChunks[lastChunkIdx]!.entryPushBlocks.length > 0 &&
+      (!isMultiRepoBatch || rawChunks[lastChunkIdx]!.entryPushBlocks.length > 1);
+    const hasMultiBlockOrMultiRefChunk = rawChunks.some(
+      (c) =>
+        c.entryPushBlocks.length > 1 ||
+        c.entryPushBlocks.some((block) => block.refs.length > 1),
+    );
+    const hasCrossRepoChunkPush = rawChunks.some((c, idx) => {
+      const commitRepo = commitSteps[idx]?.repo;
+      if (!commitRepo || c.entryPushBlocks.length === 0) return false;
+      return c.entryPushBlocks.some(
+        (block) => block.repoFromRemote && block.repoFromRemote !== commitRepo,
+      );
+    });
+    const attachPerEntryPush =
+      chunksWithPushCount > 0 &&
+      !isTrailingUnifiedPushOnly &&
+      !hasMultiBlockOrMultiRefChunk &&
+      !hasCrossRepoChunkPush;
+    let pushStepCursor = 0;
+
+    batchEntries = rawChunks.map(({ hm, chunk, entryPushBlocks }, idx) => {
       const st = chunk.match(COMMIT_STATS_RE);
       const entryHash = hm[2] ?? '';
       const entryBranch = hm[1] || branch;
-      const entryPushBlocks = splitPushOutputBlocks(chunk);
-      const entryPushBlock = entryPushBlocks[0];
-      const entryPushStep = pushSteps[idx];
+      const entryPushBlock = attachPerEntryPush ? entryPushBlocks[0] : undefined;
+      const entryPushStep =
+        attachPerEntryPush && entryPushBlock
+          ? pushSteps[pushStepCursor++] ?? pushSteps[idx]
+          : undefined;
       const entryRepo =
         commitSteps[idx]?.repo ||
         entryPushBlock?.repoFromRemote ||
         entryPushStep?.repo ||
-        undefined;
+        (!isMultiRepoBatch ? repo : undefined);
       const entryChangedFiles = parseChangedFilesFromCommitOutput(chunk);
       const entryRef = entryPushBlock?.refs[0];
       const entryInlinePush: GitInlinePushSummary | undefined = entryPushBlock
@@ -1289,8 +1379,9 @@ function parseGitCommit(
     Boolean(pushOutcome.refKind) ||
     GIT_PUSH_CMD_RE.test(command);
 
+  const totalPushRefs = pushBlocks.reduce((acc, block) => acc + block.refs.length, 0);
   const inlinePushEntries =
-    hasInlinePush && (pushBlocks.length > 1 || pushSteps.length > 1)
+    hasInlinePush && (pushBlocks.length > 1 || pushSteps.length > 1 || totalPushRefs > 1)
       ? buildMultiPushEntries(
           pushSteps,
           pushBlocks,
@@ -1298,6 +1389,7 @@ function parseGitCommit(
           pushCmdMeta.remote || 'origin',
           pushOutcome.branch || pushCmdMeta.branch || branch || 'main',
           1,
+          isError,
         )
       : undefined;
 
@@ -1337,6 +1429,7 @@ function parseGitPush(
   command: string,
   output: string,
   prevRepoContext?: RepoContext | null,
+  isError = false,
 ): GitPushMetadata {
   const pushSteps = extractCommandGitSteps(command).filter((s) => s.kind === 'push');
   const pushBlocks = splitPushOutputBlocks(output);
@@ -1415,9 +1508,10 @@ function parseGitPush(
     remote,
     branch,
     explicitCount ?? parsedCount ?? (commits.length > 0 ? commits.length : undefined),
+    isError,
   );
   const isMultiPush = entries.length > 1;
-  const firstProgress = pushBlocks[0]?.progress ?? parseGitProgressStages(output);
+  const activeProgress = pushBlocks.at(-1)?.progress ?? parseGitProgressStages(output);
 
   return {
     remote,
@@ -1428,13 +1522,13 @@ function parseGitPush(
     ...(repo ? { repo } : {}),
     ...(pushOutcome.remoteUrl ? { remoteUrl: pushOutcome.remoteUrl } : {}),
     ...(pushOutcome.refRange ? { refRange: pushOutcome.refRange } : {}),
-    ...(firstProgress.stages.length > 0
+    ...(activeProgress.stages.length > 0
       ? {
-          progressStages: firstProgress.stages,
-          overallPercent: firstProgress.overallPercent,
+          progressStages: activeProgress.stages,
+          overallPercent: activeProgress.overallPercent,
         }
       : {}),
-    ...(firstProgress.transferSummary ? { transferSummary: firstProgress.transferSummary } : {}),
+    ...(activeProgress.transferSummary ? { transferSummary: activeProgress.transferSummary } : {}),
     ...(isMultiPush ? { entries } : {}),
   };
 }

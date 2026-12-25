@@ -179,6 +179,7 @@ export function storedMessagesToTurns(
             prev.inputJson,
             block.toolResult.output,
             repoContext,
+            block.toolResult.isError ? { isError: true } : undefined,
           );
           flatItems[existingIdx] = {
             ...prev,
@@ -195,6 +196,7 @@ export function storedMessagesToTurns(
             '',
             block.toolResult.output,
             repoContext,
+            block.toolResult.isError ? { isError: true } : undefined,
           );
           flatItems.push({
             id: `tool-res-${block.toolResult.toolCallId}-${idx}`,

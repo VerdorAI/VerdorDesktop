@@ -539,7 +539,7 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
     expect(render(true)).toContain('发布日志正文');
   });
 
-  it('§8.2b: GitTimelineItem renders inline push progress bar, changed files and omits raw command wrapper noise', () => {
+  it('§8.2b: GitTimelineItem renders textified inline push status without card wrapper, changed files and omits raw command wrapper noise', () => {
     const commitWithPush = makeToolNode('git-push-1', 'run_command', {
       status: 'completed',
       output: [
@@ -594,11 +594,11 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
       />,
     );
 
-    expect(completedHtml).toContain('data-slot="git-progress-card"');
-    expect(completedHtml).toContain('data-slot="git-progress-fill"');
+    expect(completedHtml).toContain('data-slot="git-progress-row"');
+    expect(completedHtml).not.toContain('data-slot="git-progress-card"');
+    expect(completedHtml).not.toContain('data-slot="git-progress-fill"');
+    expect(completedHtml).not.toContain('role="progressbar"');
     expect(completedHtml).toContain('data-slot="git-changed-files"');
-    expect(completedHtml).toContain('role="progressbar"');
-    expect(completedHtml).toContain('aria-valuenow="100"');
     expect(completedHtml).toContain('VerdorDocument');
     expect(completedHtml).toContain('已推送至 origin/master');
     expect(completedHtml).toContain('9955ef9..a48117f');
@@ -607,7 +607,7 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
     expect(completedHtml).not.toContain('Counting objects:');
     expect(completedHtml).toContain('aria-expanded="false"');
     const [summary, details] = completedHtml.split('data-slot="git-progress-details"');
-    expect(summary).toContain('aria-valuenow="100"');
+    expect(summary).toContain('已推送至 origin/master');
     expect(summary).not.toContain('git-extra-output');
     expect(details).toMatch(/^[^>]*hidden=""/);
     expect(details).toContain('data-slot="git-progress-stage"');
@@ -645,13 +645,13 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
       />,
     );
     expect(runningHtml).toContain('正在推送至 origin/master');
-    expect(runningHtml).toContain('压缩对象');
-    expect(runningHtml).toContain('3/6');
+    expect(runningHtml).toContain('压缩对象 3/6');
     expect(runningHtml).toContain('aria-valuenow="33"');
-    expect(runningHtml).toContain('scaleX(0.33)');
+    expect(runningHtml).toContain('33%');
+    expect(runningHtml).not.toContain('data-slot="git-progress-fill"');
   });
 
-  it('0062 · 独立推送常显进度，只有实际详情可展开，失败信息不依赖展开', () => {
+  it('0062 · 独立推送极简文本化，空完成态不渲染多余重复行，失败原因直接可见', () => {
     const renderPush = (output: string, isError: boolean) => {
       const item = makeToolNode('push', 'bash', {
         status: 'completed', isError, output,
@@ -665,16 +665,15 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
       );
     };
     const empty = renderPush('', false);
-    expect(empty).toContain('aria-valuenow="100"');
+    expect(empty).not.toContain('data-slot="git-progress-card"');
+    expect(empty).not.toContain('data-slot="git-progress-row"');
     expect(empty).not.toContain('aria-expanded');
     expect(empty).not.toContain('git-progress-details');
 
     const failed = renderPush('fatal: unable to push', true);
     const [summary, details] = failed.split('data-slot="git-progress-details"');
     expect(summary).toContain('推送至 origin/master 未完成');
-    expect(summary).toContain('aria-expanded="false"');
-    expect(summary).toContain('aria-valuenow="0"');
-    expect(details).toMatch(/^[^>]*hidden=""/);
+    expect(details).not.toMatch(/^[^>]*hidden=""/);
     expect(details).toContain('fatal: unable to push');
   });
 

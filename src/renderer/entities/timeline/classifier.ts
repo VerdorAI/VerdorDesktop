@@ -576,6 +576,8 @@ export interface ClassifyActivityOptions {
   readonly linkedSubagentId?: string;
   /** 后端识别来源层级（`'acp_native' | 'meta_transcript' | 'heuristic'`，可选）。 */
   readonly recognitionTier?: string;
+  /** 本次工具调用是否以错误终态结束（用于避免对失败中断的多段推送伪造成功条目）。 */
+  readonly isError?: boolean;
 }
 
 export function classifyActivityStep(
@@ -594,19 +596,47 @@ export function classifyActivityStep(
     'cwd', 'workdir', 'workingDirectory', 'working_directory', 'workspaceRoot', 'repo', 'repository',
   ]);
   const location = workingDirectory ? { workingDirectory } : {};
-  const gitEvent = detectGitEvent(normalizedName, input, command, output, prevRepoContext);
+  const gitEvent = detectGitEvent(normalizedName, input, command, output, prevRepoContext, {
+    isError: options?.isError,
+  });
   if (gitEvent) {
     if (gitEvent.kind === 'git_commit') {
       const { commit } = gitEvent;
-      const batchCount = commit.entries?.length ?? 0;
+      const batchEntries = commit.entries ?? [];
+      const batchCount = batchEntries.length;
+      const distinctCommitRepos =
+        batchCount > 1
+          ? new Set(batchEntries.map((entry) => entry.repo).filter(Boolean))
+          : null;
       const target =
         batchCount > 1
-          ? tChat('activity.targets.multiProjectCommit', { count: batchCount })
+          ? distinctCommitRepos && distinctCommitRepos.size > 1
+            ? distinctCommitRepos.size === batchCount
+              ? tChat('activity.targets.multiProjectCommit', { count: batchCount })
+              : tChat('activity.targets.multiProjectMultiCommit', {
+                  repoCount: distinctCommitRepos.size,
+                  count: batchCount,
+                })
+            : tChat('activity.targets.multiCommit', { count: batchCount })
           : commit.shortHash
             ? `${commit.summary} (${commit.shortHash})`
             : commit.summary;
-      const diffStats =
-        commit.insertions !== undefined || commit.deletions !== undefined
+      const batchAdded =
+        batchCount > 1
+          ? batchEntries.reduce((acc, entry) => acc + (entry.insertions ?? 0), 0)
+          : undefined;
+      const batchRemoved =
+        batchCount > 1
+          ? batchEntries.reduce((acc, entry) => acc + (entry.deletions ?? 0), 0)
+          : undefined;
+      const hasBatchDiff =
+        batchCount > 1 &&
+        batchEntries.some(
+          (entry) => entry.insertions !== undefined || entry.deletions !== undefined,
+        );
+      const diffStats = hasBatchDiff
+        ? { added: batchAdded ?? 0, removed: batchRemoved ?? 0 }
+        : commit.insertions !== undefined || commit.deletions !== undefined
           ? { added: commit.insertions ?? 0, removed: commit.deletions ?? 0 }
           : undefined;
       return {

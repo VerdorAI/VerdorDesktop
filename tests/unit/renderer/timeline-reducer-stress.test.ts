@@ -46,7 +46,7 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
     expect(meta.diffStats).toEqual({ added: 42, removed: 7 });
   });
 
-  it('0074 · 只归入首个提交的文件和统计，后续提交与发布记录保留在详情', () => {
+  it('0074 · 同仓连续多次提交结构化拆入 entries，外围统计与发布记录保留在详情', () => {
     const raw = [
       ' 23 files changed, 300 insertions(+)',
       '[master 934884b] fix: 修复发布工具',
@@ -59,15 +59,22 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
       '## 发布说明',
     ].join('\n');
     const meta = classifyActivityStep('bash', JSON.stringify({ command: 'git commit -m fix && git commit -m feat' }), raw);
+    expect(meta.target).toBe('2 个提交');
+    expect(meta.diffStats).toEqual({ added: 90, removed: 1 });
     expect(meta.git).toMatchObject({ kind: 'git_commit', commit: {
       shortHash: '934884b', filesChanged: 1, insertions: 6, deletions: 1,
       changedFiles: [{ status: 'added', path: 'action.yml' }],
+      entries: [
+        { shortHash: '934884b', summary: 'fix: 修复发布工具', filesChanged: 1, insertions: 6, deletions: 1 },
+        { shortHash: 'fb3029c', summary: 'feat: 增加发布信息', filesChanged: 9, insertions: 84 },
+      ],
     } });
     const extra = sanitizeGitCommandOutput(raw, meta.git);
     expect(extra).not.toContain('create mode 100644 action.yml');
+    expect(extra).not.toContain('[master fb3029c]');
+    expect(extra).not.toContain('create mode 100644 internal/release_test.go');
     expect(extra).toContain('23 files changed');
-    expect(extra).toContain('[master fb3029c]');
-    expect(extra).toContain('internal/release_test.go');
+    expect(extra).toContain('## master...origin/master [ahead 3]');
     expect(extra).toContain('## 发布说明');
   });
 

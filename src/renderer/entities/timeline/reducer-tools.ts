@@ -361,6 +361,7 @@ export function applyToolCallCompleted(
         previousFilePath: cur.activity.filePath,
         ...(linkedSubagentId ? { linkedSubagentId } : {}),
         ...(cur.recognitionTier ? { recognitionTier: cur.recognitionTier } : {}),
+        ...(ev.isError ? { isError: true } : {}),
       },
     );
     const { liveEditProgress: _clearedLiveProgress, ...curWithoutLive } = cur;
