@@ -77,8 +77,8 @@ export interface MarketSearch {
   plugin?: string;
 }
 
-/** 用量画布路由的统计时间范围枚举。 */
-export type UsageRouteRange = '7d' | '30d' | 'all';
+/** 用量画布路由的有界统计时间范围枚举。 */
+export type UsageRouteRange = 'today' | 'yesterday' | '24h' | '7d' | '30d';
 
 /** `/nodes/$nodeId/usage` 路由的 URL Search 参数结构。 */
 export interface UsageSearch {
@@ -294,7 +294,13 @@ export function validateMarketSearch(search: Record<string, unknown>): MarketSea
  */
 export function validateUsageSearch(search: Record<string, unknown>): UsageSearch {
   const result: UsageSearch = {};
-  if (search.range === '7d' || search.range === '30d' || search.range === 'all') {
+  if (
+    search.range === 'today' ||
+    search.range === 'yesterday' ||
+    search.range === '24h' ||
+    search.range === '7d' ||
+    search.range === '30d'
+  ) {
     result.range = search.range;
   }
   if (

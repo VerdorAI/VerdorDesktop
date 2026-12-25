@@ -842,8 +842,8 @@ export function getQuotaSeverityMeta(usedPercent: number): QuotaSeverityMeta {
     tier: 'normal',
     strokeVar: 'var(--primary)',
     trackVar,
-    textClass: 'text-primary',
-    badgeClass: 'bg-primary/10 text-primary',
+    textClass: 'text-emphasis',
+    badgeClass: 'bg-emphasis/10 text-emphasis',
     barClass: 'bg-primary',
   };
 }
@@ -876,7 +876,7 @@ export function getQuotaPacingMeta(
   }
   return {
     label: ut('usage.helpers.pacing.steady'),
-    badgeClass: 'bg-primary/10 text-primary',
+    badgeClass: 'bg-emphasis/10 text-emphasis',
   };
 }
 
@@ -903,14 +903,18 @@ export function formatDataSourceLabel(dataSource: string): string {
 }
 
 /**
- * 格式化时间范围键为界面标签。
+ * 格式化有界时间范围键为界面标签（今天 / 昨天 / 近 24 小时 / 近 7 天 / 近 30 天）。
  */
 export function formatUsageRangeLabel(range: UsageTimeRangeKey): string {
   switch (range) {
+    case 'today':
+      return ut('usage.helpers.range.today');
+    case 'yesterday':
+      return ut('usage.helpers.range.yesterday');
+    case '24h':
+      return ut('usage.helpers.range.24h');
     case '30d':
       return ut('usage.helpers.range.30d');
-    case 'all':
-      return ut('usage.helpers.range.all');
     case '7d':
     default:
       return ut('usage.helpers.range.7d');
@@ -918,9 +922,13 @@ export function formatUsageRangeLabel(range: UsageTimeRangeKey): string {
 }
 
 /**
- * 将 `YYYY-MM-DD` 日期键格式化为简洁横轴刻度（如 `12/08`）。
+ * 将 `YYYY-MM-DD` 日期键或 `YYYY-MM-DDTHH:mm` 小时桶键格式化为简洁横轴刻度（如 `12/08` 或 `14:00`）。
  */
 export function formatDayKeyShort(dayKey: string): string {
+  const tIdx = dayKey.indexOf('T');
+  if (tIdx > 0) {
+    return dayKey.slice(tIdx + 1);
+  }
   const parts = dayKey.split('-');
   if (parts.length === 3) {
     return `${parts[1]}/${parts[2]}`;
@@ -929,14 +937,20 @@ export function formatDayKeyShort(dayKey: string): string {
 }
 
 /**
- * 将 `YYYY-MM-DD` 日期键格式化为悬浮卡标题（如 `12 月 8 日`）。
+ * 将 `YYYY-MM-DD` 日期键或 `YYYY-MM-DDTHH:mm` 小时桶键格式化为悬浮卡标题（如 `12 月 8 日` 或 `12 月 8 日 14:00`）。
  */
 export function formatDayKeyFull(dayKey: string): string {
-  const parts = dayKey.split('-');
+  const tIdx = dayKey.indexOf('T');
+  const datePart = tIdx > 0 ? dayKey.slice(0, tIdx) : dayKey;
+  const timePart = tIdx > 0 ? dayKey.slice(tIdx + 1) : '';
+  const parts = datePart.split('-');
   if (parts.length === 3) {
     const month = Number(parts[1]);
     const day = Number(parts[2]);
     if (Number.isFinite(month) && Number.isFinite(day)) {
+      if (timePart) {
+        return ut('usage.helpers.dayHourFull', { month, day, time: timePart });
+      }
       return ut('usage.helpers.dayFull', { month, day });
     }
   }

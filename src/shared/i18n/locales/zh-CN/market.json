@@ -1177,12 +1177,39 @@
     }
   },
   "usage": {
+    "sidebar": {
+      "asideAria": "用量导览栏",
+      "pinAria": "固定用量导览栏",
+      "collapseAria": "收起用量导览栏",
+      "collapseTitle": "收起用量导览栏 (⌘\\)",
+      "searchPlaceholder": "筛选智能体或账号…",
+      "searchAria": "筛选智能体或账号",
+      "commandPaletteTitle": "打开命令面板 ({{shortcut}})",
+      "commandPaletteAria": "打开命令面板",
+      "globalOverview": "全局总览",
+      "emptyHint": "当前设备暂无已登录智能体，前往设置完成登录后即可在此导览各助手余量。",
+      "noMatchQuery": "无匹配「{{query}}」的智能体",
+      "groupLivePlan": "订阅额度",
+      "subscribedFallback": "订阅计划",
+      "unsignedCount": "还有 {{count}} 个助手未登录",
+      "toggleThemeAria": "切换浅色或暗色主题",
+      "openSettingsAria": "打开设置",
+      "resizeAria": "拖拽调整导览栏宽度"
+    },
     "canvas": {
       "ranges": {
+        "today": "今天",
+        "yesterday": "昨天",
+        "24h": "近 24 小时",
         "7d": "7 天",
-        "30d": "30 天",
-        "all": "全部"
+        "30d": "30 天"
       },
+      "overviewTitle": "用量总览",
+      "expectedCursorLegend": "理想时间进度刻线",
+      "clickRowForDetail": "点击任意行查看完整窗口与近期对话",
+      "colAgentAndPlan": "智能体与套餐",
+      "colPrimaryWindow": "主窗口剩余额度",
+      "colSecondaryWindow": "长周期 / 分组剩余额度",
       "toastRefreshedAll": "已更新 {{count}} 个助手的订阅额度",
       "toastCooldownAll": "刚刚已刷新过额度，已保留最新记录",
       "toastRefreshedOne": "已刷新当前助手订阅额度",
@@ -1217,6 +1244,7 @@
       "fallbackCost": "估算费用",
       "fallbackTokens": "总消耗",
       "dailyAvg": "日均 {{value}}",
+      "hourlyAvg": "时均 {{value}}",
       "kpiTotalTokens": "总消耗 Token",
       "daySlice": "当日切片",
       "dayShare": "占周期 {{pct}}%",
@@ -1410,11 +1438,14 @@
         "default": "已同步"
       },
       "range": {
+        "today": "今天",
+        "yesterday": "昨天",
+        "24h": "近 24 小时",
         "7d": "近 7 天",
-        "30d": "近 30 天",
-        "all": "全部"
+        "30d": "近 30 天"
       },
       "dayFull": "{{month}} 月 {{day}} 日",
+      "dayHourFull": "{{month}} 月 {{day}} 日 {{time}}",
       "sessionUpdated": {
         "justNow": "刚刚",
         "minutesAgo": "{{count}} 分钟前",

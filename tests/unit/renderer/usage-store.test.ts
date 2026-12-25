@@ -10,6 +10,7 @@ import {
   normalizeQuotaThresholdNotice,
   normalizeRefreshProviderQuota,
   normalizeUsageOverview,
+  normalizeUsageTimeRange,
   toProtoUsageTimeRange,
   type NoticeFrame__Output,
   type ProviderQuotaSnapshotDto,
@@ -251,9 +252,13 @@ describe('Usage DTO 与 Connect-Web 协议归一化（incidents/0004）', () => 
     expect(byNumbers.supportKind).toBe('pay_as_you_go');
     expect(byNumbers.fetchStatus).toBe('auth_expired');
     expect(byNumbers.windows[0]?.pacing).toBe('critical');
+    expect(toProtoUsageTimeRange('today')).toBe('USAGE_TIME_RANGE_TODAY');
+    expect(toProtoUsageTimeRange('yesterday')).toBe('USAGE_TIME_RANGE_YESTERDAY');
+    expect(toProtoUsageTimeRange('24h')).toBe('USAGE_TIME_RANGE_24H');
     expect(toProtoUsageTimeRange('7d')).toBe('USAGE_TIME_RANGE_7D');
     expect(toProtoUsageTimeRange('30d')).toBe('USAGE_TIME_RANGE_30D');
-    expect(toProtoUsageTimeRange('all')).toBe('USAGE_TIME_RANGE_ALL');
+    expect(normalizeUsageTimeRange('USAGE_TIME_RANGE_ALL')).toBe('30d');
+    expect(normalizeUsageTimeRange(3)).toBe('30d');
   });
 
   it('Connect-Web RPC 包装正确映射 UsageService 路径、枚举参数与空响应', async () => {
@@ -298,7 +303,7 @@ describe('Usage DTO 与 Connect-Web 协议归一化（incidents/0004）', () => 
 
     const detail = await getProviderUsageDetailViaConnect(endpoint, {
       providerId: 'claude-code',
-      range: 'all',
+      range: '24h',
       tzOffsetMinutes: 480,
     });
     expect(detail.snapshot).toBeNull();
@@ -307,7 +312,7 @@ describe('Usage DTO 与 Connect-Web 协议归一化（incidents/0004）', () => 
       url: 'https://daemon.test/verdor.core.v1.UsageService/GetProviderUsageDetail',
       body: {
         providerId: 'claude-code',
-        range: 'USAGE_TIME_RANGE_ALL',
+        range: 'USAGE_TIME_RANGE_24H',
         tzOffsetMinutes: 480,
       },
     });

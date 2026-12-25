@@ -18,6 +18,7 @@ import {
   normalizeQuotaThresholdNotice,
   normalizeRefreshProviderQuota,
   normalizeUsageOverview,
+  USAGE_TIME_RANGE_KEYS,
   type NoticeFrame__Output,
   type ProviderQuotaSnapshotDto,
   type ProviderUsageDetailDto,
@@ -274,7 +275,7 @@ function readNormalizedNodeBundle(nodeKey: string): CachedNodeUsageBundle | null
 
   const overviewsByRange: Partial<Record<UsageTimeRangeKey, UsageOverviewDto>> = {};
   if (raw.overviewsByRange && typeof raw.overviewsByRange === 'object') {
-    for (const r of ['7d', '30d', 'all'] as const) {
+    for (const r of USAGE_TIME_RANGE_KEYS) {
       const candidate = raw.overviewsByRange[r];
       if (candidate && typeof candidate === 'object') {
         overviewsByRange[r] = normalizeUsageOverview(candidate);
@@ -824,7 +825,7 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
             if (sk) nextSnaps[sk] = snap;
           }
           const nextOverviews: Partial<Record<UsageTimeRangeKey, UsageOverviewDto>> = {};
-          for (const r of ['7d', '30d', 'all'] as const) {
+          for (const r of USAGE_TIME_RANGE_KEYS) {
             const ov = prevCache.overviewsByRange[r];
             if (ov) {
               nextOverviews[r] = {
@@ -1018,7 +1019,7 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
         if (!matchesTarget(scopePart)) nextDetails[dKey] = v;
       }
       const nextOverviews: Partial<Record<UsageTimeRangeKey, UsageOverviewDto>> = {};
-      for (const r of ['7d', '30d', 'all'] as const) {
+      for (const r of USAGE_TIME_RANGE_KEYS) {
         const ov = prevCache.overviewsByRange[r];
         if (ov) {
           nextOverviews[r] = {
@@ -1142,7 +1143,7 @@ export const useUsageStore = create<UsageStoreState>((set, get) => ({
         if (detail.snapshot?.providerId) {
           const snapKey = accountScopeKey(detail.snapshot.providerId, detail.snapshot.accountId);
           if (snapKey) nextSnaps[snapKey] = detail.snapshot;
-          for (const r of ['7d', '30d', 'all'] as const) {
+          for (const r of USAGE_TIME_RANGE_KEYS) {
             const ov = nextOverviews[r];
             if (ov) {
               nextOverviews[r] = {

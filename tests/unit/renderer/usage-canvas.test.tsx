@@ -36,10 +36,12 @@ vi.mock('@tanstack/react-router', async () => {
   };
 });
 
-import type {
-  ProviderQuotaSnapshotDto,
-  ProviderUsageDetailDto,
-  UsageOverviewDto,
+import {
+  normalizeUsageTimeRange,
+  toProtoUsageTimeRange,
+  type ProviderQuotaSnapshotDto,
+  type ProviderUsageDetailDto,
+  type UsageOverviewDto,
 } from '@shared/types/index';
 import { validateUsageSearch } from '@/app/routes';
 import {
@@ -50,14 +52,18 @@ import {
   buildRateLimitNotice,
   buildTokenComposition,
   computeWindowExpectedRemainingPercent,
+  formatDayKeyFull,
+  formatDayKeyShort,
   formatFreshness,
   formatQuotaWindowLabel,
   formatResetCountdown,
+  formatUsageRangeLabel,
   formatUsageTokens,
   formatUsageUsd,
   getQuotaPacingMeta,
   getQuotaSeverityMeta,
 } from '@/features/usage';
+import { UsageSidebarPanel } from '@/features/usage/UsageSidebarPanel';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { clearUsageLocalCache, useUsageStore } from '@/stores/usage.store';
@@ -335,14 +341,25 @@ afterEach(() => {
 });
 
 describe('Usage 路由校验与纯辅助语义映射（design/0056）', () => {
-  it('validateUsageSearch 放行合法 range 与 provider 并剔除脏参数', () => {
-    expect(validateUsageSearch({ range: '7d', provider: 'claude-code' })).toEqual({
-      range: '7d',
-      provider: 'claude-code',
-    });
+  it('validateUsageSearch 与 Proto 五档有界时间范围双向转换放行合法 range/provider 并剔除无界 all 及脏参数', () => {
+    for (const r of ['today', 'yesterday', '24h', '7d', '30d'] as const) {
+      expect(validateUsageSearch({ range: r, provider: 'claude-code' })).toEqual({
+        range: r,
+        provider: 'claude-code',
+      });
+      expect(normalizeUsageTimeRange(toProtoUsageTimeRange(r))).toBe(r);
+    }
+    expect(formatUsageRangeLabel('today')).toBe('今天');
+    expect(formatUsageRangeLabel('yesterday')).toBe('昨天');
+    expect(formatUsageRangeLabel('24h')).toBe('近 24 小时');
+    expect(formatDayKeyShort('2026-12-25T14:00')).toBe('14:00');
+    expect(formatDayKeyFull('2026-12-25T14:00')).toBe('12 月 25 日 14:00');
+    expect(formatDayKeyShort('2026-12-25')).toBe('12/25');
+    expect(formatDayKeyFull('2026-12-25')).toBe('12 月 25 日');
+
     expect(validateUsageSearch({ range: '30d' })).toEqual({ range: '30d' });
+    // 无界 all 已移除以杜绝 SQLite 全表扫描，URL 传入 range=all 时被安全剔除
     expect(validateUsageSearch({ range: 'all', provider: ' codex ' })).toEqual({
-      range: 'all',
       provider: 'codex',
     });
     expect(
@@ -597,7 +614,7 @@ describe('QuotaRingCard 与 CompactLocalUsageCard 渲染契约', () => {
     expect(byokHtml).toContain('按量计费');
     expect(byokHtml).toContain('该助手按量计费，无周期限额');
     expect(byokHtml).not.toContain('quota-ring-gauge');
-    expect(byokHtml).not.toContain('recharts-pie');
+    expect(byokHtml).not.toContain('verdor-trend-echart');
 
     const localHtml = renderToStaticMarkup(
       React.createElement(CompactLocalUsageCard, {
@@ -724,20 +741,31 @@ describe('UsageRSide 右侧详情抽屉与三段式异常反馈', () => {
   });
 });
 
-describe('UsageCanvas 整体双栏画布与旧版节点降级', () => {
-  it('完整渲染订阅额度、按量与本地记录、四维 KPI、每日趋势、双栏排行与右侧抽屉', () => {
+describe('UsageCanvas 无框总账、专属导览侧栏、单智能体详单与旧版节点降级', () => {
+  it('全局总览与专属 UsageSidebarPanel 完整渲染六档周期、无框英雄指标、双模趋势、订阅余量横表与双栏对账，且点击智能体原位切换宽轴详单', () => {
     useConnectionStore.setState({ activeNodeId: 'local' });
     useUsageStore.setState({
       overview: makeOverview(),
       activeRange: '7d',
       chartMetric: 'tokens',
-      selectedProviderId: 'claude-code',
+      selectedProviderId: null,
       unsupportedByOldDaemon: false,
       loading: false,
       error: null,
     });
 
-    const html = renderToStaticMarkup(
+    const sidebarHtml = renderToStaticMarkup(
+      React.createElement(UsageSidebarPanel, { integrated: true }),
+    );
+    expect(sidebarHtml).toContain('data-slot="usage-sidebar-panel"');
+    expect(sidebarHtml).toContain('全局总览');
+    expect(sidebarHtml).toContain('订阅额度');
+    expect(sidebarHtml).toContain('按量与本地记录');
+    expect(sidebarHtml).toContain('Claude Code');
+    expect(sidebarHtml).toContain('22%');
+    expect(sidebarHtml).toContain('Bamboo');
+
+    const overviewHtml = renderToStaticMarkup(
       React.createElement(
         LazyMotion,
         { features: domAnimation },
@@ -745,33 +773,49 @@ describe('UsageCanvas 整体双栏画布与旧版节点降级', () => {
       ),
     );
 
-    expect(html).toContain('data-slot="usage-canvas"');
-    expect(html).toContain('用量');
-    expect(html).toContain('7 天');
-    expect(html).toContain('30 天');
-    expect(html).toContain('全部');
-    expect(html).toContain('刷新额度');
-    expect(html).toContain('订阅剩余额度');
-    expect(html).toContain('按量与本地记录');
-    expect(html).toContain('还有 3 个助手未登录 · 前往设置');
-    expect(html).toContain('总消耗 Token');
-    expect(html).toContain('48.6M');
-    expect(html).toContain('缓存命中率');
-    expect(html).toContain('74.2%');
-    expect(html).toContain('估算费用');
-    expect(html).toContain('$96.40');
-    expect(html).toContain('按公开单价估算，订阅内不另扣费');
-    expect(html).toContain('活跃回合');
-    expect(html).toContain('142 轮');
-    expect(html).toContain('每日趋势');
-    expect(html).toContain('按智能体与模型');
-    expect(html).toContain('按项目分布');
-    expect(html).toContain('自由对话');
-    expect(html).toContain('data-slot="usage-rside"');
-    expect(html).toContain('data-slot="usage-token-composition"');
-    expect(html).toContain('Token 构成分布');
-    expect(html).toContain('面积趋势');
-    expect(html).toContain('堆叠柱图');
+    expect(overviewHtml).toContain('data-slot="usage-canvas"');
+    expect(overviewHtml).toContain('用量总览');
+    expect(overviewHtml).toContain('今天');
+    expect(overviewHtml).toContain('昨天');
+    expect(overviewHtml).toContain('近 24 小时');
+    expect(overviewHtml).toContain('7 天');
+    expect(overviewHtml).toContain('30 天');
+    expect(overviewHtml).not.toContain('data-slot="usage-range-tab-all"');
+    expect(overviewHtml).toContain('刷新额度');
+    expect(overviewHtml).toContain('订阅剩余额度');
+    expect(overviewHtml).toContain('按量与本地记录');
+    expect(overviewHtml).toContain('还有 3 个助手未登录 · 前往设置');
+    expect(overviewHtml).toContain('总消耗 Token');
+    expect(overviewHtml).toContain('48.6M');
+    expect(overviewHtml).toContain('缓存命中率');
+    expect(overviewHtml).toContain('74.2%');
+    expect(overviewHtml).toContain('估算费用');
+    expect(overviewHtml).toContain('$96.40');
+    expect(overviewHtml).toContain('按公开单价估算，订阅内不另扣费');
+    expect(overviewHtml).toContain('活跃回合');
+    expect(overviewHtml).toContain('142 轮');
+    expect(overviewHtml).toContain('按智能体与模型');
+    expect(overviewHtml).toContain('按项目分布');
+    expect(overviewHtml).toContain('自由对话');
+    expect(overviewHtml).toContain('data-slot="usage-token-composition"');
+    expect(overviewHtml).toContain('Token 构成分布');
+    expect(overviewHtml).toContain('面积趋势');
+    expect(overviewHtml).toContain('堆叠柱图');
+    expect(overviewHtml).not.toContain('data-slot="usage-rside"');
+
+    // 选中具体智能体时，顶栏展示面包屑返回「全局总览」，主舞台原位渲染单智能体宽轴详单
+    useUsageStore.setState({ selectedProviderId: 'claude-code' });
+    const detailStageHtml = renderToStaticMarkup(
+      React.createElement(
+        LazyMotion,
+        { features: domAnimation },
+        React.createElement(UsageCanvas),
+      ),
+    );
+    expect(detailStageHtml).toContain('data-slot="usage-back-overview-btn"');
+    expect(detailStageHtml).toContain('全局总览');
+    expect(detailStageHtml).toContain('Claude Code');
+    expect(detailStageHtml).toContain('data-slot="usage-rside"');
   });
 
   it('UsageRSide 在 detail.dailyBuckets 存在有效消耗时渲染单助手趋势微图区块', () => {

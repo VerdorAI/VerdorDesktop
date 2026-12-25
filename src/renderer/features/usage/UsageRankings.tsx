@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 下半区双栏消耗透视排行（左栏「按智能体与模型」四色构成微轨 + 右栏「按项目分布」总览彩带，对应 `design/0056 §二.2.3`）。
+ * `[Renderer]` 幽篁「用量总览」第三章：双栏无框消耗对账（左栏「按智能体与模型」四色构成微轨 × 右栏「按项目分布」比例彩带，对应 `design/0056` V4、`spec/0008`）。
  */
 
 import * as React from 'react';
@@ -28,11 +28,11 @@ export interface UsageRankingsProps {
 }
 
 // ==============================
-// 导出双栏消耗排行组件
+// 导出双栏无框消耗对账组件
 // ==============================
 
 /**
- * `[Renderer]` 基于容器宽度自适应的双栏消耗透视排行（`@[720px]/usage:grid-cols-2`）。
+ * `[Renderer]` 无外框双栏消耗构成对账表（`@[720px]/usage:grid-cols-2`）。
  */
 export const UsageRankings: React.FC<UsageRankingsProps> = ({
   topModels,
@@ -64,38 +64,41 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
   return (
     <div
       data-slot="usage-rankings-grid"
-      className="grid grid-cols-1 gap-4 @[720px]/usage:grid-cols-2 select-none"
+      className="grid grid-cols-1 gap-x-11 gap-y-8 @[720px]/usage:grid-cols-2 select-none"
     >
-      {/* 左栏：按智能体与模型（带四色 Token 构成微轨 + 份额百分比） */}
-      <section
-        data-slot="usage-ranking-models"
-        className="flex flex-col gap-3 rounded-xl border border-border/75 bg-card p-4.5 shadow-2xs"
-      >
+      {/* 左栏：按智能体与模型（无外框，悬停柔底 + 四色 Token 构成微轨） */}
+      <section data-slot="usage-ranking-models" className="flex min-w-0 flex-col gap-3">
         <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-[13.5px] font-medium text-foreground">{t('usage.rankings.modelsTitle')}</h3>
+          <h3 className="text-[15.5px] font-semibold tracking-[-0.015em] text-foreground">
+            {t('usage.rankings.modelsTitle')}
+          </h3>
           {visibleModels.length > 0 ? (
-            <span className="text-[11px] text-muted-foreground">{t('usage.rankings.modelsHint')}</span>
+            <span className="text-[11.5px] text-muted-foreground">
+              {t('usage.rankings.modelsHint')}
+            </span>
           ) : null}
         </div>
 
         {visibleModels.length === 0 ? (
-          <div className="flex h-[144px] items-center justify-center rounded-lg bg-secondary/40 text-[12px] text-muted-foreground">
+          <div className="flex h-[124px] items-center justify-center rounded-lg bg-secondary/35 text-[12px] text-muted-foreground">
             {t('usage.rankings.modelsEmpty')}
           </div>
         ) : (
-          <div className="space-y-1">
-            {visibleModels.map((row) => {
+          <div className="space-y-0.5">
+            {visibleModels.map((row, idx) => {
               const tokens = sumUsageTokens(row.usage);
               const barPct =
                 maxModelTokens > 0 ? Math.max(4, Math.round((tokens / maxModelTokens) * 100)) : 0;
               const sharePct = totalModelTokens > 0 ? (tokens / totalModelTokens) * 100 : 0;
               const compSegs = buildTokenComposition(row.usage);
               const costText = formatUsageUsd(row.usage.costUsd);
-              const isSelected = Boolean(selectedProviderId && selectedProviderId === row.providerId);
+              const isSelected = Boolean(
+                selectedProviderId && selectedProviderId === row.providerId,
+              );
 
               return (
                 <button
-                  key={`${row.providerId}:${row.modelId}`}
+                  key={`${row.providerId}:${row.modelId}:${idx}`}
                   type="button"
                   data-slot="usage-ranking-model-row"
                   data-provider-id={row.providerId}
@@ -103,8 +106,8 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
                     if (row.providerId) onSelectProvider(row.providerId);
                   }}
                   className={cn(
-                    'flex w-full flex-col gap-1.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-150 ease-out cursor-pointer',
-                    isSelected ? 'bg-primary/10' : 'hover:bg-secondary/55',
+                    '-mx-2.5 flex w-[calc(100%+1.25rem)] cursor-pointer flex-col gap-1.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-150 ease-out',
+                    isSelected ? 'bg-emphasis/10' : 'hover:bg-accent/45',
                   )}
                 >
                   <div className="flex items-center justify-between gap-2.5">
@@ -131,7 +134,7 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
                     </div>
 
                     <div className="shrink-0 text-right tabular">
-                      <div className="font-mono text-[12px] font-medium text-foreground">
+                      <div className="font-mono text-[12.5px] font-medium text-foreground">
                         {formatUsageTokens(tokens)}
                       </div>
                       <div className="font-mono text-[10.5px] text-muted-foreground">
@@ -141,8 +144,8 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
                     </div>
                   </div>
 
-                  {/* 四色 Token 构成微轨（反映相对规模 × 内部构成） */}
-                  <div className="h-1 w-full overflow-hidden rounded-full bg-foreground/[0.07]">
+                  {/* 四色 Token 构成微轨 */}
+                  <div className="h-[3.5px] w-full overflow-hidden rounded-full bg-foreground/[0.08]">
                     <div
                       className="flex h-full gap-px overflow-hidden rounded-full"
                       style={{ width: `${barPct}%` }}
@@ -169,42 +172,42 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
         )}
       </section>
 
-      {/* 右栏：按项目分布（顶部总览彩带 + 仓库明细） */}
-      <section
-        data-slot="usage-ranking-projects"
-        className="flex flex-col gap-3 rounded-xl border border-border/75 bg-card p-4.5 shadow-2xs"
-      >
+      {/* 右栏：按项目分布（顶部总览比例彩带 + 无框仓库明细行） */}
+      <section data-slot="usage-ranking-projects" className="flex min-w-0 flex-col gap-3">
         <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-[13.5px] font-medium text-foreground">{t('usage.rankings.projectsTitle')}</h3>
+          <h3 className="text-[15.5px] font-semibold tracking-[-0.015em] text-foreground">
+            {t('usage.rankings.projectsTitle')}
+          </h3>
           {visibleProjects.length > 0 ? (
-            <span className="text-[11px] text-muted-foreground">{t('usage.rankings.projectsHint')}</span>
+            <span className="text-[11.5px] text-muted-foreground">
+              {t('usage.rankings.projectsHint')}
+            </span>
           ) : null}
         </div>
 
         {visibleProjects.length === 0 ? (
-          <div className="flex h-[144px] items-center justify-center rounded-lg bg-secondary/40 text-[12px] text-muted-foreground">
+          <div className="flex h-[124px] items-center justify-center rounded-lg bg-secondary/35 text-[12px] text-muted-foreground">
             {t('usage.rankings.projectsEmpty')}
           </div>
         ) : (
-          <>
-            {/* 项目份额总览彩带 */}
+          <div className="space-y-2.5">
+            {/* 顶部项目份额连续光谱 */}
             {totalProjectTokens > 0 ? (
-              <div aria-hidden="true" className="flex h-1.5 w-full gap-0.5">
+              <div
+                aria-hidden="true"
+                className="flex h-[4.5px] w-full gap-0.5 overflow-hidden rounded-full"
+              >
                 {visibleProjects.map((row, idx) => {
                   const tokens = sumUsageTokens(row.usage);
-                  const pct = (tokens / totalProjectTokens) * 100;
-                  if (pct <= 0) return null;
-                  const isFreeChat = !row.projectId.trim();
-                  const color = isFreeChat
-                    ? 'var(--muted-foreground)'
-                    : getVerdorChartColor(idx);
+                  const share = (tokens / totalProjectTokens) * 100;
+                  if (share <= 0) return null;
                   return (
                     <span
-                      key={row.projectId || '__free_chat__'}
-                      className="h-full rounded-xs"
+                      key={`ribbon:${row.projectId || 'free'}:${idx}`}
+                      className="h-full rounded-full"
                       style={{
-                        width: `${Math.max(pct, 2)}%`,
-                        backgroundColor: color,
+                        width: `${Math.max(share, 2)}%`,
+                        backgroundColor: getVerdorChartColor(idx),
                       }}
                     />
                   );
@@ -212,46 +215,43 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
               </div>
             ) : null}
 
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               {visibleProjects.map((row, idx) => {
                 const isFreeChat = !row.projectId.trim();
-                const label = isFreeChat
-                  ? t('usage.rankings.freeChat')
-                  : row.displayName.trim() || t('usage.rankings.freeChat');
+                const displayName =
+                  row.displayName.trim() ||
+                  (isFreeChat ? t('usage.rankings.freeChat') : row.projectId);
                 const tokens = sumUsageTokens(row.usage);
                 const barPct =
                   maxProjectTokens > 0
                     ? Math.max(4, Math.round((tokens / maxProjectTokens) * 100))
                     : 0;
-                const sharePct =
-                  totalProjectTokens > 0 ? (tokens / totalProjectTokens) * 100 : 0;
+                const sharePct = totalProjectTokens > 0 ? (tokens / totalProjectTokens) * 100 : 0;
                 const costText = formatUsageUsd(row.usage.costUsd);
-                const color = isFreeChat
-                  ? 'var(--muted-foreground)'
-                  : getVerdorChartColor(idx);
+                const projectColor = getVerdorChartColor(idx);
 
                 return (
                   <div
                     key={row.projectId || '__free_chat__'}
                     data-slot="usage-ranking-project-row"
-                    className="flex flex-col gap-1.5 rounded-lg px-2.5 py-2 transition-colors duration-150 ease-out hover:bg-secondary/40"
+                    className="-mx-2.5 flex flex-col gap-1.5 rounded-lg px-2.5 py-2 transition-colors duration-150 ease-out hover:bg-accent/45"
                   >
                     <div className="flex items-center justify-between gap-2.5">
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span
                           aria-hidden="true"
-                          className="inline-flex size-5.5 shrink-0 items-center justify-center rounded-md bg-secondary/65"
-                          style={{ color }}
+                          className="inline-flex size-5.5 shrink-0 items-center justify-center rounded-md bg-secondary/75"
+                          style={{ color: projectColor }}
                         >
                           {isFreeChat ? (
-                            <MessageSquare className="size-3" strokeWidth={1.75} />
+                            <MessageSquare className="size-3.5" strokeWidth={1.8} />
                           ) : (
-                            <FolderGit2 className="size-3" strokeWidth={1.75} />
+                            <FolderGit2 className="size-3.5" strokeWidth={1.8} />
                           )}
                         </span>
                         <div className="min-w-0">
                           <div className="truncate text-[12.5px] font-medium text-foreground">
-                            {label}
+                            {displayName}
                           </div>
                           <div className="truncate text-[11px] text-muted-foreground tabular">
                             {t('usage.rankings.projectSessionsTurns', {
@@ -263,7 +263,7 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
                       </div>
 
                       <div className="shrink-0 text-right tabular">
-                        <div className="font-mono text-[12px] font-medium text-foreground">
+                        <div className="font-mono text-[12.5px] font-medium text-foreground">
                           {formatUsageTokens(tokens)}
                         </div>
                         <div className="font-mono text-[10.5px] text-muted-foreground">
@@ -273,17 +273,21 @@ export const UsageRankings: React.FC<UsageRankingsProps> = ({
                       </div>
                     </div>
 
-                    <div className="h-1 w-full overflow-hidden rounded-full bg-foreground/[0.07]">
+                    <div className="h-[3.5px] w-full overflow-hidden rounded-full bg-foreground/[0.08]">
                       <div
-                        className="h-full rounded-full opacity-85"
-                        style={{ width: `${barPct}%`, backgroundColor: color }}
+                        className="h-full rounded-full transition-[width] duration-300 ease-out"
+                        style={{
+                          width: `${barPct}%`,
+                          backgroundColor: projectColor,
+                          opacity: 0.85,
+                        }}
                       />
                     </div>
                   </div>
                 );
               })}
             </div>
-          </>
+          </div>
         )}
       </section>
     </div>

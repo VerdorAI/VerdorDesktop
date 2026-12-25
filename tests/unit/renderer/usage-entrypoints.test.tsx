@@ -323,14 +323,16 @@ describe('剩余额度与极简对话底栏（design/0066 · plan/0069）', () =
     expect(legacySummary.kind).toBe('inspect_groups');
   });
 
-  it('首屏零 recharts 红线：SidebarPanel 与 SessionContextStrip 严禁导入 recharts 或 ui/chart', () => {
+  it('首屏零图表引擎红线：SidebarPanel、UsageSidebarPanel 与 SessionContextStrip 严禁导入 echarts、recharts 或 ui/chart', () => {
     const repoRoot = path.resolve(__dirname, '../../..');
     for (const rel of [
       'src/renderer/features/sidebar/SidebarPanel.tsx',
+      'src/renderer/features/usage/UsageSidebarPanel.tsx',
       'src/renderer/features/composer/SessionContextStrip.tsx',
       'src/renderer/components/common/commandPaletteItems.ts',
     ]) {
       const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+      expect(src).not.toMatch(/from\s+['"]echarts(?:\/[^'"]*)?['"]/);
       expect(src).not.toMatch(/from\s+['"]recharts['"]/);
       expect(src).not.toMatch(/components\/ui\/chart/);
     }

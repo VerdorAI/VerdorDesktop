@@ -1,13 +1,18 @@
 /**
- * `[Renderer]` 幽篁「用量与订阅额度」（Usage）独立工作台统一入口（`design/0056`）。
+ * `[Renderer]` 幽篁「用量与订阅额度」（Usage）无框总账工作台统一入口（`design/0056` V4）。
  *
  * @remarks
- * 本模块仅由 `/nodes/$nodeId/usage` 路由经 `React.lazy()` 按需加载，
- * 严禁在主对话首屏、侧边栏或底栏微提示组件中直接导入。
+ * 本模块仅由 `/nodes/$nodeId/usage` 路由经 `React.lazy()` 按需加载；
+ * 主工作台壳层的 `UsageSidebarPanel` 经独立子路径 `@/features/usage/UsageSidebarPanel` 直接导入，
+ * 严禁在主对话首屏、侧边栏或底栏微提示组件中导入本聚合入口。
  */
 
 export { UsageCanvas } from './UsageCanvas';
-export { UsageRSide, type UsageRSideProps } from './UsageRSide';
+export {
+  UsageRSide,
+  UsageAgentDetailView,
+  type UsageRSideProps,
+} from './UsageRSide';
 export {
   QuotaRingCard,
   CompactLocalUsageCard,

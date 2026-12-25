@@ -1125,6 +1125,7 @@ const AI_BRAND_REGISTRY_FILE = 'src/renderer/components/icons/aiBrandRegistry.ts
 const FILE_TYPE_ICON_REGISTRY_FILE = 'src/renderer/components/icons/fileTypeIconRegistry.ts';
 const CODE_EDITOR_DIR_PREFIX = 'src/renderer/components/code-editor/';
 const PIERRE_DIFF_CONFIG_FILE = 'src/renderer/components/common/pierreDiffConfig.tsx';
+const VERDOR_CHART_PRIMITIVE_FILE = 'src/renderer/components/ui/chart.tsx';
 
 function scanRuleE(allSrcTsFiles) {
   const violations = [];
@@ -1179,6 +1180,14 @@ function scanRuleE(allSrcTsFiles) {
         const isReactI18nextOutOfBounds =
           (specifier === 'react-i18next' || specifier.startsWith('react-i18next/')) &&
           !relPath.startsWith('src/renderer/');
+        const isForbiddenChartPkg =
+          specifier === 'recharts' ||
+          specifier.startsWith('recharts/') ||
+          specifier === 'echarts-for-react' ||
+          specifier.startsWith('echarts-for-react/') ||
+          specifier === 'echarts';
+        const isEchartsOutOfBounds =
+          specifier.startsWith('echarts/') && relPath !== VERDOR_CHART_PRIMITIVE_FILE;
 
         if (
           !isFramerMotion &&
@@ -1191,7 +1200,9 @@ function scanRuleE(allSrcTsFiles) {
           !isForbiddenEditorPkg &&
           !isPierreDiffsOutOfBounds &&
           !isCodeMirrorOutOfBounds &&
-          !isReactI18nextOutOfBounds
+          !isReactI18nextOutOfBounds &&
+          !isForbiddenChartPkg &&
+          !isEchartsOutOfBounds
         ) {
           continue;
         }
@@ -1309,6 +1320,31 @@ function scanRuleE(allSrcTsFiles) {
             file: relPath,
             line: lineNo,
             detail: `严禁在 src/renderer/ 之外导入 [${specifier}]（违反 spec/0011 进程隔离红线），主进程请使用 src/main/i18n`,
+            snippet,
+          });
+          continue;
+        }
+
+        if (isForbiddenChartPkg) {
+          violations.push({
+            rule: 'E',
+            file: relPath,
+            line: lineNo,
+            detail:
+              specifier === 'echarts'
+                ? '严禁整包导入根入口 [echarts]（会导致全量打包），请在 chart.tsx 中按需使用 echarts/core 模块化导入'
+                : `严禁导入已淘汰或未登记的图表包 [${specifier}]（违反 spec/0011），请统一使用 @/components/ui/chart`,
+            snippet,
+          });
+          continue;
+        }
+
+        if (isEchartsOutOfBounds) {
+          violations.push({
+            rule: 'E',
+            file: relPath,
+            line: lineNo,
+            detail: `严禁在 ${VERDOR_CHART_PRIMITIVE_FILE} 之外直接导入 [${specifier}]，请经 @/components/ui/chart 统一消费`,
             snippet,
           });
         }

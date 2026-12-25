@@ -15,8 +15,28 @@ import type { UsageTimeRange__Output } from '../gen/verdor/core/v1/UsageTimeRang
 // 导出用量与配额领域枚举类型
 // ==============================
 
-/** 本地 SQLite 台账聚合时间范围键。 */
-export type UsageTimeRangeKey = '7d' | '30d' | 'all';
+/** 本地 SQLite 台账有界聚合时间范围键（支持今天、昨天、近 24 小时、近 7 天与近 30 天；移除无界全表「全部」以保障查询性能）。 */
+export type UsageTimeRangeKey = 'today' | 'yesterday' | '24h' | '7d' | '30d';
+
+/** 按时间跨度由短到长排列的全部有效有界时间范围键。 */
+export const USAGE_TIME_RANGE_KEYS: readonly UsageTimeRangeKey[] = [
+  'today',
+  'yesterday',
+  '24h',
+  '7d',
+  '30d',
+];
+
+/** 判断原始输入是否为合法的 {@link UsageTimeRangeKey}。 */
+export function isUsageTimeRangeKey(raw: unknown): raw is UsageTimeRangeKey {
+  return (
+    raw === 'today' ||
+    raw === 'yesterday' ||
+    raw === '24h' ||
+    raw === '7d' ||
+    raw === '30d'
+  );
+}
 
 /** 服务商订阅额度查询支持类别。 */
 export type QuotaSupportKindDto = 'live_plan' | 'pay_as_you_go' | 'local_only' | 'unspecified';
@@ -358,10 +378,14 @@ function normalizeHarnessAuthState(raw: unknown): HarnessAuthState__Output {
  */
 export function toProtoUsageTimeRange(range?: UsageTimeRangeKey): UsageTimeRange__Output {
   switch (range) {
+    case 'today':
+      return 'USAGE_TIME_RANGE_TODAY';
+    case 'yesterday':
+      return 'USAGE_TIME_RANGE_YESTERDAY';
+    case '24h':
+      return 'USAGE_TIME_RANGE_24H';
     case '30d':
       return 'USAGE_TIME_RANGE_30D';
-    case 'all':
-      return 'USAGE_TIME_RANGE_ALL';
     case '7d':
     default:
       return 'USAGE_TIME_RANGE_7D';
@@ -369,12 +393,25 @@ export function toProtoUsageTimeRange(range?: UsageTimeRangeKey): UsageTimeRange
 }
 
 /**
- * 将任意 Proto 字符串、数字或简写时间范围归一化为 {@link UsageTimeRangeKey}。
+ * 将任意 Proto 字符串、数字或简写时间范围归一化为有界 {@link UsageTimeRangeKey}。
  */
 export function normalizeUsageTimeRange(raw: unknown): UsageTimeRangeKey {
   const key = raw == null ? '' : String(raw).trim().toUpperCase();
-  if (key === '30D' || key === 'USAGE_TIME_RANGE_30D' || key === '2') return '30d';
-  if (key === 'ALL' || key === 'USAGE_TIME_RANGE_ALL' || key === '3') return 'all';
+  if (key === 'TODAY' || key === 'USAGE_TIME_RANGE_TODAY' || key === '4') return 'today';
+  if (key === 'YESTERDAY' || key === 'USAGE_TIME_RANGE_YESTERDAY' || key === '5') {
+    return 'yesterday';
+  }
+  if (key === '24H' || key === 'USAGE_TIME_RANGE_24H' || key === '6') return '24h';
+  if (
+    key === '30D' ||
+    key === 'USAGE_TIME_RANGE_30D' ||
+    key === '2' ||
+    key === 'ALL' ||
+    key === 'USAGE_TIME_RANGE_ALL' ||
+    key === '3'
+  ) {
+    return '30d';
+  }
   return '7d';
 }
 

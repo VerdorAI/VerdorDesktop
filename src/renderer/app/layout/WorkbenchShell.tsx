@@ -20,6 +20,7 @@ import { ExportLogsDialog, SettingsModal } from '@/features/settings';
 import { WorkspaceSidebarPanel } from '@/features/projects';
 import { ArtifactsSidebarPanel } from '@/features/artifacts/ArtifactsSidebarPanel';
 import { AutomationSidebarPanel } from '@/features/automation/AutomationSidebarPanel';
+import { UsageSidebarPanel } from '@/features/usage/UsageSidebarPanel';
 import { ActivityBar, EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { dismissTopmostEscapeLayer, isMacPlatform, registerKeybindings } from '@/lib/keybindings';
@@ -715,6 +716,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                       onCollapse={() => setSidebarOpen(false)}
                       className="h-full"
                     />
+                  ) : isUsageRoute ? (
+                    <UsageSidebarPanel
+                      integrated
+                      onCollapse={() => setSidebarOpen(false)}
+                      className="h-full"
+                    />
                   ) : (
                     <SidebarPanel integrated onCollapse={() => setSidebarOpen(false)} className="h-full" />
                   )}
@@ -760,7 +767,16 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                         onNavigateDone={() => useUiStore.getState().setSidebarPeekOpen(false)}
                       />
                     )
-                  : undefined
+                  : isUsageRoute
+                    ? ({ onPinSidebar, onOverlayLockChange }) => (
+                        <UsageSidebarPanel
+                          isPeek
+                          onPinSidebar={onPinSidebar}
+                          onOverlayLockChange={onOverlayLockChange}
+                          onNavigateDone={() => useUiStore.getState().setSidebarPeekOpen(false)}
+                        />
+                      )
+                    : undefined
           }
         />
       ) : null}
@@ -805,6 +821,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               />
             ) : isAutomationsRoute ? (
               <AutomationSidebarPanel
+                inDrawer
+                onCollapse={() => setMobileSidebarOpen(false)}
+                onNavigateDone={() => setMobileSidebarOpen(false)}
+              />
+            ) : isUsageRoute ? (
+              <UsageSidebarPanel
                 inDrawer
                 onCollapse={() => setMobileSidebarOpen(false)}
                 onNavigateDone={() => setMobileSidebarOpen(false)}

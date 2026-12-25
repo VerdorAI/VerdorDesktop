@@ -4,7 +4,9 @@ export const UsageTimeRange = {
   USAGE_TIME_RANGE_UNSPECIFIED: 'USAGE_TIME_RANGE_UNSPECIFIED',
   USAGE_TIME_RANGE_7D: 'USAGE_TIME_RANGE_7D',
   USAGE_TIME_RANGE_30D: 'USAGE_TIME_RANGE_30D',
-  USAGE_TIME_RANGE_ALL: 'USAGE_TIME_RANGE_ALL',
+  USAGE_TIME_RANGE_TODAY: 'USAGE_TIME_RANGE_TODAY',
+  USAGE_TIME_RANGE_YESTERDAY: 'USAGE_TIME_RANGE_YESTERDAY',
+  USAGE_TIME_RANGE_24H: 'USAGE_TIME_RANGE_24H',
 } as const;
 
 export type UsageTimeRange =
@@ -14,7 +16,11 @@ export type UsageTimeRange =
   | 1
   | 'USAGE_TIME_RANGE_30D'
   | 2
-  | 'USAGE_TIME_RANGE_ALL'
-  | 3
+  | 'USAGE_TIME_RANGE_TODAY'
+  | 4
+  | 'USAGE_TIME_RANGE_YESTERDAY'
+  | 5
+  | 'USAGE_TIME_RANGE_24H'
+  | 6
 
 export type UsageTimeRange__Output = typeof UsageTimeRange[keyof typeof UsageTimeRange]

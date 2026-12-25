@@ -18,6 +18,7 @@ import {
   validateArtifactsSearch,
   validateAutomationsSearch,
   validateProjectsSearch,
+  validateUsageSearch,
 } from '@/app/routes';
 import { SessionChatPage } from '@/features/chat-timeline';
 import { ConnectionPage, DeepLinkCoordinator } from '@/features/connection';
@@ -226,15 +227,14 @@ const AppRouterHost: React.FC = () => {
         if (usageMatch) {
           clearLaunchEmblemSnapshot();
           const searchParams = new URLSearchParams(usageMatch[1] ?? '');
-          const range = searchParams.get('range') ?? undefined;
-          const provider = searchParams.get('provider')?.trim() ?? undefined;
+          const search = validateUsageSearch({
+            range: searchParams.get('range') ?? undefined,
+            provider: searchParams.get('provider') ?? undefined,
+          });
           void appRouter.navigate({
             to: '/nodes/$nodeId/usage',
             params: { nodeId: activeNodeId },
-            search: {
-              ...(range === '7d' || range === '30d' || range === 'all' ? { range } : {}),
-              ...(provider && provider.length <= 128 ? { provider } : {}),
-            },
+            search,
             replace: true,
           });
           return;

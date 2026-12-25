@@ -1177,12 +1177,39 @@
     }
   },
   "usage": {
+    "sidebar": {
+      "asideAria": "Usage navigation",
+      "pinAria": "Pin usage sidebar",
+      "collapseAria": "Collapse usage sidebar",
+      "collapseTitle": "Collapse usage sidebar (⌘\\)",
+      "searchPlaceholder": "Filter assistants or accounts…",
+      "searchAria": "Filter assistants or accounts",
+      "commandPaletteTitle": "Open command palette ({{shortcut}})",
+      "commandPaletteAria": "Open command palette",
+      "globalOverview": "Overview",
+      "emptyHint": "No signed-in assistants on this device yet. Sign in under Settings to view quotas here.",
+      "noMatchQuery": "No assistants matching \"{{query}}\"",
+      "groupLivePlan": "Subscription Quotas",
+      "subscribedFallback": "Subscription",
+      "unsignedCount": "{{count}} more not signed in",
+      "toggleThemeAria": "Toggle light or dark theme",
+      "openSettingsAria": "Open settings",
+      "resizeAria": "Drag to resize sidebar"
+    },
     "canvas": {
       "ranges": {
+        "today": "Today",
+        "yesterday": "Yesterday",
+        "24h": "24h",
         "7d": "7d",
-        "30d": "30d",
-        "all": "All"
+        "30d": "30d"
       },
+      "overviewTitle": "Usage Overview",
+      "expectedCursorLegend": "Expected time marker",
+      "clickRowForDetail": "Click any row for full windows & top chats",
+      "colAgentAndPlan": "Assistant & Plan",
+      "colPrimaryWindow": "Primary Window",
+      "colSecondaryWindow": "Long-Term / Group Window",
       "toastRefreshedAll": "Updated subscription quotas for {{count}} assistant(s)",
       "toastCooldownAll": "Quotas were just refreshed; keeping latest snapshot",
       "toastRefreshedOne": "Refreshed subscription quota for this assistant",
@@ -1217,6 +1244,7 @@
       "fallbackCost": "Estimated Cost",
       "fallbackTokens": "Total Usage",
       "dailyAvg": "Avg {{value}}/day",
+      "hourlyAvg": "Avg {{value}}/hr",
       "kpiTotalTokens": "Total Tokens",
       "daySlice": "Selected Day",
       "dayShare": "{{pct}}% of period",
@@ -1410,11 +1438,14 @@
         "default": "Synced"
       },
       "range": {
+        "today": "Today",
+        "yesterday": "Yesterday",
+        "24h": "Last 24 Hours",
         "7d": "Last 7 Days",
-        "30d": "Last 30 Days",
-        "all": "All Time"
+        "30d": "Last 30 Days"
       },
       "dayFull": "{{month}}/{{day}}",
+      "dayHourFull": "{{month}}/{{day}} {{time}}",
       "sessionUpdated": {
         "justNow": "Just now",
         "minutesAgo": "{{count}}m ago",
