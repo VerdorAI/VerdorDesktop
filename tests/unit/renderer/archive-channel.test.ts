@@ -204,6 +204,8 @@ describe('design/0042：归档预检、v2 动作参数、预约撤销、Connect 
           approvalExecutions: [],
           turnEndArchivePending: true,
           turnEndArchiveAction: 'ARCHIVE_WORKTREE_ACTION_SNAPSHOT_AND_REMOVE',
+          promptSuggestion: '',
+          promptSuggestionTurnId: '',
         },
       },
     }));

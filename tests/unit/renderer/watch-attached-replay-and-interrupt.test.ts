@@ -135,6 +135,8 @@ function makeWatchAttachedFrame(overrides: {
         approvalExecutions: [],
         turnEndArchivePending: false,
         turnEndArchiveAction: 'ARCHIVE_WORKTREE_ACTION_UNSPECIFIED',
+        promptSuggestion: '',
+        promptSuggestionTurnId: '',
       },
       accountId: 'default',
       accountLabel: '',

@@ -21,6 +21,8 @@ export interface SessionRuntimeState {
   'approvalExecutions'?: (_verdor_core_v1_ApprovalExecution)[];
   'turnEndArchivePending'?: (boolean);
   'turnEndArchiveAction'?: (_verdor_core_v1_ArchiveWorktreeAction);
+  'promptSuggestion'?: (string);
+  'promptSuggestionTurnId'?: (string);
 }
 
 export interface SessionRuntimeState__Output {
@@ -37,4 +39,6 @@ export interface SessionRuntimeState__Output {
   'approvalExecutions': (_verdor_core_v1_ApprovalExecution__Output)[];
   'turnEndArchivePending': (boolean);
   'turnEndArchiveAction': (_verdor_core_v1_ArchiveWorktreeAction__Output);
+  'promptSuggestion': (string);
+  'promptSuggestionTurnId': (string);
 }

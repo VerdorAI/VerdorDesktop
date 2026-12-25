@@ -2107,7 +2107,8 @@ function normalizeHarnessRuntimeStateOutput(
 
 /**
  * 归一化协议级 `SessionRuntimeState__Output`（兼容 Electron gRPC 与 Connect-Web Proto3 JSON，
- * 显式补全 `turnEndArchivePending` / `turnEndArchiveAction` / `approvalExecutions` / `queue` 等字段）。
+ * 显式补全 `turnEndArchivePending` / `turnEndArchiveAction` / `approvalExecutions` / `queue` /
+ * `promptSuggestion` / `promptSuggestionTurnId` 等字段）。
  */
 export function normalizeSessionRuntimeState(raw: unknown): SessionRuntimeState__Output | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -2134,6 +2135,10 @@ export function normalizeSessionRuntimeState(raw: unknown): SessionRuntimeState_
     turnEndArchivePending: (rec.turnEndArchivePending ?? rec.turn_end_archive_pending) === true,
     turnEndArchiveAction: normalizeArchiveWorktreeAction(
       rec.turnEndArchiveAction ?? rec.turn_end_archive_action,
+    ),
+    promptSuggestion: String(rec.promptSuggestion ?? rec.prompt_suggestion ?? ''),
+    promptSuggestionTurnId: String(
+      rec.promptSuggestionTurnId ?? rec.prompt_suggestion_turn_id ?? '',
     ),
   };
 }

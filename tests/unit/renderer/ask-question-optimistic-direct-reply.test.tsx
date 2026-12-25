@@ -135,6 +135,8 @@ function makeRuntimeState(
     approvalExecutions: [],
     turnEndArchivePending: false,
     turnEndArchiveAction: 'ARCHIVE_WORKTREE_ACTION_UNSPECIFIED',
+    promptSuggestion: '',
+    promptSuggestionTurnId: '',
     ...overrides,
   };
 }
