@@ -38,8 +38,8 @@ import {
 } from '@/components/ui';
 import { ModelSummaryView } from '@/features/harness-config';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
-import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
+import { getSettingsScopedClient } from '../settingsTargetNode';
 import { ProviderEditorPanel } from './ProviderEditorPanel';
 import { SettingsGroupCard } from './SettingRow';
 import {
@@ -201,7 +201,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
     }));
 
     try {
-      const res = await getVerdorClient().testProviderConnection({ providerId });
+      const res = await getSettingsScopedClient(expectedNode).testProviderConnection({ providerId });
       if (isStale()) return;
 
       const parsedLatency = Number(res.latencyMs);
@@ -275,7 +275,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
     setDeleteError(null);
 
     try {
-      const res = await getVerdorClient().deleteModelProvider({
+      const res = await getSettingsScopedClient(expectedNode).deleteModelProvider({
         providerId: target.providerId,
         deleteAuth: true,
       });
@@ -327,7 +327,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
         dataSlot="settings-model-providers-card"
       >
         <div data-slot="model-providers-legacy-fallback" className="p-4">
-          <ModelSummaryView key={nodeKey} />
+          <ModelSummaryView key={nodeKey} targetNodeId={nodeKey !== 'default' ? nodeKey : undefined} />
         </div>
       </SettingsGroupCard>
     );
@@ -451,7 +451,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
                   type="button"
                   data-slot={`empty-quick-preset-${preset.presetId}`}
                   onClick={() => openCreateEditor(preset.presetId)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-[12px] text-foreground tx-fast cursor-pointer hover:border-primary/45 hover:bg-primary/8"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-[12px] text-foreground tx-fast cursor-pointer hover:border-emphasis/45 hover:bg-emphasis/8"
                 >
                   <AiBrandIcon
                     brand={preset.presetId}
@@ -509,7 +509,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
                             data-slot="provider-auth-status"
                             className={
                               authStatus.tone === 'ready'
-                                ? 'text-primary'
+                                ? 'text-emphasis'
                                 : authStatus.tone === 'local'
                                   ? 'text-foreground'
                                   : 'text-amber'
@@ -531,7 +531,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
                       {probe.status === 'ok' ? (
                         <span
                           data-slot="provider-test-ok"
-                          className="mr-1 inline-flex items-center gap-1 text-[11.5px] text-primary"
+                          className="mr-1 inline-flex items-center gap-1 text-[11.5px] text-emphasis"
                         >
                           <CheckCircle2 className="size-3.5" strokeWidth={1.75} />
                           <span className="font-mono tabular">

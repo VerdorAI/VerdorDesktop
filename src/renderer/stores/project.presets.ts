@@ -23,11 +23,20 @@ export interface WorkspacePresetSlice {
   addingWorkspace: boolean;
   draftSelectionWarning: string | null;
   clearDraftSelectionWarning(): void;
-  loadWorkspacePresets(): Promise<void>;
-  saveWorkspacePreset(input: SaveWorkspacePresetInput): Promise<WorkspacePreset__Output>;
-  deleteWorkspacePreset(input: DeleteWorkspacePresetInput): Promise<boolean>;
+  loadWorkspacePresets(targetNodeId?: string): Promise<void>;
+  saveWorkspacePreset(
+    input: SaveWorkspacePresetInput,
+    targetNodeId?: string,
+  ): Promise<WorkspacePreset__Output>;
+  deleteWorkspacePreset(
+    input: DeleteWorkspacePresetInput,
+    targetNodeId?: string,
+  ): Promise<boolean>;
   addWorkspaceToDraft(preset: WorkspacePreset__Output): void;
-  addWorkspaceToSession(input: AddWorkspaceToSessionInput): Promise<AddWorkspaceToSessionResult>;
+  addWorkspaceToSession(
+    input: AddWorkspaceToSessionInput,
+    targetNodeId?: string,
+  ): Promise<AddWorkspaceToSessionResult>;
 }
 
 export function emptyPresetState() {
@@ -78,55 +87,120 @@ function matchesSession({ sessionId, expectedProjectId }: AddWorkspaceToSessionI
   );
 }
 
+function getScopedProjectClient(targetNodeId?: string) {
+  const client = getVerdorClient();
+  const clean = (targetNodeId ?? '').trim();
+  if (clean && clean !== 'default' && typeof client.forNode === 'function') {
+    return client.forNode(clean);
+  }
+  return client;
+}
+
 /** 节点切换及同节点重连均由父 store 递增代次，避免 A → B → A 时误收旧响应。 */
 export function createPresetSlice(
   set: StoreApi<ProjectStoreState>['setState'],
   get: StoreApi<ProjectStoreState>['getState'],
   generation: () => number,
-  publishProject: (project: ProjectSummary__Output) => void,
+  publishProject: (project: ProjectSummary__Output, nodeKey?: string) => void,
+  commitNodePresetPatch?: (
+    nodeKey: string,
+    patch: Partial<
+      Pick<
+        ProjectStoreState,
+        | 'workspacePresets'
+        | 'loadingPresets'
+        | 'presetsUnsupported'
+        | 'addWorkspaceUnsupported'
+        | 'presetError'
+        | 'addingWorkspace'
+      >
+    >,
+  ) => void,
 ): WorkspacePresetSlice {
-  let pending: { epoch: number; promise: Promise<void> } | undefined;
-  let writing: number | undefined;
+  let pendingByNode = new Map<string, { epoch: number; promise: Promise<void> }>();
+  let writingByNode = new Map<string, number>();
 
-  function requireRevision(input: DeleteWorkspacePresetInput) {
-    const preset = get().workspacePresets.find((item) => item.workspaceId === input.workspaceId);
-    if (!preset || preset.revision !== input.expectedRevision || get().presetsUnsupported) {
+  function resolveNodeKey(explicit?: string): string {
+    return (explicit ?? '').trim() || get().activeNodeId || 'default';
+  }
+
+  function applyPatch(
+    nodeKey: string,
+    patch: Partial<
+      Pick<
+        ProjectStoreState,
+        | 'workspacePresets'
+        | 'loadingPresets'
+        | 'presetsUnsupported'
+        | 'addWorkspaceUnsupported'
+        | 'presetError'
+        | 'addingWorkspace'
+      >
+    >,
+  ) {
+    if (commitNodePresetPatch) {
+      commitNodePresetPatch(nodeKey, patch);
+    } else {
+      set(patch);
+    }
+  }
+
+  function presetsForNode(nodeKey: string): WorkspacePreset__Output[] {
+    const state = get();
+    if (nodeKey === state.activeNodeId) return state.workspacePresets;
+    return state.byNode[nodeKey]?.workspacePresets ?? [];
+  }
+
+  function presetsUnsupportedForNode(nodeKey: string): boolean {
+    const state = get();
+    if (nodeKey === state.activeNodeId) return state.presetsUnsupported;
+    return Boolean(state.byNode[nodeKey]?.presetsUnsupported);
+  }
+
+  function requireRevision(input: DeleteWorkspacePresetInput, nodeKey: string) {
+    const preset = presetsForNode(nodeKey).find((item) => item.workspaceId === input.workspaceId);
+    if (!preset || preset.revision !== input.expectedRevision || presetsUnsupportedForNode(nodeKey)) {
       throw new Error('工作区已变更，请刷新后重试');
     }
     return preset;
   }
 
-  async function refreshConflict(error: unknown) {
+  async function refreshConflict(error: unknown, nodeKey: string) {
     if (/\b(ABORTED|NOT_FOUND)\b|^(10|5) /i.test(statusOf(error))) {
-      pending = undefined;
-      await get().loadWorkspacePresets();
+      pendingByNode.delete(nodeKey);
+      await get().loadWorkspacePresets(nodeKey);
     }
   }
 
-  async function mutate<T>(request: () => Promise<T>, merge: (result: T) => WorkspacePreset__Output[]) {
+  async function mutate<T>(
+    nodeKey: string,
+    request: () => Promise<T>,
+    merge: (result: T, currentPresets: WorkspacePreset__Output[]) => WorkspacePreset__Output[],
+  ) {
     const epoch = generation();
-    if (writing === epoch) throw new Error('工作区正在更新，请稍后重试');
-    writing = epoch;
+    if (writingByNode.get(nodeKey) === epoch) throw new Error('工作区正在更新，请稍后重试');
+    writingByNode.set(nodeKey, epoch);
     let caughtError: unknown = null;
     let hasError = false;
     try {
       const result = await request();
       if (epoch !== generation()) throw new Error('设备已切换，请刷新工作区');
-      // 写入完成前发出的清单请求不再权威。
-      const reload = pending?.epoch === epoch;
-      pending = undefined;
-      set({ workspacePresets: merge(result), loadingPresets: false });
-      if (reload) void get().loadWorkspacePresets();
+      const reload = pendingByNode.get(nodeKey)?.epoch === epoch;
+      pendingByNode.delete(nodeKey);
+      applyPatch(nodeKey, {
+        workspacePresets: merge(result, presetsForNode(nodeKey)),
+        loadingPresets: false,
+      });
+      if (reload) void get().loadWorkspacePresets(nodeKey);
       return result;
     } catch (error) {
       caughtError = error;
       hasError = true;
       throw error;
     } finally {
-      // BUG 0115：先释放写锁再异步刷新冲突清单，防止 refreshConflict 卡死 writing 锁。
-      if (writing === epoch) writing = undefined;
+      if (writingByNode.get(nodeKey) === epoch) writingByNode.delete(nodeKey);
       if (hasError && epoch === generation()) {
-        void refreshConflict(caughtError).catch(() => {});
+        void refreshConflict(caughtError, nodeKey).catch(() => {});
       }
     }
   }
@@ -135,26 +209,32 @@ export function createPresetSlice(
     ...emptyPresetState(),
     clearDraftSelectionWarning: () => set({ draftSelectionWarning: null }),
 
-    loadWorkspacePresets: () => {
+    loadWorkspacePresets: (targetNodeId) => {
+      const nodeKey = resolveNodeKey(targetNodeId);
       const epoch = generation();
-      if (pending?.epoch === epoch) return pending.promise;
-      set({ loadingPresets: true, presetError: null });
-      const current = () => epoch === generation() && pending?.promise === promise;
+      const existingPending = pendingByNode.get(nodeKey);
+      if (existingPending?.epoch === epoch) return existingPending.promise;
+      applyPatch(nodeKey, { loadingPresets: true, presetError: null });
+      const current = () => epoch === generation() && pendingByNode.get(nodeKey)?.promise === promise;
       const promise: Promise<void> = Promise.resolve().then(async () => {
         if (!current()) return;
         try {
-          const bridge = getVerdorClient().project;
+          const bridge = getScopedProjectClient(nodeKey).project;
           if (!bridge?.listWorkspacePresets) throw new Error('UNIMPLEMENTED: ListWorkspacePresets');
           const workspacePresets = await bridge.listWorkspacePresets();
           if (current()) {
-            pending = undefined;
-            set({ workspacePresets, loadingPresets: false, presetsUnsupported: false });
+            pendingByNode.delete(nodeKey);
+            applyPatch(nodeKey, {
+              workspacePresets,
+              loadingPresets: false,
+              presetsUnsupported: false,
+            });
           }
         } catch (error) {
           if (!current()) return;
-          pending = undefined;
+          pendingByNode.delete(nodeKey);
           const unavailable = unsupported(error);
-          set({
+          applyPatch(nodeKey, {
             loadingPresets: false,
             presetsUnsupported: unavailable,
             presetError: unavailable ? null : messageOf(error),
@@ -162,32 +242,51 @@ export function createPresetSlice(
           });
         }
       });
-      pending = { epoch, promise };
+      pendingByNode.set(nodeKey, { epoch, promise });
       return promise;
     },
 
-    saveWorkspacePreset: (input) => mutate(async () => {
-      if (input.workspaceId) requireRevision(input);
-      const bridge = getVerdorClient().project;
-      if (!bridge?.saveWorkspacePreset) throw new Error('UNIMPLEMENTED: SaveWorkspacePreset');
-      return bridge.saveWorkspacePreset(input);
-    }, (preset) => [
-      ...get().workspacePresets.filter((item) => item.workspaceId !== preset.workspaceId), preset,
-    ].sort((a, b) => {
-      const left = a.name.toLowerCase();
-      const right = b.name.toLowerCase();
-      return left === right ? a.workspaceId.localeCompare(b.workspaceId) : left < right ? -1 : 1;
-    })),
+    saveWorkspacePreset: (input, targetNodeId) => {
+      const nodeKey = resolveNodeKey(targetNodeId);
+      return mutate(
+        nodeKey,
+        async () => {
+          if (input.workspaceId) requireRevision(input, nodeKey);
+          const bridge = getScopedProjectClient(nodeKey).project;
+          if (!bridge?.saveWorkspacePreset) throw new Error('UNIMPLEMENTED: SaveWorkspacePreset');
+          return bridge.saveWorkspacePreset(input);
+        },
+        (preset, currentPresets) =>
+          [...currentPresets.filter((item) => item.workspaceId !== preset.workspaceId), preset].sort(
+            (a, b) => {
+              const left = a.name.toLowerCase();
+              const right = b.name.toLowerCase();
+              return left === right ? a.workspaceId.localeCompare(b.workspaceId) : left < right ? -1 : 1;
+            },
+          ),
+      );
+    },
 
-    deleteWorkspacePreset: (input) => mutate(async () => {
-      requireRevision(input);
-      const bridge = getVerdorClient().project;
-      if (!bridge?.deleteWorkspacePreset) throw new Error('UNIMPLEMENTED: DeleteWorkspacePreset');
-      return bridge.deleteWorkspacePreset(input);
-    }, () => get().workspacePresets.filter((item) => item.workspaceId !== input.workspaceId)),
+    deleteWorkspacePreset: (input, targetNodeId) => {
+      const nodeKey = resolveNodeKey(targetNodeId);
+      return mutate(
+        nodeKey,
+        async () => {
+          requireRevision(input, nodeKey);
+          const bridge = getScopedProjectClient(nodeKey).project;
+          if (!bridge?.deleteWorkspacePreset) throw new Error('UNIMPLEMENTED: DeleteWorkspacePreset');
+          return bridge.deleteWorkspacePreset(input);
+        },
+        (_, currentPresets) => currentPresets.filter((item) => item.workspaceId !== input.workspaceId),
+      );
+    },
 
     addWorkspaceToDraft: (preset) => {
-      const current = requireRevision({ workspaceId: preset.workspaceId, expectedRevision: preset.revision });
+      const nodeKey = resolveNodeKey();
+      const current = requireRevision(
+        { workspaceId: preset.workspaceId, expectedRevision: preset.revision },
+        nodeKey,
+      );
       if (!current.repoIds.length) {
         throw new Error('该工作区尚未添加任何项目，无法加入当前对话');
       }
@@ -199,7 +298,10 @@ export function createPresetSlice(
       set((state) => ({ draftRepoIds: [...new Set([...state.draftRepoIds, ...current.repoIds])] }));
     },
 
-    addWorkspaceToSession: async (input) => {
+    addWorkspaceToSession: async (input, targetNodeId) => {
+      const nodeKey = resolveNodeKey(
+        targetNodeId ?? useSessionStore.getState().getSessionNodeId(input.sessionId) ?? undefined,
+      );
       if (get().addingWorkspace) throw new Error('正在加入工作区，请稍后重试');
       if (get().addWorkspaceUnsupported) throw new Error('UNIMPLEMENTED: AddWorkspaceToSession');
       if (!matchesSession(input)) throw new Error('会话或项目已变更，无法加入工作区');
@@ -209,41 +311,40 @@ export function createPresetSlice(
         if (!matchesSession(input)) switched = true;
       });
       const current = () => epoch === generation() && !switched && matchesSession(input);
-      set({ addingWorkspace: true });
+      applyPatch(nodeKey, { addingWorkspace: true });
       try {
-        requireRevision(input);
-        const bridge = getVerdorClient().project;
+        requireRevision(input, nodeKey);
+        const bridge = getScopedProjectClient(nodeKey).project;
         if (!bridge?.addWorkspaceToSession) throw new Error('UNIMPLEMENTED: AddWorkspaceToSession');
         const result = await bridge.addWorkspaceToSession(input);
         if (!current()) throw new Error('设备、会话或项目已变更，请核对加入结果');
         if (result?.project?.projectId !== input.expectedProjectId) {
           throw new Error('加入结果待核对：返回的项目不匹配');
         }
-        publishProject(result.project);
-        set({ addWorkspaceUnsupported: false });
+        publishProject(result.project, nodeKey);
+        applyPatch(nodeKey, { addWorkspaceUnsupported: false });
         return result;
       } catch (error) {
         if (!current()) throw error;
         const status = statusOf(error);
         if (unsupported(error)) {
-          set({ addWorkspaceUnsupported: true });
+          applyPatch(nodeKey, { addWorkspaceUnsupported: true });
         } else if (/待核对|RESULT_(UNKNOWN|UNCERTAIN|CHECK)|DEADLINE_EXCEEDED|UNAVAILABLE|UNKNOWN|timeout|timed out|disconnect|offline|network|fetch failed|failed to fetch|ECONN|断开|超时|^(2|4|14)\b/i.test(status)) {
-          // 仅核对服务端实际状态，不能自动重放或尝试客户端补偿。
           const reason = messageOf(error).includes('待核对')
             ? error
             : new Error(`加入结果待核对：${messageOf(error)}`);
           await Promise.allSettled([
-            get().loadProject(input.expectedProjectId, current),
-            useSessionStore.getState().refreshSessions(),
+            get().loadProject(input.expectedProjectId, current, nodeKey),
+            useSessionStore.getState().refreshSessions('', '', nodeKey),
           ]);
           throw reason;
         } else {
-          await refreshConflict(error);
+          await refreshConflict(error, nodeKey);
         }
         throw error;
       } finally {
         unsubscribe();
-        if (epoch === generation()) set({ addingWorkspace: false });
+        if (epoch === generation()) applyPatch(nodeKey, { addingWorkspace: false });
       }
     },
   };

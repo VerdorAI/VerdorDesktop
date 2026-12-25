@@ -38,6 +38,10 @@ import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { getSettingsNavSections, searchSettingsItems } from './searchIndex';
+import {
+  useSettingsTargetNodeId,
+  useSettingsTargetNodeStore,
+} from './settingsTargetNode';
 import { SettingsNav } from './SettingsNav';
 import { ContextualDeviceScopePill } from './components/ContextualDeviceScopePill';
 import { AdvancedCapabilitiesSection } from './sections/AdvancedCapabilitiesSection';
@@ -138,6 +142,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
   const { t } = useAppTranslation('settings');
   const router = useRouter({ warn: false });
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const settingsTargetNodeId = useSettingsTargetNodeId();
   const requestedOpen = useUiStore((s) => s.settingsModalOpen);
   const activeSection = useUiStore((s) => s.settingsActiveSection);
   const focusRowId = useUiStore((s) => s.settingsFocusRowId);
@@ -227,6 +232,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
     }
 
     if (justOpened || justEnteredMobile) {
+      if (justOpened) {
+        const preferred = useConnectionStore.getState().getPreferredTargetNodeId();
+        const currentSelected = useSettingsTargetNodeStore.getState().selectedNodeId;
+        const connState = useConnectionStore.getState();
+        const stillLive =
+          currentSelected &&
+          (connState.devices.length === 0 ||
+            Boolean(
+              connState.devicesById[currentSelected] &&
+                (connState.devicesById[currentSelected].status === 'connected' ||
+                  connState.devicesById[currentSelected].reconnecting),
+            ));
+        if (!stillLive && preferred) {
+          useSettingsTargetNodeStore.getState().setSelectedNodeId(preferred);
+        }
+      }
       if (isMobile) {
         setMobileStep(focusRowId || activeSection !== 'appearance' ? 'detail' : 'nav');
       } else {
@@ -407,12 +428,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
   const handleSelectSearchHit = React.useCallback(
     (item: SettingsSearchItem) => {
       setSearchQuery('');
+      const effectiveNavNodeId = settingsTargetNodeId || activeNodeId;
       if (item.marketTarget) {
         closeSettingsModal();
-        if (activeNodeId && router) {
+        if (effectiveNavNodeId && router) {
           void router.navigate({
             to: '/nodes/$nodeId/market' as never,
-            params: { nodeId: activeNodeId } as never,
+            params: { nodeId: effectiveNavNodeId } as never,
             search: {
               view: item.marketTarget.view,
               ...(item.marketTarget.tab ? { tab: item.marketTarget.tab } : {}),
@@ -424,10 +446,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
       if (item.projectsTarget) {
         closeSettingsModal();
         if (router) {
-          if (activeNodeId) {
+          if (effectiveNavNodeId) {
             void router.navigate({
               to: '/nodes/$nodeId/projects' as never,
-              params: { nodeId: activeNodeId } as never,
+              params: { nodeId: effectiveNavNodeId } as never,
               search: {
                 view: item.projectsTarget.view,
                 ...(item.projectsTarget.add ? { add: true } : {}),
@@ -444,7 +466,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
         setMobileStep('detail');
       }
     },
-    [activeNodeId, closeSettingsModal, isMobile, openSettingsModal, router],
+    [activeNodeId, closeSettingsModal, isMobile, openSettingsModal, router, settingsTargetNodeId],
   );
 
   const handleSearchKeyDown = React.useCallback(
@@ -822,7 +844,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
                   type="button"
                   data-slot={`settings-search-chip-${keyword}`}
                   onClick={() => setSearchQuery(keyword)}
-                  className="rounded-md border border-border/80 bg-background/80 px-2 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/45 hover:bg-primary/10 hover:text-primary"
+                  className="rounded-md border border-border/80 bg-background/80 px-2 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-emphasis/45 hover:bg-emphasis/10 hover:text-emphasis"
                 >
                   {keyword}
                 </button>

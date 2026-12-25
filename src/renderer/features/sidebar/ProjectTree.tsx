@@ -9,13 +9,13 @@ import {
 import { useArchiveActions } from '@/features/archive/ArchiveProvider';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useArchiveStore } from '@/stores/archive.store';
-import type { SessionSummary__Output } from '@shared/types/index';
+import type { ProjectSummary__Output, SessionSummary__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 import {
   resolveSessionBackgroundBrowserControlState,
   useBrowserStore,
 } from '@/stores/browser.store';
-import { useConnectionStore } from '@/stores/connection.store';
+import { isDeviceLive, useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import {
@@ -23,7 +23,13 @@ import {
   renameSessionTitle,
   resolveEditableSessionTitle,
 } from '@/stores/session-title';
-import { useUiStore } from '@/stores/ui.store';
+import {
+  getLocalSessionAlias,
+  getSessionReadSeq,
+  isSessionPinned,
+  useUiStore,
+} from '@/stores/ui.store';
+import { resolveDeviceDisplayName } from './deviceDisplayHelpers';
 import {
   buildSidebarStatusSections,
   computeStableNameHash,
@@ -136,8 +142,12 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
   const { archive } = useArchiveActions();
   const archiveSupported = useArchiveStore((s) => s.supported);
+  const archiveByNode = useArchiveStore((s) => s.byNode);
   const archivingSessionIds = useArchiveStore((s) => s.archivingSessionIds);
-  const sessions = useSessionStore((s) => s.sessions);
+  const topLevelSessions = useSessionStore((s) => s.sessions);
+  const sessionsByNode = useSessionStore((s) => s.sessionsByNode);
+  const storeNodeIdBySessionId = useSessionStore((s) => s.nodeIdBySessionId);
+  const activeSessionKey = useSessionStore((s) => s.activeSessionKey);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   // BUG 0167：严禁直接订阅高频变更的整个 activeTurn / committedTurns 对象，
   // 改由精准低频布尔选择器派生，使 AI 流式输出期间 ProjectTree 渲染次数严格为 0（仅状态边沿触发 1 次）。
@@ -177,11 +187,91 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const subSessionsByParentId = useSessionStore((s) => s.subSessionsByParentId);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
   const projectsById = useProjectStore((s) => s.projectsById);
+  const projectByNode = useProjectStore((s) => s.byNode);
   const selectedFilterRepoId = useProjectStore((s) => s.selectedFilterRepoId);
   const setSelectedFilterRepoId = useProjectStore((s) => s.setSelectedFilterRepoId);
+
+  const localDeviceFallbackTitle = t('sidebar.deviceSwitcher.singleLocalTitle');
+
+  // 聚合当前 viewScope 可见的会话清单（包含断网重连中仍保留缓存的远端设备会话）
+  const { sessions, effectiveNodeIdBySessionId } = React.useMemo(() => {
+    const bucketKeys = Object.keys(sessionsByNode);
+    if (bucketKeys.length === 0) {
+      const map: Record<string, string> = { ...storeNodeIdBySessionId };
+      for (const s of topLevelSessions) {
+        if (!map[s.sessionId] && activeNodeId) {
+          map[s.sessionId] = activeNodeId;
+        }
+      }
+      return { sessions: topLevelSessions, effectiveNodeIdBySessionId: map };
+    }
+    const cleanScope = (viewScope || 'all').trim() || 'all';
+    const list: SessionSummary__Output[] = [];
+    const map: Record<string, string> = { ...storeNodeIdBySessionId };
+    if (cleanScope !== 'all') {
+      for (const s of sessionsByNode[cleanScope] ?? []) {
+        list.push(s);
+        map[s.sessionId] = cleanScope;
+      }
+      return { sessions: list, effectiveNodeIdBySessionId: map };
+    }
+    for (const [nid, bucket] of Object.entries(sessionsByNode)) {
+      for (const s of bucket) {
+        list.push(s);
+        map[s.sessionId] = nid;
+      }
+    }
+    return { sessions: list, effectiveNodeIdBySessionId: map };
+  }, [activeNodeId, sessionsByNode, storeNodeIdBySessionId, topLevelSessions, viewScope]);
+
+  // 合并多设备虚拟项目缓存，确保全部设备视角下每条远端会话也能正确解析关联项目徽标
+  const mergedProjectsById = React.useMemo(() => {
+    const nodeEntries = Object.values(projectByNode);
+    if (nodeEntries.length === 0) return projectsById;
+    const merged: Record<string, ProjectSummary__Output> = {};
+    for (const bucket of nodeEntries) {
+      Object.assign(merged, bucket.projectsById);
+    }
+    Object.assign(merged, projectsById);
+    return merged;
+  }, [projectByNode, projectsById]);
+
+  const deviceAliasByNodeId = React.useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const dev of devices) {
+      map[dev.deviceId] = resolveDeviceDisplayName(dev, localDeviceFallbackTitle);
+    }
+    return map;
+  }, [devices, localDeviceFallbackTitle]);
+
+  const activeOrVisibleDeviceCount = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const dev of devices) {
+      if (isDeviceLive(dev) || (sessionsByNode[dev.deviceId]?.length ?? 0) > 0) {
+        ids.add(dev.deviceId);
+      }
+    }
+    for (const [nid, list] of Object.entries(sessionsByNode)) {
+      if (list.length > 0) ids.add(nid);
+    }
+    return ids.size;
+  }, [devices, sessionsByNode]);
+
+  const showDeviceBadge = viewScope === 'all' && activeOrVisibleDeviceCount > 1;
+
+  const isSessionArchiving = React.useCallback(
+    (sid: string, nid?: string): boolean => {
+      if (nid && archiveByNode[nid]?.archivingSessionIds?.[sid]) return true;
+      return Boolean(archivingSessionIds[sid]);
+    },
+    [archiveByNode, archivingSessionIds],
+  );
 
   const sidebarQuery = useUiStore((s) => s.sidebarQuery);
   const sidebarKindFilter = useUiStore((s) => s.sidebarKindFilter);
@@ -204,17 +294,18 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   // 合并服务端持久化的 lastReadSeq，保障跨设备/重启后已读位点零回跳
   React.useEffect(() => {
     if (!sessions.length) return;
-    const entries: Array<{ sessionId: string; seq: number }> = [];
+    const entries: Array<{ sessionId: string; seq: number; nodeId?: string }> = [];
     for (const session of sessions) {
       const remoteSeq = parseLastReadSeq(session);
       if (remoteSeq > 0) {
-        entries.push({ sessionId: session.sessionId, seq: remoteSeq });
+        const nid = effectiveNodeIdBySessionId[session.sessionId];
+        entries.push({ sessionId: session.sessionId, seq: remoteSeq, ...(nid ? { nodeId: nid } : {}) });
       }
     }
     if (entries.length > 0) {
       mergeRemoteReadSeqs(entries);
     }
-  }, [mergeRemoteReadSeqs, sessions]);
+  }, [effectiveNodeIdBySessionId, mergeRemoteReadSeqs, sessions]);
 
   // 当前一直处于打开状态的活跃对话默认已读：随摘要最新序号推进同步刷新已读位点，避免切换后误标「已完成待查看」
   React.useEffect(() => {
@@ -222,10 +313,19 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     const activeSummary = sessions.find((item) => item.sessionId === activeSessionId);
     if (!activeSummary) return;
     const latestSeq = parseLatestSeq(activeSummary);
-    if (latestSeq > (sessionReadSeq[activeSessionId] ?? 0)) {
-      markSessionRead(activeSessionId, latestSeq);
+    const activeNid =
+      activeSessionKey?.nodeId || effectiveNodeIdBySessionId[activeSessionId] || undefined;
+    if (latestSeq > getSessionReadSeq(sessionReadSeq, activeNid, activeSessionId)) {
+      markSessionRead(activeSessionId, latestSeq, activeNid);
     }
-  }, [activeSessionId, markSessionRead, sessionReadSeq, sessions]);
+  }, [
+    activeSessionId,
+    activeSessionKey?.nodeId,
+    effectiveNodeIdBySessionId,
+    markSessionRead,
+    sessionReadSeq,
+    sessions,
+  ]);
 
   const selectedFilterRepo = React.useMemo(
     () =>
@@ -267,22 +367,26 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         sessionReadSeq,
         pinnedSessionIds,
         localSessionAliases,
-        projectsById,
+        projectsById: mergedProjectsById,
         query: sidebarQuery,
         kindFilter: sidebarKindFilter,
         filterRepo: selectedFilterRepo,
         subSessionsByParentId,
         activeSessionPendingApprovals: syncedActivePendingApprovals,
+        nodeIdBySessionId: effectiveNodeIdBySessionId,
+        deviceAliasByNodeId,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- locale 变化时重新派生多语言分组标题与相对时间
     [
       activeSessionId,
+      deviceAliasByNodeId,
+      effectiveNodeIdBySessionId,
       locale,
       localSessionAliases,
+      mergedProjectsById,
       pendingApprovalBySession,
       pendingDecisionBySession,
       pinnedSessionIds,
-      projectsById,
       selectedFilterRepo,
       sessionReadSeq,
       sessions,
@@ -366,12 +470,25 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     }
   }, [archivingSessionIds, contextMenuAnchor, editSessionModalId, editingSession, sessions]);
 
+  const effectiveNodeIdBySessionIdRef = React.useRef(effectiveNodeIdBySessionId);
+  effectiveNodeIdBySessionIdRef.current = effectiveNodeIdBySessionId;
+
   const handleSelectSession = React.useCallback(
     (session: SessionSummary__Output) => {
-      if (useArchiveStore.getState().archivingSessionIds[session.sessionId]) return;
+      const targetNodeId =
+        effectiveNodeIdBySessionIdRef.current[session.sessionId] ||
+        useSessionStore.getState().getSessionNodeId(session.sessionId) ||
+        activeNodeId;
+      const archState = useArchiveStore.getState();
+      if (
+        archState.archivingSessionIds[session.sessionId] ||
+        (targetNodeId && archState.byNode[targetNodeId]?.archivingSessionIds?.[session.sessionId])
+      ) {
+        return;
+      }
       const latestSeq = parseLatestSeq(session);
       if (latestSeq > 0) {
-        markSessionRead(session.sessionId, latestSeq);
+        markSessionRead(session.sessionId, latestSeq, targetNodeId || undefined);
       }
       clearSelectNotifyTimer();
       if (onSelectSession) {
@@ -384,12 +501,12 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           onSelectSession(session.sessionId);
         }
       }
-      // 将会话路由跳转标记为可中断过渡，避免目标会话携带大批量 Diff / 长对话时卡顿侧栏响应。
+      // 严守视角正交不变量：点击会话行直达其真实归属 `/nodes/$nodeId/sessions/$sessionId`，绝不篡改 viewScope。
       React.startTransition(() => {
-        if (activeNodeId) {
+        if (targetNodeId) {
           void navigate({
             to: '/nodes/$nodeId/sessions/$sessionId',
-            params: { nodeId: activeNodeId, sessionId: session.sessionId },
+            params: { nodeId: targetNodeId, sessionId: session.sessionId },
           });
         } else {
           void useSessionStore.getState().selectSession(session.sessionId);
@@ -409,20 +526,31 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const handleQuickPinToggle = React.useCallback(
     (event: React.MouseEvent, sessionId: string) => {
       event.stopPropagation();
-      const wasPinned = useUiStore.getState().pinnedSessionIds.includes(sessionId);
+      const targetNodeId =
+        effectiveNodeIdBySessionIdRef.current[sessionId] ||
+        useSessionStore.getState().getSessionNodeId(sessionId) ||
+        undefined;
+      const wasPinned = isSessionPinned(
+        useUiStore.getState().pinnedSessionIds,
+        targetNodeId,
+        sessionId,
+      );
       const nextPinned = !wasPinned;
-      togglePinSession(sessionId);
-      // BUG 0115：侧栏快捷置顶同步持久化至 Daemon，消除本机 ui.store 与 Daemon 闲置归档依据的双轨撕裂；非兼容错误回滚。
+      togglePinSession(sessionId, targetNodeId);
+      // BUG 0115：侧栏快捷置顶同步持久化至目标节点 Daemon，非兼容错误回滚。
       void useSessionStore
         .getState()
-        .updateSessionMetadata({
-          sessionId,
-          pinned: nextPinned,
-        })
+        .updateSessionMetadata(
+          {
+            sessionId,
+            pinned: nextPinned,
+          },
+          targetNodeId,
+        )
         .catch((err) => {
           const msg = err instanceof Error ? err.message : String(err ?? '');
           if (/\bUNIMPLEMENTED\b|HTTP\s*(404|501)/i.test(msg)) return;
-          togglePinSession(sessionId);
+          togglePinSession(sessionId, targetNodeId);
           pushToast(t('sidebar.projectTree.toastPinSyncFailed'), 'error');
         });
       pushToast(
@@ -437,14 +565,21 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const handleQuickMarkRead = React.useCallback(
     (event: React.MouseEvent, session: SessionSummary__Output) => {
       event.stopPropagation();
+      const targetNodeId =
+        effectiveNodeIdBySessionIdRef.current[session.sessionId] ||
+        useSessionStore.getState().getSessionNodeId(session.sessionId) ||
+        undefined;
       const targetSeq = Math.max(parseLatestSeq(session), 1);
-      markSessionRead(session.sessionId, targetSeq);
+      markSessionRead(session.sessionId, targetSeq, targetNodeId);
       void useSessionStore
         .getState()
-        .updateSessionMetadata({
-          sessionId: session.sessionId,
-          lastReadSeq: targetSeq,
-        })
+        .updateSessionMetadata(
+          {
+            sessionId: session.sessionId,
+            lastReadSeq: targetSeq,
+          },
+          targetNodeId,
+        )
         .catch(() => {});
       pushToast(t('sidebar.projectTree.toastMarkedRead'));
     },
@@ -458,16 +593,23 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         .map((it) => ({
           sessionId: it.session.sessionId,
           seq: Math.max(parseLatestSeq(it.session), 1),
+          nodeId:
+            it.nodeId ||
+            effectiveNodeIdBySessionIdRef.current[it.session.sessionId] ||
+            undefined,
         }))
         .filter((it) => it.sessionId);
       if (batch.length > 0) {
         markSessionsReadBatch(batch);
         const updateMeta = useSessionStore.getState().updateSessionMetadata;
         for (const item of batch) {
-          void updateMeta({
-            sessionId: item.sessionId,
-            lastReadSeq: item.seq,
-          }).catch(() => {});
+          void updateMeta(
+            {
+              sessionId: item.sessionId,
+              lastReadSeq: item.seq,
+            },
+            item.nodeId,
+          ).catch(() => {});
         }
         pushToast(t('sidebar.projectTree.toastMarkedAllRead'));
       }
@@ -479,7 +621,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     (event: React.MouseEvent<HTMLButtonElement>, session: SessionSummary__Output) => {
       event.stopPropagation();
       const rect = event.currentTarget.getBoundingClientRect();
-      setContextMenuAnchor({ session, x: rect.right + 4, y: rect.top });
+      const nid = effectiveNodeIdBySessionIdRef.current[session.sessionId];
+      setContextMenuAnchor({ session, nodeId: nid, x: rect.right + 4, y: rect.top });
     },
     [],
   );
@@ -488,7 +631,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     (event: React.MouseEvent, session: SessionSummary__Output) => {
       event.preventDefault();
       event.stopPropagation();
-      setContextMenuAnchor({ session, x: event.clientX, y: event.clientY });
+      const nid = effectiveNodeIdBySessionIdRef.current[session.sessionId];
+      setContextMenuAnchor({ session, nodeId: nid, x: event.clientX, y: event.clientY });
     },
     [],
   );
@@ -557,10 +701,11 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       clearSelectNotifyTimer();
       setContextMenuAnchor(null);
       hoverPlate.hide();
-      const initialTitle = resolveEditableSessionTitle(
-        session,
-        useUiStore.getState().localSessionAliases,
-      );
+      const nid = effectiveNodeIdBySessionIdRef.current[session.sessionId];
+      const aliases = useUiStore.getState().localSessionAliases;
+      const initialTitle =
+        getLocalSessionAlias(aliases, nid, session.sessionId) ||
+        resolveEditableSessionTitle(session, aliases);
       setEditingSession({
         sessionId: session.sessionId,
         initialTitle,
@@ -602,13 +747,14 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const hoverLayerResetKey = React.useMemo(
     () =>
       JSON.stringify([
+        viewScope,
         activeNodeId,
         selectedFilterRepoId,
         sidebarKindFilter,
         sidebarQuery,
         collapsedGroups,
       ]),
-    [activeNodeId, collapsedGroups, selectedFilterRepoId, sidebarKindFilter, sidebarQuery],
+    [activeNodeId, collapsedGroups, selectedFilterRepoId, sidebarKindFilter, sidebarQuery, viewScope],
   );
 
   // 记录上一帧每条会话的状态指示器，供跨分组迁移（如「已完成待查看」->「今天」）时续接左侧竖线平滑淡出。
@@ -694,7 +840,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedFilterRepoId(null)}
-                className="text-[12px] font-medium text-primary underline-offset-4 hover:underline cursor-pointer"
+                className="text-[12px] font-medium text-emphasis underline-offset-4 hover:underline cursor-pointer"
               >
                 {t('sidebar.projectTree.viewAllSessions')}
               </button>
@@ -705,7 +851,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
               <button
                 type="button"
                 onClick={() => setSidebarKindFilter('all')}
-                className="text-[12px] font-medium text-primary underline-offset-4 hover:underline cursor-pointer"
+                className="text-[12px] font-medium text-emphasis underline-offset-4 hover:underline cursor-pointer"
               >
                 {t('sidebar.projectTree.showAllSessions')}
               </button>
@@ -798,7 +944,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                           onClick={() => void archive(section.items.map((item) => item.session), true)}
                         >
                           {isGroupArchiving ? (
-                            <Loader2 className="size-3.5 animate-spin text-primary" strokeWidth={1.75} />
+                            <Loader2 className="size-3.5 animate-spin text-emphasis" strokeWidth={1.75} />
                           ) : (
                             <Archive className="size-3.5" strokeWidth={1.75} />
                           )}
@@ -878,8 +1024,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                   <div className="space-y-0.5">
                     {section.items.map((item) => {
                       const sid = item.session.sessionId;
-                      const isActive = sid === activeSessionId;
-                      const isArchiving = Boolean(archivingSessionIds[sid]);
+                      const sessionNodeId =
+                        item.nodeId || effectiveNodeIdBySessionId[sid] || undefined;
+                      const isActive = activeSessionKey
+                        ? activeSessionKey.sessionId === sid &&
+                          (!sessionNodeId || activeSessionKey.nodeId === sessionNodeId)
+                        : sid === activeSessionId;
+                      const isArchiving = isSessionArchiving(sid, sessionNodeId);
                       const isEditing = !isArchiving && editingSession?.sessionId === sid;
                       const bgBrowserControlState = !isActive
                         ? resolveSessionBackgroundBrowserControlState(
@@ -895,10 +1046,22 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                         prevIndicatorBySessionRef.current.get(sid),
                         item.indicator,
                       );
+                      const ownerDevice = sessionNodeId ? devicesById[sessionNodeId] : undefined;
+                      const deviceAlias = ownerDevice
+                        ? resolveDeviceDisplayName(ownerDevice, localDeviceFallbackTitle)
+                        : sessionNodeId;
+                      const deviceOffline = Boolean(
+                        ownerDevice &&
+                          (ownerDevice.reconnecting ||
+                            ownerDevice.status === 'disconnected' ||
+                            ownerDevice.status === 'error'),
+                      );
+                      const deviceReconnecting = Boolean(ownerDevice?.reconnecting);
+                      const rowHarnesses = ownerDevice?.harnesses ?? harnesses;
 
                       return (
                         <SidebarSessionRow
-                          key={sid}
+                          key={sessionNodeId ? `${sessionNodeId}::${sid}` : sid}
                           session={item.session}
                           sectionId={section.id}
                           displayTitle={item.displayTitle}
@@ -915,8 +1078,14 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                           editingInitialTitle={isEditing && editingSession ? editingSession.initialTitle : ''}
                           isSavingRename={savingRenameSessionId === sid}
                           bgBrowserControlState={bgBrowserControlState}
+                          nodeId={sessionNodeId}
+                          deviceAlias={deviceAlias}
+                          deviceColorToken={ownerDevice?.colorToken}
+                          showDeviceBadge={showDeviceBadge}
+                          deviceOffline={deviceOffline}
+                          deviceReconnecting={deviceReconnecting}
                           hoverCardDisabled={hoverCardDisabled}
-                          harnesses={harnesses}
+                          harnesses={rowHarnesses}
                           onHoverTarget={hoverPlate.moveTo}
                           onSelectSession={handleSelectSession}
                           onStartInlineRename={handleStartInlineRename}

@@ -58,10 +58,14 @@ import { openExternalBrowserUrl } from '@/features/approval/AuthGuideCard';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
-import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useUsageStore } from '@/stores/usage.store';
+import {
+  getEffectiveSettingsTargetNodeId,
+  getSettingsScopedClient,
+  useSettingsTargetNodeId,
+} from '../settingsTargetNode';
 import {
   AddEngineAccountDialog,
   DeleteEngineAccountDialog,
@@ -218,6 +222,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
     ],
     [t],
   );
+  const settingsTargetNodeId = useSettingsTargetNodeId();
   const harnessesProbing = useConnectionStore((s) => s.harnessesProbing);
   const refreshHarnesses = useConnectionStore((s) => s.refreshHarnesses);
 
@@ -289,7 +294,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
         installUnsubRef.current = null;
       }
       if (installReqIdRef.current) {
-        void getVerdorClient()
+        void getSettingsScopedClient()
           .installHarnessStreamCancel(installReqIdRef.current)
           .catch(() => {});
         installReqIdRef.current = null;
@@ -312,7 +317,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
   }, [currentOptions]);
 
   const fetchAccounts = React.useCallback(async () => {
-    const client = getVerdorClient();
+    const client = getSettingsScopedClient(settingsTargetNodeId);
     if (typeof client.listHarnessAccounts !== 'function') {
       setLiveAccounts(harness.accounts ?? []);
       setLiveDefaultAccountId(
@@ -360,7 +365,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
     ) => {
       setSavingConfig(true);
       try {
-        await getVerdorClient().updateHarnessConfig({
+        await getSettingsScopedClient(settingsTargetNodeId).updateHarnessConfig({
           kind: harness.kind,
           providerId: harness.id,
           ...patch,
@@ -394,7 +399,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
 
   const handleSetDefaultAccount = React.useCallback(
     async (account: HarnessAccountSummary__Output) => {
-      const client = getVerdorClient();
+      const client = getSettingsScopedClient(settingsTargetNodeId);
       if (typeof client.setDefaultHarnessAccount !== 'function') return;
       setAccountBusyId(account.accountId);
       try {
@@ -426,7 +431,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
       const targetAccountId = account ? account.accountId : DEFAULT_HARNESS_ACCOUNT_ID;
       setAccountBusyId(targetAccountId);
       try {
-        const res = await getVerdorClient().logoutHarness({
+        const res = await getSettingsScopedClient(settingsTargetNodeId).logoutHarness({
           providerId: harness.id,
           accountId: targetAccountId,
         });
@@ -455,7 +460,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
       installUnsubRef.current = null;
     }
     if (activeId) {
-      void getVerdorClient()
+      void getSettingsScopedClient()
         .installHarnessStreamCancel(activeId)
         .catch(() => {});
     }
@@ -477,7 +482,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
       setInstallMessage(t('components.engineDetail.installFetchingVersion'));
       setInstallError(null);
 
-      const client = getVerdorClient();
+      const client = getSettingsScopedClient(getEffectiveSettingsTargetNodeId());
       const reqId = `detail-install-${harness.id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       installReqIdRef.current = reqId;
 
@@ -549,7 +554,9 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
   const handleUninstallManagedOnly = React.useCallback(async () => {
     setUninstalling(true);
     try {
-      const res = await getVerdorClient().uninstallHarness({ providerId: harness.id });
+      const res = await getSettingsScopedClient(settingsTargetNodeId).uninstallHarness({
+        providerId: harness.id,
+      });
       pushToast(
         res.message ||
           t('components.engineDetail.toastUninstalledManaged', { name: harness.displayName }),
@@ -1127,7 +1134,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   className={cn(
                     'rounded-md border px-2 py-0.5 text-[11px] font-medium',
                     isEnabled && harness.available
-                      ? 'border-primary/30 bg-primary/10 text-primary'
+                      ? 'border-emphasis/30 bg-emphasis/10 text-emphasis'
                       : 'border-border bg-muted/60 text-muted-foreground',
                   )}
                 >
@@ -1154,7 +1161,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               loading={harnessesProbing}
               loadingText={t('components.engineDetail.probing')}
               onClick={async () => {
-                await refreshHarnesses(true);
+                await refreshHarnesses(true, settingsTargetNodeId ?? undefined);
                 await fetchAccounts();
               }}
             >
@@ -1299,7 +1306,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                     {isMultiAccount && isDefaultAccount ? (
                       <span
                         data-slot="engine-account-default-badge"
-                        className="rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
+                        className="rounded-md border border-emphasis/30 bg-emphasis/10 px-1.5 py-0.5 text-[10.5px] font-medium text-emphasis"
                       >
                         {t('components.engineDetail.accounts.defaultBadge')}
                       </span>
@@ -1314,7 +1321,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                         className={cn(
                           'rounded-md border px-1.5 py-0.5 text-[10.5px]',
                           isAuth
-                            ? 'border-primary/25 bg-primary/8 text-primary'
+                            ? 'border-emphasis/25 bg-emphasis/8 text-emphasis'
                             : 'border-amber/30 bg-amber/10 text-amber',
                         )}
                       >
@@ -1550,17 +1557,17 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               className={cn(
                 'rounded-lg border p-3 text-left tx-fast cursor-pointer',
                 isolationMode === 'verdor_managed'
-                  ? 'border-primary/45 bg-primary/8'
+                  ? 'border-emphasis/45 bg-emphasis/8'
                   : 'border-border bg-secondary/35 hover:bg-accent/50',
               )}
             >
               <div className="flex items-center justify-between gap-2 text-[12.5px] font-medium text-foreground">
                 <span className="inline-flex items-center gap-1.5">
-                  <ShieldCheck className="size-3.5 text-primary" strokeWidth={1.75} />
+                  <ShieldCheck className="size-3.5 text-emphasis" strokeWidth={1.75} />
                   <span>{t('components.engineDetail.isolation.managedTitle')}</span>
                 </span>
                 {isolationMode === 'verdor_managed' ? (
-                  <Check className="size-3.5 text-primary" strokeWidth={2} />
+                  <Check className="size-3.5 text-emphasis" strokeWidth={2} />
                 ) : null}
               </div>
               <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
@@ -1581,7 +1588,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               className={cn(
                 'rounded-lg border p-3 text-left tx-fast cursor-pointer',
                 isolationMode === 'passthrough'
-                  ? 'border-primary/45 bg-primary/8'
+                  ? 'border-emphasis/45 bg-emphasis/8'
                   : 'border-border bg-secondary/35 hover:bg-accent/50',
               )}
             >
@@ -1591,7 +1598,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                   <span>{t('components.engineDetail.isolation.passthroughTitle')}</span>
                 </span>
                 {isolationMode === 'passthrough' ? (
-                  <Check className="size-3.5 text-primary" strokeWidth={2} />
+                  <Check className="size-3.5 text-emphasis" strokeWidth={2} />
                 ) : null}
               </div>
               <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
@@ -1715,13 +1722,13 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
 
           {/* 安装流进度与错误 */}
           {installing ? (
-            <div className="space-y-1.5 rounded-lg border border-primary/25 bg-primary/5 p-3">
+            <div className="space-y-1.5 rounded-lg border border-emphasis/25 bg-emphasis/5 p-3">
               <div className="flex items-center justify-between gap-2 text-[12px]">
                 <span className="truncate font-medium text-foreground">
                   {installMessage || formatInstallStageLabel(installStage, t)}
                 </span>
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-[11px] text-primary tabular">{installProgress}%</span>
+                  <span className="font-mono text-[11px] text-emphasis tabular">{installProgress}%</span>
                   <button
                     type="button"
                     aria-label={t('components.engineDetail.source.cancelInstallAria')}
@@ -1841,7 +1848,7 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openExternalBrowserUrl(harness.homepageUrl)}
-                      className="inline-flex items-center gap-1 text-primary hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1 text-emphasis hover:underline cursor-pointer"
                     >
                       <span>{t('components.engineDetail.tech.openDocs')}</span>
                       <ExternalLink className="size-3" strokeWidth={1.75} />

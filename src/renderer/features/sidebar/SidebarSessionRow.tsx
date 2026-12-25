@@ -20,9 +20,14 @@ import {
   MessageSquare,
   Pin,
 } from 'lucide-react';
-import type { HarnessInfo__Output, SessionSummary__Output } from '@shared/types/index';
+import type {
+  DeviceColorId,
+  HarnessInfo__Output,
+  SessionSummary__Output,
+} from '@shared/types/index';
 import { HarnessBrandIcon } from '@/components/icons';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
+import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
 import { InlineTitleEditor } from '@/components/ui/inline-title-editor';
 import { StatusSpine, type StatusSpineTone } from '@/components/ui/status-badge';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
@@ -87,6 +92,18 @@ export interface SidebarSessionRowProps {
   readonly isSavingRename: boolean;
   /** 后台浏览器接管状态徽标（活跃会话恒为 `null`）。 */
   readonly bgBrowserControlState: SidebarBackgroundBrowserControlState;
+  /** 会话所属节点 ID（纯标量，供多设备混排路由与标识使用，确保 `React.memo` 零重渲）。 */
+  readonly nodeId?: string;
+  /** 会话所属设备的紧凑展示别名（仅多设备混排态下展示）。 */
+  readonly deviceAlias?: string;
+  /** 会话所属设备的 8 档语义色标识（仅通过 `resolveDeviceColorTone` 映射 CSS 变量）。 */
+  readonly deviceColorToken?: DeviceColorId;
+  /** 是否在次行元数据区展示设备微标（仅 `viewScope === 'all'` 且活跃/可见设备 `> 1` 时为 `true`）。 */
+  readonly showDeviceBadge?: boolean;
+  /** 所属远端设备是否暂时断连或处于重连缓存态（保留最近会话并温和灰显）。 */
+  readonly deviceOffline?: boolean;
+  /** 所属远端设备是否正在自动重连（决定离线缓存标签文案）。 */
+  readonly deviceReconnecting?: boolean;
   /** 是否禁用详情悬浮卡（用于控制原生 `title` 兜底显示）。 */
   readonly hoverCardDisabled: boolean;
   /** 当前节点已探测的智能体引擎列表（引用稳定）。 */
@@ -144,6 +161,12 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   editingInitialTitle,
   isSavingRename,
   bgBrowserControlState,
+  nodeId,
+  deviceAlias,
+  deviceColorToken,
+  showDeviceBadge = false,
+  deviceOffline = false,
+  deviceReconnecting = false,
   hoverCardDisabled,
   harnesses,
   onHoverTarget,
@@ -183,6 +206,13 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
       ? harnesses.find((h) => h.kind === session.harnessKind) ?? null
       : null);
   const agentLabel = formatAgentDisplayLabel(session.harnessKind, harnesses, sessionProviderId);
+  const deviceTone =
+    showDeviceBadge && deviceAlias ? resolveDeviceColorTone(deviceColorToken) : null;
+  const offlineBadgeLabel = deviceOffline
+    ? deviceReconnecting
+      ? t('sidebar.deviceSwitcher.reconnectingBadge')
+      : t('sidebar.deviceSwitcher.cachedOfflineHint')
+    : null;
   const isEmphasized =
     isActive ||
     indicator === 'approval_needed' ||
@@ -249,7 +279,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
         {isEditing ? null : isArchiving ? (
           <span
             data-slot="session-archiving-indicator"
-            className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-primary"
+            className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-emphasis"
           >
             <Loader2 className="size-3 animate-spin" strokeWidth={2} aria-hidden="true" />
             <span>{t('sidebar.sessionRow.archiving')}</span>
@@ -266,7 +296,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               {isPinned ? (
                 <span
                   data-slot="session-pin-indicator"
-                  className="inline-flex shrink-0 items-center text-primary/85"
+                  className="inline-flex shrink-0 items-center text-emphasis/85"
                   title={hoverCardDisabled ? t('sidebar.sessionRow.pinned') : undefined}
                   aria-label={t('sidebar.sessionRow.pinned')}
                 >
@@ -290,7 +320,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               data-slot="session-mount-badge"
               className="inline-flex h-[17px] min-w-0 max-w-[138px] items-center gap-1 truncate rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] leading-none text-sidebar-foreground"
             >
-              <FolderGit2 className="size-[11px] shrink-0 text-primary/90" strokeWidth={1.75} />
+              <FolderGit2 className="size-[11px] shrink-0 text-emphasis/90" strokeWidth={1.75} />
               <span className="truncate">{mountBadgeLabel}</span>
             </span>
           ) : (
@@ -302,6 +332,42 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               <span className="truncate">{t('sidebar.sessionRow.freeChat')}</span>
             </span>
           )}
+
+          {showDeviceBadge && deviceAlias && deviceTone ? (
+            <span
+              data-slot="session-device-badge"
+              data-device-node-id={nodeId}
+              title={hoverCardDisabled ? deviceAlias : undefined}
+              className="inline-flex h-[17px] min-w-0 max-w-[82px] shrink-0 items-center gap-1 text-[10.5px] leading-none text-muted-foreground"
+            >
+              <span
+                data-slot="session-device-dot"
+                aria-hidden="true"
+                style={{ backgroundColor: deviceTone.dotColor }}
+                className={cn(
+                  'size-[6px] shrink-0 rounded-full',
+                  deviceOffline && 'opacity-50',
+                )}
+              />
+              <span className="truncate">{deviceAlias}</span>
+            </span>
+          ) : null}
+
+          {offlineBadgeLabel ? (
+            <span
+              data-slot="session-device-offline-badge"
+              data-reconnecting={deviceReconnecting ? 'true' : 'false'}
+              className="inline-flex h-4 shrink-0 items-center gap-1 rounded-full bg-muted px-1.5 text-[10px] leading-none text-muted-foreground"
+            >
+              {deviceReconnecting ? (
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 shrink-0 rounded-full bg-amber dot-running"
+                />
+              ) : null}
+              <span>{offlineBadgeLabel}</span>
+            </span>
+          ) : null}
 
           {activeSubSessionCount > 0 ? (
             <span
@@ -332,7 +398,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
                   ? 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]'
                   : bgBrowserControlState === 'agent_standby'
                     ? 'bg-muted text-muted-foreground'
-                    : 'bg-primary/10 text-primary',
+                    : 'bg-emphasis/10 text-emphasis',
               )}
               title={
                 bgBrowserControlState === 'paused_by_human'
@@ -433,7 +499,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           data-editing="true"
           data-pinned={isPinned ? 'true' : 'false'}
           data-active-subsessions={activeSubSessionCount}
-          className="relative flex h-[54px] w-full flex-col justify-between rounded-lg border border-primary/45 bg-card p-2 text-left text-foreground shadow-xs tx-fast"
+          className="relative flex h-[54px] w-full flex-col justify-between rounded-lg border border-emphasis/45 bg-card p-2 text-left text-foreground shadow-xs tx-fast"
         >
           {cardContent}
         </div>
@@ -458,17 +524,21 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             }
           }}
           data-sid={session.sessionId}
+          data-node-id={nodeId}
           data-active={isActive ? 'true' : undefined}
           data-status-group={sectionId}
           data-indicator={indicator}
           data-archiving={isArchiving ? 'true' : undefined}
+          data-device-offline={deviceOffline ? 'true' : undefined}
           data-pinned={isPinned ? 'true' : 'false'}
           data-active-subsessions={activeSubSessionCount}
           className={cn(
             'relative flex h-[54px] w-full flex-col justify-between rounded-lg border p-2 text-left tx-fast',
             isArchiving
               ? 'cursor-wait border-border/60 bg-muted/35 text-muted-foreground opacity-70'
-              : isActive
+              : deviceOffline && !isActive
+                ? 'cursor-pointer border-transparent text-muted-foreground opacity-60 hover:opacity-80 hover:text-foreground'
+                : isActive
                 ? useFloatingActivePlate
                   ? indicator === 'approval_needed'
                     ? 'cursor-pointer border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/[0.06] text-foreground'
@@ -499,7 +569,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               type="button"
               data-slot="session-quick-read"
               onClick={(event) => onQuickMarkRead(event, session)}
-              className="flex size-5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-primary"
+              className="flex size-5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-emphasis"
               title={t('sidebar.sessionRow.markRead')}
               aria-label={t('sidebar.sessionRow.markRead')}
             >
@@ -512,7 +582,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             className={cn(
               'flex size-5 items-center justify-center rounded-sm tx-fast cursor-pointer',
               isPinned
-                ? 'bg-background/85 text-primary hover:bg-background'
+                ? 'bg-background/85 text-emphasis hover:bg-background'
                 : 'text-muted-foreground hover:bg-background/85 hover:text-foreground',
             )}
             title={isPinned ? t('sidebar.sessionRow.unpin') : t('sidebar.sessionRow.pin')}

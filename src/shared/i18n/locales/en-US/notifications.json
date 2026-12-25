@@ -15,7 +15,8 @@
     "testReadyTitle": "Verdor Notifications Ready",
     "testNotchBody": "This is a top-bar dynamic island preview alert. It will not interrupt your current app.",
     "testSystemBody": "This is a system notification preview alert. Click it to return to Verdor.",
-    "testActionOk": "OK"
+    "testActionOk": "OK",
+    "devicePrefix": "[{{device}}] {{title}}"
   },
   "shell": {
     "appWindowTitle": "VerdorDesktop",
@@ -190,7 +191,8 @@
     "devBinMissing": "Local dynamic island helper not found for {{target}}",
     "exited": "Dynamic island helper exited (code={{code}})",
     "rpcTimeout": "Dynamic island helper request timed out: {{method}}",
-    "rpcFailed": "Dynamic island request failed"
+    "rpcFailed": "Dynamic island request failed",
+    "deviceTag": "{{device}}"
   },
   "updater": {
     "selectLocalServiceTitle": "Select Local Verdor Service Binary",

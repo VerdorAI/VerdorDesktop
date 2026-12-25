@@ -27,6 +27,7 @@ import { orderedDraftRepos } from '@/features/project-library/workspaceSelection
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -41,6 +42,8 @@ import { useUiStore } from '@/stores/ui.store';
 export interface SessionSkillsPopoverProps {
   /** 运行模式：`'session'`（默认，绑定当前会话实时热切）或 `'draft'`（新建草稿态顶栏预选，绝不写往旧会话）。 */
   mode?: 'session' | 'draft';
+  /** 可选目标设备节点 ID（多设备下显式定向至 `client.forNode(targetNodeId)` 拉取与切换技能）。 */
+  targetNodeId?: string | null;
   /** 可选受控会话 ID；省略时自动读取 `useSessionStore` 当前活跃会话。 */
   sessionId?: string | null;
   /** 可选虚拟项目 ID；省略时读取当前会话 `projectId`。 */
@@ -135,7 +138,7 @@ export function resolveSkillScopeMeta(scope?: string): SkillScopeBadgeMeta {
     return {
       key: 'project',
       label: tSessionSkills('scopeProject'),
-      className: 'bg-primary/10 text-primary',
+      className: 'bg-emphasis/10 text-emphasis',
     };
   }
   if (normalized === 'plugin') {
@@ -208,6 +211,7 @@ export function applyActiveSkillsSnapshot(
  */
 export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
   mode = 'session',
+  targetNodeId: propTargetNodeId,
   sessionId: propSessionId,
   projectId: propProjectId,
   workspacePath: propWorkspacePath,
@@ -224,11 +228,15 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
   const isDraftMode = mode === 'draft';
   const storeSession = useSessionStore((s) => s.view.session);
   const storeActiveSessionId = useSessionStore((s) => s.activeSessionId);
+  const storeNodeIdBySessionId = useSessionStore((s) => s.nodeIdBySessionId);
   const storeDraftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
   const draftSkillNames = useSessionStore((s) => s.draftSkillNames);
   const toggleDraftSkill = useSessionStore((s) => s.toggleDraftSkill);
-  const registeredRepos = useProjectStore((s) => s.registeredRepos);
-  const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
+  const connectionFocusedNodeId = useConnectionStore((s) => s.focusedNodeId || s.activeNodeId);
+  const projectActiveNodeId = useProjectStore((s) => s.activeNodeId);
+  const projectByNode = useProjectStore((s) => s.byNode);
+  const topRegisteredRepos = useProjectStore((s) => s.registeredRepos);
+  const topDraftRepoIds = useProjectStore((s) => s.draftRepoIds);
   const pushToast = useUiStore((s) => s.pushToast);
 
   const effectiveSessionId = isDraftMode
@@ -238,6 +246,19 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
           ? propSessionId
           : storeSession?.sessionId || storeActiveSessionId
       )?.trim() || '';
+  const effectiveNodeId =
+    (propTargetNodeId ?? '').trim() ||
+    (!isDraftMode && effectiveSessionId ? storeNodeIdBySessionId[effectiveSessionId] : '') ||
+    (connectionFocusedNodeId ?? '').trim() ||
+    '';
+
+  const targetProjectBucket =
+    effectiveNodeId && effectiveNodeId !== projectActiveNodeId
+      ? projectByNode[effectiveNodeId]
+      : undefined;
+  const registeredRepos = targetProjectBucket?.registeredRepos ?? topRegisteredRepos;
+  const draftRepoIds = targetProjectBucket?.draftRepoIds ?? topDraftRepoIds;
+
   const matchedStoreSession =
     !isDraftMode && storeSession && storeSession.sessionId === effectiveSessionId
       ? storeSession
@@ -273,8 +294,8 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
             matchedStoreSession?.workspaceRoot || matchedStoreSession?.effectiveCwd,
           );
   const activeTargetKey = isDraftMode
-    ? `draft:${draftSkillRoots.join('|')}`
-    : effectiveSessionId;
+    ? `${effectiveNodeId}:draft:${draftSkillRoots.join('|')}`
+    : `${effectiveNodeId}:${effectiveSessionId}`;
 
   const [open, setOpen] = React.useState(defaultOpen);
   const [skills, setSkills] = React.useState<SkillInfo__Output[]>(() =>
@@ -321,17 +342,22 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
         setLoading(true);
         setErrorText(null);
       }
+      const baseClient = getVerdorClient();
+      const scopedClient =
+        effectiveNodeId && typeof baseClient.forNode === 'function'
+          ? baseClient.forNode(effectiveNodeId)
+          : baseClient;
       try {
         let list: SkillInfo__Output[];
         if (isDraftMode) {
           if (draftSkillRoots.length <= 1) {
-            list = await getVerdorClient().listSkills({
+            list = await scopedClient.listSkills({
               workspacePath: draftSkillRoots[0] || undefined,
             });
           } else {
             const batches = await Promise.all(
               draftSkillRoots.map((rootPath) =>
-                getVerdorClient().listSkills({ workspacePath: rootPath }).catch(() => []),
+                scopedClient.listSkills({ workspacePath: rootPath }).catch(() => []),
               ),
             );
             const dedup = new Map<string, SkillInfo__Output>();
@@ -345,7 +371,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
             list = Array.from(dedup.values());
           }
         } else {
-          list = await getVerdorClient().listSkills({
+          list = await scopedClient.listSkills({
             sessionId: effectiveSessionId,
             projectId: effectiveProjectId || undefined,
             workspacePath: effectiveWorkspacePath || undefined,
@@ -388,7 +414,15 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
         }
       }
     },
-    [activeTargetKey, draftSkillRoots, effectiveProjectId, effectiveSessionId, effectiveWorkspacePath, isDraftMode],
+    [
+      activeTargetKey,
+      draftSkillRoots,
+      effectiveNodeId,
+      effectiveProjectId,
+      effectiveSessionId,
+      effectiveWorkspacePath,
+      isDraftMode,
+    ],
   );
 
   // 切换活跃会话或草稿工作区时推进请求代次、重置瞬态/只读降级态并静默拉取计数（无初始预置数据时）。
@@ -476,15 +510,27 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
       setErrorText(null);
       setSkills(optimisticSkills);
 
+      const targetKeyAtSend = activeTargetKey;
+      const baseClient = getVerdorClient();
+      const scopedClient =
+        effectiveNodeId && typeof baseClient.forNode === 'function'
+          ? baseClient.forNode(effectiveNodeId)
+          : baseClient;
       try {
-        const res = await getVerdorClient().updateSessionSkills({
+        if (typeof scopedClient.updateSessionSkills !== 'function') {
+          setSkills(previousSkills);
+          setReadOnlyLegacy(true);
+          setErrorText(null);
+          return;
+        }
+        const res = await scopedClient.updateSessionSkills({
           sessionId: targetSessionId,
           enabledSkillNames,
           disabledSkillNames,
         });
         if (
           !mountedRef.current ||
-          activeTargetKeyRef.current !== targetSessionId ||
+          activeTargetKeyRef.current !== targetKeyAtSend ||
           requestGenRef.current !== gen
         ) {
           return;
@@ -499,7 +545,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
       } catch (err) {
         if (
           !mountedRef.current ||
-          activeTargetKeyRef.current !== targetSessionId ||
+          activeTargetKeyRef.current !== targetKeyAtSend ||
           requestGenRef.current !== gen
         ) {
           return;
@@ -513,7 +559,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
         }
       } finally {
         if (
-          activeTargetKeyRef.current === targetSessionId &&
+          activeTargetKeyRef.current === targetKeyAtSend &&
           requestGenRef.current === gen
         ) {
           busyRef.current = false;
@@ -523,7 +569,17 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
         }
       }
     },
-    [effectiveSessionId, isDraftMode, pushToast, readOnlyLegacy, skills, t, toggleDraftSkill],
+    [
+      activeTargetKey,
+      effectiveNodeId,
+      effectiveSessionId,
+      isDraftMode,
+      pushToast,
+      readOnlyLegacy,
+      skills,
+      t,
+      toggleDraftSkill,
+    ],
   );
 
   const effectiveSkills = React.useMemo(() => {
@@ -605,7 +661,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
         <Sparkles
           className={cn(
             'size-3.5 shrink-0',
-            enabledCount > 0 ? 'text-primary' : 'text-muted-foreground',
+            enabledCount > 0 ? 'text-emphasis' : 'text-muted-foreground',
           )}
           strokeWidth={1.75}
         />
@@ -615,7 +671,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
             enabledCount > 0 ? (
               <span
                 data-slot="session-skills-count"
-                className="font-mono text-[11px] font-medium text-primary tabular"
+                className="font-mono text-[11px] font-medium text-emphasis tabular"
               >
                 {enabledCount}
               </span>
@@ -623,7 +679,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
           ) : (
             <span
               data-slot="session-skills-count"
-              className="rounded-full bg-primary/12 px-1.5 py-0.2 font-mono text-[10.5px] font-medium text-primary tabular"
+              className="rounded-full bg-emphasis/12 px-1.5 py-0.2 font-mono text-[10.5px] font-medium text-emphasis tabular"
             >
               {enabledCount}
             </span>
@@ -658,7 +714,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                       <span
                         className={cn(
                           'shrink-0 font-mono text-[11px] tabular',
-                          enabledCount > 0 ? 'font-semibold text-primary' : 'text-muted-foreground',
+                          enabledCount > 0 ? 'font-semibold text-emphasis' : 'text-muted-foreground',
                         )}
                       >
                         {enabledCount}/{skills.length}
@@ -689,7 +745,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                           className={cn(
                             'font-mono text-[11px] tabular',
                             enabledCount > 0
-                              ? 'font-semibold text-primary'
+                              ? 'font-semibold text-emphasis'
                               : 'text-muted-foreground',
                           )}
                         >
@@ -744,7 +800,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
               <div className="mt-1">
                 {loading && skills.length === 0 ? (
                   <div className="flex items-center justify-center gap-2 py-6 text-[12px] text-muted-foreground">
-                    <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
+                    <Loader2 className="size-3.5 spin-slow text-emphasis" strokeWidth={1.75} />
                     <span>{t('sessionSkills.loading')}</span>
                   </div>
                 ) : skills.length === 0 ? (
@@ -842,7 +898,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                               onClick={() => void handleToggleSkill(skill)}
                               className={cn(
                                 'flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-55',
-                                skill.enabled ? 'bg-primary/10' : 'hover:bg-accent/70',
+                                skill.enabled ? 'bg-emphasis/10' : 'hover:bg-accent/70',
                               )}
                             >
                               {rowBody}
@@ -851,7 +907,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                             <div
                               className={cn(
                                 'flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left',
-                                skill.enabled && 'bg-primary/8',
+                                skill.enabled && 'bg-emphasis/8',
                               )}
                             >
                               {rowBody}

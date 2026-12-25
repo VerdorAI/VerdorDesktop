@@ -57,7 +57,7 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useOpenProjectsHub } from '@/features/projects';
 import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useUiStore } from '@/stores/ui.store';
+import { getLocalSessionAlias, useUiStore } from '@/stores/ui.store';
 import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
 
 // ==============================
@@ -184,16 +184,48 @@ export function EditSessionModal(): React.JSX.Element | null {
   const pushToast = useUiStore((s) => s.pushToast);
 
   const sessions = useSessionStore((s) => s.sessions);
+  const sessionsByNode = useSessionStore((s) => s.sessionsByNode);
+  const nodeIdBySessionId = useSessionStore((s) => s.nodeIdBySessionId);
+  const activeSessionKey = useSessionStore((s) => s.activeSessionKey);
   const viewSession = useSessionStore((s) => s.view.session);
   const tagDefinitions = useSessionStore((s) => s.tagDefinitions);
   const loadingTagDefinitions = useSessionStore((s) => s.loadingTagDefinitions);
 
-  const registeredRepos = useProjectStore((s) => s.registeredRepos);
-  const projectsById = useProjectStore((s) => s.projectsById);
-  const loadingRepos = useProjectStore((s) => s.loadingRepos);
+  const targetSessionNodeId = React.useMemo<string | undefined>(() => {
+    if (!editSessionModalId) return undefined;
+    const indexed = nodeIdBySessionId[editSessionModalId];
+    if (indexed) return indexed;
+    for (const [nid, list] of Object.entries(sessionsByNode)) {
+      if (list.some((item) => item.sessionId === editSessionModalId)) {
+        return nid;
+      }
+    }
+    if (activeSessionKey?.sessionId === editSessionModalId && activeSessionKey.nodeId) {
+      return activeSessionKey.nodeId;
+    }
+    return useConnectionStore.getState().activeNodeId || undefined;
+  }, [activeSessionKey, editSessionModalId, nodeIdBySessionId, sessionsByNode]);
+
+  const projectActiveNodeId = useProjectStore((s) => s.activeNodeId);
+  const projectByNode = useProjectStore((s) => s.byNode);
+  const topRegisteredRepos = useProjectStore((s) => s.registeredRepos);
+  const topProjectsById = useProjectStore((s) => s.projectsById);
+  const topLoadingRepos = useProjectStore((s) => s.loadingRepos);
+
+  const targetProjectBucket =
+    targetSessionNodeId && targetSessionNodeId !== projectActiveNodeId
+      ? projectByNode[targetSessionNodeId]
+      : undefined;
+  const registeredRepos = targetProjectBucket?.registeredRepos ?? topRegisteredRepos;
+  const projectsById = targetProjectBucket?.projectsById ?? topProjectsById;
+  const loadingRepos = targetProjectBucket?.loadingRepos ?? topLoadingRepos;
 
   const configSummary = useConnectionStore((s) => {
+    if (targetSessionNodeId && s.configSummaryByNode[targetSessionNodeId] !== undefined) {
+      return s.configSummaryByNode[targetSessionNodeId];
+    }
     const nodeKey =
+      targetSessionNodeId ||
       s.activeNodeId ||
       s.connection.endpointAddress ||
       (s.connection.status === 'connected' ? 'default' : null);
@@ -206,11 +238,27 @@ export function EditSessionModal(): React.JSX.Element | null {
 
   const targetSession = React.useMemo<SessionSummary__Output | null>(() => {
     if (!editSessionModalId) return null;
+    if (targetSessionNodeId && sessionsByNode[targetSessionNodeId]) {
+      const fromBucket = sessionsByNode[targetSessionNodeId].find(
+        (s) => s.sessionId === editSessionModalId,
+      );
+      if (fromBucket) return fromBucket;
+    }
     const matched = sessions.find((s) => s.sessionId === editSessionModalId);
     if (matched) return matched;
+    for (const list of Object.values(sessionsByNode)) {
+      const found = list.find((s) => s.sessionId === editSessionModalId);
+      if (found) return found;
+    }
     if (viewSession?.sessionId === editSessionModalId) return viewSession;
     return null;
-  }, [editSessionModalId, sessions, viewSession]);
+  }, [editSessionModalId, sessions, sessionsByNode, targetSessionNodeId, viewSession]);
+
+  const getScopedClient = React.useCallback(() => {
+    const base = getVerdorClient();
+    const nid = (targetSessionNodeId ?? '').trim();
+    return nid && typeof base.forNode === 'function' ? base.forNode(nid) : base;
+  }, [targetSessionNodeId]);
 
   const open = Boolean(editSessionModalId && targetSession);
   const isTopLevelMutableSession = Boolean(
@@ -222,12 +270,12 @@ export function EditSessionModal(): React.JSX.Element | null {
   const canRegenerateTitle = Boolean(
     isTopLevelMutableSession &&
       isPlatformCapabilityReady(configSummary, 'auto_title') &&
-      typeof getVerdorClient().regenerateSessionTitle === 'function',
+      typeof getScopedClient().regenerateSessionTitle === 'function',
   );
   const canSuggestTags = Boolean(
     isTopLevelMutableSession &&
       isPlatformCapabilityReady(configSummary, 'auto_tag') &&
-      typeof getVerdorClient().suggestSessionTags === 'function',
+      typeof getScopedClient().suggestSessionTags === 'function',
   );
 
   const [titleDraft, setTitleDraft] = React.useState('');
@@ -307,7 +355,7 @@ export function EditSessionModal(): React.JSX.Element | null {
       setTagSuggestError(null);
 
       const initialTitle =
-        localSessionAliases[targetSession.sessionId]?.trim() ||
+        getLocalSessionAlias(localSessionAliases, targetSessionNodeId, targetSession.sessionId) ||
         targetSession.title?.trim() ||
         '';
       setTitleDraft(initialTitle);
@@ -335,12 +383,19 @@ export function EditSessionModal(): React.JSX.Element | null {
       setShowAllIcons(false);
       setCreateTagOpen(Boolean(focusCreateTag));
 
-      void useSessionStore.getState().loadTagDefinitions();
-      void useProjectStore.getState().loadRegisteredRepos();
+      void useSessionStore.getState().loadTagDefinitions(targetSessionNodeId);
+      void useProjectStore.getState().loadRegisteredRepos('', targetSessionNodeId);
     } else if (focusCreateTag) {
       setCreateTagOpen(true);
     }
-  }, [editSessionModalId, focusCreateTag, localSessionAliases, projectsById, targetSession]);
+  }, [
+    editSessionModalId,
+    focusCreateTag,
+    localSessionAliases,
+    projectsById,
+    targetSession,
+    targetSessionNodeId,
+  ]);
 
   // 展开内联新建标签表单时自动滚动可见并聚焦名称输入
   React.useEffect(() => {
@@ -427,7 +482,7 @@ export function EditSessionModal(): React.JSX.Element | null {
 
   const handleRegenerateTitle = React.useCallback(async () => {
     if (!targetSession || !canRegenerateTitle || generatingTitle || saving) return;
-    const client = getVerdorClient();
+    const client = getScopedClient();
     if (typeof client.regenerateSessionTitle !== 'function') return;
     const reqId = ++titleGenReqRef.current;
     const targetId = targetSession.sessionId;
@@ -452,7 +507,7 @@ export function EditSessionModal(): React.JSX.Element | null {
         setGeneratingTitle(false);
       }
     }
-  }, [canRegenerateTitle, generatingTitle, saving, t, targetSession]);
+  }, [canRegenerateTitle, generatingTitle, getScopedClient, saving, t, targetSession]);
 
   const resolveMatchedTag = React.useCallback(
     (suggestion: SessionTagSuggestion__Output): MergedTagOption | null => {
@@ -475,7 +530,7 @@ export function EditSessionModal(): React.JSX.Element | null {
       setTagSuggestError(t('sidebar.editModal.noExistingTagsForSuggest'));
       return;
     }
-    const client = getVerdorClient();
+    const client = getScopedClient();
     if (typeof client.suggestSessionTags !== 'function') return;
     const reqId = ++tagSuggestReqRef.current;
     const targetId = targetSession.sessionId;
@@ -507,7 +562,16 @@ export function EditSessionModal(): React.JSX.Element | null {
         setSuggestingTags(false);
       }
     }
-  }, [canSuggestTags, mergedTags.length, resolveMatchedTag, saving, suggestingTags, t, targetSession]);
+  }, [
+    canSuggestTags,
+    getScopedClient,
+    mergedTags.length,
+    resolveMatchedTag,
+    saving,
+    suggestingTags,
+    t,
+    targetSession,
+  ]);
 
   const handleApplyTagSuggestion = React.useCallback(
     (suggestion: SessionTagSuggestion__Output, index: number) => {
@@ -539,7 +603,7 @@ export function EditSessionModal(): React.JSX.Element | null {
     }
     useArchiveStore.getState().setViewing(false);
 
-    const nodeId = useConnectionStore.getState().activeNodeId;
+    const nodeId = targetSessionNodeId || useConnectionStore.getState().activeNodeId;
     if (!router) return;
     if (!nodeId) {
       void router.navigate({ to: '/connect' as never });
@@ -551,7 +615,7 @@ export function EditSessionModal(): React.JSX.Element | null {
       params: { nodeId } as never,
       search: { view: 'tags' } as never,
     });
-  }, [closeEditSessionModal, router]);
+  }, [closeEditSessionModal, router, targetSessionNodeId]);
 
   const handleCreateTag = React.useCallback(async () => {
     const trimmed = newTagName.trim();
@@ -568,11 +632,14 @@ export function EditSessionModal(): React.JSX.Element | null {
     setCreatingTag(true);
     setCreateTagError(null);
     try {
-      const created = await useSessionStore.getState().upsertTagDefinition({
-        name: trimmed,
-        icon: newTagIcon,
-        colorToken: newTagColor,
-      });
+      const created = await useSessionStore.getState().upsertTagDefinition(
+        {
+          name: trimmed,
+          icon: newTagIcon,
+          colorToken: newTagColor,
+        },
+        targetSessionNodeId,
+      );
       if (created.tagId) {
         setSelectedTagIds((prev) => (prev.includes(created.tagId) ? prev : [...prev, created.tagId]));
       }
@@ -595,7 +662,7 @@ export function EditSessionModal(): React.JSX.Element | null {
     } finally {
       setCreatingTag(false);
     }
-  }, [newTagColor, newTagIcon, newTagName, pushToast, t]);
+  }, [newTagColor, newTagIcon, newTagName, pushToast, t, targetSessionNodeId]);
 
   const handleSave = React.useCallback(
     async (event: React.FormEvent) => {
@@ -606,14 +673,17 @@ export function EditSessionModal(): React.JSX.Element | null {
       setSaving(true);
       setSaveError(null);
       try {
-        const updated = await useSessionStore.getState().updateSessionMetadata({
-          sessionId: targetSession.sessionId,
-          title: trimmedTitle || undefined,
-          updateMountedRepos: true,
-          repoIds: selectedRepoIds,
-          updateTags: true,
-          tagIds: selectedTagIds,
-        });
+        const updated = await useSessionStore.getState().updateSessionMetadata(
+          {
+            sessionId: targetSession.sessionId,
+            title: trimmedTitle || undefined,
+            updateMountedRepos: true,
+            repoIds: selectedRepoIds,
+            updateTags: true,
+            tagIds: selectedTagIds,
+          },
+          targetSessionNodeId,
+        );
         if (trimmedTitle) {
           useProjectStore
             .getState()
@@ -624,8 +694,11 @@ export function EditSessionModal(): React.JSX.Element | null {
             );
         }
         // 服务端已持久化新标题时清空旧本地别名覆盖，避免遮挡服务端真实标题
-        if (trimmedTitle && localSessionAliases[targetSession.sessionId]) {
-          setLocalSessionAlias(targetSession.sessionId, '');
+        if (
+          trimmedTitle &&
+          getLocalSessionAlias(localSessionAliases, targetSessionNodeId, targetSession.sessionId)
+        ) {
+          setLocalSessionAlias(targetSession.sessionId, '', targetSessionNodeId);
         }
         useProjectStore.getState().syncActiveSessionFocus({ refreshGit: false });
         pushToast(t('sidebar.editModal.toastSaved'));
@@ -633,7 +706,7 @@ export function EditSessionModal(): React.JSX.Element | null {
       } catch (err) {
         if (isMetadataRpcUnimplemented(err)) {
           if (trimmedTitle) {
-            setLocalSessionAlias(targetSession.sessionId, trimmedTitle);
+            setLocalSessionAlias(targetSession.sessionId, trimmedTitle, targetSessionNodeId);
           }
           pushToast(t('sidebar.editModal.saveMetadataUnsupported'), 'warning');
           closeEditSessionModal();
@@ -656,6 +729,7 @@ export function EditSessionModal(): React.JSX.Element | null {
       setLocalSessionAlias,
       t,
       targetSession,
+      targetSessionNodeId,
       titleDraft,
     ],
   );
@@ -718,7 +792,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                           data-slot="edit-session-regenerate-title-btn"
                           disabled={saving || generatingTitle}
                           onClick={() => void handleRegenerateTitle()}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/10 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {generatingTitle ? (
                             <Loader2 className="size-3 spin-slow" strokeWidth={1.75} aria-hidden="true" />
@@ -797,7 +871,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                               className={cn(
                                 'flex items-center gap-2.5 rounded-md border px-3 py-2 text-left tx-fast cursor-pointer',
                                 checked
-                                  ? 'border-primary/45 bg-primary/10 text-foreground'
+                                  ? 'border-emphasis/45 bg-emphasis/10 text-foreground'
                                   : 'border-border bg-background/60 text-foreground hover:bg-accent/55',
                               )}
                             >
@@ -822,7 +896,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                               <FolderGit2
                                 className={cn(
                                   'size-3.5 shrink-0',
-                                  checked ? 'text-primary' : 'text-muted-foreground',
+                                  checked ? 'text-emphasis' : 'text-muted-foreground',
                                 )}
                                 strokeWidth={1.75}
                                 aria-hidden="true"
@@ -858,7 +932,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                               closeEditSessionModal();
                               openProjectsHub({ view: 'library' });
                             }}
-                            className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
+                            className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/10"
                           >
                             {t('sidebar.editModal.manageProjectLibrary')}
                           </button>
@@ -899,7 +973,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                             data-slot="edit-session-suggest-tags-btn"
                             disabled={saving || suggestingTags}
                             onClick={() => void handleSuggestTags()}
-                            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/10 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             {suggestingTags ? (
                               <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} aria-hidden="true" />
@@ -920,7 +994,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                             setCreateTagOpen((prev) => !prev);
                             setCreateTagError(null);
                           }}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/10"
                         >
                           <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                           <span>
@@ -949,7 +1023,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                       >
                         <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                           <span className="inline-flex items-center gap-1">
-                            <Sparkles className="size-3 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                            <Sparkles className="size-3 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
                             <span>{t('sidebar.editModal.clickTagToApply')}</span>
                           </span>
                           <button
@@ -988,7 +1062,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                                 title={reason || matched.name}
                                 disabled={saving}
                                 onClick={() => handleApplyTagSuggestion(suggestion, index)}
-                                className="flex w-full items-start justify-between gap-2 rounded-md border border-border bg-background/85 p-1.5 pr-2.5 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/55 disabled:cursor-not-allowed disabled:opacity-55"
+                                className="flex w-full items-start justify-between gap-2 rounded-md border border-border bg-background/85 p-1.5 pr-2.5 text-left tx-fast cursor-pointer hover:border-emphasis/45 hover:bg-accent/55 disabled:cursor-not-allowed disabled:opacity-55"
                               >
                                 <div className="min-w-0 flex-1 space-y-0.5">
                                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1028,7 +1102,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                                 <span
                                   className={cn(
                                     'mt-0.5 shrink-0 text-[11px] font-medium',
-                                    isRemove ? 'text-destructive' : 'text-primary',
+                                    isRemove ? 'text-destructive' : 'text-emphasis',
                                   )}
                                 >
                                   {actionLabel}
@@ -1180,7 +1254,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                               data-slot="edit-session-toggle-all-icons"
                               disabled={creatingTag}
                               onClick={() => setShowAllIcons((prev) => !prev)}
-                              className="inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/10 disabled:opacity-50"
+                              className="inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-emphasis tx-fast hover:bg-emphasis/10 disabled:opacity-50"
                             >
                               <span>{showAllIcons ? '收起图标库' : '更多图标'}</span>
                               {showAllIcons ? (
@@ -1206,7 +1280,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                                   className={cn(
                                     'flex h-8 items-center justify-center rounded-md border tx-fast cursor-pointer',
                                     active
-                                      ? 'border-primary bg-primary/12 text-primary'
+                                      ? 'border-emphasis bg-emphasis/12 text-emphasis'
                                       : 'border-border bg-background/75 text-muted-foreground hover:bg-accent hover:text-foreground',
                                   )}
                                 >

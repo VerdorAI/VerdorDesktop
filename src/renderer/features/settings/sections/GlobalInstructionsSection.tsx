@@ -32,6 +32,7 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { SettingsGroupCard, SettingsSectionDivider } from '../components/SettingRow';
 import type { SettingsTranslator } from '../searchIndex';
+import { getSettingsScopedClient, useSettingsTargetDevice } from '../settingsTargetNode';
 
 // ==============================
 // 导出属性契约与组件实现
@@ -96,17 +97,20 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
 }) => {
   const { t } = useAppTranslation('settings');
   const navigate = useNavigate();
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const storeConfigSummary = useConnectionStore((s) => s.configSummary);
+  const {
+    targetNodeId,
+    configSummary: storeConfigSummary,
+    nodeKey,
+  } = useSettingsTargetDevice();
   const refreshConfigSummary = useConnectionStore((s) => s.refreshConfigSummary);
   const pushToast = useUiStore((s) => s.pushToast);
   const closeSettingsModal = useUiStore((s) => s.closeSettingsModal);
 
   const capabilities = getPlatformCapabilities();
-  const nodeKey = activeNodeId || endpointAddress || 'default';
   const activeNodeKeyRef = React.useRef(nodeKey);
   activeNodeKeyRef.current = nodeKey;
+  const targetNodeIdRef = React.useRef(targetNodeId);
+  targetNodeIdRef.current = targetNodeId;
 
   const [globalInstruction, setGlobalInstruction] =
     React.useState<GetConfigSummaryResponse__Output['globalInstruction']>(
@@ -126,7 +130,8 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
 
   const loadGlobalInstruction = React.useCallback(
     async (notifyOnSuccess = false) => {
-      const client = getVerdorClient();
+      const targetId = targetNodeIdRef.current;
+      const client = getSettingsScopedClient(targetId);
       const gen = ++instructionGenRef.current;
       const expectedNodeKey = activeNodeKeyRef.current;
 
@@ -139,7 +144,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
           return;
         }
         setGlobalInstruction(summary?.globalInstruction ?? null);
-        void refreshConfigSummary().catch(() => {});
+        void refreshConfigSummary(targetId ?? undefined).catch(() => {});
         if (notifyOnSuccess) {
           pushToast(t('sections.instructions.toasts.reloaded'));
         }
@@ -171,12 +176,13 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
     };
   }, [nodeKey, loadGlobalInstruction]);
 
-  const canOpenLocalFiles = useCanOpenLocalFiles();
+  const canOpenLocalFiles = useCanOpenLocalFiles(targetNodeId);
 
   const handleOpenInstructionPath = React.useCallback(async () => {
     const targetPath = globalInstruction?.path?.trim();
     if (!targetPath) return;
-    const client = getVerdorClient() as ReturnType<typeof getVerdorClient> & OptionalPathOpener;
+    const client = getSettingsScopedClient(targetNodeId) as ReturnType<typeof getVerdorClient> &
+      OptionalPathOpener;
     if (canOpenLocalFiles && typeof client.openPath === 'function') {
       try {
         await client.openPath(targetPath);
@@ -196,20 +202,21 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
         pushToast(t('sections.instructions.toasts.copyFailed'), 'warning');
       }
     }
-  }, [canOpenLocalFiles, globalInstruction?.path, pushToast, t]);
+  }, [canOpenLocalFiles, globalInstruction?.path, pushToast, t, targetNodeId]);
 
   const handleOpenMarketInstalled = React.useCallback(() => {
     closeSettingsModal();
-    if (activeNodeId) {
+    if (targetNodeId) {
       void navigate({
         to: '/nodes/$nodeId/market' as never,
-        params: { nodeId: activeNodeId } as never,
+        params: { nodeId: targetNodeId } as never,
         search: { view: 'installed', tab: 'plugins' } as never,
       });
     }
-  }, [activeNodeId, closeSettingsModal, navigate]);
+  }, [closeSettingsModal, navigate, targetNodeId]);
 
-  const runtimeClient = getVerdorClient() as ReturnType<typeof getVerdorClient> & OptionalPathOpener;
+  const runtimeClient = getSettingsScopedClient(targetNodeId) as ReturnType<typeof getVerdorClient> &
+    OptionalPathOpener;
   const canOpenSystemPath =
     canOpenLocalFiles &&
     capabilities.runtime === 'electron' &&
@@ -235,7 +242,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
         dataSlot="settings-instructions-card"
         title={
           <span className="inline-flex items-center gap-2">
-            <FileText className="size-4 text-primary" strokeWidth={1.75} />
+            <FileText className="size-4 text-emphasis" strokeWidth={1.75} />
             <span>{t('sections.instructions.title')}</span>
           </span>
         }
@@ -257,7 +264,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
                   </>
                 ) : copiedPath ? (
                   <>
-                    <Check className="size-3.5 text-primary" strokeWidth={1.75} />
+                    <Check className="size-3.5 text-emphasis" strokeWidth={1.75} />
                     <span>{t('sections.instructions.copiedPath')}</span>
                   </>
                 ) : (
@@ -393,7 +400,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
         <div className="flex min-w-0 items-center gap-2.5">
           <span
             aria-hidden="true"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-primary/25 bg-primary/10 text-primary"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-emphasis/25 bg-emphasis/10 text-emphasis"
           >
             <Store className="size-4" strokeWidth={1.75} />
           </span>

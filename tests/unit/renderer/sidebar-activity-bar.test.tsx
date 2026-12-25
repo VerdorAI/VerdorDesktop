@@ -41,8 +41,15 @@ function clickInSettings(action: string) {
 
 // SSR 测试按客户端方式读取 Zustand 的当前快照。
 vi.mock('@/stores/connection.store', async (original) => {
-  const { useConnectionStore: store } = await original<typeof import('@/stores/connection.store')>();
-  return { useConnectionStore: Object.assign((select: (s: ReturnType<typeof store.getState>) => unknown) => select(store.getState()), store) };
+  const actual = await original<typeof import('@/stores/connection.store')>();
+  const { useConnectionStore: store } = actual;
+  return {
+    ...actual,
+    useConnectionStore: Object.assign(
+      (select: (s: ReturnType<typeof store.getState>) => unknown) => select(store.getState()),
+      store,
+    ),
+  };
 });
 vi.mock('@/stores/usage.store', async (original) => {
   const { useUsageStore: store } = await original<typeof import('@/stores/usage.store')>();

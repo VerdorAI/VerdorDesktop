@@ -34,7 +34,7 @@ import { REMOTE_INPUT_CLASS } from './remoteNodeConfig';
 /** 需要弹出人工确认对话框的 `verdor://` 魔术地址事件子集。 */
 export type ConfirmableDeepLinkEvent = Extract<
   VerdorDeepLinkEvent,
-  { readonly kind: 'hub_pair' | 'hub_login' | 'connect' }
+  { readonly kind: 'hub_pair' | 'direct_pair' | 'hub_login' | 'connect' }
 >;
 
 /** {@link DeepLinkConfirmDialog} 组件属性。 */
@@ -47,10 +47,12 @@ export interface DeepLinkConfirmDialogProps {
   readonly submitting?: boolean;
   /** 确认失败时向用户展示的自然语言错误提示。 */
   readonly error?: string | null;
-  /** 本次 `hub_pair` 请求对应的主进程一次性槽是否已被消费（失败后提示用户重新发起）。 */
+  /** 本次 `hub_pair` / `direct_pair` 请求对应的主进程一次性槽是否已被消费（失败后提示用户重新发起）。 */
   readonly pairConsumed?: boolean;
   /** 点击确认执行 `hub_pair` 节点接入回调。 */
   readonly onConfirmHubPair: (requestId: string, clientName?: string) => Promise<void> | void;
+  /** 点击确认执行 `direct_pair` 离线直连配对回调。 */
+  readonly onConfirmDirectPair?: (requestId: string, alias?: string) => Promise<void> | void;
   /** 在 `hub_pair` 弹窗中改用账号登录的快捷引导回调。 */
   readonly onSwitchHubPairToLogin: (requestId: string, hubUrl: string) => void;
   /** 点击确认执行 `hub_login` 前往登录回调。 */
@@ -77,6 +79,7 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
   error = null,
   pairConsumed = false,
   onConfirmHubPair,
+  onConfirmDirectPair,
   onSwitchHubPairToLogin,
   onConfirmHubLogin,
   onConfirmConnect,
@@ -86,7 +89,7 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
   const [nodeLabel, setNodeLabel] = React.useState('');
 
   React.useEffect(() => {
-    if (event?.kind === 'hub_pair') {
+    if (event?.kind === 'hub_pair' || event?.kind === 'direct_pair') {
       setNodeLabel(event.label ?? '');
     } else {
       setNodeLabel('');
@@ -106,21 +109,27 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
   const headerMeta =
     event.kind === 'hub_pair'
       ? {
-          icon: <KeyRound className="size-4 text-primary" strokeWidth={1.75} />,
+          icon: <KeyRound className="size-4 text-emphasis" strokeWidth={1.75} />,
           title: t('connection.deepLink.hubPairTitle'),
           description: t('connection.deepLink.hubPairDesc'),
         }
-      : event.kind === 'hub_login'
+      : event.kind === 'direct_pair'
         ? {
-            icon: <ExternalLink className="size-4 text-primary" strokeWidth={1.75} />,
-            title: t('connection.deepLink.hubLoginTitle'),
-            description: t('connection.deepLink.hubLoginDesc'),
+            icon: <ShieldCheck className="size-4 text-emphasis" strokeWidth={1.75} />,
+            title: t('connection.deepLink.directPairTitle'),
+            description: t('connection.deepLink.directPairDescription'),
           }
-        : {
-            icon: <Globe className="size-4 text-primary" strokeWidth={1.75} />,
-            title: t('connection.deepLink.connectTitle'),
-            description: t('connection.deepLink.connectDesc'),
-          };
+        : event.kind === 'hub_login'
+          ? {
+              icon: <ExternalLink className="size-4 text-emphasis" strokeWidth={1.75} />,
+              title: t('connection.deepLink.hubLoginTitle'),
+              description: t('connection.deepLink.hubLoginDesc'),
+            }
+          : {
+              icon: <Globe className="size-4 text-emphasis" strokeWidth={1.75} />,
+              title: t('connection.deepLink.connectTitle'),
+              description: t('connection.deepLink.connectDesc'),
+            };
 
   return (
     <Dialog open={true} onOpenChange={handleOpenChange}>
@@ -136,7 +145,7 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
       >
         <DialogHeader>
           <div className="flex items-center gap-2">
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-emphasis/10">
               {headerMeta.icon}
             </span>
             <DialogTitle>{headerMeta.title}</DialogTitle>
@@ -196,10 +205,76 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
                   data-slot="deep-link-local-daemon-hint"
                   className="flex items-start gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2.5 text-[12px] leading-relaxed text-muted-foreground"
                 >
-                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.75} />
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-emphasis" strokeWidth={1.75} />
                   <span>{t('connection.deepLink.noLocalDaemonHint')}</span>
                 </div>
               ) : null}
+            </>
+          ) : event.kind === 'direct_pair' ? (
+            <>
+              <div className="space-y-2.5 rounded-xl border border-border bg-muted/45 p-3.5 text-[12.5px]">
+                <div className="space-y-1">
+                  <div className="text-[11.5px] text-muted-foreground">
+                    {t('connection.deepLink.directPairAddresses')}
+                  </div>
+                  <ul
+                    data-slot="deep-link-direct-addrs"
+                    className="space-y-1"
+                  >
+                    {event.addrs.map((addr) => (
+                      <li key={addr}>
+                        <code className="block select-text break-all rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[12px] text-foreground">
+                          {addr}
+                        </code>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                    <ShieldCheck className="size-3.5 text-emphasis" strokeWidth={1.75} />
+                    <span>{t('connection.deepLink.directPairFingerprint')}</span>
+                  </div>
+                  <code
+                    data-slot="deep-link-direct-fingerprint"
+                    className="block select-text break-all rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[11.5px] text-foreground"
+                  >
+                    {event.certSha256}
+                  </code>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <span className="text-[11.5px] text-muted-foreground">
+                    {t('connection.deepLink.directPairCodePrefix')}
+                  </span>
+                  <code
+                    data-slot="deep-link-code-prefix"
+                    className="select-text rounded-md border border-border bg-background px-2 py-0.5 font-mono text-[11.5px] text-foreground"
+                  >
+                    {event.codePrefix}
+                  </code>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="deep-link-direct-alias"
+                  className="text-[12px] text-muted-foreground"
+                >
+                  {t('connection.deepLink.directPairAliasLabel')}
+                </label>
+                <input
+                  id="deep-link-direct-alias"
+                  type="text"
+                  data-slot="deep-link-direct-alias-input"
+                  value={nodeLabel}
+                  disabled={submitting || pairConsumed}
+                  onChange={(e) => setNodeLabel(e.target.value)}
+                  placeholder={t('connection.deepLink.directPairAliasPlaceholder')}
+                  className={cn(REMOTE_INPUT_CLASS, 'select-text')}
+                />
+              </div>
             </>
           ) : event.kind === 'hub_login' ? (
             <div className="space-y-2 rounded-xl border border-border bg-muted/45 p-3.5 text-[12.5px]">
@@ -252,7 +327,7 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
               {event.fingerprint ? (
                 <div className="space-y-1">
                   <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
-                    <ShieldCheck className="size-3.5 text-primary" strokeWidth={1.75} />
+                    <ShieldCheck className="size-3.5 text-emphasis" strokeWidth={1.75} />
                     <span>{t('connection.deepLink.attachedFingerprint')}</span>
                   </div>
                   <code
@@ -318,6 +393,21 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
                 </AsyncActionButton>
               ) : null}
             </>
+          ) : event.kind === 'direct_pair' ? (
+            !pairConsumed ? (
+              <AsyncActionButton
+                variant="default"
+                size="sm"
+                data-slot="deep-link-confirm-btn"
+                loading={submitting}
+                loadingText={t('connection.deepLink.connecting')}
+                onClick={() =>
+                  onConfirmDirectPair?.(event.requestId, nodeLabel.trim() || undefined)
+                }
+              >
+                {t('connection.deepLink.directPairConfirm')}
+              </AsyncActionButton>
+            ) : null
           ) : event.kind === 'hub_login' ? (
             <Button
               type="button"

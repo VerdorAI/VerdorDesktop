@@ -121,7 +121,23 @@
     "manageOrAdd": "Manage or add devices…",
     "transportSsh": "Remote · SSH Tunnel",
     "transportHttps": "Remote · HTTPS Direct",
-    "transportRelay": "Remote · Encrypted Relay"
+    "transportRelay": "Remote · Encrypted Relay",
+    "allDevices": "All Devices",
+    "allDevicesSummary": "{{count}} online",
+    "allDevicesSubtitle": "Show combined content across all connected devices",
+    "scopePopoverTitle": "View Scope",
+    "targetPopoverTitle": "Target Device",
+    "linkLocal": "This Device",
+    "linkLan": "LAN Direct",
+    "linkTailscale": "Tailscale Direct",
+    "linkDirect": "Encrypted Direct",
+    "linkSsh": "SSH Tunnel",
+    "linkHttps": "HTTPS Direct",
+    "linkRelay": "Relay",
+    "linkDisconnected": "Disconnected",
+    "connectAction": "Connect",
+    "disconnectAction": "Disconnect",
+    "reconnectingTag": "Reconnecting"
   },
   "keyValue": {
     "copyFieldValue": "Copy value"
@@ -412,5 +428,15 @@
         "degraded": "{{name}} does not natively support forking conversations from earlier messages"
       }
     }
+  },
+  "deviceColors": {
+    "bamboo": "Bamboo",
+    "lapis": "Lapis",
+    "amber": "Amber",
+    "vermilion": "Vermilion",
+    "wisteria": "Wisteria",
+    "moss": "Moss",
+    "indigo": "Indigo",
+    "terracotta": "Terracotta"
   }
 }

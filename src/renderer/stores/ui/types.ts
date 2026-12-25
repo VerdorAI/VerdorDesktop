@@ -543,16 +543,20 @@ export interface UiStoreState {
   setSidebarKindFilter: (kind: SidebarKindFilter) => void;
   /** 切换左侧边栏按特定项目仓库细筛（传 `null` 清除）。 */
   setSidebarRepoFilter: (repoName: string | null) => void;
-  /** 切换指定对话的置顶状态并异步持久化（忽略空白 ID）。 */
-  togglePinSession: (sessionId: string) => void;
-  /** 设置或清除指定对话的本地自定义别名（最大 160 字符）并异步持久化。 */
-  setLocalSessionAlias: (sessionId: string, alias: string) => void;
-  /** 单调递增记录指定会话的已读序号并持久化，彻底消除重启回跳。 */
-  markSessionRead: (sessionId: string, seq: number) => void;
+  /** 切换指定对话的置顶状态并异步持久化（忽略空白 ID；提供 `nodeId` 时按 `${nodeId}::${sessionId}` 隔离存储）。 */
+  togglePinSession: (sessionId: string, nodeId?: string | null) => void;
+  /** 设置或清除指定对话的本地自定义别名（最大 160 字符）并异步持久化（支持多设备复合键）。 */
+  setLocalSessionAlias: (sessionId: string, alias: string, nodeId?: string | null) => void;
+  /** 单调递增记录指定会话的已读序号并持久化，彻底消除重启回跳（支持多设备复合键）。 */
+  markSessionRead: (sessionId: string, seq: number, nodeId?: string | null) => void;
   /** 批量标记多条会话为已读并持久化（供「已完成待查看 → 全部已读」调用）。 */
-  markSessionsReadBatch: (entries: ReadonlyArray<{ sessionId: string; seq: number }>) => void;
+  markSessionsReadBatch: (
+    entries: ReadonlyArray<{ sessionId: string; seq: number; nodeId?: string | null }>,
+  ) => void;
   /** 将远端会话列表中的持久化 `lastReadSeq` 合并进本地已读映射（取最大值）。 */
-  mergeRemoteReadSeqs: (entries: ReadonlyArray<{ sessionId: string; seq: number }>) => void;
+  mergeRemoteReadSeqs: (
+    entries: ReadonlyArray<{ sessionId: string; seq: number; nodeId?: string | null }>,
+  ) => void;
   /** 打开「编辑对话」居中弹窗（支持可选自动展开新建标签表单）。 */
   openEditSessionModal: (sessionId: string, focusCreateTag?: boolean) => void;
   /** 关闭「编辑对话」居中弹窗。 */

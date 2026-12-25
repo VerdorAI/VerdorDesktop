@@ -134,8 +134,14 @@ export interface StartSessionBootstrapHandlers {
 export function runSessionBootstrapStream(
   input: CreateSessionInput,
   handlers: StartSessionBootstrapHandlers,
+  targetNodeId?: string,
 ): { cancel: () => void } {
-  const client = getVerdorClient();
+  const baseClient = getVerdorClient();
+  const cleanNodeId = (targetNodeId ?? '').trim();
+  const client =
+    cleanNodeId && typeof baseClient.forNode === 'function'
+      ? baseClient.forNode(cleanNodeId)
+      : baseClient;
   const requestId =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()

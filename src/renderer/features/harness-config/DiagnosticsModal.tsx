@@ -8,6 +8,8 @@ import {
 } from '@/components/ui/dialog';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { useSettingsTargetNodeId } from '@/features/settings/settingsTargetNode';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { DiagnosticsView } from './DiagnosticsView';
 
@@ -19,6 +21,8 @@ import { DiagnosticsView } from './DiagnosticsView';
  * {@link DiagnosticsModal} 组件的输入属性。
  */
 export interface DiagnosticsModalProps {
+  /** 可选指定诊断的目标设备 ID（缺省在设置打开时跟随设置对象，否则跟随聚焦设备）。 */
+  targetNodeId?: string | null;
   /** 可选附加至对话框主体容器的自定义样式类名。 */
   className?: string;
 }
@@ -33,10 +37,19 @@ export interface DiagnosticsModalProps {
  *   `useUiStore.adjustModalOpenCount` 遮挡计数，保障 Electron 原生 `WebContentsView` 正确冻结；
  * - 内部直接拦截 `Escape` 键并仅关闭当前弹窗，避免穿透误关下层 Sheet 或 Drawer。
  */
-export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({ className }) => {
+export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
+  targetNodeId,
+  className,
+}) => {
   const { t } = useAppTranslation('diagnostics');
   const open = useUiStore((s) => s.diagnosticsModalOpen);
   const setOpen = useUiStore((s) => s.setDiagnosticsModalOpen);
+  const settingsModalOpen = useUiStore((s) => s.settingsModalOpen);
+  const settingsTargetNodeId = useSettingsTargetNodeId();
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+
+  const effectiveTargetNodeId =
+    targetNodeId?.trim() || (settingsModalOpen ? settingsTargetNodeId : focusedNodeId) || null;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -60,7 +73,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({ className })
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          {open ? <DiagnosticsView /> : null}
+          {open ? <DiagnosticsView targetNodeId={effectiveTargetNodeId} /> : null}
         </div>
       </DialogContent>
     </Dialog>

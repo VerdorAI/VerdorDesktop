@@ -12,13 +12,18 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from '@/components/ui/command';
+import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
 import { ModalLayerContext, ModalOcclusionTracker } from '@/components/ui/modal-layer-context';
+import { resolveDeviceDisplayName } from '@/features/sidebar/deviceDisplayHelpers';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatKeybindingHint } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
-import { useConnectionStore } from '@/stores/connection.store';
+import {
+  resolvePreferredTargetNodeId,
+  useConnectionStore,
+} from '@/stores/connection.store';
 import { defaultFilter } from 'cmdk';
 import { useArchiveStore } from '@/stores/archive.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -74,6 +79,7 @@ export interface CommandPaletteProps {
  */
 export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => {
   const { t } = useAppTranslation('nav');
+  const { t: tCommon } = useAppTranslation('common');
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -103,14 +109,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
 
   const archive = useArchiveStore();
   const sessions = useSessionStore((s) => s.sessions);
+  const sessionsByNode = useSessionStore((s) => s.sessionsByNode);
+  const nodeIdBySessionId = useSessionStore((s) => s.nodeIdBySessionId);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const activeSessionKey = useSessionStore((s) => s.activeSessionKey);
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
   const selectSession = useSessionStore((s) => s.selectSession);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const nodes = useConnectionStore((s) => s.nodes);
-  const connected = useConnectionStore((s) => s.connection.status === 'connected');
-  const daemonCapabilities = useConnectionStore((s) => s.connection.handshake?.capabilities);
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const setViewScope = useConnectionStore((s) => s.setViewScope);
+  const connectDevice = useConnectionStore((s) => s.connectDevice);
+  const localDeviceId = useConnectionStore((s) => s.localDeviceId);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
+  const connection = useConnectionStore((s) => s.connection);
+  const connected = connection.status === 'connected';
+  const daemonCapabilities = connection.handshake?.capabilities;
   const { workspaceRoot } = useTerminalTasks();
   const createWorkspaceShell = React.useCallback(() => {
     void useTerminalStore.getState().createUserTerminal({ workspaceRoot, cols: 80, rows: 24 })
@@ -144,7 +161,96 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   );
 
   const effectiveNodeId = activeNodeId ?? extractNodeIdFromPath(location.pathname);
+  const preferredTargetNodeId = React.useMemo(
+    () =>
+      resolvePreferredTargetNodeId({
+        devices,
+        devicesById,
+        viewScope,
+        localDeviceId,
+        focusedNodeId,
+        activeNodeId,
+        connection,
+        nodes,
+      }) ?? (effectiveNodeId && effectiveNodeId !== 'all' ? effectiveNodeId : null),
+    [
+      activeNodeId,
+      connection,
+      devices,
+      devicesById,
+      effectiveNodeId,
+      focusedNodeId,
+      localDeviceId,
+      nodes,
+      viewScope,
+    ],
+  );
   const isSessionRoute = location.pathname.includes('/sessions/');
+  const localFallbackLabel = tCommon('deviceScope.linkLocal');
+
+  const aggregatedSessions = React.useMemo(() => {
+    const bucketEntries = Object.entries(sessionsByNode);
+    if (bucketEntries.length > 0) {
+      const seen = new Set<string>();
+      const collected: Array<(typeof sessions)[number] & { readonly nodeId: string }> = [];
+      for (const [nodeId, list] of bucketEntries) {
+        for (const session of list) {
+          if (Number(session.archivedUnixMs)) continue;
+          const dedupeKey = `${nodeId}::${session.sessionId}`;
+          if (seen.has(dedupeKey)) continue;
+          seen.add(dedupeKey);
+          collected.push({ ...session, nodeId });
+        }
+      }
+      return collected;
+    }
+    return sessions
+      .filter((s) => !Number(s.archivedUnixMs))
+      .map((session) => ({
+        ...session,
+        nodeId:
+          nodeIdBySessionId[session.sessionId] ??
+          (effectiveNodeId && effectiveNodeId !== 'all' ? effectiveNodeId : ''),
+      }));
+  }, [effectiveNodeId, nodeIdBySessionId, sessions, sessionsByNode]);
+
+  const aggregatedArchivedSessions = React.useMemo(() => {
+    const byNodeEntries = Object.entries(archive.byNode ?? {});
+    if (byNodeEntries.length > 0) {
+      const seen = new Set<string>();
+      const collected: Array<(typeof archive.items)[number] & { readonly nodeId: string }> = [];
+      for (const [nodeId, bucket] of byNodeEntries) {
+        if (!bucket?.supported) continue;
+        for (const item of bucket.items ?? []) {
+          const dedupeKey = `${nodeId}::${item.sessionId}`;
+          if (seen.has(dedupeKey)) continue;
+          seen.add(dedupeKey);
+          collected.push({ ...item, nodeId });
+        }
+      }
+      return collected;
+    }
+    const fallbackNodeId =
+      archive.activeNodeId ||
+      (effectiveNodeId && effectiveNodeId !== 'all' ? effectiveNodeId : '');
+    return archive.items.map((item) => ({
+      ...item,
+      nodeId: nodeIdBySessionId[item.sessionId] ?? fallbackNodeId,
+    }));
+  }, [archive.activeNodeId, archive.byNode, archive.items, effectiveNodeId, nodeIdBySessionId]);
+
+  const anyArchiveSupported = React.useMemo(() => {
+    if (archive.supported) return true;
+    return Object.values(archive.byNode ?? {}).some((bucket) => bucket?.supported);
+  }, [archive.byNode, archive.supported]);
+
+  const showCrossDeviceSessionBadge = React.useMemo(() => {
+    if (devices.length > 1) return true;
+    const distinctNodes = new Set(
+      aggregatedSessions.map((entry) => entry.nodeId).filter(Boolean),
+    );
+    return distinctNodes.size > 1;
+  }, [aggregatedSessions, devices.length]);
 
   const guardedOpenModuleInPane = React.useCallback(
     (paneIndex: 0 | 1, moduleId: Parameters<typeof openModuleInPane>[1]) => {
@@ -185,8 +291,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   }, [isSessionRoute, pushToast, t, toggleRightSplit]);
 
   const sortedSessions = React.useMemo(
-    () => sortCommandPaletteSessions(sessions.filter((s) => !Number(s.archivedUnixMs)), pinnedSessionIds, search.trim() ? sessions.length : 40),
-    [sessions, pinnedSessionIds, search],
+    () =>
+      sortCommandPaletteSessions(
+        aggregatedSessions,
+        pinnedSessionIds,
+        search.trim() ? aggregatedSessions.length : 40,
+      ),
+    [aggregatedSessions, pinnedSessionIds, search],
   );
 
   const runAndClose = React.useCallback(
@@ -197,27 +308,60 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
     [setOpen],
   );
 
+  const handleSelectViewScope = React.useCallback(
+    (nextScope: 'all' | string) => {
+      setViewScope(nextScope);
+      if (nextScope !== 'all') {
+        const targetDevice = devicesById[nextScope];
+        if (
+          targetDevice &&
+          targetDevice.status !== 'connected' &&
+          targetDevice.status !== 'connecting'
+        ) {
+          void connectDevice(nextScope);
+        }
+      }
+      const aggRouteMatch = /^\/nodes\/[^/]+\/(projects|artifacts|automations|usage)(?:\/|$)/.exec(
+        location.pathname,
+      );
+      if (aggRouteMatch) {
+        const section = aggRouteMatch[1] as 'projects' | 'artifacts' | 'automations' | 'usage';
+        void navigate({
+          to: `/nodes/$nodeId/${section}` as never,
+          params: { nodeId: nextScope } as never,
+        });
+      }
+    },
+    [connectDevice, devicesById, location.pathname, navigate, setViewScope],
+  );
+
   const handleNewSession = React.useCallback(() => {
     runAndClose(() => {
       openNewSessionDraft();
+      const targetNode = preferredTargetNodeId ?? effectiveNodeId;
       React.startTransition(() => {
-        if (effectiveNodeId) {
-          void navigate({ to: '/nodes/$nodeId', params: { nodeId: effectiveNodeId } });
+        if (targetNode) {
+          void navigate({ to: '/nodes/$nodeId', params: { nodeId: targetNode } });
         } else {
           void navigate({ to: '/connect' });
         }
       });
     });
-  }, [effectiveNodeId, navigate, openNewSessionDraft, runAndClose]);
+  }, [effectiveNodeId, navigate, openNewSessionDraft, preferredTargetNodeId, runAndClose]);
 
   const handleSelectSession = React.useCallback(
-    (sessionId: string) => {
+    (sessionId: string, sessionNodeId?: string) => {
       runAndClose(() => {
+        const targetNodeId =
+          (sessionNodeId && sessionNodeId.trim()) ||
+          nodeIdBySessionId[sessionId] ||
+          preferredTargetNodeId ||
+          effectiveNodeId;
         React.startTransition(() => {
-          if (effectiveNodeId) {
+          if (targetNodeId) {
             void navigate({
               to: '/nodes/$nodeId/sessions/$sessionId',
-              params: { nodeId: effectiveNodeId, sessionId },
+              params: { nodeId: targetNodeId, sessionId },
             });
           } else {
             void selectSession(sessionId);
@@ -225,7 +369,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
         });
       });
     },
-    [effectiveNodeId, navigate, runAndClose, selectSession],
+    [effectiveNodeId, navigate, nodeIdBySessionId, preferredTargetNodeId, runAndClose, selectSession],
   );
 
   const customKeybindings = useUiStore((s) => s.customKeybindings);
@@ -257,6 +401,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
         effectiveNodeId,
         activeNodeId,
         nodes,
+        devices,
+        viewScope,
+        onSelectViewScope: handleSelectViewScope,
+        preferredTargetNodeId,
+        tCommon,
         daemonCapabilities,
         resolvedTheme,
         sidebarOpen,
@@ -290,6 +439,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
       effectiveNodeId,
       activeNodeId,
       nodes,
+      devices,
+      viewScope,
+      handleSelectViewScope,
+      preferredTargetNodeId,
+      tCommon,
       daemonCapabilities,
       resolvedTheme,
       sidebarOpen,
@@ -386,33 +540,67 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                       value={t('commandPalette.keywords.newChat')}
                       onSelect={handleNewSession}
                     >
-                      <Plus className="size-4 text-primary" strokeWidth={1.75} />
+                      <Plus className="size-4 text-emphasis" strokeWidth={1.75} />
                       <span className="truncate font-medium">{t('commandPalette.newChat')}</span>
                       <CommandShortcut>{shortcutNewChat}</CommandShortcut>
                     </CommandItem>
 
                     {sortedSessions.map((session) => {
+                      const entryNodeId = session.nodeId;
+                      const ownerDevice = entryNodeId ? devicesById[entryNodeId] : undefined;
+                      const deviceAlias = ownerDevice
+                        ? resolveDeviceDisplayName(ownerDevice, localFallbackLabel)
+                        : entryNodeId || undefined;
+                      const deviceTone = ownerDevice
+                        ? resolveDeviceColorTone(ownerDevice.colorToken)
+                        : null;
                       const meta = resolveCommandSessionMeta(
                         session,
                         localSessionAliases,
                         pinnedSessionIds,
                         activeSessionId,
                         t,
+                        {
+                          nodeId: entryNodeId,
+                          deviceAlias: showCrossDeviceSessionBadge ? deviceAlias : undefined,
+                          activeSessionNodeId: activeSessionKey?.nodeId,
+                        },
                       );
                       return (
                         <CommandItem
-                          key={meta.sessionId}
+                          key={entryNodeId ? `${entryNodeId}::${meta.sessionId}` : meta.sessionId}
                           value={meta.searchValue}
-                          onSelect={() => { archive.setViewing(false); handleSelectSession(meta.sessionId); }}
+                          data-slot={`command-session-${meta.sessionId}`}
+                          onSelect={() => {
+                            archive.setViewing(false);
+                            handleSelectSession(meta.sessionId, entryNodeId);
+                          }}
                         >
                           <MessageSquare
                             className={cn(
                               'size-4',
-                              meta.isActive ? 'text-primary' : 'text-muted-foreground',
+                              meta.isActive ? 'text-emphasis' : 'text-muted-foreground',
                             )}
                             strokeWidth={1.75}
                           />
                           <span className="min-w-0 flex-1 truncate">{meta.title}</span>
+                          {showCrossDeviceSessionBadge && deviceAlias ? (
+                            <span
+                              data-slot="command-session-device-badge"
+                              className="inline-flex max-w-[116px] shrink-0 items-center gap-1 rounded bg-muted/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="size-1.5 shrink-0 rounded-full"
+                                style={{
+                                  backgroundColor: deviceTone
+                                    ? deviceTone.dotColor
+                                    : 'var(--muted-foreground)',
+                                }}
+                              />
+                              <span className="truncate">{deviceAlias}</span>
+                            </span>
+                          ) : null}
                           <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
                             {meta.projectName}
                           </span>
@@ -427,23 +615,61 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                     })}
                   </CommandGroup>
 
-                  {archive.supported && search.trim() && (
+                  {anyArchiveSupported && search.trim() && aggregatedArchivedSessions.length > 0 && (
                     <CommandGroup heading={t('commandPalette.groups.archivedSessions')}>
-                      {archive.items.map((session) => {
+                      {aggregatedArchivedSessions.map((session) => {
+                        const entryNodeId = session.nodeId;
+                        const ownerDevice = entryNodeId ? devicesById[entryNodeId] : undefined;
+                        const deviceAlias = ownerDevice
+                          ? resolveDeviceDisplayName(ownerDevice, localFallbackLabel)
+                          : entryNodeId || undefined;
+                        const deviceTone = ownerDevice
+                          ? resolveDeviceColorTone(ownerDevice.colorToken)
+                          : null;
                         const meta = resolveCommandSessionMeta(
                           session,
                           localSessionAliases,
                           [],
                           activeSessionId,
                           t,
+                          {
+                            nodeId: entryNodeId,
+                            deviceAlias: showCrossDeviceSessionBadge ? deviceAlias : undefined,
+                            activeSessionNodeId: activeSessionKey?.nodeId,
+                          },
                         );
-                        return <CommandItem key={session.sessionId} value={`archive:${meta.searchValue} ${session.title} ${session.tags.map((tag) => tag.name).join(' ')}`}
-                          onSelect={() => { archive.setViewing(true); handleSelectSession(session.sessionId); }}>
-                          <span className="truncate">{meta.title}</span>
-                          <span className="ml-auto text-xs text-muted-foreground">
-                            {t('commandPalette.archivedBadge', { project: meta.projectName })}
-                          </span>
-                        </CommandItem>;
+                        return (
+                          <CommandItem
+                            key={entryNodeId ? `archive::${entryNodeId}::${session.sessionId}` : session.sessionId}
+                            value={`archive:${meta.searchValue} ${session.title} ${session.tags.map((tag) => tag.name).join(' ')}`}
+                            onSelect={() => {
+                              archive.setViewing(true);
+                              handleSelectSession(session.sessionId, entryNodeId);
+                            }}
+                          >
+                            <span className="min-w-0 flex-1 truncate">{meta.title}</span>
+                            {showCrossDeviceSessionBadge && deviceAlias ? (
+                              <span
+                                data-slot="command-session-device-badge"
+                                className="inline-flex max-w-[116px] shrink-0 items-center gap-1 rounded bg-muted/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="size-1.5 shrink-0 rounded-full"
+                                  style={{
+                                    backgroundColor: deviceTone
+                                      ? deviceTone.dotColor
+                                      : 'var(--muted-foreground)',
+                                  }}
+                                />
+                                <span className="truncate">{deviceAlias}</span>
+                              </span>
+                            ) : null}
+                            <span className="shrink-0 text-xs text-muted-foreground">
+                              {t('commandPalette.archivedBadge', { project: meta.projectName })}
+                            </span>
+                          </CommandItem>
+                        );
                       })}
                     </CommandGroup>
                   )}
@@ -484,7 +710,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                     </kbd>
                     <span>{t('commandPalette.footer.close')}</span>
                   </span>
-                  <span className="font-serif text-[12.5px] italic text-primary">Verdor</span>
+                  <span className="font-serif text-[12.5px] italic text-emphasis">Verdor</span>
                 </div>
               </Command>
             </ModalLayerContext.Provider>
@@ -503,6 +729,7 @@ CommandPalette.displayName = 'CommandPalette';
 // 渲染单个由命令条目描述生成的可执行 CommandItem 节点。
 function renderActionCommandItem(item: CommandActionItem): React.ReactElement {
   const Icon = item.icon;
+  const deviceTone = item.deviceColorToken ? resolveDeviceColorTone(item.deviceColorToken) : null;
   return (
     <CommandItem
       key={item.key}
@@ -510,13 +737,21 @@ function renderActionCommandItem(item: CommandActionItem): React.ReactElement {
       data-slot={item.dataSlot}
       onSelect={item.onSelect}
     >
-      <Icon
-        className={cn('size-4', item.iconClassName ?? 'text-muted-foreground')}
-        strokeWidth={1.75}
-      />
+      {deviceTone ? (
+        <span
+          aria-hidden="true"
+          className="mx-1 size-2 shrink-0 rounded-full"
+          style={{ backgroundColor: deviceTone.dotColor }}
+        />
+      ) : (
+        <Icon
+          className={cn('size-4', item.iconClassName ?? 'text-muted-foreground')}
+          strokeWidth={1.75}
+        />
+      )}
       <span className="truncate">{item.label}</span>
       {item.selected ? (
-        <Check className="ml-auto size-3.5 text-primary" strokeWidth={1.75} />
+        <Check className="ml-auto size-3.5 text-emphasis" strokeWidth={1.75} />
       ) : item.shortcut !== undefined ? (
         <CommandShortcut>{item.shortcut}</CommandShortcut>
       ) : item.trailingTag !== undefined ? (

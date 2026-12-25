@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { presentError } from '@/lib/presentError';
 import { Check, CheckCircle2, Copy, Download, RefreshCw, XCircle } from 'lucide-react';
+import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type {
   GetDiagnosticsResponse__Output,
   GetIdentityResponse__Output,
@@ -10,7 +11,10 @@ import { Button } from '@/components/ui/button';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
-import { useConnectionStore } from '@/stores/connection.store';
+import {
+  projectDeviceToConnectionState,
+  useConnectionStore,
+} from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
@@ -21,6 +25,8 @@ import { useUiStore } from '@/stores/ui.store';
  * {@link DiagnosticsView} 组件的输入属性。
  */
 export interface DiagnosticsViewProps {
+  /** 可选定向诊断的目标设备 ID（缺省回落当前聚焦设备）。 */
+  targetNodeId?: string | null;
   /** 附加到最外层诊断容器的样式类名。 */
   className?: string;
 }
@@ -29,19 +35,43 @@ export interface DiagnosticsViewProps {
  * `[Renderer]` 节点运行状态、内核 Epoch、路径配置、健康巡检项与诊断包导出视图。
  *
  * @remarks
- * - 组件挂载后自动并发请求 `getVerdorClient().getDiagnostics()` 与 `getIdentity()`；
+ * - 组件挂载后自动并发请求 `client.forNode(effectiveNodeId).getDiagnostics()` 与 `getIdentity()`；
  *   其中 `getIdentity()` 采用 `.catch(() => null)` 容错降级，保证即便对端节点未暴露身份接口
  *   也不影响核心健康检查结果呈现；
  * - 导出的诊断 JSON 仅收录运行态标识、连接握手摘要、UI 偏好与路径巡检信息，绝不包含任何
  *   模型或鉴权明文密钥；在受限宿主的非安全上下文中剪贴板写入失败将被静默忽略。
  */
-export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) => {
+export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
+  targetNodeId,
+  className,
+}) => {
   const { t } = useAppTranslation('diagnostics');
-  const connection = useConnectionStore((s) => s.connection);
+  const fallbackConnection = useConnectionStore((s) => s.connection);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId);
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const theme = useUiStore((s) => s.theme);
   const motionMode = useUiStore((s) => s.motionMode);
   const setDiagnosticsModalOpen = useUiStore((s) => s.setDiagnosticsModalOpen);
   const setExportLogsModalOpen = useUiStore((s) => s.setExportLogsModalOpen);
+
+  const effectiveNodeId = React.useMemo(() => {
+    const explicit = targetNodeId?.trim() || '';
+    if (explicit && explicit !== 'default' && explicit !== 'all') {
+      return explicit;
+    }
+    return focusedNodeId || activeNodeId || null;
+  }, [activeNodeId, focusedNodeId, targetNodeId]);
+
+  const connection = React.useMemo(() => {
+    if (effectiveNodeId && devicesById[effectiveNodeId]) {
+      return projectDeviceToConnectionState(
+        devicesById[effectiveNodeId],
+        fallbackConnection.clientId,
+      );
+    }
+    return fallbackConnection;
+  }, [devicesById, effectiveNodeId, fallbackConnection]);
 
   const [diagnostics, setDiagnostics] = React.useState<GetDiagnosticsResponse__Output | null>(null);
   const [identity, setIdentity] = React.useState<GetIdentityResponse__Output | null>(null);
@@ -55,7 +85,12 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
     setLoading(true);
     setError(null);
     try {
-      const client = getVerdorClient();
+      const baseClient = getVerdorClient();
+      const forNode = baseClient.forNode as ((nodeId: string) => VerdorClient) | undefined;
+      const client =
+        effectiveNodeId && typeof forNode === 'function'
+          ? forNode.call(baseClient, effectiveNodeId)
+          : baseClient;
       const [diag, ident] = await Promise.all([
         client.getDiagnostics(),
         client.getIdentity().catch(() => null),
@@ -67,7 +102,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [effectiveNodeId]);
 
   React.useEffect(() => {
     void loadDiagnostics();
@@ -192,7 +227,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
             onClick={() => void handleCopyJson()}
           >
             {copied ? (
-              <Check className="size-3.5 text-primary" strokeWidth={1.75} />
+              <Check className="size-3.5 text-emphasis" strokeWidth={1.75} />
             ) : (
               <Copy className="size-3.5" strokeWidth={1.75} />
             )}
@@ -238,7 +273,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
                   <div className="flex min-w-0 items-start gap-2">
                     {ok ? (
                       <CheckCircle2
-                        className="mt-0.5 size-3.5 shrink-0 text-primary"
+                        className="mt-0.5 size-3.5 shrink-0 text-emphasis"
                         strokeWidth={1.75}
                       />
                     ) : (

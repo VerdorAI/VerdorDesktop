@@ -4,10 +4,10 @@ import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { notifyBrowserInternalCookiesChanged } from '@/app/Providers';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
-import { getPlatformCapabilities, getVerdorClient } from '@/platform';
-import { useConnectionStore } from '@/stores/connection.store';
+import { getPlatformCapabilities } from '@/platform';
 import { useUiStore } from '@/stores/ui.store';
 import { useSettingsInnerEscape } from '../SettingsModal';
+import { getSettingsScopedClient, useSettingsTargetDevice } from '../settingsTargetNode';
 import { LinkPreviewMicroDemo } from '../components/LinkPreviewMicroDemo';
 import {
   SettingsConditionalSubRow,
@@ -36,11 +36,7 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
   const setWebPreviewEnabled = useUiStore((s) => s.setWebPreviewEnabled);
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const connectionStatus = useConnectionStore((s) => s.connection.status);
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const nodeKey = activeNodeId || endpointAddress || 'default';
-  const isConnected = connectionStatus === 'connected';
+  const { targetNodeId, isConnected, nodeKey } = useSettingsTargetDevice();
 
   const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);
   const [summaryLoading, setSummaryLoading] = React.useState(false);
@@ -57,6 +53,8 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
   const canEmbedNativeBrowser = platformCaps.canEmbedNativeBrowser;
   const requestGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
+  const targetNodeIdRef = React.useRef(targetNodeId);
+  targetNodeIdRef.current = targetNodeId;
 
   const fetchSummary = React.useCallback(async () => {
     if (!isConnected) {
@@ -68,7 +66,7 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
     const expectedNode = activeNodeKeyRef.current;
     setSummaryLoading(true);
     try {
-      const data = await getVerdorClient().getConfigSummary();
+      const data = await getSettingsScopedClient(targetNodeIdRef.current).getConfigSummary();
       if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
       setSummary(data);
       setBrowserSupported(typeof data.allowBrowserInternalCookies === 'boolean');
@@ -111,7 +109,7 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
     setAllowInternalCookies(next);
     setBrowserSaving(true);
     try {
-      const updated = await getVerdorClient().updateSettings({
+      const updated = await getSettingsScopedClient(targetNodeIdRef.current).updateSettings({
         allowBrowserInternalCookies: next,
       });
       if (generation !== requestGenRef.current) return;
@@ -140,7 +138,9 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
     setBrowserUseEnabled(next);
     setBrowserSaving(true);
     try {
-      const updated = await getVerdorClient().updateSettings({ browserUseEnabled: next });
+      const updated = await getSettingsScopedClient(targetNodeIdRef.current).updateSettings({
+        browserUseEnabled: next,
+      });
       if (generation !== requestGenRef.current) return;
       setSummary(updated);
       setBrowserUseEnabled(
@@ -167,7 +167,9 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
     setEnableFullCdpAccess(next);
     setBrowserSaving(true);
     try {
-      const updated = await getVerdorClient().updateSettings({ enableFullCdpAccess: next });
+      const updated = await getSettingsScopedClient(targetNodeIdRef.current).updateSettings({
+        enableFullCdpAccess: next,
+      });
       if (generation !== requestGenRef.current) return;
       setSummary(updated);
       setEnableFullCdpAccess(Boolean(updated.enableFullCdpAccess));
@@ -203,7 +205,7 @@ export function BrowserSection({ focusRowId }: { readonly focusRowId?: string | 
     }
     setBrowserSaving(true);
     try {
-      const updated = await getVerdorClient().updateSettings({
+      const updated = await getSettingsScopedClient(targetNodeIdRef.current).updateSettings({
         browserUseAllowedDomains: domains,
       });
       if (generation !== requestGenRef.current) return;

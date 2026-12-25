@@ -27,7 +27,11 @@ import {
   clearLaunchEmblemSnapshot,
   deferNavigationUntilSplashExit,
 } from '@/lib/launchHandoff';
-import { useConnectionStore } from '@/stores/connection.store';
+import {
+  hasAnyLiveDeviceInStore,
+  resolvePreferredTargetNodeId,
+  useConnectionStore,
+} from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useOpenProjectsHub } from '@/features/projects';
 import { useUiStore } from '@/stores/ui.store';
@@ -149,12 +153,15 @@ const appRouter = createVerdorRouter({
 
 // 挂载集中式路由器，并在应用首屏连接态水合完成后执行一次性的默认入口自动导航。
 const AppRouterHost: React.FC = () => {
-  const connectionStatus = useConnectionStore((s) => s.connection.status);
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const hasAnyLiveDevice = useConnectionStore((s) => hasAnyLiveDeviceInStore(s));
+  const preferredConcreteNodeId = useConnectionStore((s) => resolvePreferredTargetNodeId(s));
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const devicesCount = useConnectionStore((s) => s.devices.length);
   const suppressStartupRedirect = useConnectionStore((s) => s.suppressStartupRedirect);
   const bundledDaemonSync = useConnectionStore((s) => s.bundledDaemonSync);
   const bundledSyncDismissedBusy = useConnectionStore((s) => s.bundledSyncDismissedBusy);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const activeSessionNodeId = useSessionStore((s) => s.activeSessionKey?.nodeId ?? null);
 
   const initialHashRef = React.useRef<string>(
     typeof window !== 'undefined' ? window.location.hash : '',
@@ -198,20 +205,25 @@ const AppRouterHost: React.FC = () => {
       return;
     }
 
-    if (connectionStatus === 'connected' && activeNodeId) {
+    if (hasAnyLiveDevice && preferredConcreteNodeId) {
+      const resolveMultiScopeNodeParam = (hashNodeSegment?: string): string => {
+        if (hashNodeSegment === 'all') return 'all';
+        return preferredConcreteNodeId;
+      };
+
       const executeStartupNavigation = () => {
         startupSyncDoneRef.current = true;
-        const marketMatch = /^#\/nodes\/[^/?]+\/market(?:\?([^#]*))?/.exec(initialHash);
+        const marketMatch = /^#\/nodes\/([^/?]+)\/market(?:\?([^#]*))?/.exec(initialHash);
         if (marketMatch) {
           clearLaunchEmblemSnapshot();
-          const searchParams = new URLSearchParams(marketMatch[1] ?? '');
+          const searchParams = new URLSearchParams(marketMatch[2] ?? '');
           const view = searchParams.get('view') ?? undefined;
           const tab = searchParams.get('tab') ?? undefined;
           const section = searchParams.get('section') ?? undefined;
           const item = searchParams.get('item') ?? undefined;
           void appRouter.navigate({
             to: '/nodes/$nodeId/market',
-            params: { nodeId: activeNodeId },
+            params: { nodeId: preferredConcreteNodeId },
             search: {
               ...(view === 'discover' || view === 'installed' || view === 'sources' ? { view } : {}),
               ...(tab === 'plugins' || tab === 'mcp' || tab === 'skills' ? { tab } : {}),
@@ -223,27 +235,27 @@ const AppRouterHost: React.FC = () => {
           return;
         }
 
-        const usageMatch = /^#\/nodes\/[^/?]+\/usage(?:\?([^#]*))?/.exec(initialHash);
+        const usageMatch = /^#\/nodes\/([^/?]+)\/usage(?:\?([^#]*))?/.exec(initialHash);
         if (usageMatch) {
           clearLaunchEmblemSnapshot();
-          const searchParams = new URLSearchParams(usageMatch[1] ?? '');
+          const searchParams = new URLSearchParams(usageMatch[2] ?? '');
           const search = validateUsageSearch({
             range: searchParams.get('range') ?? undefined,
             provider: searchParams.get('provider') ?? undefined,
           });
           void appRouter.navigate({
             to: '/nodes/$nodeId/usage',
-            params: { nodeId: activeNodeId },
+            params: { nodeId: resolveMultiScopeNodeParam(usageMatch[1]) },
             search,
             replace: true,
           });
           return;
         }
 
-        const projectsMatch = /^#\/nodes\/[^/?]+\/projects(?:\?([^#]*))?/.exec(initialHash);
+        const projectsMatch = /^#\/nodes\/([^/?]+)\/projects(?:\?([^#]*))?/.exec(initialHash);
         if (projectsMatch) {
           clearLaunchEmblemSnapshot();
-          const searchParams = new URLSearchParams(projectsMatch[1] ?? '');
+          const searchParams = new URLSearchParams(projectsMatch[2] ?? '');
           const search = validateProjectsSearch({
             ws: searchParams.get('ws') ?? undefined,
             repo: searchParams.get('repo') ?? undefined,
@@ -253,17 +265,17 @@ const AppRouterHost: React.FC = () => {
           });
           void appRouter.navigate({
             to: '/nodes/$nodeId/projects',
-            params: { nodeId: activeNodeId },
+            params: { nodeId: resolveMultiScopeNodeParam(projectsMatch[1]) },
             search,
             replace: true,
           });
           return;
         }
 
-        const automationsMatch = /^#\/nodes\/[^/?]+\/automations(?:\?([^#]*))?/.exec(initialHash);
+        const automationsMatch = /^#\/nodes\/([^/?]+)\/automations(?:\?([^#]*))?/.exec(initialHash);
         if (automationsMatch) {
           clearLaunchEmblemSnapshot();
-          const searchParams = new URLSearchParams(automationsMatch[1] ?? '');
+          const searchParams = new URLSearchParams(automationsMatch[2] ?? '');
           const search = validateAutomationsSearch({
             schedule: searchParams.get('schedule') ?? undefined,
             tab: searchParams.get('tab') ?? undefined,
@@ -271,17 +283,17 @@ const AppRouterHost: React.FC = () => {
           });
           void appRouter.navigate({
             to: '/nodes/$nodeId/automations',
-            params: { nodeId: activeNodeId },
+            params: { nodeId: resolveMultiScopeNodeParam(automationsMatch[1]) },
             search,
             replace: true,
           });
           return;
         }
 
-        const artifactsMatch = /^#\/nodes\/[^/?]+\/artifacts(?:\?([^#]*))?/.exec(initialHash);
+        const artifactsMatch = /^#\/nodes\/([^/?]+)\/artifacts(?:\?([^#]*))?/.exec(initialHash);
         if (artifactsMatch) {
           clearLaunchEmblemSnapshot();
-          const searchParams = new URLSearchParams(artifactsMatch[1] ?? '');
+          const searchParams = new URLSearchParams(artifactsMatch[2] ?? '');
           const search = validateArtifactsSearch({
             artifact: searchParams.get('artifact') ?? undefined,
             version: searchParams.get('version') ?? undefined,
@@ -290,17 +302,17 @@ const AppRouterHost: React.FC = () => {
           });
           void appRouter.navigate({
             to: '/nodes/$nodeId/artifacts',
-            params: { nodeId: activeNodeId },
+            params: { nodeId: resolveMultiScopeNodeParam(artifactsMatch[1]) },
             search,
             replace: true,
           });
           return;
         }
 
-        const settingsMatch = /^#\/nodes\/[^/?]+\/settings(?:\?([^#]*))?/.exec(initialHash);
+        const settingsMatch = /^#\/nodes\/([^/?]+)\/settings(?:\?([^#]*))?/.exec(initialHash);
         if (settingsMatch) {
           clearLaunchEmblemSnapshot();
-          const searchParams = new URLSearchParams(settingsMatch[1] ?? '');
+          const searchParams = new URLSearchParams(settingsMatch[2] ?? '');
           const sectionParam = searchParams.get('section') ?? undefined;
           const validSections = new Set([
             'appearance',
@@ -324,10 +336,20 @@ const AppRouterHost: React.FC = () => {
           ]);
           void appRouter.navigate({
             to: '/nodes/$nodeId/settings',
-            params: { nodeId: activeNodeId },
+            params: { nodeId: preferredConcreteNodeId },
             search: sectionParam && validSections.has(sectionParam)
               ? { section: sectionParam as never }
               : {},
+            replace: true,
+          });
+          return;
+        }
+
+        const allRootMatch = /^#\/nodes\/all\/?(?:\?|$)/.exec(initialHash);
+        if (allRootMatch) {
+          void appRouter.navigate({
+            to: '/nodes/$nodeId',
+            params: { nodeId: 'all' },
             replace: true,
           });
           return;
@@ -339,13 +361,18 @@ const AppRouterHost: React.FC = () => {
             clearLaunchEmblemSnapshot();
             void appRouter.navigate({
               to: '/nodes/$nodeId/sessions/$sessionId',
-              params: { nodeId: activeNodeId, sessionId: activeSessionId },
+              params: {
+                nodeId: activeSessionNodeId || preferredConcreteNodeId,
+                sessionId: activeSessionId,
+              },
               replace: true,
             });
           } else {
+            const defaultNodeParam =
+              devicesCount > 0 && viewScope === 'all' ? 'all' : preferredConcreteNodeId;
             void appRouter.navigate({
               to: '/nodes/$nodeId',
-              params: { nodeId: activeNodeId },
+              params: { nodeId: defaultNodeParam },
               replace: true,
             });
           }
@@ -361,7 +388,16 @@ const AppRouterHost: React.FC = () => {
 
       executeStartupNavigation();
     }
-  }, [connectionStatus, activeNodeId, activeSessionId, suppressStartupRedirect, isBundledSyncBlocking]);
+  }, [
+    hasAnyLiveDevice,
+    preferredConcreteNodeId,
+    viewScope,
+    devicesCount,
+    activeSessionId,
+    activeSessionNodeId,
+    suppressStartupRedirect,
+    isBundledSyncBlocking,
+  ]);
 
   return <RouterProvider router={appRouter} />;
 };

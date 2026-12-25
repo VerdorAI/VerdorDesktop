@@ -89,6 +89,123 @@ import type {
 } from './types';
 
 // ==============================
+// 导出多设备复合会话偏好键工具（design/0082）
+// ==============================
+
+const SCOPED_SESSION_KEY_SEP = '::';
+
+/**
+ * 构造 `${nodeId}::${sessionId}` 多设备隔离复合会话键；未提供有效 `nodeId` 时回退裸 `sessionId`。
+ */
+export function makeScopedSessionKey(
+  nodeId: string | null | undefined,
+  sessionId: string,
+): string {
+  const sid = (sessionId ?? '').trim();
+  if (!sid) return '';
+  if (sid.includes(SCOPED_SESSION_KEY_SEP)) return sid;
+  const nid = (nodeId ?? '').trim();
+  if (!nid || nid === 'default' || nid === 'default-node') return sid;
+  return `${nid}${SCOPED_SESSION_KEY_SEP}${sid}`;
+}
+
+/**
+ * 解析复合会话键为 `{ nodeId, sessionId }`（无前缀旧键返回 `{ nodeId: null, sessionId }`）。
+ */
+export function parseScopedSessionKey(key: string): {
+  readonly nodeId: string | null;
+  readonly sessionId: string;
+} {
+  const trimmed = (key ?? '').trim();
+  const sep = trimmed.indexOf(SCOPED_SESSION_KEY_SEP);
+  if (sep <= 0) {
+    return { nodeId: null, sessionId: trimmed };
+  }
+  return {
+    nodeId: trimmed.slice(0, sep),
+    sessionId: trimmed.slice(sep + SCOPED_SESSION_KEY_SEP.length),
+  };
+}
+
+/**
+ * 查询指定设备上的对话是否已置顶：优先命中 `${nodeId}::${sessionId}`，并向后兼容回退旧版无前缀键。
+ */
+export function isSessionPinned(
+  pinnedSessionIds: readonly string[],
+  nodeId: string | null | undefined,
+  sessionId: string,
+): boolean {
+  const sid = (sessionId ?? '').trim();
+  if (!sid || !pinnedSessionIds.length) return false;
+  const scoped = makeScopedSessionKey(nodeId, sid);
+  if (pinnedSessionIds.includes(scoped)) return true;
+  if (scoped !== sid && pinnedSessionIds.includes(sid)) return true;
+  return false;
+}
+
+/**
+ * 查询指定设备上的对话本地别名：优先命中 `${nodeId}::${sessionId}`，并向后兼容回退旧版无前缀键。
+ */
+export function getLocalSessionAlias(
+  localSessionAliases: Readonly<Record<string, string>> | null | undefined,
+  nodeId: string | null | undefined,
+  sessionId: string,
+): string {
+  if (!localSessionAliases) return '';
+  const sid = (sessionId ?? '').trim();
+  if (!sid) return '';
+  const scoped = makeScopedSessionKey(nodeId, sid);
+  const direct = localSessionAliases[scoped]?.trim();
+  if (direct) return direct;
+  if (scoped !== sid) {
+    return localSessionAliases[sid]?.trim() ?? '';
+  }
+  return '';
+}
+
+/**
+ * 查询指定设备上的对话本地已读序号：优先命中 `${nodeId}::${sessionId}`，并向后兼容回退旧版无前缀键。
+ */
+export function getSessionReadSeq(
+  sessionReadSeq: Readonly<Record<string, number>> | null | undefined,
+  nodeId: string | null | undefined,
+  sessionId: string,
+): number {
+  if (!sessionReadSeq) return 0;
+  const sid = (sessionId ?? '').trim();
+  if (!sid) return 0;
+  const scoped = makeScopedSessionKey(nodeId, sid);
+  const direct = sessionReadSeq[scoped];
+  if (typeof direct === 'number' && Number.isFinite(direct)) {
+    return direct;
+  }
+  if (scoped !== sid) {
+    const legacy = sessionReadSeq[sid];
+    if (typeof legacy === 'number' && Number.isFinite(legacy)) {
+      return legacy;
+    }
+  }
+  return 0;
+}
+
+function resolveScopedPreferenceNodeId(explicitNodeId?: string | null): string | null {
+  const explicit = (explicitNodeId ?? '').trim();
+  if (explicit && explicit !== 'default' && explicit !== 'default-node') return explicit;
+  const conn = useConnectionStore.getState();
+  if (conn.devices.length === 0) return null;
+  const resolved = (conn.focusedNodeId ?? conn.activeNodeId ?? '').trim();
+  return resolved && resolved !== 'default' && resolved !== 'default-node' ? resolved : null;
+}
+
+function getScopedPreferenceClient(nodeId: string | null) {
+  const client = getVerdorClient();
+  if (nodeId && typeof client.forNode === 'function') {
+    return client.forNode(nodeId);
+  }
+  return client;
+}
+
+// ==============================
 // 内部切片类型与构造工厂
 // ==============================
 
@@ -481,6 +598,7 @@ export const createPreferencesSidebarSlice: StateCreator<
       };
 
       set(nextState);
+      useConnectionStore.getState().hydratePreferences(prefs);
       syncDocumentThemeAndMotion({
         resolvedTheme,
         colorPalette,
@@ -916,31 +1034,50 @@ export const createPreferencesSidebarSlice: StateCreator<
     }));
   },
 
-  togglePinSession: (sessionId) => {
+  togglePinSession: (sessionId, nodeId) => {
     const id = sessionId.trim();
     if (!id) return;
+    const parsed = parseScopedSessionKey(id);
+    const bareSessionId = parsed.sessionId;
+    const effectiveNodeId = parsed.nodeId ?? resolveScopedPreferenceNodeId(nodeId);
+    const scopedKey = makeScopedSessionKey(effectiveNodeId, bareSessionId);
+
     const current = get().pinnedSessionIds;
-    const nextPinned = !current.includes(id);
-    const pinnedSessionIds = nextPinned
-      ? [id, ...current]
-      : current.filter((item) => item !== id);
+    const currentlyPinned = isSessionPinned(current, effectiveNodeId, bareSessionId);
+    const nextPinned = !currentlyPinned;
+    const cleaned = current.filter((item) => item !== scopedKey && item !== bareSessionId);
+    const pinnedSessionIds = nextPinned ? [scopedKey, ...cleaned] : cleaned;
     set({ pinnedSessionIds });
     const client = getVerdorClient();
     void client.updatePreferences({ pinnedSessionIds }).catch(() => {});
-    if (typeof client.updateSessionMetadata === 'function' && !isSessionRecentlyDeleted(id)) {
-      void client.updateSessionMetadata({ sessionId: id, pinned: nextPinned }).catch(() => {});
+    const scopedClient = getScopedPreferenceClient(effectiveNodeId);
+    if (
+      typeof scopedClient.updateSessionMetadata === 'function' &&
+      !isSessionRecentlyDeleted(bareSessionId)
+    ) {
+      void scopedClient
+        .updateSessionMetadata({ sessionId: bareSessionId, pinned: nextPinned })
+        .catch(() => {});
     }
   },
 
-  setLocalSessionAlias: (sessionId, alias) => {
+  setLocalSessionAlias: (sessionId, alias, nodeId) => {
     const id = sessionId.trim();
     if (!id) return;
+    const parsed = parseScopedSessionKey(id);
+    const bareSessionId = parsed.sessionId;
+    const effectiveNodeId = parsed.nodeId ?? resolveScopedPreferenceNodeId(nodeId);
+    const scopedKey = makeScopedSessionKey(effectiveNodeId, bareSessionId);
+
     const trimmed = alias.trim().slice(0, 160);
     const nextAliases = { ...get().localSessionAliases };
+    if (scopedKey !== bareSessionId) {
+      delete nextAliases[bareSessionId];
+    }
     if (trimmed) {
-      nextAliases[id] = trimmed;
+      nextAliases[scopedKey] = trimmed;
     } else {
-      delete nextAliases[id];
+      delete nextAliases[scopedKey];
     }
     set({ localSessionAliases: nextAliases });
     void getVerdorClient()
@@ -948,23 +1085,32 @@ export const createPreferencesSidebarSlice: StateCreator<
       .catch(() => {});
   },
 
-  markSessionRead: (sessionId, seq) => {
+  markSessionRead: (sessionId, seq, nodeId) => {
     if (!sessionId || !Number.isFinite(seq)) return;
+    const parsed = parseScopedSessionKey(sessionId);
+    const bareSessionId = parsed.sessionId;
+    const effectiveNodeId = parsed.nodeId ?? resolveScopedPreferenceNodeId(nodeId);
+    const scopedKey = makeScopedSessionKey(effectiveNodeId, bareSessionId);
+
     const normalized = Math.floor(seq);
-    const prevSeq = get().sessionReadSeq[sessionId] ?? 0;
-    if (normalized <= prevSeq) return;
+    const prevSeq = getSessionReadSeq(get().sessionReadSeq, effectiveNodeId, bareSessionId);
+    if (normalized <= prevSeq && scopedKey in get().sessionReadSeq) return;
     const nextMap = {
       ...get().sessionReadSeq,
-      [sessionId]: normalized,
+      [scopedKey]: Math.max(normalized, prevSeq),
     };
     set({ sessionReadSeq: nextMap });
     const client = getVerdorClient();
     if (typeof client.updatePreferences === 'function') {
       void Promise.resolve(client.updatePreferences({ sessionReadSeq: nextMap })).catch(() => {});
     }
-    if (typeof client.updateSessionMetadata === 'function' && !isSessionRecentlyDeleted(sessionId)) {
+    const scopedClient = getScopedPreferenceClient(effectiveNodeId);
+    if (
+      typeof scopedClient.updateSessionMetadata === 'function' &&
+      !isSessionRecentlyDeleted(bareSessionId)
+    ) {
       void Promise.resolve(
-        client.updateSessionMetadata({ sessionId, lastReadSeq: normalized }),
+        scopedClient.updateSessionMetadata({ sessionId: bareSessionId, lastReadSeq: normalized }),
       ).catch(() => {});
     }
   },
@@ -974,13 +1120,20 @@ export const createPreferencesSidebarSlice: StateCreator<
     const current = get().sessionReadSeq;
     let changed = false;
     const nextMap = { ...current };
-    const changedItems: Array<{ sessionId: string; seq: number }> = [];
+    const changedItems: Array<{ sessionId: string; seq: number; nodeId: string | null }> = [];
     for (const item of entries) {
       if (!item.sessionId || !Number.isFinite(item.seq)) continue;
+      const parsed = parseScopedSessionKey(item.sessionId);
+      const bareSessionId = parsed.sessionId;
+      const effectiveNodeId = parsed.nodeId ?? resolveScopedPreferenceNodeId(item.nodeId);
+      const scopedKey = makeScopedSessionKey(effectiveNodeId, bareSessionId);
       const normalized = Math.floor(item.seq);
-      if (normalized > (nextMap[item.sessionId] ?? 0)) {
-        nextMap[item.sessionId] = normalized;
-        changedItems.push({ sessionId: item.sessionId, seq: normalized });
+      const prevSeq = getSessionReadSeq(nextMap, effectiveNodeId, bareSessionId);
+      if (normalized > prevSeq || !(scopedKey in nextMap)) {
+        nextMap[scopedKey] = Math.max(normalized, prevSeq);
+        if (normalized > prevSeq) {
+          changedItems.push({ sessionId: bareSessionId, seq: normalized, nodeId: effectiveNodeId });
+        }
         changed = true;
       }
     }
@@ -990,11 +1143,12 @@ export const createPreferencesSidebarSlice: StateCreator<
     if (typeof client.updatePreferences === 'function') {
       void Promise.resolve(client.updatePreferences({ sessionReadSeq: nextMap })).catch(() => {});
     }
-    if (typeof client.updateSessionMetadata === 'function') {
-      for (const item of changedItems) {
-        if (isSessionRecentlyDeleted(item.sessionId)) continue;
+    for (const item of changedItems) {
+      if (isSessionRecentlyDeleted(item.sessionId)) continue;
+      const scopedClient = getScopedPreferenceClient(item.nodeId);
+      if (typeof scopedClient.updateSessionMetadata === 'function') {
         void Promise.resolve(
-          client.updateSessionMetadata({ sessionId: item.sessionId, lastReadSeq: item.seq }),
+          scopedClient.updateSessionMetadata({ sessionId: item.sessionId, lastReadSeq: item.seq }),
         ).catch(() => {});
       }
     }
@@ -1007,9 +1161,14 @@ export const createPreferencesSidebarSlice: StateCreator<
     const nextMap = { ...current };
     for (const item of entries) {
       if (!item.sessionId || !Number.isFinite(item.seq)) continue;
+      const parsed = parseScopedSessionKey(item.sessionId);
+      const bareSessionId = parsed.sessionId;
+      const effectiveNodeId = parsed.nodeId ?? resolveScopedPreferenceNodeId(item.nodeId);
+      const scopedKey = makeScopedSessionKey(effectiveNodeId, bareSessionId);
       const normalized = Math.floor(item.seq);
-      if (normalized > (nextMap[item.sessionId] ?? 0)) {
-        nextMap[item.sessionId] = normalized;
+      const prevSeq = getSessionReadSeq(nextMap, effectiveNodeId, bareSessionId);
+      if (normalized > prevSeq) {
+        nextMap[scopedKey] = normalized;
         changed = true;
       }
     }

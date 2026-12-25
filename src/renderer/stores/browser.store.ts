@@ -130,9 +130,27 @@ export interface OpenRightBrowserOptions {
 }
 
 /**
+ * 单节点内嵌浏览器状态隔离分桶。
+ */
+export interface BrowserNodeBucket {
+  readonly activeSessionId: string;
+  readonly bySession: Record<string, SessionBrowserState>;
+  readonly byPane: Record<BrowserPaneKey, BrowserPaneRecord>;
+  readonly detectedLocalUrls: string[];
+  readonly annotatingSurfaceKey: BrowserSurfaceKey | null;
+  readonly pendingAnnotation: BrowserElementAnnotation | null;
+  readonly pendingMaterializations: BrowserTabMaterializeEvent[];
+  readonly remoteControlBySession: Record<string, Record<string, BrowserControlState>>;
+}
+
+/**
  * 内嵌浏览器状态库（{@link useBrowserStore}）的状态字段与动作契约。
  */
 export interface BrowserStoreState {
+  /** 当前投影到前台的活跃节点标识。 */
+  activeNodeId: string;
+  /** 按节点 ID 严格隔离的浏览器状态分桶映射表。 */
+  byNode: Record<string, BrowserNodeBucket>;
   /** 当前投影到前台的活跃会话 ID（默认 {@link DEFAULT_BROWSER_SESSION_ID}）。 */
   activeSessionId: string;
   /** 按 `sessionId` 严格隔离的浏览器状态分桶映射表。 */
@@ -249,6 +267,10 @@ export interface BrowserStoreState {
   setAnnotatingSurface: (surfaceKey: BrowserSurfaceKey | null) => void;
   /** 设置或清空待确认回填的元素标注载荷。 */
   setPendingAnnotation: (annotation: BrowserElementAnnotation | null) => void;
+  /** 将顶层字段原子切换投影至目标节点分桶（无损保留其他节点状态）。 */
+  projectNode: (nodeId: string) => void;
+  /** 单节点断连时仅清理该节点的浏览器标签与受控态（保留其他在线节点）。 */
+  resetNode: (nodeId: string) => void;
   /** 重置全部会话浏览器分桶与探测地址记录（仅在断开连接或测试清理时调用）。 */
   reset: () => void;
 }
@@ -710,12 +732,43 @@ function isLiveControlledTab(tab: BrowserTabRecord): boolean {
 // 导出浏览器 Zustand Store 实例
 // ==============================
 
+function createEmptyBrowserNodeBucket(): BrowserNodeBucket {
+  const empty = createEmptySessionBrowserState();
+  return {
+    activeSessionId: DEFAULT_BROWSER_SESSION_ID,
+    bySession: {
+      [DEFAULT_BROWSER_SESSION_ID]: empty,
+    },
+    byPane: empty.byPane,
+    detectedLocalUrls: empty.detectedLocalUrls,
+    annotatingSurfaceKey: null,
+    pendingAnnotation: null,
+    pendingMaterializations: [],
+    remoteControlBySession: {},
+  };
+}
+
+function snapshotBrowserNodeBucket(state: BrowserStoreState): BrowserNodeBucket {
+  return {
+    activeSessionId: state.activeSessionId,
+    bySession: state.bySession,
+    byPane: state.byPane,
+    detectedLocalUrls: state.detectedLocalUrls,
+    annotatingSurfaceKey: state.annotatingSurfaceKey,
+    pendingAnnotation: state.pendingAnnotation,
+    pendingMaterializations: state.pendingMaterializations,
+    remoteControlBySession: state.remoteControlBySession,
+  };
+}
+
 const initialDefaultBucket = createEmptySessionBrowserState();
 
 /**
  * 管理右侧栏内嵌浏览器（`design/0013` · `design/0063`）多会话分桶、懒加载恢复、冻结快照与受控共驾的状态库。
  */
 export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
+  activeNodeId: 'default',
+  byNode: {},
   activeSessionId: DEFAULT_BROWSER_SESSION_ID,
   bySession: {
     [DEFAULT_BROWSER_SESSION_ID]: initialDefaultBucket,
@@ -1907,21 +1960,54 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
     set({ pendingAnnotation: annotation });
   },
 
+  projectNode: (nodeId) => {
+    const nextNode = nodeId.trim() || 'default';
+    set((prev) => {
+      if (prev.activeNodeId === nextNode) return prev;
+      const savedPrev = snapshotBrowserNodeBucket(prev);
+      const nextByNode = {
+        ...prev.byNode,
+        [prev.activeNodeId]: savedPrev,
+      };
+      const targetBucket = nextByNode[nextNode] ?? createEmptyBrowserNodeBucket();
+      return {
+        activeNodeId: nextNode,
+        byNode: nextByNode,
+        ...targetBucket,
+      };
+    });
+  },
+
+  resetNode: (nodeId) => {
+    const clean = nodeId.trim();
+    if (!clean) return;
+    const state = get();
+    const bucket = state.activeNodeId === clean ? snapshotBrowserNodeBucket(state) : state.byNode[clean];
+    if (bucket) {
+      for (const sid of Object.keys(bucket.bySession)) {
+        clearIssuesForSession(sid);
+      }
+    }
+    set((prev) => {
+      const nextByNode = { ...prev.byNode };
+      delete nextByNode[clean];
+      if (prev.activeNodeId === clean) {
+        return {
+          byNode: nextByNode,
+          ...createEmptyBrowserNodeBucket(),
+        };
+      }
+      return { byNode: nextByNode };
+    });
+  },
+
   reset: () => {
     clearedNavigationIssues.clear();
     latestNavigationIssues.clear();
-    const empty = createEmptySessionBrowserState();
     set({
-      activeSessionId: DEFAULT_BROWSER_SESSION_ID,
-      bySession: {
-        [DEFAULT_BROWSER_SESSION_ID]: empty,
-      },
-      byPane: empty.byPane,
-      detectedLocalUrls: empty.detectedLocalUrls,
-      annotatingSurfaceKey: null,
-      pendingAnnotation: null,
-      pendingMaterializations: [],
-      remoteControlBySession: {},
+      activeNodeId: 'default',
+      byNode: {},
+      ...createEmptyBrowserNodeBucket(),
     });
   },
 }));

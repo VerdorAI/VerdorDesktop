@@ -39,6 +39,8 @@ export interface LinkedServiceUpdatePanelProps {
   readonly service: LinkedServiceUpdateInfo | null;
   /** 当前宿主更新桥接（Electron 或纯网页端）。 */
   readonly updater?: DesktopUpdaterBridge;
+  /** 可选目标设备 ID（多设备并行池下定向触发该设备服务更新/重检）。 */
+  readonly targetNodeId?: string | null;
   /** 是否正在执行联合检查。 */
   readonly checking?: boolean;
   /** 紧凑展示模式（用于「设备与连接」活跃设备条下方）。 */
@@ -53,6 +55,7 @@ export interface LinkedServiceUpdatePanelProps {
 export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> = ({
   service,
   updater,
+  targetNodeId,
   checking = false,
   compact = false,
   className,
@@ -162,7 +165,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
             {service.hasUpdate && !isBusyStage ? (
               <span
                 data-slot="linked-service-update-badge"
-                className="rounded-sm bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary"
+                className="rounded-sm bg-emphasis/12 px-1.5 py-0.5 text-[11px] font-medium text-emphasis"
               >
                 {service.mandatory
                   ? t('components.updatePanel.newVersionMandatory', {
@@ -192,7 +195,11 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
               type="button"
               size="sm"
               data-slot="linked-service-update-btn"
-              onClick={() => void updater?.updateLinkedService()}
+              onClick={() =>
+                void updater?.updateLinkedService(
+                  targetNodeId ? { targetNodeId } : undefined,
+                )
+              }
               className="h-7 gap-1.5 px-2.5 text-[12px]"
             >
               <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
@@ -211,7 +218,9 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
               size="sm"
               disabled={checking}
               data-slot="linked-service-recheck-btn"
-              onClick={() => void updater.checkForUpdates()}
+              onClick={() =>
+                void updater.checkForUpdates(targetNodeId ? { targetNodeId } : undefined)
+              }
               className="h-7 gap-1 px-2 text-[12px] text-muted-foreground hover:text-foreground"
             >
               <RefreshCw
@@ -228,7 +237,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
       {isBusyStage ? (
         <div data-slot="linked-service-progress" className="space-y-1.5">
           <div className="flex items-center gap-2 text-[12px] text-foreground">
-            <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" strokeWidth={1.75} />
+            <Loader2 className="size-3.5 shrink-0 animate-spin text-emphasis" strokeWidth={1.75} />
             <span>{progressStageText}</span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -247,11 +256,11 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
           role="alertdialog"
           aria-label={t('components.updatePanel.busyConfirmAria')}
           data-slot="linked-service-busy-confirm"
-          className="space-y-2.5 rounded-lg border border-primary/35 bg-card px-3.5 py-3 text-[12.5px]"
+          className="space-y-2.5 rounded-lg border border-emphasis/35 bg-card px-3.5 py-3 text-[12.5px]"
         >
           <div className="flex items-start gap-2">
             <AlertTriangle
-              className="mt-0.5 size-4 shrink-0 text-primary"
+              className="mt-0.5 size-4 shrink-0 text-emphasis"
               strokeWidth={1.75}
             />
             <div className="min-w-0 flex-1 space-y-0.5">
@@ -278,7 +287,12 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
               type="button"
               size="sm"
               data-slot="linked-service-busy-force-btn"
-              onClick={() => void updater?.updateLinkedService({ forceWhenBusy: true })}
+              onClick={() =>
+                void updater?.updateLinkedService({
+                  forceWhenBusy: true,
+                  ...(targetNodeId ? { targetNodeId } : {}),
+                })
+              }
               className="h-7 px-2.5 text-[12px]"
             >
               {t('components.updatePanel.busyForceNow')}
@@ -295,7 +309,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
               type="button"
               data-slot="linked-service-release-notes-btn"
               onClick={() => setNotesOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
+              className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/10"
             >
               <FileText className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               <span>{t('components.updatePanel.viewReleaseNotes')}</span>
@@ -323,7 +337,9 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
                   size="sm"
                   onClick={() => {
                     setNotesOpen(false);
-                    void updater?.updateLinkedService();
+                    void updater?.updateLinkedService(
+                      targetNodeId ? { targetNodeId } : undefined,
+                    );
                   }}
                   className="h-7 gap-1.5 px-2.5 text-[12px]"
                 >
@@ -363,7 +379,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
               >
                 {copiedKey === 'cmd' ? (
                   <>
-                    <Check className="size-3 text-primary" strokeWidth={1.75} />
+                    <Check className="size-3 text-emphasis" strokeWidth={1.75} />
                     <span>{t('components.updatePanel.copied')}</span>
                   </>
                 ) : (
@@ -405,7 +421,9 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void updater.checkForUpdates()}
+                onClick={() =>
+                  void updater.checkForUpdates(targetNodeId ? { targetNodeId } : undefined)
+                }
                 className="h-7 px-2.5 text-[11.5px]"
               >
                 {t('components.updatePanel.retryCheck')}
@@ -428,7 +446,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
                 >
                   {copiedKey === 'err' ? (
                     <>
-                      <Check className="size-3 text-primary" strokeWidth={1.75} />
+                      <Check className="size-3 text-emphasis" strokeWidth={1.75} />
                       <span>{t('components.updatePanel.copiedDetails')}</span>
                     </>
                   ) : (

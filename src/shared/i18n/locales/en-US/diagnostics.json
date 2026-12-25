@@ -90,5 +90,21 @@
     "blobSha256Label": "Blob SHA-256 Digest",
     "relayTransportLabel": "Cross-Device Chunk Transfer",
     "relayTransportValue": "VerdorHub Noise NK + yamux E2EE Tunnel"
+  },
+  "multiDevice": {
+    "sectionTitle": "Direct Link & Multi-Device Routing Diagnostics",
+    "daemonIdLabel": "Device daemon_id",
+    "activeLinkLabel": "Active Transport",
+    "endpointAddressLabel": "Remote Endpoint",
+    "latencyLabel": "Live Round-Trip Latency (RTT)",
+    "certFingerprintLabel": "Direct TLS Leaf Cert SHA-256",
+    "candidateEndpointsLabel": "Candidate Direct Endpoints (LAN / Tailscale / Custom)",
+    "lastCutoverLabel": "Last Link Cutover",
+    "localNetworkPermissionHint": "macOS Local Network permission may be denied. Enable Verdor under System Settings → Privacy & Security → Local Network.",
+    "credentialsHeading": "Authorized Direct Client Credentials (vdir_)",
+    "credentialsEmpty": "No direct client credentials issued on this device",
+    "revokeCredentialAction": "Revoke Credential",
+    "refreshCredentialAction": "Refresh Direct Authorization",
+    "exportDevicesLabel": "Included Device Log Directories"
   }
 }

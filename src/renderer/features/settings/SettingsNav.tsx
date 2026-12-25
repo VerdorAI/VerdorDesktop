@@ -39,6 +39,7 @@ import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { ContextualDeviceScopePill } from './components/ContextualDeviceScopePill';
 import { useModelRegistryOverview } from './hooks/useModelRegistryOverview';
 import { getSettingsNavSections } from './searchIndex';
+import { useSettingsTargetDevice } from './settingsTargetNode';
 import type { SettingsCategoryGroupId, SettingsNavSectionMeta } from './types';
 
 // ==============================
@@ -87,11 +88,10 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
   className,
 }) => {
   const { t } = useAppTranslation('settings');
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const connection = useConnectionStore((s) => s.connection);
+  const devices = useConnectionStore((s) => s.devices);
   const nodes = useConnectionStore((s) => s.nodes);
   const profiles = useConnectionStore((s) => s.profiles);
-  const nodeKey = activeNodeId || connection.endpointAddress || 'default';
+  const { nodeKey, harnesses: targetHarnesses } = useSettingsTargetDevice();
 
   const { externalHarnessUnregisteredTotal } = useModelRegistryOverview(nodeKey);
 
@@ -131,8 +131,11 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
   const isElectron = capabilities.runtime === 'electron';
   const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
 
-  // 计算可用设备节点数：合并本机设备、当前平台支持传输协议的远端档案与额外节点
+  // 计算可用设备节点数：优先读取统一去重设备池，旧单节点态回退合并本机与支持档案
   const deviceCount = React.useMemo(() => {
+    if (devices.length > 0) {
+      return devices.length;
+    }
     const knownIds = new Set<string>();
     if (canUseLocalRuntime) {
       knownIds.add('__local__');
@@ -151,12 +154,12 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
       }
     }
     return knownIds.size;
-  }, [canUseLocalRuntime, capabilities.supportedTransports, nodes, profiles]);
+  }, [canUseLocalRuntime, capabilities.supportedTransports, devices.length, nodes, profiles]);
 
-  // 统计当前已就绪的智能体引擎数（仅在 > 0 时呈现克制微标）
+  // 统计当前目标设备已就绪的智能体引擎数（仅在 > 0 时呈现克制微标）
   const readyAgentsCount = React.useMemo(
-    () => connection.harnesses.filter((h) => h.available).length,
-    [connection.harnesses],
+    () => targetHarnesses.filter((h) => h.available).length,
+    [targetHarnesses],
   );
 
   const navSections = React.useMemo(() => getSettingsNavSections(t), [t]);

@@ -15,7 +15,10 @@ import type { VerdorRouter } from '@/app/routes';
 import { formatHubErrorMessage } from '@/features/hub';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
-import { useConnectionStore } from '@/stores/connection.store';
+import {
+  hasAnyLiveDeviceInStore,
+  useConnectionStore,
+} from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import {
   DeepLinkConfirmDialog,
@@ -104,20 +107,48 @@ export const DeepLinkCoordinator: React.FC<DeepLinkCoordinatorProps> = ({ router
   const currentConfirmEvent = confirmQueue[0] ?? null;
 
   const executeNavigation = React.useCallback(
-    (event: NavigableDeepLinkEvent, resolvedNodeId: string) => {
+    async (event: NavigableDeepLinkEvent, resolvedNodeId: string) => {
       const store = useConnectionStore.getState();
       let targetNodeId = resolvedNodeId;
 
       if (event.nodeId && event.nodeId !== resolvedNodeId) {
-        const matchedNode = store.nodes.find(
-          (n) => n.nodeId === event.nodeId && n.status === 'connected',
-        );
-        if (matchedNode) {
-          targetNodeId = matchedNode.nodeId;
+        const matchedLive =
+          store.devices.find((d) => d.deviceId === event.nodeId && d.status === 'connected') ||
+          store.nodes.find((n) => n.nodeId === event.nodeId && n.status === 'connected');
+        if (matchedLive) {
+          targetNodeId = event.nodeId;
         } else {
-          useUiStore.getState().pushToast(t('connection.deepLink.toastOtherDevice'), 'warning');
-          void router.navigate({ to: '/connect' });
-          return;
+          const knownDevice =
+            store.devicesById[event.nodeId] ??
+            store.devices.find((d) => d.deviceId === event.nodeId);
+          if (knownDevice) {
+            useUiStore
+              .getState()
+              .pushToast(
+                t('connection.deepLink.connectingTargetDevice', {
+                  name: knownDevice.alias || knownDevice.deviceId,
+                }),
+                'info',
+              );
+            try {
+              const connected = await store.connectDevice(event.nodeId);
+              if (connected && connected.status === 'connected') {
+                targetNodeId = event.nodeId;
+              } else {
+                useUiStore.getState().pushToast(t('connection.deepLink.toastOtherDevice'), 'warning');
+                void router.navigate({ to: '/connect' });
+                return;
+              }
+            } catch {
+              useUiStore.getState().pushToast(t('connection.deepLink.toastOtherDevice'), 'warning');
+              void router.navigate({ to: '/connect' });
+              return;
+            }
+          } else {
+            useUiStore.getState().pushToast(t('connection.deepLink.toastOtherDevice'), 'warning');
+            void router.navigate({ to: '/connect' });
+            return;
+          }
         }
       }
 
@@ -183,7 +214,12 @@ export const DeepLinkCoordinator: React.FC<DeepLinkCoordinatorProps> = ({ router
         return;
       }
 
-      if (event.kind === 'hub_pair' || event.kind === 'hub_login' || event.kind === 'connect') {
+      if (
+        event.kind === 'hub_pair' ||
+        event.kind === 'direct_pair' ||
+        event.kind === 'hub_login' ||
+        event.kind === 'connect'
+      ) {
         setConfirmQueue((prev) => {
           if (prev.some((item) => item.requestId === event.requestId)) {
             return prev;
@@ -193,10 +229,11 @@ export const DeepLinkCoordinator: React.FC<DeepLinkCoordinatorProps> = ({ router
         return;
       }
 
-      // session / artifact 深链导航：已连接立即跳转，未连接暂存 60 秒等待连接完成
-      const { connection, activeNodeId: currentNodeId } = useConnectionStore.getState();
-      if (connection.status === 'connected' && currentNodeId) {
-        executeNavigation(event, currentNodeId);
+      // session / artifact 深链导航：已有在线节点立即路由（跨节点可并行建连），未连接暂存 60 秒等待连接完成
+      const connStore = useConnectionStore.getState();
+      const resolvedNodeId = connStore.getPreferredTargetNodeId() || connStore.activeNodeId;
+      if (hasAnyLiveDeviceInStore(connStore) && resolvedNodeId) {
+        void executeNavigation(event, resolvedNodeId);
       } else {
         setPendingNav({
           event,
@@ -261,10 +298,12 @@ export const DeepLinkCoordinator: React.FC<DeepLinkCoordinatorProps> = ({ router
       return undefined;
     }
 
-    if (connectionStatus === 'connected' && activeNodeId) {
+    const connStore = useConnectionStore.getState();
+    const resolvedNodeId = connStore.getPreferredTargetNodeId() || activeNodeId;
+    if ((connectionStatus === 'connected' || hasAnyLiveDeviceInStore(connStore)) && resolvedNodeId) {
       const toRun = pendingNav.event;
       setPendingNav(null);
-      executeNavigation(toRun, activeNodeId);
+      void executeNavigation(toRun, resolvedNodeId);
       return undefined;
     }
 
@@ -345,6 +384,34 @@ export const DeepLinkCoordinator: React.FC<DeepLinkCoordinatorProps> = ({ router
     [popConfirmEvent, submitting, t],
   );
 
+  const handleConfirmDirectPair = React.useCallback(
+    async (requestId: string, alias?: string) => {
+      const bridge = getVerdorClient().deepLink;
+      if (!bridge || typeof bridge.confirmDirectPair !== 'function' || submitting) return;
+      setSubmitting(true);
+      setDialogError(null);
+      try {
+        const device = await bridge.confirmDirectPair(requestId, alias);
+        void useConnectionStore.getState().refreshDevices().catch(() => {});
+        useUiStore
+          .getState()
+          .pushToast(
+            t('connection.deepLink.directPairSuccess', {
+              name: device?.alias || device?.deviceId || '',
+            }),
+            'info',
+          );
+        popConfirmEvent(requestId);
+      } catch (err) {
+        setPairConsumed(true);
+        setDialogError(formatHubErrorMessage(err, t('connection.deepLink.hubPairFailed')));
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [popConfirmEvent, submitting, t],
+  );
+
   const handleSwitchHubPairToLogin = React.useCallback(
     (requestId: string, hubUrl: string) => {
       const bridge = getVerdorClient().deepLink;
@@ -410,6 +477,7 @@ export const DeepLinkCoordinator: React.FC<DeepLinkCoordinatorProps> = ({ router
       error={dialogError}
       pairConsumed={pairConsumed}
       onConfirmHubPair={handleConfirmHubPair}
+      onConfirmDirectPair={handleConfirmDirectPair}
       onSwitchHubPairToLogin={handleSwitchHubPairToLogin}
       onConfirmHubLogin={handleConfirmHubLogin}
       onConfirmConnect={handleConfirmConnect}

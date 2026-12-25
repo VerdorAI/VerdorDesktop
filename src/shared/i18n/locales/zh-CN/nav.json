@@ -360,6 +360,17 @@
         "vermilion": "朱红印",
         "plum": "暮梅紫"
       }
+    },
+    "deviceSwitcher": {
+      "allDevices": "全部设备",
+      "onlineCount": "{{count}} 台在线",
+      "singleLocalTitle": "本机",
+      "focusDevice": "仅看此设备",
+      "manageDevices": "管理设备与连接…",
+      "connectDevice": "连接",
+      "disconnectDevice": "断开",
+      "reconnectingBadge": "重连中",
+      "cachedOfflineHint": "离线缓存"
     }
   },
   "app": {
@@ -500,12 +511,24 @@
       "close": "关闭"
     },
     "modules": {
-      "git": { "label": "变更" },
-      "files": { "label": "文件" },
-      "artifacts": { "label": "产物" },
-      "board": { "label": "看板" },
-      "terminal": { "label": "终端" },
-      "browser": { "label": "浏览器" }
+      "git": {
+        "label": "变更"
+      },
+      "files": {
+        "label": "文件"
+      },
+      "artifacts": {
+        "label": "产物"
+      },
+      "board": {
+        "label": "看板"
+      },
+      "terminal": {
+        "label": "终端"
+      },
+      "browser": {
+        "label": "浏览器"
+      }
     },
     "actions": {
       "openModule": "打开 {{label}}",
@@ -578,7 +601,10 @@
       "openSettings": "偏好设置 设置 外观 字体 项目 设备 settings preferences appearance fonts harnesses models devices",
       "openDiagnostics": "诊断 系统诊断 排障 守护进程 diagnostics debug pid socket troubleshoot",
       "openExportLogs": "导出日志 诊断日志 日志 日志包 报错 反馈 export logs zip diagnostics"
-    }
+    },
+    "deviceBadgePrefix": "设备",
+    "switchToAllDevices": "切换视角至全部设备",
+    "switchToDevice": "仅查看设备：{{name}}"
   },
   "connection": {
     "transport": {
@@ -666,7 +692,18 @@
       "toastArtifactWorkbenchOpened": "已进入工作台，可在相关对话中查看该内容。",
       "toastHubPairedWithUrl": "已成功接入 {{url}}",
       "toastHubPaired": "已完成 VerdorHub 节点接入",
-      "hubPairFailed": "节点接入未完成，该一次性链接已被释放，请返回 VerdorHub 重新生成后再试。"
+      "hubPairFailed": "节点接入未完成，该一次性链接已被释放，请返回 VerdorHub 重新生成后再试。",
+      "directPairPending": "收到局域网直连配对链接，请在确认弹窗中核对指纹后继续",
+      "directPairTitle": "确认局域网直连配对",
+      "directPairDescription": "请核对目标设备的候选地址与安全指纹，确认无误后再建立长期直连授权。",
+      "directPairAddresses": "候选地址",
+      "directPairFingerprint": "安全指纹",
+      "directPairCodePrefix": "一次性配对码",
+      "directPairAliasLabel": "设备别名（可选）",
+      "directPairAliasPlaceholder": "例如：工作室主机、书房 Mac",
+      "directPairConfirm": "核对无误并连接",
+      "directPairSuccess": "已通过直连安全配对并接入「{{name}}」",
+      "connectingTargetDevice": "正在连接目标设备「{{name}}」…"
     },
     "hub": {
       "relayState": {

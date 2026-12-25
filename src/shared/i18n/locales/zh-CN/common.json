@@ -121,7 +121,23 @@
     "manageOrAdd": "管理或添加设备…",
     "transportSsh": "远端 · SSH 隧道",
     "transportHttps": "远端 · HTTPS 直连",
-    "transportRelay": "远端 · 加密中继"
+    "transportRelay": "远端 · 加密中继",
+    "allDevices": "全部设备",
+    "allDevicesSummary": "{{count}} 台在线",
+    "allDevicesSubtitle": "汇总展示所有已连接设备的内容",
+    "scopePopoverTitle": "查看范围",
+    "targetPopoverTitle": "当前操作设备",
+    "linkLocal": "本机",
+    "linkLan": "局域网直连",
+    "linkTailscale": "Tailscale 直连",
+    "linkDirect": "加密直连",
+    "linkSsh": "SSH 隧道",
+    "linkHttps": "HTTPS 直连",
+    "linkRelay": "中继连接",
+    "linkDisconnected": "未连接",
+    "connectAction": "连接",
+    "disconnectAction": "断开",
+    "reconnectingTag": "重连中"
   },
   "keyValue": {
     "copyFieldValue": "复制该字段值"
@@ -412,5 +428,15 @@
         "degraded": "{{name}} 暂不支持从历史发言位置原生分叉对话"
       }
     }
+  },
+  "deviceColors": {
+    "bamboo": "幽竹青",
+    "lapis": "远山黛",
+    "amber": "金徽琥珀",
+    "vermilion": "朱批红",
+    "wisteria": "紫藤烟",
+    "moss": "青苔绿",
+    "indigo": "青靛蓝",
+    "terracotta": "陶朱赭"
   }
 }

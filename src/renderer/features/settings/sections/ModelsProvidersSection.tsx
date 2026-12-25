@@ -21,9 +21,9 @@ import { Button } from '@/components/ui';
 import { AiBrandIcon } from '@/components/icons';
 import { rememberDraftModelPreference } from '@/features/composer/providerCatalog';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
-import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
+import { getSettingsScopedClient, useSettingsTargetDevice } from '../settingsTargetNode';
 import { ModelProvidersCard } from '../components/ModelProvidersCard';
 import {
   BAMBOO_THINKING_OPTIONS,
@@ -53,9 +53,7 @@ export interface ModelsProvidersSectionProps {
  */
 export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ focusRowId }) => {
   const { t } = useAppTranslation('settings');
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const { targetNodeId, nodeKey } = useSettingsTargetDevice();
   const pushToast = useUiStore((s) => s.pushToast);
 
   const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);
@@ -66,17 +64,20 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
 
   const summaryGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
+  const targetNodeIdRef = React.useRef(targetNodeId);
+  targetNodeIdRef.current = targetNodeId;
 
   const fetchSummary = React.useCallback(async () => {
     const gen = ++summaryGenRef.current;
     const expectedNodeKey = activeNodeKeyRef.current;
+    const targetId = targetNodeIdRef.current;
     setSummaryLoading(true);
     setSummaryError(null);
     try {
-      const data = await getVerdorClient().getConfigSummary();
+      const data = await getSettingsScopedClient(targetId).getConfigSummary();
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
       setSummary(data);
-      useConnectionStore.getState().setConfigSummary(data);
+      useConnectionStore.getState().setConfigSummary(data, targetId ?? undefined);
     } catch (err) {
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
       setSummaryError(err instanceof Error ? err.message : String(err));
@@ -101,15 +102,16 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
 
   const handleConfigMutated = React.useCallback(
     (nextSummary?: GetConfigSummaryResponse__Output) => {
+      const targetId = targetNodeIdRef.current;
       if (nextSummary) {
         setSummary(nextSummary);
-        useConnectionStore.getState().setConfigSummary(nextSummary);
+        useConnectionStore.getState().setConfigSummary(nextSummary, targetId ?? undefined);
       } else {
         void fetchSummary();
       }
       void useConnectionStore
         .getState()
-        .refreshHarnesses(true)
+        .refreshHarnesses(true, targetId ?? undefined)
         .catch(() => {});
     },
     [fetchSummary],
@@ -168,7 +170,7 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
       const expectedNodeKey = activeNodeKeyRef.current;
       setSavingDefaults(true);
       try {
-        const updated = await getVerdorClient().updateSettings({
+        const updated = await getSettingsScopedClient(targetNodeIdRef.current).updateSettings({
           defaultProvider,
           defaultModel,
         });
@@ -200,7 +202,7 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
       const expectedNodeKey = activeNodeKeyRef.current;
       setSavingDefaults(true);
       try {
-        const updated = await getVerdorClient().updateSettings({
+        const updated = await getSettingsScopedClient(targetNodeIdRef.current).updateSettings({
           defaultThinkingLevel: nextLevel,
         });
         if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
@@ -328,7 +330,7 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
         data-slot="settings-models-security-note"
         className="flex items-center gap-2 rounded-lg border border-border/80 bg-secondary/45 px-3.5 py-2.5 text-[12px] text-muted-foreground"
       >
-        <Lock className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+        <Lock className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
         <span>{t('sections.models.securityNote')}</span>
       </div>
     </div>

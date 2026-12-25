@@ -18,6 +18,16 @@ export {
   type SettingsModalProps,
 } from './SettingsModal';
 export {
+  getEffectiveSettingsTargetNodeId,
+  getSettingsScopedClient,
+  resolveSettingsTargetNodeId,
+  useSettingsTargetDevice,
+  useSettingsTargetNodeId,
+  useSettingsTargetNodeStore,
+  type SettingsTargetDeviceSnapshot,
+  type SettingsTargetNodeStoreState,
+} from './settingsTargetNode';
+export {
   ExportLogsDialog,
   type ExportLogsDialogProps,
 } from './components/ExportLogsDialog';

@@ -14,9 +14,7 @@ import { Archive, ArrowRight } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
-import { getVerdorClient } from '@/platform';
 import { useArchiveStore } from '@/stores/archive.store';
-import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { RollbackRetentionCard } from '../components/RollbackRetentionCard';
 import { WorktreeRetentionCard } from '../components/WorktreeRetentionCard';
@@ -27,6 +25,7 @@ import {
   SettingsSegmentedControl,
 } from '../components/SettingRow';
 import { SettingsSelect, type SettingsSelectOption } from '../components/SettingsSelect';
+import { getSettingsScopedClient, useSettingsTargetDevice } from '../settingsTargetNode';
 
 // ==============================
 // 导出属性契约与对话隐私分区组件
@@ -51,20 +50,20 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const connectionStatus = useConnectionStore((s) => s.connection.status);
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const nodeKey = activeNodeId || endpointAddress || 'default';
-  const isConnected = connectionStatus === 'connected';
+  const { targetNodeId, isConnected, nodeKey } = useSettingsTargetDevice();
 
   const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);
   const [summaryLoading, setSummaryLoading] = React.useState(false);
   const [archiveSaving, setArchiveSaving] = React.useState(false);
   const [snapshotRetentionSaving, setSnapshotRetentionSaving] = React.useState(false);
-  const archiveSupported = useArchiveStore((s) => s.supported);
+  const archiveSupported = useArchiveStore((s) =>
+    targetNodeId && s.byNode[targetNodeId] ? s.byNode[targetNodeId].supported : s.supported,
+  );
 
   const requestGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
+  const targetNodeIdRef = React.useRef(targetNodeId);
+  targetNodeIdRef.current = targetNodeId;
 
   const fetchSummary = React.useCallback(async () => {
     if (!isConnected) {
@@ -75,7 +74,7 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     const expectedNode = activeNodeKeyRef.current;
     setSummaryLoading(true);
     try {
-      const data = await getVerdorClient().getConfigSummary();
+      const data = await getSettingsScopedClient(targetNodeIdRef.current).getConfigSummary();
       if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
       setSummary(data);
     } catch {
@@ -131,7 +130,9 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     const generation = requestGenRef.current;
     setArchiveSaving(true);
     try {
-      const updated = await getVerdorClient().updateSettings({ autoArchiveIdleDays: days });
+      const updated = await getSettingsScopedClient(targetNodeIdRef.current).updateSettings({
+        autoArchiveIdleDays: days,
+      });
       if (generation === requestGenRef.current) setSummary(updated);
     } catch (error) {
       if (generation === requestGenRef.current) {
@@ -153,12 +154,13 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     const generation = requestGenRef.current;
     setSnapshotRetentionSaving(true);
     try {
-      const updated = await getVerdorClient().updateSettings({
+      const targetId = targetNodeIdRef.current;
+      const updated = await getSettingsScopedClient(targetId).updateSettings({
         archiveSnapshotRetentionDays: days,
       });
       if (generation === requestGenRef.current) {
         setSummary(updated);
-        useArchiveStore.getState().syncCapabilities(updated);
+        useArchiveStore.getState().syncCapabilities(updated, targetId ?? undefined);
         const label =
           snapshotRetentionOptions.find((option) => option.value === String(days))?.label ??
           String(days);
@@ -185,7 +187,7 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
     closeSettingsModal();
     void useArchiveStore
       .getState()
-      .load()
+      .load(targetNodeId ?? undefined)
       .catch((error) =>
         pushToast(
           t('sections.conversations.toasts.refreshArchiveFailed', { error: String(error) }),

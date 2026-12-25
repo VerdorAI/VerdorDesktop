@@ -24,9 +24,9 @@ import { Button } from '@/components/ui/button';
 import { filterVisibleProviders } from '@/features/composer/providerCatalog';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
-import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
+import { getSettingsScopedClient, useSettingsTargetDevice } from '../settingsTargetNode';
 import { AcpAuthDialog } from '../components/AcpAuthDialog';
 import { AcpProviderCard } from '../components/AcpProviderCard';
 import { CustomAcpProviderDialog } from '../components/CustomAcpProviderDialog';
@@ -257,12 +257,9 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
   onDetailActiveChange,
 }) => {
   const { t } = useAppTranslation('settings');
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const harnesses = useConnectionStore((s) => s.connection.harnesses);
+  const { targetNodeId, harnesses, nodeKey } = useSettingsTargetDevice();
   const harnessesProbing = useConnectionStore((s) => s.harnessesProbing);
   const refreshHarnesses = useConnectionStore((s) => s.refreshHarnesses);
-  const nodeKey = activeNodeId || endpointAddress || 'default';
   const pushToast = useUiStore((s) => s.pushToast);
   const storeFocusRowId = useUiStore((s) => s.settingsFocusRowId);
 
@@ -321,15 +318,18 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
 
   const summaryGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
+  const targetNodeIdRef = React.useRef(targetNodeId);
+  targetNodeIdRef.current = targetNodeId;
 
   const fetchSummary = React.useCallback(async () => {
     const gen = ++summaryGenRef.current;
     const expectedNodeKey = activeNodeKeyRef.current;
+    const targetId = targetNodeIdRef.current;
     try {
-      const data = await getVerdorClient().getConfigSummary();
+      const data = await getSettingsScopedClient(targetId).getConfigSummary();
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
       setSummary(data);
-      useConnectionStore.getState().setConfigSummary(data);
+      useConnectionStore.getState().setConfigSummary(data, targetId ?? undefined);
     } catch {
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
     }
@@ -348,22 +348,26 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
 
   const handleConfigMutated = React.useCallback(
     (nextSummary?: GetConfigSummaryResponse__Output) => {
+      const targetId = targetNodeIdRef.current;
       if (nextSummary) {
         setSummary(nextSummary);
-        useConnectionStore.getState().setConfigSummary(nextSummary);
+        useConnectionStore.getState().setConfigSummary(nextSummary, targetId ?? undefined);
       } else {
         void fetchSummary();
       }
-      void refreshHarnesses(true).catch(() => {});
+      void refreshHarnesses(true, targetId ?? undefined).catch(() => {});
     },
     [fetchSummary, refreshHarnesses],
   );
 
   const handleCheckCatalogUpdates = React.useCallback(async () => {
     if (checkingUpdates) return;
+    const targetId = targetNodeIdRef.current;
     setCheckingUpdates(true);
     try {
-      const res = await getVerdorClient().checkHarnessCatalogUpdates({ forceRefresh: true });
+      const res = await getSettingsScopedClient(targetId).checkHarnessCatalogUpdates({
+        forceRefresh: true,
+      });
       const entries = res.entries ?? [];
       setCatalogUpdates(entries);
       const upgradableCount = entries.filter((e) => e.hasUpdate).length;
@@ -372,7 +376,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({
       } else {
         pushToast(t('sections.agents.updatesUpToDateToast'));
       }
-      void refreshHarnesses(false).catch(() => {});
+      void refreshHarnesses(false, targetId ?? undefined).catch(() => {});
     } catch (err) {
       pushToast(
         err instanceof Error ? err.message : t('sections.agents.checkUpdatesFailedToast'),

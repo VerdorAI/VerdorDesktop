@@ -12,9 +12,9 @@ import type {
   ListModelRegistryOverviewResponse__Output,
   UnregisteredModelEntry__Output,
 } from '@shared/types/index';
-import { getVerdorClient } from '@/platform';
 import { isConfigRpcUnimplemented } from '../components/modelProviderUtils';
 import { defaultSettingsT, type SettingsTranslator } from '../searchIndex';
+import { getSettingsScopedClient } from '../settingsTargetNode';
 
 // ==============================
 // 导出引擎模型深链定位纯辅助函数
@@ -150,7 +150,7 @@ async function fetchOverviewForNode(nodeKey: string): Promise<OverviewCacheEntry
   if (existing) return existing;
 
   const task = (async (): Promise<OverviewCacheEntry> => {
-    const client = getVerdorClient();
+    const client = getSettingsScopedClient(nodeKey !== 'default' ? nodeKey : undefined);
     if (typeof client?.listModelRegistryOverview !== 'function') {
       const fallback: OverviewCacheEntry = {
         data: null,

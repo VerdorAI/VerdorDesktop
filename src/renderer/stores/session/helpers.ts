@@ -11,11 +11,82 @@ import {
   type RendererStreamBatcher,
 } from '@/entities/timeline/index';
 import { extractProjectName } from '@/lib/format';
-import type { ProjectSessionGroup } from './types';
+import { getSessionReadSeq, isSessionPinned } from '../ui/preferences-sidebar.slice';
+import type { AggregatedSessionEntry, ProjectSessionGroup } from './types';
 
 // ==============================
 // 导出纯选择器与测试复位工具
 // ==============================
+
+/**
+ * 多设备会话 5 级优先级排序上下文（`design/0082 §3.2`）：
+ * 1. 待审批 / 待用户决策
+ * 2. 运行中（`TURN_STATUS_RUNNING`）
+ * 3. 未读已完成（`latestSeq > readSeq`）
+ * 4. 置顶（复合键或服务端 `pinned`）
+ * 5. 最近更新时间（`updatedUnixMs || createdUnixMs`）降序
+ */
+export interface SessionPrioritySortContext {
+  readonly pendingApprovalBySession?: Readonly<Record<string, number>>;
+  readonly pendingDecisionBySession?: Readonly<Record<string, number>>;
+  readonly pinnedSessionIds?: readonly string[];
+  readonly sessionReadSeq?: Readonly<Record<string, number>>;
+}
+
+function parseEntrySeq(seq?: string | number | null): number {
+  if (typeof seq === 'number') return Number.isFinite(seq) && seq > 0 ? Math.floor(seq) : 0;
+  if (typeof seq === 'string' && seq.trim()) {
+    const n = Number.parseInt(seq, 10);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+  return 0;
+}
+
+function parseEntryTimestamp(session: SessionSummary__Output): number {
+  return Number.parseInt(session.updatedUnixMs || session.createdUnixMs || '0', 10) || 0;
+}
+
+function computeSessionPriorityTier(
+  entry: AggregatedSessionEntry,
+  ctx: SessionPrioritySortContext,
+): number {
+  const { nodeId, session } = entry;
+  const sid = session.sessionId;
+  const pendingApproval = (ctx.pendingApprovalBySession?.[sid] ?? 0) > 0;
+  const pendingDecision =
+    (ctx.pendingDecisionBySession?.[sid] ?? 0) > 0 || Boolean(session.waitingForDecision);
+  if (pendingApproval || pendingDecision) return 1;
+  if (session.turnStatus === 'TURN_STATUS_RUNNING') return 2;
+
+  const latestSeq = parseEntrySeq(session.latestSeq);
+  const localReadSeq = ctx.sessionReadSeq
+    ? getSessionReadSeq(ctx.sessionReadSeq, nodeId, sid)
+    : 0;
+  const effectiveReadSeq = Math.max(localReadSeq, parseEntrySeq(session.lastReadSeq));
+  if (latestSeq > 0 && latestSeq > effectiveReadSeq) return 3;
+
+  const pinned =
+    Boolean(session.pinned) ||
+    (ctx.pinnedSessionIds ? isSessionPinned(ctx.pinnedSessionIds, nodeId, sid) : false);
+  if (pinned) return 4;
+
+  return 5;
+}
+
+/**
+ * 对跨设备聚合会话条目按 5 级优先级稳定排序（同优先级按 `updatedUnixMs || createdUnixMs` 降序）。
+ */
+export function sortAggregatedSessionsByPriority(
+  entries: readonly AggregatedSessionEntry[],
+  ctx: SessionPrioritySortContext = {},
+): AggregatedSessionEntry[] {
+  return [...entries].sort((a, b) => {
+    const tierA = computeSessionPriorityTier(a, ctx);
+    const tierB = computeSessionPriorityTier(b, ctx);
+    if (tierA !== tierB) return tierA - tierB;
+    return parseEntryTimestamp(b.session) - parseEntryTimestamp(a.session);
+  });
+}
 
 /**
  * 将平铺的会话列表按 `workspaceRoot` 聚合为左侧边栏「项目 → 对话」树形分组（`design/0006 §3.1`）。

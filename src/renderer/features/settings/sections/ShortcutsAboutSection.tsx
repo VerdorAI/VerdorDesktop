@@ -50,6 +50,7 @@ import {
   SettingsSectionDivider,
 } from '../components/SettingRow';
 import type { SettingsTranslator } from '../searchIndex';
+import { useSettingsTargetDevice } from '../settingsTargetNode';
 
 // ==============================
 // 导出属性契约与常量定义
@@ -71,8 +72,13 @@ export interface ShortcutsAboutSectionProps {
 export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ focusRowId }) => {
   const { t } = useAppTranslation('settings');
   const connection = useConnectionStore((s) => s.connection);
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const connect = useConnectionStore((s) => s.connect);
+  const {
+    targetNodeId,
+    handshake: targetHandshake,
+    isConnected: targetConnected,
+    nodeKey,
+  } = useSettingsTargetDevice();
 
   const localLaunchMode = useUiStore((s) => s.localLaunchMode);
   const setLocalLaunchMode = useUiStore((s) => s.setLocalLaunchMode);
@@ -103,7 +109,6 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
   const capabilities = getPlatformCapabilities();
   const isElectronRuntime = capabilities.runtime === 'electron';
   const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
-  const nodeKey = activeNodeId || connection.endpointAddress || 'default';
 
   const client = React.useMemo(() => {
     try {
@@ -216,20 +221,23 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
   const activeChannel: UpdateChannel = updateSnapshot?.channel ?? 'stable';
   const desktopUpdate = updateSnapshot?.desktop;
   const bundledDaemon = desktopUpdate?.bundledDaemon ?? null;
-  const serviceUpdate = updateSnapshot?.service ?? null;
+  const serviceUpdate =
+    (targetNodeId && updateSnapshot?.servicesByNodeId?.[targetNodeId]) ||
+    updateSnapshot?.service ||
+    null;
   const activeChannelMeta =
     updateChannelOptions.find((item) => item.value === activeChannel) ??
     updateChannelOptions[0]!;
   const activeLaunchModeMeta =
     launchModeOptions.find((item) => item.value === localLaunchMode) ?? launchModeOptions[0]!;
 
-  const handshake = connection.handshake;
+  const handshake = targetHandshake ?? connection.handshake;
   const daemonVersionText =
-    connection.status === 'connected' && handshake?.daemonVersion
+    targetConnected && handshake?.daemonVersion
       ? handshake.daemonVersion
       : t('sections.about.disconnected');
   const protocolVersionText =
-    connection.status === 'connected' && handshake?.protocolVersion
+    targetConnected && handshake?.protocolVersion
       ? handshake.protocolVersion
       : '—';
 
@@ -382,7 +390,10 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
     }
     setSwitchingChannel(true);
     try {
-      const next = await updater.setUpdateChannel(nextChannel);
+      const next = await updater.setUpdateChannel(
+        nextChannel,
+        targetNodeId ? { targetNodeId } : undefined,
+      );
       setUpdateSnapshot(next);
       const label =
         updateChannelOptions.find((item) => item.value === nextChannel)?.label ?? nextChannel;
@@ -426,12 +437,12 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
       >
         <div className="flex flex-wrap items-center justify-between gap-4 py-1">
           <div className="flex min-w-0 items-center gap-3.5">
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10">
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-emphasis/25 bg-emphasis/10">
               <VerdorBrandIcon size={26} label={t('sections.about.brandLabel')} />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-baseline gap-2">
-                <span className="font-serif text-[20px] font-semibold italic tracking-[-0.02em] text-primary">
+                <span className="font-serif text-[20px] font-semibold italic tracking-[-0.02em] text-emphasis">
                   Verdor
                 </span>
                 <span className="text-[14.5px] font-semibold text-foreground">
@@ -483,7 +494,9 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
               size="sm"
               disabled={checking || switchingChannel}
               data-slot="settings-about-check-update-btn"
-              onClick={() => void updater.checkForUpdates()}
+              onClick={() =>
+                void updater.checkForUpdates(targetNodeId ? { targetNodeId } : undefined)
+              }
               className="h-8 shrink-0 gap-1.5 px-3 text-[12px]"
             >
               <RefreshCw
@@ -544,7 +557,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                       type="button"
                       data-slot="settings-about-release-notes-btn"
                       onClick={() => setDesktopNotesOpen(true)}
-                      className="-ml-1.5 inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
+                      className="-ml-1.5 inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] font-medium text-emphasis tx-fast cursor-pointer hover:bg-emphasis/10"
                     >
                       <FileText className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                       <span>{t('sections.about.viewReleaseNotes')}</span>
@@ -590,7 +603,9 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                       variant="outline"
                       size="sm"
                       data-slot="settings-about-retry-update-btn"
-                      onClick={() => void updater.checkForUpdates()}
+                      onClick={() =>
+                        void updater.checkForUpdates(targetNodeId ? { targetNodeId } : undefined)
+                      }
                       className="h-7 px-2.5 text-[12px]"
                     >
                       {t('sections.about.retryCheck')}
@@ -627,7 +642,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
               <div className="space-y-1.5">
                 {desktopUpdate.status === 'verifying' ? (
                   <div className="flex items-center gap-1.5 text-[12px] text-foreground">
-                    <Loader2 className="size-3 animate-spin text-primary" strokeWidth={1.75} />
+                    <Loader2 className="size-3 animate-spin text-emphasis" strokeWidth={1.75} />
                     <span>{t('sections.about.status.verifying')}</span>
                   </div>
                 ) : null}
@@ -706,7 +721,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2 text-foreground">
                   <AlertTriangle
-                    className="size-3.5 shrink-0 text-primary"
+                    className="size-3.5 shrink-0 text-emphasis"
                     strokeWidth={1.75}
                   />
                   <span>{t('sections.about.busyConfirmText', { count: desktopBusyCount })}</span>
@@ -747,6 +762,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
             compact
             service={serviceUpdate}
             updater={updater}
+            targetNodeId={targetNodeId}
             checking={checking}
             className="border-0 bg-transparent p-0"
           />
@@ -760,7 +776,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
           {bundledDaemon ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex min-w-0 flex-1 items-center gap-2 text-[12.5px] text-foreground">
-                <PackageCheck className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+                <PackageCheck className="size-4 shrink-0 text-emphasis" strokeWidth={1.75} />
                 <span>
                   {t('sections.about.bundledDaemonText', { version: bundledDaemon.version })}
                 </span>
@@ -944,7 +960,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
             className="-mx-3 flex min-h-[48px] items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left tx-fast cursor-pointer hover:bg-accent/40"
           >
             <span className="flex min-w-0 items-center gap-2.5">
-              <Activity className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+              <Activity className="size-4 shrink-0 text-emphasis" strokeWidth={1.75} />
               <span className="truncate text-[13.5px] font-medium text-foreground">
                 {t('sections.about.openDiagnostics')}
               </span>
@@ -963,7 +979,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
             )}
           >
             <span className="flex min-w-0 items-center gap-2.5">
-              <Download className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+              <Download className="size-4 shrink-0 text-emphasis" strokeWidth={1.75} />
               <span className="min-w-0">
                 <span className="block truncate text-[13.5px] font-medium text-foreground">
                   {t('sections.about.exportLogsTitle')}
@@ -984,7 +1000,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
           >
             <span className="flex min-w-0 items-center gap-2.5">
               {copiedEnv ? (
-                <Check className="size-4 shrink-0 text-primary" strokeWidth={2} />
+                <Check className="size-4 shrink-0 text-emphasis" strokeWidth={2} />
               ) : (
                 <Copy className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
               )}

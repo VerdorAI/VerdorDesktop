@@ -7,6 +7,7 @@
  */
 
 import { create } from 'zustand';
+import type { VerdorClient } from '@shared/contracts/desktop-api';
 import { hasUnsentUserEntries } from '@shared/types/artifact';
 import {
   extractFileLineRangeFromPath,
@@ -636,9 +637,24 @@ export function buildReviewQuoteUpdate(
   };
 }
 
-function resolveWorkspaceDraftKeyForSession(sessionId: string): string {
+function resolveWorkspaceNodeId(explicit?: string | null): string {
+  const clean = (explicit ?? '').trim();
+  if (clean) return clean;
   const conn = useConnectionStore.getState();
-  const nodeKey = conn.activeNodeId || conn.connection.endpointAddress || 'default';
+  return conn.focusedNodeId || conn.activeNodeId || conn.connection.endpointAddress || 'default';
+}
+
+function getScopedWorkspaceClient(nodeId?: string | null): VerdorClient {
+  const client = getVerdorClient();
+  const clean = (nodeId ?? '').trim();
+  if (clean && clean !== 'default' && typeof client.forNode === 'function') {
+    return client.forNode(clean) as VerdorClient;
+  }
+  return client;
+}
+
+function resolveWorkspaceDraftKeyForSession(sessionId: string, nodeId?: string | null): string {
+  const nodeKey = resolveWorkspaceNodeId(nodeId);
   const normalized = sessionId.trim();
   return normalized ? sessionDraftKey(nodeKey, normalized) : welcomeDraftKey(nodeKey);
 }
@@ -649,11 +665,19 @@ function resolveWorkspaceDraftKeyForSession(sessionId: string): string {
  * @remarks
  * 连接旧版 Daemon 或离线时恒返回 `false`，平滑回退原有内存 `pendingReviewComments` 队列。
  */
-export function isUnifiedCommentsModeEnabled(): boolean {
-  const conn = useConnectionStore.getState().connection;
+export function isUnifiedCommentsModeEnabled(nodeKey?: string): boolean {
+  const connState = useConnectionStore.getState();
+  const targetNode = (nodeKey ?? '').trim() || connState.focusedNodeId || connState.activeNodeId;
+  if (targetNode && connState.devicesById[targetNode]) {
+    const dev = connState.devicesById[targetNode];
+    if (dev.status !== 'connected') return false;
+    if (!hasArtifactsV1Capability(dev.handshake?.capabilities)) return false;
+    return Boolean(getScopedWorkspaceClient(targetNode).artifact);
+  }
+  const conn = connState.connection;
   if (conn.status !== 'connected') return false;
   if (!hasArtifactsV1Capability(conn.handshake?.capabilities)) return false;
-  return Boolean(getVerdorClient().artifact);
+  return Boolean(getScopedWorkspaceClient(targetNode).artifact);
 }
 
 function resolveWorkspaceCommentTargetMeta(item: {
@@ -795,7 +819,8 @@ async function syncEditedPersistedReviewComment(
   const oldThreadId = snapshot.threadId?.trim() ?? '';
   const oldCommentId = snapshot.commentId?.trim() ?? '';
   if (!oldThreadId || !oldCommentId) return;
-  const artifactApi = getVerdorClient().artifact;
+  const targetNode = useWorkspaceStore.getState().activeNodeId;
+  const artifactApi = getScopedWorkspaceClient(targetNode).artifact;
   if (!artifactApi) return;
 
   inFlightPersistedReviewEdits.add(id);
@@ -939,9 +964,179 @@ function syncWorkspaceDraftPayloadForSessions(
 // ==============================
 
 /**
+ * 单节点工作区状态隔离分桶（确保两台设备上的同名 `/workspace/app` 永不覆盖彼此的目录树、Git、Diff 与预览缓存）。
+ */
+export interface WorkspaceNodeBucket {
+  readonly workspaceRoot: string;
+  readonly gitStatus: GetGitStatusResponse__Output | null;
+  readonly worktrees: WorktreeInfo__Output[];
+  readonly gitStatusRoot: string;
+  readonly gitStatusByRoot: Record<string, GetGitStatusResponse__Output>;
+  readonly mentionsCache: Record<string, MentionCandidate__Output[]>;
+  readonly skills: SkillInfo__Output[];
+  readonly skillsLoading: boolean;
+  readonly slashCommands: SlashCommandInfo__Output[];
+  readonly slashCommandsSessionId: string;
+  readonly inspectorTab: InspectorTab;
+  readonly selectedFilePath: string | null;
+  readonly composerQuotes: ComposerQuote[];
+  readonly loadingGit: boolean;
+  readonly lastError: string | null;
+  readonly gitSubView: GitSubView;
+  readonly gitTargetRoot: string | null;
+  readonly historyByRoot: Record<string, GitHistoryBucket>;
+  readonly selectedGitCommit: SelectedGitCommitRef | null;
+  readonly gitCommitDetails: Record<string, GetGitCommitDetailResponse__Output>;
+  readonly gitCommitFileDiffs: Record<string, GetFileDiffResponse__Output>;
+  readonly selectedCheckpointTurnId: string | null;
+  readonly checkpointRevision: number;
+  readonly diffFilter: GitDiffFilter;
+  readonly diffViewMode: GitDiffViewMode;
+  readonly selectedDiffStaged: boolean;
+  readonly fileDiffCache: Record<string, FileDiffData>;
+  readonly pendingReviewComments: PendingReviewComment[];
+  readonly gitCapabilities: {
+    supportsFileDiffRpc: boolean | null;
+    supportsStageCommitRpc: boolean | null;
+    supportsDiffCallback: boolean | null;
+  };
+  readonly diffActiveRoots: string[];
+  readonly diffSheetActive: boolean;
+  readonly diffSyncRevisionByRoot: Record<string, number>;
+  readonly diffDirtyByRoot: Record<
+    string,
+    {
+      readonly paths: readonly string[];
+      readonly gitMetaChanged: boolean;
+      readonly overflow: boolean;
+    }
+  >;
+  readonly canonicalRoots: Record<string, string>;
+  readonly directoryCache: Record<string, DirectoryEntry__Output[]>;
+  readonly expandedDirs: Record<string, string[]>;
+  readonly filePreviewCache: Record<string, CachedFilePreview>;
+  readonly supportsFsRpc: boolean | null;
+  readonly supportsFileWriteRpc: boolean | null;
+  readonly fileDrafts: Record<string, FileDraftEntry>;
+  readonly markdownDrafts: Record<string, MarkdownDraftEntry>;
+  readonly pendingReviewSending: boolean;
+  readonly revealFileRequest: RevealFileTreeRequest | null;
+  readonly revealMarkdownBlockRequest: RevealMarkdownBlockRequest | null;
+  readonly revealSourceLineRequest: RevealSourceLineRequest | null;
+}
+
+function createEmptyWorkspaceNodeBucket(): WorkspaceNodeBucket {
+  return {
+    workspaceRoot: '',
+    gitStatus: null,
+    worktrees: [],
+    gitStatusRoot: '',
+    gitStatusByRoot: {},
+    mentionsCache: {},
+    skills: [],
+    skillsLoading: false,
+    slashCommands: [],
+    slashCommandsSessionId: '',
+    inspectorTab: 'diff',
+    selectedFilePath: null,
+    composerQuotes: [],
+    loadingGit: false,
+    lastError: null,
+    gitSubView: 'changes',
+    gitTargetRoot: null,
+    historyByRoot: {},
+    selectedGitCommit: null,
+    gitCommitDetails: {},
+    gitCommitFileDiffs: {},
+    selectedCheckpointTurnId: null,
+    checkpointRevision: 0,
+    diffFilter: 'all',
+    diffViewMode: 'auto',
+    selectedDiffStaged: false,
+    fileDiffCache: {},
+    pendingReviewComments: [],
+    gitCapabilities: {
+      supportsFileDiffRpc: null,
+      supportsStageCommitRpc: null,
+      supportsDiffCallback: null,
+    },
+    diffActiveRoots: [],
+    diffSheetActive: false,
+    diffSyncRevisionByRoot: {},
+    diffDirtyByRoot: {},
+    canonicalRoots: {},
+    directoryCache: {},
+    expandedDirs: {},
+    filePreviewCache: {},
+    supportsFsRpc: null,
+    supportsFileWriteRpc: null,
+    fileDrafts: {},
+    markdownDrafts: {},
+    pendingReviewSending: false,
+    revealFileRequest: null,
+    revealMarkdownBlockRequest: null,
+    revealSourceLineRequest: null,
+  };
+}
+
+function snapshotWorkspaceNodeBucket(state: WorkspaceStoreState): WorkspaceNodeBucket {
+  return {
+    workspaceRoot: state.workspaceRoot,
+    gitStatus: state.gitStatus,
+    worktrees: state.worktrees,
+    gitStatusRoot: state.gitStatusRoot,
+    gitStatusByRoot: state.gitStatusByRoot,
+    mentionsCache: state.mentionsCache,
+    skills: state.skills,
+    skillsLoading: state.skillsLoading,
+    slashCommands: state.slashCommands,
+    slashCommandsSessionId: state.slashCommandsSessionId,
+    inspectorTab: state.inspectorTab,
+    selectedFilePath: state.selectedFilePath,
+    composerQuotes: state.composerQuotes,
+    loadingGit: state.loadingGit,
+    lastError: state.lastError,
+    gitSubView: state.gitSubView,
+    gitTargetRoot: state.gitTargetRoot,
+    historyByRoot: state.historyByRoot,
+    selectedGitCommit: state.selectedGitCommit,
+    gitCommitDetails: state.gitCommitDetails,
+    gitCommitFileDiffs: state.gitCommitFileDiffs,
+    selectedCheckpointTurnId: state.selectedCheckpointTurnId,
+    checkpointRevision: state.checkpointRevision,
+    diffFilter: state.diffFilter,
+    diffViewMode: state.diffViewMode,
+    selectedDiffStaged: state.selectedDiffStaged,
+    fileDiffCache: state.fileDiffCache,
+    pendingReviewComments: state.pendingReviewComments,
+    gitCapabilities: state.gitCapabilities,
+    diffActiveRoots: state.diffActiveRoots,
+    diffSheetActive: state.diffSheetActive,
+    diffSyncRevisionByRoot: state.diffSyncRevisionByRoot,
+    diffDirtyByRoot: state.diffDirtyByRoot,
+    canonicalRoots: state.canonicalRoots,
+    directoryCache: state.directoryCache,
+    expandedDirs: state.expandedDirs,
+    filePreviewCache: state.filePreviewCache,
+    supportsFsRpc: state.supportsFsRpc,
+    supportsFileWriteRpc: state.supportsFileWriteRpc,
+    fileDrafts: state.fileDrafts,
+    markdownDrafts: state.markdownDrafts,
+    pendingReviewSending: state.pendingReviewSending,
+    revealFileRequest: state.revealFileRequest,
+    revealMarkdownBlockRequest: state.revealMarkdownBlockRequest,
+    revealSourceLineRequest: state.revealSourceLineRequest,
+  };
+}
+
+/**
  * 工作区状态库（{@link useWorkspaceStore}）的状态字段与操作契约。
  */
 export interface WorkspaceStoreState {
+  /** 当前投影到顶层的活跃节点标识。 */
+  activeNodeId: string;
+  /** 按节点 ID 严格隔离的工作区状态分桶映射表。 */
+  byNode: Record<string, WorkspaceNodeBucket>;
   /** 当前工作区根目录绝对路径；未绑定时为空字符串。 */
   workspaceRoot: string;
   /** 当前工作区 Git 变更状态快照；未加载或失败时为 `null`。 */
@@ -1341,7 +1536,7 @@ export interface WorkspaceStoreState {
     sheetActive?: boolean,
   ) => void;
   /** 消费来自 `CallbackService.SubscribeCallbacks` 的工作区 Diff 增量回调帧（BUG 0127）。 */
-  handleCallbackFrame: (frame: CallbackFrame__Output) => void;
+  handleCallbackFrame: (frame: CallbackFrame__Output & { readonly nodeId?: string }) => void;
   createWorktree: (input: CreateWorktreeInput) => Promise<WorktreeInfo__Output>;
   removeWorktree: (input: RemoveWorktreeInput) => Promise<boolean>;
   stageFiles: (workspaceRoot: string, paths: readonly string[], unstage?: boolean) => Promise<StageWorkspaceFilesResponse__Output>;
@@ -1353,7 +1548,12 @@ export interface WorkspaceStoreState {
   toggleExpandedDir: (workspaceRoot: string, dir: string) => void;
   /** 将已删除或移动失效的展开子目录及其子前缀静默剪枝，同时清理残留缓存（BUG 0131）。 */
   pruneExpandedDir: (workspaceRoot: string, staleDir: string) => void;
-  invalidateDirectories: (workspaceRoot: string, changedDirs: readonly string[], gitChanged?: boolean) => void;
+  invalidateDirectories: (
+    workspaceRoot: string,
+    changedDirs: readonly string[],
+    gitChanged?: boolean,
+    nodeId?: string,
+  ) => void;
   readWorkspaceFile: (workspaceRoot: string, relativePath: string, opts?: ReadFileOptions) => Promise<CachedFilePreview | null>;
   writeWorkspaceFile: (
     workspaceRoot: string,
@@ -1365,6 +1565,10 @@ export interface WorkspaceStoreState {
   readExternalFile: (externalPath: string, opts?: ReadFileOptions) => Promise<CachedFilePreview | null>;
   /** 主动扫描并卸载已超过空闲 TTL 的非活跃文件预览缓存条目（同时释放 Blob ObjectURL），返回卸载条数。 */
   pruneExpiredFilePreviews: (now?: number) => number;
+  /** 将顶层字段原子切换投影至目标节点分桶（同名路径按 `byNode[nodeId]` 彻底隔离）。 */
+  projectNode: (nodeId: string) => void;
+  /** 单节点断连时仅清理该节点的工作区缓存与监听（保留其他在线节点）。 */
+  resetNode: (nodeId: string) => void;
   /** 重置工作区路径、Git 缓存、引用队列及错误信息至初始空状态。 */
   reset: () => void;
 }
@@ -1565,9 +1769,17 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     return out;
   };
 
+  const currentWsNodeId = () => {
+    const active = get().activeNodeId;
+    return active && active !== 'default' ? active : resolveWorkspaceNodeId();
+  };
+  const scopedClient = (nodeId?: string | null) => getScopedWorkspaceClient(nodeId ?? currentWsNodeId());
+
   const scheduleWatchRegistration = (safeRoot: string, dirs: readonly string[]) => {
-    clearTimeout(watches.get(safeRoot));
-    if (unsupportedWatchRoots.has(safeRoot)) return;
+    const targetNodeId = currentWsNodeId();
+    const watchKey = `${targetNodeId}::${safeRoot}`;
+    clearTimeout(watches.get(watchKey));
+    if (unsupportedWatchRoots.has(watchKey)) return;
     const epoch = generation;
     const relativeDirs = [
       ...new Set([
@@ -1580,25 +1792,25 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       watchSubscriptionRev += 1;
       return String(watchSubscriptionRev);
     };
-    watches.set(safeRoot, setTimeout(() => {
-      watches.delete(safeRoot);
-      const client = getVerdorClient();
-      if (typeof client.watchWorkspaceDirs !== 'function') return;
-      void client.watchWorkspaceDirs({
+    const lockedClient = scopedClient(targetNodeId);
+    watches.set(watchKey, setTimeout(() => {
+      watches.delete(watchKey);
+      if (typeof lockedClient.watchWorkspaceDirs !== 'function') return;
+      void lockedClient.watchWorkspaceDirs({
         workspaceRoot: safeRoot,
         relativeDirs: ['', ...relativeDirs],
         includeGitDir: true,
         subscriptionId: WORKSPACE_WATCH_SUBSCRIPTION_ID,
         subscriptionRevision: nextWatchRevision(),
       }).then(({ workspaceRoot }) => {
-        if (generation === epoch) {
-          activeWatchedRoots.add(safeRoot);
-          if (workspaceRoot) activeWatchedRoots.add(workspaceRoot);
+        if (generation === epoch && currentWsNodeId() === targetNodeId) {
+          activeWatchedRoots.add(watchKey);
+          if (workspaceRoot) activeWatchedRoots.add(`${targetNodeId}::${workspaceRoot}`);
           get().rememberCanonicalRoot(safeRoot, workspaceRoot);
         }
       }).catch((error: unknown) => {
         if (generation !== epoch) return;
-        if (isUnimplemented(error)) unsupportedWatchRoots.add(safeRoot);
+        if (isUnimplemented(error)) unsupportedWatchRoots.add(watchKey);
         else console.warn('工作区目录监听注册失败', error);
       });
     }, 50));
@@ -1670,22 +1882,29 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     });
   };
 
-  // 切换工作区时回收旧工作区监听句柄，避免非活跃项目残留 kqueue/inotify 监听与后台通知。
+  // 切换工作区时仅回收当前节点的旧工作区监听句柄，绝不干扰并发池中其他在线节点的监听。
   const releaseInactiveWatches = (keepRoots: ReadonlySet<string>) => {
+    const targetNodeId = currentWsNodeId();
+    const prefix = `${targetNodeId}::`;
     const canonicalRoots = get().canonicalRoots;
     const isKept = (root: string) => keepRoots.has(root) || (canonicalRoots[root] ? keepRoots.has(canonicalRoots[root]) : false);
-    for (const [root, timer] of watches) {
+    for (const [watchKey, timer] of watches) {
+      if (!watchKey.startsWith(prefix)) continue;
+      const root = watchKey.slice(prefix.length);
       if (!isKept(root)) {
         clearTimeout(timer);
-        watches.delete(root);
+        watches.delete(watchKey);
       }
     }
-    for (const root of [...activeWatchedRoots]) {
+    const lockedClient = scopedClient(targetNodeId);
+    for (const watchKey of [...activeWatchedRoots]) {
+      if (!watchKey.startsWith(prefix)) continue;
+      const root = watchKey.slice(prefix.length);
       if (isKept(root)) continue;
-      activeWatchedRoots.delete(root);
-      if (unsupportedWatchRoots.has(root)) continue;
+      activeWatchedRoots.delete(watchKey);
+      if (unsupportedWatchRoots.has(watchKey)) continue;
       watchSubscriptionRev += 1;
-      void getVerdorClient().watchWorkspaceDirs({
+      void lockedClient.watchWorkspaceDirs({
         workspaceRoot: root,
         relativeDirs: [],
         includeGitDir: false,
@@ -2139,55 +2358,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   };
 
   return {
-    workspaceRoot: '',
-    gitStatus: null,
-    worktrees: [],
-    gitStatusRoot: '',
-    gitStatusByRoot: {},
-    mentionsCache: {},
-    skills: [],
-    skillsLoading: false,
-    slashCommands: [],
-    slashCommandsSessionId: '',
-    inspectorTab: 'diff',
-    selectedFilePath: null,
-    composerQuotes: [],
-    loadingGit: false,
-    lastError: null,
-    gitSubView: 'changes',
-    gitTargetRoot: null,
-    historyByRoot: {},
-    selectedGitCommit: null,
-    gitCommitDetails: {},
-    gitCommitFileDiffs: {},
-    selectedCheckpointTurnId: null,
-    checkpointRevision: 0,
-    diffFilter: 'all',
-    diffViewMode: 'auto',
-    selectedDiffStaged: false,
-    fileDiffCache: {},
-    pendingReviewComments: [],
-    gitCapabilities: {
-      supportsFileDiffRpc: null,
-      supportsStageCommitRpc: null,
-      supportsDiffCallback: null,
-    },
-    diffActiveRoots: [],
-    diffSheetActive: false,
-    diffSyncRevisionByRoot: {},
-    diffDirtyByRoot: {},
-    canonicalRoots: {},
-    directoryCache: {},
-    expandedDirs: {},
-    filePreviewCache: {},
-    supportsFsRpc: null,
-    supportsFileWriteRpc: null,
-    fileDrafts: {},
-    markdownDrafts: {},
-    pendingReviewSending: false,
-    revealFileRequest: null,
-    revealMarkdownBlockRequest: null,
-    revealSourceLineRequest: null,
+    activeNodeId: 'default',
+    byNode: {},
+    ...createEmptyWorkspaceNodeBucket(),
 
     setWorkspaceRoot: (workspaceRoot) => {
       const safeRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
@@ -2207,13 +2380,22 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
 
     ensureWorkspaceWatch: (workspaceRoot, options) => {
       const safeRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
-      if (!safeRoot || unsupportedWatchRoots.has(safeRoot)) return;
-      if (!options?.force && (activeWatchedRoots.has(safeRoot) || watches.has(safeRoot))) return;
+      const watchKey = `${currentWsNodeId()}::${safeRoot}`;
+      if (!safeRoot || unsupportedWatchRoots.has(watchKey)) return;
+      if (!options?.force && (activeWatchedRoots.has(watchKey) || watches.has(watchKey))) return;
       scheduleWatchRegistration(safeRoot, get().expandedDirs[safeRoot] ?? []);
     },
 
     rearmWorkspaceWatches: () => {
-      const roots = new Set<string>([...activeWatchedRoots]);
+      const targetNodeId = currentWsNodeId();
+      const prefix = `${targetNodeId}::`;
+      const roots = new Set<string>();
+      for (const watchKey of [...activeWatchedRoots]) {
+        if (watchKey.startsWith(prefix)) {
+          roots.add(watchKey.slice(prefix.length));
+          activeWatchedRoots.delete(watchKey);
+        }
+      }
       const currentRoot = sanitizeWorkspaceRpcRoot(get().workspaceRoot);
       if (currentRoot) roots.add(currentRoot);
       const gitTarget = sanitizeWorkspaceRpcRoot(get().gitTargetRoot);
@@ -2225,7 +2407,6 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           if (tabRoot) roots.add(tabRoot);
         }
       }
-      activeWatchedRoots.clear();
       for (const root of roots) {
         scheduleWatchRegistration(root, get().expandedDirs[root] ?? []);
       }
@@ -2262,10 +2443,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         clearRootMentions();
       }
 
-      // 记录刷新前各目标目录缓存引用，仅当目录条目真实发生变化时再清理 mentionsCache，避免周期兜底轮询误清搜索缓存。
       const beforeRefs = new Map<string, readonly DirectoryEntry__Output[] | undefined>();
       const tasks: Promise<unknown>[] = [];
-      if (typeof getVerdorClient().listDirectory === 'function') {
+      const lockedClient = scopedClient();
+      if (typeof lockedClient.listDirectory === 'function') {
         for (const dir of dirsToRefresh) {
           const cacheKey = workspaceCacheKey(safeRoot, dir);
           if (dir === '' || expanded.includes(dir) || get().directoryCache[cacheKey]) {
@@ -2280,7 +2461,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         const norm = tryNormalizeWorkspaceRelativePath(safeRoot, filePath);
         if (norm) uniqueFiles.add(norm);
       }
-      if (typeof getVerdorClient().readWorkspaceFile === 'function') {
+      if (typeof lockedClient.readWorkspaceFile === 'function') {
         for (const filePath of uniqueFiles) {
           const cacheKey = workspaceCacheKey(safeRoot, filePath);
           if (get().markdownDrafts[cacheKey]?.inFlight) continue;
@@ -2329,41 +2510,41 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         return;
       }
 
-      // 若同一工作区已有一条在飞的刷新请求且非强刷，直接复用避免并发风暴。
-      const existingFlight = gitInflight.get(targetRoot);
+      const targetNodeId = currentWsNodeId();
+      const flightKey = `${targetNodeId}::${targetRoot}`;
+      const existingFlight = gitInflight.get(flightKey);
       if (existingFlight && options?.silent) {
         return existingFlight;
       }
 
       const request = foreground ? ++gitRequest : gitRequest;
       const epoch = generation;
-      const revision = version(gitVersions, targetRoot);
+      const revision = version(gitVersions, flightKey);
 
-      bump(gitReads, targetRoot);
-      const read = version(gitReads, targetRoot);
+      bump(gitReads, flightKey);
+      const read = version(gitReads, flightKey);
       const hasCachedStatus = Boolean(state.gitStatusByRoot[targetRoot]);
       const showLoading = !options?.silent && !hasCachedStatus;
 
       if (foreground) set((prev) => ({
         workspaceRoot: prev.gitTargetRoot ? prev.workspaceRoot || targetRoot : targetRoot,
         gitStatusRoot: targetRoot,
-        // SWR 旧值兜底：已有快照时保留展示平滑替换，杜绝面板切换与刷新时的加载闪烁。
         gitStatus: prev.gitStatusByRoot[targetRoot] ?? (prev.gitStatusRoot === targetRoot ? prev.gitStatus : null),
         worktrees: prev.gitStatusRoot === targetRoot ? prev.worktrees : [],
         loadingGit: showLoading,
         lastError: null,
       }));
 
+      const lockedClient = scopedClient(targetNodeId);
       const task = (async () => {
-        const client = getVerdorClient();
         const [status, worktrees] = await Promise.allSettled([
-          client.getGitStatus(targetRoot),
-          foreground && typeof client.listWorktrees === 'function'
-            ? client.listWorktrees(targetRoot)
+          lockedClient.getGitStatus(targetRoot),
+          foreground && typeof lockedClient.listWorktrees === 'function'
+            ? lockedClient.listWorktrees(targetRoot)
             : Promise.resolve(undefined),
         ]);
-        if (generation !== epoch) return;
-        const statusCurrent = revision === version(gitVersions, targetRoot) && read === version(gitReads, targetRoot);
+        if (generation !== epoch || currentWsNodeId() !== targetNodeId) return;
+        const statusCurrent = revision === version(gitVersions, flightKey) && read === version(gitReads, flightKey);
         const show = foreground && request === gitRequest;
         let newlyChangedFileDirs: string[] = [];
         let swrRefreshSlots: Array<{ path: string; staged: boolean }> = [];
@@ -2461,8 +2642,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             .loadFileDiff(targetRoot, slot.path, slot.staged, { priority: 'normal', force: true })
             .catch(() => {});
         }
-        // BUG 0050：Git 状态捕获到新增/删除文件时，同步重拉已缓存的父目录并失效搜索缓存，确保文件树与 Diff 同步及时。
-        if (newlyChangedFileDirs.length > 0 && typeof getVerdorClient().listDirectory === 'function') {
+        if (newlyChangedFileDirs.length > 0 && typeof lockedClient.listDirectory === 'function') {
           const rootPrefix = `${targetRoot}::`;
           set((prev) => {
             const hasMentions = Object.keys(prev.mentionsCache).some((k) => k.startsWith(rootPrefix));
@@ -2482,38 +2662,45 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           scheduleWatchRegistration(targetRoot, get().expandedDirs[targetRoot] ?? []);
         }
       })().finally(() => {
-        if (gitInflight.get(targetRoot) === task) gitInflight.delete(targetRoot);
+        if (gitInflight.get(flightKey) === task) gitInflight.delete(flightKey);
       });
-      gitInflight.set(targetRoot, task);
+      gitInflight.set(flightKey, task);
       return task;
     },
 
     scheduleWorkspaceGitRefresh: (workspaceRoot, delayMs = 240, options) => {
       const state = get();
+      const targetNodeId = currentWsNodeId();
       const targetRoot = sanitizeWorkspaceRpcRoot(workspaceRoot ?? state.gitTargetRoot ?? state.workspaceRoot);
       if (!targetRoot) return;
-      const existing = gitRefreshTimers.get(targetRoot);
+      const timerKey = `${targetNodeId}::${targetRoot}`;
+      const existing = gitRefreshTimers.get(timerKey);
       if (existing) clearTimeout(existing);
       const epoch = generation;
       const timer = setTimeout(() => {
-        if (gitRefreshTimers.get(targetRoot) === timer) gitRefreshTimers.delete(targetRoot);
-        if (generation !== epoch) return;
+        if (gitRefreshTimers.get(timerKey) === timer) gitRefreshTimers.delete(timerKey);
+        if (generation !== epoch || currentWsNodeId() !== targetNodeId) return;
         const current = get();
         const activeRoot = current.gitTargetRoot || current.gitStatusRoot || current.workspaceRoot;
         const isBackground = Boolean(options?.background) || (Boolean(activeRoot) && activeRoot !== targetRoot);
-        if (isBackground && !activeWatchedRoots.has(targetRoot)) return;
+        if (isBackground && !activeWatchedRoots.has(timerKey)) return;
         void current.loadWorkspaceGit(targetRoot, { silent: true, background: isBackground });
       }, delayMs);
-      gitRefreshTimers.set(targetRoot, timer);
+      gitRefreshTimers.set(timerKey, timer);
     },
 
     scheduleWorkspaceFilesRefresh: (workspaceRoot, delayMs = 300) => {
       const state = get();
+      const targetNodeId = currentWsNodeId();
+      const prefix = `${targetNodeId}::`;
+      const watchedForNode = [...activeWatchedRoots]
+        .filter((k) => k.startsWith(prefix))
+        .map((k) => k.slice(prefix.length));
       const targets = workspaceRoot
         ? [sanitizeWorkspaceRpcRoot(workspaceRoot)].filter(Boolean)
         : [
             ...new Set([
-              ...activeWatchedRoots,
+              ...watchedForNode,
               sanitizeWorkspaceRpcRoot(state.workspaceRoot),
               sanitizeWorkspaceRpcRoot(state.gitTargetRoot ?? ''),
             ].filter(Boolean)),
@@ -2542,8 +2729,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const cached = get().mentionsCache[cacheKey];
       if (cached && cached.length > 0) return cached;
 
-      const candidates = await getVerdorClient().completeMention(safeRoot, normalizedQuery, limit);
-      if (generation !== epoch || revision !== version(readVersions, safeRoot)) return candidates;
+      const targetNodeId = currentWsNodeId();
+      const candidates = await scopedClient(targetNodeId).completeMention(safeRoot, normalizedQuery, limit);
+      if (generation !== epoch || currentWsNodeId() !== targetNodeId || revision !== version(readVersions, safeRoot)) return candidates;
       // BUG 0173：不永久缓存空结果 []，避免新建文件或未命中监听子目录导致后续重复搜索一直命中死空缓存。
       if (candidates.length > 0) {
         set((prev) => ({
@@ -2560,17 +2748,18 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const targetRoot = sanitizeWorkspaceRpcRoot(workspaceRoot ?? get().workspaceRoot);
       const epoch = generation;
       const reqSeq = ++skillsRequestSeq;
+      const targetNodeId = currentWsNodeId();
       set({ skillsLoading: true });
       try {
-        const skills = normalizeSkillList(await getVerdorClient().listSkills(targetRoot));
-        if (generation === epoch && skillsRequestSeq === reqSeq) {
+        const skills = normalizeSkillList(await scopedClient(targetNodeId).listSkills(targetRoot));
+        if (generation === epoch && currentWsNodeId() === targetNodeId && skillsRequestSeq === reqSeq) {
           set({ skills });
         }
         return skills;
       } catch {
         return get().skills;
       } finally {
-        if (generation === epoch && skillsRequestSeq === reqSeq) {
+        if (generation === epoch && currentWsNodeId() === targetNodeId && skillsRequestSeq === reqSeq) {
           set({ skillsLoading: false });
         }
       }
@@ -2581,25 +2770,26 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (!sessionId) {
         return get().loadDraftSkills(input.workspacePath ? [input.workspacePath] : []);
       }
+      const targetNodeId = currentWsNodeId();
       const epoch = generation;
       const reqSeq = ++skillsRequestSeq;
       set({ skillsLoading: true });
       try {
         const skills = normalizeSkillList(
-          await getVerdorClient().listSkills({
+          await scopedClient(targetNodeId).listSkills({
             sessionId,
             projectId: input.projectId || undefined,
             workspacePath: sanitizeWorkspaceRpcRoot(input.workspacePath) || undefined,
           }),
         );
-        if (generation === epoch && skillsRequestSeq === reqSeq) {
+        if (generation === epoch && currentWsNodeId() === targetNodeId && skillsRequestSeq === reqSeq) {
           set({ skills });
         }
         return skills;
       } catch {
         return get().skills;
       } finally {
-        if (generation === epoch && skillsRequestSeq === reqSeq) {
+        if (generation === epoch && currentWsNodeId() === targetNodeId && skillsRequestSeq === reqSeq) {
           set({ skillsLoading: false });
         }
       }
@@ -2609,11 +2799,12 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const uniqueRoots = Array.from(
         new Set(workspaceRoots.map((r) => sanitizeWorkspaceRpcRoot(r)).filter(Boolean)),
       );
+      const targetNodeId = currentWsNodeId();
       const epoch = generation;
       const reqSeq = ++skillsRequestSeq;
       set({ skillsLoading: true });
       try {
-        const client = getVerdorClient();
+        const client = scopedClient(targetNodeId);
         let merged: SkillInfo__Output[] = [];
         if (uniqueRoots.length === 0) {
           merged = normalizeSkillList(await client.listSkills(''));
@@ -2638,14 +2829,14 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             merged = Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
           }
         }
-        if (generation === epoch && skillsRequestSeq === reqSeq) {
+        if (generation === epoch && currentWsNodeId() === targetNodeId && skillsRequestSeq === reqSeq) {
           set({ skills: merged });
         }
         return merged;
       } catch {
         return get().skills;
       } finally {
-        if (generation === epoch && skillsRequestSeq === reqSeq) {
+        if (generation === epoch && currentWsNodeId() === targetNodeId && skillsRequestSeq === reqSeq) {
           set({ skillsLoading: false });
         }
       }
@@ -2653,6 +2844,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
 
     loadSlashCommands: async (sessionId) => {
       const normalizedSessionId = sessionId.trim();
+      const targetNodeId = currentWsNodeId();
       const epoch = generation;
       const reqSeq = ++slashCommandsRequestSeq;
       if (!normalizedSessionId) {
@@ -2663,8 +2855,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         set({ slashCommands: [], slashCommandsSessionId: normalizedSessionId });
       }
       try {
-        const slashCommands = await getVerdorClient().listCommands(normalizedSessionId);
-        if (generation === epoch && slashCommandsRequestSeq === reqSeq) {
+        const slashCommands = await scopedClient(targetNodeId).listCommands(normalizedSessionId);
+        if (generation === epoch && currentWsNodeId() === targetNodeId && slashCommandsRequestSeq === reqSeq) {
           set({ slashCommands, slashCommandsSessionId: normalizedSessionId });
         }
         return slashCommands;
@@ -3209,7 +3401,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         };
       });
 
-      const client = getVerdorClient();
+      const client = scopedClient();
       if (typeof client.listGitCommits !== 'function') {
         if (!isCurrent()) return;
         set((prev) => {
@@ -3312,7 +3504,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         return;
       }
 
-      const client = getVerdorClient();
+      const client = scopedClient();
       if (typeof client.listGitCommits !== 'function') {
         set((prev) => {
           const cur = prev.historyByRoot[safeRoot];
@@ -3472,7 +3664,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const pending = commitDetailInFlight.get(key);
       if (pending) return pending;
 
-      const client = getVerdorClient();
+      const client = scopedClient();
       const fetchCommitDetail = client.getGitCommitDetail?.bind(client);
       if (!fetchCommitDetail) {
         throw new Error('UNIMPLEMENTED: WorkspaceService.GetGitCommitDetail');
@@ -3528,7 +3720,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const pending = commitFileDiffInFlight.get(key);
       if (pending) return pending;
 
-      const client = getVerdorClient();
+      const client = scopedClient();
       const fetchCommitFileDiff = client.getGitCommitFileDiff?.bind(client);
       if (!fetchCommitFileDiff) {
         throw new Error('UNIMPLEMENTED: WorkspaceService.GetGitCommitFileDiff');
@@ -3618,7 +3810,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         !entry.threadId &&
         entry.targetKind !== 'ARTIFACT'
       ) {
-        const artifactApi = getVerdorClient().artifact;
+        const artifactApi = scopedClient().artifact;
         if (artifactApi) {
           const targetMeta = resolveWorkspaceCommentTargetMeta(entry);
           void artifactApi
@@ -3737,7 +3929,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         syncWorkspaceDraftPayloadForSessions(get(), [affectedSessionId]);
       }
       if (!options?.skipServerDelete && removedItem && isUnifiedCommentsModeEnabled()) {
-        const artifactApi = getVerdorClient().artifact;
+        const artifactApi = scopedClient().artifact;
         const itemRef = removedItem as PendingReviewComment;
         if (artifactApi) {
           if (itemRef.commentId) {
@@ -3774,7 +3966,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         syncWorkspaceDraftPayloadForSessions(get(), affected);
       }
       if (!options?.skipServerDelete && removedItems.length > 0 && isUnifiedCommentsModeEnabled()) {
-        const artifactApi = getVerdorClient().artifact;
+        const artifactApi = scopedClient().artifact;
         if (artifactApi) {
           for (const item of removedItems) {
             if (item.commentId) {
@@ -3826,7 +4018,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }
 
       if (!options?.skipServerDelete && removedItems.length > 0 && isUnifiedCommentsModeEnabled()) {
-        const artifactApi = getVerdorClient().artifact;
+        const artifactApi = scopedClient().artifact;
         if (artifactApi) {
           for (const item of removedItems) {
             if (item.commentId) {
@@ -3846,7 +4038,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     syncUnsentWorkspaceCommentsFromDaemon: async (sessionId) => {
       const sid = sessionId.trim();
       if (!isUnifiedCommentsModeEnabled()) return;
-      const artifactApi = getVerdorClient().artifact;
+      const artifactApi = scopedClient().artifact;
       if (!artifactApi) return;
       try {
         const res = await artifactApi.listCommentThreads({
@@ -4227,7 +4419,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         }
       }
 
-      const client = getVerdorClient();
+      const client = scopedClient();
       if (typeof client.writeWorkspaceFile !== 'function') {
         set({ supportsFileWriteRpc: false });
         return { ok: false, unimplemented: true, error: '当前后台服务版本暂不支持直接保存文件' };
@@ -4647,6 +4839,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         diffScheduler.cancel(key);
       }
 
+      const diffClient = scopedClient();
       const request: Promise<FileDiffData> = diffScheduler
         .schedule(
           key,
@@ -4655,7 +4848,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             let unsupportedRpc = false;
             if (get().gitCapabilities.supportsFileDiffRpc !== false) {
               try {
-                const response = await getVerdorClient().getFileDiff({ workspaceRoot: root, relativePath: path, staged });
+                const response = await diffClient.getFileDiff({ workspaceRoot: root, relativePath: path, staged });
                 result = { ...response, filePath: path, oldPath, staged, source: 'daemon_rpc' };
               } catch (error) {
                 if (!isUnimplemented(error)) throw error;
@@ -4815,6 +5008,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     handleCallbackFrame: (frame) => {
+      const frameNodeId = (frame.nodeId ?? '').trim();
+      if (frameNodeId && get().activeNodeId !== 'default' && frameNodeId !== get().activeNodeId) {
+        return;
+      }
       const cb =
         frame.payload === 'workspaceDiffChanged'
           ? frame.workspaceDiffChanged
@@ -5001,26 +5198,35 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     createWorktree: async (input) => {
-      const result = await getVerdorClient().createWorktree(input);
+      const result = await scopedClient().createWorktree(input);
       await get().loadWorkspaceGit(get().gitTargetRoot ?? input.workspaceRoot);
       return result;
     },
 
     removeWorktree: async (input) => {
-      const result = await getVerdorClient().removeWorktree(input);
+      const result = await scopedClient().removeWorktree(input);
       if (result && get().gitTargetRoot === input.worktreePath) get().setGitTargetRoot(null);
       await get().loadWorkspaceGit(get().gitTargetRoot ?? input.workspaceRoot);
       return result;
     },
 
-    stageFiles: (workspaceRoot, paths, unstage = false) => mutateGit(
-      workspaceRoot, () => getVerdorClient().stageWorkspaceFiles({ workspaceRoot, paths, unstage }), paths,
-    ),
+    stageFiles: (workspaceRoot, paths, unstage = false) => {
+      const client = scopedClient();
+      return mutateGit(
+        workspaceRoot,
+        () => client.stageWorkspaceFiles({ workspaceRoot, paths, unstage }),
+        paths,
+      );
+    },
 
     discardFiles: async (workspaceRoot, paths) => {
       if (!paths.length) throw new Error('请选择要回滚的文件');
-      const result = await mutateGit(workspaceRoot,
-        () => getVerdorClient().discardWorkspaceFiles({ workspaceRoot, paths }), paths);
+      const client = scopedClient();
+      const result = await mutateGit(
+        workspaceRoot,
+        () => client.discardWorkspaceFiles({ workspaceRoot, paths }),
+        paths,
+      );
       get().invalidateDirectories(workspaceRoot, paths.map(parentDirectory));
       return result;
     },
@@ -5028,8 +5234,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     commitChanges: (workspaceRoot, message, amend = false) => {
       if (!message.trim()) return Promise.reject(new Error('请输入提交说明'));
       const prior = get().gitStatusByRoot[workspaceRoot] ?? (get().gitStatusRoot === workspaceRoot ? get().gitStatus : null);
-      return mutateGit(workspaceRoot,
-        () => getVerdorClient().commitWorkspaceChanges({ workspaceRoot, message: message.trim(), amend }),
+      const client = scopedClient();
+      return mutateGit(
+        workspaceRoot,
+        () => client.commitWorkspaceChanges({ workspaceRoot, message: message.trim(), amend }),
         amend || !prior ? undefined : splitGitChanges(prior.changes).filter((item) => item.staged)
           .flatMap((item) => [item.path, item.oldPath].filter(Boolean)),
       );
@@ -5038,23 +5246,28 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     loadDirectory: async (root, dir = '', includeIgnored = true, options) => {
       const safeRoot = sanitizeWorkspaceRpcRoot(root);
       if (!safeRoot) return [];
+      const targetNodeId = currentWsNodeId();
       const key = workspaceCacheKey(safeRoot, dir);
       const cached = get().directoryCache[key];
       if (!options?.force && cached && (!includeIgnored || !filteredDirectories.has(key))) {
         return includeIgnored ? cached : cached.filter((entry) => !entry.isIgnored);
       }
-      const loadKey = `${key}::${includeIgnored ? 'all' : 'visible'}${options?.force ? '::force' : ''}`;
+      const loadKey = `${targetNodeId}::${key}::${includeIgnored ? 'all' : 'visible'}${options?.force ? '::force' : ''}`;
       const existingLoad = directoryLoads.get(loadKey);
       if (existingLoad) return existingLoad;
 
       const epoch = generation;
       const revision = version(readVersions, safeRoot);
-      const current = () => generation === epoch && version(readVersions, safeRoot) === revision;
+      const current = () =>
+        generation === epoch &&
+        currentWsNodeId() === targetNodeId &&
+        version(readVersions, safeRoot) === revision;
+      const lockedClient = scopedClient(targetNodeId);
       const loadPromise = (async () => {
         let entries: DirectoryEntry__Output[] | undefined;
         if (get().supportsFsRpc !== false) {
           try {
-            ({ entries } = await getVerdorClient().listDirectory({ workspaceRoot: safeRoot, relativeDir: dir, includeIgnored }));
+            ({ entries } = await lockedClient.listDirectory({ workspaceRoot: safeRoot, relativeDir: dir, includeIgnored }));
             if (current() && get().supportsFsRpc !== true) set({ supportsFsRpc: true });
           } catch (error) {
             // BUG 0131：非工作区根目录在磁盘上已被删除/移动/切分支消失时，静默自愈剪枝陈旧 expandedDirs，
@@ -5218,7 +5431,33 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }
     },
 
-    invalidateDirectories: (changedRoot, changedDirs, gitChanged = false) => {
+    invalidateDirectories: (changedRoot, changedDirs, gitChanged = false, nodeId) => {
+      const cleanNodeId = (nodeId ?? '').trim();
+      if (cleanNodeId && get().activeNodeId !== 'default' && cleanNodeId !== get().activeNodeId) {
+        // 后台节点的目录失效仅精准清理其分桶缓存，绝不污染当前聚焦节点的同名路径缓存。
+        set((prev) => {
+          const bucket = prev.byNode[cleanNodeId];
+          if (!bucket) return prev;
+          const prefix = `${changedRoot}::`;
+          const nextDirCache = Object.fromEntries(
+            Object.entries(bucket.directoryCache).filter(([k]) => !k.startsWith(prefix)),
+          );
+          const nextMentions = Object.fromEntries(
+            Object.entries(bucket.mentionsCache).filter(([k]) => !k.startsWith(prefix)),
+          );
+          return {
+            byNode: {
+              ...prev.byNode,
+              [cleanNodeId]: {
+                ...bucket,
+                directoryCache: nextDirCache,
+                mentionsCache: nextMentions,
+              },
+            },
+          };
+        });
+        return;
+      }
       const aliases = Object.entries(get().canonicalRoots)
         .filter(([alias, canonical]) => alias !== changedRoot && canonical === changedRoot)
         .map(([alias]) => alias);
@@ -5365,7 +5604,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         if (
           hasExplicitDirs &&
           (foreground === root || activeWatchedRoots.has(root)) &&
-          typeof getVerdorClient().listDirectory === 'function'
+          typeof scopedClient().listDirectory === 'function'
         ) {
           const expandedSet = new Set(['', ...(get().expandedDirs[root] ?? [])]);
           for (const dir of expandedSet) {
@@ -5453,7 +5692,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           markWorkspaceFsRpc: true,
           shouldSkipCommit: () => Boolean(get().fileDrafts[key]?.inFlight),
           rpcCall: (offset) =>
-            getVerdorClient().readWorkspaceFile({
+            scopedClient().readWorkspaceFile({
               workspaceRoot: safeRoot,
               relativePath: path,
               offsetBytes: offset,
@@ -5510,7 +5749,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (!path) {
         throw new Error('该路径不在当前工作区或已挂载仓库范围内，无法保存');
       }
-      const client = getVerdorClient();
+      const client = scopedClient();
       if (typeof client.writeWorkspaceFile !== 'function') {
         throw new Error('当前后台服务版本暂不支持直接保存文件，请升级并重启后台服务后重试');
       }
@@ -5577,7 +5816,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         throw new Error('外部文件路径无效');
       }
       const cleanPath = externalPathAliases.get(cleanInput) ?? cleanInput;
-      const client = getVerdorClient();
+      const client = scopedClient();
       if (typeof client.readExternalFile !== 'function') {
         throw new Error('当前后台服务版本暂不支持读取外部文件，请升级并重启后台服务后重试');
       }
@@ -5661,6 +5900,73 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       return evicted;
     },
 
+    projectNode: (nodeId) => {
+      const nextNode = nodeId.trim() || 'default';
+      set((prev) => {
+        if (prev.activeNodeId === nextNode) return prev;
+        const savedPrev = snapshotWorkspaceNodeBucket(prev);
+        const nextByNode = {
+          ...prev.byNode,
+          [prev.activeNodeId]: savedPrev,
+        };
+        const targetBucket = nextByNode[nextNode] ?? createEmptyWorkspaceNodeBucket();
+        return {
+          activeNodeId: nextNode,
+          byNode: nextByNode,
+          ...targetBucket,
+        };
+      });
+    },
+
+    resetNode: (nodeId) => {
+      const clean = nodeId.trim();
+      if (!clean) return;
+      const prefix = `${clean}::`;
+      for (const [key, timer] of [...watches.entries()]) {
+        if (key.startsWith(prefix)) {
+          clearTimeout(timer);
+          watches.delete(key);
+        }
+      }
+      for (const [key, timer] of [...gitRefreshTimers.entries()]) {
+        if (key.startsWith(prefix)) {
+          clearTimeout(timer);
+          gitRefreshTimers.delete(key);
+        }
+      }
+      for (const key of [...gitInflight.keys()]) {
+        if (key.startsWith(prefix)) gitInflight.delete(key);
+      }
+      for (const key of [...activeWatchedRoots]) {
+        if (key.startsWith(prefix)) activeWatchedRoots.delete(key);
+      }
+      for (const key of [...unsupportedWatchRoots]) {
+        if (key.startsWith(prefix)) unsupportedWatchRoots.delete(key);
+      }
+      for (const key of [...directoryLoads.keys()]) {
+        if (key.startsWith(prefix)) directoryLoads.delete(key);
+      }
+      const state = get();
+      const targetBucket =
+        state.activeNodeId === clean ? snapshotWorkspaceNodeBucket(state) : state.byNode[clean];
+      if (targetBucket) {
+        for (const preview of Object.values(targetBucket.filePreviewCache)) {
+          if (preview.binaryObjectUrl) URL.revokeObjectURL(preview.binaryObjectUrl);
+        }
+      }
+      set((prev) => {
+        const nextByNode = { ...prev.byNode };
+        delete nextByNode[clean];
+        if (prev.activeNodeId === clean) {
+          return {
+            byNode: nextByNode,
+            ...createEmptyWorkspaceNodeBucket(),
+          };
+        }
+        return { byNode: nextByNode };
+      });
+    },
+
     reset: () => {
       generation++;
       gitVersions.clear();
@@ -5695,59 +6001,19 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       loadedGitHistoryRoots.clear();
       commitDetailInFlight.clear();
       commitFileDiffInFlight.clear();
-      for (const preview of Object.values(get().filePreviewCache)) {
+      const prevState = get();
+      for (const preview of Object.values(prevState.filePreviewCache)) {
         if (preview.binaryObjectUrl) URL.revokeObjectURL(preview.binaryObjectUrl);
       }
+      for (const bucket of Object.values(prevState.byNode)) {
+        for (const preview of Object.values(bucket.filePreviewCache)) {
+          if (preview.binaryObjectUrl) URL.revokeObjectURL(preview.binaryObjectUrl);
+        }
+      }
       set({
-        workspaceRoot: '',
-        gitStatus: null,
-        worktrees: [],
-        gitStatusRoot: '',
-        gitStatusByRoot: {},
-        mentionsCache: {},
-        skills: [],
-        skillsLoading: false,
-        slashCommands: [],
-        slashCommandsSessionId: '',
-        inspectorTab: 'diff',
-        selectedFilePath: null,
-        composerQuotes: [],
-        loadingGit: false,
-        lastError: null,
-        gitSubView: 'changes',
-        gitTargetRoot: null,
-        historyByRoot: {},
-        selectedGitCommit: null,
-        gitCommitDetails: {},
-        gitCommitFileDiffs: {},
-        selectedCheckpointTurnId: null,
-        checkpointRevision: 0,
-        diffFilter: 'all',
-        diffViewMode: 'auto',
-        selectedDiffStaged: false,
-        fileDiffCache: {},
-        pendingReviewComments: [],
-        gitCapabilities: {
-          supportsFileDiffRpc: null,
-          supportsStageCommitRpc: null,
-          supportsDiffCallback: null,
-        },
-        diffActiveRoots: [],
-        diffSheetActive: false,
-        diffSyncRevisionByRoot: {},
-        diffDirtyByRoot: {},
-        canonicalRoots: {},
-        directoryCache: {},
-        expandedDirs: {},
-        filePreviewCache: {},
-        supportsFsRpc: null,
-        supportsFileWriteRpc: null,
-        fileDrafts: {},
-        markdownDrafts: {},
-        pendingReviewSending: false,
-        revealFileRequest: null,
-        revealMarkdownBlockRequest: null,
-        revealSourceLineRequest: null,
+        activeNodeId: 'default',
+        byNode: {},
+        ...createEmptyWorkspaceNodeBucket(),
       });
     },
   };

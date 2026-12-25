@@ -15,9 +15,8 @@ import { Monitor } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
-import { getPlatformCapabilities, getVerdorClient } from '@/platform';
+import { getPlatformCapabilities } from '@/platform';
 import { useComputerStore } from '@/stores/computer.store';
-import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import {
   SettingsGroupCard,
@@ -25,6 +24,7 @@ import {
   SettingsSectionDivider,
   SettingsSwitch,
 } from '../components/SettingRow';
+import { getSettingsScopedClient, useSettingsTargetDevice } from '../settingsTargetNode';
 
 // ==============================
 // 导出属性契约与电脑操作独立分区组件
@@ -43,12 +43,7 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
   const { t } = useAppTranslation('settings');
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const connectionStatus = useConnectionStore((s) => s.connection.status);
-  const isLocalTransport = useConnectionStore((s) => s.connection.isLocalTransport === true);
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const nodeKey = activeNodeId || endpointAddress || 'default';
-  const isConnected = connectionStatus === 'connected';
+  const { targetNodeId, isConnected, isLocalTransport, nodeKey } = useSettingsTargetDevice();
 
   const [summaryLoading, setSummaryLoading] = React.useState(false);
   const [computerUseEnabled, setComputerUseEnabled] = React.useState(false);
@@ -65,6 +60,8 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
 
   const requestGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
+  const targetNodeIdRef = React.useRef(targetNodeId);
+  targetNodeIdRef.current = targetNodeId;
 
   const fetchSummary = React.useCallback(async () => {
     if (!isConnected || !canUseComputerControl || !isLocalTransport) {
@@ -74,7 +71,9 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
     const expectedNode = activeNodeKeyRef.current;
     setSummaryLoading(true);
     try {
-      const data: GetConfigSummaryResponse__Output = await getVerdorClient().getConfigSummary();
+      const data: GetConfigSummaryResponse__Output = await getSettingsScopedClient(
+        targetNodeIdRef.current,
+      ).getConfigSummary();
       if (requestGenRef.current !== gen || activeNodeKeyRef.current !== expectedNode) return;
       setComputerUseEnabled(Boolean(data.computerUseEnabled));
       setComputerUseImagesEnabled(Boolean(data.computerUseImagesEnabled));
@@ -125,7 +124,9 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
     setComputerUseEnabled(next);
     setComputerSaving(true);
     try {
-      const updated = await getVerdorClient().updateSettings({ computerUseEnabled: next });
+      const updated = await getSettingsScopedClient(targetNodeIdRef.current).updateSettings({
+        computerUseEnabled: next,
+      });
       if (generation !== requestGenRef.current) return;
       setComputerUseEnabled(Boolean(updated.computerUseEnabled));
       if (!updated.computerUseEnabled) {
@@ -153,7 +154,9 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
     setComputerUseImagesEnabled(next);
     setComputerSaving(true);
     try {
-      const updated = await getVerdorClient().updateSettings({ computerUseImagesEnabled: next });
+      const updated = await getSettingsScopedClient(targetNodeIdRef.current).updateSettings({
+        computerUseImagesEnabled: next,
+      });
       if (generation !== requestGenRef.current) return;
       setComputerUseImagesEnabled(Boolean(updated.computerUseImagesEnabled));
       void useComputerStore.getState().refreshStatus();
@@ -179,7 +182,9 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
     setComputerAllowedApps(next);
     setComputerSaving(true);
     try {
-      const updated = await getVerdorClient().updateSettings({ computerUseAllowedApps: next });
+      const updated = await getSettingsScopedClient(targetNodeIdRef.current).updateSettings({
+        computerUseAllowedApps: next,
+      });
       if (generation !== requestGenRef.current) return;
       setComputerAllowedApps(
         Array.isArray(updated.computerUseAllowedApps?.appIds)
@@ -208,7 +213,9 @@ export const ComputerSection: React.FC<ComputerSectionProps> = ({ focusRowId }) 
     setComputerAllowedApps([]);
     setComputerSaving(true);
     try {
-      const updated = await getVerdorClient().updateSettings({ computerUseAllowedApps: [] });
+      const updated = await getSettingsScopedClient(targetNodeIdRef.current).updateSettings({
+        computerUseAllowedApps: [],
+      });
       if (generation !== requestGenRef.current) return;
       setComputerAllowedApps(
         Array.isArray(updated.computerUseAllowedApps?.appIds)

@@ -67,6 +67,8 @@ export const RIGHT_SIDE_PERSIST_DEBOUNCE_MS = 400;
 
 /** 单个会话在渲染层内存热缓存中的完整 Right Side 记录。 */
 export interface CachedSessionRightSide {
+  /** 归属节点标识（多节点并发池隔离键组成部分）。 */
+  readonly nodeId?: string;
   /** 会话 ID。 */
   readonly sessionId: string;
   /** 最近采集或水合净化后的规范持久化载荷。 */
@@ -124,6 +126,8 @@ export interface ProjectedRightSideGeometry {
 
 /** 服务端快照水合可选控制参数。 */
 export interface HydrateSessionRightSideOptions {
+  /** 显式指定的目标节点标识（缺省回退至当前活跃节点）。 */
+  readonly nodeId?: string;
   /** 双向代次守卫：为 `false` 时说明用户已切至其他会话，仅更新热缓存绝不污染前台 UI（默认 `true`）。 */
   readonly isCurrentActive?: boolean;
   /** 当服务端尚无记录时用于生成干净初始态的上下文覆盖。 */
@@ -144,12 +148,33 @@ export interface RightSideChangedNoticeLike {
 // 进程内协调器状态存储
 // ==============================
 
+interface PendingRightSideSnapshot {
+  readonly nodeId: string;
+  readonly sessionId: string;
+  readonly payload: SessionRightSideStatePayload;
+}
+
 const selfClientId = createStableClientId();
 const cacheBySession = new Map<string, CachedSessionRightSide>();
 const persistenceUnsupportedByNode = new Set<string>();
 const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const pendingSnapshots = new Map<string, SessionRightSideStatePayload>();
+const pendingSnapshots = new Map<string, PendingRightSideSnapshot>();
 const inFlightFlushes = new Map<string, Promise<void>>();
+
+/** 生成 `${nodeId}::${sessionId}` 复合 Right Side 热缓存与防抖键。 */
+export function makeRightSideCacheKey(nodeId: string | null | undefined, sessionId: string): string {
+  const cleanNode = (nodeId ?? '').trim() || resolveActiveNodeKey();
+  return `${cleanNode}::${sessionId.trim()}`;
+}
+
+function getScopedClient(nodeId?: string | null) {
+  const client = getVerdorClient();
+  const clean = (nodeId ?? '').trim();
+  if (clean && clean !== 'default-node' && typeof client.forNode === 'function') {
+    return client.forNode(clean);
+  }
+  return client;
+}
 
 // ==============================
 // 导出协调器公共接口
@@ -178,8 +203,13 @@ export function isRightSideUnimplementedError(error: unknown): boolean {
 }
 
 /** 读取指定会话的内存热缓存条目（只读快照）。 */
-export function getCachedSessionRightSide(sessionId: string): CachedSessionRightSide | undefined {
-  return cacheBySession.get(sessionId);
+export function getCachedSessionRightSide(
+  sessionId: string,
+  nodeId?: string,
+): CachedSessionRightSide | undefined {
+  const sid = sessionId.trim();
+  if (!sid) return undefined;
+  return cacheBySession.get(makeRightSideCacheKey(nodeId, sid));
 }
 
 /**
@@ -218,13 +248,16 @@ export function normalizeServerRightSideRecord(
  * 几何宽度与分栏比例严格优先读取该会话缓存中的 `storedRightBaseWidth` / `storedCustomSheetWidth` /
  * `storedSplitRatio`，确保小屏视口临时钳制绝不会被误采并写回数据库。
  */
-export function collectCurrentSessionPayload(sessionId: string): SessionRightSideStatePayload {
+export function collectCurrentSessionPayload(
+  sessionId: string,
+  nodeId?: string,
+): SessionRightSideStatePayload {
   const ui = useUiStore.getState();
   const ws = useWorkspaceStore.getState();
   const terminal = useTerminalStore.getState();
   const project = useProjectStore.getState();
   const browser = useBrowserStore.getState().exportPersistableBrowserState(sessionId);
-  const cached = cacheBySession.get(sessionId);
+  const cached = cacheBySession.get(makeRightSideCacheKey(nodeId, sessionId));
 
   const storedBaseWidth = cached ? cached.storedRightBaseWidth : clampStoredBaseWidth(ui.rightBaseWidth);
   const storedSheet0 = cached
@@ -268,12 +301,15 @@ export function collectCurrentSessionPayload(sessionId: string): SessionRightSid
 export function recordActiveDragGeometry(
   sessionId: string,
   patch: ActiveDragGeometryPatch,
+  nodeId?: string,
 ): void {
   const sid = sessionId.trim();
   if (!sid) return;
+  const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
+  const cacheKey = makeRightSideCacheKey(lockedNodeId, sid);
 
-  const existing = cacheBySession.get(sid);
-  const basePayload = existing?.payload ?? collectCurrentSessionPayload(sid);
+  const existing = cacheBySession.get(cacheKey);
+  const basePayload = existing?.payload ?? collectCurrentSessionPayload(sid, lockedNodeId);
 
   const nextStoredBaseWidth =
     patch.rightBaseWidth !== undefined
@@ -310,7 +346,8 @@ export function recordActiveDragGeometry(
     ],
   };
 
-  cacheBySession.set(sid, {
+  cacheBySession.set(cacheKey, {
+    nodeId: lockedNodeId,
     sessionId: sid,
     payload: nextPayload,
     revision: existing?.revision ?? 0,
@@ -326,7 +363,7 @@ export function recordActiveDragGeometry(
   });
 
   if (patch.scheduleSave !== false) {
-    schedulePersist(sid, nextPayload);
+    schedulePersist(sid, nextPayload, lockedNodeId);
   }
 }
 
@@ -340,8 +377,9 @@ export function projectRightSideGeometryForViewport(
     readonly sidebarOpen?: boolean;
     readonly sidebarWidth?: number;
   },
+  nodeId?: string,
 ): ProjectedRightSideGeometry {
-  const cached = cacheBySession.get(sessionId);
+  const cached = cacheBySession.get(makeRightSideCacheKey(nodeId, sessionId));
   const ui = useUiStore.getState();
   const storedRightBaseWidth = cached
     ? cached.storedRightBaseWidth
@@ -378,13 +416,16 @@ export function projectRightSideGeometryForViewport(
  */
 export function markSessionRightSideDirty(
   sessionId: string,
-  options?: { readonly immediate?: boolean },
+  options?: { readonly immediate?: boolean; readonly nodeId?: string },
 ): void {
   const sid = sessionId.trim();
   if (!sid) return;
-  const snapshot = collectCurrentSessionPayload(sid);
-  const existing = cacheBySession.get(sid);
-  cacheBySession.set(sid, {
+  const lockedNodeId = (options?.nodeId ?? '').trim() || resolveActiveNodeKey();
+  const cacheKey = makeRightSideCacheKey(lockedNodeId, sid);
+  const snapshot = collectCurrentSessionPayload(sid, lockedNodeId);
+  const existing = cacheBySession.get(cacheKey);
+  cacheBySession.set(cacheKey, {
+    nodeId: lockedNodeId,
     sessionId: sid,
     payload: snapshot,
     revision: existing?.revision ?? 0,
@@ -403,58 +444,77 @@ export function markSessionRightSideDirty(
   });
 
   if (options?.immediate) {
-    pendingSnapshots.set(sid, snapshot);
-    void flushPendingRightSidePersistence(sid);
+    pendingSnapshots.set(cacheKey, { nodeId: lockedNodeId, sessionId: sid, payload: snapshot });
+    void flushPendingRightSidePersistence(sid, lockedNodeId);
     return;
   }
-  schedulePersist(sid, snapshot);
+  schedulePersist(sid, snapshot, lockedNodeId);
 }
 
 /**
- * 为指定会话调度 400ms 防抖 `UpsertSessionRightSideState` 写盘任务。
+ * 为指定会话调度 400ms 防抖 `UpsertSessionRightSideState` 写盘任务（锁定目标节点与 `client.forNode(nodeId)`）。
  */
 export function schedulePersist(
   sessionId: string,
   snapshotOverride?: SessionRightSideStatePayload,
+  nodeId?: string,
 ): void {
   const sid = sessionId.trim();
   if (!sid) return;
-  const snapshot = snapshotOverride ?? collectCurrentSessionPayload(sid);
-  pendingSnapshots.set(sid, snapshot);
+  const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
+  const cacheKey = makeRightSideCacheKey(lockedNodeId, sid);
+  const snapshot = snapshotOverride ?? collectCurrentSessionPayload(sid, lockedNodeId);
+  pendingSnapshots.set(cacheKey, { nodeId: lockedNodeId, sessionId: sid, payload: snapshot });
 
-  const prevTimer = pendingTimers.get(sid);
+  const prevTimer = pendingTimers.get(cacheKey);
   if (prevTimer !== undefined) {
     clearTimeout(prevTimer);
   }
+  const lockedClient = getScopedClient(lockedNodeId);
   const timer = setTimeout(() => {
-    pendingTimers.delete(sid);
-    void flushPendingRightSidePersistence(sid);
+    pendingTimers.delete(cacheKey);
+    void flushSingleSession(cacheKey, lockedNodeId, sid, lockedClient);
   }, RIGHT_SIDE_PERSIST_DEBOUNCE_MS);
-  pendingTimers.set(sid, timer);
+  pendingTimers.set(cacheKey, timer);
 }
 
 /**
  * 立即冲刷指定会话（或全部待落盘会话）的 Right Side 持久化更新。
  *
  * @remarks
- * 使用离开/标脏瞬间捕获的静态快照副本发包，确保快速连切 `A → B → C` 时绝不会把 `B` 的字段写到 `A`；
+ * 使用离开/标脏瞬间捕获的静态快照副本与锁定节点客户端发包，确保跨设备快速连切 `A → B → C` 时绝不会把状态错写到另一节点；
  * 当远端或旧版 Daemon 返回 `UNIMPLEMENTED` 时自动记录节点降级标记并静默返回，绝不抛错。
  */
-export async function flushPendingRightSidePersistence(sessionId?: string): Promise<void> {
+export async function flushPendingRightSidePersistence(
+  sessionId?: string,
+  nodeId?: string,
+): Promise<void> {
   if (sessionId !== undefined) {
     const sid = sessionId.trim();
     if (!sid) return;
-    await flushSingleSession(sid);
+    const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
+    const cacheKey = makeRightSideCacheKey(lockedNodeId, sid);
+    await flushSingleSession(cacheKey, lockedNodeId, sid);
     return;
   }
 
-  const allIds = new Set<string>([...pendingTimers.keys(), ...pendingSnapshots.keys()]);
-  for (const [sid, entry] of cacheBySession.entries()) {
-    if (entry.dirty) {
-      allIds.add(sid);
+  const targets = new Map<string, { nodeId: string; sessionId: string }>();
+  for (const [cacheKey, snap] of pendingSnapshots.entries()) {
+    targets.set(cacheKey, { nodeId: snap.nodeId, sessionId: snap.sessionId });
+  }
+  for (const [cacheKey, entry] of cacheBySession.entries()) {
+    if (entry.dirty || pendingTimers.has(cacheKey)) {
+      targets.set(cacheKey, {
+        nodeId: entry.nodeId || resolveActiveNodeKey(),
+        sessionId: entry.sessionId,
+      });
     }
   }
-  await Promise.all([...allIds].map((sid) => flushSingleSession(sid)));
+  await Promise.all(
+    [...targets.entries()].map(([cacheKey, info]) =>
+      flushSingleSession(cacheKey, info.nodeId, info.sessionId),
+    ),
+  );
 }
 
 /**
@@ -479,16 +539,24 @@ export function registerRightSideBeforeUnloadFlush(): () => void {
  * 2. 若存在脏修改或待冲刷防抖定时任务，则以静态快照副本异步冲刷写盘（不阻塞切换）；
  * 3. 调用主进程 `browser.suspendSessionSurfaces(prevSessionId)` 隐藏保活原生视图并撤除景深光幕（绝不销毁）。
  */
-export function beforeLeaveSession(prevSessionId: string | null): void {
+export function beforeLeaveSession(prevSessionId: string | null, nodeId?: string): void {
   const sid = prevSessionId?.trim();
   if (!sid) return;
+  const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
+  const cacheKey = makeRightSideCacheKey(lockedNodeId, sid);
 
-  const snapshot = collectCurrentSessionPayload(sid);
-  const existing = cacheBySession.get(sid);
+  const snapshot = collectCurrentSessionPayload(sid, lockedNodeId);
+  const existing = cacheBySession.get(cacheKey);
   const payloadChanged = !existing || JSON.stringify(existing.payload) !== JSON.stringify(snapshot);
-  const shouldFlush = Boolean(existing?.dirty || pendingTimers.has(sid) || pendingSnapshots.has(sid) || (existing?.hydratedFromServer && payloadChanged));
+  const shouldFlush = Boolean(
+    existing?.dirty ||
+      pendingTimers.has(cacheKey) ||
+      pendingSnapshots.has(cacheKey) ||
+      (existing?.hydratedFromServer && payloadChanged),
+  );
 
-  cacheBySession.set(sid, {
+  cacheBySession.set(cacheKey, {
+    nodeId: lockedNodeId,
     sessionId: sid,
     payload: snapshot,
     revision: existing?.revision ?? 0,
@@ -507,11 +575,11 @@ export function beforeLeaveSession(prevSessionId: string | null): void {
   });
 
   if (shouldFlush) {
-    pendingSnapshots.set(sid, snapshot);
-    void flushPendingRightSidePersistence(sid);
+    pendingSnapshots.set(cacheKey, { nodeId: lockedNodeId, sessionId: sid, payload: snapshot });
+    void flushPendingRightSidePersistence(sid, lockedNodeId);
   }
 
-  void getVerdorClient().browser?.suspendSessionSurfaces?.(sid)?.catch(() => {});
+  void getScopedClient(lockedNodeId).browser?.suspendSessionSurfaces?.(sid)?.catch(() => {});
 }
 
 /**
@@ -523,19 +591,21 @@ export function beforeLeaveSession(prevSessionId: string | null): void {
 export function enterSessionOptimistic(
   nextSessionId: string | null,
   _ctx?: DefaultSessionRightSideContext,
+  nodeId?: string,
 ): CachedSessionRightSide | null {
   const sid = nextSessionId?.trim() || null;
+  const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
 
   useUiStore.getState().exitFilePreviewMaximize();
   useBrowserStore.getState().setActiveSession(sid);
-  void getVerdorClient().browser?.setActiveSession?.(sid)?.catch(() => {});
+  void getScopedClient(lockedNodeId).browser?.setActiveSession?.(sid)?.catch(() => {});
 
   if (!sid) {
     collapseTransientSheetsForSwitch();
     return null;
   }
 
-  const cached = cacheBySession.get(sid);
+  const cached = cacheBySession.get(makeRightSideCacheKey(lockedNodeId, sid));
   if (cached && !cached.stale) {
     projectPayloadToStores(sid, cached.payload);
     return cached;
@@ -557,9 +627,11 @@ export function hydrateSessionFromServer(
   opts?: HydrateSessionRightSideOptions,
 ): CachedSessionRightSide {
   const sid = sessionId.trim();
+  const lockedNodeId = (opts?.nodeId ?? '').trim() || resolveActiveNodeKey();
+  const cacheKey = makeRightSideCacheKey(lockedNodeId, sid);
   const isCurrentActive = opts?.isCurrentActive !== false;
   const normalized = normalizeServerRightSideRecord(serverRecord);
-  const existing = cacheBySession.get(sid);
+  const existing = cacheBySession.get(cacheKey);
 
   // 双向版本号与本地脏编辑保护：本地有未冲刷脏编辑或已知 revision 不落后于服务端时，绝不回滚本地状态
   const keepLocalOverServer =
@@ -575,13 +647,14 @@ export function hydrateSessionFromServer(
     const sanitizedLocal = sanitizeSessionRightSide(existing.payload, sanitizeCtx);
     const updated: CachedSessionRightSide = {
       ...existing,
+      nodeId: lockedNodeId,
       payload: sanitizedLocal.payload,
       stale: false,
       readOnlyFiles: sanitizedLocal.readOnlyFiles,
       browserAutomationDisabled: sanitizedLocal.browserAutomationDisabled,
       updatedUnixMs: Date.now(),
     };
-    cacheBySession.set(sid, updated);
+    cacheBySession.set(cacheKey, updated);
     useBrowserStore.getState().hydrateSessionManualTabs(sid, sanitizedLocal.payload.browser);
     if (isCurrentActive) {
       projectPayloadToStores(sid, sanitizedLocal.payload);
@@ -600,6 +673,7 @@ export function hydrateSessionFromServer(
   const sanitized = sanitizeSessionRightSide(rawPayload, sanitizeCtx);
 
   const nextCached: CachedSessionRightSide = {
+    nodeId: lockedNodeId,
     sessionId: sid,
     payload: sanitized.payload,
     revision: normalized?.revision ?? 0,
@@ -617,7 +691,7 @@ export function hydrateSessionFromServer(
     updatedUnixMs: normalized?.updatedUnixMs || Date.now(),
   };
 
-  cacheBySession.set(sid, nextCached);
+  cacheBySession.set(cacheKey, nextCached);
   // 合并服务端手动标签（默认 hydratedLazy: true）同时无损保留本机存活的 AI 受控标签
   useBrowserStore.getState().hydrateSessionManualTabs(sid, sanitized.payload.browser);
 
@@ -627,11 +701,11 @@ export function hydrateSessionFromServer(
   }
 
   if (!normalized && opts?.persistIfDefaultCreated) {
-    cacheBySession.set(sid, { ...nextCached, dirty: true });
-    schedulePersist(sid, sanitized.payload);
+    cacheBySession.set(cacheKey, { ...nextCached, dirty: true });
+    schedulePersist(sid, sanitized.payload, lockedNodeId);
   }
 
-  return cacheBySession.get(sid) ?? nextCached;
+  return cacheBySession.get(cacheKey) ?? nextCached;
 }
 
 /**
@@ -643,9 +717,12 @@ export async function handleRightSideChangedNotice(
   notice: SessionRightSideChangedNotice__Output | RightSideChangedNoticeLike,
   activeSessionId: string | null,
   sanitizeCtx?: SanitizeSessionRightSideContext,
+  nodeId?: string,
 ): Promise<boolean> {
   const sid = notice.sessionId?.trim();
   if (!sid) return false;
+  const targetNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
+  const cacheKey = makeRightSideCacheKey(targetNodeId, sid);
 
   // 1. 回声过滤：忽略本客户端自身发起写入引发的广播通知
   if (notice.updatedByClientId && notice.updatedByClientId === selfClientId) {
@@ -654,7 +731,7 @@ export async function handleRightSideChangedNotice(
 
   // 2. 版本号过滤：忽略不高于已知 revision 的乱序/重复通知
   const noticeRevision = Number(notice.revision ?? 0);
-  const existing = cacheBySession.get(sid);
+  const existing = cacheBySession.get(cacheKey);
   if (
     existing &&
     existing.hydratedFromServer &&
@@ -665,10 +742,11 @@ export async function handleRightSideChangedNotice(
     return false;
   }
 
-  // 3. 后台会话：仅标记其热缓存过期，等待下次切入时重新拉取合并
-  if (!activeSessionId || sid !== activeSessionId) {
+  const activeNodeKey = resolveActiveNodeKey();
+  // 3. 后台会话（或非当前聚焦节点的同名会话）：仅标记其热缓存过期，等待下次切入时重新拉取合并
+  if (!activeSessionId || sid !== activeSessionId || targetNodeId !== activeNodeKey) {
     if (existing && !existing.dirty) {
-      cacheBySession.set(sid, { ...existing, stale: true });
+      cacheBySession.set(cacheKey, { ...existing, stale: true });
     }
     return true;
   }
@@ -678,12 +756,11 @@ export async function handleRightSideChangedNotice(
     return false;
   }
 
-  const nodeKey = resolveActiveNodeKey();
-  if (persistenceUnsupportedByNode.has(nodeKey)) {
+  if (persistenceUnsupportedByNode.has(targetNodeId)) {
     return false;
   }
 
-  const client = getVerdorClient();
+  const client = getScopedClient(targetNodeId);
   if (typeof client.getSessionRightSideState !== 'function') {
     return false;
   }
@@ -691,19 +768,20 @@ export async function handleRightSideChangedNotice(
   try {
     const latest = await client.getSessionRightSideState(sid);
     if (!latest) return false;
-    const latestCached = cacheBySession.get(sid);
+    const latestCached = cacheBySession.get(cacheKey);
     if (latestCached?.dirty) return false;
     if (latestCached?.hydratedFromServer && latest.revision <= latestCached.revision) {
       return false;
     }
     const effectiveCtx = sanitizeCtx ?? buildFallbackSanitizeContext();
     hydrateSessionFromServer(sid, latest, effectiveCtx, {
+      nodeId: targetNodeId,
       isCurrentActive: true,
     });
     return true;
   } catch (error) {
     if (isRightSideUnimplementedError(error)) {
-      persistenceUnsupportedByNode.add(nodeKey);
+      persistenceUnsupportedByNode.add(targetNodeId);
     }
     return false;
   }
@@ -715,14 +793,18 @@ export async function handleRightSideChangedNotice(
 export function resanitizeActiveSession(
   sessionId: string,
   sanitizeCtx: SanitizeSessionRightSideContext,
+  nodeId?: string,
 ): SanitizedSessionRightSideResult | null {
   const sid = sessionId.trim();
   if (!sid) return null;
-  const currentPayload = collectCurrentSessionPayload(sid);
+  const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
+  const cacheKey = makeRightSideCacheKey(lockedNodeId, sid);
+  const currentPayload = collectCurrentSessionPayload(sid, lockedNodeId);
   const result = sanitizeSessionRightSide(currentPayload, sanitizeCtx);
-  const existing = cacheBySession.get(sid);
+  const existing = cacheBySession.get(cacheKey);
 
-  cacheBySession.set(sid, {
+  cacheBySession.set(cacheKey, {
+    nodeId: lockedNodeId,
     sessionId: sid,
     payload: result.payload,
     revision: existing?.revision ?? 0,
@@ -749,36 +831,68 @@ export function resanitizeActiveSession(
 /**
  * 会话删除联动清理：取消待落盘定时器、清空热缓存与浏览器会话桶，并回收主进程原生浏览器表面。
  */
-export function handleSessionDeleted(sessionId: string): void {
+export function handleSessionDeleted(sessionId: string, nodeId?: string): void {
   const sid = sessionId.trim();
   if (!sid) return;
-  const timer = pendingTimers.get(sid);
+  const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
+  const cacheKey = makeRightSideCacheKey(lockedNodeId, sid);
+  const timer = pendingTimers.get(cacheKey);
   if (timer !== undefined) {
     clearTimeout(timer);
-    pendingTimers.delete(sid);
+    pendingTimers.delete(cacheKey);
   }
-  pendingSnapshots.delete(sid);
-  cacheBySession.delete(sid);
+  pendingSnapshots.delete(cacheKey);
+  cacheBySession.delete(cacheKey);
   useBrowserStore.getState().clearSessionBucket(sid);
-  void getVerdorClient().browser?.disposeSessionSurfaces?.(sid)?.catch(() => {});
+  void getScopedClient(lockedNodeId).browser?.disposeSessionSurfaces?.(sid)?.catch(() => {});
 }
 
 /**
  * 会话归档联动清理：保留 SQLite 持久化记录供只读查看，仅撤销 AI 浏览器受控态并释放隔离视图。
  */
-export function handleSessionArchived(sessionId: string): void {
+export function handleSessionArchived(sessionId: string, nodeId?: string): void {
   const sid = sessionId.trim();
   if (!sid) return;
-  const existing = cacheBySession.get(sid);
+  const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
+  const cacheKey = makeRightSideCacheKey(lockedNodeId, sid);
+  const existing = cacheBySession.get(cacheKey);
   if (existing) {
-    cacheBySession.set(sid, {
+    cacheBySession.set(cacheKey, {
       ...existing,
       readOnlyFiles: true,
       browserAutomationDisabled: true,
     });
   }
   useBrowserStore.getState().clearSessionControlledTabs(sid);
-  void getVerdorClient().browser?.disposeSessionSurfaces?.(sid)?.catch(() => {});
+  void getScopedClient(lockedNodeId).browser?.disposeSessionSurfaces?.(sid)?.catch(() => {});
+}
+
+/** 单节点断连时仅清理该节点的 Right Side 热缓存与防抖定时器（完整保留其他在线节点）。 */
+export function resetCoordinatorForNode(nodeId: string): void {
+  const clean = nodeId.trim();
+  if (!clean) return;
+  const prefix = `${clean}::`;
+  for (const [key, timer] of pendingTimers.entries()) {
+    if (key.startsWith(prefix)) {
+      clearTimeout(timer);
+      pendingTimers.delete(key);
+    }
+  }
+  for (const key of [...pendingSnapshots.keys()]) {
+    if (key.startsWith(prefix)) {
+      pendingSnapshots.delete(key);
+    }
+  }
+  for (const key of [...cacheBySession.keys()]) {
+    if (key.startsWith(prefix)) {
+      cacheBySession.delete(key);
+    }
+  }
+  for (const key of [...inFlightFlushes.keys()]) {
+    if (key.startsWith(prefix)) {
+      inFlightFlushes.delete(key);
+    }
+  }
 }
 
 /** 切换连接节点或断连时清空会话热缓存与防抖定时器（保留节点级 `UNIMPLEMENTED` 降级记录）。 */
@@ -876,18 +990,24 @@ export function buildSessionRightSideSanitizeContext(
  * 捕获会话级 Right Side 变更并调度 400ms 防抖写盘；纯几何宽度拖拽变更由拖拽结束回调调用
  * {@link recordActiveDragGeometry} 显式提交，确保窗口缩放钳制永不触发写回。
  */
-export function startRightSideStoreAutoSync(getActiveSessionId: () => string | null): () => void {
+export function startRightSideStoreAutoSync(
+  getActiveSessionId: () => string | null,
+  getActiveNodeId?: () => string | null,
+): () => void {
   setRightSideActiveSessionProbe(() => Boolean(getActiveSessionId()?.trim()));
+
+  const resolveCurrentNodeId = () => (getActiveNodeId?.() ?? '').trim() || resolveActiveNodeKey();
 
   const triggerDirtyIfActive = () => {
     if (isBrowserUiSyncSuppressed()) return;
     if (useUiStore.getState().rightDragging) return;
     const sid = getActiveSessionId()?.trim();
     if (!sid) return;
-    const cached = cacheBySession.get(sid);
+    const nodeId = resolveCurrentNodeId();
+    const cached = cacheBySession.get(makeRightSideCacheKey(nodeId, sid));
     // 仅在已完成首次水合或已有缓存时响应交互变更，防止冷启动切会话前误将上一会话初始态写给新会话
     if (!cached) return;
-    markSessionRightSideDirty(sid);
+    markSessionRightSideDirty(sid, { nodeId });
   };
 
   const unsubUi = useUiStore.subscribe((state, prev) => {
@@ -934,14 +1054,15 @@ export function startRightSideStoreAutoSync(getActiveSessionId: () => string | n
     if (isBrowserUiSyncSuppressed()) return;
     const sid = getActiveSessionId()?.trim();
     if (!sid || state.activeSessionId !== sid) return;
-    const cached = cacheBySession.get(sid);
+    const nodeId = resolveCurrentNodeId();
+    const cached = cacheBySession.get(makeRightSideCacheKey(nodeId, sid));
     if (!cached) return;
     const exported = JSON.stringify(state.exportPersistableBrowserState(sid));
-    if (lastBrowserExportSessionId === sid && lastBrowserExportJson === exported) {
+    if (lastBrowserExportSessionId === `${nodeId}::${sid}` && lastBrowserExportJson === exported) {
       return;
     }
     const prevCachedJson = JSON.stringify(cached.payload.browser);
-    lastBrowserExportSessionId = sid;
+    lastBrowserExportSessionId = `${nodeId}::${sid}`;
     lastBrowserExportJson = exported;
     if (exported !== prevCachedJson) {
       triggerDirtyIfActive();
@@ -971,7 +1092,7 @@ function createStableClientId(): string {
 
 function resolveActiveNodeKey(): string {
   const conn = useConnectionStore.getState();
-  return conn.activeNodeId || deriveNodeIdFromConnection(conn.connection) || 'default-node';
+  return conn.focusedNodeId || conn.activeNodeId || deriveNodeIdFromConnection(conn.connection) || 'default-node';
 }
 
 function clampStoredBaseWidth(width: number): number {
@@ -1218,39 +1339,46 @@ function serializePayloadWithinBudget(payload: SessionRightSideStatePayload): st
   return fallbackBytes <= SESSION_RIGHT_SIDE_MAX_BYTES ? fallbackJson : null;
 }
 
-async function flushSingleSession(sessionId: string): Promise<void> {
-  const timer = pendingTimers.get(sessionId);
+async function flushSingleSession(
+  cacheKey: string,
+  lockedNodeId: string,
+  sessionId: string,
+  lockedClient?: ReturnType<typeof getScopedClient>,
+): Promise<void> {
+  const timer = pendingTimers.get(cacheKey);
   if (timer !== undefined) {
     clearTimeout(timer);
-    pendingTimers.delete(sessionId);
+    pendingTimers.delete(cacheKey);
   }
 
-  const cachedEntry = cacheBySession.get(sessionId);
-  const hasQueuedSnapshot = pendingSnapshots.has(sessionId);
+  const cachedEntry = cacheBySession.get(cacheKey);
+  const queuedSnap = pendingSnapshots.get(cacheKey);
+  const hasQueuedSnapshot = Boolean(queuedSnap);
   const needsFlush = hasQueuedSnapshot || Boolean(cachedEntry?.dirty);
 
   if (!needsFlush) {
-    const existingFlight = inFlightFlushes.get(sessionId);
+    const existingFlight = inFlightFlushes.get(cacheKey);
     if (existingFlight) {
       await existingFlight.catch(() => {});
     }
     return;
   }
 
-  const snapshot = pendingSnapshots.get(sessionId) ?? cachedEntry?.payload;
-  pendingSnapshots.delete(sessionId);
+  const snapshot = queuedSnap?.payload ?? cachedEntry?.payload;
+  const resolvedNodeId = queuedSnap?.nodeId || cachedEntry?.nodeId || lockedNodeId;
+  pendingSnapshots.delete(cacheKey);
   if (!snapshot) return;
 
   if (cachedEntry) {
-    cacheBySession.set(sessionId, { ...cachedEntry, dirty: false });
+    cacheBySession.set(cacheKey, { ...cachedEntry, dirty: false });
   }
 
-  const nodeKey = resolveActiveNodeKey();
+  const nodeKey = resolvedNodeId || resolveActiveNodeKey();
   if (persistenceUnsupportedByNode.has(nodeKey)) {
     return;
   }
 
-  const client = getVerdorClient();
+  const client = lockedClient ?? getScopedClient(nodeKey);
   if (typeof client.upsertSessionRightSideState !== 'function') {
     persistenceUnsupportedByNode.add(nodeKey);
     return;
@@ -1259,7 +1387,7 @@ async function flushSingleSession(sessionId: string): Promise<void> {
   const stateJson = serializePayloadWithinBudget(snapshot);
   if (!stateJson) return;
 
-  const previousInFlight = inFlightFlushes.get(sessionId);
+  const previousInFlight = inFlightFlushes.get(cacheKey);
   const run = (async () => {
     if (previousInFlight) {
       await previousInFlight.catch(() => {});
@@ -1267,7 +1395,7 @@ async function flushSingleSession(sessionId: string): Promise<void> {
     if (persistenceUnsupportedByNode.has(nodeKey)) {
       return;
     }
-    const beforeCache = cacheBySession.get(sessionId);
+    const beforeCache = cacheBySession.get(cacheKey);
     try {
       const result = await client.upsertSessionRightSideState!({
         sessionId,
@@ -1277,18 +1405,18 @@ async function flushSingleSession(sessionId: string): Promise<void> {
         clientId: selfClientId,
       });
 
-      const currentCache = cacheBySession.get(sessionId);
+      const currentCache = cacheBySession.get(cacheKey);
       if (!currentCache) return;
 
       const serverState = result?.state;
       const serverRevision = serverState?.revision ?? currentCache.revision;
-      const hasNewerPending = pendingSnapshots.has(sessionId) || pendingTimers.has(sessionId);
+      const hasNewerPending = pendingSnapshots.has(cacheKey) || pendingTimers.has(cacheKey);
 
       // 若并发冲突且远端修订号领先且本地已无更新编辑，静默同步远端修订号避免循环互写
       if (result?.conflict && serverState && !hasNewerPending) {
         const parsedRemote = parseSessionRightSideStatePayload(serverState.stateJson);
         if (parsedRemote && serverRevision > currentCache.revision) {
-          cacheBySession.set(sessionId, {
+          cacheBySession.set(cacheKey, {
             ...currentCache,
             payload: parsedRemote,
             revision: serverRevision,
@@ -1307,7 +1435,7 @@ async function flushSingleSession(sessionId: string): Promise<void> {
         }
       }
 
-      cacheBySession.set(sessionId, {
+      cacheBySession.set(cacheKey, {
         ...currentCache,
         revision: Math.max(currentCache.revision, serverRevision),
         hydratedFromServer: true,
@@ -1318,21 +1446,21 @@ async function flushSingleSession(sessionId: string): Promise<void> {
     } catch (error) {
       if (isRightSideUnimplementedError(error)) {
         persistenceUnsupportedByNode.add(nodeKey);
-        const currentCache = cacheBySession.get(sessionId);
+        const currentCache = cacheBySession.get(cacheKey);
         if (currentCache) {
-          cacheBySession.set(sessionId, { ...currentCache, dirty: false });
+          cacheBySession.set(cacheKey, { ...currentCache, dirty: false });
         }
       }
       // 网络波动或离线时静默保留热缓存，绝不向用户抛未捕获异常
     }
   })();
 
-  inFlightFlushes.set(sessionId, run);
+  inFlightFlushes.set(cacheKey, run);
   try {
     await run;
   } finally {
-    if (inFlightFlushes.get(sessionId) === run) {
-      inFlightFlushes.delete(sessionId);
+    if (inFlightFlushes.get(cacheKey) === run) {
+      inFlightFlushes.delete(cacheKey);
     }
   }
 }

@@ -30,8 +30,8 @@ import {
 import { formatContextBadgeText } from '@/features/composer/providerCatalog';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
-import { getVerdorClient } from '@/platform';
 import { useUiStore } from '@/stores/ui.store';
+import { getSettingsScopedClient } from '../settingsTargetNode';
 import { isConfigRpcUnimplemented } from './modelProviderUtils';
 
 // ==============================
@@ -124,7 +124,7 @@ export const ModelCatalogMatchPopover: React.FC<ModelCatalogMatchPopoverProps> =
 
   React.useEffect(() => {
     if (!open) return;
-    const client = getVerdorClient();
+    const client = getSettingsScopedClient();
     if (typeof client?.searchModelCatalog !== 'function') {
       setUnsupported(true);
       setCatalogReady(false);
@@ -232,7 +232,7 @@ export const ModelCatalogMatchPopover: React.FC<ModelCatalogMatchPopoverProps> =
         className={cn(
           'flex w-full items-center justify-between gap-2.5 rounded-lg px-2 py-1.5 text-left cursor-pointer tx-fast',
           isSelected
-            ? 'bg-primary/10 text-foreground'
+            ? 'bg-emphasis/10 text-foreground'
             : isActive
               ? 'bg-accent text-foreground'
               : 'text-foreground hover:bg-accent',
@@ -263,13 +263,13 @@ export const ModelCatalogMatchPopover: React.FC<ModelCatalogMatchPopoverProps> =
             <span
               className={cn(
                 'rounded-md px-1.5 py-0.5 font-mono text-[11px] font-medium tabular',
-                isSelected ? 'bg-primary/15 text-primary' : 'bg-secondary text-foreground',
+                isSelected ? 'bg-emphasis/15 text-emphasis' : 'bg-secondary text-foreground',
               )}
             >
               {ctxLabel}
             </span>
           ) : null}
-          {isSelected ? <Check className="size-3.5 text-primary" strokeWidth={2} /> : null}
+          {isSelected ? <Check className="size-3.5 text-emphasis" strokeWidth={2} /> : null}
         </div>
       </button>
     );
@@ -332,7 +332,7 @@ export const ModelCatalogMatchPopover: React.FC<ModelCatalogMatchPopoverProps> =
                     <PopoverSectionLabel
                       title={
                         <span className="inline-flex items-center gap-1">
-                          <Sparkles className="size-3 text-primary" strokeWidth={1.8} />
+                          <Sparkles className="size-3 text-emphasis" strokeWidth={1.8} />
                           <span>{t('components.modelCatalog.recommendedSection')}</span>
                         </span>
                       }

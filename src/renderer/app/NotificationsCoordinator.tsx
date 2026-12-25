@@ -22,7 +22,7 @@ import {
   VERDOR_THEME_CHANGED_EVENT,
 } from '@/lib/notchThemeSampler';
 import { getVerdorClient } from '@/platform/runtime';
-import { useConnectionStore } from '@/stores/connection.store';
+import { isDeviceLive, useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -38,7 +38,8 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
   const sess = useSessionStore.getState();
   const term = useTerminalStore.getState();
 
-  const activeNodeId = conn.activeNodeId || conn.connection.handshake?.daemonId || null;
+  const activeNodeId =
+    conn.focusedNodeId || conn.activeNodeId || conn.connection.handshake?.daemonId || null;
   const activeSessionId = sess.activeSessionId;
   const activeRoute = router.state?.location?.pathname || '/';
 
@@ -60,67 +61,126 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
   const t = (key: string, options?: Record<string, unknown>) =>
     String(rendererI18n.t(key, { ns: 'nav', lng, ...(options ?? {}) }));
 
-  // 1. 优先采集带待审批或待回答（ask_question）的会话，确保灵动岛展开列表首位即可直达待处理项
-  const includedSessionIds = new Set<string>();
-  for (const s of sess.sessions) {
+  // 聚合全部已连接节点的会话（多设备并发池下从 sessionsByNode 聚合；单节点兼容回退 sess.sessions）
+  const aggregatedSessions: Array<{
+    readonly nodeId: string | undefined;
+    readonly deviceAlias: string | undefined;
+    readonly session: (typeof sess.sessions)[number];
+  }> = [];
+  const hasBuckets = Object.keys(sess.sessionsByNode).length > 0;
+  if (hasBuckets) {
+    for (const [nid, list] of Object.entries(sess.sessionsByNode)) {
+      const dev = conn.devicesById[nid];
+      if (conn.devices.length > 0 && dev && !isDeviceLive(dev)) {
+        continue;
+      }
+      const alias = dev?.alias?.trim() || undefined;
+      for (const s of list) {
+        aggregatedSessions.push({
+          nodeId: nid !== 'default' ? nid : (activeNodeId ?? undefined),
+          deviceAlias: alias,
+          session: s,
+        });
+      }
+    }
+  } else {
+    const fallbackAlias = activeNodeId ? conn.devicesById[activeNodeId]?.alias?.trim() || undefined : undefined;
+    for (const s of sess.sessions) {
+      aggregatedSessions.push({
+        nodeId: activeNodeId ?? undefined,
+        deviceAlias: fallbackAlias,
+        session: s,
+      });
+    }
+  }
+
+  // 1. 优先采集带待审批或待回答（ask_question）的跨节点会话，确保灵动岛展开列表首位即可直达待处理项
+  const includedSessionKeys = new Set<string>();
+  for (const { nodeId, deviceAlias, session: s } of aggregatedSessions) {
     if (s.spawnedBySessionId) continue;
+    const dedupKey = `${nodeId ?? ''}::${s.sessionId}`;
     const pendingCount = sess.pendingApprovalBySession[s.sessionId] ?? 0;
     const waitingDecision =
       (sess.pendingDecisionBySession[s.sessionId] ?? 0) > 0 || Boolean(s.waitingForDecision);
     if (pendingCount > 0) {
-      includedSessionIds.add(s.sessionId);
+      includedSessionKeys.add(dedupKey);
       const firstApprovalId = sess.pendingApprovalIdsBySession[s.sessionId]?.[0];
       items.push({
-        id: `approval-session:${s.sessionId}`,
+        id: `approval-session:${nodeId ?? 'local'}:${s.sessionId}`,
         kind: 'approval_pending',
         title: s.title || t('app.notifications.pendingApprovalTitle'),
         subtitle:
           pendingCount > 1
             ? t('app.notifications.pendingApprovalCount', { count: pendingCount })
             : t('app.notifications.waitingYourConfirmation'),
+        ...(nodeId ? { nodeId } : {}),
+        ...(deviceAlias ? { deviceAlias } : {}),
         sessionId: s.sessionId,
         approvalId: firstApprovalId,
       });
     } else if (waitingDecision) {
-      includedSessionIds.add(s.sessionId);
+      includedSessionKeys.add(dedupKey);
       items.push({
-        id: `decision-session:${s.sessionId}`,
+        id: `decision-session:${nodeId ?? 'local'}:${s.sessionId}`,
         kind: 'approval_pending',
         title: s.title || t('app.notifications.waitingReplyTitle'),
         subtitle: t('app.notifications.waitingYourAnswer'),
+        ...(nodeId ? { nodeId } : {}),
+        ...(deviceAlias ? { deviceAlias } : {}),
         sessionId: s.sessionId,
       });
     }
   }
 
-  // 2. 采集运行中的顶层对话
-  for (const s of sess.sessions) {
-    if (s.spawnedBySessionId || includedSessionIds.has(s.sessionId)) continue;
+  // 2. 采集全部已连接节点运行中的顶层对话
+  for (const { nodeId, deviceAlias, session: s } of aggregatedSessions) {
+    const dedupKey = `${nodeId ?? ''}::${s.sessionId}`;
+    if (s.spawnedBySessionId || includedSessionKeys.has(dedupKey)) continue;
     const status = String(s.turnStatus ?? '');
     if (status === 'TURN_STATUS_RUNNING' || status === '1') {
-      includedSessionIds.add(s.sessionId);
+      includedSessionKeys.add(dedupKey);
       items.push({
-        id: `session:${s.sessionId}`,
+        id: `session:${nodeId ?? 'local'}:${s.sessionId}`,
         kind: 'session_running',
         title: s.title || t('app.notifications.runningSessionTitle'),
         subtitle: s.modelId
           ? t('app.notifications.modelReplying', { model: s.modelId })
           : t('app.notifications.replying'),
+        ...(nodeId ? { nodeId } : {}),
+        ...(deviceAlias ? { deviceAlias } : {}),
         sessionId: s.sessionId,
       });
     }
   }
 
-  // 3. 采集运行中的后台任务（按需补充至最多 5 条）
-  for (const task of term.tasks) {
+  // 3. 采集运行中的后台任务（跨已连接节点分桶合并，按需补充至最多 5 条）
+  const taskEntries: Array<{ nodeId?: string; deviceAlias?: string; task: (typeof term.tasks)[number] }> = [];
+  const seenTaskKeys = new Set<string>();
+  const pushTasks = (nid: string | undefined, list: readonly (typeof term.tasks)[number][]) => {
+    const alias = nid ? conn.devicesById[nid]?.alias?.trim() || undefined : undefined;
+    for (const task of list) {
+      const k = `${nid ?? ''}::${task.taskId}`;
+      if (seenTaskKeys.has(k)) continue;
+      seenTaskKeys.add(k);
+      taskEntries.push({ nodeId: nid, deviceAlias: alias, task });
+    }
+  };
+  pushTasks(term.activeNodeId !== 'default' ? term.activeNodeId : (activeNodeId ?? undefined), term.tasks);
+  for (const [nid, bucket] of Object.entries(term.byNode)) {
+    if (nid === term.activeNodeId) continue;
+    pushTasks(nid !== 'default' ? nid : undefined, bucket.tasks);
+  }
+  for (const { nodeId, deviceAlias, task } of taskEntries) {
     if (items.length >= 5) break;
     const status = String(task.status ?? '');
     if (status === 'TASK_STATUS_RUNNING' || status === '1') {
       items.push({
-        id: `task:${task.taskId}`,
+        id: `task:${nodeId ?? 'local'}:${task.taskId}`,
         kind: 'background_task',
         title: task.title || t('app.notifications.backgroundTaskTitle'),
         subtitle: t('app.notifications.runningInBackground'),
+        ...(nodeId ? { nodeId } : {}),
+        ...(deviceAlias ? { deviceAlias } : {}),
         sessionId: task.sessionId || undefined,
       });
     }
@@ -148,10 +208,27 @@ export const NotificationsCoordinator: React.FC<NotificationsCoordinatorProps> =
     const bridge = client.notifications;
     if (!bridge) return undefined;
 
-    const handleNavigate = (event: NotificationNavigateEvent) => {
+    const handleNavigate = async (event: NotificationNavigateEvent) => {
       const conn = useConnectionStore.getState();
       const targetNodeId =
-        event.nodeId || conn.activeNodeId || conn.connection.handshake?.daemonId || null;
+        event.nodeId ||
+        conn.getPreferredTargetNodeId() ||
+        conn.focusedNodeId ||
+        conn.activeNodeId ||
+        conn.connection.handshake?.daemonId ||
+        null;
+
+      // 若目标设备已在设备库中登记但当前未建连，并行建连该设备（绝不断开其他在线设备）。
+      if (event.nodeId) {
+        const knownDev = conn.devicesById[event.nodeId];
+        if (knownDev && knownDev.status !== 'connected') {
+          try {
+            await conn.connectDevice(event.nodeId);
+          } catch {
+            // 建连失败时不阻塞后续安全降级导航
+          }
+        }
+      }
 
       if (event.route === 'settings:about') {
         useUiStore.getState().openSettingsModal('about', 'settings-row-about-version');
@@ -175,7 +252,10 @@ export const NotificationsCoordinator: React.FC<NotificationsCoordinatorProps> =
             params: { nodeId: targetNodeId, sessionId: event.sessionId },
           } as never);
         }
-        void useSessionStore.getState().selectSession(event.sessionId).catch(() => {});
+        void useSessionStore
+          .getState()
+          .selectSession(event.sessionId, targetNodeId ?? undefined)
+          .catch(() => {});
         return;
       }
 
@@ -185,7 +265,9 @@ export const NotificationsCoordinator: React.FC<NotificationsCoordinatorProps> =
       }
     };
 
-    const unsubNavigate = bridge.onNavigate(handleNavigate);
+    const unsubNavigate = bridge.onNavigate((event) => {
+      void handleNavigate(event);
+    });
 
     let timer: ReturnType<typeof setTimeout> | null = null;
     let lastSerialized = '';

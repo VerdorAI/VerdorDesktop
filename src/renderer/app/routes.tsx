@@ -15,7 +15,12 @@ import {
 } from '@tanstack/react-router';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useArchiveStore } from '@/stores/archive.store';
-import { useConnectionStore } from '@/stores/connection.store';
+import {
+  hasAnyLiveDeviceInStore,
+  isNodeLiveInStore,
+  resolvePreferredTargetNodeId,
+  useConnectionStore,
+} from '@/stores/connection.store';
 import { isSessionRecentlyDeleted, useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useWorkspaceStore, type InspectorTab } from '@/stores/workspace.store';
@@ -533,18 +538,28 @@ export function createVerdorRouter(
     },
   });
 
-  // 1. `/` — 入口重定向：已连接节点进入 `/nodes/$nodeId`，其余统一进入 `/connect`
+  // 1. `/` — 入口重定向：支持多设备混合视图 `/nodes/all` 与单节点 `/nodes/$nodeId`，无在线设备时进入 `/connect`
   const indexRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/',
     beforeLoad: () => {
-      const { connection, activeNodeId } = useConnectionStore.getState();
-      if (connection.status === 'connected' && activeNodeId) {
-        throw redirect({
-          to: '/nodes/$nodeId',
-          params: { nodeId: activeNodeId },
-          replace: true,
-        });
+      const conn = useConnectionStore.getState();
+      if (hasAnyLiveDeviceInStore(conn)) {
+        if (conn.devices.length > 0 && conn.viewScope === 'all') {
+          throw redirect({
+            to: '/nodes/$nodeId',
+            params: { nodeId: 'all' },
+            replace: true,
+          });
+        }
+        const preferredNodeId = resolvePreferredTargetNodeId(conn);
+        if (preferredNodeId) {
+          throw redirect({
+            to: '/nodes/$nodeId',
+            params: { nodeId: preferredNodeId },
+            replace: true,
+          });
+        }
       }
       throw redirect({
         to: '/connect',
@@ -575,23 +590,39 @@ export function createVerdorRouter(
     },
   });
 
-  // 3. `/nodes/$nodeId` — 持久工作台壳层布局路由（拦截未连接节点的非法访问）
+  // 3. `/nodes/$nodeId` — 持久工作台壳层布局路由（支持 `/nodes/all` 混合视图，只要 ≥1 台设备在线/重连绝不踢回 `/connect`）
   const nodeLayoutRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/nodes/$nodeId',
     validateSearch: validateNodeLayoutSearch,
     beforeLoad: ({ params, search }) => {
-      const { connection, activeNodeId, nodes } = useConnectionStore.getState();
-      const nodeConnected =
-        connection.status === 'connected' &&
-        (activeNodeId === params.nodeId ||
-          nodes.some((n) => n.nodeId === params.nodeId && n.status === 'connected'));
+      const conn = useConnectionStore.getState();
+      const anyLive = hasAnyLiveDeviceInStore(conn);
 
-      if (!nodeConnected) {
-        throw redirect({
-          to: '/connect',
-          replace: true,
-        });
+      if (params.nodeId === 'all') {
+        if (!anyLive) {
+          throw redirect({
+            to: '/connect',
+            replace: true,
+          });
+        }
+      } else {
+        const nodeLive = isNodeLiveInStore(conn, params.nodeId);
+        if (!nodeLive) {
+          if (conn.devices.length > 0 && anyLive) {
+            const fallbackNodeId =
+              conn.viewScope === 'all' ? 'all' : (resolvePreferredTargetNodeId(conn) ?? 'all');
+            throw redirect({
+              to: '/nodes/$nodeId',
+              params: { nodeId: fallbackNodeId },
+              replace: true,
+            });
+          }
+          throw redirect({
+            to: '/connect',
+            replace: true,
+          });
+        }
       }
 
       if (typeof search.terminal === 'boolean') {
@@ -614,11 +645,28 @@ export function createVerdorRouter(
     },
   });
 
-  // 4. `/nodes/$nodeId/sessions/$sessionId` — 活跃对话时间线、输入区与审批交互
+  // 4. `/nodes/$nodeId/sessions/$sessionId` — 活跃对话时间线（严格归属具体 `$nodeId`，同步 `focusedNodeId` 且不修改 `viewScope`）
   const sessionRoute = createRoute({
     getParentRoute: () => nodeLayoutRoute,
     path: '/sessions/$sessionId',
     beforeLoad: ({ params }) => {
+      if (params.nodeId === 'all') {
+        const concreteNodeId =
+          useSessionStore.getState().getSessionNodeId(params.sessionId) ??
+          useConnectionStore.getState().getPreferredTargetNodeId();
+        if (concreteNodeId) {
+          throw redirect({
+            to: '/nodes/$nodeId/sessions/$sessionId',
+            params: { nodeId: concreteNodeId, sessionId: params.sessionId },
+            replace: true,
+          });
+        }
+        throw redirect({
+          to: '/connect',
+          replace: true,
+        });
+      }
+
       if (isSessionRecentlyDeleted(params.sessionId) || useArchiveStore.getState().archivingSessionIds[params.sessionId]) {
         throw redirect({
           to: '/nodes/$nodeId',
@@ -626,9 +674,16 @@ export function createVerdorRouter(
           replace: true,
         });
       }
+
+      // 强制不变式：进入具名会话时同步 focusedNodeId 至 params.nodeId，绝不篡改 viewScope。
+      useConnectionStore.getState().syncFocusedNodeForSession(params.nodeId);
+
       const store = useSessionStore.getState();
-      if (store.activeSessionId !== params.sessionId) {
-        void store.selectSession(params.sessionId);
+      if (
+        store.activeSessionId !== params.sessionId ||
+        (store.activeSessionKey?.nodeId && store.activeSessionKey.nodeId !== params.nodeId)
+      ) {
+        void store.selectSession(params.sessionId, params.nodeId);
       }
     },
     component: () => {
@@ -660,22 +715,56 @@ export function createVerdorRouter(
     },
   });
 
-  // 6. `/nodes/$nodeId/settings` — 执行引擎矩阵、脱敏模型配置摘要与诊断视图
+  // 6. `/nodes/$nodeId/settings` — 单设备设置视图（`/nodes/all/settings` 自动重定向至首选已连接节点）
   const settingsRoute = createRoute({
     getParentRoute: () => nodeLayoutRoute,
     path: '/settings',
     validateSearch: validateSettingsSearch,
+    beforeLoad: ({ params, search }) => {
+      if (params.nodeId === 'all') {
+        const targetNodeId = useConnectionStore.getState().getPreferredTargetNodeId();
+        if (targetNodeId) {
+          throw redirect({
+            to: '/nodes/$nodeId/settings',
+            params: { nodeId: targetNodeId },
+            search,
+            replace: true,
+          });
+        }
+        throw redirect({
+          to: '/connect',
+          replace: true,
+        });
+      }
+    },
     component: () => {
       const SettingsComponent = views.SettingsView;
       return <SettingsComponent />;
     },
   });
 
-  // 7. `/nodes/$nodeId/market` — 独立「市场」工作台画布（Market LSide + Market RSide）
+  // 7. `/nodes/$nodeId/market` — 单设备市场视图（`/nodes/all/market` 自动重定向至首选已连接节点）
   const marketRoute = createRoute({
     getParentRoute: () => nodeLayoutRoute,
     path: '/market',
     validateSearch: validateMarketSearch,
+    beforeLoad: ({ params, search }) => {
+      if (params.nodeId === 'all') {
+        const targetNodeId = useConnectionStore.getState().getPreferredTargetNodeId();
+        if (targetNodeId) {
+          throw redirect({
+            to: '/nodes/$nodeId/market',
+            params: { nodeId: targetNodeId },
+            search,
+            replace: true,
+          });
+        }
+        throw redirect({
+          to: '/connect',
+          replace: true,
+        });
+      }
+    },
     component: () => {
       const MarketComponent = views.MarketView;
       return <MarketComponent />;

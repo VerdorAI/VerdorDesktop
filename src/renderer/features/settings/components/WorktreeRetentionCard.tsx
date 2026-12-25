@@ -3,9 +3,8 @@ import * as React from 'react';
 import { GitBranch } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
-import { getVerdorClient } from '@/platform/runtime';
-import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
+import { getSettingsScopedClient, useSettingsTargetDevice } from '../settingsTargetNode';
 import { SettingsGroupCard, SettingsRow } from './SettingRow';
 import { SettingsSelect } from './SettingsSelect';
 
@@ -22,11 +21,14 @@ export const WorktreeRetentionCard: React.FC<WorktreeRetentionCardProps> = ({
   focused = false,
 }) => {
   const { t } = useAppTranslation('settings');
-  const connected = useConnectionStore((s) => s.connection.status === 'connected');
+  const { isConnected: connected, targetNodeId } = useSettingsTargetDevice(
+    nodeKey && nodeKey !== 'default' ? nodeKey : undefined,
+  );
   const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [statusKey, setStatusKey] = React.useState<WorktreeStatusKey>('loading');
   const generation = React.useRef(0);
+  const effectiveNodeId = targetNodeId ?? (nodeKey && nodeKey !== 'default' ? nodeKey : null);
 
   React.useEffect(() => {
     const current = ++generation.current;
@@ -34,7 +36,7 @@ export const WorktreeRetentionCard: React.FC<WorktreeRetentionCardProps> = ({
     setSaving(false);
     setStatusKey(connected ? 'loading' : 'disconnected');
     if (connected) {
-      void getVerdorClient().getConfigSummary().then((value) => {
+      void getSettingsScopedClient(effectiveNodeId).getConfigSummary().then((value) => {
         if (current !== generation.current) return;
         setSummary(value);
         if (!value.archiveSupported) setStatusKey('unsupported');
@@ -43,7 +45,7 @@ export const WorktreeRetentionCard: React.FC<WorktreeRetentionCardProps> = ({
       });
     }
     return () => { ++generation.current; };
-  }, [connected, nodeKey]);
+  }, [connected, effectiveNodeId, nodeKey]);
 
   const statusText = t(`components.retention.worktree.status.${statusKey}`);
   const supported = connected && summary?.archiveSupported;
@@ -52,7 +54,7 @@ export const WorktreeRetentionCard: React.FC<WorktreeRetentionCardProps> = ({
     const current = generation.current;
     setSaving(true);
     try {
-      const updated = await getVerdorClient().updateSettings({ [field]: value });
+      const updated = await getSettingsScopedClient(effectiveNodeId).updateSettings({ [field]: value });
       if (current === generation.current) setSummary(updated);
     } catch (error) {
       if (current === generation.current) {

@@ -15,7 +15,11 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useArchiveStore } from '@/stores/archive.store';
-import { useConnectionStore } from '@/stores/connection.store';
+import {
+  hasAnyLiveDeviceInStore,
+  resolvePreferredTargetNodeId,
+  useConnectionStore,
+} from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { ACTIVITY_BAR_WIDTH, useUiStore } from '@/stores/ui.store';
@@ -30,6 +34,8 @@ export function ActivityBar({ settings }: ActivityBarProps) {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const nodeId = useConnectionStore((s) => s.activeNodeId);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const devices = useConnectionStore((s) => s.devices);
   const dark = useUiStore((s) => s.resolvedTheme === 'dark');
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isElectron = getPlatformCapabilities().runtime === 'electron';
@@ -42,6 +48,22 @@ export function ActivityBar({ settings }: ActivityBarProps) {
     : pathname.endsWith('/projects') ? 'projects'
     : pathname.endsWith('/artifacts') ? 'artifacts'
     : pathname.endsWith('/automations') ? 'automations' : 'home';
+
+  function resolveAggregateNodeParam(): string | null {
+    const conn = useConnectionStore.getState();
+    if (devices.length > 0) {
+      if (!hasAnyLiveDeviceInStore(conn)) return null;
+      return viewScope === 'all' ? 'all' : viewScope;
+    }
+    return nodeId;
+  }
+
+  function resolveConcreteTargetNodeId(): string | null {
+    const conn = useConnectionStore.getState();
+    const preferred = resolvePreferredTargetNodeId(conn);
+    if (preferred && preferred !== 'all') return preferred;
+    return nodeId && nodeId !== 'all' ? nodeId : null;
+  }
 
   function showConversations() {
     const ui = useUiStore.getState();
@@ -59,21 +81,23 @@ export function ActivityBar({ settings }: ActivityBarProps) {
       ui.closeSettingsModal();
       if (id === 'home' || id === 'settings') return;
     }
+    const scopeNodeId = resolveAggregateNodeParam();
+    const concreteTargetNodeId = resolveConcreteTargetNodeId();
     if (id === 'projects') {
       useArchiveStore.getState().setViewing(false);
-      if (!nodeId) return void navigate({ to: '/connect' });
-      void navigate({ to: '/nodes/$nodeId/projects', params: { nodeId } });
+      if (!scopeNodeId) return void navigate({ to: '/connect' });
+      void navigate({ to: '/nodes/$nodeId/projects', params: { nodeId: scopeNodeId } });
       return;
     }
     if (id === 'artifacts') {
       useArchiveStore.getState().setViewing(false);
-      if (!nodeId) return void navigate({ to: '/connect' });
-      void navigate({ to: '/nodes/$nodeId/artifacts', params: { nodeId } });
+      if (!scopeNodeId) return void navigate({ to: '/connect' });
+      void navigate({ to: '/nodes/$nodeId/artifacts', params: { nodeId: scopeNodeId } });
       return;
     }
     if (id === 'home') {
       showConversations();
-      if (!nodeId) return void navigate({ to: '/connect' });
+      if (!scopeNodeId) return void navigate({ to: '/connect' });
       const leavingStandaloneCanvas =
         pathname.endsWith('/market') ||
         pathname.endsWith('/usage') ||
@@ -82,30 +106,38 @@ export function ActivityBar({ settings }: ActivityBarProps) {
         pathname.endsWith('/artifacts') ||
         pathname.endsWith('/automations');
       if (leavingStandaloneCanvas) {
-        const activeSessionId = useSessionStore.getState().activeSessionId;
-        if (activeSessionId) {
+        const sessionState = useSessionStore.getState();
+        const activeSessionId = sessionState.activeSessionId;
+        const activeSessionNodeId =
+          sessionState.activeSessionKey?.nodeId ||
+          (activeSessionId ? sessionState.getSessionNodeId(activeSessionId) : null) ||
+          concreteTargetNodeId;
+        if (activeSessionId && activeSessionNodeId) {
           void navigate({
             to: '/nodes/$nodeId/sessions/$sessionId',
-            params: { nodeId, sessionId: activeSessionId },
+            params: { nodeId: activeSessionNodeId, sessionId: activeSessionId },
           });
         } else {
-          void navigate({ to: '/nodes/$nodeId', params: { nodeId } });
+          void navigate({ to: '/nodes/$nodeId', params: { nodeId: scopeNodeId } });
         }
       }
       return;
     }
-    if (!nodeId) return void navigate({ to: '/connect' });
     switch (id) {
       case 'market':
-        void navigate({ to: '/nodes/$nodeId/market', params: { nodeId } });
+        if (!concreteTargetNodeId) return void navigate({ to: '/connect' });
+        void navigate({ to: '/nodes/$nodeId/market', params: { nodeId: concreteTargetNodeId } });
         break;
       case 'usage':
-        void navigate({ to: '/nodes/$nodeId/usage', params: { nodeId } });
+        if (!scopeNodeId) return void navigate({ to: '/connect' });
+        void navigate({ to: '/nodes/$nodeId/usage', params: { nodeId: scopeNodeId } });
         break;
       case 'automations':
-        void navigate({ to: '/nodes/$nodeId/automations', params: { nodeId } });
+        if (!scopeNodeId) return void navigate({ to: '/connect' });
+        void navigate({ to: '/nodes/$nodeId/automations', params: { nodeId: scopeNodeId } });
         break;
       case 'settings':
+        if (!concreteTargetNodeId && !scopeNodeId) return void navigate({ to: '/connect' });
         ui.openSettingsModal('appearance');
         break;
     }

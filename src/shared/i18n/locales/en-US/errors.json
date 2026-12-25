@@ -85,6 +85,9 @@
     "PLUGIN_DISABLED": "Plugin {{plugin}} is currently disabled. Enable it in plugin management first.",
     "PLUGIN_UNTRUSTED": "Plugin {{plugin}} has not been trusted yet. Review and trust it first.",
     "PLUGIN_MANIFEST_HASH_MISMATCH": "The manifest for plugin {{plugin}} has changed. Refresh and review permissions before enabling.",
+    "PLUGIN_AUTH_DEVICE_EXPIRED": "The device authorization code expired. Start sign-in again to get a new code.",
+    "PLUGIN_AUTH_DEVICE_DENIED": "Authorization was denied in the browser. Start sign-in again if you still want to connect.",
+    "PLUGIN_GIT_REF_FORBIDDEN": "Reading protected internal snapshot references or invalid Git refs is not permitted.",
     "CONFIG_SOCKET_PATH_TOO_LONG": "The local socket path exceeds the operating system length limit. Choose a shorter directory path.",
     "CONFIG_REMOTE_UPDATE_FORBIDDEN": "Remote update modifications are disabled by host settings. Change this setting locally on the host.",
     "CONFIG_DEFAULT_MODEL_MISSING_PROVIDER": "A default model requires a default provider to be configured.",
@@ -105,7 +108,11 @@
     "ARTIFACT_BLOB_CHECKSUM_MISMATCH": "Artifact content verification failed and corrupted data was discarded. Please retry the transfer.",
     "ARTIFACT_TYPE_UNAVAILABLE": "The plugin required for this artifact type is not installed or enabled. You can still inspect the raw files.",
     "COMMENT_THREAD_NOT_FOUND": "The requested comment thread could not be found.",
-    "COMMENT_LIMIT_EXCEEDED": "The comment count or message length limit has been reached."
+    "COMMENT_LIMIT_EXCEEDED": "The comment count or message length limit has been reached.",
+    "DIRECT_CREDENTIAL_ORIGIN_FORBIDDEN": "This connection origin is not permitted to issue, renew another device's credential, or revoke direct access.",
+    "DIRECT_CREDENTIAL_EXPIRED": "The direct connection credential has expired or was revoked. Reconnect to refresh authorization.",
+    "DIRECT_PAIR_CODE_INVALID": "This direct pairing link is invalid, expired, or already used. Generate a new link and try again.",
+    "DIRECT_TLS_UNAVAILABLE": "Direct local network access is currently unavailable on the target device. Check device connection settings."
   },
   "statuses": {
     "CANCELLED": "Operation cancelled. Retry if needed.",

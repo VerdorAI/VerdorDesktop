@@ -20,7 +20,11 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
-import { useConnectionStore } from '@/stores/connection.store';
+import {
+  hasAnyLiveDeviceInStore,
+  resolvePreferredTargetNodeId,
+  useConnectionStore,
+} from '@/stores/connection.store';
 import { ArtifactsBadge, MarketBadge, UsageBadge } from './NavigationBadges';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -130,10 +134,28 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   const settingsModalOpen = useUiStore((s) => s.settingsModalOpen);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const viewScope = useConnectionStore((s) => s.viewScope);
+  const devices = useConnectionStore((s) => s.devices);
   const isMarketActive = currentPathname.endsWith('/market');
   const isUsageActive = currentPathname.endsWith('/usage');
   const isArtifactsActive = currentPathname.endsWith('/artifacts');
   const isAutomationsActive = currentPathname.endsWith('/automations');
+
+  const resolveScopeRouteNodeId = React.useCallback((): string | null => {
+    const conn = useConnectionStore.getState();
+    if (!hasAnyLiveDeviceInStore(conn)) return null;
+    if (devices.length > 0) {
+      return viewScope === 'all' ? 'all' : viewScope;
+    }
+    return activeNodeId;
+  }, [activeNodeId, devices.length, viewScope]);
+
+  const resolveMarketNodeId = React.useCallback((): string | null => {
+    const conn = useConnectionStore.getState();
+    const preferred = resolvePreferredTargetNodeId(conn);
+    if (preferred && preferred !== 'all') return preferred;
+    return activeNodeId && activeNodeId !== 'all' ? activeNodeId : null;
+  }, [activeNodeId]);
 
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
   const selectedFilterRepoId = useProjectStore((s) => s.selectedFilterRepoId);
@@ -184,11 +206,12 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     } else {
       setDraftRepoIds([]);
     }
+    const targetNodeId = resolveScopeRouteNodeId();
     React.startTransition(() => {
-      if (activeNodeId) {
+      if (targetNodeId) {
         void navigate({
           to: '/nodes/$nodeId',
-          params: { nodeId: activeNodeId },
+          params: { nodeId: targetNodeId },
         });
       } else {
         void navigate({ to: '/connect' });
@@ -196,73 +219,77 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     });
     onNavigateDone?.();
   }, [
-    activeNodeId,
     navigate,
     onNavigateDone,
     openNewSessionDraft,
+    resolveScopeRouteNodeId,
     selectedFilterRepoId,
     setDraftRepoIds,
     sidebarKindFilter,
   ]);
 
   const handleOpenMarket = React.useCallback(() => {
+    const targetNodeId = resolveMarketNodeId();
     React.startTransition(() => {
-      if (activeNodeId) {
+      if (targetNodeId) {
         void navigate({
           to: '/nodes/$nodeId/market',
-          params: { nodeId: activeNodeId },
+          params: { nodeId: targetNodeId },
         });
       } else {
         void navigate({ to: '/connect' });
       }
     });
     onNavigateDone?.();
-  }, [activeNodeId, navigate, onNavigateDone]);
+  }, [navigate, onNavigateDone, resolveMarketNodeId]);
 
   const handleOpenUsage = React.useCallback(() => {
+    const targetNodeId = resolveScopeRouteNodeId();
     React.startTransition(() => {
-      if (activeNodeId) {
+      if (targetNodeId) {
         void navigate({
           to: '/nodes/$nodeId/usage' as never,
-          params: { nodeId: activeNodeId } as never,
+          params: { nodeId: targetNodeId } as never,
         });
       } else {
         void navigate({ to: '/connect' });
       }
     });
     onNavigateDone?.();
-  }, [activeNodeId, navigate, onNavigateDone]);
+  }, [navigate, onNavigateDone, resolveScopeRouteNodeId]);
 
   const handleOpenArtifacts = React.useCallback(() => {
+    const targetNodeId = resolveScopeRouteNodeId();
     React.startTransition(() => {
-      if (activeNodeId) {
+      if (targetNodeId) {
         void navigate({
           to: '/nodes/$nodeId/artifacts' as never,
-          params: { nodeId: activeNodeId } as never,
+          params: { nodeId: targetNodeId } as never,
         });
       } else {
         void navigate({ to: '/connect' });
       }
     });
     onNavigateDone?.();
-  }, [activeNodeId, navigate, onNavigateDone]);
+  }, [navigate, onNavigateDone, resolveScopeRouteNodeId]);
 
   const handleOpenAutomations = React.useCallback(() => {
+    const targetNodeId = resolveScopeRouteNodeId();
     React.startTransition(() => {
-      if (activeNodeId) {
+      if (targetNodeId) {
         void navigate({
           to: '/nodes/$nodeId/automations' as never,
-          params: { nodeId: activeNodeId } as never,
+          params: { nodeId: targetNodeId } as never,
         });
       } else {
         void navigate({ to: '/connect' });
       }
     });
     onNavigateDone?.();
-  }, [activeNodeId, navigate, onNavigateDone]);
+  }, [navigate, onNavigateDone, resolveScopeRouteNodeId]);
 
   const handleOpenNodes = React.useCallback(() => {
-    if (activeNodeId) {
+    if (hasAnyLiveDeviceInStore(useConnectionStore.getState()) || activeNodeId) {
       useUiStore.getState().openSettingsModal('devices');
     } else {
       void navigate({ to: '/connect' });
@@ -271,7 +298,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   }, [activeNodeId, navigate, onNavigateDone]);
 
   const handleOpenSettings = React.useCallback(() => {
-    if (activeNodeId) {
+    if (hasAnyLiveDeviceInStore(useConnectionStore.getState()) || activeNodeId) {
       useUiStore.getState().openSettingsModal('appearance');
     } else {
       void navigate({ to: '/connect' });
@@ -399,7 +426,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             <button
               type="button"
               onClick={() => onPinSidebar?.()}
-              className="flex size-7 items-center justify-center rounded-md text-primary tx-fast cursor-pointer hover:bg-sidebar-accent"
+              className="flex size-7 items-center justify-center rounded-md text-emphasis tx-fast cursor-pointer hover:bg-sidebar-accent"
               aria-label={t('sidebar.panel.pinSidebar')}
               title={t('sidebar.panel.pinSidebar')}
             >
@@ -489,7 +516,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                 <Layers
                   className={cn(
                     'size-4 shrink-0',
-                    isArtifactsActive ? 'text-primary' : 'text-muted-foreground',
+                    isArtifactsActive ? 'text-emphasis' : 'text-muted-foreground',
                   )}
                   strokeWidth={1.75}
                 />
@@ -520,7 +547,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                 <CalendarClock
                   className={cn(
                     'size-4 shrink-0',
-                    isAutomationsActive ? 'text-primary' : 'text-muted-foreground',
+                    isAutomationsActive ? 'text-emphasis' : 'text-muted-foreground',
                   )}
                   strokeWidth={1.75}
                 />
@@ -550,7 +577,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                 <Store
                   className={cn(
                     'size-4 shrink-0',
-                    isMarketActive ? 'text-primary' : 'text-muted-foreground',
+                    isMarketActive ? 'text-emphasis' : 'text-muted-foreground',
                   )}
                   strokeWidth={1.75}
                 />
@@ -581,7 +608,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                 <Gauge
                   className={cn(
                     'size-4 shrink-0',
-                    isUsageActive ? 'text-primary' : 'text-muted-foreground',
+                    isUsageActive ? 'text-emphasis' : 'text-muted-foreground',
                   )}
                   strokeWidth={1.75}
                 />

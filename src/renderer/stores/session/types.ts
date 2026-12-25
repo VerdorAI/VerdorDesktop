@@ -37,6 +37,16 @@ import type { SessionViewState, TimelineTurn } from '@/entities/timeline/index';
 // 导出分组与事件提示模型
 // ==============================
 
+import type { ActiveSessionKey } from '../activeSessionBridge';
+
+/**
+ * 跨设备会话聚合视图中的单条会话记录（显式携带归属 `nodeId`）。
+ */
+export interface AggregatedSessionEntry {
+  readonly nodeId: string;
+  readonly session: SessionSummary__Output;
+}
+
 /**
  * 左侧边栏按项目工作区聚合后的会话分组数据结构。
  */
@@ -153,8 +163,14 @@ export interface OptimisticApprovalDismissSnapshot {
 }
 
 export interface SessionStoreState {
-  /** 当前已拉取的会话摘要列表。 */
+  /** 当前按 `viewScope` 投影的顶层会话摘要列表（兼容单节点消费者）。 */
   sessions: SessionSummary__Output[];
+  /** 按节点 ID 分桶隔离的会话摘要列表（多设备并发池真源）。 */
+  sessionsByNode: Record<string, SessionSummary__Output[]>;
+  /** 会话 ID 到归属节点 ID 的快速索引表。 */
+  nodeIdBySessionId: Record<string, string>;
+  /** 当前激活会话的 `(nodeId, sessionId)` 复合键；草稿态时为 `null`。 */
+  activeSessionKey: { readonly nodeId: string; readonly sessionId: string } | null;
   /** 全局可复用的会话标签定义清单（含用户自选 Lucide 图标与 6 档语义色）。 */
   tagDefinitions: SessionTagDefinition__Output[];
   /** 是否正在拉取全局标签定义清单。 */
@@ -231,44 +247,86 @@ export interface SessionStoreState {
   pendingForkDraftBySession: Record<string, string>;
 
   /**
+   * 查询指定会话归属的节点 ID（缺省回退至活跃节点或 `null`）。
+   */
+  getSessionNodeId: (sessionId: string) => string | null;
+  /**
+   * 读取指定节点分桶内的顶层会话摘要列表。
+   */
+  listSessionsForNode: (nodeId: string) => SessionSummary__Output[];
+  /**
+   * 按指定 `viewScope`（`'all'` 或具体 `nodeId`）聚合会话列表并按 5 级优先级排序。
+   */
+  getAggregatedSessions: (viewScope?: 'all' | string) => AggregatedSessionEntry[];
+  /**
+   * 按 `viewScope` 重新将 `sessionsByNode` 投影至顶层 `sessions`。
+   */
+  projectSessionsForViewScope: (viewScope?: 'all' | string) => void;
+  /**
+   * 按显式节点 ID 拉取会话列表并合并写入 `sessionsByNode[nodeId]`（`refreshSessions` 的多节点语义入口）。
+   */
+  loadSessions: (
+    nodeId?: string,
+    options?: { readonly workspaceRoot?: string; readonly projectId?: string },
+  ) => Promise<SessionSummary__Output[]>;
+  /**
    * 刷新顶层会话列表（默认 `includeSubsessions: false`，防御性过滤子会话）；请求失败时保留当前 `sessions` 不抛出异常。
    */
-  refreshSessions: (workspaceRoot?: string, projectId?: string) => Promise<SessionSummary__Output[]>;
+  refreshSessions: (
+    workspaceRoot?: string,
+    projectId?: string,
+    nodeId?: string,
+  ) => Promise<SessionSummary__Output[]>;
   /**
    * 拉取全局可复用的会话标签定义列表；旧版 Daemon 不支持时返回空数组且不抛出异常。
    */
-  loadTagDefinitions: () => Promise<SessionTagDefinition__Output[]>;
+  loadTagDefinitions: (nodeId?: string) => Promise<SessionTagDefinition__Output[]>;
   /**
    * 新建或更新一条全局会话标签定义，并原地刷新本地 `tagDefinitions`。
    */
-  upsertTagDefinition: (req: UpsertTagDefinitionInput) => Promise<SessionTagDefinition__Output>;
+  upsertTagDefinition: (
+    req: UpsertTagDefinitionInput,
+    nodeId?: string,
+  ) => Promise<SessionTagDefinition__Output>;
   /**
    * 删除一条全局会话标签定义，并同步清理本地定义与各会话缓存绑定。
    */
-  deleteTagDefinition: (tagId: string) => Promise<void>;
+  deleteTagDefinition: (tagId: string, nodeId?: string) => Promise<void>;
   /**
    * 批量删除多条全局标签定义（旧版 Daemon 返回 `UNIMPLEMENTED` 时自动串行降级调用 `deleteTagDefinition`）。
    */
-  batchDeleteTagDefinitions: (tagIds: readonly string[]) => Promise<BatchDeleteTagDefinitionsResult>;
+  batchDeleteTagDefinitions: (
+    tagIds: readonly string[],
+    nodeId?: string,
+  ) => Promise<BatchDeleteTagDefinitionsResult>;
   /**
    * 将一个或多个源全局标签无损合并到指定目标标签，合并后自动刷新标签定义与会话列表。
    */
-  mergeTagDefinitions: (req: MergeTagDefinitionsInput) => Promise<MergeTagDefinitionsResult>;
+  mergeTagDefinitions: (
+    req: MergeTagDefinitionsInput,
+    nodeId?: string,
+  ) => Promise<MergeTagDefinitionsResult>;
   /**
    * 对多条会话执行原子批量追加与/或移除全局标签，完成后同步刷新标签计数与活跃会话。
    */
-  batchUpdateSessionTags: (req: BatchUpdateSessionTagsInput) => Promise<BatchUpdateSessionTagsResult>;
+  batchUpdateSessionTags: (
+    req: BatchUpdateSessionTagsInput,
+    nodeId?: string,
+  ) => Promise<BatchUpdateSessionTagsResult>;
   /**
    * 统一更新会话标题、多选关联项目、标签集合、置顶态或已读位点，并原地同步至 `sessions` 与 `view.session`。
    */
-  updateSessionMetadata: (req: UpdateSessionMetadataInput) => Promise<SessionSummary__Output>;
+  updateSessionMetadata: (
+    req: UpdateSessionMetadataInput,
+    nodeId?: string,
+  ) => Promise<SessionSummary__Output>;
   /**
    * 按指定父会话 ID 拉取其派生的全部 `SubSession`（带代次防脏写守卫，避免切会话乱序覆盖）。
    * 传入 `{ dedupe: true }` 时，若同父会话已有在途请求则直接复用，防止重复并发补拉。
    */
   loadSubSessions: (
     parentSessionId: string,
-    options?: { dedupe?: boolean },
+    options?: { dedupe?: boolean; nodeId?: string },
   ) => Promise<SessionSummary__Output[]>;
   /**
    * 将单条子会话摘要写入或原地更新至 `subSessionsByParentId[parentSessionId]`。
@@ -312,7 +370,7 @@ export interface SessionStoreState {
    * @remarks
    * 若快照加载失败，构造包含 `lastError` 的降级空视图返回，保证界面平稳呈现错误状态。
    */
-  selectSession: (sessionId: string) => Promise<SessionViewState>;
+  selectSession: (sessionId: string, nodeId?: string) => Promise<SessionViewState>;
   /**
    * 基于当前 `view.oldestMessageSeq` 游标向前懒加载一页更早期的历史消息并无损合并至时间线顶部。
    */
@@ -324,7 +382,11 @@ export interface SessionStoreState {
   /**
    * 创建新会话、记录最近工作区偏好并立即刷新列表与切换激活该会话。
    */
-  createSession: (input: CreateSessionInput, firstMessage?: string) => Promise<SessionSummary__Output>;
+  createSession: (
+    input: CreateSessionInput,
+    firstMessage?: string,
+    targetNodeId?: string,
+  ) => Promise<SessionSummary__Output>;
   /**
    * 写入已就绪会话的冷启动引导记录，供路由接管后零闪烁渲染折叠摘要。
    */
@@ -352,12 +414,14 @@ export interface SessionStoreState {
     created: SessionSummary__Output,
     workspaceRootHint?: string,
     firstMessage?: string,
+    targetNodeId?: string,
   ) => Promise<SessionSummary__Output>;
   /**
    * 删除指定会话（可选清理关联 Worktree）；若恰好删除当前激活会话，子会话回退至父会话，顶层会话清理并回到默认新建对话空态。
    */
   deleteSession: (req: {
     sessionId: string;
+    nodeId?: string;
     cleanupWorktree?: boolean;
     forceDirtyWorktree?: boolean;
   }) => Promise<void>;
@@ -367,7 +431,7 @@ export interface SessionStoreState {
    */
   sendCommand: (
     req: SendSessionCommandInput,
-    options?: { readonly optimisticAsync?: boolean },
+    options?: { readonly optimisticAsync?: boolean; readonly nodeId?: string },
   ) => Promise<SendSessionCommandResponse__Output>;
   /**
    * 针对当前活跃会话中的指定审批单提交裁决；若当前无激活会话则返回 `null`。
@@ -486,9 +550,11 @@ export interface SessionStoreState {
   /** 读取并一次性清除指定分叉或回退会话的预填草稿文本。 */
   consumeForkDraftPrompt: (sessionId: string) => string | undefined;
   /**
-   * 将流式下行帧写入 20ms 合流批处理器；非当前激活会话的帧将被自动丢弃。
+   * 将流式下行帧写入 20ms 合流批处理器；非当前激活会话/节点的帧将被自动丢弃。
    */
-  enqueueSessionFrame: (frame: SessionServerFrame__Output) => void;
+  enqueueSessionFrame: (frame: SessionServerFrame__Output & { readonly nodeId?: string }) => void;
+  /** {@link enqueueSessionFrame} 的多节点语义别名。 */
+  applySessionFrame: (frame: SessionServerFrame__Output & { readonly nodeId?: string }) => void;
   /** 批量将同一批会话帧归约合并到当前视图状态并同步更新待审批计数。 */
   applyBatchedFrames: (frames: readonly SessionServerFrame__Output[]) => void;
   /** 立即冲刷批处理器中尚未提交的挂起流式帧（在切会话或应用快照前调用）。 */
@@ -496,23 +562,29 @@ export interface SessionStoreState {
   /**
    * 应用断流/重连后的全量快照补偿，清除挂起增量队列并显示恢复提示横幅。
    */
-  applySnapshotRefresh: (payload: SessionSnapshotRefreshEvent) => void;
+  applySnapshotRefresh: (payload: SessionSnapshotRefreshEvent & { readonly nodeId?: string }) => void;
   /** 关闭断流/重连快照提示横幅。 */
   dismissStreamGapNotice: () => void;
   /**
    * 处理全局通知帧（`sessionChanged`、`approvalPending`、`approvalResolved`）。
    */
-  handleNotice: (frame: NoticeFrame__Output) => void;
+  handleNotice: (frame: NoticeFrame__Output & { readonly nodeId?: string }) => void;
+  /** {@link handleNotice} 的多节点语义别名。 */
+  applyNotice: (frame: NoticeFrame__Output & { readonly nodeId?: string }) => void;
   /**
    * 处理守护进程纯内存瞬时回调补充帧（如长耗时编辑流式行数与片段预览，不落盘）。
    */
-  handleCallbackFrame: (frame: CallbackFrame__Output) => void;
+  handleCallbackFrame: (frame: CallbackFrame__Output & { readonly nodeId?: string }) => void;
   /**
    * 处理主进程或 Web 流中心转发的非取消类流异常事件；若作用于当前激活会话则同步更新 `view.lastError`。
    */
-  handleStreamError: (info: StreamErrorEvent) => void;
+  handleStreamError: (info: StreamErrorEvent & { readonly nodeId?: string }) => void;
   /** 主动关闭或清除当前激活会话视图中的瞬时连接/同步错误提示（`view.lastError`）。 */
   dismissLastError: () => void;
+  /** 单节点断连时仅清理该节点的会话、子会话与审批状态（完整保留其他在线节点）。 */
+  resetNode: (nodeId: string) => void;
   /** 销毁流式批处理器并将所有会话列表、视图与计数状态重置为初始空值。 */
   reset: () => void;
+  /** 供桥接层读取的活跃会话复合键类型别名占位（非运行时字段）。 */
+  readonly _activeKeyShape?: ActiveSessionKey;
 }

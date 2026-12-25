@@ -23,10 +23,18 @@ import {
   Store,
   Sun,
 } from 'lucide-react';
+import type { DeviceColorId, DeviceRecord } from '@shared/types/index';
+import {
+  resolveDeviceDisplayName,
+  resolveDeviceLinkLabel,
+  sortDevicesForSwitcher,
+} from '@/features/sidebar/deviceDisplayHelpers';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { extractProjectName } from '@/lib/format';
 import type { NodeConnectionEntry } from '@/stores/connection.store';
 import {
+  getLocalSessionAlias,
+  isSessionPinned,
   selectVisibleRightSideModules,
   useUiStore,
   type BoardPlacement,
@@ -80,6 +88,16 @@ function defaultNavTranslator(key: string, options?: Record<string, unknown>): s
   return typeof result === 'string' ? result : String(result);
 }
 
+// 默认基于全局 rendererI18n 构造 common 命名空间翻译器，供自然语言设备链路标签解析使用。
+function defaultCommonTranslator(key: string, options?: Record<string, unknown>): string {
+  const result = rendererI18n.t(key, {
+    ns: 'common',
+    lng: getActiveRendererLocale(),
+    ...(options ?? {}),
+  });
+  return typeof result === 'string' ? result : String(result);
+}
+
 // 会话摘要对象最小字段约束。
 interface CommandSessionLike {
   sessionId: string;       // 会话唯一标识
@@ -87,6 +105,7 @@ interface CommandSessionLike {
   workspaceRoot?: string;  // 绑定的工作区根目录路径
   updatedUnixMs?: string;  // 最近更新时间字符串（Unix 毫秒）
   createdUnixMs?: string;  // 创建时间字符串（Unix 毫秒）
+  nodeId?: string;         // 多设备聚合模式下会话真实归属设备 ID
 }
 
 // ==============================
@@ -126,6 +145,9 @@ export interface CommandActionItem {
   /** 可选稳定测试定位属性（渲染为 `data-slot`）。 */
   dataSlot?: string;
 
+  /** 可选设备语义色令牌（用于多设备视角快捷切换条目前置圆点）。 */
+  deviceColorToken?: DeviceColorId;
+
   /** 选中并激活该命令条目时的回调。 */
   onSelect: () => void;
 }
@@ -138,6 +160,12 @@ export interface CommandActionItem {
 export interface CommandSessionItemMeta {
   /** 会话唯一标识。 */
   sessionId: string;
+
+  /** 可选会话归属设备 ID（多设备下用于精准导航）。 */
+  nodeId?: string;
+
+  /** 可选会话归属设备展示名称（纳入搜索词与跨设备微标渲染）。 */
+  deviceAlias?: string;
 
   /** 用于 `cmdk` 过滤的标题、项目名与 ID 组合检索值。 */
   searchValue: string;
@@ -169,6 +197,21 @@ export interface CommandPaletteBuildInput {
 
   /** 已配置的节点连接列表。 */
   nodes: readonly NodeConnectionEntry[];
+
+  /** 可选多设备并行连接池记录清单（存在多台设备时自动生成快捷设备视角切换命令）。 */
+  devices?: readonly DeviceRecord[];
+
+  /** 可选当前侧栏/工作台设备视角（`'all'` 或单台设备 ID）。 */
+  viewScope?: 'all' | string;
+
+  /** 可选在命令面板中快捷切换设备视角的回调（不主动断开任何设备）。 */
+  onSelectViewScope?: (scope: 'all' | string) => void;
+
+  /** 可选单设备强约束入口（如插件市场）的首选具体在线设备 ID（绝不落到 `'all'`）。 */
+  preferredTargetNodeId?: string | null;
+
+  /** 可选 `common` 命名空间翻译函数（用于设备自然语言链路标签）。 */
+  tCommon?: CommandPaletteTranslator;
 
   /** 当前已连接节点握手宣告的能力位列表（用于按 `artifacts.v1` 过滤右侧模块入口）。 */
   daemonCapabilities?: readonly string[] | null;
@@ -290,11 +333,10 @@ export function sortCommandPaletteSessions<TSession extends CommandSessionLike>(
   pinnedSessionIds: readonly string[],
   limit = 40,
 ): TSession[] {
-  const pinnedSet = new Set(pinnedSessionIds);
   return [...sessions]
     .sort((a, b) => {
-      const aPinned = pinnedSet.has(a.sessionId) ? 1 : 0;
-      const bPinned = pinnedSet.has(b.sessionId) ? 1 : 0;
+      const aPinned = isSessionPinned(pinnedSessionIds, a.nodeId, a.sessionId) ? 1 : 0;
+      const bPinned = isSessionPinned(pinnedSessionIds, b.nodeId, b.sessionId) ? 1 : 0;
       if (aPinned !== bPinned) return bPinned - aPinned;
       const ta = Number.parseInt(a.updatedUnixMs || a.createdUnixMs || '0', 10) || 0;
       const tb = Number.parseInt(b.updatedUnixMs || b.createdUnixMs || '0', 10) || 0;
@@ -314,20 +356,36 @@ export function resolveCommandSessionMeta(
   pinnedSessionIds: readonly string[],
   activeSessionId: string | null,
   t: CommandPaletteTranslator = defaultNavTranslator,
+  options?: {
+    readonly nodeId?: string;
+    readonly deviceAlias?: string;
+    readonly activeSessionNodeId?: string | null;
+  },
 ): CommandSessionItemMeta {
-  const alias = localSessionAliases[session.sessionId]?.trim();
+  const effectiveNodeId = options?.nodeId ?? session.nodeId;
+  const alias = getLocalSessionAlias(localSessionAliases, effectiveNodeId, session.sessionId)?.trim();
   const title = alias || session.title?.trim() || t('commandPalette.unnamedSession');
   const projectName = session.workspaceRoot
     ? extractProjectName(session.workspaceRoot)
     : t('commandPalette.unboundWorkspace');
+  const deviceAlias = options?.deviceAlias?.trim() || undefined;
+  const isActive =
+    session.sessionId === activeSessionId &&
+    (!options?.activeSessionNodeId ||
+      !effectiveNodeId ||
+      options.activeSessionNodeId === effectiveNodeId);
 
   return {
     sessionId: session.sessionId,
-    searchValue: `${title} ${projectName} ${session.sessionId}`,
+    ...(effectiveNodeId ? { nodeId: effectiveNodeId } : {}),
+    ...(deviceAlias ? { deviceAlias } : {}),
+    searchValue: deviceAlias
+      ? `${title} ${projectName} ${deviceAlias} ${session.sessionId}`
+      : `${title} ${projectName} ${session.sessionId}`,
     title,
     projectName,
-    isPinned: pinnedSessionIds.includes(session.sessionId),
-    isActive: session.sessionId === activeSessionId,
+    isPinned: isSessionPinned(pinnedSessionIds, effectiveNodeId, session.sessionId),
+    isActive,
   };
 }
 
@@ -340,6 +398,17 @@ export function buildCommandPaletteActionGroups(
   input: CommandPaletteBuildInput,
 ): CommandPaletteActionGroups {
   const t = input.t ?? defaultNavTranslator;
+  const tCommon = input.tCommon ?? defaultCommonTranslator;
+  const hasMultiDevicePool = Boolean(input.devices && input.devices.length > 0);
+  const scopeRouteNodeId =
+    hasMultiDevicePool && input.viewScope === 'all'
+      ? 'all'
+      : input.viewScope && input.viewScope !== 'all'
+        ? input.viewScope
+        : input.effectiveNodeId;
+  const concreteTargetNodeId =
+    input.preferredTargetNodeId ??
+    (input.effectiveNodeId && input.effectiveNodeId !== 'all' ? input.effectiveNodeId : null);
 
   const motionOptions: ReadonlyArray<{
     mode: Exclude<MotionMode, 'system'>;
@@ -445,14 +514,14 @@ export function buildCommandPaletteActionGroups(
       value: t('commandPalette.keywords.openArtifacts'),
       label: t('commandPalette.actions.openArtifacts'),
       icon: Layers,
-      iconClassName: 'text-primary',
+      iconClassName: 'text-emphasis',
       dataSlot: 'command-item-artifacts',
       onSelect: () =>
         input.runAndClose(() => {
-          if (input.effectiveNodeId) {
+          if (scopeRouteNodeId) {
             input.navigateTo({
               to: '/nodes/$nodeId/artifacts',
-              params: { nodeId: input.effectiveNodeId },
+              params: { nodeId: scopeRouteNodeId },
             });
           } else {
             input.pushToast(t('commandPalette.toasts.connectBeforeArtifacts'), 'warning');
@@ -465,14 +534,14 @@ export function buildCommandPaletteActionGroups(
       value: t('commandPalette.keywords.openAutomations'),
       label: t('commandPalette.actions.openAutomations'),
       icon: CalendarClock,
-      iconClassName: 'text-primary',
+      iconClassName: 'text-emphasis',
       dataSlot: 'command-item-automations',
       onSelect: () =>
         input.runAndClose(() => {
-          if (input.effectiveNodeId) {
+          if (scopeRouteNodeId) {
             input.navigateTo({
               to: '/nodes/$nodeId/automations',
-              params: { nodeId: input.effectiveNodeId },
+              params: { nodeId: scopeRouteNodeId },
             });
           } else {
             input.pushToast(t('commandPalette.toasts.connectBeforeAutomations'), 'warning');
@@ -485,14 +554,14 @@ export function buildCommandPaletteActionGroups(
       value: t('commandPalette.keywords.openUsage'),
       label: t('commandPalette.actions.openUsage'),
       icon: Gauge,
-      iconClassName: 'text-primary',
+      iconClassName: 'text-emphasis',
       dataSlot: 'command-item-usage',
       onSelect: () =>
         input.runAndClose(() => {
-          if (input.effectiveNodeId) {
+          if (scopeRouteNodeId) {
             input.navigateTo({
               to: '/nodes/$nodeId/usage',
-              params: { nodeId: input.effectiveNodeId },
+              params: { nodeId: scopeRouteNodeId },
             });
           } else {
             input.pushToast(t('commandPalette.toasts.connectBeforeUsage'), 'warning');
@@ -505,14 +574,14 @@ export function buildCommandPaletteActionGroups(
       value: t('commandPalette.keywords.openMarket'),
       label: t('commandPalette.actions.openMarket'),
       icon: Store,
-      iconClassName: 'text-primary',
+      iconClassName: 'text-emphasis',
       dataSlot: 'command-item-market',
       onSelect: () =>
         input.runAndClose(() => {
-          if (input.effectiveNodeId) {
+          if (concreteTargetNodeId) {
             input.navigateTo({
               to: '/nodes/$nodeId/market',
-              params: { nodeId: input.effectiveNodeId },
+              params: { nodeId: concreteTargetNodeId },
               search: { view: 'discover' },
             });
           } else {
@@ -529,10 +598,10 @@ export function buildCommandPaletteActionGroups(
       dataSlot: 'command-item-market-installed',
       onSelect: () =>
         input.runAndClose(() => {
-          if (input.effectiveNodeId) {
+          if (concreteTargetNodeId) {
             input.navigateTo({
               to: '/nodes/$nodeId/market',
-              params: { nodeId: input.effectiveNodeId },
+              params: { nodeId: concreteTargetNodeId },
               search: { view: 'installed', tab: 'plugins' },
             });
           } else {
@@ -587,23 +656,63 @@ export function buildCommandPaletteActionGroups(
   ];
 
   const switchNodeKeywords = t('commandPalette.keywords.switchNode');
-  const nodeItems: CommandActionItem[] = [
-    ...input.nodes.map((node) => {
-      const isActive = node.nodeId === input.activeNodeId;
-      return {
-        key: node.nodeId,
-        value: `${switchNodeKeywords} ${node.label} ${node.nodeId} ${node.hostname ?? ''}`,
-        label: t('commandPalette.actions.nodeLabel', { label: node.label }),
-        icon: Server,
-        iconClassName: isActive ? 'text-primary' : 'text-muted-foreground',
-        selected: isActive,
-        trailingTag: isActive ? undefined : node.status,
-        onSelect: () =>
-          input.runAndClose(() => {
-            input.navigateTo({ to: '/nodes/$nodeId', params: { nodeId: node.nodeId } });
+  const localDeviceFallback = tCommon('deviceScope.linkLocal');
+  const deviceScopeItems: CommandActionItem[] =
+    input.devices && input.devices.length > 1 && input.onSelectViewScope
+      ? [
+          {
+            key: 'scope-all',
+            value: `${switchNodeKeywords} ${t('commandPalette.switchToAllDevices')} ${tCommon('deviceScope.allDevices')} all devices`,
+            label: t('commandPalette.switchToAllDevices'),
+            icon: Layers,
+            iconClassName: input.viewScope === 'all' ? 'text-emphasis' : 'text-muted-foreground',
+            selected: input.viewScope === 'all',
+            dataSlot: 'command-item-scope-all',
+            onSelect: () =>
+              input.runAndClose(() => {
+                input.onSelectViewScope?.('all');
+              }),
+          },
+          ...sortDevicesForSwitcher(input.devices, localDeviceFallback).map((device) => {
+            const displayName = resolveDeviceDisplayName(device, localDeviceFallback);
+            const linkLabel = resolveDeviceLinkLabel(device, tCommon);
+            const isSelected = input.viewScope === device.deviceId;
+            return {
+              key: `scope-device-${device.deviceId}`,
+              value: `${switchNodeKeywords} ${displayName} ${device.hostname ?? ''} ${device.deviceId} ${linkLabel}`,
+              label: t('commandPalette.switchToDevice', { name: displayName }),
+              icon: Server,
+              iconClassName: isSelected ? 'text-emphasis' : 'text-muted-foreground',
+              selected: isSelected,
+              trailingTag: isSelected ? undefined : linkLabel,
+              deviceColorToken: device.colorToken,
+              dataSlot: `command-item-scope-${device.deviceId}`,
+              onSelect: () =>
+                input.runAndClose(() => {
+                  input.onSelectViewScope?.(device.deviceId);
+                }),
+            };
           }),
-      };
-    }),
+        ]
+      : input.nodes.map((node) => {
+          const isActive = node.nodeId === input.activeNodeId;
+          return {
+            key: node.nodeId,
+            value: `${switchNodeKeywords} ${node.label} ${node.nodeId} ${node.hostname ?? ''}`,
+            label: t('commandPalette.actions.nodeLabel', { label: node.label }),
+            icon: Server,
+            iconClassName: isActive ? 'text-emphasis' : 'text-muted-foreground',
+            selected: isActive,
+            trailingTag: isActive ? undefined : node.status,
+            onSelect: () =>
+              input.runAndClose(() => {
+                input.navigateTo({ to: '/nodes/$nodeId', params: { nodeId: node.nodeId } });
+              }),
+          };
+        });
+
+  const nodeItems: CommandActionItem[] = [
+    ...deviceScopeItems,
     {
       key: 'open-connect',
       value: t('commandPalette.keywords.openConnect'),
@@ -611,7 +720,7 @@ export function buildCommandPaletteActionGroups(
       icon: Server,
       onSelect: () =>
         input.runAndClose(() => {
-          if (input.effectiveNodeId && input.openSettingsModal) {
+          if ((input.effectiveNodeId || concreteTargetNodeId) && input.openSettingsModal) {
             input.openSettingsModal('devices');
           } else {
             input.navigateTo({ to: '/connect' });
@@ -625,7 +734,7 @@ export function buildCommandPaletteActionGroups(
       icon: Settings,
       onSelect: () =>
         input.runAndClose(() => {
-          if (input.effectiveNodeId) {
+          if (input.effectiveNodeId || concreteTargetNodeId) {
             if (input.openSettingsModal) {
               input.openSettingsModal('appearance');
             } else {

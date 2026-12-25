@@ -28,7 +28,7 @@ import {
   renameSessionTitle,
   resolveEditableSessionTitle,
 } from '@/stores/session-title';
-import { useUiStore } from '@/stores/ui.store';
+import { getLocalSessionAlias, useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
 // ==============================
@@ -103,7 +103,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const isWindowFullscreen = useUiStore((s) => s.isWindowFullscreen);
 
   const archivingSessionIds = useArchiveStore((s) => s.archivingSessionIds);
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const activeNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+  const activeSessionNodeId = useSessionStore((s) => s.activeSessionKey?.nodeId ?? null) ?? activeNodeId;
   const session = useSessionStore((s) => s.view.session);
   const sessions = useSessionStore((s) => s.sessions);
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
@@ -128,11 +129,11 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   const parentSessionTitleRaw = React.useMemo(() => {
     if (!parentSessionId) return '';
-    const alias = localSessionAliases[parentSessionId]?.trim();
+    const alias = getLocalSessionAlias(localSessionAliases, activeSessionNodeId, parentSessionId);
     if (alias) return alias;
     const parent = sessions.find((s) => s.sessionId === parentSessionId);
     return parent?.title?.trim() || '';
-  }, [localSessionAliases, parentSessionId, sessions]);
+  }, [activeSessionNodeId, localSessionAliases, parentSessionId, sessions]);
 
   const parentSessionLabel = parentSessionTitleRaw || (parentSessionId ? t('app.titleBar.parentSessionFallback') : '');
 
@@ -142,9 +143,11 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   }, [draftWorkspaceRoot, session?.workspaceRoot, t]);
 
   const sessionLabel = React.useMemo(() => {
-    const alias = session?.sessionId ? localSessionAliases[session.sessionId]?.trim() : '';
+    const alias = session?.sessionId
+      ? getLocalSessionAlias(localSessionAliases, activeSessionNodeId, session.sessionId)
+      : '';
     return alias || session?.title?.trim() || t('app.titleBar.currentSessionFallback');
-  }, [localSessionAliases, session?.sessionId, session?.title, t]);
+  }, [activeSessionNodeId, localSessionAliases, session?.sessionId, session?.title, t]);
 
   const canRenameActiveTitle =
     isSessionRoute && canRenameSessionTitle(session, archivingSessionIds);
@@ -178,13 +181,19 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     (event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation();
       if (!canRenameActiveTitle || !session?.sessionId || savingTitle) return;
-      const initialTitle = resolveEditableSessionTitle(session, localSessionAliases);
+      const scopedAlias = getLocalSessionAlias(
+        localSessionAliases,
+        activeSessionNodeId,
+        session.sessionId,
+      );
+      const initialTitle =
+        scopedAlias || resolveEditableSessionTitle(session, localSessionAliases);
       setEditingTitle({
         sessionId: session.sessionId,
         initialTitle,
       });
     },
-    [canRenameActiveTitle, localSessionAliases, savingTitle, session],
+    [activeSessionNodeId, canRenameActiveTitle, localSessionAliases, savingTitle, session],
   );
 
   const handleCancelTitleEdit = React.useCallback(() => {
@@ -215,14 +224,15 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   const handleReturnToParent = React.useCallback(() => {
     if (!parentSessionId) return;
-    if (activeNodeId) {
+    const targetNodeId = activeSessionNodeId || activeNodeId;
+    if (targetNodeId) {
       void navigate({
         to: '/nodes/$nodeId/sessions/$sessionId',
-        params: { nodeId: activeNodeId, sessionId: parentSessionId },
+        params: { nodeId: targetNodeId, sessionId: parentSessionId },
       });
     }
-    void useSessionStore.getState().selectSession(parentSessionId);
-  }, [activeNodeId, navigate, parentSessionId]);
+    void useSessionStore.getState().selectSession(parentSessionId, targetNodeId ?? undefined);
+  }, [activeNodeId, activeSessionNodeId, navigate, parentSessionId]);
 
   const handleOpenFiles = React.useCallback(() => {
     if (!isSessionRoute) return;
@@ -416,8 +426,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   title={boardLabel}
                   onClick={board.onToggle}
                   className={cn(
-                    'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md tx-fast hover:ring-1 hover:ring-primary/40',
-                    board.expanded ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+                    'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md tx-fast hover:ring-1 hover:ring-emphasis/40',
+                    board.expanded ? 'bg-emphasis/10 text-emphasis' : 'bg-muted text-muted-foreground',
                   )}
                 >
                   <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">

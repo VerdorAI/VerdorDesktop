@@ -14,6 +14,7 @@ import { PreviewCard } from '@base-ui/react/preview-card';
 import { Cpu, FolderGit2, GitBranch, MessageSquare, Pencil, Sparkles } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
+import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
 import {
   HoverCardOverlayContent,
   useHoverCardOverlayBridge,
@@ -23,9 +24,11 @@ import { StatusMicroBadge, type StatusMicroBadgeProps } from '@/components/ui/st
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { extractProjectName, formatRelativeTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { useConnectionStore } from '@/stores/connection.store';
 import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { type SidebarSessionIndicator, useUiStore } from '@/stores/ui.store';
+import { resolveDeviceDisplayName, resolveDeviceLinkLabel } from './deviceDisplayHelpers';
 import { SessionRecapCard } from './SessionRecapCard';
 import { parseSessionTimestamp, type SidebarStatusSection } from './projectTreeHelpers';
 import {
@@ -46,6 +49,8 @@ import { resolveTagColorOption } from './tagRegistry';
 export interface SessionDetailHoverCardProps {
   /** 当前会话摘要对象。 */
   session: SessionSummary__Output;
+  /** 可选会话归属节点 ID（多设备存在时用于展示所属设备语义色点与自然语言链路标签）。 */
+  nodeId?: string;
   /** 经别名解析后的完整对话标题。 */
   displayTitle: string;
   /** 侧边栏互斥状态指示器。 */
@@ -143,6 +148,7 @@ export const SessionDetailHoverCard: React.FC<
 > = ({
   activity,
   session,
+  nodeId: propNodeId,
   displayTitle,
   indicator,
   statusOverride,
@@ -153,6 +159,7 @@ export const SessionDetailHoverCard: React.FC<
   hover,
 }) => {
   const { t } = useAppTranslation('nav');
+  const { t: tCommon } = useAppTranslation('common');
   const [open, setOpen] = React.useState(Boolean(hover));
   const wasOpenRef = React.useRef(false);
   const triggerNodeRef = React.useRef<HTMLDivElement | null>(null);
@@ -161,7 +168,19 @@ export const SessionDetailHoverCard: React.FC<
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const editSessionModalId = useUiStore((s) => s.editSessionModalId);
   const projectsById = useProjectStore((s) => s.projectsById);
+  const projectByNode = useProjectStore((s) => s.byNode);
   const sessions = useSessionStore((s) => s.sessions);
+  const storeSessionNodeId = useSessionStore((s) =>
+    session?.sessionId ? s.nodeIdBySessionId[session.sessionId] : undefined,
+  );
+  const devices = useConnectionStore((s) => s.devices);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+
+  const effectiveNodeId = propNodeId || storeSessionNodeId || '';
+  const ownerDevice = effectiveNodeId ? devicesById[effectiveNodeId] ?? null : null;
+  const showDeviceInfo = Boolean(session && devices.length > 1 && ownerDevice);
+  const effectiveProjectsById =
+    (effectiveNodeId ? projectByNode[effectiveNodeId]?.projectsById : undefined) ?? projectsById;
 
   const forkedFromTitle = React.useMemo(() => {
     const sourceId = (session?.forkedFromSessionId || '').trim();
@@ -264,8 +283,8 @@ export const SessionDetailHoverCard: React.FC<
   );
 
   const mounts = React.useMemo(
-    () => session ? resolveSessionMounts(session, projectsById) : [],
-    [projectsById, session],
+    () => (session ? resolveSessionMounts(session, effectiveProjectsById) : []),
+    [effectiveProjectsById, session],
   );
   const tags = session?.tags ?? [];
   const statusMeta: IndicatorDetailMeta = activity
@@ -359,6 +378,33 @@ export const SessionDetailHoverCard: React.FC<
                   {relativeTime}
                 </span>
               </div>
+
+              {showDeviceInfo && ownerDevice ? (
+                <div
+                  data-slot="session-detail-device-row"
+                  className="mt-2 flex items-center gap-1.5 text-[11px] leading-none text-muted-foreground"
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      backgroundColor: resolveDeviceColorTone(ownerDevice.colorToken).dotColor,
+                    }}
+                    className="size-[6px] shrink-0 rounded-full"
+                  />
+                  <span className="truncate font-medium text-foreground/85">
+                    {resolveDeviceDisplayName(
+                      ownerDevice,
+                      t('sidebar.deviceSwitcher.singleLocalTitle'),
+                    )}
+                  </span>
+                  <span aria-hidden="true" className="opacity-50">
+                    ·
+                  </span>
+                  <span className="truncate text-muted-foreground">
+                    {resolveDeviceLinkLabel(ownerDevice, tCommon)}
+                  </span>
+                </div>
+              ) : null}
 
               {taskMeta && (
                 <p className="mt-1.5 line-clamp-3 break-words text-[11.5px] leading-snug text-muted-foreground">
@@ -542,6 +588,7 @@ export function SessionHoverLayer({ listRef, sections }: {
         <SessionDetailHoverCard
           key={target.sessionId}
           session={item.session}
+          nodeId={item.nodeId}
           displayTitle={item.displayTitle}
           indicator={item.indicator}
           hover={{ anchor: target.row, hold, leave, reset }}

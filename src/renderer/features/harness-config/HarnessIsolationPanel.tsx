@@ -12,6 +12,7 @@
 import * as React from 'react';
 import { presentError } from '@/lib/presentError';
 import { Check, Loader2, Plug, ShieldAlert, ShieldCheck } from 'lucide-react';
+import type { VerdorClient } from '@shared/contracts/desktop-api';
 import {
   normalizeHarnessIsolationMode,
   parseConfirmedHarnessIsolationMode,
@@ -38,7 +39,9 @@ import { useUiStore } from '@/stores/ui.store';
  * {@link HarnessIsolationPanel} 组件输入属性。
  */
 export interface HarnessIsolationPanelProps {
-  /** 可选受控 Harness 探测列表；省略时订阅 `useConnectionStore` 中的 `connection.harnesses`。 */
+  /** 可选目标设备 ID（多设备下定向经 `client.forNode(effectiveNodeId)` 读写隔离配置）。 */
+  targetNodeId?: string | null;
+  /** 可选受控 Harness 探测列表；省略时订阅目标设备的 `harnesses`。 */
   harnesses?: readonly HarnessInfo__Output[];
   /** 可选受控初始配置摘要列表（常用于单测预置，不传时挂载自动拉取 `getConfigSummary`）。 */
   initialHarnessConfigs?: readonly HarnessConfigSummary__Output[];
@@ -176,14 +179,37 @@ function resolveHarnessItemKey(h: Pick<HarnessInfo__Output, 'kind' | 'id'>): str
  * `[Renderer]` 设置页 Harness 隔离模式切换与探测能力诚实标注面板。
  */
 export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
+  targetNodeId,
   harnesses: propHarnesses,
   initialHarnessConfigs,
   className,
 }) => {
   const { t, locale } = useAppTranslation('common');
-  const storeHarnesses = useConnectionStore((s) => s.connection.harnesses);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+  const fallbackStoreHarnesses = useConnectionStore((s) => s.connection.harnesses);
   const pushToast = useUiStore((s) => s.pushToast);
 
+  const effectiveNodeId = React.useMemo(() => {
+    const explicit = targetNodeId?.trim() || '';
+    if (explicit && explicit !== 'default' && explicit !== 'all') {
+      return explicit;
+    }
+    return focusedNodeId || null;
+  }, [focusedNodeId, targetNodeId]);
+
+  const getScopedClient = React.useCallback((): VerdorClient => {
+    const client = getVerdorClient();
+    const forNode = client.forNode as ((nodeId: string) => VerdorClient) | undefined;
+    if (effectiveNodeId && typeof forNode === 'function') {
+      return forNode.call(client, effectiveNodeId);
+    }
+    return client;
+  }, [effectiveNodeId]);
+
+  const storeHarnesses =
+    (effectiveNodeId ? devicesById[effectiveNodeId]?.harnesses : undefined) ??
+    fallbackStoreHarnesses;
   const harnesses = propHarnesses ?? storeHarnesses;
 
   const [modeByKind, setModeByKind] = React.useState<Record<string, HarnessIsolationMode>>(() => {
@@ -244,7 +270,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
   React.useEffect(() => {
     if (initialHarnessConfigs !== undefined) return;
     let cancelled = false;
-    void getVerdorClient()
+    void getScopedClient()
       .getConfigSummary()
       .then((summary) => {
         if (cancelled || !mountedRef.current) return;
@@ -277,7 +303,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [initialHarnessConfigs]);
+  }, [getScopedClient, initialHarnessConfigs]);
 
   const mergedItems = React.useMemo<MergedHarnessItem[]>(() => {
     const items: MergedHarnessItem[] = [];
@@ -363,7 +389,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
       setModeByKind((prev) => ({ ...prev, [itemKey]: nextMode }));
 
       try {
-        const updated = await getVerdorClient().updateHarnessConfig({
+        const updated = await getScopedClient().updateHarnessConfig({
           kind: item.kind,
           ...(item.kind === 'HARNESS_KIND_ACP' && item.id ? { providerId: item.id } : {}),
           isolationMode: nextMode,
@@ -412,7 +438,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
         }
       }
     },
-    [pushToast, savingKind, t, writeUnsupported],
+    [getScopedClient, pushToast, savingKind, t, writeUnsupported],
   );
 
   const handleSaveAllowExtensions = React.useCallback(
@@ -439,7 +465,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
           ...(optionsByKind[itemKey] ?? optionsByKind[kindKey] ?? {}),
           allow_extensions: normalized,
         };
-        const updated = await getVerdorClient().updateHarnessConfig({
+        const updated = await getScopedClient().updateHarnessConfig({
           kind: item.kind,
           ...(item.kind === 'HARNESS_KIND_ACP' && item.id ? { providerId: item.id } : {}),
           isolationMode: item.isolationMode,
@@ -462,6 +488,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
     },
     [
       allowExtensionsDraftByKind,
+      getScopedClient,
       optionsByKind,
       pushToast,
       savingAllowExtensionsKind,
@@ -553,7 +580,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                       {isSaved ? (
                         <span
                           data-slot="harness-isolation-saved"
-                          className="inline-flex items-center gap-0.5 text-[11px] text-primary"
+                          className="inline-flex items-center gap-0.5 text-[11px] text-emphasis"
                         >
                           <Check className="size-3" strokeWidth={2} />
                           <span>{t('harnessIsolation.saved')}</span>
@@ -569,7 +596,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                         className={cn(
                           'inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px]',
                           item.supportsSkillIsolation
-                            ? 'border-primary/30 bg-primary/8 text-primary'
+                            ? 'border-emphasis/30 bg-emphasis/8 text-emphasis'
                             : 'border-amber/35 bg-amber/10 text-amber',
                         )}
                       >
@@ -591,7 +618,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                         className={cn(
                           'inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px]',
                           item.supportsMcpOverride
-                            ? 'border-primary/30 bg-primary/8 text-primary'
+                            ? 'border-emphasis/30 bg-emphasis/8 text-emphasis'
                             : 'border-border bg-muted/60 text-muted-foreground',
                         )}
                       >
@@ -609,7 +636,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                   {item.isNative ? (
                     <span
                       data-slot="harness-native-badge"
-                      className="inline-flex shrink-0 items-center rounded-lg border border-primary/25 bg-primary/8 px-2.5 py-1 text-[12px] text-primary"
+                      className="inline-flex shrink-0 items-center rounded-lg border border-emphasis/25 bg-emphasis/8 px-2.5 py-1 text-[12px] text-emphasis"
                     >
                       {t('harnessIsolation.nativeBadge')}
                     </span>

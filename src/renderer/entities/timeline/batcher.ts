@@ -8,6 +8,13 @@
 
 import type { SessionServerFrame__Output } from '@shared/types/index';
 
+/**
+ * 支持携带多设备来源 `nodeId` 标签的会话事件帧类型（`design/0082`）。
+ */
+export type BatchableSessionFrame = SessionServerFrame__Output & {
+  readonly nodeId?: string;
+};
+
 // ==============================
 // 批处理器配置与控制句柄接口
 // ==============================
@@ -29,7 +36,7 @@ export interface RendererStreamBatcherOptions {
    */
   readonly maxBatchBytes?: number;
   /** 当批次到期、超字节阈值或遇到关键控制帧直通时触发的刷新回调。 */
-  readonly onFlush: (frames: SessionServerFrame__Output[]) => void;
+  readonly onFlush: (frames: BatchableSessionFrame[]) => void;
   /** 可选自定义定时器调度函数，用于无 DOM 环境的纯确定性单元测试。 */
   readonly setTimer?: (fn: () => void, ms: number) => unknown;
   /** 可选自定义定时器取消函数，需与 `setTimer` 成对传入。 */
@@ -41,7 +48,7 @@ export interface RendererStreamBatcherOptions {
  */
 export interface RendererStreamBatcher {
   /** 压入一条待合批或需直通的会话事件帧；实例已销毁后静默忽略。 */
-  push(frame: SessionServerFrame__Output): void;
+  push(frame: BatchableSessionFrame): void;
   /** 立即取消挂起定时器并同步刷新当前队列中全部待处理帧。 */
   flush(): void;
   /** 返回当前尚未刷新的缓冲队列帧数。 */
@@ -71,10 +78,18 @@ function estimateFrameDeltaBytes(frame: SessionServerFrame__Output): number {
   return 0;
 }
 
-function canMergeAdjacentFrames(
-  prev: SessionServerFrame__Output,
-  next: SessionServerFrame__Output,
+/**
+ * 判断两条相邻流式增量帧是否允许合并。
+ *
+ * @remarks
+ * 严格按 `(nodeId, sessionId, turnId, event, itemId, subagentId)` 隔离，
+ * 防止多设备并行池中相同 `sessionId` 的文本增量帧发生跨机错拼（`design/0082`）。
+ */
+export function canMergeAdjacentFrames(
+  prev: BatchableSessionFrame,
+  next: BatchableSessionFrame,
 ): boolean {
+  if ((prev.nodeId ?? '') !== (next.nodeId ?? '')) return false;
   if (prev.sessionId !== next.sessionId) return false;
   if (prev.turnId !== next.turnId) return false;
   if (prev.event !== next.event) return false;
@@ -95,12 +110,14 @@ function canMergeAdjacentFrames(
 }
 
 function mergeFrames(
-  prev: SessionServerFrame__Output,
-  next: SessionServerFrame__Output,
-): SessionServerFrame__Output {
+  prev: BatchableSessionFrame,
+  next: BatchableSessionFrame,
+): BatchableSessionFrame {
+  const preservedNodeId = next.nodeId ?? prev.nodeId;
   if (prev.event === 'textDelta' && prev.textDelta && next.textDelta) {
     return {
       ...next,
+      ...(preservedNodeId !== undefined ? { nodeId: preservedNodeId } : {}),
       textDelta: {
         ...next.textDelta,
         delta: prev.textDelta.delta + next.textDelta.delta,
@@ -110,13 +127,14 @@ function mergeFrames(
   if (prev.event === 'thinkingDelta' && prev.thinkingDelta && next.thinkingDelta) {
     return {
       ...next,
+      ...(preservedNodeId !== undefined ? { nodeId: preservedNodeId } : {}),
       thinkingDelta: {
         ...next.thinkingDelta,
         delta: prev.thinkingDelta.delta + next.thinkingDelta.delta,
       },
     };
   }
-  return next;
+  return preservedNodeId !== undefined ? { ...next, nodeId: preservedNodeId } : next;
 }
 
 // ==============================
@@ -161,7 +179,7 @@ export function createRendererStreamBatcher(
     options.clearTimer ??
     ((handle: unknown) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>));
 
-  let queue: SessionServerFrame__Output[] = [];
+  let queue: BatchableSessionFrame[] = [];
   let bufferedBytes = 0;
   let timerHandle: unknown = null;
   let disposed = false;
@@ -191,7 +209,7 @@ export function createRendererStreamBatcher(
     }
   };
 
-  const push = (frame: SessionServerFrame__Output): void => {
+  const push = (frame: BatchableSessionFrame): void => {
     if (disposed) return;
 
     if (!isCoalescableDelta(frame)) {

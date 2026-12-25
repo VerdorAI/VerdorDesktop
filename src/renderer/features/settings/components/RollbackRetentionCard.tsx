@@ -17,8 +17,8 @@ import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
-import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
+import { getSettingsScopedClient } from '../settingsTargetNode';
 import { SettingsGroupCard } from './SettingRow';
 
 // ==============================
@@ -104,7 +104,7 @@ export const RollbackRetentionCard: React.FC<RollbackRetentionCardProps> = ({
       setSaving(true);
       setSaveError(null);
       try {
-        const nextSummary = await getVerdorClient().updateSettings({
+        const nextSummary = await getSettingsScopedClient(expectedNode).updateSettings({
           maxRollbackCheckpoints: clamped,
         });
         if (saveGenRef.current !== myGen || nodeKeyRef.current !== expectedNode) {
@@ -229,7 +229,7 @@ export const RollbackRetentionCard: React.FC<RollbackRetentionCardProps> = ({
                   className={cn(
                     'h-7 rounded-md border px-2 text-[11.5px] font-medium tabular tx-fast cursor-pointer disabled:opacity-55',
                     active
-                      ? 'border-primary/50 bg-primary/12 text-primary'
+                      ? 'border-emphasis/50 bg-emphasis/12 text-emphasis'
                       : 'border-border bg-background/80 text-muted-foreground hover:bg-accent hover:text-foreground',
                   )}
                 >

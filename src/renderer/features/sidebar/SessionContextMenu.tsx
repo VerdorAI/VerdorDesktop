@@ -32,7 +32,13 @@ import {
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
-import { deriveSidebarSessionIndicator, useUiStore } from '@/stores/ui.store';
+import {
+  deriveSidebarSessionIndicator,
+  getLocalSessionAlias,
+  getSessionReadSeq,
+  isSessionPinned,
+  useUiStore,
+} from '@/stores/ui.store';
 import { parseLatestSeq } from './projectTreeHelpers';
 
 // ==============================
@@ -45,6 +51,9 @@ import { parseLatestSeq } from './projectTreeHelpers';
 export interface SessionContextMenuAnchor {
   /** 触发菜单的会话摘要对象。 */
   readonly session: SessionSummary__Output;
+
+  /** 可选会话归属节点 ID（多设备混排时用于定向操作）。 */
+  readonly nodeId?: string;
 
   /** 菜单触发点的视口横向坐标（像素）。 */
   readonly x: number;
@@ -215,19 +224,35 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
   }, [anchor, onClose]);
 
   const { archive } = useArchiveActions();
-  const supported = useArchiveStore((s) => s.supported);
+  const archiveByNode = useArchiveStore((s) => s.byNode);
+  const topArchiveSupported = useArchiveStore((s) => s.supported);
   const archivingSessionIds = useArchiveStore((s) => s.archivingSessionIds);
   const shortcut = useUiStore((s) => s.customKeybindings['archive-session']);
   const activeSession = anchor?.session ?? null;
-  const isActiveArchiving = Boolean(activeSession && archivingSessionIds[activeSession.sessionId]);
+  const targetSessionNodeId =
+    anchor?.nodeId ||
+    (activeSession ? useSessionStore.getState().getSessionNodeId(activeSession.sessionId) : null) ||
+    activeNodeId ||
+    undefined;
+  const supported =
+    (targetSessionNodeId && archiveByNode[targetSessionNodeId]?.supported) || topArchiveSupported;
+  const isActiveArchiving = Boolean(
+    activeSession &&
+      (archivingSessionIds[activeSession.sessionId] ||
+        (targetSessionNodeId &&
+          archiveByNode[targetSessionNodeId]?.archivingSessionIds?.[activeSession.sessionId])),
+  );
   const insideModal = useIsInsideModal();
 
   const isActivePinned = React.useMemo(() => {
     if (!activeSession) return false;
     if (typeof anchor?.isPinned === 'boolean') return anchor.isPinned;
     if (typeof propIsPinned === 'boolean') return propIsPinned;
-    return Boolean(activeSession.pinned) || pinnedSessionIds.includes(activeSession.sessionId);
-  }, [activeSession, anchor?.isPinned, pinnedSessionIds, propIsPinned]);
+    return (
+      Boolean(activeSession.pinned) ||
+      isSessionPinned(pinnedSessionIds, targetSessionNodeId, activeSession.sessionId)
+    );
+  }, [activeSession, anchor?.isPinned, pinnedSessionIds, propIsPinned, targetSessionNodeId]);
 
   const isActiveUnread = React.useMemo(() => {
     if (!activeSession) return false;
@@ -236,7 +261,11 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
 
     const latestSeq = parseLatestSeq(activeSession);
     const remoteReadSeq = Number.parseInt(activeSession.lastReadSeq || '0', 10) || 0;
-    const localReadSeq = sessionReadSeq[activeSession.sessionId] ?? 0;
+    const localReadSeq = getSessionReadSeq(
+      sessionReadSeq,
+      targetSessionNodeId,
+      activeSession.sessionId,
+    );
     const effectiveReadSeq = Math.max(localReadSeq, remoteReadSeq);
 
     const isStreaming =
@@ -262,6 +291,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
     pendingApprovalBySession,
     propIsUnread,
     sessionReadSeq,
+    targetSessionNodeId,
   ]);
 
   const handleOpenEditSession = () => {
@@ -279,13 +309,16 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
   const handleTogglePin = () => {
     if (!activeSession) return;
     const nextPinned = !isActivePinned;
-    togglePinSession(activeSession.sessionId);
+    togglePinSession(activeSession.sessionId, targetSessionNodeId);
     void useSessionStore
       .getState()
-      .updateSessionMetadata({
-        sessionId: activeSession.sessionId,
-        pinned: nextPinned,
-      })
+      .updateSessionMetadata(
+        {
+          sessionId: activeSession.sessionId,
+          pinned: nextPinned,
+        },
+        targetSessionNodeId,
+      )
       .catch(() => {
         // 旧版服务端不支持持久化置顶时，本机偏好已生效，静默忽略
       });
@@ -304,13 +337,16 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
     } else {
       const latestSeq = parseLatestSeq(activeSession);
       if (latestSeq > 0) {
-        markSessionRead(activeSession.sessionId, latestSeq);
+        markSessionRead(activeSession.sessionId, latestSeq, targetSessionNodeId);
         void useSessionStore
           .getState()
-          .updateSessionMetadata({
-            sessionId: activeSession.sessionId,
-            lastReadSeq: latestSeq,
-          })
+          .updateSessionMetadata(
+            {
+              sessionId: activeSession.sessionId,
+              lastReadSeq: latestSeq,
+            },
+            targetSessionNodeId,
+          )
           .catch(() => {
             // 旧版服务端不支持远端已读位点同步时，本机持久化已生效，静默忽略
           });
@@ -320,16 +356,23 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
     onClose();
   };
 
+  const [deleteTargetNodeId, setDeleteTargetNodeId] = React.useState<string | undefined>(undefined);
+
   const handleOpenDelete = () => {
     if (!activeSession) return;
     setCleanupWorktree(hasSessionIsolatedWorktree(activeSession));
     setDeleteTarget(activeSession);
+    setDeleteTargetNodeId(targetSessionNodeId);
     onClose();
   };
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget || deleting) return;
     const target = deleteTarget;
+    const resolvedDeleteNodeId =
+      deleteTargetNodeId ||
+      useSessionStore.getState().getSessionNodeId(target.sessionId) ||
+      undefined;
     const isolated = hasSessionIsolatedWorktree(target);
     const shouldCleanup = isolated && cleanupWorktree;
     const currentHash = typeof window !== 'undefined' ? window.location.hash : '';
@@ -343,30 +386,38 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
     try {
       await useSessionStore.getState().deleteSession({
         sessionId: target.sessionId,
+        ...(resolvedDeleteNodeId ? { nodeId: resolvedDeleteNodeId } : {}),
         cleanupWorktree: shouldCleanup,
       });
       const uiState = useUiStore.getState();
-      if (uiState.pinnedSessionIds.includes(target.sessionId)) {
-        uiState.togglePinSession(target.sessionId);
+      if (isSessionPinned(uiState.pinnedSessionIds, resolvedDeleteNodeId, target.sessionId)) {
+        uiState.togglePinSession(target.sessionId, resolvedDeleteNodeId);
       }
-      if (uiState.localSessionAliases[target.sessionId]) {
-        uiState.setLocalSessionAlias(target.sessionId, '');
+      if (getLocalSessionAlias(uiState.localSessionAliases, resolvedDeleteNodeId, target.sessionId)) {
+        uiState.setLocalSessionAlias(target.sessionId, '', resolvedDeleteNodeId);
       }
       if (wasViewingDeleted) {
-        const nextActiveId = useSessionStore.getState().activeSessionId;
-        const targetNodeId = activeNodeId ?? routeNodeId;
-        if (nextActiveId && targetNodeId) {
+        const sessionStoreState = useSessionStore.getState();
+        const nextActiveId = sessionStoreState.activeSessionId;
+        const nextActiveNodeId =
+          sessionStoreState.activeSessionKey?.nodeId ||
+          (nextActiveId ? sessionStoreState.getSessionNodeId(nextActiveId) : null) ||
+          resolvedDeleteNodeId ||
+          activeNodeId ||
+          routeNodeId;
+        if (nextActiveId && nextActiveNodeId) {
           void navigate({
             to: '/nodes/$nodeId/sessions/$sessionId',
-            params: { nodeId: targetNodeId, sessionId: nextActiveId },
+            params: { nodeId: nextActiveNodeId, sessionId: nextActiveId },
             replace: true,
           });
         } else if (!nextActiveId) {
           useProjectStore.getState().setDraftRepoIds([]);
-          if (targetNodeId) {
+          const fallbackNodeId = resolvedDeleteNodeId || activeNodeId || routeNodeId;
+          if (fallbackNodeId) {
             void navigate({
               to: '/nodes/$nodeId',
-              params: { nodeId: targetNodeId },
+              params: { nodeId: fallbackNodeId },
               replace: true,
             });
           } else {
@@ -381,6 +432,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           : t('sidebar.contextMenu.toastDeleted'),
       );
       setDeleteTarget(null);
+      setDeleteTargetNodeId(undefined);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       pushToast(t('sidebar.contextMenu.toastDeleteFailed', { reason }), 'error');
@@ -395,7 +447,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
     ? (anchor?.session.sessionId === deleteTarget.sessionId
         ? anchor.displayTitle?.trim() || propDisplayTitle?.trim()
         : undefined) ||
-      localSessionAliases[deleteTarget.sessionId]?.trim() ||
+      getLocalSessionAlias(localSessionAliases, deleteTargetNodeId, deleteTarget.sessionId) ||
       deleteTarget.title?.trim() ||
       t('sidebar.projectTree.newChatFallback')
     : '';
@@ -448,7 +500,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
         >
           <Pin
             className={
-              isActivePinned ? 'size-3.5 text-primary' : 'size-3.5 text-muted-foreground'
+              isActivePinned ? 'size-3.5 text-emphasis' : 'size-3.5 text-muted-foreground'
             }
             strokeWidth={1.75}
           />
@@ -488,7 +540,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           >
             {isActiveArchiving ? (
               <>
-                <Loader2 className="size-3.5 animate-spin text-primary" strokeWidth={1.75} />
+                <Loader2 className="size-3.5 animate-spin text-emphasis" strokeWidth={1.75} />
                 <span>{t('sidebar.contextMenu.archiving')}</span>
               </>
             ) : (

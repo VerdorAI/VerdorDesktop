@@ -57,10 +57,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
       typeof search.section === 'string' ? search.section : initialSection;
 
     const ui = useUiStore.getState();
+    const connState = useConnectionStore.getState();
+    const pathNodeId = extractNodeIdFromPath(location.pathname);
     const targetNodeId =
+      (pathNodeId && pathNodeId !== 'all' ? pathNodeId : null) ||
+      connState.getPreferredTargetNodeId() ||
       activeNodeId ||
-      useConnectionStore.getState().activeNodeId ||
-      extractNodeIdFromPath(location.pathname);
+      connState.activeNodeId;
 
     if (rawSection === 'extensions') {
       if (targetNodeId) {

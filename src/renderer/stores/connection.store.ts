@@ -1,30 +1,41 @@
 /**
- * `[Renderer]` 守护进程节点连接、本机探活、远程节点配置档案与 Harness 能力矩阵状态库。
+ * `[Renderer]` 守护进程多设备并行连接池、本机探活、智能选路策略、视角/焦点不变量与 Harness 能力矩阵状态库。
  *
  * @remarks
  * 本模块运行于浏览器/渲染进程，通过 {@link getVerdorClient} 统一适配器屏蔽 Electron IPC
- * 与纯 Web Connect-Web 之间的差异。所有操作均维护多节点列表 `nodes` 与当前活跃节点
- * `activeNodeId`，可供 React 组件通过选择器订阅，或在事件回调、路由守卫中通过
- * `useConnectionStore.getState()` 读取与更新。
+ * 与纯 Web Connect-Web 之间的差异。支持多设备并行连接（`devices` / `devicesById`）与正交视角
+ * `viewScope: 'all' | string`，并严格维护 `focusedNodeId` 同步不变量：
+ * - 打开具体会话 `/nodes/$nodeId/sessions/$sessionId` 时，`focusedNodeId`（及兼容镜像 `activeNodeId`、
+ *   `connection` 顶层投影）原子切向该会话归属节点，且绝不篡改 `viewScope`；
+ * - 无活跃会话时，`focusedNodeId` 自动收敛为单机 `viewScope`（若在线）或首选已连设备（优先本机）。
  */
 
 import { create } from 'zustand';
 import type { BundledDaemonInfo } from '@shared/contracts/apis/updater';
-import type {
-  ConnectionConfig,
-  ConnectionMode,
-  ConnectionState,
-  GetConfigSummaryResponse__Output,
-  HarnessInfo__Output,
-  LocalDaemonProbeResult,
-  LocalRuntimeLaunchMode,
-  RemoteNodeProfile,
+import {
+  DEFAULT_ROUTING_POLICY,
+  sanitizeRoutingPolicy,
+  type ConnectionConfig,
+  type ConnectionMode,
+  type ConnectionState,
+  type DesktopPreferences,
+  type DeviceRecord,
+  type DeviceRouteProbeResultDto,
+  type DeviceUserMetadata,
+  type DevicesStateSnapshot,
+  type GetConfigSummaryResponse__Output,
+  type HarnessInfo__Output,
+  type LocalDaemonProbeResult,
+  type LocalRuntimeLaunchMode,
+  type RemoteNodeProfile,
+  type RoutingPolicy,
 } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';
 import {
   flushPendingDraftPersistence,
   setActiveDraftNodeKey,
 } from '@/features/composer/composerDraft';
+import { getActiveSessionKey } from './activeSessionBridge';
 
 // ==============================
 // 导出类型与初始常量
@@ -40,7 +51,7 @@ export interface NodeConnectionEntry {
   readonly label: string;
   /** 连接运行模式；尚未建立配置时为 `null`。 */
   readonly mode: ConnectionMode | null;
-  /** 当前传输通道标签（如 UDS、SSH 隧道或 Connect HTTPS）。 */
+  /** 当前传输通道标签（如本机直连、局域网直连或中继连接）。 */
   readonly transportLabel: string;
   /** 实际连接的终结点地址或 Socket 路径。 */
   readonly endpointAddress: string;
@@ -87,20 +98,15 @@ export const INITIAL_CONNECTION_STATE: ConnectionState = {
   connectedAtUnixMs: null,
 };
 
+const DEFAULT_MAX_SOFT_CONCURRENT = 6;
+const DEFAULT_MAX_HARD_CONCURRENT = 12;
+
 // ==============================
 // 导出纯辅助函数
 // ==============================
 
 /**
  * 从当前连接状态与可选连接配置中推导稳定的节点唯一标识。
- *
- * @remarks
- * 推导优先级依次为：握手返回的 `daemonId`、远程配置 `profileId`、
- * 本机模式固定键（`'local-ephemeral'` / `'local-daemon'`）、终结点地址，最后回退为 `'default-node'`。
- *
- * @param state - 当前守护进程连接状态快照
- * @param config - 发起连接时使用的可选连接配置
- * @returns 用于路由参数与节点索引的稳定节点标识字符串
  */
 export function deriveNodeIdFromConnection(
   state: ConnectionState,
@@ -118,6 +124,126 @@ export function deriveNodeIdFromConnection(
   return 'default-node';
 }
 
+/** 判断设备记录是否处于已连接或后台自动重连存活态。 */
+export function isDeviceLive(device: Pick<DeviceRecord, 'status' | 'reconnecting'> | null | undefined): boolean {
+  if (!device) return false;
+  return device.status === 'connected' || Boolean(device.reconnecting);
+}
+
+/** 判断设备记录是否处于明确已连接态。 */
+export function isDeviceConnected(device: Pick<DeviceRecord, 'status'> | null | undefined): boolean {
+  return Boolean(device && device.status === 'connected');
+}
+
+/** 从设备池快照或兼容单一连接状态判断当前是否存在至少 1 台存活（已连接或重连中）的设备。 */
+export function hasAnyLiveDeviceInStore(
+  state: Pick<ConnectionStoreState, 'devices' | 'connection' | 'nodes'>,
+): boolean {
+  if (state.devices.length > 0 && state.devices.some((d) => isDeviceLive(d))) {
+    return true;
+  }
+  if (state.connection.status === 'connected' || state.connection.reconnecting) {
+    return true;
+  }
+  return state.nodes.some((n) => n.status === 'connected');
+}
+
+/** 判断指定 `nodeId` 在当前连接池中是否处于存活（已连接或重连中）态。 */
+export function isNodeLiveInStore(
+  state: Pick<ConnectionStoreState, 'devices' | 'devicesById' | 'connection' | 'activeNodeId' | 'focusedNodeId' | 'nodes'>,
+  nodeId: string,
+): boolean {
+  const clean = nodeId.trim();
+  if (!clean) return false;
+  if (state.devices.length > 0) {
+    const dev = state.devicesById[clean];
+    if (isDeviceLive(dev)) {
+      return true;
+    }
+    if (
+      (state.connection.status === 'connected' || Boolean(state.connection.reconnecting)) &&
+      (state.activeNodeId === clean ||
+        state.focusedNodeId === clean ||
+        state.connection.handshake?.daemonId === clean)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return (
+    (state.connection.status === 'connected' || Boolean(state.connection.reconnecting)) &&
+    (state.activeNodeId === clean ||
+      state.focusedNodeId === clean ||
+      state.nodes.some((n) => n.nodeId === clean && n.status === 'connected'))
+  );
+}
+
+/**
+ * 解析当前首选单机目标设备 ID（供 `/nodes/all/market`、`/nodes/all/settings` 重定向及无活跃会话焦点回落使用）。
+ *
+ * @remarks
+ * 优先级：
+ * 1. 若 `viewScope !== 'all'` 且该设备在线/重连中，返回 `viewScope`；
+ * 2. 若本机设备 `localDeviceId` 在线/重连中，返回 `localDeviceId`；
+ * 3. 第一个处于已连接或重连态的设备；
+ * 4. 兼容单节点回落：`focusedNodeId` / `activeNodeId`（处于已连接或重连态时）或 `nodes` 中首台已连节点。
+ */
+export function resolvePreferredTargetNodeId(
+  state: Pick<
+    ConnectionStoreState,
+    'devices' | 'devicesById' | 'localDeviceId' | 'viewScope' | 'focusedNodeId' | 'activeNodeId' | 'connection' | 'nodes'
+  >,
+): string | null {
+  if (state.devices.length > 0) {
+    if (state.viewScope && state.viewScope !== 'all') {
+      const scoped = state.devicesById[state.viewScope];
+      if (isDeviceLive(scoped)) {
+        return scoped.deviceId;
+      }
+    }
+    if (state.localDeviceId) {
+      const local = state.devicesById[state.localDeviceId];
+      if (isDeviceLive(local)) {
+        return local.deviceId;
+      }
+    }
+    const firstConnected = state.devices.find((d) => isDeviceConnected(d));
+    if (firstConnected) return firstConnected.deviceId;
+    const firstLive = state.devices.find((d) => isDeviceLive(d));
+    if (firstLive) return firstLive.deviceId;
+    return null;
+  }
+
+  if (state.connection.status === 'connected' || state.connection.reconnecting) {
+    const current = state.focusedNodeId || state.activeNodeId;
+    if (current) return current;
+  }
+  const connectedNode = state.nodes.find((n) => n.status === 'connected');
+  return connectedNode?.nodeId ?? null;
+}
+
+/** 将 `DeviceRecord` 投影为兼容的顶层 `ConnectionState`。 */
+export function projectDeviceToConnectionState(
+  device: DeviceRecord,
+  fallbackClientId = '',
+): ConnectionState {
+  return {
+    status: device.status,
+    mode: device.mode,
+    isLocalTransport: device.isLocalTransport,
+    transportLabel: device.transportLabel,
+    endpointAddress: device.endpointAddress,
+    clientId: fallbackClientId,
+    handshake: device.handshake,
+    harnesses: [...device.harnesses],
+    error: device.error,
+    connectedAtUnixMs: device.connectedAtUnixMs,
+    latencyMs: device.latencyMs,
+    reconnecting: device.reconnecting,
+    reconnectAttempt: device.reconnectAttempt,
+  };
+}
+
 // ==============================
 // 导出 Store 契约与实例
 // ==============================
@@ -126,11 +252,34 @@ export function deriveNodeIdFromConnection(
  * 连接状态库（{@link useConnectionStore}）的状态字段与操作契约。
  */
 export interface ConnectionStoreState {
-  /** 已记录的历史与当前连接节点条目列表。 */
+  /** 统一多设备连接池清单（融合本机、多 Hub 节点与手动档案）。 */
+  devices: DeviceRecord[];
+  /** 按 `deviceId` 索引的多设备记录查找表。 */
+  devicesById: Record<string, DeviceRecord>;
+  /** 全局连接路由策略（内网优先、远程偏好顺序、自动升迁）。 */
+  routingPolicy: RoutingPolicy;
+  /** 本机设备唯一 ID（如已探测或已连本机）。 */
+  localDeviceId: string | null;
+  /** 当前活跃（已连接或重连中）的设备 ID 列表。 */
+  activeDeviceIds: string[];
+  /** 多活连接池软并发上限。 */
+  maxSoftConcurrent: number;
+  /** 多活连接池硬并发上限。 */
+  maxHardConcurrent: number;
+  /** 全局工作台视角：`'all'` 表示全部设备混排，其余值为单台 `deviceId`（持久化于偏好）。 */
+  viewScope: 'all' | string;
+  /** 当前聚焦操作的目标设备 ID（与 `activeNodeId` 保持严格同步，供默认定向 RPC 与本机文件门控使用）。 */
+  focusedNodeId: string | null;
+  /** 在「全部设备」视角下新建对话时默认预选的上次目标设备 ID。 */
+  lastNewSessionDeviceId: string | null;
+  /** 按 `nodeId` 分桶缓存的各设备脱敏配置摘要。 */
+  configSummaryByNode: Record<string, GetConfigSummaryResponse__Output | null>;
+
+  /** 已记录的历史与当前连接节点条目列表（由 `devices` 派生并向后兼容单节点模式）。 */
   nodes: NodeConnectionEntry[];
-  /** 当前处于激活状态的节点标识；未连接时为 `null`。 */
+  /** 当前处于激活状态的节点标识（与 `focusedNodeId` 保持 100% 同步）；未连接时为 `null`。 */
   activeNodeId: string | null;
-  /** 当前主连接的底层状态快照与握手信息。 */
+  /** 当前聚焦设备的底层状态快照与握手信息投影。 */
   connection: ConnectionState;
   /** 最近一次本机常驻守护进程探活结果；未探测过时为 `null`。 */
   probeResult: LocalDaemonProbeResult | null;
@@ -142,17 +291,17 @@ export interface ConnectionStoreState {
   connecting: boolean;
   /** 是否正在执行启动阶段的自动连接本机运行时流程。 */
   startupAutoConnecting: boolean;
-  /** 冷启动首帧是否正在等待偏好与初始连接状态水合（避免先闪现首次引导页再切入启卷加载屏）。 */
+  /** 冷启动首帧是否正在等待偏好与初始连接状态水合。 */
   startupHydrating: boolean;
-  /** 本地缓存的启卷冷启动预判标记（已完成首次引导且偏好本机模式时，首帧直接挂载启卷加载屏）。 */
+  /** 本地缓存的启卷冷启动预判标记。 */
   startupSplashHint: boolean;
-  /** 主进程广播的最新随包内嵌本机服务同步状态（供启卷加载屏阻塞等待更新与展示进度）。 */
+  /** 主进程广播的最新随包内嵌本机服务同步状态。 */
   bundledDaemonSync: BundledDaemonInfo | null;
   /** 用户在启卷加载屏的本机服务忙碌提示中主动选择「暂不更新，先进入」后置位。 */
   bundledSyncDismissedBusy: boolean;
   /** 是否正在强制探测或刷新可用 Harness 列表。 */
   harnessesProbing: boolean;
-  /** 当前活跃节点的脱敏配置摘要（含模型服务商、默认模型与思考深度，随设置修改即时同步）。 */
+  /** 当前聚焦节点的脱敏配置摘要投影（从 `configSummaryByNode[focusedNodeId]` 派生）。 */
   configSummary: GetConfigSummaryResponse__Output | null;
   /** `configSummary` 归属的节点标识，防跨节点切台串读旧配置。 */
   configSummaryNodeId: string | null;
@@ -160,108 +309,188 @@ export interface ConnectionStoreState {
   configSummaryLoading: boolean;
   /** 最近一次连接或探活失败的错误消息；无错误时为 `null`。 */
   lastError: string | null;
-  /** 由 `verdor://` 确认弹窗写入的瞬态连接表单预填草稿（消费即销毁，绝不持久化）。 */
+  /** 由 `verdor://` 确认弹窗写入的瞬态连接表单预填草稿。 */
   pendingDeepLinkDraft: DeepLinkConnectDraft | null;
-  /** VerdorHub 节点配对成功后递增的刷新信号，用于通知设备页卡片同步刷新列表。 */
+  /** VerdorHub 节点配对成功后递增的刷新信号。 */
   hubRefreshSignal: number;
   /** 当用户通过 `verdor://` 确认弹窗主动进入 `/connect` 时抑制启动首跳自动覆盖。 */
   suppressStartupRedirect: boolean;
 
-  /**
-   * 从宿主客户端拉取当前连接状态并同步至 Store。
-   *
-   * @remarks
-   * 若拉取失败会记录 `lastError` 而不抛出异常，并回退返回当前缓存的 `connection`。
-   */
+  /** 从桌面非密偏好同步 `viewScope`、`lastNewSessionDeviceId` 与 `routingPolicy`。 */
+  hydratePreferences: (
+    prefs: Pick<DesktopPreferences, 'viewScope' | 'lastNewSessionDeviceId' | 'routing'> | null | undefined,
+  ) => void;
+  /** 主动从宿主拉取多设备连接池完整快照并应用。 */
+  refreshDevices: () => Promise<DevicesStateSnapshot>;
+  /** 应用主进程或纯 Web 适配器广播的多设备池快照，保持 `focusedNodeId` 不变量。 */
+  applyDevicesSnapshot: (snap: DevicesStateSnapshot) => void;
+  /** 并行连接指定设备（不断开其余健康设备）。 */
+  connectDevice: (deviceId: string) => Promise<DeviceRecord>;
+  /** 单独断开指定设备（不影响其余健康设备）。 */
+  disconnectDevice: (deviceId: string) => Promise<void>;
+  /** 增量更新指定设备的非密个性化元数据（别名、语义色、自动接入、单机策略、Cookie 授权）。 */
+  updateDeviceMeta: (
+    deviceId: string,
+    patch: Partial<DeviceUserMetadata>,
+  ) => Promise<DeviceRecord>;
+  /** 更新并持久化全局连接路由策略。 */
+  setRoutingPolicy: (policy: Partial<RoutingPolicy>) => Promise<RoutingPolicy>;
+  /** 立即对指定设备执行多路径探活并尝试单路代次围栏升迁。 */
+  probeDeviceRoutes: (deviceId: string) => Promise<DeviceRouteProbeResultDto>;
+  /** 切换全局工作台视角（`'all'` 或单台设备 ID）并异步持久化，绝不破坏已打开活跃会话的 `focusedNodeId`。 */
+  setViewScope: (scope: 'all' | string) => void;
+  /** 原子设置聚焦设备 ID（同步更新 `activeNodeId` 与 `connection` / `configSummary` 投影，绝不修改 `viewScope`）。 */
+  setFocusedNodeId: (nodeId: string | null) => void;
+  /** 进入或离开具体会话时同步 `focusedNodeId`（打开会话锁定至其 `nodeId`，离开会话回落至 `viewScope` 或首选设备，永不修改 `viewScope`）。 */
+  syncFocusedNodeForSession: (nodeId: string | null) => void;
+  /** 记录并持久化「全部设备」视角下新建对话时的上次目标设备 ID。 */
+  setLastNewSessionDeviceId: (deviceId: string | null) => void;
+  /** 按 `nodeId` 查找设备记录；未找到返回 `null`。 */
+  getDevice: (nodeId: string) => DeviceRecord | null;
+  /** 返回当前所有处于 `'connected'` 状态的设备列表。 */
+  getConnectedDevices: () => DeviceRecord[];
+  /** 判断指定节点（缺省取当前 `focusedNodeId`）是否处于本机直接管道/套接字直连态。 */
+  isNodeLocalTransport: (nodeId?: string | null) => boolean;
+  /** 返回当前首选单机目标设备 ID（供市场/设置重定向与默认目标选择）。 */
+  getPreferredTargetNodeId: () => string | null;
+
   hydrateConnectionState: () => Promise<ConnectionState>;
-  /** 将来自主机推送或请求返回的连接状态应用到 `connection` 与 `nodes` 列表。 */
   applyConnectionState: (state: ConnectionState, config?: ConnectionConfig) => void;
-  /**
-   * 探测本机是否存在可复用的常驻守护进程。
-   *
-   * @throws 当运行时不支持本机探活（如纯 Web 环境）或底层探测异常时向上抛出
-   */
   probeLocalDaemon: () => Promise<LocalDaemonProbeResult | null>;
-  /**
-   * 按指定配置连接目标守护进程节点并更新状态机。
-   *
-   * @throws 连接失败时将状态标记为 `'error'`、记录 `lastError` 后重新抛出原异常
-   */
   connect: (config: ConnectionConfig) => Promise<ConnectionState>;
-  /**
-   * 按本地运行时启动偏好连接本机节点：
-   * 若探测到已有常驻 Daemon 运行则优先直连复用；否则按 `launchMode` 启动临时运行时（`'ephemeral'`）或后台常驻 Daemon（`'persistent'`）。
-   */
   connectLocalByPreference: (launchMode: LocalRuntimeLaunchMode) => Promise<ConnectionState>;
-  /**
-   * 在应用启动后执行至多一次的自动连接流程（兼容 React StrictMode 双重挂载，失败时静默停留在引导页）。
-   */
   autoConnectLocalStartup: (launchMode: LocalRuntimeLaunchMode) => Promise<ConnectionState | null>;
-  /** 主动断开当前守护进程连接并同步更新断开状态。 */
   disconnect: () => Promise<ConnectionState>;
-  /** 手动切换当前激活节点标识（传 `null` 表示清空激活焦点）。 */
   setActiveNode: (nodeId: string | null) => void;
-  /** 从宿主存储加载远程节点配置档案列表。 */
   loadProfiles: () => Promise<RemoteNodeProfile[]>;
-  /** 保存或更新远程节点配置档案并刷新内存列表。 */
   saveProfile: (profile: Omit<RemoteNodeProfile, 'updatedUnixMs'>) => Promise<RemoteNodeProfile[]>;
-  /** 按 ID 删除已保存的远程节点配置档案并刷新内存列表。 */
   deleteProfile: (id: string) => Promise<RemoteNodeProfile[]>;
-  /** 刷新当前已连接节点的执行引擎（Harness）可用性列表。
-   *
-   * @throws 当探活失败时清除 `harnessesProbing` 状态、写入 `lastError` 后重新抛出
-   */
-  refreshHarnesses: (forceProbe?: boolean) => Promise<HarnessInfo__Output[]>;
-  /** 写入来自 `verdor://` 确认弹窗的瞬态连接表单预填草稿。 */
+  refreshHarnesses: (forceProbe?: boolean, targetNodeId?: string) => Promise<HarnessInfo__Output[]>;
   setPendingDeepLinkDraft: (draft: DeepLinkConnectDraft | null) => void;
-  /** 按类型原子读取并清空瞬态预填草稿（类型不匹配时返回 `null`）。 */
   consumePendingDeepLinkDraft: <K extends DeepLinkConnectDraft['kind']>(
     kind: K,
   ) => Extract<DeepLinkConnectDraft, { readonly kind: K }> | null;
-  /** 递增 Hub 会话列表刷新信号（在深链配对完成后触发）。 */
   bumpHubRefreshSignal: () => void;
-  /** 标记抑制启动首跳自动重定向（由深链主动导航至 `/connect` 时调用）。 */
   markSuppressStartupRedirect: () => void;
-  /** 更新冷启动首帧水合状态与启卷屏预判标记。 */
   setStartupHydrating: (hydrating: boolean, splashHint?: boolean) => void;
-  /** 同步主进程推送的随包内嵌本机服务同步状态快照。 */
   setBundledDaemonSync: (info: BundledDaemonInfo | null) => void;
-  /** 解除启动加载屏中因其他任务占用的随包更新阻塞，放行进入工作台。 */
   dismissBundledSyncBusyGate: () => void;
-  /**
-   * 同步覆盖当前节点的脱敏配置摘要（供设置页保存后即时推送给输入栏与模型目录，并作废旧在途拉取）。
-   */
-  setConfigSummary: (summary: GetConfigSummaryResponse__Output | null) => void;
-  /**
-   * 向当前已连接守护进程拉取最新脱敏配置摘要并写入 Store（带代次与节点守卫，防止跨节点脏回包）。
-   */
-  refreshConfigSummary: () => Promise<GetConfigSummaryResponse__Output | null>;
-  /** 重置连接状态、节点缓存与探测结果至初始未连接状态（保留已加载的 `profiles`）。 */
+  setConfigSummary: (
+    summary: GetConfigSummaryResponse__Output | null,
+    targetNodeId?: string,
+  ) => void;
+  refreshConfigSummary: (
+    targetNodeId?: string,
+  ) => Promise<GetConfigSummaryResponse__Output | null>;
   reset: () => void;
 }
 
 // 启动自动连接去重标记，避免 React StrictMode 双次挂载并发拉起多个本地运行时。
 let startupAutoConnectAttempted = false;
-
-/**
- * 管理守护进程节点连接、远程节点档案与 Harness 探测的 Zustand Store。
- *
- * @remarks
- * 在 React 组件中建议按需订阅细粒度字段（例如 `useConnectionStore((s) => s.connection.status)`），
- * 避免订阅整个 Store 引发多余重渲染。在路由守卫与非组件回调中应通过
- * `useConnectionStore.getState()` 直接读取快照或触发动作。
- */
 let connectionOpGen = 0;
 let configSummaryGen = 0;
 let harnessProbeGen = 0;
 
 function resolveConfigSummaryNodeKey(
-  state: Pick<ConnectionStoreState, 'activeNodeId' | 'connection'>,
+  state: Pick<ConnectionStoreState, 'focusedNodeId' | 'activeNodeId' | 'connection'>,
 ): string | null {
-  return state.activeNodeId || state.connection.endpointAddress || (state.connection.status === 'connected' ? 'default' : null);
+  return (
+    state.focusedNodeId ||
+    state.activeNodeId ||
+    state.connection.endpointAddress ||
+    (state.connection.status === 'connected' ? 'default' : null)
+  );
+}
+
+function getScopedClient(nodeId?: string | null) {
+  const client = getVerdorClient();
+  const clean = (nodeId ?? '').trim();
+  if (clean && typeof client.forNode === 'function') {
+    return client.forNode(clean);
+  }
+  return client;
+}
+
+function buildDevicesById(devices: readonly DeviceRecord[]): Record<string, DeviceRecord> {
+  const map: Record<string, DeviceRecord> = {};
+  for (const device of devices) {
+    if (device.deviceId) {
+      map[device.deviceId] = device;
+    }
+  }
+  return map;
+}
+
+function deriveNodesFromDevices(devices: readonly DeviceRecord[]): NodeConnectionEntry[] {
+  return devices.map((device) => ({
+    nodeId: device.deviceId,
+    label:
+      device.alias.trim() ||
+      device.hostname.trim() ||
+      (device.isLocal ? '本机' : device.deviceId),
+    mode: device.mode,
+    transportLabel: device.transportLabel,
+    endpointAddress: device.endpointAddress,
+    status: device.status,
+    hostname: device.hostname || undefined,
+    ephemeral: device.handshake?.ephemeral ?? false,
+    connectedAtUnixMs: device.connectedAtUnixMs,
+  }));
+}
+
+function computeNextFocusedNodeForPool(params: {
+  readonly devices: readonly DeviceRecord[];
+  readonly devicesById: Readonly<Record<string, DeviceRecord>>;
+  readonly localDeviceId: string | null;
+  readonly viewScope: 'all' | string;
+  readonly prevFocusedNodeId: string | null;
+}): string | null {
+  const { devices, devicesById, localDeviceId, viewScope, prevFocusedNodeId } = params;
+  const activeKey = getActiveSessionKey();
+  if (activeKey.sessionId && activeKey.nodeId) {
+    const sessionDevice = devicesById[activeKey.nodeId];
+    if (sessionDevice && isDeviceLive(sessionDevice)) {
+      return sessionDevice.deviceId;
+    }
+  }
+  if (!activeKey.sessionId && viewScope && viewScope !== 'all') {
+    const scoped = devicesById[viewScope];
+    if (scoped && isDeviceLive(scoped)) {
+      return scoped.deviceId;
+    }
+  }
+  if (prevFocusedNodeId) {
+    const prevDev = devicesById[prevFocusedNodeId];
+    if (prevDev && isDeviceLive(prevDev)) {
+      return prevDev.deviceId;
+    }
+  }
+  if (localDeviceId) {
+    const local = devicesById[localDeviceId];
+    if (local && isDeviceLive(local)) {
+      return local.deviceId;
+    }
+  }
+  const firstConnected = devices.find((d) => isDeviceConnected(d));
+  if (firstConnected) return firstConnected.deviceId;
+  const firstLive = devices.find((d) => isDeviceLive(d));
+  if (firstLive) return firstLive.deviceId;
+  return null;
 }
 
 export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
+  devices: [],
+  devicesById: {},
+  routingPolicy: DEFAULT_ROUTING_POLICY,
+  localDeviceId: null,
+  activeDeviceIds: [],
+  maxSoftConcurrent: DEFAULT_MAX_SOFT_CONCURRENT,
+  maxHardConcurrent: DEFAULT_MAX_HARD_CONCURRENT,
+  viewScope: 'all',
+  focusedNodeId: null,
+  lastNewSessionDeviceId: null,
+  configSummaryByNode: {},
+
   nodes: [],
   activeNodeId: null,
   connection: INITIAL_CONNECTION_STATE,
@@ -282,6 +511,361 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   pendingDeepLinkDraft: null,
   hubRefreshSignal: 0,
   suppressStartupRedirect: false,
+
+  hydratePreferences: (prefs) => {
+    if (!prefs) return;
+    const nextViewScope =
+      typeof prefs.viewScope === 'string' && prefs.viewScope.trim()
+        ? prefs.viewScope.trim()
+        : 'all';
+    const nextLastNewSessionDeviceId =
+      typeof prefs.lastNewSessionDeviceId === 'string' && prefs.lastNewSessionDeviceId.trim()
+        ? prefs.lastNewSessionDeviceId.trim()
+        : null;
+    const nextRoutingPolicy = prefs.routing
+      ? sanitizeRoutingPolicy(prefs.routing, get().routingPolicy)
+      : get().routingPolicy;
+
+    set((prev) => {
+      const nextFocused =
+        prev.devices.length > 0 && !getActiveSessionKey().sessionId
+          ? computeNextFocusedNodeForPool({
+              devices: prev.devices,
+              devicesById: prev.devicesById,
+              localDeviceId: prev.localDeviceId,
+              viewScope: nextViewScope,
+              prevFocusedNodeId: prev.focusedNodeId,
+            })
+          : prev.focusedNodeId;
+      const focusedDevice = nextFocused ? prev.devicesById[nextFocused] : undefined;
+      return {
+        viewScope: nextViewScope,
+        lastNewSessionDeviceId: nextLastNewSessionDeviceId,
+        routingPolicy: nextRoutingPolicy,
+        ...(nextFocused !== prev.focusedNodeId
+          ? {
+              focusedNodeId: nextFocused,
+              activeNodeId: nextFocused,
+              ...(focusedDevice
+                ? {
+                    connection: projectDeviceToConnectionState(
+                      focusedDevice,
+                      prev.connection.clientId,
+                    ),
+                  }
+                : {}),
+              configSummary: nextFocused ? (prev.configSummaryByNode[nextFocused] ?? null) : null,
+              configSummaryNodeId:
+                nextFocused && prev.configSummaryByNode[nextFocused] ? nextFocused : null,
+            }
+          : {}),
+      };
+    });
+  },
+
+  applyDevicesSnapshot: (snap) => {
+    set((prev) => {
+      const devices = [...(snap.devices ?? [])];
+      const devicesById = buildDevicesById(devices);
+      const routingPolicy = sanitizeRoutingPolicy(snap.routingPolicy, prev.routingPolicy);
+      const localDeviceId = snap.localDeviceId ?? null;
+      const activeDeviceIds = [...(snap.activeDeviceIds ?? [])];
+      const maxSoftConcurrent =
+        typeof snap.maxSoftConcurrent === 'number' && snap.maxSoftConcurrent > 0
+          ? snap.maxSoftConcurrent
+          : prev.maxSoftConcurrent;
+      const maxHardConcurrent =
+        typeof snap.maxHardConcurrent === 'number' && snap.maxHardConcurrent > 0
+          ? snap.maxHardConcurrent
+          : prev.maxHardConcurrent;
+
+      const nextNodes = devices.length > 0 ? deriveNodesFromDevices(devices) : prev.nodes;
+      const nextFocused =
+        devices.length > 0
+          ? computeNextFocusedNodeForPool({
+              devices,
+              devicesById,
+              localDeviceId,
+              viewScope: prev.viewScope,
+              prevFocusedNodeId: prev.focusedNodeId ?? prev.activeNodeId,
+            })
+          : prev.focusedNodeId ?? prev.activeNodeId;
+
+      const focusedDevice = nextFocused ? devicesById[nextFocused] : undefined;
+      const nextConnection = focusedDevice
+        ? projectDeviceToConnectionState(focusedDevice, prev.connection.clientId)
+        : devices.length > 0
+          ? {
+              ...INITIAL_CONNECTION_STATE,
+              clientId: prev.connection.clientId,
+            }
+          : prev.connection;
+
+      // 清理已彻底断开且不在池中的节点配置缓存
+      const nextConfigByNode: Record<string, GetConfigSummaryResponse__Output | null> = {};
+      for (const [nid, summary] of Object.entries(prev.configSummaryByNode)) {
+        const dev = devicesById[nid];
+        if (!devices.length || (dev && isDeviceLive(dev))) {
+          nextConfigByNode[nid] = summary;
+        }
+      }
+
+      const projectedSummary = nextFocused ? (nextConfigByNode[nextFocused] ?? null) : null;
+      const nodeSwitched = nextFocused !== prev.focusedNodeId;
+      if (nodeSwitched) {
+        configSummaryGen += 1;
+      }
+
+      return {
+        devices,
+        devicesById,
+        routingPolicy,
+        localDeviceId,
+        activeDeviceIds,
+        maxSoftConcurrent,
+        maxHardConcurrent,
+        nodes: nextNodes,
+        focusedNodeId: nextFocused,
+        activeNodeId: nextFocused,
+        connection: nextConnection,
+        connecting: devices.some((d) => d.status === 'connecting') || nextConnection.status === 'connecting',
+        configSummaryByNode: nextConfigByNode,
+        configSummary: projectedSummary,
+        configSummaryNodeId: projectedSummary && nextFocused ? nextFocused : null,
+        ...(nodeSwitched ? { configSummaryLoading: false } : {}),
+        lastError: nextConnection.error,
+      };
+    });
+  },
+
+  refreshDevices: async () => {
+    const client = getVerdorClient();
+    if (!client.devices || typeof client.devices.getDevicesState !== 'function') {
+      const s = get();
+      return {
+        devices: s.devices,
+        routingPolicy: s.routingPolicy,
+        localDeviceId: s.localDeviceId,
+        activeDeviceIds: s.activeDeviceIds,
+        maxSoftConcurrent: s.maxSoftConcurrent,
+        maxHardConcurrent: s.maxHardConcurrent,
+      };
+    }
+    const snap = await client.devices.getDevicesState();
+    get().applyDevicesSnapshot(snap);
+    return snap;
+  },
+
+  connectDevice: async (deviceId) => {
+    const client = getVerdorClient();
+    const record = await client.devices.connectDevice(deviceId);
+    set((prev) => {
+      const idx = prev.devices.findIndex((d) => d.deviceId === record.deviceId);
+      const nextDevices =
+        idx >= 0
+          ? prev.devices.map((d, i) => (i === idx ? record : d))
+          : [...prev.devices, record];
+      const nextById = buildDevicesById(nextDevices);
+      const nextActiveIds = nextDevices
+        .filter((d) => isDeviceLive(d))
+        .map((d) => d.deviceId);
+      const nextFocused = prev.focusedNodeId ?? (isDeviceLive(record) ? record.deviceId : null);
+      const focusedDevice = nextFocused ? nextById[nextFocused] : undefined;
+      return {
+        devices: nextDevices,
+        devicesById: nextById,
+        activeDeviceIds: nextActiveIds,
+        nodes: deriveNodesFromDevices(nextDevices),
+        focusedNodeId: nextFocused,
+        activeNodeId: nextFocused,
+        ...(focusedDevice
+          ? {
+              connection: projectDeviceToConnectionState(focusedDevice, prev.connection.clientId),
+            }
+          : {}),
+      };
+    });
+    if (typeof client.devices.getDevicesState === 'function') {
+      void client.devices
+        .getDevicesState()
+        .then((snap) => get().applyDevicesSnapshot(snap))
+        .catch(() => {});
+    }
+    return record;
+  },
+
+  disconnectDevice: async (deviceId) => {
+    await flushPendingDraftPersistence().catch(() => {});
+    const client = getVerdorClient();
+    await client.devices.disconnectDevice(deviceId);
+    if (typeof client.devices.getDevicesState === 'function') {
+      const snap = await client.devices.getDevicesState();
+      get().applyDevicesSnapshot(snap);
+    }
+  },
+
+  updateDeviceMeta: async (deviceId, patch) => {
+    const client = getVerdorClient();
+    const updated = await client.devices.updateDeviceMeta(deviceId, patch);
+    set((prev) => {
+      const idx = prev.devices.findIndex((d) => d.deviceId === updated.deviceId);
+      const nextDevices =
+        idx >= 0
+          ? prev.devices.map((d, i) => (i === idx ? updated : d))
+          : [...prev.devices, updated];
+      return {
+        devices: nextDevices,
+        devicesById: buildDevicesById(nextDevices),
+        nodes: deriveNodesFromDevices(nextDevices),
+      };
+    });
+    return updated;
+  },
+
+  setRoutingPolicy: async (policy) => {
+    const client = getVerdorClient();
+    const next = await client.devices.setRoutingPolicy(policy);
+    set({ routingPolicy: sanitizeRoutingPolicy(next, get().routingPolicy) });
+    return next;
+  },
+
+  probeDeviceRoutes: async (deviceId) => {
+    const client = getVerdorClient();
+    return client.devices.probeDeviceRoutes(deviceId);
+  },
+
+  setViewScope: (scope) => {
+    const normalized = scope.trim() || 'all';
+    set((prev) => {
+      const activeKey = getActiveSessionKey();
+      const hasActiveSession = Boolean(activeKey.sessionId);
+      let nextFocused = prev.focusedNodeId ?? prev.activeNodeId;
+      // 严守 focusedNodeId 同步不变量：有活跃会话时绝不篡改 focusedNodeId；无活跃会话时收敛至单机视角或首选设备。
+      if (!hasActiveSession && prev.devices.length > 0) {
+        if (normalized !== 'all') {
+          const scopedDev = prev.devicesById[normalized];
+          if (isDeviceLive(scopedDev)) {
+            nextFocused = scopedDev.deviceId;
+          }
+        } else if (!nextFocused || !isDeviceLive(prev.devicesById[nextFocused])) {
+          nextFocused = resolvePreferredTargetNodeId({
+            ...prev,
+            viewScope: normalized,
+          });
+        }
+      }
+      const focusedDevice = nextFocused ? prev.devicesById[nextFocused] : undefined;
+      const focusedChanged = nextFocused !== prev.focusedNodeId;
+      if (focusedChanged) {
+        configSummaryGen += 1;
+      }
+      return {
+        viewScope: normalized,
+        ...(focusedChanged
+          ? {
+              focusedNodeId: nextFocused,
+              activeNodeId: nextFocused,
+              ...(focusedDevice
+                ? {
+                    connection: projectDeviceToConnectionState(
+                      focusedDevice,
+                      prev.connection.clientId,
+                    ),
+                  }
+                : {}),
+              configSummary: nextFocused ? (prev.configSummaryByNode[nextFocused] ?? null) : null,
+              configSummaryNodeId:
+                nextFocused && prev.configSummaryByNode[nextFocused] ? nextFocused : null,
+              configSummaryLoading: false,
+            }
+          : {}),
+      };
+    });
+    const client = getVerdorClient();
+    if (typeof client.updatePreferences === 'function') {
+      void client.updatePreferences({ viewScope: normalized }).catch(() => {});
+    }
+  },
+
+  setFocusedNodeId: (nodeId) => {
+    const normalized = nodeId?.trim() || null;
+    set((prev) => {
+      const sameFocus = prev.focusedNodeId === normalized && prev.activeNodeId === normalized;
+      const targetDevice = normalized ? prev.devicesById[normalized] : undefined;
+      if (sameFocus && (!targetDevice || prev.connection.status === targetDevice.status)) {
+        return prev;
+      }
+      if (prev.focusedNodeId !== normalized) {
+        configSummaryGen += 1;
+      }
+      const nextConnection = targetDevice
+        ? projectDeviceToConnectionState(targetDevice, prev.connection.clientId)
+        : prev.connection;
+      const projectedSummary = normalized
+        ? (prev.configSummaryByNode[normalized] ?? (prev.configSummaryNodeId === normalized ? prev.configSummary : null))
+        : null;
+      return {
+        focusedNodeId: normalized,
+        activeNodeId: normalized,
+        ...(targetDevice ? { connection: nextConnection } : {}),
+        configSummary: projectedSummary,
+        configSummaryNodeId: projectedSummary && normalized ? normalized : null,
+        ...(prev.focusedNodeId !== normalized ? { configSummaryLoading: false } : {}),
+      };
+    });
+  },
+
+  syncFocusedNodeForSession: (nodeId) => {
+    const clean = nodeId?.trim() || null;
+    if (clean) {
+      // 打开具体会话时原子同步 focusedNodeId（与 activeNodeId、connection 投影），绝不修改 viewScope
+      get().setFocusedNodeId(clean);
+      return;
+    }
+    // 离开具体会话时回落至单机 viewScope（若在线）或首选已连设备，同样绝不修改 viewScope
+    const state = get();
+    if (state.devices.length === 0) {
+      return;
+    }
+    const fallback = resolvePreferredTargetNodeId(state);
+    get().setFocusedNodeId(fallback);
+  },
+
+  setLastNewSessionDeviceId: (deviceId) => {
+    const normalized = deviceId?.trim() || null;
+    set({ lastNewSessionDeviceId: normalized });
+    const client = getVerdorClient();
+    if (typeof client.updatePreferences === 'function') {
+      void client
+        .updatePreferences({ lastNewSessionDeviceId: normalized ?? '' })
+        .catch(() => {});
+    }
+  },
+
+  getDevice: (nodeId) => {
+    const clean = nodeId.trim();
+    if (!clean) return null;
+    return get().devicesById[clean] ?? null;
+  },
+
+  getConnectedDevices: () => get().devices.filter((d) => d.status === 'connected'),
+
+  isNodeLocalTransport: (nodeId) => {
+    const state = get();
+    const explicit = (nodeId ?? '').trim();
+    const targetId = explicit || (state.focusedNodeId ?? state.activeNodeId ?? '').trim();
+    if (state.devices.length > 0) {
+      if (!targetId) return false;
+      const dev = state.devicesById[targetId];
+      return Boolean(dev && dev.status === 'connected' && dev.isLocalTransport === true);
+    }
+    if (explicit && state.activeNodeId && explicit !== state.activeNodeId) {
+      return false;
+    }
+    return state.connection.status === 'connected' && state.connection.isLocalTransport === true;
+  },
+
+  getPreferredTargetNodeId: () => resolvePreferredTargetNodeId(get()),
 
   hydrateConnectionState: async () => {
     const gen = ++connectionOpGen;
@@ -305,6 +889,27 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   applyConnectionState: (state, config) => {
     set((prev) => {
       if (state.status === 'disconnected') {
+        // 多活池尚有其他在线或重连设备时，绝不因单一事件清空多活焦点与健康设备
+        if (prev.devices.length > 0 && prev.devices.some((d) => isDeviceLive(d))) {
+          const nextFocused = computeNextFocusedNodeForPool({
+            devices: prev.devices,
+            devicesById: prev.devicesById,
+            localDeviceId: prev.localDeviceId,
+            viewScope: prev.viewScope,
+            prevFocusedNodeId: prev.focusedNodeId,
+          });
+          const focusedDevice = nextFocused ? prev.devicesById[nextFocused] : undefined;
+          return {
+            focusedNodeId: nextFocused,
+            activeNodeId: nextFocused,
+            connection: focusedDevice
+              ? projectDeviceToConnectionState(focusedDevice, prev.connection.clientId)
+              : state,
+            connecting: false,
+            lastError: state.error,
+          };
+        }
+
         configSummaryGen += 1;
         const updatedNodes = prev.nodes.map((node) =>
           node.nodeId === prev.activeNodeId
@@ -315,6 +920,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
           connection: state,
           nodes: updatedNodes,
           activeNodeId: null,
+          focusedNodeId: null,
           connecting: false,
           configSummary: null,
           configSummaryNodeId: null,
@@ -324,7 +930,8 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
       }
 
       const { nodes, nodeId } = upsertNodeEntry(prev.nodes, state, config);
-      const nextActiveNodeId = state.status === 'connected' ? nodeId : prev.activeNodeId;
+      const nextActiveNodeId =
+        state.status === 'connected' ? nodeId : (prev.focusedNodeId ?? prev.activeNodeId);
       const nodeSwitched =
         state.status === 'connected' &&
         Boolean(prev.configSummaryNodeId) &&
@@ -332,15 +939,23 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
       if (nodeSwitched) {
         configSummaryGen += 1;
       }
+      const projectedSummary =
+        nextActiveNodeId && prev.configSummaryByNode[nextActiveNodeId]
+          ? prev.configSummaryByNode[nextActiveNodeId]
+          : nodeSwitched
+            ? null
+            : prev.configSummary;
+
       return {
         connection: state,
         nodes,
         activeNodeId: nextActiveNodeId,
+        focusedNodeId: nextActiveNodeId,
         connecting: state.status === 'connecting',
         ...(nodeSwitched
           ? {
-              configSummary: null,
-              configSummaryNodeId: null,
+              configSummary: projectedSummary,
+              configSummaryNodeId: projectedSummary ? nextActiveNodeId : null,
               configSummaryLoading: false,
             }
           : {}),
@@ -373,8 +988,6 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
       if (gen !== connectionOpGen) {
         return get().connection;
       }
-      // 已连接态切换目标节点失败时，主进程保留原健康连接并返回 status === 'connected' 且 error 非空：
-      // 绝不以失败目标 config 覆写既有节点条目或打断工作台，仅记录 lastError 并结束 connecting 状态。
       if (next.status === 'connected' && next.error) {
         set({
           connecting: false,
@@ -383,6 +996,9 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
         return next;
       }
       get().applyConnectionState(next, config);
+      if (next.status === 'connected' && typeof getVerdorClient().devices?.getDevicesState === 'function') {
+        await get().refreshDevices().catch(() => {});
+      }
       return next;
     } catch (err) {
       if (gen !== connectionOpGen) {
@@ -445,7 +1061,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   },
 
   setActiveNode: (nodeId) => {
-    set({ activeNodeId: nodeId });
+    get().setFocusedNodeId(nodeId);
   },
 
   loadProfiles: async () => {
@@ -466,23 +1082,39 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
     return profiles;
   },
 
-  refreshHarnesses: async (forceProbe = true) => {
+  refreshHarnesses: async (forceProbe = true, targetNodeId?: string) => {
     const gen = ++harnessProbeGen;
-    const expectedNodeKey = resolveConfigSummaryNodeKey(get());
-    set({ harnessesProbing: true });
+    const expectedNodeKey = targetNodeId?.trim() || resolveConfigSummaryNodeKey(get());
+    const client = getScopedClient(expectedNodeKey);
+    const isFocused = expectedNodeKey === resolveConfigSummaryNodeKey(get());
+    if (isFocused) {
+      set({ harnessesProbing: true });
+    }
     try {
-      const harnesses = await getVerdorClient().listHarnesses(forceProbe);
-      // BUG 0113：与 refreshConfigSummary 对齐，切节点后旧探测回包绝不覆写新节点能力矩阵。
-      if (gen !== harnessProbeGen || resolveConfigSummaryNodeKey(get()) !== expectedNodeKey) {
-        return get().connection.harnesses;
-      }
-      set((prev) => ({
-        harnessesProbing: false,
-        connection: {
-          ...prev.connection,
-          harnesses,
-        },
-      }));
+      const harnesses = await client.listHarnesses(forceProbe);
+      set((prev) => {
+        const nextDevices =
+          expectedNodeKey && prev.devicesById[expectedNodeKey]
+            ? prev.devices.map((d) =>
+                d.deviceId === expectedNodeKey ? { ...d, harnesses } : d,
+              )
+            : prev.devices;
+        const nextById =
+          nextDevices === prev.devices ? prev.devicesById : buildDevicesById(nextDevices);
+        const stillFocused = resolveConfigSummaryNodeKey(prev) === expectedNodeKey;
+        return {
+          ...(nextDevices !== prev.devices ? { devices: nextDevices, devicesById: nextById } : {}),
+          ...(stillFocused && gen === harnessProbeGen
+            ? {
+                harnessesProbing: false,
+                connection: {
+                  ...prev.connection,
+                  harnesses,
+                },
+              }
+            : {}),
+        };
+      });
       return harnesses;
     } catch (err) {
       if (gen === harnessProbeGen && resolveConfigSummaryNodeKey(get()) === expectedNodeKey) {
@@ -541,29 +1173,51 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
     set({ bundledSyncDismissedBusy: true });
   },
 
-  setConfigSummary: (summary) => {
+  setConfigSummary: (summary, targetNodeId) => {
     configSummaryGen += 1;
-    const nodeKey = resolveConfigSummaryNodeKey(get());
-    set({
-      configSummary: summary,
-      configSummaryNodeId: summary ? nodeKey : null,
-      configSummaryLoading: false,
+    const nodeKey = targetNodeId?.trim() || resolveConfigSummaryNodeKey(get());
+    set((prev) => {
+      const nextByNode = nodeKey
+        ? { ...prev.configSummaryByNode, [nodeKey]: summary }
+        : prev.configSummaryByNode;
+      const isFocused = !targetNodeId || nodeKey === resolveConfigSummaryNodeKey(prev);
+      return {
+        configSummaryByNode: nextByNode,
+        ...(isFocused
+          ? {
+              configSummary: summary,
+              configSummaryNodeId: summary ? nodeKey : null,
+              configSummaryLoading: false,
+            }
+          : {}),
+      };
     });
   },
 
-  refreshConfigSummary: async () => {
+  refreshConfigSummary: async (targetNodeId) => {
     const gen = ++configSummaryGen;
-    const expectedNodeKey = resolveConfigSummaryNodeKey(get());
-    set({ configSummaryLoading: true });
+    const expectedNodeKey = targetNodeId?.trim() || resolveConfigSummaryNodeKey(get());
+    const isFocusedAtStart = expectedNodeKey === resolveConfigSummaryNodeKey(get());
+    if (isFocusedAtStart) {
+      set({ configSummaryLoading: true });
+    }
     try {
-      const summary = await getVerdorClient().getConfigSummary();
-      if (gen !== configSummaryGen || resolveConfigSummaryNodeKey(get()) !== expectedNodeKey) {
-        return get().configSummary;
-      }
-      set({
-        configSummary: summary,
-        configSummaryNodeId: expectedNodeKey,
-        configSummaryLoading: false,
+      const summary = await getScopedClient(expectedNodeKey).getConfigSummary();
+      set((prev) => {
+        const nextByNode = expectedNodeKey
+          ? { ...prev.configSummaryByNode, [expectedNodeKey]: summary }
+          : prev.configSummaryByNode;
+        const stillFocused = resolveConfigSummaryNodeKey(prev) === expectedNodeKey;
+        return {
+          configSummaryByNode: nextByNode,
+          ...(stillFocused && gen === configSummaryGen
+            ? {
+                configSummary: summary,
+                configSummaryNodeId: expectedNodeKey,
+                configSummaryLoading: false,
+              }
+            : {}),
+        };
       });
       return summary;
     } catch (err) {
@@ -579,6 +1233,17 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
     configSummaryGen += 1;
     harnessProbeGen += 1;
     set({
+      devices: [],
+      devicesById: {},
+      routingPolicy: DEFAULT_ROUTING_POLICY,
+      localDeviceId: null,
+      activeDeviceIds: [],
+      maxSoftConcurrent: DEFAULT_MAX_SOFT_CONCURRENT,
+      maxHardConcurrent: DEFAULT_MAX_HARD_CONCURRENT,
+      viewScope: 'all',
+      focusedNodeId: null,
+      lastNewSessionDeviceId: null,
+      configSummaryByNode: {},
       nodes: [],
       activeNodeId: null,
       connection: INITIAL_CONNECTION_STATE,
@@ -601,7 +1266,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   },
 }));
 
-// 同步当前活跃节点标识到输入舱草稿持久化守卫，杜绝多节点切换窗口期草稿跨节点串写（BUG 0133）。
+// 同步当前聚焦节点标识到输入舱草稿持久化守卫，杜绝多节点切换窗口期草稿跨节点串写（BUG 0133）。
 useConnectionStore.subscribe((state) => {
   setActiveDraftNodeKey(resolveConfigSummaryNodeKey(state));
 });
@@ -610,7 +1275,6 @@ useConnectionStore.subscribe((state) => {
 // 私有节点列表推导辅助
 // ==============================
 
-// 按连接配置档案名与握手主机名生成用于展示的节点名称。
 function deriveNodeLabel(state: ConnectionState, config?: ConnectionConfig): string {
   if (config?.mode === 'remote' && config.profileName) {
     return config.profileName;
@@ -621,7 +1285,6 @@ function deriveNodeLabel(state: ConnectionState, config?: ConnectionConfig): str
   return '本机';
 }
 
-// 将最新连接快照合并进节点历史列表，若已存在相同 nodeId 则原地替换。
 function upsertNodeEntry(
   nodes: readonly NodeConnectionEntry[],
   state: ConnectionState,

@@ -1,11 +1,13 @@
 import * as React from 'react';
 import { presentError } from '@/lib/presentError';
 import { RefreshCw, ShieldCheck } from 'lucide-react';
+import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { AsyncActionButton, EmptyState, KeyValueTable, type KeyValueRow } from '@/components/common';
 import { AiBrandIcon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 
 // ==============================
 // 导出属性契约与脱敏模型摘要视图
@@ -15,6 +17,8 @@ import { getVerdorClient } from '@/platform/runtime';
  * {@link ModelSummaryView} 组件的输入属性。
  */
 export interface ModelSummaryViewProps {
+  /** 可选定向查询的目标设备 ID（缺省回落当前聚焦设备）。 */
+  targetNodeId?: string | null;
   /** 附加到最外层摘要视图容器的样式类名。 */
   className?: string;
 }
@@ -30,7 +34,19 @@ export interface ModelSummaryViewProps {
  * `design/0030` 统一收口至全局设置模态窗 `HarnessesModelsSection`）。挂载后自动发起摘要拉取，
  * 拉取异常时在顶部呈现错误横幅而不崩溃。
  */
-export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className }) => {
+export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({
+  targetNodeId,
+  className,
+}) => {
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+  const effectiveNodeId = React.useMemo(() => {
+    const explicit = targetNodeId?.trim() || '';
+    if (explicit && explicit !== 'default' && explicit !== 'all') {
+      return explicit;
+    }
+    return focusedNodeId || null;
+  }, [focusedNodeId, targetNodeId]);
+
   const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -39,14 +55,20 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
     setLoading(true);
     setError(null);
     try {
-      const data = await getVerdorClient().getConfigSummary();
+      const baseClient = getVerdorClient();
+      const forNode = baseClient.forNode as ((nodeId: string) => VerdorClient) | undefined;
+      const client =
+        effectiveNodeId && typeof forNode === 'function'
+          ? forNode.call(baseClient, effectiveNodeId)
+          : baseClient;
+      const data = await client.getConfigSummary();
       setSummary(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [effectiveNodeId]);
 
   React.useEffect(() => {
     void loadSummary();
@@ -112,7 +134,7 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
         data-slot="model-summary-legacy-notice"
         className="flex items-start gap-2 rounded-lg border border-border bg-muted/50 px-3.5 py-2.5 text-[12.5px] text-muted-foreground"
       >
-        <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.75} />
+        <ShieldCheck className="mt-0.5 size-4 shrink-0 text-emphasis" strokeWidth={1.75} />
         <span>
           当前设备服务版本暂不支持在线编辑服务商，升级后即可在设置中直接管理。
         </span>

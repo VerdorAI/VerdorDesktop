@@ -43,10 +43,13 @@ import { openExternalBrowserUrl } from '@/features/approval/AuthGuideCard';
 import { XtermViewport } from '@/features/terminal/XtermViewport';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
-import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
+import {
+  getEffectiveSettingsTargetNodeId,
+  getSettingsScopedClient,
+} from '../settingsTargetNode';
 
 // ==============================
 // 导出属性契约与组件实现
@@ -270,7 +273,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       unsubRef.current = null;
     }
     if (activeId) {
-      void getVerdorClient()
+      void getSettingsScopedClient()
         .startHarnessAuthStreamCancel(activeId)
         .catch(() => {});
     }
@@ -306,7 +309,8 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       setShowRawTerminal(false);
       setStreamRunning(true);
 
-      const client = getVerdorClient();
+      const targetNodeId = getEffectiveSettingsTargetNodeId();
+      const client = getSettingsScopedClient(targetNodeId);
       const clientReqId = `auth-${providerId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       requestIdRef.current = clientReqId;
 
@@ -369,7 +373,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
               );
               void useConnectionStore
                 .getState()
-                .refreshHarnesses(true)
+                .refreshHarnesses(true, targetNodeId ?? undefined)
                 .catch(() => {});
               onAuthCompletedRef.current?.();
             }
@@ -507,7 +511,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
         ? store.subscribeTaskOutput(ptyTaskId, handleChunk, true)
         : null;
 
-    const client = getVerdorClient();
+    const client = getSettingsScopedClient();
     const canWatch = typeof client.watchBackground === 'function';
     if (canWatch && typeof store.ensureWatchTask === 'function') {
       void store.ensureWatchTask(ptyTaskId);
@@ -669,7 +673,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                       className={cn(
                         'rounded-lg border px-3 py-2 text-left tx-fast cursor-pointer disabled:opacity-55',
                         active
-                          ? 'border-primary bg-primary/8 text-foreground'
+                          ? 'border-emphasis bg-emphasis/8 text-foreground'
                           : 'border-border bg-card text-muted-foreground hover:bg-accent/60 hover:text-foreground',
                       )}
                     >
@@ -706,7 +710,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
               data-slot="acp-auth-status-loading"
               className="flex items-center gap-2.5 rounded-lg border border-border bg-muted/40 px-3.5 py-3 text-[12.5px] text-foreground"
             >
-              <Loader2 className="size-4 shrink-0 text-primary spin-slow" strokeWidth={1.75} />
+              <Loader2 className="size-4 shrink-0 text-emphasis spin-slow" strokeWidth={1.75} />
               <span>
                 {statusMessage ||
                   (stage === 'HARNESS_AUTH_STAGE_VERIFYING'
@@ -720,7 +724,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
           {stage === 'HARNESS_AUTH_STAGE_URL_REQUIRED' && authUrl ? (
             <div
               data-slot="acp-auth-url-panel"
-              className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-primary/30 bg-primary/5 p-3.5"
+              className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-emphasis/30 bg-emphasis/5 p-3.5"
             >
               <div className="text-[12.5px] font-medium text-foreground">
                 {statusMessage || t('components.acpAuth.urlPromptFallback')}
@@ -738,7 +742,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                   aria-label={t('components.acpAuth.copyUrlAria')}
                 >
                   {copiedUrl ? (
-                    <Check className="size-3.5 text-primary" strokeWidth={2} />
+                    <Check className="size-3.5 text-emphasis" strokeWidth={2} />
                   ) : (
                     <Copy className="size-3.5" strokeWidth={1.75} />
                   )}
@@ -771,7 +775,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
               {isGuidedCodeAuth ? (
                 <div data-slot="acp-auth-guided-code-panel" className="min-w-0 space-y-3">
                   {/* 第 1 步：打开授权链接 */}
-                  <div className="min-w-0 space-y-2.5 overflow-hidden rounded-lg border border-primary/30 bg-primary/5 p-3.5">
+                  <div className="min-w-0 space-y-2.5 overflow-hidden rounded-lg border border-emphasis/30 bg-emphasis/5 p-3.5">
                     <div className="text-[12.5px] font-medium text-foreground">
                       {t('components.acpAuth.guidedStep1Title')}
                     </div>
@@ -794,7 +798,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                             aria-label={t('components.acpAuth.copyUrlAria')}
                           >
                             {copiedUrl ? (
-                              <Check className="size-3.5 text-primary" strokeWidth={2} />
+                              <Check className="size-3.5 text-emphasis" strokeWidth={2} />
                             ) : (
                               <Copy className="size-3.5" strokeWidth={1.75} />
                             )}
@@ -823,7 +827,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                       </>
                     ) : (
                       <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
-                        <Loader2 className="size-3.5 shrink-0 text-primary spin-slow" strokeWidth={1.75} />
+                        <Loader2 className="size-3.5 shrink-0 text-emphasis spin-slow" strokeWidth={1.75} />
                         <span>{t('components.acpAuth.fetchingUrlStatus')}</span>
                       </div>
                     )}
@@ -877,7 +881,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                     {codeSubmitted ? (
                       <div
                         data-slot="acp-auth-code-submitted"
-                        className="flex items-center gap-2 text-[12px] text-primary"
+                        className="flex items-center gap-2 text-[12px] text-emphasis"
                       >
                         <Loader2 className="size-3.5 shrink-0 spin-slow" strokeWidth={1.75} />
                         <span>{t('components.acpAuth.codeSubmittedStatus')}</span>
@@ -987,9 +991,9 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
             <div className="space-y-2.5">
               <div
                 data-slot="acp-auth-completed"
-                className="flex items-center gap-2.5 rounded-lg border border-primary/35 bg-primary/8 px-3.5 py-3 text-[12.5px] text-foreground"
+                className="flex items-center gap-2.5 rounded-lg border border-emphasis/35 bg-emphasis/8 px-3.5 py-3 text-[12.5px] text-foreground"
               >
-                <CheckCircle2 className="size-4 shrink-0 text-primary" strokeWidth={2} />
+                <CheckCircle2 className="size-4 shrink-0 text-emphasis" strokeWidth={2} />
                 <span>
                   {observedIdentity
                     ? t('components.acpAuth.completedWithIdentity', {

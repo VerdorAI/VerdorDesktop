@@ -16,12 +16,12 @@
 import * as React from 'react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { HarnessIsolationPanel, HarnessMatrixView } from '@/features/harness-config';
-import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { BambooControlCard } from '../components/BambooControlCard';
 import { ModelProvidersCard } from '../components/ModelProvidersCard';
 import { RollbackRetentionCard } from '../components/RollbackRetentionCard';
 import { SettingsGroupCard } from '../components/SettingRow';
+import { getSettingsScopedClient, useSettingsTargetDevice } from '../settingsTargetNode';
 
 // ==============================
 // 导出属性契约
@@ -41,9 +41,7 @@ export interface HarnessesModelsSectionProps {
  * `[Renderer]` 设置大卡片「智能体与模型」四卡内容面板。
  */
 export const HarnessesModelsSection: React.FC<HarnessesModelsSectionProps> = ({ focusRowId }) => {
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const { targetNodeId, nodeKey } = useSettingsTargetDevice();
 
   const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);
   const [summaryLoading, setSummaryLoading] = React.useState(false);
@@ -52,17 +50,20 @@ export const HarnessesModelsSection: React.FC<HarnessesModelsSectionProps> = ({ 
 
   const summaryGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
+  const targetNodeIdRef = React.useRef(targetNodeId);
+  targetNodeIdRef.current = targetNodeId;
 
   const fetchSummary = React.useCallback(async () => {
     const gen = ++summaryGenRef.current;
     const expectedNodeKey = activeNodeKeyRef.current;
+    const targetId = targetNodeIdRef.current;
     setSummaryLoading(true);
     setSummaryError(null);
     try {
-      const data = await getVerdorClient().getConfigSummary();
+      const data = await getSettingsScopedClient(targetId).getConfigSummary();
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
       setSummary(data);
-      useConnectionStore.getState().setConfigSummary(data);
+      useConnectionStore.getState().setConfigSummary(data, targetId ?? undefined);
     } catch (err) {
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
       setSummaryError(err instanceof Error ? err.message : String(err));
@@ -87,15 +88,16 @@ export const HarnessesModelsSection: React.FC<HarnessesModelsSectionProps> = ({ 
 
   const handleConfigMutated = React.useCallback(
     (nextSummary?: GetConfigSummaryResponse__Output) => {
+      const targetId = targetNodeIdRef.current;
       if (nextSummary) {
         setSummary(nextSummary);
-        useConnectionStore.getState().setConfigSummary(nextSummary);
+        useConnectionStore.getState().setConfigSummary(nextSummary, targetId ?? undefined);
       } else {
         void fetchSummary();
       }
       void useConnectionStore
         .getState()
-        .refreshHarnesses(true)
+        .refreshHarnesses(true, targetId ?? undefined)
         .catch(() => {});
     },
     [fetchSummary],
@@ -151,7 +153,7 @@ export const HarnessesModelsSection: React.FC<HarnessesModelsSectionProps> = ({ 
         dataSlot="settings-harnesses-isolation-card"
       >
         <div className="p-4">
-          <HarnessIsolationPanel key={nodeKey} />
+          <HarnessIsolationPanel key={nodeKey} targetNodeId={targetNodeId} />
         </div>
       </SettingsGroupCard>
 
@@ -162,7 +164,7 @@ export const HarnessesModelsSection: React.FC<HarnessesModelsSectionProps> = ({ 
         dataSlot="settings-harnesses-matrix-card"
       >
         <div className="p-4">
-          <HarnessMatrixView key={nodeKey} />
+          <HarnessMatrixView key={nodeKey} targetNodeId={targetNodeId} />
         </div>
       </SettingsGroupCard>
     </div>

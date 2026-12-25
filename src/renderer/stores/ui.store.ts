@@ -142,10 +142,20 @@ export {
 // ==============================
 
 export {
+  registerOptimisticPluginSheetSink,
   setFileTabLeaveGuard,
   setRightSideActiveSessionProbe,
   type FileTabLeaveGuard,
   type FileTabLeaveReason,
+  type OptimisticPluginSheetSink,
 } from './ui/right-panes.slice';
+
+export {
+  getLocalSessionAlias,
+  getSessionReadSeq,
+  isSessionPinned,
+  makeScopedSessionKey,
+  parseScopedSessionKey,
+} from './ui/preferences-sidebar.slice';
 
 export { useUiStore } from './ui/store';

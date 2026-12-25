@@ -44,8 +44,8 @@ import { rememberDraftModelPreference } from '@/features/composer/providerCatalo
 import { formatDurationMs, formatRelativeTime, formatTokenCount } from '@/lib/format';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
-import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
+import { getSettingsScopedClient } from '../settingsTargetNode';
 import {
   SettingsCheckbox,
   SettingsGroupCard,
@@ -319,7 +319,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
       setSavingChatToggle(true);
       setActionError(null);
       try {
-        await getVerdorClient().updateHarnessConfig({
+        await getSettingsScopedClient(expectedNode).updateHarnessConfig({
           kind: 'HARNESS_KIND_BAMBOO',
           enabled: nextEnabled,
         });
@@ -365,7 +365,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
       setSavingChatDefaults(true);
       setActionError(null);
       try {
-        const updated = await getVerdorClient().updateSettings({
+        const updated = await getSettingsScopedClient(expectedNode).updateSettings({
           defaultProvider,
           defaultModel,
         });
@@ -403,7 +403,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
       setSavingThinkingLevel(true);
       setActionError(null);
       try {
-        const updated = await getVerdorClient().updateSettings({
+        const updated = await getSettingsScopedClient(expectedNode).updateSettings({
           defaultThinkingLevel: nextLevel,
         });
         if (isStale()) return;
@@ -437,7 +437,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
       setSavingCapabilities(true);
       setActionError(null);
       try {
-        const updated = await getVerdorClient().updateSettings({
+        const updated = await getSettingsScopedClient(expectedNode).updateSettings({
           bambooCapabilities: buildCurrentCapabilitiesPatch(patch),
         });
         if (isStale()) return;
@@ -506,7 +506,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
       nodeEpochRef.current !== epoch ||
       activityGenRef.current !== token ||
       activeNodeKeyRef.current !== expectedNode;
-    const client = getVerdorClient();
+    const client = getSettingsScopedClient(expectedNode);
     if (typeof client.getPlatformAICapabilityStatus !== 'function') {
       setActivityUnsupported(true);
       setActivityOpen(false);
@@ -552,7 +552,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
       nodeEpochRef.current !== epoch ||
       testGenRef.current !== token ||
       activeNodeKeyRef.current !== expectedNode;
-    const client = getVerdorClient();
+    const client = getSettingsScopedClient(expectedNode);
     if (typeof client.testCapabilityModel !== 'function') {
       setTestRpcUnsupported(true);
       return;
@@ -879,7 +879,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                 <div
                   role="status"
                   data-slot="bamboo-capability-test-ok"
-                  className="flex items-center gap-1.5 text-[12px] text-primary"
+                  className="flex items-center gap-1.5 text-[12px] text-emphasis"
                 >
                   <CheckCircle2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   <span className="font-mono tabular-nums">
@@ -968,7 +968,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                         'flex items-start gap-2.5 rounded-lg border border-border/75 bg-background/80 px-3 py-2.5 tx-fast',
                         disabled
                           ? 'cursor-not-allowed opacity-65'
-                          : 'cursor-pointer hover:border-primary/40 hover:bg-background',
+                          : 'cursor-pointer hover:border-emphasis/40 hover:bg-background',
                       )}
                     >
                       <SettingsCheckbox
@@ -1002,7 +1002,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                     data-slot="bamboo-capability-activity-toggle"
                     aria-expanded={activityOpen}
                     onClick={handleToggleActivityOpen}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-[12px] font-medium text-foreground tx-fast hover:text-primary"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-[12px] font-medium text-foreground tx-fast hover:text-emphasis"
                   >
                     <ChevronDown
                       className={cn(

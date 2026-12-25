@@ -21,8 +21,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
-import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
+import { getSettingsScopedClient } from '../settingsTargetNode';
 import { SettingsCheckbox } from './SettingRow';
 
 // ==============================
@@ -142,7 +142,7 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
       setSaving(true);
       setErrorText(null);
       try {
-        await getVerdorClient().upsertCustomAcpProvider({
+        await getSettingsScopedClient().upsertCustomAcpProvider({
           slug: cleanSlug,
           displayName: cleanName,
           command: cleanCommand,

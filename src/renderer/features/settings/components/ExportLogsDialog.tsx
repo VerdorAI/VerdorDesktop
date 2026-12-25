@@ -41,6 +41,8 @@ import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
+import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
+import { useSettingsTargetDevice } from '../settingsTargetNode';
 import { SettingsCheckbox, SettingsSwitch } from './SettingRow';
 
 // ==============================
@@ -71,30 +73,61 @@ const TIME_RANGE_META: ReadonlyArray<{
  */
 export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className }) => {
   const { t } = useAppTranslation('settings');
+  const { t: tDiag } = useAppTranslation('diagnostics');
   const open = useUiStore((s) => s.exportLogsModalOpen);
   const setOpen = useUiStore((s) => s.setExportLogsModalOpen);
   const theme = useUiStore((s) => s.theme);
   const motionMode = useUiStore((s) => s.motionMode);
   const pushToast = useUiStore((s) => s.pushToast);
 
+  const devices = useConnectionStore((s) => s.devices);
   const connection = useConnectionStore((s) => s.connection);
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const {
+    targetNodeId,
+    device: targetDevice,
+    isConnected: targetConnected,
+    isLocalTransport: targetLocalTransport,
+    nodeKey,
+  } = useSettingsTargetDevice();
+
+  const connectedDevices = React.useMemo(
+    () => devices.filter((d) => d.status === 'connected'),
+    [devices],
+  );
 
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
   const canOpenLocalLogsDir = capabilities.canOpenLocalLogsDir;
-  const isConnected = connection.status === 'connected';
-  const isLocalConnection = isConnected && connection.isLocalTransport === true;
+  const isConnected = connectedDevices.length > 0 || targetConnected;
+  const isLocalConnection =
+    connectedDevices.length > 0
+      ? connectedDevices.every((d) => d.isLocalTransport)
+      : targetLocalTransport;
   const isRemoteConnection = isConnected && !isLocalConnection;
 
   const deviceDisplayName = React.useMemo(() => {
     if (!isConnected) return t('components.exportLogs.localDevice');
+    if (targetDevice) {
+      if (targetDevice.isLocal) return t('components.exportLogs.localDevice');
+      return (
+        targetDevice.alias.trim() ||
+        targetDevice.hostname.trim() ||
+        t('components.exportLogs.remoteDevice')
+      );
+    }
     if (isLocalConnection) return t('components.exportLogs.localDevice');
     const host = connection.handshake?.hostname?.trim();
     if (host) return host;
     const label = connection.transportLabel?.trim();
     return label || t('components.exportLogs.remoteDevice');
-  }, [connection.handshake?.hostname, connection.transportLabel, isConnected, isLocalConnection, t]);
+  }, [
+    connection.handshake?.hostname,
+    connection.transportLabel,
+    isConnected,
+    isLocalConnection,
+    t,
+    targetDevice,
+  ]);
 
   // Web 未连接时不展示置灰死胡同项（spec/0007 条款 7）
   const showServiceOption = isElectron || isConnected;
@@ -105,6 +138,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
   const [includeServiceLogs, setIncludeServiceLogs] = React.useState(true);
   const [includeDiagnostics, setIncludeDiagnostics] = React.useState(true);
   const [includePluginLogs, setIncludePluginLogs] = React.useState(true);
+  const [selectedDeviceIds, setSelectedDeviceIds] = React.useState<string[]>([]);
   const [timeRange, setTimeRange] = React.useState<DiagnosticTimeRange>('24h');
   const [maskHomeDir, setMaskHomeDir] = React.useState(true);
   const [progressPhase, setProgressPhase] = React.useState<ExportProgressPhase>('collecting');
@@ -114,9 +148,8 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
 
   const exportGenRef = React.useRef(0);
   const exportingRef = React.useRef(false);
-  const nodeKey = activeNodeId || connection.endpointAddress || 'default';
 
-  // 打开弹窗或切换节点时重置至干净配置态并递增值守卫，避免旧请求串台
+  // 打开弹窗或切换节点时重置至干净配置态并同步默认勾选设备列表，避免旧请求串台
   React.useEffect(() => {
     if (!open) {
       exportGenRef.current += 1;
@@ -127,7 +160,17 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
     setResult(null);
     setErrorMessage(null);
     setErrorDetail(null);
-  }, [open, nodeKey]);
+    setSelectedDeviceIds(connectedDevices.map((d) => d.deviceId));
+  }, [connectedDevices, open, nodeKey]);
+
+  const toggleSelectedDevice = React.useCallback((deviceId: string, checked: boolean) => {
+    setSelectedDeviceIds((prev) => {
+      if (checked) {
+        return prev.includes(deviceId) ? prev : [...prev, deviceId];
+      }
+      return prev.filter((id) => id !== deviceId);
+    });
+  }, []);
 
   const effectiveIncludeService = showServiceOption && includeServiceLogs;
   const effectiveIncludePlugins = showPluginOption && includePluginLogs;
@@ -199,6 +242,12 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
 
     try {
       const rendererLogs = includeAppLogs ? getRendererLogSnapshot() : [];
+      const effectiveTargetNodeIds =
+        connectedDevices.length > 1
+          ? selectedDeviceIds
+          : targetNodeId && connectedDevices.length === 1
+            ? [targetNodeId]
+            : undefined;
       const res = await diagnosticsBridge.exportLogs({
         timeRange,
         includeAppLogs,
@@ -208,6 +257,9 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
         maskHomeDir,
         rendererLogs,
         uiPreferences: { theme, motionMode },
+        ...(effectiveTargetNodeIds && effectiveTargetNodeIds.length > 0
+          ? { targetNodeIds: effectiveTargetNodeIds }
+          : {}),
       });
 
       if (gen !== exportGenRef.current) {
@@ -254,7 +306,10 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
     maskHomeDir,
     motionMode,
     pushToast,
+    selectedDeviceIds,
+    connectedDevices.length,
     t,
+    targetNodeId,
     theme,
     timeRange,
   ]);
@@ -393,6 +448,44 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
               </div>
             </div>
 
+            {connectedDevices.length > 1 && (effectiveIncludeService || effectiveIncludePlugins) ? (
+              <div data-slot="export-logs-target-devices" className="space-y-2">
+                <div className="text-[12px] font-medium text-muted-foreground">
+                  {tDiag('multiDevice.exportDevicesLabel')}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {connectedDevices.map((dev) => {
+                    const checked = selectedDeviceIds.includes(dev.deviceId);
+                    const tone = resolveDeviceColorTone(dev.colorToken);
+                    const label =
+                      dev.alias.trim() ||
+                      dev.hostname.trim() ||
+                      (dev.isLocal
+                        ? t('components.exportLogs.localDevice')
+                        : dev.deviceId);
+                    return (
+                      <label
+                        key={dev.deviceId}
+                        className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border/75 bg-card/70 px-2.5 py-1.5 text-[12px] text-foreground tx-fast hover:bg-accent/45"
+                      >
+                        <SettingsCheckbox
+                          data-slot={`export-logs-device-${dev.deviceId}`}
+                          checked={checked}
+                          onChange={(e) => toggleSelectedDevice(dev.deviceId, e.target.checked)}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="size-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: tone.dotColor }}
+                        />
+                        <span className="max-w-[140px] truncate">{label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-[13px] font-medium text-foreground">
                 {t('components.exportLogs.timeRangeLabel')}
@@ -479,7 +572,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
             <div className="space-y-3 rounded-xl bg-muted/50 px-4 py-4">
               <div className="flex items-center gap-2.5 text-[13.5px] font-medium text-foreground">
                 <Loader2
-                  className="size-4 shrink-0 animate-spin text-primary"
+                  className="size-4 shrink-0 animate-spin text-emphasis"
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
@@ -507,7 +600,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({ className })
                   'flex size-9 shrink-0 items-center justify-center rounded-lg',
                   result.partial
                     ? 'bg-amber/12 text-amber'
-                    : 'bg-primary/12 text-primary',
+                    : 'bg-emphasis/12 text-emphasis',
                 )}
               >
                 {result.partial ? (

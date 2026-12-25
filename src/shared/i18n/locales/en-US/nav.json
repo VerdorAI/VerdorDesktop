@@ -360,6 +360,17 @@
         "vermilion": "Vermilion Red",
         "plum": "Dusk Plum"
       }
+    },
+    "deviceSwitcher": {
+      "allDevices": "All Devices",
+      "onlineCount": "{{count}} online",
+      "singleLocalTitle": "This Device",
+      "focusDevice": "Focus this device",
+      "manageDevices": "Manage devices & connections…",
+      "connectDevice": "Connect",
+      "disconnectDevice": "Disconnect",
+      "reconnectingBadge": "Reconnecting",
+      "cachedOfflineHint": "Cached offline"
     }
   },
   "app": {
@@ -500,12 +511,24 @@
       "close": "Close"
     },
     "modules": {
-      "git": { "label": "Changes" },
-      "files": { "label": "Files" },
-      "artifacts": { "label": "Artifacts" },
-      "board": { "label": "Board" },
-      "terminal": { "label": "Terminal" },
-      "browser": { "label": "Browser" }
+      "git": {
+        "label": "Changes"
+      },
+      "files": {
+        "label": "Files"
+      },
+      "artifacts": {
+        "label": "Artifacts"
+      },
+      "board": {
+        "label": "Board"
+      },
+      "terminal": {
+        "label": "Terminal"
+      },
+      "browser": {
+        "label": "Browser"
+      }
     },
     "actions": {
       "openModule": "Open {{label}}",
@@ -578,7 +601,10 @@
       "openSettings": "偏好设置 设置 外观 字体 项目 设备 settings preferences appearance fonts harnesses models devices",
       "openDiagnostics": "诊断 系统诊断 排障 守护进程 diagnostics debug pid socket troubleshoot",
       "openExportLogs": "导出日志 诊断日志 日志 日志包 报错 反馈 export logs zip diagnostics"
-    }
+    },
+    "deviceBadgePrefix": "Device",
+    "switchToAllDevices": "Switch view scope to All Devices",
+    "switchToDevice": "Focus device: {{name}}"
   },
   "connection": {
     "transport": {
@@ -666,7 +692,18 @@
       "toastArtifactWorkbenchOpened": "Opened the workbench. View this item in its related chat.",
       "toastHubPairedWithUrl": "Connected to {{url}}",
       "toastHubPaired": "Connected to VerdorHub",
-      "hubPairFailed": "Could not complete pairing. This one-time link has been released; generate a new link in VerdorHub and try again."
+      "hubPairFailed": "Could not complete pairing. This one-time link has been released; generate a new link in VerdorHub and try again.",
+      "directPairPending": "Received a direct pairing link. Review the fingerprint in the confirmation dialog to continue.",
+      "directPairTitle": "Confirm Direct LAN Pairing",
+      "directPairDescription": "Verify the target device addresses and security fingerprint before authorizing long-term direct access.",
+      "directPairAddresses": "Candidate Addresses",
+      "directPairFingerprint": "Security Fingerprint",
+      "directPairCodePrefix": "One-Time Pairing Code",
+      "directPairAliasLabel": "Device Alias (Optional)",
+      "directPairAliasPlaceholder": "e.g. Studio Workstation, Mac mini",
+      "directPairConfirm": "Verify & Connect",
+      "directPairSuccess": "Securely paired and connected to \"{{name}}\"",
+      "connectingTargetDevice": "Connecting to \"{{name}}\"…"
     },
     "hub": {
       "relayState": {

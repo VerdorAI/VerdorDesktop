@@ -41,10 +41,10 @@ import { formatContextBadgeText } from '@/features/composer/providerCatalog';
 import { invalidateModelMetadataCatalog } from '@/features/composer/useModelMetadataCatalog';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
-import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
 import { invalidateModelRegistryOverview } from '../hooks/useModelRegistryOverview';
 import { useSettingsInnerEscape } from '../SettingsModal';
+import { getSettingsScopedClient } from '../settingsTargetNode';
 import { InlineContextWindowEditor } from './InlineContextWindowEditor';
 import { ModelCatalogMatchPopover } from './ModelCatalogMatchPopover';
 import { SettingsCheckbox, SettingsSegmentedControl } from './SettingRow';
@@ -332,7 +332,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
     const epoch = nodeEpochRef.current;
     const token = ++presetsGenRef.current;
     const expectedNode = activeNodeKeyRef.current;
-    void getVerdorClient()
+    void getSettingsScopedClient(expectedNode)
       .listProviderPresets()
       .then((list) => {
         if (
@@ -562,7 +562,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
     setManualModelName('');
 
     if (alreadyExists) return;
-    const client = getVerdorClient();
+    const client = getSettingsScopedClient(activeNodeKeyRef.current);
     if (typeof client?.resolveModelMetadata !== 'function') return;
 
     const epoch = nodeEpochRef.current;
@@ -642,7 +642,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
     setFetchFeedback(null);
     try {
       const ephemeral = resolveDraftEphemeralKey();
-      const res = await getVerdorClient().fetchProviderModels({
+      const res = await getSettingsScopedClient(expectedNode).fetchProviderModels({
         providerId: editingProvider?.providerId ?? '',
         baseUrl: baseUrl.trim(),
         api,
@@ -720,7 +720,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
     setProbeResult({ status: 'testing' });
     try {
       const ephemeral = resolveDraftEphemeralKey();
-      const res = await getVerdorClient().testProviderConnection({
+      const res = await getSettingsScopedClient(expectedNode).testProviderConnection({
         providerId: editingProvider?.providerId ?? '',
         baseUrl: baseUrl.trim(),
         api,
@@ -781,7 +781,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
     setClearingAuth(true);
     setSubmitError(null);
     try {
-      await getVerdorClient().deleteProviderAuth({ providerId: editingProvider.providerId });
+      await getSettingsScopedClient(expectedNode).deleteProviderAuth({ providerId: editingProvider.providerId });
       if (isStale()) return;
       clearSecretState();
       setEnvVarDraft('');
@@ -858,7 +858,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
     setSubmitError(null);
 
     try {
-      const client = getVerdorClient();
+      const client = getSettingsScopedClient(expectedNode);
 
       // BUG 0115：原子单次提交服务商定义与可选内联凭据（由 Daemon 先校验落盘配置再写凭据），
       // 彻底避免配置校验失败遗留孤儿凭据或提前清空用户密钥；兼容旧版 Daemon 时仅在配置落盘成功后再补写凭据。
@@ -986,7 +986,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                   className={cn(
                     'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] tx-fast cursor-pointer',
                     active
-                      ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
+                      ? 'border-emphasis/60 bg-emphasis/10 font-medium text-foreground'
                       : 'border-border bg-card text-muted-foreground hover:border-border/90 hover:text-foreground',
                   )}
                 >
@@ -1304,7 +1304,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                           {ctxBadge ? (
                             <span
                               data-slot="model-context-badge"
-                              className="rounded-md bg-primary/12 px-1.5 py-0.5 font-mono text-[11px] font-medium text-primary tabular"
+                              className="rounded-md bg-emphasis/12 px-1.5 py-0.5 font-mono text-[11px] font-medium text-emphasis tabular"
                             >
                               {ctxBadge}
                             </span>
@@ -1441,7 +1441,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         <div
           role="status"
           data-slot="editor-probe-ok"
-          className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/8 px-3 py-2 text-[12px] text-primary"
+          className="flex items-center gap-2 rounded-lg border border-emphasis/30 bg-emphasis/8 px-3 py-2 text-[12px] text-emphasis"
         >
           <CheckCircle2 className="size-3.5 shrink-0" strokeWidth={1.75} />
           <span className="font-mono tabular">

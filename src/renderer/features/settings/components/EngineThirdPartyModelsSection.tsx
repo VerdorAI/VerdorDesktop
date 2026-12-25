@@ -43,9 +43,8 @@ import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
-import { getVerdorClient } from '@/platform/runtime';
-import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
+import { getSettingsScopedClient, useSettingsTargetDevice } from '../settingsTargetNode';
 import {
   buildEngineModelRowId,
   invalidateModelRegistryOverview,
@@ -371,9 +370,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
   onMutated,
 }) => {
   const { t } = useAppTranslation('settings');
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const { targetNodeId, nodeKey } = useSettingsTargetDevice();
   const pushToast = useUiStore((s) => s.pushToast);
 
   const codexWireApiOptions = React.useMemo(
@@ -537,7 +534,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
         };
       },
     ) => {
-      const client = getVerdorClient();
+      const client = getSettingsScopedClient(targetNodeId);
       if (typeof client.getHarnessThirdPartyModels !== 'function') {
         setLoadError(t('components.engineThirdParty.errorReadUnsupported'));
         return;
@@ -737,7 +734,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
   }, []);
 
   const handleSave = React.useCallback(async () => {
-    const client = getVerdorClient();
+    const client = getSettingsScopedClient(targetNodeId);
     if (typeof client.saveHarnessThirdPartyModels !== 'function') {
       pushToast(t('components.engineThirdParty.errorSaveUnsupported'), 'error');
       return;
@@ -946,7 +943,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
       candidate: ModelCatalogCandidate__Output,
       options?: { readonly nativeRowKey?: string; readonly currentNativeContextWindow?: number },
     ) => {
-      const client = getVerdorClient();
+      const client = getSettingsScopedClient(targetNodeId);
       if (typeof client?.upsertModelCatalogBinding !== 'function') {
         pushToast(t('components.engineThirdParty.errorSaveBindingUnsupported'), 'error');
         return;
@@ -1072,7 +1069,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
 
   const handleSaveManualContextViaBinding = React.useCallback(
     async (modelId: string, modelDisplayName: string, tokens: number) => {
-      const client = getVerdorClient();
+      const client = getSettingsScopedClient(targetNodeId);
       if (typeof client?.upsertModelCatalogBinding !== 'function') {
         pushToast(t('components.engineThirdParty.errorSaveContextUnsupported'), 'error');
         return;
@@ -1149,7 +1146,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
         pushToast(t('components.engineThirdParty.toastNoBindingToClear'));
         return;
       }
-      const client = getVerdorClient();
+      const client = getSettingsScopedClient(targetNodeId);
       if (typeof client?.deleteModelCatalogBinding !== 'function') {
         pushToast(t('components.engineThirdParty.errorClearBindingUnsupported'), 'error');
         return;
@@ -1292,7 +1289,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
         data-settings-row-id={buildEngineModelRowId(normProviderId, m.modelId)}
         className={cn(
           'px-3.5 py-2.5 tx-fast',
-          isHighlighted && 'settings-row-focus-pulse bg-primary/5',
+          isHighlighted && 'settings-row-focus-pulse bg-emphasis/5',
         )}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1302,7 +1299,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                 {m.modelId}
               </span>
               {isDef ? (
-                <span className="inline-flex items-center gap-0.5 rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                <span className="inline-flex items-center gap-0.5 rounded-md border border-emphasis/30 bg-emphasis/10 px-1.5 py-0.5 text-[10px] font-medium text-emphasis">
                   <Check className="size-2.5" strokeWidth={2} />
                   <span>{t('components.engineThirdParty.preferredBadge')}</span>
                 </span>
@@ -1320,7 +1317,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
               {effectiveCtx > 0 ? (
                 <span
                   data-slot={`${normProviderId}-model-context-badge-${m.modelId}`}
-                  className="rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-primary tabular"
+                  className="rounded-md border border-emphasis/30 bg-emphasis/10 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-emphasis tabular"
                 >
                   {formatContextBadgeText(effectiveCtx)}
                 </span>
@@ -1494,7 +1491,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                 data-settings-row-id={buildEngineModelRowId(normProviderId, item.modelId)}
                 className={cn(
                   'px-3.5 py-2.5 tx-fast',
-                  isHighlighted && 'settings-row-focus-pulse bg-primary/5',
+                  isHighlighted && 'settings-row-focus-pulse bg-emphasis/5',
                 )}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1506,7 +1503,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                       {hasEffectiveCtx ? (
                         <span
                           data-slot={`${normProviderId}-observed-context-badge-${item.modelId}`}
-                          className="rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-primary tabular"
+                          className="rounded-md border border-emphasis/30 bg-emphasis/10 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-emphasis tabular"
                         >
                           {formatContextBadgeText(item.effectiveContextWindow)}
                         </span>
@@ -1673,7 +1670,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/75 bg-muted/30 px-3 py-2 text-[11.5px] text-muted-foreground"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <FileCode2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+            <FileCode2 className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
             <span className="shrink-0">
               {isHostDefaultAccount
                 ? t('components.engineThirdParty.metaSyncHostLabel')
@@ -1742,7 +1739,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-                  <Server className="size-3.5 text-primary" strokeWidth={1.75} />
+                  <Server className="size-3.5 text-emphasis" strokeWidth={1.75} />
                   <span>{t('components.engineThirdParty.codexProvidersTitle')}</span>
                   <span className="font-mono text-[11px] text-muted-foreground tabular">
                     · {providers.length}
@@ -1805,7 +1802,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
                                   </span>
                                 ) : null}
                                 {isActive ? (
-                                  <span className="rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                                  <span className="rounded-md border border-emphasis/30 bg-emphasis/10 px-1.5 py-0.5 text-[10px] font-medium text-emphasis">
                                     {t('components.engineThirdParty.currentDefaultBadge')}
                                   </span>
                                 ) : null}
@@ -2015,7 +2012,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             {/* 2. 自定义模型清单 */}
             <div className="space-y-2">
               <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-                <Sparkles className="size-3.5 text-primary" strokeWidth={1.75} />
+                <Sparkles className="size-3.5 text-emphasis" strokeWidth={1.75} />
                 <span>{t('components.engineThirdParty.customModelsTitle')}</span>
                 <span className="font-mono text-[11px] text-muted-foreground tabular">
                   · {models.length}
@@ -2170,7 +2167,7 @@ export const EngineThirdPartyModelsSection: React.FC<EngineThirdPartyModelsSecti
             {/* 2. 自定义可选模型列表 */}
             <div className="space-y-2">
               <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-                <Sparkles className="size-3.5 text-primary" strokeWidth={1.75} />
+                <Sparkles className="size-3.5 text-emphasis" strokeWidth={1.75} />
                 <span>{t('components.engineThirdParty.customModelsTitle')}</span>
                 <span className="font-mono text-[11px] text-muted-foreground tabular">
                   · {models.length}

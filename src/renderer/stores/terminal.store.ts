@@ -27,6 +27,7 @@ import {
 } from '@shared/types/index';
 import { extractProjectName } from '@/lib/format';
 import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from './connection.store';
 import { useWorkspaceStore } from './workspace.store';
 
 // ==============================
@@ -146,10 +147,31 @@ export function selectMergedTasksForContext(
   return Array.from(byId.values());
 }
 
+/** 单节点后台任务与终端隔离分桶。 */
+export interface TerminalNodeBucket {
+  readonly tasks: BackgroundTaskSummary__Output[];
+  readonly sessionTasksBySessionId: Record<string, BackgroundTaskSummary__Output[]>;
+  readonly historyByTaskId: Record<string, TaskHistoryState>;
+  readonly timelineEventsByTaskId: Record<string, TaskTimelineEvent__Output[]>;
+  readonly activeTaskId: string | null;
+  readonly viewportOwners: Record<string, string>;
+  readonly taskSizes: Record<string, { cols: number; rows: number }>;
+  readonly latestOffsets: Record<string, string>;
+  readonly detectedLocalUrls: Record<string, string>;
+  readonly unlockedAgentTaskIds: Record<string, boolean>;
+  readonly scrollPausedTaskIds: Record<string, boolean>;
+  readonly watchedTaskIds: Record<string, boolean>;
+  readonly searchOpenByTaskId: Record<string, boolean>;
+}
+
 /**
  * 终端与后台任务状态库（{@link useTerminalStore}）的状态字段与操作契约。
  */
 export interface TerminalStoreState {
+  /** 当前投影到顶层的活跃节点标识。 */
+  activeNodeId: string;
+  /** 按节点 ID 隔离的后台任务与终端分桶映射表。 */
+  byNode: Record<string, TerminalNodeBucket>;
   /** 工作区级后台任务与用户终端列表（同时向后兼容直接写入的视图）。 */
   tasks: BackgroundTaskSummary__Output[];
   /** 按会话 ID 独立分桶的会话级后台任务、外部异步命令与定时/自动化投影映射表。 */
@@ -270,16 +292,16 @@ export interface TerminalStoreState {
   /**
    * 消费来自守护进程的增量背景任务帧事件（输出直写、尺寸、视口、状态迁移与时间线事件）。
    */
-  applyBackgroundFrame: (frame: SerializedBackgroundFrame) => void;
+  applyBackgroundFrame: (frame: SerializedBackgroundFrame & { readonly nodeId?: string }) => void;
   /**
    * 处理 `WatchBackground` 流级异常：释放对应定时监控并移除活跃订阅；
    * 若底层返回 `NOT_FOUND` 则复用终态保护收敛运行态任务，杜绝 60s 无意义心跳超时重连循环。
    */
-  handleBackgroundStreamError: (taskId: string, error: string) => void;
+  handleBackgroundStreamError: (taskId: string, error: string, nodeId?: string) => void;
   /** 确保指定后台任务已启动 `WatchBackground`（终态与结构化时间线任务自动跳过）。 */
-  ensureWatchTask: (taskId: string) => Promise<void>;
+  ensureWatchTask: (taskId: string, nodeId?: string) => Promise<void>;
   /** 释放指定后台任务的 `WatchBackground` 流订阅。 */
-  releaseWatchTask: (taskId: string) => Promise<void>;
+  releaseWatchTask: (taskId: string, nodeId?: string) => Promise<void>;
   /** 注册指定任务的原始字节直写回调，返回幂等注销函数。 */
   subscribeTaskOutput: (taskId: string, listener: PtyOutputListener, replay?: boolean) => () => void;
   /** 切换指定 Agent 后台任务的键盘介入解锁状态。 */
@@ -288,14 +310,76 @@ export interface TerminalStoreState {
   toggleScrollPaused: (taskId: string) => void;
   /** 开关指定终端任务的 `⌘F` 搜索栏状态。 */
   setSearchOpen: (taskId: string, open: boolean) => void;
+  /** 将顶层字段原子切换投影至目标节点分桶（无损保留其他节点状态）。 */
+  projectNode: (nodeId: string) => void;
+  /** 单节点断连时仅清理该节点的任务分桶、流监听与输出缓冲（保留其他在线节点）。 */
+  resetNode: (nodeId: string) => void;
   /** 清空任务列表、分桶缓存、历史分片、选中态与流式偏移（保留本地抽屉开关与高度偏好）。 */
   reset: () => void;
+}
+
+function resolveTerminalNodeId(explicit?: string | null): string {
+  const clean = (explicit ?? '').trim();
+  if (clean) return clean;
+  const conn = useConnectionStore.getState();
+  return conn.focusedNodeId || conn.activeNodeId || 'default';
+}
+
+function getScopedTerminalClient(nodeId?: string | null) {
+  const client = getVerdorClient();
+  const clean = (nodeId ?? '').trim();
+  if (clean && clean !== 'default' && typeof client.forNode === 'function') {
+    return client.forNode(clean);
+  }
+  return client;
+}
+
+function makeTerminalTaskKey(nodeId: string, taskId: string): string {
+  return `${nodeId || 'default'}::${taskId}`;
+}
+
+function createEmptyTerminalBucket(): TerminalNodeBucket {
+  return {
+    tasks: [],
+    sessionTasksBySessionId: {},
+    historyByTaskId: {},
+    timelineEventsByTaskId: {},
+    activeTaskId: null,
+    viewportOwners: {},
+    taskSizes: {},
+    latestOffsets: {},
+    detectedLocalUrls: {},
+    unlockedAgentTaskIds: {},
+    scrollPausedTaskIds: {},
+    watchedTaskIds: {},
+    searchOpenByTaskId: {},
+  };
+}
+
+function snapshotTerminalBucket(state: TerminalStoreState): TerminalNodeBucket {
+  return {
+    tasks: state.tasks,
+    sessionTasksBySessionId: state.sessionTasksBySessionId,
+    historyByTaskId: state.historyByTaskId,
+    timelineEventsByTaskId: state.timelineEventsByTaskId,
+    activeTaskId: state.activeTaskId,
+    viewportOwners: state.viewportOwners,
+    taskSizes: state.taskSizes,
+    latestOffsets: state.latestOffsets,
+    detectedLocalUrls: state.detectedLocalUrls,
+    unlockedAgentTaskIds: state.unlockedAgentTaskIds,
+    scrollPausedTaskIds: state.scrollPausedTaskIds,
+    watchedTaskIds: state.watchedTaskIds,
+    searchOpenByTaskId: state.searchOpenByTaskId,
+  };
 }
 
 /**
  * 管理工作区及会话后台任务、历史只读日志与交互式 PTY 终端的 Zustand Store。
  */
 export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
+  activeNodeId: 'default',
+  byNode: {},
   tasks: [],
   sessionTasksBySessionId: {},
   historyByTaskId: {},
@@ -316,9 +400,10 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     const trimmedSessionId = sessionId.trim();
     if (!trimmedSessionId) return;
     const deduped = dedupeTaskList(sessionTasks.map((t) => normalizeBackgroundTaskSummary(t)));
+    const nodeId = get().activeNodeId;
     for (const task of deduped) {
       if (isTaskStatusTerminal(task.status)) {
-        clearWatch(task.taskId);
+        clearWatch(makeTerminalTaskKey(nodeId, task.taskId));
       }
     }
     set((prev) => {
@@ -338,8 +423,9 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   upsertSessionTask: (task) => {
     const normalized = normalizeBackgroundTaskSummary(task);
     if (!normalized.taskId) return;
+    const nodeId = get().activeNodeId;
     if (isTaskStatusTerminal(normalized.status)) {
-      clearWatch(normalized.taskId);
+      clearWatch(makeTerminalTaskKey(nodeId, normalized.taskId));
     }
     set((prev) => {
       const meta = syncTaskMetaMaps(prev, [normalized]);
@@ -374,14 +460,15 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   refreshSessionTasks: async (sessionId) => {
     const trimmed = sessionId.trim();
     if (!trimmed) return [];
+    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
     const gen = ++sessionFetchGen;
     try {
-      const rawTasks = await getVerdorClient().listBackgroundTasks({
+      const rawTasks = await getScopedTerminalClient(targetNodeId).listBackgroundTasks({
         sessionId: trimmed,
         includeHistorical: true,
         includeAutomations: true,
       });
-      if (gen !== sessionFetchGen) {
+      if (gen !== sessionFetchGen || get().activeNodeId !== targetNodeId) {
         return get().sessionTasksBySessionId[trimmed] ?? [];
       }
       const normalized = dedupeTaskList(rawTasks.map((t) => normalizeBackgroundTaskSummary(t)));
@@ -393,15 +480,16 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   },
 
   refreshWorkspaceTasks: async (workspaceRoot) => {
+    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
     const gen = ++workspaceFetchGen;
     const revision = taskListRevision;
     try {
-      const rawTasks = await getVerdorClient().listBackgroundTasks({
+      const rawTasks = await getScopedTerminalClient(targetNodeId).listBackgroundTasks({
         workspaceRoot,
         scope: 'TASK_SCOPE_WORKSPACE',
         includeHistorical: true,
       });
-      if (gen !== workspaceFetchGen || revision !== taskListRevision) {
+      if (gen !== workspaceFetchGen || revision !== taskListRevision || get().activeNodeId !== targetNodeId) {
         return get().tasks;
       }
       const normalized = dedupeTaskList(rawTasks.map((t) => normalizeBackgroundTaskSummary(t)));
@@ -434,11 +522,12 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   },
 
   refreshTasks: async (req) => {
+    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
     try {
       const query = req ?? { scope: 'TASK_SCOPE_UNSPECIFIED' };
       const revision = taskListRevision;
-      const rawTasks = await getVerdorClient().listBackgroundTasks(query);
-      if (revision !== taskListRevision) return get().tasks;
+      const rawTasks = await getScopedTerminalClient(targetNodeId).listBackgroundTasks(query);
+      if (revision !== taskListRevision || get().activeNodeId !== targetNodeId) return get().tasks;
       const tasks = dedupeTaskList(rawTasks.map((t) => normalizeBackgroundTaskSummary(t)));
       set((prev) => {
         const matchesQuery = (task: BackgroundTaskSummary__Output) =>
@@ -477,7 +566,9 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     if (!opts?.force && (existing?.loading || existing?.loaded)) {
       return existing;
     }
-    const client = getVerdorClient();
+    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
+    const taskKey = makeTerminalTaskKey(targetNodeId, taskId);
+    const client = getScopedTerminalClient(targetNodeId);
     if (typeof client.getBackgroundTaskHistory !== 'function') {
       const fallback: TaskHistoryState = {
         chunks: existing?.chunks ?? [],
@@ -538,9 +629,9 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
         : [];
 
       const endOffsetBig = parseOffsetBigInt(res.endOffset);
-      const prevOutputOffset = outputOffsets.get(taskId) ?? 0n;
+      const prevOutputOffset = outputOffsets.get(taskKey) ?? 0n;
       if (endOffsetBig > prevOutputOffset) {
-        outputOffsets.set(taskId, endOffsetBig);
+        outputOffsets.set(taskKey, endOffsetBig);
       }
 
       let committed: TaskHistoryState | null = null;
@@ -656,7 +747,8 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       return get().historyByTaskId[taskId] ?? null;
     }
 
-    const client = getVerdorClient();
+    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
+    const client = getScopedTerminalClient(targetNodeId);
     if (typeof client.getBackgroundTaskHistory !== 'function') {
       return current;
     }
@@ -746,14 +838,16 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   },
 
   deleteTaskHistory: async (taskId) => {
-    clearWatch(taskId);
-    const client = getVerdorClient();
+    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
+    const taskKey = makeTerminalTaskKey(targetNodeId, taskId);
+    clearWatch(taskKey);
+    const client = getScopedTerminalClient(targetNodeId);
     if (typeof client.deleteBackgroundTaskHistory !== 'function') {
       throw new Error('UNIMPLEMENTED: BackgroundService.DeleteBackgroundTaskHistory');
     }
     const res = await client.deleteBackgroundTaskHistory(taskId);
-    outputOffsets.delete(taskId);
-    outputBuffers.delete(taskId);
+    outputOffsets.delete(taskKey);
+    outputBuffers.delete(taskKey);
 
     set((prev) => {
       const deletedTask = findTaskAcrossBuckets(prev, taskId);
@@ -841,14 +935,15 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   },
 
   createUserTerminal: async (req) => {
-    const client = getVerdorClient();
+    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
+    const client = getScopedTerminalClient(targetNodeId);
     const generation = terminalGeneration;
     const rawTask = await client.createUserTerminal({
       ...req,
       title: req.title ?? `Shell · ${extractProjectName(req.workspaceRoot)}`,
     });
     const task = normalizeBackgroundTaskSummary(rawTask);
-    if (terminalGeneration !== generation) return task;
+    if (terminalGeneration !== generation || get().activeNodeId !== targetNodeId) return task;
     useWorkspaceStore.getState().rememberCanonicalRoot(req.workspaceRoot, task.workspaceRoot);
     taskListRevision++;
     set((prev) => ({
@@ -859,14 +954,17 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     return task;
   },
 
-  writeInput: (taskId, data) => getVerdorClient().writePtyInput(taskId, data),
+  writeInput: (taskId, data) =>
+    getScopedTerminalClient(resolveTerminalNodeId(get().activeNodeId)).writePtyInput(taskId, data),
 
-  resizeTask: (taskId, cols, rows) => getVerdorClient().resizePty(taskId, cols, rows),
+  resizeTask: (taskId, cols, rows) =>
+    getScopedTerminalClient(resolveTerminalNodeId(get().activeNodeId)).resizePty(taskId, cols, rows),
 
   claimViewport: async (taskId, cols, rows) => {
-    const response = await getVerdorClient().claimViewport(taskId, cols, rows);
+    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
+    const response = await getScopedTerminalClient(targetNodeId).claimViewport(taskId, cols, rows);
     const task = response.task ? normalizeBackgroundTaskSummary(response.task) : null;
-    if (response.ok && task) {
+    if (response.ok && task && get().activeNodeId === targetNodeId) {
       set((prev) => ({
         tasks: prev.tasks.map((current) => (current.taskId === taskId ? task : current)),
         sessionTasksBySessionId: mapTaskInSessionBuckets(prev.sessionTasksBySessionId, taskId, () => task),
@@ -878,11 +976,13 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   },
 
   killTask: async (taskId, force = false) => {
+    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
     const target = findTaskAcrossBuckets(get(), taskId);
-    const res = await getVerdorClient().killBackgroundTask(taskId, force);
-    if (res.task) {
+    const res = await getScopedTerminalClient(targetNodeId).killBackgroundTask(taskId, force);
+    if (res.task && get().activeNodeId === targetNodeId) {
       get().upsertSessionTask(res.task);
     }
+    if (get().activeNodeId !== targetNodeId) return res;
     if (target?.scope === 'TASK_SCOPE_SESSION' && target.sessionId) {
       await get().refreshSessionTasks(target.sessionId);
     } else if (target?.scope === 'TASK_SCOPE_WORKSPACE' && target.workspaceRoot) {
@@ -900,10 +1000,47 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 
   applyBackgroundFrame: (frame) => {
     const { taskId } = frame;
-    const watch = watches.get(taskId);
+    const targetNodeId = (frame.nodeId ?? '').trim() || get().activeNodeId || 'default';
+    const taskKey = makeTerminalTaskKey(targetNodeId, taskId);
+    const watch = watches.get(taskKey);
     if (watch) watch.lastActivity = Date.now();
+    const stateNow = get();
+    const isActiveTarget =
+      targetNodeId === stateNow.activeNodeId ||
+      stateNow.activeNodeId === 'default' ||
+      !frame.nodeId;
     if (frame.event === 'ptyOutput' && frame.ptyOutput?.data) {
-      ptyOutputSink(taskId, frame.offset, frame.ptyOutput.data, get().latestOffsets[taskId]);
+      const checkpoint = isActiveTarget
+        ? stateNow.latestOffsets[taskId]
+        : stateNow.byNode[targetNodeId]?.latestOffsets[taskId];
+      ptyOutputSink(taskKey, frame.offset, frame.ptyOutput.data, checkpoint);
+      return;
+    }
+
+    if (!isActiveTarget) {
+      const bgBucket = stateNow.byNode[targetNodeId];
+      if (!bgBucket) return;
+      if (frame.event === 'taskTimelineEvent' && frame.taskTimelineEvent) {
+        const normalizedEvent = normalizeTaskTimelineEvent(frame.taskTimelineEvent);
+        set((prev) => {
+          const b = prev.byNode[targetNodeId];
+          if (!b) return prev;
+          return {
+            byNode: {
+              ...prev.byNode,
+              [targetNodeId]: {
+                ...b,
+                timelineEventsByTaskId: {
+                  ...b.timelineEventsByTaskId,
+                  [taskId]: mergeTimelineEvents(b.timelineEventsByTaskId[taskId] ?? [], [
+                    normalizedEvent,
+                  ]),
+                },
+              },
+            },
+          };
+        });
+      }
       return;
     }
 
@@ -933,7 +1070,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     const state = frame.event === 'taskStateChanged' ? frame.taskStateChanged : undefined;
     if (!owner && !size && !state) {
       if (frame.event === 'heartbeat') {
-        const offset = outputOffsets.get(taskId)?.toString();
+        const offset = outputOffsets.get(taskKey)?.toString();
         if (offset && offset !== get().latestOffsets[taskId]) {
           set((prev) => ({ latestOffsets: { ...prev.latestOffsets, [taskId]: offset } }));
         }
@@ -945,9 +1082,8 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     const existingTask = findTaskAcrossBuckets(get(), taskId);
     const alreadyTerminal = Boolean(existingTask && isTaskStatusTerminal(existingTask.status));
 
-    // 保护红线：若本地已知该任务处于终态，遇到 NOT_FOUND 仅关闭订阅，绝不篡改为 FAILED (-1)。
     if (missing && alreadyTerminal) {
-      clearWatch(taskId);
+      clearWatch(taskKey);
       set((prev) => {
         if (!prev.watchedTaskIds[taskId]) return prev;
         const watchedTaskIds = { ...prev.watchedTaskIds };
@@ -959,14 +1095,14 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 
     const status = missing ? 'TASK_STATUS_FAILED' : state?.status;
     const ended = Boolean(status && isTaskStatusTerminal(status));
-    if (ended) clearWatch(taskId);
+    if (ended) clearWatch(taskKey);
 
     set((prev) => {
       const actualSize =
         size && size.cols > 0 && size.rows > 0 ? { cols: size.cols, rows: size.rows } : undefined;
       const watchedTaskIds = { ...prev.watchedTaskIds };
       if (ended) delete watchedTaskIds[taskId];
-      const offset = outputOffsets.get(taskId)?.toString() ?? prev.latestOffsets[taskId];
+      const offset = outputOffsets.get(taskKey)?.toString() ?? prev.latestOffsets[taskId];
 
       const patchTask = (task: BackgroundTaskSummary__Output): BackgroundTaskSummary__Output => {
         if (missing && isTaskStatusTerminal(task.status)) {
@@ -1018,14 +1154,17 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     });
   },
 
-  handleBackgroundStreamError: (taskId, error) => {
+  handleBackgroundStreamError: (taskId, error, nodeId) => {
     const trimmed = taskId.trim();
     if (!trimmed) return;
-    clearWatch(trimmed);
+    const targetNodeId = (nodeId ?? '').trim() || get().activeNodeId || 'default';
+    const taskKey = makeTerminalTaskKey(targetNodeId, trimmed);
+    clearWatch(taskKey);
     const afterOffset =
-      outputOffsets.get(trimmed)?.toString() ?? get().latestOffsets[trimmed] ?? '0';
+      outputOffsets.get(taskKey)?.toString() ?? get().latestOffsets[trimmed] ?? '0';
     if (isMissingTask(error)) {
       get().applyBackgroundFrame({
+        nodeId: targetNodeId,
         taskId: trimmed,
         offset: afterOffset,
         timestampUnixMs: String(Date.now()),
@@ -1038,16 +1177,20 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       });
       return;
     }
-    set((prev) => {
-      if (!prev.watchedTaskIds[trimmed]) return prev;
-      const watchedTaskIds = { ...prev.watchedTaskIds };
-      delete watchedTaskIds[trimmed];
-      return { watchedTaskIds };
-    });
+    if (targetNodeId === get().activeNodeId || !nodeId) {
+      set((prev) => {
+        if (!prev.watchedTaskIds[trimmed]) return prev;
+        const watchedTaskIds = { ...prev.watchedTaskIds };
+        delete watchedTaskIds[trimmed];
+        return { watchedTaskIds };
+      });
+    }
   },
 
-  ensureWatchTask: async (taskId) => {
-    if (!taskId || watches.has(taskId)) return;
+  ensureWatchTask: async (taskId, nodeId) => {
+    const targetNodeId = (nodeId ?? '').trim() || resolveTerminalNodeId(get().activeNodeId);
+    const taskKey = makeTerminalTaskKey(targetNodeId, taskId);
+    if (!taskId || watches.has(taskKey)) return;
     const existingTask = findTaskAcrossBuckets(get(), taskId);
     if (
       existingTask &&
@@ -1057,52 +1200,56 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       return;
     }
 
-    const afterOffset = outputOffsets.get(taskId)?.toString() ?? get().latestOffsets[taskId] ?? '0';
-    // BUG 0110：区分 subscribing 与 connected 阶段，建流前先挂接超时预算防止 watchBackground 挂起永久锁死。
-    const watch: BackgroundWatch = { phase: 'subscribing', lastActivity: Date.now() };
-    watches.set(taskId, watch);
+    const afterOffset = outputOffsets.get(taskKey)?.toString() ?? get().latestOffsets[taskId] ?? '0';
+    const watch: BackgroundWatch = { phase: 'subscribing', lastActivity: Date.now(), nodeId: targetNodeId, taskId };
+    watches.set(taskKey, watch);
     watch.attachTimer = setTimeout(() => {
-      if (watches.get(taskId) !== watch || watch.phase !== 'subscribing') return;
-      clearWatch(taskId);
-      set((prev) => {
-        if (!prev.watchedTaskIds[taskId]) return prev;
-        const next = { ...prev.watchedTaskIds };
-        delete next[taskId];
-        return { watchedTaskIds: next };
-      });
+      if (watches.get(taskKey) !== watch || watch.phase !== 'subscribing') return;
+      clearWatch(taskKey);
+      if (get().activeNodeId === targetNodeId) {
+        set((prev) => {
+          if (!prev.watchedTaskIds[taskId]) return prev;
+          const next = { ...prev.watchedTaskIds };
+          delete next[taskId];
+          return { watchedTaskIds: next };
+        });
+      }
     }, WATCH_ATTACH_TIMEOUT_MS);
     set((prev) => ({
       latestOffsets: { ...prev.latestOffsets, [taskId]: afterOffset },
     }));
+    const lockedClient = getScopedTerminalClient(targetNodeId);
     try {
-      const result = await getVerdorClient().watchBackground(taskId, afterOffset);
+      const result = await lockedClient.watchBackground(taskId, afterOffset);
       if (result?.watching === false) throw new Error('未能附着终端');
-      if (watches.get(taskId) !== watch) return;
+      if (watches.get(taskKey) !== watch) return;
       clearTimeout(watch.attachTimer);
       watch.attachTimer = undefined;
       watch.phase = 'connected';
       watch.lastActivity = Date.now();
-      set((prev) => ({
-        watchedTaskIds: { ...prev.watchedTaskIds, [taskId]: true },
-      }));
-      // Daemon 每 25 秒发送心跳。适配器未暴露流结束事件时以静默超时触发断点续传。
+      if (get().activeNodeId === targetNodeId) {
+        set((prev) => ({
+          watchedTaskIds: { ...prev.watchedTaskIds, [taskId]: true },
+        }));
+      }
       watch.timer = setInterval(() => {
         if (Date.now() - watch.lastActivity < 60_000) return;
-        clearWatch(taskId);
-        void get().ensureWatchTask(taskId);
+        clearWatch(taskKey);
+        void get().ensureWatchTask(taskId, targetNodeId);
       }, 15_000);
     } catch (error) {
-      if (watches.get(taskId) !== watch) return;
-      clearWatch(taskId);
+      if (watches.get(taskKey) !== watch) return;
+      clearWatch(taskKey);
       if (isMissingTask(error)) {
         get().applyBackgroundFrame({
+          nodeId: targetNodeId,
           taskId,
           offset: afterOffset,
           timestampUnixMs: String(Date.now()),
           event: 'taskStateChanged',
           taskStateChanged: { status: 'TASK_STATUS_FAILED', exitCode: -1, message: 'NOT_FOUND' },
         });
-      } else {
+      } else if (get().activeNodeId === targetNodeId) {
         set((prev) => {
           const next = { ...prev.watchedTaskIds };
           delete next[taskId];
@@ -1112,35 +1259,40 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     }
   },
 
-  releaseWatchTask: async (taskId) => {
-    if (!taskId || !watches.has(taskId)) return;
-    clearWatch(taskId);
-    set((prev) => {
-      const next = { ...prev.watchedTaskIds };
-      delete next[taskId];
-      const offset = outputOffsets.get(taskId)?.toString();
-      return {
-        watchedTaskIds: next,
-        latestOffsets: offset ? { ...prev.latestOffsets, [taskId]: offset } : prev.latestOffsets,
-      };
-    });
-    const unwatch = getVerdorClient().unwatchBackground;
+  releaseWatchTask: async (taskId, nodeId) => {
+    const targetNodeId = (nodeId ?? '').trim() || resolveTerminalNodeId(get().activeNodeId);
+    const taskKey = makeTerminalTaskKey(targetNodeId, taskId);
+    if (!taskId || !watches.has(taskKey)) return;
+    clearWatch(taskKey);
+    if (get().activeNodeId === targetNodeId) {
+      set((prev) => {
+        const next = { ...prev.watchedTaskIds };
+        delete next[taskId];
+        const offset = outputOffsets.get(taskKey)?.toString();
+        return {
+          watchedTaskIds: next,
+          latestOffsets: offset ? { ...prev.latestOffsets, [taskId]: offset } : prev.latestOffsets,
+        };
+      });
+    }
+    const unwatch = getScopedTerminalClient(targetNodeId).unwatchBackground;
     if (typeof unwatch === 'function') {
       await unwatch(taskId).catch(() => {});
     }
   },
 
   subscribeTaskOutput: (taskId, listener, replay = true) => {
-    const bucket = ptyOutputListeners.get(taskId) ?? new Set<PtyOutputListener>();
-    ptyOutputListeners.set(taskId, bucket);
+    const taskKey = makeTerminalTaskKey(get().activeNodeId || 'default', taskId);
+    const bucket = ptyOutputListeners.get(taskKey) ?? new Set<PtyOutputListener>();
+    ptyOutputListeners.set(taskKey, bucket);
     bucket.add(listener);
     if (replay) {
-      for (const frame of outputBuffers.get(taskId)?.frames ?? []) listener(frame.data, frame.offset);
+      for (const frame of outputBuffers.get(taskKey)?.frames ?? []) listener(frame.data, frame.offset);
     }
     return () => {
-      if (ptyOutputListeners.get(taskId) !== bucket) return;
+      if (ptyOutputListeners.get(taskKey) !== bucket) return;
       bucket.delete(listener);
-      if (!bucket.size) ptyOutputListeners.delete(taskId);
+      if (!bucket.size) ptyOutputListeners.delete(taskKey);
     };
   },
 
@@ -1165,29 +1317,70 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     }));
   },
 
+  projectNode: (nodeId) => {
+    const nextNode = nodeId.trim() || 'default';
+    set((prev) => {
+      if (prev.activeNodeId === nextNode) return prev;
+      const savedPrev = snapshotTerminalBucket(prev);
+      const nextByNode = {
+        ...prev.byNode,
+        [prev.activeNodeId]: savedPrev,
+      };
+      const targetBucket = nextByNode[nextNode] ?? createEmptyTerminalBucket();
+      return {
+        activeNodeId: nextNode,
+        byNode: nextByNode,
+        ...targetBucket,
+      };
+    });
+  },
+
+  resetNode: (nodeId) => {
+    const clean = nodeId.trim();
+    if (!clean) return;
+    const prefix = `${clean}::`;
+    for (const [key, watch] of [...watches.entries()]) {
+      if (key.startsWith(prefix)) {
+        void get().releaseWatchTask(watch.taskId, clean);
+      }
+    }
+    for (const key of [...outputOffsets.keys()]) {
+      if (key.startsWith(prefix)) outputOffsets.delete(key);
+    }
+    for (const key of [...outputBuffers.keys()]) {
+      if (key.startsWith(prefix)) outputBuffers.delete(key);
+    }
+    for (const key of [...ptyOutputListeners.keys()]) {
+      if (key.startsWith(prefix)) ptyOutputListeners.delete(key);
+    }
+    set((prev) => {
+      const nextByNode = { ...prev.byNode };
+      delete nextByNode[clean];
+      if (prev.activeNodeId === clean) {
+        return {
+          byNode: nextByNode,
+          ...createEmptyTerminalBucket(),
+        };
+      }
+      return { byNode: nextByNode };
+    });
+  },
+
   reset: () => {
     terminalGeneration++;
     taskListRevision++;
     sessionFetchGen++;
     workspaceFetchGen++;
-    for (const taskId of watches.keys()) void get().releaseWatchTask(taskId);
+    for (const watch of [...watches.values()]) {
+      void get().releaseWatchTask(watch.taskId, watch.nodeId);
+    }
     outputOffsets.clear();
     outputBuffers.clear();
     ptyOutputListeners.clear();
     set({
-      tasks: [],
-      sessionTasksBySessionId: {},
-      historyByTaskId: {},
-      timelineEventsByTaskId: {},
-      activeTaskId: null,
-      viewportOwners: {},
-      taskSizes: {},
-      latestOffsets: {},
-      detectedLocalUrls: {},
-      unlockedAgentTaskIds: {},
-      scrollPausedTaskIds: {},
-      watchedTaskIds: {},
-      searchOpenByTaskId: {},
+      activeNodeId: 'default',
+      byNode: {},
+      ...createEmptyTerminalBucket(),
     });
   },
 }));
@@ -1199,6 +1392,8 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 interface BackgroundWatch {
   phase: 'subscribing' | 'connected';
   lastActivity: number;
+  nodeId: string;
+  taskId: string;
   attachTimer?: ReturnType<typeof setTimeout>;
   timer?: ReturnType<typeof setInterval>;
 }

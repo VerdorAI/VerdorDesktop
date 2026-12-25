@@ -90,5 +90,21 @@
     "blobSha256Label": "内容块 SHA-256 摘要",
     "relayTransportLabel": "跨机分块传输通道",
     "relayTransportValue": "VerdorHub Noise NK + yamux 端到端加密隧道"
+  },
+  "multiDevice": {
+    "sectionTitle": "直连与多设备路由诊断",
+    "daemonIdLabel": "设备 daemon_id",
+    "activeLinkLabel": "当前承载链路",
+    "endpointAddressLabel": "实际对端地址",
+    "latencyLabel": "实时往返延迟（RTT）",
+    "certFingerprintLabel": "直连叶证书 SHA-256 指纹",
+    "candidateEndpointsLabel": "候选直连端点（LAN / Tailscale / Custom）",
+    "lastCutoverLabel": "最近一次切链记录",
+    "localNetworkPermissionHint": "macOS 本地网络权限可能被拒绝，请前往「系统设置 → 隐私与安全性 → 本地网络」允许 Verdor 访问局域网。",
+    "credentialsHeading": "已授信客户端直连凭据（vdir_）",
+    "credentialsEmpty": "当前设备暂无已签发的客户端直连凭据",
+    "revokeCredentialAction": "吊销凭据",
+    "refreshCredentialAction": "刷新直连授信",
+    "exportDevicesLabel": "打包包含的设备日志目录"
   }
 }

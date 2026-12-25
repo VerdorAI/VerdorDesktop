@@ -50,6 +50,7 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type ExtensionsSubTabId } from '@/stores/ui.store';
 import { SettingsGroupCard, SettingsSwitch } from '../components/SettingRow';
 import type { SettingsTranslator } from '../searchIndex';
+import { getSettingsScopedClient, useSettingsTargetDevice } from '../settingsTargetNode';
 
 // ==============================
 // 导出属性契约与内部可选桥接类型
@@ -186,8 +187,7 @@ function isUntrustedPlugin(plugin: PluginInfoDto): boolean {
  */
 export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId }) => {
   const { t } = useAppTranslation('settings');
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
+  const { targetNodeId, nodeKey } = useSettingsTargetDevice();
   const activeWorkspaceRoot = useSessionStore(
     (s) => s.view.session?.workspaceRoot || s.draftWorkspaceRoot || '',
   );
@@ -215,9 +215,10 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
   const uninstallPlugin = usePluginStore((s) => s.uninstallPlugin);
 
   const capabilities = getPlatformCapabilities();
-  const nodeKey = activeNodeId || endpointAddress || 'default';
   const activeNodeKeyRef = React.useRef(nodeKey);
   activeNodeKeyRef.current = nodeKey;
+  const targetNodeIdRef = React.useRef(targetNodeId);
+  targetNodeIdRef.current = targetNodeId;
 
   // 1. 插件与权限信任局部态
   const [pluginError, setPluginError] = React.useState<string | null>(null);
@@ -260,7 +261,8 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
 
   // ---- 子任务 1：加载插件清单 ----
   const loadPlugins = React.useCallback(async () => {
-    const client = getVerdorClient();
+    const targetId = targetNodeIdRef.current;
+    const client = getSettingsScopedClient(targetId);
     const gen = ++pluginGenRef.current;
     const expectedNodeKey = activeNodeKeyRef.current;
     setPluginError(null);
@@ -272,7 +274,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
 
     setPluginUnsupported(false);
     try {
-      await refreshPlugins(activeWorkspaceRoot);
+      await refreshPlugins(activeWorkspaceRoot, targetId ?? undefined);
       if (pluginGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
     } catch (err) {
       if (pluginGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
@@ -286,7 +288,9 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
 
   // ---- 子任务 2：加载 MCP 服务列表 ----
   const loadMcpServers = React.useCallback(async () => {
-    const client = getVerdorClient() as ReturnType<typeof getVerdorClient> &
+    const client = getSettingsScopedClient(targetNodeIdRef.current) as ReturnType<
+      typeof getVerdorClient
+    > &
       OptionalExtensionsClient;
     const gen = ++mcpGenRef.current;
     const expectedNodeKey = activeNodeKeyRef.current;
@@ -327,7 +331,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
 
   // ---- 子任务 3：加载托管技能只读列表 ----
   const loadSkills = React.useCallback(async () => {
-    const client = getVerdorClient();
+    const client = getSettingsScopedClient(targetNodeIdRef.current);
     const gen = ++skillsGenRef.current;
     const expectedNodeKey = activeNodeKeyRef.current;
 
@@ -355,7 +359,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
   // ---- 子任务 4：加载全局指令摘要 ----
   const loadGlobalInstruction = React.useCallback(
     async (notifyOnSuccess = false) => {
-      const client = getVerdorClient();
+      const client = getSettingsScopedClient(targetNodeIdRef.current);
       const gen = ++instructionGenRef.current;
       const expectedNodeKey = activeNodeKeyRef.current;
 
@@ -612,7 +616,9 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
 
   const handleReconnectMcp = React.useCallback(
     async (serverName: string) => {
-      const client = getVerdorClient() as ReturnType<typeof getVerdorClient> &
+      const client = getSettingsScopedClient(targetNodeIdRef.current) as ReturnType<
+        typeof getVerdorClient
+      > &
         OptionalExtensionsClient;
       const canReconnect = typeof client.reconnectMcpServer === 'function';
       const gen = ++mcpGenRef.current;
@@ -645,12 +651,12 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
     [loadMcpServers, pushToast, t],
   );
 
-  const canOpenLocalFiles = useCanOpenLocalFiles();
+  const canOpenLocalFiles = useCanOpenLocalFiles(targetNodeId);
 
   const handleOpenInstructionPath = React.useCallback(async () => {
     const targetPath = globalInstruction?.path?.trim();
     if (!targetPath) return;
-    const client = getVerdorClient() as ReturnType<typeof getVerdorClient> &
+    const client = getSettingsScopedClient(targetNodeId) as ReturnType<typeof getVerdorClient> &
       OptionalExtensionsClient;
     if (canOpenLocalFiles && typeof client.openPath === 'function') {
       try {
@@ -682,7 +688,9 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
     [plugins],
   );
 
-  const runtimeClient = getVerdorClient() as ReturnType<typeof getVerdorClient> &
+  const runtimeClient = getSettingsScopedClient(targetNodeId) as ReturnType<
+    typeof getVerdorClient
+  > &
     OptionalExtensionsClient;
   const canOpenSystemPath =
     canOpenLocalFiles &&
@@ -760,7 +768,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         dataSlot="settings-extensions-plugins-card"
         title={
           <span className="inline-flex items-center gap-2">
-            <Puzzle className="size-4 text-primary" strokeWidth={1.75} />
+            <Puzzle className="size-4 text-emphasis" strokeWidth={1.75} />
             <span>{t('sections.extensions.plugins.title')}</span>
             {untrustedPlugins.length > 0 ? (
               <span className="inline-flex items-center gap-1 rounded-sm border border-amber/40 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium text-amber">
@@ -903,7 +911,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                                     {formatRuntimeKindLabel(plugin.runtimeKind, t)}
                                   </span>
                                   {originLabel ? (
-                                    <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                                    <span className="rounded border border-emphasis/25 bg-emphasis/10 px-1.5 py-0.5 text-[11px] font-medium text-emphasis">
                                       {originLabel}
                                     </span>
                                   ) : null}
@@ -1072,7 +1080,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         dataSlot="settings-extensions-mcp-card"
         title={
           <span className="inline-flex items-center gap-2">
-            <AiBrandIcon brand="mcp" variant="mono" size={16} className="text-primary" />
+            <AiBrandIcon brand="mcp" variant="mono" size={16} className="text-emphasis" />
             <span>{t('sections.extensions.mcp.title')}</span>
           </span>
         }
@@ -1192,7 +1200,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                           size="sm"
                           loading={reconnecting}
                           loadingText={
-                            typeof (getVerdorClient() as OptionalExtensionsClient)
+                            typeof (getSettingsScopedClient(targetNodeId) as OptionalExtensionsClient)
                               .reconnectMcpServer === 'function'
                               ? t('sections.extensions.mcp.retrying')
                               : t('sections.extensions.mcp.refreshing')
@@ -1201,7 +1209,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                         >
                           <RefreshCw className="size-3.5" strokeWidth={1.75} />
                           <span>
-                            {typeof (getVerdorClient() as OptionalExtensionsClient)
+                            {typeof (getSettingsScopedClient(targetNodeId) as OptionalExtensionsClient)
                               .reconnectMcpServer === 'function'
                               ? t('sections.extensions.mcp.retryConnect')
                               : t('sections.extensions.mcp.refreshStatus')}
@@ -1237,7 +1245,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         dataSlot="settings-extensions-skills-card"
         title={
           <span className="inline-flex items-center gap-2">
-            <Sparkles className="size-4 text-primary" strokeWidth={1.75} />
+            <Sparkles className="size-4 text-emphasis" strokeWidth={1.75} />
             <span>{t('sections.extensions.skills.title')}</span>
             <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
               {t('sections.extensions.skills.readonlyBadge')}
@@ -1361,7 +1369,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         dataSlot="settings-extensions-instructions-card"
         title={
           <span className="inline-flex items-center gap-2">
-            <FileText className="size-4 text-primary" strokeWidth={1.75} />
+            <FileText className="size-4 text-emphasis" strokeWidth={1.75} />
             <span>{t('sections.extensions.instructions.title')}</span>
           </span>
         }
@@ -1383,7 +1391,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                   </>
                 ) : copiedPath ? (
                   <>
-                    <Check className="size-3.5 text-primary" strokeWidth={1.75} />
+                    <Check className="size-3.5 text-emphasis" strokeWidth={1.75} />
                     <span>{t('sections.extensions.instructions.copiedPath')}</span>
                   </>
                 ) : (

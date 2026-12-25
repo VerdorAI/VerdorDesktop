@@ -20,6 +20,11 @@ import { resolveSessionMounts } from '@/stores/project.store';
 import type { ProjectSessionGroup } from '@/stores/session.store';
 import {
   deriveSidebarSessionIndicator,
+  getLocalSessionAlias,
+  getSessionReadSeq,
+  isSessionPinned,
+  makeScopedSessionKey,
+  parseScopedSessionKey,
   type SidebarKindFilter,
   type SidebarSessionIndicator,
 } from '@/stores/ui.store';
@@ -49,6 +54,8 @@ export type SidebarStatusGroup =
 export interface SidebarStatusSessionItem {
   /** 原始会话摘要对象。 */
   readonly session: SessionSummary__Output;
+  /** 归属节点 ID（多设备混排时用于精准路由与复合偏好查表）。 */
+  readonly nodeId?: string;
   /** 经「本地别名 ＞ 原始标题 ＞ 新对话」解析的展示标题。 */
   readonly displayTitle: string;
   /** 互斥优先级状态指示器（`approval_needed > running > failed > unread > idle`）。 */
@@ -109,6 +116,10 @@ export interface BuildSidebarStatusSectionsOptions {
   readonly subSessionsByParentId?: Readonly<Record<string, readonly SessionSummary__Output[]>>;
   /** 当前活跃会话快照中的待审批列表。 */
   readonly activeSessionPendingApprovals?: readonly PendingApproval__Output[];
+  /** 可选会话到节点 ID 的映射表（多设备混排时用于复合偏好键查表与设备名搜索）。 */
+  readonly nodeIdBySessionId?: Readonly<Record<string, string>>;
+  /** 可选节点 ID 到设备别名的映射表（供搜索过滤匹配所属设备）。 */
+  readonly deviceAliasByNodeId?: Readonly<Record<string, string>>;
   /** 可选当前时间戳（毫秒，供单测确定性校验时间分桶）。 */
   readonly nowUnixMs?: number;
 }
@@ -458,8 +469,9 @@ export function parseLastReadSeq(session: Pick<SessionSummary__Output, 'lastRead
 export function resolveSessionDisplayTitle(
   session: Pick<SessionSummary__Output, 'sessionId' | 'title'>,
   localSessionAliases?: Readonly<Record<string, string>>,
+  nodeId?: string | null,
 ): string {
-  const alias = localSessionAliases?.[session.sessionId]?.trim();
+  const alias = getLocalSessionAlias(localSessionAliases, nodeId, session.sessionId);
   if (alias) return alias;
   const title = session.title?.trim();
   if (title) return title;
@@ -529,20 +541,38 @@ export function matchesRepoFilter(
   return false;
 }
 
-/** 对会话数组执行纯函数不可变排序（仅限对话维度置顶）。 */
+/** 对会话数组执行纯函数不可变排序（仅限对话维度置顶，兼容 `${nodeId}::${sessionId}` 与裸 `sessionId`）。 */
 export function sortSessionsWithPins<
   T extends Pick<SessionSummary__Output, 'sessionId' | 'updatedUnixMs' | 'createdUnixMs'>,
->(sessions: readonly T[], pinnedSessionIds: readonly string[]): T[] {
+>(
+  sessions: readonly T[],
+  pinnedSessionIds: readonly string[],
+  nodeIdBySessionId?: Readonly<Record<string, string>>,
+): T[] {
   const pinRank = new Map<string, number>();
-  pinnedSessionIds.forEach((id, index) => {
-    if (!pinRank.has(id)) {
-      pinRank.set(id, index);
+  pinnedSessionIds.forEach((rawKey, index) => {
+    if (!pinRank.has(rawKey)) {
+      pinRank.set(rawKey, index);
+    }
+    const parsed = parseScopedSessionKey(rawKey);
+    if (parsed.sessionId && !pinRank.has(parsed.sessionId)) {
+      pinRank.set(parsed.sessionId, index);
     }
   });
 
+  const lookupRank = (sid: string): number | undefined => {
+    const nid = nodeIdBySessionId?.[sid];
+    if (nid) {
+      const scoped = makeScopedSessionKey(nid, sid);
+      const scopedRank = pinRank.get(scoped);
+      if (scopedRank !== undefined) return scopedRank;
+    }
+    return pinRank.get(sid);
+  };
+
   return [...sessions].sort((a, b) => {
-    const rankA = pinRank.get(a.sessionId);
-    const rankB = pinRank.get(b.sessionId);
+    const rankA = lookupRank(a.sessionId);
+    const rankB = lookupRank(b.sessionId);
     const pinnedA = rankA !== undefined;
     const pinnedB = rankB !== undefined;
 
@@ -582,6 +612,8 @@ export function buildSidebarStatusSections(
     filterRepo = null,
     subSessionsByParentId = {},
     activeSessionPendingApprovals = [],
+    nodeIdBySessionId = {},
+    deviceAliasByNodeId = {},
     nowUnixMs = Date.now(),
   } = options;
 
@@ -614,9 +646,11 @@ export function buildSidebarStatusSections(
       continue;
     }
 
-    const displayTitle = resolveSessionDisplayTitle(session, localSessionAliases);
+    const sessionNodeId = nodeIdBySessionId[session.sessionId] || undefined;
+    const displayTitle = resolveSessionDisplayTitle(session, localSessionAliases, sessionNodeId);
     const mounts = resolveSessionMounts(session, projectsById);
     const modelLabel = formatCompactModelLabel(session.modelId, session.modelProvider);
+    const deviceAliasForSearch = sessionNodeId ? (deviceAliasByNodeId[sessionNodeId] ?? '') : '';
 
     if (normalizedQuery) {
       const haystacks = [
@@ -626,6 +660,7 @@ export function buildSidebarStatusSections(
         mountBadge?.label ?? '',
         session.modelId ?? '',
         modelLabel,
+        deviceAliasForSearch,
         ...(session.tags ?? []).map((t) => t.name),
         ...mounts.flatMap((m) => [m.mountAlias, m.originRootPath, m.activeTargetPath]),
       ];
@@ -658,7 +693,7 @@ export function buildSidebarStatusSections(
       (session.sessionId === activeSessionId && isActiveTurnRunning);
     const isFailed = session.turnStatus === 'TURN_STATUS_FAILED';
     const effectiveReadSeq = Math.max(
-      sessionReadSeq[session.sessionId] ?? 0,
+      getSessionReadSeq(sessionReadSeq, sessionNodeId, session.sessionId),
       parseLastReadSeq(session),
     );
     const effectivePendingDecisionCount = Math.max(
@@ -676,13 +711,16 @@ export function buildSidebarStatusSections(
       lastReadSeq: effectiveReadSeq,
     });
 
-    const isPinned = Boolean(session.pinned) || pinnedSessionIds.includes(session.sessionId);
+    const isPinned =
+      Boolean(session.pinned) ||
+      isSessionPinned(pinnedSessionIds, sessionNodeId, session.sessionId);
     const tsMs = parseSessionTimestamp(session);
     const timeBucket = resolveSessionTimeBucket(tsMs, nowUnixMs);
     const group = deriveSidebarStatusGroup(indicator, isPinned, timeBucket);
 
     buckets[group].push({
       session,
+      ...(sessionNodeId ? { nodeId: sessionNodeId } : {}),
       displayTitle,
       indicator,
       group,
@@ -699,6 +737,7 @@ export function buildSidebarStatusSections(
   const orderedPinned = sortSessionsWithPins(
     buckets.pinned.map((item) => item.session),
     pinnedSessionIds,
+    nodeIdBySessionId,
   );
   const pinnedMap = new Map(buckets.pinned.map((item) => [item.session.sessionId, item]));
   buckets.pinned = orderedPinned

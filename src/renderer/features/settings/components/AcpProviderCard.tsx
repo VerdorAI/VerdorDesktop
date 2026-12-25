@@ -42,9 +42,12 @@ import {
 import { openExternalBrowserUrl } from '@/features/approval/AuthGuideCard';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
-import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
+import {
+  getEffectiveSettingsTargetNodeId,
+  getSettingsScopedClient,
+} from '../settingsTargetNode';
 import { SettingsCheckbox } from './SettingRow';
 import { formatInstallStageLabel, type SettingsTranslateFn } from './modelProviderUtils';
 
@@ -186,7 +189,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
         installUnsubRef.current = null;
       }
       if (installReqIdRef.current) {
-        void getVerdorClient()
+        void getSettingsScopedClient()
           .installHarnessStreamCancel(installReqIdRef.current)
           .catch(() => {});
         installReqIdRef.current = null;
@@ -245,7 +248,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
       installUnsubRef.current = null;
     }
     if (activeId) {
-      void getVerdorClient()
+      void getSettingsScopedClient()
         .installHarnessStreamCancel(activeId)
         .catch(() => {});
     }
@@ -261,7 +264,8 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
       setInstallMessage(t('components.acpProvider.installFetchingVersion'));
       setInstallError(null);
 
-      const client = getVerdorClient();
+      const targetNodeId = getEffectiveSettingsTargetNodeId();
+      const client = getSettingsScopedClient(targetNodeId);
       const reqId = `install-${harness.id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       installReqIdRef.current = reqId;
 
@@ -290,7 +294,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
             pushToast(t('components.acpProvider.toastInstallReady', { name: harness.displayName }));
             void useConnectionStore
               .getState()
-              .refreshHarnesses(true)
+              .refreshHarnesses(true, targetNodeId ?? undefined)
               .catch(() => {});
             onMutated();
           } else if (frame.stage === 'HARNESS_INSTALL_STAGE_FAILED') {
@@ -351,7 +355,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
     setUninstalling(true);
     setInstallError(null);
     try {
-      const res = await getVerdorClient().uninstallHarness({ providerId: harness.id });
+      const res = await getSettingsScopedClient().uninstallHarness({ providerId: harness.id });
       if (!mountedRef.current) return;
       if (res.uninstalled) {
         pushToast(t('components.acpProvider.toastUninstalled', { name: harness.displayName }));
@@ -372,7 +376,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
     setLoggingOut(true);
     setInstallError(null);
     try {
-      const res = await getVerdorClient().logoutHarness({ providerId: harness.id });
+      const res = await getSettingsScopedClient().logoutHarness({ providerId: harness.id });
       if (!mountedRef.current) return;
       if (res.loggedOut) {
         pushToast(t('components.acpProvider.toastLoggedOut', { name: harness.displayName }));
@@ -393,7 +397,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
     setSavingConfig(true);
     setInstallError(null);
     try {
-      await getVerdorClient().updateHarnessConfig({
+      await getSettingsScopedClient().updateHarnessConfig({
         kind: (harness.kind || 'HARNESS_KIND_ACP') as HarnessKind,
         providerId: harness.id,
         binaryPath: binaryPathDraft.trim(),
@@ -420,7 +424,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
           launch_mode: checked ? normalizedRunner || (harness.onDemandRunner || '').trim() : '',
         };
         delete nextOptions.allow_on_demand;
-        await getVerdorClient().updateHarnessConfig({
+        await getSettingsScopedClient().updateHarnessConfig({
           kind: (harness.kind || 'HARNESS_KIND_ACP') as HarnessKind,
           providerId: harness.id,
           options: nextOptions,
@@ -462,7 +466,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
       setSavingConfig(true);
       setInstallError(null);
       try {
-        await getVerdorClient().updateHarnessConfig({
+        await getSettingsScopedClient().updateHarnessConfig({
           kind: (harness.kind || 'HARNESS_KIND_ACP') as HarnessKind,
           providerId: harness.id,
           options: {
@@ -503,7 +507,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
       setSavingConfig(true);
       setInstallError(null);
       try {
-        await getVerdorClient().updateHarnessConfig({
+        await getSettingsScopedClient().updateHarnessConfig({
           kind: (harness.kind || 'HARNESS_KIND_ACP') as HarnessKind,
           providerId: harness.id,
           enabled: checked,
@@ -530,7 +534,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
     setDeletingCustom(true);
     setInstallError(null);
     try {
-      await getVerdorClient().deleteCustomAcpProvider({ providerId: harness.id });
+      await getSettingsScopedClient().deleteCustomAcpProvider({ providerId: harness.id });
       if (!mountedRef.current) return;
       pushToast(t('components.acpProvider.toastCustomDeleted', { name: harness.displayName }));
       onMutated();
@@ -647,7 +651,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                     <span aria-hidden="true">·</span>
                     <span
                       data-slot="acp-provider-auth-badge"
-                      className="inline-flex items-center gap-1 text-primary"
+                      className="inline-flex items-center gap-1 text-emphasis"
                     >
                       <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
                       {t('components.acpProvider.authLoggedIn')}
@@ -801,7 +805,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                     <span aria-hidden="true">·</span>
                     <span
                       data-slot="acp-provider-auth-badge"
-                      className="inline-flex items-center gap-1 text-primary"
+                      className="inline-flex items-center gap-1 text-emphasis"
                     >
                       <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
                       {t('components.acpProvider.authLoggedIn')}
@@ -1029,14 +1033,14 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
         {installing ? (
           <div
             data-slot="acp-provider-install-progress"
-            className="mt-3 space-y-1.5 rounded-md border border-primary/25 bg-primary/5 p-2.5"
+            className="mt-3 space-y-1.5 rounded-md border border-emphasis/25 bg-emphasis/5 p-2.5"
           >
             <div className="flex items-center justify-between gap-2 text-[11.5px]">
               <span className="truncate font-medium text-foreground">
                 {installMessage || formatInstallStageLabel(installStage, t)}
               </span>
               <div className="flex shrink-0 items-center gap-2">
-                <span className="font-mono text-[11px] text-primary tabular">
+                <span className="font-mono text-[11px] text-emphasis tabular">
                   {installProgress}%
                 </span>
                 <button

@@ -5,13 +5,22 @@
 import React, { useEffect } from 'react';
 import { LazyMotion, MotionConfig, domMax } from 'motion/react';
 import { hasArtifactsV1Capability } from '@shared/types/artifact';
+import type { DeviceRecord } from '@shared/types/connection';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { resolveMotionConfigReduced } from '@/lib/motion';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
+import {
+  registerDraftNodePoolProbe,
+  resetDraftNode,
+} from '@/features/composer/composerDraft';
 import { useArtifactStore } from '@/stores/artifact.store';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useComputerStore } from '@/stores/computer.store';
-import { useConnectionStore } from '@/stores/connection.store';
+import {
+  isDeviceLive,
+  useConnectionStore,
+} from '@/stores/connection.store';
+import { useMarketStore } from '@/stores/market.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import { useArchiveStore } from '@/stores/archive.store';
@@ -22,6 +31,7 @@ import {
   handleSessionArchived,
   registerRightSideBeforeUnloadFlush,
   resanitizeActiveSession,
+  resetCoordinatorForNode,
   resetCoordinatorForNodeSwitch,
   startRightSideStoreAutoSync,
 } from '@/stores/right-side-session.coordinator';
@@ -84,6 +94,86 @@ export function notifyBrowserInternalCookiesChanged(enabled: boolean): void {
 }
 
 /**
+ * 内置浏览器 Cookie 同步双门控（`design/0082 §3.6` 安全硬红线）：
+ * - 远端开关 `remoteAllowCookies` 为 `false` 或目标设备缺失时，一律拒绝导出；
+ * - 本机安全传输（`device.isLocalTransport === true`）在开关开启时放行；
+ * - 远端设备（`device.isLocalTransport === false`）仅当本机显式勾选 `device.allowBrowserCookieSync === true`（默认 `false`）时才放行。
+ */
+export function shouldSyncBrowserCookiesToNode(
+  device: Pick<DeviceRecord, 'isLocalTransport' | 'allowBrowserCookieSync'> | null | undefined,
+  remoteAllowCookies: boolean,
+): boolean {
+  if (!remoteAllowCookies || !device) return false;
+  if (device.isLocalTransport === true) return true;
+  return device.allowBrowserCookieSync === true;
+}
+
+/**
+ * 结构化单节点断连清理辅助（`plan/0086 Stage 3A.3`）：
+ * 优先调用各 Store 的 `resetNode(nodeId)` 精准释放单节点状态；若尚无 `resetNode` 则仅在已无其余在线节点时回退全量 `reset()`。
+ */
+export function resetStoreForNode(
+  store: { readonly resetNode?: (nodeId: string) => void; readonly reset: () => void },
+  nodeId: string,
+  remainingConnectedCount: number,
+): void {
+  if (typeof store.resetNode === 'function') {
+    store.resetNode(nodeId);
+  } else if (remainingConnectedCount === 0) {
+    store.reset();
+  }
+}
+
+/**
+ * 在多设备池中某单一设备彻底断开时，精准释放该节点在全部 12 个渲染层 Store 与协调器中的状态，绝不误伤其他在线节点。
+ */
+export function cleanupDisconnectedNodeStores(
+  droppedNodeId: string,
+  remainingConnectedCount: number,
+  droppedWasLocal = false,
+): void {
+  const cleanId = droppedNodeId.trim();
+  if (!cleanId) return;
+  resetCoordinatorForNode(cleanId);
+  resetDraftNode(cleanId);
+  resetStoreForNode(useSessionStore.getState(), cleanId, remainingConnectedCount);
+  resetStoreForNode(useWorkspaceStore.getState(), cleanId, remainingConnectedCount);
+  resetStoreForNode(useProjectStore.getState(), cleanId, remainingConnectedCount);
+  resetStoreForNode(usePluginStore.getState(), cleanId, remainingConnectedCount);
+  resetStoreForNode(useTerminalStore.getState(), cleanId, remainingConnectedCount);
+  resetStoreForNode(useBrowserStore.getState(), cleanId, remainingConnectedCount);
+  resetStoreForNode(useArchiveStore.getState(), cleanId, remainingConnectedCount);
+  resetStoreForNode(useArtifactStore.getState(), cleanId, remainingConnectedCount);
+  resetStoreForNode(useWorkspaceCanvasStore.getState(), cleanId, remainingConnectedCount);
+  resetStoreForNode(useAutomationStore.getState(), cleanId, remainingConnectedCount);
+  resetStoreForNode(useUsageStore.getState(), cleanId, remainingConnectedCount);
+  resetStoreForNode(useMarketStore.getState(), cleanId, remainingConnectedCount);
+  if (droppedWasLocal || remainingConnectedCount === 0) {
+    useComputerStore.getState().reset();
+  }
+}
+
+function projectNodeStoresForFocus(nodeId: string | null | undefined): void {
+  const clean = (nodeId ?? '').trim();
+  if (!clean) return;
+  useWorkspaceStore.getState().projectNode(clean);
+  useProjectStore.getState().projectNode(clean);
+  usePluginStore.getState().projectNode(clean);
+  useTerminalStore.getState().projectNode(clean);
+  useBrowserStore.getState().projectNode(clean);
+  useArchiveStore.getState().projectNode(clean);
+}
+
+function getScopedProviderClient(nodeId?: string | null) {
+  const client = getVerdorClient();
+  const clean = (nodeId ?? '').trim();
+  if (clean && clean !== 'default' && typeof client.forNode === 'function') {
+    return client.forNode(clean);
+  }
+  return client;
+}
+
+/**
  * {@link Providers} 的组件属性接口。
  */
 export interface ProvidersProps {
@@ -116,8 +206,17 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
   const reducedMotion = resolveMotionConfigReduced(resolvedMotionMode, isWindowVisible);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
   const isLocalTransport = useConnectionStore((s) => s.connection.isLocalTransport === true);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+  const focusedDeviceAllowCookieSync = useConnectionStore((s) => {
+    const id = s.focusedNodeId ?? s.activeNodeId;
+    if (id && s.devicesById[id]) {
+      return Boolean(s.devicesById[id].allowBrowserCookieSync);
+    }
+    return false;
+  });
   const activeNodeKey = useConnectionStore(
     (s) =>
+      s.focusedNodeId ||
       s.activeNodeId ||
       s.connection.handshake?.daemonId ||
       s.connection.endpointAddress ||
@@ -126,7 +225,10 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
   );
 
   // 全局屏蔽整套系统自带的浏览器原生 hover / title Tooltip（含 Shadow DOM、禁用控件与 SVG <title>）。
-  useEffect(() => installGlobalNativeTooltipSuppressor(document), []);
+  useEffect(
+    () => (typeof document !== 'undefined' ? installGlobalNativeTooltipSuppressor(document) : undefined),
+    [],
+  );
   useEffect(() => installRendererLogCapture(), []);
 
   // 监听界面语言热切换，清空插件 SDUI 视图缓存并在已连接状态下重载插件描述与斜杠命令。
@@ -141,20 +243,37 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
   }, [localeChangeSeq]);
 
   // Electron 桌面端采用原生 WebContentsView（60/120fps 硬件加速），
-  // 仅当用户在设置中显式开启「允许使用内置浏览器 Cookie」时，将 persist:verdor-preview Cookie
-  // 实时快照同步至 Daemon 共享 Cookie Store；关闭开关后立刻停止同步并由 Daemon 清空留存。
+  // 严格执行内置浏览器 Cookie 同步双门控（shouldSyncBrowserCookiesToNode）：
+  // 1) 远端配置 allowBrowserInternalCookies=true；
+  // 2) 本机传输自动放行，远端设备必须在本机显式开启 device.allowBrowserCookieSync=true（默认 false），绝不向未授权远端导出任何 Cookie。
   useEffect(() => {
     if (connectionStatus !== 'connected') return undefined;
     if (!getPlatformCapabilities().canEmbedNativeBrowser) return undefined;
-    const client = getVerdorClient();
-    const nativeBrowser = client.browser;
+    const baseClient = getVerdorClient();
+    const scopedClient = getScopedProviderClient(focusedNodeId);
+    const nativeBrowser = baseClient.browser;
     if (
       !nativeBrowser ||
       typeof nativeBrowser.exportLegacyCookies !== 'function' ||
-      typeof client.browserImportCookies !== 'function'
+      typeof scopedClient.browserImportCookies !== 'function'
     ) {
       return undefined;
     }
+
+    const resolveTargetCookieDevice = (): Pick<
+      DeviceRecord,
+      'isLocalTransport' | 'allowBrowserCookieSync'
+    > => {
+      const connState = useConnectionStore.getState();
+      const targetId = focusedNodeId || connState.focusedNodeId || connState.activeNodeId;
+      if (targetId && connState.devicesById[targetId]) {
+        return connState.devicesById[targetId];
+      }
+      return {
+        isLocalTransport: connState.connection.isLocalTransport === true,
+        allowBrowserCookieSync: false,
+      };
+    };
 
     let cancelled = false;
     let enabled = false;
@@ -162,7 +281,10 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
     let pendingAgain = false;
 
     const syncSnapshotToDaemon = async () => {
-      if (cancelled || !enabled) return;
+      if (cancelled) return;
+      if (!shouldSyncBrowserCookiesToNode(resolveTargetCookieDevice(), enabled)) {
+        return;
+      }
       if (inFlight) {
         pendingAgain = true;
         return;
@@ -171,11 +293,23 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       try {
         do {
           pendingAgain = false;
-          if (!enabled || cancelled) return;
+          if (cancelled || !shouldSyncBrowserCookiesToNode(resolveTargetCookieDevice(), enabled)) {
+            return;
+          }
           const cookies = await nativeBrowser.exportLegacyCookies?.();
-          if (cancelled || !enabled || !cookies) return;
-          await client.browserImportCookies?.(cookies, 'electron-sync-snapshot');
-        } while (pendingAgain && !cancelled && enabled);
+          if (
+            cancelled ||
+            !cookies ||
+            !shouldSyncBrowserCookiesToNode(resolveTargetCookieDevice(), enabled)
+          ) {
+            return;
+          }
+          await scopedClient.browserImportCookies?.(cookies, 'electron-sync-snapshot');
+        } while (
+          pendingAgain &&
+          !cancelled &&
+          shouldSyncBrowserCookiesToNode(resolveTargetCookieDevice(), enabled)
+        );
       } catch {
         // 连接旧版 Daemon 或节点短暂波动时静默跳过，不打扰桌面原生浏览体验
       } finally {
@@ -183,19 +317,19 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       }
     };
 
-    void client
+    void scopedClient
       .getConfigSummary()
       .then((summary) => {
         if (cancelled) return;
         enabled = Boolean(summary.allowBrowserInternalCookies);
-        if (enabled) {
+        if (shouldSyncBrowserCookiesToNode(resolveTargetCookieDevice(), enabled)) {
           void syncSnapshotToDaemon();
         }
       })
       .catch(() => {});
 
     const unsubCookies = nativeBrowser.onCookiesChanged?.(() => {
-      if (enabled) {
+      if (shouldSyncBrowserCookiesToNode(resolveTargetCookieDevice(), enabled)) {
         void syncSnapshotToDaemon();
       }
     });
@@ -203,7 +337,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
     const handleToggleEvent = (event: Event) => {
       const next = Boolean((event as CustomEvent<boolean>).detail);
       enabled = next;
-      if (enabled) {
+      if (shouldSyncBrowserCookiesToNode(resolveTargetCookieDevice(), enabled)) {
         void syncSnapshotToDaemon();
       }
     };
@@ -218,7 +352,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         window.removeEventListener(BROWSER_COOKIE_SHARE_TOGGLE_EVENT, handleToggleEvent);
       }
     };
-  }, [activeNodeKey, connectionStatus]);
+  }, [activeNodeKey, connectionStatus, focusedNodeId, focusedDeviceAllowCookieSync]);
 
   // Electron 桌面端全局挂载 Browser Use 人机共驾桥接订阅：
   // 即使右侧浏览器面板尚未打开，智能体发起 open_tab 物化请求、控制态变化或元素标注仍可立即响应。
@@ -475,16 +609,130 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       useConnectionStore.getState().setStartupHydrating(false, shouldExpectAutoLocal);
     });
 
+    // 注册多节点并发池草稿连接态探针，确保不同已连节点的草稿防抖各自落盘不互踩。
+    registerDraftNodePoolProbe((nodeKey) => {
+      const conn = useConnectionStore.getState();
+      if (conn.devices.length === 0) return null;
+      const dev = conn.devicesById[nodeKey];
+      return dev ? dev.status === 'connected' : false;
+    });
+
+    // 聚焦节点变更时原子投影全部按节点分桶的渲染层 Store（无损保留其他节点状态）。
+    const unsubFocusedProjection = useConnectionStore.subscribe((next, prev) => {
+      const nextFocus = next.focusedNodeId ?? next.activeNodeId;
+      const prevFocus = prev.focusedNodeId ?? prev.activeNodeId;
+      if (nextFocus && nextFocus !== prevFocus && (next.devices.length > 0 || prev.devices.length > 0)) {
+        projectNodeStoresForFocus(nextFocus);
+      }
+    });
+
+    // 多设备并发池状态同步 + 分级水合（Tiered Hydration）+ 单节点精准断连清理。
+    const connectedDeviceIds = new Set<string>();
+    const deferredHydrateTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+    const hydrateConnectedNodeTiered = (device: DeviceRecord) => {
+      const nodeId = device.deviceId;
+      // Tier 1（即时）：仅拉取核心会话摘要 + Harness 目录，绝不阻塞首屏绘制。
+      void useSessionStore.getState().loadSessions(nodeId);
+      if (
+        device.harnesses.length === 0 &&
+        useConnectionStore.getState().connection.harnesses.length === 0
+      ) {
+        void useConnectionStore.getState().refreshHarnesses(false).catch(() => {});
+      }
+      // Tier 2（延迟非阻塞）：在首帧后后台水合项目库、插件与任务分桶。
+      const existingTimer = deferredHydrateTimers.get(nodeId);
+      if (existingTimer) clearTimeout(existingTimer);
+      const timer = setTimeout(() => {
+        deferredHydrateTimers.delete(nodeId);
+        if (cancelled) return;
+        const latestDev = useConnectionStore.getState().devicesById[nodeId];
+        if (!latestDev || latestDev.status !== 'connected') return;
+        void useProjectStore.getState().loadForNode(nodeId).catch(() => {});
+        const focused = useConnectionStore.getState().focusedNodeId;
+        if (focused === nodeId) {
+          const activeWsRoot = useWorkspaceStore.getState().workspaceRoot;
+          void usePluginStore.getState().refreshPlugins(activeWsRoot, nodeId);
+          useWorkspaceStore.getState().rearmWorkspaceWatches();
+        }
+      }, 80);
+      deferredHydrateTimers.set(nodeId, timer);
+    };
+
+    const reconcileDevicesPoolSnapshot = (
+      nextDevices: readonly DeviceRecord[],
+      prevDevicesById: Readonly<Record<string, DeviceRecord>>,
+    ) => {
+      const nextConnected = new Set<string>();
+      for (const dev of nextDevices) {
+        if (dev.status === 'connected') {
+          nextConnected.add(dev.deviceId);
+        }
+      }
+      const remainingLiveCount = nextDevices.filter((d) => isDeviceLive(d)).length;
+
+      for (const dev of nextDevices) {
+        if (dev.status === 'connected' && !connectedDeviceIds.has(dev.deviceId)) {
+          hydrateConnectedNodeTiered(dev);
+        }
+      }
+
+      for (const prevId of [...connectedDeviceIds]) {
+        if (nextConnected.has(prevId)) continue;
+        const latestDev = nextDevices.find((d) => d.deviceId === prevId);
+        // 仅当设备明确离开在线/重连态时执行单节点清理（reconnecting 期间保留现场避免闪烁）。
+        if (!latestDev || latestDev.status === 'disconnected' || latestDev.status === 'error') {
+          const timer = deferredHydrateTimers.get(prevId);
+          if (timer) {
+            clearTimeout(timer);
+            deferredHydrateTimers.delete(prevId);
+          }
+          const wasLocal = Boolean(
+            latestDev?.isLocalTransport ?? prevDevicesById[prevId]?.isLocalTransport,
+          );
+          cleanupDisconnectedNodeStores(prevId, remainingLiveCount, wasLocal);
+        }
+      }
+
+      connectedDeviceIds.clear();
+      for (const id of nextConnected) {
+        connectedDeviceIds.add(id);
+      }
+    };
+
+    let unsubDevices = () => {};
+    if (client.devices) {
+      void client.devices
+        .getDevicesState()
+        .then((snap) => {
+          if (cancelled || !snap) return;
+          const prevMap = useConnectionStore.getState().devicesById;
+          useConnectionStore.getState().applyDevicesSnapshot(snap);
+          const focused = useConnectionStore.getState().focusedNodeId;
+          if (focused) projectNodeStoresForFocus(focused);
+          reconcileDevicesPoolSnapshot(snap.devices, prevMap);
+        })
+        .catch(() => {});
+
+      unsubDevices = client.devices.onDevicesStateChanged((snap) => {
+        if (cancelled || !snap) return;
+        const prevMap = useConnectionStore.getState().devicesById;
+        useConnectionStore.getState().applyDevicesSnapshot(snap);
+        reconcileDevicesPoolSnapshot(snap.devices, prevMap);
+      });
+    }
+
     // 2. 桥接 VerdorClient 下行推送流（同时兼容 Electron IPC 与纯 Web Connect 模式）。
     const unsubConnection = client.onConnectionState((state) => {
-      const prevConnection = useConnectionStore.getState().connection;
+      const connStore = useConnectionStore.getState();
+      const prevConnection = connStore.connection;
       const previousStatus = prevConnection.status;
       const previousEpoch = prevConnection.handshake?.daemonEpoch ?? '';
       const nextEpoch = state.handshake?.daemonEpoch ?? '';
       const isNewConnection =
         state.status === 'connected' &&
         (previousStatus !== 'connected' || (nextEpoch !== '' && nextEpoch !== previousEpoch));
-      useConnectionStore.getState().applyConnectionState(state);
+      connStore.applyConnectionState(state);
       if (isNewConnection) {
         const workspace = useWorkspaceStore.getState();
         const { draftWorkspaceRoot } = useSessionStore.getState();
@@ -492,10 +740,13 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         if (!workspace.workspaceRoot && safeDraftRoot) {
           workspace.setWorkspaceRoot(safeDraftRoot);
         }
-        void useProjectStore.getState().loadRegisteredRepos();
-        void useSessionStore.getState().refreshSessions();
+        const activeNode = useConnectionStore.getState().focusedNodeId ?? useConnectionStore.getState().activeNodeId ?? undefined;
+        // Tier 1：即时加载会话列表
+        void useSessionStore.getState().refreshSessions('', '', activeNode);
+        // Tier 2：非阻塞延后拉取其余重型模块
         const activeWsRoot = useWorkspaceStore.getState().workspaceRoot;
         const activeSid = useSessionStore.getState().activeSessionId;
+        void useProjectStore.getState().loadRegisteredRepos('', activeNode);
         const terminalStore = useTerminalStore.getState();
         if (activeWsRoot) {
           void terminalStore.refreshWorkspaceTasks(activeWsRoot);
@@ -508,7 +759,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         if (activeSid) {
           void terminalStore.refreshSessionTasks(activeSid);
         }
-        void usePluginStore.getState().refreshPlugins(activeWsRoot);
+        void usePluginStore.getState().refreshPlugins(activeWsRoot, activeNode);
         if (hasArtifactsV1Capability(state.handshake?.capabilities)) {
           void useArtifactStore.getState().startWatch();
           void useArtifactStore.getState().loadTypes(activeWsRoot);
@@ -529,22 +780,30 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           void useWorkspaceStore.getState().loadWorkspaceGit(activeWsRoot, { silent: true });
         }
       } else if (state.status === 'disconnected' && previousStatus !== 'disconnected') {
-        resetCoordinatorForNodeSwitch();
-        useSessionStore.getState().reset();
-        useProjectStore.getState().reset();
-        useWorkspaceStore.getState().reset();
-        useWorkspaceCanvasStore.getState().reset();
-        useTerminalStore.getState().reset();
-        usePluginStore.getState().reset();
-        useBrowserStore.getState().reset();
-        useComputerStore.getState().reset();
-        useAutomationStore.getState().reset();
-        useArtifactStore.getState().reset();
+        const latestConn = useConnectionStore.getState();
+        const remainingLive = latestConn.devices.filter((d) => isDeviceLive(d)).length;
+        if (latestConn.devices.length === 0 || remainingLive === 0) {
+          resetCoordinatorForNodeSwitch();
+          useSessionStore.getState().reset();
+          useProjectStore.getState().reset();
+          useWorkspaceStore.getState().reset();
+          useWorkspaceCanvasStore.getState().reset();
+          useTerminalStore.getState().reset();
+          usePluginStore.getState().reset();
+          useBrowserStore.getState().reset();
+          useArchiveStore.getState().reset();
+          useComputerStore.getState().reset();
+          useAutomationStore.getState().reset();
+          useArtifactStore.getState().reset();
+          useUsageStore.getState().reset();
+          useMarketStore.getState().reset();
+        }
       }
     });
 
     const unsubRightSideAutoSync = startRightSideStoreAutoSync(
       () => useSessionStore.getState().activeSessionId,
+      () => useSessionStore.getState().activeSessionKey?.nodeId ?? useConnectionStore.getState().focusedNodeId,
     );
     const unsubRightSideBeforeUnload = registerRightSideBeforeUnloadFlush();
 
@@ -576,7 +835,9 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       );
       useSessionStore.getState().handleStreamError(info);
       if (info.stream === 'background' && info.key) {
-        useTerminalStore.getState().handleBackgroundStreamError(info.key, info.error);
+        useTerminalStore
+          .getState()
+          .handleBackgroundStreamError(info.key, info.error, info.nodeId);
       }
     });
 
@@ -671,20 +932,21 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           frame.sessionRightSideChanged,
           activeSid,
           sanitizeCtx,
+          frame.nodeId,
         ).catch(() => {});
       }
       if (frame.payload === 'sessionChanged' && frame.sessionChanged) {
         const { action, sessionId } = frame.sessionChanged;
         const archive = useArchiveStore.getState();
         if (action === 'archived') {
-          handleSessionArchived(sessionId);
+          handleSessionArchived(sessionId, frame.nodeId);
         }
         if (action === 'archived' && useSessionStore.getState().activeSessionId === sessionId) {
           useSessionStore.getState().openNewSessionDraft();
         }
         if (action === 'archived' || action === 'unarchived' ||
             archive.items.some((item) => item.sessionId === sessionId)) {
-          void archive.load().catch(() => {
+          void archive.load(frame.nodeId).catch(() => {
             useUiStore.getState().pushToast(
               String(
                 rendererI18n.t('app.archiveRefreshFailed', {
@@ -756,10 +1018,14 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         }
       } else if (frame.payload === 'workspaceFsChanged' && frame.workspaceFsChanged) {
         const { workspaceRoot, changedDirs, gitChanged } = frame.workspaceFsChanged;
-        void useWorkspaceStore.getState().invalidateDirectories(workspaceRoot, changedDirs, gitChanged);
+        void useWorkspaceStore
+          .getState()
+          .invalidateDirectories(workspaceRoot, changedDirs, gitChanged, frame.nodeId);
       } else if (frame.payload === 'configChanged') {
         // BUG 0112 & design/0069：响应全局配置变更广播，实时同步脱敏配置摘要并作废模型元信息与未识别概览缓存。
         const currentNodeKey =
+          frame.nodeId ||
+          useConnectionStore.getState().focusedNodeId ||
           useConnectionStore.getState().activeNodeId ||
           useConnectionStore.getState().connection.endpointAddress ||
           'default';
@@ -768,7 +1034,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
         if (
           getPlatformCapabilities().canUseComputerControl &&
-          useConnectionStore.getState().connection.isLocalTransport
+          useConnectionStore.getState().isNodeLocalTransport(frame.nodeId)
         ) {
           void useComputerStore
             .getState()
@@ -779,7 +1045,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         useUsageStore.getState().handleNotice(frame);
         void useConnectionStore.getState().refreshHarnesses(false).catch(() => {});
       } else if (frame.payload === 'repoLibraryChanged') {
-        void useProjectStore.getState().loadRegisteredRepos().catch(() => {});
+        void useProjectStore.getState().loadRegisteredRepos('', frame.nodeId).catch(() => {});
       } else if (frame.payload === 'artifactChanged' && frame.artifactChanged) {
         useArtifactStore.getState().handleArtifactChangedNotice(frame.artifactChanged);
         const activeSid = useSessionStore.getState().activeSessionId;
@@ -982,6 +1248,13 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     return () => {
       cancelled = true;
+      registerDraftNodePoolProbe(null);
+      unsubFocusedProjection();
+      unsubDevices();
+      for (const timer of deferredHydrateTimers.values()) {
+        clearTimeout(timer);
+      }
+      deferredHydrateTimers.clear();
       unsubUpdater();
       unsubOnboardingHint();
       unsubConnection();

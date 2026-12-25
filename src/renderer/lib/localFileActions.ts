@@ -65,30 +65,36 @@ export function getRevealInFileManagerLabel(platform: HostPlatform = detectHostP
 }
 
 /**
- * 订阅当前是否允许展示并执行本机文件打开/定位操作。
+ * 订阅目标设备是否允许展示并执行本机文件打开/定位操作。
  *
  * @remarks
- * 仅在 Electron 桌面运行时（`canOpenLocalPath === true`）且当前已直连本机守护进程
- * （`connection.status === 'connected' && connection.isLocalTransport === true`）时返回 `true`；
- * 纯 Web SPA、未连接或远端节点均返回 `false`，调用方应直接隐藏对应入口。
+ * 仅在 Electron 桌面运行时（`canOpenLocalPath === true`）且目标节点（缺省为当前 `focusedNodeId`）
+ * 归属于本机直接管道/套接字传输（`isLocalTransport === true`）时返回 `true`；
+ * 多活池中即便本机也在线，传入远端设备 `nodeId` 时严格返回 `false`，彻底杜绝在远端文件上误露本机 Finder 入口。
  */
-export function useCanOpenLocalFiles(): boolean {
-  const isLocalConnected = useConnectionStore(
-    (s) => s.connection.status === 'connected' && s.connection.isLocalTransport === true,
-  );
+export function useCanOpenLocalFiles(nodeId?: string | null): boolean {
+  const isLocalConnected = useConnectionStore((s) => {
+    const explicit = (nodeId ?? '').trim();
+    const targetId = explicit || (s.focusedNodeId ?? s.activeNodeId ?? '').trim();
+    if (s.devices.length > 0) {
+      if (!targetId) return false;
+      const dev = s.devicesById[targetId];
+      return Boolean(dev && dev.status === 'connected' && dev.isLocalTransport === true);
+    }
+    if (explicit && s.activeNodeId && explicit !== s.activeNodeId) {
+      return false;
+    }
+    return s.connection.status === 'connected' && s.connection.isLocalTransport === true;
+  });
   return getPlatformCapabilities().canOpenLocalPath && isLocalConnected;
 }
 
 /**
- * 非 Hook 场景下同步查询当前是否允许执行本机文件打开/定位操作。
+ * 非 Hook 场景下同步查询指定节点（缺省取当前 `focusedNodeId`）是否允许执行本机文件打开/定位操作。
  */
-export function canOpenLocalFilesNow(): boolean {
-  const conn = useConnectionStore.getState().connection;
-  return (
-    getPlatformCapabilities().canOpenLocalPath &&
-    conn.status === 'connected' &&
-    conn.isLocalTransport === true
-  );
+export function canOpenLocalFilesNow(nodeId?: string | null): boolean {
+  if (!getPlatformCapabilities().canOpenLocalPath) return false;
+  return useConnectionStore.getState().isNodeLocalTransport(nodeId);
 }
 
 // ==============================
@@ -280,8 +286,11 @@ export function formatLocalFileActionError(error: unknown, action: 'open' | 'rev
 /**
  * 使用操作系统默认关联应用打开指定本机物理文件，失败时自动弹出合规中文轻提示。
  */
-export async function openLocalFileWithFeedback(physicalPath: string): Promise<boolean> {
-  if (!canOpenLocalFilesNow()) {
+export async function openLocalFileWithFeedback(
+  physicalPath: string,
+  nodeId?: string | null,
+): Promise<boolean> {
+  if (!canOpenLocalFilesNow(nodeId)) {
     useUiStore.getState().pushToast('当前连接的是远端设备，无法在本机打开该文件', 'error');
     return false;
   }
@@ -302,8 +311,11 @@ export async function openLocalFileWithFeedback(physicalPath: string): Promise<b
 /**
  * 在系统文件管理器中显示并高亮指定本机物理路径，失败时自动弹出合规中文轻提示。
  */
-export async function revealLocalPathWithFeedback(physicalPath: string): Promise<boolean> {
-  if (!canOpenLocalFilesNow()) {
+export async function revealLocalPathWithFeedback(
+  physicalPath: string,
+  nodeId?: string | null,
+): Promise<boolean> {
+  if (!canOpenLocalFilesNow(nodeId)) {
     useUiStore.getState().pushToast('当前连接的是远端设备，无法在本机文件管理器中显示', 'error');
     return false;
   }

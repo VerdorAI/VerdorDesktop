@@ -12,11 +12,11 @@ import { ShieldCheck, Shuffle } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { HarnessIsolationPanel } from '@/features/harness-config';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
-import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { BambooControlCard } from '../components/BambooControlCard';
 import { SettingsGroupCard, SettingsSectionDivider } from '../components/SettingRow';
+import { getSettingsScopedClient, useSettingsTargetDevice } from '../settingsTargetNode';
 
 // ==============================
 // 导出属性契约与高阶能力分区组件
@@ -35,10 +35,8 @@ export const AdvancedCapabilitiesSection: React.FC<AdvancedCapabilitiesSectionPr
   focusRowId,
 }) => {
   const { t } = useAppTranslation('settings');
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
+  const { targetNodeId, nodeKey } = useSettingsTargetDevice();
   const refreshHarnesses = useConnectionStore((s) => s.refreshHarnesses);
-  const nodeKey = activeNodeId || endpointAddress || 'default';
   const openSettingsModal = useUiStore((s) => s.openSettingsModal);
 
   const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);
@@ -46,16 +44,19 @@ export const AdvancedCapabilitiesSection: React.FC<AdvancedCapabilitiesSectionPr
 
   const summaryGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
+  const targetNodeIdRef = React.useRef(targetNodeId);
+  targetNodeIdRef.current = targetNodeId;
 
   const fetchSummary = React.useCallback(async () => {
     const gen = ++summaryGenRef.current;
     const expectedNodeKey = activeNodeKeyRef.current;
+    const targetId = targetNodeIdRef.current;
     setSummaryLoading(true);
     try {
-      const data = await getVerdorClient().getConfigSummary();
+      const data = await getSettingsScopedClient(targetId).getConfigSummary();
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
       setSummary(data);
-      useConnectionStore.getState().setConfigSummary(data);
+      useConnectionStore.getState().setConfigSummary(data, targetId ?? undefined);
     } catch {
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
     } finally {
@@ -77,13 +78,14 @@ export const AdvancedCapabilitiesSection: React.FC<AdvancedCapabilitiesSectionPr
 
   const handleConfigMutated = React.useCallback(
     (nextSummary?: GetConfigSummaryResponse__Output) => {
+      const targetId = targetNodeIdRef.current;
       if (nextSummary) {
         setSummary(nextSummary);
-        useConnectionStore.getState().setConfigSummary(nextSummary);
+        useConnectionStore.getState().setConfigSummary(nextSummary, targetId ?? undefined);
       } else {
         void fetchSummary();
       }
-      void refreshHarnesses(true).catch(() => {});
+      void refreshHarnesses(true, targetId ?? undefined).catch(() => {});
     },
     [fetchSummary, refreshHarnesses],
   );
@@ -122,9 +124,9 @@ export const AdvancedCapabilitiesSection: React.FC<AdvancedCapabilitiesSectionPr
             data-slot="settings-isolation-compare-cards"
             className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
           >
-            <div className="rounded-lg border border-primary/25 bg-primary/5 p-3">
+            <div className="rounded-lg border border-emphasis/25 bg-emphasis/5 p-3">
               <div className="flex items-center gap-2 text-[12.5px] font-medium text-foreground">
-                <ShieldCheck className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                <ShieldCheck className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
                 <span className="min-w-0 truncate">{t('sections.advanced.managedTitle')}</span>
               </div>
               <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
@@ -142,7 +144,7 @@ export const AdvancedCapabilitiesSection: React.FC<AdvancedCapabilitiesSectionPr
             </div>
           </div>
 
-          <HarnessIsolationPanel key={nodeKey} />
+          <HarnessIsolationPanel key={nodeKey} targetNodeId={targetNodeId} />
         </div>
       </SettingsGroupCard>
     </div>

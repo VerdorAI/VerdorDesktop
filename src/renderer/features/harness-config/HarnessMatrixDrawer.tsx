@@ -26,9 +26,11 @@ import { useConnectionStore } from '@/stores/connection.store';
  * {@link HarnessMatrixView} 组件的输入属性。
  */
 export interface HarnessMatrixViewProps {
+  /** 可选目标设备 ID（多设备下定向读取与探测该节点的 Harness 能力矩阵）。 */
+  targetNodeId?: string | null;
   /**
    * 显式传入的 Harness 列表（受控覆盖）。
-   * 未传入时默认订阅 `useConnectionStore` 中当前连接节点的 `connection.harnesses`。
+   * 未传入时默认订阅目标设备的 `harnesses`。
    */
   harnesses?: readonly HarnessInfo__Output[];
   /** 附加到最外层对比视图容器的样式类名。 */
@@ -44,12 +46,27 @@ export interface HarnessMatrixViewProps {
  * 及底部「诚实降级说明」区直观标注原因，支持一键触发 `refreshHarnesses(true)` 重新探测。
  */
 export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
+  targetNodeId,
   harnesses: propHarnesses,
   className,
 }) => {
-  const storeHarnesses = useConnectionStore((s) => s.connection.harnesses);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+  const fallbackStoreHarnesses = useConnectionStore((s) => s.connection.harnesses);
   const harnessesProbing = useConnectionStore((s) => s.harnessesProbing);
   const refreshHarnesses = useConnectionStore((s) => s.refreshHarnesses);
+
+  const effectiveNodeId = React.useMemo(() => {
+    const explicit = targetNodeId?.trim() || '';
+    if (explicit && explicit !== 'default' && explicit !== 'all') {
+      return explicit;
+    }
+    return focusedNodeId || null;
+  }, [focusedNodeId, targetNodeId]);
+
+  const storeHarnesses =
+    (effectiveNodeId ? devicesById[effectiveNodeId]?.harnesses : undefined) ??
+    fallbackStoreHarnesses;
 
   const rawHarnesses = propHarnesses ?? storeHarnesses;
   const harnesses = React.useMemo(
@@ -89,7 +106,7 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
           loading={harnessesProbing}
           loadingText="探测中…"
           onClick={async () => {
-            await refreshHarnesses(true);
+            await refreshHarnesses(true, effectiveNodeId ?? undefined);
           }}
         >
           <RefreshCw className="size-3.5" strokeWidth={1.75} />
@@ -153,7 +170,7 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
                         title={cell.reason ?? `${cell.displayName} 支持${row.label}`}
                       >
                         {cell.supported ? (
-                          <span className="inline-flex items-center gap-1 text-primary">
+                          <span className="inline-flex items-center gap-1 text-emphasis">
                             <Check className="size-3.5" strokeWidth={1.75} />
                             <span className="text-[12px]">支持</span>
                           </span>
@@ -215,6 +232,8 @@ export interface HarnessMatrixDrawerProps {
   open: boolean;
   /** 抽屉打开状态变化时触发的受控更新回调。 */
   onOpenChange: (open: boolean) => void;
+  /** 可选目标设备 ID（透传给内部 {@link HarnessMatrixView}）。 */
+  targetNodeId?: string | null;
   /** 可选覆盖透传给内部 {@link HarnessMatrixView} 的 Harness 列表。 */
   harnesses?: readonly HarnessInfo__Output[];
 }
@@ -229,6 +248,7 @@ export interface HarnessMatrixDrawerProps {
 export const HarnessMatrixDrawer: React.FC<HarnessMatrixDrawerProps> = ({
   open,
   onOpenChange,
+  targetNodeId,
   harnesses,
 }) => (
   <Drawer open={open} onOpenChange={onOpenChange}>
@@ -240,7 +260,7 @@ export const HarnessMatrixDrawer: React.FC<HarnessMatrixDrawerProps> = ({
         </DrawerDescription>
       </DrawerHeader>
       <div className="flex-1 overflow-y-auto p-4">
-        <HarnessMatrixView harnesses={harnesses} />
+        <HarnessMatrixView targetNodeId={targetNodeId} harnesses={harnesses} />
       </div>
     </DrawerContent>
   </Drawer>

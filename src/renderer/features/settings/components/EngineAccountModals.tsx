@@ -26,8 +26,8 @@ import {
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
-import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
+import { getSettingsScopedClient } from '../settingsTargetNode';
 import { SettingsCheckbox } from './SettingRow';
 import type { SettingsTranslateFn } from './modelProviderUtils';
 
@@ -151,7 +151,7 @@ export const AddEngineAccountDialog: React.FC<AddEngineAccountDialogProps> = ({
       setSubmitting(true);
       setErrorText(null);
       try {
-        const client = getVerdorClient();
+        const client = getSettingsScopedClient();
         if (typeof client.createHarnessAccount !== 'function') {
           throw new Error(t('components.engineAccount.add.errorUnsupported'));
         }
@@ -201,7 +201,7 @@ export const AddEngineAccountDialog: React.FC<AddEngineAccountDialogProps> = ({
       <DialogContent data-slot="engine-add-account-dialog" className="max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <UserPlus className="size-4 text-primary" strokeWidth={1.75} />
+            <UserPlus className="size-4 text-emphasis" strokeWidth={1.75} />
             <span>{t('components.engineAccount.add.title', { name: harness.displayName })}</span>
           </DialogTitle>
           <DialogDescription>{t('components.engineAccount.add.description')}</DialogDescription>
@@ -456,7 +456,7 @@ export const EditEngineAccountDialog: React.FC<EditEngineAccountDialogProps> = (
       setSubmitting(true);
       setErrorText(null);
       try {
-        const client = getVerdorClient();
+        const client = getSettingsScopedClient();
         if (typeof client.updateHarnessAccount !== 'function') {
           throw new Error(t('components.engineAccount.edit.errorUnsupported'));
         }
@@ -498,7 +498,7 @@ export const EditEngineAccountDialog: React.FC<EditEngineAccountDialogProps> = (
       <DialogContent data-slot="engine-edit-account-dialog" className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <KeyRound className="size-4 text-primary" strokeWidth={1.75} />
+            <KeyRound className="size-4 text-emphasis" strokeWidth={1.75} />
             <span className="truncate">
               {t('components.engineAccount.edit.title', {
                 name: account?.label || account?.accountId,
@@ -656,7 +656,7 @@ export const DeleteEngineAccountDialog: React.FC<DeleteEngineAccountDialogProps>
     setSubmitting(true);
     setErrorText(null);
     try {
-      const client = getVerdorClient();
+      const client = getSettingsScopedClient();
       if (typeof client.deleteHarnessAccount !== 'function') {
         throw new Error(t('components.engineAccount.delete.errorUnsupported'));
       }
@@ -798,7 +798,7 @@ export const MigrateManagedDialog: React.FC<MigrateManagedDialogProps> = ({
     setSubmitting(true);
     setErrorText(null);
     try {
-      const res = await getVerdorClient().uninstallHarness({
+      const res = await getSettingsScopedClient().uninstallHarness({
         providerId: harness.id,
         migrateConfigToSystem: true,
       });
@@ -819,7 +819,7 @@ export const MigrateManagedDialog: React.FC<MigrateManagedDialogProps> = ({
       <DialogContent data-slot="engine-migrate-managed-dialog" className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <ShieldCheck className="size-4 text-primary" strokeWidth={1.75} />
+            <ShieldCheck className="size-4 text-emphasis" strokeWidth={1.75} />
             <span className="truncate">
               {t('components.engineAccount.migrate.title', { name: harness.displayName })}
             </span>
@@ -833,9 +833,9 @@ export const MigrateManagedDialog: React.FC<MigrateManagedDialogProps> = ({
           <div className="space-y-3 py-1">
             <div
               data-slot="engine-migrate-result"
-              className="flex items-start gap-2.5 rounded-lg border border-primary/35 bg-primary/8 p-3 text-[12.5px] text-foreground"
+              className="flex items-start gap-2.5 rounded-lg border border-emphasis/35 bg-emphasis/8 p-3 text-[12.5px] text-foreground"
             >
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={2} />
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emphasis" strokeWidth={2} />
               <div className="space-y-1">
                 <div className="font-medium">
                   {t('components.engineAccount.migrate.resultTitle')}

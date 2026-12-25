@@ -15,7 +15,8 @@
     "testReadyTitle": "幽篁通知已就绪",
     "testNotchBody": "这是一条顶部灵动岛预览提醒，不会打断你当前正在使用的应用。",
     "testSystemBody": "这是一条系统通知预览提醒，点击可直接返回幽篁主窗口。",
-    "testActionOk": "好的"
+    "testActionOk": "好的",
+    "devicePrefix": "[{{device}}] {{title}}"
   },
   "shell": {
     "appWindowTitle": "幽篁 · VerdorDesktop",
@@ -190,7 +191,8 @@
     "devBinMissing": "未找到适用于 {{target}} 的本地灵动岛辅助程序",
     "exited": "灵动岛辅助程序已退出 (code={{code}})",
     "rpcTimeout": "灵动岛辅助程序请求超时：{{method}}",
-    "rpcFailed": "灵动岛请求失败"
+    "rpcFailed": "灵动岛请求失败",
+    "deviceTag": "{{device}}"
   },
   "updater": {
     "selectLocalServiceTitle": "选择本地 Verdor 服务程序",
