@@ -160,7 +160,18 @@
     "pluginStatus": {
       "title": "状态",
       "actionUnavailable": "插件动作暂不可用",
-      "actionFailed": "插件操作失败"
+      "actionFailed": "插件操作失败",
+      "sourceManual": "人工登记",
+      "sourceMcp": "AI 关联",
+      "dropReadyHint": "可将对话中的插件链接标签拖入此处人工登记",
+      "dropHoverHint": "松手即可人工登记至看板状态（置顶保留）",
+      "trackedToast": "已人工登记至看板状态：{{label}}",
+      "trackFailedToast": "登记至看板状态失败",
+      "untrackedToast": "已从看板状态移除「{{label}}」",
+      "untrackFailedToast": "移除看板状态失败",
+      "untrackAria": "移出看板状态 {{label}}",
+      "untrackDragHint": "松手立即移出看板状态",
+      "undoAction": "撤回"
     },
     "project": {
       "projectsCount": "{{count}} 个项目",
@@ -554,7 +565,8 @@
       "editAria": "编辑批注",
       "deleteAria": "删除批注",
       "clickToEditTitle": "点击编辑批注"
-    }
+    },
+    "remoteLocalOpenDisabled": "远端设备文件不支持在本机系统应用中直接打开"
   },
   "git": {
     "status": {
@@ -1128,6 +1140,24 @@
       "openDeviceSettings": "查看设备与更新",
       "groupUnread": "有新版本",
       "groupRecent": "全部产物"
-    }
+    },
+    "create": {
+      "openButton": "新建产物",
+      "dialogTitle": "新建产物",
+      "dialogDesc": "在选定设备上新建文档或交互网页产物，创建后可在工作台随时编辑与批注。",
+      "titleLabel": "产物标题",
+      "titlePlaceholder": "例如：需求评审纪要",
+      "typeLabel": "产物类型",
+      "contentLabel": "初始内容（可选）",
+      "contentPlaceholder": "输入初始内容，留空将创建空白文件…",
+      "uploadFileBtn": "从本地文件导入",
+      "uploadFileLoaded": "已载入文件：{{name}}",
+      "submit": "创建产物",
+      "submitting": "正在创建…",
+      "createdToast": "已创建产物",
+      "titleRequired": "请填写产物标题"
+    },
+    "targetDeviceLabel": "创建于设备",
+    "remoteReadOnlyLocalHint": "该产物位于远端设备「{{device}}」，不支持直接调用本机 Finder 打开。"
   }
 }

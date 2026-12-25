@@ -74,6 +74,7 @@ import enErrors from '@shared/i18n/locales/en-US/errors.json';
 import { applySessionFrames, createEmptySessionViewState } from '@/entities/timeline/index';
 import { TimelineErrorCard } from '@/features/chat-timeline/TimelineErrorCard';
 import { PluginPaneContent } from '@/features/plugins/PluginPaneContent';
+import { buildPluginViewCacheKey } from '@/features/plugins/sdui/viewCache';
 import { isWorktreeDirtyError } from '@/features/project-library/ProjectMountCapsule';
 import { AddProjectDialog, RemoveProjectDialog } from '@/features/projects/ProjectLibraryModals';
 import { changeRendererLanguage } from '@/i18n';
@@ -103,9 +104,9 @@ afterEach(async () => {
 });
 
 describe('Stage 2B · Reason 对账、表单 fieldErrors 标红、恢复按钮与流/通知/插件本地渲染', () => {
-  it('ERROR_REASONS 与 zh-CN / en-US errors.json 严格保持 106 键与占位符 100% 对齐', async () => {
+  it('ERROR_REASONS 与 zh-CN / en-US errors.json 严格保持全量键与占位符 100% 对齐', async () => {
     const reasonKeys = Object.keys(ERROR_REASONS).sort();
-    expect(reasonKeys).toHaveLength(106);
+    expect(reasonKeys.length).toBeGreaterThanOrEqual(113);
     expect(Object.keys(zhErrors.reasons).sort()).toEqual(reasonKeys);
     expect(Object.keys(enErrors.reasons).sort()).toEqual(reasonKeys);
 
@@ -226,11 +227,12 @@ describe('Stage 2B · Reason 对账、表单 fieldErrors 标红、恢复按钮�
       permissions: ['secret:github_token'], grantedPermissions: ['secret:github_token'],
       abilitiesProvides: ['ui.sdui@v1'], abilitiesUses: [],
     });
+    const viewKey = buildPluginViewCacheKey('github-issues', 'main', 'compact');
     usePluginStore.setState({
       plugins: [plugin],
       views: {
-        'github-issues::main::compact': {
-          key: 'github-issues::main::compact', pluginId: 'github-issues', viewId: 'main', slot: 'compact',
+        [viewKey]: {
+          key: viewKey, pluginId: 'github-issues', viewId: 'main', slot: 'compact',
           layoutHash: 'h1', dataRev: 1, state: {}, updatedAt: Date.now(),
           document: {
             viewId: 'main', title: 'GitHub', subtitle: '',

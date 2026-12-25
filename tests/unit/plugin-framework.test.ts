@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseVerdorPluginUrl } from '../../src/main/protocol/plugin-protocol';
+import { computePluginOriginHash } from '../../src/shared/types/index';
 import {
   collectHostThemeTokens,
   resolvePluginIframeTarget,
@@ -119,8 +120,9 @@ describe('VerdorDesktop Plugin Framework (Wave 2A)', () => {
     expect(html).toContain("frame-src 'self' verdor-plugin: verdor-artifact: blob:");
 
     const target = resolvePluginIframeTarget('demo-grpc', './ui/index.html', '/tmp/ws');
-    expect(target.src).toContain('demo-grpc');
-    expect(target.expectedOrigin.length).toBeGreaterThan(0);
+    const expectedHash = computePluginOriginHash('local', 'demo-grpc');
+    expect(target.src).toContain(`verdor-plugin://${expectedHash}/index.html`);
+    expect(target.expectedOrigin).toBe(`verdor-plugin://${expectedHash}`);
 
     const themeSnapshot = collectHostThemeTokens();
     expect(['light', 'dark']).toContain(themeSnapshot.theme);

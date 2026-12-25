@@ -23,6 +23,8 @@ import {
   useDelayedTransitionStage,
 } from '@/lib/asyncRender';
 import { cn } from '@/lib/utils';
+import { useConnectionStore } from '@/stores/connection.store';
+import { usePluginStore } from '@/stores/plugin.store';
 import { recordActiveDragGeometry } from '@/stores/right-side-session.coordinator';
 import { useSessionStore } from '@/stores/session.store';
 import {
@@ -35,6 +37,7 @@ import {
   isRightInlineDetailWidth,
   resolveEffectiveRightBaseWidth,
   useUiStore,
+  type PluginTabId,
   type ResolvedMotionMode,
   type RightSidePluginSlot,
 } from '@/stores/ui.store';
@@ -107,6 +110,9 @@ interface ImperativeBlurConfig {
   fromOpacity: number; // full 档起始不透明度
   durationMs: number; // 动画时长（毫秒，将经 clampTransientDurationMs 钳制）
 }
+
+/** 单个右侧卡片内最多同时挂载保活的 `keepAlive: true` 插件槽位数（LRU 淘汰上限）。 */
+const MAX_KEEP_ALIVE_PLUGIN_SLOTS = 3;
 
 function resetTransientBlurStyles(el: HTMLElement | null | undefined): void {
   cancelElementMotion(el);
@@ -231,6 +237,8 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   const pane = useUiStore((s) => s.panes[paneIdx]);
   const siblingPaneSheetOpen = useUiStore((s) => Boolean(s.panes[paneIdx === 0 ? 1 : 0]?.sheetOpen));
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const plugins = usePluginStore((s) => s.plugins);
   const rightBaseWidth = useUiStore((s) => s.rightBaseWidth);
   const rightSplit = useUiStore((s) => s.rightSplit);
   const splitRatio = useUiStore((s) => s.splitRatio);
@@ -322,15 +330,51 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
 
   // RSide 全部业务标签（git/files/board/terminal/browser/插件）在首次挂载、跨界面跳转或切入重型标签时，
   // 均先让出首帧完成路由、顶栏高亮与轻壳绘制，再经 rAF + React.startTransition 异步刷新内部内容；
-  // 对已挂载保活的 board/terminal/browser，切会话或切回不再闪现 1 帧骨架占位，交由内部并发值原地平滑刷新。
+  // 对已挂载保活的 board/terminal/browser 以及声明了 keepAlive: true 的插件槽位（LRU 上限 3 个），
+  // 切会话或切回不再闪现 1 帧骨架占位，实现 0ms 零延迟瞬切并完整保留滚动位置与局部过滤词。
   const browserRuntime = isBrowserAsyncRenderRuntime();
   const [mountedKeepAliveTabs, setMountedKeepAliveTabs] = React.useState<
     Readonly<Partial<Record<'board' | 'terminal' | 'browser', true>>>
   >(() => ({}));
+  const [mountedKeepAlivePluginTabs, setMountedKeepAlivePluginTabs] = React.useState<
+    readonly PluginTabId[]
+  >(() => []);
+  const prevKeepAliveNodeRef = React.useRef(activeNodeId);
+
+  const disabledPluginIds = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const p of plugins) {
+      if (!p.enabled || !p.trusted || p.state === 'untrusted') {
+        set.add(p.pluginId);
+      }
+    }
+    return set;
+  }, [plugins]);
+
+  const eligibleKeepAlivePluginTabIds = React.useMemo(() => {
+    const set = new Set<PluginTabId>();
+    for (const tabId of pane.openPluginTabs) {
+      const slot = rightSidePluginSlots[tabId];
+      if (!slot || !slot.register || !slot.keepAlive) continue;
+      if (disabledPluginIds.has(slot.pluginId)) continue;
+      set.add(tabId);
+    }
+    return set;
+  }, [disabledPluginIds, pane.openPluginTabs, rightSidePluginSlots]);
+
+  const isActiveKeepAlivePlugin = Boolean(
+    activePluginSlot &&
+      activePluginSlot.keepAlive &&
+      eligibleKeepAlivePluginTabIds.has(activePluginSlot.tabId),
+  );
+
   const isAlreadyMountedKeepAlive = Boolean(
     (effectiveActiveTab === 'board' && mountedKeepAliveTabs.board) ||
       (effectiveActiveTab === 'terminal' && mountedKeepAliveTabs.terminal) ||
-      (effectiveActiveTab === 'browser' && mountedKeepAliveTabs.browser),
+      (effectiveActiveTab === 'browser' && mountedKeepAliveTabs.browser) ||
+      (isActiveKeepAlivePlugin &&
+        activePluginSlot &&
+        mountedKeepAlivePluginTabs.includes(activePluginSlot.tabId)),
   );
   const paneTransitionKey = `${activeSessionId ?? 'none'}::${effectiveActiveTab ?? 'launchpad'}::${activePluginSlot?.tabId ?? ''}`;
   const paneBodyReady = useDeferredMount(paneTransitionKey, {
@@ -338,10 +382,10 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   });
 
   // BUG 0166：统一三段式切换状态机（旧非保活面板快速退场 -> < 1s 静默空白缓冲 / >= 1s 无转圈骨架屏 -> 新内容入场）；
-  // 严格保持对保活标签（board / terminal / browser）零销毁重建契约。
+  // 严格保持对保活标签（board / terminal / browser / keepAlive 插件槽位）零销毁重建契约。
   const isCurrentNonKeepAliveTab =
     effectiveActiveTab !== null &&
-    (Boolean(activePluginSlot) ||
+    ((Boolean(activePluginSlot) && !isActiveKeepAlivePlugin) ||
       effectiveActiveTab === 'git' ||
       effectiveActiveTab === 'files' ||
       effectiveActiveTab === 'artifacts');
@@ -448,6 +492,87 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     (!browserRuntime ||
       Boolean(mountedKeepAliveTabs.browser) ||
       (effectiveActiveTab === 'browser' && paneBodyReady && !isPaneExiting));
+
+  React.useEffect(() => {
+    const nodeChanged = prevKeepAliveNodeRef.current !== activeNodeId;
+    prevKeepAliveNodeRef.current = activeNodeId;
+
+    setMountedKeepAlivePluginTabs((prev) => {
+      const base = nodeChanged
+        ? []
+        : prev.filter((tabId) => eligibleKeepAlivePluginTabIds.has(tabId));
+      const activeReadyTabId =
+        isActiveKeepAlivePlugin &&
+        activePluginSlot &&
+        (!browserRuntime || (paneBodyReady && !isPaneExiting))
+          ? activePluginSlot.tabId
+          : null;
+
+      let next = base;
+      if (activeReadyTabId) {
+        const withoutActive = base.filter((id) => id !== activeReadyTabId);
+        const promoted = [...withoutActive, activeReadyTabId];
+        next =
+          promoted.length > MAX_KEEP_ALIVE_PLUGIN_SLOTS
+            ? promoted.slice(promoted.length - MAX_KEEP_ALIVE_PLUGIN_SLOTS)
+            : promoted;
+      }
+
+      if (next.length === prev.length && next.every((id, idx) => id === prev[idx])) {
+        return prev;
+      }
+      return next;
+    });
+  }, [
+    activeNodeId,
+    activePluginSlot,
+    browserRuntime,
+    eligibleKeepAlivePluginTabIds,
+    isActiveKeepAlivePlugin,
+    isPaneExiting,
+    paneBodyReady,
+  ]);
+
+  // 按 pane.openPluginTabs 稳定顺序输出当前处于 LRU 保活池的插件槽位，避免切标签重排 DOM 导致滚动位置重置。
+  const keepAlivePluginSlotsToMount = React.useMemo(() => {
+    const lru = mountedKeepAlivePluginTabs.filter((id) =>
+      eligibleKeepAlivePluginTabIds.has(id),
+    );
+    const activeReadyTabId =
+      isActiveKeepAlivePlugin &&
+      activePluginSlot &&
+      (!browserRuntime || (paneBodyReady && !isPaneExiting))
+        ? activePluginSlot.tabId
+        : null;
+    let effectivePool = lru;
+    if (activeReadyTabId && !lru.includes(activeReadyTabId)) {
+      const appended = [...lru, activeReadyTabId];
+      effectivePool =
+        appended.length > MAX_KEEP_ALIVE_PLUGIN_SLOTS
+          ? appended.slice(appended.length - MAX_KEEP_ALIVE_PLUGIN_SLOTS)
+          : appended;
+    }
+    const poolSet = new Set<PluginTabId>(effectivePool);
+    const orderedSlots: RightSidePluginSlot[] = [];
+    for (const tabId of pane.openPluginTabs) {
+      if (!poolSet.has(tabId)) continue;
+      const slot = rightSidePluginSlots[tabId];
+      if (slot && slot.register && slot.keepAlive) {
+        orderedSlots.push(slot);
+      }
+    }
+    return orderedSlots;
+  }, [
+    activePluginSlot,
+    browserRuntime,
+    eligibleKeepAlivePluginTabIds,
+    isActiveKeepAlivePlugin,
+    isPaneExiting,
+    mountedKeepAlivePluginTabs,
+    pane.openPluginTabs,
+    paneBodyReady,
+    rightSidePluginSlots,
+  ]);
 
   const effectiveSheetExpand = React.useMemo(
     () =>
@@ -800,7 +925,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         isMobileViewport || isFilePreviewMaximized
           ? 'inset-0 rounded-none border-0'
           : floatingShellVariants({ surface: 'card' }),
-        isCrossPaneDropHighlight && 'ring-2 ring-primary/70 ring-inset',
+        isCrossPaneDropHighlight && 'ring-2 ring-emphasis/70 ring-inset',
         className,
       )}
       style={{
@@ -879,6 +1004,35 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
               inlineDetail={isInlineDetail}
             />
           ) : null}
+          {keepAlivePluginSlotsToMount.map((pluginSlot) => {
+            const isPluginVisible =
+              activePluginSlot?.tabId === pluginSlot.tabId &&
+              (!browserRuntime || isPaneLiveVisible);
+            return (
+              <React.Activity
+                key={pluginSlot.tabId}
+                mode={isPluginVisible ? 'visible' : 'hidden'}
+              >
+                <div
+                  data-slot="right-plugin-keepalive-slot"
+                  data-plugin-id={pluginSlot.pluginId}
+                  data-keepalive-active={isPluginVisible ? 'true' : 'false'}
+                  className={cn(
+                    'flex min-h-0 flex-1 flex-col overflow-hidden',
+                    !isPluginVisible && 'hidden',
+                  )}
+                >
+                  <RightPluginSlotPane
+                    paneIdx={paneIdx}
+                    pane={pane}
+                    slot={pluginSlot}
+                    isMobileViewport={isMobileViewport}
+                    inlineDetail={isInlineDetail}
+                  />
+                </div>
+              </React.Activity>
+            );
+          })}
           {effectiveActiveTab === null && !isPaneExiting ? (
             <RightModuleLaunchpad paneIdx={paneIdx} />
           ) : renderedNonKeepAlive ? (

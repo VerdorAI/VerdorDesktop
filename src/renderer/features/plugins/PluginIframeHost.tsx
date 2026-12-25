@@ -6,7 +6,9 @@
  */
 
 import * as React from 'react';
-import { detectRuntime } from '@/platform/runtime';
+import { computePluginOriginHash } from '@shared/types/index';
+import { detectRuntime, getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -23,8 +25,12 @@ export const PLUGIN_IFRAME_CHANNEL = 'verdor-plugin-v1';
  * {@link PluginIframeHost} 沙箱插件宿主组件的输入属性。
  */
 export interface PluginIframeHostProps {
-  /** 目标插件唯一标识，同时用于构造 `verdor-plugin://` 协议源与查询刷新令牌。 */
+  /** 目标插件唯一标识，同时用于构造按 `(daemonId, pluginId)` 隔离的 `verdor-plugin://` 协议源与查询刷新令牌。 */
   pluginId: string;
+  /** 可选显式归属连接节点 ID（缺省走当前聚焦节点）。 */
+  nodeId?: string;
+  /** 可选显式归属守护进程 ID（缺省从连接池元数据推导）。 */
+  daemonId?: string;
   /**
    * 插件前端入口相对路径（如 `'./ui/index.html'`）。
    *
@@ -76,6 +82,7 @@ const INJECTED_CSS_TOKENS = [
   '--popover-foreground',
   '--primary',
   '--primary-foreground',
+  '--emphasis',
   '--secondary',
   '--secondary-foreground',
   '--muted',
@@ -95,9 +102,12 @@ const INJECTED_CSS_TOKENS = [
   '--verdor-radius-xl',
   '--verdor-radius-2xl',
   '--verdor-amber',
+  '--verdor-done',
   '--verdor-lapis',
   '--verdor-lapis-foreground',
   '--review',
+  '--md-inline-code-fg',
+  '--md-inline-code-bg',
   '--verdor-ease',
   '--verdor-duration',
 ] as const;
@@ -155,6 +165,7 @@ export function resolvePluginIframeTarget(
   pluginId: string,
   entry = './ui/index.html',
   workspaceRoot = '',
+  daemonId = 'local',
 ): { src: string; expectedOrigin: string } {
   const cleanEntry = entry
     .replace(/^\.?\//, '')
@@ -167,9 +178,10 @@ export function resolvePluginIframeTarget(
       expectedOrigin: window.location.origin,
     };
   }
+  const originHash = computePluginOriginHash((daemonId || 'local').trim() || 'local', pluginId);
   return {
-    src: `verdor-plugin://${encodeURIComponent(pluginId)}/${cleanEntry}${query}`,
-    expectedOrigin: `verdor-plugin://${pluginId}`,
+    src: `verdor-plugin://${originHash}/${cleanEntry}${query}`,
+    expectedOrigin: `verdor-plugin://${originHash}`,
   };
 }
 
@@ -193,6 +205,8 @@ export function resolvePluginIframeTarget(
  */
 export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
   pluginId,
+  nodeId,
+  daemonId,
   entry = './ui/index.html',
   workspaceRoot = '',
   sessionId = '',
@@ -201,15 +215,71 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
 }) => {
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
   const resolvedTheme = useUiStore((s) => s.resolvedTheme);
+  const colorPalette = useUiStore((s) => s.colorPalette);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const invokePluginAction = usePluginStore((s) => s.invokePluginAction);
   const setPendingComposeQuote = usePluginStore((s) => s.setPendingComposeQuote);
   const refreshNonce = usePluginStore((s) => s.refreshNonceByPlugin[pluginId] ?? 0);
+  const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+  const devicesById = useConnectionStore((s) => s.devicesById);
+  const handshakeDaemonId = useConnectionStore((s) => s.connection.handshake?.daemonId);
 
-  const { src, expectedOrigin } = React.useMemo(
-    () => resolvePluginIframeTarget(pluginId, entry, workspaceRoot),
-    [pluginId, entry, workspaceRoot],
+  const targetNodeId = (nodeId ?? '').trim() || focusedNodeId || '';
+  const targetDaemonId =
+    (daemonId ?? '').trim() ||
+    (targetNodeId ? devicesById[targetNodeId]?.daemonId : undefined) ||
+    handshakeDaemonId ||
+    targetNodeId ||
+    'local';
+
+  const fallbackTarget = React.useMemo(
+    () => resolvePluginIframeTarget(pluginId, entry, workspaceRoot, targetDaemonId),
+    [pluginId, entry, workspaceRoot, targetDaemonId],
   );
+  const [resolvedTarget, setResolvedTarget] = React.useState<{
+    src: string;
+    expectedOrigin: string;
+  }>(fallbackTarget);
+
+  React.useEffect(() => {
+    setResolvedTarget(fallbackTarget);
+    if (detectRuntime() === 'web') {
+      return;
+    }
+    let cancelled = false;
+    let client;
+    try {
+      const base = getVerdorClient();
+      client =
+        targetNodeId && typeof base.forNode === 'function' ? base.forNode(targetNodeId) : base;
+    } catch {
+      return;
+    }
+    if (typeof client.buildPluginAssetUrl !== 'function') {
+      return;
+    }
+    void client
+      .buildPluginAssetUrl({
+        ...(targetNodeId ? { nodeId: targetNodeId } : {}),
+        daemonId: targetDaemonId,
+        pluginId,
+        entry,
+        ...(workspaceRoot ? { workspaceRoot } : {}),
+      })
+      .then((res) => {
+        if (!cancelled && res?.url && res?.expectedOrigin) {
+          setResolvedTarget({ src: res.url, expectedOrigin: res.expectedOrigin });
+        }
+      })
+      .catch(() => {
+        // 降级保留按 computePluginOriginHash 推导的本地隔离目标
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [entry, fallbackTarget, pluginId, targetDaemonId, targetNodeId, workspaceRoot]);
+
+  const { src, expectedOrigin } = resolvedTarget;
 
   const pushThemeTokens = React.useCallback(() => {
     const win = iframeRef.current?.contentWindow;
@@ -233,7 +303,7 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
 
   React.useEffect(() => {
     pushThemeTokens();
-  }, [resolvedTheme, resolvedMotionMode, pushThemeTokens]);
+  }, [resolvedTheme, colorPalette, resolvedMotionMode, pushThemeTokens]);
 
   React.useEffect(() => {
     if (refreshNonce === 0) return;

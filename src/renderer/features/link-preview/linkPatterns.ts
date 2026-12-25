@@ -1,4 +1,9 @@
-import { LINK_CARD_LIMITS, type PluginLinkPatternRule } from '@shared/types/index';
+import {
+  LINK_CARD_LIMITS,
+  type LinkCardData,
+  type PluginInfoDto,
+  type PluginLinkPatternRule,
+} from '@shared/types/index';
 
 // ==============================
 // 导出插件匹配契约与内部类型
@@ -18,6 +23,10 @@ export interface PluginLinkMatch {
   readonly params: Readonly<Record<string, string>>;
   /** 可选图标名称提示。 */
   readonly icon?: string;
+  /** 可选直开右侧插件视图的 `viewId` 插值模板（`design/0078`）。 */
+  readonly openViewIdTemplate?: string;
+  /** 可选直开右侧插件时是否立即展开宽屏 Sheet（`design/0078`）。 */
+  readonly openSheet?: boolean;
 }
 
 // 已编译插件 URL 模板的内部正则缓存条目
@@ -198,9 +207,183 @@ export function matchPluginLinkRules(
         pattern,
         params,
         ...(rule.icon ? { icon: rule.icon } : {}),
+        ...(rule.openViewIdTemplate ? { openViewIdTemplate: rule.openViewIdTemplate } : {}),
+        ...(rule.openSheet !== undefined ? { openSheet: rule.openSheet } : {}),
       };
     }
   }
 
   return null;
+}
+
+/**
+ * 从已加载的插件清单快照中提取所有已启用且受信任插件声明的链接匹配规则列表。
+ */
+export function buildPluginLinkRulesFromPlugins(
+  plugins: readonly PluginInfoDto[] | undefined,
+  pluginsEnabled = true,
+): PluginLinkPatternRule[] {
+  if (!pluginsEnabled || !plugins || plugins.length === 0) return [];
+  const rules: PluginLinkPatternRule[] = [];
+  for (const plugin of plugins) {
+    if (
+      !plugin.enabled ||
+      plugin.trusted === false ||
+      plugin.state === 'disabled' ||
+      plugin.state === 'untrusted' ||
+      !Array.isArray(plugin.links)
+    ) {
+      continue;
+    }
+    for (const linkRule of plugin.links) {
+      if (!Array.isArray(linkRule.patterns) || linkRule.patterns.length === 0) continue;
+      rules.push({
+        pluginId: plugin.pluginId,
+        ruleId: linkRule.id,
+        patterns: linkRule.patterns,
+        ...(linkRule.icon ? { icon: linkRule.icon } : {}),
+        ...(linkRule.openViewIdTemplate ? { openViewIdTemplate: linkRule.openViewIdTemplate } : {}),
+        ...(linkRule.openSheet !== undefined ? { openSheet: linkRule.openSheet } : {}),
+      });
+    }
+  }
+  return rules;
+}
+
+/**
+ * 将插件规则声明的 `openViewIdTemplate`（支持 `{{param}}` 与 `{param}` 两种插值语法）用匹配参数展开。
+ * 若模板为空或包含缺失的参数占位符，返回空字符串。
+ */
+export function expandPluginOpenViewIdTemplate(
+  template: string | undefined | null,
+  params: Readonly<Record<string, string>> | undefined,
+): string {
+  const trimmed = (template ?? '').trim();
+  if (!trimmed) return '';
+  let missing = false;
+  const expanded = trimmed.replace(
+    /\{\{\s*([A-Za-z_][A-Za-z0-9_-]{0,31})\s*\}\}|\{([A-Za-z_][A-Za-z0-9_-]{0,31})\}/g,
+    (_full, doubleKey?: string, singleKey?: string) => {
+      const key = (doubleKey ?? singleKey ?? '').trim();
+      const val = params?.[key]?.trim() ?? '';
+      if (!val) {
+        missing = true;
+        return '';
+      }
+      return val;
+    },
+  );
+  return missing ? '' : expanded.trim();
+}
+
+const REPO_HOSTING_ENTITY_URL_RE =
+  /^https?:\/\/[^/?#]+\/([^/?#]+)\/([^/?#]+)\/(pull|issues|commit)\/([^/?#]+)/i;
+
+/**
+ * 为已启用且注册了右侧栏的仓库托管类插件推导通用兜底 `openViewId`（兼容尚未声明 `openViewIdTemplate` 的旧版清单缓存）。
+ */
+export function deriveFallbackPluginOpenViewId(input: {
+  readonly pluginId?: string;
+  readonly ruleId?: string;
+  readonly pattern?: string;
+  readonly normalizedUrl?: string;
+  readonly params?: Readonly<Record<string, string>>;
+}): string {
+  const pluginId = (input.pluginId ?? '').trim();
+  if (!pluginId) return '';
+  const ruleId = (input.ruleId ?? '').trim().toLowerCase();
+  const pattern = (input.pattern ?? '').trim();
+  const normalizedUrl = (input.normalizedUrl ?? '').trim();
+
+  let owner = input.params?.owner?.trim() ?? '';
+  let repo = input.params?.repo?.trim() ?? '';
+  let num = (input.params?.number ?? input.params?.num ?? '').trim().replace(/^#/, '');
+  let sha = (input.params?.sha ?? input.params?.commit ?? '').trim();
+  let urlSegmentKind = '';
+
+  if ((!owner || !repo || (!num && !sha)) && normalizedUrl) {
+    const matched = REPO_HOSTING_ENTITY_URL_RE.exec(normalizedUrl);
+    if (matched) {
+      owner = owner || safeDecodeUriComponent(matched[1] ?? '').trim();
+      repo = repo || safeDecodeUriComponent(matched[2] ?? '').trim();
+      urlSegmentKind = (matched[3] ?? '').toLowerCase();
+      const idPart = safeDecodeUriComponent(matched[4] ?? '').trim();
+      if (urlSegmentKind === 'commit') {
+        sha = sha || idPart;
+      } else {
+        num = num || idPart.replace(/^#/, '');
+      }
+    }
+  }
+
+  if (!owner || !repo) return '';
+  const probe = `${pattern} ${normalizedUrl}`.toLowerCase();
+
+  if (
+    urlSegmentKind === 'pull' ||
+    probe.includes('/pull/') ||
+    /(?:^|[-_:])pr(?:$|[-_:])/.test(ruleId)
+  ) {
+    return num ? `pr-${owner}/${repo}#${num}` : '';
+  }
+  if (
+    urlSegmentKind === 'issues' ||
+    probe.includes('/issues/') ||
+    /(?:^|[-_:])issues?(?:$|[-_:])/.test(ruleId)
+  ) {
+    return num ? `issue-${owner}/${repo}#${num}` : '';
+  }
+  if (
+    urlSegmentKind === 'commit' ||
+    probe.includes('/commit/') ||
+    /(?:^|[-_:])commits?(?:$|[-_:])/.test(ruleId)
+  ) {
+    return sha ? `commit-${owner}/${repo}@${sha}` : '';
+  }
+  return '';
+}
+
+/**
+ * 综合 `LinkCardData`、声明式规则模板与插件兜底规则，解析点击链接胶囊直开右侧插件时的 `viewId` 与 `openSheet` 选项。
+ */
+export function resolvePluginLinkOpenTarget(input: {
+  readonly pluginId?: string;
+  readonly ruleId?: string;
+  readonly pattern?: string;
+  readonly openViewIdTemplate?: string;
+  readonly openSheet?: boolean;
+  readonly normalizedUrl: string;
+  readonly params?: Readonly<Record<string, string>>;
+  readonly card?: LinkCardData | null;
+  readonly canDirectOpenRightSide?: boolean;
+}): {
+  readonly openViewId?: string;
+  readonly openSheet?: boolean;
+} {
+  const cardViewId = input.card?.openViewId?.trim() || '';
+  const templateViewId = expandPluginOpenViewIdTemplate(input.openViewIdTemplate, input.params);
+  const fallbackViewId = input.canDirectOpenRightSide
+    ? deriveFallbackPluginOpenViewId({
+        pluginId: input.pluginId,
+        ruleId: input.ruleId,
+        pattern: input.pattern,
+        normalizedUrl: input.normalizedUrl,
+        params: input.params,
+      })
+    : '';
+
+  const openViewId = cardViewId || templateViewId || fallbackViewId || undefined;
+  const openSheet =
+    input.card?.openSheet !== undefined
+      ? input.card.openSheet
+      : input.openSheet !== undefined
+        ? input.openSheet
+        : openViewId
+          ? true
+          : undefined;
+
+  return {
+    ...(openViewId ? { openViewId } : {}),
+    ...(openSheet !== undefined ? { openSheet } : {}),
+  };
 }

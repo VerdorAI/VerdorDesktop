@@ -15,10 +15,10 @@ src/renderer/
 ├── platform/       # 双运行时适配（ElectronIpcAdapter / WebConnectAdapter / WebHubClient）与能力矩阵
 ├── stores/         # Zustand 5 八域全局状态树（connection / session / workspace / ui / project / plugin / browser / terminal）
 ├── entities/       # 跨 Feature 领域实体（harness / live-overview / timeline 归约与 60fps 批处理）
-├── components/     # 跨业务基础组件、四层 Markdown 引擎、多色图标网关与 @base-ui/react 原语
-├── features/       # 14 个垂直业务特性模块（connection / chat-timeline / composer / right-side / settings / hub ...）
+├── components/     # 跨业务基础组件（含 label-drag 顶部悬浮拖拽回收坞 LabelTrashDropDock）、四层 Markdown 引擎、多色图标网关与 @base-ui/react 原语
+├── features/       # 垂直业务特性模块（connection / chat-timeline / composer / right-side / plugins 10 项开放 SDUI 原语 / settings / hub ...）
 ├── lib/            # 纯前端工具库（motion.ts 动效预算、fonts/ 三域字体适配、keybindings.ts 快捷键、format.ts、utils.ts）
-├── styles/         # Tailwind v4 globals.css、markdown.css、fonts.css 与双主题（themes/ 日和浅色 & 墨竹暗色）
+├── styles/         # Tailwind v4 globals.css、markdown.css、fonts.css 与双配色四主题（themes/ 琴漆朱批 & 月下竹影 × 明暗，含绛梅紫棠插件胶囊色）
 └── assets/         # 内嵌字体（JetBrainsMono / allura-verdor）与静态矢量图标（icons/）
 ```
 

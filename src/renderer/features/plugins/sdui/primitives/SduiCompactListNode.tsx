@@ -1,0 +1,386 @@
+/**
+ * `[Renderer]` 开放幽篁无框紧凑列表 SDUI 原语（`kind: "compact_list"`）。
+ *
+ * @remarks
+ * 承接 `design/0078` 与 `spec/0005` / `spec/0007` / `spec/0008`：
+ * - 零外框、零 `divide-y`，采用 HoverPlate 柔和紧凑行与左侧激活指示脊线；
+ * - 支持 `filterStateKey` + `secondaryFilterKey` + `localFilterFields` 0ms 纯本地筛选；
+ * - 点击携带 `optimisticSheet` 的条目时 0ms 同步写入乐观标题快照并触发 `open_sheet` 展开 Sheet；
+ * - 携带 `pluginEntity` 的条目自动绑定只读标签拖拽源（可拖入输入舱引用或看板状态登记，不唤醒顶部垃圾桶）。
+ *
+ * @packageDocumentation
+ */
+
+import * as React from 'react';
+import {
+  CheckCircle2,
+  CircleDashed,
+  CircleDot,
+  GitBranch,
+  GitCommitHorizontal,
+  GitMerge,
+  GitPullRequest,
+  Pin,
+} from 'lucide-react';
+import type { PluginSemanticTone, PluginViewNodeDto } from '@shared/types/index';
+import {
+  shouldSuppressLabelDragClick,
+  startPendingLabelDrag,
+  type DraggablePluginEntityPayload,
+} from '@/components/label-drag';
+import { createInlineLabelPresentation } from '@/features/link-preview/resolveLabelPresentation';
+import { cn } from '@/lib/utils';
+import { usePluginStore } from '@/stores/plugin.store';
+import { TONE_BADGE_CLASS, type SduiNodeProps } from '../sduiStyles';
+import { useSduiDataSlice, useSduiHostContext } from './context';
+
+// ==============================
+// 导出无框紧凑列表组件属性契约
+// ==============================
+
+/**
+ * {@link SduiCompactListNode} 无框紧凑列表属性。
+ */
+export interface SduiCompactListNodeProps extends SduiNodeProps {
+  /** 已解析的 `propsJson` 字典。 */
+  readonly props: Record<string, unknown>;
+}
+
+// ==============================
+// 私有语义图标、乐观模板与拖拽载荷辅助
+// ==============================
+
+interface ResolvedOptimisticSheet {
+  readonly viewId: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly skeletonKind?: string;
+}
+
+function interpolateRecordTemplate(
+  template: string | undefined,
+  item: Record<string, unknown>,
+): string {
+  if (!template?.trim()) return '';
+  return template
+    .replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_m, k: string) =>
+      item[k] === undefined || item[k] === null ? '' : String(item[k]),
+    )
+    .trim();
+}
+
+function resolveRowOptimisticSheet(
+  node: PluginViewNodeDto,
+  item: Record<string, unknown>,
+): ResolvedOptimisticSheet | null {
+  const rowOpt = item.optimisticSheet;
+  if (rowOpt && typeof rowOpt === 'object' && !Array.isArray(rowOpt)) {
+    const rec = rowOpt as Record<string, unknown>;
+    const viewId = String(rec.viewId ?? rec.openViewId ?? '').trim();
+    if (viewId) {
+      const title = String(rec.title ?? item.title ?? viewId).trim();
+      const subtitle = typeof rec.subtitle === 'string' && rec.subtitle.trim() ? rec.subtitle.trim() : undefined;
+      const skeletonKind = typeof rec.skeletonKind === 'string' && rec.skeletonKind.trim() ? rec.skeletonKind.trim() : undefined;
+      return { viewId, title, ...(subtitle ? { subtitle } : {}), ...(skeletonKind ? { skeletonKind } : {}) };
+    }
+  }
+  if (node.optimisticSheetJson?.trim()) {
+    try {
+      const tpl = JSON.parse(node.optimisticSheetJson) as Record<string, unknown>;
+      const viewId = interpolateRecordTemplate(String(tpl.viewIdTemplate ?? tpl.viewId ?? ''), item);
+      if (viewId) {
+        const title = interpolateRecordTemplate(String(tpl.titleTemplate ?? tpl.title ?? ''), item) || String(item.title ?? viewId);
+        const subtitle = interpolateRecordTemplate(String(tpl.subtitleTemplate ?? tpl.subtitle ?? ''), item) || undefined;
+        const skeletonKind = typeof tpl.skeletonKind === 'string' && tpl.skeletonKind.trim() ? tpl.skeletonKind.trim() : undefined;
+        return { viewId, title, ...(subtitle ? { subtitle } : {}), ...(skeletonKind ? { skeletonKind } : {}) };
+      }
+    } catch {
+      // 忽略畸形乐观模板 JSON
+    }
+  }
+  return null;
+}
+
+function parseRowPluginEntity(
+  raw: unknown,
+  fallbackPluginId: string,
+  fallbackViewId?: string,
+): DraggablePluginEntityPayload | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const pluginId = String(rec.pluginId ?? fallbackPluginId).trim();
+  const targetKey = String(rec.targetKey ?? '').trim();
+  const canonicalUrl = String(rec.canonicalUrl ?? rec.url ?? '').trim();
+  if (!pluginId || (!targetKey && !canonicalUrl)) return null;
+
+  const params: Record<string, string> = {};
+  if (rec.params && typeof rec.params === 'object' && !Array.isArray(rec.params)) {
+    for (const [k, v] of Object.entries(rec.params as Record<string, unknown>)) {
+      if (v !== undefined && v !== null) params[k] = String(v);
+    }
+  }
+  const openViewId = String(rec.openViewId ?? fallbackViewId ?? '').trim();
+  const ruleId = typeof rec.ruleId === 'string' && rec.ruleId.trim() ? rec.ruleId.trim() : undefined;
+
+  return {
+    pluginId,
+    canonicalUrl: canonicalUrl || targetKey,
+    targetKey: targetKey || canonicalUrl,
+    ...(ruleId ? { ruleId } : {}),
+    ...(Object.keys(params).length > 0 ? { params } : {}),
+    ...(openViewId ? { openViewId } : {}),
+  };
+}
+
+function renderSemanticRowIcon(iconKind: string): React.ReactNode {
+  const cls = 'size-3.5 shrink-0';
+  switch (iconKind.trim().toLowerCase()) {
+    case 'pr-open':
+    case 'open':
+      return <GitPullRequest className={cn(cls, 'text-[var(--diff-add-fg)]')} strokeWidth={1.85} />;
+    case 'pr-merged':
+    case 'merged':
+      return <GitMerge className={cn(cls, 'text-[var(--label-plugin)]')} strokeWidth={1.85} />;
+    case 'pr-closed':
+      return <GitPullRequest className={cn(cls, 'text-muted-foreground')} strokeWidth={1.85} />;
+    case 'pr-draft':
+    case 'draft':
+      return <CircleDashed className={cn(cls, 'text-muted-foreground')} strokeWidth={1.85} />;
+    case 'issue-open':
+      return <CircleDot className={cn(cls, 'text-[var(--verdor-amber)]')} strokeWidth={1.85} />;
+    case 'issue-closed':
+    case 'closed':
+      return <CheckCircle2 className={cn(cls, 'text-[var(--label-plugin)]')} strokeWidth={1.85} />;
+    case 'commit':
+      return (
+        <GitCommitHorizontal className={cn(cls, 'text-muted-foreground')} strokeWidth={1.85} />
+      );
+    case 'branch':
+      return <GitBranch className={cn(cls, 'text-emphasis')} strokeWidth={1.85} />;
+    default:
+      return null;
+  }
+}
+
+// ==============================
+// 导出无框紧凑列表原语组件
+// ==============================
+
+/**
+ * `[Renderer]` 渲染幽篁零外框紧凑列表原语（`kind: "compact_list"`）。
+ */
+export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
+  node,
+  props,
+  state,
+  onStateChange,
+  onAction,
+}) => {
+  const { pluginId } = useSduiHostContext();
+  const { data: sliceData, loading } = useSduiDataSlice<unknown>(
+    node.dataKey,
+    props.dataParams as Record<string, unknown> | undefined,
+  );
+
+  const allItems = React.useMemo<readonly Record<string, unknown>[]>(() => {
+    if (Array.isArray(sliceData)) return sliceData as Record<string, unknown>[];
+    if (
+      sliceData &&
+      typeof sliceData === 'object' &&
+      Array.isArray((sliceData as { items?: unknown }).items)
+    ) {
+      return (sliceData as { items: Record<string, unknown>[] }).items;
+    }
+    if (node.stateKey && Array.isArray(state[node.stateKey])) {
+      return state[node.stateKey] as Record<string, unknown>[];
+    }
+    return Array.isArray(props.items) ? (props.items as Record<string, unknown>[]) : [];
+  }, [node.stateKey, props.items, sliceData, state]);
+
+  const filterStateKey = typeof props.filterStateKey === 'string' ? props.filterStateKey.trim() : '';
+  const secondaryFilterKey =
+    typeof props.secondaryFilterKey === 'string' ? props.secondaryFilterKey.trim() : '';
+  const secondaryItemField =
+    typeof props.secondaryFilterField === 'string' && props.secondaryFilterField.trim()
+      ? props.secondaryFilterField.trim()
+      : 'state';
+  const filterFields = React.useMemo(() => {
+    if (Array.isArray(props.localFilterFields) && props.localFilterFields.length > 0) {
+      return (props.localFilterFields as unknown[]).map((f) => String(f).trim()).filter(Boolean);
+    }
+    return ['title', 'subtitle', 'number', 'id', 'author', 'branch', 'shortHash'];
+  }, [props.localFilterFields]);
+
+  const query = filterStateKey ? String(state[filterStateKey] ?? '').trim().toLowerCase() : '';
+  const secondaryVal = secondaryFilterKey
+    ? String(state[secondaryFilterKey] ?? '').trim().toLowerCase()
+    : '';
+
+  const filteredItems = React.useMemo(() => {
+    return allItems.filter((item) => {
+      if (secondaryVal && secondaryVal !== 'all') {
+        const itemState = String(item[secondaryItemField] ?? item.status ?? '').trim().toLowerCase();
+        if (itemState && itemState !== secondaryVal) return false;
+      }
+      if (!query) return true;
+      return filterFields.some((field) => {
+        const val = item[field];
+        return val !== undefined && val !== null && String(val).toLowerCase().includes(query);
+      });
+    });
+  }, [allItems, filterFields, query, secondaryItemField, secondaryVal]);
+
+  const rowKey = typeof props.rowKey === 'string' && props.rowKey ? props.rowKey : 'id';
+  const selectedKey =
+    typeof props.selectedStateKey === 'string' && props.selectedStateKey
+      ? props.selectedStateKey
+      : 'selectedItemId';
+  const selectedId = String(state[selectedKey] ?? '');
+  const emptyText =
+    typeof props.emptyText === 'string' && props.emptyText
+      ? props.emptyText
+      : query
+        ? '没有匹配的条目'
+        : '暂无条目';
+
+  return (
+    <div
+      data-sdui-node={node.id}
+      data-sdui-kind="compact_list"
+      className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1.5 py-1 select-none"
+    >
+      {filteredItems.length === 0 ? (
+        <div className="px-2.5 py-6 text-center text-[12px] text-muted-foreground">
+          {loading ? '正在读取列表…' : emptyText}
+        </div>
+      ) : (
+        filteredItems.map((item, idx) => {
+          const itemId = String(item[rowKey] ?? item.id ?? idx);
+          const isSelected = Boolean(selectedId && selectedId === itemId);
+          const title = String(item.title ?? item.subject ?? item.label ?? itemId);
+          const subtitle = item.subtitle ? String(item.subtitle) : '';
+          const numberText =
+            item.number !== undefined && item.number !== null ? `#${String(item.number)}` : '';
+          const iconKind = String(item.icon ?? item.statusIcon ?? item.state ?? '');
+          const additions = typeof item.additions === 'number' ? item.additions : undefined;
+          const deletions = typeof item.deletions === 'number' ? item.deletions : undefined;
+          const badge = item.badge ? String(item.badge) : '';
+          const badgeTone = String(item.badgeTone ?? 'muted') as PluginSemanticTone;
+          const isPinnedBranch = Boolean(item.currentBranch || item.pinned);
+          const optSheet = resolveRowOptimisticSheet(node, item);
+          const entity = parseRowPluginEntity(item.pluginEntity, pluginId, optSheet?.viewId);
+
+          return (
+            <button
+              key={itemId}
+              type="button"
+              data-sdui-compact-item={itemId}
+              data-selected={isSelected ? 'true' : undefined}
+              onPointerDown={
+                entity
+                  ? (e) => {
+                      const displayLabel = numberText ? `${numberText} ${title}` : title;
+                      startPendingLabelDrag(e, {
+                        sourceId: `sdui-compact:${pluginId}:${itemId}`,
+                        presentation: createInlineLabelPresentation({
+                          kind: 'plugin',
+                          displayName: displayLabel,
+                          targetKey: entity.targetKey,
+                          leadingIcon: 'git-pull-request',
+                          tone: 'plugin',
+                          trailing: null,
+                        }),
+                        chipPayload: {
+                          targetKey: entity.targetKey,
+                          displayName: displayLabel,
+                          pluginMeta: { tone: 'plugin', leadingIcon: 'git-pull-request' },
+                          pluginEntity: entity,
+                        },
+                        compact: true,
+                      });
+                    }
+                  : undefined
+              }
+              onClick={() => {
+                if (shouldSuppressLabelDragClick()) return;
+                onStateChange(selectedKey, itemId);
+                if (optSheet) {
+                  if (pluginId) {
+                    usePluginStore.getState().setOptimisticPluginSheet(pluginId, optSheet);
+                  }
+                  onAction({
+                    actionId: node.actionId || '',
+                    actionKind: 'open_sheet',
+                    payloadJson: JSON.stringify({
+                      ...item,
+                      viewId: optSheet.viewId,
+                      optimisticTitle: optSheet.title,
+                      optimisticSubtitle: optSheet.subtitle,
+                      skeletonKind: optSheet.skeletonKind,
+                      callBackend: Boolean(node.actionId && !node.clientOnly),
+                    }),
+                  });
+                  return;
+                }
+                if (!node.clientOnly && node.actionId) {
+                  onAction({
+                    actionId: node.actionId,
+                    actionKind: node.actionKind || 'call_plugin_action',
+                    payloadJson: JSON.stringify(item),
+                  });
+                }
+              }}
+              className={cn(
+                'group relative flex w-full flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer',
+                isSelected ? 'bg-accent text-foreground' : 'hover:bg-accent/55',
+              )}
+            >
+              {isSelected ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0.5 top-1.5 bottom-1.5 w-[2.5px] rounded-[1px] bg-emphasis"
+                />
+              ) : null}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  {renderSemanticRowIcon(iconKind)}
+                  {numberText ? (
+                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                      {numberText}
+                    </span>
+                  ) : null}
+                  <span className="truncate text-[12.5px] font-medium text-foreground">
+                    {title}
+                  </span>
+                  {isPinnedBranch ? (
+                    <Pin className="size-3 shrink-0 text-emphasis" strokeWidth={1.8} />
+                  ) : null}
+                </div>
+                {additions !== undefined || deletions !== undefined ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px] tabular-nums">
+                    {additions ? <span className="text-[var(--diff-add-fg)]">+{additions}</span> : null}
+                    {deletions ? <span className="text-destructive">-{deletions}</span> : null}
+                  </span>
+                ) : badge ? (
+                  <span
+                    className={cn(
+                      'inline-flex shrink-0 items-center rounded border px-1.5 py-px text-[10px] font-medium leading-3.5',
+                      TONE_BADGE_CLASS[badgeTone] ?? TONE_BADGE_CLASS.muted,
+                    )}
+                  >
+                    {badge}
+                  </span>
+                ) : null}
+              </div>
+              {subtitle ? (
+                <div className="truncate pl-5 font-mono text-[10.5px] text-muted-foreground">
+                  {subtitle}
+                </div>
+              ) : null}
+            </button>
+          );
+        })
+      )}
+    </div>
+  );
+};

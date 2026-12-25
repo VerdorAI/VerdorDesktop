@@ -62,7 +62,7 @@ VerdorDesktop/
 | `VerdorDesktopApi` / `VerdorClient` | 接口 | `src/shared/contracts/desktop-api.ts` | 跨进程与双运行时同构客户端抽象契约 |
 | `NoiseNKInitiator` / `YamuxClient` | 类 | `src/shared/relay/index.ts` | 跨运行时零知识 E2EE 中继加密与多路复用底座 |
 | `getVerdorClient` / `getPlatformCapabilities` | 函数 | `src/renderer/platform/index.ts` | 渲染层唯一推荐的客户端与宿主能力入口 |
-| `VerdorMarkdown` | 组件 | `src/renderer/components/markdown/VerdorMarkdown.tsx` | 统一四层 Markdown 渲染与流式控制入口 |
+| `VerdorMarkdown` / `SduiRenderer` / `LabelTrashDropDock` | 组件 | `src/renderer/components/` · `src/renderer/features/plugins/sdui/` | 统一四层 Markdown 渲染、10 项开放 SDUI 代码审阅与无框原语、对话顶部悬浮拖拽回收坞（`design/0078` · `design/0084`） |
 
 ## 常用命令
 

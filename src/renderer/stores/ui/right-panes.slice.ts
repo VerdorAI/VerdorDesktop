@@ -3,10 +3,16 @@
  */
 
 import type { StateCreator } from 'zustand';
+import type { PluginRegisteredViewDto } from '@shared/types/index';
 import { activeBoardPane } from './boardVisibility';
 import { normalizeBoardLimit, normalizeBoardOrder } from '@shared/board-preferences';
 import { getVerdorClient } from '@/platform/runtime';
-import { EXTERNAL_WORKSPACE_ROOT } from '@/stores/workspace/helpers';
+import { EXTERNAL_WORKSPACE_ROOT, sanitizeWorkspaceRpcRoot } from '@/stores/workspace/helpers';
+import {
+  getProjectPathContextSnapshot,
+  isValidWorkspaceRelativePath,
+  switchSessionActiveMount,
+} from '@/stores/workspace/pathResolver';
 import {
   MOBILE_BREAKPOINT_PX,
   RIGHT_BASE_WIDTH_MAX,
@@ -55,6 +61,43 @@ export type FileTabLeaveGuard = (
 
 let fileTabLeaveGuard: FileTabLeaveGuard | null = null;
 let activeSessionProbe: (() => boolean) | null = null;
+
+/**
+ * `openPluginInPane` 0ms 乐观展开时向 `plugin.store` 同步写入乐观头信息的零循环依赖回调契约。
+ */
+export type OptimisticPluginSheetSink = (
+  pluginId: string,
+  snapshot: {
+    readonly viewId: string;
+    readonly title: string;
+    readonly subtitle?: string;
+    readonly skeletonKind?: string;
+  } | null,
+) => void;
+
+let optimisticPluginSheetSink: OptimisticPluginSheetSink | null = null;
+let nextPluginNavigateNonce = 1;
+
+/**
+ * 注册或清除乐观插件 Sheet 快照接收器（由 `plugin.store` 初始化时注入，避免 Store 循环依赖）。
+ */
+export function registerOptimisticPluginSheetSink(
+  sink: OptimisticPluginSheetSink | null,
+): void {
+  optimisticPluginSheetSink = sink;
+}
+
+function findMatchingRegisteredView(
+  views: readonly PluginRegisteredViewDto[],
+  viewId: string,
+): PluginRegisteredViewDto | undefined {
+  if (!viewId || views.length === 0) return undefined;
+  const exact = views.find((v) => v.viewId === viewId);
+  if (exact) return exact;
+  return views.find(
+    (v) => v.slot === 'sheet' && Boolean(v.viewId) && viewId.startsWith(v.viewId.split('{')[0] ?? ''),
+  );
+}
 
 /**
  * 注册用于判断当前是否处于活跃会话的只读探针（避免循环依赖 `session.store`）。
@@ -153,6 +196,7 @@ type RightPanesActions = Pick<
   | 'registerRightSidePluginSlot'
   | 'unregisterRightSidePluginSlot'
   | 'openPluginInPane'
+  | 'executePluginNavigateTarget'
   | 'closePluginTabInPane'
   | 'requestPluginSheetOpen'
   | 'selectItemForSheet'
@@ -861,7 +905,7 @@ export const createRightPanesSlice: StateCreator<
     });
   },
 
-  openPluginInPane: (paneIdx, pluginIdOrTabId) => {
+  openPluginInPane: (paneIdx, pluginIdOrTabId, options) => {
     const prev = get();
     const tabId = isPluginTabId(pluginIdOrTabId)
       ? pluginIdOrTabId
@@ -878,9 +922,8 @@ export const createRightPanesSlice: StateCreator<
 
     const prevTab = getEffectiveActiveTab(target);
     const inlineActive = isRightBaseInlineDetail(prev);
-    const shouldAutoOpenSheet =
-      !inlineActive && slot.sheet.enabled && slot.sheet.policy === 'sheet-on-open';
-    const sheetState = resolveSheetStateOnTabSwitch(
+    const allowPluginSheet = slot.sheet.enabled && slot.sheet.policy !== 'locked-compact';
+    const baseSheetState = resolveSheetStateOnTabSwitch(
       prevTab,
       tabId,
       target,
@@ -888,17 +931,58 @@ export const createRightPanesSlice: StateCreator<
       inlineActive,
     );
 
+    const explicitViewId = options?.viewId?.trim() ?? '';
+    const requestedOpenSheet =
+      options?.openSheet === true
+        ? allowPluginSheet && !inlineActive
+        : options?.openSheet === false
+          ? false
+          : baseSheetState.sheetOpen;
+    const resolvedSelectedPath = explicitViewId
+      ? explicitViewId
+      : options?.openSheet === true && allowPluginSheet
+        ? target.selectedItemPath || 'main'
+        : baseSheetState.selectedItemPath;
+
+    if (options?.openSheet === false) {
+      optimisticPluginSheetSink?.(slot.pluginId, null);
+    } else if (
+      explicitViewId ||
+      options?.openSheet === true ||
+      options?.optimisticTitle !== undefined ||
+      options?.optimisticSubtitle !== undefined ||
+      options?.skeletonKind !== undefined
+    ) {
+      const targetViewId = explicitViewId || resolvedSelectedPath || 'main';
+      const matchedBlueprint = findMatchingRegisteredView(slot.registeredViews ?? [], targetViewId);
+      const title =
+        options?.optimisticTitle?.trim() || matchedBlueprint?.title || slot.title;
+      const subtitle = options?.optimisticSubtitle?.trim();
+      const skeletonKind =
+        options?.skeletonKind?.trim() || matchedBlueprint?.skeletonKind || undefined;
+      optimisticPluginSheetSink?.(slot.pluginId, {
+        viewId: targetViewId,
+        title,
+        ...(subtitle ? { subtitle } : {}),
+        ...(skeletonKind ? { skeletonKind } : {}),
+      });
+    }
+
     const nextTarget: RightPaneState = {
       ...target,
       openPluginTabs,
       activePluginTabId: tabId,
-      ...sheetState,
+      sheetOpen: requestedOpenSheet,
+      selectedItemPath: resolvedSelectedPath,
     };
 
+    const shouldCloseOtherSheet =
+      requestedOpenSheet ||
+      (!inlineActive && slot.sheet.enabled && slot.sheet.policy === 'sheet-on-open');
     const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
     const other = prev.panes[otherIdx];
     const nextOther: RightPaneState =
-      shouldAutoOpenSheet && other.sheetOpen ? { ...other, sheetOpen: false } : other;
+      shouldCloseOtherSheet && other.sheetOpen ? { ...other, sheetOpen: false } : other;
 
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextTarget, nextOther] : [nextOther, nextTarget];
@@ -909,6 +993,127 @@ export const createRightPanesSlice: StateCreator<
       ...(prev.filePreviewMaximizedPane === paneIdx ? { filePreviewMaximizedPane: null } : {}),
       panes: nextPanes,
     });
+    return true;
+  },
+
+  executePluginNavigateTarget: (target, paneIdx = 0) => {
+    if (!target || (target.module !== 'files' && target.module !== 'git')) {
+      return false;
+    }
+    const cleanMountId = (target.mountId ?? '').trim();
+    const cleanRelPath = (target.relativePath ?? '').trim();
+    if (cleanRelPath !== '' && !isValidWorkspaceRelativePath(cleanRelPath)) {
+      return false;
+    }
+
+    const projectCtx = getProjectPathContextSnapshot(undefined);
+    let resolvedRoot = projectCtx.focusWorkspaceRoot || '';
+    if (cleanMountId) {
+      if (projectCtx.mounts.length > 0) {
+        const matchedMount = projectCtx.mounts.find(
+          (m) => m.mountId === cleanMountId && m.status !== 'detached',
+        );
+        if (!matchedMount) {
+          return false;
+        }
+        resolvedRoot = sanitizeWorkspaceRpcRoot(
+          matchedMount.activeTargetPath || matchedMount.originRootPath,
+        );
+      }
+    }
+
+    const line =
+      typeof target.line === 'number' && Number.isFinite(target.line) && target.line > 0
+        ? Math.floor(target.line)
+        : 0;
+    const staged = Boolean(target.staged);
+    const nonce = nextPluginNavigateNonce;
+    nextPluginNavigateNonce += 1;
+
+    if (target.module === 'files') {
+      if (cleanRelPath) {
+        get().openFileTabInPane(paneIdx, resolvedRoot, cleanRelPath, {
+          ...(line > 0 ? { mode: 'source' } : {}),
+        });
+      } else {
+        get().openModuleInPane(paneIdx, 'files');
+      }
+    } else {
+      get().openModuleInPane(paneIdx, 'git');
+      if (cleanRelPath) {
+        get().selectItemForSheet(paneIdx, cleanRelPath);
+        set((state) => {
+          const current = state.panes[paneIdx];
+          const updatedPane: RightPaneState = {
+            ...current,
+            selectedItemRoot: resolvedRoot || null,
+          };
+          const panes: [RightPaneState, RightPaneState] =
+            paneIdx === 0 ? [updatedPane, state.panes[1]] : [state.panes[0], updatedPane];
+          return { panes };
+        });
+      }
+    }
+
+    set({
+      lastPluginNavigateTarget: {
+        module: target.module,
+        mountId: cleanMountId,
+        relativePath: cleanRelPath,
+        line,
+        staged,
+        resolvedRoot,
+        nonce,
+      },
+    });
+
+    // 异步联动工作区与会话 Store（行号滚动定位、Git staged/changes 筛选与挂载切换），保持零静态循环依赖。
+    void Promise.all([
+      import('../workspace.store'),
+      import('../session.store'),
+    ])
+      .then(([{ useWorkspaceStore }, { useSessionStore }]) => {
+        const wsState = useWorkspaceStore.getState();
+        const activeSid = useSessionStore.getState().activeSessionId ?? '';
+        if (cleanMountId && activeSid) {
+          switchSessionActiveMount(activeSid, cleanMountId);
+        }
+        const effectiveRoot = resolvedRoot || wsState.workspaceRoot || '';
+        if (target.module === 'files') {
+          if (cleanRelPath) {
+            if (!resolvedRoot && effectiveRoot) {
+              get().openFileTabInPane(paneIdx, effectiveRoot, cleanRelPath, {
+                ...(line > 0 ? { mode: 'source' } : {}),
+              });
+            }
+            useWorkspaceStore.setState({ selectedFilePath: cleanRelPath });
+            if (line >= 1) {
+              wsState.requestRevealSourceLine({
+                workspaceRoot: effectiveRoot,
+                filePath: cleanRelPath,
+                line,
+              });
+            }
+          }
+        } else {
+          useWorkspaceStore.setState({
+            gitSubView: 'changes',
+            inspectorTab: 'diff',
+            selectedDiffStaged: staged,
+            diffFilter: staged ? 'staged' : 'all',
+            ...(cleanRelPath ? { selectedFilePath: cleanRelPath } : {}),
+          });
+          if (line >= 1 && cleanRelPath) {
+            wsState.requestRevealSourceLine({
+              workspaceRoot: effectiveRoot,
+              filePath: cleanRelPath,
+              line,
+            });
+          }
+        }
+      })
+      .catch(() => {});
+
     return true;
   },
 

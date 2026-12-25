@@ -160,7 +160,18 @@
     "pluginStatus": {
       "title": "Status",
       "actionUnavailable": "Extension action unavailable",
-      "actionFailed": "Extension action failed"
+      "actionFailed": "Extension action failed",
+      "sourceManual": "Pinned",
+      "sourceMcp": "AI linked",
+      "dropReadyHint": "Drag an extension link pill here to pin it to status",
+      "dropHoverHint": "Release to pin to board status",
+      "trackedToast": "Pinned to board status: {{label}}",
+      "trackFailedToast": "Failed to pin item to board status",
+      "untrackedToast": "Removed \"{{label}}\" from board status",
+      "untrackFailedToast": "Failed to remove item from board status",
+      "untrackAria": "Remove {{label}} from board status",
+      "untrackDragHint": "Release to remove from board status",
+      "undoAction": "Undo"
     },
     "project": {
       "projectsCount": "{{count}} projects",
@@ -554,7 +565,8 @@
       "editAria": "Edit comment",
       "deleteAria": "Delete comment",
       "clickToEditTitle": "Click to edit comment"
-    }
+    },
+    "remoteLocalOpenDisabled": "Remote device files cannot be opened directly in local desktop apps"
   },
   "git": {
     "status": {
@@ -1128,6 +1140,24 @@
       "openDeviceSettings": "Devices & Updates",
       "groupUnread": "Updated",
       "groupRecent": "All Artifacts"
-    }
+    },
+    "create": {
+      "openButton": "New Artifact",
+      "dialogTitle": "New Artifact",
+      "dialogDesc": "Create a document or interactive web artifact on the selected device to edit and annotate anytime.",
+      "titleLabel": "Title",
+      "titlePlaceholder": "e.g. Design Review Notes",
+      "typeLabel": "Type",
+      "contentLabel": "Initial Content (Optional)",
+      "contentPlaceholder": "Enter initial content, or leave blank to start empty…",
+      "uploadFileBtn": "Import Local File",
+      "uploadFileLoaded": "Loaded file: {{name}}",
+      "submit": "Create Artifact",
+      "submitting": "Creating…",
+      "createdToast": "Artifact created",
+      "titleRequired": "Please enter a title"
+    },
+    "targetDeviceLabel": "Create on device",
+    "remoteReadOnlyLocalHint": "This artifact resides on remote device \"{{device}}\" and cannot be opened in local Finder."
   }
 }

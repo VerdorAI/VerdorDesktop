@@ -1,0 +1,196 @@
+/**
+ * `[Renderer]` 开放幽篁无框布局与导航 SDUI 原语（`toolbar` / `segmented`）及紧凑列表聚合导出。
+ *
+ * @remarks
+ * 承接 `design/0078` 与 `spec/0005` / `spec/0007` / `spec/0008`：
+ * - 100% 消费双主题语义 CSS 变量，零硬编码色值、零 `transition-all`、零业务插件 ID 特判；
+ * - `toolbar` 提供 `h-9`（compact）/ `h-10`（sheet）仅底发丝线无框顶栏；
+ * - `segmented` 封装宿主 {@link SegmentedControl}，支持 `clientOnly: true` 0ms 纯本地切页。
+ *
+ * @packageDocumentation
+ */
+
+import * as React from 'react';
+import type { PluginViewNodeDto } from '@shared/types/index';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { cn } from '@/lib/utils';
+import { interpolateSafeText } from '../safeExpr';
+import type { SduiNodeProps } from '../sduiStyles';
+import { useSduiHostContext } from './context';
+
+export { SduiCompactListNode, type SduiCompactListNodeProps } from './SduiCompactListNode';
+
+// ==============================
+// 导出无框顶栏与分段控制条属性契约
+// ==============================
+
+/**
+ * {@link SduiToolbarNode} 无框顶栏属性。
+ */
+export interface SduiToolbarNodeProps {
+  /** 视图节点定义。 */
+  readonly node: PluginViewNodeDto;
+  /** 已解析的 `propsJson` 字典。 */
+  readonly props: Record<string, unknown>;
+  /** 插值后的标签或标题文本。 */
+  readonly titleText?: string;
+  /** 子节点渲染内容。 */
+  readonly children?: React.ReactNode;
+}
+
+/**
+ * {@link SduiSegmentedNode} 无框分段控制条属性。
+ */
+export interface SduiSegmentedNodeProps extends SduiNodeProps {
+  /** 已解析的 `propsJson` 字典。 */
+  readonly props: Record<string, unknown>;
+  /** 渲染激活子面板时的递归回调。 */
+  readonly renderChildNode?: (child: PluginViewNodeDto, index: number) => React.ReactNode;
+}
+
+// ==============================
+// 导出无框顶栏与分段控制条原语组件
+// ==============================
+
+/**
+ * `[Renderer]` 渲染仅带底发丝线的无框工具顶栏（`kind: "toolbar"`）。
+ */
+export const SduiToolbarNode: React.FC<SduiToolbarNodeProps> = ({
+  node,
+  props,
+  titleText,
+  children,
+}) => {
+  const { slot } = useSduiHostContext();
+  const isSheetBar = slot === 'sheet' || props.variant === 'sheet' || props.size === 'sheet';
+
+  return (
+    <div
+      data-sdui-node={node.id}
+      data-sdui-kind="toolbar"
+      className={cn(
+        'flex shrink-0 items-center justify-between gap-1.5 border-b border-border/60 px-2.5 select-none',
+        isSheetBar ? 'h-10' : 'h-9',
+      )}
+    >
+      {titleText && !React.Children.count(children) ? (
+        <span className="truncate text-[12.5px] font-medium text-foreground">{titleText}</span>
+      ) : (
+        children
+      )}
+    </div>
+  );
+};
+
+/**
+ * `[Renderer]` 渲染宿主同源丝绒分段控制条原语（`kind: "segmented"`）。
+ */
+export const SduiSegmentedNode: React.FC<SduiSegmentedNodeProps> = ({
+  node,
+  props,
+  state,
+  onStateChange,
+  onAction,
+  renderChildNode,
+}) => {
+  const stateKey = node.stateKey || `${node.id}_seg`;
+  const rawOptions = Array.isArray(props.options)
+    ? (props.options as Array<{
+        value?: unknown;
+        label?: unknown;
+        count?: unknown;
+        badge?: unknown;
+        disabled?: unknown;
+      }>)
+    : [];
+  const children = node.children ?? [];
+
+  const options = React.useMemo(() => {
+    if (rawOptions.length > 0) {
+      return rawOptions
+        .map((opt) => {
+          const val = String(opt.value ?? '').trim();
+          if (!val) return null;
+          const labelText = interpolateSafeText(String(opt.label ?? val), state);
+          const hasCount = typeof opt.count === 'number' && Number.isFinite(opt.count);
+          const badgeText =
+            typeof opt.badge === 'string' && opt.badge.trim() ? opt.badge.trim() : '';
+          return {
+            value: val,
+            ariaLabel: labelText,
+            disabled: Boolean(opt.disabled),
+            dataAttributes: { 'data-sdui-segment': val },
+            label:
+              hasCount || badgeText ? (
+                <span className="inline-flex items-center gap-1">
+                  <span>{labelText}</span>
+                  <span className="font-mono text-[10.5px] opacity-75 tabular-nums">
+                    {hasCount ? String(opt.count) : badgeText}
+                  </span>
+                </span>
+              ) : (
+                labelText
+              ),
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+    }
+
+    return children.map((ch) => {
+      const text = interpolateSafeText(ch.label || ch.text || ch.id, state);
+      return {
+        value: ch.id,
+        ariaLabel: text,
+        dataAttributes: { 'data-sdui-segment': ch.id },
+        label: text,
+      };
+    });
+  }, [children, rawOptions, state]);
+
+  const currentValue = String(state[stateKey] ?? options[0]?.value ?? '');
+  const isFullGrid = props.layout === 'grid' || props.fullWidth !== false;
+
+  const handleChange = React.useCallback(
+    (nextVal: string) => {
+      onStateChange(stateKey, nextVal);
+      if (!node.clientOnly && node.actionId) {
+        onAction({
+          actionId: node.actionId,
+          actionKind: node.actionKind || 'call_plugin_action',
+          payloadJson: JSON.stringify({ value: nextVal, [stateKey]: nextVal }),
+        });
+      }
+    },
+    [node.actionId, node.actionKind, node.clientOnly, onAction, onStateChange, stateKey],
+  );
+
+  const activeChildPanel =
+    children.length > 0 ? (children.find((ch) => ch.id === currentValue) ?? null) : null;
+
+  return (
+    <div
+      data-sdui-node={node.id}
+      data-sdui-kind="segmented"
+      className={cn(props.flush ? '' : 'px-2.5 py-1.5', activeChildPanel && 'space-y-2')}
+    >
+      <SegmentedControl
+        value={currentValue}
+        options={options}
+        onChange={handleChange}
+        ariaLabel={interpolateSafeText(node.label, state) || stateKey}
+        size={props.size === 'xs' ? 'xs' : 'sm'}
+        layout={isFullGrid && options.length > 1 ? 'grid' : 'inline'}
+        className={cn(
+          isFullGrid && options.length === 2 && 'grid-cols-2 w-full',
+          isFullGrid && options.length === 3 && 'grid-cols-3 w-full',
+          isFullGrid && options.length === 4 && 'grid-cols-4 w-full',
+        )}
+      />
+      {activeChildPanel && renderChildNode && (activeChildPanel.children?.length ?? 0) > 0 ? (
+        <div data-slot="sdui-segmented-panel">
+          {activeChildPanel.children!.map((sub, idx) => renderChildNode(sub, idx))}
+        </div>
+      ) : null}
+    </div>
+  );
+};

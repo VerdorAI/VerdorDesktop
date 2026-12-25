@@ -2,6 +2,7 @@ import * as React from 'react';
 import { m } from 'motion/react';
 import { ChevronsRight } from 'lucide-react';
 import { PluginPaneContent } from '@/features/plugins/PluginPaneContent';
+import { useActivePluginDaemonKey } from '@/features/plugins/sdui/primitives/context';
 import { buildPluginViewCacheKey } from '@/features/plugins/sdui/viewCache';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useDeferredMount } from '@/lib/asyncRender';
@@ -17,6 +18,7 @@ import {
   type RightPaneState,
   type RightSidePluginSlot,
 } from '@/stores/ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { RightPluginIcon } from './RightModuleIcon';
 import { SheetContentLoading } from './SheetContentLoading';
 import { useSheetExpandPhaseContext } from './sheetExpandPhase';
@@ -57,13 +59,13 @@ export interface RightPluginSlotPaneProps {
  * @internal
  *
  * @remarks
- * 依据插件槽位契约协调双区布局与安全渲染边界：
- * - **策略约束**：严格区分 `locked-compact`（禁止展开 Sheet）与 `sheet-on-select` / `sheet-on-open`；
- * - **运行时挂载**：当 {@link usePluginStore} 中存在已同步的插件宿主实例时，通过 {@link PluginPaneContent}
- *   按模式挂载声明式 SDUI 视图、沙箱 `<iframe sandbox="allow-scripts">` 或未信任插件审批卡；未连接宿主实例时回退渲染槽位说明卡片；
- * - **瞬态模糊入场与移动端适配**：展开 Sheet 时左侧详情槽位使用 `m.div` 与 {@link createTransientBlurPreset}
- *   播放 `<= 3px` 瞬态模糊入场并在完成后调用 {@link clearInlineMotionFilter} 回收滤镜，右侧紧凑列表保持静止；
- *   在移动 Web（`< 768px`）Sheet 全屏展开态下自动隐藏右侧紧凑列表以让出全屏阅读宽度。
+ * 承接 `design/0008`、`design/0078` 与 `spec/0005` / `spec/0008`：
+ * - **策略约束**：严格区分紧凑锁定与按需展开策略，在按需选择展开策略或 `chromeMode: 'edge'` 下
+ *   默认保持紧凑单列且不渲染底部冗余展开按钮；
+ * - **全出血无框与严格两栏语境导航（`chromeMode: 'edge'`）**：去除宿主默认 `p-3` / `p-4` 外边距与重复的
+ *   二级 `h-10` 顶栏（顶栏收起统一由卡片头承载），并在展开非 `main` 详情 Sheet 时，以左侧 `flex-1`
+ *   全出血主画幅配对右侧 `280px` `${sheetViewId}:rail` 语境导航轨（共享同一份 `localViewState`，未实现 `:rail` 时优雅回退 `main`）；
+ * - **0ms 乐观展开**：当缓存视图或乐观快照已就绪时跳过延迟骨架门控，并行发起视图与切片拉取。
  *
  * @param props - 组件属性 {@link RightPluginSlotPaneProps}
  * @returns 插件槽位容器元素
@@ -80,16 +82,53 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const requestPluginSheetOpen = useUiStore((s) => s.requestPluginSheetOpen);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const daemonKey = useActivePluginDaemonKey();
+
   const hasLivePlugin = usePluginStore((s) =>
     s.plugins.some((p) => p.pluginId === slot.pluginId),
   );
   const sheetViewId = pane.selectedItemPath || 'main';
-  const sheetCacheKey = buildPluginViewCacheKey(slot.pluginId, sheetViewId, 'sheet');
-  const sheetDocTitle = usePluginStore((s) => s.views[sheetCacheKey]?.document.title ?? '');
+  const scopedSheetKey = buildPluginViewCacheKey({
+    nodeKey: daemonKey,
+    workspaceScope: workspaceRoot,
+    pluginId: slot.pluginId,
+    viewId: sheetViewId,
+    slot: 'sheet',
+  });
+  const compatSheetKey = buildPluginViewCacheKey(slot.pluginId, sheetViewId, 'sheet');
+  const sheetCachedEntry = usePluginStore(
+    (s) => s.views[scopedSheetKey] ?? (!workspaceRoot ? s.views[compatSheetKey] : undefined),
+  );
+  const scopedCompactKey = buildPluginViewCacheKey({
+    nodeKey: daemonKey,
+    workspaceScope: workspaceRoot,
+    pluginId: slot.pluginId,
+    viewId: 'main',
+    slot: 'compact',
+  });
+  const compatCompactKey = buildPluginViewCacheKey(slot.pluginId, 'main', 'compact');
+  const compactCachedEntry = usePluginStore(
+    (s) => s.views[scopedCompactKey] ?? (!workspaceRoot ? s.views[compatCompactKey] : undefined),
+  );
+  const optimisticSheet = usePluginStore(
+    (s) => s.optimisticSheetByPlugin[slot.pluginId] ?? null,
+  );
+
+  const sheetDoc = sheetCachedEntry?.document;
+  const sheetDocTitle = sheetDoc?.title ?? '';
+  const isEdgeChrome =
+    slot.chromeMode === 'edge' ||
+    sheetDoc?.chromeMode === 'edge' ||
+    compactCachedEntry?.document.chromeMode === 'edge';
+
   const { contentReady: expandContentReady } = useSheetExpandPhaseContext();
   const sheetViewKey = `${slot.pluginId}::${sheetViewId}`;
-  const sheetViewReady = useDeferredMount(sheetViewKey);
-  const contentReady = expandContentReady && sheetViewReady;
+  const canImmediateMountSheet = Boolean(sheetCachedEntry || optimisticSheet || isEdgeChrome);
+  const sheetViewReady = useDeferredMount(sheetViewKey, {
+    immediate: canImmediateMountSheet,
+  });
+  const contentReady = canImmediateMountSheet || (expandContentReady && sheetViewReady);
 
   const sheetRef = React.useRef<HTMLDivElement | null>(null);
   const sheetPreset = React.useMemo(
@@ -113,11 +152,15 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const isOverlaySheet = allowSheet && pane.sheetOpen && !inlineDetail;
   const showSheet = allowSheet && (isOverlaySheet || inlineDetail);
   const hideCompactList = isMobileViewport && showSheet;
+  const showContextualRail = showSheet && isEdgeChrome && sheetViewId !== 'main';
+  const showLegacyExpandTrigger =
+    allowSheet && !showSheet && !isEdgeChrome && slot.sheet.policy !== 'sheet-on-select';
 
   return (
     <div
       data-slot="right-plugin-pane"
       data-plugin-id={slot.pluginId}
+      data-chrome-mode={isEdgeChrome ? 'edge' : 'default'}
       data-plugin-sheet-policy={slot.sheet.policy}
       data-plugin-locked-compact={allowSheet ? 'false' : 'true'}
       data-inline-detail={inlineDetail && allowSheet ? 'true' : 'false'}
@@ -134,10 +177,10 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
           onAnimationComplete={() => clearInlineMotionFilter(sheetRef.current)}
           className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background"
         >
-          {!isMobileViewport ? (
+          {!isMobileViewport && !isEdgeChrome ? (
             <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/25 px-3.5 text-[12px]">
               <div className="flex min-w-0 items-center gap-2">
-                <RightPluginIcon icon={slot.icon} className="size-3.5 shrink-0 text-primary" />
+                <RightPluginIcon icon={slot.icon} className="size-3.5 shrink-0 text-emphasis" />
                 <span className="shrink-0 font-medium text-foreground">{slot.title}</span>
                 {sheetDocTitle && sheetDocTitle !== slot.title ? (
                   <span className="truncate text-[11.5px] text-muted-foreground">
@@ -161,7 +204,10 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
 
           <div
             data-plugin-view-slot="sheet"
-            className="min-h-0 flex-1 overflow-y-auto p-4 text-[12.5px]"
+            className={cn(
+              'min-h-0 flex-1 overflow-y-auto text-[12.5px]',
+              isEdgeChrome ? 'flex flex-col' : 'p-4',
+            )}
           >
             {!contentReady ? (
               <SheetContentLoading
@@ -174,9 +220,11 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                 pluginId={slot.pluginId}
                 slot="sheet"
                 viewId={sheetViewId}
+                paneIdx={paneIdx}
+                edgeChrome={isEdgeChrome}
               />
             ) : (
-              <div className="space-y-3 rounded-lg border border-border bg-card p-4">
+              <div className={cn('space-y-3 rounded-lg border border-border bg-card p-4', isEdgeChrome && 'm-3')}>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[12.5px] font-medium text-foreground">
                     {t('shell.pluginDetailTitle', { title: slot.title })}
@@ -194,15 +242,45 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
       {!hideCompactList ? (
         <div
           data-slot="right-plugin-list"
+          data-contextual-rail={showContextualRail ? 'true' : undefined}
           className={cn(
-            'flex min-w-0 flex-col overflow-y-auto bg-background p-3',
-            showSheet ? 'w-[292px] shrink-0 border-l border-border' : 'w-full flex-1',
+            'flex min-w-0 flex-col overflow-y-auto bg-background',
+            !isEdgeChrome && 'p-3',
+            showSheet
+              ? cn(isEdgeChrome ? 'w-[280px]' : 'w-[292px]', 'shrink-0 border-l border-border')
+              : 'w-full flex-1',
           )}
         >
           {hasLivePlugin ? (
-            <div data-plugin-view-slot="compact" className="min-w-0 flex-1 space-y-2.5 text-[12px]">
-              <PluginPaneContent pluginId={slot.pluginId} slot="compact" />
-              {allowSheet && !showSheet ? (
+            <div
+              data-plugin-view-slot="compact"
+              className={cn(
+                'min-w-0 flex-1 text-[12px]',
+                isEdgeChrome ? 'flex flex-col' : 'space-y-2.5',
+              )}
+            >
+              {showContextualRail ? (
+                <PluginPaneContent
+                  key={`rail:${sheetViewId}`}
+                  pluginId={slot.pluginId}
+                  slot="compact"
+                  viewId={`${sheetViewId}:rail`}
+                  sharedStateViewId={sheetViewId}
+                  fallbackToMainOnMissing
+                  paneIdx={paneIdx}
+                  edgeChrome
+                />
+              ) : (
+                <PluginPaneContent
+                  key="compact:main"
+                  pluginId={slot.pluginId}
+                  slot="compact"
+                  viewId="main"
+                  paneIdx={paneIdx}
+                  edgeChrome={isEdgeChrome}
+                />
+              )}
+              {showLegacyExpandTrigger ? (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   <button
                     type="button"
@@ -214,7 +292,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                         pane.selectedItemPath || 'main',
                       )
                     }
-                    className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
+                    className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-emphasis/50 hover:text-emphasis"
                   >
                     {t('shell.expandDetail')}
                   </button>
@@ -222,10 +300,10 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
               ) : null}
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className={cn('space-y-3', isEdgeChrome && 'p-3')}>
               <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-border bg-muted/45 px-3 py-2 text-[12px]">
                 <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-                  <RightPluginIcon icon={slot.icon} className="size-3.5 shrink-0 text-primary" />
+                  <RightPluginIcon icon={slot.icon} className="size-3.5 shrink-0 text-emphasis" />
                   <span className="truncate">{slot.title}</span>
                 </span>
               </div>
@@ -237,7 +315,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                 <p className="leading-relaxed text-foreground/90">
                   {slot.description || t('shell.pluginCompactFallback')}
                 </p>
-                {allowSheet ? (
+                {showLegacyExpandTrigger ? (
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
                     <button
                       type="button"
@@ -249,9 +327,9 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                           pane.selectedItemPath || 'main',
                         )
                       }
-                      className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
+                      className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-emphasis/50 hover:text-emphasis"
                     >
-                      {showSheet ? t('shell.refreshDetailView') : t('shell.expandDetail')}
+                      {t('shell.expandDetail')}
                     </button>
                   </div>
                 ) : null}

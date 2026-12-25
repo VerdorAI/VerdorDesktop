@@ -3,17 +3,45 @@ import type {
   PluginViewNodeDto,
   PluginViewPatchDto,
 } from '@shared/types/index';
+import {
+  PluginDataSliceCache,
+  buildPluginDataSliceCacheKey,
+  canonicalizeSliceParamsJson,
+  normalizePluginNodeScope,
+  normalizePluginWorkspaceScope,
+  sharedPluginDataSliceCache,
+  type BuildPluginDataSliceCacheKeyInput,
+  type CachedPluginDataSliceEntry,
+} from './dataSliceCache';
+
+export {
+  PluginDataSliceCache,
+  buildPluginDataSliceCacheKey,
+  canonicalizeSliceParamsJson,
+  normalizePluginNodeScope,
+  normalizePluginWorkspaceScope,
+  sharedPluginDataSliceCache,
+  type BuildPluginDataSliceCacheKeyInput,
+  type CachedPluginDataSliceEntry,
+};
 
 // ==============================
 // 导出缓存条目类型与键/补丁辅助
 // ==============================
 
-/**
- * 缓存在内存与 IndexedDB 中的插件声明式 SDUI 视图快照条目。
- */
+/** SDUI 视图双层缓存 IndexedDB 库名（v2 引入 `nodeKey + workspaceScope` 隔离键，`design/0078`）。 */
+export const PLUGIN_VIEW_CACHE_IDB_NAME = 'verdor-plugin-sdui-cache-v2';
+
+/** 缓存在内存与 IndexedDB 中的插件声明式 SDUI 视图快照条目。 */
 export interface CachedPluginViewEntry {
   /** 由 {@link buildPluginViewCacheKey} 生成的唯一复合缓存键。 */
   readonly key: string;
+  /** 归属守护进程标识（用于跨设备 IndexedDB 与内存缓存隔离）。 */
+  readonly daemonId?: string;
+  /** 归一化后的节点作用域键（与 `daemonId` 同义，默认 `'local'`）。 */
+  readonly nodeKey?: string;
+  /** 归一化后的工作区作用域键（默认 `'__global__'`，防多项目串缓存）。 */
+  readonly workspaceScope?: string;
   /** 所属插件唯一标识。 */
   readonly pluginId: string;
   /** 目标视图 ID（默认 `'main'`）。 */
@@ -32,28 +60,67 @@ export interface CachedPluginViewEntry {
   readonly updatedAt: number;
 }
 
+/** {@link buildPluginViewCacheKey} 的对象参数重载契约。 */
+export interface BuildPluginViewCacheKeyInput {
+  readonly pluginId: string;
+  readonly viewId?: string;
+  readonly slot?: 'compact' | 'sheet';
+  readonly nodeKey?: string;
+  readonly daemonId?: string;
+  readonly workspaceScope?: string;
+  readonly workspaceRoot?: string;
+}
+
 /**
- * 构造插件 SDUI 视图缓存的标准复合键值 `${pluginId}::${viewId || 'main'}::${slot}`。
- *
- * @param pluginId - 插件 ID
- * @param viewId - 视图 ID，传入空串时自动归一化为 `'main'`
- * @param slot - 渲染槽位（`'compact'` | `'sheet'`）
- * @returns 用于内存 `Map` 与 IndexedDB `keyPath` 的唯一键字符串
+ * 构造按节点与工作区强隔离的插件 SDUI 视图缓存键
+ * `${nodeKey || 'local'}::${workspaceScope || '__global__'}::${pluginId}::${viewId || 'main'}::${slot}`。
  */
+export function buildPluginViewCacheKey(input: BuildPluginViewCacheKeyInput): string;
 export function buildPluginViewCacheKey(
   pluginId: string,
   viewId: string,
   slot: 'compact' | 'sheet',
+  nodeKey?: string,
+  workspaceScope?: string,
+): string;
+export function buildPluginViewCacheKey(
+  nodeKey: string,
+  workspaceScope: string,
+  pluginId: string,
+  viewId: string,
+  slot: 'compact' | 'sheet',
+): string;
+export function buildPluginViewCacheKey(
+  arg0: string | BuildPluginViewCacheKeyInput,
+  arg1?: string,
+  arg2?: string,
+  arg3?: string,
+  arg4?: string,
 ): string {
-  return `${pluginId}::${viewId || 'main'}::${slot}`;
+  if (typeof arg0 === 'object' && arg0 !== null) {
+    const node = normalizePluginNodeScope(arg0.nodeKey ?? arg0.daemonId);
+    const ws = normalizePluginWorkspaceScope(arg0.workspaceScope ?? arg0.workspaceRoot);
+    const pid = arg0.pluginId.trim();
+    const vid = (arg0.viewId ?? '').trim() || 'main';
+    const resolvedSlot: 'compact' | 'sheet' = arg0.slot === 'sheet' ? 'sheet' : 'compact';
+    return `${node}::${ws}::${pid}::${vid}::${resolvedSlot}`;
+  }
+  if ((arg4 === 'compact' || arg4 === 'sheet') && arg2 !== 'compact' && arg2 !== 'sheet') {
+    const node = normalizePluginNodeScope(arg0);
+    const ws = normalizePluginWorkspaceScope(arg1);
+    const pid = (arg2 ?? '').trim();
+    const vid = (arg3 ?? '').trim() || 'main';
+    return `${node}::${ws}::${pid}::${vid}::${arg4}`;
+  }
+  const pid = arg0.trim();
+  const vid = (arg1 ?? '').trim() || 'main';
+  const resolvedSlot: 'compact' | 'sheet' = arg2 === 'sheet' ? 'sheet' : 'compact';
+  const node = normalizePluginNodeScope(arg3);
+  const ws = normalizePluginWorkspaceScope(arg4);
+  return `${node}::${ws}::${pid}::${vid}::${resolvedSlot}`;
 }
 
-/**
- * 安全解析 SDUI 视图序列化状态 JSON 字符串。
- *
- * @param raw - 原始 JSON 字符串
- * @returns 解析成功的纯键值对对象；为空、语法错误或解析结果非普通对象（如数组）时返回 `{}`
- */
+/** 安全解析 SDUI 视图序列化状态 JSON 字符串；异常或非普通对象时返回 `{}`。 */
 export function parseStateJsonSafe(raw: string | undefined): Record<string, unknown> {
   if (!raw || !raw.trim()) return {};
   try {
@@ -70,8 +137,8 @@ export function parseStateJsonSafe(raw: string | undefined): Record<string, unkn
 // 私有持久化常量与补丁操作辅助
 // ==============================
 
-const IDB_NAME = 'verdor-plugin-sdui-cache-v1'; // IndexedDB 数据库名称
-const IDB_STORE = 'views';                     // IndexedDB 对象存储仓库名称
+const IDB_NAME = PLUGIN_VIEW_CACHE_IDB_NAME;
+const IDB_STORE = 'views';
 
 function replaceNodeById(
   root: PluginViewNodeDto | null | undefined,
@@ -79,20 +146,13 @@ function replaceNodeById(
   replacement: PluginViewNodeDto,
 ): PluginViewNodeDto | null {
   if (!root) return null;
-  if (root.id === targetId) {
-    return replacement;
-  }
-  if (!root.children || root.children.length === 0) {
-    return root;
-  }
+  if (root.id === targetId) return replacement;
+  if (!root.children || root.children.length === 0) return root;
   let changed = false;
   const nextChildren = root.children.map((child) => {
     const updated = replaceNodeById(child, targetId, replacement);
-    if (updated && updated !== child) {
-      changed = true;
-      return updated;
-    }
-    return child;
+    if (updated && updated !== child) changed = true;
+    return updated ?? child;
   });
   return changed ? { ...root, children: nextChildren } : root;
 }
@@ -109,10 +169,9 @@ function applyJsonPointerOp(
     .filter(Boolean);
 
   if (segments.length === 0) {
-    if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
-      return { ...state, ...(payload as Record<string, unknown>) };
-    }
-    return state;
+    return payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? { ...state, ...(payload as Record<string, unknown>) }
+      : state;
   }
 
   const clone: Record<string, unknown> = structuredClone
@@ -121,21 +180,15 @@ function applyJsonPointerOp(
 
   let cursor: Record<string, unknown> = clone;
   for (let i = 0; i < segments.length - 1; i += 1) {
-    const seg = segments[i];
-    if (seg === '__proto__' || seg === 'constructor' || seg === 'prototype') {
-      return state;
-    }
+    const seg = segments[i]!;
+    if (seg === '__proto__' || seg === 'constructor' || seg === 'prototype') return state;
     const next = cursor[seg];
-    if (!next || typeof next !== 'object') {
-      cursor[seg] = {};
-    }
+    if (!next || typeof next !== 'object') cursor[seg] = {};
     cursor = cursor[seg] as Record<string, unknown>;
   }
 
-  const leaf = segments[segments.length - 1];
-  if (leaf === '__proto__' || leaf === 'constructor' || leaf === 'prototype') {
-    return state;
-  }
+  const leaf = segments[segments.length - 1]!;
+  if (leaf === '__proto__' || leaf === 'constructor' || leaf === 'prototype') return state;
 
   if (op === 'remove') {
     delete cursor[leaf];
@@ -150,9 +203,7 @@ function applyJsonPointerOp(
 }
 
 function openCacheDb(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') {
-    return Promise.resolve(null);
-  }
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   return new Promise((resolve) => {
     try {
       const req = indexedDB.open(IDB_NAME, 1);
@@ -176,16 +227,6 @@ function openCacheDb(): Promise<IDBDatabase | null> {
 
 /**
  * `[Renderer]` 按序将增量补丁列表 {@link PluginViewPatchDto} 应用至现有缓存视图条目。
- *
- * @remarks
- * - 自动跳过 `patch.dataRev > 0` 且小于当前 `dataRev` 的乱序陈旧补丁；
- * - 若补丁指定了 `targetNodeId` 与 `replacementNode`，仅替换对应子树分支，未受影响节点保持原引用；
- * - 若补丁携带 JSON Pointer 状态变更（`replace` / `remove` / `append_items`），对状态执行不可变更新，
- *   保留用户当前的标签页、折叠态等无关局部交互状态，同时自动过滤 `__proto__` 等原型污染键。
- *
- * @param entry - 当前已缓存的视图条目
- * @param patches - 待应用的增量补丁序列
- * @returns 合并补丁后的全新只读视图条目；若 `patches` 为空则直接返回原 `entry` 引用
  */
 export function applyPluginViewPatches(
   entry: CachedPluginViewEntry,
@@ -198,12 +239,8 @@ export function applyPluginViewPatches(
   let nextDataRev = entry.dataRev;
 
   for (const patch of patches) {
-    if (patch.dataRev > 0 && patch.dataRev < nextDataRev) {
-      continue;
-    }
-    if (patch.dataRev > nextDataRev) {
-      nextDataRev = patch.dataRev;
-    }
+    if (patch.dataRev > 0 && patch.dataRev < nextDataRev) continue;
+    if (patch.dataRev > nextDataRev) nextDataRev = patch.dataRev;
 
     if (patch.targetNodeId && patch.replacementNode) {
       nextDoc = {
@@ -219,7 +256,7 @@ export function applyPluginViewPatches(
         const parsed = JSON.parse(patch.payloadJson) as unknown;
         nextState = applyJsonPointerOp(nextState, patch.op || 'replace', patch.path || '', parsed);
       } catch {
-        // 安全忽略格式损坏的补丁载荷，避免单条异常中断整批渲染
+        // 安全忽略格式损坏的补丁载荷
       }
     }
     if (patch.nextCursor) {
@@ -237,32 +274,17 @@ export function applyPluginViewPatches(
 }
 
 /**
- * `[Renderer]` SDUI 视图双层快照缓存（内存 `Map` + 异步 IndexedDB）。
- *
- * @remarks
- * 用于在切换侧栏标签页或跨连接重连时支持 `NOT_MODIFIED` 零重绘协商（`design/0014 §4.3`）。
- * 在无 `indexedDB`（如单元测试 Node 环境）或浏览器隐私模式下触发配额/打开失败时，
- * 自动静默降级为纯内存缓存，不抛出未捕获异常。
+ * `[Renderer]` SDUI 视图双层快照缓存（内存 `Map` + 异步 IndexedDB `verdor-plugin-sdui-cache-v2`）。
  */
 export class PluginViewCache {
   private readonly mem = new Map<string, CachedPluginViewEntry>();
 
-  /**
-   * 同步读取内存层缓存条目（不访问 IndexedDB）。
-   *
-   * @param key - 由 {@link buildPluginViewCacheKey} 生成的缓存键
-   * @returns 命中时返回缓存条目，否则返回 `undefined`
-   */
+  /** 同步读取内存层缓存条目（不访问 IndexedDB）。 */
   public getSync(key: string): CachedPluginViewEntry | undefined {
     return this.mem.get(key);
   }
 
-  /**
-   * 优先从内存读取缓存条目，未命中时异步回溯 IndexedDB 并回填内存层。
-   *
-   * @param key - 由 {@link buildPluginViewCacheKey} 生成的缓存键
-   * @returns 找到的视图条目，缺失或 IndexedDB 不可用时返回 `undefined`
-   */
+  /** 优先从内存读取缓存条目，未命中时异步回溯 IndexedDB 并回填内存层。 */
   public async get(key: string): Promise<CachedPluginViewEntry | undefined> {
     const hit = this.mem.get(key);
     if (hit) return hit;
@@ -273,13 +295,10 @@ export class PluginViewCache {
     return new Promise((resolve) => {
       try {
         const tx = db.transaction(IDB_STORE, 'readonly');
-        const store = tx.objectStore(IDB_STORE);
-        const req = store.get(key);
+        const req = tx.objectStore(IDB_STORE).get(key);
         req.onsuccess = () => {
           const val = req.result as CachedPluginViewEntry | undefined;
-          if (val) {
-            this.mem.set(key, val);
-          }
+          if (val) this.mem.set(key, val);
           resolve(val);
         };
         req.onerror = () => resolve(undefined);
@@ -289,33 +308,51 @@ export class PluginViewCache {
     });
   }
 
-  /**
-   * 将视图条目写入内存层并异步持久化至 IndexedDB（写入异常静默忽略）。
-   *
-   * @param entry - 待缓存的完整视图快照条目
-   */
+  /** 将视图条目写入内存层并异步持久化至 IndexedDB（写入异常静默忽略）。 */
   public set(entry: CachedPluginViewEntry): void {
     this.mem.set(entry.key, entry);
     void openCacheDb().then((db) => {
       if (!db) return;
       try {
-        const tx = db.transaction(IDB_STORE, 'readwrite');
-        tx.objectStore(IDB_STORE).put(entry);
+        db.transaction(IDB_STORE, 'readwrite').objectStore(IDB_STORE).put(entry);
       } catch {
-        // 优雅忽略 IndexedDB 配额不足或隐私模式只读异常
+        // 优雅忽略 IndexedDB 配额不足或只读异常
       }
     });
   }
 
-  /**
-   * 清空当前进程内存层中的所有视图快照（不影响 IndexedDB 已持久化副本）。
-   */
+  /** 按插件 ID（及可选节点与工作区过滤条件）失效清理内存中的视图快照。 */
+  public invalidateByPlugin(
+    pluginId: string,
+    filter?: { readonly nodeKey?: string; readonly workspaceScope?: string },
+  ): number {
+    const cleanPlugin = pluginId.trim();
+    if (!cleanPlugin) return 0;
+    const expectedNode = filter?.nodeKey ? normalizePluginNodeScope(filter.nodeKey) : null;
+    const expectedWs =
+      filter?.workspaceScope !== undefined
+        ? normalizePluginWorkspaceScope(filter.workspaceScope)
+        : null;
+    let removed = 0;
+    for (const [key, entry] of Array.from(this.mem.entries())) {
+      if (entry.pluginId !== cleanPlugin) continue;
+      if (expectedNode && normalizePluginNodeScope(entry.nodeKey ?? entry.daemonId) !== expectedNode) {
+        continue;
+      }
+      if (expectedWs && normalizePluginWorkspaceScope(entry.workspaceScope) !== expectedWs) {
+        continue;
+      }
+      this.mem.delete(key);
+      removed += 1;
+    }
+    return removed;
+  }
+
+  /** 清空当前进程内存层中的所有视图快照。 */
   public clear(): void {
     this.mem.clear();
   }
 }
 
-/**
- * 全局共享的 {@link PluginViewCache} 单例，供 `plugin.store` 与面板组件共用。
- */
+/** 全局共享的 {@link PluginViewCache} 单例。 */
 export const sharedPluginViewCache = new PluginViewCache();

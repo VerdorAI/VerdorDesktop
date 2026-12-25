@@ -7,8 +7,19 @@ import {
   renderFolderTypeSymbolSvgHtml,
   resolveFileTypeSymbolKey,
 } from '@/components/icons';
+import {
+  shouldSuppressLabelDragClick,
+  startPendingLabelDrag,
+  type DraggableLabelChipPayload,
+} from '@/components/label-drag';
+import {
+  buildPluginLinkRulesFromPlugins,
+  matchPluginLinkRules,
+  resolvePluginLinkOpenTarget,
+} from '@/features/link-preview/linkPatterns';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { usePluginStore } from '@/stores/plugin.store';
 import {
   bindPlainAtMentionsToMarkup,
   buildInlineRefToken,
@@ -135,6 +146,10 @@ export interface InlineRichEditorProps {
     targetKey: string,
     customLabel?: string,
   ) => InlineLabelPresentation;
+  /** 所属输入舱投放区唯一标识（用于拖拽拎出芯片时标记 `originContainerId`，豁免自源重投，`design/0084`）。 */
+  dropZoneId?: string;
+  /** 从顶部回收坞点击「撤回」恢复被移除芯片前的草稿标记时的可选同步回调。 */
+  onRestoreMarkupFromUndo?: (previousMarkup: string) => void;
   /** 追加至 `contentEditable` 元素的自定义样式类名。 */
   className?: string;
 }
@@ -528,6 +543,8 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       onChipHoverChange,
       onExternalFiles,
       resolveChipMeta = resolveInlineChipPresentation,
+      dropZoneId,
+      onRestoreMarkupFromUndo,
       className,
     },
     ref,
@@ -1132,8 +1149,147 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       ],
     );
 
+    const removeChipElementWithUndo = React.useCallback(
+      (chip: HTMLElement) => {
+        const el = editorRef.current;
+        if (!el || !el.contains(chip)) return false;
+        const snapshotBefore = serializeEditorToMarkup(el);
+        const nextSibling = chip.nextSibling;
+        const prevSibling = chip.previousSibling;
+        if (
+          nextSibling &&
+          nextSibling.nodeType === Node.TEXT_NODE &&
+          (nextSibling.textContent || '').startsWith(' ') &&
+          (!prevSibling ||
+            (prevSibling.nodeType === Node.TEXT_NODE &&
+              /\s$/.test(prevSibling.textContent || '')))
+        ) {
+          const rest = (nextSibling.textContent || '').slice(1);
+          if (rest) {
+            nextSibling.textContent = rest;
+          } else {
+            nextSibling.parentNode?.removeChild(nextSibling);
+          }
+        }
+        chip.parentNode?.removeChild(chip);
+        onChipHoverChange?.(null);
+        syncMarkupFromEditor();
+
+        return () => {
+          if (onRestoreMarkupFromUndo) {
+            onRestoreMarkupFromUndo(snapshotBefore);
+            return;
+          }
+          const currentEl = editorRef.current;
+          if (!currentEl) return;
+          renderMarkupIntoEditor(currentEl, snapshotBefore, resolveMetaRef.current);
+          refreshHighlights(currentEl);
+          syncMarkupFromEditor();
+        };
+      },
+      [onChipHoverChange, onRestoreMarkupFromUndo, refreshHighlights, syncMarkupFromEditor],
+    );
+
+    const handlePointerDown = React.useCallback(
+      (event: React.PointerEvent<HTMLDivElement>) => {
+        if (
+          disabled ||
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        ) {
+          return;
+        }
+        const target = event.target as HTMLElement | null;
+        const chip = target?.closest?.('[data-ref-key]') as HTMLElement | null;
+        const el = editorRef.current;
+        if (!chip || !el || !el.contains(chip)) {
+          return;
+        }
+
+        const refKey = chip.dataset.refKey || '';
+        if (!refKey) return;
+        const refLabel = chip.dataset.refLabel || refKey;
+        const presentation = resolveMetaRef.current(refKey, refLabel);
+
+        const pluginState = usePluginStore.getState();
+        const rules = buildPluginLinkRulesFromPlugins(
+          pluginState.plugins,
+          pluginState.pluginsEnabled,
+        );
+        const matchedPlugin = /^https?:\/\//i.test(refKey)
+          ? matchPluginLinkRules(refKey, rules)
+          : null;
+        const openTarget = matchedPlugin
+          ? resolvePluginLinkOpenTarget({
+              pluginId: matchedPlugin.pluginId,
+              ruleId: matchedPlugin.ruleId,
+              pattern: matchedPlugin.pattern,
+              openViewIdTemplate: matchedPlugin.openViewIdTemplate,
+              openSheet: matchedPlugin.openSheet,
+              normalizedUrl: refKey,
+              params: matchedPlugin.params,
+              canDirectOpenRightSide: true,
+            })
+          : null;
+
+        const chipPayload: DraggableLabelChipPayload = {
+          targetKey: refKey,
+          displayName: presentation.displayName || refLabel,
+          ...(presentation.kind === 'plugin'
+            ? {
+                pluginMeta: {
+                  tone: presentation.tone,
+                  leadingIcon: presentation.leadingIcon,
+                  ...(presentation.trailing?.kind === 'badge'
+                    ? { badgeText: presentation.trailing.text }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(matchedPlugin
+            ? {
+                pluginEntity: {
+                  pluginId: matchedPlugin.pluginId,
+                  canonicalUrl: refKey,
+                  targetKey: refKey,
+                  ruleId: matchedPlugin.ruleId,
+                  ...(Object.keys(matchedPlugin.params).length > 0
+                    ? { params: matchedPlugin.params }
+                    : {}),
+                  ...(openTarget?.openViewId ? { openViewId: openTarget.openViewId } : {}),
+                },
+              }
+            : {}),
+        };
+
+        const chipIndex = Array.from(el.querySelectorAll('[data-ref-key]')).indexOf(chip);
+        startPendingLabelDrag(event, {
+          sourceId: `composer-chip:${dropZoneId || 'editor'}:${chipIndex}:${refKey}`,
+          targetElement: chip,
+          presentation,
+          chipPayload,
+          compact: true,
+          discard: {
+            kind: 'composer-chip',
+            originContainerId: dropZoneId,
+            itemLabel: presentation.displayName || refLabel,
+            confirmHint: t('trash.removeFromDraft'),
+            onDiscard: () => removeChipElementWithUndo(chip),
+          },
+        });
+      },
+      [disabled, dropZoneId, removeChipElementWithUndo, t],
+    );
+
     const handleClick = React.useCallback(
       (event: React.MouseEvent<HTMLDivElement>) => {
+        if (shouldSuppressLabelDragClick()) {
+          event.preventDefault();
+          return;
+        }
         const target = event.target as HTMLElement | null;
         const chip = target?.closest?.('[data-ref-key]') as HTMLElement | null;
         if (chip && editorRef.current?.contains(chip)) {
@@ -1203,6 +1359,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
           saveCurrentCaret();
           detectTriggerAtCaret();
         }}
+        onPointerDown={handlePointerDown}
         onClick={handleClick}
         onPaste={handlePaste}
         onDrop={handleDrop}

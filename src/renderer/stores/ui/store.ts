@@ -97,6 +97,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   lastTabTransfer: null,
 
   rightSidePluginSlots: {},
+  lastPluginNavigateTarget: null,
 
   commandPaletteOpen: false,
   diagnosticsModalOpen: false,
@@ -200,6 +201,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       panes: createInitialRightPanes(),
       lastTabTransfer: null,
       rightSidePluginSlots: {},
+      lastPluginNavigateTarget: null,
       inspectorOpen: false,
       inspectorWidth: RIGHT_BASE_WIDTH_DEFAULT,
       commandPaletteOpen: false,

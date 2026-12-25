@@ -30,6 +30,8 @@ export interface ResolveLabelPresentationInput {
   readonly card?: LinkCardData | null;
   /** 可选插件自定义三段呈现覆写；受本地文件禁尾标硬规则与 Markdown 别名优先规则约束。 */
   readonly pluginOverride?: Partial<InlineLabelPresentation> | null;
+  /** 当前命中的插件是否已启用并注册了右侧协作面板槽位（支持左键点击 0ms 直开，无徽标时不挂外跳箭头）。 */
+  readonly canDirectOpenPlugin?: boolean;
 }
 
 /**
@@ -328,9 +330,19 @@ export function resolveLabelPresentation(
 
     case 'plugin': {
       const firstBadge = card?.badges[0];
+      const directOpenCapable =
+        input.canDirectOpenPlugin === true ||
+        (input.canDirectOpenPlugin !== false &&
+          Boolean(
+            card?.openViewId?.trim() ||
+              route.plugin.openViewIdTemplate?.trim() ||
+              route.plugin.openSheet,
+          ));
       const trailing: InlineLabelTrailing = firstBadge
         ? { kind: 'badge', text: firstBadge.text, tone: firstBadge.tone }
-        : { kind: 'icon', icon: 'arrow-up-right' };
+        : directOpenCapable
+          ? null
+          : { kind: 'icon', icon: 'arrow-up-right' };
       const hasExplicitAlias =
         Boolean(explicitMarkdownName) && !isBareUrlLabelText(explicitMarkdownName, route.href);
       const displayName = hasExplicitAlias
@@ -345,7 +357,7 @@ export function resolveLabelPresentation(
         leadingIcon: route.plugin.icon || 'puzzle',
         displayName,
         trailing,
-        tone: 'plugin-indigo',
+        tone: 'plugin',
         targetKey: route.normalizedUrl,
       };
       break;

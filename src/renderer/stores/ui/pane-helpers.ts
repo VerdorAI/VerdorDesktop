@@ -164,6 +164,10 @@ export function normalizePluginSlot(input: RightSidePluginSlotInput): RightSideP
       policy,
       defaultWidthRatio: clampPluginSheetWidthRatio(input.sheet?.defaultWidthRatio),
     },
+    chromeMode: input.chromeMode === 'edge' ? 'edge' : 'default',
+    keepAlive: Boolean(input.keepAlive),
+    registeredViews: input.registeredViews ? [...input.registeredViews] : [],
+    supportsBoardTracking: Boolean(input.supportsBoardTracking),
   };
 }
 

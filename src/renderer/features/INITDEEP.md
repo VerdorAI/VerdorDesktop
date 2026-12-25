@@ -16,10 +16,10 @@ src/renderer/features/
 ├── connection/           # 节点连接向导、LocalDaemonCard、RemoteNodeCard、HubAccountCard 与 WelcomeOnboardingSplit
 ├── harness-config/       # SettingsPage（旧路由兼容页）、HarnessIsolationPanel、HarnessMatrixDrawer 与 L3 DiagnosticsModal
 ├── hub/                  # VerdorHub 公钥防篡改对比弹窗（PubKeyMismatchDialog）与展示辅助
-├── link-preview/         # 会话链接五路路由、三段式行内 Label、FileHoverCard/ImageHoverCard 与 LRU 缓存
-├── plugins/              # 插件面板承载（PluginIframeHost / sdui/ SduiRenderer）、PluginTrustCard 与外部插件导入
+├── link-preview/         # 会话链接五路路由、三段式行内 Label（绛梅紫棠插件胶囊 + 0ms 直开插件 Sheet）、FileHoverCard/ImageHoverCard 与 LRU 缓存
+├── plugins/              # 插件面板承载（PluginIframeHost / sdui/ 五段式视图与切片缓存 + 10 项开放代码审阅与无框原语）、PluginTrustCard 与外部插件导入
 ├── project-library/      # 已登记仓库管理、ProjectMountCapsule 与分支/工作区命令弹窗
-├── right-side/           # 右侧悬浮协作栈（board/ 实况看板、browser/ 浏览、files/ 文件树、git/ 变更、terminal、插件槽位）
+├── right-side/           # 右侧悬浮协作栈（board/ 实况看板含拖拽双向状态登记、browser/ 浏览、files/ 文件树、git/ 变更、terminal、keepAlive 插件槽位与 :rail 两栏语境轨）
 ├── settings/             # 居中悬浮设置大卡片 V2（SettingsModal）、4 组 10 域配置分段（sections/）、可视化预览组件与上下文设备胶囊
 ├── sidebar/              # 悬浮侧栏、SidebarHoverPeek、ProjectTree、EditSessionModal、标签体系与节点切换器
 ├── terminal/             # xterm.js + WebGL 保活交互终端面板与多端视口接管栏
@@ -37,7 +37,7 @@ src/renderer/features/
 | 调整右侧工作台多页签、Sheet 或悬浮看板 | `right-side/` | 含 `board/`、`browser/`、`files/`、`git/` 子目录，对接 `../stores/INITDEEP.md` |
 | 修改居中设置大卡片或全 10 域配置项 | `settings/` | `SettingsModal.tsx`、`searchIndex.ts`、`sections/*.tsx` 与 `components/*.tsx` |
 | 调整侧栏置顶、标签编辑或 HoverCard | `sidebar/` | `ProjectTree.tsx`、`EditSessionModal.tsx`、`tagRegistry.ts`、`SessionDetailHoverCard.tsx` |
-| 调整插件沙盒、SDUI 或外部导入 | `plugins/` | `PluginIframeHost.tsx`、`sdui/`、`ExternalPluginImportDialog.tsx` |
+| 调整插件沙盒、开放 SDUI 原语或外部导入 | `plugins/` | `PluginIframeHost.tsx`、`PluginPaneContent.tsx`、`sdui/primitives/`（`file_tree` / `diff_viewer` / `git_graph` / `file_preview` 等 10 项原语）、`ExternalPluginImportDialog.tsx` |
 
 ## 约定
 

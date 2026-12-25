@@ -6,6 +6,20 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { evaluateSafeBool, interpolateSafeText } from './safeExpr';
+import {
+  SduiCompactListNode,
+  SduiSegmentedNode,
+  SduiToolbarNode,
+} from './primitives/SduiChromeNodes';
+import { SduiDiffViewerNode } from './primitives/SduiDiffViewerNode';
+import {
+  SduiCheckListNode,
+  SduiCommentThreadNode,
+  SduiDeviceAuthCardNode,
+} from './primitives/SduiDomainNodes';
+import { SduiFilePreviewNode } from './primitives/SduiFilePreviewNode';
+import { SduiFileTreeNode } from './primitives/SduiFileTreeNode';
+import { SduiGitGraphNode } from './primitives/SduiGitGraphNode';
 import { SduiTableNode } from './SduiTableNode';
 import {
   SURFACE_CLASS,
@@ -65,6 +79,121 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
   const surfaceCls = surface !== 'base' ? SURFACE_CLASS[surface] : '';
 
   switch (node.kind) {
+    case 'file_tree':
+      return (
+        <SduiFileTreeNode
+          node={node}
+          props={props}
+          state={state}
+          onStateChange={onStateChange}
+          onAction={onAction}
+        />
+      );
+
+    case 'diff_viewer':
+      return (
+        <SduiDiffViewerNode
+          node={node}
+          props={props}
+          state={state}
+          onStateChange={onStateChange}
+          onAction={onAction}
+        />
+      );
+
+    case 'git_graph':
+      return (
+        <SduiGitGraphNode
+          node={node}
+          props={props}
+          state={state}
+          onStateChange={onStateChange}
+          onAction={onAction}
+        />
+      );
+
+    case 'file_preview':
+      return (
+        <SduiFilePreviewNode
+          node={node}
+          props={props}
+          state={state}
+          onStateChange={onStateChange}
+          onAction={onAction}
+        />
+      );
+
+    case 'toolbar':
+      return (
+        <SduiToolbarNode node={node} props={props} titleText={text || label}>
+          {renderChildren()}
+        </SduiToolbarNode>
+      );
+
+    case 'segmented':
+      return (
+        <SduiSegmentedNode
+          node={node}
+          props={props}
+          state={state}
+          onStateChange={onStateChange}
+          onAction={onAction}
+          renderChildNode={(child, idx) => (
+            <SduiNode
+              key={child.id || `${node.id}-seg-${idx}`}
+              node={child}
+              state={state}
+              onStateChange={onStateChange}
+              onAction={onAction}
+            />
+          )}
+        />
+      );
+
+    case 'compact_list':
+      return (
+        <SduiCompactListNode
+          node={node}
+          props={props}
+          state={state}
+          onStateChange={onStateChange}
+          onAction={onAction}
+        />
+      );
+
+    case 'check_list':
+      return (
+        <SduiCheckListNode
+          node={node}
+          props={props}
+          state={state}
+          onStateChange={onStateChange}
+          onAction={onAction}
+        />
+      );
+
+    case 'comment_thread':
+      return (
+        <SduiCommentThreadNode
+          node={node}
+          props={props}
+          state={state}
+          onStateChange={onStateChange}
+          onAction={onAction}
+        />
+      );
+
+    case 'device_auth_card':
+      return (
+        <SduiDeviceAuthCardNode
+          node={node}
+          props={props}
+          state={state}
+          onStateChange={onStateChange}
+          onAction={onAction}
+        />
+      );
+
     case 'stack': {
       const dir = String(props.direction ?? 'col');
       return (
@@ -116,7 +245,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                   data-sdui-tab={tab.id}
                   onClick={() => {
                     onStateChange(stateKey, tab.id);
-                    if (node.actionId) {
+                    if (!node.clientOnly && node.actionId) {
                       onAction({
                         actionId: node.actionId,
                         actionKind: node.actionKind || 'call_plugin_action',
@@ -251,7 +380,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                 payloadJson: node.actionPayloadJson || '{}',
               })
             }
-            className="w-full rounded-lg border border-border/80 bg-card px-3 py-2.5 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/35 disabled:cursor-not-allowed disabled:opacity-50"
+            className="w-full rounded-lg border border-border/80 bg-card px-3 py-2.5 text-left tx-fast cursor-pointer hover:border-emphasis/45 hover:bg-accent/35 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {statBody}
           </button>
@@ -334,8 +463,8 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                     className={cn(
                       'flex w-full flex-col gap-1 rounded-lg border px-3 py-2.5 text-left tx-fast cursor-pointer',
                       isSelected
-                        ? 'border-primary/45 bg-primary/6'
-                        : 'border-border/80 bg-card hover:border-primary/35 hover:bg-accent/40',
+                        ? 'border-emphasis/45 bg-emphasis/6'
+                        : 'border-border/80 bg-card hover:border-emphasis/35 hover:bg-accent/40',
                     )}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -388,7 +517,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                   cursor: nextCursor,
                 })
               }
-              className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] text-foreground cursor-pointer hover:text-primary"
+              className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] text-foreground cursor-pointer hover:text-emphasis"
             >
               {t('plugins.sdui.loadNextPage')}
             </button>
@@ -469,7 +598,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
               ? 'border-primary bg-primary text-primary-foreground hover:opacity-90'
               : tone === 'destructive'
                 ? 'border-destructive/40 bg-destructive/12 text-destructive hover:bg-destructive/20'
-                : 'border-border bg-card text-foreground hover:border-primary/50 hover:text-primary',
+                : 'border-border bg-card text-foreground hover:border-emphasis/50 hover:text-emphasis',
           )}
         >
           {label || text || t('plugins.sdui.execute')}
@@ -481,15 +610,25 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
       const stateKey = node.stateKey || node.id;
       const val = String(state[stateKey] ?? '');
       return (
-        <label data-sdui-node={node.id} className="block space-y-1">
+        <label data-sdui-node={node.id} className={cn('block space-y-1', props.variant === 'flush' && 'px-2.5 py-1')}>
           {label ? <span className="text-[11.5px] text-muted-foreground">{label}</span> : null}
           <input
             type={node.kind === 'search' ? 'search' : 'text'}
             disabled={disabled}
             value={val}
             placeholder={typeof props.placeholder === 'string' ? props.placeholder : ''}
-            onChange={(e) => onStateChange(stateKey, e.target.value)}
-            className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-[12px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              onStateChange(stateKey, nextVal);
+              if (!node.clientOnly && node.actionId) {
+                onAction({
+                  actionId: node.actionId,
+                  actionKind: node.actionKind || 'call_plugin_action',
+                  payloadJson: JSON.stringify({ value: nextVal, [stateKey]: nextVal }),
+                });
+              }
+            }}
+            className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-[12px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none select-text"
           />
         </label>
       );
@@ -516,7 +655,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                   type="button"
                   disabled={disabled}
                   data-sdui-select-trigger={node.id}
-                  className="flex h-8 w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-2.5 text-left text-[12px] text-foreground tx-fast cursor-pointer hover:border-primary/45 focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex h-8 w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-2.5 text-left text-[12px] text-foreground tx-fast cursor-pointer hover:border-emphasis/45 focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                 />
               }
             >
@@ -543,7 +682,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                       onClick={() => {
                         setSelectOpen(false);
                         onStateChange(stateKey, opt.value);
-                        if (node.actionId) {
+                        if (!node.clientOnly && node.actionId) {
                           onAction({
                             actionId: node.actionId,
                             actionKind: node.actionKind || 'call_plugin_action',
@@ -566,7 +705,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                           </span>
                         ) : null}
                       </span>
-                      {active ? <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" /> : null}
+                      {active ? <Check className="size-3.5 shrink-0 text-emphasis" aria-hidden="true" /> : null}
                     </button>
                   );
                 })}

@@ -15,6 +15,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { m } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';
 import type { ExternalSubagentState, SessionViewState } from '@/entities/timeline';
+import { useActiveLabelDrag } from '@/components/label-drag';
 import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { buildProviderCatalog } from '@/features/composer/providerCatalog';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
@@ -47,7 +48,7 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import { AgentsCard } from './AgentsCard';
 import { DeliverablesCard } from './DeliverablesCard';
 import { useBoardSort } from './useBoardSort';
-import { PluginStatusCard } from './PluginStatusCard';
+import { PluginStatusCard, isCompatibleBoardStatusDrag } from './PluginStatusCard';
 import { ProjectContextCard } from './ProjectContextCard';
 import { TerminalsCard } from './TerminalsCard';
 
@@ -274,7 +275,14 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       activeSessionId ? state.sessionTasksBySessionId[activeSessionId] : undefined,
     ) ?? EMPTY_SESSION_TASKS;
   const detectedLocalUrls = useTerminalStore((state) => state.detectedLocalUrls);
-  const boardStatusItems = usePluginStore((state) => state.boardStatusItems);
+  const boardStatusItems = usePluginStore((state) =>
+    activeSessionId && activeSessionId in state.boardStatusBySession
+      ? state.boardStatusBySession[activeSessionId]!
+      : state.boardStatusItems,
+  );
+  const plugins = usePluginStore((state) => state.plugins);
+  const rightSidePluginSlots = useUiStore((state) => state.rightSidePluginSlots);
+  const activeLabelDrag = useActiveLabelDrag();
   const artifactsById = useArtifactStore((state) => state.artifactsById);
   const artifactTypesCatalog = useArtifactStore((state) => state.typesCatalog);
   const sessionArtifactIds = useArtifactStore((state) =>
@@ -384,14 +392,17 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
 
   useEffect(() => {
     if (connection.status !== 'connected') return;
+    const statusInput = activeSessionId
+      ? { workspaceRoot, sessionId: activeSessionId }
+      : workspaceRoot;
     if (!isBrowserAsyncRenderRuntime()) {
-      void usePluginStore.getState().refreshBoardStatus(workspaceRoot);
+      void usePluginStore.getState().refreshBoardStatus(statusInput);
       return;
     }
     return scheduleAfterPaintTransition(() => {
-      void usePluginStore.getState().refreshBoardStatus(workspaceRoot);
+      void usePluginStore.getState().refreshBoardStatus(statusInput);
     }, 1);
-  }, [connection.status, connection.handshake?.daemonEpoch, workspaceRoot]);
+  }, [activeSessionId, connection.status, connection.handshake?.daemonEpoch, workspaceRoot]);
 
   const hasLoadedSubSessions = useSessionStore((state) =>
     Boolean(activeSessionId && activeSessionId in state.subSessionsByParentId),
@@ -598,12 +609,18 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     />
   );
 
+  const isDraggingCompatiblePlugin = Boolean(
+    activeLabelDrag?.phase === 'dragging' &&
+      isCompatibleBoardStatusDrag(activeLabelDrag.source, plugins, rightSidePluginSlots),
+  );
+
   const statusNode = (
     <PluginStatusCard
       items={snapshot.pluginStatuses}
       statusLimit={statusLimit}
       workspaceRoot={workspaceRoot}
-      sessionId={sessionId ?? undefined}
+      sessionId={activeSessionId || undefined}
+      paneIdx={paneIdx}
       embedded={embedded}
       overlay={overlay}
     />
@@ -612,7 +629,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
   const cards: Record<BoardCardId, React.ReactNode> = {
     agents: snapshot.agentsAndWatchers.totalCount ? agentsNode : null,
     terminals: snapshot.terminals.length ? terminalsNode : null,
-    status: snapshot.pluginStatuses.length ? statusNode : null,
+    status: snapshot.pluginStatuses.length || isDraggingCompatiblePlugin ? statusNode : null,
     deliverables: snapshot.deliverables.length ? deliverablesNode : null,
   };
   const ids = order.filter((id) => cards[id] !== null);

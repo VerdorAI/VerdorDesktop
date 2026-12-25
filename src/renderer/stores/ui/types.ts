@@ -22,6 +22,9 @@ import type {
   NotificationPreferences,
   NotificationPreferencesPatch,
   PersistedRightPaneState,
+  PluginChromeModeDto,
+  PluginRegisteredViewDto,
+  PluginUiNavigateTargetDto,
   RightSideFsViewMode,
   RightSideModuleId,
   RunningSendModePreference,
@@ -189,7 +192,18 @@ export interface RightSidePluginSlot {
   readonly icon?: string;
   /** 归一化后的 Sheet 展开配置。 */
   readonly sheet: PluginRightSideSheetConfig;
+  /** 面板外壳边距模式（`'default'` 标准内边距 | `'edge'` 全出血无缝，归一化默认 `'default'`，`design/0078`）。 */
+  readonly chromeMode?: PluginChromeModeDto;
+  /** 切离页签时是否纳入右侧栏轻量保活池（归一化默认 `false`，`design/0078`）。 */
+  readonly keepAlive?: boolean;
+  /** 插件预声明的紧凑与 Sheet 视图蓝图清单（归一化默认 `[]`，`design/0078`）。 */
+  readonly registeredViews?: readonly PluginRegisteredViewDto[];
+  /** 插件是否支持实况看板「状态」分组会话级登记（归一化默认 `false`，`design/0078`）。 */
+  readonly supportsBoardTracking?: boolean;
 }
+
+/** {@link RightSidePluginSlot} 的同义导出别名。 */
+export type PluginRightSideSlot = RightSidePluginSlot;
 
 /**
  * 调用 `registerRightSidePluginSlot` 注册或更新插件槽位时传入的原始输入结构。
@@ -207,6 +221,40 @@ export interface RightSidePluginSlotInput {
   readonly icon?: string;
   /** 可选的局部 Sheet 配置，由宿主补齐默认策略与限幅比例。 */
   readonly sheet?: Partial<PluginRightSideSheetConfig>;
+  /** 可选面板外壳边距模式（缺省 `'default'`）。 */
+  readonly chromeMode?: PluginChromeModeDto;
+  /** 可选是否纳入右侧栏轻量保活池（缺省 `false`）。 */
+  readonly keepAlive?: boolean;
+  /** 可选预声明视图蓝图清单（缺省 `[]`）。 */
+  readonly registeredViews?: readonly PluginRegisteredViewDto[];
+  /** 可选是否支持实况看板状态登记（缺省 `false`）。 */
+  readonly supportsBoardTracking?: boolean;
+}
+
+/**
+ * 调用 {@link UiStoreState.openPluginInPane} 一步激活插件视图并触发 0ms 乐观展开的可选参数（`design/0078`）。
+ */
+export interface OpenPluginInPaneOptions {
+  /** 目标激活视图 ID（如 `'pr-owner/repo#251'`）；写入分栏 `selectedItemPath`。 */
+  readonly viewId?: string;
+  /** 是否在打开插件标签的同时同步展开右侧宽屏 Sheet（仍受 `locked-compact` 策略约束）。 */
+  readonly openSheet?: boolean;
+  /** 0ms 乐观 Sheet 主标题快照（不等后端 RPC 立即呈现）。 */
+  readonly optimisticTitle?: string;
+  /** 0ms 乐观 Sheet 副标题快照。 */
+  readonly optimisticSubtitle?: string;
+  /** 0ms 乐观 Sheet 骨架屏形态（如 `'diff'`、`'commits'`、`'thread'`）。 */
+  readonly skeletonKind?: string;
+}
+
+/**
+ * 最近一次经 {@link UiStoreState.executePluginNavigateTarget} 执行成功的宿主原生面板跳转记录。
+ */
+export interface ExecutedPluginNavigateRecord extends PluginUiNavigateTargetDto {
+  /** 经授权挂载上下文解析后的物理工作区根目录（单仓未绑定时可为空串）。 */
+  readonly resolvedRoot: string;
+  /** 单调递增跳转序号，支持同一路径/行号重复跳转重新定位。 */
+  readonly nonce: number;
 }
 
 // ==============================
@@ -366,6 +414,8 @@ export interface UiStoreState {
 
   /** 已注册的 `ui.right_side@v1` 插件槽位字典，键为 `plugin:<plugin-id>`。 */
   rightSidePluginSlots: Record<string, RightSidePluginSlot>;
+  /** 最近一次由插件 `ui:navigate` 触发的原生 `files` / `git` 面板安全跳转记录（不持久化）。 */
+  lastPluginNavigateTarget: ExecutedPluginNavigateRecord | null;
 
   /** 全局命令面板（`⌘K`）打开状态。 */
   commandPaletteOpen: boolean;
@@ -610,8 +660,17 @@ export interface UiStoreState {
   openModuleInPane: (paneIdx: 0 | 1, moduleId: RightSideModuleId) => void;
   /** 关闭指定分栏中的某个内置模块页签，并按索引回退激活相邻内置或插件页签。 */
   closeTabInPane: (paneIdx: 0 | 1, moduleId: RightSideModuleId) => void;
-  /** 在指定分栏打开已注册插件页签；若插件未注册或 `register=false` 返回 `false`。 */
-  openPluginInPane: (paneIdx: 0 | 1, pluginIdOrTabId: string) => boolean;
+  /** 在指定分栏打开已注册插件页签（支持可选 `viewId` 与 0ms 乐观展开 Sheet）；若插件未注册或 `register=false` 返回 `false`。 */
+  openPluginInPane: (
+    paneIdx: 0 | 1,
+    pluginIdOrTabId: string,
+    options?: OpenPluginInPaneOptions,
+  ) => boolean;
+  /** 安全执行插件 `ui:navigate` 宿主跳转指令，切换右侧面板至 `'files'` 或 `'git'` 并定位 `mountId + relativePath + line`（越界路径返回 `false`）。 */
+  executePluginNavigateTarget: (
+    target: PluginUiNavigateTargetDto,
+    paneIdx?: 0 | 1,
+  ) => boolean;
   /** 关闭指定分栏中的某个插件页签，并按策略回退激活其余页签。 */
   closePluginTabInPane: (paneIdx: 0 | 1, pluginIdOrTabId: string) => void;
   /** 注册或更新插件右侧栏槽位；当 `register=false` 时自动从双分栏清理并卸载对应页签。 */

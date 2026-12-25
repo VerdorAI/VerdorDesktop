@@ -36,7 +36,7 @@ describe('HoverCard / LinkCard (design/0015) rendering & full-stack previewLink'
 
   describe('UniversalLinkCard 5 templates, tone tokens, and inert rendering', () => {
     it('maps semantic tones onto Biyori / Ink Bamboo CSS variables', () => {
-      expect(getLinkCardToneStyle('primary').color).toBe('var(--primary)');
+      expect(getLinkCardToneStyle('primary').color).toBe('var(--emphasis)');
       expect(getLinkCardToneStyle('amber').color).toBe('var(--verdor-amber)');
       expect(getLinkCardToneStyle('destructive').color).toBe('var(--destructive)');
       expect(getLinkCardToneStyle('muted').backgroundColor).toBe('var(--muted)');

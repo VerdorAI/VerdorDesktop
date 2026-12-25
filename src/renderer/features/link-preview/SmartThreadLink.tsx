@@ -1,15 +1,24 @@
 import * as React from 'react';
 import { ArrowUpRight, ExternalLink } from 'lucide-react';
-import type { InlineLabelPresentation, PluginLinkPatternRule } from '@shared/types/index';
+import type {
+  InlineLabelPresentation,
+  PluginInfoDto,
+  PluginLinkPatternRule,
+} from '@shared/types/index';
 import type { DraggableLabelChipPayload } from '@/components/label-drag';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
-import { useUiStore } from '@/stores/ui.store';
+import { usePluginStore } from '@/stores/plugin.store';
+import { toPluginTabId, useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import type { FileSnippetSource } from './FileHoverCard';
 import { InlineLabel } from './InlineLabel';
 import { LinkHoverCard, type HoverCardAlign, type HoverCardSide } from './LinkHoverCard';
+import {
+  buildPluginLinkRulesFromPlugins,
+  resolvePluginLinkOpenTarget,
+} from './linkPatterns';
 import { classifyLinkTarget } from './linkRouter';
 import {
   isBareUrlLabelText,
@@ -30,15 +39,20 @@ import { useResolvedWorkspaceLink } from './useResolvedWorkspaceLink';
 // 导出插件规则上下文与智能链接属性
 // ==============================
 
+const UNSET_CONTEXT_PLUGIN_LINK_RULES: readonly PluginLinkPatternRule[] = Object.freeze([]);
+
 /**
  * `[Renderer]` 向线程消息树注入声明式插件链接匹配规则 {@link PluginLinkPatternRule} 的 React Context。
  *
  * @remarks
- * 允许插件运行时或单元测试在不直接耦合具体插件 Store 的前提下向 {@link SmartThreadLink} 提供自定义匹配规则。
+ * 允许插件运行时或单元测试在不直接耦合具体插件 Store 的前提下向 {@link SmartThreadLink} 提供自定义匹配规则；
+ * 当外层未显式包裹 Context Provider 且未传 `pluginLinkRules` prop 时，组件自动从 {@link usePluginStore} 派生已启用插件规则。
  *
  * @defaultValue `[]`（空只读规则数组）
  */
-export const PluginLinkRulesContext = React.createContext<readonly PluginLinkPatternRule[]>([]);
+export const PluginLinkRulesContext = React.createContext<readonly PluginLinkPatternRule[]>(
+  UNSET_CONTEXT_PLUGIN_LINK_RULES,
+);
 
 /**
  * {@link SmartThreadLink} 五路智能线程链接路由器的组件属性。
@@ -105,12 +119,44 @@ function isPlainTextChildren(children: React.ReactNode): boolean {
   return false;
 }
 
+function ensurePluginRightSideSlotRegistered(
+  pluginId: string,
+  pluginInfo: PluginInfoDto | null,
+): void {
+  const cleanId = pluginId.trim();
+  if (!cleanId) return;
+  const ui = useUiStore.getState();
+  const tabId = toPluginTabId(cleanId);
+  if (ui.rightSidePluginSlots[tabId]?.register) return;
+  if (!pluginInfo?.enabled || !pluginInfo.rightSide?.register) return;
+  ui.registerRightSidePluginSlot({
+    pluginId: cleanId,
+    register: true,
+    title: pluginInfo.rightSide.title || pluginInfo.displayName || cleanId,
+    description: pluginInfo.description,
+    icon: pluginInfo.rightSide.icon,
+    sheet: {
+      enabled: pluginInfo.rightSide.sheetEnabled,
+      policy: pluginInfo.rightSide.sheetPolicy,
+      defaultWidthRatio: pluginInfo.rightSide.defaultWidthRatio,
+    },
+    chromeMode: pluginInfo.rightSide.chromeMode,
+    keepAlive: pluginInfo.rightSide.keepAlive,
+    registeredViews: pluginInfo.rightSide.registeredViews,
+    supportsBoardTracking: Boolean(
+      pluginInfo.supportsBoardTracking || pluginInfo.abilitiesProvides?.includes('board.status@v1'),
+    ),
+  });
+}
+
 function buildDraggableChipPayload(params: {
   readonly route: Exclude<ReturnType<typeof classifyLinkTarget>, { kind: 'incomplete' }>;
   readonly presentation: InlineLabelPresentation;
   readonly rawFilePath?: string;
+  readonly pluginId?: string;
+  readonly targetOpenViewId?: string;
 }): DraggableLabelChipPayload {
-  const { route, presentation, rawFilePath } = params;
+  const { route, presentation, rawFilePath, pluginId, targetOpenViewId } = params;
 
   if (route.kind === 'folder') {
     const folderPath = (rawFilePath || route.folder.folderPath).trim();
@@ -143,6 +189,9 @@ function buildDraggableChipPayload(params: {
     };
   }
 
+  const effectivePluginId =
+    pluginId?.trim() || (route.kind === 'plugin' ? route.plugin.pluginId.trim() : '');
+
   return {
     targetKey: presentation.targetKey,
     displayName: presentation.displayName,
@@ -155,11 +204,31 @@ function buildDraggableChipPayload(params: {
               presentation.trailing?.kind === 'badge' ? presentation.trailing.text : undefined,
           }
         : undefined,
+    ...(effectivePluginId
+      ? {
+          pluginEntity: {
+            pluginId: effectivePluginId,
+            canonicalUrl: route.normalizedUrl,
+            targetKey: presentation.targetKey,
+            ...(route.kind === 'plugin' && route.plugin.ruleId
+              ? { ruleId: route.plugin.ruleId }
+              : {}),
+            ...(route.kind === 'plugin' && Object.keys(route.plugin.params).length > 0
+              ? { params: route.plugin.params }
+              : {}),
+            ...(targetOpenViewId ? { openViewId: targetOpenViewId } : {}),
+          },
+        }
+      : {}),
   };
 }
 
-// 排除流式未闭合分支后的已解析链接内部渲染属性
-interface ResolvedSmartThreadLinkProps {
+/**
+ * 排除流式未闭合分支后的已解析链接内部渲染属性。
+ *
+ * @internal
+ */
+export interface ResolvedSmartThreadLinkProps {
   readonly href: string;
   readonly route: Exclude<ReturnType<typeof classifyLinkTarget>, { kind: 'incomplete' }>;
   readonly rawFilePath?: string;
@@ -185,7 +254,12 @@ interface ResolvedSmartThreadLinkProps {
   readonly children?: React.ReactNode;
 }
 
-function ResolvedSmartThreadLink({
+/**
+ * 已闭合路由分支下的智能线程链接内部渲染组件。
+ *
+ * @internal
+ */
+export function ResolvedSmartThreadLink({
   href,
   route,
   rawFilePath,
@@ -231,6 +305,35 @@ function ResolvedSmartThreadLink({
   const resolvedSource = entry?.result?.source;
   const resolvedPluginId =
     entry?.result?.pluginId ?? (route.kind === 'plugin' ? route.plugin.pluginId : undefined);
+  const matchedPluginInfo = usePluginStore((s) =>
+    resolvedPluginId ? (s.plugins.find((p) => p.pluginId === resolvedPluginId) ?? null) : null,
+  );
+  const hasRegisteredRightSlot = useUiStore((s) =>
+    resolvedPluginId ? Boolean(s.rightSidePluginSlots[toPluginTabId(resolvedPluginId)]?.register) : false,
+  );
+  const canDirectOpenPlugin = Boolean(
+    resolvedPluginId &&
+      (hasRegisteredRightSlot ||
+        (matchedPluginInfo?.enabled &&
+          matchedPluginInfo.trusted !== false &&
+          matchedPluginInfo.rightSide?.register)),
+  );
+
+  const pluginOpenTarget = React.useMemo(
+    () =>
+      resolvePluginLinkOpenTarget({
+        pluginId: resolvedPluginId,
+        ruleId: route.kind === 'plugin' ? route.plugin.ruleId : undefined,
+        pattern: route.kind === 'plugin' ? route.plugin.pattern : undefined,
+        openViewIdTemplate: route.kind === 'plugin' ? route.plugin.openViewIdTemplate : undefined,
+        openSheet: route.kind === 'plugin' ? route.plugin.openSheet : undefined,
+        normalizedUrl: route.normalizedUrl,
+        params: route.kind === 'plugin' ? route.plugin.params : undefined,
+        card: resolvedCard,
+        canDirectOpenRightSide: canDirectOpenPlugin,
+      }),
+    [canDirectOpenPlugin, resolvedCard, resolvedPluginId, route],
+  );
 
   const linkText = React.useMemo(() => extractPlainChildrenText(children), [children]);
 
@@ -241,8 +344,9 @@ function ResolvedSmartThreadLink({
         markdownText: linkText,
         card: resolvedCard,
         pluginOverride: labelOverride,
+        canDirectOpenPlugin,
       }),
-    [route, linkText, resolvedCard, labelOverride],
+    [route, linkText, resolvedCard, labelOverride, canDirectOpenPlugin],
   );
 
   const handleHoverStart = React.useCallback(() => {
@@ -295,11 +399,43 @@ function ResolvedSmartThreadLink({
     useUiStore.getState().openModuleInPane(0, 'browser');
   }, [baseDir, href, linkText, originWorkspaceRoot, rawFilePath, resolvedCard?.title, route, workspaceRoot]);
 
+  const tryDirectOpenPluginInRightSide = React.useCallback(
+    (targetPluginId?: string): boolean => {
+      const cleanId = (targetPluginId || resolvedPluginId || '').trim();
+      if (!cleanId) return false;
+      const pluginInfo =
+        cleanId === resolvedPluginId
+          ? matchedPluginInfo
+          : (usePluginStore.getState().plugins.find((p) => p.pluginId === cleanId) ?? null);
+      ensurePluginRightSideSlotRegistered(cleanId, pluginInfo);
+      return useUiStore.getState().openPluginInPane(0, cleanId, {
+        ...(pluginOpenTarget.openViewId ? { viewId: pluginOpenTarget.openViewId } : {}),
+        ...(pluginOpenTarget.openSheet !== undefined
+          ? { openSheet: pluginOpenTarget.openSheet }
+          : pluginOpenTarget.openViewId
+            ? { openSheet: true }
+            : {}),
+        optimisticTitle:
+          resolvedCard?.title || labelPresentation.displayName || linkText || undefined,
+        optimisticSubtitle: resolvedCard?.subtitle || undefined,
+      });
+    },
+    [
+      labelPresentation.displayName,
+      linkText,
+      matchedPluginInfo,
+      pluginOpenTarget.openSheet,
+      pluginOpenTarget.openViewId,
+      resolvedCard?.subtitle,
+      resolvedCard?.title,
+      resolvedPluginId,
+    ],
+  );
+
   const handleOpenPlugin = React.useCallback(
     (pluginId?: string) => {
-      if (pluginId) {
-        const opened = useUiStore.getState().openPluginInPane(0, pluginId);
-        if (opened) return;
+      if (tryDirectOpenPluginInRightSide(pluginId)) {
+        return;
       }
       if (/^https?:\/\//i.test(href)) {
         useBrowserStore.getState().openUrlInRightBrowser(href, undefined, {
@@ -308,7 +444,7 @@ function ResolvedSmartThreadLink({
         });
       }
     },
-    [href, linkText, resolvedCard?.title],
+    [href, linkText, resolvedCard?.title, tryDirectOpenPluginInRightSide],
   );
 
   const handleLinkClick = React.useCallback(
@@ -334,6 +470,18 @@ function ResolvedSmartThreadLink({
       ) {
         e.preventDefault();
       } else if (
+        (route.kind === 'plugin' || resolvedSource === 'plugin') &&
+        resolvedPluginId &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.button === 0 &&
+        tryDirectOpenPluginInRightSide(resolvedPluginId)
+      ) {
+        // 插件识别链接左键点击 0ms 直开右侧对应插件与目标 Sheet（design/0078 §8.1），绝不误拉起浏览器。
+        e.preventDefault();
+      } else if (
         /^https?:\/\//i.test(href) &&
         !e.metaKey &&
         !e.ctrlKey &&
@@ -349,7 +497,20 @@ function ResolvedSmartThreadLink({
         });
       }
     },
-    [baseDir, href, linkText, onClick, originWorkspaceRoot, rawFilePath, resolvedCard?.title, route, workspaceRoot],
+    [
+      baseDir,
+      href,
+      linkText,
+      onClick,
+      originWorkspaceRoot,
+      rawFilePath,
+      resolvedCard?.title,
+      resolvedPluginId,
+      resolvedSource,
+      route,
+      tryDirectOpenPluginInRightSide,
+      workspaceRoot,
+    ],
   );
 
   const useExternalUnderlineBaseline = React.useMemo(
@@ -369,8 +530,17 @@ function ResolvedSmartThreadLink({
             route,
             presentation: labelPresentation,
             rawFilePath,
+            pluginId: resolvedPluginId,
+            targetOpenViewId: pluginOpenTarget.openViewId,
           }),
-    [labelPresentation, rawFilePath, route, useExternalUnderlineBaseline],
+    [
+      labelPresentation,
+      pluginOpenTarget.openViewId,
+      rawFilePath,
+      resolvedPluginId,
+      route,
+      useExternalUnderlineBaseline,
+    ],
   );
   const isHttpHref = /^https?:\/\//i.test(route.href);
   // 插件命中的裸 URL 自动使用两阶段转义后的语义名，防止原始裸 URL 文本覆盖胶囊显示名（design/0078 §5.3）。
@@ -475,7 +645,18 @@ export function SmartThreadLink({
   workspaceRoot: propWorkspaceRoot,
 }: SmartThreadLinkProps) {
   const contextRules = React.useContext(PluginLinkRulesContext);
-  const pluginLinkRules = propRules ?? contextRules;
+  const storePlugins = usePluginStore((s) => s.plugins);
+  const storePluginsEnabled = usePluginStore((s) => s.pluginsEnabled);
+  const derivedStoreRules = React.useMemo(
+    () =>
+      propRules !== undefined || contextRules !== UNSET_CONTEXT_PLUGIN_LINK_RULES
+        ? UNSET_CONTEXT_PLUGIN_LINK_RULES
+        : buildPluginLinkRulesFromPlugins(storePlugins, storePluginsEnabled),
+    [contextRules, propRules, storePlugins, storePluginsEnabled],
+  );
+  const pluginLinkRules =
+    propRules ??
+    (contextRules !== UNSET_CONTEXT_PLUGIN_LINK_RULES ? contextRules : derivedStoreRules);
 
   const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
   const activeNodeId = useConnectionStore(
@@ -542,7 +723,7 @@ export function SmartThreadLink({
         data-sd-animate={sdAnimate}
         style={style}
         className={cn(
-          'thread-link text-primary/75 underline decoration-primary/30 underline-offset-4',
+          'thread-link text-emphasis/75 underline decoration-emphasis/30 underline-offset-4',
           className,
         )}
       >

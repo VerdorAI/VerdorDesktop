@@ -1,9 +1,9 @@
 /* 可插拔三段式行内 Label 独立色系与芯片样式（无外框柔和语义色胶囊 · design/0015 & design/0023 定稿） */
 
 .verdor-inline-label {
-  --label-fg: var(--primary);
-  --label-bg: color-mix(in srgb, var(--primary) 11%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--primary) 19%, transparent);
+  --label-fg: var(--emphasis);
+  --label-bg: color-mix(in srgb, var(--emphasis) 11%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--emphasis) 19%, transparent);
 
   display: inline-flex;
   align-items: center;
@@ -153,7 +153,7 @@ a:hover > .verdor-external-link .verdor-external-link__icon {
   opacity: 1;
 }
 
-/* 5. 插件实体（主色无框柔底） */
+/* 5. 插件实体（绛梅紫棠主色无框柔底 · 与行内代码黛蓝和本地文件严格拉色） */
 .verdor-inline-label--plugin {
   --label-fg: var(--label-plugin);
   --label-bg: color-mix(in srgb, var(--label-plugin) 11%, transparent);
@@ -170,7 +170,7 @@ html[data-theme="dark"] .verdor-inline-label--plugin {
   --label-border-hover: color-mix(in srgb, var(--label-plugin) 32%, transparent);
 }
 
-/* 6. 插件实体（青金石藏蓝扩展色无框柔底） */
+/* 6. 插件实体（丁香绛紫扩展色无框柔底） */
 .verdor-inline-label--plugin-indigo {
   --label-fg: var(--label-plugin-indigo);
   --label-bg: color-mix(in srgb, var(--label-plugin-indigo) 11%, transparent);

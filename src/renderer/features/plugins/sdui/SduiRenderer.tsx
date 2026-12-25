@@ -1,6 +1,7 @@
 import * as React from 'react';
 import type { PluginViewDocumentDto } from '@shared/types/index';
 import { cn } from '@/lib/utils';
+import { SduiHostContext, type SduiHostContextValue } from './primitives/context';
 import { SduiNode } from './SduiNode';
 import type { SduiActionContext } from './sduiStyles';
 
@@ -22,8 +23,24 @@ export interface SduiRendererProps {
   onStateChange: (stateKey: string, value: unknown) => void;
   /** 当按钮、列表或表格行等交互节点触发动作时的统一派发回调。 */
   onAction: (action: SduiActionContext) => void;
+  /** 可选宿主面板作用域上下文（供 `dataKey` 切片拉取与本地跳转消费）。 */
+  hostContext?: SduiHostContextValue;
+  /** 是否以全出血无框 `edge` 模式渲染（去除外层卡片间距，由 `toolbar` 与原语直接接管边界）。 */
+  edgeChrome?: boolean;
   /** 追加至根容器的自定义 CSS 类名。 */
   className?: string;
+}
+
+// ==============================
+// 私有布局判定辅助
+// ==============================
+
+function rootLeadsWithFramelessBar(rootKind: string | undefined, firstChildKind: string | undefined): boolean {
+  if (!rootKind) return false;
+  if (rootKind === 'toolbar' || rootKind === 'diff_viewer' || rootKind === 'git_graph' || rootKind === 'file_preview') {
+    return true;
+  }
+  return rootKind === 'stack' && (firstChildKind === 'toolbar' || firstChildKind === 'diff_viewer');
 }
 
 // ==============================
@@ -34,26 +51,50 @@ export interface SduiRendererProps {
  * `[Renderer]` 渲染 `ui.sdui@v1` 声明式视图文档的原生 React 根组件。
  *
  * @remarks
- * - **设计令牌对齐**：全部节点样式仅消费纸墨双主题语义 CSS 变量（`--primary`、`--muted`、`--verdor-amber` 等），
+ * - **设计令牌对齐**：全部节点样式仅消费双主题语义 CSS 变量（`--primary`、`--muted`、`--verdor-amber` 等），
  *   严禁注入插件侧未受控的内联样式或外部 CSS；
+ * - **全出血无框工艺（`chromeMode: 'edge'`）**：在 `edge` 模式下取消外层默认 `space-y-3` 间隙，使 `toolbar`、
+ *   `diff_viewer`、`file_tree` 等原语 100% 贴边满铺；
  * - **安全表达式沙箱**：所有显隐条件、禁用条件与文本插值均在 {@link SduiNode} 内部交由白名单求值器处理，
- *   不执行任何插件侧动态脚本；
- * - **受控状态模式**：视图状态完全由 `state` 与 `onStateChange` 托管，确保视图增量补丁更新时保留本地交互上下文。
+ *   不执行任何插件侧动态脚本。
  *
  * @param props - 渲染器配置属性，详见 {@link SduiRendererProps}
  * @returns 渲染完成的声明式插件面板容器
  */
+const EMPTY_SDUI_STATE: Record<string, unknown> = {};
+const NOOP_STATE_CHANGE = () => {};
+
 export const SduiRenderer: React.FC<SduiRendererProps> = ({
   document,
-  state,
-  onStateChange,
+  state = EMPTY_SDUI_STATE,
+  onStateChange = NOOP_STATE_CHANGE,
   onAction,
+  hostContext,
+  edgeChrome = false,
   className,
 }) => {
-  return (
-    <div data-slot="sdui-renderer" data-view-id={document.viewId} className={cn('space-y-3', className)}>
-      {document.title || document.subtitle ? (
-        <div className="space-y-0.5">
+  const isEdge = Boolean(edgeChrome || document.chromeMode === 'edge');
+  const leadsWithFrameless = rootLeadsWithFramelessBar(
+    document.root?.kind,
+    document.root?.children?.[0]?.kind,
+  );
+  const showDocumentHeader =
+    Boolean(document.title || document.subtitle) && (!isEdge || !leadsWithFrameless);
+
+  const content = (
+    <div
+      data-slot="sdui-renderer"
+      data-view-id={document.viewId}
+      data-chrome-mode={isEdge ? 'edge' : 'default'}
+      className={cn(isEdge ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'space-y-3', className)}
+    >
+      {showDocumentHeader ? (
+        <div
+          className={cn(
+            'space-y-0.5',
+            isEdge && 'border-b border-border/60 px-3.5 py-2',
+          )}
+        >
           {document.title ? (
             <div className="text-[13px] font-semibold text-foreground">{document.title}</div>
           ) : null}
@@ -73,7 +114,12 @@ export const SduiRenderer: React.FC<SduiRendererProps> = ({
       ) : null}
 
       {document.footerActions.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-2.5">
+        <div
+          className={cn(
+            'flex flex-wrap items-center justify-end gap-2 border-t border-border pt-2.5',
+            isEdge && 'px-3 pb-2.5',
+          )}
+        >
           {document.footerActions.map((act, idx) => (
             <SduiNode
               key={act.id || `footer-${idx}`}
@@ -87,4 +133,10 @@ export const SduiRenderer: React.FC<SduiRendererProps> = ({
       ) : null}
     </div>
   );
+
+  if (!hostContext) {
+    return content;
+  }
+
+  return <SduiHostContext.Provider value={hostContext}>{content}</SduiHostContext.Provider>;
 };

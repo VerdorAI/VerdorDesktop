@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useRouter } from '@tanstack/react-router';
 import { AlertTriangle, KeyRound, RefreshCw } from 'lucide-react';
-import { ERROR_REASONS } from '@shared/types/index';
+import { ERROR_REASONS, type PluginUiNavigateTargetDto } from '@shared/types/index';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
@@ -10,12 +10,15 @@ import {
   useSafeDeferredValue,
 } from '@/lib/asyncRender';
 import { presentError, presentStructuredError } from '@/lib/presentError';
+import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { PluginIframeHost } from './PluginIframeHost';
 import { PluginTrustCard } from './PluginTrustCard';
+import { useActivePluginDaemonKey, type SduiHostContextValue } from './sdui/primitives/context';
 import { SduiRenderer, type SduiActionContext } from './sdui/SduiRenderer';
 import { buildPluginViewCacheKey } from './sdui/viewCache';
 
@@ -37,12 +40,26 @@ export interface PluginPaneContentProps {
    * @defaultValue `'main'`
    */
   viewId?: string;
+  /** 所属右侧分栏索引（`0` 为主卡，`1` 为副卡）。 */
+  paneIdx?: 0 | 1;
+  /** 是否处于全出血无框 `edge` 模式。 */
+  edgeChrome?: boolean;
+  /**
+   * 可选与主详情 Sheet 共享 `localViewState` 的目标视图 ID（如右侧 `:rail` 语境导航轨绑定左侧 `sheetViewId`）。
+   */
+  sharedStateViewId?: string;
+  /**
+   * 当目标 `viewId`（如 `${sheetViewId}:rail`）未在插件端实现或返回空文档时，自动回退至 `'main'` 列表视图。
+   *
+   * @defaultValue false
+   */
+  fallbackToMainOnMissing?: boolean;
   /** 可选打开插件详情/凭据配置的快捷跳转回调（用于 `PLUGIN_SECRET_REQUIRED` 等恢复动作）。 */
   onOpenPluginDetail?: (pluginId: string) => void;
 }
 
 // ==============================
-// 私有结构化错误负载辅助
+// 私有结构化错误与载荷解析辅助
 // ==============================
 
 interface PluginStructuredErrorState {
@@ -68,6 +85,30 @@ function presentPluginError(errState: PluginStructuredErrorState | null) {
   return presentError(errState.raw);
 }
 
+function parseActionPayloadObject(payloadJson: string): Record<string, unknown> {
+  if (!payloadJson || !payloadJson.trim()) return {};
+  try {
+    const parsed = JSON.parse(payloadJson);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function parseNavigateTargetPayload(raw: Record<string, unknown>): PluginUiNavigateTargetDto | null {
+  const relativePath = String(raw.relativePath ?? raw.relative_path ?? raw.path ?? '').trim();
+  if (!relativePath) return null;
+  return {
+    module: raw.module === 'git' ? 'git' : 'files',
+    mountId: String(raw.mountId ?? raw.mount_id ?? '').trim(),
+    relativePath,
+    line: Math.max(0, Math.trunc(Number(raw.line ?? 0) || 0)),
+    staged: Boolean(raw.staged),
+  };
+}
+
 // ==============================
 // 导出插件面板内容分发组件
 // ==============================
@@ -76,13 +117,12 @@ function presentPluginError(errState: PluginStructuredErrorState | null) {
  * `[Renderer]` 在右侧栏 `compact` 或 `sheet` 槽位中按安全门控与 UI 模式分发渲染插件内容。
  *
  * @remarks
- * 本组件依赖全局 {@link usePluginStore}、{@link useSessionStore} 与 {@link useWorkspaceStore}：
- * 1. 清单尚未同步时展示占位等待提示；
- * 2. 未受信任工作区插件强制渲染 {@link PluginTrustCard} 等待哈希信任审批，已禁用插件展示停用说明；
- * 3. `uiMode === 'html'` 且具备 `ui.iframe@v1` 能力的插件挂载 {@link PluginIframeHost} 沙箱视图；
- * 4. 具备 `ui.sdui@v1` 能力的声明式插件通过 `loadPluginView` 协商加载视图快照并交由 {@link SduiRenderer}
- *    渲染，同时负责分发 `compose_quote`、`open_link`（仅允许 `http:` / `https:` 且附加 `noopener,noreferrer`）
- *    与 `call_plugin_action` 交互动作；命中 `PLUGIN_SECRET_REQUIRED` 时自动挂载前往配置令牌快捷恢复入口。
+ * 承接 `design/0078` 与 `spec/0005`：
+ * 1. 采用五段式作用域隔离键（`nodeKey + workspaceScope + pluginId + viewId + slot`）读取视图缓存；
+ * 2. SWR 无闪烁刷新：`deferredCachedView` 已存在时后台重拉期间绝不回退骨架屏，仅由 `revalidatingByViewKey` 驱动微弱脉搏指示；
+ * 3. 首次展开 Sheet 尚未拿到远端视图时，优先展示 `optimisticSheetByPlugin[pluginId]` 乐观头信息与语义骨架；
+ * 4. 支持 `:rail` 语境导航轨与主画幅共享 `localViewState`（0ms 纯本地联动）及缺失 `:rail` 时优雅回退 `'main'`；
+ * 5. 统一派发 `compose_quote`、`open_link`、`close_sheet`、`open_sheet`、`ui_navigate` 与 `call_plugin_action`。
  *
  * @param props - 面板容器配置属性，详见 {@link PluginPaneContentProps}
  * @returns 根据插件状态与 UI 模式切换的面板内容元素
@@ -91,6 +131,10 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   pluginId,
   slot,
   viewId = 'main',
+  paneIdx = 0,
+  edgeChrome = false,
+  sharedStateViewId,
+  fallbackToMainOnMissing = false,
   onOpenPluginDetail,
 }) => {
   const { t, i18n } = useAppTranslation(['errors', 'market']);
@@ -101,20 +145,65 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
     router = null;
   }
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const daemonKey = useActivePluginDaemonKey();
+  const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const activeSessionId = useSessionStore((s) => s.activeSessionId ?? '');
+
+  const [missingRailViewId, setMissingRailViewId] = React.useState<string | null>(null);
+  const isFallingBackToMain = Boolean(
+    fallbackToMainOnMissing && viewId !== 'main' && missingRailViewId === viewId,
+  );
+  const effectiveViewId = isFallingBackToMain ? 'main' : viewId;
 
   const plugin = usePluginStore((s) => s.plugins.find((p) => p.pluginId === pluginId));
-  const cacheKey = buildPluginViewCacheKey(pluginId, viewId, slot);
-  const cachedView = usePluginStore((s) => s.views[cacheKey]);
+  const scopedCacheKey = buildPluginViewCacheKey({
+    nodeKey: daemonKey,
+    workspaceScope: workspaceRoot,
+    pluginId,
+    viewId: effectiveViewId,
+    slot,
+  });
+  const compatCacheKey = buildPluginViewCacheKey(pluginId, effectiveViewId, slot);
+  const cachedView = usePluginStore(
+    (s) => s.views[scopedCacheKey] ?? (!workspaceRoot ? s.views[compatCacheKey] : undefined),
+  );
   const deferredCachedView = useSafeDeferredValue(cachedView);
+
+  const activeSharedSheetId =
+    sharedStateViewId && !isFallingBackToMain ? sharedStateViewId : '';
+  const sharedSheetScopedKey = activeSharedSheetId
+    ? buildPluginViewCacheKey({
+        nodeKey: daemonKey,
+        workspaceScope: workspaceRoot,
+        pluginId,
+        viewId: activeSharedSheetId,
+        slot: 'sheet',
+      })
+    : '';
+  const sharedSheetCompatKey = activeSharedSheetId
+    ? buildPluginViewCacheKey(pluginId, activeSharedSheetId, 'sheet')
+    : '';
+  const sharedSheetView = usePluginStore((s) =>
+    activeSharedSheetId
+      ? (s.views[sharedSheetScopedKey] ??
+        (!workspaceRoot ? s.views[sharedSheetCompatKey] : undefined))
+      : undefined,
+  );
+
+  const isRevalidating = usePluginStore((s) =>
+    Boolean(
+      s.revalidatingByViewKey[scopedCacheKey] ||
+        (!workspaceRoot && s.revalidatingByViewKey[compatCacheKey]),
+    ),
+  );
+  const optimisticSheet = usePluginStore((s) => s.optimisticSheetByPlugin[pluginId] ?? null);
   const refreshNonce = usePluginStore((s) => s.refreshNonceByPlugin[pluginId] ?? 0);
   const loadPluginView = usePluginStore((s) => s.loadPluginView);
   const updateLocalViewState = usePluginStore((s) => s.updateLocalViewState);
   const invokePluginAction = usePluginStore((s) => s.invokePluginAction);
   const setPendingComposeQuote = usePluginStore((s) => s.setPendingComposeQuote);
 
-  const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
-  const activeSessionId = useSessionStore((s) => s.activeSessionId ?? '');
-
+  const pendingSharedStateRef = React.useRef<Record<string, unknown>>({});
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<PluginStructuredErrorState | null>(null);
   const [actionError, setActionError] = React.useState<PluginStructuredErrorState | null>(null);
@@ -122,6 +211,17 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   const isHtmlMode =
     plugin?.rightSide?.uiMode === 'html' && plugin.abilitiesProvides.includes('ui.iframe@v1');
   const isSduiMode = !isHtmlMode && Boolean(plugin?.abilitiesProvides.includes('ui.sdui@v1'));
+
+  // 当右侧 :rail 在左侧 Sheet 尚未完成首次水合前已发生本地状态切换时，待 Sheet 落库立即追平补丁。
+  React.useEffect(() => {
+    if (!activeSharedSheetId || !sharedSheetView) return;
+    const pendingEntries = Object.entries(pendingSharedStateRef.current);
+    if (pendingEntries.length === 0) return;
+    pendingSharedStateRef.current = {};
+    for (const [k, v] of pendingEntries) {
+      updateLocalViewState(pluginId, activeSharedSheetId, 'sheet', k, v, workspaceRoot);
+    }
+  }, [activeSharedSheetId, pluginId, sharedSheetView, updateLocalViewState, workspaceRoot]);
 
   const handleOpenPluginDetail = React.useCallback(() => {
     if (onOpenPluginDetail) {
@@ -146,31 +246,58 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   const doLoad = React.useCallback(
     async (force = false) => {
       if (!plugin || !plugin.trusted || !plugin.enabled || !isSduiMode) return;
+      const probingContextualRail =
+        fallbackToMainOnMissing && !isFallingBackToMain && effectiveViewId !== 'main';
       setLoading(true);
       setError(null);
       try {
-        await loadPluginView({
+        const entry = await loadPluginView({
           pluginId,
           workspaceRoot,
           sessionId: activeSessionId,
-          viewId,
+          viewId: effectiveViewId,
           slot,
           force,
         });
+        if (
+          probingContextualRail &&
+          (!entry ||
+            (!entry.document.root &&
+              !entry.document.title &&
+              entry.document.footerActions.length === 0))
+        ) {
+          setMissingRailViewId(viewId);
+        }
       } catch (err) {
-        setError({ raw: err });
+        if (probingContextualRail) {
+          setMissingRailViewId(viewId);
+        } else {
+          setError({ raw: err });
+        }
       } finally {
         setLoading(false);
       }
     },
-    [plugin, isSduiMode, loadPluginView, pluginId, workspaceRoot, activeSessionId, viewId, slot],
+    [
+      activeSessionId,
+      effectiveViewId,
+      fallbackToMainOnMissing,
+      isFallingBackToMain,
+      isSduiMode,
+      loadPluginView,
+      plugin,
+      pluginId,
+      slot,
+      viewId,
+      workspaceRoot,
+    ],
   );
 
   const prevContextRef = React.useRef<string>('');
   const prevRefreshNonceRef = React.useRef<number>(refreshNonce);
 
   React.useEffect(() => {
-    const contextSig = `${activeSessionId}::${workspaceRoot}`;
+    const contextSig = `${daemonKey}::${activeSessionId}::${workspaceRoot}::${effectiveViewId}`;
     const shouldForce =
       (prevContextRef.current !== '' && prevContextRef.current !== contextSig) ||
       prevRefreshNonceRef.current !== refreshNonce;
@@ -184,44 +311,91 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
     return scheduleAfterPaintTransition(() => {
       void doLoad(shouldForce);
     }, 1);
-  }, [doLoad, refreshNonce, activeSessionId, workspaceRoot]);
+  }, [activeSessionId, daemonKey, doLoad, effectiveViewId, refreshNonce, workspaceRoot]);
+
+  const handleStateChange = React.useCallback(
+    (stateKey: string, value: unknown) => {
+      updateLocalViewState(pluginId, effectiveViewId, slot, stateKey, value, workspaceRoot);
+      if (activeSharedSheetId) {
+        if (sharedSheetView) {
+          updateLocalViewState(pluginId, activeSharedSheetId, 'sheet', stateKey, value, workspaceRoot);
+        } else {
+          pendingSharedStateRef.current[stateKey] = value;
+        }
+      }
+    },
+    [activeSharedSheetId, effectiveViewId, pluginId, sharedSheetView, slot, updateLocalViewState, workspaceRoot],
+  );
 
   const handleAction = React.useCallback(
     (act: SduiActionContext) => {
       setActionError(null);
       if (act.actionKind === 'compose_quote') {
-        try {
-          const parsed = JSON.parse(act.payloadJson) as { text?: string };
-          if (parsed.text) {
-            setPendingComposeQuote(parsed.text);
-          }
-        } catch {
-          // 忽略格式异常的引用载荷
+        const parsed = parseActionPayloadObject(act.payloadJson);
+        if (typeof parsed.text === 'string' && parsed.text) {
+          setPendingComposeQuote(parsed.text);
         }
         return;
       }
       if (act.actionKind === 'open_link') {
-        try {
-          const parsed = JSON.parse(act.payloadJson) as { url?: string };
-          if (parsed.url && /^https?:\/\//i.test(parsed.url)) {
-            window.open(parsed.url, '_blank', 'noopener,noreferrer');
-          }
-        } catch {
-          // 忽略格式异常的外链打开载荷
+        const parsed = parseActionPayloadObject(act.payloadJson);
+        if (typeof parsed.url === 'string' && /^https?:\/\//i.test(parsed.url)) {
+          window.open(parsed.url, '_blank', 'noopener,noreferrer');
         }
         return;
       }
+      if (act.actionKind === 'close_sheet') {
+        useUiStore.getState().collapsePaneSheet(paneIdx);
+        return;
+      }
+      if (act.actionKind === 'open_sheet') {
+        const parsed = parseActionPayloadObject(act.payloadJson);
+        const targetViewId = String(parsed.openViewId ?? parsed.viewId ?? '').trim();
+        if (targetViewId) {
+          const optimisticTitle =
+            typeof (parsed.optimisticTitle ?? parsed.title) === 'string'
+              ? String(parsed.optimisticTitle ?? parsed.title)
+              : undefined;
+          const optimisticSubtitle =
+            typeof (parsed.optimisticSubtitle ?? parsed.subtitle) === 'string'
+              ? String(parsed.optimisticSubtitle ?? parsed.subtitle)
+              : undefined;
+          const skeletonKind =
+            typeof parsed.skeletonKind === 'string' ? parsed.skeletonKind : undefined;
+          useUiStore.getState().openPluginInPane(paneIdx, `plugin:${pluginId}`, {
+            viewId: targetViewId,
+            openSheet: true,
+            optimisticTitle,
+            optimisticSubtitle,
+            skeletonKind,
+          });
+        }
+        if (!parsed.callBackend || !act.actionId) {
+          return;
+        }
+      }
+      if (act.actionKind === 'ui_navigate' || act.actionKind === 'ui:navigate') {
+        const target = parseNavigateTargetPayload(parseActionPayloadObject(act.payloadJson));
+        if (target) {
+          useUiStore.getState().executePluginNavigateTarget(target, paneIdx);
+        }
+        return;
+      }
+
       void invokePluginAction({
         pluginId,
         workspaceRoot,
         sessionId: activeSessionId,
-        viewId,
+        viewId: effectiveViewId,
         slot,
         actionId: act.actionId,
         payloadJson: act.payloadJson,
         cursor: act.cursor,
       })
         .then((res) => {
+          if (res?.navigateTarget) {
+            useUiStore.getState().executePluginNavigateTarget(res.navigateTarget, paneIdx);
+          }
           if (res && !res.ok) {
             setActionError({
               raw: res.errorMessage || '',
@@ -234,7 +408,16 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
           setActionError({ raw: err });
         });
     },
-    [invokePluginAction, pluginId, workspaceRoot, activeSessionId, viewId, slot, setPendingComposeQuote],
+    [
+      activeSessionId,
+      effectiveViewId,
+      invokePluginAction,
+      paneIdx,
+      pluginId,
+      setPendingComposeQuote,
+      slot,
+      workspaceRoot,
+    ],
   );
 
   const presentedLoadError = React.useMemo(
@@ -244,6 +427,19 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   const presentedActionError = React.useMemo(
     () => presentPluginError(actionError),
     [actionError, i18n.language],
+  );
+
+  const hostContext = React.useMemo<SduiHostContextValue>(
+    () => ({
+      pluginId,
+      workspaceRoot,
+      sessionId: activeSessionId,
+      viewId: effectiveViewId,
+      slot,
+      paneIdx,
+      edgeChrome,
+    }),
+    [activeSessionId, edgeChrome, effectiveViewId, paneIdx, pluginId, slot, workspaceRoot],
   );
 
   if (!plugin) {
@@ -282,14 +478,37 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   }
 
   if (deferredCachedView) {
+    const mergedState = activeSharedSheetId
+      ? { ...deferredCachedView.state, ...(sharedSheetView?.state ?? {}) }
+      : deferredCachedView.state;
+    const showRevalidatingPulse =
+      isRevalidating || Boolean(deferredCachedView.document.revalidatingHint);
+
     return (
-      <div className="space-y-2">
+      <div
+        data-slot="plugin-pane-view-host"
+        data-revalidating={showRevalidatingPulse ? 'true' : undefined}
+        className={cn(
+          'relative min-w-0',
+          edgeChrome ? 'flex min-h-0 flex-1 flex-col' : 'space-y-2',
+        )}
+      >
+        {showRevalidatingPulse ? (
+          <div
+            data-slot="plugin-pane-revalidating-bar"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 z-[1] h-0.5 bg-emphasis/45 animate-pulse"
+          />
+        ) : null}
         {actionError ? (
           <div
             role="alert"
             data-slot="plugin-pane-action-error"
             data-error-reason={presentedActionError?.reason}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
+            className={cn(
+              'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive',
+              edgeChrome && 'mx-3 mt-2',
+            )}
           >
             <div className="flex min-w-0 flex-1 items-start gap-2">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
@@ -305,7 +524,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
                 type="button"
                 data-slot="plugin-secret-config-btn"
                 onClick={handleOpenPluginDetail}
-                className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 text-[11.5px] font-medium text-primary tx-fast hover:bg-primary/16"
+                className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-emphasis/40 bg-emphasis/10 px-2 text-[11.5px] font-medium text-emphasis tx-fast hover:bg-emphasis/16"
               >
                 <KeyRound className="size-3" strokeWidth={1.75} />
                 <span>{t('actions.configurePluginToken')}</span>
@@ -315,10 +534,56 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
         ) : null}
         <SduiRenderer
           document={deferredCachedView.document}
-          state={deferredCachedView.state}
-          onStateChange={(k, v) => updateLocalViewState(pluginId, viewId, slot, k, v)}
+          state={mergedState}
+          onStateChange={handleStateChange}
           onAction={handleAction}
+          hostContext={hostContext}
+          edgeChrome={edgeChrome}
         />
+      </div>
+    );
+  }
+
+  const matchingOptimisticSheet =
+    slot === 'sheet' &&
+    !error &&
+    optimisticSheet &&
+    (!optimisticSheet.viewId || optimisticSheet.viewId === effectiveViewId)
+      ? optimisticSheet
+      : null;
+
+  if (matchingOptimisticSheet) {
+    return (
+      <div
+        data-slot="plugin-optimistic-sheet"
+        data-skeleton-kind={matchingOptimisticSheet.skeletonKind || 'diff'}
+        className="flex min-h-0 flex-1 flex-col select-none"
+      >
+        <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-border/60 px-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[12.5px] font-semibold text-foreground">
+              {matchingOptimisticSheet.title}
+            </div>
+            {matchingOptimisticSheet.subtitle ? (
+              <div className="truncate font-mono text-[11px] text-muted-foreground">
+                {matchingOptimisticSheet.subtitle}
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div className="space-y-3 p-3.5" aria-hidden="true">
+          <div className="h-7 w-full rounded-md bg-muted/45 animate-pulse" />
+          <div className="space-y-1.5 rounded-lg border border-border/50 p-3">
+            <div className="h-3.5 w-2/5 rounded bg-muted/55 animate-pulse" />
+            <div className="h-3 w-4/5 rounded bg-muted/40 animate-pulse" />
+            <div className="h-3 w-3/5 rounded bg-muted/40 animate-pulse" />
+          </div>
+          <div className="space-y-1.5 rounded-lg border border-border/50 p-3">
+            <div className="h-3.5 w-1/3 rounded bg-muted/55 animate-pulse" />
+            <div className="h-3 w-3/4 rounded bg-muted/40 animate-pulse" />
+            <div className="h-3 w-1/2 rounded bg-muted/40 animate-pulse" />
+          </div>
+        </div>
       </div>
     );
   }
@@ -327,7 +592,10 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
     <div
       data-slot="plugin-pane-empty-or-error"
       data-error-reason={presentedLoadError?.reason}
-      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card p-3 text-[12px] text-muted-foreground"
+      className={cn(
+        'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card p-3 text-[12px] text-muted-foreground',
+        edgeChrome && 'm-3',
+      )}
     >
       <span className="min-w-0 flex-1">
         {error ? (
@@ -349,7 +617,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
             type="button"
             data-slot="plugin-secret-config-btn"
             onClick={handleOpenPluginDetail}
-            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 text-[11px] font-medium text-primary tx-fast hover:bg-primary/16"
+            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-emphasis/40 bg-emphasis/10 px-2 text-[11px] font-medium text-emphasis tx-fast hover:bg-emphasis/16"
           >
             <KeyRound className="size-3" strokeWidth={1.75} />
             <span>{t('actions.configurePluginToken')}</span>
@@ -358,7 +626,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
         <button
           type="button"
           onClick={() => void doLoad(true)}
-          className="inline-flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] text-foreground cursor-pointer hover:text-primary"
+          className="inline-flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] text-foreground cursor-pointer hover:text-emphasis"
         >
           <RefreshCw className="size-3" />
           <span>{t('market:plugins.pane.refresh')}</span>

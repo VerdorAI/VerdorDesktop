@@ -3,18 +3,23 @@
  */
 
 import type {
+  ListPluginBoardStatusInput,
   NoticeFrame__Output,
   PluginActionApprovalDto,
+  PluginBoardStatusItemDto,
   PluginInfoDto,
   PluginViewPatchDto,
 } from '@shared/types/index';
 import {
   normalizePluginActionApproval,
+  normalizePluginUiEffectNotice,
   normalizePluginViewPatch,
 } from '@shared/types/index';
 import {
   applyPluginViewPatches,
   buildPluginViewCacheKey,
+  normalizePluginWorkspaceScope,
+  sharedPluginDataSliceCache,
   sharedPluginViewCache,
   type CachedPluginViewEntry,
 } from '@/features/plugins/sdui/viewCache';
@@ -57,6 +62,12 @@ export function syncRightSideSlots(plugins: readonly PluginInfoDto[]): void {
           policy: rs.sheetPolicy,
           defaultWidthRatio: rs.defaultWidthRatio,
         },
+        chromeMode: rs.chromeMode === 'edge' ? 'edge' : 'default',
+        keepAlive: Boolean(rs.keepAlive),
+        registeredViews: rs.registeredViews ?? [],
+        supportsBoardTracking: Boolean(
+          p.supportsBoardTracking || p.abilitiesProvides.includes('board.status@v1'),
+        ),
       });
     } else if (providesRightSide && rs?.register && p.state === 'untrusted') {
       // 将未信任工作区插件以待审批卡片形态暴露在右侧栏，后端仍严格禁止执行直至用户确认。
@@ -68,6 +79,10 @@ export function syncRightSideSlots(plugins: readonly PluginInfoDto[]): void {
         description: p.lastError || '工作区随仓插件需确认哈希信任后方可加载',
         icon: rs.icon,
         sheet: { enabled: false, policy: 'locked-compact' },
+        chromeMode: 'default',
+        keepAlive: false,
+        registeredViews: [],
+        supportsBoardTracking: false,
       });
     }
   }
@@ -87,9 +102,16 @@ export function syncRightSideSlots(plugins: readonly PluginInfoDto[]): void {
  * @param deps - 来自插件 Store 的刷新与局部状态更新回调
  */
 export function dispatchPluginNoticeFrame(
-  frame: NoticeFrame__Output,
+  frame: NoticeFrame__Output & { readonly nodeId?: string },
   deps: {
-    refreshPlugins: (workspaceRoot?: string) => Promise<void>;
+    daemonId?: string;
+    isFocusedNode?: boolean;
+    getActiveSessionId?: () => string;
+    refreshPlugins: (workspaceRoot?: string, nodeId?: string) => Promise<void>;
+    loadBoardStatus: (
+      input?: ListPluginBoardStatusInput,
+      nodeId?: string,
+    ) => Promise<PluginBoardStatusItemDto[]>;
     updateState: (
       updater: (prev: PluginStoreState) => Partial<PluginStoreState>,
     ) => void;
@@ -97,11 +119,13 @@ export function dispatchPluginNoticeFrame(
 ): void {
   const f = frame as unknown as Record<string, unknown>;
   const payloadKind = f.payload;
+  const noticeNodeId = (frame.nodeId ?? '').trim() || undefined;
+  const isFocused = deps.isFocusedNode !== false;
 
   if (payloadKind === 'pluginStateChanged' && f.pluginStateChanged) {
     const notice = f.pluginStateChanged as Record<string, unknown>;
     const wsRoot = typeof notice.workspaceRoot === 'string' ? notice.workspaceRoot : '';
-    void deps.refreshPlugins(wsRoot);
+    void deps.refreshPlugins(wsRoot, noticeNodeId);
     if (notice.reason && typeof notice.reason === 'string') {
       useUiStore
         .getState()
@@ -151,50 +175,91 @@ export function dispatchPluginNoticeFrame(
     return;
   }
 
-  if (payloadKind === 'pluginUiEffect' && f.pluginUiEffect) {
-    const effect = f.pluginUiEffect as Record<string, unknown>;
-    const pluginId = typeof effect.pluginId === 'string' ? effect.pluginId : '';
-    if (!pluginId) return;
-    const tabId: PluginTabId = `plugin:${pluginId}`;
+  if (
+    (payloadKind === 'pluginUiEffect' || payloadKind === 'plugin_ui_effect') &&
+    (f.pluginUiEffect || f.plugin_ui_effect)
+  ) {
+    const effect = normalizePluginUiEffectNotice(f.pluginUiEffect ?? f.plugin_ui_effect);
     const ui = useUiStore.getState();
 
-    if (effect.openTab) {
-      ui.setRightOpen(true);
-      ui.openPluginInPane(0, tabId);
-    }
-    if (effect.openSheet) {
-      ui.setRightOpen(true);
-      ui.requestPluginSheetOpen(
-        0,
-        tabId,
-        typeof effect.focusItemId === 'string' ? effect.focusItemId : undefined,
-      );
-    } else if (effect.closeSheet) {
-      ui.collapsePaneSheet(0);
-    }
-    if (effect.refreshView) {
-      deps.updateState((s) => ({
-        refreshNonceByPlugin: {
-          ...s.refreshNonceByPlugin,
-          [pluginId]: (s.refreshNonceByPlugin[pluginId] ?? 0) + 1,
+    if (effect.refreshBoardStatus === true) {
+      const targetSessionId = effect.sessionId || deps.getActiveSessionId?.() || '';
+      void deps.loadBoardStatus(
+        {
+          workspaceRoot: effect.workspaceRoot,
+          sessionId: targetSessionId,
         },
-      }));
+        noticeNodeId,
+      );
     }
-    if (typeof effect.toastMessage === 'string' && effect.toastMessage.trim()) {
-      const level =
-        effect.toastLevel === 'error' || effect.toastLevel === 'warning'
-          ? effect.toastLevel
-          : 'info';
-      ui.pushToast(effect.toastMessage, level);
+
+    if (isFocused && effect.navigateTarget) {
+      ui.executePluginNavigateTarget(effect.navigateTarget);
+    }
+
+    if (effect.pluginId) {
+      const pluginId = effect.pluginId;
+      const tabId: PluginTabId = `plugin:${pluginId}`;
+      if (isFocused) {
+        if (effect.openTab) {
+          ui.setRightOpen(true);
+          ui.openPluginInPane(0, tabId, {
+            ...(effect.viewId || effect.focusItemId
+              ? { viewId: effect.viewId || effect.focusItemId }
+              : {}),
+            ...(effect.openSheet ? { openSheet: true } : {}),
+          });
+        }
+        if (effect.openSheet) {
+          ui.setRightOpen(true);
+          ui.requestPluginSheetOpen(
+            0,
+            tabId,
+            effect.focusItemId || effect.viewId || undefined,
+          );
+        } else if (effect.closeSheet) {
+          ui.collapsePaneSheet(0);
+        }
+      }
+      if (effect.refreshView) {
+        sharedPluginDataSliceCache.invalidateByPlugin(pluginId, {
+          ...(deps.daemonId ? { nodeKey: deps.daemonId } : {}),
+          ...(effect.workspaceRoot ? { workspaceScope: effect.workspaceRoot } : {}),
+        });
+        deps.updateState((s) => ({
+          refreshNonceByPlugin: {
+            ...s.refreshNonceByPlugin,
+            [pluginId]: (s.refreshNonceByPlugin[pluginId] ?? 0) + 1,
+          },
+        }));
+      }
+    }
+
+    if (effect.toastMessage.trim()) {
+      ui.pushToast(effect.toastMessage, effect.toastLevel);
     }
     return;
   }
 
-  if (payloadKind === 'pluginViewPatched' && f.pluginViewPatched) {
-    const patched = f.pluginViewPatched as Record<string, unknown>;
-    const pluginId = typeof patched.pluginId === 'string' ? patched.pluginId : '';
+  if (
+    (payloadKind === 'pluginViewPatched' || payloadKind === 'plugin_view_patched') &&
+    (f.pluginViewPatched || f.plugin_view_patched)
+  ) {
+    const patched = (f.pluginViewPatched ?? f.plugin_view_patched) as Record<string, unknown>;
+    const pluginId =
+      typeof (patched.pluginId ?? patched.plugin_id) === 'string'
+        ? String(patched.pluginId ?? patched.plugin_id)
+        : '';
     const viewId =
-      typeof patched.viewId === 'string' && patched.viewId ? patched.viewId : 'main';
+      typeof (patched.viewId ?? patched.view_id) === 'string' &&
+      String(patched.viewId ?? patched.view_id)
+        ? String(patched.viewId ?? patched.view_id)
+        : 'main';
+    const wsRoot =
+      typeof (patched.workspaceRoot ?? patched.workspace_root) === 'string'
+        ? String(patched.workspaceRoot ?? patched.workspace_root)
+        : '';
+    const wsScope = normalizePluginWorkspaceScope(wsRoot);
     const rawPatches = Array.isArray(patched.patches) ? patched.patches : [];
     const patches: PluginViewPatchDto[] = rawPatches.map(normalizePluginViewPatch);
     if (!pluginId || patches.length === 0) return;
@@ -202,12 +267,38 @@ export function dispatchPluginNoticeFrame(
     deps.updateState((s) => {
       const nextViews: Record<string, CachedPluginViewEntry> = { ...s.views };
       for (const slot of ['compact', 'sheet'] as const) {
-        const key = buildPluginViewCacheKey(pluginId, viewId, slot);
-        const existing = nextViews[key];
+        const scopedKey = buildPluginViewCacheKey(
+          pluginId,
+          viewId,
+          slot,
+          deps.daemonId,
+          wsScope,
+        );
+        const compatKey = buildPluginViewCacheKey(pluginId, viewId, slot);
+        const legacyKey = `${pluginId}::${viewId || 'main'}::${slot}`;
+        const existing =
+          nextViews[scopedKey] ??
+          (wsScope === '__global__' ? (nextViews[compatKey] ?? nextViews[legacyKey]) : undefined);
         if (existing) {
           const updated = applyPluginViewPatches(existing, patches);
-          sharedPluginViewCache.set(updated);
-          nextViews[key] = updated;
+          const withScopedKey: CachedPluginViewEntry = {
+            ...updated,
+            key: scopedKey,
+            daemonId: deps.daemonId || updated.daemonId,
+            nodeKey: deps.daemonId || updated.nodeKey || updated.daemonId,
+            workspaceScope: wsScope,
+          };
+          sharedPluginViewCache.set(withScopedKey);
+          nextViews[scopedKey] = withScopedKey;
+          if (!nextViews[legacyKey]?.workspaceScope || nextViews[legacyKey]?.workspaceScope === wsScope) {
+            nextViews[legacyKey] = withScopedKey;
+          }
+          if (
+            compatKey !== scopedKey &&
+            (!nextViews[compatKey]?.workspaceScope || nextViews[compatKey]?.workspaceScope === wsScope)
+          ) {
+            nextViews[compatKey] = withScopedKey;
+          }
         }
       }
       return { views: nextViews };

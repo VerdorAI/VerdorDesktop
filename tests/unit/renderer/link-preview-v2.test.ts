@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { InlineLabelPresentation, LinkCardData } from '@shared/types/index';
+import { computePluginOriginHash, type InlineLabelPresentation, type LinkCardData } from '@shared/types/index';
 import {
   CUSTOM_CANVAS_IFRAME_TIMEOUT_MS,
   FileHoverCard,
@@ -320,8 +320,9 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
     });
 
     it('custom-canvas 无 SDUI 且具备安全 pluginId + iframePath 时挂载受控 <iframe sandbox="allow-scripts">', () => {
+      const expectedChartHash = computePluginOriginHash('local', 'chart-plugin');
       expect(buildSafePluginCanvasIframeSrc('chart-plugin', 'widgets/preview.html')).toBe(
-        'verdor-plugin://chart-plugin/widgets/preview.html',
+        `verdor-plugin://${expectedChartHash}/widgets/preview.html`,
       );
       expect(buildSafePluginCanvasIframeSrc('chart-plugin', '../etc/passwd')).toBeNull();
       expect(buildSafePluginCanvasIframeSrc('chart-plugin', 'https://evil.test/x.html')).toBeNull();
@@ -348,7 +349,7 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       expect(html).toContain(`data-iframe-timeout-ms="${CUSTOM_CANVAS_IFRAME_TIMEOUT_MS}"`);
       expect(CUSTOM_CANVAS_IFRAME_TIMEOUT_MS).toBe(2500);
       expect(html).toContain('sandbox="allow-scripts"');
-      expect(html).toContain('src="verdor-plugin://chart-plugin/widgets/preview.html"');
+      expect(html).toContain(`src="verdor-plugin://${expectedChartHash}/widgets/preview.html"`);
     });
 
     it('custom-canvas 在 SDUI 非法且无合法 iframe 源时安全回退展示 fallbackSummary', () => {
@@ -466,7 +467,7 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       expect(webHtml).toContain('data-slot="inline-label-trailing"');
       expect(webHtml).toContain('ACP Session Config Options');
 
-      // 5. 跨会话：琥珀砂 + 跳转箭头；插件 PR 实体：霁蓝紫 + 状态徽标
+      // 5. 跨会话：琥珀砂 + 跳转箭头；插件 PR 实体：绛梅紫棠（design/0078 §8.1）+ 状态徽标
       const sessionPres = resolveLabelPresentation({ route: sessionRoute });
       expect(sessionPres.kind).toBe('session');
       expect(sessionPres.tone).toBe('session');
@@ -477,7 +478,7 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
         card: makeCard({ badges: [{ text: 'Open', tone: 'primary' }] }),
       });
       expect(prPres.kind).toBe('plugin');
-      expect(prPres.tone).toBe('plugin-indigo');
+      expect(prPres.tone).toBe('plugin');
       expect(prPres.trailing).toEqual({ kind: 'badge', text: 'Open', tone: 'primary' });
 
       const prHtml = renderToStaticMarkup(
