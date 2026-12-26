@@ -39,9 +39,13 @@ jobs:
         run: pnpm run check:ui-sop
 
       - name: Typecheck
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
         run: pnpm run typecheck
 
       - name: Build main, preload, and renderer
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
         run: pnpm run build
 
       - name: Run standalone unit tests

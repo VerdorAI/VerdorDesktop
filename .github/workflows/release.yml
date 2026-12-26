@@ -241,6 +241,8 @@ jobs:
       - name: Verify UI SOP, typecheck & build Desktop
         working-directory: VerdorDesktop
         shell: bash
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
         run: |
           rm -rf release dist-release
           pnpm run check:ui-sop
