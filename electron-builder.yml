@@ -34,10 +34,6 @@ extraResources:
     to: computer-helper
     filter:
       - "computer-helper-manifest.json"
-  - from: resources/notch-helper
-    to: notch-helper
-    filter:
-      - "notch-helper-manifest.json"
 
 afterPack: scripts/after-pack.cjs
 
@@ -54,6 +50,11 @@ mac:
   signIgnore:
     - "Contents/Helpers/verdor-computer-helper$"
     - "Contents/Helpers/verdor-notch-helper$"
+  extraResources:
+    - from: resources/notch-helper
+      to: notch-helper
+      filter:
+        - "notch-helper-manifest.json"
   extraFiles:
     - from: resources/computer-helper/mac-${arch}
       to: Helpers

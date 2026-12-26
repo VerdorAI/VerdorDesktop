@@ -1,7 +1,7 @@
 name: "VerdorDesktop Release"
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   push:
@@ -255,6 +255,7 @@ jobs:
           EB_ARCH: ${{ matrix.eb_arch }}
           VERDOR_DAEMON_VERSION: ${{ needs.resolve-metadata.outputs.daemon_version }}
           VERDOR_MANDATORY_DAEMON_SYNC: ${{ needs.resolve-metadata.outputs.mandatory_daemon_sync }}
+          VERDOR_RELEASE_ED25519_PUBKEY_B64: ${{ secrets.VERDOR_RELEASE_ED25519_PUBKEY_B64 }}
         run: |
           set -euo pipefail
           node scripts/prepare-daemon-sidecar.mjs \

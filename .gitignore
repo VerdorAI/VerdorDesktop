@@ -1,10 +1,15 @@
 # Dependencies & build outputs
 node_modules/
 dist/
+dist-release/
 out/
 release/
 resources/bin/
+resources/computer-helper/win-*/
+resources/computer-helper/linux-*/
+.build-linux-helper/
 native/**/.build/
+native/**/build/
 .verdor-runtime/
 
 # Local IDE, design scratch & OS files

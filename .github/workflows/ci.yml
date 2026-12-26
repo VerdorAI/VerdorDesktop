@@ -1,5 +1,8 @@
 name: "VerdorDesktop CI"
 
+permissions:
+  contents: read
+
 on:
   push:
     branches:

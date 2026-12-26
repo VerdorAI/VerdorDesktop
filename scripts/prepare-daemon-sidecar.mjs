@@ -212,28 +212,47 @@ export async function prepareDaemonSidecar(options = {}) {
   const releaseBase = String(
     options.releaseBaseUrl ?? process.env.VERDOR_DAEMON_RELEASE_BASE_URL ?? DEFAULT_RELEASE_BASE_URL,
   ).replace(/\/+$/, '');
-  const tag = `v${daemonVersion}`;
   const fetcher = options.fetcher ?? fetch;
   const pubKeyInput =
-    options.publicKeyBase64 ??
-    process.env.VERDOR_RELEASE_ED25519_PUBKEY_B64 ??
-    DEFAULT_ED25519_PUBKEY_B64;
+    String(
+      options.publicKeyBase64 ??
+        process.env.VERDOR_RELEASE_ED25519_PUBKEY_B64 ??
+        '',
+    ).trim() || DEFAULT_ED25519_PUBKEY_B64;
 
-  const assetUrl = `${releaseBase}/${tag}/${assetName}`;
-  const checksumsUrl = `${releaseBase}/${tag}/checksums.txt`;
-  const sigUrl = `${releaseBase}/${tag}/${assetName}.sig`;
+  const candidateTags = [`v${daemonVersion}`, `daemon-v${daemonVersion}`];
+  let resolvedTag = candidateTags[0];
+  let rawBytes;
+  let checksumsBytes;
+  let sigBytes;
+  let lastFetchError = null;
 
-  logger.log?.(`[prepare-daemon] Fetching ${assetName} (${tag})...`);
-  const [rawBytes, checksumsBytes, sigBytes] = await Promise.all([
-    fetchBuffer(fetcher, assetUrl, assetName),
-    fetchBuffer(fetcher, checksumsUrl, 'checksums.txt'),
-    fetchBuffer(fetcher, sigUrl, `${assetName}.sig`),
-  ]);
+  for (const candidateTag of candidateTags) {
+    const assetUrl = `${releaseBase}/${candidateTag}/${assetName}`;
+    const checksumsUrl = `${releaseBase}/${candidateTag}/checksums.txt`;
+    const sigUrl = `${releaseBase}/${candidateTag}/${assetName}.sig`;
+    logger.log?.(`[prepare-daemon] Fetching ${assetName} (${candidateTag})...`);
+    try {
+      [rawBytes, checksumsBytes, sigBytes] = await Promise.all([
+        fetchBuffer(fetcher, assetUrl, assetName),
+        fetchBuffer(fetcher, checksumsUrl, 'checksums.txt'),
+        fetchBuffer(fetcher, sigUrl, `${assetName}.sig`),
+      ]);
+      resolvedTag = candidateTag;
+      lastFetchError = null;
+      break;
+    } catch (err) {
+      lastFetchError = err;
+    }
+  }
+  if (lastFetchError) {
+    throw lastFetchError;
+  }
 
   const checksums = parseChecksumsFile(checksumsBytes.toString('utf8'));
   const expectedSha256 = checksums.get(assetName);
   if (!expectedSha256) {
-    throw new Error(`Asset ${assetName} not found in checksums.txt for ${tag}.`);
+    throw new Error(`Asset ${assetName} not found in checksums.txt for ${resolvedTag}.`);
   }
   const sigBase64 = sigBytes.toString('utf8').trim();
   verifyRawDaemonPayload(rawBytes, expectedSha256, sigBase64, pubKeyInput);
