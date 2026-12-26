@@ -198,7 +198,13 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
         onSelectListing(item);
         return;
       }
-      pushToast(outcome.error || t('market.discover.quickInstallFailed'), 'error');
+      pushToast(
+        presentError(
+          outcome.errorCause ?? outcome.error,
+          t('market.discover.quickInstallFailed'),
+        ).message,
+        'error',
+      );
     },
     [onSelectListing, pushToast, quickInstallItem, t, workspaceRoot],
   );

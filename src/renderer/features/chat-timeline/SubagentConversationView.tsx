@@ -15,6 +15,7 @@ import * as React from 'react';
 import { ArrowLeft, Bot, Eye, Loader2, ShieldAlert, Square } from 'lucide-react';
 import { CorridorColumn } from '@/app/layout/CorridorMotion';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
+import { useMediaLightboxStore } from '@/components/common/mediaLightbox.store';
 import { ScrollEdgeBlurFade } from '@/components/common/ScrollEdgeBlurFade';
 import {
   buildSubagentTimelineTurn,
@@ -46,6 +47,27 @@ export interface SubagentConversationViewProps {
   readonly className?: string;
 }
 
+function extractAliasParentToolCallId(cleanId: string): string {
+  if (cleanId.startsWith('meta:')) {
+    return cleanId.slice('meta:'.length).trim();
+  }
+  if (cleanId.startsWith('agy-subagent:')) {
+    const rest = cleanId.slice('agy-subagent:'.length).trim();
+    const colonIdx = rest.lastIndexOf(':');
+    return colonIdx > 0 ? rest.slice(0, colonIdx).trim() : rest;
+  }
+  if (cleanId.startsWith('claude-task:')) {
+    return cleanId.slice('claude-task:'.length).trim();
+  }
+  if (cleanId.startsWith('codex-collab:')) {
+    return cleanId.slice('codex-collab:'.length).trim();
+  }
+  if (cleanId.startsWith('tool-')) {
+    return cleanId.slice('tool-'.length).trim();
+  }
+  return '';
+}
+
 function resolveSubagentContext(
   items: readonly { readonly kind: string }[],
   externalSubagents: readonly ExternalSubagentState[],
@@ -71,22 +93,17 @@ function resolveSubagentContext(
 
   let matchedSub = externalSubagents.find((item) => item.subagentId === cleanId) ?? null;
 
-  // 若视图由 meta:<tcID> 或 agy-subagent:<tcID> 打开，而后端随后已将事件归并到关联同一 parentToolCallId 的 L1 子代理，无缝切换跟踪。
-  if (!matchedSub && (cleanId.startsWith('meta:') || cleanId.startsWith('agy-subagent:'))) {
-    const tcId = cleanId.startsWith('meta:')
-      ? cleanId.slice('meta:'.length).trim()
-      : cleanId.slice('agy-subagent:'.length).trim();
-    if (tcId) {
-      matchedSub =
-        externalSubagents.find(
-          (item) => item.parentToolCallId === tcId || item.subagentId === cleanId,
-        ) ?? null;
-    }
+  // 若视图由 meta:<tcID> / agy-subagent:<tcID> / claude-task:<tcID> / codex-collab:<tcID> 打开，
+  // 而后端随后已归并到关联同一 parentToolCallId 的规范子代理，无缝切换跟踪。
+  const aliasTcId = extractAliasParentToolCallId(cleanId);
+  if (!matchedSub && aliasTcId) {
+    matchedSub =
+      externalSubagents.find(
+        (item) => item.parentToolCallId === aliasTcId || item.subagentId === cleanId,
+      ) ?? null;
   }
 
   const findTool = (ext: ExternalSubagentState | null): ToolCallTimelineItem | null => {
-    const metaTcFromId = cleanId.startsWith('meta:') ? cleanId.slice('meta:'.length).trim() : '';
-    const toolTcFromId = cleanId.startsWith('tool-') ? cleanId.slice('tool-'.length).trim() : '';
     for (const tool of candidates) {
       if (tool.linkedSubagentId === cleanId) return tool;
       if (ext?.subagentId && tool.linkedSubagentId === ext.subagentId) return tool;
@@ -94,20 +111,22 @@ function resolveSubagentContext(
       if (ext?.subagentId && tool.activity.subagent?.childId === ext.subagentId) return tool;
       if (tool.id === cleanId || tool.toolCallId === cleanId) return tool;
       if (ext?.parentToolCallId && tool.toolCallId === ext.parentToolCallId) return tool;
-      if (metaTcFromId && tool.toolCallId === metaTcFromId) return tool;
-      if (toolTcFromId && tool.toolCallId === toolTcFromId) return tool;
+      if (aliasTcId && tool.toolCallId === aliasTcId) return tool;
     }
     return null;
   };
 
   const parentTool = findTool(matchedSub);
 
-  // 若视图以 L3 父工具 ID（如 tool-tc-1）打开，随后升级出 L1/L2 externalSubagent，通过父工具关联自动命中。
+  // 若视图以 L3 父工具 ID（如 tool-tc-1）打开，随后升级出 L1/L2/合成 externalSubagent，通过父工具关联自动命中。
   if (!matchedSub && parentTool) {
     const linkedIds = [
       parentTool.linkedSubagentId,
       parentTool.activity.subagent?.childId,
       parentTool.toolCallId ? `meta:${parentTool.toolCallId}` : '',
+      parentTool.toolCallId ? `agy-subagent:${parentTool.toolCallId}` : '',
+      parentTool.toolCallId ? `claude-task:${parentTool.toolCallId}` : '',
+      parentTool.toolCallId ? `codex-collab:${parentTool.toolCallId}` : '',
     ].filter((v): v is string => Boolean(v && v.trim()));
     matchedSub =
       externalSubagents.find(
@@ -180,7 +199,19 @@ export function SubagentConversationView({
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      const uiState = useUiStore.getState();
+      if (
+        useMediaLightboxStore.getState().open ||
+        uiState.hoverCardOpenCount > 0 ||
+        uiState.popoverOpenCount > 0 ||
+        uiState.modalOpenCount > 0 ||
+        uiState.commandPaletteOpen ||
+        uiState.diagnosticsModalOpen ||
+        uiState.settingsModalOpen
+      ) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (
         target &&

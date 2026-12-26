@@ -174,7 +174,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   // 内联安装预审、凭据输入、包内文档预览与危险操作二次确认局部态
   const [envInputs, setEnvInputs] = React.useState<Record<string, string>>({});
   const [approveExec, setApproveExec] = React.useState(false);
-  const [installError, setInstallError] = React.useState<string | null>(null);
+  const [installError, setInstallError] = React.useState<Error | string | null>(null);
   const [confirmDanger, setConfirmDanger] = React.useState(false);
   const [dangerBusy, setDangerBusy] = React.useState(false);
   const [pluginActionBusy, setPluginActionBusy] = React.useState(false);
@@ -553,7 +553,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         pushToast(t('market.rside.toastInstalled', { name: res.plugin.displayName || res.plugin.pluginId }));
         onSelect({ kind: 'plugin', pluginId: res.plugin.pluginId });
       } catch (err) {
-        setInstallError(err instanceof Error ? err.message : t('market.rside.errInstallFailed'));
+        setInstallError(err instanceof Error ? err : t('market.rside.errInstallFailed'));
       }
     };
 
@@ -1067,7 +1067,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           pushToast(t('market.rside.toastAlreadyLatest', { name: displayName }));
         }
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : t('market.rside.toastCheckUpdateFailed'), 'error');
+        pushToast(presentError(err, t('market.rside.toastCheckUpdateFailed')).message, 'error');
       } finally {
         setPluginActionBusy(false);
       }
@@ -1085,7 +1085,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           onSelect(null);
         }
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : t('market.rside.toastUninstallFailed'), 'error');
+        pushToast(presentError(err, t('market.rside.toastUninstallFailed')).message, 'error');
       } finally {
         setDangerBusy(false);
         setConfirmDanger(false);
@@ -1548,7 +1548,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         pushToast(t('market.rside.toastMcpRemoved', { name: server.name }));
         onSelect(null);
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : t('market.rside.toastDeleteFailed'), 'error');
+        pushToast(presentError(err, t('market.rside.toastDeleteFailed')).message, 'error');
       } finally {
         setDangerBusy(false);
         setConfirmDanger(false);
@@ -1641,7 +1641,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               void reconnectMcpServer(server.name)
                 .then(() => pushToast(t('market.rside.toastMcpReconnected', { name: server.name })))
                 .catch((err) =>
-                  pushToast(err instanceof Error ? err.message : t('market.rside.toastReconnectFailed'), 'error'),
+                  pushToast(presentError(err, t('market.rside.toastReconnectFailed')).message, 'error'),
                 )
             }
           >
@@ -1920,7 +1920,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         onSelect({ kind: 'sources' });
       } catch (err) {
         pushToast(
-          err instanceof Error ? err.message : t('market.rside.toastSourceRemoveFailed'),
+          presentError(err, t('market.rside.toastSourceRemoveFailed')).message,
           'error',
         );
       } finally {

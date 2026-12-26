@@ -480,7 +480,7 @@ export function ComposerAttachments({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
       const ui = useUiStore.getState();
       if (
         useMediaLightboxStore.getState().open ||

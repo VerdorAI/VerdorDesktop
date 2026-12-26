@@ -49,7 +49,7 @@ import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ArtifactDiffView } from './ArtifactDiffView';
 import { ArtifactFallbackView } from './ArtifactFallbackView';
-import { ArtifactList, type ArtifactVisibleScope } from './ArtifactList';
+import { ArtifactList } from './ArtifactList';
 import { ArtifactTrashDrawer } from './ArtifactTrashDrawer';
 import { ArtifactVersionHistory } from './ArtifactVersionHistory';
 import { resolveArtifactTargetNodeId } from './artifactDeviceHelpers';
@@ -79,9 +79,18 @@ export interface RightArtifactsPaneProps {
 
 type ArtifactSheetSubView = 'viewer' | 'history' | 'diff' | 'raw';
 
+const EMPTY_ARTIFACTS = Object.freeze([]) as readonly ArtifactSummaryDto[];
 const EMPTY_FILES = Object.freeze([]) as readonly never[];
 const EMPTY_VERSIONS = Object.freeze([]) as readonly never[];
 const EMPTY_THREADS = Object.freeze([]) as readonly never[];
+
+function belongsToSession(
+  item: ArtifactSummaryDto | null | undefined,
+  sessionId: string,
+): item is ArtifactSummaryDto {
+  if (!item || !sessionId) return false;
+  return item.creatorSessionId === sessionId || item.latestSessionId === sessionId;
+}
 
 function renderSheetTypeIcon(typeName: string): React.ReactNode {
   if (typeName === 'document') {
@@ -116,16 +125,15 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
     router = null;
   }
 
-  // 1. 订阅产物 Store、会话上下文与连接能力（严格按当前会话归属设备分桶路由）
+  // 1. 订阅产物 Store、会话上下文与连接能力（严格按当前会话与归属设备隔离，零读写全局 filters / selectedArtifactId）
   const byNode = useArtifactStore((s) => s.byNode);
   const nodeIdByArtifactId = useArtifactStore((s) => s.nodeIdByArtifactId);
   const topArtifacts = useArtifactStore((s) => s.artifacts);
   const topArtifactsById = useArtifactStore((s) => s.artifactsById);
   const topNextCursor = useArtifactStore((s) => s.nextCursor);
   const topLoadingList = useArtifactStore((s) => s.loadingList);
-  const filters = useArtifactStore((s) => s.filters);
-  const selectedArtifactId = useArtifactStore((s) => s.selectedArtifactId);
-  const selectedVersion = useArtifactStore((s) => s.selectedVersion);
+  const storeSelectedArtifactId = useArtifactStore((s) => s.selectedArtifactId);
+  const storeSelectedVersion = useArtifactStore((s) => s.selectedVersion);
   const topVersionsByArtifactId = useArtifactStore((s) => s.versionsByArtifactId);
   const topVersionDetailByKey = useArtifactStore((s) => s.versionDetailByKey);
   const topOfflineCachedOnlyIds = useArtifactStore((s) => s.offlineCachedOnlyIds);
@@ -137,8 +145,6 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
   const blockedRequestsByOrigin = useArtifactStore((s) => s.blockedRequestsByOrigin);
   const topWatching = useArtifactStore((s) => s.watching);
 
-  const setFilters = useArtifactStore((s) => s.setFilters);
-  const selectArtifact = useArtifactStore((s) => s.selectArtifact);
   const loadArtifacts = useArtifactStore((s) => s.loadArtifacts);
   const refreshArtifact = useArtifactStore((s) => s.refreshArtifact);
   const loadArtifactVersions = useArtifactStore((s) => s.loadArtifactVersions);
@@ -152,9 +158,9 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
   const startWatch = useArtifactStore((s) => s.startWatch);
 
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const cleanActiveSessionId = (activeSessionId ?? '').trim();
   const activeSessionNodeId = useSessionStore((s) => s.activeSessionKey?.nodeId ?? null);
   const session = useSessionStore((s) => s.view.session);
-  const activeProjectId = session?.projectId ?? '';
   const isArchivedSession = Boolean(
     session?.archivedUnixMs && Number(session.archivedUnixMs) > 0,
   );
@@ -181,28 +187,49 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
       : legacyHasArtifacts;
   const currentDaemonId = sessionDevice?.handshake?.daemonId ?? legacyDaemonId;
 
-  const nodeBucket = devices.length > 0 ? byNode[sessionNodeId] : undefined;
-  const artifacts = nodeBucket ? nodeBucket.artifacts : topArtifacts;
-  const artifactsById = nodeBucket ? nodeBucket.artifactsById : topArtifactsById;
-  const nextCursor = nodeBucket ? nodeBucket.nextCursor : topNextCursor;
-  const loadingList = nodeBucket ? nodeBucket.loadingList : topLoadingList;
-  const versionsByArtifactId = nodeBucket
-    ? nodeBucket.versionsByArtifactId
-    : topVersionsByArtifactId;
-  const versionDetailByKey = nodeBucket ? nodeBucket.versionDetailByKey : topVersionDetailByKey;
-  const offlineCachedOnlyIds = nodeBucket
-    ? nodeBucket.offlineCachedOnlyIds
-    : topOfflineCachedOnlyIds;
-  const writingByArtifactId = nodeBucket
-    ? nodeBucket.writingByArtifactId
-    : topWritingByArtifactId;
-  const holdsByArtifactId = nodeBucket ? nodeBucket.holdsByArtifactId : topHoldsByArtifactId;
-  const typesCatalog = nodeBucket ? nodeBucket.typesCatalog : topTypesCatalog;
-  const typesLoaded = nodeBucket ? nodeBucket.typesLoaded : topTypesLoaded;
-  const commentsByTargetKey = nodeBucket
-    ? nodeBucket.commentsByTargetKey
-    : topCommentsByTargetKey;
-  const watching = nodeBucket ? nodeBucket.watching : topWatching;
+  const hasMultiDevicePool = devices.length > 0;
+  const nodeBucket = byNode[sessionNodeId];
+  const rawNodeArtifacts = hasMultiDevicePool
+    ? (nodeBucket?.artifacts ?? EMPTY_ARTIFACTS)
+    : (nodeBucket?.artifacts ?? topArtifacts);
+  const rawNodeArtifactsById: Readonly<Record<string, ArtifactSummaryDto>> = hasMultiDevicePool
+    ? (nodeBucket?.artifactsById ?? {})
+    : (nodeBucket?.artifactsById ?? topArtifactsById);
+  const nextCursor = cleanActiveSessionId
+    ? (hasMultiDevicePool ? (nodeBucket?.nextCursor ?? '') : (nodeBucket?.nextCursor ?? topNextCursor))
+    : '';
+  const loadingList = cleanActiveSessionId
+    ? (hasMultiDevicePool
+        ? Boolean(nodeBucket?.loadingList)
+        : (nodeBucket?.loadingList ?? topLoadingList))
+    : false;
+  const versionsByArtifactId = hasMultiDevicePool
+    ? (nodeBucket?.versionsByArtifactId ?? {})
+    : (nodeBucket?.versionsByArtifactId ?? topVersionsByArtifactId);
+  const versionDetailByKey = hasMultiDevicePool
+    ? (nodeBucket?.versionDetailByKey ?? {})
+    : (nodeBucket?.versionDetailByKey ?? topVersionDetailByKey);
+  const offlineCachedOnlyIds = hasMultiDevicePool
+    ? (nodeBucket?.offlineCachedOnlyIds ?? {})
+    : (nodeBucket?.offlineCachedOnlyIds ?? topOfflineCachedOnlyIds);
+  const writingByArtifactId = hasMultiDevicePool
+    ? (nodeBucket?.writingByArtifactId ?? {})
+    : (nodeBucket?.writingByArtifactId ?? topWritingByArtifactId);
+  const holdsByArtifactId = hasMultiDevicePool
+    ? (nodeBucket?.holdsByArtifactId ?? {})
+    : (nodeBucket?.holdsByArtifactId ?? topHoldsByArtifactId);
+  const typesCatalog = hasMultiDevicePool
+    ? (nodeBucket?.typesCatalog ?? [])
+    : (nodeBucket?.typesCatalog ?? topTypesCatalog);
+  const typesLoaded = hasMultiDevicePool
+    ? Boolean(nodeBucket?.typesLoaded)
+    : (nodeBucket?.typesLoaded ?? topTypesLoaded);
+  const commentsByTargetKey = hasMultiDevicePool
+    ? (nodeBucket?.commentsByTargetKey ?? {})
+    : (nodeBucket?.commentsByTargetKey ?? topCommentsByTargetKey);
+  const watching = hasMultiDevicePool
+    ? Boolean(nodeBucket?.watching)
+    : (nodeBucket?.watching ?? topWatching);
 
   const selectItemForSheet = useUiStore((s) => s.selectItemForSheet);
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
@@ -210,30 +237,68 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
   const artifactWebOfflineOnly = useUiStore((s) => s.artifactWebOfflineOnly);
   const setArtifactWebOfflineOnly = useUiStore((s) => s.setArtifactWebOfflineOnly);
 
-  // 2. 面板本地交互态
+  // 2. 对话内右侧面板独立本地交互与筛选态（绝不读写全局 ArtifactCanvas filters）
   const [trashOpen, setTrashOpen] = React.useState(false);
   const [sheetSubView, setSheetSubView] = React.useState<ArtifactSheetSubView>('viewer');
   const [diffRange, setDiffRange] = React.useState<{ readonly from: number; readonly to: number } | null>(
     null,
   );
   const [renamingHeader, setRenamingHeader] = React.useState(false);
-  const [searchInput, setSearchInput] = React.useState(filters.query);
+  const [typeFilter, setTypeFilter] = React.useState('');
+  const [searchInput, setSearchInput] = React.useState('');
+  const [debouncedQuery, setDebouncedQuery] = React.useState('');
+  const [localSelectedVersion, setLocalSelectedVersion] = React.useState<number | null>(null);
 
   React.useEffect(() => {
-    setSearchInput(filters.query);
-  }, [filters.query]);
+    setTrashOpen(false);
+    setSheetSubView('viewer');
+    setDiffRange(null);
+    setRenamingHeader(false);
+    setLocalSelectedVersion(null);
+  }, [cleanActiveSessionId]);
 
-  // 3. 确定当前激活产物与有效查看版本
-  const activeArtifactId = (pane.selectedItemPath || selectedArtifactId || '').trim() || null;
-  const activeArtifact: ArtifactSummaryDto | null = activeArtifactId
-    ? artifactsById[activeArtifactId] ??
-      artifacts.find((entry) => entry.artifactId === activeArtifactId) ??
-      topArtifactsById[activeArtifactId] ??
+  // 严格收敛于当前对话归属的未删除产物；新对话草稿态（!cleanActiveSessionId）直接短路为空列表
+  const sessionArtifacts = React.useMemo<readonly ArtifactSummaryDto[]>(() => {
+    if (!cleanActiveSessionId) return EMPTY_ARTIFACTS;
+    const out: ArtifactSummaryDto[] = [];
+    const seen = new Set<string>();
+    for (const item of rawNodeArtifacts) {
+      if (item.deletedUnixMs > 0 || !belongsToSession(item, cleanActiveSessionId)) continue;
+      seen.add(item.artifactId);
+      out.push(item);
+    }
+    for (const item of Object.values(rawNodeArtifactsById)) {
+      if (seen.has(item.artifactId)) continue;
+      if (item.deletedUnixMs > 0 || !belongsToSession(item, cleanActiveSessionId)) continue;
+      seen.add(item.artifactId);
+      out.push(item);
+    }
+    return out;
+  }, [cleanActiveSessionId, rawNodeArtifacts, rawNodeArtifactsById]);
+
+  // 3. 确定当前激活产物与有效查看版本（严格仅认当前会话 pane.selectedItemPath 且校验归属，绝不回退全局 selectedArtifactId 或跨机 topArtifactsById）
+  const requestedPaneArtifactId = cleanActiveSessionId
+    ? (pane.selectedItemPath || '').trim() || null
+    : null;
+  const candidateArtifact: ArtifactSummaryDto | null = requestedPaneArtifactId
+    ? rawNodeArtifactsById[requestedPaneArtifactId] ??
+      rawNodeArtifacts.find((entry) => entry.artifactId === requestedPaneArtifactId) ??
       null
     : null;
+  const activeArtifact: ArtifactSummaryDto | null = belongsToSession(
+    candidateArtifact,
+    cleanActiveSessionId,
+  )
+    ? candidateArtifact
+    : null;
+  const activeArtifactId: string | null = activeArtifact
+    ? activeArtifact.artifactId
+    : requestedPaneArtifactId && !candidateArtifact
+      ? requestedPaneArtifactId
+      : null;
   const activeArtifactNodeId = resolveArtifactTargetNodeId({
     artifact: activeArtifact,
-    artifactId: activeArtifactId,
+    artifactId: activeArtifact ? activeArtifact.artifactId : null,
     fallbackNodeId: sessionNodeId,
   });
 
@@ -241,20 +306,20 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
   const showDetail = inlineDetail || Boolean(activeArtifactId && isOverlaySheet);
   const hideCompactList = isMobileViewport && showDetail;
 
-  const effectiveScope: ArtifactVisibleScope =
-    filters.scope === 'trash' ? 'all' : filters.scope;
-
   const effectiveVersion = React.useMemo(() => {
     if (!activeArtifact) return 1;
+    if (localSelectedVersion !== null && localSelectedVersion > 0) {
+      return localSelectedVersion;
+    }
     if (
-      selectedArtifactId === activeArtifact.artifactId &&
-      selectedVersion !== null &&
-      selectedVersion > 0
+      storeSelectedArtifactId === activeArtifact.artifactId &&
+      storeSelectedVersion !== null &&
+      storeSelectedVersion > 0
     ) {
-      return selectedVersion;
+      return storeSelectedVersion;
     }
     return Math.max(1, activeArtifact.headVersion);
-  }, [activeArtifact, selectedArtifactId, selectedVersion]);
+  }, [activeArtifact, localSelectedVersion, storeSelectedArtifactId, storeSelectedVersion]);
 
   const isHistoricalVersion = Boolean(
     activeArtifact && effectiveVersion < activeArtifact.headVersion,
@@ -300,39 +365,35 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
     );
   }, [activeArtifact, blockedRequestsByOrigin]);
 
-  // 4. 初始列表、类型目录与实时事件订阅
+  // 4. 初始列表、类型目录与实时事件订阅（严格绑定当前活跃会话；草稿态 !cleanActiveSessionId 绝不发拉取全量请求）
   const buildListRequest = React.useCallback(
     (override?: {
-      readonly scope?: ArtifactVisibleScope;
       readonly typeName?: string;
       readonly query?: string;
-    }) => {
-      const targetScope = override?.scope ?? effectiveScope;
-      const targetType = override?.typeName ?? filters.typeName;
-      const targetQuery = override?.query ?? filters.query;
-      return {
-        sessionId: targetScope === 'session' ? (activeSessionId ?? '') : '',
-        projectId: targetScope === 'project' ? activeProjectId : '',
-        typeName: targetType,
-        query: targetQuery,
-        onlyDeleted: false,
-        includeDeleted: false,
-      };
-    },
-    [activeProjectId, activeSessionId, effectiveScope, filters.query, filters.typeName],
+    }) => ({
+      sessionId: cleanActiveSessionId,
+      projectId: '',
+      typeName: override?.typeName ?? typeFilter,
+      query: override?.query ?? debouncedQuery,
+      onlyDeleted: false,
+      includeDeleted: false,
+    }),
+    [cleanActiveSessionId, debouncedQuery, typeFilter],
   );
 
   React.useEffect(() => {
     if (!isConnected || !hasArtifactsCapability) return;
-    void loadArtifacts(buildListRequest(), { nodeId: sessionNodeId });
     if (!typesLoaded) {
       void loadTypes(workspaceRoot, sessionNodeId);
     }
     if (!watching) {
       void startWatch(undefined, sessionNodeId);
     }
+    if (!cleanActiveSessionId) return;
+    void loadArtifacts(buildListRequest(), { nodeId: sessionNodeId });
   }, [
     buildListRequest,
+    cleanActiveSessionId,
     hasArtifactsCapability,
     isConnected,
     loadArtifacts,
@@ -350,25 +411,47 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
     setSheetSubView('viewer');
     setDiffRange(null);
     setRenamingHeader(false);
-    if (selectedArtifactId !== activeArtifactId) {
-      selectArtifact(activeArtifactId, null, activeArtifactNodeId);
+    setLocalSelectedVersion(null);
+  }, [activeArtifactId]);
+
+  // 若时间线卡片直达时本地分桶尚未缓存该产物，拉取单条摘要后再由 belongsToSession 判定是否放行
+  React.useEffect(() => {
+    if (
+      !showDetail ||
+      !requestedPaneArtifactId ||
+      candidateArtifact !== null ||
+      !cleanActiveSessionId ||
+      !isConnected ||
+      !hasArtifactsCapability
+    ) {
+      return;
     }
-  }, [activeArtifactId]); // eslint-disable-line react-hooks/exhaustive-deps
+    void refreshArtifact(requestedPaneArtifactId, false, sessionNodeId);
+  }, [
+    candidateArtifact,
+    cleanActiveSessionId,
+    hasArtifactsCapability,
+    isConnected,
+    refreshArtifact,
+    requestedPaneArtifactId,
+    sessionNodeId,
+    showDetail,
+  ]);
 
   React.useEffect(() => {
-    if (!showDetail || !activeArtifactId || !isConnected || !hasArtifactsCapability) return;
-    void refreshArtifact(activeArtifactId, false, activeArtifactNodeId);
-    void loadArtifactVersions(activeArtifactId, activeArtifactNodeId);
+    if (!showDetail || !activeArtifact || !isConnected || !hasArtifactsCapability) return;
+    void refreshArtifact(activeArtifact.artifactId, false, activeArtifactNodeId);
+    void loadArtifactVersions(activeArtifact.artifactId, activeArtifactNodeId);
     void loadCommentThreads(
       {
         targetKind: 'ARTIFACT',
-        targetId: activeArtifactId,
+        targetId: activeArtifact.artifactId,
         includeResolved: true,
       },
       activeArtifactNodeId,
     );
   }, [
-    activeArtifactId,
+    activeArtifact?.artifactId,
     activeArtifactNodeId,
     hasArtifactsCapability,
     isConnected,
@@ -418,75 +501,59 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
       setSheetSubView('viewer');
       setDiffRange(null);
       setRenamingHeader(false);
-      selectArtifact(item.artifactId, null, targetNode);
+      setLocalSelectedVersion(null);
       selectItemForSheet(paneIdx, item.artifactId);
       if (item.headVersion > item.seenVersion) {
         void markArtifactSeen(item.artifactId, item.headVersion, targetNode);
       }
     },
-    [markArtifactSeen, paneIdx, selectArtifact, selectItemForSheet, sessionNodeId],
-  );
-
-  const handleScopeChange = React.useCallback(
-    (nextScope: ArtifactVisibleScope) => {
-      setFilters({
-        scope: nextScope,
-        sessionId: nextScope === 'session' ? (activeSessionId ?? '') : '',
-        projectId: nextScope === 'project' ? activeProjectId : '',
-      });
-      void loadArtifacts(buildListRequest({ scope: nextScope }), { nodeId: sessionNodeId });
-    },
-    [activeProjectId, activeSessionId, buildListRequest, loadArtifacts, sessionNodeId, setFilters],
+    [markArtifactSeen, paneIdx, selectItemForSheet, sessionNodeId],
   );
 
   const handleTypeFilterChange = React.useCallback(
     (nextType: string) => {
-      setFilters({ typeName: nextType });
+      setTypeFilter(nextType);
+      if (!cleanActiveSessionId) return;
       void loadArtifacts(buildListRequest({ typeName: nextType }), { nodeId: sessionNodeId });
     },
-    [buildListRequest, loadArtifacts, sessionNodeId, setFilters],
+    [buildListRequest, cleanActiveSessionId, loadArtifacts, sessionNodeId],
   );
 
-  const handleQueryChange = React.useCallback(
-    (nextQuery: string) => {
-      setSearchInput(nextQuery);
-      setFilters({ query: nextQuery });
-    },
-    [setFilters],
-  );
+  const handleQueryChange = React.useCallback((nextQuery: string) => {
+    setSearchInput(nextQuery);
+  }, []);
 
   const handleQueryDebouncedChange = React.useCallback(
     (nextQuery: string) => {
+      setDebouncedQuery(nextQuery);
+      if (!cleanActiveSessionId) return;
       void loadArtifacts(buildListRequest({ query: nextQuery }), { nodeId: sessionNodeId });
     },
-    [buildListRequest, loadArtifacts, sessionNodeId],
+    [buildListRequest, cleanActiveSessionId, loadArtifacts, sessionNodeId],
   );
 
   const handleResetFilters = React.useCallback(() => {
     setSearchInput('');
-    setFilters({
-      scope: 'all',
-      sessionId: '',
-      projectId: '',
-      typeName: '',
-      query: '',
-    });
-    void loadArtifacts(buildListRequest({ scope: 'all', typeName: '', query: '' }), {
+    setDebouncedQuery('');
+    setTypeFilter('');
+    if (!cleanActiveSessionId) return;
+    void loadArtifacts(buildListRequest({ typeName: '', query: '' }), {
       nodeId: sessionNodeId,
     });
-  }, [buildListRequest, loadArtifacts, sessionNodeId, setFilters]);
+  }, [buildListRequest, cleanActiveSessionId, loadArtifacts, sessionNodeId]);
 
   const handleRefreshList = React.useCallback(() => {
+    if (!cleanActiveSessionId) return;
     void loadArtifacts(buildListRequest(), { nodeId: sessionNodeId });
-  }, [buildListRequest, loadArtifacts, sessionNodeId]);
+  }, [buildListRequest, cleanActiveSessionId, loadArtifacts, sessionNodeId]);
 
   const handleLoadMore = React.useCallback(() => {
-    if (!nextCursor) return;
+    if (!nextCursor || !cleanActiveSessionId) return;
     void loadArtifacts(
       { ...buildListRequest(), cursor: nextCursor },
       { append: true, nodeId: sessionNodeId },
     );
-  }, [buildListRequest, loadArtifacts, nextCursor, sessionNodeId]);
+  }, [buildListRequest, cleanActiveSessionId, loadArtifacts, nextCursor, sessionNodeId]);
 
   const handleRename = React.useCallback(
     async (artifactId: string, nextTitle: string) => {
@@ -523,7 +590,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
         const deleted = await deleteArtifact({ artifactId: item.artifactId }, targetNode);
         if (deleted) {
           if (activeArtifactId === item.artifactId) {
-            selectArtifact(null, null);
+            setLocalSelectedVersion(null);
             collapsePaneSheet(paneIdx);
           }
           pushToast(t('artifacts.toasts.deleted'));
@@ -543,7 +610,6 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
       deleteArtifact,
       paneIdx,
       pushToast,
-      selectArtifact,
       sessionNodeId,
       t,
     ],
@@ -654,7 +720,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
           activeVersion={effectiveVersion}
           readOnly={isReadOnly}
           onSelectVersion={(ver) => {
-            selectArtifact(activeArtifact.artifactId, ver, activeArtifactNodeId);
+            setLocalSelectedVersion(ver);
             setSheetSubView('viewer');
           }}
           onCompareVersions={handleOpenDiff}
@@ -709,7 +775,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
           isWriting={Boolean(activeWriting?.live)}
           threads={activeThreads}
           onSavedVersion={(nextVer) => {
-            selectArtifact(activeArtifact.artifactId, null, activeArtifactNodeId);
+            setLocalSelectedVersion(null);
             void loadArtifactVersions(activeArtifact.artifactId, activeArtifactNodeId);
             void markArtifactSeen(activeArtifact.artifactId, nextVer, activeArtifactNodeId);
           }}
@@ -933,7 +999,7 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
                       isOverlaySheet ? t('shell.collapseDetail') : t('artifacts.actions.close')
                     }
                     onClick={() => {
-                      selectArtifact(null, null);
+                      setLocalSelectedVersion(null);
                       collapsePaneSheet(paneIdx);
                     }}
                     className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
@@ -962,7 +1028,14 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
               <button
                 type="button"
                 data-slot="artifact-back-latest-btn"
-                onClick={() => selectArtifact(activeArtifact.artifactId, null)}
+                onClick={() => {
+                  setLocalSelectedVersion(null);
+                  if (storeSelectedArtifactId === activeArtifact.artifactId && storeSelectedVersion !== null) {
+                    useArtifactStore
+                      .getState()
+                      .selectArtifact(activeArtifact.artifactId, null, activeArtifactNodeId);
+                  }
+                }}
                 className="shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-[11.5px] font-medium text-emphasis tx-fast hover:bg-emphasis/10"
               >
                 {t('artifacts.history.backToLatest')}
@@ -988,30 +1061,33 @@ export const RightArtifactsPane: React.FC<RightArtifactsPaneProps> = ({
             <ArtifactTrashDrawer
               typesCatalog={typesCatalog}
               scopeNodeId={sessionNodeId}
+              sessionScoped
+              sessionId={cleanActiveSessionId}
               onRestored={() => {
-                void loadArtifacts(buildListRequest(), { nodeId: sessionNodeId });
+                if (cleanActiveSessionId) {
+                  void loadArtifacts(buildListRequest(), { nodeId: sessionNodeId });
+                }
               }}
               onClose={() => setTrashOpen(false)}
             />
           ) : (
             <ArtifactList
-              artifacts={artifacts}
+              artifacts={sessionArtifacts}
               loadingList={loadingList}
               nextCursor={nextCursor}
-              scope={effectiveScope}
-              typeFilter={filters.typeName}
+              scope="session"
+              hideScopeSelector
+              typeFilter={typeFilter}
               query={searchInput}
-              activeSessionId={activeSessionId}
-              activeProjectId={activeProjectId}
+              activeSessionId={cleanActiveSessionId || null}
               currentDaemonId={currentDaemonId}
               nodeIdByArtifactId={nodeIdByArtifactId}
-              selectedArtifactId={activeArtifactId}
+              selectedArtifactId={activeArtifact ? activeArtifact.artifactId : null}
               typesCatalog={typesCatalog}
               writingByArtifactId={writingByArtifactId}
               holdsByArtifactId={holdsByArtifactId}
               offlineCachedOnlyIds={offlineCachedOnlyIds}
               readOnly={isArchivedSession}
-              onScopeChange={handleScopeChange}
               onTypeFilterChange={handleTypeFilterChange}
               onQueryChange={handleQueryChange}
               onQueryDebouncedChange={handleQueryDebouncedChange}

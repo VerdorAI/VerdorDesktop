@@ -314,7 +314,11 @@ export class ProjectRpcService {
     );
     if (!res.project) throw new Error('AddWorkspaceToSession 返回空项目信息');
     return {
-      project: res.project,
+      project: {
+        ...res.project,
+        archivedUnixMs: String(res.project.archivedUnixMs ?? 0),
+        mounts: Array.isArray(res.project.mounts) ? res.project.mounts : [],
+      },
       addedRepoIds: res.addedRepoIds ?? [],
       existingRepoIds: res.existingRepoIds ?? [],
     };

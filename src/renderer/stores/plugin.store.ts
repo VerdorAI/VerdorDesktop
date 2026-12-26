@@ -157,6 +157,7 @@ const refreshApprovalsGenByNode = new Map<string, number>();
 const refreshSlashGenByNode = new Map<string, number>();
 const loadPluginViewGenByKey = new Map<string, number>();
 const inFlightPluginViews = new Map<string, Promise<CachedPluginViewEntry | null>>();
+const lastValidatedAtByViewKey = new Map<string, number>();
 
 const LOCAL_SELECTION_ONLY_NODE_KINDS = new Set([
   'diff_viewer',
@@ -1123,11 +1124,18 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
 
     // 蓝图/视图处于 staleAfterMs 软新鲜度窗口内且非强制刷新时，0ms 直接复用内存缓存、零 RPC 不打插件。
     const staleAfterMs = cached?.document.staleAfterMs ?? 0;
+    const latestValidatedAt = cached
+      ? Math.max(
+          cached.updatedAt,
+          lastValidatedAtByViewKey.get(key) ?? 0,
+          wsScope === '__global__' ? (lastValidatedAtByViewKey.get(compatKey) ?? 0) : 0,
+        )
+      : 0;
     if (
       !force &&
       cached &&
       staleAfterMs > 0 &&
-      Date.now() - cached.updatedAt < staleAfterMs
+      Date.now() - latestValidatedAt < staleAfterMs
     ) {
       if (!get().views[key] || (wsScope === '__global__' && !get().views[compatKey])) {
         commitNodeBucket(targetNodeKey, (b) => ({
@@ -1205,14 +1213,43 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
         const latestCached = get().views[key] ?? cached;
 
         if (res.notModified && latestCached) {
-          const normalizedCached: CachedPluginViewEntry = {
-            ...latestCached,
-            key,
-            daemonId,
-            nodeKey: daemonId,
-            workspaceScope: wsScope,
-            updatedAt: Date.now(),
-          };
+          const validatedNow = Date.now();
+          lastValidatedAtByViewKey.set(key, validatedNow);
+          if (wsScope === '__global__' && compatKey !== key) {
+            lastValidatedAtByViewKey.set(compatKey, validatedNow);
+          }
+          const legacyKey = `${pluginId}::${viewId || 'main'}::${slot}`;
+          const stateNow = get();
+          const isFocusedTarget =
+            stateNow.activeNodeId === targetNodeKey ||
+            (stateNow.activeNodeId === 'default' && targetNodeKey === resolvePluginNodeKey());
+          const targetViews = isFocusedTarget
+            ? stateNow.views
+            : stateNow.byNode[targetNodeKey]?.views;
+          if (
+            latestCached.key === key &&
+            latestCached.daemonId === daemonId &&
+            latestCached.nodeKey === daemonId &&
+            latestCached.workspaceScope === wsScope &&
+            targetViews?.[key] === latestCached &&
+            targetViews?.[legacyKey] === latestCached &&
+            (compatKey === key || targetViews?.[compatKey] === latestCached)
+          ) {
+            return latestCached;
+          }
+          const normalizedCached: CachedPluginViewEntry =
+            latestCached.key === key &&
+            latestCached.daemonId === daemonId &&
+            latestCached.nodeKey === daemonId &&
+            latestCached.workspaceScope === wsScope
+              ? latestCached
+              : {
+                  ...latestCached,
+                  key,
+                  daemonId,
+                  nodeKey: daemonId,
+                  workspaceScope: wsScope,
+                };
           sharedPluginViewCache.set(normalizedCached);
           commitNodeBucket(targetNodeKey, (b) => ({
             views: putViewWithCompatKeys(
@@ -1275,6 +1312,10 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
           if (res.patches.length > 0) {
             nextEntry = applyPluginViewPatches(nextEntry, res.patches);
           }
+          lastValidatedAtByViewKey.set(key, nextEntry.updatedAt);
+          if (wsScope === '__global__' && compatKey !== key) {
+            lastValidatedAtByViewKey.set(compatKey, nextEntry.updatedAt);
+          }
           sharedPluginViewCache.set(nextEntry);
           commitNodeBucket(targetNodeKey, (b) => ({
             views: putViewWithCompatKeys(
@@ -1318,6 +1359,10 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
           };
           if (res.patches.length > 0) {
             nextEntry = applyPluginViewPatches(nextEntry, res.patches);
+          }
+          lastValidatedAtByViewKey.set(key, nextEntry.updatedAt);
+          if (wsScope === '__global__' && compatKey !== key) {
+            lastValidatedAtByViewKey.set(compatKey, nextEntry.updatedAt);
           }
           sharedPluginViewCache.set(nextEntry);
           commitNodeBucket(targetNodeKey, (b) => ({
@@ -1411,7 +1456,8 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     if (typeof client.invokePluginAction !== 'function') {
       return null;
     }
-    const originSessionId = (sessionId || readActiveSessionIdFromBridge()).trim();
+    const bridgeSessionAtStart = readActiveSessionIdFromBridge().trim();
+    const originSessionId = (sessionId || bridgeSessionAtStart).trim();
     const wsScope = normalizePluginWorkspaceScope(workspaceRoot);
     const key = buildPluginViewCacheKey(pluginId, viewId, slot, daemonId, wsScope);
     const compatKey = buildPluginViewCacheKey(pluginId, viewId, slot);
@@ -1429,6 +1475,13 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       cursor,
       pageSize,
     });
+
+    const currentBridgeSession = readActiveSessionIdFromBridge().trim();
+    const isSameActiveNode = targetNodeKey === resolvePluginNodeKey();
+    const isSameActiveSession =
+      originSessionId === currentBridgeSession ||
+      (bridgeSessionAtStart === '' && currentBridgeSession === '');
+    const canRunForegroundUiEffect = isSameActiveNode && isSameActiveSession;
 
     if (res.updatedDocument) {
       const nextState = parseStateJsonSafe(res.updatedDocument.stateJson);
@@ -1555,7 +1608,10 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
               }
             : b.refreshNonceByPlugin,
         }));
-        if (actionId === 'select_repo' || actionId === 'bind_repo' || actionId === 'unbind_repo') {
+        if (
+          canRunForegroundUiEffect &&
+          (actionId === 'select_repo' || actionId === 'bind_repo' || actionId === 'unbind_repo')
+        ) {
           const tabId: PluginTabId = `plugin:${pluginId}`;
           const uiState = useUiStore.getState();
           ([0, 1] as const).forEach((paneIdx) => {
@@ -1566,7 +1622,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
           });
         }
       }
-    } else if (res.patches.length > 0 && existing) {
+    } else if (Array.isArray(res.patches) && res.patches.length > 0 && existing) {
       const patched: CachedPluginViewEntry = {
         ...applyPluginViewPatches(existing, res.patches),
         key,
@@ -1596,15 +1652,17 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
         },
       }));
     }
-    const tabId: PluginTabId = `plugin:${pluginId}`;
-    const targetPaneIdx = resolvePluginTargetPaneIdx(tabId, paneIdx);
-    if (res.ok && res.navigateTarget) {
-      useUiStore.getState().executePluginNavigateTarget(res.navigateTarget, targetPaneIdx);
-    }
-    if (res.openSheet) {
-      useUiStore.getState().requestPluginSheetOpen(targetPaneIdx, tabId, res.focusItemId || undefined);
-    } else if (res.closeSheet) {
-      useUiStore.getState().collapsePaneSheet(targetPaneIdx);
+    if (canRunForegroundUiEffect) {
+      const tabId: PluginTabId = `plugin:${pluginId}`;
+      const targetPaneIdx = resolvePluginTargetPaneIdx(tabId, paneIdx);
+      if (res.ok && res.navigateTarget) {
+        useUiStore.getState().executePluginNavigateTarget(res.navigateTarget, targetPaneIdx);
+      }
+      if (res.openSheet) {
+        useUiStore.getState().requestPluginSheetOpen(targetPaneIdx, tabId, res.focusItemId || undefined);
+      } else if (res.closeSheet) {
+        useUiStore.getState().collapsePaneSheet(targetPaneIdx);
+      }
     }
 
     return res;
@@ -1680,6 +1738,9 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     }
     const daemonScope = normalizePluginNodeScope(resolvePluginDaemonId(clean));
     const draftPrefix = `${daemonScope}::`;
+    for (const k of Array.from(lastValidatedAtByViewKey.keys())) {
+      if (k.startsWith(draftPrefix)) lastValidatedAtByViewKey.delete(k);
+    }
     sharedPluginDataSliceCache.invalidateByNode(resolvePluginDaemonId(clean));
     const wasActive = get().activeNodeId === clean;
     if (wasActive) {
@@ -1716,6 +1777,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     refreshSlashGenByNode.clear();
     loadPluginViewGenByKey.clear();
     inFlightPluginViews.clear();
+    lastValidatedAtByViewKey.clear();
     sharedPluginDataSliceCache.clear();
     syncRightSideSlots([]);
     set({
@@ -1920,6 +1982,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
   },
 
   invalidateViewsForLocaleChange: () => {
+    lastValidatedAtByViewKey.clear();
     sharedPluginViewCache.clear();
     sharedPluginDataSliceCache.clear();
     set((state) => {

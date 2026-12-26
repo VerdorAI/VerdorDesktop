@@ -144,7 +144,7 @@ export function commentTargetKey(targetKind: CommentTargetKind, targetId: string
 export function shouldIncludeInActiveList(
   item: ArtifactSummaryDto,
   filters: ArtifactListFilters,
-  prevList: readonly ArtifactSummaryDto[],
+  _prevList?: readonly ArtifactSummaryDto[],
 ): boolean {
   const isDeleted = item.deletedUnixMs > 0;
   if (filters.scope === 'trash' ? !isDeleted : isDeleted) {
@@ -174,13 +174,13 @@ export function shouldIncludeInActiveList(
 
   if (filters.scope === 'session') {
     const cleanSession = filters.sessionId.trim();
-    if (cleanSession) {
-      const alreadyInPrevList = prevList.some((entry) => entry.artifactId === item.artifactId);
-      const matchesSession =
-        item.creatorSessionId === cleanSession || item.latestSessionId === cleanSession;
-      if (!alreadyInPrevList && !matchesSession) {
-        return false;
-      }
+    if (!cleanSession) {
+      return false;
+    }
+    const matchesSession =
+      item.creatorSessionId === cleanSession || item.latestSessionId === cleanSession;
+    if (!matchesSession) {
+      return false;
     }
   }
 
@@ -199,6 +199,54 @@ const MAX_MEMORY_BLOB_ENTRIES = 64;
 const WRITING_IDLE_TTL_MS = 10_000;
 
 const writingExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const loadArtifactsGenByScope = new Map<string, number>();
+
+function buildLoadArtifactsGenScopeKey(
+  nodeId: string,
+  req: ListArtifactsInputDto,
+): string {
+  const scopeChannel = req.sessionId?.trim()
+    ? 'session'
+    : req.onlyDeleted
+      ? 'trash'
+      : 'global';
+  return `${nodeId}::${scopeChannel}`;
+}
+
+function clearLoadArtifactsGenForNode(nodeId: string): void {
+  const prefix = `${nodeId}::`;
+  for (const key of [...loadArtifactsGenByScope.keys()]) {
+    if (key.startsWith(prefix)) {
+      loadArtifactsGenByScope.delete(key);
+    }
+  }
+}
+
+function syncItemIntoSessionIdsMap(
+  prevMap: Readonly<Record<string, readonly string[]>>,
+  item: ArtifactSummaryDto,
+): Record<string, readonly string[]> {
+  const sids = Array.from(
+    new Set([item.creatorSessionId?.trim(), item.latestSessionId?.trim()].filter(Boolean)),
+  ) as string[];
+  if (sids.length === 0) return prevMap as Record<string, readonly string[]>;
+  const isDeleted = item.deletedUnixMs > 0;
+  let changed = false;
+  const nextMap: Record<string, readonly string[]> = { ...prevMap };
+  for (const sid of sids) {
+    const existing = nextMap[sid];
+    if (isDeleted) {
+      if (existing && existing.includes(item.artifactId)) {
+        nextMap[sid] = existing.filter((id) => id !== item.artifactId);
+        changed = true;
+      }
+    } else if (existing && !existing.includes(item.artifactId)) {
+      nextMap[sid] = [item.artifactId, ...existing];
+      changed = true;
+    }
+  }
+  return changed ? nextMap : (prevMap as Record<string, readonly string[]>);
+}
 
 function writingTimerKey(nodeId: string, artifactId: string): string {
   return `${nodeId}::${artifactId}`;
@@ -993,9 +1041,27 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
         cursor: options?.append ? (prevBucket?.nextCursor ?? '') : '',
       };
 
+      const genKey = buildLoadArtifactsGenScopeKey(targetNodeId, req);
+      const gen = (loadArtifactsGenByScope.get(genKey) ?? 0) + 1;
+      loadArtifactsGenByScope.set(genKey, gen);
+      const nodeGenKey = `${targetNodeId}::__list__`;
+      const nodeGen = (loadArtifactsGenByScope.get(nodeGenKey) ?? 0) + 1;
+      loadArtifactsGenByScope.set(nodeGenKey, nodeGen);
+      const cleanReqSessionId = (req.sessionId ?? '').trim();
+      const isUnfilteredSessionLoad =
+        Boolean(cleanReqSessionId) &&
+        !req.onlyDeleted &&
+        !req.typeName?.trim() &&
+        !req.query?.trim() &&
+        !options?.append;
+
       commitNodeBucket(targetNodeId, () => ({ loadingList: true, lastError: null }));
       try {
         const res = await api.listArtifacts(req);
+        if (loadArtifactsGenByScope.get(genKey) !== gen) {
+          return get().byNode[targetNodeId]?.artifacts ?? [];
+        }
+        const canWriteTopList = loadArtifactsGenByScope.get(nodeGenKey) === nodeGen;
         commitNodeBucket(targetNodeId, (bucket) => {
           const nextById = { ...bucket.artifactsById };
           const nextHolds = { ...bucket.holdsByArtifactId };
@@ -1010,6 +1076,24 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
             return merged;
           });
 
+          const nextSessionMap = isUnfilteredSessionLoad
+            ? {
+                ...bucket.sessionArtifactIdsBySessionId,
+                [cleanReqSessionId]: mergedIncoming
+                  .filter((item) => item.deletedUnixMs <= 0)
+                  .map((item) => item.artifactId),
+              }
+            : bucket.sessionArtifactIdsBySessionId;
+
+          if (!canWriteTopList) {
+            return {
+              artifactsById: nextById,
+              holdsByArtifactId: nextHolds,
+              sessionArtifactIdsBySessionId: nextSessionMap,
+              unimplemented: false,
+            };
+          }
+
           const nextList = options?.append
             ? [
                 ...bucket.artifacts,
@@ -1023,6 +1107,7 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
             artifacts: nextList,
             artifactsById: nextById,
             holdsByArtifactId: nextHolds,
+            sessionArtifactIdsBySessionId: nextSessionMap,
             nextCursor: res.nextCursor,
             loadingList: false,
             unimplemented: false,
@@ -1030,14 +1115,23 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
         });
         return get().byNode[targetNodeId]?.artifacts ?? [];
       } catch (err) {
+        if (loadArtifactsGenByScope.get(genKey) !== gen) {
+          return get().byNode[targetNodeId]?.artifacts ?? [];
+        }
+        const canWriteTopList = loadArtifactsGenByScope.get(nodeGenKey) === nodeGen;
         if (isUnimplementedArtifactError(err)) {
-          commitNodeBucket(targetNodeId, () => ({ loadingList: false, unimplemented: true }));
+          commitNodeBucket(targetNodeId, () => ({
+            ...(canWriteTopList ? { loadingList: false } : {}),
+            unimplemented: true,
+          }));
           return [];
         }
-        commitNodeBucket(targetNodeId, () => ({
-          loadingList: false,
-          lastError: err instanceof Error ? err.message : String(err),
-        }));
+        if (canWriteTopList) {
+          commitNodeBucket(targetNodeId, () => ({
+            loadingList: false,
+            lastError: err instanceof Error ? err.message : String(err),
+          }));
+        }
         return get().byNode[targetNodeId]?.artifacts ?? [];
       }
     },
@@ -1134,6 +1228,10 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
                 ? upsertSummaryInList(bucket.artifacts, merged)
                 : removeSummaryFromList(bucket.artifacts, cleanId),
               artifactsById: nextById,
+              sessionArtifactIdsBySessionId: syncItemIntoSessionIdsMap(
+                bucket.sessionArtifactIdsBySessionId,
+                merged,
+              ),
               holdsByArtifactId: nextHolds,
               offlineCachedOnlyIds: nextOffline,
               versionDetailByKey: nextDetails,
@@ -1344,6 +1442,10 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
               ? upsertSummaryInList(bucket.artifacts, merged)
               : removeSummaryFromList(bucket.artifacts, summary.artifactId),
             artifactsById: { ...bucket.artifactsById, [summary.artifactId]: merged },
+            sessionArtifactIdsBySessionId: syncItemIntoSessionIdsMap(
+              bucket.sessionArtifactIdsBySessionId,
+              merged,
+            ),
             versionDetailByKey: nextDetails,
             lastError: null,
           };
@@ -1376,6 +1478,10 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
               ? upsertSummaryInList(bucket.artifacts, merged)
               : removeSummaryFromList(bucket.artifacts, summary.artifactId),
             artifactsById: { ...bucket.artifactsById, [summary.artifactId]: merged },
+            sessionArtifactIdsBySessionId: syncItemIntoSessionIdsMap(
+              bucket.sessionArtifactIdsBySessionId,
+              merged,
+            ),
             versionDetailByKey: nextDetails,
             lastError: null,
           };
@@ -1457,6 +1563,10 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
               ? upsertSummaryInList(bucket.artifacts, merged)
               : removeSummaryFromList(bucket.artifacts, summary.artifactId),
             artifactsById: { ...bucket.artifactsById, [summary.artifactId]: merged },
+            sessionArtifactIdsBySessionId: syncItemIntoSessionIdsMap(
+              bucket.sessionArtifactIdsBySessionId,
+              merged,
+            ),
           };
         });
       }
@@ -1479,6 +1589,10 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
               ? upsertSummaryInList(bucket.artifacts, merged)
               : removeSummaryFromList(bucket.artifacts, summary.artifactId),
             artifactsById: { ...bucket.artifactsById, [summary.artifactId]: merged },
+            sessionArtifactIdsBySessionId: syncItemIntoSessionIdsMap(
+              bucket.sessionArtifactIdsBySessionId,
+              merged,
+            ),
           };
         });
       }
@@ -1939,6 +2053,10 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
           return {
             artifacts: nextList,
             artifactsById: nextById,
+            sessionArtifactIdsBySessionId: syncItemIntoSessionIdsMap(
+              bucket.sessionArtifactIdsBySessionId,
+              merged,
+            ),
             holdsByArtifactId: nextHolds,
           };
         });
@@ -2156,6 +2274,7 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
       const cleanId = nodeId.trim();
       if (!cleanId) return;
       clearWritingExpiryTimersForNode(cleanId);
+      clearLoadArtifactsGenForNode(cleanId);
       set((prev) => {
         const hadBucket = cleanId in prev.byNode;
         const selectedOwnedByDropped =
@@ -2185,6 +2304,7 @@ export const useArtifactStore = create<ArtifactStoreState>((set, get) => {
 
     reset: () => {
       clearAllWritingExpiryTimers();
+      loadArtifactsGenByScope.clear();
       set({
         byNode: {},
         nodeIdByArtifactId: {},

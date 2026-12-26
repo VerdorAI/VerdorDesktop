@@ -265,8 +265,8 @@ export class BrowserSurfaceManager {
     const ownerSessionSafeKey =
       parsedSessionKey ?? (trimmedSessionId ? toSafeBrowserSessionKey(trimmedSessionId) : null);
 
-    const existing = this.surfaces.get(paneKey);
-    if (existing && !existing.view.webContents.isDestroyed()) {
+    const existing = this.getSurface(paneKey);
+    if (existing) {
       this.touchSurface(paneKey, existing);
       if (trimmedSessionId) existing.ownerSessionId = trimmedSessionId;
       if (ownerSessionSafeKey) existing.ownerSessionSafeKey = ownerSessionSafeKey;
@@ -396,6 +396,10 @@ export class BrowserSurfaceManager {
   }
 
   private suspendSingleSurface(key: BrowserSurfaceKey, surface: BrowserSurface): void {
+    if (surface.view.webContents.isDestroyed()) {
+      this.cleanupDestroyedSurface(key, surface);
+      return;
+    }
     this.clearPendingFreeze(surface);
     this.occludedPanes.add(key);
     this.setSurfaceDofMode(key, 'idle');
@@ -456,8 +460,8 @@ export class BrowserSurfaceManager {
     const ownerSessionSafeKey =
       parsedSessionKey ?? (trimmedSessionId ? toSafeBrowserSessionKey(trimmedSessionId) : null);
 
-    const existing = this.surfaces.get(paneKey);
-    if (existing && !existing.view.webContents.isDestroyed()) {
+    const existing = this.getSurface(paneKey);
+    if (existing) {
       this.touchSurface(paneKey, existing);
       if (trimmedSessionId) existing.ownerSessionId = trimmedSessionId;
       if (ownerSessionSafeKey) existing.ownerSessionSafeKey = ownerSessionSafeKey;
@@ -520,9 +524,11 @@ export class BrowserSurfaceManager {
     const url = validateAllowedBrowserUrl(rawUrl);
     validatePaneKey(paneKey);
     validateBounds(bounds);
-    const surface = this.surfaces.get(paneKey) ?? this.createSurface(paneKey);
+    const surface = this.getSurface(paneKey) ?? this.createSurface(paneKey);
+    if (surface.view.webContents.isDestroyed()) return;
     this.touchSurface(paneKey, surface);
     this.syncBounds(paneKey, bounds);
+    if (surface.view.webContents.isDestroyed()) return;
     await BrowserSurfaceManager.withTimeout(
       surface.view.webContents.loadURL(url),
       BrowserSurfaceManager.NAVIGATE_TIMEOUT_MS,
@@ -532,31 +538,39 @@ export class BrowserSurfaceManager {
 
   /** 存在上一条记录时沿 Chromium 历史栈后退。 */
   public goBack(paneKey: BrowserSurfaceKey): void {
-    const history = this.getSurface(paneKey)?.view.webContents.navigationHistory;
+    const surface = this.getSurface(paneKey);
+    if (!surface || surface.view.webContents.isDestroyed()) return;
+    const history = surface.view.webContents.navigationHistory;
     if (history?.canGoBack()) history.goBack();
   }
 
   /** 存在下一条记录时沿 Chromium 历史栈前进。 */
   public goForward(paneKey: BrowserSurfaceKey): void {
-    const history = this.getSurface(paneKey)?.view.webContents.navigationHistory;
+    const surface = this.getSurface(paneKey);
+    if (!surface || surface.view.webContents.isDestroyed()) return;
+    const history = surface.view.webContents.navigationHistory;
     if (history?.canGoForward()) history.goForward();
   }
 
   /** 刷新指定表面的当前页面。 */
   public reload(paneKey: BrowserSurfaceKey): void {
-    this.getSurface(paneKey)?.view.webContents.reload();
+    const surface = this.getSurface(paneKey);
+    if (!surface || surface.view.webContents.isDestroyed()) return;
+    surface.view.webContents.reload();
   }
 
   /** 以独立窗口打开指定表面的 Chromium DevTools。 */
   public openDevTools(paneKey: BrowserSurfaceKey): void {
-    this.getSurface(paneKey)?.view.webContents.openDevTools({ mode: 'detach' });
+    const surface = this.getSurface(paneKey);
+    if (!surface || surface.view.webContents.isDestroyed()) return;
+    surface.view.webContents.openDevTools({ mode: 'detach' });
   }
 
   /** 记录内缩边界，遮挡或折叠保活期间延后至恢复可见时应用；若视图正驻留离屏宿主且当前会话已激活未遮挡则无损迁回主窗口。 */
   public syncBounds(paneKey: BrowserSurfaceKey, bounds: BrowserViewportBounds): void {
     const surface = this.getSurface(paneKey);
     validateBounds(bounds);
-    if (!surface) return;
+    if (!surface || surface.view.webContents.isDestroyed()) return;
 
     const insetPx = bounds.insetPx ?? 8;
     surface.bounds = computeInsetBrowserBounds(bounds, insetPx);
@@ -607,7 +621,7 @@ export class BrowserSurfaceManager {
         return {};
       }
       this.occludedPanes.delete(paneKey);
-      if (surface) {
+      if (surface && !surface.view.webContents.isDestroyed()) {
         this.touchSurface(paneKey, surface);
         this.clearPendingFreeze(surface);
         surface.snapshot = undefined;
@@ -617,16 +631,18 @@ export class BrowserSurfaceManager {
         if (surface.hostKind === 'offscreen') {
           this.attachViewToMainWindow(surface);
         }
-        if (surface.bounds) surface.view.setBounds(surface.bounds);
-        surface.view.setVisible(true);
-        this.syncEffectiveDofOverlay(paneKey, surface);
+        if (!surface.view.webContents.isDestroyed()) {
+          if (surface.bounds) surface.view.setBounds(surface.bounds);
+          surface.view.setVisible(true);
+          this.syncEffectiveDofOverlay(paneKey, surface);
+        }
       }
       return {};
     }
 
     this.occludedPanes.add(paneKey);
     this.dofOverlays.setOccluded(paneKey, true);
-    if (!surface) return {};
+    if (!surface || surface.view.webContents.isDestroyed()) return {};
     if (surface.hostKind === 'offscreen') {
       // 离屏宿主内视图需保持 view.setVisible(true) 以维持 Chromium 合成帧产出，绝不切 false。
       this.clearPendingFreeze(surface);
@@ -694,6 +710,7 @@ export class BrowserSurfaceManager {
         );
       } else {
         this.clearPendingFreeze(surface);
+        if (surface.view.webContents.isDestroyed()) return {};
         surface.snapshot = BrowserSurfaceManager.withTimeout(
           captureWithoutEmbeddedDof(surface.view.webContents, () =>
             surface.view.webContents.capturePage(undefined, { stayHidden: true }),
@@ -704,12 +721,16 @@ export class BrowserSurfaceManager {
           (image) => encodeCapturedSnapshot(image),
           () => ({}),
         );
-        surface.view.setVisible(false);
+        if (!surface.view.webContents.isDestroyed()) {
+          surface.view.setVisible(false);
+        }
       }
     } else if (!deferHide) {
       // 若调用方要求立即隐藏且此前处于待落屏延迟隐藏态，立刻兑现隐藏。
       this.clearPendingFreeze(surface);
-      surface.view.setVisible(false);
+      if (!surface.view.webContents.isDestroyed()) {
+        surface.view.setVisible(false);
+      }
     }
 
     const snapshot = surface.snapshot;
@@ -753,7 +774,8 @@ export class BrowserSurfaceManager {
     paneKey: BrowserSurfaceKey,
     reason: BrowserSurfaceDisposeReason = 'manual',
   ): void {
-    const surface = this.getSurface(paneKey);
+    validatePaneKey(paneKey);
+    const surface = this.surfaces.get(paneKey);
     this.occludedPanes.delete(paneKey);
     this.dofOverlays.dispose(paneKey);
     if (!surface) return;
@@ -761,15 +783,23 @@ export class BrowserSurfaceManager {
     this.clearPendingFreeze(surface);
     this.surfaces.delete(paneKey);
     this.hooks.onSurfaceDisposed?.(paneKey, reason);
-    if (surface.hostKind === 'offscreen') {
-      if (this.offscreenHost && !this.offscreenHost.isDestroyed()) {
-        this.offscreenHost.contentView.removeChildView(surface.view);
+    try {
+      if (surface.hostKind === 'offscreen') {
+        if (this.offscreenHost && !this.offscreenHost.isDestroyed()) {
+          this.offscreenHost.contentView.removeChildView(surface.view);
+        }
+        this.disposeOffscreenHostIfUnused();
+      } else if (surface.window && !surface.window.isDestroyed()) {
+        surface.window.contentView.removeChildView(surface.view);
       }
-      this.disposeOffscreenHostIfUnused();
-    } else if (surface.window && !surface.window.isDestroyed()) {
-      surface.window.contentView.removeChildView(surface.view);
+    } catch {
+      // 忽略底层视图已销毁时的移除异常
     }
-    surface.disposeMenu();
+    try {
+      surface.disposeMenu();
+    } catch {
+      // 忽略已销毁视图的菜单卸载异常
+    }
     const contents = surface.view.webContents;
     if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
   }
@@ -883,9 +913,45 @@ export class BrowserSurfaceManager {
     surface.pendingFreezeToken = undefined;
   }
 
+  private cleanupDestroyedSurface(
+    paneKey: BrowserSurfaceKey,
+    surface: BrowserSurface,
+    reason: BrowserSurfaceDisposeReason = 'manual',
+  ): void {
+    if (this.surfaces.get(paneKey) !== surface) return;
+    this.clearPendingFreeze(surface);
+    this.surfaces.delete(paneKey);
+    this.occludedPanes.delete(paneKey);
+    this.dofOverlays.dispose(paneKey);
+    this.hooks.onSurfaceDisposed?.(paneKey, reason);
+    try {
+      if (surface.hostKind === 'offscreen') {
+        if (this.offscreenHost && !this.offscreenHost.isDestroyed()) {
+          this.offscreenHost.contentView.removeChildView(surface.view);
+        }
+        this.disposeOffscreenHostIfUnused();
+      } else if (surface.window && !surface.window.isDestroyed()) {
+        surface.window.contentView.removeChildView(surface.view);
+      }
+    } catch {
+      // 忽略底层视图已销毁时的移除异常
+    }
+    try {
+      surface.disposeMenu();
+    } catch {
+      // 忽略已销毁视图的菜单卸载异常
+    }
+  }
+
   private getSurface(paneKey: BrowserSurfaceKey): BrowserSurface | undefined {
     validatePaneKey(paneKey);
-    return this.surfaces.get(paneKey);
+    const surface = this.surfaces.get(paneKey);
+    if (!surface) return undefined;
+    if (surface.view.webContents.isDestroyed()) {
+      this.cleanupDestroyedSurface(paneKey, surface);
+      return undefined;
+    }
+    return surface;
   }
 
   private touchSurface(paneKey: BrowserSurfaceKey, surface: BrowserSurface): void {
@@ -1244,6 +1310,16 @@ export class BrowserSurfaceManager {
       if (surface.consoleIssues.length > 20) surface.consoleIssues.shift();
       emit();
     });
+
+    if (typeof contents.once === 'function') {
+      contents.once('destroyed', () => {
+        this.cleanupDestroyedSurface(paneKey, surface);
+      });
+    } else {
+      contents.on('destroyed', () => {
+        this.cleanupDestroyedSurface(paneKey, surface);
+      });
+    }
 
     if (hiddenOffscreen) {
       // 离屏物化绝不挂载至主窗口，直接驻留专用不可见离屏宿主 BaseWindow 维持合成帧产出。

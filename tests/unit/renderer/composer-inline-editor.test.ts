@@ -473,7 +473,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(boundChipPres.displayName).toBe('BrowserUseRimContent.tsx');
       expect(boundChipPres.lineRange).toBe('L304–L315');
 
-      // 编辑器选区引用芯片（ComposerAttachments）：深层长路径仅截断文件名，行号范围作为独立不截断微标展示
+      // 编辑器选区引用堆叠（ComposerAttachments）：默认折叠为右侧扇形堆叠坞，渲染文件类型图标与独立行号范围微标
       const quoteTrayHtml = renderToStaticMarkup(
         React.createElement(ComposerAttachments, {
           quotes: [
@@ -498,12 +498,14 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           ],
         }),
       );
-      expect(quoteTrayHtml).toContain('data-slot="composer-quote-name"');
-      expect(quoteTrayHtml).toContain('>BrowserUseRimContent.tsx<');
-      expect(quoteTrayHtml).toContain('data-slot="composer-quote-line-range"');
-      expect(quoteTrayHtml).toContain('>:L304–L315<');
-      expect(quoteTrayHtml).toContain('>App.tsx<');
-      expect(quoteTrayHtml).toContain('>:L42<');
+      expect(quoteTrayHtml).toContain('data-slot="composer-attachment-stack"');
+      expect(quoteTrayHtml).toContain('data-stack-mode="fan"');
+      expect(quoteTrayHtml).toContain('data-slot="composer-attachment-stack-count"');
+      expect(quoteTrayHtml).toContain('>2<');
+      expect(quoteTrayHtml).toContain('data-slot="file-type-icon"');
+      expect(quoteTrayHtml).toContain('data-icon-key="react-ts"');
+      expect(quoteTrayHtml).toContain('>L304–L315<');
+      expect(quoteTrayHtml).toContain('>L42<');
       expect(quoteTrayHtml).not.toContain('L42–L42');
       expect(quoteTrayHtml).not.toContain('bg-foreground/[0.08]');
     });

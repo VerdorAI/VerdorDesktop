@@ -45,6 +45,10 @@ export interface ArtifactTrashDrawerProps {
   readonly typesCatalog?: readonly ArtifactTypeDescriptorDto[];
   /** 可选回收站查询范围（`'all'` 聚合多台已连接设备，或具体 `nodeId` 单机路由）。 */
   readonly scopeNodeId?: string | null;
+  /** 对话内右侧面板模式：严格仅查询和过滤归属 `sessionId` 的软删除产物；`sessionId` 为空时直接短路为空列表。 */
+  readonly sessionScoped?: boolean;
+  /** 对话内回收站绑定的当前对话 ID（配合 `sessionScoped` 使用）。 */
+  readonly sessionId?: string | null;
   /** 可选多设备「全部设备」混排模式：展示轻量设备微标。 */
   readonly showDeviceBadges?: boolean;
   /** 还原产物成功后的回调。 */
@@ -68,6 +72,8 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
   items: externalItems,
   typesCatalog = [],
   scopeNodeId,
+  sessionScoped = false,
+  sessionId,
   showDeviceBadges = false,
   onRestored,
   onErased,
@@ -75,9 +81,11 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
   className,
 }) => {
   const { t } = useAppTranslation('rightSide');
+  const cleanSessionId = (sessionId ?? '').trim();
   const devices = useConnectionStore((s) => s.devices);
   const devicesById = useConnectionStore((s) => s.devicesById);
-  const artifactsById = useArtifactStore((s) => s.artifactsById);
+  const byNode = useArtifactStore((s) => s.byNode);
+  const topArtifactsById = useArtifactStore((s) => s.artifactsById);
   const nodeIdByArtifactId = useArtifactStore((s) => s.nodeIdByArtifactId);
   const restoreDeletedArtifact = useArtifactStore((s) => s.restoreDeletedArtifact);
   const eraseArtifact = useArtifactStore((s) => s.eraseArtifact);
@@ -98,10 +106,19 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
   const isAllMultiDevice = scopeNodeId === 'all' && capableConnectedDevices.length > 0;
 
   const loadDeleted = React.useCallback(async () => {
+    if (sessionScoped && !cleanSessionId) {
+      setFetchedItems([]);
+      return;
+    }
     const baseClient = getVerdorClient();
     setLoading(true);
     try {
-      if (isAllMultiDevice) {
+      const listReq = {
+        ...(sessionScoped && cleanSessionId ? { sessionId: cleanSessionId } : {}),
+        onlyDeleted: true,
+        includeDeleted: true,
+      };
+      if (isAllMultiDevice && !sessionScoped) {
         const batches = await Promise.all(
           capableConnectedDevices.map(async (dev) => {
             const scopedApi =
@@ -110,10 +127,7 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
                 : baseClient.artifact;
             if (!scopedApi) return [] as ArtifactWithNodeDto[];
             try {
-              const res = await scopedApi.listArtifacts({
-                onlyDeleted: true,
-                includeDeleted: true,
-              });
+              const res = await scopedApi.listArtifacts(listReq);
               return res.artifacts.map((item) => ({ ...item, nodeId: dev.deviceId }));
             } catch {
               return [] as ArtifactWithNodeDto[];
@@ -131,17 +145,14 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
           ? baseClient.forNode(targetNode).artifact
           : baseClient.artifact;
       if (!scopedApi) return;
-      const res = await scopedApi.listArtifacts({
-        onlyDeleted: true,
-        includeDeleted: true,
-      });
+      const res = await scopedApi.listArtifacts(listReq);
       setFetchedItems(res.artifacts.map((item) => ({ ...item, nodeId: targetNode })));
     } catch {
       // 保留本地已有删除条目快照
     } finally {
       setLoading(false);
     }
-  }, [capableConnectedDevices, isAllMultiDevice, scopeNodeId]);
+  }, [capableConnectedDevices, cleanSessionId, isAllMultiDevice, scopeNodeId, sessionScoped]);
 
   React.useEffect(() => {
     if (externalItems !== undefined) return;
@@ -149,12 +160,21 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
   }, [externalItems, loadDeleted]);
 
   const deletedItems = React.useMemo<ArtifactWithNodeDto[]>(() => {
+    if (sessionScoped && !cleanSessionId) return [];
+    const matchesSessionScope = (item: ArtifactSummaryDto): boolean => {
+      if (!sessionScoped) return true;
+      return item.creatorSessionId === cleanSessionId || item.latestSessionId === cleanSessionId;
+    };
     const map = new Map<string, ArtifactWithNodeDto>();
     const defaultNode =
       scopeNodeId && scopeNodeId !== 'all' ? scopeNodeId : resolveArtifactTargetNodeId({});
+    const sourceArtifactsById =
+      scopeNodeId && scopeNodeId !== 'all' && devices.length > 0
+        ? (byNode[scopeNodeId]?.artifactsById ?? {})
+        : topArtifactsById;
     if (externalItems) {
       for (const item of externalItems) {
-        if (item.deletedUnixMs > 0) {
+        if (item.deletedUnixMs > 0 && matchesSessionScope(item)) {
           const nid =
             (item as ArtifactWithNodeDto).nodeId ||
             nodeIdByArtifactId[item.artifactId] ||
@@ -164,24 +184,34 @@ export const ArtifactTrashDrawer: React.FC<ArtifactTrashDrawerProps> = ({
       }
     } else {
       for (const item of fetchedItems) {
-        if (item.deletedUnixMs > 0) {
+        if (item.deletedUnixMs > 0 && matchesSessionScope(item)) {
           map.set(`${item.nodeId}::${item.artifactId}`, item);
         }
       }
-      for (const item of Object.values(artifactsById)) {
+      for (const item of Object.values(sourceArtifactsById)) {
         const nid = nodeIdByArtifactId[item.artifactId] || defaultNode;
         if (scopeNodeId && scopeNodeId !== 'all' && nid !== scopeNodeId) continue;
         const key = `${nid}::${item.artifactId}`;
-        if (item.deletedUnixMs > 0) {
+        if (item.deletedUnixMs > 0 && matchesSessionScope(item)) {
           map.set(key, { ...item, nodeId: nid });
         } else {
-          // 已在 Store 中还原的条目即时移出回收站列表
+          // 已在 Store 中还原或不属于当前会话作用域的条目即时移出回收站列表
           map.delete(key);
         }
       }
     }
     return [...map.values()].sort((a, b) => b.deletedUnixMs - a.deletedUnixMs);
-  }, [artifactsById, externalItems, fetchedItems, nodeIdByArtifactId, scopeNodeId]);
+  }, [
+    byNode,
+    cleanSessionId,
+    devices.length,
+    externalItems,
+    fetchedItems,
+    nodeIdByArtifactId,
+    scopeNodeId,
+    sessionScoped,
+    topArtifactsById,
+  ]);
 
   const typeLabelMap = React.useMemo(() => {
     const map = new Map<string, string>();

@@ -157,7 +157,7 @@ export function registerVerdorIpc(
       onLocaleChanged: options?.onLocaleChanged,
     }),
     ...registerDevicesIpc(manager),
-    ...registerShellIpc(manager),
+    ...registerShellIpc(manager, windows),
     ...registerSessionIpc(manager),
     ...registerBackgroundIpc(manager),
     ...registerBrowserIpc(browserSurfaces, windows, browserAutomation, manager),

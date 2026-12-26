@@ -1759,7 +1759,9 @@ export class ElectronIpcAdapter implements VerdorClient {
     if (typeof this.bridge.readPluginBundleFile !== 'function') {
       return Promise.reject(new Error('PluginService.ReadPluginBundleFile is unavailable'));
     }
-    return this.bridge.readPluginBundleFile(req);
+    return this.bridge.readPluginBundleFile(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   /**
@@ -1929,28 +1931,36 @@ export class ElectronIpcAdapter implements VerdorClient {
     if (typeof this.bridge.inspectExternalPlugin !== 'function') {
       return Promise.reject(new Error('PluginService.InspectExternalPlugin is unavailable'));
     }
-    return this.bridge.inspectExternalPlugin(req);
+    return this.bridge.inspectExternalPlugin(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   installExternalPlugin(req: InstallExternalPluginInput): Promise<InstallExternalPluginResult> {
     if (typeof this.bridge.installExternalPlugin !== 'function') {
       return Promise.reject(new Error('PluginService.InstallExternalPlugin is unavailable'));
     }
-    return this.bridge.installExternalPlugin(req);
+    return this.bridge.installExternalPlugin(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   updateImportedPlugin(req: UpdateImportedPluginInput): Promise<UpdateImportedPluginResult> {
     if (typeof this.bridge.updateImportedPlugin !== 'function') {
       return Promise.reject(new Error('PluginService.UpdateImportedPlugin is unavailable'));
     }
-    return this.bridge.updateImportedPlugin(req);
+    return this.bridge.updateImportedPlugin(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   uninstallPlugin(req: UninstallPluginInput): Promise<UninstallPluginResult> {
     if (typeof this.bridge.uninstallPlugin !== 'function') {
       return Promise.reject(new Error('PluginService.UninstallPlugin is unavailable'));
     }
-    return this.bridge.uninstallPlugin(req);
+    return this.bridge.uninstallPlugin(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   browserImportCookies(
@@ -1967,21 +1977,27 @@ export class ElectronIpcAdapter implements VerdorClient {
     if (typeof this.bridge.listMarketSources !== 'function') {
       return Promise.resolve({ sources: [], unimplemented: true });
     }
-    return this.bridge.listMarketSources(req);
+    return this.bridge.listMarketSources(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   upsertMarketSource(req: UpsertMarketSourceInput): Promise<MarketSourceInfoDto> {
     if (typeof this.bridge.upsertMarketSource !== 'function') {
       return Promise.reject(new Error('UNIMPLEMENTED: PluginService.UpsertMarketSource'));
     }
-    return this.bridge.upsertMarketSource(req);
+    return this.bridge.upsertMarketSource(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   removeMarketSource(req: RemoveMarketSourceInput): Promise<RemoveMarketSourceResult> {
     if (typeof this.bridge.removeMarketSource !== 'function') {
       return Promise.reject(new Error('UNIMPLEMENTED: PluginService.RemoveMarketSource'));
     }
-    return this.bridge.removeMarketSource(req);
+    return this.bridge.removeMarketSource(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   searchMarket(req?: SearchMarketInput): Promise<SearchMarketResult> {
@@ -1994,35 +2010,45 @@ export class ElectronIpcAdapter implements VerdorClient {
         unimplemented: true,
       });
     }
-    return this.bridge.searchMarket(req);
+    return this.bridge.searchMarket(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   getMarketItem(req: GetMarketItemInput): Promise<MarketListingDetailDto> {
     if (typeof this.bridge.getMarketItem !== 'function') {
       return Promise.reject(new Error('UNIMPLEMENTED: PluginService.GetMarketItem'));
     }
-    return this.bridge.getMarketItem(req);
+    return this.bridge.getMarketItem(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   inspectMarketItem(req: InspectMarketItemInput): Promise<MarketInspectionDto> {
     if (typeof this.bridge.inspectMarketItem !== 'function') {
       return Promise.reject(new Error('UNIMPLEMENTED: PluginService.InspectMarketItem'));
     }
-    return this.bridge.inspectMarketItem(req);
+    return this.bridge.inspectMarketItem(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   installMarketItem(req: InstallMarketItemInput): Promise<InstallMarketItemResult> {
     if (typeof this.bridge.installMarketItem !== 'function') {
       return Promise.reject(new Error('UNIMPLEMENTED: PluginService.InstallMarketItem'));
     }
-    return this.bridge.installMarketItem(req);
+    return this.bridge.installMarketItem(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   checkMarketUpdates(req?: CheckMarketUpdatesInput): Promise<CheckMarketUpdatesResult> {
     if (typeof this.bridge.checkMarketUpdates !== 'function') {
       return Promise.resolve({ updates: [], warnings: [], unimplemented: true });
     }
-    return this.bridge.checkMarketUpdates(req);
+    return this.bridge.checkMarketUpdates(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
   }
 
   listPendingPluginApprovals(

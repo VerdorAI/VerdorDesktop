@@ -240,8 +240,10 @@ describe('物理随风摇曳 Label 拖拽模块与文件引用图标一致性', 
           ]}
         />,
       );
-      expect(quoteHtml).toContain('data-slot="composer-quote-chip"');
+      expect(quoteHtml).toContain('data-slot="composer-attachment-stack"');
+      expect(quoteHtml).toContain('data-slot="file-type-icon"');
       expect(quoteHtml).toContain('data-icon-key="markdown"');
+      expect(quoteHtml).toContain('>L1–L5<');
     });
 
     it('LabelDragOverlay 无活跃拖拽时零挂载输出', () => {

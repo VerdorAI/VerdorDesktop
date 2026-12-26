@@ -14,9 +14,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ipcMain, shell } from 'electron';
+import { ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
+import type { WindowManager } from '../app';
 import type { ConnectionManager } from '../connection-manager';
+import { extractScopedIpcArgs } from './node-scope';
 
 // ==============================
 // 导出稳定错误码常量与依赖注入契约
@@ -272,21 +274,62 @@ export async function showLocalItemInFolder(
 }
 
 /**
- * `[Main]` 注册本地系统外壳打开与文件管理器定位 IPC 处理器。
+ * `[Main]` 注册本地系统外壳打开与文件管理器定位 IPC 处理器（仅接受受管主窗口主帧调用，并支持按 `nodeId` 定向校验是否本机直连）。
  */
-export function registerShellIpc(manager: ConnectionManager): readonly string[] {
-  // 严格与前端 useCanOpenLocalFiles 保持一致：仅在已连本机直连守护进程时放行，
-  // 消除远端重连过渡期的 TOCTOU 窗口。
-  const isRemoteOrNonLocal = () => {
+export function registerShellIpc(
+  manager: ConnectionManager,
+  windows?: WindowManager,
+): readonly string[] {
+  const assertMainWindowMainFrame = (event: IpcMainInvokeEvent): void => {
+    if (!windows) return;
+    const contents = windows.getMainWindow()?.webContents;
+    if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame) {
+      throw createShellError(
+        LOCAL_SHELL_ERROR_CODES.permissionDenied,
+        '仅主窗口主帧可调用本地系统文件操作',
+      );
+    }
+  };
+
+  // 严格与前端 useCanOpenLocalFiles 保持一致：仅在目标节点为已连本机直连守护进程时放行，
+  // 消除多设备跨节点与远端重连过渡期的 TOCTOU 窗口。
+  const isRemoteOrNonLocal = (nodeId?: string): boolean => {
+    const trimmed = (nodeId ?? '').trim();
+    if (trimmed && trimmed !== 'default' && typeof manager.listDevices === 'function') {
+      const devices = manager.listDevices();
+      if (Array.isArray(devices) && devices.length > 0) {
+        const matched = devices.find(
+          (d) => d.deviceId === trimmed || d.daemonId === trimmed,
+        );
+        if (matched) {
+          return matched.status !== 'connected' || matched.isLocalTransport !== true;
+        }
+        const state = manager.getState();
+        if (state.handshake?.daemonId !== trimmed) {
+          return true;
+        }
+      }
+    }
     const state = manager.getState();
     return state.status !== 'connected' || state.isLocalTransport !== true;
   };
 
-  ipcMain.handle(IPC_INVOKE.shellOpenPath, (_event, targetPath: string) =>
-    openLocalPath(targetPath, { isRemoteConnected: isRemoteOrNonLocal }),
-  );
-  ipcMain.handle(IPC_INVOKE.shellShowItemInFolder, (_event, targetPath: string) =>
-    showLocalItemInFolder(targetPath, { isRemoteConnected: isRemoteOrNonLocal }),
+  ipcMain.handle(IPC_INVOKE.shellOpenPath, (event: IpcMainInvokeEvent, ...rawArgs: unknown[]) => {
+    assertMainWindowMainFrame(event);
+    const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+    return openLocalPath(args[0], {
+      isRemoteConnected: () => isRemoteOrNonLocal(nodeId),
+    });
+  });
+  ipcMain.handle(
+    IPC_INVOKE.shellShowItemInFolder,
+    (event: IpcMainInvokeEvent, ...rawArgs: unknown[]) => {
+      assertMainWindowMainFrame(event);
+      const { nodeId, args } = extractScopedIpcArgs(rawArgs);
+      return showLocalItemInFolder(args[0], {
+        isRemoteConnected: () => isRemoteOrNonLocal(nodeId),
+      });
+    },
   );
 
   return [IPC_INVOKE.shellOpenPath, IPC_INVOKE.shellShowItemInFolder];

@@ -49,6 +49,7 @@ import {
   type UpsertMarketSourceInput,
   type UpsertMcpServerInput,
 } from '@shared/types/index';
+import { presentError } from '@/lib/presentError';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from './connection.store';
 import { usePluginStore } from './plugin.store';
@@ -78,6 +79,9 @@ export function buildPluginBundleFileKey(pluginId: string, relPath = ''): string
   return `${pluginId.trim()}::${relPath.trim()}`;
 }
 
+/** 市场状态库保留原始结构化错误对象或文案字符串。 */
+export type MarketErrorValue = Error | string | null;
+
 /** 卡片免配一键安装执行结果。 */
 export interface QuickInstallMarketItemOutcome {
   readonly ok: boolean;
@@ -85,6 +89,7 @@ export interface QuickInstallMarketItemOutcome {
   readonly inspection?: MarketInspectionDto;
   readonly result?: InstallMarketItemResult;
   readonly error?: string;
+  readonly errorCause?: Error | string;
 }
 
 /** 批量安全更新已安装市场项统计结果。 */
@@ -159,7 +164,7 @@ export interface MarketStoreState {
   // 市场源
   readonly sources: readonly MarketSourceInfoDto[];
   readonly sourcesLoading: boolean;
-  readonly sourcesError: string | null;
+  readonly sourcesError: MarketErrorValue;
   readonly sourcesUnimplemented: boolean;
 
   // 发现目录
@@ -169,17 +174,17 @@ export interface MarketStoreState {
   readonly totalEstimate: number;
   readonly nextCursor: string;
   readonly searchLoading: boolean;
-  readonly searchError: string | null;
+  readonly searchError: MarketErrorValue;
   readonly searchWarnings: readonly string[];
   readonly searchUnimplemented: boolean;
 
   // 详情与安装预审
   readonly detailByKey: Readonly<Record<string, MarketListingDetailDto>>;
   readonly detailLoadingKey: string | null;
-  readonly detailError: string | null;
+  readonly detailError: MarketErrorValue;
   readonly inspection: MarketInspectionDto | null;
   readonly inspectLoading: boolean;
-  readonly inspectError: string | null;
+  readonly inspectError: MarketErrorValue;
   readonly installing: boolean;
   readonly quickInstallingKey: string | null;
 
@@ -191,27 +196,27 @@ export interface MarketStoreState {
   // 已安装 MCP 服务实时状态
   readonly mcpServers: readonly McpServerSummaryDto[];
   readonly mcpLoading: boolean;
-  readonly mcpError: string | null;
+  readonly mcpError: MarketErrorValue;
   readonly mcpUnsupported: boolean;
   readonly reconnectingMcpName: string | null;
 
   // 已安装托管技能与只读预览
   readonly skills: readonly SkillInfo__Output[];
   readonly skillsLoading: boolean;
-  readonly skillsError: string | null;
+  readonly skillsError: MarketErrorValue;
   readonly skillContentByKey: Readonly<Record<string, ReadSkillContentResponse__Output>>;
   readonly skillContentLoadingKey: string | null;
-  readonly skillContentError: string | null;
+  readonly skillContentError: MarketErrorValue;
 
   // 已安装插件包内文档只读预览（README.md / SKILL.md / commands/*.md / agents/*.md）
   readonly bundleFileByKey: Readonly<Record<string, ReadPluginBundleFileResult>>;
   readonly bundleFileLoadingKey: string | null;
-  readonly bundleFileError: string | null;
+  readonly bundleFileError: MarketErrorValue;
 
   // 本机技能扫描与安全导入
   readonly localSkillCandidates: readonly LocalSkillCandidateDto[];
   readonly localSkillsScanning: boolean;
-  readonly localSkillsError: string | null;
+  readonly localSkillsError: MarketErrorValue;
   readonly localSkillsUnsupported: boolean;
   readonly importingSkill: boolean;
 
@@ -378,10 +383,23 @@ function getScopedMarketClient(nodeKey: string) {
   return baseClient;
 }
 
+function toMarketError(err: unknown): Error | string {
+  return err instanceof Error ? err : String(err ?? '');
+}
+
 function isUnimplementedError(error: unknown): boolean {
   if (error && typeof error === 'object') {
-    const errObj = error as { grpcCode?: unknown; code?: unknown; rawCode?: unknown };
+    const errObj = error as {
+      errorReason?: unknown;
+      grpcCode?: unknown;
+      code?: unknown;
+      rawCode?: unknown;
+    };
+    if (typeof errObj.errorReason === 'string' && errObj.errorReason.trim().length > 0) {
+      return errObj.errorReason.trim().toUpperCase() === 'UNSUPPORTED';
+    }
     if (errObj.grpcCode === 12 || errObj.code === 12) return true;
+    if (typeof errObj.grpcCode === 'number' && errObj.grpcCode !== 12) return false;
     for (const candidate of [errObj.code, errObj.rawCode]) {
       if (typeof candidate === 'string' && candidate.trim().toLowerCase() === 'unimplemented') {
         return true;
@@ -391,7 +409,7 @@ function isUnimplementedError(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error ?? '');
   return (
     /\bUNIMPLEMENTED\b/i.test(msg) ||
-    /\bHTTP\s*(404|501)\b/i.test(msg) ||
+    /\bHTTP\s*501\b/i.test(msg) ||
     /\bunknown\s+(?:service|method)\b/i.test(msg)
   );
 }
@@ -632,7 +650,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
         } else {
           set({
             sourcesLoading: false,
-            sourcesError: err instanceof Error ? err.message : String(err),
+            sourcesError: toMarketError(err),
             sourcesUnimplemented: false,
           });
         }
@@ -734,7 +752,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
         } else {
           set({
             searchLoading: false,
-            searchError: err instanceof Error ? err.message : String(err),
+            searchError: toMarketError(err),
             searchUnimplemented: false,
           });
         }
@@ -769,7 +787,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
         if (gen !== detailGen || resolveNodeKey(get()) !== expectedNode) return null;
         set((prev) => ({
           detailLoadingKey: prev.detailLoadingKey === key ? null : prev.detailLoadingKey,
-          detailError: err instanceof Error ? err.message : String(err),
+          detailError: toMarketError(err),
         }));
         return null;
       }
@@ -793,7 +811,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
         if (gen !== inspectGen || resolveNodeKey(get()) !== expectedNode) return null;
         set({
           inspectLoading: false,
-          inspectError: err instanceof Error ? err.message : String(err),
+          inspectError: toMarketError(err),
         });
         return null;
       }
@@ -847,9 +865,11 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
           return { ok: false, error: '已切换目标设备，安装已取消' };
         }
         if (!inspection) {
+          const cause = get().inspectError || '安装前安全预审失败';
           return {
             ok: false,
-            error: get().inspectError || '安装前安全预审失败',
+            errorCause: cause,
+            error: presentError(cause, '安装前安全预审失败').message,
           };
         }
 
@@ -901,9 +921,11 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
         );
         return { ok: true, result };
       } catch (err) {
+        const cause = toMarketError(err);
         return {
           ok: false,
-          error: err instanceof Error ? err.message : String(err),
+          errorCause: cause,
+          error: presentError(cause).message,
         };
       } finally {
         if (isSameContext() && get().quickInstallingKey === key) {
@@ -1072,7 +1094,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
         } else {
           set({
             mcpLoading: false,
-            mcpError: err instanceof Error ? err.message : String(err),
+            mcpError: toMarketError(err),
           });
         }
       }
@@ -1177,7 +1199,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
         if (gen !== skillsGen || resolveNodeKey(get()) !== expectedNode) return;
         set({
           skillsLoading: false,
-          skillsError: err instanceof Error ? err.message : String(err),
+          skillsError: toMarketError(err),
         });
       }
     },
@@ -1214,7 +1236,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
         set((prev) => ({
           skillContentLoadingKey:
             prev.skillContentLoadingKey === key ? null : prev.skillContentLoadingKey,
-          skillContentError: err instanceof Error ? err.message : String(err),
+          skillContentError: toMarketError(err),
         }));
         return null;
       }
@@ -1248,7 +1270,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
         if (gen !== bundleFileGen || resolveNodeKey(get()) !== expectedNode) return null;
         set((prev) => ({
           bundleFileLoadingKey: prev.bundleFileLoadingKey === key ? null : prev.bundleFileLoadingKey,
-          bundleFileError: err instanceof Error ? err.message : String(err),
+          bundleFileError: toMarketError(err),
         }));
         return null;
       }
@@ -1290,7 +1312,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
         } else {
           set({
             localSkillsScanning: false,
-            localSkillsError: err instanceof Error ? err.message : String(err),
+            localSkillsError: toMarketError(err),
             localSkillsUnsupported: false,
           });
         }

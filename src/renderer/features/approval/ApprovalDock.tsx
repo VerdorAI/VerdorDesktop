@@ -5,6 +5,7 @@ import type {
   SendSessionCommandResponse__Output,
 } from '@shared/types/index';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
+import { useMediaLightboxStore } from '@/components/common/mediaLightbox.store';
 import { DockedRim } from '@/components/ui/docked-rim';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
@@ -124,6 +125,9 @@ export function ApprovalDock({
       if (e.defaultPrevented || e.repeat || e.isComposing) return;
       const uiState = useUiStore.getState();
       if (
+        useMediaLightboxStore.getState().open ||
+        uiState.hoverCardOpenCount > 0 ||
+        uiState.popoverOpenCount > 0 ||
         uiState.modalOpenCount > 0 ||
         uiState.commandPaletteOpen ||
         uiState.diagnosticsModalOpen ||

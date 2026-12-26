@@ -428,8 +428,7 @@ export class WindowManager {
     if (typeof win.webContents?.on === 'function') {
       win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
         if (isMainFrame && !isInPlace) {
-          this.overlayPortal.dispose();
-          this.browserPillPortal.dispose();
+          this.disposeBrowserSurfaces();
           this.onMainWindowDetached?.();
         }
       });
@@ -445,8 +444,7 @@ export class WindowManager {
           reason: details.reason,
           exitCode: details.exitCode,
         });
-        this.overlayPortal.dispose();
-        this.browserPillPortal.dispose();
+        this.disposeBrowserSurfaces();
         this.onMainWindowDetached?.();
         if (details.reason === 'clean-exit' || win.isDestroyed()) {
           return;

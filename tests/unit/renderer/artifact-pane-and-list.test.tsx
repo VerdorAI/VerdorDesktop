@@ -507,17 +507,14 @@ describe('Stage 4A · 产物列表筛选、未读圆点与选中推进已读水�
     expect(useUiStore.getState().panes[0].selectedItemPath).toBe('art_click_seen');
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
 
-    // 切换作用域筛选（当前对话 / 当前项目）触发对应 loadArtifacts 请求
-    const onScopeChange = listEl!.props.onScopeChange as (scope: 'session' | 'project' | 'all') => void;
-    onScopeChange('session');
+    // 对话内右侧产物面板恒定绑定当前对话（隐藏跨会话切换器，类型筛选始终携带当前 sessionId）
+    expect(listEl!.props.hideScopeSelector).toBe(true);
+    expect(listEl!.props.scope).toBe('session');
+    const onTypeFilterChange = listEl!.props.onTypeFilterChange as (typeName: string) => void;
+    onTypeFilterChange('document');
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(rpc.listArtifacts).toHaveBeenCalledWith(
-      expect.objectContaining({ sessionId: 'sess-1', projectId: '' }),
-    );
-    onScopeChange('project');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(rpc.listArtifacts).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: 'proj-1', sessionId: '' }),
+      expect.objectContaining({ sessionId: 'sess-1', projectId: '', typeName: 'document' }),
     );
 
     harness.unmount();

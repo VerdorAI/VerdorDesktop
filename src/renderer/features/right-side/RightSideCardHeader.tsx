@@ -17,6 +17,7 @@ import { isMacPlatform } from '@/lib/keybindings';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { detectRuntime } from '@/platform/runtime';
+import { useArtifactStore } from '@/stores/artifact.store';
 import { useBrowserStore } from '@/stores/browser.store';
 import {
   resolveSessionFocusWorkspaceRoot,
@@ -226,6 +227,11 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   });
   const isBrowserTabActive = !activePluginSlot && pane.activeTab === 'browser';
   const isTerminalTabActive = !activePluginSlot && pane.activeTab === 'terminal';
+  const isArtifactsTabActive = !activePluginSlot && effectiveActiveTab === 'artifacts';
+  const activeArtifactTitle = useArtifactStore((s) => {
+    if (!isArtifactsTabActive || !pane.selectedItemPath) return '';
+    return s.artifactsById[pane.selectedItemPath]?.title ?? '';
+  });
   const terminalTasks = useTerminalStore((s) => s.tasks);
   const terminalActiveTaskId = useTerminalStore((s) => s.activeTaskId);
   const activeTerminalTask = isTerminalTabActive
@@ -251,15 +257,22 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     ? pane.selectedItemPath!.slice('commit:'.length).trim()
     : '';
   const splitItem = splitSheetItemPath(pane.selectedItemPath);
+  const sheetTitleFallback = activePluginSlot
+    ? activePluginSlot.title
+    : pane.activeTab
+      ? t(`modules.${pane.activeTab}`, { defaultValue: getRightSideModuleMeta(pane.activeTab).label })
+      : t('shell.detailFallback');
   const sheetFileName = isBrowserTabActive
     ? browserActiveTab?.navState?.title || browserActiveTab?.title || browserActiveTab?.url || t('browser.newTab')
     : isTerminalTabActive
       ? activeTerminalTask?.title || activeTerminalTask?.command || t('modules.terminal')
-      : isCommitSelected
-        ? commitShortHash
-          ? t('shell.commitTitle', { hash: commitShortHash })
-          : t('shell.commitDetailFallback')
-        : splitItem.fileName;
+      : isArtifactsTabActive
+        ? activeArtifactTitle || sheetTitleFallback
+        : isCommitSelected
+          ? commitShortHash
+            ? t('shell.commitTitle', { hash: commitShortHash })
+            : t('shell.commitDetailFallback')
+          : splitItem.fileName;
   const sheetDirPath = isBrowserTabActive
     ? browserActiveTab?.url && browserActiveTab.url !== sheetFileName
       ? browserActiveTab.url
@@ -268,18 +281,13 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
       ? activeTerminalTask?.command && activeTerminalTask.command !== sheetFileName
         ? activeTerminalTask.command
         : ''
-      : isCommitSelected
+      : isArtifactsTabActive || isCommitSelected
         ? ''
         : activeFileTab?.isExternal
           ? splitItem.dirPath
             ? t('shell.externalReadOnlyWithDir', { dir: splitItem.dirPath })
             : t('shell.externalReadOnly')
           : splitItem.dirPath;
-  const sheetTitleFallback = activePluginSlot
-    ? activePluginSlot.title
-    : pane.activeTab
-      ? t(`modules.${pane.activeTab}`, { defaultValue: getRightSideModuleMeta(pane.activeTab).label })
-      : t('shell.detailFallback');
   const isOverlaySheet = pane.sheetOpen && !inlineDetail;
   const allowPluginDetail = Boolean(
     activePluginSlot &&
@@ -297,6 +305,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     !showDesktopFilesTabsBar &&
     !isHistorySplitActive &&
     !activePluginSlot &&
+    effectiveActiveTab !== 'artifacts' &&
     (isOverlaySheet ||
       (inlineDetail &&
         ((effectiveActiveTab === 'git' && Boolean(pane.selectedItemPath)) ||

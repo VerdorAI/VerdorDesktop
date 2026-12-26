@@ -103,8 +103,15 @@ export const UserMessageContent: React.FC<{
   readonly text: string;
   readonly attachments?: readonly TimelineAttachment[];
   readonly mentions?: readonly string[];
-}> = ({ text, attachments, mentions }) => {
+  readonly workspaceRoot?: string;
+}> = ({ text, attachments, mentions, workspaceRoot }) => {
   const { t } = useAppTranslation('chat');
+  const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const sessionCwd = useSessionStore(
+    (s) => s.view?.session?.effectiveCwd || s.view?.session?.workspaceRoot || '',
+  );
+  const effectiveWorkspaceRoot =
+    (workspaceRoot ?? (storeWorkspaceRoot || sessionCwd)).trim() || undefined;
   const [expanded, setExpanded] = React.useState(false);
   const parsed = React.useMemo(() => parseContextDeltaPrefix(text), [text]);
   const bodyText = parsed ? parsed.body : text;
@@ -115,17 +122,29 @@ export const UserMessageContent: React.FC<{
     <div className={parsedReview.extraPrompt ? 'space-y-2' : undefined}>
       <ReviewCommentsCard parsed={parsedReview} />
       {parsedReview.extraPrompt ? (
-        <VerdorMarkdown profile="chat-user" content={parsedReview.extraPrompt} mentions={mentions} />
+        <VerdorMarkdown
+          profile="chat-user"
+          content={parsedReview.extraPrompt}
+          mentions={mentions}
+          workspaceRoot={effectiveWorkspaceRoot}
+        />
       ) : null}
     </div>
   ) : bodyText.trim() ? (
-    <VerdorMarkdown profile="chat-user" content={bodyText} mentions={mentions} />
+    <VerdorMarkdown
+      profile="chat-user"
+      content={bodyText}
+      mentions={mentions}
+      workspaceRoot={effectiveWorkspaceRoot}
+    />
   ) : null;
 
   if (!parsed) {
     return (
       <div className={hasAttachments && bodyText.trim() ? 'space-y-2' : undefined}>
-        {hasAttachments && attachments ? <TimelineMediaStack attachments={attachments} /> : null}
+        {hasAttachments && attachments ? (
+          <TimelineMediaStack attachments={attachments} workspaceRoot={effectiveWorkspaceRoot} />
+        ) : null}
         {renderedBody}
       </div>
     );
@@ -133,7 +152,9 @@ export const UserMessageContent: React.FC<{
 
   return (
     <div className="space-y-2">
-      {hasAttachments && attachments ? <TimelineMediaStack attachments={attachments} /> : null}
+      {hasAttachments && attachments ? (
+        <TimelineMediaStack attachments={attachments} workspaceRoot={effectiveWorkspaceRoot} />
+      ) : null}
       <div data-slot="user-context-delta" className="space-y-1.5">
         <button
           type="button"
@@ -327,6 +348,11 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
   );
 
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const sessionCwd = useSessionStore(
+    (s) => s.view?.session?.effectiveCwd || s.view?.session?.workspaceRoot || '',
+  );
+  const effectiveWorkspaceRoot = (storeWorkspaceRoot || sessionCwd).trim() || undefined;
   const userBubbleRef = React.useRef<HTMLDivElement | null>(null);
   const deltaPrefix = parseContextDeltaPrefix(item.text);
   const askReply = !item.attachments?.length
@@ -507,7 +533,10 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
   return (
     <div className="group flex flex-col items-end">
       {hasAttachments && item.attachments ? (
-        <TimelineMediaStack attachments={item.attachments} />
+        <TimelineMediaStack
+          attachments={item.attachments}
+          workspaceRoot={effectiveWorkspaceRoot}
+        />
       ) : null}
       {hasBodyText || !hasAttachments ? (
         <div
@@ -518,6 +547,7 @@ export const UserMessageBlock = React.memo(function UserMessageBlock({
           <UserMessageContent
             text={item.text}
             mentions={item.mentions}
+            workspaceRoot={effectiveWorkspaceRoot}
           />
         </div>
       ) : (
@@ -538,6 +568,11 @@ export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
 }) {
   const { t } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const sessionCwd = useSessionStore(
+    (s) => s.view?.session?.effectiveCwd || s.view?.session?.workspaceRoot || '',
+  );
+  const effectiveWorkspaceRoot = (storeWorkspaceRoot || sessionCwd).trim() || undefined;
   const bubbleRef = React.useRef<HTMLDivElement | null>(null);
   const askReply = parseAskUserQuestionReplyMessage(item.text);
   useMagicSendGenieTarget(bubbleRef, activeSessionId, item.text, !askReply, item.id);
@@ -567,14 +602,21 @@ export const SteerOrFollowUpBlock = React.memo(function SteerOrFollowUpBlock({
         )}
       </div>
       <div className="break-words">
-        <UserMessageContent text={item.text} mentions={item.mentions} />
+        <UserMessageContent
+          text={item.text}
+          mentions={item.mentions}
+          workspaceRoot={effectiveWorkspaceRoot}
+        />
       </div>
     </div>
   );
   return (
     <div className="flex flex-col items-end">
       {hasAttachments && item.attachments ? (
-        <TimelineMediaStack attachments={item.attachments} />
+        <TimelineMediaStack
+          attachments={item.attachments}
+          workspaceRoot={effectiveWorkspaceRoot}
+        />
       ) : null}
       {node}
     </div>

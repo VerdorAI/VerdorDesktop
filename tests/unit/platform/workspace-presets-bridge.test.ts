@@ -28,6 +28,7 @@ const preset = {
   updatedUnixMs: '200',
 };
 const project = { projectId: 'p' };
+const normalizedProject = { projectId: 'p', archivedUnixMs: '0', mounts: [] };
 const result = { project, addedRepoIds: ['z', 'a'], existingRepoIds: ['b', 'c'] };
 
 function setup(runtime: string, responses: Record<string, object>) {
@@ -80,7 +81,10 @@ describe.each(['Electron', 'Web'])('%s 工作区桥接', (runtime) => {
     });
     await expect(api.listWorkspacePresets()).resolves.toEqual([preset]);
     await expect(api.saveWorkspacePreset(save)).resolves.toEqual(preset);
-    await expect(api.addWorkspaceToSession(add)).resolves.toEqual(result);
+    await expect(api.addWorkspaceToSession(add)).resolves.toEqual({
+      ...result,
+      project: normalizedProject,
+    });
     await expect(api.deleteWorkspacePreset(version)).resolves.toBe(true);
     expect(rpc.mock.calls).toEqual([
       ['ListWorkspacePresets', {}],
@@ -109,7 +113,11 @@ describe.each(['Electron', 'Web'])('%s 工作区桥接', (runtime) => {
       },
     ]);
     await expect(api.deleteWorkspacePreset(version)).resolves.toBe(false);
-    await expect(api.addWorkspaceToSession(add)).resolves.toEqual({ project, addedRepoIds: [], existingRepoIds: [] });
+    await expect(api.addWorkspaceToSession(add)).resolves.toEqual({
+      project: normalizedProject,
+      addedRepoIds: [],
+      existingRepoIds: [],
+    });
   });
 
   it('拒绝缺失必需消息的成功响应', async () => {

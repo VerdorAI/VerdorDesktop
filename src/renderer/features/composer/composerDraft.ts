@@ -287,13 +287,85 @@ function notifyAll() {
   listeners.forEach((notify) => notify());
 }
 
+const revokedPreviewUrls = new Set<string>();
+let revokedPreviewUrlsByFile = new WeakMap<Blob, Set<string>>();
+const MAX_TRACKED_REVOKED_PREVIEW_URLS = 512;
+
+function rememberRevokedPreviewUrl(url: string, file?: Blob): void {
+  if (revokedPreviewUrls.size >= MAX_TRACKED_REVOKED_PREVIEW_URLS) {
+    const oldest = revokedPreviewUrls.values().next().value;
+    if (oldest) revokedPreviewUrls.delete(oldest);
+  }
+  revokedPreviewUrls.add(url);
+  if (file) {
+    let perFile = revokedPreviewUrlsByFile.get(file);
+    if (!perFile) {
+      perFile = new Set<string>();
+      revokedPreviewUrlsByFile.set(file, perFile);
+    }
+    perFile.add(url);
+  }
+}
+
+/** 判断指定附件 `blob:` 预览 URL 是否已被 `URL.revokeObjectURL` 销毁。 */
+export function isPreviewUrlRevoked(url: string | undefined, file?: Blob): boolean {
+  if (!url) return false;
+  if (file) {
+    return Boolean(revokedPreviewUrlsByFile.get(file)?.has(url));
+  }
+  return revokedPreviewUrls.has(url);
+}
+
+/**
+ * 若图片附件持有原始 `File` 且其 `previewUrl` 缺失或已被 `URL.revokeObjectURL` 销毁，
+ * 自动重新创建有效的 `blob:` 预览 URL，杜绝移除后撤销（Restore）或退出队列编辑后出现裂图（DSK-05）。
+ */
+export function ensureLiveAttachmentPreviewUrl(
+  item: ExternalAttachmentItem,
+): ExternalAttachmentItem {
+  if (item.kind !== 'image' || !item.file) return item;
+  const url = item.previewUrl;
+  const revokedForFile = revokedPreviewUrlsByFile.get(item.file);
+  const needsRegen = !url || Boolean(url.startsWith('blob:') && revokedForFile?.has(url));
+  if (!needsRegen) return item;
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    return item;
+  }
+  try {
+    const freshUrl = URL.createObjectURL(item.file);
+    revokedPreviewUrls.delete(freshUrl);
+    revokedForFile?.delete(freshUrl);
+    return { ...item, previewUrl: freshUrl };
+  } catch {
+    return item;
+  }
+}
+
+/** 批量确保附件列表中的图片预览 `blob:` URL 均处于有效未撤销状态。 */
+export function ensureLiveAttachmentPreviewUrls(
+  files: readonly ExternalAttachmentItem[],
+): readonly ExternalAttachmentItem[] {
+  if (files.length === 0) return files;
+  let changed = false;
+  const next = files.map((item) => {
+    const live = ensureLiveAttachmentPreviewUrl(item);
+    if (live !== item) changed = true;
+    return live;
+  });
+  return changed ? next : files;
+}
+
 function revokeRemovedPreviewUrls(
   previousFiles: readonly ExternalAttachmentItem[],
   nextFiles: readonly ExternalAttachmentItem[],
 ) {
   if (previousFiles === nextFiles) return;
   for (const item of previousFiles) {
-    if (!nextFiles.includes(item) && item.previewUrl?.startsWith('blob:')) {
+    if (
+      item.previewUrl?.startsWith('blob:') &&
+      !nextFiles.some((nextItem) => nextItem.previewUrl === item.previewUrl)
+    ) {
+      rememberRevokedPreviewUrl(item.previewUrl, item.file);
       URL.revokeObjectURL(item.previewUrl);
     }
   }
@@ -685,7 +757,11 @@ export function updateDraft(
   options?: { readonly keepPreviewUrls?: boolean },
 ) {
   const previous = readDraft(key);
-  const next: ComposerDraft = { ...previous, ...patch };
+  const normalizedPatch =
+    patch.files !== undefined
+      ? { ...patch, files: ensureLiveAttachmentPreviewUrls(patch.files) }
+      : patch;
+  const next: ComposerDraft = { ...previous, ...normalizedPatch };
   if (
     previous.markup === next.markup &&
     previous.files === next.files &&
@@ -783,7 +859,7 @@ export function restoreDraftIfEmpty(
   const next: ComposerDraft = {
     ...current,
     markup: backup.markup,
-    files: [...backup.files],
+    files: [...ensureLiveAttachmentPreviewUrls(backup.files)],
     hydratedVersion: globalHydrationCounter,
   };
   drafts.set(key, next);
@@ -913,6 +989,8 @@ export function resetComposerDraftStoreForTests(): void {
   for (const draft of drafts.values()) {
     revokeRemovedPreviewUrls(draft.files, []);
   }
+  revokedPreviewUrls.clear();
+  revokedPreviewUrlsByFile = new WeakMap<Blob, Set<string>>();
   drafts.clear();
   activeInlineChipInserters.clear();
   localMutationVersion.clear();

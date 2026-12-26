@@ -623,6 +623,35 @@ export const QuickLookPreviewBubble: React.FC<QuickLookPreviewBubbleProps> = ({
     [],
   );
 
+  // Quick Look 浮卡打开时注册捕获期 Escape 关闭，防止透传至下层 ApprovalDock（误拒审批）或 SubagentConversationView（误退视图）
+  React.useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      const ui = useUiStore.getState();
+      if (
+        useMediaLightboxStore.getState().open ||
+        (!insideModal && ui.modalOpenCount > 0) ||
+        ui.commandPaletteOpen
+      ) {
+        return;
+      }
+      const eventTarget = event.target as HTMLElement | null;
+      if (
+        eventTarget?.closest?.(
+          '[data-slot="inline-review-comment-textarea"], input, textarea, [contenteditable="true"]',
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [insideModal, isOpen, onClose]);
+
   const overlayBridge = useHoverCardOverlayBridge({
     open: isOpen,
     closeDelayMs: 200,

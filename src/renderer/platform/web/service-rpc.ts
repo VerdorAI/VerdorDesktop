@@ -3289,7 +3289,7 @@ export async function addWorkspaceToSessionViaConnect(
   );
   if (!res.project) throw new Error('AddWorkspaceToSession 返回空项目信息');
   return {
-    project: res.project,
+    project: normalizeConnectProjectSummary(res.project),
     addedRepoIds: res.addedRepoIds ?? [],
     existingRepoIds: res.existingRepoIds ?? [],
   };

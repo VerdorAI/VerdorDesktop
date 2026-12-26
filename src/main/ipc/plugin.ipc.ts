@@ -2,6 +2,7 @@ import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import {
   normalizeListPluginBoardStatusInput,
+  serializeStructuredIpcError,
   type BuildPluginAssetUrlInput,
   type CheckMarketUpdatesInput,
   type CompletePluginMentionInput,
@@ -40,6 +41,7 @@ import {
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
 import { registerPluginOriginBinding } from '../protocol/plugin-protocol';
+import { getMainRuntimeProfile } from '../rpc/client-pool';
 import {
   extractScopedIpcArgs,
   resolveDaemonIdForNode,
@@ -61,9 +63,15 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
     channel: string,
     fn: (bridge: ReturnType<ConnectionManager['getBridge']>, args: unknown[], nodeId?: string) => R,
   ) => {
-    ipcMain.handle(channel, (_evt, ...rawArgs: unknown[]) => {
+    ipcMain.handle(channel, async (_evt, ...rawArgs: unknown[]) => {
       const { nodeId, args } = extractScopedIpcArgs(rawArgs);
-      return fn(resolveScopedBridge(manager, nodeId), args, nodeId);
+      try {
+        return await fn(resolveScopedBridge(manager, nodeId), args, nodeId);
+      } catch (err) {
+        throw serializeStructuredIpcError(err, {
+          includeRedactedDetail: getMainRuntimeProfile() === 'isolated',
+        });
+      }
     });
   };
 

@@ -67,7 +67,13 @@ import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
-import { readDraft, sessionDraftKey, updateDraft, useComposerDraft } from '@/features/composer/composerDraft';
+import {
+  ensureLiveAttachmentPreviewUrls,
+  readDraft,
+  sessionDraftKey,
+  updateDraft,
+  useComposerDraft,
+} from '@/features/composer/composerDraft';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { PluginActionApprovalBanner } from '@/features/plugins';
@@ -969,7 +975,10 @@ export function SessionChatPage({
           ? stashedDraftBeforeEditRef.current
           : null;
       stashedDraftBeforeEditRef.current = null;
-      syncDraftToComposer(stashed?.markup ?? '', stashed?.files ?? []);
+      syncDraftToComposer(
+        stashed?.markup ?? '',
+        stashed?.files ? ensureLiveAttachmentPreviewUrls(stashed.files) : [],
+      );
     },
     [localQueue, sessionKey, syncDraftToComposer],
   );

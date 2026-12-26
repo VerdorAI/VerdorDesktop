@@ -51,6 +51,7 @@ import { ComposerAttachments, formatAttachmentBytes, type ExternalAttachmentItem
 import { ComputerUseRimContent, selectComputerConfirmation } from './ComputerUseRimContent';
 import {
   consumeDraft,
+  ensureLiveAttachmentPreviewUrl,
   readDraft,
   registerActiveInlineChipInserter,
   releaseDraftFilesPreviewUrls,
@@ -2540,7 +2541,7 @@ const DraftComposer = React.memo(function DraftComposer({
       if (cur.some((item) => item.id === attachment.id)) return;
       const next = [...cur];
       const clampedIdx = Math.max(0, Math.min(index, next.length));
-      next.splice(clampedIdx, 0, attachment);
+      next.splice(clampedIdx, 0, ensureLiveAttachmentPreviewUrl(attachment));
       updateDraft(draftKey, { files: next });
     },
     [draftKey],

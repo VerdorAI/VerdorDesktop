@@ -26,7 +26,9 @@ import type { TimelineAttachment } from '@/entities/timeline/types';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { SPRING_VELVET_CARD, resolveVelvetTransition } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 
 // ==============================
 // 导出常量与属性契约
@@ -39,6 +41,7 @@ export const TIMELINE_STACK_GRID_THRESHOLD = 8;
 
 export interface TimelineMediaStackProps {
   readonly attachments: readonly TimelineAttachment[];
+  readonly workspaceRoot?: string;
   readonly className?: string;
 }
 
@@ -72,11 +75,18 @@ const COLLAPSED_HORIZONTAL_ROTATIONS = [-3, 2, -1.5, 2.5, -2] as const;
  */
 export const TimelineMediaStack: React.FC<TimelineMediaStackProps> = ({
   attachments,
+  workspaceRoot,
   className,
 }) => {
   const { t: tChat } = useAppTranslation('chat');
   const { t: tComposer } = useAppTranslation('composer');
   const motionMode = useUiStore((s) => s.resolvedMotionMode);
+  const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const sessionCwd = useSessionStore(
+    (s) => s.view?.session?.effectiveCwd || s.view?.session?.workspaceRoot || '',
+  );
+  const effectiveWorkspaceRoot =
+    (workspaceRoot ?? (storeWorkspaceRoot || sessionCwd)).trim() || undefined;
   const [expanded, setExpanded] = React.useState(false);
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const hoverExpandTimerRef = React.useRef<number | null>(null);
@@ -111,7 +121,7 @@ export const TimelineMediaStack: React.FC<TimelineMediaStackProps> = ({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
       const ui = useUiStore.getState();
       if (
         useMediaLightboxStore.getState().open ||
@@ -166,6 +176,7 @@ export const TimelineMediaStack: React.FC<TimelineMediaStackProps> = ({
             name: att.name,
             src: att.thumbnailDataUrl || undefined,
             localPath: localPath || undefined,
+            workspaceRoot: effectiveWorkspaceRoot,
             sizeLabel,
             metaLabel: typeLabel,
             mimeType: att.mimeType,
@@ -175,6 +186,7 @@ export const TimelineMediaStack: React.FC<TimelineMediaStackProps> = ({
             kind: 'file',
             name: att.name,
             localPath: localPath || undefined,
+            workspaceRoot: effectiveWorkspaceRoot,
             sizeLabel,
             metaLabel: typeLabel,
             mimeType: att.mimeType,
@@ -191,7 +203,7 @@ export const TimelineMediaStack: React.FC<TimelineMediaStackProps> = ({
         lightboxItem,
       };
     });
-  }, [attachments, tChat]);
+  }, [attachments, effectiveWorkspaceRoot, tChat]);
 
   if (mappedItems.length === 0) return null;
 

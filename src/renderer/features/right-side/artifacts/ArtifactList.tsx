@@ -92,8 +92,10 @@ export interface ArtifactListProps {
   readonly offlineCachedOnlyIds: Readonly<Record<string, boolean>>;
   /** 是否禁止修改操作（如归档只读会话）。 */
   readonly readOnly?: boolean;
+  /** 对话内右侧面板模式：隐藏跨会话「当前项目 / 全部」作用域切换器，恒定聚焦当前对话。 */
+  readonly hideScopeSelector?: boolean;
   /** 切换作用域筛选回调。 */
-  readonly onScopeChange: (scope: ArtifactVisibleScope) => void;
+  readonly onScopeChange?: (scope: ArtifactVisibleScope) => void;
   /** 切换类型筛选回调。 */
   readonly onTypeFilterChange: (typeName: string) => void;
   /** 搜索框即时变化回调。 */
@@ -156,13 +158,11 @@ export function filterVisibleArtifacts(input: {
     if (input.scope === 'project' && cleanProject && item.projectId !== cleanProject) {
       return false;
     }
-    if (
-      input.scope === 'session' &&
-      cleanSession &&
-      item.creatorSessionId !== cleanSession &&
-      item.latestSessionId !== cleanSession
-    ) {
-      return false;
+    if (input.scope === 'session') {
+      if (!cleanSession) return false;
+      if (item.creatorSessionId !== cleanSession && item.latestSessionId !== cleanSession) {
+        return false;
+      }
     }
     if (cleanQuery) {
       const hayTitle = item.title.toLowerCase();
@@ -214,6 +214,7 @@ export const ArtifactList: React.FC<ArtifactListProps> = ({
   holdsByArtifactId,
   offlineCachedOnlyIds,
   readOnly = false,
+  hideScopeSelector = false,
   onScopeChange,
   onTypeFilterChange,
   onQueryChange,
@@ -310,7 +311,9 @@ export const ArtifactList: React.FC<ArtifactListProps> = ({
     [activeProjectId, activeSessionId, t],
   );
 
-  const hasActiveFilter = Boolean(typeFilter.trim() || query.trim() || scope !== 'all');
+  const hasActiveFilter = Boolean(
+    typeFilter.trim() || query.trim() || (!hideScopeSelector && scope !== 'all'),
+  );
 
   const contextMenuItems = React.useMemo<ContextMenuActionItem[]>(() => {
     if (!contextMenu || readOnly) return [];
@@ -374,16 +377,25 @@ export const ArtifactList: React.FC<ArtifactListProps> = ({
       <div className="shrink-0 space-y-2 border-b border-border/60 px-2.5 pt-2 pb-2.5">
         <div className="flex items-center justify-between gap-1.5">
           <div className="min-w-0 flex-1">
-            <SegmentedControl
-              role="group"
-              layout="grid"
-              ariaLabel={t('modules.artifacts')}
-              value={scope}
-              onChange={onScopeChange}
-              className="grid-cols-3 gap-0.5 bg-muted/60 text-xs"
-              itemClassName="h-6 min-h-0 px-1.5 py-0 text-[11px] font-medium"
-              options={scopeOptions}
-            />
+            {hideScopeSelector ? (
+              <span
+                data-slot="artifact-session-only-label"
+                className="inline-flex h-6 items-center px-1 text-[11.5px] font-medium text-muted-foreground"
+              >
+                {t('artifacts.filters.currentSession')}
+              </span>
+            ) : (
+              <SegmentedControl
+                role="group"
+                layout="grid"
+                ariaLabel={t('modules.artifacts')}
+                value={scope}
+                onChange={(next) => onScopeChange?.(next)}
+                className="grid-cols-3 gap-0.5 bg-muted/60 text-xs"
+                itemClassName="h-6 min-h-0 px-1.5 py-0 text-[11px] font-medium"
+                options={scopeOptions}
+              />
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">
