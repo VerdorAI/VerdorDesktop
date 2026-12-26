@@ -173,6 +173,8 @@ export interface SessionStoreState {
   activeSessionKey: { readonly nodeId: string; readonly sessionId: string } | null;
   /** 全局可复用的会话标签定义清单（含用户自选 Lucide 图标与 6 档语义色）。 */
   tagDefinitions: SessionTagDefinition__Output[];
+  /** 按设备节点 ID 严格分桶隔离的会话标签定义字典（多设备并发池真源）。 */
+  tagDefinitionsByNode: Record<string, SessionTagDefinition__Output[]>;
   /** 是否正在拉取全局标签定义清单。 */
   loadingTagDefinitions: boolean;
   /** 当前选中并正在监听流式事件的会话 ID；处于新建草稿态时为 `null`。 */
@@ -258,6 +260,10 @@ export interface SessionStoreState {
    * 按指定 `viewScope`（`'all'` 或具体 `nodeId`）聚合会话列表并按 5 级优先级排序。
    */
   getAggregatedSessions: (viewScope?: 'all' | string) => AggregatedSessionEntry[];
+  /**
+   * 焦点设备切换时将目标节点的 `tagDefinitionsByNode[nodeId]` 投影至顶层 `tagDefinitions`。
+   */
+  projectNode: (nodeId: string) => void;
   /**
    * 按 `viewScope` 重新将 `sessionsByNode` 投影至顶层 `sessions`。
    */

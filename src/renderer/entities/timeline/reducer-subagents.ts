@@ -91,7 +91,10 @@ function mergeSnapshotIntoState(
     Number.isFinite(parsedUpdated) && parsedUpdated > 0
       ? parsedUpdated
       : existing?.updatedUnixMs || fallbackTs;
-  const createdUnixMs = existing?.createdUnixMs || updatedUnixMs || fallbackTs;
+  const createdUnixMs =
+    existing?.createdUnixMs && updatedUnixMs
+      ? Math.min(existing.createdUnixMs, updatedUnixMs)
+      : existing?.createdUnixMs || updatedUnixMs || fallbackTs;
 
   return {
     subagentId,
@@ -253,36 +256,79 @@ function isSyntheticSubagentAliasId(id: string): boolean {
   return id.startsWith('meta:') || id.startsWith('agy-subagent:');
 }
 
+function extractAgySubagentShard(id: string): { readonly tcId: string; readonly shard: string } | null {
+  if (!id.startsWith('agy-subagent:')) return null;
+  const rest = id.slice('agy-subagent:'.length).trim();
+  const colonIdx = rest.lastIndexOf(':');
+  if (colonIdx <= 0) return null;
+  const tcId = rest.slice(0, colonIdx).trim();
+  const shard = rest.slice(colonIdx + 1).trim();
+  if (!tcId || !/^\d+$/.test(shard)) return null;
+  return { tcId, shard };
+}
+
 function extractParentToolCallIdFromAlias(id: string): string {
   if (id.startsWith('meta:')) {
     return id.slice('meta:'.length).trim();
   }
   if (id.startsWith('agy-subagent:')) {
-    const rest = id.slice('agy-subagent:'.length).trim();
-    const colonIdx = rest.lastIndexOf(':');
-    return colonIdx > 0 ? rest.slice(0, colonIdx).trim() : rest;
+    const sharded = extractAgySubagentShard(id);
+    if (sharded) return sharded.tcId;
+    return id.slice('agy-subagent:'.length).trim();
   }
   return '';
 }
 
+function isMultiInstanceSpawnToolInput(inputJson: string | undefined): boolean {
+  if (!inputJson || !inputJson.trim()) return false;
+  try {
+    const parsed = JSON.parse(inputJson) as Record<string, unknown>;
+    if (typeof parsed.n === 'number' && parsed.n > 1) return true;
+    if (Array.isArray(parsed.tasks) && parsed.tasks.length > 1) return true;
+  } catch {
+    // 忽略非 JSON 输入
+  }
+  return false;
+}
+
 /**
- * 将临时 `meta:<parentToolCallId>` 或合成 `agy-subagent:<parentToolCallId>` 别名条目中已累积的
+ * 将临时 `meta:<parentToolCallId>` 或单实例合成 `agy-subagent:<parentToolCallId>` 别名条目中已累积的
  * 思考/文本/工具流无损归并到规范 L1 子代理条目中，
- * 避免 L2/合成流先到、L1 `SessionReference`/`subagent_update` 后到时产生双卡片或视图空屏。
+ * 避免 L2/合成流先到、L1 `SessionReference`/`subagent_update` 后到时产生双卡片或视图空屏；
+ * 对同 `tcId` 下并行多实例分片别名（`agy-subagent:<tcId>:<idx>`）禁止仅凭裸 `parentToolCallId` 多对一坍缩。
  */
 function reconcileSubagentAliases(
   list: readonly ExternalSubagentState[],
 ): ExternalSubagentState[] {
   if (list.length <= 1) return [...list];
 
-  // 收集所有非合成别名（规范 L1/协议）条目按 parentToolCallId 建立的索引
+  // 收集所有非合成别名（规范 L1/协议）条目按 parentToolCallId 建立的唯一索引；同 tcId 对应多个规范实例时不建立单值归并映射
   const canonicalByParentTc = new Map<string, string>();
+  const canonicalCountByParentTc = new Map<string, number>();
+  const shardsByTc = new Map<string, Set<string>>();
+
   for (const item of list) {
     const id = item.subagentId.trim();
-    if (!id || isSyntheticSubagentAliasId(id)) continue;
+    if (!id) continue;
+    const sharded = extractAgySubagentShard(id);
+    if (sharded) {
+      let set = shardsByTc.get(sharded.tcId);
+      if (!set) {
+        set = new Set<string>();
+        shardsByTc.set(sharded.tcId, set);
+      }
+      set.add(sharded.shard);
+    }
+    if (isSyntheticSubagentAliasId(id)) continue;
     const ptc = (item.parentToolCallId || '').trim();
     if (ptc) {
-      canonicalByParentTc.set(ptc, id);
+      const nextCount = (canonicalCountByParentTc.get(ptc) ?? 0) + 1;
+      canonicalCountByParentTc.set(ptc, nextCount);
+      if (nextCount === 1) {
+        canonicalByParentTc.set(ptc, id);
+      } else {
+        canonicalByParentTc.delete(ptc);
+      }
     }
   }
   if (canonicalByParentTc.size === 0) {
@@ -295,6 +341,13 @@ function reconcileSubagentAliases(
   for (const item of list) {
     const id = item.subagentId.trim();
     if (!isSyntheticSubagentAliasId(id)) continue;
+    const sharded = extractAgySubagentShard(id);
+    if (
+      sharded &&
+      ((shardsByTc.get(sharded.tcId)?.size ?? 0) > 1 || Number(sharded.shard) > 1)
+    ) {
+      continue;
+    }
     const ptc = (item.parentToolCallId || extractParentToolCallIdFromAlias(id)).trim();
     const canonicalId = ptc ? canonicalByParentTc.get(ptc) : undefined;
     if (!canonicalId || canonicalId === id) continue;
@@ -355,22 +408,49 @@ function resolveCanonicalSubagentId(
 ): string {
   const cleanId = rawSubagentId.trim();
   if (!cleanId) return '';
-  if (!cleanId.startsWith('meta:')) return cleanId;
+  if (!isSyntheticSubagentAliasId(cleanId)) return cleanId;
 
-  const tcId = (parentToolCallId || cleanId.slice('meta:'.length)).trim();
+  const tcId = (parentToolCallId || extractParentToolCallIdFromAlias(cleanId)).trim();
   if (!tcId) return cleanId;
 
-  for (const sub of prev.externalSubagents) {
-    if (!sub.subagentId || sub.subagentId.startsWith('meta:')) continue;
-    if (sub.parentToolCallId === tcId) {
-      return sub.subagentId;
+  const sharded = extractAgySubagentShard(cleanId);
+  if (sharded) {
+    if (Number(sharded.shard) > 1) return cleanId;
+    for (const sub of prev.externalSubagents) {
+      const otherShard = extractAgySubagentShard(sub.subagentId.trim());
+      if (otherShard && otherShard.tcId === sharded.tcId && otherShard.shard !== sharded.shard) {
+        return cleanId;
+      }
     }
+    for (const item of prev.items) {
+      if (item.kind === 'tool_call' && item.toolCallId === tcId) {
+        if (isMultiInstanceSpawnToolInput(item.inputJson)) {
+          return cleanId;
+        }
+        break;
+      }
+    }
+  }
+
+  let matchedCanonical = '';
+  for (const sub of prev.externalSubagents) {
+    if (!sub.subagentId || isSyntheticSubagentAliasId(sub.subagentId)) continue;
+    if (sub.parentToolCallId === tcId) {
+      if (matchedCanonical && matchedCanonical !== sub.subagentId) {
+        // 同一父工具下存在多个规范子代理实例时，禁止凭裸 parentToolCallId 盲目吞并
+        return cleanId;
+      }
+      matchedCanonical = sub.subagentId;
+    }
+  }
+  if (matchedCanonical) {
+    return matchedCanonical;
   }
   for (const item of prev.items) {
     if (item.kind !== 'tool_call') continue;
     if (item.toolCallId !== tcId) continue;
     const linked = (item.linkedSubagentId || item.activity.subagent?.childId || '').trim();
-    if (linked && !linked.startsWith('meta:')) {
+    if (linked && !isSyntheticSubagentAliasId(linked)) {
       return linked;
     }
   }
@@ -548,9 +628,16 @@ export function applySubagentMessage(
         )
       : cur.items;
 
+    const createdUnixMs =
+      ts > 0 && cur.createdUnixMs > 0
+        ? Math.min(cur.createdUnixMs, ts)
+        : cur.createdUnixMs || ts;
+    const updatedUnixMs = Math.max(cur.updatedUnixMs || 0, ts);
+
     return {
       ...cur,
-      updatedUnixMs: ts,
+      createdUnixMs,
+      updatedUnixMs,
       activities: clampActivities(nextActivities),
       items: nextItems,
       latestText:
@@ -632,9 +719,16 @@ export function applySubagentStreamDelta(
       });
     }
 
+    const createdUnixMs =
+      ts > 0 && cur.createdUnixMs > 0
+        ? Math.min(cur.createdUnixMs, ts)
+        : cur.createdUnixMs || ts;
+    const updatedUnixMs = Math.max(cur.updatedUnixMs || 0, ts);
+
     return {
       ...cur,
-      updatedUnixMs: ts,
+      createdUnixMs,
+      updatedUnixMs,
       activities: clampActivities(nextActivities),
       items: clampTimelineItems(nextItems),
       latestText:
@@ -779,9 +873,16 @@ export function applySubagentToolCall(
       nextItems.push(nextToolItem);
     }
 
+    const createdUnixMs =
+      ts > 0 && cur.createdUnixMs > 0
+        ? Math.min(cur.createdUnixMs, ts)
+        : cur.createdUnixMs || ts;
+    const updatedUnixMs = Math.max(cur.updatedUnixMs || 0, ts);
+
     return {
       ...cur,
-      updatedUnixMs: ts,
+      createdUnixMs,
+      updatedUnixMs,
       activities: clampActivities(nextActivities),
       items: clampTimelineItems(nextItems),
     };

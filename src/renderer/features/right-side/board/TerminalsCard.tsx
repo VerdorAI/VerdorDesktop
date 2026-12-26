@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Clock, Globe, Lock, Radar, Square, SquareTerminal, Terminal } from 'lucide-react';
 import type { TaskCategory__Output } from '@shared/types/index';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
@@ -13,6 +13,7 @@ import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { BoardCard, BoardCompleted, boardActionClass } from './BoardCard';
 import { BoardActivity } from './BoardRecord';
+import { useLiveBoardClock } from './useLiveBoardClock';
 
 type TranslateFn = (key: string, options?: Record<string, unknown>) => string;
 
@@ -179,7 +180,7 @@ export function BoardTerminalRow({
         footer={footer}
         time={
           status === 'running' && item.createdUnixMs
-            ? durationLabel(now - item.createdUnixMs) || item.uptimeLabel
+            ? durationLabel(Math.max(0, now - item.createdUnixMs)) || item.uptimeLabel
             : item.uptimeLabel
         }
         slot="board-terminal-open-btn"
@@ -220,27 +221,36 @@ export function BoardTerminalRow({
   );
 }
 
-export function TerminalsCard({ terminals, paneIdx, embedded = false, overlay = false }: {
+export function TerminalsCard({
+  terminals,
+  paneIdx,
+  boardVisible = true,
+  embedded = false,
+  overlay = false,
+}: {
   terminals: readonly LiveTerminalItem[];
   paneIdx: 0 | 1;
+  boardVisible?: boolean;
   embedded?: boolean;
   overlay?: boolean;
 }) {
   const { t } = useAppTranslation('rightSide');
   const [error, setError] = useState('');
-  const [now, setNow] = useState(Date.now);
   const [open, setOpen] = useState(true);
   const online = terminals.filter(isTerminalActive);
   const completed = terminals.filter((task) => !isTerminalActive(task));
   const firstPreview = online.find(
     (task) => isTerminalRunning(task) && task.previewUrl && task.previewPort,
   );
-  const ticking = open && online.some((task) => isTerminalRunning(task) && Boolean(task.createdUnixMs));
-  useEffect(() => {
-    if (!ticking) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [ticking]);
+  const liveOrigins = useMemo(
+    () =>
+      online
+        .filter((task) => isTerminalRunning(task))
+        .map((task) => task.createdUnixMs)
+        .filter((ts): ts is number => typeof ts === 'number' && ts > 0),
+    [online],
+  );
+  const now = useLiveBoardClock(open && liveOrigins.length > 0, liveOrigins, boardVisible);
   if (!terminals.length) return null;
 
   async function stop(taskId: string) {

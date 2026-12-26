@@ -16,6 +16,7 @@
  */
 
 export {
+  durationLabel,
   extractPreviewPortFromCommand,
   isDeliverableArtifactPath,
   selectLiveOverviewSnapshot,

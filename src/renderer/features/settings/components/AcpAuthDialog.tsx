@@ -41,6 +41,7 @@ import {
 } from '@/components/ui/dialog';
 import { openExternalBrowserUrl } from '@/features/approval/AuthGuideCard';
 import { XtermViewport } from '@/features/terminal/XtermViewport';
+import { acquireTerminalWatch } from '@/features/terminal/useKeepAliveXterm';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -196,8 +197,12 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
   const [codeSubmitted, setCodeSubmitted] = React.useState(false);
   const [codeSubmitError, setCodeSubmitError] = React.useState<string>('');
   const [showRawTerminal, setShowRawTerminal] = React.useState(false);
+  const [authTargetNodeId, setAuthTargetNodeId] = React.useState<string | null>(() =>
+    getEffectiveSettingsTargetNodeId(),
+  );
 
   const requestIdRef = React.useRef<string | null>(null);
+  const authTargetNodeIdRef = React.useRef<string | null>(authTargetNodeId);
   const unsubRef = React.useRef<(() => void) | null>(null);
   const startSilenceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = React.useRef(true);
@@ -231,21 +236,31 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
     };
   }, []);
 
-  const claimAuthViewport = React.useCallback(async (taskId: string) => {
+  const claimAuthViewport = React.useCallback(async (taskId: string, explicitNodeId?: string | null) => {
     if (!taskId) return;
+    const targetNodeId = explicitNodeId ?? authTargetNodeIdRef.current ?? getEffectiveSettingsTargetNodeId();
     setClaimingViewport(true);
     setViewportClaimError('');
     try {
-      const res = await useTerminalStore.getState().claimViewport(taskId, 80, 24);
+      const res = await useTerminalStore
+        .getState()
+        .claimViewport(taskId, 80, 24, targetNodeId ?? undefined);
       if (!mountedRef.current || activePtyTaskIdRef.current !== taskId) return;
       if (!res.ok) {
         setClaimedOwnerClientId(res.task?.viewportOwnerClientId ?? '');
         setViewportClaimError(res.message || tRef.current('components.acpAuth.claimViewportFailed'));
         return;
       }
+      const storeState = useTerminalStore.getState();
+      const bucketOwner =
+        targetNodeId && targetNodeId !== 'default'
+          ? storeState.byNode[targetNodeId]?.viewportOwners[taskId]
+          : undefined;
       const confirmedOwner =
         res.task?.viewportOwnerClientId ||
-        useTerminalStore.getState().viewportOwners[taskId] ||
+        bucketOwner ||
+        storeState.viewportOwners[taskId] ||
+        useConnectionStore.getState().connection.clientId ||
         '';
       setClaimedOwnerClientId(confirmedOwner);
       setViewportClaimError('');
@@ -267,13 +282,14 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
   const stopActiveStream = React.useCallback(() => {
     clearStartSilenceTimer();
     const activeId = requestIdRef.current;
+    const cancelNodeId = authTargetNodeIdRef.current;
     requestIdRef.current = null;
     if (unsubRef.current) {
       unsubRef.current();
       unsubRef.current = null;
     }
     if (activeId) {
-      void getSettingsScopedClient()
+      void getSettingsScopedClient(cancelNodeId)
         .startHarnessAuthStreamCancel(activeId)
         .catch(() => {});
     }
@@ -310,6 +326,8 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       setStreamRunning(true);
 
       const targetNodeId = getEffectiveSettingsTargetNodeId();
+      authTargetNodeIdRef.current = targetNodeId;
+      setAuthTargetNodeId(targetNodeId);
       const client = getSettingsScopedClient(targetNodeId);
       const clientReqId = `auth-${providerId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       requestIdRef.current = clientReqId;
@@ -348,7 +366,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
             setPtyTaskId(frame.ptyTaskId);
             if (isNewTask) {
               setClaimedOwnerClientId('');
-              void claimAuthViewport(frame.ptyTaskId);
+              void claimAuthViewport(frame.ptyTaskId, targetNodeId);
             }
           }
           if (frame.stage === 'HARNESS_AUTH_STAGE_COMPLETED' || frame.completed) {
@@ -508,22 +526,20 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
 
     const unsub =
       typeof store.subscribeTaskOutput === 'function'
-        ? store.subscribeTaskOutput(ptyTaskId, handleChunk, true)
+        ? store.subscribeTaskOutput(ptyTaskId, handleChunk, true, authTargetNodeId ?? undefined)
         : null;
 
-    const client = getSettingsScopedClient();
+    const client = getSettingsScopedClient(authTargetNodeId);
     const canWatch = typeof client.watchBackground === 'function';
-    if (canWatch && typeof store.ensureWatchTask === 'function') {
-      void store.ensureWatchTask(ptyTaskId);
-    }
+    const releaseSharedWatch = canWatch
+      ? acquireTerminalWatch(ptyTaskId, authTargetNodeId)
+      : null;
 
     return () => {
       unsub?.();
-      if (canWatch && typeof store.releaseWatchTask === 'function') {
-        void store.releaseWatchTask(ptyTaskId);
-      }
+      releaseSharedWatch?.();
     };
-  }, [open, ptyTaskId]);
+  }, [authTargetNodeId, open, ptyTaskId]);
 
   const terminalTask = React.useMemo<BackgroundTaskSummary__Output | null>(() => {
     if (!ptyTaskId) return null;
@@ -571,6 +587,24 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
     };
   }, [claimedOwnerClientId, displayName, ptyTaskId, stage, t]);
 
+  // 将认证终端任务同步注册入目标节点分桶，确保 useKeepAliveXterm 的 findTaskInStore 命中并开放键盘输入与尺寸同步
+  React.useEffect(() => {
+    if (!open || !terminalTask) return;
+    const store = useTerminalStore.getState();
+    if (typeof store.upsertSessionTask === 'function') {
+      const targetNode = authTargetNodeId ?? authTargetNodeIdRef.current ?? undefined;
+      const existingOwner =
+        (targetNode && targetNode !== 'default'
+          ? store.byNode[targetNode]?.viewportOwners[terminalTask.taskId]
+          : undefined) ?? store.viewportOwners[terminalTask.taskId];
+      const mergedTask =
+        existingOwner && !terminalTask.viewportOwnerClientId
+          ? { ...terminalTask, viewportOwnerClientId: existingOwner }
+          : terminalTask;
+      store.upsertSessionTask(mergedTask, targetNode);
+    }
+  }, [authTargetNodeId, open, terminalTask]);
+
   const handleCopyUrl = React.useCallback((targetUrl?: string) => {
     const value = targetUrl || authUrl;
     if (!value) return;
@@ -589,8 +623,11 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
       if (!cleaned || !ptyTaskId || submittingCode) return;
       setSubmittingCode(true);
       setCodeSubmitError('');
+      const targetNode = authTargetNodeId ?? authTargetNodeIdRef.current ?? undefined;
       try {
-        const res = await useTerminalStore.getState().writeInput(ptyTaskId, `${cleaned}\r`);
+        const res = await useTerminalStore
+          .getState()
+          .writeInput(ptyTaskId, `${cleaned}\r`, targetNode);
         if (!mountedRef.current) return;
         if (res && res.ok === false) {
           setCodeSubmitError(res.message || t('components.acpAuth.codeSubmitFailed'));
@@ -609,7 +646,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
         }
       }
     },
-    [authCodeInput, ptyTaskId, submittingCode, t],
+    [authCodeInput, authTargetNodeId, ptyTaskId, submittingCode, t],
   );
 
   const isCompleted = stage === 'HARNESS_AUTH_STAGE_COMPLETED';
@@ -980,7 +1017,12 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                   data-slot="acp-auth-xterm-container"
                   className="h-[280px] overflow-hidden rounded-lg border border-border select-text"
                 >
-                  <XtermViewport task={terminalTask} visible={open} canAttach={true} />
+                  <XtermViewport
+                    task={terminalTask}
+                    nodeId={authTargetNodeId ?? undefined}
+                    visible={open}
+                    canAttach={true}
+                  />
                 </div>
               ) : null}
             </div>

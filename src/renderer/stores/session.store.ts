@@ -86,6 +86,7 @@ import {
   cancelRecapSelection,
   refreshVisibleRecap,
 } from './session-recap';
+import { useProjectStore } from './project.store';
 import { useTerminalStore } from './terminal.store';
 import { getSessionReadSeq, useUiStore } from './ui.store';
 import { useUsageStore } from './usage.store';
@@ -258,6 +259,87 @@ function mapSessionsInBuckets(
     nextByNode[nodeId] = listChanged ? mapped : list;
   }
   return anyChanged ? nextByNode : (prevByNode as Record<string, SessionSummary__Output[]>);
+}
+
+/** 将已更新的单条会话摘要同步写回 `sessionsByNode` 对应节点分桶，保持与 `sessions` 严格同帧一致（零无谓重分配）。 */
+function syncSessionSummaryInBuckets(
+  prevByNode: Readonly<Record<string, SessionSummary__Output[]>>,
+  updated: SessionSummary__Output,
+  nodeIdHint?: string | null,
+): Record<string, SessionSummary__Output[]> {
+  const hint = (nodeIdHint ?? '').trim();
+  const hasHintBucket = Boolean(hint && hint !== 'default' && prevByNode[hint]);
+  return mapSessionsInBuckets(prevByNode, (item, nid) => {
+    if (item.sessionId !== updated.sessionId) return item;
+    if (hasHintBucket && nid !== hint) return item;
+    return updated;
+  });
+}
+
+/**
+ * 同时更新顶层 `sessions`（若当前 `viewScope` 包含该会话）与 `sessionsByNode` 对应分桶；
+ * 即使单节点 `viewScope` 过滤导致 `prevSessions.findIndex(...) === -1`，后台节点分桶也绝不漏更。
+ */
+function patchSessionSummaryInTopAndBuckets(
+  prevSessions: SessionSummary__Output[],
+  prevByNode: Record<string, SessionSummary__Output[]>,
+  sessionId: string,
+  nodeIdHint: string | null | undefined,
+  computeNext: (cur: SessionSummary__Output) => SessionSummary__Output | null,
+): {
+  nextSessions: SessionSummary__Output[];
+  nextSessionsByNode: Record<string, SessionSummary__Output[]>;
+} {
+  let nextSessions = prevSessions;
+  const topIdx = prevSessions.findIndex((item) => item.sessionId === sessionId);
+  let topOriginal: SessionSummary__Output | undefined;
+  let topUpdated: SessionSummary__Output | null = null;
+  if (topIdx >= 0) {
+    topOriginal = prevSessions[topIdx];
+    const candidate = computeNext(topOriginal);
+    if (candidate && candidate !== topOriginal) {
+      nextSessions = prevSessions.slice();
+      nextSessions[topIdx] = candidate;
+      topUpdated = candidate;
+    }
+  }
+  const hint = (nodeIdHint ?? '').trim();
+  const hasHintBucket = Boolean(hint && hint !== 'default' && prevByNode[hint]);
+  const nextSessionsByNode = mapSessionsInBuckets(prevByNode, (item, nid) => {
+    if (item.sessionId !== sessionId) return item;
+    if (hasHintBucket && nid !== hint) return item;
+    if (topUpdated && item === topOriginal) {
+      return topUpdated;
+    }
+    const candidate = computeNext(item);
+    return candidate ?? item;
+  });
+  return { nextSessions, nextSessionsByNode };
+}
+
+function isFocusedTagNode(targetNodeId: string): boolean {
+  const cleanTarget = targetNodeId.trim() || 'default';
+  const focused = resolveFocusedOrDefaultNodeId();
+  return cleanTarget === focused;
+}
+
+function doesSessionBelongToNode(
+  sessionId: string,
+  targetNodeId: string,
+  state: Pick<SessionStoreState, 'nodeIdBySessionId' | 'sessionsByNode' | 'activeSessionKey'>,
+): boolean {
+  const cleanTarget = targetNodeId.trim() || 'default';
+  const owner =
+    state.nodeIdBySessionId[sessionId] ||
+    (state.activeSessionKey?.sessionId === sessionId ? state.activeSessionKey.nodeId : '') ||
+    Object.entries(state.sessionsByNode).find(([, list]) =>
+      list.some((item) => item.sessionId === sessionId),
+    )?.[0] ||
+    '';
+  if (!owner || owner === 'default' || cleanTarget === 'default') {
+    return Object.keys(state.sessionsByNode).length === 0 || cleanTarget === (owner || 'default');
+  }
+  return owner === cleanTarget;
 }
 
 function upsertSessionInBuckets(
@@ -628,7 +710,9 @@ function mergePendingOptimisticTurnIntoView(
     return baseView;
   }
 
-  // 兼容未透传 clientCmdId 的旧快照：若快照中已存在真实运行中的用户回合且原文一致，直接收敛。
+  // 兼容未透传 clientCmdId 的旧快照：若快照中已存在真实运行中的用户回合或近期已落盘终结回合且原文一致，直接收敛，
+  // 防止切换回已结束会话时注入过期乐观占位轮导致侧栏瞬间闪现「进行中」。
+  const trimmedPendingPrompt = pending.prompt.trim();
   if (
     baseView.activeTurn &&
     !isOptimisticTurnId(baseView.activeTurn.turnId) &&
@@ -636,7 +720,21 @@ function mergePendingOptimisticTurnIntoView(
       (item) =>
         item.kind === 'user' &&
         item.optimistic !== true &&
-        item.text.trim() === pending.prompt.trim(),
+        item.text.trim() === trimmedPendingPrompt,
+    )
+  ) {
+    pendingOptimisticTurnsBySession.delete(sessionId);
+    return baseView;
+  }
+  const lastCommittedTurn = baseView.committedTurns[baseView.committedTurns.length - 1];
+  if (
+    lastCommittedTurn &&
+    lastCommittedTurn.startedUnixMs >= pending.startedUnixMs - 5_000 &&
+    lastCommittedTurn.items.some(
+      (item) =>
+        item.kind === 'user' &&
+        item.optimistic !== true &&
+        item.text.trim() === trimmedPendingPrompt,
     )
   ) {
     pendingOptimisticTurnsBySession.delete(sessionId);
@@ -1242,7 +1340,9 @@ function resolveExpectedSegmentId(
 
 function resolveSessionKnownLatestSeq(
   sessionId: string,
-  state: Pick<SessionStoreState, 'sessions' | 'subSessionsByParentId' | 'view'>,
+  state: Pick<SessionStoreState, 'sessions' | 'subSessionsByParentId' | 'view'> & {
+    readonly sessionsByNode?: Readonly<Record<string, SessionSummary__Output[]>>;
+  },
 ): number {
   if (!sessionId) return 0;
   let maxSeq = 0;
@@ -1256,6 +1356,14 @@ function resolveSessionKnownLatestSeq(
   const topLevel = state.sessions.find((s) => s.sessionId === sessionId);
   if (topLevel) {
     maxSeq = Math.max(maxSeq, parseSeqNumber(topLevel.latestSeq));
+  }
+  if (state.sessionsByNode) {
+    for (const list of Object.values(state.sessionsByNode)) {
+      const hit = list.find((s) => s.sessionId === sessionId);
+      if (hit) {
+        maxSeq = Math.max(maxSeq, parseSeqNumber(hit.latestSeq));
+      }
+    }
   }
   for (const children of Object.values(state.subSessionsByParentId)) {
     const child = children.find((s) => s.sessionId === sessionId);
@@ -1400,6 +1508,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   nodeIdBySessionId: {},
   activeSessionKey: null,
   tagDefinitions: [],
+  tagDefinitionsByNode: {},
   loadingTagDefinitions: false,
   activeSessionId: null,
   activeSubagentId: null,
@@ -1506,6 +1615,19 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       return buildAggregatedEntries({ [fallbackNode]: state.sessions }, resolvedScope, state);
     }
     return buildAggregatedEntries(state.sessionsByNode, resolvedScope, state);
+  },
+
+  projectNode: (nodeId) => {
+    const clean = (nodeId ?? '').trim();
+    if (!clean) return;
+    set((prev) => {
+      const hasAnyTagBuckets = Object.keys(prev.tagDefinitionsByNode).length > 0;
+      const hasMultiDevices = useConnectionStore.getState().devices.length > 1;
+      if (!hasAnyTagBuckets && !hasMultiDevices) return prev;
+      const projectedTags = prev.tagDefinitionsByNode[clean] ?? [];
+      if (projectedTags === prev.tagDefinitions) return prev;
+      return { tagDefinitions: projectedTags };
+    });
   },
 
   projectSessionsForViewScope: (viewScope) => {
@@ -1802,33 +1924,62 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   loadTagDefinitions: async (nodeId) => {
-    set({ loadingTagDefinitions: true });
+    const targetNodeId = (nodeId ?? '').trim() || resolveFocusedOrDefaultNodeId();
+    if (isFocusedTagNode(targetNodeId)) {
+      set({ loadingTagDefinitions: true });
+    }
     try {
-      const client = getScopedSessionClient(nodeId ?? resolveFocusedOrDefaultNodeId());
+      const client = getScopedSessionClient(targetNodeId);
       if (typeof client.listTagDefinitions !== 'function') {
-        set({ loadingTagDefinitions: false });
-        return get().tagDefinitions;
+        if (isFocusedTagNode(targetNodeId)) {
+          set({ loadingTagDefinitions: false });
+        }
+        return get().tagDefinitionsByNode[targetNodeId] ?? get().tagDefinitions;
       }
       const list = await client.listTagDefinitions();
       const normalized = (list ?? []).map((item) => normalizeSessionTagDefinition(item));
-      set({ tagDefinitions: normalized, loadingTagDefinitions: false });
+      set((prev) => {
+        const focused = isFocusedTagNode(targetNodeId);
+        return {
+          tagDefinitionsByNode: {
+            ...prev.tagDefinitionsByNode,
+            [targetNodeId]: normalized,
+          },
+          ...(focused
+            ? { tagDefinitions: normalized, loadingTagDefinitions: false }
+            : {}),
+        };
+      });
       return normalized;
     } catch {
-      set({ loadingTagDefinitions: false });
-      return get().tagDefinitions;
+      if (isFocusedTagNode(targetNodeId)) {
+        set({ loadingTagDefinitions: false });
+      }
+      return get().tagDefinitionsByNode[targetNodeId] ?? get().tagDefinitions;
     }
   },
 
   upsertTagDefinition: async (req, nodeId) => {
-    const client = getScopedSessionClient(nodeId ?? resolveFocusedOrDefaultNodeId());
+    const targetNodeId = (nodeId ?? '').trim() || resolveFocusedOrDefaultNodeId();
+    const client = getScopedSessionClient(targetNodeId);
     const raw = await client.upsertTagDefinition(req);
     const saved = normalizeSessionTagDefinition(raw);
     set((prev) => {
-      const exists = prev.tagDefinitions.some((t) => t.tagId === saved.tagId);
+      const focused = isFocusedTagNode(targetNodeId);
+      const baseDefs =
+        prev.tagDefinitionsByNode[targetNodeId] ??
+        (focused ? prev.tagDefinitions : []);
+      const exists = baseDefs.some((t) => t.tagId === saved.tagId);
       const nextDefs = exists
-        ? prev.tagDefinitions.map((t) => (t.tagId === saved.tagId ? saved : t))
-        : [...prev.tagDefinitions, saved];
-      return { tagDefinitions: nextDefs };
+        ? baseDefs.map((t) => (t.tagId === saved.tagId ? saved : t))
+        : [...baseDefs, saved];
+      return {
+        tagDefinitionsByNode: {
+          ...prev.tagDefinitionsByNode,
+          [targetNodeId]: nextDefs,
+        },
+        ...(focused ? { tagDefinitions: nextDefs } : {}),
+      };
     });
     return saved;
   },
@@ -1839,28 +1990,55 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const targetNodeId = (nodeId ?? '').trim() || resolveFocusedOrDefaultNodeId();
     const client = getScopedSessionClient(targetNodeId);
     await client.deleteTagDefinition(id);
-    set((prev) => ({
-      tagDefinitions: prev.tagDefinitions.filter((t) => t.tagId !== id),
-      draftTagIds: prev.draftTagIds.filter((item) => item !== id),
-      sessions: prev.sessions.map((s) => ({
-        ...s,
-        tags: (s.tags ?? []).filter((b) => b.tagId !== id),
-      })),
-      sessionsByNode: mapSessionsInBuckets(prev.sessionsByNode, (s, nid) =>
-        nid === targetNodeId
-          ? { ...s, tags: (s.tags ?? []).filter((b) => b.tagId !== id) }
-          : s,
-      ),
-      view: prev.view.session
-        ? {
-            ...prev.view,
-            session: {
-              ...prev.view.session,
-              tags: (prev.view.session.tags ?? []).filter((b) => b.tagId !== id),
-            },
-          }
-        : prev.view,
-    }));
+    set((prev) => {
+      const focused = isFocusedTagNode(targetNodeId);
+      const baseDefs =
+        prev.tagDefinitionsByNode[targetNodeId] ??
+        (focused ? prev.tagDefinitions : []);
+      const nextNodeDefs = baseDefs.filter((t) => t.tagId !== id);
+      const ownsViewSession = Boolean(
+        prev.view.session &&
+          doesSessionBelongToNode(prev.view.session.sessionId, targetNodeId, prev),
+      );
+      return {
+        tagDefinitionsByNode: {
+          ...prev.tagDefinitionsByNode,
+          [targetNodeId]: nextNodeDefs,
+        },
+        ...(focused
+          ? {
+              tagDefinitions: nextNodeDefs,
+              draftTagIds: prev.draftTagIds.filter((item) => item !== id),
+            }
+          : {}),
+        sessions: prev.sessions.map((s) =>
+          doesSessionBelongToNode(s.sessionId, targetNodeId, prev)
+            ? {
+                ...s,
+                tags: (s.tags ?? []).filter((b) => b.tagId !== id),
+              }
+            : s,
+        ),
+        sessionsByNode: mapSessionsInBuckets(prev.sessionsByNode, (s, nid) =>
+          nid === targetNodeId
+            ? { ...s, tags: (s.tags ?? []).filter((b) => b.tagId !== id) }
+            : s,
+        ),
+        view:
+          prev.view.session && ownsViewSession
+            ? {
+                ...prev.view,
+                session: {
+                  ...prev.view.session,
+                  tags: (prev.view.session.tags ?? []).filter((b) => b.tagId !== id),
+                },
+              }
+            : prev.view,
+      };
+    });
+    void useProjectStore
+      .getState()
+      .loadRegisteredRepos('', targetNodeId !== 'default' ? targetNodeId : undefined);
   },
 
   batchDeleteTagDefinitions: async (tagIds, nodeId) => {
@@ -1912,29 +2090,56 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }
 
     const removedSet = new Set(uniqueIds);
-    set((prev) => ({
-      tagDefinitions: prev.tagDefinitions.filter((t) => !removedSet.has(t.tagId)),
-      draftTagIds: prev.draftTagIds.filter((item) => !removedSet.has(item)),
-      sessions: prev.sessions.map((s) => ({
-        ...s,
-        tags: (s.tags ?? []).filter((b) => !removedSet.has(b.tagId)),
-      })),
-      sessionsByNode: mapSessionsInBuckets(prev.sessionsByNode, (s, nid) =>
-        nid === targetNodeId
-          ? { ...s, tags: (s.tags ?? []).filter((b) => !removedSet.has(b.tagId)) }
-          : s,
-      ),
-      view: prev.view.session
-        ? {
-            ...prev.view,
-            session: {
-              ...prev.view.session,
-              tags: (prev.view.session.tags ?? []).filter((b) => !removedSet.has(b.tagId)),
-            },
-          }
-        : prev.view,
-    }));
+    set((prev) => {
+      const focused = isFocusedTagNode(targetNodeId);
+      const baseDefs =
+        prev.tagDefinitionsByNode[targetNodeId] ??
+        (focused ? prev.tagDefinitions : []);
+      const nextNodeDefs = baseDefs.filter((t) => !removedSet.has(t.tagId));
+      const ownsViewSession = Boolean(
+        prev.view.session &&
+          doesSessionBelongToNode(prev.view.session.sessionId, targetNodeId, prev),
+      );
+      return {
+        tagDefinitionsByNode: {
+          ...prev.tagDefinitionsByNode,
+          [targetNodeId]: nextNodeDefs,
+        },
+        ...(focused
+          ? {
+              tagDefinitions: nextNodeDefs,
+              draftTagIds: prev.draftTagIds.filter((item) => !removedSet.has(item)),
+            }
+          : {}),
+        sessions: prev.sessions.map((s) =>
+          doesSessionBelongToNode(s.sessionId, targetNodeId, prev)
+            ? {
+                ...s,
+                tags: (s.tags ?? []).filter((b) => !removedSet.has(b.tagId)),
+              }
+            : s,
+        ),
+        sessionsByNode: mapSessionsInBuckets(prev.sessionsByNode, (s, nid) =>
+          nid === targetNodeId
+            ? { ...s, tags: (s.tags ?? []).filter((b) => !removedSet.has(b.tagId)) }
+            : s,
+        ),
+        view:
+          prev.view.session && ownsViewSession
+            ? {
+                ...prev.view,
+                session: {
+                  ...prev.view.session,
+                  tags: (prev.view.session.tags ?? []).filter((b) => !removedSet.has(b.tagId)),
+                },
+              }
+            : prev.view,
+      };
+    });
     void get().loadTagDefinitions(targetNodeId);
+    void useProjectStore
+      .getState()
+      .loadRegisteredRepos('', targetNodeId !== 'default' ? targetNodeId : undefined);
     return result;
   },
 
@@ -1948,16 +2153,73 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const mergedSourceSet = new Set(
       (req.sourceTagIds ?? []).map((id) => id.trim()).filter((id) => id && id !== req.targetTagId),
     );
-    set((prev) => ({
-      tagDefinitions: prev.tagDefinitions
+    const remapSessionTags = (s: SessionSummary__Output): SessionSummary__Output => {
+      const existingTags = s.tags ?? [];
+      if (!existingTags.some((b) => mergedSourceSet.has(b.tagId))) return s;
+      const seen = new Set<string>();
+      const nextTags = [];
+      for (const binding of existingTags) {
+        if (mergedSourceSet.has(binding.tagId)) {
+          if (!seen.has(req.targetTagId)) {
+            seen.add(req.targetTagId);
+            nextTags.push({
+              ...binding,
+              tagId: req.targetTagId,
+              name: result.targetTag?.name || binding.name,
+            });
+          }
+        } else if (!seen.has(binding.tagId)) {
+          seen.add(binding.tagId);
+          nextTags.push(binding);
+        }
+      }
+      return { ...s, tags: nextTags };
+    };
+    set((prev) => {
+      const focused = isFocusedTagNode(targetNodeId);
+      const baseDefs =
+        prev.tagDefinitionsByNode[targetNodeId] ??
+        (focused ? prev.tagDefinitions : []);
+      const nextNodeDefs = baseDefs
         .filter((t) => !mergedSourceSet.has(t.tagId))
-        .map((t) => (result.targetTag && t.tagId === result.targetTag.tagId ? result.targetTag : t)),
-      draftTagIds: Array.from(
-        new Set(
-          prev.draftTagIds.map((id) => (mergedSourceSet.has(id) ? req.targetTagId : id)),
+        .map((t) => (result.targetTag && t.tagId === result.targetTag.tagId ? result.targetTag : t));
+      const ownsViewSession = Boolean(
+        prev.view.session &&
+          doesSessionBelongToNode(prev.view.session.sessionId, targetNodeId, prev),
+      );
+      return {
+        tagDefinitionsByNode: {
+          ...prev.tagDefinitionsByNode,
+          [targetNodeId]: nextNodeDefs,
+        },
+        ...(focused
+          ? {
+              tagDefinitions: nextNodeDefs,
+              draftTagIds: Array.from(
+                new Set(
+                  prev.draftTagIds.map((id) => (mergedSourceSet.has(id) ? req.targetTagId : id)),
+                ),
+              ),
+            }
+          : {}),
+        sessions: prev.sessions.map((s) =>
+          doesSessionBelongToNode(s.sessionId, targetNodeId, prev) ? remapSessionTags(s) : s,
         ),
-      ),
-    }));
+        sessionsByNode: mapSessionsInBuckets(prev.sessionsByNode, (s, nid) =>
+          nid === targetNodeId ? remapSessionTags(s) : s,
+        ),
+        view:
+          prev.view.session && ownsViewSession
+            ? {
+                ...prev.view,
+                session: remapSessionTags(prev.view.session),
+              }
+            : prev.view,
+      };
+    });
+    void useProjectStore
+      .getState()
+      .loadRegisteredRepos('', targetNodeId !== 'default' ? targetNodeId : undefined);
     await Promise.all([
       get().loadTagDefinitions(targetNodeId),
       get().refreshSessions('', '', targetNodeId),
@@ -2332,40 +2594,45 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
     set((prev) => {
       let nextSessions = prev.sessions;
+      let nextSessionsByNode = prev.sessionsByNode;
       if (prevId && prevId !== sessionId && prev.view.session?.sessionId === prevId) {
-        const idx = prev.sessions.findIndex((item) => item.sessionId === prevId);
-        if (idx >= 0) {
-          const cur = prev.sessions[idx];
-          const prevTurnStatus = resolveAuthoritativeTurnStatus(
-            prev.view.turnStatus,
-            prev.view.session.turnStatus,
-          );
-          const merged = mergeSessionSummaryMonotonic(cur, {
-            ...cur,
-            ...prev.view.session,
-            turnStatus: prevTurnStatus,
-            latestSeq:
-              parseSeqNumber(prev.view.latestSeq) > parseSeqNumber(prev.view.session.latestSeq)
-                ? prev.view.latestSeq
-                : prev.view.session.latestSeq,
-          });
-          if (
-            merged.turnStatus !== cur.turnStatus ||
-            merged.latestSeq !== cur.latestSeq ||
-            merged.lastReadSeq !== cur.lastReadSeq ||
-            merged.updatedUnixMs !== cur.updatedUnixMs
-          ) {
-            nextSessions = prev.sessions.slice();
-            nextSessions[idx] = merged;
-          }
-        }
+        const prevViewSession = prev.view.session;
+        const prevTurnStatus = resolveAuthoritativeTurnStatus(
+          prev.view.turnStatus,
+          prevViewSession.turnStatus,
+        );
+        const patched = patchSessionSummaryInTopAndBuckets(
+          prev.sessions,
+          prev.sessionsByNode,
+          prevId,
+          prevNodeId,
+          (cur) => {
+            const merged = mergeSessionSummaryMonotonic(cur, {
+              ...cur,
+              ...prevViewSession,
+              turnStatus: prevTurnStatus,
+              latestSeq:
+                parseSeqNumber(prev.view.latestSeq) > parseSeqNumber(prevViewSession.latestSeq)
+                  ? prev.view.latestSeq
+                  : prevViewSession.latestSeq,
+            });
+            return merged.turnStatus !== cur.turnStatus ||
+              merged.latestSeq !== cur.latestSeq ||
+              merged.lastReadSeq !== cur.lastReadSeq ||
+              merged.updatedUnixMs !== cur.updatedUnixMs
+              ? merged
+              : null;
+          },
+        );
+        nextSessions = patched.nextSessions;
+        nextSessionsByNode = patched.nextSessionsByNode;
       }
       const clearedView = switchingSession
         ? mergePendingOptimisticTurnIntoView(sessionId, {
             ...createEmptySessionViewState(),
             session: findSessionSummaryInStore(sessionId, {
               sessions: nextSessions,
-              sessionsByNode: prev.sessionsByNode,
+              sessionsByNode: nextSessionsByNode,
               subSessionsByParentId: prev.subSessionsByParentId,
               view: prev.view,
             }),
@@ -2373,6 +2640,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         : null;
       return {
         sessions: nextSessions,
+        sessionsByNode: nextSessionsByNode,
         activeSessionId: sessionId,
         activeSessionKey: { nodeId: targetNodeId, sessionId },
         nodeIdBySessionId:
@@ -2470,67 +2738,65 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           let nextSessionsByNode = prev.sessionsByNode;
           if (finalHydrated.session) {
             const target = finalHydrated.session;
-            const idx = prev.sessions.findIndex((item) => item.sessionId === target.sessionId);
-            if (idx >= 0) {
-              const cur = prev.sessions[idx];
-              const authoritativeTurnStatus = resolveAuthoritativeTurnStatus(
-                finalHydrated.turnStatus,
-                target.turnStatus,
-              );
-              const authoritativeLatestSeq =
-                parseSeqNumber(finalHydrated.latestSeq) > parseSeqNumber(target.latestSeq)
-                  ? finalHydrated.latestSeq
-                  : target.latestSeq;
-              const mergedSummary = mergeSessionSummaryMonotonic(cur, {
-                ...cur,
-                title: target.title || cur.title,
-                providerId: target.providerId,
-                harnessKind: target.harnessKind,
-                harnessCapabilities: target.harnessCapabilities,
-                modelProvider: target.modelProvider,
-                modelId: target.modelId,
-                configOptions: target.configOptions,
-                activeSegmentId: target.activeSegmentId,
-                segmentCount: target.segmentCount,
-                pendingContinuationId: target.pendingContinuationId,
-                continuationState: target.continuationState,
-                activeTurnId: target.activeTurnId,
-                turnStatus: authoritativeTurnStatus,
-                latestSeq: authoritativeLatestSeq,
-                lastReadSeq: target.lastReadSeq,
-                updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
-                undoCount: target.undoCount,
-                redoCount: target.redoCount,
-                waitingForDecision: hydratedWaiting,
-              });
-              if (
-                cur.title !== mergedSummary.title ||
-                cur.turnStatus !== mergedSummary.turnStatus ||
-                cur.latestSeq !== mergedSummary.latestSeq ||
-                cur.lastReadSeq !== mergedSummary.lastReadSeq ||
-                cur.updatedUnixMs !== mergedSummary.updatedUnixMs ||
-                cur.activeTurnId !== mergedSummary.activeTurnId ||
-                cur.activeSegmentId !== mergedSummary.activeSegmentId ||
-                cur.segmentCount !== mergedSummary.segmentCount ||
-                cur.pendingContinuationId !== mergedSummary.pendingContinuationId ||
-                cur.continuationState !== mergedSummary.continuationState ||
-                cur.providerId !== mergedSummary.providerId ||
-                cur.harnessKind !== mergedSummary.harnessKind ||
-                cur.modelProvider !== mergedSummary.modelProvider ||
-                cur.modelId !== mergedSummary.modelId ||
-                cur.undoCount !== mergedSummary.undoCount ||
-                cur.redoCount !== mergedSummary.redoCount ||
-                cur.waitingForDecision !== mergedSummary.waitingForDecision
-              ) {
-                nextSessions = prev.sessions.slice();
-                nextSessions[idx] = mergedSummary;
-                nextSessionsByNode = mapSessionsInBuckets(prev.sessionsByNode, (item, nid) =>
-                  nid === targetNodeId && item.sessionId === mergedSummary.sessionId
-                    ? mergedSummary
-                    : item,
-                );
-              }
-            }
+            const authoritativeTurnStatus = resolveAuthoritativeTurnStatus(
+              finalHydrated.turnStatus,
+              target.turnStatus,
+            );
+            const authoritativeLatestSeq =
+              parseSeqNumber(finalHydrated.latestSeq) > parseSeqNumber(target.latestSeq)
+                ? finalHydrated.latestSeq
+                : target.latestSeq;
+            const patched = patchSessionSummaryInTopAndBuckets(
+              prev.sessions,
+              prev.sessionsByNode,
+              target.sessionId,
+              targetNodeId,
+              (cur) => {
+                const mergedSummary = mergeSessionSummaryMonotonic(cur, {
+                  ...cur,
+                  title: target.title || cur.title,
+                  providerId: target.providerId,
+                  harnessKind: target.harnessKind,
+                  harnessCapabilities: target.harnessCapabilities,
+                  modelProvider: target.modelProvider,
+                  modelId: target.modelId,
+                  configOptions: target.configOptions,
+                  activeSegmentId: target.activeSegmentId,
+                  segmentCount: target.segmentCount,
+                  pendingContinuationId: target.pendingContinuationId,
+                  continuationState: target.continuationState,
+                  activeTurnId: target.activeTurnId,
+                  turnStatus: authoritativeTurnStatus,
+                  latestSeq: authoritativeLatestSeq,
+                  lastReadSeq: target.lastReadSeq,
+                  updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
+                  undoCount: target.undoCount,
+                  redoCount: target.redoCount,
+                  waitingForDecision: hydratedWaiting,
+                });
+                return cur.title !== mergedSummary.title ||
+                  cur.turnStatus !== mergedSummary.turnStatus ||
+                  cur.latestSeq !== mergedSummary.latestSeq ||
+                  cur.lastReadSeq !== mergedSummary.lastReadSeq ||
+                  cur.updatedUnixMs !== mergedSummary.updatedUnixMs ||
+                  cur.activeTurnId !== mergedSummary.activeTurnId ||
+                  cur.activeSegmentId !== mergedSummary.activeSegmentId ||
+                  cur.segmentCount !== mergedSummary.segmentCount ||
+                  cur.pendingContinuationId !== mergedSummary.pendingContinuationId ||
+                  cur.continuationState !== mergedSummary.continuationState ||
+                  cur.providerId !== mergedSummary.providerId ||
+                  cur.harnessKind !== mergedSummary.harnessKind ||
+                  cur.modelProvider !== mergedSummary.modelProvider ||
+                  cur.modelId !== mergedSummary.modelId ||
+                  cur.undoCount !== mergedSummary.undoCount ||
+                  cur.redoCount !== mergedSummary.redoCount ||
+                  cur.waitingForDecision !== mergedSummary.waitingForDecision
+                  ? mergedSummary
+                  : null;
+              },
+            );
+            nextSessions = patched.nextSessions;
+            nextSessionsByNode = patched.nextSessionsByNode;
           }
           return {
             sessions: nextSessions,
@@ -3180,7 +3446,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       : null;
     if (!matchedApproval) return null;
 
-    const summary = current.sessions.find((item) => item.sessionId === cleanSessionId);
+    const summary = findSessionSummaryInStore(cleanSessionId, current);
     const snapshot: OptimisticApprovalDismissSnapshot = {
       sessionId: cleanSessionId,
       approval: matchedApproval,
@@ -3220,17 +3486,18 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         cleanSessionId,
         false,
       );
-      let nextSessions = prev.sessions;
-      const summaryIdx = prev.sessions.findIndex((item) => item.sessionId === cleanSessionId);
-      if (summaryIdx >= 0 && prev.sessions[summaryIdx].waitingForDecision) {
-        nextSessions = prev.sessions.slice();
-        nextSessions[summaryIdx] = {
-          ...prev.sessions[summaryIdx],
-          waitingForDecision: false,
-        };
-      }
+      const { nextSessions, nextSessionsByNode } = patchSessionSummaryInTopAndBuckets(
+        prev.sessions,
+        prev.sessionsByNode,
+        cleanSessionId,
+        prev.activeSessionKey?.nodeId ?? prev.nodeIdBySessionId[cleanSessionId],
+        (cur) => (cur.waitingForDecision ? { ...cur, waitingForDecision: false } : null),
+      );
       return {
         ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+        ...(nextSessionsByNode !== prev.sessionsByNode
+          ? { sessionsByNode: nextSessionsByNode }
+          : {}),
         ...(nextView !== prev.view ? { view: nextView } : {}),
         pendingApprovalIdsBySession: nextIdsMap,
         pendingApprovalBySession: nextPendingMap,
@@ -3343,18 +3610,22 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         cleanSessionId,
         finalDecisionWaiting,
       );
-      let nextSessions = prev.sessions;
-      const summaryIdx = prev.sessions.findIndex((item) => item.sessionId === cleanSessionId);
-      if (summaryIdx >= 0 && prev.sessions[summaryIdx].waitingForDecision !== finalDecisionWaiting) {
-        nextSessions = prev.sessions.slice();
-        nextSessions[summaryIdx] = {
-          ...prev.sessions[summaryIdx],
-          waitingForDecision: finalDecisionWaiting,
-        };
-      }
+      const { nextSessions, nextSessionsByNode } = patchSessionSummaryInTopAndBuckets(
+        prev.sessions,
+        prev.sessionsByNode,
+        cleanSessionId,
+        prev.activeSessionKey?.nodeId ?? prev.nodeIdBySessionId[cleanSessionId],
+        (cur) =>
+          cur.waitingForDecision !== finalDecisionWaiting
+            ? { ...cur, waitingForDecision: finalDecisionWaiting }
+            : null,
+      );
 
       return {
         ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+        ...(nextSessionsByNode !== prev.sessionsByNode
+          ? { sessionsByNode: nextSessionsByNode }
+          : {}),
         ...(nextView !== prev.view ? { view: nextView } : {}),
         pendingApprovalIdsBySession: nextIdsMap,
         pendingApprovalBySession: nextPendingMap,
@@ -3579,7 +3850,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     // 首次乐观发消息时记录发送前的决策等待态快照，以便在 0ms 乐观清除「需处理」后，
     // 一旦后台发送被拒单/失败（如 BUG 0159）仍能精准恢复问答卡与决策态。
     const preState = get();
-    const preSummary = preState.sessions.find((s) => s.sessionId === cleanSessionId);
+    const preSummary = findSessionSummaryInStore(cleanSessionId, preState);
     const isActiveBefore = preState.activeSessionId === cleanSessionId;
     const decisionSnapshot: OptimisticDecisionSnapshot | undefined = isSamePending
       ? existingPending.decisionSnapshot
@@ -3619,30 +3890,35 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         false,
       );
       if (prev.activeSessionId !== cleanSessionId) {
-        let nextSessions = prev.sessions;
-        const summaryIdx = prev.sessions.findIndex((s) => s.sessionId === cleanSessionId);
-        if (
-          summaryIdx >= 0 &&
-          (prev.sessions[summaryIdx].turnStatus !== 'TURN_STATUS_RUNNING' ||
-            prev.sessions[summaryIdx].activeTurnId !== resolvedTurnId ||
-            prev.sessions[summaryIdx].waitingForDecision)
-        ) {
-          nextSessions = prev.sessions.slice();
-          nextSessions[summaryIdx] = {
-            ...prev.sessions[summaryIdx],
-            activeTurnId: resolvedTurnId,
-            turnStatus: 'TURN_STATUS_RUNNING',
-            waitingForDecision: false,
-          };
-        }
+        const { nextSessions, nextSessionsByNode } = patchSessionSummaryInTopAndBuckets(
+          prev.sessions,
+          prev.sessionsByNode,
+          cleanSessionId,
+          prev.nodeIdBySessionId[cleanSessionId],
+          (cur) =>
+            cur.turnStatus !== 'TURN_STATUS_RUNNING' ||
+            cur.activeTurnId !== resolvedTurnId ||
+            cur.waitingForDecision
+              ? {
+                  ...cur,
+                  activeTurnId: resolvedTurnId,
+                  turnStatus: 'TURN_STATUS_RUNNING',
+                  waitingForDecision: false,
+                }
+              : null,
+        );
         if (
           nextSessions === prev.sessions &&
+          nextSessionsByNode === prev.sessionsByNode &&
           nextDecisionMap === prev.pendingDecisionBySession
         ) {
           return prev;
         }
         return {
           ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+          ...(nextSessionsByNode !== prev.sessionsByNode
+            ? { sessionsByNode: nextSessionsByNode }
+            : {}),
           ...(nextDecisionMap !== prev.pendingDecisionBySession
             ? { pendingDecisionBySession: nextDecisionMap }
             : {}),
@@ -3701,24 +3977,28 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             turnStatus: 'TURN_STATUS_RUNNING' as const,
             ...(nextSession !== clearedBaseView.session ? { session: nextSession } : {}),
           });
-          let nextSessions = prev.sessions;
-          const summaryIdx = prev.sessions.findIndex((s) => s.sessionId === cleanSessionId);
-          if (
-            summaryIdx >= 0 &&
-            (prev.sessions[summaryIdx].activeTurnId !== upgradedTurnId ||
-              prev.sessions[summaryIdx].turnStatus !== 'TURN_STATUS_RUNNING' ||
-              prev.sessions[summaryIdx].waitingForDecision)
-          ) {
-            nextSessions = prev.sessions.slice();
-            nextSessions[summaryIdx] = {
-              ...prev.sessions[summaryIdx],
-              activeTurnId: upgradedTurnId,
-              turnStatus: 'TURN_STATUS_RUNNING',
-              waitingForDecision: false,
-            };
-          }
+          const { nextSessions, nextSessionsByNode } = patchSessionSummaryInTopAndBuckets(
+            prev.sessions,
+            prev.sessionsByNode,
+            cleanSessionId,
+            prev.activeSessionKey?.nodeId ?? prev.nodeIdBySessionId[cleanSessionId],
+            (cur) =>
+              cur.activeTurnId !== upgradedTurnId ||
+              cur.turnStatus !== 'TURN_STATUS_RUNNING' ||
+              cur.waitingForDecision
+                ? {
+                    ...cur,
+                    activeTurnId: upgradedTurnId,
+                    turnStatus: 'TURN_STATUS_RUNNING',
+                    waitingForDecision: false,
+                  }
+                : null,
+          );
           return {
             ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+            ...(nextSessionsByNode !== prev.sessionsByNode
+              ? { sessionsByNode: nextSessionsByNode }
+              : {}),
             ...(nextDecisionMap !== prev.pendingDecisionBySession
               ? { pendingDecisionBySession: nextDecisionMap }
               : {}),
@@ -3777,24 +4057,28 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         lastErrorTurnId: null,
         ...(nextSession !== prev.view.session ? { session: nextSession } : {}),
       });
-      let nextSessions = prev.sessions;
-      const summaryIdx = prev.sessions.findIndex((s) => s.sessionId === cleanSessionId);
-      if (
-        summaryIdx >= 0 &&
-        (prev.sessions[summaryIdx].turnStatus !== 'TURN_STATUS_RUNNING' ||
-          prev.sessions[summaryIdx].activeTurnId !== resolvedTurnId ||
-          prev.sessions[summaryIdx].waitingForDecision)
-      ) {
-        nextSessions = prev.sessions.slice();
-        nextSessions[summaryIdx] = {
-          ...prev.sessions[summaryIdx],
-          activeTurnId: resolvedTurnId,
-          turnStatus: 'TURN_STATUS_RUNNING',
-          waitingForDecision: false,
-        };
-      }
+      const { nextSessions, nextSessionsByNode } = patchSessionSummaryInTopAndBuckets(
+        prev.sessions,
+        prev.sessionsByNode,
+        cleanSessionId,
+        prev.activeSessionKey?.nodeId ?? prev.nodeIdBySessionId[cleanSessionId],
+        (cur) =>
+          cur.turnStatus !== 'TURN_STATUS_RUNNING' ||
+          cur.activeTurnId !== resolvedTurnId ||
+          cur.waitingForDecision
+            ? {
+                ...cur,
+                activeTurnId: resolvedTurnId,
+                turnStatus: 'TURN_STATUS_RUNNING',
+                waitingForDecision: false,
+              }
+            : null,
+      );
       return {
         ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+        ...(nextSessionsByNode !== prev.sessionsByNode
+          ? { sessionsByNode: nextSessionsByNode }
+          : {}),
         ...(nextDecisionMap !== prev.pendingDecisionBySession
           ? { pendingDecisionBySession: nextDecisionMap }
           : {}),
@@ -3844,29 +4128,36 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         : undefined;
 
       let nextSessions = prev.sessions;
+      let nextSessionsByNode = prev.sessionsByNode;
       const syncSummaryToFallback = (fallbackStatus: SessionSummary__Output['turnStatus']) => {
-        const idx = prev.sessions.findIndex((item) => item.sessionId === cleanSessionId);
-        if (idx >= 0) {
-          const cur = prev.sessions[idx];
-          const shouldRevertStatus =
-            cur.turnStatus === 'TURN_STATUS_RUNNING' &&
-            (isOptimisticTurnId(cur.activeTurnId) ||
-              (matchedPending && cur.activeTurnId === matchedPending.turnId));
-          const nextWaitFlag =
-            restoredDecisionWaiting !== undefined
-              ? restoredDecisionWaiting
-              : cur.waitingForDecision;
-          if (shouldRevertStatus || cur.waitingForDecision !== nextWaitFlag) {
-            nextSessions = prev.sessions.slice();
-            nextSessions[idx] = {
+        const patched = patchSessionSummaryInTopAndBuckets(
+          prev.sessions,
+          prev.sessionsByNode,
+          cleanSessionId,
+          prev.activeSessionKey?.nodeId ?? prev.nodeIdBySessionId[cleanSessionId],
+          (cur) => {
+            const shouldRevertStatus =
+              cur.turnStatus === 'TURN_STATUS_RUNNING' &&
+              (isOptimisticTurnId(cur.activeTurnId) ||
+                (matchedPending && cur.activeTurnId === matchedPending.turnId));
+            const nextWaitFlag =
+              restoredDecisionWaiting !== undefined
+                ? restoredDecisionWaiting
+                : cur.waitingForDecision;
+            if (!shouldRevertStatus && cur.waitingForDecision === nextWaitFlag) {
+              return null;
+            }
+            return {
               ...cur,
               ...(shouldRevertStatus
                 ? { activeTurnId: '', turnStatus: fallbackStatus }
                 : {}),
               waitingForDecision: nextWaitFlag,
             };
-          }
-        }
+          },
+        );
+        nextSessions = patched.nextSessions;
+        nextSessionsByNode = patched.nextSessionsByNode;
       };
 
       const nextDecisionMap =
@@ -3882,12 +4173,16 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         syncSummaryToFallback('TURN_STATUS_UNSPECIFIED');
         if (
           nextSessions === prev.sessions &&
+          nextSessionsByNode === prev.sessionsByNode &&
           nextDecisionMap === prev.pendingDecisionBySession
         ) {
           return prev;
         }
         return {
           ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+          ...(nextSessionsByNode !== prev.sessionsByNode
+            ? { sessionsByNode: nextSessionsByNode }
+            : {}),
           ...(nextDecisionMap !== prev.pendingDecisionBySession
             ? { pendingDecisionBySession: nextDecisionMap }
             : {}),
@@ -3920,12 +4215,16 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         if (
           !viewChanged &&
           nextSessions === prev.sessions &&
+          nextSessionsByNode === prev.sessionsByNode &&
           nextDecisionMap === prev.pendingDecisionBySession
         ) {
           return prev;
         }
         return {
           ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+          ...(nextSessionsByNode !== prev.sessionsByNode
+            ? { sessionsByNode: nextSessionsByNode }
+            : {}),
           ...(nextDecisionMap !== prev.pendingDecisionBySession
             ? { pendingDecisionBySession: nextDecisionMap }
             : {}),
@@ -3986,6 +4285,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         }
         return {
           ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+          ...(nextSessionsByNode !== prev.sessionsByNode
+            ? { sessionsByNode: nextSessionsByNode }
+            : {}),
           ...(nextDecisionMap !== prev.pendingDecisionBySession
             ? { pendingDecisionBySession: nextDecisionMap }
             : {}),
@@ -4028,15 +4330,16 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         cleanSessionId,
         shouldWait,
       );
-      let nextSessions = prev.sessions;
-      const idx = prev.sessions.findIndex((item) => item.sessionId === cleanSessionId);
-      if (idx >= 0 && prev.sessions[idx].waitingForDecision !== shouldWait) {
-        nextSessions = prev.sessions.slice();
-        nextSessions[idx] = {
-          ...prev.sessions[idx],
-          waitingForDecision: shouldWait,
-        };
-      }
+      const { nextSessions, nextSessionsByNode } = patchSessionSummaryInTopAndBuckets(
+        prev.sessions,
+        prev.sessionsByNode,
+        cleanSessionId,
+        prev.activeSessionKey?.nodeId ?? prev.nodeIdBySessionId[cleanSessionId],
+        (cur) =>
+          cur.waitingForDecision !== shouldWait
+            ? { ...cur, waitingForDecision: shouldWait }
+            : null,
+      );
       const nextViewSession =
         prev.view.session && prev.view.session.waitingForDecision !== shouldWait
           ? { ...prev.view.session, waitingForDecision: shouldWait }
@@ -4054,12 +4357,16 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (
         nextDecisionMap === prev.pendingDecisionBySession &&
         nextSessions === prev.sessions &&
+        nextSessionsByNode === prev.sessionsByNode &&
         !viewChanged
       ) {
         return prev;
       }
       return {
         ...(nextSessions !== prev.sessions ? { sessions: nextSessions } : {}),
+        ...(nextSessionsByNode !== prev.sessionsByNode
+          ? { sessionsByNode: nextSessionsByNode }
+          : {}),
         ...(nextDecisionMap !== prev.pendingDecisionBySession
           ? { pendingDecisionBySession: nextDecisionMap }
           : {}),
@@ -4228,9 +4535,15 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const isFilesOnly = req.mode === 'ROLLBACK_MODE_FILES_ONLY';
     if (!isFilesOnly) refreshVisibleRecap(req.sessionId, 'history');
     set((prev) => {
-      const nextSessions = updated
-        ? prev.sessions.map((item) => (item.sessionId === updated.sessionId ? updated : item))
-        : prev.sessions;
+      const patched = updated
+        ? patchSessionSummaryInTopAndBuckets(
+            prev.sessions,
+            prev.sessionsByNode,
+            updated.sessionId,
+            targetNodeId,
+            () => updated,
+          )
+        : { nextSessions: prev.sessions, nextSessionsByNode: prev.sessionsByNode };
       const nextView =
         updated && prev.activeSessionId === updated.sessionId
           ? {
@@ -4246,7 +4559,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             }
           : prev.pendingForkDraftBySession;
       return {
-        sessions: nextSessions,
+        sessions: patched.nextSessions,
+        ...(patched.nextSessionsByNode !== prev.sessionsByNode
+          ? { sessionsByNode: patched.nextSessionsByNode }
+          : {}),
         view: nextView,
         pendingForkDraftBySession: nextDrafts,
       };
@@ -4266,16 +4582,28 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     refreshVisibleRecap(req.sessionId, 'history');
     const updated = res.session ? normalizeSessionSummary(res.session) : null;
     if (updated) {
-      set((prev) => ({
-        sessions: prev.sessions.map((item) => (item.sessionId === updated.sessionId ? updated : item)),
-        view:
-          prev.activeSessionId === updated.sessionId
-            ? {
-                ...prev.view,
-                session: updated,
-              }
-            : prev.view,
-      }));
+      set((prev) => {
+        const patched = patchSessionSummaryInTopAndBuckets(
+          prev.sessions,
+          prev.sessionsByNode,
+          updated.sessionId,
+          targetNodeId,
+          () => updated,
+        );
+        return {
+          sessions: patched.nextSessions,
+          ...(patched.nextSessionsByNode !== prev.sessionsByNode
+            ? { sessionsByNode: patched.nextSessionsByNode }
+            : {}),
+          view:
+            prev.activeSessionId === updated.sessionId
+              ? {
+                  ...prev.view,
+                  session: updated,
+                }
+              : prev.view,
+        };
+      });
     }
     const ws = useWorkspaceStore.getState();
     ws.bumpCheckpointRevision();
@@ -4507,39 +4835,46 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       }
 
       // 仅当会话低频摘要字段（latestSeq / undoCount / redoCount）或收到 continuationCommitted 换段确认时
-      // 才重建 sessions 引用，避免流式增量期间触发侧栏重渲染（BUG 0087），同时确保未提交前绝不篡改侧栏渠道与模型。
+      // 才重建 sessions / sessionsByNode 引用，避免流式增量期间触发侧栏重渲染（BUG 0087），同时确保双桶严格同帧同步。
       const hasContinuationCommitted = relevant.some(
         (frame) => frame.event === 'continuationCommitted',
       );
+      const activeNodeHint = prev.activeSessionKey?.nodeId ?? prev.nodeIdBySessionId[activeId];
       let nextSessions = prev.sessions;
+      let nextSessionsByNode = prev.sessionsByNode;
       if (nextView.session) {
         const target = nextView.session;
-        const idx = prev.sessions.findIndex((item) => item.sessionId === target.sessionId);
-        if (idx >= 0) {
-          const cur = prev.sessions[idx];
-          if (hasContinuationCommitted) {
-            nextSessions = prev.sessions.slice();
-            nextSessions[idx] = {
-              ...cur,
-              providerId: target.providerId,
-              harnessKind: target.harnessKind,
-              harnessCapabilities: target.harnessCapabilities,
-              modelProvider: target.modelProvider,
-              modelId: target.modelId,
-              configOptions: target.configOptions,
-              activeSegmentId: target.activeSegmentId,
-              segmentCount: target.segmentCount,
-              pendingContinuationId: target.pendingContinuationId,
-              continuationState: target.continuationState,
-              externalSessionId: target.externalSessionId || cur.externalSessionId,
-              activeTurnId: target.activeTurnId,
-              turnStatus: target.turnStatus,
-              latestSeq: target.latestSeq,
-              undoCount: target.undoCount,
-              redoCount: target.redoCount,
-              updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
-            };
-          } else {
+        const hasCommittedUserFrame = relevant.some(
+          (frame) => frame.event === 'steerCommitted' || frame.event === 'userTurnCommitted',
+        );
+        const patched = patchSessionSummaryInTopAndBuckets(
+          prev.sessions,
+          prev.sessionsByNode,
+          target.sessionId,
+          activeNodeHint,
+          (cur) => {
+            if (hasContinuationCommitted) {
+              return {
+                ...cur,
+                providerId: target.providerId,
+                harnessKind: target.harnessKind,
+                harnessCapabilities: target.harnessCapabilities,
+                modelProvider: target.modelProvider,
+                modelId: target.modelId,
+                configOptions: target.configOptions,
+                activeSegmentId: target.activeSegmentId,
+                segmentCount: target.segmentCount,
+                pendingContinuationId: target.pendingContinuationId,
+                continuationState: target.continuationState,
+                externalSessionId: target.externalSessionId || cur.externalSessionId,
+                activeTurnId: target.activeTurnId,
+                turnStatus: target.turnStatus,
+                latestSeq: target.latestSeq,
+                undoCount: target.undoCount,
+                redoCount: target.redoCount,
+                updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
+              };
+            }
             const effectiveTurnStatus = resolveAuthoritativeTurnStatus(
               nextView.turnStatus,
               target.turnStatus,
@@ -4548,9 +4883,6 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               parseSeqNumber(nextView.latestSeq) > parseSeqNumber(target.latestSeq)
                 ? nextView.latestSeq
                 : target.latestSeq;
-            const hasCommittedUserFrame = relevant.some(
-              (frame) => frame.event === 'steerCommitted' || frame.event === 'userTurnCommitted',
-            );
             const nextUpdatedUnixMs = hasCommittedUserFrame
               ? target.updatedUnixMs || cur.updatedUnixMs
               : cur.updatedUnixMs;
@@ -4561,8 +4893,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               cur.redoCount !== target.redoCount ||
               cur.updatedUnixMs !== nextUpdatedUnixMs
             ) {
-              nextSessions = prev.sessions.slice();
-              nextSessions[idx] = {
+              return {
                 ...cur,
                 turnStatus: effectiveTurnStatus,
                 latestSeq: effectiveLatestSeq,
@@ -4571,8 +4902,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 updatedUnixMs: nextUpdatedUnixMs,
               };
             }
-          }
-        }
+            return null;
+          },
+        );
+        nextSessions = patched.nextSessions;
+        nextSessionsByNode = patched.nextSessionsByNode;
       }
 
       const nextWaitingForDecision = isViewWaitingForDecision(nextView, activeId);
@@ -4582,23 +4916,19 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         nextWaitingForDecision,
       );
 
-      if (nextSessions !== prev.sessions) {
-        const idx = nextSessions.findIndex((item) => item.sessionId === activeId);
-        if (idx >= 0 && nextSessions[idx].waitingForDecision !== nextWaitingForDecision) {
-          nextSessions[idx] = {
-            ...nextSessions[idx],
-            waitingForDecision: nextWaitingForDecision,
-          };
-        }
-      } else {
-        const idx = prev.sessions.findIndex((item) => item.sessionId === activeId);
-        if (idx >= 0 && prev.sessions[idx].waitingForDecision !== nextWaitingForDecision) {
-          nextSessions = prev.sessions.slice();
-          nextSessions[idx] = {
-            ...prev.sessions[idx],
-            waitingForDecision: nextWaitingForDecision,
-          };
-        }
+      {
+        const patchedDecision = patchSessionSummaryInTopAndBuckets(
+          nextSessions,
+          nextSessionsByNode,
+          activeId,
+          activeNodeHint,
+          (cur) =>
+            cur.waitingForDecision !== nextWaitingForDecision
+              ? { ...cur, waitingForDecision: nextWaitingForDecision }
+              : null,
+        );
+        nextSessions = patchedDecision.nextSessions;
+        nextSessionsByNode = patchedDecision.nextSessionsByNode;
       }
 
       const isNowStreaming =
@@ -4645,6 +4975,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
       return {
         sessions: nextSessions,
+        ...(nextSessionsByNode !== prev.sessionsByNode
+          ? { sessionsByNode: nextSessionsByNode }
+          : {}),
         firstMessageBySession: reconcileFirstMessage(prev, activeId, nextView),
         view: nextView,
         committedTurns: nextView.committedTurns,
@@ -4782,67 +5115,74 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         refreshedWaiting,
       );
       let nextSessions = prev.sessions;
+      let nextSessionsByNode = prev.sessionsByNode;
       if (mergedView.session) {
         const target = mergedView.session;
-        const idx = prev.sessions.findIndex((item) => item.sessionId === target.sessionId);
-        if (idx >= 0) {
-          const cur = prev.sessions[idx];
-          const authoritativeTurnStatus = resolveAuthoritativeTurnStatus(
-            mergedView.turnStatus,
-            target.turnStatus,
-          );
-          const authoritativeLatestSeq =
-            parseSeqNumber(mergedView.latestSeq) > parseSeqNumber(target.latestSeq)
-              ? mergedView.latestSeq
-              : target.latestSeq;
-          const mergedSummary = mergeSessionSummaryMonotonic(cur, {
-            ...cur,
-            title: target.title || cur.title,
-            providerId: target.providerId,
-            harnessKind: target.harnessKind,
-            harnessCapabilities: target.harnessCapabilities,
-            modelProvider: target.modelProvider,
-            modelId: target.modelId,
-            configOptions: target.configOptions,
-            activeSegmentId: target.activeSegmentId,
-            segmentCount: target.segmentCount,
-            pendingContinuationId: target.pendingContinuationId,
-            continuationState: target.continuationState,
-            activeTurnId: target.activeTurnId,
-            turnStatus: authoritativeTurnStatus,
-            latestSeq: authoritativeLatestSeq,
-            lastReadSeq: target.lastReadSeq,
-            updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
-            undoCount: target.undoCount,
-            redoCount: target.redoCount,
-            waitingForDecision: refreshedWaiting,
-          });
-          if (
-            cur.title !== mergedSummary.title ||
-            cur.turnStatus !== mergedSummary.turnStatus ||
-            cur.latestSeq !== mergedSummary.latestSeq ||
-            cur.lastReadSeq !== mergedSummary.lastReadSeq ||
-            cur.updatedUnixMs !== mergedSummary.updatedUnixMs ||
-            cur.activeTurnId !== mergedSummary.activeTurnId ||
-            cur.activeSegmentId !== mergedSummary.activeSegmentId ||
-            cur.segmentCount !== mergedSummary.segmentCount ||
-            cur.pendingContinuationId !== mergedSummary.pendingContinuationId ||
-            cur.continuationState !== mergedSummary.continuationState ||
-            cur.providerId !== mergedSummary.providerId ||
-            cur.harnessKind !== mergedSummary.harnessKind ||
-            cur.modelProvider !== mergedSummary.modelProvider ||
-            cur.modelId !== mergedSummary.modelId ||
-            cur.undoCount !== mergedSummary.undoCount ||
-            cur.redoCount !== mergedSummary.redoCount ||
-            cur.waitingForDecision !== mergedSummary.waitingForDecision
-          ) {
-            nextSessions = prev.sessions.slice();
-            nextSessions[idx] = mergedSummary;
-          }
-        }
+        const authoritativeTurnStatus = resolveAuthoritativeTurnStatus(
+          mergedView.turnStatus,
+          target.turnStatus,
+        );
+        const authoritativeLatestSeq =
+          parseSeqNumber(mergedView.latestSeq) > parseSeqNumber(target.latestSeq)
+            ? mergedView.latestSeq
+            : target.latestSeq;
+        const patched = patchSessionSummaryInTopAndBuckets(
+          prev.sessions,
+          prev.sessionsByNode,
+          target.sessionId,
+          payload.nodeId ?? prev.activeSessionKey?.nodeId,
+          (cur) => {
+            const mergedSummary = mergeSessionSummaryMonotonic(cur, {
+              ...cur,
+              title: target.title || cur.title,
+              providerId: target.providerId,
+              harnessKind: target.harnessKind,
+              harnessCapabilities: target.harnessCapabilities,
+              modelProvider: target.modelProvider,
+              modelId: target.modelId,
+              configOptions: target.configOptions,
+              activeSegmentId: target.activeSegmentId,
+              segmentCount: target.segmentCount,
+              pendingContinuationId: target.pendingContinuationId,
+              continuationState: target.continuationState,
+              activeTurnId: target.activeTurnId,
+              turnStatus: authoritativeTurnStatus,
+              latestSeq: authoritativeLatestSeq,
+              lastReadSeq: target.lastReadSeq,
+              updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
+              undoCount: target.undoCount,
+              redoCount: target.redoCount,
+              waitingForDecision: refreshedWaiting,
+            });
+            return cur.title !== mergedSummary.title ||
+              cur.turnStatus !== mergedSummary.turnStatus ||
+              cur.latestSeq !== mergedSummary.latestSeq ||
+              cur.lastReadSeq !== mergedSummary.lastReadSeq ||
+              cur.updatedUnixMs !== mergedSummary.updatedUnixMs ||
+              cur.activeTurnId !== mergedSummary.activeTurnId ||
+              cur.activeSegmentId !== mergedSummary.activeSegmentId ||
+              cur.segmentCount !== mergedSummary.segmentCount ||
+              cur.pendingContinuationId !== mergedSummary.pendingContinuationId ||
+              cur.continuationState !== mergedSummary.continuationState ||
+              cur.providerId !== mergedSummary.providerId ||
+              cur.harnessKind !== mergedSummary.harnessKind ||
+              cur.modelProvider !== mergedSummary.modelProvider ||
+              cur.modelId !== mergedSummary.modelId ||
+              cur.undoCount !== mergedSummary.undoCount ||
+              cur.redoCount !== mergedSummary.redoCount ||
+              cur.waitingForDecision !== mergedSummary.waitingForDecision
+              ? mergedSummary
+              : null;
+          },
+        );
+        nextSessions = patched.nextSessions;
+        nextSessionsByNode = patched.nextSessionsByNode;
       }
       return {
         sessions: nextSessions,
+        ...(nextSessionsByNode !== prev.sessionsByNode
+          ? { sessionsByNode: nextSessionsByNode }
+          : {}),
         firstMessageBySession: reconcileFirstMessage(prev, payload.sessionId, mergedView),
         view: mergedView,
         committedTurns: mergedView.committedTurns,
@@ -5031,6 +5371,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               sessionsChanged = true;
               return { ...item, title: updatedTitle };
             });
+            const nextSessionsByNode = mapSessionsInBuckets(prev.sessionsByNode, (item, nid) =>
+              item.sessionId === updatedSessionId &&
+              item.title !== updatedTitle &&
+              (!noticeNodeId || noticeNodeId === 'default' || nid === noticeNodeId)
+                ? { ...item, title: updatedTitle }
+                : item,
+            );
 
             let subsChanged = false;
             const nextSubMap: Record<string, SessionSummary__Output[]> = {
@@ -5054,11 +5401,19 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 ? { ...prev.view.session, title: updatedTitle }
                 : prev.view.session;
 
-            if (!sessionsChanged && !subsChanged && nextViewSession === prev.view.session) {
+            if (
+              !sessionsChanged &&
+              nextSessionsByNode === prev.sessionsByNode &&
+              !subsChanged &&
+              nextViewSession === prev.view.session
+            ) {
               return prev;
             }
             return {
               ...(sessionsChanged ? { sessions: nextSessions } : {}),
+              ...(nextSessionsByNode !== prev.sessionsByNode
+                ? { sessionsByNode: nextSessionsByNode }
+                : {}),
               ...(subsChanged ? { subSessionsByParentId: nextSubMap } : {}),
               ...(nextViewSession !== prev.view.session
                 ? { view: { ...prev.view, session: nextViewSession } }
@@ -5104,7 +5459,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               }
             }
             if (!isActiveTarget && noticeSeq > 0) {
-              const targetSummary = prev.sessions.find((item) => item.sessionId === targetSid);
+              const targetSummary = findSessionSummaryInStore(targetSid, prev);
               const summarySeq = parseSeqNumber(targetSummary?.latestSeq);
               if (summarySeq > 0 && noticeSeq < summarySeq) {
                 return prev;
@@ -5123,6 +5478,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               sessionsChanged = true;
               return { ...item, waitingForDecision: nextWait };
             });
+            const nextSessionsByNode = mapSessionsInBuckets(prev.sessionsByNode, (item, nid) =>
+              item.sessionId === targetSid &&
+              item.waitingForDecision !== nextWait &&
+              (!noticeNodeId || noticeNodeId === 'default' || nid === noticeNodeId)
+                ? { ...item, waitingForDecision: nextWait }
+                : item,
+            );
             const nextViewSession =
               isActiveTarget && prev.view.session && prev.view.session.waitingForDecision !== nextWait
                 ? { ...prev.view.session, waitingForDecision: nextWait }
@@ -5144,12 +5506,16 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             if (
               nextDecisionMap === prev.pendingDecisionBySession &&
               !sessionsChanged &&
+              nextSessionsByNode === prev.sessionsByNode &&
               !viewChanged
             ) {
               return prev;
             }
             return {
               ...(sessionsChanged ? { sessions: nextSessions } : {}),
+              ...(nextSessionsByNode !== prev.sessionsByNode
+                ? { sessionsByNode: nextSessionsByNode }
+                : {}),
               pendingDecisionBySession: nextDecisionMap,
               ...(viewChanged
                 ? {
@@ -5601,6 +5967,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     set((prev) => {
       const nextSessionsByNode = { ...prev.sessionsByNode };
       delete nextSessionsByNode[cleanNodeId];
+      const nextTagDefinitionsByNode = { ...prev.tagDefinitionsByNode };
+      delete nextTagDefinitionsByNode[cleanNodeId];
+      const focusedAfterDrop = resolveFocusedOrDefaultNodeId();
 
       const nextNodeIdBySessionId: Record<string, string> = {};
       for (const [sid, owner] of Object.entries(prev.nodeIdBySessionId)) {
@@ -5640,6 +6009,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       return {
         sessions: nextSessions,
         sessionsByNode: nextSessionsByNode,
+        tagDefinitionsByNode: nextTagDefinitionsByNode,
+        ...(cleanNodeId === focusedAfterDrop ? { tagDefinitions: [] } : {}),
         nodeIdBySessionId: nextNodeIdBySessionId,
         pendingApprovalBySession: nextPendingApproval,
         pendingApprovalIdsBySession: nextPendingApprovalIds,
@@ -5694,6 +6065,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       nodeIdBySessionId: {},
       activeSessionKey: null,
       tagDefinitions: [],
+      tagDefinitionsByNode: {},
       loadingTagDefinitions: false,
       activeSessionId: null,
       activeSubagentId: null,
@@ -5733,5 +6105,12 @@ registerActiveSessionKeyGetter(() => useSessionStore.getState().activeSessionKey
 useConnectionStore.subscribe((next, prev) => {
   if (next.viewScope !== prev.viewScope) {
     useSessionStore.getState().projectSessionsForViewScope(next.viewScope);
+  }
+  const beforeFocus =
+    prev.focusedNodeId || prev.activeNodeId || prev.localDeviceId || 'default';
+  const afterFocus =
+    next.focusedNodeId || next.activeNodeId || next.localDeviceId || 'default';
+  if (beforeFocus !== afterFocus) {
+    useSessionStore.getState().projectNode(afterFocus);
   }
 });

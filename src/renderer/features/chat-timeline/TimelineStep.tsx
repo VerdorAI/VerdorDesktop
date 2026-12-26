@@ -392,7 +392,10 @@ export const TimelineStep = React.memo(function TimelineStep({
       const byParentTc = externalSubagents.find(
         (item) =>
           item.parentToolCallId === toolItem.toolCallId ||
-          item.subagentId === `meta:${toolItem.toolCallId}`,
+          item.subagentId === `meta:${toolItem.toolCallId}` ||
+          item.subagentId === `agy-subagent:${toolItem.toolCallId}` ||
+          item.subagentId === `claude-task:${toolItem.toolCallId}` ||
+          item.subagentId === `codex-collab:${toolItem.toolCallId}`,
       );
       if (byParentTc) return byParentTc;
     }

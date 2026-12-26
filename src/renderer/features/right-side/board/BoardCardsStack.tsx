@@ -590,13 +590,20 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       onFocusSession={handleFocusSubSession}
       onInspectSubagent={handleInspectSubagent}
       onCancelExternalSubagent={handleCancelExternalSubagent}
+      boardVisible={visible}
       embedded={embedded}
       overlay={overlay}
     />
   );
 
   const terminalsNode = (
-    <TerminalsCard terminals={snapshot.terminals} paneIdx={paneIdx} embedded={embedded} overlay={overlay} />
+    <TerminalsCard
+      terminals={snapshot.terminals}
+      paneIdx={paneIdx}
+      boardVisible={visible}
+      embedded={embedded}
+      overlay={overlay}
+    />
   );
 
   const deliverablesNode = (

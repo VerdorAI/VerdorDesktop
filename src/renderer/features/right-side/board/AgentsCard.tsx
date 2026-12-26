@@ -1,13 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { Bot, Radar, Square } from 'lucide-react';
 import { HarnessBrandIcon } from '@/components/icons/HarnessBrandIcons';
-import type { LiveOverviewSnapshot, LiveSubAgentItem } from '@/entities/live-overview';
+import {
+  durationLabel,
+  type LiveOverviewSnapshot,
+  type LiveSubAgentItem,
+} from '@/entities/live-overview';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { BoardCard, BoardCompleted, boardActionClass, boardBadgeClass } from './BoardCard';
 import { BoardActivity } from './BoardRecord';
+import { useLiveBoardClock } from './useLiveBoardClock';
 
 const statusLabelKey = {
   running: 'board.agents.statusRunning',
@@ -24,6 +29,7 @@ export interface AgentsCardProps {
   onInspectSubagent?: (subagentId: string) => void;
   onCancelSubSession?: (sessionId: string) => Promise<unknown> | void;
   onCancelExternalSubagent?: (subagentId: string) => Promise<unknown> | void;
+  boardVisible?: boolean;
   embedded?: boolean;
   overlay?: boolean;
 }
@@ -32,9 +38,13 @@ function isOnline(agent: LiveSubAgentItem) {
   return agent.status === 'running' || agent.status === 'approval';
 }
 
-function AgentRow({ agent, activeSubagentId, onFocusSession, onInspectSubagent,
+function AgentRow({ agent, now, activeSubagentId, onFocusSession, onInspectSubagent,
   onCancelSubSession, onCancelExternalSubagent, initialIds,
-}: Omit<AgentsCardProps, 'agents'> & { agent: LiveSubAgentItem; initialIds: Set<string> }) {
+}: Omit<AgentsCardProps, 'agents' | 'boardVisible'> & {
+  agent: LiveSubAgentItem;
+  now: number;
+  initialIds: Set<string>;
+}) {
   const { t } = useAppTranslation('rightSide');
   const [cancelling, setCancelling] = useState(false);
   const [fresh, setFresh] = useState(() => !initialIds.has(agent.id));
@@ -103,7 +113,11 @@ function AgentRow({ agent, activeSubagentId, onFocusSession, onInspectSubagent,
         footer={[taskMeta, agent.modelId].filter(Boolean).join(' · ')}
         status={agent.status}
         label={t(statusLabelKey[agent.status])}
-        time={agent.elapsedLabel}
+        time={
+          isOnline(agent) && agent.createdUnixMs
+            ? durationLabel(Math.max(0, now - agent.createdUnixMs)) || agent.elapsedLabel
+            : agent.elapsedLabel
+        }
         icon={
           (agent.harnessKind && agent.harnessKind !== 'HARNESS_KIND_UNSPECIFIED') ||
           Boolean(agent.providerId?.trim()) ? (
@@ -137,7 +151,13 @@ function AgentRow({ agent, activeSubagentId, onFocusSession, onInspectSubagent,
   );
 }
 
-export function AgentsCard({ agents, embedded = false, overlay = false, ...callbacks }: AgentsCardProps) {
+export function AgentsCard({
+  agents,
+  boardVisible = true,
+  embedded = false,
+  overlay = false,
+  ...callbacks
+}: AgentsCardProps) {
   const { t } = useAppTranslation('rightSide');
   const revealSeq = useUiStore((s) => s.subagentRevealSeq);
   const [initialIds] = useState(() => new Set(agents.subAgents.map((agent) => agent.id)));
@@ -151,9 +171,19 @@ export function AgentsCard({ agents, embedded = false, overlay = false, ...callb
   const cancelledCount = completed.filter((agent) => agent.status === 'cancelled').length;
   const failedCount = completed.filter((agent) => agent.status === 'failed').length;
   const doneCount = completed.length + stopped.length;
+  const liveOrigins = useMemo(
+    () =>
+      online
+        .map((agent) => agent.createdUnixMs)
+        .filter((ts): ts is number => typeof ts === 'number' && ts > 0),
+    [online],
+  );
+  const now = useLiveBoardClock(open && liveOrigins.length > 0, liveOrigins, boardVisible);
   if (agents.totalCount === 0) return null;
 
-  const renderAgent = (agent: LiveSubAgentItem) => <AgentRow key={agent.id} agent={agent} initialIds={initialIds} {...callbacks} />;
+  const renderAgent = (agent: LiveSubAgentItem) => (
+    <AgentRow key={agent.id} agent={agent} now={now} initialIds={initialIds} {...callbacks} />
+  );
   const renderWatcher = (watcher: typeof listening[number]) => (
     <BoardActivity key={watcher.id} icon={<Radar size={15} />} title={watcher.label} subtitle={t('board.agents.backgroundWatcher')}
       status={watcher.active ? 'running' : 'cancelled'} label={watcher.active ? t('board.agents.watching') : t('board.agents.stopped')} />

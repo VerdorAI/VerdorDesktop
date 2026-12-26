@@ -156,6 +156,7 @@ export function cleanupDisconnectedNodeStores(
 function projectNodeStoresForFocus(nodeId: string | null | undefined): void {
   const clean = (nodeId ?? '').trim();
   if (!clean) return;
+  useSessionStore.getState().projectNode(clean);
   useWorkspaceStore.getState().projectNode(clean);
   useProjectStore.getState().projectNode(clean);
   usePluginStore.getState().projectNode(clean);

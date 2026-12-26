@@ -624,8 +624,8 @@ export function dispatchSessionFrameEvent(
         );
         return withUpdatedActiveTurn(prev, turns, prev.activeTurn, extra);
       }
-      if (!targetTurnId && !prev.activeTurn) {
-        const auditTurnId = `approval-turn-${ev.approvalId}-${seq}`;
+      if (!prev.activeTurn && (!targetTurnId || prev.turnStatus !== 'TURN_STATUS_RUNNING')) {
+        const auditTurnId = targetTurnId || `approval-turn-${ev.approvalId}-${seq}`;
         const auditTurn: TimelineTurn = {
           turnId: auditTurnId,
           status: 'completed',
@@ -874,6 +874,24 @@ export function dispatchSessionFrameEvent(
         });
       }
 
+      // 4. 空闲态收到指向窗口外历史回合的斜杠输出：直接作为已终结回合归入 committedTurns，绝不凭空拉起 running 态。
+      if (!nextBase.activeTurn && nextBase.turnStatus !== 'TURN_STATUS_RUNNING') {
+        const settledTurnId = turnId || `slash-turn-${seq}`;
+        const settledTurn: TimelineTurn = {
+          turnId: settledTurnId,
+          status: ev.isError ? 'failed' : 'completed',
+          items: [buildSlashItem(settledTurnId)],
+          startedUnixMs: ts,
+          settledUnixMs: ts,
+        };
+        return withUpdatedActiveTurn(
+          nextBase,
+          [...nextBase.committedTurns, settledTurn],
+          null,
+          { latestSeq: nextLatestSeq },
+        );
+      }
+
       return appendActiveTurnItem(nextBase, turnId, ts, nextLatestSeq, buildSlashItem);
     }
 
@@ -972,6 +990,26 @@ export function dispatchSessionFrameEvent(
         return withUpdatedActiveTurn(baseState, nextCommitted, baseState.activeTurn, {
           latestSeq: nextLatestSeq,
         });
+      }
+
+      // 空闲态收到窗口外历史回合的系统通知（如早于 20 条消息窗口的压缩/子会话通知）：
+      // 作为独立已终结条目归入 committedTurns，绝不调用 ensureActiveTurn 伪造 status: 'running' 活跃回合。
+      if (!baseState.activeTurn && baseState.turnStatus !== 'TURN_STATUS_RUNNING') {
+        const settledNoticeTurn: TimelineTurn = {
+          turnId: noticeItem.turnId,
+          status: 'completed',
+          items: [noticeItem],
+          startedUnixMs: ts,
+          settledUnixMs: ts,
+        };
+        return withUpdatedActiveTurn(
+          baseState,
+          [...baseState.committedTurns, settledNoticeTurn],
+          null,
+          {
+            latestSeq: nextLatestSeq,
+          },
+        );
       }
 
       return appendActiveTurnItem(baseState, turnId, ts, nextLatestSeq, () => noticeItem);

@@ -32,6 +32,8 @@ export interface XtermViewportHandle {
 
 export interface XtermViewportProps {
   task: BackgroundTaskSummary__Output;
+  /** 可选显式绑定的目标设备节点 ID（如设置弹窗跨节点认证终端）；省略时跟随终端活跃节点。 */
+  nodeId?: string;
   visible: boolean;
   canAttach: boolean;
   /** 可选预解析的任务能力位图；省略时按 `resolveTaskCapabilities(task, sessionWritable)` 派生。 */
@@ -58,6 +60,7 @@ export interface XtermViewportProps {
 /** 一个任务对应一个常驻 DOM 槽位。隐藏时保留 scrollback、查找条件与流订阅。 */
 export function XtermViewport({
   task,
+  nodeId,
   visible,
   canAttach,
   capabilities: capabilitiesProp,
@@ -71,11 +74,48 @@ export function XtermViewport({
 }: XtermViewportProps) {
   const { t } = useAppTranslation('rightSide');
   const { taskId } = task;
-  const owner = useTerminalStore((state) => state.viewportOwners[taskId] ?? task.viewportOwnerClientId);
-  const unlocked = useTerminalStore((state) => Boolean(state.unlockedAgentTaskIds[taskId]));
-  const paused = useTerminalStore((state) => Boolean(state.scrollPausedTaskIds[taskId]));
-  const searchOpen = useTerminalStore((state) => Boolean(state.searchOpenByTaskId[taskId]));
-  const historyState = useTerminalStore((state) => state.historyByTaskId[taskId]);
+  const cleanNodeId = (nodeId ?? '').trim();
+  const focusedOrActiveConnNode = useConnectionStore(
+    (state) => state.focusedNodeId || state.activeNodeId || 'default',
+  );
+  const selectFromTargetBucket = <T,>(
+    state: ReturnType<typeof useTerminalStore.getState>,
+    pick: (b: Pick<
+      ReturnType<typeof useTerminalStore.getState>,
+      | 'viewportOwners'
+      | 'unlockedAgentTaskIds'
+      | 'scrollPausedTaskIds'
+      | 'searchOpenByTaskId'
+      | 'historyByTaskId'
+    >) => T,
+  ): T => {
+    if (cleanNodeId && cleanNodeId !== 'default') {
+      const resolvedActive =
+        state.activeNodeId && state.activeNodeId !== 'default'
+          ? state.activeNodeId
+          : focusedOrActiveConnNode;
+      if (resolvedActive !== 'default' && resolvedActive !== cleanNodeId) {
+        const scoped = state.byNode[cleanNodeId];
+        if (scoped) return pick(scoped);
+      }
+    }
+    return pick(state);
+  };
+  const owner = useTerminalStore(
+    (state) => selectFromTargetBucket(state, (b) => b.viewportOwners[taskId]) ?? task.viewportOwnerClientId,
+  );
+  const unlocked = useTerminalStore((state) =>
+    Boolean(selectFromTargetBucket(state, (b) => b.unlockedAgentTaskIds[taskId])),
+  );
+  const paused = useTerminalStore((state) =>
+    Boolean(selectFromTargetBucket(state, (b) => b.scrollPausedTaskIds[taskId])),
+  );
+  const searchOpen = useTerminalStore((state) =>
+    Boolean(selectFromTargetBucket(state, (b) => b.searchOpenByTaskId[taskId])),
+  );
+  const historyState = useTerminalStore((state) =>
+    selectFromTargetBucket(state, (b) => b.historyByTaskId[taskId]),
+  );
   const clientId = useConnectionStore((state) => state.connection.clientId);
   const theme = useUiStore((state) => state.resolvedTheme);
   const palette = useUiStore((state) => state.colorPalette);
@@ -118,6 +158,7 @@ export function XtermViewport({
 
   const terminal = useKeepAliveXterm({
     taskId,
+    nodeId: cleanNodeId || undefined,
     visible,
     canAttach,
     ownsViewport,
@@ -133,6 +174,7 @@ export function XtermViewport({
     canWriteInput: capabilities.canWriteInput,
     canResizeViewport: capabilities.canResizeViewport,
     isReadOnly,
+    taskCategory: category,
     taskStatus: task.status,
     taskLogFormat: logFormat,
     logSizeBytes: task.logSizeBytes,
@@ -164,7 +206,7 @@ export function XtermViewport({
     if (onLoadEarlierLogs) {
       void onLoadEarlierLogs(taskId);
     } else {
-      void useTerminalStore.getState().loadEarlierHistory(taskId);
+      void useTerminalStore.getState().loadEarlierHistory(taskId, undefined, cleanNodeId || undefined);
     }
   };
 
@@ -225,6 +267,7 @@ export function XtermViewport({
       {(isReadOnly || (canAttach && running)) ? (
         <ViewportClaimBar
           taskId={taskId}
+          nodeId={cleanNodeId || undefined}
           ownsViewport={ownsViewport}
           agent={agent}
           unlocked={unlocked}

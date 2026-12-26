@@ -293,6 +293,7 @@ export interface ViewportClaimBarProps {
   unlocked: boolean;
   dimensions: () => { cols: number; rows: number };
   capabilities?: TaskCapabilities__Output;
+  nodeId?: string;
   sourceLabel?: string;
   isHistorical?: boolean;
   statusReason?: string;
@@ -308,6 +309,7 @@ export interface ViewportClaimBarProps {
  */
 export function ViewportClaimBar({
   taskId,
+  nodeId,
   ownsViewport,
   agent,
   unlocked,
@@ -352,7 +354,7 @@ export function ViewportClaimBar({
     setError('');
     try {
       const { cols, rows } = dimensions();
-      const result = await useTerminalStore.getState().claimViewport(taskId, cols, rows);
+      const result = await useTerminalStore.getState().claimViewport(taskId, cols, rows, nodeId);
       if (!result.ok) setError(result.message || t('terminal.viewportClaim.claimFailed'));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('terminal.viewportClaim.claimFailed'));

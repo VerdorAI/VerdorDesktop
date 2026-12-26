@@ -459,6 +459,7 @@ export function hydrateSessionSnapshot(
     for (const ev of snapshot.recentEvents) {
       if (
         ev.turnId &&
+        !isExternalSubagentFrame(ev) &&
         (ev.event === 'thinkingDelta' ||
           ev.event === 'textDelta' ||
           ev.event === 'toolCallStarted' ||
@@ -535,6 +536,15 @@ export function hydrateSessionSnapshot(
       }
 
       if (flatItems.length > 0) {
+        // 外部子代理隔离流（subagentUpdated / subagentMessage 及带 subagentId 的思考/文本/工具帧）
+        // 仅写入 externalSubagents，严禁触碰父会话 activeTurn 或 turnStatus；
+        // 必须先于窗口外历史过滤与无 turnId 孤立帧过滤放行，确保后端 loadHistoricalSubagentEventsTx
+        // 回补的早期子代理时间线（seq < oldestMessageSeq）及跨回合异步子代理事件完整还原。
+        if (isExternalSubagentFrame(frame)) {
+          state = applySessionFrame(state, frame, true);
+          continue;
+        }
+
         const isBeforePersistedWindow =
           oldestMessageSeq !== '0' &&
           frameSeq !== '0' &&
@@ -547,20 +557,126 @@ export function hydrateSessionSnapshot(
           !(isLiveRunning && frameTurnId === sessionActiveTurnId);
 
         // 严格隔离早于当前持久化消息窗口（seq < oldestMessageSeq）或已在快照内被软归档的非活跃轮次事件：
-        // 严禁将其对话内容帧重放追加到 committedTurns 末尾导致时间线乱序、半轮残缺或复活已回退轮次（BUG 0148）。
-        if (
-          (isBeforePersistedWindow || isExcludedHistoricalTurn) &&
-          (isHistoricalTurnContentEvent(frame.event) ||
-            (frame.event === 'systemNotice' &&
-              !frame.systemNotice?.code?.startsWith('subsession_') &&
-              !completedSubSessionId(frame.systemNotice?.message ?? '') &&
-              frame.systemNotice?.code !== 'pi_compaction_end' &&
-              frame.systemNotice?.code !== 'context_compacted'))
-        ) {
-          if (compareSeq(frameSeq, state.latestSeq) > 0) {
-            state = { ...state, latestSeq: frameSeq };
+        // 严禁将其对话内容帧或窗口外审批/压缩/子会话通知重放成新的活跃回合，避免切入空闲会话时侧栏闪现「进行中」。
+        if (isBeforePersistedWindow || isExcludedHistoricalTurn) {
+          if (
+            frame.event === 'systemNotice' &&
+            frame.systemNotice &&
+            frame.systemNotice.level !== 'error' &&
+            frame.systemNotice.level !== 'warning' &&
+            (frame.systemNotice.code === 'pi_compaction_end' ||
+              frame.systemNotice.code === 'context_compacted')
+          ) {
+            state = {
+              ...state,
+              latestSeq: compareSeq(frameSeq, state.latestSeq) > 0 ? frameSeq : state.latestSeq,
+              contextWindow: state.contextWindow?.compacted
+                ? state.contextWindow
+                : {
+                    usedTokens: 0,
+                    maxTokens: state.contextWindow?.maxTokens ?? 0,
+                    inputTokens: 0,
+                    outputTokens: 0,
+                    thoughtTokens: 0,
+                    cacheReadTokens: 0,
+                    cacheWriteTokens: 0,
+                    compacted: true,
+                  },
+            };
+            continue;
           }
-          continue;
+          if (frame.event === 'systemNotice' && frame.systemNotice) {
+            const code = (frame.systemNotice.code || '').trim();
+            const childId =
+              (!frame.systemNotice.level || frame.systemNotice.level === 'info') &&
+              (!code || code === 'subsession_completed') &&
+              completedSubSessionId(frame.systemNotice.message);
+            if (childId) {
+              state = {
+                ...state,
+                latestSeq: compareSeq(frameSeq, state.latestSeq) > 0 ? frameSeq : state.latestSeq,
+                subSessionCompletions: new Map(state.subSessionCompletions).set(
+                  childId,
+                  frame.systemNotice.message,
+                ),
+              };
+            } else if (compareSeq(frameSeq, state.latestSeq) > 0) {
+              state = { ...state, latestSeq: frameSeq };
+            }
+            continue;
+          }
+          if (frame.event === 'approvalResolved' && frame.approvalResolved) {
+            const approvalId = frame.approvalResolved.approvalId;
+            const remaining = approvalId
+              ? state.pendingApprovals.filter((item) => item.approvalId !== approvalId)
+              : state.pendingApprovals;
+            state = {
+              ...state,
+              latestSeq: compareSeq(frameSeq, state.latestSeq) > 0 ? frameSeq : state.latestSeq,
+              ...(remaining.length !== state.pendingApprovals.length
+                ? { pendingApprovals: remaining }
+                : {}),
+            };
+            continue;
+          }
+          if (frame.event === 'approvalRequested' || isHistoricalTurnContentEvent(frame.event)) {
+            if (compareSeq(frameSeq, state.latestSeq) > 0) {
+              state = { ...state, latestSeq: frameSeq };
+            }
+            continue;
+          }
+        }
+
+        // 非运行态快照中若存在无 turnId 的孤立历史流式/工具帧，优先按 toolCallId 富化既有历史回合，
+        // 绝不放任其落入 ensureActiveTurn 伪造运行中幽灵轮次。
+        if (!isLiveRunning && turnStatus !== 'TURN_STATUS_RUNNING' && !frameTurnId) {
+          if (
+            frame.event === 'toolCallStarted' &&
+            frame.toolCallStarted &&
+            !frame.toolCallStarted.subagentId
+          ) {
+            state = enrichCommittedTurnToolMetadata(
+              state,
+              {
+                toolCallId: frame.toolCallStarted.toolCallId,
+                toolName: frame.toolCallStarted.toolName,
+                inputJson: frame.toolCallStarted.inputJson,
+                linkedSubagentId: frame.toolCallStarted.linkedSubagentId,
+                recognitionTier: frame.toolCallStarted.recognitionTier || '',
+              },
+              frameSeq,
+              parseTimestamp(frame.timestampUnixMs),
+            );
+            continue;
+          }
+          if (
+            frame.event === 'toolCallCompleted' &&
+            frame.toolCallCompleted &&
+            !frame.toolCallCompleted.subagentId
+          ) {
+            state = enrichCommittedTurnToolMetadata(
+              state,
+              {
+                toolCallId: frame.toolCallCompleted.toolCallId,
+                toolName: frame.toolCallCompleted.toolName,
+                linkedSubagentId: frame.toolCallCompleted.linkedSubagentId,
+              },
+              frameSeq,
+              parseTimestamp(frame.timestampUnixMs),
+            );
+            continue;
+          }
+          if (
+            isHistoricalTurnContentEvent(frame.event) &&
+            frame.event !== 'slashCommandOutput' &&
+            frame.event !== 'turnSettled' &&
+            frame.event !== 'turnAborted'
+          ) {
+            if (compareSeq(frameSeq, state.latestSeq) > 0) {
+              state = { ...state, latestSeq: frameSeq };
+            }
+            continue;
+          }
         }
 
         // 已从持久化 messages 水合完成的历史轮次（committedTurns）禁止再次按流式帧展开，以免重复造轮；
@@ -836,6 +952,112 @@ export function hydrateSessionSnapshot(
         activeTurn: null,
       };
     }
+
+    // 权威快照终态守卫：snapshot.session 与 snapshot.recentEvents 取自同一只读事务，
+    // 当服务端权威宣告会话非运行态（turnStatus !== TURN_STATUS_RUNNING 且无 activeTurnId）时，
+    // 严禁 recentEvents 重放遗留合成的 running activeTurn 或把 turnStatus 倒写为 RUNNING，
+    // 彻底杜绝点击空闲会话激活瞬间在 Sidebar 闪现「进行中」又随 watchAttached 立刻恢复的闪烁。
+    const snapshotAuthoritativelyNotRunning =
+      Boolean(snapshot.session) && turnStatus !== 'TURN_STATUS_RUNNING' && !sessionActiveTurnId;
+    if (snapshotAuthoritativelyNotRunning) {
+      const isAuthoritativeActiveState = (raw?: string | null): boolean => {
+        const st = (raw || '').trim().toLowerCase();
+        return (
+          st === 'running' ||
+          st === 'in_progress' ||
+          st === 'pending' ||
+          st === 'active' ||
+          st === 'starting' ||
+          st === 'requires_action'
+        );
+      };
+      // 收集服务端快照权威上报仍处于后台活跃态的外部子代理白名单，杜绝误杀跨回合后台子代理（WIP-08）。
+      const authoritativeActiveSubagentIds = new Set<string>();
+      for (const snap of snapshot.externalSubagents ?? []) {
+        const id = (snap?.subagentId || '').trim();
+        if (id && isAuthoritativeActiveState(snap?.state)) {
+          authoritativeActiveSubagentIds.add(id);
+        }
+      }
+      // 重放历史 subagentUpdated(running) 后以权威 snapshot.externalSubagents 回合终态覆写状态字段
+      // （同时无损保留刚重放完成的 items / activities / latestText），防止僵尸 running 卡片残留。
+      if (snapshot.externalSubagents && snapshot.externalSubagents.length > 0) {
+        state = {
+          ...state,
+          externalSubagents: mergeExternalSubagentSnapshots(
+            state.externalSubagents,
+            snapshot.externalSubagents,
+            Date.now(),
+          ),
+        };
+      }
+      if (
+        state.externalSubagents.some(
+          (sub) =>
+            isAuthoritativeActiveState(sub.state) &&
+            !authoritativeActiveSubagentIds.has(sub.subagentId.trim()),
+        )
+      ) {
+        state = {
+          ...state,
+          externalSubagents: state.externalSubagents.map((sub) => {
+            if (
+              isAuthoritativeActiveState(sub.state) &&
+              !authoritativeActiveSubagentIds.has(sub.subagentId.trim())
+            ) {
+              return { ...sub, state: 'unknown', canCancel: false };
+            }
+            return sub;
+          }),
+        };
+      }
+      let nextCommitted = state.committedTurns;
+      let nextActiveTurn = state.activeTurn;
+      if (nextActiveTurn) {
+        const terminalStatus: 'failed' | 'aborted' | 'completed' =
+          turnStatus === 'TURN_STATUS_FAILED'
+            ? 'failed'
+            : turnStatus === 'TURN_STATUS_ABORTED'
+              ? 'aborted'
+              : 'completed';
+        if (nextActiveTurn.items.length > 0) {
+          const settledTurn: TimelineTurn = {
+            ...nextActiveTurn,
+            status: terminalStatus,
+            items: settleRunningItemsForTerminalTurn(nextActiveTurn.items, terminalStatus),
+            settledUnixMs: nextActiveTurn.settledUnixMs ?? nextActiveTurn.startedUnixMs,
+          };
+          nextCommitted = [...nextCommitted, settledTurn];
+        }
+        nextActiveTurn = null;
+      }
+      const needsStatusRestore =
+        state.turnStatus === 'TURN_STATUS_RUNNING' ||
+        Boolean(state.activeTurnId) ||
+        state.session?.turnStatus === 'TURN_STATUS_RUNNING' ||
+        Boolean(state.session?.activeTurnId) ||
+        nextActiveTurn !== state.activeTurn;
+      if (needsStatusRestore) {
+        const restoredSession = state.session
+          ? {
+              ...state.session,
+              turnStatus,
+              activeTurnId: '',
+            }
+          : state.session;
+        state = {
+          ...state,
+          session: restoredSession,
+          committedTurns: nextCommitted,
+          activeTurn: null,
+          items: flattenTurns(nextCommitted, null),
+          activeTurnId: '',
+          turnStatus,
+          lastFrameReceivedUnixMs: undefined,
+        };
+      }
+    }
+
     if (state.activeTurn?.status === 'running' && state.lastFrameReceivedUnixMs === undefined) {
       state = {
         ...state,

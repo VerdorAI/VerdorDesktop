@@ -7,10 +7,13 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import {
+  inferTaskCategory,
   inferTaskLogFormat,
+  isNonPtyTaskCategory,
   isTaskStatusTerminal,
   resolveTaskCapabilities,
   type BackgroundTaskSummary__Output,
+  type TaskCategory__Output,
   type TaskLogFormat__Output,
   type TaskStatus__Output,
 } from '@shared/types/index';
@@ -43,6 +46,8 @@ const MAX_LIVE_REPLAY_CHUNKS = 512;
 
 export interface KeepAliveOptions {
   taskId: string;
+  /** 可选显式绑定的目标设备节点 ID（如设置弹窗跨节点认证终端）；省略时跟随终端活跃节点。 */
+  nodeId?: string;
   visible: boolean;
   canAttach: boolean;
   /** 综合能力、归属、解锁与运行态后的实时键盘可写状态。 */
@@ -53,6 +58,10 @@ export interface KeepAliveOptions {
   canResizeViewport?: boolean;
   /** 是否属于强只读任务（`!canWriteInput && !canResizeViewport`）。 */
   isReadOnly?: boolean;
+  /** 任务物理分类（用于区分真实 PTY 与非 PTY 管道/观测日志的 `convertEol` 策略）。 */
+  taskCategory?: TaskCategory__Output;
+  /** 可选显式覆写终端换行转换策略（将裸 `\n` 归位至第 0 列）；省略时按 `taskCategory` 推导。 */
+  convertEol?: boolean;
   /** 任务当前状态（用于读写分流与终态守卫）。 */
   taskStatus?: TaskStatus__Output;
   /** 任务日志格式（仅 `ANSI_STREAM` 走终端流或历史日志分片）。 */
@@ -86,6 +95,61 @@ interface LiveChunkRecord {
 
 const watchUsers = new Map<string, number>();
 
+/**
+ * 按 `${nodeId}::${taskId}` 引用计数协调 `WatchBackground` 实时流启停。
+ *
+ * @remarks
+ * 供 `useKeepAliveXterm` 与 `AcpAuthDialog` 共用同一引用计数表，避免折叠/卸载内嵌 `<XtermViewport>`
+ * 时误调 `releaseWatchTask` / `unwatchBackground` 掐断仍在后台解析链接的认证终端流（DSK-02）。
+ */
+export function acquireTerminalWatch(taskId: string, nodeId?: string | null): () => void {
+  const cleanTaskId = taskId.trim();
+  if (!cleanTaskId) return () => {};
+  const explicit = (nodeId ?? '').trim();
+  const storeState = useTerminalStore.getState();
+  const connState = useConnectionStore.getState();
+  const resolvedNodeId =
+    explicit && explicit !== 'default'
+      ? explicit
+      : storeState.activeNodeId && storeState.activeNodeId !== 'default'
+        ? storeState.activeNodeId
+        : connState.focusedNodeId || connState.activeNodeId || 'default';
+  const watchKey = `${resolvedNodeId}::${cleanTaskId}`;
+  watchUsers.set(watchKey, (watchUsers.get(watchKey) ?? 0) + 1);
+  if (typeof storeState.ensureWatchTask === 'function') {
+    void storeState.ensureWatchTask(cleanTaskId, resolvedNodeId);
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const nextCount = (watchUsers.get(watchKey) ?? 1) - 1;
+    if (nextCount > 0) {
+      watchUsers.set(watchKey, nextCount);
+      return;
+    }
+    watchUsers.delete(watchKey);
+    const currentStore = useTerminalStore.getState();
+    const currentConn = useConnectionStore.getState();
+    const currentConcrete =
+      currentStore.activeNodeId && currentStore.activeNodeId !== 'default'
+        ? currentStore.activeNodeId
+        : currentConn.focusedNodeId || currentConn.activeNodeId || 'default';
+    if (resolvedNodeId === 'default' && currentConcrete !== 'default') {
+      if ((watchUsers.get(`${currentConcrete}::${cleanTaskId}`) ?? 0) > 0) {
+        return;
+      }
+    } else if (resolvedNodeId !== 'default' && resolvedNodeId === currentConcrete) {
+      if ((watchUsers.get(`default::${cleanTaskId}`) ?? 0) > 0) {
+        return;
+      }
+    }
+    if (typeof currentStore.releaseWatchTask === 'function') {
+      void currentStore.releaseWatchTask(cleanTaskId, resolvedNodeId);
+    }
+  };
+}
+
 function parseBigIntSafe(value: string | number | undefined | null): bigint {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
     return BigInt(Math.trunc(value));
@@ -99,13 +163,24 @@ function parseBigIntSafe(value: string | number | undefined | null): bigint {
   return 0n;
 }
 
-function findTaskInStore(
-  state: Pick<TerminalStoreState, 'tasks' | 'sessionTasksBySessionId'>,
+function isTargetActiveTerminalNode(state: TerminalStoreState, nodeId?: string | null): boolean {
+  const clean = (nodeId ?? '').trim();
+  if (!clean || clean === 'default') return true;
+  const conn = useConnectionStore.getState();
+  const resolvedActive =
+    state.activeNodeId && state.activeNodeId !== 'default'
+      ? state.activeNodeId
+      : (conn.focusedNodeId || conn.activeNodeId || '').trim() || 'default';
+  return resolvedActive === 'default' || resolvedActive === clean;
+}
+
+function findTaskInBucket(
+  bucket: Pick<TerminalStoreState, 'tasks' | 'sessionTasksBySessionId'>,
   taskId: string,
 ): BackgroundTaskSummary__Output | undefined {
-  let found = state.tasks.find((item) => item.taskId === taskId);
-  for (const bucket of Object.values(state.sessionTasksBySessionId)) {
-    const candidate = bucket.find((item) => item.taskId === taskId);
+  let found = bucket.tasks.find((item) => item.taskId === taskId);
+  for (const list of Object.values(bucket.sessionTasksBySessionId)) {
+    const candidate = list.find((item) => item.taskId === taskId);
     if (!candidate) continue;
     if (
       !found ||
@@ -117,6 +192,47 @@ function findTaskInStore(
   return found;
 }
 
+function findTaskInStore(
+  state: TerminalStoreState,
+  taskId: string,
+  nodeId?: string | null,
+): BackgroundTaskSummary__Output | undefined {
+  const cleanNode = (nodeId ?? '').trim();
+  if (cleanNode && cleanNode !== 'default' && !isTargetActiveTerminalNode(state, cleanNode)) {
+    const scopedBucket = state.byNode[cleanNode];
+    if (scopedBucket) {
+      const scopedHit = findTaskInBucket(scopedBucket, taskId);
+      if (scopedHit) return scopedHit;
+    }
+  }
+  return findTaskInBucket(state, taskId);
+}
+
+function readNodeScopedTerminalMeta(
+  state: TerminalStoreState,
+  taskId: string,
+  nodeId?: string | null,
+) {
+  const cleanNode = (nodeId ?? '').trim();
+  if (cleanNode && cleanNode !== 'default' && !isTargetActiveTerminalNode(state, cleanNode)) {
+    const scopedBucket = state.byNode[cleanNode];
+    if (scopedBucket) {
+      return {
+        viewportOwner: scopedBucket.viewportOwners[taskId] ?? state.viewportOwners[taskId],
+        taskSize: scopedBucket.taskSizes[taskId] ?? state.taskSizes[taskId],
+        unlocked: Boolean(
+          scopedBucket.unlockedAgentTaskIds[taskId] ?? state.unlockedAgentTaskIds[taskId],
+        ),
+      };
+    }
+  }
+  return {
+    viewportOwner: state.viewportOwners[taskId],
+    taskSize: state.taskSizes[taskId],
+    unlocked: Boolean(state.unlockedAgentTaskIds[taskId]),
+  };
+}
+
 function resolveXtermTheme(palette: ColorPalette, theme: XtermTone, canInput: boolean): ITheme {
   const base = VERDOR_XTERM_THEMES[palette][theme];
   if (canInput) return base;
@@ -125,6 +241,31 @@ function resolveXtermTheme(palette: ColorPalette, theme: XtermTone, canInput: bo
     cursor: 'transparent',
     cursorAccent: 'transparent',
   };
+}
+
+/**
+ * 推导 `@xterm/xterm` 实例是否应启用 `convertEol`（将裸 `\n` 归位至第 0 列，消除非 PTY 日志阶梯缩进）。
+ *
+ * @remarks
+ * - 显式传入 `convertEol` 时优先采用；
+ * - 非 PTY 管道与外部观测命令（`TASK_CATEGORY_ACP_HOSTED_TERMINAL`、`TASK_CATEGORY_EXTERNAL_ASYNC_COMMAND` 等）
+ *   无论处于运行中实时态还是已结束历史回放态均返回 `true`；
+ * - 真实伪终端（`TASK_CATEGORY_USER_PTY`、`TASK_CATEGORY_AGENT_PTY`）返回 `false`，避免破坏全屏 TUI 的裸 `LF` 光标语义；
+ * - 分类缺失时若为运行中只读任务，仍按非 PTY 兜底返回 `true`。
+ */
+export function shouldConvertTerminalEol(options: {
+  convertEol?: boolean;
+  taskCategory?: TaskCategory__Output;
+  isReadOnly?: boolean;
+  taskStatus?: TaskStatus__Output;
+}): boolean {
+  if (typeof options.convertEol === 'boolean') {
+    return options.convertEol;
+  }
+  if (options.taskCategory && options.taskCategory !== 'TASK_CATEGORY_UNSPECIFIED') {
+    return isNonPtyTaskCategory(options.taskCategory);
+  }
+  return Boolean(options.isReadOnly && !isTaskStatusTerminal(options.taskStatus));
 }
 
 // ==============================
@@ -141,9 +282,30 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
   const effectiveCanResizeViewport = options.canResizeViewport ?? ownsViewport;
   const effectiveIsReadOnly =
     options.isReadOnly ?? (!effectiveCanWriteInput && !effectiveCanResizeViewport);
-  const storeTaskSnapshot = findTaskInStore(useTerminalStore.getState(), taskId);
+  const explicitNodeId = (options.nodeId ?? '').trim();
+  const terminalActiveNodeId = useTerminalStore((state) => state.activeNodeId);
+  const connectionNodeId = useConnectionStore(
+    (state) => state.focusedNodeId || state.activeNodeId,
+  );
+  const effectiveNodeId =
+    explicitNodeId && explicitNodeId !== 'default'
+      ? explicitNodeId
+      : terminalActiveNodeId && terminalActiveNodeId !== 'default'
+        ? terminalActiveNodeId
+        : connectionNodeId || 'default';
+
+  const storeTaskSnapshot = findTaskInStore(useTerminalStore.getState(), taskId, effectiveNodeId);
+  const effectiveTaskCategory: TaskCategory__Output | undefined =
+    options.taskCategory ??
+    (storeTaskSnapshot ? inferTaskCategory(storeTaskSnapshot) : undefined);
   const effectiveTaskStatus: TaskStatus__Output =
     options.taskStatus ?? storeTaskSnapshot?.status ?? 'TASK_STATUS_RUNNING';
+  const effectiveConvertEol = shouldConvertTerminalEol({
+    convertEol: options.convertEol,
+    taskCategory: effectiveTaskCategory,
+    isReadOnly: effectiveIsReadOnly,
+    taskStatus: effectiveTaskStatus,
+  });
   const effectiveLogFormat: TaskLogFormat__Output =
     options.taskLogFormat ??
     (storeTaskSnapshot ? inferTaskLogFormat(storeTaskSnapshot) : 'TASK_LOG_FORMAT_ANSI_STREAM');
@@ -151,16 +313,23 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
   const effectiveFontSize = options.fontSize || 12;
   const effectiveFontRevision = options.fontRevision ?? 0;
 
-  const historyState = useTerminalStore((state) => state.historyByTaskId[taskId]);
+  const historyState = useTerminalStore((state) =>
+    explicitNodeId && explicitNodeId !== 'default' && !isTargetActiveTerminalNode(state, explicitNodeId)
+      ? state.byNode[explicitNodeId]?.historyByTaskId[taskId]
+      : state.historyByTaskId[taskId],
+  );
   const historyVersion = historyState?.version ?? 0;
 
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<TerminalInstance>(null);
   const current = useRef({
     ...options,
+    effectiveNodeId,
     canWriteInput: effectiveCanWriteInput,
     canResizeViewport: effectiveCanResizeViewport,
     isReadOnly: effectiveIsReadOnly,
+    taskCategory: effectiveTaskCategory,
+    convertEol: effectiveConvertEol,
     taskStatus: effectiveTaskStatus,
     taskLogFormat: effectiveLogFormat,
   });
@@ -174,15 +343,20 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
   const liveChunksRef = useRef<LiveChunkRecord[]>([]);
   const liveBytesRef = useRef(0);
   const hasOutputRef = useRef(false);
+  const lastWrittenLiveOffsetRef = useRef<bigint>(0n);
   const lastAppliedHistoryVersionRef = useRef(0);
   const appliedHistoryLatestOffsetRef = useRef<bigint>(0n);
+  const lastConcreteNodeIdRef = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     current.current = {
       ...options,
+      effectiveNodeId,
       canWriteInput: effectiveCanWriteInput,
       canResizeViewport: effectiveCanResizeViewport,
       isReadOnly: effectiveIsReadOnly,
+      taskCategory: effectiveTaskCategory,
+      convertEol: effectiveConvertEol,
       taskStatus: effectiveTaskStatus,
       taskLogFormat: effectiveLogFormat,
     };
@@ -203,8 +377,10 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
     liveChunksRef.current = [];
     liveBytesRef.current = 0;
     hasOutputRef.current = false;
+    lastWrittenLiveOffsetRef.current = 0n;
     lastAppliedHistoryVersionRef.current = 0;
     appliedHistoryLatestOffsetRef.current = 0n;
+    lastConcreteNodeIdRef.current = null;
 
     const term = new Terminal({
       cols: initial.cols || 80,
@@ -214,6 +390,7 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
       fontSize: initialFontSize,
       lineHeight: 1.15,
       allowProposedApi: true,
+      convertEol: initial.convertEol,
       cursorBlink: initial.canInput,
       disableStdin: !initial.canInput,
       scrollOnUserInput: !initial.paused,
@@ -273,103 +450,153 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
     });
 
     let disposed = false;
+
+    // 无条件注册 onData，依靠回调内实时能力与视口所有权守卫动态拦截只读输入，避免初始 UNSPECIFIED 升 RUNNING 或跨节点复用 taskId 后键盘输入死锁
+    const input = term.onData((data) => {
+      if (
+        current.current.isReadOnly ||
+        !current.current.canWriteInput ||
+        !current.current.canInput
+      ) {
+        return;
+      }
+      const targetNode = current.current.effectiveNodeId;
+      const state = useTerminalStore.getState();
+      const clientId = useConnectionStore.getState().connection.clientId;
+      const task = findTaskInStore(state, taskId, targetNode);
+      const meta = readNodeScopedTerminalMeta(state, taskId, targetNode);
+      const owner = meta.viewportOwner ?? task?.viewportOwnerClientId;
+      if (
+        !task ||
+        !clientId ||
+        owner !== clientId ||
+        task.status !== 'TASK_STATUS_RUNNING' ||
+        !resolveTaskCapabilities(task).canWriteInput ||
+        (task.scope === 'TASK_SCOPE_SESSION' && !meta.unlocked)
+      ) {
+        return;
+      }
+      void state
+        .writeInput(taskId, data, targetNode)
+        .then((response) => {
+          if (!response.ok && !disposed) {
+            current.current.onInputError(
+              response.message ||
+                rendererI18n.t('rightSide:terminal.xterm.inputRejected', {
+                  lng: getActiveRendererLocale(),
+                }),
+            );
+          }
+        })
+        .catch((error: unknown) => {
+          if (!disposed) {
+            current.current.onInputError(
+              error instanceof Error
+                ? error.message
+                : rendererI18n.t('rightSide:terminal.xterm.writeFailed', {
+                    lng: getActiveRendererLocale(),
+                  }),
+            );
+          }
+        });
+    });
+
+    return () => {
+      disposed = true;
+      input.dispose();
+      term.dispose();
+      instance.current = null;
+    };
+  }, [taskId]);
+
+  // 实时输出直写订阅随 (taskId, effectiveNodeId) 动态重绑，不销毁保活 Terminal 实例且按偏移严格去重
+  useLayoutEffect(() => {
+    const terminal = instance.current;
+    if (!terminal) return;
+    const { term } = terminal;
+    if (effectiveNodeId !== 'default') {
+      if (lastConcreteNodeIdRef.current && lastConcreteNodeIdRef.current !== effectiveNodeId) {
+        // 两个不同真实节点间切换同名 taskId：清空旧节点画布与偏移水位，避免残留屏幕或吞掉新节点低偏移输出
+        term.reset();
+        term.options.convertEol = current.current.convertEol;
+        liveChunksRef.current = [];
+        liveBytesRef.current = 0;
+        hasOutputRef.current = false;
+        lastWrittenLiveOffsetRef.current = 0n;
+        lastAppliedHistoryVersionRef.current = 0;
+        appliedHistoryLatestOffsetRef.current = 0n;
+      }
+      lastConcreteNodeIdRef.current = effectiveNodeId;
+    }
+
+    let disposed = false;
     let anchor: IMarker | undefined;
     let writing = 0;
 
-    const unsubscribe = useTerminalStore.getState().subscribeTaskOutput(taskId, (data, offset) => {
-      const endOffset = parseBigIntSafe(offset);
-      if (appliedHistoryLatestOffsetRef.current > 0n && endOffset > 0n && endOffset <= appliedHistoryLatestOffsetRef.current) {
-        return;
-      }
-      hasOutputRef.current = true;
-      const copied = Uint8Array.from(data);
-      liveChunksRef.current.push({ offset: endOffset, data: copied });
-      liveBytesRef.current += copied.byteLength;
-      while (
-        liveBytesRef.current > MAX_LIVE_REPLAY_BYTES ||
-        liveChunksRef.current.length > MAX_LIVE_REPLAY_CHUNKS
-      ) {
-        const dropped = liveChunksRef.current.shift();
-        if (dropped) liveBytesRef.current -= dropped.data.byteLength;
-      }
-
-      const buffer = term.buffer.active;
-      if (current.current.paused && buffer.type === 'normal' && !anchor) {
-        anchor = term.registerMarker(buffer.viewportY - buffer.baseY - buffer.cursorY);
-      }
-      writing++;
-      term.write(data, () => {
-        if (disposed) return;
-        if (anchor && current.current.paused && term.buffer.active.type === 'normal') {
-          term.scrollToLine(Math.max(0, anchor.line));
+    const unsubscribe = useTerminalStore.getState().subscribeTaskOutput(
+      taskId,
+      (data, offset) => {
+        const endOffset = parseBigIntSafe(offset);
+        const watermark =
+          appliedHistoryLatestOffsetRef.current > lastWrittenLiveOffsetRef.current
+            ? appliedHistoryLatestOffsetRef.current
+            : lastWrittenLiveOffsetRef.current;
+        if (endOffset > 0n && endOffset <= watermark) {
+          return;
         }
-        if (--writing === 0) {
-          anchor?.dispose();
-          anchor = undefined;
-        }
-      });
-    });
-
-    // 强只读任务绝不注册 onData 写入回调；交互式 PTY 也保留运行时能力与所有权多重守卫
-    const input =
-      initial.isReadOnly || !initial.canWriteInput
-        ? null
-        : term.onData((data) => {
-            if (
-              current.current.isReadOnly ||
-              !current.current.canWriteInput ||
-              !current.current.canInput
-            ) {
+        if (endOffset > 0n && watermark > 0n) {
+          const startOffset = endOffset - BigInt(data.byteLength);
+          if (startOffset >= 0n && startOffset < watermark && endOffset > watermark) {
+            const trimBytes = Number(watermark - startOffset);
+            if (trimBytes >= data.byteLength) {
               return;
             }
-            const state = useTerminalStore.getState();
-            const clientId = useConnectionStore.getState().connection.clientId;
-            const task = findTaskInStore(state, taskId);
-            const owner = state.viewportOwners[taskId] ?? task?.viewportOwnerClientId;
-            if (
-              !task ||
-              !clientId ||
-              owner !== clientId ||
-              task.status !== 'TASK_STATUS_RUNNING' ||
-              !resolveTaskCapabilities(task).canWriteInput ||
-              (task.scope === 'TASK_SCOPE_SESSION' && !state.unlockedAgentTaskIds[taskId])
-            ) {
-              return;
+            if (trimBytes > 0) {
+              data = data.subarray(trimBytes);
             }
-            void state
-              .writeInput(taskId, data)
-              .then((response) => {
-                if (!response.ok && !disposed) {
-                  current.current.onInputError(
-                    response.message ||
-                      rendererI18n.t('rightSide:terminal.xterm.inputRejected', {
-                        lng: getActiveRendererLocale(),
-                      }),
-                  );
-                }
-              })
-              .catch((error: unknown) => {
-                if (!disposed) {
-                  current.current.onInputError(
-                    error instanceof Error
-                      ? error.message
-                      : rendererI18n.t('rightSide:terminal.xterm.writeFailed', {
-                          lng: getActiveRendererLocale(),
-                        }),
-                  );
-                }
-              });
-          });
+          }
+        }
+        if (endOffset > lastWrittenLiveOffsetRef.current) {
+          lastWrittenLiveOffsetRef.current = endOffset;
+        }
+        hasOutputRef.current = true;
+        const copied = Uint8Array.from(data);
+        liveChunksRef.current.push({ offset: endOffset, data: copied });
+        liveBytesRef.current += copied.byteLength;
+        while (
+          liveBytesRef.current > MAX_LIVE_REPLAY_BYTES ||
+          liveChunksRef.current.length > MAX_LIVE_REPLAY_CHUNKS
+        ) {
+          const dropped = liveChunksRef.current.shift();
+          if (dropped) liveBytesRef.current -= dropped.data.byteLength;
+        }
+
+        const buffer = term.buffer.active;
+        if (current.current.paused && buffer.type === 'normal' && !anchor) {
+          anchor = term.registerMarker(buffer.viewportY - buffer.baseY - buffer.cursorY);
+        }
+        writing++;
+        term.write(data, () => {
+          if (disposed) return;
+          if (anchor && current.current.paused && term.buffer.active.type === 'normal') {
+            term.scrollToLine(Math.max(0, anchor.line));
+          }
+          if (--writing === 0) {
+            anchor?.dispose();
+            anchor = undefined;
+          }
+        });
+      },
+      true,
+      effectiveNodeId,
+    );
 
     return () => {
       disposed = true;
       anchor?.dispose();
       unsubscribe();
-      input?.dispose();
-      term.dispose();
-      instance.current = null;
     };
-  }, [taskId]);
+  }, [taskId, effectiveNodeId]);
 
   // 读写分流：活跃 ANSI_STREAM 才走 WatchBackground（大日志先拉 256 KiB 尾部续流），终态仅拉只读历史分片
   useEffect(() => {
@@ -377,7 +604,7 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
     const store = useTerminalStore.getState();
 
     if (isTaskStatusTerminal(effectiveTaskStatus)) {
-      void store.loadTaskHistory(taskId, { tailBytes: LARGE_LOG_TAIL_BYTES });
+      void store.loadTaskHistory(taskId, { tailBytes: LARGE_LOG_TAIL_BYTES, nodeId: effectiveNodeId });
       return;
     }
 
@@ -386,22 +613,22 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
     }
 
     let cancelled = false;
-    let acquiredWatch = false;
+    let releaseWatch: (() => void) | null = null;
 
     const startLiveWatch = () => {
       if (cancelled) return;
-      const latestTask = findTaskInStore(useTerminalStore.getState(), taskId);
+      const latestTask = findTaskInStore(useTerminalStore.getState(), taskId, effectiveNodeId);
       if (latestTask && isTaskStatusTerminal(latestTask.status)) return;
-      acquiredWatch = true;
-      watchUsers.set(taskId, (watchUsers.get(taskId) ?? 0) + 1);
-      void useTerminalStore.getState().ensureWatchTask(taskId);
+      releaseWatch = acquireTerminalWatch(taskId, effectiveNodeId);
     };
 
     const sizeBytes = parseBigIntSafe(current.current.logSizeBytes);
-    const existingHistory = store.historyByTaskId[taskId];
+    const existingHistory = isTargetActiveTerminalNode(store, effectiveNodeId)
+      ? store.historyByTaskId[taskId]
+      : store.byNode[effectiveNodeId]?.historyByTaskId[taskId];
     if (sizeBytes > LARGE_LOG_TAIL_BIGINT && !existingHistory?.loaded) {
       void store
-        .loadTaskHistory(taskId, { tailBytes: LARGE_LOG_TAIL_BYTES })
+        .loadTaskHistory(taskId, { tailBytes: LARGE_LOG_TAIL_BYTES, nodeId: effectiveNodeId })
         .then(() => {
           startLiveWatch();
         })
@@ -414,16 +641,10 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
 
     return () => {
       cancelled = true;
-      if (!acquiredWatch) return;
-      const users = (watchUsers.get(taskId) ?? 1) - 1;
-      if (users > 0) {
-        watchUsers.set(taskId, users);
-      } else {
-        watchUsers.delete(taskId);
-        void useTerminalStore.getState().releaseWatchTask(taskId);
-      }
+      releaseWatch?.();
+      releaseWatch = null;
     };
-  }, [taskId, canAttach, effectiveTaskStatus, effectiveLogFormat]);
+  }, [taskId, effectiveNodeId, canAttach, effectiveTaskStatus, effectiveLogFormat]);
 
   // 有序历史分片 term.reset() + 正序重放（向上补拉后按相对底部偏移恢复阅读锚点）
   useLayoutEffect(() => {
@@ -445,13 +666,28 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
     const trailingLive = liveChunksRef.current.filter(
       (item) => item.offset > latestHistoryOffset,
     );
+    let maxAppliedOffset = latestHistoryOffset;
     const segments: Uint8Array[] = historyState.chunks.map((chunk) => chunk.data);
     for (const live of trailingLive) {
-      segments.push(live.data);
+      const liveStart = live.offset - BigInt(live.data.byteLength);
+      let slice = live.data;
+      if (liveStart < latestHistoryOffset && liveStart >= 0n) {
+        const trim = Number(latestHistoryOffset - liveStart);
+        if (trim >= live.data.byteLength) continue;
+        slice = live.data.subarray(trim);
+      }
+      if (slice.byteLength === 0) continue;
+      segments.push(slice);
+      if (live.offset > maxAppliedOffset) {
+        maxAppliedOffset = live.offset;
+      }
     }
+    lastWrittenLiveOffsetRef.current = maxAppliedOffset;
 
     let cancelled = false;
     term.reset();
+    // 防止早先输出中的 CSI 20 l 等模式序列覆盖非 PTY 任务的换行归位语义
+    term.options.convertEol = current.current.convertEol;
     for (let idx = 0; idx < segments.length; idx += 1) {
       const isLast = idx === segments.length - 1;
       term.write(
@@ -479,7 +715,8 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
     term.options.cursorBlink = canInput;
     term.options.scrollOnUserInput = !paused;
     term.options.scrollback = effectiveIsReadOnly ? READONLY_SCROLLBACK : INTERACTIVE_SCROLLBACK;
-  }, [taskId, palette, theme, canInput, paused, effectiveIsReadOnly]);
+    term.options.convertEol = effectiveConvertEol;
+  }, [taskId, palette, theme, canInput, paused, effectiveIsReadOnly, effectiveConvertEol]);
 
   useLayoutEffect(() => {
     const term = instance.current?.term;
@@ -548,10 +785,12 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
       ) {
         return;
       }
+      const targetNode = current.current.effectiveNodeId;
       const state = useTerminalStore.getState();
       const clientId = useConnectionStore.getState().connection.clientId;
-      const task = findTaskInStore(state, taskId);
-      const owner = state.viewportOwners[taskId] ?? task?.viewportOwnerClientId;
+      const task = findTaskInStore(state, taskId, targetNode);
+      const meta = readNodeScopedTerminalMeta(state, taskId, targetNode);
+      const owner = meta.viewportOwner ?? task?.viewportOwnerClientId;
       if (
         !task ||
         !clientId ||
@@ -562,7 +801,7 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
         return;
       }
       const { cols, rows } = term;
-      const known = state.taskSizes[taskId] ?? task;
+      const known = meta.taskSize ?? task;
       const size = `${cols}x${rows}`;
       if (inFlight) {
         pendingResize = true;
@@ -572,7 +811,7 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
       inFlight = true;
       lastSent = size;
       void state
-        .resizeTask(taskId, cols, rows)
+        .resizeTask(taskId, cols, rows, targetNode)
         .then((response) => {
           if (!response.ok) lastSent = undefined;
         })

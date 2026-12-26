@@ -120,6 +120,7 @@ export interface LiveSubAgentItem {
   readonly latestActivity?: string;
   readonly activities?: readonly ExternalSubagentActivityStep[];
   readonly latestText?: string;
+  readonly createdUnixMs?: number;
   readonly elapsedLabel: string;
 }
 
@@ -655,15 +656,18 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       providerId: child.providerId,
       modelId: child.modelId,
       controlMode: child.controlMode,
-      elapsedLabel: createdMs > 0 ? durationLabel((isLive ? now : updatedMs) - createdMs) : '',
+      ...(createdMs > 0 ? { createdUnixMs: createdMs } : {}),
+      elapsedLabel:
+        createdMs > 0 ? durationLabel(Math.max(0, (isLive ? now : updatedMs) - createdMs)) : '',
     });
   }
 
   // 合并后端 ACP L1/L2 宣告的外部只读子代理（design/0038）
+  const externalUpdatedMsById = new Map<string, number>();
   for (const ext of view.externalSubagents ?? []) {
     const subId = (ext.subagentId || '').trim();
     if (!subId) continue;
-    if (ext.parentToolCallId) {
+    if (ext.parentToolCallId && !externalByParentToolCallId.has(ext.parentToolCallId)) {
       externalByParentToolCallId.set(ext.parentToolCallId, subId);
     }
     const parentTool = ext.parentToolCallId ? toolByCallId.get(ext.parentToolCallId) : undefined;
@@ -700,7 +704,10 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     const latestActivity = latestStep?.label || '';
     const desc = (ext.description || '').trim();
     const createdMs = ext.createdUnixMs || ext.updatedUnixMs || 0;
-    const updatedMs = ext.updatedUnixMs || createdMs;
+    const updatedMs = Math.max(ext.updatedUnixMs || 0, createdMs);
+    if (updatedMs > 0) {
+      externalUpdatedMsById.set(subId, updatedMs);
+    }
 
     subAgents.set(subId, {
       id: subId,
@@ -719,7 +726,9 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       ...(latestActivity ? { latestActivity } : {}),
       ...(ext.activities.length > 0 ? { activities: ext.activities } : {}),
       ...(ext.latestText ? { latestText: ext.latestText } : {}),
-      elapsedLabel: createdMs > 0 ? durationLabel((isLive ? now : updatedMs) - createdMs) : '',
+      ...(createdMs > 0 ? { createdUnixMs: createdMs } : {}),
+      elapsedLabel:
+        createdMs > 0 ? durationLabel(Math.max(0, (isLive ? now : updatedMs) - createdMs)) : '',
     });
   }
 
@@ -812,6 +821,20 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
           : linked.status === 'done' && item.status === 'running' && !isParentTurnSettled
             ? 'running'
             : linked.status;
+        const mergedCreatedMs =
+          linked.createdUnixMs && item.timestampUnixMs
+            ? Math.min(linked.createdUnixMs, item.timestampUnixMs)
+            : linked.createdUnixMs || item.timestampUnixMs || 0;
+        const toolSettledMs =
+          item.timestampUnixMs > 0 && (item.durationMs ?? 0) > 0
+            ? item.timestampUnixMs + (item.durationMs ?? 0)
+            : item.timestampUnixMs || 0;
+        const updatedMs = Math.max(
+          externalUpdatedMsById.get(key) ?? 0,
+          toolSettledMs,
+          mergedCreatedMs,
+        );
+        const isMergedLive = mergedStatus === 'running' || mergedStatus === 'approval';
         subAgents.set(key, {
           ...linked,
           role: mergedRole,
@@ -822,6 +845,14 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
           ...(subMeta?.model && !linked.modelId ? { modelId: subMeta.model } : {}),
           hint: linked.latestActivity || mergedPurpose || linked.hint,
           status: mergedStatus,
+          ...(mergedCreatedMs > 0 ? { createdUnixMs: mergedCreatedMs } : {}),
+          ...(mergedCreatedMs > 0
+            ? {
+                elapsedLabel: durationLabel(
+                  Math.max(0, isMergedLive ? now - mergedCreatedMs : updatedMs - mergedCreatedMs),
+                ),
+              }
+            : {}),
         });
       } else if (!linked || approvals.has(item.toolCallId)) {
         // 针对进行中尚未返回 subsession_id 的 spawn_subsession 工具，若子会话列表已通过实时通知入驻则避免双影条目。
@@ -878,10 +909,14 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
             status: derivedStatus,
             hint: promptText || hint,
             ...(promptText ? { spawnPurpose: promptText } : {}),
+            ...(item.timestampUnixMs > 0 ? { createdUnixMs: item.timestampUnixMs } : {}),
             elapsedLabel: durationLabel(
-              isDelegateLive
-                ? now - item.timestampUnixMs
-                : (item.durationMs ?? now - item.timestampUnixMs),
+              Math.max(
+                0,
+                isDelegateLive
+                  ? now - item.timestampUnixMs
+                  : (item.durationMs ?? now - item.timestampUnixMs),
+              ),
             ),
           });
         }
@@ -1075,7 +1110,7 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
         'Shell',
       command: task.command,
       projectName: extractProjectName(task.workspaceRoot || workspaceRoot),
-      uptimeLabel: !isScheduled && created > 0 ? durationLabel(end - created) : '',
+      uptimeLabel: !isScheduled && created > 0 ? durationLabel(Math.max(0, end - created)) : '',
       createdUnixMs: created > 0 ? created : undefined,
       running: active,
       active,

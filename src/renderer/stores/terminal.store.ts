@@ -211,7 +211,7 @@ export interface TerminalStoreState {
   /**
    * 单条实时 upsert 会话级或工作区级后台任务（响应 `SessionServerFrame.backgroundTaskUpdated`）。
    */
-  upsertSessionTask: (task: BackgroundTaskSummary__Output) => void;
+  upsertSessionTask: (task: BackgroundTaskSummary__Output, nodeId?: string) => void;
   /**
    * 拉取指定会话的全部后台任务（含历史与关联自动化），带单调代次防切会话迟到响应覆盖。
    */
@@ -239,7 +239,7 @@ export interface TerminalStoreState {
    */
   loadTaskHistory: (
     taskId: string,
-    opts?: { tailBytes?: number; force?: boolean },
+    opts?: { tailBytes?: number; force?: boolean; nodeId?: string },
   ) => Promise<TaskHistoryState | null>;
   /**
    * 向前分页加载更早历史日志并头插至有序分片列表（过滤重叠区并递增 `version`）。
@@ -247,11 +247,15 @@ export interface TerminalStoreState {
   loadEarlierHistory: (
     taskId: string,
     chunkBytes?: number,
+    nodeId?: string,
   ) => Promise<TaskHistoryState | null>;
   /**
    * 删除指定已结束后台任务的历史持久化记录与本地缓存；若正选中该任务则自动切至下一可用任务。
    */
-  deleteTaskHistory: (taskId: string) => Promise<DeleteBackgroundTaskHistoryResponse__Output>;
+  deleteTaskHistory: (
+    taskId: string,
+    nodeId?: string,
+  ) => Promise<DeleteBackgroundTaskHistoryResponse__Output>;
   /** 切换当前聚焦查看的任务 ID（传 `null` 取消选中）。 */
   setActiveTask: (taskId: string | null) => void;
   /** 设置终端抽屉展开或收起状态，并异步持久化至桌面偏好配置。 */
@@ -272,18 +276,21 @@ export interface TerminalStoreState {
   writeInput: (
     taskId: string,
     data: string | Uint8Array,
+    nodeId?: string,
   ) => Promise<ControlBackgroundResponse__Output>;
   /** 通知后端调整指定任务 PTY 的列数与行数。 */
   resizeTask: (
     taskId: string,
     cols: number,
     rows: number,
+    nodeId?: string,
   ) => Promise<ControlBackgroundResponse__Output>;
   /** 声明当前客户端接管指定任务的活跃视口尺寸控制权。 */
   claimViewport: (
     taskId: string,
     cols: number,
     rows: number,
+    nodeId?: string,
   ) => Promise<ControlBackgroundResponse__Output>;
   /**
    * 终止指定后台任务或终端进程并刷新对应任务分桶。
@@ -303,7 +310,12 @@ export interface TerminalStoreState {
   /** 释放指定后台任务的 `WatchBackground` 流订阅。 */
   releaseWatchTask: (taskId: string, nodeId?: string) => Promise<void>;
   /** 注册指定任务的原始字节直写回调，返回幂等注销函数。 */
-  subscribeTaskOutput: (taskId: string, listener: PtyOutputListener, replay?: boolean) => () => void;
+  subscribeTaskOutput: (
+    taskId: string,
+    listener: PtyOutputListener,
+    replay?: boolean,
+    nodeId?: string,
+  ) => () => void;
   /** 切换指定 Agent 后台任务的键盘介入解锁状态。 */
   setAgentInputUnlocked: (taskId: string, unlocked: boolean) => void;
   /** 切换指定终端任务的暂停滚屏标志。 */
@@ -320,9 +332,13 @@ export interface TerminalStoreState {
 
 function resolveTerminalNodeId(explicit?: string | null): string {
   const clean = (explicit ?? '').trim();
-  if (clean) return clean;
+  if (clean && clean !== 'default') return clean;
   const conn = useConnectionStore.getState();
-  return conn.focusedNodeId || conn.activeNodeId || 'default';
+  return (conn.focusedNodeId || conn.activeNodeId || '').trim() || 'default';
+}
+
+function isSameTerminalNode(currentActiveNodeId: string, targetNodeId: string): boolean {
+  return resolveTerminalNodeId(currentActiveNodeId) === resolveTerminalNodeId(targetNodeId);
 }
 
 function getScopedTerminalClient(nodeId?: string | null) {
@@ -400,10 +416,11 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     const trimmedSessionId = sessionId.trim();
     if (!trimmedSessionId) return;
     const deduped = dedupeTaskList(sessionTasks.map((t) => normalizeBackgroundTaskSummary(t)));
-    const nodeId = get().activeNodeId;
+    const nodeId = resolveTerminalNodeId(get().activeNodeId);
     for (const task of deduped) {
       if (isTaskStatusTerminal(task.status)) {
         clearWatch(makeTerminalTaskKey(nodeId, task.taskId));
+        if (nodeId !== 'default') clearWatch(makeTerminalTaskKey('default', task.taskId));
       }
     }
     set((prev) => {
@@ -420,41 +437,21 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     });
   },
 
-  upsertSessionTask: (task) => {
+  upsertSessionTask: (task, explicitNodeId) => {
     const normalized = normalizeBackgroundTaskSummary(task);
     if (!normalized.taskId) return;
-    const nodeId = get().activeNodeId;
+    const rawNode = (explicitNodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
     if (isTaskStatusTerminal(normalized.status)) {
-      clearWatch(makeTerminalTaskKey(nodeId, normalized.taskId));
+      clearWatch(makeTerminalTaskKey(targetNodeId, normalized.taskId));
+      if (targetNodeId !== 'default') clearWatch(makeTerminalTaskKey('default', normalized.taskId));
     }
-    set((prev) => {
-      const meta = syncTaskMetaMaps(prev, [normalized]);
-      const watchedTaskIds = pruneTerminalWatches(prev.watchedTaskIds, [normalized]);
-      const isWorkspaceScoped =
-        normalized.scope === 'TASK_SCOPE_WORKSPACE' || !normalized.sessionId;
-      if (isWorkspaceScoped) {
-        const nextTasks = upsertTaskInList(prev.tasks, normalized);
-        return {
-          tasks: nextTasks,
-          ...meta,
-          ...(watchedTaskIds ? { watchedTaskIds } : {}),
-        };
-      }
-      const sid = normalized.sessionId;
-      const prevBucket = prev.sessionTasksBySessionId[sid] ?? [];
-      const nextBucket = upsertTaskInList(prevBucket, normalized);
-      // 若旧版兼容 tasks 中恰好也存有同一 taskId，同步更新以免陈旧；绝不向 tasks 新插会话任务。
-      const hasLegacyCopy = prev.tasks.some((item) => item.taskId === normalized.taskId);
-      return {
-        ...(hasLegacyCopy ? { tasks: upsertTaskInList(prev.tasks, normalized) } : {}),
-        sessionTasksBySessionId: {
-          ...prev.sessionTasksBySessionId,
-          [sid]: nextBucket,
-        },
-        ...meta,
-        ...(watchedTaskIds ? { watchedTaskIds } : {}),
-      };
-    });
+    set((prev) =>
+      applyTerminalNodePatch(prev, targetNodeId, (bucket) =>
+        upsertNormalizedTaskIntoBucket(bucket, normalized),
+      ),
+    );
   },
 
   refreshSessionTasks: async (sessionId) => {
@@ -468,7 +465,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
         includeHistorical: true,
         includeAutomations: true,
       });
-      if (gen !== sessionFetchGen || get().activeNodeId !== targetNodeId) {
+      if (gen !== sessionFetchGen || !isSameTerminalNode(get().activeNodeId, targetNodeId)) {
         return get().sessionTasksBySessionId[trimmed] ?? [];
       }
       const normalized = dedupeTaskList(rawTasks.map((t) => normalizeBackgroundTaskSummary(t)));
@@ -489,7 +486,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
         scope: 'TASK_SCOPE_WORKSPACE',
         includeHistorical: true,
       });
-      if (gen !== workspaceFetchGen || revision !== taskListRevision || get().activeNodeId !== targetNodeId) {
+      if (gen !== workspaceFetchGen || revision !== taskListRevision || !isSameTerminalNode(get().activeNodeId, targetNodeId)) {
         return get().tasks;
       }
       const normalized = dedupeTaskList(rawTasks.map((t) => normalizeBackgroundTaskSummary(t)));
@@ -527,7 +524,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       const query = req ?? { scope: 'TASK_SCOPE_UNSPECIFIED' };
       const revision = taskListRevision;
       const rawTasks = await getScopedTerminalClient(targetNodeId).listBackgroundTasks(query);
-      if (revision !== taskListRevision || get().activeNodeId !== targetNodeId) return get().tasks;
+      if (revision !== taskListRevision || !isSameTerminalNode(get().activeNodeId, targetNodeId)) return get().tasks;
       const tasks = dedupeTaskList(rawTasks.map((t) => normalizeBackgroundTaskSummary(t)));
       set((prev) => {
         const matchesQuery = (task: BackgroundTaskSummary__Output) =>
@@ -562,11 +559,14 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 
   loadTaskHistory: async (taskId, opts) => {
     if (!taskId) return null;
-    const existing = get().historyByTaskId[taskId];
+    const rawNode = (opts?.nodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    const initialBucket = readTerminalNodeBucket(get(), targetNodeId);
+    const existing = initialBucket.historyByTaskId[taskId];
     if (!opts?.force && (existing?.loading || existing?.loaded)) {
       return existing;
     }
-    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
     const taskKey = makeTerminalTaskKey(targetNodeId, taskId);
     const client = getScopedTerminalClient(targetNodeId);
     if (typeof client.getBackgroundTaskHistory !== 'function') {
@@ -581,32 +581,36 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
         loaded: true,
         version: (existing?.version ?? 0) + 1,
       };
-      set((prev) => ({
-        historyByTaskId: { ...prev.historyByTaskId, [taskId]: fallback },
-      }));
+      set((prev) =>
+        applyTerminalNodePatch(prev, targetNodeId, (bucket) => ({
+          historyByTaskId: { ...bucket.historyByTaskId, [taskId]: fallback },
+        })),
+      );
       return fallback;
     }
 
     const generation = terminalGeneration;
-    set((prev) => {
-      const prevEntry = prev.historyByTaskId[taskId];
-      return {
-        historyByTaskId: {
-          ...prev.historyByTaskId,
-          [taskId]: {
-            chunks: prevEntry?.chunks ?? [],
-            earliestAvailableOffset: prevEntry?.earliestAvailableOffset ?? '0',
-            oldestLoadedOffset: prevEntry?.oldestLoadedOffset ?? '0',
-            latestLoadedOffset: prevEntry?.latestLoadedOffset ?? '0',
-            hasMoreBefore: prevEntry?.hasMoreBefore ?? false,
-            loading: true,
-            loadingEarlier: false,
-            loaded: prevEntry?.loaded ?? false,
-            version: prevEntry?.version ?? 0,
+    set((prev) =>
+      applyTerminalNodePatch(prev, targetNodeId, (bucket) => {
+        const prevEntry = bucket.historyByTaskId[taskId];
+        return {
+          historyByTaskId: {
+            ...bucket.historyByTaskId,
+            [taskId]: {
+              chunks: prevEntry?.chunks ?? [],
+              earliestAvailableOffset: prevEntry?.earliestAvailableOffset ?? '0',
+              oldestLoadedOffset: prevEntry?.oldestLoadedOffset ?? '0',
+              latestLoadedOffset: prevEntry?.latestLoadedOffset ?? '0',
+              hasMoreBefore: prevEntry?.hasMoreBefore ?? false,
+              loading: true,
+              loadingEarlier: false,
+              loaded: prevEntry?.loaded ?? false,
+              version: prevEntry?.version ?? 0,
+            },
           },
-        },
-      };
-    });
+        };
+      }),
+    );
 
     try {
       const res = await client.getBackgroundTaskHistory({
@@ -616,7 +620,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       });
       if (generation !== terminalGeneration) return null;
       if (res.task) {
-        get().upsertSessionTask(res.task);
+        get().upsertSessionTask(res.task, targetNodeId);
       }
 
       const rawData = res.logChunk instanceof Uint8Array ? res.logChunk : new Uint8Array(0);
@@ -635,97 +639,111 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       }
 
       let committed: TaskHistoryState | null = null;
-      set((prev) => {
-        const prevEntry = prev.historyByTaskId[taskId];
-        const nextEntry: TaskHistoryState = {
-          chunks,
-          earliestAvailableOffset: res.earliestAvailableOffset,
-          oldestLoadedOffset: res.startOffset,
-          latestLoadedOffset: res.endOffset,
-          hasMoreBefore:
-            Boolean(res.hasMoreBefore) &&
-            parseOffsetBigInt(res.startOffset) > parseOffsetBigInt(res.earliestAvailableOffset),
-          loading: false,
-          loadingEarlier: false,
-          loaded: true,
-          version: (prevEntry?.version ?? 0) + 1,
-        };
-        committed = nextEntry;
-        const prevLatestBig = parseOffsetBigInt(prev.latestOffsets[taskId]);
-        const nextLatestOffset =
-          endOffsetBig > prevLatestBig ? res.endOffset : (prev.latestOffsets[taskId] ?? res.endOffset);
-        return {
-          historyByTaskId: {
-            ...prev.historyByTaskId,
-            [taskId]: nextEntry,
-          },
-          timelineEventsByTaskId: {
-            ...prev.timelineEventsByTaskId,
-            [taskId]: mergeTimelineEvents(prev.timelineEventsByTaskId[taskId] ?? [], incomingEvents),
-          },
-          latestOffsets: {
-            ...prev.latestOffsets,
-            [taskId]: nextLatestOffset,
-          },
-        };
-      });
-      return committed;
-    } catch (err) {
-      if (generation !== terminalGeneration) return null;
-      if (isUnimplementedError(err)) {
-        let fallbackEntry: TaskHistoryState | null = null;
-        set((prev) => {
-          const prevEntry = prev.historyByTaskId[taskId];
-          fallbackEntry = {
-            chunks: prevEntry?.chunks ?? [],
-            earliestAvailableOffset: prevEntry?.earliestAvailableOffset ?? '0',
-            oldestLoadedOffset: prevEntry?.oldestLoadedOffset ?? '0',
-            latestLoadedOffset: prevEntry?.latestLoadedOffset ?? '0',
-            hasMoreBefore: false,
+      set((prev) =>
+        applyTerminalNodePatch(prev, targetNodeId, (bucket) => {
+          const prevEntry = bucket.historyByTaskId[taskId];
+          const nextEntry: TaskHistoryState = {
+            chunks,
+            earliestAvailableOffset: res.earliestAvailableOffset,
+            oldestLoadedOffset: res.startOffset,
+            latestLoadedOffset: res.endOffset,
+            hasMoreBefore:
+              Boolean(res.hasMoreBefore) &&
+              parseOffsetBigInt(res.startOffset) > parseOffsetBigInt(res.earliestAvailableOffset),
             loading: false,
             loadingEarlier: false,
             loaded: true,
             version: (prevEntry?.version ?? 0) + 1,
           };
+          committed = nextEntry;
+          const prevLatestBig = parseOffsetBigInt(bucket.latestOffsets[taskId]);
+          const nextLatestOffset =
+            endOffsetBig > prevLatestBig
+              ? res.endOffset
+              : (bucket.latestOffsets[taskId] ?? res.endOffset);
           return {
             historyByTaskId: {
-              ...prev.historyByTaskId,
-              [taskId]: fallbackEntry,
+              ...bucket.historyByTaskId,
+              [taskId]: nextEntry,
+            },
+            timelineEventsByTaskId: {
+              ...bucket.timelineEventsByTaskId,
+              [taskId]: mergeTimelineEvents(
+                bucket.timelineEventsByTaskId[taskId] ?? [],
+                incomingEvents,
+              ),
+            },
+            latestOffsets: {
+              ...bucket.latestOffsets,
+              [taskId]: nextLatestOffset,
             },
           };
-        });
+        }),
+      );
+      return committed;
+    } catch (err) {
+      if (generation !== terminalGeneration) return null;
+      if (isUnimplementedError(err)) {
+        let fallbackEntry: TaskHistoryState | null = null;
+        set((prev) =>
+          applyTerminalNodePatch(prev, targetNodeId, (bucket) => {
+            const prevEntry = bucket.historyByTaskId[taskId];
+            fallbackEntry = {
+              chunks: prevEntry?.chunks ?? [],
+              earliestAvailableOffset: prevEntry?.earliestAvailableOffset ?? '0',
+              oldestLoadedOffset: prevEntry?.oldestLoadedOffset ?? '0',
+              latestLoadedOffset: prevEntry?.latestLoadedOffset ?? '0',
+              hasMoreBefore: false,
+              loading: false,
+              loadingEarlier: false,
+              loaded: true,
+              version: (prevEntry?.version ?? 0) + 1,
+            };
+            return {
+              historyByTaskId: {
+                ...bucket.historyByTaskId,
+                [taskId]: fallbackEntry,
+              },
+            };
+          }),
+        );
         return fallbackEntry;
       }
       const message = err instanceof Error ? err.message : String(err);
       let erroredEntry: TaskHistoryState | null = null;
-      set((prev) => {
-        const prevEntry = prev.historyByTaskId[taskId];
-        erroredEntry = {
-          chunks: prevEntry?.chunks ?? [],
-          earliestAvailableOffset: prevEntry?.earliestAvailableOffset ?? '0',
-          oldestLoadedOffset: prevEntry?.oldestLoadedOffset ?? '0',
-          latestLoadedOffset: prevEntry?.latestLoadedOffset ?? '0',
-          hasMoreBefore: prevEntry?.hasMoreBefore ?? false,
-          loading: false,
-          loadingEarlier: false,
-          loaded: prevEntry?.loaded ?? false,
-          version: prevEntry?.version ?? 0,
-          error: message,
-        };
-        return {
-          historyByTaskId: {
-            ...prev.historyByTaskId,
-            [taskId]: erroredEntry,
-          },
-        };
-      });
+      set((prev) =>
+        applyTerminalNodePatch(prev, targetNodeId, (bucket) => {
+          const prevEntry = bucket.historyByTaskId[taskId];
+          erroredEntry = {
+            chunks: prevEntry?.chunks ?? [],
+            earliestAvailableOffset: prevEntry?.earliestAvailableOffset ?? '0',
+            oldestLoadedOffset: prevEntry?.oldestLoadedOffset ?? '0',
+            latestLoadedOffset: prevEntry?.latestLoadedOffset ?? '0',
+            hasMoreBefore: prevEntry?.hasMoreBefore ?? false,
+            loading: false,
+            loadingEarlier: false,
+            loaded: prevEntry?.loaded ?? false,
+            version: prevEntry?.version ?? 0,
+            error: message,
+          };
+          return {
+            historyByTaskId: {
+              ...bucket.historyByTaskId,
+              [taskId]: erroredEntry,
+            },
+          };
+        }),
+      );
       return erroredEntry;
     }
   },
 
-  loadEarlierHistory: async (taskId, chunkBytes = DEFAULT_HISTORY_CHUNK_BYTES) => {
+  loadEarlierHistory: async (taskId, chunkBytes = DEFAULT_HISTORY_CHUNK_BYTES, explicitNodeId) => {
     if (!taskId) return null;
-    const current = get().historyByTaskId[taskId];
+    const rawNode = (explicitNodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    const current = readTerminalNodeBucket(get(), targetNodeId).historyByTaskId[taskId];
     if (!current || !current.loaded || current.loading || current.loadingEarlier) {
       return current ?? null;
     }
@@ -733,21 +751,22 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     const earliestBig = parseOffsetBigInt(current.earliestAvailableOffset);
     if (!current.hasMoreBefore || oldestBig <= earliestBig) {
       if (current.hasMoreBefore) {
-        set((prev) => {
-          const entry = prev.historyByTaskId[taskId];
-          if (!entry) return prev;
-          return {
-            historyByTaskId: {
-              ...prev.historyByTaskId,
-              [taskId]: { ...entry, hasMoreBefore: false },
-            },
-          };
-        });
+        set((prev) =>
+          applyTerminalNodePatch(prev, targetNodeId, (bucket) => {
+            const entry = bucket.historyByTaskId[taskId];
+            if (!entry) return {};
+            return {
+              historyByTaskId: {
+                ...bucket.historyByTaskId,
+                [taskId]: { ...entry, hasMoreBefore: false },
+              },
+            };
+          }),
+        );
       }
-      return get().historyByTaskId[taskId] ?? null;
+      return readTerminalNodeBucket(get(), targetNodeId).historyByTaskId[taskId] ?? null;
     }
 
-    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
     const client = getScopedTerminalClient(targetNodeId);
     if (typeof client.getBackgroundTaskHistory !== 'function') {
       return current;
@@ -755,16 +774,18 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 
     const generation = terminalGeneration;
     const beforeOffset = current.oldestLoadedOffset;
-    set((prev) => {
-      const entry = prev.historyByTaskId[taskId];
-      if (!entry) return prev;
-      return {
-        historyByTaskId: {
-          ...prev.historyByTaskId,
-          [taskId]: { ...entry, loadingEarlier: true, error: undefined },
-        },
-      };
-    });
+    set((prev) =>
+      applyTerminalNodePatch(prev, targetNodeId, (bucket) => {
+        const entry = bucket.historyByTaskId[taskId];
+        if (!entry) return {};
+        return {
+          historyByTaskId: {
+            ...bucket.historyByTaskId,
+            [taskId]: { ...entry, loadingEarlier: true, error: undefined },
+          },
+        };
+      }),
+    );
 
     try {
       const res = await client.getBackgroundTaskHistory({
@@ -776,71 +797,78 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       if (generation !== terminalGeneration) return null;
 
       let updated: TaskHistoryState | null = null;
-      set((prev) => {
-        const entry = prev.historyByTaskId[taskId];
-        if (!entry) return prev;
-        const rawData = res.logChunk instanceof Uint8Array ? res.logChunk : new Uint8Array(0);
-        const nextChunks =
-          rawData.byteLength > 0
-            ? prependHistoryChunk(entry.chunks, {
-                startOffset: res.startOffset,
-                endOffset: res.endOffset,
-                data: rawData,
-              })
-            : entry.chunks;
-        const resStartBig = parseOffsetBigInt(res.startOffset);
-        const entryOldestBig = parseOffsetBigInt(entry.oldestLoadedOffset);
-        const nextOldestBig = resStartBig < entryOldestBig ? resStartBig : entryOldestBig;
-        const nextOldestOffset = nextOldestBig.toString();
-        const nextEarliestOffset = res.earliestAvailableOffset || entry.earliestAvailableOffset;
-        const madeProgress = nextOldestBig < entryOldestBig || rawData.byteLength > 0;
-        const nextHasMore =
-          Boolean(res.hasMoreBefore) &&
-          madeProgress &&
-          nextOldestBig > parseOffsetBigInt(nextEarliestOffset);
+      set((prev) =>
+        applyTerminalNodePatch(prev, targetNodeId, (bucket) => {
+          const entry = bucket.historyByTaskId[taskId];
+          if (!entry) return {};
+          const rawData = res.logChunk instanceof Uint8Array ? res.logChunk : new Uint8Array(0);
+          const nextChunks =
+            rawData.byteLength > 0
+              ? prependHistoryChunk(entry.chunks, {
+                  startOffset: res.startOffset,
+                  endOffset: res.endOffset,
+                  data: rawData,
+                })
+              : entry.chunks;
+          const resStartBig = parseOffsetBigInt(res.startOffset);
+          const entryOldestBig = parseOffsetBigInt(entry.oldestLoadedOffset);
+          const nextOldestBig = resStartBig < entryOldestBig ? resStartBig : entryOldestBig;
+          const nextOldestOffset = nextOldestBig.toString();
+          const nextEarliestOffset = res.earliestAvailableOffset || entry.earliestAvailableOffset;
+          const madeProgress = nextOldestBig < entryOldestBig || rawData.byteLength > 0;
+          const nextHasMore =
+            Boolean(res.hasMoreBefore) &&
+            madeProgress &&
+            nextOldestBig > parseOffsetBigInt(nextEarliestOffset);
 
-        const nextEntry: TaskHistoryState = {
-          ...entry,
-          chunks: nextChunks,
-          earliestAvailableOffset: nextEarliestOffset,
-          oldestLoadedOffset: nextOldestOffset,
-          hasMoreBefore: nextHasMore,
-          loadingEarlier: false,
-          version: entry.version + 1,
-          error: undefined,
-        };
-        updated = nextEntry;
-        return {
-          historyByTaskId: {
-            ...prev.historyByTaskId,
-            [taskId]: nextEntry,
-          },
-        };
-      });
+          const nextEntry: TaskHistoryState = {
+            ...entry,
+            chunks: nextChunks,
+            earliestAvailableOffset: nextEarliestOffset,
+            oldestLoadedOffset: nextOldestOffset,
+            hasMoreBefore: nextHasMore,
+            loadingEarlier: false,
+            version: entry.version + 1,
+            error: undefined,
+          };
+          updated = nextEntry;
+          return {
+            historyByTaskId: {
+              ...bucket.historyByTaskId,
+              [taskId]: nextEntry,
+            },
+          };
+        }),
+      );
       return updated;
     } catch (err) {
       if (generation !== terminalGeneration) return null;
       const message = err instanceof Error ? err.message : String(err);
       let errored: TaskHistoryState | null = null;
-      set((prev) => {
-        const entry = prev.historyByTaskId[taskId];
-        if (!entry) return prev;
-        errored = { ...entry, loadingEarlier: false, error: message };
-        return {
-          historyByTaskId: {
-            ...prev.historyByTaskId,
-            [taskId]: errored,
-          },
-        };
-      });
+      set((prev) =>
+        applyTerminalNodePatch(prev, targetNodeId, (bucket) => {
+          const entry = bucket.historyByTaskId[taskId];
+          if (!entry) return {};
+          errored = { ...entry, loadingEarlier: false, error: message };
+          return {
+            historyByTaskId: {
+              ...bucket.historyByTaskId,
+              [taskId]: errored,
+            },
+          };
+        }),
+      );
       return errored;
     }
   },
 
-  deleteTaskHistory: async (taskId) => {
-    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
+  deleteTaskHistory: async (taskId, explicitNodeId) => {
+    const rawNode = (explicitNodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
     const taskKey = makeTerminalTaskKey(targetNodeId, taskId);
     clearWatch(taskKey);
+    if (targetNodeId !== 'default') clearWatch(makeTerminalTaskKey('default', taskId));
     const client = getScopedTerminalClient(targetNodeId);
     if (typeof client.deleteBackgroundTaskHistory !== 'function') {
       throw new Error('UNIMPLEMENTED: BackgroundService.DeleteBackgroundTaskHistory');
@@ -849,68 +877,11 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     outputOffsets.delete(taskKey);
     outputBuffers.delete(taskKey);
 
-    set((prev) => {
-      const deletedTask = findTaskAcrossBuckets(prev, taskId);
-      const nextTasks = prev.tasks.filter((task) => task.taskId !== taskId);
-      const nextSessionBuckets: Record<string, BackgroundTaskSummary__Output[]> = {};
-      for (const [sid, list] of Object.entries(prev.sessionTasksBySessionId)) {
-        const filtered = list.filter((task) => task.taskId !== taskId);
-        nextSessionBuckets[sid] = filtered;
-      }
-
-      const nextHistory = { ...prev.historyByTaskId };
-      delete nextHistory[taskId];
-      const nextTimeline = { ...prev.timelineEventsByTaskId };
-      delete nextTimeline[taskId];
-      const nextWatched = { ...prev.watchedTaskIds };
-      delete nextWatched[taskId];
-      const nextOffsets = { ...prev.latestOffsets };
-      delete nextOffsets[taskId];
-      const nextOwners = { ...prev.viewportOwners };
-      delete nextOwners[taskId];
-      const nextSizes = { ...prev.taskSizes };
-      delete nextSizes[taskId];
-      const nextUrls = { ...prev.detectedLocalUrls };
-      delete nextUrls[taskId];
-      const nextUnlocked = { ...prev.unlockedAgentTaskIds };
-      delete nextUnlocked[taskId];
-      const nextPaused = { ...prev.scrollPausedTaskIds };
-      delete nextPaused[taskId];
-      const nextSearch = { ...prev.searchOpenByTaskId };
-      delete nextSearch[taskId];
-
-      let nextActiveTaskId = prev.activeTaskId;
-      if (prev.activeTaskId === taskId) {
-        const preferredBucket =
-          deletedTask?.sessionId && nextSessionBuckets[deletedTask.sessionId]?.length
-            ? nextSessionBuckets[deletedTask.sessionId]
-            : null;
-        if (preferredBucket && preferredBucket.length > 0) {
-          nextActiveTaskId = preferredBucket[0].taskId;
-        } else if (nextTasks.length > 0) {
-          nextActiveTaskId = nextTasks[0].taskId;
-        } else {
-          const fallbackTask = Object.values(nextSessionBuckets).find((list) => list.length > 0)?.[0];
-          nextActiveTaskId = fallbackTask?.taskId ?? null;
-        }
-      }
-
-      return {
-        tasks: nextTasks,
-        sessionTasksBySessionId: nextSessionBuckets,
-        historyByTaskId: nextHistory,
-        timelineEventsByTaskId: nextTimeline,
-        watchedTaskIds: nextWatched,
-        latestOffsets: nextOffsets,
-        viewportOwners: nextOwners,
-        taskSizes: nextSizes,
-        detectedLocalUrls: nextUrls,
-        unlockedAgentTaskIds: nextUnlocked,
-        scrollPausedTaskIds: nextPaused,
-        searchOpenByTaskId: nextSearch,
-        activeTaskId: nextActiveTaskId,
-      };
-    });
+    set((prev) =>
+      applyTerminalNodePatch(prev, targetNodeId, (bucket) =>
+        removeTaskFromTerminalBucket(bucket, taskId),
+      ),
+    );
 
     return res;
   },
@@ -943,7 +914,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       title: req.title ?? `Shell · ${extractProjectName(req.workspaceRoot)}`,
     });
     const task = normalizeBackgroundTaskSummary(rawTask);
-    if (terminalGeneration !== generation || get().activeNodeId !== targetNodeId) return task;
+    if (terminalGeneration !== generation || !isSameTerminalNode(get().activeNodeId, targetNodeId)) return task;
     useWorkspaceStore.getState().rememberCanonicalRoot(req.workspaceRoot, task.workspaceRoot);
     taskListRevision++;
     set((prev) => ({
@@ -954,23 +925,46 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     return task;
   },
 
-  writeInput: (taskId, data) =>
-    getScopedTerminalClient(resolveTerminalNodeId(get().activeNodeId)).writePtyInput(taskId, data),
+  writeInput: (taskId, data, explicitNodeId) => {
+    const rawNode = (explicitNodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    return getScopedTerminalClient(targetNodeId).writePtyInput(taskId, data);
+  },
 
-  resizeTask: (taskId, cols, rows) =>
-    getScopedTerminalClient(resolveTerminalNodeId(get().activeNodeId)).resizePty(taskId, cols, rows),
+  resizeTask: (taskId, cols, rows, explicitNodeId) => {
+    const rawNode = (explicitNodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
+    return getScopedTerminalClient(targetNodeId).resizePty(taskId, cols, rows);
+  },
 
-  claimViewport: async (taskId, cols, rows) => {
-    const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
+  claimViewport: async (taskId, cols, rows, explicitNodeId) => {
+    const rawNode = (explicitNodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
     const response = await getScopedTerminalClient(targetNodeId).claimViewport(taskId, cols, rows);
     const task = response.task ? normalizeBackgroundTaskSummary(response.task) : null;
-    if (response.ok && task && get().activeNodeId === targetNodeId) {
-      set((prev) => ({
-        tasks: prev.tasks.map((current) => (current.taskId === taskId ? task : current)),
-        sessionTasksBySessionId: mapTaskInSessionBuckets(prev.sessionTasksBySessionId, taskId, () => task),
-        viewportOwners: { ...prev.viewportOwners, [taskId]: task.viewportOwnerClientId },
-        taskSizes: { ...prev.taskSizes, [taskId]: { cols: task.cols, rows: task.rows } },
-      }));
+    if (response.ok) {
+      const fallbackOwner = useConnectionStore.getState().connection.clientId;
+      set((prev) =>
+        applyTerminalNodePatch(prev, targetNodeId, (bucket) => {
+          if (task) {
+            return upsertNormalizedTaskIntoBucket(bucket, task);
+          }
+          const nextOwners = fallbackOwner
+            ? { ...bucket.viewportOwners, [taskId]: fallbackOwner }
+            : bucket.viewportOwners;
+          const nextSizes =
+            cols > 0 && rows > 0
+              ? { ...bucket.taskSizes, [taskId]: { cols, rows } }
+              : bucket.taskSizes;
+          return {
+            viewportOwners: nextOwners,
+            taskSizes: nextSizes,
+          };
+        }),
+      );
     }
     return response;
   },
@@ -979,10 +973,10 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     const targetNodeId = resolveTerminalNodeId(get().activeNodeId);
     const target = findTaskAcrossBuckets(get(), taskId);
     const res = await getScopedTerminalClient(targetNodeId).killBackgroundTask(taskId, force);
-    if (res.task && get().activeNodeId === targetNodeId) {
+    if (res.task && isSameTerminalNode(get().activeNodeId, targetNodeId)) {
       get().upsertSessionTask(res.task);
     }
-    if (get().activeNodeId !== targetNodeId) return res;
+    if (!isSameTerminalNode(get().activeNodeId, targetNodeId)) return res;
     if (target?.scope === 'TASK_SCOPE_SESSION' && target.sessionId) {
       await get().refreshSessionTasks(target.sessionId);
     } else if (target?.scope === 'TASK_SCOPE_WORKSPACE' && target.workspaceRoot) {
@@ -1000,31 +994,46 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 
   applyBackgroundFrame: (frame) => {
     const { taskId } = frame;
-    const targetNodeId = (frame.nodeId ?? '').trim() || get().activeNodeId || 'default';
-    const taskKey = makeTerminalTaskKey(targetNodeId, taskId);
-    const watch = watches.get(taskKey);
-    if (watch) watch.lastActivity = Date.now();
     const stateNow = get();
+    const resolvedActiveNodeId = resolveTerminalNodeId(stateNow.activeNodeId);
+    const rawFrameNode = (frame.nodeId ?? '').trim();
+    const targetNodeId =
+      rawFrameNode && rawFrameNode !== 'default' ? rawFrameNode : resolvedActiveNodeId;
+    const taskKey = makeTerminalTaskKey(targetNodeId, taskId);
     const isActiveTarget =
-      targetNodeId === stateNow.activeNodeId ||
-      stateNow.activeNodeId === 'default' ||
-      !frame.nodeId;
+      !rawFrameNode ||
+      rawFrameNode === 'default' ||
+      targetNodeId === resolvedActiveNodeId ||
+      resolvedActiveNodeId === 'default';
+    const watch =
+      watches.get(taskKey) ??
+      (isActiveTarget ? watches.get(makeTerminalTaskKey(resolvedActiveNodeId, taskId)) : undefined) ??
+      (isActiveTarget ? watches.get(makeTerminalTaskKey('default', taskId)) : undefined);
+    if (watch) watch.lastActivity = Date.now();
     if (frame.event === 'ptyOutput' && frame.ptyOutput?.data) {
       const checkpoint = isActiveTarget
         ? stateNow.latestOffsets[taskId]
         : stateNow.byNode[targetNodeId]?.latestOffsets[taskId];
-      ptyOutputSink(taskKey, frame.offset, frame.ptyOutput.data, checkpoint);
+      const extraListenerKeys: string[] = [];
+      if (isActiveTarget) {
+        const activeKey = makeTerminalTaskKey(resolvedActiveNodeId, taskId);
+        if (activeKey !== taskKey) extraListenerKeys.push(activeKey);
+        const defaultKey = makeTerminalTaskKey('default', taskId);
+        if (defaultKey !== taskKey && defaultKey !== activeKey) extraListenerKeys.push(defaultKey);
+      }
+      ptyOutputSink(taskKey, frame.offset, frame.ptyOutput.data, checkpoint, extraListenerKeys);
       return;
     }
 
     if (!isActiveTarget) {
-      const bgBucket = stateNow.byNode[targetNodeId];
-      if (!bgBucket) return;
       if (frame.event === 'taskTimelineEvent' && frame.taskTimelineEvent) {
         const normalizedEvent = normalizeTaskTimelineEvent(frame.taskTimelineEvent);
         set((prev) => {
-          const b = prev.byNode[targetNodeId];
-          if (!b) return prev;
+          const b = prev.byNode[targetNodeId] ?? createEmptyTerminalBucket();
+          const nextOffset =
+            frame.offset && parseOffsetBigInt(frame.offset) > parseOffsetBigInt(b.latestOffsets[taskId])
+              ? frame.offset
+              : b.latestOffsets[taskId];
           return {
             byNode: {
               ...prev.byNode,
@@ -1036,11 +1045,124 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
                     normalizedEvent,
                   ]),
                 },
+                ...(nextOffset
+                  ? { latestOffsets: { ...b.latestOffsets, [taskId]: nextOffset } }
+                  : {}),
               },
             },
           };
         });
+        return;
       }
+      const bgOwner = frame.event === 'viewportOwnerChanged' ? frame.viewportOwnerChanged : undefined;
+      const bgSize = frame.event === 'ptyResized' ? frame.ptyResized : bgOwner;
+      const bgState = frame.event === 'taskStateChanged' ? frame.taskStateChanged : undefined;
+      if (!bgOwner && !bgSize && !bgState) {
+        if (frame.event === 'heartbeat') {
+          const offset = outputOffsets.get(taskKey)?.toString();
+          if (offset && prevOffsetDiffers(stateNow.byNode[targetNodeId]?.latestOffsets[taskId], offset)) {
+            set((prev) => {
+              const b = prev.byNode[targetNodeId];
+              if (!b) return prev;
+              return {
+                byNode: {
+                  ...prev.byNode,
+                  [targetNodeId]: {
+                    ...b,
+                    latestOffsets: { ...b.latestOffsets, [taskId]: offset },
+                  },
+                },
+              };
+            });
+          }
+        }
+        return;
+      }
+      const bgMissing = bgState ? /\bNOT_FOUND\b|\btask.+not found\b/i.test(bgState.message) : false;
+      const bgBucket = stateNow.byNode[targetNodeId];
+      const bgExistingTask = bgBucket ? findTaskAcrossBuckets(bgBucket, taskId) : undefined;
+      const bgAlreadyTerminal = Boolean(bgExistingTask && isTaskStatusTerminal(bgExistingTask.status));
+      if (bgMissing && bgAlreadyTerminal) {
+        clearWatch(taskKey);
+        set((prev) => {
+          const b = prev.byNode[targetNodeId];
+          if (!b || !b.watchedTaskIds[taskId]) return prev;
+          const watchedTaskIds = { ...b.watchedTaskIds };
+          delete watchedTaskIds[taskId];
+          return {
+            byNode: {
+              ...prev.byNode,
+              [targetNodeId]: { ...b, watchedTaskIds },
+            },
+          };
+        });
+        return;
+      }
+      const bgStatus = bgMissing ? 'TASK_STATUS_FAILED' : bgState?.status;
+      const bgEnded = Boolean(bgStatus && isTaskStatusTerminal(bgStatus));
+      if (bgEnded) clearWatch(taskKey);
+      set((prev) => {
+        const b = prev.byNode[targetNodeId] ?? createEmptyTerminalBucket();
+        const actualSize =
+          bgSize && bgSize.cols > 0 && bgSize.rows > 0
+            ? { cols: bgSize.cols, rows: bgSize.rows }
+            : undefined;
+        const watchedTaskIds = { ...b.watchedTaskIds };
+        if (bgEnded) delete watchedTaskIds[taskId];
+        const offset = outputOffsets.get(taskKey)?.toString() ?? b.latestOffsets[taskId];
+        const patchTask = (task: BackgroundTaskSummary__Output): BackgroundTaskSummary__Output => {
+          if (bgMissing && isTaskStatusTerminal(task.status)) return task;
+          const shouldApplyStatus = Boolean(
+            bgState && bgStatus && bgStatus !== 'TASK_STATUS_UNSPECIFIED',
+          );
+          const nextExitCode = bgMissing ? -1 : bgState?.exitCode;
+          const nextHasExitCode = shouldApplyStatus
+            ? bgStatus === 'TASK_STATUS_EXITED' || task.hasExitCode
+            : task.hasExitCode;
+          const nextCapabilities: TaskCapabilities__Output | null =
+            shouldApplyStatus && bgEnded
+              ? {
+                  canWriteInput: false,
+                  canResizeViewport: false,
+                  canStopDirectly: false,
+                  canRequestAgentStop: false,
+                }
+              : task.capabilities;
+          return {
+            ...task,
+            ...actualSize,
+            ...(bgOwner ? { viewportOwnerClientId: bgOwner.ownerClientId } : {}),
+            ...(shouldApplyStatus
+              ? {
+                  status: bgStatus!,
+                  exitCode: nextExitCode ?? task.exitCode,
+                  hasExitCode: nextHasExitCode,
+                  capabilities: nextCapabilities,
+                }
+              : {}),
+          };
+        };
+        return {
+          byNode: {
+            ...prev.byNode,
+            [targetNodeId]: {
+              ...b,
+              latestOffsets: offset ? { ...b.latestOffsets, [taskId]: offset } : b.latestOffsets,
+              watchedTaskIds: bgEnded ? watchedTaskIds : b.watchedTaskIds,
+              viewportOwners: bgOwner
+                ? { ...b.viewportOwners, [taskId]: bgOwner.ownerClientId }
+                : b.viewportOwners,
+              taskSizes: actualSize ? { ...b.taskSizes, [taskId]: actualSize } : b.taskSizes,
+              tasks: b.tasks.map((task) => (task.taskId === taskId ? patchTask(task) : task)),
+              sessionTasksBySessionId: mapTaskInSessionBuckets(
+                b.sessionTasksBySessionId,
+                taskId,
+                patchTask,
+              ),
+            },
+          },
+        };
+      });
       return;
     }
 
@@ -1157,9 +1279,12 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   handleBackgroundStreamError: (taskId, error, nodeId) => {
     const trimmed = taskId.trim();
     if (!trimmed) return;
-    const targetNodeId = (nodeId ?? '').trim() || get().activeNodeId || 'default';
+    const rawNode = (nodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
     const taskKey = makeTerminalTaskKey(targetNodeId, trimmed);
     clearWatch(taskKey);
+    if (targetNodeId !== 'default') clearWatch(makeTerminalTaskKey('default', trimmed));
     const afterOffset =
       outputOffsets.get(taskKey)?.toString() ?? get().latestOffsets[trimmed] ?? '0';
     if (isMissingTask(error)) {
@@ -1177,7 +1302,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       });
       return;
     }
-    if (targetNodeId === get().activeNodeId || !nodeId) {
+    if (isSameTerminalNode(get().activeNodeId, targetNodeId) || !rawNode) {
       set((prev) => {
         if (!prev.watchedTaskIds[trimmed]) return prev;
         const watchedTaskIds = { ...prev.watchedTaskIds };
@@ -1188,7 +1313,9 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   },
 
   ensureWatchTask: async (taskId, nodeId) => {
-    const targetNodeId = (nodeId ?? '').trim() || resolveTerminalNodeId(get().activeNodeId);
+    const rawNode = (nodeId ?? '').trim();
+    const targetNodeId =
+      rawNode && rawNode !== 'default' ? rawNode : resolveTerminalNodeId(get().activeNodeId);
     const taskKey = makeTerminalTaskKey(targetNodeId, taskId);
     if (!taskId || watches.has(taskKey)) return;
     const existingTask = findTaskAcrossBuckets(get(), taskId);
@@ -1204,9 +1331,10 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     const watch: BackgroundWatch = { phase: 'subscribing', lastActivity: Date.now(), nodeId: targetNodeId, taskId };
     watches.set(taskKey, watch);
     watch.attachTimer = setTimeout(() => {
-      if (watches.get(taskKey) !== watch || watch.phase !== 'subscribing') return;
-      clearWatch(taskKey);
-      if (get().activeNodeId === targetNodeId) {
+      const currentKey = makeTerminalTaskKey(watch.nodeId, watch.taskId);
+      if (watches.get(currentKey) !== watch || watch.phase !== 'subscribing') return;
+      clearWatch(currentKey);
+      if (isSameTerminalNode(get().activeNodeId, watch.nodeId)) {
         set((prev) => {
           if (!prev.watchedTaskIds[taskId]) return prev;
           const next = { ...prev.watchedTaskIds };
@@ -1222,34 +1350,41 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     try {
       const result = await lockedClient.watchBackground(taskId, afterOffset);
       if (result?.watching === false) throw new Error('未能附着终端');
-      if (watches.get(taskKey) !== watch) return;
+      const liveKey = makeTerminalTaskKey(watch.nodeId, watch.taskId);
+      if (watches.get(liveKey) !== watch) return;
       clearTimeout(watch.attachTimer);
       watch.attachTimer = undefined;
       watch.phase = 'connected';
       watch.lastActivity = Date.now();
-      if (get().activeNodeId === targetNodeId) {
+      if (isSameTerminalNode(get().activeNodeId, watch.nodeId)) {
         set((prev) => ({
           watchedTaskIds: { ...prev.watchedTaskIds, [taskId]: true },
         }));
       }
       watch.timer = setInterval(() => {
         if (Date.now() - watch.lastActivity < 60_000) return;
-        clearWatch(taskKey);
-        void get().ensureWatchTask(taskId, targetNodeId);
+        const currentKey = makeTerminalTaskKey(watch.nodeId, watch.taskId);
+        if (watches.get(currentKey) !== watch) {
+          clearInterval(watch.timer);
+          return;
+        }
+        clearWatch(currentKey);
+        void get().ensureWatchTask(watch.taskId, watch.nodeId);
       }, 15_000);
     } catch (error) {
-      if (watches.get(taskKey) !== watch) return;
-      clearWatch(taskKey);
+      const errKey = makeTerminalTaskKey(watch.nodeId, watch.taskId);
+      if (watches.get(errKey) !== watch) return;
+      clearWatch(errKey);
       if (isMissingTask(error)) {
         get().applyBackgroundFrame({
-          nodeId: targetNodeId,
+          nodeId: watch.nodeId,
           taskId,
           offset: afterOffset,
           timestampUnixMs: String(Date.now()),
           event: 'taskStateChanged',
           taskStateChanged: { status: 'TASK_STATUS_FAILED', exitCode: -1, message: 'NOT_FOUND' },
         });
-      } else if (get().activeNodeId === targetNodeId) {
+      } else if (isSameTerminalNode(get().activeNodeId, watch.nodeId)) {
         set((prev) => {
           const next = { ...prev.watchedTaskIds };
           delete next[taskId];
@@ -1260,15 +1395,47 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   },
 
   releaseWatchTask: async (taskId, nodeId) => {
-    const targetNodeId = (nodeId ?? '').trim() || resolveTerminalNodeId(get().activeNodeId);
+    if (!taskId) return;
+    const rawNode = (nodeId ?? '').trim();
+    const resolvedNodeId = resolveTerminalNodeId(get().activeNodeId);
+    if (rawNode === 'default') {
+      const defaultKey = makeTerminalTaskKey('default', taskId);
+      if (!watches.has(defaultKey)) return;
+      clearWatch(defaultKey);
+      const hasConcreteWatch =
+        resolvedNodeId !== 'default' && watches.has(makeTerminalTaskKey(resolvedNodeId, taskId));
+      if (hasConcreteWatch) return;
+      if (isSameTerminalNode(get().activeNodeId, resolvedNodeId)) {
+        set((prev) => {
+          const next = { ...prev.watchedTaskIds };
+          delete next[taskId];
+          const offset = outputOffsets.get(defaultKey)?.toString();
+          return {
+            watchedTaskIds: next,
+            latestOffsets: offset ? { ...prev.latestOffsets, [taskId]: offset } : prev.latestOffsets,
+          };
+        });
+      }
+      const unwatch = getScopedTerminalClient(resolvedNodeId).unwatchBackground;
+      if (typeof unwatch === 'function') {
+        await unwatch(taskId).catch(() => {});
+      }
+      return;
+    }
+
+    const targetNodeId = rawNode || resolvedNodeId;
     const taskKey = makeTerminalTaskKey(targetNodeId, taskId);
-    if (!taskId || !watches.has(taskKey)) return;
-    clearWatch(taskKey);
-    if (get().activeNodeId === targetNodeId) {
+    const defaultKey = makeTerminalTaskKey('default', taskId);
+    const hadTarget = watches.has(taskKey);
+    const hadDefault = targetNodeId !== 'default' && watches.has(defaultKey);
+    if (!hadTarget && !hadDefault) return;
+    if (hadTarget) clearWatch(taskKey);
+    if (hadDefault) clearWatch(defaultKey);
+    if (isSameTerminalNode(get().activeNodeId, targetNodeId)) {
       set((prev) => {
         const next = { ...prev.watchedTaskIds };
         delete next[taskId];
-        const offset = outputOffsets.get(taskKey)?.toString();
+        const offset = (outputOffsets.get(taskKey) ?? outputOffsets.get(defaultKey))?.toString();
         return {
           watchedTaskIds: next,
           latestOffsets: offset ? { ...prev.latestOffsets, [taskId]: offset } : prev.latestOffsets,
@@ -1281,18 +1448,51 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     }
   },
 
-  subscribeTaskOutput: (taskId, listener, replay = true) => {
-    const taskKey = makeTerminalTaskKey(get().activeNodeId || 'default', taskId);
+  subscribeTaskOutput: (taskId, listener, replay = true, nodeId) => {
+    const effectiveNodeId = resolveTerminalNodeId(nodeId ?? get().activeNodeId);
+    const taskKey = makeTerminalTaskKey(effectiveNodeId, taskId);
     const bucket = ptyOutputListeners.get(taskKey) ?? new Set<PtyOutputListener>();
     ptyOutputListeners.set(taskKey, bucket);
     bucket.add(listener);
     if (replay) {
-      for (const frame of outputBuffers.get(taskKey)?.frames ?? []) listener(frame.data, frame.offset);
+      let frames = outputBuffers.get(taskKey)?.frames;
+      if (!frames || frames.length === 0) {
+        if (effectiveNodeId !== 'default') {
+          frames = outputBuffers.get(makeTerminalTaskKey('default', taskId))?.frames;
+        } else {
+          // 节点焦点尚未落位但主进程已带真实 nodeId 推来首帧时，若仅命中唯一真实节点缓冲桶则安全回放，杜绝首帧永久丢失。
+          const suffix = `::${taskId}`;
+          let singleMatch: BufferedOutput['frames'] | undefined;
+          let matchCount = 0;
+          for (const [key, buf] of outputBuffers.entries()) {
+            if (!key.endsWith(suffix) || key === taskKey || buf.frames.length === 0) continue;
+            singleMatch = buf.frames;
+            matchCount += 1;
+            if (matchCount > 1) break;
+          }
+          if (matchCount === 1) {
+            frames = singleMatch;
+          }
+        }
+      }
+      for (const frame of frames ?? []) listener(frame.data, frame.offset);
     }
     return () => {
-      if (ptyOutputListeners.get(taskKey) !== bucket) return;
-      bucket.delete(listener);
-      if (!bucket.size) ptyOutputListeners.delete(taskKey);
+      const currentBucket = ptyOutputListeners.get(taskKey);
+      if (currentBucket) {
+        currentBucket.delete(listener);
+        if (!currentBucket.size) ptyOutputListeners.delete(taskKey);
+      }
+      if (effectiveNodeId === 'default' || currentBucket !== bucket) {
+        bucket.delete(listener);
+        const suffix = `::${taskId}`;
+        for (const [candidateKey, set] of [...ptyOutputListeners.entries()]) {
+          if (candidateKey !== taskKey && candidateKey.endsWith(suffix) && set.has(listener)) {
+            set.delete(listener);
+            if (!set.size) ptyOutputListeners.delete(candidateKey);
+          }
+        }
+      }
     };
   },
 
@@ -1319,9 +1519,29 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 
   projectNode: (nodeId) => {
     const nextNode = nodeId.trim() || 'default';
+    if (get().activeNodeId === 'default' && nextNode !== 'default') {
+      migrateDefaultNodeRuntimeState(nextNode);
+    }
     set((prev) => {
       if (prev.activeNodeId === nextNode) return prev;
       const savedPrev = snapshotTerminalBucket(prev);
+      if (prev.activeNodeId === 'default' && nextNode !== 'default') {
+        const defaultHydrated = prev.byNode.default
+          ? mergeTerminalBuckets(prev.byNode.default, savedPrev)
+          : savedPrev;
+        const existingTarget = prev.byNode[nextNode];
+        const mergedTarget = existingTarget
+          ? mergeTerminalBuckets(defaultHydrated, existingTarget)
+          : defaultHydrated;
+        const nextByNode = { ...prev.byNode };
+        delete nextByNode.default;
+        nextByNode[nextNode] = mergedTarget;
+        return {
+          activeNodeId: nextNode,
+          byNode: nextByNode,
+          ...mergedTarget,
+        };
+      }
       const nextByNode = {
         ...prev.byNode,
         [prev.activeNodeId]: savedPrev,
@@ -1620,6 +1840,269 @@ function clearWatch(taskId: string): void {
   watches.delete(taskId);
 }
 
+/** 首次由占位 `'default'` 落位至真实节点时，原地迁移 `default::*` 监听、偏移与回放缓冲，防止定时重连泄漏或首帧丢失。 */
+function migrateDefaultNodeRuntimeState(nextNode: string): void {
+  const prefix = 'default::';
+  for (const [key, watch] of [...watches.entries()]) {
+    if (!key.startsWith(prefix)) continue;
+    const targetKey = makeTerminalTaskKey(nextNode, watch.taskId);
+    if (watches.has(targetKey)) {
+      clearWatch(key);
+      continue;
+    }
+    watches.delete(key);
+    watch.nodeId = nextNode;
+    watches.set(targetKey, watch);
+  }
+  for (const [key, offset] of [...outputOffsets.entries()]) {
+    if (!key.startsWith(prefix)) continue;
+    const taskId = key.slice(prefix.length);
+    const targetKey = makeTerminalTaskKey(nextNode, taskId);
+    const existing = outputOffsets.get(targetKey) ?? 0n;
+    if (offset > existing) outputOffsets.set(targetKey, offset);
+    outputOffsets.delete(key);
+  }
+  for (const [key, buf] of [...outputBuffers.entries()]) {
+    if (!key.startsWith(prefix)) continue;
+    const taskId = key.slice(prefix.length);
+    const targetKey = makeTerminalTaskKey(nextNode, taskId);
+    const existing = outputBuffers.get(targetKey);
+    if (!existing) {
+      outputBuffers.set(targetKey, buf);
+    } else {
+      const seenOffsets = new Set(existing.frames.map((f) => f.offset));
+      const merged = [...existing.frames];
+      for (const frame of buf.frames) {
+        if (!seenOffsets.has(frame.offset)) {
+          seenOffsets.add(frame.offset);
+          merged.push(frame);
+        }
+      }
+      merged.sort((a, b) => a.offset - b.offset);
+      let totalBytes = merged.reduce((sum, f) => sum + f.data.byteLength, 0);
+      while (totalBytes > OUTPUT_BUFFER_BYTES || merged.length > OUTPUT_BUFFER_FRAMES) {
+        totalBytes -= merged.shift()!.data.byteLength;
+      }
+      outputBuffers.set(targetKey, { bytes: totalBytes, frames: merged });
+    }
+    outputBuffers.delete(key);
+  }
+  for (const [key, defaultListeners] of [...ptyOutputListeners.entries()]) {
+    if (!key.startsWith(prefix)) continue;
+    const taskId = key.slice(prefix.length);
+    const targetKey = makeTerminalTaskKey(nextNode, taskId);
+    const existingListeners = ptyOutputListeners.get(targetKey);
+    if (!existingListeners) {
+      ptyOutputListeners.set(targetKey, defaultListeners);
+    } else {
+      for (const listener of defaultListeners) {
+        existingListeners.add(listener);
+      }
+    }
+    ptyOutputListeners.delete(key);
+  }
+}
+
+function prevOffsetDiffers(prev: string | undefined, next: string): boolean {
+  return prev !== next;
+}
+
+function readTerminalNodeBucket(
+  state: TerminalStoreState,
+  targetNodeId: string,
+): TerminalNodeBucket {
+  if (isSameTerminalNode(state.activeNodeId, targetNodeId)) {
+    return snapshotTerminalBucket(state);
+  }
+  return state.byNode[targetNodeId] ?? createEmptyTerminalBucket();
+}
+
+function applyTerminalNodePatch(
+  prev: TerminalStoreState,
+  targetNodeId: string,
+  updater: (bucket: TerminalNodeBucket) => Partial<TerminalNodeBucket>,
+): Partial<TerminalStoreState> {
+  if (isSameTerminalNode(prev.activeNodeId, targetNodeId)) {
+    const base = snapshotTerminalBucket(prev);
+    const patch = updater(base);
+    if (Object.keys(patch).length === 0) return {};
+    return patch;
+  }
+  const base = prev.byNode[targetNodeId] ?? createEmptyTerminalBucket();
+  const patch = updater(base);
+  if (Object.keys(patch).length === 0) return {};
+  return {
+    byNode: {
+      ...prev.byNode,
+      [targetNodeId]: {
+        ...base,
+        ...patch,
+      },
+    },
+  };
+}
+
+function upsertNormalizedTaskIntoBucket(
+  bucket: TerminalNodeBucket,
+  normalized: BackgroundTaskSummary__Output,
+): Partial<TerminalNodeBucket> {
+  const meta = syncTaskMetaMaps(bucket, [normalized]);
+  const watchedTaskIds = pruneTerminalWatches(bucket.watchedTaskIds, [normalized]);
+  const isWorkspaceScoped =
+    normalized.scope === 'TASK_SCOPE_WORKSPACE' || !normalized.sessionId;
+  if (isWorkspaceScoped) {
+    return {
+      tasks: upsertTaskInList(bucket.tasks, normalized),
+      ...meta,
+      ...(watchedTaskIds ? { watchedTaskIds } : {}),
+    };
+  }
+  const sid = normalized.sessionId;
+  const prevSessionList = bucket.sessionTasksBySessionId[sid] ?? [];
+  const nextSessionList = upsertTaskInList(prevSessionList, normalized);
+  const hasLegacyCopy = bucket.tasks.some((item) => item.taskId === normalized.taskId);
+  return {
+    ...(hasLegacyCopy ? { tasks: upsertTaskInList(bucket.tasks, normalized) } : {}),
+    sessionTasksBySessionId: {
+      ...bucket.sessionTasksBySessionId,
+      [sid]: nextSessionList,
+    },
+    ...meta,
+    ...(watchedTaskIds ? { watchedTaskIds } : {}),
+  };
+}
+
+function removeTaskFromTerminalBucket(
+  bucket: TerminalNodeBucket,
+  taskId: string,
+): TerminalNodeBucket {
+  const deletedTask = findTaskAcrossBuckets(bucket, taskId);
+  const nextTasks = bucket.tasks.filter((task) => task.taskId !== taskId);
+  const nextSessionBuckets: Record<string, BackgroundTaskSummary__Output[]> = {};
+  for (const [sid, list] of Object.entries(bucket.sessionTasksBySessionId)) {
+    nextSessionBuckets[sid] = list.filter((task) => task.taskId !== taskId);
+  }
+  const nextHistory = { ...bucket.historyByTaskId };
+  delete nextHistory[taskId];
+  const nextTimeline = { ...bucket.timelineEventsByTaskId };
+  delete nextTimeline[taskId];
+  const nextWatched = { ...bucket.watchedTaskIds };
+  delete nextWatched[taskId];
+  const nextOffsets = { ...bucket.latestOffsets };
+  delete nextOffsets[taskId];
+  const nextOwners = { ...bucket.viewportOwners };
+  delete nextOwners[taskId];
+  const nextSizes = { ...bucket.taskSizes };
+  delete nextSizes[taskId];
+  const nextUrls = { ...bucket.detectedLocalUrls };
+  delete nextUrls[taskId];
+  const nextUnlocked = { ...bucket.unlockedAgentTaskIds };
+  delete nextUnlocked[taskId];
+  const nextPaused = { ...bucket.scrollPausedTaskIds };
+  delete nextPaused[taskId];
+  const nextSearch = { ...bucket.searchOpenByTaskId };
+  delete nextSearch[taskId];
+
+  let nextActiveTaskId = bucket.activeTaskId;
+  if (bucket.activeTaskId === taskId) {
+    const preferredBucket =
+      deletedTask?.sessionId && nextSessionBuckets[deletedTask.sessionId]?.length
+        ? nextSessionBuckets[deletedTask.sessionId]
+        : null;
+    if (preferredBucket && preferredBucket.length > 0) {
+      nextActiveTaskId = preferredBucket[0].taskId;
+    } else if (nextTasks.length > 0) {
+      nextActiveTaskId = nextTasks[0].taskId;
+    } else {
+      const fallbackTask = Object.values(nextSessionBuckets).find((list) => list.length > 0)?.[0];
+      nextActiveTaskId = fallbackTask?.taskId ?? null;
+    }
+  }
+
+  return {
+    tasks: nextTasks,
+    sessionTasksBySessionId: nextSessionBuckets,
+    historyByTaskId: nextHistory,
+    timelineEventsByTaskId: nextTimeline,
+    watchedTaskIds: nextWatched,
+    latestOffsets: nextOffsets,
+    viewportOwners: nextOwners,
+    taskSizes: nextSizes,
+    detectedLocalUrls: nextUrls,
+    unlockedAgentTaskIds: nextUnlocked,
+    scrollPausedTaskIds: nextPaused,
+    searchOpenByTaskId: nextSearch,
+    activeTaskId: nextActiveTaskId,
+  };
+}
+
+function mergeTerminalBuckets(
+  base: TerminalNodeBucket,
+  incoming: TerminalNodeBucket,
+): TerminalNodeBucket {
+  const mergedTasks = dedupeTaskList([...base.tasks, ...incoming.tasks]);
+  const mergedSessionTasks: Record<string, BackgroundTaskSummary__Output[]> = {
+    ...base.sessionTasksBySessionId,
+  };
+  for (const [sid, list] of Object.entries(incoming.sessionTasksBySessionId)) {
+    const existing = mergedSessionTasks[sid];
+    mergedSessionTasks[sid] = existing ? dedupeTaskList([...existing, ...list]) : [...list];
+  }
+
+  const mergedHistory: Record<string, TaskHistoryState> = { ...base.historyByTaskId };
+  for (const [tid, entry] of Object.entries(incoming.historyByTaskId)) {
+    const prevEntry = mergedHistory[tid];
+    if (
+      !prevEntry ||
+      entry.version > prevEntry.version ||
+      (entry.loaded && !prevEntry.loaded)
+    ) {
+      mergedHistory[tid] = entry;
+    }
+  }
+
+  const mergedTimeline: Record<string, TaskTimelineEvent__Output[]> = {
+    ...base.timelineEventsByTaskId,
+  };
+  for (const [tid, events] of Object.entries(incoming.timelineEventsByTaskId)) {
+    const prevEvents = mergedTimeline[tid];
+    mergedTimeline[tid] = prevEvents ? mergeTimelineEvents(prevEvents, events) : [...events];
+  }
+
+  const mergedOffsets: Record<string, string> = { ...base.latestOffsets };
+  for (const [tid, offset] of Object.entries(incoming.latestOffsets)) {
+    if (
+      !(tid in mergedOffsets) ||
+      parseOffsetBigInt(offset) >= parseOffsetBigInt(mergedOffsets[tid])
+    ) {
+      mergedOffsets[tid] = offset;
+    }
+  }
+
+  const allTasksForPrune = [
+    ...mergedTasks,
+    ...Object.values(mergedSessionTasks).flat(),
+  ];
+  const rawWatched = { ...base.watchedTaskIds, ...incoming.watchedTaskIds };
+  const prunedWatched = pruneTerminalWatches(rawWatched, allTasksForPrune) ?? rawWatched;
+
+  return {
+    tasks: mergedTasks,
+    sessionTasksBySessionId: mergedSessionTasks,
+    historyByTaskId: mergedHistory,
+    timelineEventsByTaskId: mergedTimeline,
+    activeTaskId: incoming.activeTaskId ?? base.activeTaskId,
+    viewportOwners: { ...base.viewportOwners, ...incoming.viewportOwners },
+    taskSizes: { ...base.taskSizes, ...incoming.taskSizes },
+    latestOffsets: mergedOffsets,
+    detectedLocalUrls: { ...base.detectedLocalUrls, ...incoming.detectedLocalUrls },
+    unlockedAgentTaskIds: { ...base.unlockedAgentTaskIds, ...incoming.unlockedAgentTaskIds },
+    scrollPausedTaskIds: { ...base.scrollPausedTaskIds, ...incoming.scrollPausedTaskIds },
+    watchedTaskIds: prunedWatched,
+    searchOpenByTaskId: { ...base.searchOpenByTaskId, ...incoming.searchOpenByTaskId },
+  };
+}
+
 function isMissingTask(error: unknown): boolean {
   if (
     typeof error === 'object' &&
@@ -1648,11 +2131,18 @@ function isUnimplementedError(error: unknown): boolean {
 }
 
 /** 去重重叠字节，并在 React 状态外保留最近的有界回放片段。 */
-function ptyOutputSink(taskId: string, offset: string, data: Uint8Array, checkpoint?: string): void {
+function ptyOutputSink(
+  taskId: string,
+  offset: string,
+  data: Uint8Array,
+  checkpoint?: string,
+  extraListenerKeys: readonly string[] = [],
+): void {
   if (!data.byteLength || !/^\d+$/.test(offset)) return;
   const end = BigInt(offset);
-  const previous =
-    outputOffsets.get(taskId) ?? (checkpoint && /^\d+$/.test(checkpoint) ? BigInt(checkpoint) : 0n);
+  const existingOffset = outputOffsets.get(taskId) ?? 0n;
+  const checkpointOffset = checkpoint && /^\d+$/.test(checkpoint) ? BigInt(checkpoint) : 0n;
+  const previous = existingOffset > checkpointOffset ? existingOffset : checkpointOffset;
   if (end <= previous) return;
   const start = end - BigInt(data.byteLength);
   const chunk = start < previous && start >= 0n ? data.subarray(Number(previous - start)) : data;
@@ -1675,8 +2165,17 @@ function ptyOutputSink(taskId: string, offset: string, data: Uint8Array, checkpo
     if (oldest !== undefined) outputBuffers.delete(oldest);
   }
 
+  const delivered = new Set<PtyOutputListener>();
   for (const listener of ptyOutputListeners.get(taskId) ?? []) {
+    delivered.add(listener);
     listener(chunk, numericOffset);
+  }
+  for (const altKey of extraListenerKeys) {
+    for (const listener of ptyOutputListeners.get(altKey) ?? []) {
+      if (delivered.has(listener)) continue;
+      delivered.add(listener);
+      listener(chunk, numericOffset);
+    }
   }
 }
 

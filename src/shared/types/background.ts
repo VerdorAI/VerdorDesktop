@@ -261,6 +261,9 @@ export function inferTaskCategory(
   if (task.kind === 'agent_pty') {
     return 'TASK_CATEGORY_AGENT_PTY';
   }
+  if (task.kind === 'acp_terminal') {
+    return 'TASK_CATEGORY_ACP_HOSTED_TERMINAL';
+  }
   if (task.scope === 'TASK_SCOPE_WORKSPACE') {
     return 'TASK_CATEGORY_USER_PTY';
   }
@@ -268,6 +271,26 @@ export function inferTaskCategory(
     return 'TASK_CATEGORY_AGENT_PTY';
   }
   return 'TASK_CATEGORY_USER_PTY';
+}
+
+/**
+ * 判断后台任务分类是否源自非 PTY 管道或外部观测日志（无底层 `termios ONLCR` 换行转换）。
+ *
+ * @remarks
+ * - `TASK_CATEGORY_ACP_HOSTED_TERMINAL` 通过非交互 `os.Pipe()` 合并采集 stdout/stderr；
+ * - `TASK_CATEGORY_EXTERNAL_ASYNC_COMMAND` 来自外部引擎工具输出（常含裸 `\n` 或 `\n`/`\r\n` 混用）；
+ * - `TASK_CATEGORY_SCHEDULE_OR_TIMER` 同样不依托交互式伪终端。
+ * 真实交互式伪终端（`TASK_CATEGORY_USER_PTY` / `TASK_CATEGORY_AGENT_PTY`）由底层 PTY 负责行尾语义，
+ * 返回 `false` 以避免破坏全屏 TUI 应用的裸 `LF` 光标定位语义。
+ */
+export function isNonPtyTaskCategory(
+  category: TaskCategory__Output | string | undefined | null,
+): boolean {
+  return (
+    category === 'TASK_CATEGORY_ACP_HOSTED_TERMINAL' ||
+    category === 'TASK_CATEGORY_EXTERNAL_ASYNC_COMMAND' ||
+    category === 'TASK_CATEGORY_SCHEDULE_OR_TIMER'
+  );
 }
 
 /**

@@ -18,6 +18,7 @@ const xtermSpies = vi.hoisted(() => ({
     resets: number;
     scrolls: number[];
     onDataCalls: number;
+    onDataHandlers: Array<(data: string) => void>;
     buffer: { active: { type: string; baseY: number; viewportY: number; cursorY: number; length: number } };
   }>,
 }));
@@ -59,13 +60,13 @@ vi.mock('@xterm/xterm', () => {
     private record: (typeof xtermSpies.created)[number];
     constructor(opts: Record<string, unknown>) {
       this.options = { ...opts };
-      this.record = { options: this.options, writes: [], resets: 0, scrolls: [], onDataCalls: 0, buffer: this.buffer };
+      this.record = { options: this.options, writes: [], resets: 0, scrolls: [], onDataCalls: 0, onDataHandlers: [], buffer: this.buffer };
       xtermSpies.created.push(this.record);
     }
     loadAddon() {}
     open() {}
     attachCustomKeyEventHandler() {}
-    onData() { this.record.onDataCalls += 1; return { dispose: () => {} }; }
+    onData(cb: (data: string) => void) { this.record.onDataCalls += 1; this.record.onDataHandlers.push(cb); return { dispose: () => {} }; }
     write(data: Uint8Array | string, cb?: () => void) {
       this.record.writes.push(typeof data === 'string' ? data : new TextDecoder().decode(data));
       this.buffer.active.baseY += 50;
@@ -331,7 +332,8 @@ describe('Stage 4B：强只读硬门禁、无头三组选择器、结构化调�
         task: null, logChunk: new TextEncoder().encode('HEAD_LINE\n'),
         startOffset: '0', endOffset: '10', earliestAvailableOffset: '0', hasMoreBefore: false, events: [],
       });
-    setVerdorClientForTests({ watchBackground, resizePty, getBackgroundTaskHistory } as unknown as VerdorClient);
+    const writePtyInput = vi.fn();
+    setVerdorClientForTests({ watchBackground, resizePty, writePtyInput, getBackgroundTaskHistory } as unknown as VerdorClient);
 
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1; });
     vi.stubGlobal('cancelAnimationFrame', () => {});
@@ -370,7 +372,9 @@ describe('Stage 4B：强只读硬门禁、无头三组选择器、结构化调�
     expect(inst?.options.scrollback).toBe(20000);
     expect((inst?.options.theme as { cursor?: string; cursorAccent?: string })?.cursor).toBe('transparent');
     expect((inst?.options.theme as { cursorAccent?: string })?.cursorAccent).toBe('transparent');
-    expect(inst?.onDataCalls).toBe(0);
+    expect(inst?.onDataCalls).toBe(1);
+    inst?.onDataHandlers[0]?.('echo should-be-blocked\r');
+    expect(writePtyInput).not.toHaveBeenCalled();
 
     // 模拟用户滚至中间位置（baseY=80, viewportY=30 -> linesFromBottom=50）后加载更早日志
     inst.buffer.active.baseY = 80;
