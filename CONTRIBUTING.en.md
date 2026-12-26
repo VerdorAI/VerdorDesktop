@@ -43,13 +43,13 @@ All changes must satisfy these repository red lines (aligned with CI gates):
    - `src/shared/` must remain free of Node, Electron, DOM, and React runtime dependencies;
    - **Never hand-edit `src/shared/gen/`** — after syncing `proto/verdor/core/v1/*.proto`, run `pnpm run proto:gen` to regenerate stubs.
 2. **UI/UX Writing, Visual & Motion SOP**:
-   - Comply with `spec/0007` (zero engineering jargon or Spec-Speak on L0–L2 user surfaces; sink low-level diagnostics to L3 diagnostic dialogs; test via `data-slot` and compliant copy) and `spec/0008` (100% semantic tokens, 6-tier `--z-*`, 7-tier `--verdor-radius-*`, default `user-select: none` on shell/controls with explicit `select-text` on content/inputs, zero `transition-all` or entrance `ease-in`, single spring source `@/lib/motion` `SPRING_VELVET_*`);
-   - All UI changes must pass `pnpm run check:ui-sop` (zero violations across Rules A–I) and be reviewed across light/dark dual palettes.
+   - Maintain user-facing writing discipline (zero internal engineering jargon on primary user surfaces; sink low-level diagnostics to diagnostic dialogs; test via `data-slot` and compliant copy) and visual/motion baselines (100% semantic tokens, 6-tier `--z-*`, 7-tier `--verdor-radius-*`, default `user-select: none` on shell/controls with explicit `select-text` on content/inputs, zero `transition-all` or entrance `ease-in`, single spring source `@/lib/motion` `SPRING_VELVET_*`);
+   - All UI changes must pass `pnpm run check:ui-sop` (zero violations across Rules A–I) and be reviewed across light/dark dual palettes. Changes affecting visual, motion, or copy conventions involve team design decisions and require core-team review.
 3. **Full-Stack Bilingual Localization (i18n)**:
    - Update both `src/shared/i18n/locales/zh-CN/` and `en-US/` namespace JSON files with symmetrical `{{param}}` placeholders for any user-facing copy change;
    - Sync bilingual `errors.json` whenever `src/shared/types/error-reasons.ts` changes and pass `pnpm run check:i18n`.
 4. **Dependency Governance Gate**:
-   - Comply with `spec/0009` and `spec/0011`: reuse registered foundations and **never run `pnpm add` or alter `package.json` dependencies without review**;
+   - Reuse existing approved foundations and **never run `pnpm add` or alter `package.json` dependencies without review** (adding or changing dependencies involves core team architecture and supply-chain decisions and requires maintainer review first);
    - Standardize Headless UI primitives on `@base-ui/react` (never re-introduce `@radix-ui/*`) and motion on `motion/react` (`m.*` + `<LazyMotion strict>`, never `framer-motion` or untrimmed `motion` imports in renderer);
    - Never bypass `src/renderer/components/icons/aiBrandRegistry.ts` or `fileTypeIconRegistry.ts` when importing third-party brand/file icons.
 5. **Native Helpers & Build Security**:

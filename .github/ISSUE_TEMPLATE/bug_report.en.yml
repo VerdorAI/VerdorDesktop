@@ -1,0 +1,124 @@
+name: Bug Report (English)
+description: Report a bug, crash, or unexpected behavior in VerdorDesktop (Electron Desktop & Web Dual-Runtime Workbench)
+title: "fix(<module>): "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Before Submitting
+        - **Do not report security vulnerabilities publicly**: Please disclose security flaws privately via [SECURITY.en.md](https://github.com/VerdorAI/VerdorDesktop/blob/master/SECURITY.en.md).
+        - Provide concrete error logs, stack traces, or minimal reproduction steps, and redact all keys, tokens, private hosts, and local absolute paths before pasting.
+        - Use `VerdorAI/<repo>#<number>` for cross-repository references instead of bare `#number`.
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: Affected Area
+      description: Select the module, interface, or workflow impacted by this bug
+      options:
+        - "renderer/features (Renderer vertical feature modules)"
+        - "renderer/components / styles (UI primitives, editors, themes & motion)"
+        - "renderer/stores / platform (Stores & Electron/Web dual-runtime adapters)"
+        - "main (Electron main process, sidecar sync, routing & protocol sandboxes)"
+        - "preload / shared (Preload allowlist, shared contracts & bilingual i18n)"
+        - "native (computer-helper / notch-helper native helpers)"
+        - "tests / build / ci (Unit/E2E tests & build/release)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options:
+        - "Normal"
+        - "Critical"
+        - "Blocker"
+        - "Minor"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Environment
+      options:
+        - "Electron Desktop (macOS)"
+        - "Electron Desktop (Windows)"
+        - "Electron Desktop (Linux)"
+        - "Web SPA (Browser)"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version & Runtime Details
+      description: Provide software version, OS version, and relevant companion versions
+      placeholder: "e.g. VerdorDesktop v0.2.3-rc.20 / macOS 26.0 / VerdorDaemon v0.2.3-rc.17 / Theme: Qinqi Seal (Light)"
+    validations:
+      required: true
+
+  - type: input
+    id: summary
+    attributes:
+      label: Brief Summary
+      description: Summarize the bug symptom and core impact in 1-2 sentences
+      placeholder: e.g. Running XXX triggers YYY error and causes ZZZ failure
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Actual Behavior & Error Logs
+      description: Describe the erroneous behavior, error codes, or redacted stack trace
+      placeholder: |
+        Error description:
+
+        Key logs / stack trace (sanitized):
+        ```text
+        ```
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce & Preconditions
+      description: Provide minimal steps and configuration needed to reproduce the issue reliably
+      value: |
+        1. Preconditions & configuration:
+        2. Action or command executed:
+        3. Observed unexpected result:
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: Describe what should happen under normal operation
+    validations:
+      required: true
+
+  - type: textarea
+    id: clues
+    attributes:
+      label: Initial Root-Cause Clues (Optional)
+      description: Share any suspected code paths, uncovered edge cases, or race-condition clues if already investigated
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: pre_submit
+    attributes:
+      label: Pre-Submission Checklist
+      options:
+        - label: I have searched existing issues to confirm this bug is not a duplicate
+          required: true
+        - label: I confirm this report does not disclose security exploit details
+          required: true
+        - label: All logs and details are sanitized with no secrets, tokens, private info, or local absolute paths
+          required: true

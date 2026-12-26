@@ -43,13 +43,13 @@ pnpm run dev:renderer
    - `src/shared/` 严禁引入 Node、Electron、DOM 或 React 运行时依赖；
    - **严禁手工修改 `src/shared/gen/`**——同步 `proto/verdor/core/v1/*.proto` 后必须运行 `pnpm run proto:gen` 重新生成。
 2. **UI/UX 文案、视觉与动效 SOP**：
-   - 遵循中央规范 `spec/0007`（面向用户的界面表达与 UX Writing：L0–L2 界面零工程黑话与 Spec-Speak，底层排障信息统一下沉 L3 诊断视图，测试优先使用 `data-slot` 与合规文案）与 `spec/0008`（100% 语义 Token、6 级 `--z-*`、七档 `--verdor-radius-*` 圆角、全局默认 `user-select: none` 仅内容/输入域放行、零 `transition-all` 与独立 `ease-in`、唯一弹簧真源 `@/lib/motion` `SPRING_VELVET_*`）；
-   - 所有 UI 改动均须通过 `pnpm run check:ui-sop`（规则 A–I 零违规）并在明暗/双配色下复核。
+   - 严格保持面向用户的界面表达规范（常规界面零工程黑话与内部术语，底层排障信息统一下沉诊断视图，测试优先使用 `data-slot` 与合规文案）与视觉动效基线（100% 语义 Token、6 级 `--z-*`、七档 `--verdor-radius-*` 圆角、全局默认 `user-select: none` 仅内容/输入域放行、零 `transition-all` 与独立 `ease-in`、唯一弹簧真源 `@/lib/motion` `SPRING_VELVET_*`）；
+   - 所有 UI 改动均须通过 `pnpm run check:ui-sop`（规则 A–I 零违规）并在明暗/双配色下复核；若涉及视觉、动效或文案规范变动，关联团队设计决策，须经核心团队评审。
 3. **全栈双语国际化（i18n）**：
    - 新增或修改面向用户的文案须同步更新 `src/shared/i18n/locales/zh-CN/` 与 `en-US/` 对应命名空间 JSON，并保持 `{{param}}` 占位符对称；
    - 变更 `src/shared/types/error-reasons.ts` 时须同步双语 `errors.json` 并通过 `pnpm run check:i18n`。
 4. **依赖库治理硬门禁**：
-   - 遵循中央规范 `spec/0009` 与 `spec/0011`：优先复用已登记底座，**严禁未经评审擅自 `pnpm add` 或改动 `package.json` 依赖**；
+   - 优先复用仓库现有底座，**严禁未经评审擅自 `pnpm add` 或改动 `package.json` 依赖**（增改依赖关联团队技术选型与供应链决策，须经核心维护团队评审）；
    - Headless UI 原语统一 `@base-ui/react`（严禁重新引入 `@radix-ui/*`），动效统一 `motion/react`（`m.*` + `<LazyMotion strict>`，严禁 `framer-motion` 与渲染层直接导入未裁剪 `motion`）；
    - 第三方多色品牌/文件图标严禁绕过 `src/renderer/components/icons/aiBrandRegistry.ts` 与 `fileTypeIconRegistry.ts` 直接导入。
 5. **原生辅助程序与打包安全**：
