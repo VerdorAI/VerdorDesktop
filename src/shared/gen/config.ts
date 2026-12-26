@@ -22,6 +22,7 @@ export interface ProtoGrpcType {
         CreateHarnessAccountRequest: MessageTypeDefinition
         CreateHarnessAccountResponse: MessageTypeDefinition
         CustomAcpProviderSummary: MessageTypeDefinition
+        CustomDiscoveryDirs: MessageTypeDefinition
         DeleteCustomAcpProviderRequest: MessageTypeDefinition
         DeleteCustomAcpProviderResponse: MessageTypeDefinition
         DeleteHarnessAccountRequest: MessageTypeDefinition
@@ -37,6 +38,8 @@ export interface ProtoGrpcType {
         DiagnosticCheck: MessageTypeDefinition
         DiagnosticLogFile: MessageTypeDefinition
         DirectAdvertiseAddrs: MessageTypeDefinition
+        EcosystemDiscoveryFlags: MessageTypeDefinition
+        EcosystemDiscoveryFlagsPatch: MessageTypeDefinition
         ExportDiagnosticLogsRequest: MessageTypeDefinition
         ExportDiagnosticLogsResponse: MessageTypeDefinition
         FetchProviderModelsRequest: MessageTypeDefinition
@@ -82,6 +85,11 @@ export interface ProtoGrpcType {
         ListModelRegistryOverviewResponse: MessageTypeDefinition
         ListProviderPresetsRequest: MessageTypeDefinition
         ListProviderPresetsResponse: MessageTypeDefinition
+        LocalMarketProvidersPatch: MessageTypeDefinition
+        LocalMarketProvidersSummary: MessageTypeDefinition
+        MarketplaceLiveMetrics: MessageTypeDefinition
+        MarketplaceSettingsPatch: MessageTypeDefinition
+        MarketplaceSettingsSummary: MessageTypeDefinition
         McpServerSummary: MessageTypeDefinition
         McpToolSummary: MessageTypeDefinition
         ModelCatalogBinding: MessageTypeDefinition

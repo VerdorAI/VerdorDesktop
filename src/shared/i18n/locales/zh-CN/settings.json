@@ -94,6 +94,9 @@
     "scopeHeading": "设置对象",
     "unmatchedModelsTitle": "{{count}} 个模型未识别上下文上限",
     "unmatchedModelsBadge": "待配 {{count}}",
+    "marketplaceDisabledBadge": "已关",
+    "marketplacePendingBadge": "待审 {{count}}",
+    "marketplacePendingTitle": "{{count}} 项新发现的扩展待你确认",
     "escPrefix": "按",
     "escSuffix": "返回对话"
   },
@@ -154,6 +157,10 @@
       "advanced": {
         "title": "高阶能力",
         "subtitle": "管理 Bamboo 对话与内置高阶能力，以及外部引擎的配置托管与隔离模式"
+      },
+      "marketplace": {
+        "title": "应用市场",
+        "subtitle": "管理当前设备的全局扩展自动启用规则、市场源接入与各生态标准文件夹识别"
       },
       "instructions": {
         "title": "全局指令",
@@ -330,6 +337,51 @@
         "title": "外部引擎配置模式与隔离能力",
         "description": "选择 Verdor 托管接管（推荐）或透传引擎原有配置",
         "keywords": "高阶能力 智能体 隔离 托管接管 透传 harness isolation managed passthrough advanced"
+      },
+      "marketplace-enabled": {
+        "title": "启用插件与扩展能力",
+        "description": "控制当前设备是否加载内置插件、已安装扩展、MCP 服务与对话技能",
+        "keywords": "应用市场 插件 总开关 扩展 停用 marketplace plugins enabled"
+      },
+      "marketplace-auto-use-global": {
+        "title": "自动启用全局发现的技能与扩展",
+        "description": "从已启用的全局标准目录中识别到的技能与只读兼容扩展将立即可用",
+        "keywords": "全局发现 自动启用 自动使用 技能 扩展 global discovery auto use skills plugins"
+      },
+      "marketplace-trust-mode": {
+        "title": "新发现扩展的安全确认方式",
+        "description": "选择仅高风险需确认（推荐）或全部需确认",
+        "keywords": "安全确认 信任 高风险 审批 trust approval safe auto manual"
+      },
+      "marketplace-workspace-discovery": {
+        "title": "自动识别项目目录内的技能与扩展",
+        "description": "打开本地项目时自动加载纯文档技能，随仓 MCP 与插件始终需首次确认",
+        "keywords": "项目 工作区 随仓 自动识别 workspace project skills mcp"
+      },
+      "marketplace-builtin-official": {
+        "title": "启用内置官方市场",
+        "description": "连接幽篁内置官方扩展目录，内网或离线环境可随时关闭",
+        "keywords": "内置市场 官方市场 离线 official builtin market plugins.verdor.dev"
+      },
+      "marketplace-local-markets": {
+        "title": "自动接入本机外部助手市场源",
+        "description": "只读识别本机 Claude Code 与 Codex 已订阅或缓存的外部插件市场",
+        "keywords": "本机市场源 外部市场 Claude Code Codex local marketplace"
+      },
+      "marketplace-auto-updates": {
+        "title": "自动检查已安装扩展更新",
+        "description": "定时比对新版本与安全撤回提醒，仅提示不静默覆盖",
+        "keywords": "自动更新 检查更新 版本提醒 updates check"
+      },
+      "marketplace-ecosystems": {
+        "title": "标准文件夹自动识别",
+        "description": "按生态独立开关 .agents、.claude、.codex 标准文件夹的只读自动发现",
+        "keywords": "标准文件夹 目录识别 agents claude codex .agents .claude .codex skills plugins mcp"
+      },
+      "marketplace-custom-dirs": {
+        "title": "自定义附加扫描目录",
+        "description": "添加额外本地目录作为只读技能与扩展发现来源",
+        "keywords": "自定义目录 附加目录 扫描目录 custom directory folder discovery"
       },
       "extensions-global-instructions": {
         "title": "全局指令",
@@ -525,6 +577,85 @@
       "managedDescription": "屏蔽外部引擎杂乱的全局技能与 MCP 配置，统一由幽篁下发，同时保留账号登录态。",
       "passthroughTitle": "透传引擎原有配置",
       "passthroughDescription": "完全沿用外部引擎在本机已有的个人配置文件与扩展环境，适合保留既有习惯。"
+    },
+    "marketplace": {
+      "ariaLabel": "应用市场设置",
+      "openMarketButton": "前往应用市场",
+      "rescanButton": "重新扫描",
+      "rescanningButton": "扫描中…",
+      "rescanDoneToast": "已完成当前设备的市场源与标准目录扫描",
+      "rescanFailedToast": "重新扫描失败，请稍后重试",
+      "saveFailedToast": "保存应用市场设置失败",
+      "unsupportedTitle": "当前设备服务版本暂不支持应用市场全局设置",
+      "unsupportedDesc": "升级当前设备的服务版本后，即可统一管理全局自动发现、内置官方市场与各生态标准目录识别。",
+      "metricsSummary": "已生效 {{plugins}} 项插件 · {{mcps}} 项 MCP · {{skills}} 项技能 · {{markets}} 个市场源",
+      "metricsPendingBadge": "{{count}} 项待确认",
+      "metricsShadowedBadge": "已自动去重 {{count}} 项",
+      "metricsPaused": "当前设备已暂停加载插件与扩展能力",
+      "globalSectionTitle": "全局发现与自动启用",
+      "globalSectionDesc": "控制扩展体系总开关，以及扫描到的本机与项目能力是否默认自动生效。",
+      "pluginsEnabledTitle": "启用插件与扩展能力",
+      "pluginsEnabledDesc": "开启后允许当前设备加载内置插件、已安装扩展、MCP 工具服务与对话技能。",
+      "autoUseGlobalTitle": "自动启用全局发现的技能与扩展",
+      "autoUseGlobalBadge": "推荐",
+      "autoUseGlobalDesc": "从已启用的全局标准目录中识别到的技能与只读兼容扩展将立即可用，无需逐项手动导入，且绝不修改原目录文件。",
+      "trustModeLabel": "新发现扩展的安全确认方式",
+      "trustModeAria": "新发现扩展的安全确认方式",
+      "trustModeSafeAuto": "仅高风险需确认",
+      "trustModeManualAll": "全部需确认",
+      "trustModeSafeAutoDesc": "纯文档技能与只读兼容扩展自动启用；涉及本机命令执行、外部凭据或高敏感权限的条目仍会先请你确认。",
+      "trustModeManualAllDesc": "所有新识别的外部能力均先以「待确认」状态列出，经你逐项查看并同意后才会启用。",
+      "autoDiscoverWorkspaceTitle": "自动识别项目目录内的技能与扩展",
+      "autoDiscoverWorkspaceDesc": "打开本地项目时自动加载项目内的纯文档技能；项目附带的 MCP 服务与插件始终需经你首次信任确认后才会连接或运行。",
+      "isolationHintText": "若在「高阶能力」中将外部助手设为透传原有配置，幽篁会自动跳过同生态宿主项，防止工具与进程重复加载。",
+      "isolationHintAction": "高阶能力",
+      "disabledBannerTitle": "已暂停当前设备的全部插件与扩展能力",
+      "disabledBannerDesc": "所有市场源接入、标准文件夹识别及已安装扩展均已暂停加载，原有配置已完整保留，随时可重新开启。",
+      "disabledBannerAction": "重新开启",
+      "sourcesSectionTitle": "市场源与更新",
+      "sourcesSectionDesc": "控制幽篁内置官方市场、本机已有外部助手市场源的自动接入，以及版本更新提醒。",
+      "builtinMarketTitle": "启用内置官方市场",
+      "builtinMarketDesc": "连接幽篁内置官方扩展目录，浏览并安装官方验证的插件、MCP 服务与推荐技能；内网或离线环境可随时关闭。",
+      "autoLocalMarketsTitle": "自动接入本机外部助手市场源",
+      "autoLocalMarketsCountBadge": "已接入 {{count}} 个",
+      "autoLocalMarketsDesc": "只读识别本机已订阅或缓存的外部插件市场，自动汇入「市场 → Claude / Codex」统一浏览，不会改动原助手文件。",
+      "localMarketProviderClaude": "Claude Code 市场源",
+      "localMarketProviderCodex": "Codex 缓存市场源",
+      "viewAllSourcesAction": "查看全部市场源",
+      "autoCheckUpdatesTitle": "自动检查已安装扩展更新",
+      "autoCheckUpdatesDesc": "定时比对已启用市场源中的新版本与安全撤回提醒，仅提示不静默覆盖。",
+      "ecosystemsSectionTitle": "标准文件夹自动识别",
+      "ecosystemsSectionDesc": "按生态独立开关标准目录的只读自动发现（同名项按「Verdor 托管 → .agents → .claude → .codex」优先采用，不重复加载）。",
+      "disableAllExternalBtn": "关闭全部外部目录",
+      "enableAllExternalBtn": "开启全部外部目录",
+      "coreLockedBadge": "核心目录",
+      "openStandardBadge": "开放标准",
+      "ecoVerdorName": "Verdor 幽篁标准目录",
+      "ecoVerdorDesc": "幽篁托管插件、全局技能与当前项目专属扩展的默认位置，始终保持启用。",
+      "ecoAgentsName": "Agent 通用标准目录（.agents）",
+      "ecoAgentsDesc": "只读识别跨助手通用的 .agents 标准文件夹中的共享技能与兼容扩展，改动即时生效。",
+      "ecoClaudeName": "Claude Code 标准目录（.claude）",
+      "ecoClaudeDesc": "只读识别本机与项目内的 Claude Code 技能、兼容扩展与 MCP 服务，绝不修改原助手目录。",
+      "ecoCodexName": "Codex 标准目录（.codex）",
+      "ecoCodexDesc": "只读识别本机 Codex 目录下的技能、兼容扩展缓存与 MCP 配置，绝不改写原助手文件。",
+      "subSkills": "技能目录",
+      "subPlugins": "兼容扩展目录",
+      "subMcp": "MCP 工具服务",
+      "customDirsTitle": "附加自定义扫描目录",
+      "customDirsDesc": "按需添加额外目录作为只读技能与扩展发现源（最多 16 个，自动拒绝系统与敏感凭据目录）。",
+      "customDirsAddBtn": "添加目录",
+      "customDirsBrowseBtn": "选择文件夹…",
+      "customDirsPlaceholderLocal": "输入绝对路径（如 ~/my-agent-skills）或点击左侧选择…",
+      "customDirsPlaceholderRemote": "输入远端设备上的绝对目录路径（如 /opt/team/agent-skills）…",
+      "customDirsConfirmBtn": "确认添加",
+      "customDirsCancelBtn": "取消",
+      "customDirsRemoveAria": "移除扫描目录 {{path}}",
+      "customDirsEmpty": "尚未添加自定义附加目录",
+      "customDirsAddedToast": "已添加附加扫描目录",
+      "customDirsRemovedToast": "已移除附加扫描目录",
+      "bridgeTitle": "管理全部已安装扩展、随包内置能力与权限凭据",
+      "bridgeDesc": "前往「应用市场」启停单个插件（含随包内置的 GitHub 协同工作台）、审批高风险扩展、配置隔离密钥或订阅私有市场源。",
+      "bridgeAction": "打开应用市场"
     },
     "agents": {
       "ariaLabel": "智能体与引擎",

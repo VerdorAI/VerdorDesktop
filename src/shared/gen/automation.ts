@@ -54,6 +54,7 @@ export interface ProtoGrpcType {
         ListAutomationRunsResponse: MessageTypeDefinition
         ListAutomationsRequest: MessageTypeDefinition
         ListAutomationsResponse: MessageTypeDefinition
+        MarketplaceLiveMetrics: MessageTypeDefinition
         PreviewAutomationScheduleRequest: MessageTypeDefinition
         PreviewAutomationScheduleResponse: MessageTypeDefinition
         RotateAutomationWebhookSecretRequest: MessageTypeDefinition

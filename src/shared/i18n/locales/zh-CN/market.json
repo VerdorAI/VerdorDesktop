@@ -19,6 +19,8 @@
       "sourcesFull": "市场源 ({{count}})",
       "addShort": "添加",
       "addFull": "添加 / 导入",
+      "openSettings": "设置",
+      "openSettingsTitle": "打开应用市场设置",
       "resizeDetailAria": "拖拽调整市场详情面板宽度"
     },
     "discover": {
@@ -156,7 +158,22 @@
       "viewOwnerPlugin": "查看所属插件",
       "emptyAllTitle": "当前设备尚未安装任何插件或扩展",
       "emptyAllDesc": "可前往「Verdor 插件」或「Claude / Codex」市场整包安装插件，或点击下方直接导入。",
-      "addOrImportExtension": "添加 / 导入扩展"
+      "addOrImportExtension": "添加 / 导入扩展",
+      "disabledBannerTitle": "当前设备已暂停插件与扩展能力",
+      "disabledBannerDesc": "所有已安装插件、外部扩展、MCP 服务与技能均已暂停生效，可在设置中一键恢复。",
+      "openSettingsAction": "前往设置开启",
+      "readonlyExternalBadge": "只读自动发现",
+      "disableInVerdor": "在幽篁中停用",
+      "enableInVerdor": "在幽篁中启用",
+      "reviewAndConfirm": "查看并确认启用",
+      "readonlyExternalNote": "来自外部标准目录，只读接入，停用不会改动或删除原文件。",
+      "shadowedNotice": "已优先采用，已自动去重 {{ecosystems}} 同名项",
+      "hooksSkippedHint": "只读安全模式下已自动跳过该扩展的原生命令钩子",
+      "workspaceDefaultDenyHint": "项目附带的 MCP 服务与插件须经你首次确认后才会运行",
+      "toastExternalApproved": "已确认并启用「{{name}}」",
+      "toastExternalDisabled": "已在幽篁中停用「{{name}}」（原目录文件未改动）",
+      "toastExternalEnabled": "已在幽篁中恢复启用「{{name}}」",
+      "toastExternalDecisionFailed": "更新外部扩展状态失败"
     },
     "sources": {
       "toastEnabled": "已启用市场源「{{name}}」",

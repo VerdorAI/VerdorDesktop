@@ -94,7 +94,7 @@ export type SettingsScope = 'app' | 'device';
 /** 「插件、MCP 与指令」页内顶栏分段子页签标识。 */
 export type ExtensionsSubTabId = 'plugins' | 'mcp' | 'skills' | 'instructions';
 
-/** 设置中心的一级分类标识（共 13 项；原 `'projects'` 已迁至独立「项目」板块，见 `design/0076`）。 */
+/** 设置中心的一级分类标识（共 14 项；新增设备专属 `'marketplace'` 应用市场总控，见 `design/0087`）。 */
 export type SettingsSectionId =
   | 'appearance'
   | 'typography'
@@ -103,6 +103,7 @@ export type SettingsSectionId =
   | 'models'
   | 'agents'
   | 'advanced'
+  | 'marketplace'
   | 'instructions'
   | 'conversations'
   | 'browser'

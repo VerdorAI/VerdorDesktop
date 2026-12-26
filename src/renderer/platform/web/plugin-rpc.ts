@@ -28,6 +28,8 @@ import {
   normalizePluginViewPatch,
   normalizePreviewLinkResponse,
   normalizeQueryPluginDataResponse,
+  normalizeRescanMarketplaceCapabilitiesResult,
+  normalizeSetExternalCapabilityDecisionResult,
   normalizeTrackPluginBoardStatusResponse,
   normalizeUntrackPluginBoardStatusResponse,
   type CheckMarketUpdatesInput,
@@ -63,6 +65,10 @@ import {
   type ListPluginsResult,
   type MarketInspectionDto,
   type MarketListingDetailDto,
+  type RescanMarketplaceCapabilitiesInput,
+  type RescanMarketplaceCapabilitiesResult,
+  type SetExternalCapabilityDecisionInput,
+  type SetExternalCapabilityDecisionResult,
   type MarketSourceInfoDto,
   type PluginBoardStatusItemDto,
   type PluginInfoDto,
@@ -1132,4 +1138,62 @@ export async function setPluginSecretsViaConnect(
   return {
     keys: Array.isArray(raw.keys) ? raw.keys.map(normalizePluginSecretKeyStatus) : [],
   };
+}
+
+/** 触发远端节点市场源与标准文件夹立即重扫（`design/0087`）。 @internal */
+export async function rescanMarketplaceCapabilitiesViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: RescanMarketplaceCapabilitiesInput,
+): Promise<RescanMarketplaceCapabilitiesResult> {
+  try {
+    const raw = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+      endpoint,
+      'verdor.core.v1.PluginService',
+      'RescanMarketplaceCapabilities',
+      {
+        workspaceRoot: req?.workspaceRoot?.trim() ?? '',
+        refreshRemoteMarkets: Boolean(req?.refreshRemoteMarkets),
+      },
+    );
+    return normalizeRescanMarketplaceCapabilitiesResult(raw);
+  } catch (err) {
+    if (isUnimplementedConnectError(err)) {
+      return {
+        liveMetrics: {
+          activePlugins: 0,
+          activeMcps: 0,
+          activeSkills: 0,
+          activeMarkets: 0,
+          pendingApprovals: 0,
+          suppressedDuplicates: 0,
+          lastScannedUnixMs: 0,
+        },
+        warnings: [],
+        unimplemented: true,
+      };
+    }
+    throw err;
+  }
+}
+
+/** 记录远端节点只读外部发现能力的确认启用或停用决策（`design/0087`）。 @internal */
+export async function setExternalCapabilityDecisionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: SetExternalCapabilityDecisionInput,
+): Promise<SetExternalCapabilityDecisionResult> {
+  const raw = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.PluginService',
+    'SetExternalCapabilityDecision',
+    {
+      originKey: req.originKey.trim(),
+      workspaceRoot: req.workspaceRoot?.trim() ?? '',
+      capabilityKind: req.capabilityKind,
+      originEcosystem: req.originEcosystem.trim(),
+      expectedSourceSha256: req.expectedSourceSha256?.trim() ?? '',
+      ...(req.approved !== undefined ? { approved: req.approved } : {}),
+      ...(req.enabled !== undefined ? { enabled: req.enabled } : {}),
+    },
+  );
+  return normalizeSetExternalCapabilityDecisionResult(raw);
 }

@@ -23,16 +23,23 @@ import {
   Puzzle,
   RefreshCw,
   Search,
+  Settings,
   ShieldAlert,
   Wrench,
   X,
 } from 'lucide-react';
-import type { McpServerSummaryDto, PluginInfoDto, SkillInfo__Output } from '@shared/types/index';
+import type {
+  McpServerSummaryDto,
+  PluginInfoDto,
+  SetExternalCapabilityDecisionInput,
+  SkillInfo__Output,
+} from '@shared/types/index';
 import { AsyncActionButton, EmptyState } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { PluginTrustCard } from '@/features/plugins';
 import { SettingsSwitch } from '@/features/settings/components/SettingRow';
+import { useSettingsTargetNodeStore } from '@/features/settings/settingsTargetNode';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import {
@@ -48,10 +55,13 @@ import {
   formatEcosystemDisplayName,
   formatMcpTransportLabel,
   formatRuntimeKindLabel,
+  formatShadowedEcosystemsLabel,
   formatSkillScopeLabel,
   getMcpStatusMeta,
   groupSkillsByOrigin,
   isAgentBundlePlugin,
+  isExternalCapabilityEnabled,
+  isExternalNeedsApproval,
   isUntrustedPlugin,
 } from './marketHelpers';
 
@@ -87,6 +97,9 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
 
   const targetNodeId = useMarketStore((s) => s.targetNodeId);
   const setTargetPluginTrust = useMarketStore((s) => s.setTargetPluginTrust);
+  const setTargetExternalCapabilityDecision = useMarketStore(
+    (s) => s.setTargetExternalCapabilityDecision,
+  );
 
   const plugins = usePluginStore((s) =>
     targetNodeId && s.byNode[targetNodeId] ? s.byNode[targetNodeId].plugins : s.plugins,
@@ -131,6 +144,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
   const [pluginSkillsExpanded, setPluginSkillsExpanded] = React.useState(false);
   const [togglingPluginId, setTogglingPluginId] = React.useState<string | null>(null);
   const [togglingMcpName, setTogglingMcpName] = React.useState<string | null>(null);
+  const [externalDecisionBusyKey, setExternalDecisionBusyKey] = React.useState<string | null>(null);
 
   const normalizedQuery = filterText.trim().toLowerCase();
 
@@ -232,9 +246,16 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
 
   const totalInstalledCount = plugins.length + mcpServers.length + totalStandaloneSkillCount;
 
+  const handleOpenMarketplaceSettings = React.useCallback(() => {
+    if (targetNodeId) {
+      useSettingsTargetNodeStore.getState().setSelectedNodeId(targetNodeId);
+    }
+    useUiStore.getState().openSettingsModal('marketplace');
+  }, [targetNodeId]);
+
   const handleTogglePlugin = React.useCallback(
     async (plugin: PluginInfoDto, nextEnabled: boolean) => {
-      if (togglingPluginId) return;
+      if (!pluginsEnabled || togglingPluginId) return;
       setTogglingPluginId(plugin.pluginId);
       try {
         await setTargetPluginTrust({
@@ -253,7 +274,10 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
         void loadMcpServers();
         void loadSkills(workspaceRoot);
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : t('market.installed.toastPluginToggleFailed'), 'error');
+        pushToast(
+          presentError(err, t('market.installed.toastPluginToggleFailed')).message,
+          'error',
+        );
       } finally {
         setTogglingPluginId(null);
       }
@@ -261,6 +285,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
     [
       loadMcpServers,
       loadSkills,
+      pluginsEnabled,
       pushToast,
       setTargetPluginTrust,
       t,
@@ -271,7 +296,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
 
   const handleToggleMcp = React.useCallback(
     async (server: McpServerSummaryDto, nextEnabled: boolean) => {
-      if (togglingMcpName) return;
+      if (!pluginsEnabled || togglingMcpName) return;
       setTogglingMcpName(server.name);
       try {
         await setMcpServerEnabled(server.name, nextEnabled);
@@ -281,24 +306,67 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             : t('market.installed.toastMcpDisabled', { name: server.name }),
         );
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : t('market.installed.toastMcpToggleFailed'), 'error');
+        pushToast(
+          presentError(err, t('market.installed.toastMcpToggleFailed')).message,
+          'error',
+        );
       } finally {
         setTogglingMcpName(null);
       }
     },
-    [pushToast, setMcpServerEnabled, t, togglingMcpName],
+    [pluginsEnabled, pushToast, setMcpServerEnabled, t, togglingMcpName],
   );
 
   const handleReconnectMcp = React.useCallback(
     async (serverName: string) => {
+      if (!pluginsEnabled) return;
       try {
         await reconnectMcpServer(serverName);
         pushToast(t('market.installed.toastMcpReconnected', { name: serverName }));
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : t('market.installed.toastMcpReconnectFailed'), 'error');
+        pushToast(
+          presentError(err, t('market.installed.toastMcpReconnectFailed')).message,
+          'error',
+        );
       }
     },
-    [pushToast, reconnectMcpServer, t],
+    [pluginsEnabled, pushToast, reconnectMcpServer, t],
+  );
+
+  const handleExternalCapabilityDecision = React.useCallback(
+    async (
+      req: SetExternalCapabilityDecisionInput,
+      displayName: string,
+      action: 'approve' | 'disable' | 'enable',
+    ) => {
+      if (!pluginsEnabled || externalDecisionBusyKey) return;
+      setExternalDecisionBusyKey(req.originKey);
+      try {
+        await setTargetExternalCapabilityDecision(req, workspaceRoot);
+        if (action === 'approve') {
+          pushToast(t('market.installed.toastExternalApproved', { name: displayName }));
+        } else if (action === 'disable') {
+          pushToast(t('market.installed.toastExternalDisabled', { name: displayName }));
+        } else {
+          pushToast(t('market.installed.toastExternalEnabled', { name: displayName }));
+        }
+      } catch (err) {
+        pushToast(
+          presentError(err, t('market.installed.toastExternalDecisionFailed')).message,
+          'error',
+        );
+      } finally {
+        setExternalDecisionBusyKey(null);
+      }
+    },
+    [
+      externalDecisionBusyKey,
+      pluginsEnabled,
+      pushToast,
+      setTargetExternalCapabilityDecision,
+      t,
+      workspaceRoot,
+    ],
   );
 
   const handleUpdateAll = React.useCallback(async () => {
@@ -321,6 +389,19 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
     ]);
   }, [loadMcpServers, loadSkills, refreshPlugins, targetNodeId, workspaceRoot]);
 
+  const hasExternalVerdorPending = plugins.some(
+    (p) => !isAgentBundlePlugin(p) && isExternalNeedsApproval(p.readonlyExternal, p.discoveryApprovalState),
+  );
+  const hasExternalAgentPending = plugins.some(
+    (p) => isAgentBundlePlugin(p) && isExternalNeedsApproval(p.readonlyExternal, p.discoveryApprovalState),
+  );
+  const hasExternalMcpPending = mcpServers.some((srv) =>
+    isExternalNeedsApproval(srv.readonlyExternal, srv.approvalState),
+  );
+  const hasExternalSkillPending = skills.some((sk) =>
+    isExternalNeedsApproval(sk.readonlyExternal, sk.discoveryApprovalState),
+  );
+
   const subTabs: ReadonlyArray<{
     readonly id: MarketInstalledTab;
     readonly label: string;
@@ -331,22 +412,37 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
       id: 'all',
       label: t('market.installed.tabs.all'),
       count: totalInstalledCount,
-      alertDot: untrustedPlugins.length > 0,
+      alertDot:
+        untrustedPlugins.length > 0 ||
+        hasExternalVerdorPending ||
+        hasExternalAgentPending ||
+        hasExternalMcpPending ||
+        hasExternalSkillPending,
     },
     {
       id: 'plugins',
       label: t('market.installed.tabs.plugins'),
       count: totalVerdorCount,
-      alertDot: untrustedPlugins.some((p) => !isAgentBundlePlugin(p)),
+      alertDot: untrustedPlugins.some((p) => !isAgentBundlePlugin(p)) || hasExternalVerdorPending,
     },
     {
       id: 'agent_plugins',
       label: t('market.installed.tabs.agent_plugins'),
       count: totalAgentPluginCount,
-      alertDot: untrustedPlugins.some((p) => isAgentBundlePlugin(p)),
+      alertDot: untrustedPlugins.some((p) => isAgentBundlePlugin(p)) || hasExternalAgentPending,
     },
-    { id: 'mcp', label: t('market.installed.tabs.mcp'), count: mcpServers.length },
-    { id: 'skills', label: t('market.installed.tabs.skills'), count: totalStandaloneSkillCount },
+    {
+      id: 'mcp',
+      label: t('market.installed.tabs.mcp'),
+      count: mcpServers.length,
+      alertDot: hasExternalMcpPending,
+    },
+    {
+      id: 'skills',
+      label: t('market.installed.tabs.skills'),
+      count: totalStandaloneSkillCount,
+      alertDot: hasExternalSkillPending,
+    },
   ];
 
   const showVerdorPlugins = activeTab === 'all' || activeTab === 'plugins';
@@ -359,11 +455,32 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
     const isSelected = selection?.kind === 'plugin' && selection.pluginId === plugin.pluginId;
     const updateInfo = updatesByPluginId.get(plugin.pluginId);
     const bundleSummary = formatBundleComponentsSummary(plugin.bundleComponents);
-    const ecoLabel = plugin.origin
-      ? formatEcosystemDisplayName(plugin.origin.ecosystem)
-      : isAgent
-        ? t('market.installed.agentPluginFallback')
-        : formatRuntimeKindLabel(plugin.runtimeKind);
+    const isReadonlyExternal = Boolean(plugin.readonlyExternal);
+    const needsExternalApproval = isExternalNeedsApproval(
+      plugin.readonlyExternal,
+      plugin.discoveryApprovalState,
+    );
+    const externalEnabled = isExternalCapabilityEnabled(
+      plugin.discoveryApprovalState,
+      plugin.enabled,
+    );
+    const resolvedOriginEco =
+      (plugin.originEcosystem || '').trim() ||
+      (plugin.origin && plugin.origin.ecosystem !== 'unspecified'
+        ? plugin.origin.ecosystem
+        : 'claude_code');
+    const resolvedOriginKey =
+      (plugin.originKey || '').trim() || `plugin:${resolvedOriginEco}:${plugin.pluginId}`;
+    const shadowedText = formatShadowedEcosystemsLabel(plugin.shadowedEcosystems);
+    const isExternalBusy = externalDecisionBusyKey === resolvedOriginKey;
+    const ecoLabel =
+      plugin.origin && plugin.origin.ecosystem !== 'unspecified'
+        ? formatEcosystemDisplayName(plugin.origin.ecosystem)
+        : plugin.originEcosystem
+          ? formatEcosystemDisplayName(plugin.originEcosystem)
+          : isAgent
+            ? t('market.installed.agentPluginFallback')
+            : formatRuntimeKindLabel(plugin.runtimeKind);
     const mktName =
       plugin.origin?.marketplaceName || plugin.marketOrigin?.sourceId || '';
 
@@ -372,6 +489,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
         key={`trusted:${plugin.pluginId}:${plugin.workspaceRoot}`}
         data-slot="market-installed-plugin-row"
         data-plugin-id={plugin.pluginId}
+        data-readonly-external={isReadonlyExternal ? 'true' : 'false'}
         onClick={() => onSelect({ kind: 'plugin', pluginId: plugin.pluginId })}
         className={cn(
           'flex items-center justify-between gap-3 px-4 py-3 tx-fast cursor-pointer',
@@ -405,6 +523,14 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
                 {ecoLabel}
               </span>
+              {isReadonlyExternal ? (
+                <span
+                  data-slot="market-readonly-external-badge"
+                  className="rounded-sm border border-[var(--verdor-lapis)]/30 bg-[var(--verdor-lapis)]/10 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--verdor-lapis)]"
+                >
+                  {t('market.installed.readonlyExternalBadge')}
+                </span>
+              ) : null}
               {mktName ? (
                 <span className="text-[11px] text-muted-foreground/85">
                   {t('market.installed.fromMarket', { name: mktName })}
@@ -429,6 +555,32 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                 {t('market.installed.includesSummary', { summary: bundleSummary })}
               </div>
             ) : null}
+            {isReadonlyExternal ? (
+              <div className="text-[11px] text-muted-foreground/85">
+                {t('market.installed.readonlyExternalNote')}
+              </div>
+            ) : null}
+            {needsExternalApproval && plugin.workspaceRoot ? (
+              <div className="text-[11px] text-[var(--verdor-amber)]">
+                {t('market.installed.workspaceDefaultDenyHint')}
+              </div>
+            ) : null}
+            {plugin.hasNativeHooks ? (
+              <div
+                data-slot="market-hooks-skipped-hint"
+                className="text-[11px] text-muted-foreground"
+              >
+                {t('market.installed.hooksSkippedHint')}
+              </div>
+            ) : null}
+            {shadowedText ? (
+              <div
+                data-slot="market-shadowed-notice"
+                className="text-[11px] text-muted-foreground/85"
+              >
+                {t('market.installed.shadowedNotice', { ecosystems: shadowedText })}
+              </div>
+            ) : null}
           </div>
         </div>
 
@@ -436,12 +588,71 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
           className="flex shrink-0 items-center gap-2.5"
           onClick={(event) => event.stopPropagation()}
         >
-          <SettingsSwitch
-            checked={plugin.enabled}
-            disabled={togglingPluginId === plugin.pluginId}
-            ariaLabel={t('market.installed.togglePluginAria', { name: plugin.displayName || plugin.pluginId })}
-            onCheckedChange={(checked) => void handleTogglePlugin(plugin, checked)}
-          />
+          {isReadonlyExternal ? (
+            needsExternalApproval ? (
+              <Button
+                type="button"
+                size="sm"
+                disabled={!pluginsEnabled || isExternalBusy}
+                data-slot="market-external-review-confirm-btn"
+                onClick={() =>
+                  void handleExternalCapabilityDecision(
+                    {
+                      originKey: resolvedOriginKey,
+                      workspaceRoot: plugin.workspaceRoot || '',
+                      capabilityKind: 'plugin',
+                      originEcosystem: resolvedOriginEco,
+                      expectedSourceSha256: plugin.sourceSha256 || '',
+                      approved: true,
+                      enabled: true,
+                    },
+                    plugin.displayName || plugin.pluginId,
+                    'approve',
+                  )
+                }
+                className="border border-[var(--verdor-amber)]/45 bg-[var(--verdor-amber)]/15 text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/25"
+              >
+                {isExternalBusy ? <Loader2 className="size-3 animate-spin" strokeWidth={1.75} /> : null}
+                <span>{t('market.installed.reviewAndConfirm')}</span>
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!pluginsEnabled || isExternalBusy}
+                data-slot="market-external-toggle-btn"
+                onClick={() =>
+                  void handleExternalCapabilityDecision(
+                    {
+                      originKey: resolvedOriginKey,
+                      workspaceRoot: plugin.workspaceRoot || '',
+                      capabilityKind: 'plugin',
+                      originEcosystem: resolvedOriginEco,
+                      expectedSourceSha256: plugin.sourceSha256 || '',
+                      enabled: !externalEnabled,
+                    },
+                    plugin.displayName || plugin.pluginId,
+                    externalEnabled ? 'disable' : 'enable',
+                  )
+                }
+              >
+                {isExternalBusy ? <Loader2 className="size-3 animate-spin" strokeWidth={1.75} /> : null}
+                <span>
+                  {externalEnabled
+                    ? t('market.installed.disableInVerdor')
+                    : t('market.installed.enableInVerdor')}
+                </span>
+              </Button>
+            )
+          ) : (
+            <SettingsSwitch
+              checked={plugin.enabled}
+              disabled={!pluginsEnabled || togglingPluginId === plugin.pluginId}
+              ariaLabel={t('market.installed.togglePluginAria', { name: plugin.displayName || plugin.pluginId })}
+              onCheckedChange={(checked) => void handleTogglePlugin(plugin, checked)}
+            />
+          )}
         </div>
       </div>
     );
@@ -544,6 +755,41 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               <X className="size-3.5" strokeWidth={1.75} />
             </button>
           ) : null}
+        </div>
+      ) : null}
+
+      {/* M6 / design/0087：插件宿主停用时在顶部呈现统一提示横幅并锁定全部子栏开关 */}
+      {!pluginsEnabled && !pluginsUnimplemented ? (
+        <div
+          role="status"
+          data-slot="market-plugins-disabled-banner"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/8 px-4 py-3 text-[12.5px]"
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <AlertTriangle
+              className="mt-0.5 size-4 shrink-0 text-[var(--verdor-amber)]"
+              strokeWidth={1.75}
+            />
+            <div className="min-w-0 space-y-0.5">
+              <div className="font-semibold text-foreground">
+                {t('market.installed.disabledBannerTitle')}
+              </div>
+              <p className="text-[12px] text-muted-foreground">
+                {t('market.installed.disabledBannerDesc')}
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-slot="market-disabled-open-settings-btn"
+            onClick={handleOpenMarketplaceSettings}
+            className="shrink-0"
+          >
+            <Settings className="size-3.5" strokeWidth={1.75} />
+            <span>{t('market.installed.openSettingsAction')}</span>
+          </Button>
         </div>
       ) : null}
 
@@ -690,13 +936,6 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               />
               <span>{t('market.installed.pluginsUnimplemented')}</span>
             </div>
-          ) : !pluginsEnabled ? (
-            <div
-              role="status"
-              className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-[12.5px] text-muted-foreground"
-            >
-              {t('market.installed.pluginsDisabledHost')}
-            </div>
           ) : verdorPlugins.length === 0 ? (
             activeTab === 'plugins' ? (
               <EmptyState
@@ -799,6 +1038,21 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                   (selection?.kind === 'mcp' || selection?.kind === 'mcp_edit') &&
                   selection.name === server.name;
                 const isPluginManaged = server.originKind === 'plugin';
+                const isReadonlyExternal = Boolean(server.readonlyExternal);
+                const needsExternalApproval = isExternalNeedsApproval(
+                  server.readonlyExternal,
+                  server.approvalState,
+                );
+                const externalEnabled = isExternalCapabilityEnabled(
+                  server.approvalState,
+                  server.enabled,
+                );
+                const resolvedOriginEco = (server.originEcosystem || '').trim() || 'claude_code';
+                const resolvedOriginKey =
+                  (server.originKey || '').trim() || `mcp:${resolvedOriginEco}:${server.name}`;
+                const mcpWorkspaceRoot = server.originScope === 'workspace' ? workspaceRoot : '';
+                const shadowedText = formatShadowedEcosystemsLabel(server.shadowedEcosystems);
+                const isExternalBusy = externalDecisionBusyKey === resolvedOriginKey;
                 const isReconnecting = reconnectingMcpName === server.name;
 
                 return (
@@ -806,6 +1060,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                     key={server.name}
                     data-slot="market-mcp-row"
                     data-mcp-name={server.name}
+                    data-readonly-external={isReadonlyExternal ? 'true' : 'false'}
                     onClick={() => onSelect({ kind: 'mcp', name: server.name })}
                     className={cn(
                       'flex items-center justify-between gap-3 px-4 py-3 tx-fast cursor-pointer',
@@ -827,6 +1082,19 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                         <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
                           {formatMcpTransportLabel(server.transport)}
                         </span>
+                        {isReadonlyExternal ? (
+                          <span
+                            data-slot="market-readonly-external-badge"
+                            className="rounded-sm border border-[var(--verdor-lapis)]/30 bg-[var(--verdor-lapis)]/10 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--verdor-lapis)]"
+                          >
+                            {t('market.installed.readonlyExternalBadge')}
+                          </span>
+                        ) : null}
+                        {server.originEcosystem ? (
+                          <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                            {formatEcosystemDisplayName(server.originEcosystem)}
+                          </span>
+                        ) : null}
                         {isPluginManaged ? (
                           <span className="text-[11px] text-emphasis">
                             {t('market.installed.managedByPlugin', {
@@ -847,39 +1115,143 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                           </span>
                         ) : null}
                       </div>
+
+                      {isReadonlyExternal ? (
+                        <div className="text-[11px] text-muted-foreground/85">
+                          {t('market.installed.readonlyExternalNote')}
+                        </div>
+                      ) : null}
+                      {needsExternalApproval && server.originScope === 'workspace' ? (
+                        <div className="text-[11px] text-[var(--verdor-amber)]">
+                          {t('market.installed.workspaceDefaultDenyHint')}
+                        </div>
+                      ) : null}
+                      {shadowedText ? (
+                        <div
+                          data-slot="market-shadowed-notice"
+                          className="text-[11px] text-muted-foreground/85"
+                        >
+                          {t('market.installed.shadowedNotice', { ecosystems: shadowedText })}
+                        </div>
+                      ) : null}
                     </div>
 
                     <div
                       className="flex shrink-0 items-center gap-2"
                       onClick={(event) => event.stopPropagation()}
                     >
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={isReconnecting || !server.enabled}
-                        data-slot={`market-mcp-reconnect-${server.name}`}
-                        onClick={() => void handleReconnectMcp(server.name)}
-                      >
-                        <RefreshCw
-                          className={cn('size-3.5', isReconnecting && 'animate-spin')}
-                          strokeWidth={1.75}
-                        />
-                        <span>
-                          {isReconnecting
-                            ? t('market.installed.reconnecting')
-                            : t('market.installed.reconnect')}
-                        </span>
-                      </Button>
+                      {isReadonlyExternal ? (
+                        needsExternalApproval ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={!pluginsEnabled || isExternalBusy}
+                            data-slot="market-external-review-confirm-btn"
+                            onClick={() =>
+                              void handleExternalCapabilityDecision(
+                                {
+                                  originKey: resolvedOriginKey,
+                                  workspaceRoot: mcpWorkspaceRoot,
+                                  capabilityKind: 'mcp',
+                                  originEcosystem: resolvedOriginEco,
+                                  expectedSourceSha256: server.sourceSha256 || '',
+                                  approved: true,
+                                  enabled: true,
+                                },
+                                server.name,
+                                'approve',
+                              )
+                            }
+                            className="border border-[var(--verdor-amber)]/45 bg-[var(--verdor-amber)]/15 text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/25"
+                          >
+                            {isExternalBusy ? (
+                              <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
+                            ) : null}
+                            <span>{t('market.installed.reviewAndConfirm')}</span>
+                          </Button>
+                        ) : (
+                          <>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={!pluginsEnabled || isReconnecting || !externalEnabled}
+                              data-slot={`market-mcp-reconnect-${server.name}`}
+                              onClick={() => void handleReconnectMcp(server.name)}
+                            >
+                              <RefreshCw
+                                className={cn('size-3.5', isReconnecting && 'animate-spin')}
+                                strokeWidth={1.75}
+                              />
+                              <span>
+                                {isReconnecting
+                                  ? t('market.installed.reconnecting')
+                                  : t('market.installed.reconnect')}
+                              </span>
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={!pluginsEnabled || isExternalBusy}
+                              data-slot="market-external-toggle-btn"
+                              onClick={() =>
+                                void handleExternalCapabilityDecision(
+                                  {
+                                    originKey: resolvedOriginKey,
+                                    workspaceRoot: mcpWorkspaceRoot,
+                                    capabilityKind: 'mcp',
+                                    originEcosystem: resolvedOriginEco,
+                                    expectedSourceSha256: server.sourceSha256 || '',
+                                    enabled: !externalEnabled,
+                                  },
+                                  server.name,
+                                  externalEnabled ? 'disable' : 'enable',
+                                )
+                              }
+                            >
+                              {isExternalBusy ? (
+                                <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
+                              ) : null}
+                              <span>
+                                {externalEnabled
+                                  ? t('market.installed.disableInVerdor')
+                                  : t('market.installed.enableInVerdor')}
+                              </span>
+                            </Button>
+                          </>
+                        )
+                      ) : (
+                        <>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={!pluginsEnabled || isReconnecting || !server.enabled}
+                            data-slot={`market-mcp-reconnect-${server.name}`}
+                            onClick={() => void handleReconnectMcp(server.name)}
+                          >
+                            <RefreshCw
+                              className={cn('size-3.5', isReconnecting && 'animate-spin')}
+                              strokeWidth={1.75}
+                            />
+                            <span>
+                              {isReconnecting
+                                ? t('market.installed.reconnecting')
+                                : t('market.installed.reconnect')}
+                            </span>
+                          </Button>
 
-                      {!isPluginManaged ? (
-                        <SettingsSwitch
-                          checked={server.enabled}
-                          disabled={togglingMcpName === server.name}
-                          ariaLabel={t('market.installed.toggleMcpAria', { name: server.name })}
-                          onCheckedChange={(checked) => void handleToggleMcp(server, checked)}
-                        />
-                      ) : null}
+                          {!isPluginManaged ? (
+                            <SettingsSwitch
+                              checked={server.enabled}
+                              disabled={!pluginsEnabled || togglingMcpName === server.name}
+                              ariaLabel={t('market.installed.toggleMcpAria', { name: server.name })}
+                              onCheckedChange={(checked) => void handleToggleMcp(server, checked)}
+                            />
+                          ) : null}
+                        </>
+                      )}
                     </div>
                   </div>
                 );
@@ -975,20 +1347,52 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                         selection?.kind === 'skill' &&
                         selection.name === skill.name &&
                         selection.scope === skill.scope;
+                      const isReadonlyExternal = Boolean(skill.readonlyExternal);
+                      const needsExternalApproval = isExternalNeedsApproval(
+                        skill.readonlyExternal,
+                        skill.discoveryApprovalState,
+                      );
+                      const externalEnabled = isExternalCapabilityEnabled(
+                        skill.discoveryApprovalState,
+                        skill.enabled,
+                      );
+                      const resolvedOriginEco =
+                        (skill.originEcosystem || '').trim() || 'claude_code';
+                      const resolvedOriginKey =
+                        (skill.originKey || '').trim() ||
+                        `skill:${resolvedOriginEco}:${skill.name}`;
+                      const skillScopeLower = (skill.originScope || skill.scope || '')
+                        .trim()
+                        .toLowerCase();
+                      const skillWorkspaceRoot =
+                        skillScopeLower === 'workspace' || skillScopeLower === 'project'
+                          ? workspaceRoot
+                          : '';
+                      const shadowedText = formatShadowedEcosystemsLabel(skill.shadowedEcosystems);
+                      const isExternalBusy = externalDecisionBusyKey === resolvedOriginKey;
+                      const openSkillDetail = () =>
+                        onSelect({
+                          kind: 'skill',
+                          name: skill.name,
+                          scope: skill.scope,
+                          path: skill.path,
+                        });
+
                       return (
-                        <button
+                        <div
                           key={`${skill.scope}:${skill.name}:${skill.path}`}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
                           data-slot="market-skill-row"
                           data-skill-name={skill.name}
-                          onClick={() =>
-                            onSelect({
-                              kind: 'skill',
-                              name: skill.name,
-                              scope: skill.scope,
-                              path: skill.path,
-                            })
-                          }
+                          data-readonly-external={isReadonlyExternal ? 'true' : 'false'}
+                          onClick={openSkillDetail}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              openSkillDetail();
+                            }
+                          }}
                           className={cn(
                             'flex w-full items-start justify-between gap-3 px-4 py-3 text-left tx-fast cursor-pointer',
                             isSelected ? 'bg-emphasis/8' : 'hover:bg-accent/45',
@@ -1006,14 +1410,104 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                               <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
                                 {formatSkillScopeLabel(skill)}
                               </span>
+                              {isReadonlyExternal ? (
+                                <span
+                                  data-slot="market-readonly-external-badge"
+                                  className="rounded-sm border border-[var(--verdor-lapis)]/30 bg-[var(--verdor-lapis)]/10 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--verdor-lapis)]"
+                                >
+                                  {t('market.installed.readonlyExternalBadge')}
+                                </span>
+                              ) : null}
                             </div>
                             {skill.description ? (
                               <p className="line-clamp-2 text-[12px] leading-relaxed text-muted-foreground">
                                 {skill.description}
                               </p>
                             ) : null}
+                            {isReadonlyExternal ? (
+                              <div className="text-[11px] text-muted-foreground/85">
+                                {t('market.installed.readonlyExternalNote')}
+                              </div>
+                            ) : null}
+                            {shadowedText ? (
+                              <div
+                                data-slot="market-shadowed-notice"
+                                className="text-[11px] text-muted-foreground/85"
+                              >
+                                {t('market.installed.shadowedNotice', { ecosystems: shadowedText })}
+                              </div>
+                            ) : null}
                           </div>
-                        </button>
+
+                          {isReadonlyExternal ? (
+                            <div
+                              className="flex shrink-0 items-center gap-2"
+                              onClick={(event) => event.stopPropagation()}
+                              onKeyDown={(event) => event.stopPropagation()}
+                            >
+                              {needsExternalApproval ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={!pluginsEnabled || isExternalBusy}
+                                  data-slot="market-external-review-confirm-btn"
+                                  onClick={() =>
+                                    void handleExternalCapabilityDecision(
+                                      {
+                                        originKey: resolvedOriginKey,
+                                        workspaceRoot: skillWorkspaceRoot,
+                                        capabilityKind: 'skill',
+                                        originEcosystem: resolvedOriginEco,
+                                        expectedSourceSha256: skill.sourceSha256 || '',
+                                        approved: true,
+                                        enabled: true,
+                                      },
+                                      skill.name || t('market.installed.unnamedSkill'),
+                                      'approve',
+                                    )
+                                  }
+                                  className="border border-[var(--verdor-amber)]/45 bg-[var(--verdor-amber)]/15 text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/25"
+                                >
+                                  {isExternalBusy ? (
+                                    <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
+                                  ) : null}
+                                  <span>{t('market.installed.reviewAndConfirm')}</span>
+                                </Button>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={!pluginsEnabled || isExternalBusy}
+                                  data-slot="market-external-toggle-btn"
+                                  onClick={() =>
+                                    void handleExternalCapabilityDecision(
+                                      {
+                                        originKey: resolvedOriginKey,
+                                        workspaceRoot: skillWorkspaceRoot,
+                                        capabilityKind: 'skill',
+                                        originEcosystem: resolvedOriginEco,
+                                        expectedSourceSha256: skill.sourceSha256 || '',
+                                        enabled: !externalEnabled,
+                                      },
+                                      skill.name || t('market.installed.unnamedSkill'),
+                                      externalEnabled ? 'disable' : 'enable',
+                                    )
+                                  }
+                                >
+                                  {isExternalBusy ? (
+                                    <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
+                                  ) : null}
+                                  <span>
+                                    {externalEnabled
+                                      ? t('market.installed.disableInVerdor')
+                                      : t('market.installed.enableInVerdor')}
+                                  </span>
+                                </Button>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
                       );
                     })}
                   </div>

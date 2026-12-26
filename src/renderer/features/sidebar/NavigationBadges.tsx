@@ -1,7 +1,10 @@
 import { hasArtifactsV1Capability } from '@shared/types/artifact';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useArtifactStore } from '@/stores/artifact.store';
-import { useConnectionStore } from '@/stores/connection.store';
+import {
+  resolvePreferredTargetNodeId,
+  useConnectionStore,
+} from '@/stores/connection.store';
 import { useMarketStore } from '@/stores/market.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useUsageStore } from '@/stores/usage.store';
@@ -39,11 +42,32 @@ export function ArtifactsBadge() {
 
 export function MarketBadge() {
   const { t } = useAppTranslation('nav');
+  const pluginsEnabled = usePluginStore((s) => s.pluginsEnabled);
   const untrusted = usePluginStore((s) =>
-    s.plugins.some((plugin) => !plugin.trusted || plugin.state === 'untrusted'),
+    s.plugins.some(
+      (plugin) =>
+        !plugin.trusted ||
+        plugin.state === 'untrusted' ||
+        plugin.discoveryApprovalState === 'needs_approval',
+    ),
   );
+  const marketplaceSummary = useConnectionStore((s) => {
+    const targetId =
+      resolvePreferredTargetNodeId(s) || s.focusedNodeId || s.activeNodeId || '';
+    const summary =
+      (targetId ? s.configSummaryByNode[targetId] : null) ?? s.configSummary;
+    return summary?.marketplace ?? null;
+  });
   const updates = useMarketStore((s) => s.updates.some((u) => u.updateAvailable || u.yanked));
-  if (untrusted) {
+
+  const effectiveEnabled = marketplaceSummary?.pluginsEnabled ?? pluginsEnabled;
+  if (!effectiveEnabled) {
+    return null;
+  }
+
+  const hasPendingApprovals =
+    untrusted || (marketplaceSummary?.liveMetrics.pendingApprovals ?? 0) > 0;
+  if (hasPendingApprovals) {
     return (
       <Dot
         slot="sidebar-market-dot-untrusted"

@@ -10,6 +10,13 @@ export interface SkillInfo {
   'hasReferences'?: (boolean);
   'sourcePluginId'?: (string);
   'sourceMarketId'?: (string);
+  'originEcosystem'?: (string);
+  'readonlyExternal'?: (boolean);
+  'originKey'?: (string);
+  'discoveryApprovalState'?: (string);
+  'shadowedEcosystems'?: (string)[];
+  'sourceSha256'?: (string);
+  'originScope'?: (string);
 }
 
 export interface SkillInfo__Output {
@@ -21,4 +28,11 @@ export interface SkillInfo__Output {
   'hasReferences': (boolean);
   'sourcePluginId': (string);
   'sourceMarketId': (string);
+  'originEcosystem': (string);
+  'readonlyExternal': (boolean);
+  'originKey': (string);
+  'discoveryApprovalState': (string);
+  'shadowedEcosystems': (string)[];
+  'sourceSha256': (string);
+  'originScope': (string);
 }

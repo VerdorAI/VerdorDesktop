@@ -149,9 +149,9 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     ui.openSettingsModal('harnesses');
     expect(useUiStore.getState().settingsActiveSection).toBe('agents');
 
-    // 历史 extensions 深链自动归一化至「全局指令」，同时保留子页签推导兼容
+    // 历史 extensions 深链自动归一化至「应用市场」，同时保留子页签推导兼容
     ui.openSettingsModal('extensions', 'settings-row-mcp');
-    expect(useUiStore.getState().settingsActiveSection).toBe('instructions');
+    expect(useUiStore.getState().settingsActiveSection).toBe('marketplace');
     expect(useUiStore.getState().settingsExtensionsTab).toBe('mcp');
 
     // 历史 projects 分类已收口至独立「项目」板块，设置内归一化至「对话、回退与隐私」
@@ -610,6 +610,7 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     { query: '服务商', expectedId: 'harnesses-model-providers', expectedSection: 'models' },
     { query: '高阶能力', expectedId: 'harnesses-bamboo-control', expectedSection: 'advanced' },
     { query: '隔离', expectedId: 'harnesses-isolation', expectedSection: 'advanced' },
+    { query: '标准文件夹', expectedId: 'marketplace-ecosystems', expectedSection: 'marketplace' },
     { query: '其他助手', expectedId: 'harnesses-agents-others', expectedSection: 'agents' },
     { query: '回退', expectedId: 'harnesses-rollback-retention', expectedSection: 'conversations' },
     { query: '隔离工作区', expectedId: 'projects-worktree-retention', expectedSection: 'conversations' },

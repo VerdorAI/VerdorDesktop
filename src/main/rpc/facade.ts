@@ -70,6 +70,10 @@ import type {
   GetMarketItemInput,
   GetPluginSecretStatusInput,
   GetPluginSecretStatusResult,
+  RescanMarketplaceCapabilitiesInput,
+  RescanMarketplaceCapabilitiesResult,
+  SetExternalCapabilityDecisionInput,
+  SetExternalCapabilityDecisionResult,
   GetPluginViewInput,
   GetPluginViewResult,
   GetProviderUsageDetailInput,
@@ -2020,6 +2024,22 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<SetPluginSecretsResult> {
     return this.pluginService.setPluginSecrets(req, nodeId);
+  }
+
+  /** 触发市场源与标准文件夹立即重扫，详见 {@link PluginRpcService.rescanMarketplaceCapabilities}。 */
+  public rescanMarketplaceCapabilities(
+    req?: RescanMarketplaceCapabilitiesInput,
+    nodeId?: string,
+  ): Promise<RescanMarketplaceCapabilitiesResult> {
+    return this.pluginService.rescanMarketplaceCapabilities(req, nodeId);
+  }
+
+  /** 持久化只读外部发现能力的确认启用或停用决策，详见 {@link PluginRpcService.setExternalCapabilityDecision}。 */
+  public setExternalCapabilityDecision(
+    req: SetExternalCapabilityDecisionInput,
+    nodeId?: string,
+  ): Promise<SetExternalCapabilityDecisionResult> {
+    return this.pluginService.setExternalCapabilityDecision(req, nodeId);
   }
 
   /** 向项目库登记本机目录，详见 {@link ProjectRpcService.registerRepo}。 */

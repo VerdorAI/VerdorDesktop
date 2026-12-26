@@ -41,8 +41,8 @@ afterEach(() => {
 });
 
 describe('Settings V2 信息架构、作用域语义与可视化预览编排', () => {
-  it('SETTINGS_NAV_SECTIONS 精确维护 4 组 · 13 项扁平菜单与 6 app / 7 device 作用域划分', () => {
-    expect(SETTINGS_NAV_SECTIONS).toHaveLength(13);
+  it('SETTINGS_NAV_SECTIONS 精确维护 4 组 · 14 项扁平菜单与 6 app / 8 device 作用域划分', () => {
+    expect(SETTINGS_NAV_SECTIONS).toHaveLength(14);
     const appSections = SETTINGS_NAV_SECTIONS.filter((s) => s.scope === 'app').map((s) => s.id);
     const deviceSections = SETTINGS_NAV_SECTIONS.filter((s) => s.scope === 'device').map(
       (s) => s.id,
@@ -59,6 +59,7 @@ describe('Settings V2 信息架构、作用域语义与可视化预览编排', (
       'models',
       'agents',
       'advanced',
+      'marketplace',
       'instructions',
       'conversations',
       'browser',

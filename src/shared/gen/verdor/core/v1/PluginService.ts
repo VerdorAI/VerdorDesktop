@@ -48,6 +48,8 @@ import type { RemoveMarketSourceRequest as _verdor_core_v1_RemoveMarketSourceReq
 import type { RemoveMarketSourceResponse as _verdor_core_v1_RemoveMarketSourceResponse, RemoveMarketSourceResponse__Output as _verdor_core_v1_RemoveMarketSourceResponse__Output } from '../../../verdor/core/v1/RemoveMarketSourceResponse';
 import type { RenderPluginTuiRequest as _verdor_core_v1_RenderPluginTuiRequest, RenderPluginTuiRequest__Output as _verdor_core_v1_RenderPluginTuiRequest__Output } from '../../../verdor/core/v1/RenderPluginTuiRequest';
 import type { RenderPluginTuiResponse as _verdor_core_v1_RenderPluginTuiResponse, RenderPluginTuiResponse__Output as _verdor_core_v1_RenderPluginTuiResponse__Output } from '../../../verdor/core/v1/RenderPluginTuiResponse';
+import type { RescanMarketplaceCapabilitiesRequest as _verdor_core_v1_RescanMarketplaceCapabilitiesRequest, RescanMarketplaceCapabilitiesRequest__Output as _verdor_core_v1_RescanMarketplaceCapabilitiesRequest__Output } from '../../../verdor/core/v1/RescanMarketplaceCapabilitiesRequest';
+import type { RescanMarketplaceCapabilitiesResponse as _verdor_core_v1_RescanMarketplaceCapabilitiesResponse, RescanMarketplaceCapabilitiesResponse__Output as _verdor_core_v1_RescanMarketplaceCapabilitiesResponse__Output } from '../../../verdor/core/v1/RescanMarketplaceCapabilitiesResponse';
 import type { ResolvePluginApprovalRequest as _verdor_core_v1_ResolvePluginApprovalRequest, ResolvePluginApprovalRequest__Output as _verdor_core_v1_ResolvePluginApprovalRequest__Output } from '../../../verdor/core/v1/ResolvePluginApprovalRequest';
 import type { ResolvePluginApprovalResponse as _verdor_core_v1_ResolvePluginApprovalResponse, ResolvePluginApprovalResponse__Output as _verdor_core_v1_ResolvePluginApprovalResponse__Output } from '../../../verdor/core/v1/ResolvePluginApprovalResponse';
 import type { ResolvePluginMentionRequest as _verdor_core_v1_ResolvePluginMentionRequest, ResolvePluginMentionRequest__Output as _verdor_core_v1_ResolvePluginMentionRequest__Output } from '../../../verdor/core/v1/ResolvePluginMentionRequest';
@@ -56,6 +58,8 @@ import type { ScanLocalExternalPluginsRequest as _verdor_core_v1_ScanLocalExtern
 import type { ScanLocalExternalPluginsResponse as _verdor_core_v1_ScanLocalExternalPluginsResponse, ScanLocalExternalPluginsResponse__Output as _verdor_core_v1_ScanLocalExternalPluginsResponse__Output } from '../../../verdor/core/v1/ScanLocalExternalPluginsResponse';
 import type { SearchMarketRequest as _verdor_core_v1_SearchMarketRequest, SearchMarketRequest__Output as _verdor_core_v1_SearchMarketRequest__Output } from '../../../verdor/core/v1/SearchMarketRequest';
 import type { SearchMarketResponse as _verdor_core_v1_SearchMarketResponse, SearchMarketResponse__Output as _verdor_core_v1_SearchMarketResponse__Output } from '../../../verdor/core/v1/SearchMarketResponse';
+import type { SetExternalCapabilityDecisionRequest as _verdor_core_v1_SetExternalCapabilityDecisionRequest, SetExternalCapabilityDecisionRequest__Output as _verdor_core_v1_SetExternalCapabilityDecisionRequest__Output } from '../../../verdor/core/v1/SetExternalCapabilityDecisionRequest';
+import type { SetExternalCapabilityDecisionResponse as _verdor_core_v1_SetExternalCapabilityDecisionResponse, SetExternalCapabilityDecisionResponse__Output as _verdor_core_v1_SetExternalCapabilityDecisionResponse__Output } from '../../../verdor/core/v1/SetExternalCapabilityDecisionResponse';
 import type { SetPluginSecretsRequest as _verdor_core_v1_SetPluginSecretsRequest, SetPluginSecretsRequest__Output as _verdor_core_v1_SetPluginSecretsRequest__Output } from '../../../verdor/core/v1/SetPluginSecretsRequest';
 import type { SetPluginSecretsResponse as _verdor_core_v1_SetPluginSecretsResponse, SetPluginSecretsResponse__Output as _verdor_core_v1_SetPluginSecretsResponse__Output } from '../../../verdor/core/v1/SetPluginSecretsResponse';
 import type { SetPluginTrustRequest as _verdor_core_v1_SetPluginTrustRequest, SetPluginTrustRequest__Output as _verdor_core_v1_SetPluginTrustRequest__Output } from '../../../verdor/core/v1/SetPluginTrustRequest';
@@ -281,6 +285,15 @@ export interface PluginServiceClient extends grpc.Client {
   renderPluginTui(argument: _verdor_core_v1_RenderPluginTuiRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_RenderPluginTuiResponse__Output>): grpc.ClientUnaryCall;
   renderPluginTui(argument: _verdor_core_v1_RenderPluginTuiRequest, callback: grpc.requestCallback<_verdor_core_v1_RenderPluginTuiResponse__Output>): grpc.ClientUnaryCall;
   
+  RescanMarketplaceCapabilities(argument: _verdor_core_v1_RescanMarketplaceCapabilitiesRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_RescanMarketplaceCapabilitiesResponse__Output>): grpc.ClientUnaryCall;
+  RescanMarketplaceCapabilities(argument: _verdor_core_v1_RescanMarketplaceCapabilitiesRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_RescanMarketplaceCapabilitiesResponse__Output>): grpc.ClientUnaryCall;
+  RescanMarketplaceCapabilities(argument: _verdor_core_v1_RescanMarketplaceCapabilitiesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_RescanMarketplaceCapabilitiesResponse__Output>): grpc.ClientUnaryCall;
+  RescanMarketplaceCapabilities(argument: _verdor_core_v1_RescanMarketplaceCapabilitiesRequest, callback: grpc.requestCallback<_verdor_core_v1_RescanMarketplaceCapabilitiesResponse__Output>): grpc.ClientUnaryCall;
+  rescanMarketplaceCapabilities(argument: _verdor_core_v1_RescanMarketplaceCapabilitiesRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_RescanMarketplaceCapabilitiesResponse__Output>): grpc.ClientUnaryCall;
+  rescanMarketplaceCapabilities(argument: _verdor_core_v1_RescanMarketplaceCapabilitiesRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_RescanMarketplaceCapabilitiesResponse__Output>): grpc.ClientUnaryCall;
+  rescanMarketplaceCapabilities(argument: _verdor_core_v1_RescanMarketplaceCapabilitiesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_RescanMarketplaceCapabilitiesResponse__Output>): grpc.ClientUnaryCall;
+  rescanMarketplaceCapabilities(argument: _verdor_core_v1_RescanMarketplaceCapabilitiesRequest, callback: grpc.requestCallback<_verdor_core_v1_RescanMarketplaceCapabilitiesResponse__Output>): grpc.ClientUnaryCall;
+  
   ResolvePluginApproval(argument: _verdor_core_v1_ResolvePluginApprovalRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ResolvePluginApprovalResponse__Output>): grpc.ClientUnaryCall;
   ResolvePluginApproval(argument: _verdor_core_v1_ResolvePluginApprovalRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ResolvePluginApprovalResponse__Output>): grpc.ClientUnaryCall;
   ResolvePluginApproval(argument: _verdor_core_v1_ResolvePluginApprovalRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ResolvePluginApprovalResponse__Output>): grpc.ClientUnaryCall;
@@ -316,6 +329,15 @@ export interface PluginServiceClient extends grpc.Client {
   searchMarket(argument: _verdor_core_v1_SearchMarketRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SearchMarketResponse__Output>): grpc.ClientUnaryCall;
   searchMarket(argument: _verdor_core_v1_SearchMarketRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SearchMarketResponse__Output>): grpc.ClientUnaryCall;
   searchMarket(argument: _verdor_core_v1_SearchMarketRequest, callback: grpc.requestCallback<_verdor_core_v1_SearchMarketResponse__Output>): grpc.ClientUnaryCall;
+  
+  SetExternalCapabilityDecision(argument: _verdor_core_v1_SetExternalCapabilityDecisionRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetExternalCapabilityDecisionResponse__Output>): grpc.ClientUnaryCall;
+  SetExternalCapabilityDecision(argument: _verdor_core_v1_SetExternalCapabilityDecisionRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SetExternalCapabilityDecisionResponse__Output>): grpc.ClientUnaryCall;
+  SetExternalCapabilityDecision(argument: _verdor_core_v1_SetExternalCapabilityDecisionRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetExternalCapabilityDecisionResponse__Output>): grpc.ClientUnaryCall;
+  SetExternalCapabilityDecision(argument: _verdor_core_v1_SetExternalCapabilityDecisionRequest, callback: grpc.requestCallback<_verdor_core_v1_SetExternalCapabilityDecisionResponse__Output>): grpc.ClientUnaryCall;
+  setExternalCapabilityDecision(argument: _verdor_core_v1_SetExternalCapabilityDecisionRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetExternalCapabilityDecisionResponse__Output>): grpc.ClientUnaryCall;
+  setExternalCapabilityDecision(argument: _verdor_core_v1_SetExternalCapabilityDecisionRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SetExternalCapabilityDecisionResponse__Output>): grpc.ClientUnaryCall;
+  setExternalCapabilityDecision(argument: _verdor_core_v1_SetExternalCapabilityDecisionRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetExternalCapabilityDecisionResponse__Output>): grpc.ClientUnaryCall;
+  setExternalCapabilityDecision(argument: _verdor_core_v1_SetExternalCapabilityDecisionRequest, callback: grpc.requestCallback<_verdor_core_v1_SetExternalCapabilityDecisionResponse__Output>): grpc.ClientUnaryCall;
   
   SetPluginSecrets(argument: _verdor_core_v1_SetPluginSecretsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetPluginSecretsResponse__Output>): grpc.ClientUnaryCall;
   SetPluginSecrets(argument: _verdor_core_v1_SetPluginSecretsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SetPluginSecretsResponse__Output>): grpc.ClientUnaryCall;
@@ -438,6 +460,8 @@ export interface PluginServiceHandlers extends grpc.UntypedServiceImplementation
   
   RenderPluginTui: grpc.handleUnaryCall<_verdor_core_v1_RenderPluginTuiRequest__Output, _verdor_core_v1_RenderPluginTuiResponse>;
   
+  RescanMarketplaceCapabilities: grpc.handleUnaryCall<_verdor_core_v1_RescanMarketplaceCapabilitiesRequest__Output, _verdor_core_v1_RescanMarketplaceCapabilitiesResponse>;
+  
   ResolvePluginApproval: grpc.handleUnaryCall<_verdor_core_v1_ResolvePluginApprovalRequest__Output, _verdor_core_v1_ResolvePluginApprovalResponse>;
   
   ResolvePluginMention: grpc.handleUnaryCall<_verdor_core_v1_ResolvePluginMentionRequest__Output, _verdor_core_v1_ResolvePluginMentionResponse>;
@@ -445,6 +469,8 @@ export interface PluginServiceHandlers extends grpc.UntypedServiceImplementation
   ScanLocalExternalPlugins: grpc.handleUnaryCall<_verdor_core_v1_ScanLocalExternalPluginsRequest__Output, _verdor_core_v1_ScanLocalExternalPluginsResponse>;
   
   SearchMarket: grpc.handleUnaryCall<_verdor_core_v1_SearchMarketRequest__Output, _verdor_core_v1_SearchMarketResponse>;
+  
+  SetExternalCapabilityDecision: grpc.handleUnaryCall<_verdor_core_v1_SetExternalCapabilityDecisionRequest__Output, _verdor_core_v1_SetExternalCapabilityDecisionResponse>;
   
   SetPluginSecrets: grpc.handleUnaryCall<_verdor_core_v1_SetPluginSecretsRequest__Output, _verdor_core_v1_SetPluginSecretsResponse>;
   
@@ -488,10 +514,12 @@ export interface PluginServiceDefinition extends grpc.ServiceDefinition {
   ReadPluginBundleFile: MethodDefinition<_verdor_core_v1_ReadPluginBundleFileRequest, _verdor_core_v1_ReadPluginBundleFileResponse, _verdor_core_v1_ReadPluginBundleFileRequest__Output, _verdor_core_v1_ReadPluginBundleFileResponse__Output>
   RemoveMarketSource: MethodDefinition<_verdor_core_v1_RemoveMarketSourceRequest, _verdor_core_v1_RemoveMarketSourceResponse, _verdor_core_v1_RemoveMarketSourceRequest__Output, _verdor_core_v1_RemoveMarketSourceResponse__Output>
   RenderPluginTui: MethodDefinition<_verdor_core_v1_RenderPluginTuiRequest, _verdor_core_v1_RenderPluginTuiResponse, _verdor_core_v1_RenderPluginTuiRequest__Output, _verdor_core_v1_RenderPluginTuiResponse__Output>
+  RescanMarketplaceCapabilities: MethodDefinition<_verdor_core_v1_RescanMarketplaceCapabilitiesRequest, _verdor_core_v1_RescanMarketplaceCapabilitiesResponse, _verdor_core_v1_RescanMarketplaceCapabilitiesRequest__Output, _verdor_core_v1_RescanMarketplaceCapabilitiesResponse__Output>
   ResolvePluginApproval: MethodDefinition<_verdor_core_v1_ResolvePluginApprovalRequest, _verdor_core_v1_ResolvePluginApprovalResponse, _verdor_core_v1_ResolvePluginApprovalRequest__Output, _verdor_core_v1_ResolvePluginApprovalResponse__Output>
   ResolvePluginMention: MethodDefinition<_verdor_core_v1_ResolvePluginMentionRequest, _verdor_core_v1_ResolvePluginMentionResponse, _verdor_core_v1_ResolvePluginMentionRequest__Output, _verdor_core_v1_ResolvePluginMentionResponse__Output>
   ScanLocalExternalPlugins: MethodDefinition<_verdor_core_v1_ScanLocalExternalPluginsRequest, _verdor_core_v1_ScanLocalExternalPluginsResponse, _verdor_core_v1_ScanLocalExternalPluginsRequest__Output, _verdor_core_v1_ScanLocalExternalPluginsResponse__Output>
   SearchMarket: MethodDefinition<_verdor_core_v1_SearchMarketRequest, _verdor_core_v1_SearchMarketResponse, _verdor_core_v1_SearchMarketRequest__Output, _verdor_core_v1_SearchMarketResponse__Output>
+  SetExternalCapabilityDecision: MethodDefinition<_verdor_core_v1_SetExternalCapabilityDecisionRequest, _verdor_core_v1_SetExternalCapabilityDecisionResponse, _verdor_core_v1_SetExternalCapabilityDecisionRequest__Output, _verdor_core_v1_SetExternalCapabilityDecisionResponse__Output>
   SetPluginSecrets: MethodDefinition<_verdor_core_v1_SetPluginSecretsRequest, _verdor_core_v1_SetPluginSecretsResponse, _verdor_core_v1_SetPluginSecretsRequest__Output, _verdor_core_v1_SetPluginSecretsResponse__Output>
   SetPluginTrust: MethodDefinition<_verdor_core_v1_SetPluginTrustRequest, _verdor_core_v1_SetPluginTrustResponse, _verdor_core_v1_SetPluginTrustRequest__Output, _verdor_core_v1_SetPluginTrustResponse__Output>
   SuggestPluginCommitMessage: MethodDefinition<_verdor_core_v1_SuggestPluginCommitMessageRequest, _verdor_core_v1_SuggestPluginCommitMessageResponse, _verdor_core_v1_SuggestPluginCommitMessageRequest__Output, _verdor_core_v1_SuggestPluginCommitMessageResponse__Output>

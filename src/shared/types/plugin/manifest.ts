@@ -234,6 +234,20 @@ export interface PluginInfoDto {
   readonly bundleComponents?: readonly PluginBundleComponentDto[];
   /** 可选：插件包内 README.md / OVERVIEW.md 的相对路径。 */
   readonly readmeRelPath?: string;
+  /** 来源生态标识（`'verdor' | 'agents' | 'claude_code' | 'codex' | 'custom'`，`design/0087`）。 */
+  readonly originEcosystem?: string;
+  /** 是否为外部标准目录只读自动发现项（前端严禁执行物理卸载，`design/0087`）。 */
+  readonly readonlyExternal?: boolean;
+  /** 跨重启稳定的只读外部发现决策主键（`design/0087`）。 */
+  readonly originKey?: string;
+  /** 自动发现裁决状态（`'active' | 'needs_approval' | 'discovered' | 'disabled_by_user'`，`design/0087`）。 */
+  readonly discoveryApprovalState?: string;
+  /** 被本条目按确定性优先级覆盖去重的低优先级生态列表（`design/0087`）。 */
+  readonly shadowedEcosystems?: readonly string[];
+  /** 外部发现目录/文件指纹 SHA-256（确认启用时用于防 TOCTOU 校验，`design/0087`）。 */
+  readonly sourceSha256?: string;
+  /** 只读安全模式下是否检测到并跳过了原生 `hooks/`（`design/0087`）。 */
+  readonly hasNativeHooks?: boolean;
 }
 
 /** 外部导入插件的来源追踪信息。 */

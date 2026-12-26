@@ -286,7 +286,7 @@ export function normalizeSettingsSectionId(
 ): SettingsSectionId | null {
   if (!section) return null;
   if (section === 'fonts') return 'typography';
-  if (section === 'extensions') return 'instructions';
+  if (section === 'extensions') return 'marketplace';
   if (section === 'projects') return 'conversations';
   if (section === 'harnesses') {
     if (

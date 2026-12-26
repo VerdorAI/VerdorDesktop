@@ -312,6 +312,7 @@ export interface ProtoGrpcType {
         MarketSourceInfo: MessageTypeDefinition
         MarketUpdateEntry: MessageTypeDefinition
         MarketVersionSpec: MessageTypeDefinition
+        MarketplaceLiveMetrics: MessageTypeDefinition
         MergeTagDefinitionsRequest: MessageTypeDefinition
         MergeTagDefinitionsResponse: MessageTypeDefinition
         MessageRole: EnumTypeDefinition
@@ -393,6 +394,8 @@ export interface ProtoGrpcType {
         RepoRenameProposalNotice: MessageTypeDefinition
         RepoTagRef: MessageTypeDefinition
         RequestedModel: MessageTypeDefinition
+        RescanMarketplaceCapabilitiesRequest: MessageTypeDefinition
+        RescanMarketplaceCapabilitiesResponse: MessageTypeDefinition
         ResizePtyAction: MessageTypeDefinition
         ResolveApprovalCommand: MessageTypeDefinition
         ResolvePluginApprovalRequest: MessageTypeDefinition
@@ -437,6 +440,8 @@ export interface ProtoGrpcType {
         SessionTagBinding: MessageTypeDefinition
         SessionTagDefinition: MessageTypeDefinition
         SessionTagSuggestion: MessageTypeDefinition
+        SetExternalCapabilityDecisionRequest: MessageTypeDefinition
+        SetExternalCapabilityDecisionResponse: MessageTypeDefinition
         SetPluginSecretsRequest: MessageTypeDefinition
         SetPluginSecretsResponse: MessageTypeDefinition
         SetPluginTrustRequest: MessageTypeDefinition

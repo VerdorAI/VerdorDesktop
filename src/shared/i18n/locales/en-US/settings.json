@@ -94,6 +94,9 @@
     "scopeHeading": "Target Device",
     "unmatchedModelsTitle": "{{count}} models have an unknown context limit",
     "unmatchedModelsBadge": "{{count}} pending",
+    "marketplaceDisabledBadge": "Off",
+    "marketplacePendingBadge": "{{count}} pending",
+    "marketplacePendingTitle": "{{count}} newly discovered extensions awaiting confirmation",
     "escPrefix": "Press",
     "escSuffix": "to return"
   },
@@ -154,6 +157,10 @@
       "advanced": {
         "title": "Advanced Capabilities",
         "subtitle": "Configure Bamboo chat and built-in assistance, plus external engine config management"
+      },
+      "marketplace": {
+        "title": "Marketplace",
+        "subtitle": "Configure global auto-discovery, marketplace sources, and standard folder recognition on this device"
       },
       "instructions": {
         "title": "Global Instructions",
@@ -330,6 +337,51 @@
         "title": "External Engine Config & Isolation",
         "description": "Choose Verdor Managed (Recommended) or pass through the engine's existing config",
         "keywords": "高阶能力 智能体 隔离 托管接管 透传 harness isolation managed passthrough advanced"
+      },
+      "marketplace-enabled": {
+        "title": "Enable Plugins & Extensions",
+        "description": "Allow this device to load built-in plugins, installed extensions, MCP servers, and skills",
+        "keywords": "marketplace plugins extensions enable disable 应用市场 插件 总开关"
+      },
+      "marketplace-auto-use-global": {
+        "title": "Auto-enable Globally Discovered Skills & Extensions",
+        "description": "Use skills and read-only compatible extensions found in enabled standard folders immediately",
+        "keywords": "global discovery auto use skills plugins 自动启用 全局发现"
+      },
+      "marketplace-trust-mode": {
+        "title": "Approval Policy for Newly Discovered Extensions",
+        "description": "Choose Confirm High-Risk Only (Recommended) or Confirm All",
+        "keywords": "trust approval safe auto manual security 安全确认 审批"
+      },
+      "marketplace-workspace-discovery": {
+        "title": "Auto-discover Project Folder Skills & Extensions",
+        "description": "Load declarative project skills automatically while always requiring confirmation for project MCPs and plugins",
+        "keywords": "workspace project skills mcp discovery 项目 工作区 随仓"
+      },
+      "marketplace-builtin-official": {
+        "title": "Enable Built-in Official Marketplace",
+        "description": "Connect to Verdor's built-in official catalog; disable anytime for offline or private environments",
+        "keywords": "official builtin market plugins.verdor.dev offline 官方市场 内置市场"
+      },
+      "marketplace-local-markets": {
+        "title": "Auto-connect Local Assistant Marketplaces",
+        "description": "Read-only detection of local Claude Code and Codex plugin marketplaces",
+        "keywords": "local marketplace claude code codex 本机市场源 外部市场"
+      },
+      "marketplace-auto-updates": {
+        "title": "Automatically Check for Extension Updates",
+        "description": "Check enabled sources for updates and yanked advisories without silently overwriting installed items",
+        "keywords": "updates check version advisory 自动更新 检查更新"
+      },
+      "marketplace-ecosystems": {
+        "title": "Standard Folder Auto-discovery",
+        "description": "Toggle read-only discovery for .agents, .claude, and .codex standard directories",
+        "keywords": "standard folders agents claude codex .agents .claude .codex skills plugins mcp 标准文件夹"
+      },
+      "marketplace-custom-dirs": {
+        "title": "Additional Custom Discovery Folders",
+        "description": "Add extra local directories as read-only discovery sources for skills and extensions",
+        "keywords": "custom directory folder discovery 自定义目录 附加目录"
       },
       "extensions-global-instructions": {
         "title": "Global Instructions",
@@ -525,6 +577,85 @@
       "managedDescription": "Isolate cluttered global skills and MCP configs from external engines and manage them cleanly in Verdor while preserving your sign-in.",
       "passthroughTitle": "Use Existing Engine Config",
       "passthroughDescription": "Keep using the external engine's existing local config files and extensions as-is."
+    },
+    "marketplace": {
+      "ariaLabel": "Marketplace Settings",
+      "openMarketButton": "Open Marketplace",
+      "rescanButton": "Rescan",
+      "rescanningButton": "Scanning…",
+      "rescanDoneToast": "Rescanned marketplace sources and standard folders on this device",
+      "rescanFailedToast": "Rescan failed. Please try again later.",
+      "saveFailedToast": "Failed to save marketplace settings",
+      "unsupportedTitle": "Marketplace global settings are not supported on this device yet",
+      "unsupportedDesc": "Upgrade this device's service version to manage global auto-discovery, the built-in official catalog, and standard folder recognition.",
+      "metricsSummary": "{{plugins}} plugins · {{mcps}} MCP · {{skills}} skills · {{markets}} sources active",
+      "metricsPendingBadge": "{{count}} pending",
+      "metricsShadowedBadge": "{{count}} deduplicated",
+      "metricsPaused": "Plugins and extensions are paused on this device",
+      "globalSectionTitle": "Global Discovery & Auto-enable",
+      "globalSectionDesc": "Control the extension master switch and whether discovered global and project capabilities activate automatically.",
+      "pluginsEnabledTitle": "Enable Plugins & Extensions",
+      "pluginsEnabledDesc": "Allow this device to load built-in plugins, installed extensions, MCP tool servers, and chat skills.",
+      "autoUseGlobalTitle": "Auto-enable Globally Discovered Skills & Extensions",
+      "autoUseGlobalBadge": "Recommended",
+      "autoUseGlobalDesc": "Skills and read-only compatible extensions found in enabled global folders become available immediately without modifying original files.",
+      "trustModeLabel": "Approval policy for newly discovered extensions",
+      "trustModeAria": "Approval policy for newly discovered extensions",
+      "trustModeSafeAuto": "Confirm high-risk only",
+      "trustModeManualAll": "Confirm all",
+      "trustModeSafeAutoDesc": "Declarative skills and read-only extensions activate automatically; local commands, credentials, or sensitive permissions still ask for your confirmation.",
+      "trustModeManualAllDesc": "All newly discovered external capabilities appear as pending until you review and approve each one.",
+      "autoDiscoverWorkspaceTitle": "Auto-discover Project Folder Skills & Extensions",
+      "autoDiscoverWorkspaceDesc": "Automatically load declarative project skills when opening local repositories; project MCP servers and plugins always require your first-time approval.",
+      "isolationHintText": "When an external assistant uses its existing config in Advanced Capabilities, Verdor automatically skips same-ecosystem host items to prevent duplicate loading.",
+      "isolationHintAction": "Advanced Capabilities",
+      "disabledBannerTitle": "All plugins and extensions are paused on this device",
+      "disabledBannerDesc": "Marketplace sources, standard folder discovery, and installed extensions are paused. Your configuration is preserved and can be re-enabled anytime.",
+      "disabledBannerAction": "Re-enable",
+      "sourcesSectionTitle": "Marketplace Sources & Updates",
+      "sourcesSectionDesc": "Control Verdor's built-in official catalog, automatic detection of local external marketplaces, and update checks.",
+      "builtinMarketTitle": "Enable Built-in Official Marketplace",
+      "builtinMarketDesc": "Connect to Verdor's official extension catalog for verified plugins, MCP servers, and skills; disable anytime in offline or private networks.",
+      "autoLocalMarketsTitle": "Auto-connect Local Assistant Marketplaces",
+      "autoLocalMarketsCountBadge": "{{count}} connected",
+      "autoLocalMarketsDesc": "Read-only detection of local external plugin marketplaces into Marketplace → Claude / Codex without modifying original assistant files.",
+      "localMarketProviderClaude": "Claude Code Marketplaces",
+      "localMarketProviderCodex": "Codex Cached Marketplaces",
+      "viewAllSourcesAction": "View all sources",
+      "autoCheckUpdatesTitle": "Automatically Check for Extension Updates",
+      "autoCheckUpdatesDesc": "Periodically check enabled sources for new versions and yanked advisories without silently overwriting extensions.",
+      "ecosystemsSectionTitle": "Standard Folder Auto-discovery",
+      "ecosystemsSectionDesc": "Toggle read-only discovery per ecosystem (name conflicts follow Verdor Managed → .agents → .claude → .codex without duplicates).",
+      "disableAllExternalBtn": "Disable All External Folders",
+      "enableAllExternalBtn": "Enable All External Folders",
+      "coreLockedBadge": "Core",
+      "openStandardBadge": "Open Standard",
+      "ecoVerdorName": "Verdor Standard Folders",
+      "ecoVerdorDesc": "Default location for Verdor managed plugins, global skills, and project extensions. Always enabled.",
+      "ecoAgentsName": "Agent Universal Folders (.agents)",
+      "ecoAgentsDesc": "Read-only discovery of cross-assistant shared skills and compatible extensions in .agents directories.",
+      "ecoClaudeName": "Claude Code Folders (.claude)",
+      "ecoClaudeDesc": "Read-only discovery of local and project Claude Code skills, compatible extensions, and MCP servers without altering host files.",
+      "ecoCodexName": "Codex Folders (.codex)",
+      "ecoCodexDesc": "Read-only discovery of local Codex skills, cached extensions, and MCP servers without modifying original files.",
+      "subSkills": "Skills",
+      "subPlugins": "Compatible Extensions",
+      "subMcp": "MCP Tool Servers",
+      "customDirsTitle": "Additional Custom Discovery Folders",
+      "customDirsDesc": "Add extra folders as read-only discovery sources for skills and extensions (up to 16; system and credential folders are blocked).",
+      "customDirsAddBtn": "Add Folder",
+      "customDirsBrowseBtn": "Choose Folder…",
+      "customDirsPlaceholderLocal": "Enter an absolute path (e.g. ~/my-agent-skills) or browse…",
+      "customDirsPlaceholderRemote": "Enter an absolute folder path on the remote device (e.g. /opt/team/agent-skills)…",
+      "customDirsConfirmBtn": "Add",
+      "customDirsCancelBtn": "Cancel",
+      "customDirsRemoveAria": "Remove discovery folder {{path}}",
+      "customDirsEmpty": "No custom discovery folders added",
+      "customDirsAddedToast": "Added custom discovery folder",
+      "customDirsRemovedToast": "Removed custom discovery folder",
+      "bridgeTitle": "Manage all installed extensions, built-in capabilities, and credentials",
+      "bridgeDesc": "Open Marketplace to toggle individual plugins (including the built-in GitHub Workbench), approve high-risk items, configure secrets, or subscribe to private sources.",
+      "bridgeAction": "Open Marketplace"
     },
     "agents": {
       "ariaLabel": "Agent Engines",

@@ -435,6 +435,10 @@ export const IPC_INVOKE = {
   pluginGetSecretStatus: 'verdor:plugin:get-secret-status',
   /** PluginService：原子写入或清除指定插件声明的 `secret:<key>` 隔离凭据。 */
   pluginSetSecrets: 'verdor:plugin:set-secrets',
+  /** PluginService：触发市场源与标准文件夹立即重扫并返回实时汇总指标（design/0087）。 */
+  pluginRescanMarketplaceCapabilities: 'verdor:plugin:rescan-marketplace-capabilities',
+  /** PluginService：记录只读外部发现能力的确认启用或幽篁侧停用决策（design/0087）。 */
+  pluginSetExternalCapabilityDecision: 'verdor:plugin:set-external-capability-decision',
 
   /** ProjectService：向「设置 → 项目库」登记合法本地仓库目录。 */
   projectRegisterRepo: 'verdor:project:register-repo',

@@ -12,9 +12,11 @@ import type {
 } from '@shared/types/index';
 import {
   normalizePluginActionApproval,
+  normalizePluginLifecycleState,
   normalizePluginUiEffectNotice,
   normalizePluginViewPatch,
 } from '@shared/types/index';
+import { presentStructuredError } from '@/lib/presentError';
 import {
   applyPluginViewPatches,
   buildPluginViewCacheKey,
@@ -106,6 +108,7 @@ export function dispatchPluginNoticeFrame(
   deps: {
     daemonId?: string;
     isFocusedNode?: boolean;
+    skipStateChangedRefresh?: boolean;
     getActiveSessionId?: () => string;
     refreshPlugins: (workspaceRoot?: string, nodeId?: string) => Promise<void>;
     loadBoardStatus: (
@@ -122,14 +125,56 @@ export function dispatchPluginNoticeFrame(
   const noticeNodeId = (frame.nodeId ?? '').trim() || undefined;
   const isFocused = deps.isFocusedNode !== false;
 
-  if (payloadKind === 'pluginStateChanged' && f.pluginStateChanged) {
-    const notice = f.pluginStateChanged as Record<string, unknown>;
-    const wsRoot = typeof notice.workspaceRoot === 'string' ? notice.workspaceRoot : '';
-    void deps.refreshPlugins(wsRoot, noticeNodeId);
-    if (notice.reason && typeof notice.reason === 'string') {
-      useUiStore
-        .getState()
-        .pushToast(`插件 ${String(notice.pluginId ?? '')}: ${notice.reason}`, 'warning');
+  if (
+    (payloadKind === 'pluginStateChanged' || payloadKind === 'plugin_state_changed') &&
+    (f.pluginStateChanged || f.plugin_state_changed)
+  ) {
+    const notice = (f.pluginStateChanged ?? f.plugin_state_changed) as Record<string, unknown>;
+    const wsRoot =
+      typeof notice.workspaceRoot === 'string'
+        ? notice.workspaceRoot
+        : typeof notice.workspace_root === 'string'
+          ? notice.workspace_root
+          : '';
+    if (!deps.skipStateChangedRefresh) {
+      void deps.refreshPlugins(wsRoot, noticeNodeId);
+    }
+
+    // M5 / design/0087：正常生命周期变更（severity 为空或 info）一律静默，严禁裸弹英文 notice.reason；
+    // 仅在显式 warning/error 或旧版 Daemon 报告 ERROR 生命周期态时经结构化错误翻译管线弹窗提示。
+    const rawSeverity = typeof notice.severity === 'string' ? notice.severity.trim().toLowerCase() : '';
+    const isExplicitWarningOrError = rawSeverity === 'warning' || rawSeverity === 'error';
+    const isLegacyErrorState =
+      rawSeverity === '' && normalizePluginLifecycleState(notice.state) === 'error';
+
+    if (isExplicitWarningOrError || isLegacyErrorState) {
+      const rawErrorReason = notice.errorReason ?? notice.error_reason;
+      const errorReason = typeof rawErrorReason === 'string' ? rawErrorReason.trim() : '';
+      const rawMeta = notice.errorMetadata ?? notice.error_metadata;
+      const errorMetadata: Record<string, string> = {};
+      if (rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)) {
+        for (const [k, v] of Object.entries(rawMeta as Record<string, unknown>)) {
+          if (typeof v === 'string' && v.trim()) {
+            errorMetadata[k] = v;
+          }
+        }
+      }
+      const rawPluginId = notice.pluginId ?? notice.plugin_id;
+      const pluginId = typeof rawPluginId === 'string' ? rawPluginId.trim() : '';
+      if (pluginId && !errorMetadata.plugin_name) {
+        errorMetadata.plugin_name = pluginId;
+      }
+
+      const toastLevel: 'warning' | 'error' =
+        rawSeverity === 'warning' ? 'warning' : 'error';
+      const resolvedReason = errorReason || (toastLevel === 'error' ? 'INTERNAL' : 'UNKNOWN');
+      const presented = presentStructuredError({
+        errorReason: resolvedReason,
+        errorMetadata,
+      });
+      if (presented.message.trim()) {
+        useUiStore.getState().pushToast(presented.message, toastLevel);
+      }
     }
     return;
   }

@@ -160,6 +160,10 @@ export function isAgentBundlePlugin(plugin: PluginInfoDto): boolean {
   if (plugin.origin && plugin.origin.ecosystem !== 'unspecified') {
     return true;
   }
+  const originEco = (plugin.originEcosystem || '').trim().toLowerCase();
+  if (originEco === 'claude_code' || originEco === 'codex' || originEco === 'agents') {
+    return true;
+  }
   const sec = (plugin.marketOrigin?.section || '').trim().toLowerCase();
   const kind = (plugin.marketOrigin?.kind || '').trim().toLowerCase();
   return sec === 'agent_plugins' || kind === 'agent_plugin';
@@ -172,6 +176,8 @@ export function formatEcosystemDisplayName(eco: string | undefined): string {
       return 'Claude Code';
     case 'codex':
       return 'Codex';
+    case 'agents':
+      return '.agents';
     case 'manifestless':
       return mt('market.helpers.ecosystem.manifestless');
     case 'verdor':
@@ -179,6 +185,54 @@ export function formatEcosystemDisplayName(eco: string | undefined): string {
     default:
       return mt('market.helpers.ecosystem.default');
   }
+}
+
+/** 格式化被高优先级条目去重覆盖的低优先级生态名称列表（`design/0087`）。 */
+export function formatShadowedEcosystemsLabel(
+  ecosystems: readonly string[] | undefined,
+): string {
+  if (!ecosystems || ecosystems.length === 0) return '';
+  return ecosystems
+    .map((raw) => {
+      const clean = raw.trim();
+      if (!clean) return '';
+      const lower = clean.toLowerCase();
+      if (lower === 'claude_code') return 'Claude Code';
+      if (lower === 'codex') return 'Codex';
+      if (lower === 'agents') return '.agents';
+      if (lower === 'verdor') return 'Verdor';
+      return clean;
+    })
+    .filter(Boolean)
+    .join(' / ');
+}
+
+/** 判断错误是否表示旧版设备服务未实现对应 RPC（`UNIMPLEMENTED` / `HTTP 501`）。 */
+export function isUnimplementedRpcError(error: unknown): boolean {
+  if (error && typeof error === 'object') {
+    const errObj = error as {
+      errorReason?: unknown;
+      grpcCode?: unknown;
+      code?: unknown;
+      rawCode?: unknown;
+    };
+    if (typeof errObj.errorReason === 'string' && errObj.errorReason.trim().length > 0) {
+      return errObj.errorReason.trim().toUpperCase() === 'UNSUPPORTED';
+    }
+    if (errObj.grpcCode === 12 || errObj.code === 12) return true;
+    if (typeof errObj.grpcCode === 'number' && errObj.grpcCode !== 12) return false;
+    for (const candidate of [errObj.code, errObj.rawCode]) {
+      if (typeof candidate === 'string' && candidate.trim().toLowerCase() === 'unimplemented') {
+        return true;
+      }
+    }
+  }
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return (
+    /\bUNIMPLEMENTED\b/i.test(msg) ||
+    /\bHTTP\s*501\b/i.test(msg) ||
+    /\bunknown\s+(?:service|method)\b/i.test(msg)
+  );
 }
 
 /** 将完整插件内含的组件数组归纳为简洁一行中文计数摘要（如「7 个技能 · 1 个命令」）。 */
@@ -649,9 +703,31 @@ export function formatPluginSecretKeyLabel(secretKey: string): string {
     : mt('market.helpers.secretLabels.default');
 }
 
-/** 判断插件是否处于待确认信任状态。 */
+/** 判断托管插件是否处于待确认信任状态（只读外部发现项由 `discoveryApprovalState` 单独治理）。 */
 export function isUntrustedPlugin(plugin: PluginInfoDto): boolean {
+  if (plugin.readonlyExternal) return false;
   return !plugin.trusted || plugin.state === 'untrusted';
+}
+
+/** 判断只读外部自动发现能力是否处于待首次确认状态（`design/0087`）。 */
+export function isExternalNeedsApproval(
+  readonlyExternal?: boolean,
+  approvalState?: string,
+): boolean {
+  return Boolean(readonlyExternal) && (approvalState ?? '').trim().toLowerCase() === 'needs_approval';
+}
+
+/** 判断只读外部自动发现能力当前在幽篁侧是否处于启用状态（`design/0087`）。 */
+export function isExternalCapabilityEnabled(
+  approvalState: string | undefined,
+  fallbackEnabled: boolean,
+): boolean {
+  const state = (approvalState ?? '').trim().toLowerCase();
+  if (state === 'disabled_by_user' || state === 'needs_approval' || state === 'discovered') {
+    return false;
+  }
+  if (state === 'active') return true;
+  return fallbackEnabled;
 }
 
 // ==============================
@@ -666,6 +742,13 @@ export interface McpStatusMeta {
 
 /** 根据 MCP 实时快照返回语义色点与中文状态文案。 */
 export function getMcpStatusMeta(server: McpServerSummaryDto): McpStatusMeta {
+  if (isExternalNeedsApproval(server.readonlyExternal, server.approvalState)) {
+    return {
+      label: mt('market.rside.statusUntrusted'),
+      dotClass: 'bg-[var(--verdor-amber)]',
+      textClass: 'text-[var(--verdor-amber)]',
+    };
+  }
   const status = (server.status || '').trim().toLowerCase();
   if (!server.enabled || status === 'disabled') {
     return {

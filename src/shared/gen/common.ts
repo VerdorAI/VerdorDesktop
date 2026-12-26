@@ -28,6 +28,7 @@ export interface ProtoGrpcType {
         HarnessMultiAccountSupport: EnumTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
+        MarketplaceLiveMetrics: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition

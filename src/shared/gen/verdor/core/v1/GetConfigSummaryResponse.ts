@@ -7,6 +7,7 @@ import type { BambooCapabilitiesConfig as _verdor_core_v1_BambooCapabilitiesConf
 import type { CustomAcpProviderSummary as _verdor_core_v1_CustomAcpProviderSummary, CustomAcpProviderSummary__Output as _verdor_core_v1_CustomAcpProviderSummary__Output } from '../../../verdor/core/v1/CustomAcpProviderSummary';
 import type { BrowserAllowedDomains as _verdor_core_v1_BrowserAllowedDomains, BrowserAllowedDomains__Output as _verdor_core_v1_BrowserAllowedDomains__Output } from '../../../verdor/core/v1/BrowserAllowedDomains';
 import type { ComputerAllowedApps as _verdor_core_v1_ComputerAllowedApps, ComputerAllowedApps__Output as _verdor_core_v1_ComputerAllowedApps__Output } from '../../../verdor/core/v1/ComputerAllowedApps';
+import type { MarketplaceSettingsSummary as _verdor_core_v1_MarketplaceSettingsSummary, MarketplaceSettingsSummary__Output as _verdor_core_v1_MarketplaceSettingsSummary__Output } from '../../../verdor/core/v1/MarketplaceSettingsSummary';
 
 export interface GetConfigSummaryResponse {
   'defaultProvider'?: (string);
@@ -55,6 +56,7 @@ export interface GetConfigSummaryResponse {
   'directLanBeaconEnabled'?: (boolean);
   'directAdvertiseAddrs'?: (string)[];
   'directEffectiveListenAddr'?: (string);
+  'marketplace'?: (_verdor_core_v1_MarketplaceSettingsSummary | null);
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";
@@ -112,6 +114,7 @@ export interface GetConfigSummaryResponse__Output {
   'directLanBeaconEnabled': (boolean);
   'directAdvertiseAddrs': (string)[];
   'directEffectiveListenAddr': (string);
+  'marketplace': (_verdor_core_v1_MarketplaceSettingsSummary__Output | null);
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";

@@ -1,25 +1,21 @@
 /**
- * `[Renderer]` 设置悬浮大卡片「全局指令」独立分组面板（`design/0037` §5、`design/0045`）。
+ * `[Renderer]` 设置悬浮大卡片「全局指令」独立分组面板（`design/0037` §5、`design/0045`、`design/0087`）。
  *
  * @remarks
- * 原设置内「插件、MCP 与指令」页中的插件、MCP 服务与托管技能已迁入顶层「市场 → 已安装」独立画布，
  * 设置中心保留纯粹的设备级全局指令规则（`AGENTS.md` / `CLAUDE.md` / 幽篁全局指令）查看与重载能力，
- * 并附带直达「市场」的轻量导航卡片，保持心智边界清晰。
+ * 扩展与标准目录发现治理统一归口「应用市场」设置项与独立「市场」画布。
  */
 
 import * as React from 'react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
-import { useNavigate } from '@tanstack/react-router';
 import {
   AlertTriangle,
-  ArrowRight,
   Check,
   Copy,
   ExternalLink,
   FileText,
   Loader2,
   RefreshCw,
-  Store,
 } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { AsyncActionButton, EmptyState } from '@/components/common';
@@ -30,7 +26,7 @@ import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
-import { SettingsGroupCard, SettingsSectionDivider } from '../components/SettingRow';
+import { SettingsGroupCard } from '../components/SettingRow';
 import type { SettingsTranslator } from '../searchIndex';
 import { getSettingsScopedClient, useSettingsTargetDevice } from '../settingsTargetNode';
 
@@ -96,7 +92,6 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
   focusRowId,
 }) => {
   const { t } = useAppTranslation('settings');
-  const navigate = useNavigate();
   const {
     targetNodeId,
     configSummary: storeConfigSummary,
@@ -104,7 +99,6 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
   } = useSettingsTargetDevice();
   const refreshConfigSummary = useConnectionStore((s) => s.refreshConfigSummary);
   const pushToast = useUiStore((s) => s.pushToast);
-  const closeSettingsModal = useUiStore((s) => s.closeSettingsModal);
 
   const capabilities = getPlatformCapabilities();
   const activeNodeKeyRef = React.useRef(nodeKey);
@@ -203,17 +197,6 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
       }
     }
   }, [canOpenLocalFiles, globalInstruction?.path, pushToast, t, targetNodeId]);
-
-  const handleOpenMarketInstalled = React.useCallback(() => {
-    closeSettingsModal();
-    if (targetNodeId) {
-      void navigate({
-        to: '/nodes/$nodeId/market' as never,
-        params: { nodeId: targetNodeId } as never,
-        search: { view: 'installed', tab: 'plugins' } as never,
-      });
-    }
-  }, [closeSettingsModal, navigate, targetNodeId]);
 
   const runtimeClient = getSettingsScopedClient(targetNodeId) as ReturnType<typeof getVerdorClient> &
     OptionalPathOpener;
@@ -389,42 +372,6 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
           )}
         </div>
       </SettingsGroupCard>
-
-      <SettingsSectionDivider />
-
-      {/* 引导前往独立「市场」管理插件、MCP 与托管技能 */}
-      <div
-        data-slot="settings-instructions-market-bridge"
-        className="flex items-center justify-between gap-3 rounded-xl border border-border/65 bg-card/60 px-4 py-3.5"
-      >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            aria-hidden="true"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-emphasis/25 bg-emphasis/10 text-emphasis"
-          >
-            <Store className="size-4" strokeWidth={1.75} />
-          </span>
-          <div className="min-w-0">
-            <div className="truncate text-[13px] font-medium text-foreground">
-              {t('sections.instructions.marketBridgeTitle')}
-            </div>
-            <div className="truncate text-[12px] text-muted-foreground">
-              {t('sections.instructions.marketBridgeDescription')}
-            </div>
-          </div>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          data-slot="settings-open-market-btn"
-          onClick={handleOpenMarketInstalled}
-          className="shrink-0"
-        >
-          <span>{t('sections.instructions.openMarketButton')}</span>
-          <ArrowRight className="size-3.5" strokeWidth={1.75} />
-        </Button>
-      </div>
     </div>
   );
 };

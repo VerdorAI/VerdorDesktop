@@ -865,6 +865,82 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       useArtifactStore.getState().recordNetworkBlocked(report);
     });
 
+    // M5 / design/0087：按 nodeId 120ms 防抖合并刷新插件与市场状态，避免连续通知触发冗余网络请求。
+    const marketplaceSyncTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const marketplaceSyncWsByNode = new Map<string, string>();
+    const MARKETPLACE_SYNC_DEBOUNCE_MS = 120;
+
+    const scheduleMarketplaceSync = (rawNodeId?: string, workspaceRoot?: string) => {
+      if (cancelled) return;
+      const conn = useConnectionStore.getState();
+      const explicitNodeId = (rawNodeId ?? '').trim();
+      const nodeKey =
+        explicitNodeId ||
+        conn.focusedNodeId ||
+        conn.activeNodeId ||
+        conn.connection.endpointAddress ||
+        'default';
+      const cleanWs = (workspaceRoot ?? '').trim();
+      if (cleanWs) {
+        marketplaceSyncWsByNode.set(nodeKey, cleanWs);
+      }
+
+      const prevTimer = marketplaceSyncTimers.get(nodeKey);
+      if (prevTimer) {
+        clearTimeout(prevTimer);
+      }
+      const timer = setTimeout(() => {
+        marketplaceSyncTimers.delete(nodeKey);
+        const queuedWs = marketplaceSyncWsByNode.get(nodeKey) ?? '';
+        marketplaceSyncWsByNode.delete(nodeKey);
+        if (cancelled) return;
+
+        const latestConn = useConnectionStore.getState();
+        const hasPool = latestConn.devices.length > 0;
+        const isOnline = hasPool
+          ? Boolean(
+              nodeKey &&
+                nodeKey !== 'default' &&
+                latestConn.devicesById[nodeKey]?.status === 'connected',
+            )
+          : latestConn.connection.status === 'connected';
+        if (!isOnline) return;
+
+        const activeOrFocusedNodeKey =
+          latestConn.focusedNodeId ||
+          latestConn.activeNodeId ||
+          latestConn.connection.endpointAddress ||
+          'default';
+        const isFocusedNode = nodeKey === activeOrFocusedNodeKey;
+        const effectiveWsRoot =
+          queuedWs ||
+          (isFocusedNode
+            ? useWorkspaceStore.getState().workspaceRoot ||
+              useSessionStore.getState().view.session?.workspaceRoot ||
+              ''
+            : '');
+        const scopedNodeArg = explicitNodeId || (nodeKey !== 'default' ? nodeKey : undefined);
+
+        void usePluginStore.getState().refreshPlugins(effectiveWsRoot, scopedNodeArg);
+
+        const marketState = useMarketStore.getState();
+        const marketTargetKey =
+          (marketState.targetNodeId && marketState.targetNodeId !== 'all'
+            ? marketState.targetNodeId.trim()
+            : '') || activeOrFocusedNodeKey;
+        if (marketTargetKey === nodeKey) {
+          if (!marketState.mcpUnsupported) {
+            void marketState.loadMcpServers();
+          }
+          void marketState.loadSkills(effectiveWsRoot);
+          if (!marketState.sourcesUnimplemented) {
+            void marketState.loadSources(false);
+          }
+        }
+      }, MARKETPLACE_SYNC_DEBOUNCE_MS);
+      marketplaceSyncTimers.set(nodeKey, timer);
+    };
+
     const unsubNotice = client.onNotice((frame) => {
       useSessionStore.getState().handleNotice(frame);
       const browserNotice = (frame as { browserControlState?: {
@@ -960,8 +1036,24 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           });
         }
       }
+      const rawNoticeFrame = frame as unknown as Record<string, unknown>;
       useProjectStore.getState().handleNotice(frame);
-      usePluginStore.getState().handleNotice(frame);
+      usePluginStore.getState().handleNotice(frame, { skipStateChangedRefresh: true });
+      if (
+        (frame.payload === 'pluginStateChanged' ||
+          rawNoticeFrame.payload === 'plugin_state_changed') &&
+        (frame.pluginStateChanged || rawNoticeFrame.plugin_state_changed)
+      ) {
+        const pNotice = (frame.pluginStateChanged ??
+          rawNoticeFrame.plugin_state_changed) as Record<string, unknown>;
+        const noticeWsRoot =
+          typeof pNotice.workspaceRoot === 'string'
+            ? pNotice.workspaceRoot
+            : typeof pNotice.workspace_root === 'string'
+              ? pNotice.workspace_root
+              : '';
+        scheduleMarketplaceSync(frame.nodeId, noticeWsRoot);
+      }
       useAutomationStore.getState().handleNotice(frame);
       if (frame.payload === 'automationChanged') {
         const activeSid = useSessionStore.getState().activeSessionId;
@@ -1033,6 +1125,19 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         invalidateModelMetadataCatalog(currentNodeKey);
         invalidateModelRegistryOverview(currentNodeKey);
         void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+        const configScope = (
+          frame.configChanged?.scope ??
+          ((rawNoticeFrame.config_changed as { scope?: string } | undefined)?.scope ?? '')
+        )
+          .trim()
+          .toLowerCase();
+        if (
+          configScope === 'marketplace' ||
+          configScope === 'mcp' ||
+          configScope === 'settings'
+        ) {
+          scheduleMarketplaceSync(frame.nodeId);
+        }
         if (
           getPlatformCapabilities().canUseComputerControl &&
           useConnectionStore.getState().isNodeLocalTransport(frame.nodeId)
@@ -1256,6 +1361,11 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         clearTimeout(timer);
       }
       deferredHydrateTimers.clear();
+      for (const timer of marketplaceSyncTimers.values()) {
+        clearTimeout(timer);
+      }
+      marketplaceSyncTimers.clear();
+      marketplaceSyncWsByNode.clear();
       unsubUpdater();
       unsubOnboardingHint();
       unsubConnection();

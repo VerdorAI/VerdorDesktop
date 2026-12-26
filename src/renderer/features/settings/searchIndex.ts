@@ -71,6 +71,7 @@ const NAV_SECTION_BLUEPRINTS: readonly SettingsNavSectionBlueprint[] = Object.fr
   { id: 'models', group: 'models_agents', scope: 'device', icon: 'key-round' },
   { id: 'agents', group: 'models_agents', scope: 'device', icon: 'bot' },
   { id: 'advanced', group: 'models_agents', scope: 'device', icon: 'sparkles' },
+  { id: 'marketplace', group: 'models_agents', scope: 'device', icon: 'store' },
   { id: 'instructions', group: 'models_agents', scope: 'device', icon: 'file-text' },
 
   // 3. 工作区与数据（设备专属；原「项目与工作树」已收口至独立「项目」板块，见 design/0076）
@@ -137,29 +138,72 @@ const SEARCH_ITEM_BLUEPRINTS: readonly SettingsSearchItemBlueprint[] = Object.fr
   { id: 'advanced-ai-output-locale', sectionId: 'advanced', rowId: 'settings-row-ai-output-locale' },
   { id: 'harnesses-isolation', sectionId: 'advanced', rowId: 'settings-row-harnesses-isolation' },
 
-  // 06b. 全局指令（含已迁至「市场」的插件 / MCP / 技能直达引导项）
+  // 06a. 应用市场（设备专属：全局发现、市场源与标准文件夹自动识别，design/0087）
+  { id: 'marketplace-enabled', sectionId: 'marketplace', rowId: 'settings-row-marketplace-enabled' },
+  {
+    id: 'marketplace-auto-use-global',
+    sectionId: 'marketplace',
+    rowId: 'settings-row-marketplace-auto-use-global',
+  },
+  {
+    id: 'marketplace-trust-mode',
+    sectionId: 'marketplace',
+    rowId: 'settings-row-marketplace-trust-mode',
+  },
+  {
+    id: 'marketplace-workspace-discovery',
+    sectionId: 'marketplace',
+    rowId: 'settings-row-marketplace-workspace-discovery',
+  },
+  {
+    id: 'marketplace-builtin-official',
+    sectionId: 'marketplace',
+    rowId: 'settings-row-marketplace-builtin-official',
+  },
+  {
+    id: 'marketplace-local-markets',
+    sectionId: 'marketplace',
+    rowId: 'settings-row-marketplace-local-markets',
+  },
+  {
+    id: 'marketplace-auto-updates',
+    sectionId: 'marketplace',
+    rowId: 'settings-row-marketplace-auto-updates',
+  },
+  {
+    id: 'marketplace-ecosystems',
+    sectionId: 'marketplace',
+    rowId: 'settings-row-marketplace-ecosystems',
+  },
+  {
+    id: 'marketplace-custom-dirs',
+    sectionId: 'marketplace',
+    rowId: 'settings-row-marketplace-custom-dirs',
+  },
+
+  // 06b. 全局指令与「市场」直达引导项
   { id: 'extensions-global-instructions', sectionId: 'instructions', rowId: 'settings-row-global-instructions' },
   {
     id: 'market-discover',
-    sectionId: 'instructions',
+    sectionId: 'marketplace',
     rowId: 'market-discover',
     marketTarget: { view: 'discover' },
   },
   {
     id: 'extensions-plugins',
-    sectionId: 'instructions',
+    sectionId: 'marketplace',
     rowId: 'market-installed-plugins',
     marketTarget: { view: 'installed', tab: 'plugins' },
   },
   {
     id: 'extensions-mcp',
-    sectionId: 'instructions',
+    sectionId: 'marketplace',
     rowId: 'market-installed-mcp',
     marketTarget: { view: 'installed', tab: 'mcp' },
   },
   {
     id: 'extensions-skills',
-    sectionId: 'instructions',
+    sectionId: 'marketplace',
     rowId: 'market-installed-skills',
     marketTarget: { view: 'installed', tab: 'skills' },
   },
@@ -265,7 +309,7 @@ const SEARCH_ITEM_BLUEPRINTS: readonly SettingsSearchItemBlueprint[] = Object.fr
 // ==============================
 
 /**
- * 动态生成设置中心左侧导览 13 个一级分类元数据（严格保持 4 组顺序与作用域不变）。
+ * 动态生成设置中心左侧导览 14 个一级分类元数据（严格保持 4 组顺序与作用域不变）。
  */
 export function getSettingsNavSections(
   t: SettingsTranslator = defaultSettingsT,

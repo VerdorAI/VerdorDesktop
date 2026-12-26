@@ -21,6 +21,8 @@ import {
   normalizePluginViewPatch,
   normalizePreviewLinkResponse,
   normalizeQueryPluginDataResponse,
+  normalizeRescanMarketplaceCapabilitiesResult,
+  normalizeSetExternalCapabilityDecisionResult,
   normalizeTrackPluginBoardStatusResponse,
   normalizeUntrackPluginBoardStatusResponse,
   type CheckMarketUpdatesInput,
@@ -69,6 +71,8 @@ import {
   type ReadPluginBundleFileResult,
   type RemoveMarketSourceInput,
   type RemoveMarketSourceResult,
+  type RescanMarketplaceCapabilitiesInput,
+  type RescanMarketplaceCapabilitiesResult,
   type ResolvePluginApprovalInput,
   type ResolvePluginApprovalResult,
   type ResolvePluginMentionInput,
@@ -77,6 +81,8 @@ import {
   type ScanLocalExternalPluginsResult,
   type SearchMarketInput,
   type SearchMarketResult,
+  type SetExternalCapabilityDecisionInput,
+  type SetExternalCapabilityDecisionResult,
   type SetPluginSecretsInput,
   type SetPluginSecretsResult,
   type SetPluginTrustInput,
@@ -1488,6 +1494,87 @@ export class PluginRpcService {
           resolve({
             keys: (res?.keys ?? []).map(normalizePluginSecretKeyStatus),
           });
+        },
+      );
+    });
+  }
+
+  /**
+   * 触发目标设备立即重扫市场源与标准文件夹，返回最新生效能力计数（`design/0087`）。
+   */
+  public rescanMarketplaceCapabilities(
+    req?: RescanMarketplaceCapabilitiesInput,
+    nodeId?: string,
+  ): Promise<RescanMarketplaceCapabilitiesResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.rescanMarketplaceCapabilities(
+        {
+          workspaceRoot: req?.workspaceRoot?.trim() ?? '',
+          refreshRemoteMarkets: Boolean(req?.refreshRemoteMarkets),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({
+                liveMetrics: {
+                  activePlugins: 0,
+                  activeMcps: 0,
+                  activeSkills: 0,
+                  activeMarkets: 0,
+                  pendingApprovals: 0,
+                  suppressedDuplicates: 0,
+                  lastScannedUnixMs: 0,
+                },
+                warnings: [],
+                unimplemented: true,
+              });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeRescanMarketplaceCapabilitiesResult(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 持久化用户在幽篁侧对只读外部发现能力的确认启用或停用决策（`design/0087`）。
+   */
+  public setExternalCapabilityDecision(
+    req: SetExternalCapabilityDecisionInput,
+    nodeId?: string,
+  ): Promise<SetExternalCapabilityDecisionResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.setExternalCapabilityDecision(
+        {
+          originKey: req.originKey.trim(),
+          workspaceRoot: req.workspaceRoot?.trim() ?? '',
+          capabilityKind: req.capabilityKind,
+          originEcosystem: req.originEcosystem.trim(),
+          expectedSourceSha256: req.expectedSourceSha256?.trim() ?? '',
+          ...(req.approved !== undefined ? { approved: req.approved } : {}),
+          ...(req.enabled !== undefined ? { enabled: req.enabled } : {}),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeSetExternalCapabilityDecisionResult(res));
         },
       );
     });

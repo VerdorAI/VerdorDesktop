@@ -147,7 +147,14 @@ export {
   HarnessesModelsSection,
   type HarnessesModelsSectionProps,
 } from './sections/HarnessesModelsSection';
-export { ExtensionsSection, type ExtensionsSectionProps } from './sections/ExtensionsSection';
+export {
+  MarketplaceSection,
+  type MarketplaceSectionProps,
+} from './sections/MarketplaceSection';
+export {
+  GlobalInstructionsSection,
+  type GlobalInstructionsSectionProps,
+} from './sections/GlobalInstructionsSection';
 export {
   DevicesConnectionSection,
   type DevicesConnectionSectionProps,

@@ -32,10 +32,12 @@ import type {
   ReadPluginAssetInput,
   ReadPluginBundleFileInput,
   RemoveMarketSourceInput,
+  RescanMarketplaceCapabilitiesInput,
   ResolvePluginApprovalInput,
   ResolvePluginMentionInput,
   ScanLocalExternalPluginsInput,
   SearchMarketInput,
+  SetExternalCapabilityDecisionInput,
   SetPluginSecretsInput,
   SetPluginTrustInput,
   SuggestPluginCommitMessageInput,
@@ -123,6 +125,10 @@ export function createPluginApi(
     getPluginSecretStatus: (req: GetPluginSecretStatusInput) =>
       invoke(IPC_INVOKE.pluginGetSecretStatus, req),
     setPluginSecrets: (req: SetPluginSecretsInput) => invoke(IPC_INVOKE.pluginSetSecrets, req),
+    rescanMarketplaceCapabilities: (req?: RescanMarketplaceCapabilitiesInput) =>
+      invoke(IPC_INVOKE.pluginRescanMarketplaceCapabilities, req),
+    setExternalCapabilityDecision: (req: SetExternalCapabilityDecisionInput) =>
+      invoke(IPC_INVOKE.pluginSetExternalCapabilityDecision, req),
   };
 }
 

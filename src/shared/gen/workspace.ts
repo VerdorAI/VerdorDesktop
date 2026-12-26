@@ -64,6 +64,7 @@ export interface ProtoGrpcType {
         ListWorktreesRequest: MessageTypeDefinition
         ListWorktreesResponse: MessageTypeDefinition
         LocalSkillCandidate: MessageTypeDefinition
+        MarketplaceLiveMetrics: MessageTypeDefinition
         MentionCandidate: MessageTypeDefinition
         ReadExternalFileRequest: MessageTypeDefinition
         ReadExternalFileResponse: MessageTypeDefinition

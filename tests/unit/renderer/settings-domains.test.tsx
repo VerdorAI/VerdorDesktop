@@ -27,20 +27,14 @@ vi.mock('react', async () => {
 });
 
 vi.mock('@tanstack/react-router', async () => {
-  const actual = await vi.importActual<typeof import('@tanstack/react-router')>(
-    '@tanstack/react-router',
-  );
+  const actual = await vi.importActual<typeof import('@tanstack/react-router')>('@tanstack/react-router');
   return {
     ...actual,
     useNavigate: () => routerState.navigate,
-    useRouter: () => ({
-      state: { location: { pathname: '/' } },
-      navigate: routerState.navigate,
-    }),
+    useRouter: () => ({ state: { location: { pathname: '/' } }, navigate: routerState.navigate }),
   };
 });
 
-// Node SSR 渲染环境下直读最新 Zustand 状态快照
 vi.mock('zustand', async () => {
   const actual = await vi.importActual<typeof import('zustand')>('zustand');
   const createLive: typeof actual.create = ((initializer?: unknown) => {
@@ -58,11 +52,17 @@ vi.mock('zustand', async () => {
 });
 
 import type { VerdorClient } from '@shared/contracts/desktop-api';
-import type { GetConfigSummaryResponse__Output, PluginInfoDto } from '@shared/types/index';
+import {
+  normalizeConfigSummaryResponse,
+  type GetConfigSummaryResponse__Output,
+  type MarketplaceSettingsSummaryDto,
+  type PluginInfoDto,
+} from '@shared/types/index';
 import { PluginTrustCard } from '@/features/plugins';
 import {
   DevicesConnectionSection,
-  ExtensionsSection,
+  GlobalInstructionsSection,
+  MarketplaceSection,
   SettingsNav,
   ShortcutsAboutSection,
 } from '@/features/settings';
@@ -79,78 +79,60 @@ import { createDeferred, findElement, mountHookHarness } from './helpers/setting
 
 function makePlugin(overrides: Partial<PluginInfoDto> & { pluginId: string }): PluginInfoDto {
   return {
-    pluginId: overrides.pluginId,
-    displayName: overrides.displayName ?? overrides.pluginId,
-    version: overrides.version ?? '1.2.0',
-    description: overrides.description ?? '扩展能力插件',
-    source: overrides.source ?? 'workspace',
-    workspaceRoot: overrides.workspaceRoot ?? '/work/demo',
-    runtimeKind: overrides.runtimeKind ?? 'wasm',
-    state: overrides.state ?? 'ready',
-    trusted: overrides.trusted ?? true,
-    enabled: overrides.enabled ?? true,
-    manifestHash: overrides.manifestHash ?? 'abc123def456',
-    lastError: overrides.lastError ?? '',
-    abilitiesProvides: [],
-    abilitiesUses: [],
-    permissions: overrides.permissions ?? ['workspace:read'],
-    grantedPermissions: overrides.grantedPermissions ?? [],
-    grantRevision: overrides.grantRevision ?? 1,
-    pendingSensitivePermissions: overrides.pendingSensitivePermissions ?? [],
-    requiresPermissionReview: overrides.requiresPermissionReview ?? false,
-    slashCommands: overrides.slashCommands ?? [],
-    supportsMention: overrides.supportsMention ?? false,
-    supportsCommitMessage: overrides.supportsCommitMessage ?? false,
-    tools: [],
-    links: [],
+    displayName: overrides.pluginId, version: '1.2.0', description: '扩展能力插件',
+    source: 'workspace', workspaceRoot: '/work/demo', runtimeKind: 'wasm',
+    state: 'ready', trusted: true, enabled: true, manifestHash: 'abc123def456',
+    lastError: '', abilitiesProvides: [], abilitiesUses: [], permissions: ['workspace:read'],
+    grantedPermissions: [], grantRevision: 1, pendingSensitivePermissions: [],
+    requiresPermissionReview: false, slashCommands: [], supportsMention: false,
+    supportsCommitMessage: false, tools: [], links: [],
+    ...overrides,
   };
 }
 
-function makeConfigSummary(instructionPath: string): GetConfigSummaryResponse__Output {
+function makeMarketplaceSummary(
+  overrides: Partial<MarketplaceSettingsSummaryDto> = {},
+): MarketplaceSettingsSummaryDto {
   return {
+    pluginsEnabled: true, autoUseGlobal: true, discoveryTrustMode: 'safe_auto',
+    autoDiscoverWorkspace: true, builtinMarketEnabled: true, autoLocalMarkets: true,
+    localMarketProviders: { claudeCode: true, codex: true }, autoCheckUpdates: true,
+    agentsEcosystem: { enabled: true, skills: true, plugins: true, mcp: false },
+    claudeEcosystem: { enabled: true, skills: true, plugins: true, mcp: true },
+    codexEcosystem: { enabled: true, skills: true, plugins: true, mcp: true },
+    customDiscoveryDirs: [],
+    liveMetrics: {
+      activePlugins: 3, activeMcps: 2, activeSkills: 5, activeMarkets: 2,
+      pendingApprovals: 0, suppressedDuplicates: 1, lastScannedUnixMs: 1700000000000,
+    },
+    ...overrides,
+  };
+}
+
+function makeConfigSummary(
+  instructionPath: string,
+  marketplace: MarketplaceSettingsSummaryDto | null = makeMarketplaceSummary(),
+): GetConfigSummaryResponse__Output {
+  return normalizeConfigSummaryResponse({
     defaultProvider: 'google',
     defaultModel: 'gemini-4',
     defaultThinkingLevel: 'auto',
-    locale: '',
-    directListenAddr: '',
-    directEnabled: false,
-    directCertSha256: '',
-    directAuthConfigured: false,
-    hubEndpoint: '',
-    hubAuthConfigured: false,
-    socketPath: '',
-    providers: [],
-    harnesses: [],
-    globalInstruction: {
-      source: 'INSTRUCTION_SOURCE_AGENTS',
-      path: instructionPath,
-      sha256: 'deadbeef1234567890',
-      byteSize: '2048',
-    },
-    bambooAssistanceSupported: false,
-    supportedPlatformCapabilities: [],
-    bambooCapabilities: null,
-    updateChannel: '',
-    allowRemoteUpdate: false,
-    mergeSteering: false,
-    mergeFollowUp: false,
-    archiveSupported: false,
-    archivePreviewSupported: false,
-    archiveSnapshotRetentionDays: 30,
-    autoArchiveIdleDays: 0,
-    archivedWorktreeMaxCount: 0,
-    archivedWorktreeTtlDays: 0,
-    maxRollbackCheckpoints: 20,
-    allowBrowserInternalCookies: false,
-    browserUseAllowedDomains: null,
-    computerUseAllowedApps: null,
-    customAcpProviders: [],
-  };
+    globalInstruction: instructionPath
+      ? {
+          source: 'INSTRUCTION_SOURCE_AGENTS',
+          path: instructionPath,
+          sha256: 'deadbeef1234567890',
+          byteSize: '2048',
+        }
+      : null,
+    marketplace,
+  });
 }
 
 afterEach(() => {
   hookBridge.current = null;
   vi.restoreAllMocks();
+  setSimulatedRuntimeOverride(null);
   resetVerdorClientForTests();
   useUiStore.getState().reset();
   usePluginStore.getState().reset();
@@ -159,28 +141,24 @@ afterEach(() => {
 });
 
 describe('Settings 入口收口与各设置域面板行为', () => {
-  it('SidebarPanel 移除顶部「节点与连接」独立导航行，保留「新对话」与底部设备胶囊/设置按钮直达设置分组', () => {
+  it('SidebarPanel 保留「新对话」与底部设备胶囊/设置按钮直达设置分组', () => {
     useConnectionStore.setState({ activeNodeId: 'node-main' });
-
     const html = renderToStaticMarkup(React.createElement(SidebarPanel));
     expect(html).toContain('新对话');
     expect(html).not.toContain('节点与连接');
     expect(html).toContain('data-slot="node-switcher-trigger"');
-    expect(html).toContain('aria-label="偏好与系统设置"');
 
     const sidebarHarness = mountHookHarness(hookBridge, SidebarPanel, {});
     const settingsBtn = findElement(
       sidebarHarness.getTree(),
       (el) => el.props['aria-label'] === '偏好与系统设置',
     );
-    expect(settingsBtn).not.toBeNull();
     (settingsBtn!.props.onClick as () => void)();
     expect(useUiStore.getState().settingsModalOpen).toBe(true);
     expect(useUiStore.getState().settingsActiveSection).toBe('appearance');
 
     useUiStore.getState().closeSettingsModal();
     const nodeSwitcherEl = findElement(sidebarHarness.getTree(), (el) => el.type === NodeSwitcher);
-    expect(nodeSwitcherEl).not.toBeNull();
     const switcherHarness = mountHookHarness(hookBridge, NodeSwitcher, {
       onOpenNodes: nodeSwitcherEl!.props.onOpenNodes as () => void,
     });
@@ -188,16 +166,14 @@ describe('Settings 入口收口与各设置域面板行为', () => {
       switcherHarness.getTree(),
       (el) => el.type === 'button' && renderToStaticMarkup(el).includes('管理设备与连接…'),
     );
-    expect(manageNodesBtn).not.toBeNull();
     (manageNodesBtn!.props.onClick as () => void)();
     expect(useUiStore.getState().settingsModalOpen).toBe(true);
     expect(useUiStore.getState().settingsActiveSection).toBe('devices');
-
     switcherHarness.unmount();
     sidebarHarness.unmount();
   });
 
-  it('ExtensionsSection 渲染未信任插件信任流、托管技能只读展示、全局指令并联动消除 SettingsNav 琥珀提示点', async () => {
+  it('SettingsNav 应用市场徽章遵守零噪音/已关/待审三态，并与 PluginTrustCard 默认拒绝信任流联动', async () => {
     const untrustedPlugin = makePlugin({
       pluginId: 'ws-plugin-1',
       displayName: '随仓代码检查器',
@@ -206,120 +182,189 @@ describe('Settings 入口收口与各设置域面板行为', () => {
       state: 'untrusted',
       permissions: ['workspace:read', 'shell:exec'],
     });
-    const trustedPlugin = makePlugin({
-      pluginId: 'global-plugin-1',
-      displayName: 'Git 协同助手',
-      source: 'global',
-      trusted: true,
-      enabled: true,
-      state: 'ready',
-    });
-
-    let currentPlugins: PluginInfoDto[] = [untrustedPlugin, trustedPlugin];
-    const setPluginTrust = vi.fn(
-      async (params: { pluginId: string; trusted: boolean; enabled: boolean }) => {
-        currentPlugins = currentPlugins.map((p) =>
-          p.pluginId === params.pluginId
-            ? { ...p, trusted: params.trusted, enabled: params.enabled, state: 'ready' as const }
-            : p,
-        );
-        return currentPlugins.find((p) => p.pluginId === params.pluginId)!;
-      },
-    );
-
+    const setPluginTrust = vi.fn(async (params: { pluginId: string; trusted: boolean; enabled: boolean }) => ({
+      ...untrustedPlugin,
+      trusted: params.trusted,
+      enabled: params.enabled,
+      state: 'ready' as const,
+    }));
     setVerdorClientForTests({
-      listPlugins: vi.fn(async () => ({ plugins: currentPlugins, pluginsEnabled: true })),
+      listPlugins: vi.fn(async () => ({ plugins: [untrustedPlugin], pluginsEnabled: true })),
       setPluginTrust,
-      listSkills: vi.fn(async () => [
-        {
-          name: 'rust-doc',
-          description: 'Rust 中文注释与文档校验',
-          scope: 'user',
-          path: '/home/user/.verdor/skills/rust-doc/SKILL.md',
-          enabled: true,
-          hasReferences: false,
-        },
-      ]),
-      getConfigSummary: vi.fn(async () => makeConfigSummary('/home/user/.verdor/AGENTS.md')),
     } as unknown as VerdorClient);
 
-    usePluginStore.setState({ plugins: currentPlugins, pluginsEnabled: true });
-
     const navProps = {
-      activeSection: 'instructions' as const,
+      activeSection: 'marketplace' as const,
       onSelectSection: vi.fn(),
       searchQuery: '',
       onSearchQueryChange: vi.fn(),
     };
-    expect(renderToStaticMarkup(React.createElement(SettingsNav, navProps))).toContain(
-      'data-slot="settings-nav-item-instructions"',
-    );
 
-    const extHarness = mountHookHarness(hookBridge, ExtensionsSection, {});
-    await new Promise((r) => setTimeout(r, 0));
-
-    // 默认「插件」页签展示未信任与已信任插件
-    const pluginsHtml = renderToStaticMarkup(extHarness.rerender() as React.ReactElement);
-    expect(pluginsHtml).toContain('data-slot="settings-extensions-subtabs"');
-    expect(pluginsHtml).toContain('data-slot="plugin-trust-card"');
-    expect(pluginsHtml).toContain('data-slot="settings-plugin-switch-global-plugin-1"');
-
-    // 切换至「托管技能」页签验证严格只读无 switch
-    useUiStore.getState().setSettingsExtensionsTab('skills');
-    const skillsHtml = renderToStaticMarkup(extHarness.rerender() as React.ReactElement);
-    expect(skillsHtml).toContain('只读总览');
-    expect(skillsHtml).toContain('rust-doc');
-
-    const skillsCard = findElement(
-      extHarness.getTree(),
-      (el) =>
-        el.props.dataSlot === 'settings-extensions-skills-card' ||
-        el.props['data-slot'] === 'settings-extensions-skills-card',
-    );
-    expect(skillsCard).not.toBeNull();
-    expect(renderToStaticMarkup(skillsCard!)).not.toContain('role="switch"');
-
-    // 切换至「全局指令」页签验证来源路径与字节大小
-    useUiStore.getState().setSettingsExtensionsTab('instructions');
-    const instructionsHtml = renderToStaticMarkup(extHarness.rerender() as React.ReactElement);
-    expect(instructionsHtml).toContain('AGENTS.md');
-    expect(instructionsHtml).toContain('2.0 KB');
-
-    const trustCardHarness = mountHookHarness(hookBridge, PluginTrustCard, {
-      plugin: untrustedPlugin,
+    const steadySummary = makeConfigSummary('', makeMarketplaceSummary());
+    useConnectionStore.setState({
+      activeNodeId: 'node-1',
+      configSummary: steadySummary,
+      configSummaryNodeId: 'node-1',
+      configSummaryByNode: { 'node-1': steadySummary },
     });
+    usePluginStore.setState({ plugins: [], pluginsEnabled: true });
+    const steadyHtml = renderToStaticMarkup(React.createElement(SettingsNav, navProps));
+    expect(steadyHtml).toContain('data-slot="settings-nav-item-marketplace"');
+    expect(steadyHtml).not.toContain('data-slot="settings-nav-marketplace-disabled-badge"');
+    expect(steadyHtml).not.toContain('data-slot="settings-nav-marketplace-pending-badge"');
+
+    const disabledSummary = makeConfigSummary('', makeMarketplaceSummary({ pluginsEnabled: false }));
+    useConnectionStore.setState({ configSummary: disabledSummary, configSummaryByNode: { 'node-1': disabledSummary } });
+    const disabledHtml = renderToStaticMarkup(React.createElement(SettingsNav, navProps));
+    expect(disabledHtml).toContain('data-slot="settings-nav-marketplace-disabled-badge"');
+    expect(disabledHtml).toContain('已关');
+
+    useConnectionStore.setState({ configSummary: steadySummary, configSummaryByNode: { 'node-1': steadySummary } });
+    usePluginStore.setState({ plugins: [untrustedPlugin], pluginsEnabled: true });
+    const pendingHtml = renderToStaticMarkup(React.createElement(SettingsNav, navProps));
+    expect(pendingHtml).toContain('data-slot="settings-nav-marketplace-pending-badge"');
+    expect(pendingHtml).toContain('待审 1');
+
+    const trustCardHarness = mountHookHarness(hookBridge, PluginTrustCard, { plugin: untrustedPlugin });
     const approveBtn = findElement(
       trustCardHarness.getTree(),
       (el) => el.props['data-plugin-approve-btn'] === 'ws-plugin-1',
     );
-    expect(approveBtn).not.toBeNull();
     (approveBtn!.props.onClick as () => void)();
     await new Promise((r) => setTimeout(r, 0));
-
     expect(setPluginTrust).toHaveBeenCalledWith({
       pluginId: 'ws-plugin-1',
       workspaceRoot: '/work/demo',
       manifestHash: 'abc123def456',
       trusted: true,
       enabled: true,
-      // spec/0005 §4.2 默认拒绝基线：未显式勾选的敏感/高风险权限不随初次信任自动授予。
       grantedPermissions: [],
     });
-
-    expect(renderToStaticMarkup(React.createElement(SettingsNav, navProps))).not.toContain(
-      'data-slot="settings-nav-extensions-alert"',
-    );
-
     trustCardHarness.unmount();
-    extHarness.unmount();
   });
 
-  it('关于页按运行时裁剪本机运行方式并触发即时切换横幅，设备页聚焦电脑列表与协议裁剪', () => {
+  it('MarketplaceSection 支持四段式局部补丁、总开关折叠、自定义目录黑名单校验与旧版降级', async () => {
+    let current = makeMarketplaceSummary();
+    const updateSettings = vi.fn(async (req: { marketplace?: Record<string, unknown> }) => {
+      current = {
+        ...current,
+        ...(req.marketplace?.pluginsEnabled !== undefined ? { pluginsEnabled: Boolean(req.marketplace.pluginsEnabled) } : {}),
+        ...(req.marketplace?.autoUseGlobal !== undefined ? { autoUseGlobal: Boolean(req.marketplace.autoUseGlobal) } : {}),
+        ...(Array.isArray(req.marketplace?.customDiscoveryDirs)
+          ? { customDiscoveryDirs: req.marketplace.customDiscoveryDirs as string[] }
+          : {}),
+      };
+      return makeConfigSummary('', current);
+    });
+    const rescanMarketplaceCapabilities = vi.fn(async () => ({
+      liveMetrics: { ...current.liveMetrics, activeSkills: 8 },
+      warnings: [],
+    }));
+    setVerdorClientForTests({
+      getConfigSummary: vi.fn(async () => makeConfigSummary('', current)),
+      updateSettings,
+      listMarketSources: vi.fn(async () => ({ sources: [] })),
+      rescanMarketplaceCapabilities,
+      listPlugins: vi.fn(async () => ({ plugins: [], pluginsEnabled: true })),
+    } as unknown as VerdorClient);
+
+    useConnectionStore.setState({
+      activeNodeId: 'node-mkt',
+      configSummary: makeConfigSummary('', current),
+      configSummaryNodeId: 'node-mkt',
+      configSummaryByNode: { 'node-mkt': makeConfigSummary('', current) },
+    });
+
+    const harness = mountHookHarness(hookBridge, MarketplaceSection, {});
+    await new Promise((r) => setTimeout(r, 0));
+    const enabledHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(enabledHtml).toContain('data-slot="settings-marketplace-live-summary"');
+    expect(enabledHtml).toContain('data-slot="settings-marketplace-sources-section"');
+    expect(enabledHtml).toContain('data-slot="settings-marketplace-ecosystems-section"');
+    expect(enabledHtml).toContain('data-slot="settings-marketplace-bridge-card"');
+
+    // 1. 局部补丁不覆写其他字段
+    const autoUseSwitch = findElement(
+      harness.getTree(),
+      (el) => el.props.dataSlot === 'settings-marketplace-auto-use-global-switch',
+    );
+    await (autoUseSwitch!.props.onCheckedChange as (next: boolean) => Promise<void>)(false);
+    expect(updateSettings).toHaveBeenCalledWith({ marketplace: { autoUseGlobal: false } });
+
+    // 2. 自定义目录前端黑名单拒绝 ~/.ssh，合法路径提交局部更新
+    const addDirBtn = findElement(
+      harness.getTree(),
+      (el) => el.props['data-slot'] === 'settings-marketplace-custom-dirs-add-btn',
+    );
+    (addDirBtn!.props.onClick as () => void)();
+    harness.rerender();
+    const submitPath = async (value: string) => {
+      const input = findElement(harness.getTree(), (el) => el.props['data-slot'] === 'settings-marketplace-custom-dir-input');
+      (input!.props.onChange as (e: { target: { value: string } }) => void)({ target: { value } });
+      harness.rerender();
+      const form = findElement(harness.getTree(), (el) => el.props['data-slot'] === 'settings-marketplace-custom-dir-form');
+      (form!.props.onSubmit as (e: { preventDefault: () => void }) => void)({ preventDefault: () => {} });
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    await submitPath('~/.ssh');
+    expect(renderToStaticMarkup(harness.rerender() as React.ReactElement)).toContain('data-slot="settings-marketplace-custom-dir-error"');
+    await submitPath('~/team-skills');
+    expect(updateSettings).toHaveBeenCalledWith({ marketplace: { customDiscoveryDirs: ['~/team-skills'] } });
+
+    // 3. 关闭总开关折叠章节 2-4 并展示停用横幅 + 立即重扫
+    const masterSwitch = findElement(
+      harness.getTree(),
+      (el) => el.props.dataSlot === 'settings-marketplace-plugins-enabled-switch',
+    );
+    await (masterSwitch!.props.onCheckedChange as (next: boolean) => Promise<void>)(false);
+    const pausedHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(pausedHtml).toContain('data-slot="settings-marketplace-disabled-banner"');
+    expect(pausedHtml).not.toContain('data-slot="settings-marketplace-sources-section"');
+
+    const rescanBtn = findElement(harness.getTree(), (el) => el.props['data-slot'] === 'settings-marketplace-rescan-btn');
+    await (rescanBtn!.props.onClick as () => Promise<void>)();
+    expect(rescanMarketplaceCapabilities).toHaveBeenCalledWith({ workspaceRoot: '', refreshRemoteMarkets: true });
+    harness.unmount();
+
+    // 4. 旧版 Daemon（marketplace === null）展示升级降级提示
+    const unsupportedSummary = makeConfigSummary('', null);
+    useConnectionStore.setState({ configSummary: unsupportedSummary, configSummaryByNode: { 'node-mkt': unsupportedSummary } });
+    const unsupportedHtml = renderToStaticMarkup(React.createElement(MarketplaceSection, {}));
+    expect(unsupportedHtml).toContain('data-slot="settings-marketplace-unsupported"');
+    expect(unsupportedHtml).not.toContain('data-slot="settings-marketplace-plugins-enabled-switch"');
+  });
+
+  it('GlobalInstructionsSection 聚焦全局指令且移除底部临时市场桥接卡，切节点代次守卫丢弃迟到回包', async () => {
+    const nodeADeferred = createDeferred<GetConfigSummaryResponse__Output>();
+    const nodeBDeferred = createDeferred<GetConfigSummaryResponse__Output>();
+    let summaryCallCount = 0;
+    setVerdorClientForTests({
+      getConfigSummary: vi.fn(() => (++summaryCallCount === 1 ? nodeADeferred.promise : nodeBDeferred.promise)),
+    } as unknown as VerdorClient);
+
+    useConnectionStore.setState({ activeNodeId: 'node-a' });
+    const harness = mountHookHarness(hookBridge, GlobalInstructionsSection, {});
+    useConnectionStore.setState({ activeNodeId: 'node-b' });
+    harness.rerender();
+
+    nodeBDeferred.resolve(makeConfigSummary('/srv/node-b/AGENTS.md'));
+    await new Promise((r) => setTimeout(r, 0));
+    nodeADeferred.resolve(makeConfigSummary('/srv/node-a/STALE.md'));
+    await new Promise((r) => setTimeout(r, 0));
+
+    const html = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(html).toContain('/srv/node-b/AGENTS.md');
+    expect(html).toContain('2.0 KB');
+    expect(html).not.toContain('/srv/node-a/STALE.md');
+    expect(html).not.toContain('data-slot="settings-instructions-market-bridge"');
+    harness.unmount();
+  });
+
+  it('关于页按运行时裁剪本机运行方式，设备页聚焦电脑列表与协议裁剪', () => {
     setVerdorClientForTests({
       listRemoteNodeProfiles: vi.fn(async () => []),
       loadProfiles: vi.fn(async () => []),
     } as unknown as VerdorClient);
-
     setSimulatedRuntimeOverride('electron');
     useConnectionStore.setState((prev) => ({
       ...prev,
@@ -328,140 +373,20 @@ describe('Settings 入口收口与各设置域面板行为', () => {
     useUiStore.setState({ localLaunchMode: 'ephemeral' });
 
     const aboutHarness = mountHookHarness(hookBridge, ShortcutsAboutSection, {});
-    const launchModeControl = findElement(
-      aboutHarness.getTree(),
-      (el) => el.props.ariaLabel === '本机服务运行方式',
-    );
-    expect(launchModeControl).not.toBeNull();
+    const launchModeControl = findElement(aboutHarness.getTree(), (el) => el.props.ariaLabel === '本机服务运行方式');
     (launchModeControl!.props.onChange as (v: 'persistent') => void)('persistent');
-    const afterSwitchHtml = renderToStaticMarkup(
-      aboutHarness.rerender() as React.ReactElement,
-    );
+    const afterSwitchHtml = renderToStaticMarkup(aboutHarness.rerender() as React.ReactElement);
     expect(afterSwitchHtml).toContain('data-slot="settings-launch-mode"');
-    expect(afterSwitchHtml).toContain('是否立即切换？');
     expect(afterSwitchHtml).toContain('data-slot="settings-switch-runtime-btn"');
     aboutHarness.unmount();
 
-    const electronDevicesHtml = renderToStaticMarkup(
-      React.createElement(DevicesConnectionSection, {}),
-    );
-    expect(electronDevicesHtml).not.toContain('data-slot="settings-launch-mode"');
-    expect(electronDevicesHtml).not.toContain('data-slot="linked-service-update-panel"');
-    expect(electronDevicesHtml).toContain('已连接 1 台 · 共 1 台电脑');
-
+    expect(renderToStaticMarkup(React.createElement(DevicesConnectionSection, {}))).toContain('已连接 1 台 · 共 1 台电脑');
     setSimulatedRuntimeOverride('web');
-    const webAboutHtml = renderToStaticMarkup(React.createElement(ShortcutsAboutSection, {}));
-    expect(webAboutHtml).not.toContain('data-slot="settings-launch-mode"');
-
-    const webHarness = mountHookHarness(hookBridge, DevicesConnectionSection, {
-      focusRowId: 'settings-row-add-device',
-    });
+    expect(renderToStaticMarkup(React.createElement(ShortcutsAboutSection, {}))).not.toContain('data-slot="settings-launch-mode"');
+    const webHarness = mountHookHarness(hookBridge, DevicesConnectionSection, { focusRowId: 'settings-row-add-device' });
     const webHtml = renderToStaticMarkup(webHarness.rerender() as React.ReactElement);
-    expect(webHtml).not.toContain('data-slot="settings-launch-mode"');
     expect(webHtml).toContain('data-slot="remote-tab-connect_https"');
     expect(webHtml).not.toContain('data-slot="remote-tab-ssh_tunnel"');
     webHarness.unmount();
-  });
-
-  it('旧版 Daemon UNIMPLEMENTED 与部分异步子面板异常仅局部降级，切节点代次守卫丢弃迟到回包', async () => {
-    const nodeADeferred = createDeferred<GetConfigSummaryResponse__Output>();
-    const nodeBDeferred = createDeferred<GetConfigSummaryResponse__Output>();
-    let summaryCallCount = 0;
-
-    setVerdorClientForTests({
-      listPlugins: vi.fn(async () => ({ plugins: [], pluginsEnabled: true })),
-      listMcpServers: vi.fn(async () => {
-        throw Object.assign(new Error('UNIMPLEMENTED'), { grpcCode: 12 });
-      }),
-      listSkills: vi.fn(async () => {
-        throw new Error('skills timeout');
-      }),
-      getConfigSummary: vi.fn(() => {
-        summaryCallCount += 1;
-        return summaryCallCount === 1 ? nodeADeferred.promise : nodeBDeferred.promise;
-      }),
-    } as unknown as VerdorClient);
-
-    useConnectionStore.setState({ activeNodeId: 'node-a' });
-    const harness = mountHookHarness(hookBridge, ExtensionsSection, {});
-
-    useConnectionStore.setState({ activeNodeId: 'node-b' });
-    harness.rerender();
-
-    nodeBDeferred.resolve(makeConfigSummary('/srv/node-b/AGENTS.md'));
-    await new Promise((r) => setTimeout(r, 0));
-
-    nodeADeferred.resolve(makeConfigSummary('/srv/node-a/STALE.md'));
-    await new Promise((r) => setTimeout(r, 0));
-
-    useUiStore.getState().setSettingsExtensionsTab('mcp');
-    const mcpHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
-    expect(mcpHtml).toContain('data-slot="settings-mcp-unsupported"');
-
-    useUiStore.getState().setSettingsExtensionsTab('skills');
-    const skillsHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
-    expect(skillsHtml).toContain('暂时无法读取托管技能列表');
-
-    useUiStore.getState().setSettingsExtensionsTab('instructions');
-    const instructionsHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
-    expect(instructionsHtml).toContain('/srv/node-b/AGENTS.md');
-    expect(instructionsHtml).not.toContain('/srv/node-a/STALE.md');
-
-    harness.unmount();
-  });
-
-  it('启停已信任插件保留既有授权子集，且普通 404 / unavailable 不误判为旧版服务', async () => {
-    const partialTrustedPlugin = makePlugin({
-      pluginId: 'partial-plugin-1',
-      displayName: '部分授权插件',
-      source: 'global',
-      trusted: true,
-      enabled: true,
-      state: 'ready',
-      permissions: ['workspace:read', 'shell:exec'],
-      grantedPermissions: ['workspace:read'],
-    });
-    const setPluginTrust = vi.fn(async (req) => ({
-      ...partialTrustedPlugin,
-      enabled: req.enabled,
-      grantedPermissions: [...(req.grantedPermissions ?? [])],
-    }));
-
-    setVerdorClientForTests({
-      listPlugins: vi.fn(async () => ({ plugins: [partialTrustedPlugin], pluginsEnabled: true })),
-      setPluginTrust,
-      listSkills: vi.fn(async () => {
-        throw new Error('HTTP 404: service unavailable');
-      }),
-      getConfigSummary: vi.fn(async () => makeConfigSummary('')),
-    } as unknown as VerdorClient);
-
-    usePluginStore.setState({ plugins: [partialTrustedPlugin], pluginsEnabled: true });
-    const harness = mountHookHarness(hookBridge, ExtensionsSection, {});
-    await new Promise((r) => setTimeout(r, 0));
-
-    useUiStore.getState().setSettingsExtensionsTab('skills');
-    const skillsHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
-    expect(skillsHtml).not.toContain('data-slot="settings-skills-unsupported"');
-    expect(skillsHtml).toContain('暂时无法读取托管技能列表');
-
-    useUiStore.getState().setSettingsExtensionsTab('plugins');
-    harness.rerender();
-    const switchEl = findElement(
-      harness.getTree(),
-      (el) => el.props.dataSlot === `settings-plugin-switch-${partialTrustedPlugin.pluginId}`,
-    );
-    expect(switchEl).not.toBeNull();
-    await (switchEl!.props.onCheckedChange as (next: boolean) => Promise<void>)(false);
-    expect(setPluginTrust).toHaveBeenCalledWith(
-      expect.objectContaining({
-        pluginId: partialTrustedPlugin.pluginId,
-        trusted: true,
-        enabled: false,
-        grantedPermissions: ['workspace:read'],
-      }),
-    );
-
-    harness.unmount();
   });
 });

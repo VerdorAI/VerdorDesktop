@@ -52,6 +52,10 @@ import type {
   CancelContinuationResponse__Output,
   CheckMarketUpdatesInput,
   CheckMarketUpdatesResult,
+  RescanMarketplaceCapabilitiesInput,
+  RescanMarketplaceCapabilitiesResult,
+  SetExternalCapabilityDecisionInput,
+  SetExternalCapabilityDecisionResult,
   CompletePluginMentionInput,
   CompletePluginMentionResult,
   CommitContinuationInput,
@@ -1720,6 +1724,18 @@ export class WebConnectAdapter implements VerdorClient {
 
   setPluginSecrets(req: SetPluginSecretsInput): Promise<SetPluginSecretsResult> {
     return pluginRpc.setPluginSecretsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  rescanMarketplaceCapabilities(
+    req?: RescanMarketplaceCapabilitiesInput,
+  ): Promise<RescanMarketplaceCapabilitiesResult> {
+    return pluginRpc.rescanMarketplaceCapabilitiesViaConnect(this.getEndpointConfig(), req);
+  }
+
+  setExternalCapabilityDecision(
+    req: SetExternalCapabilityDecisionInput,
+  ): Promise<SetExternalCapabilityDecisionResult> {
+    return pluginRpc.setExternalCapabilityDecisionViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 获取远端节点已登录助手的订阅配额与本地用量总览。 */

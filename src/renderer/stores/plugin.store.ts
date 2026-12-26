@@ -9,6 +9,7 @@
 import { create } from 'zustand';
 import {
   normalizeListPluginBoardStatusInput,
+  type NoticeFrame__Output,
   type PluginBoardStatusItemDto,
   type PluginBoardStatusTrackSourceDto,
   type PluginInfoDto,
@@ -76,7 +77,10 @@ type InvokePluginActionWithPaneParams = Parameters<BasePluginStoreState['invokeP
 /**
  * 扩展后的插件状态库契约（包含视图级审阅/回复草稿缓存与分栏透传）。
  */
-export type PluginStoreState = Omit<BasePluginStoreState, 'invokePluginAction'> & {
+export type PluginStoreState = Omit<
+  BasePluginStoreState,
+  'invokePluginAction' | 'handleNotice'
+> & {
   /** 按 `${scopeKey}::${pluginId}::${viewId}` 缓存的 PR 审阅待发草稿与整体意见（跨 Tab 零丢失）。 */
   reviewDraftsByView: Record<string, PluginViewReviewDraftState>;
   /** 按 `${scopeKey}::${pluginId}::${viewId}` 缓存的讨论区评论回复草稿文本（跨 Tab 零丢失）。 */
@@ -103,6 +107,11 @@ export type PluginStoreState = Omit<BasePluginStoreState, 'invokePluginAction'> 
   invokePluginAction: (
     params: InvokePluginActionWithPaneParams,
   ) => ReturnType<BasePluginStoreState['invokePluginAction']>;
+  /** 消费守护进程推送的插件通知帧（`Providers` 统一防抖同步时可传入 `skipStateChangedRefresh`）。 */
+  handleNotice: (
+    frame: NoticeFrame__Output & { readonly nodeId?: string },
+    options?: { readonly skipStateChangedRefresh?: boolean },
+  ) => void;
 };
 
 const EMPTY_REVIEW_DRAFT_STATE: PluginViewReviewDraftState = Object.freeze({
@@ -1668,7 +1677,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     return res;
   },
 
-  handleNotice: (frame) => {
+  handleNotice: (frame, options) => {
     const noticeNodeKey = resolvePluginNodeKey(frame.nodeId);
     const daemonId = resolvePluginDaemonId(noticeNodeKey);
     const isFocused =
@@ -1678,6 +1687,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     dispatchPluginNoticeFrame(frame, {
       daemonId,
       isFocusedNode: isFocused,
+      skipStateChangedRefresh: options?.skipStateChangedRefresh,
       getActiveSessionId: readActiveSessionIdFromBridge,
       refreshPlugins: get().refreshPlugins,
       loadBoardStatus: get().loadBoardStatus,

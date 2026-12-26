@@ -2444,6 +2444,102 @@ export async function updateSettingsViaConnect(
           },
         }
       : {}),
+    ...(req.marketplace !== undefined
+      ? {
+          marketplace: {
+            ...(req.marketplace.pluginsEnabled !== undefined
+              ? { pluginsEnabled: req.marketplace.pluginsEnabled }
+              : {}),
+            ...(req.marketplace.autoUseGlobal !== undefined
+              ? { autoUseGlobal: req.marketplace.autoUseGlobal }
+              : {}),
+            ...(req.marketplace.discoveryTrustMode !== undefined
+              ? { discoveryTrustMode: req.marketplace.discoveryTrustMode }
+              : {}),
+            ...(req.marketplace.autoDiscoverWorkspace !== undefined
+              ? { autoDiscoverWorkspace: req.marketplace.autoDiscoverWorkspace }
+              : {}),
+            ...(req.marketplace.builtinMarketEnabled !== undefined
+              ? { builtinMarketEnabled: req.marketplace.builtinMarketEnabled }
+              : {}),
+            ...(req.marketplace.autoLocalMarkets !== undefined
+              ? { autoLocalMarkets: req.marketplace.autoLocalMarkets }
+              : {}),
+            ...(req.marketplace.localMarketProviders !== undefined
+              ? {
+                  localMarketProviders: {
+                    ...(req.marketplace.localMarketProviders.claudeCode !== undefined
+                      ? { claudeCode: req.marketplace.localMarketProviders.claudeCode }
+                      : {}),
+                    ...(req.marketplace.localMarketProviders.codex !== undefined
+                      ? { codex: req.marketplace.localMarketProviders.codex }
+                      : {}),
+                  },
+                }
+              : {}),
+            ...(req.marketplace.autoCheckUpdates !== undefined
+              ? { autoCheckUpdates: req.marketplace.autoCheckUpdates }
+              : {}),
+            ...(req.marketplace.agentsEcosystem !== undefined
+              ? {
+                  agentsEcosystem: {
+                    ...(req.marketplace.agentsEcosystem.enabled !== undefined
+                      ? { enabled: req.marketplace.agentsEcosystem.enabled }
+                      : {}),
+                    ...(req.marketplace.agentsEcosystem.skills !== undefined
+                      ? { skills: req.marketplace.agentsEcosystem.skills }
+                      : {}),
+                    ...(req.marketplace.agentsEcosystem.plugins !== undefined
+                      ? { plugins: req.marketplace.agentsEcosystem.plugins }
+                      : {}),
+                    ...(req.marketplace.agentsEcosystem.mcp !== undefined
+                      ? { mcp: req.marketplace.agentsEcosystem.mcp }
+                      : {}),
+                  },
+                }
+              : {}),
+            ...(req.marketplace.claudeEcosystem !== undefined
+              ? {
+                  claudeEcosystem: {
+                    ...(req.marketplace.claudeEcosystem.enabled !== undefined
+                      ? { enabled: req.marketplace.claudeEcosystem.enabled }
+                      : {}),
+                    ...(req.marketplace.claudeEcosystem.skills !== undefined
+                      ? { skills: req.marketplace.claudeEcosystem.skills }
+                      : {}),
+                    ...(req.marketplace.claudeEcosystem.plugins !== undefined
+                      ? { plugins: req.marketplace.claudeEcosystem.plugins }
+                      : {}),
+                    ...(req.marketplace.claudeEcosystem.mcp !== undefined
+                      ? { mcp: req.marketplace.claudeEcosystem.mcp }
+                      : {}),
+                  },
+                }
+              : {}),
+            ...(req.marketplace.codexEcosystem !== undefined
+              ? {
+                  codexEcosystem: {
+                    ...(req.marketplace.codexEcosystem.enabled !== undefined
+                      ? { enabled: req.marketplace.codexEcosystem.enabled }
+                      : {}),
+                    ...(req.marketplace.codexEcosystem.skills !== undefined
+                      ? { skills: req.marketplace.codexEcosystem.skills }
+                      : {}),
+                    ...(req.marketplace.codexEcosystem.plugins !== undefined
+                      ? { plugins: req.marketplace.codexEcosystem.plugins }
+                      : {}),
+                    ...(req.marketplace.codexEcosystem.mcp !== undefined
+                      ? { mcp: req.marketplace.codexEcosystem.mcp }
+                      : {}),
+                  },
+                }
+              : {}),
+            ...(req.marketplace.customDiscoveryDirs !== undefined
+              ? { customDiscoveryDirs: { dirs: [...req.marketplace.customDiscoveryDirs] } }
+              : {}),
+          },
+        }
+      : {}),
   };
   const res = await invokeConnectUnary<
     Record<string, unknown>,

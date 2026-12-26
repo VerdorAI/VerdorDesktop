@@ -14,6 +14,13 @@ export interface McpServerSummary {
   'originKind'?: (string);
   'sourcePluginId'?: (string);
   'tools'?: (_verdor_core_v1_McpToolSummary)[];
+  'originEcosystem'?: (string);
+  'originScope'?: (string);
+  'readonlyExternal'?: (boolean);
+  'approvalState'?: (string);
+  'originKey'?: (string);
+  'sourceSha256'?: (string);
+  'shadowedEcosystems'?: (string)[];
 }
 
 export interface McpServerSummary__Output {
@@ -28,4 +35,11 @@ export interface McpServerSummary__Output {
   'originKind': (string);
   'sourcePluginId': (string);
   'tools': (_verdor_core_v1_McpToolSummary__Output)[];
+  'originEcosystem': (string);
+  'originScope': (string);
+  'readonlyExternal': (boolean);
+  'approvalState': (string);
+  'originKey': (string);
+  'sourceSha256': (string);
+  'shadowedEcosystems': (string)[];
 }

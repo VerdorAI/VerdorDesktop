@@ -36,6 +36,7 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
+import { useMarketStore } from '@/stores/market.store';
 import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { getSettingsNavSections, searchSettingsItems } from './searchIndex';
 import {
@@ -52,6 +53,7 @@ import { ComputerSection } from './sections/ComputerSection';
 import { ConversationsPrivacySection } from './sections/ConversationsPrivacySection';
 import { DevicesConnectionSection } from './sections/DevicesConnectionSection';
 import { GlobalInstructionsSection } from './sections/GlobalInstructionsSection';
+import { MarketplaceSection } from './sections/MarketplaceSection';
 import { ModelsProvidersSection } from './sections/ModelsProvidersSection';
 import { NotificationsSection } from './sections/NotificationsSection';
 import { ShortcutsAboutSection } from './sections/ShortcutsAboutSection';
@@ -122,6 +124,7 @@ const SETTINGS_VISUAL_ORDER = new Map<SettingsSectionId, number>(
       'models',
       'agents',
       'advanced',
+      'marketplace',
       'instructions',
       'conversations',
       'browser',
@@ -430,6 +433,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
       setSearchQuery('');
       const effectiveNavNodeId = settingsTargetNodeId || activeNodeId;
       if (item.marketTarget) {
+        if (effectiveNavNodeId && effectiveNavNodeId !== 'all') {
+          void useMarketStore.getState().setTargetNodeId(effectiveNavNodeId, { reload: false });
+        }
         closeSettingsModal();
         if (effectiveNavNodeId && router) {
           void router.navigate({
@@ -682,6 +688,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
         );
       case 'advanced':
         return <AdvancedCapabilitiesSection focusRowId={highlightedRowId} />;
+      case 'marketplace':
+        return <MarketplaceSection focusRowId={highlightedRowId} />;
       case 'instructions':
         return <GlobalInstructionsSection focusRowId={highlightedRowId} />;
       case 'conversations':

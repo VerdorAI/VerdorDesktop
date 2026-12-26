@@ -26,10 +26,12 @@ import {
   type ReadPluginAssetInput,
   type ReadPluginBundleFileInput,
   type RemoveMarketSourceInput,
+  type RescanMarketplaceCapabilitiesInput,
   type ResolvePluginApprovalInput,
   type ResolvePluginMentionInput,
   type ScanLocalExternalPluginsInput,
   type SearchMarketInput,
+  type SetExternalCapabilityDecisionInput,
   type SetPluginSecretsInput,
   type SetPluginTrustInput,
   type SuggestPluginCommitMessageInput,
@@ -213,6 +215,12 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
   handleScoped(IPC_INVOKE.pluginSetSecrets, (bridge, [req]) =>
     bridge.setPluginSecrets(req as SetPluginSecretsInput),
   );
+  handleScoped(IPC_INVOKE.pluginRescanMarketplaceCapabilities, (bridge, [req]) =>
+    bridge.rescanMarketplaceCapabilities(req as RescanMarketplaceCapabilitiesInput | undefined),
+  );
+  handleScoped(IPC_INVOKE.pluginSetExternalCapabilityDecision, (bridge, [req]) =>
+    bridge.setExternalCapabilityDecision(req as SetExternalCapabilityDecisionInput),
+  );
 
   return [
     IPC_INVOKE.pluginPreviewLink,
@@ -250,5 +258,7 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.pluginSuggestCommitMessage,
     IPC_INVOKE.pluginGetSecretStatus,
     IPC_INVOKE.pluginSetSecrets,
+    IPC_INVOKE.pluginRescanMarketplaceCapabilities,
+    IPC_INVOKE.pluginSetExternalCapabilityDecision,
   ];
 }

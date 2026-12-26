@@ -27,7 +27,10 @@ import type { ReadExternalFileResponse__Output } from '../gen/verdor/core/v1/Rea
 import type { ReadSkillContentResponse__Output } from '../gen/verdor/core/v1/ReadSkillContentResponse';
 import type { ReadWorkspaceFileResponse__Output } from '../gen/verdor/core/v1/ReadWorkspaceFileResponse';
 import type { ScanLocalSkillsResponse__Output } from '../gen/verdor/core/v1/ScanLocalSkillsResponse';
-import type { SkillInfo, SkillInfo__Output } from '../gen/verdor/core/v1/SkillInfo';
+import type {
+  SkillInfo,
+  SkillInfo__Output as ProtoSkillInfo__Output,
+} from '../gen/verdor/core/v1/SkillInfo';
 import type { SlashCommandInfo__Output } from '../gen/verdor/core/v1/SlashCommandInfo';
 import type { StageWorkspaceFilesResponse__Output } from '../gen/verdor/core/v1/StageWorkspaceFilesResponse';
 import type { SuggestCommitMessageResponse__Output } from '../gen/verdor/core/v1/SuggestCommitMessageResponse';
@@ -65,7 +68,6 @@ export type {
   ReadWorkspaceFileResponse__Output,
   ScanLocalSkillsResponse__Output,
   SkillInfo,
-  SkillInfo__Output,
   SlashCommandInfo__Output,
   StageWorkspaceFilesResponse__Output,
   SuggestCommitMessageResponse__Output,
@@ -74,6 +76,28 @@ export type {
   WorkspaceFsChangedNotice__Output,
   WorktreeInfo__Output,
   WorktreeMode,
+};
+
+/**
+ * 技能元信息输出契约（对 `design/0087` 新增的外部只读发现与去重字段保留可选，兼容旧版 Daemon 与存量单测桩）。
+ */
+export type SkillInfo__Output = Omit<
+  ProtoSkillInfo__Output,
+  | 'originEcosystem'
+  | 'readonlyExternal'
+  | 'originKey'
+  | 'discoveryApprovalState'
+  | 'shadowedEcosystems'
+  | 'sourceSha256'
+  | 'originScope'
+> & {
+  originEcosystem?: string;
+  readonlyExternal?: boolean;
+  originKey?: string;
+  discoveryApprovalState?: string;
+  shadowedEcosystems?: string[];
+  sourceSha256?: string;
+  originScope?: string;
 };
 
 // ==============================
@@ -382,15 +406,27 @@ export function normalizeReadSkillContentResponse(
 export function normalizeSkillInfo(
   raw: Partial<SkillInfo> | Partial<SkillInfo__Output> | null | undefined,
 ): SkillInfo__Output {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const asStr = (v: unknown) => (typeof v === 'string' ? v : '');
+  const rawShadowed = r.shadowedEcosystems ?? r.shadowed_ecosystems;
   return {
-    name: typeof raw?.name === 'string' ? raw.name : '',
-    description: typeof raw?.description === 'string' ? raw.description : '',
-    scope: typeof raw?.scope === 'string' ? raw.scope : '',
-    path: typeof raw?.path === 'string' ? raw.path : '',
-    enabled: Boolean(raw?.enabled),
-    hasReferences: Boolean(raw?.hasReferences),
-    sourcePluginId: typeof raw?.sourcePluginId === 'string' ? raw.sourcePluginId : '',
-    sourceMarketId: typeof raw?.sourceMarketId === 'string' ? raw.sourceMarketId : '',
+    name: asStr(r.name),
+    description: asStr(r.description),
+    scope: asStr(r.scope),
+    path: asStr(r.path),
+    enabled: Boolean(r.enabled),
+    hasReferences: Boolean(r.hasReferences ?? r.has_references),
+    sourcePluginId: asStr(r.sourcePluginId ?? r.source_plugin_id),
+    sourceMarketId: asStr(r.sourceMarketId ?? r.source_market_id),
+    originEcosystem: asStr(r.originEcosystem ?? r.origin_ecosystem),
+    readonlyExternal: Boolean(r.readonlyExternal ?? r.readonly_external),
+    originKey: asStr(r.originKey ?? r.origin_key),
+    discoveryApprovalState: asStr(r.discoveryApprovalState ?? r.discovery_approval_state),
+    shadowedEcosystems: Array.isArray(rawShadowed)
+      ? rawShadowed.map((v) => String(v ?? '')).filter(Boolean)
+      : [],
+    sourceSha256: asStr(r.sourceSha256 ?? r.source_sha256),
+    originScope: asStr(r.originScope ?? r.origin_scope),
   };
 }
 
@@ -517,7 +553,7 @@ export function normalizeScanLocalSkillsResponse(
  * 将原始 `ImportSkillResponse` 归一化为 {@link ImportSkillResult}。
  */
 export function normalizeImportSkillResponse(
-  raw?: Partial<ImportSkillResponse__Output> | Record<string, unknown> | null,
+  raw?: Partial<ImportSkillResponse__Output> | Partial<ImportSkillResult> | Record<string, unknown> | null,
 ): ImportSkillResult {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {

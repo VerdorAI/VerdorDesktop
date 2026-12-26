@@ -4,6 +4,7 @@ import type { BambooCapabilitiesConfig as _verdor_core_v1_BambooCapabilitiesConf
 import type { BrowserAllowedDomains as _verdor_core_v1_BrowserAllowedDomains, BrowserAllowedDomains__Output as _verdor_core_v1_BrowserAllowedDomains__Output } from '../../../verdor/core/v1/BrowserAllowedDomains';
 import type { ComputerAllowedApps as _verdor_core_v1_ComputerAllowedApps, ComputerAllowedApps__Output as _verdor_core_v1_ComputerAllowedApps__Output } from '../../../verdor/core/v1/ComputerAllowedApps';
 import type { DirectAdvertiseAddrs as _verdor_core_v1_DirectAdvertiseAddrs, DirectAdvertiseAddrs__Output as _verdor_core_v1_DirectAdvertiseAddrs__Output } from '../../../verdor/core/v1/DirectAdvertiseAddrs';
+import type { MarketplaceSettingsPatch as _verdor_core_v1_MarketplaceSettingsPatch, MarketplaceSettingsPatch__Output as _verdor_core_v1_MarketplaceSettingsPatch__Output } from '../../../verdor/core/v1/MarketplaceSettingsPatch';
 
 export interface UpdateSettingsRequest {
   'defaultProvider'?: (string);
@@ -39,6 +40,7 @@ export interface UpdateSettingsRequest {
   'directAdvertiseEndpointsToHub'?: (boolean);
   'directLanBeaconEnabled'?: (boolean);
   'directAdvertiseAddrs'?: (_verdor_core_v1_DirectAdvertiseAddrs | null);
+  'marketplace'?: (_verdor_core_v1_MarketplaceSettingsPatch | null);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -104,6 +106,7 @@ export interface UpdateSettingsRequest__Output {
   'directAdvertiseEndpointsToHub'?: (boolean);
   'directLanBeaconEnabled'?: (boolean);
   'directAdvertiseAddrs': (_verdor_core_v1_DirectAdvertiseAddrs__Output | null);
+  'marketplace': (_verdor_core_v1_MarketplaceSettingsPatch__Output | null);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";

@@ -180,6 +180,7 @@ export interface ProtoGrpcType {
         ListWorkspacePresetsRequest: MessageTypeDefinition
         ListWorkspacePresetsResponse: MessageTypeDefinition
         ManageDeliveryCommand: MessageTypeDefinition
+        MarketplaceLiveMetrics: MessageTypeDefinition
         MergeTagDefinitionsRequest: MessageTypeDefinition
         MergeTagDefinitionsResponse: MessageTypeDefinition
         MessageRole: EnumTypeDefinition

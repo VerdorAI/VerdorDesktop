@@ -11,11 +11,12 @@
 import * as React from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { AnimatePresence, m, type Transition } from 'motion/react';
-import { Globe, PanelLeftOpen, Plus } from 'lucide-react';
+import { Globe, PanelLeftOpen, Plus, Settings } from 'lucide-react';
 import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
 import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
+import { useSettingsTargetNodeStore } from '@/features/settings/settingsTargetNode';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
@@ -51,7 +52,7 @@ import {
 import { MarketDiscoverView } from './MarketDiscoverView';
 import { MarketInstalledView } from './MarketInstalledView';
 import { MarketRSide } from './MarketRSide';
-import { isUntrustedPlugin } from './marketHelpers';
+import { isExternalNeedsApproval, isUntrustedPlugin } from './marketHelpers';
 
 // ==============================
 // 私有动画与断点常量
@@ -444,6 +445,13 @@ export const MarketCanvas: React.FC = () => {
     setSelection({ kind: 'sources' });
   }, []);
 
+  const handleOpenMarketplaceSettings = React.useCallback(() => {
+    if (effectiveTargetNodeId) {
+      useSettingsTargetNodeStore.getState().setSelectedNodeId(effectiveTargetNodeId);
+    }
+    useUiStore.getState().openSettingsModal('marketplace');
+  }, [effectiveTargetNodeId]);
+
   const handleOpenAddSource = React.useCallback(() => {
     setWideRead(false);
     setSelection({ kind: 'source_create' });
@@ -510,8 +518,19 @@ export const MarketCanvas: React.FC = () => {
   const needsTrafficLightOffset = hasMacTrafficLights && isNarrowViewport;
 
   const hasUntrustedPlugins = React.useMemo(
-    () => plugins.some((p) => isUntrustedPlugin(p)),
-    [plugins],
+    () =>
+      plugins.some((p) =>
+        p.readonlyExternal
+          ? isExternalNeedsApproval(p.readonlyExternal, p.discoveryApprovalState)
+          : isUntrustedPlugin(p),
+      ) ||
+      mcpServers.some((srv) =>
+        isExternalNeedsApproval(srv.readonlyExternal, srv.approvalState),
+      ) ||
+      skills.some((sk) =>
+        isExternalNeedsApproval(sk.readonlyExternal, sk.discoveryApprovalState),
+      ),
+    [mcpServers, plugins, skills],
   );
   const hasUpdates = React.useMemo(
     () => updates.some((u) => u.updateAvailable || u.yanked),
@@ -685,6 +704,23 @@ export const MarketCanvas: React.FC = () => {
                     ? t('market.canvas.sourcesShort', { count: sources.length })
                     : t('market.canvas.sourcesFull', { count: sources.length })}
                 </span>
+              </Button>
+            ) : null}
+            {!isMobileViewport ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-slot="market-topbar-action-settings"
+                title={t('market.canvas.openSettingsTitle')}
+                onClick={handleOpenMarketplaceSettings}
+                className={cn(
+                  'shrink-0 whitespace-nowrap',
+                  isCompactTopbar && 'px-2.5',
+                )}
+              >
+                <Settings className="size-3.5" strokeWidth={1.75} />
+                <span>{t('market.canvas.openSettings')}</span>
               </Button>
             ) : null}
             <Button

@@ -71,6 +71,10 @@ import {
   type CheckHarnessCatalogUpdatesResponse__Output,
   type CheckMarketUpdatesInput,
   type CheckMarketUpdatesResult,
+  type RescanMarketplaceCapabilitiesInput,
+  type RescanMarketplaceCapabilitiesResult,
+  type SetExternalCapabilityDecisionInput,
+  type SetExternalCapabilityDecisionResult,
   type CompletePluginMentionInput,
   type CompletePluginMentionResult,
   type CommitContinuationInput,
@@ -2120,6 +2124,38 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('UNIMPLEMENTED: PluginService.SetPluginSecrets'));
     }
     return this.bridge.setPluginSecrets(req);
+  }
+
+  rescanMarketplaceCapabilities(
+    req?: RescanMarketplaceCapabilitiesInput,
+  ): Promise<RescanMarketplaceCapabilitiesResult> {
+    if (typeof this.bridge.rescanMarketplaceCapabilities !== 'function') {
+      return Promise.resolve({
+        liveMetrics: {
+          activePlugins: 0,
+          activeMcps: 0,
+          activeSkills: 0,
+          activeMarkets: 0,
+          pendingApprovals: 0,
+          suppressedDuplicates: 0,
+          lastScannedUnixMs: 0,
+        },
+        warnings: [],
+        unimplemented: true,
+      });
+    }
+    return this.bridge.rescanMarketplaceCapabilities(req);
+  }
+
+  setExternalCapabilityDecision(
+    req: SetExternalCapabilityDecisionInput,
+  ): Promise<SetExternalCapabilityDecisionResult> {
+    if (typeof this.bridge.setExternalCapabilityDecision !== 'function') {
+      return Promise.reject(
+        new Error('UNIMPLEMENTED: PluginService.SetExternalCapabilityDecision'),
+      );
+    }
+    return this.bridge.setExternalCapabilityDecision(req);
   }
 
   /** 获取已登录智能体的订阅配额与本地用量总览。 */

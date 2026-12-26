@@ -45,6 +45,7 @@ export interface ProtoGrpcType {
         KillTaskAction: MessageTypeDefinition
         ListBackgroundTasksRequest: MessageTypeDefinition
         ListBackgroundTasksResponse: MessageTypeDefinition
+        MarketplaceLiveMetrics: MessageTypeDefinition
         PtyOutputEvent: MessageTypeDefinition
         PtyResizedEvent: MessageTypeDefinition
         ResizePtyAction: MessageTypeDefinition

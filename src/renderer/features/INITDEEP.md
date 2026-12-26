@@ -21,7 +21,7 @@ src/renderer/features/
 ├── hub/                  # VerdorHub 公钥防篡改对比弹窗（PubKeyMismatchDialog）与展示辅助
 ├── link-preview/         # 会话链接路由、三段式行内 Label（InlineLabel）、UniversalLinkCard、LinkHoverCard、FileHoverCard、ImageHoverCard 与 LRU 缓存
 ├── market/               # 统一市场画布（MarketCanvas / Discover / Installed / Sources / AddWizard / MarketRSide / PluginSecretsSection）
-├── plugins/              # 插件沙盒宿主（PluginIframeHost / PluginPaneContent / PluginTrustCard / ExternalPluginImportDialog + sdui/ 含 primitives/ 开放原语）
+├── plugins/              # 插件沙盒宿主（PluginIframeHost / PluginPaneContent / PluginTrustCard / PluginActionApprovalBanner + sdui/ 含 primitives/ 开放原语）
 ├── project-library/      # 欢迎页项目卡片（WelcomeProjectCard）、ProjectMountCapsule 与工作区选择 Hook
 ├── projects/             # 「项目」独立板块（ProjectsCanvas / ProjectsLibraryView / ProjectDetailView / TagsSplitView / WorkspaceOverviewView / WorkspaceChangesView / WorkspaceRelationBoard / WorkspaceInlineChatPane）
 ├── right-side/           # 右侧双全高/一分二协作栈与悬浮看板（RightSideStack / FloatingBoardOverlay + artifacts/、board/、browser/、files/、git/ 与插件保活槽位）

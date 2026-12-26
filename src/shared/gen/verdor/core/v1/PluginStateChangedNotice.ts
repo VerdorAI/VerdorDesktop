@@ -12,6 +12,9 @@ export interface PluginStateChangedNotice {
   'reason'?: (string);
   'manifestHash'?: (string);
   'grantRevision'?: (number | string | Long);
+  'severity'?: (string);
+  'errorReason'?: (string);
+  'errorMetadata'?: ({[key: string]: string});
 }
 
 export interface PluginStateChangedNotice__Output {
@@ -23,4 +26,7 @@ export interface PluginStateChangedNotice__Output {
   'reason': (string);
   'manifestHash': (string);
   'grantRevision': (string);
+  'severity': (string);
+  'errorReason': (string);
+  'errorMetadata': ({[key: string]: string});
 }

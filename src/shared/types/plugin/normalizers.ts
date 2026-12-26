@@ -345,6 +345,15 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
     ...(asStr(r.readmeRelPath ?? r.readme_rel_path)
       ? { readmeRelPath: asStr(r.readmeRelPath ?? r.readme_rel_path) }
       : {}),
+    originEcosystem: asStr(r.originEcosystem ?? r.origin_ecosystem),
+    readonlyExternal: Boolean(r.readonlyExternal ?? r.readonly_external),
+    originKey: asStr(r.originKey ?? r.origin_key),
+    discoveryApprovalState: asStr(r.discoveryApprovalState ?? r.discovery_approval_state),
+    shadowedEcosystems: Array.isArray(r.shadowedEcosystems ?? r.shadowed_ecosystems)
+      ? ((r.shadowedEcosystems ?? r.shadowed_ecosystems) as unknown[]).map(asStr).filter(Boolean)
+      : [],
+    sourceSha256: asStr(r.sourceSha256 ?? r.source_sha256),
+    hasNativeHooks: Boolean(r.hasNativeHooks ?? r.has_native_hooks),
   };
 }
 

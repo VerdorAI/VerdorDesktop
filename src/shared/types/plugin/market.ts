@@ -521,3 +521,97 @@ export function normalizeMarketUpdateEntry(raw: unknown): MarketUpdateEntryDto {
     advisoryReason: asStr(r.advisoryReason),
   };
 }
+
+// ==============================
+// 应用市场设置实时汇总、立即重扫与外部发现决策（design/0087）
+// ==============================
+
+/** 自动发现能力的裁决状态枚举。 */
+export type DiscoveryApprovalState =
+  | 'active'
+  | 'needs_approval'
+  | 'discovered'
+  | 'disabled_by_user';
+
+/** 设置「应用市场」顶栏与立即重扫返回的实时能力汇总指标。 */
+export interface MarketplaceLiveMetricsDto {
+  readonly activePlugins: number;
+  readonly activeMcps: number;
+  readonly activeSkills: number;
+  readonly activeMarkets: number;
+  readonly pendingApprovals: number;
+  readonly suppressedDuplicates: number;
+  readonly lastScannedUnixMs: number;
+}
+
+/** 触发市场源与标准文件夹立即重扫的请求载荷。 */
+export interface RescanMarketplaceCapabilitiesInput {
+  readonly workspaceRoot?: string;
+  readonly refreshRemoteMarkets?: boolean;
+}
+
+/** 触发市场源与标准文件夹立即重扫的响应载荷。 */
+export interface RescanMarketplaceCapabilitiesResult {
+  readonly liveMetrics: MarketplaceLiveMetricsDto;
+  readonly warnings: readonly string[];
+  readonly unimplemented?: boolean;
+}
+
+/** 记录只读外部发现能力审批或幽篁侧停用决策的请求载荷。 */
+export interface SetExternalCapabilityDecisionInput {
+  readonly originKey: string;
+  readonly workspaceRoot?: string;
+  readonly capabilityKind: 'plugin' | 'mcp' | 'skill' | 'market_source';
+  readonly originEcosystem: string;
+  readonly expectedSourceSha256?: string;
+  readonly approved?: boolean;
+  readonly enabled?: boolean;
+}
+
+/** 记录只读外部发现能力审批或停用决策的响应载荷。 */
+export interface SetExternalCapabilityDecisionResult {
+  readonly originKey: string;
+  readonly approvalState: string;
+  readonly approved: boolean;
+  readonly enabled: boolean;
+  readonly decisionRev: number;
+}
+
+/** 归一化 {@link MarketplaceLiveMetricsDto}（兼容 Connect-Web 省略 0 值）。 */
+export function normalizeMarketplaceLiveMetrics(raw: unknown): MarketplaceLiveMetricsDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    activePlugins: asNum(r.activePlugins ?? r.active_plugins),
+    activeMcps: asNum(r.activeMcps ?? r.active_mcps),
+    activeSkills: asNum(r.activeSkills ?? r.active_skills),
+    activeMarkets: asNum(r.activeMarkets ?? r.active_markets),
+    pendingApprovals: asNum(r.pendingApprovals ?? r.pending_approvals),
+    suppressedDuplicates: asNum(r.suppressedDuplicates ?? r.suppressed_duplicates),
+    lastScannedUnixMs: asNum(r.lastScannedUnixMs ?? r.last_scanned_unix_ms),
+  };
+}
+
+/** 归一化 {@link RescanMarketplaceCapabilitiesResult}。 */
+export function normalizeRescanMarketplaceCapabilitiesResult(
+  raw: unknown,
+): RescanMarketplaceCapabilitiesResult {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    liveMetrics: normalizeMarketplaceLiveMetrics(r.liveMetrics ?? r.live_metrics),
+    warnings: asStrList(r.warnings),
+  };
+}
+
+/** 归一化 {@link SetExternalCapabilityDecisionResult}。 */
+export function normalizeSetExternalCapabilityDecisionResult(
+  raw: unknown,
+): SetExternalCapabilityDecisionResult {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    originKey: asStr(r.originKey ?? r.origin_key),
+    approvalState: asStr(r.approvalState ?? r.approval_state),
+    approved: Boolean(r.approved),
+    enabled: Boolean(r.enabled),
+    decisionRev: asNum(r.decisionRev ?? r.decision_rev),
+  };
+}

@@ -74,6 +74,13 @@ describe('Connect-Web service-rpc normalization & HarnessIsolationMode codec (in
         hasReferences: false,
         sourcePluginId: '',
         sourceMarketId: '',
+        originEcosystem: '',
+        originScope: '',
+        originKey: '',
+        readonlyExternal: false,
+        discoveryApprovalState: '',
+        sourceSha256: '',
+        shadowedEcosystems: [],
       },
       {
         name: 'ts-doc',
@@ -84,6 +91,13 @@ describe('Connect-Web service-rpc normalization & HarnessIsolationMode codec (in
         hasReferences: false,
         sourcePluginId: '',
         sourceMarketId: '',
+        originEcosystem: '',
+        originScope: '',
+        originKey: '',
+        readonlyExternal: false,
+        discoveryApprovalState: '',
+        sourceSha256: '',
+        shadowedEcosystems: [],
       },
     ]);
 
@@ -97,6 +111,13 @@ describe('Connect-Web service-rpc normalization & HarnessIsolationMode codec (in
       hasReferences: false,
       sourcePluginId: '',
       sourceMarketId: '',
+      originEcosystem: '',
+      originScope: '',
+      originKey: '',
+      readonlyExternal: false,
+      discoveryApprovalState: '',
+      sourceSha256: '',
+      shadowedEcosystems: [],
     });
   });
 
@@ -136,6 +157,13 @@ describe('Connect-Web service-rpc normalization & HarnessIsolationMode codec (in
         hasReferences: true,
         sourcePluginId: '',
         sourceMarketId: '',
+        originEcosystem: '',
+        originScope: '',
+        originKey: '',
+        readonlyExternal: false,
+        discoveryApprovalState: '',
+        sourceSha256: '',
+        shadowedEcosystems: [],
       },
     ]);
   });
@@ -304,6 +332,13 @@ describe('Connect-Web service-rpc normalization & HarnessIsolationMode codec (in
         hasReferences: false,
         sourcePluginId: '',
         sourceMarketId: '',
+        originEcosystem: '',
+        originScope: '',
+        originKey: '',
+        readonlyExternal: false,
+        discoveryApprovalState: '',
+        sourceSha256: '',
+        shadowedEcosystems: [],
       },
     ]);
 

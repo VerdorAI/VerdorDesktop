@@ -19,6 +19,8 @@
       "sourcesFull": "Sources ({{count}})",
       "addShort": "Add",
       "addFull": "Add / Import",
+      "openSettings": "Settings",
+      "openSettingsTitle": "Open Marketplace Settings",
       "resizeDetailAria": "Drag to resize marketplace detail panel"
     },
     "discover": {
@@ -156,7 +158,22 @@
       "viewOwnerPlugin": "View Plugin",
       "emptyAllTitle": "No plugins or extensions installed on this device",
       "emptyAllDesc": "Browse Verdor Plugins or Claude / Codex to install complete bundles, or import manually below.",
-      "addOrImportExtension": "Add / Import Extension"
+      "addOrImportExtension": "Add / Import Extension",
+      "disabledBannerTitle": "Plugins and extensions are paused on this device",
+      "disabledBannerDesc": "Installed plugins, external extensions, MCP servers, and skills are paused. Re-enable them anytime in Settings.",
+      "openSettingsAction": "Open Settings",
+      "readonlyExternalBadge": "Read-only Auto-discovered",
+      "disableInVerdor": "Disable in Verdor",
+      "enableInVerdor": "Enable in Verdor",
+      "reviewAndConfirm": "Review & Confirm",
+      "readonlyExternalNote": "Read-only from an external standard folder; disabling never alters or deletes original files.",
+      "shadowedNotice": "Preferred over duplicate in {{ecosystems}}",
+      "hooksSkippedHint": "Native shell hooks are skipped automatically in read-only safe mode",
+      "workspaceDefaultDenyHint": "Project MCP servers and plugins require your first-time confirmation before running",
+      "toastExternalApproved": "Confirmed and enabled \"{{name}}\"",
+      "toastExternalDisabled": "Disabled \"{{name}}\" in Verdor (original files untouched)",
+      "toastExternalEnabled": "Re-enabled \"{{name}}\" in Verdor",
+      "toastExternalDecisionFailed": "Failed to update externally discovered extension"
     },
     "sources": {
       "toastEnabled": "Enabled source \"{{name}}\"",

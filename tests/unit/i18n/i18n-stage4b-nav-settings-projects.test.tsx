@@ -123,7 +123,8 @@ describe('Stage 4B · 导航、设置动态索引、快捷键、命令面板与�
     expect(getActiveRendererLocale()).toBe('en-US');
 
     const enSections = getSettingsNavSections();
-    expect(enSections).toHaveLength(13);
+    expect(enSections).toHaveLength(14);
+    expect(enSections.some((s) => s.id === 'marketplace')).toBe(true);
     expect(enSections[0].title).toBe('Appearance & Layout');
     expect(enSections[0].groupLabel).toBe('Preferences');
 

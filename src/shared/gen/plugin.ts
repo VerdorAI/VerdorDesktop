@@ -11,11 +11,13 @@ export interface ProtoGrpcType {
   verdor: {
     core: {
       v1: {
+        ApprovalDecisionKind: EnumTypeDefinition
         BrowserCookieEntry: MessageTypeDefinition
         BrowserImportCookiesRequest: MessageTypeDefinition
         BrowserImportCookiesResponse: MessageTypeDefinition
         CheckMarketUpdatesRequest: MessageTypeDefinition
         CheckMarketUpdatesResponse: MessageTypeDefinition
+        CommandAckStatus: EnumTypeDefinition
         CompletePluginMentionRequest: MessageTypeDefinition
         CompletePluginMentionResponse: MessageTypeDefinition
         ExternalMcpServerPreview: MessageTypeDefinition
@@ -29,6 +31,20 @@ export interface ProtoGrpcType {
         GetPluginSecretStatusResponse: MessageTypeDefinition
         GetPluginViewRequest: MessageTypeDefinition
         GetPluginViewResponse: MessageTypeDefinition
+        HarnessAccountKind: EnumTypeDefinition
+        HarnessAccountSummary: MessageTypeDefinition
+        HarnessAuthMethod: MessageTypeDefinition
+        HarnessAuthStage: EnumTypeDefinition
+        HarnessAuthState: EnumTypeDefinition
+        HarnessCapabilities: MessageTypeDefinition
+        HarnessCatalogTier: EnumTypeDefinition
+        HarnessGroup: EnumTypeDefinition
+        HarnessInfo: MessageTypeDefinition
+        HarnessInstallStage: EnumTypeDefinition
+        HarnessInstallState: EnumTypeDefinition
+        HarnessIsolationMode: EnumTypeDefinition
+        HarnessKind: EnumTypeDefinition
+        HarnessMultiAccountSupport: EnumTypeDefinition
         ImportCompatibilityItem: MessageTypeDefinition
         ImportCompatibilityStatus: EnumTypeDefinition
         ImportEnvRequirement: MessageTypeDefinition
@@ -41,6 +57,8 @@ export interface ProtoGrpcType {
         InstallExternalPluginResponse: MessageTypeDefinition
         InstallMarketItemRequest: MessageTypeDefinition
         InstallMarketItemResponse: MessageTypeDefinition
+        InstructionSnapshotMeta: MessageTypeDefinition
+        InstructionSource: EnumTypeDefinition
         InvokePluginActionRequest: MessageTypeDefinition
         InvokePluginActionResponse: MessageTypeDefinition
         InvokePluginSlashCommandRequest: MessageTypeDefinition
@@ -71,6 +89,7 @@ export interface ProtoGrpcType {
         MarketSourceInfo: MessageTypeDefinition
         MarketUpdateEntry: MessageTypeDefinition
         MarketVersionSpec: MessageTypeDefinition
+        MarketplaceLiveMetrics: MessageTypeDefinition
         PluginActionApprovalInfo: MessageTypeDefinition
         PluginActionApprovalState: EnumTypeDefinition
         PluginBoardStatusItem: MessageTypeDefinition
@@ -105,6 +124,8 @@ export interface ProtoGrpcType {
         RemoveMarketSourceResponse: MessageTypeDefinition
         RenderPluginTuiRequest: MessageTypeDefinition
         RenderPluginTuiResponse: MessageTypeDefinition
+        RescanMarketplaceCapabilitiesRequest: MessageTypeDefinition
+        RescanMarketplaceCapabilitiesResponse: MessageTypeDefinition
         ResolvePluginApprovalRequest: MessageTypeDefinition
         ResolvePluginApprovalResponse: MessageTypeDefinition
         ResolvePluginMentionRequest: MessageTypeDefinition
@@ -113,14 +134,25 @@ export interface ProtoGrpcType {
         ScanLocalExternalPluginsResponse: MessageTypeDefinition
         SearchMarketRequest: MessageTypeDefinition
         SearchMarketResponse: MessageTypeDefinition
+        SessionConfigChoice: MessageTypeDefinition
+        SessionConfigOption: MessageTypeDefinition
+        SessionControlMode: EnumTypeDefinition
+        SetExternalCapabilityDecisionRequest: MessageTypeDefinition
+        SetExternalCapabilityDecisionResponse: MessageTypeDefinition
         SetPluginSecretsRequest: MessageTypeDefinition
         SetPluginSecretsResponse: MessageTypeDefinition
         SetPluginTrustRequest: MessageTypeDefinition
         SetPluginTrustResponse: MessageTypeDefinition
+        SlashCommandInfo: MessageTypeDefinition
+        SteerCapability: EnumTypeDefinition
+        StreamRecoveryInfo: MessageTypeDefinition
         SuggestPluginCommitMessageRequest: MessageTypeDefinition
         SuggestPluginCommitMessageResponse: MessageTypeDefinition
+        TaskScope: EnumTypeDefinition
+        TaskStatus: EnumTypeDefinition
         TrackPluginBoardStatusRequest: MessageTypeDefinition
         TrackPluginBoardStatusResponse: MessageTypeDefinition
+        TurnStatus: EnumTypeDefinition
         UninstallPluginRequest: MessageTypeDefinition
         UninstallPluginResponse: MessageTypeDefinition
         UntrackPluginBoardStatusRequest: MessageTypeDefinition
@@ -129,6 +161,8 @@ export interface ProtoGrpcType {
         UpdateImportedPluginResponse: MessageTypeDefinition
         UpsertMarketSourceRequest: MessageTypeDefinition
         UpsertMarketSourceResponse: MessageTypeDefinition
+        UsageMetrics: MessageTypeDefinition
+        WorktreeMode: EnumTypeDefinition
       }
     }
   }

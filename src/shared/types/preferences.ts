@@ -43,6 +43,10 @@ import type { UpsertModelCatalogBindingResponse__Output } from '../gen/verdor/co
 import type { SetProviderAuthResponse__Output } from '../gen/verdor/core/v1/SetProviderAuthResponse';
 import type { TestProviderConnectionResponse__Output } from '../gen/verdor/core/v1/TestProviderConnectionResponse';
 import type { UpdateChannel } from '../contracts/apis/updater';
+import {
+  normalizeMarketplaceLiveMetrics,
+  type MarketplaceLiveMetricsDto,
+} from './plugin/market';
 import type { ConnectionMode, RemoteTransportKind, RoutingPolicy } from './connection';
 
 // ==============================
@@ -84,8 +88,73 @@ export type {
   TestProviderConnectionResponse__Output,
 };
 
+/** 新发现外部扩展的安全确认策略（`design/0087`）。 */
+export type MarketplaceDiscoveryTrustMode = 'safe_auto' | 'manual_all';
+
+/** 本机外部助手市场源分生态自动接入开关摘要（`design/0087`）。 */
+export interface LocalMarketProvidersSummaryDto {
+  readonly claudeCode: boolean;
+  readonly codex: boolean;
+}
+
+/** 本机外部助手市场源分生态自动接入局部更新载荷（`design/0087`）。 */
+export interface LocalMarketProvidersPatchInput {
+  readonly claudeCode?: boolean;
+  readonly codex?: boolean;
+}
+
+/** 单一外部生态标准文件夹运行期能力自动识别开关摘要（`design/0087`）。 */
+export interface EcosystemDiscoveryFlagsDto {
+  readonly enabled: boolean;
+  readonly skills: boolean;
+  readonly plugins: boolean;
+  readonly mcp: boolean;
+}
+
+/** 单一外部生态标准文件夹局部更新载荷（`design/0087`）。 */
+export interface EcosystemDiscoveryFlagsPatchInput {
+  readonly enabled?: boolean;
+  readonly skills?: boolean;
+  readonly plugins?: boolean;
+  readonly mcp?: boolean;
+}
+
+/** 设置中心「应用市场」脱敏配置与实时发现汇总（`design/0087`）。 */
+export interface MarketplaceSettingsSummaryDto {
+  readonly pluginsEnabled: boolean;
+  readonly autoUseGlobal: boolean;
+  readonly discoveryTrustMode: MarketplaceDiscoveryTrustMode;
+  readonly autoDiscoverWorkspace: boolean;
+  readonly builtinMarketEnabled: boolean;
+  readonly autoLocalMarkets: boolean;
+  readonly localMarketProviders: LocalMarketProvidersSummaryDto;
+  readonly autoCheckUpdates: boolean;
+  readonly agentsEcosystem: EcosystemDiscoveryFlagsDto;
+  readonly claudeEcosystem: EcosystemDiscoveryFlagsDto;
+  readonly codexEcosystem: EcosystemDiscoveryFlagsDto;
+  readonly customDiscoveryDirs: readonly string[];
+  readonly liveMetrics: MarketplaceLiveMetricsDto;
+}
+
+/** 设置中心「应用市场」局部更新载荷（全字段可选，杜绝零值覆写，`design/0087`）。 */
+export interface MarketplaceSettingsPatchInput {
+  readonly pluginsEnabled?: boolean;
+  readonly autoUseGlobal?: boolean;
+  readonly discoveryTrustMode?: MarketplaceDiscoveryTrustMode;
+  readonly autoDiscoverWorkspace?: boolean;
+  readonly builtinMarketEnabled?: boolean;
+  readonly autoLocalMarkets?: boolean;
+  readonly localMarketProviders?: LocalMarketProvidersPatchInput;
+  readonly autoCheckUpdates?: boolean;
+  readonly agentsEcosystem?: EcosystemDiscoveryFlagsPatchInput;
+  readonly claudeEcosystem?: EcosystemDiscoveryFlagsPatchInput;
+  readonly codexEcosystem?: EcosystemDiscoveryFlagsPatchInput;
+  /** 省略不改；传空数组显式清空全部自定义目录。 */
+  readonly customDiscoveryDirs?: readonly string[];
+}
+
 /**
- * 全局脱敏配置摘要输出契约（对 `design/0082` 新增的直连控制字段保留可选，兼容旧版 Daemon 与既有单测桩）。
+ * 全局脱敏配置摘要输出契约（对 `design/0082` 新增的直连控制字段与 `design/0087` 市场总控保留可选，兼容旧版 Daemon 与既有单测桩）。
  */
 export type GetConfigSummaryResponse__Output = Omit<
   ProtoGetConfigSummaryResponse__Output,
@@ -95,6 +164,7 @@ export type GetConfigSummaryResponse__Output = Omit<
   | 'directLanBeaconEnabled'
   | 'directAdvertiseAddrs'
   | 'directEffectiveListenAddr'
+  | 'marketplace'
 > & {
   directAutoEnabled?: boolean;
   directAllowPublicWan?: boolean;
@@ -102,6 +172,7 @@ export type GetConfigSummaryResponse__Output = Omit<
   directLanBeaconEnabled?: boolean;
   directAdvertiseAddrs?: string[];
   directEffectiveListenAddr?: string;
+  marketplace?: MarketplaceSettingsSummaryDto | null;
 };
 
 // ==============================
@@ -573,6 +644,8 @@ export interface UpdateSettingsInput {
   readonly computerUseImagesEnabled?: boolean;
   /** 已授权的本机桌面软件标识列表（省略不改；空数组清空）。 */
   readonly computerUseAllowedApps?: readonly string[];
+  /** 应用市场设置与全局发现策略局部更新载荷（`design/0087`）。 */
+  readonly marketplace?: MarketplaceSettingsPatchInput;
 }
 
 /**
@@ -788,7 +861,7 @@ export function normalizeDeleteCustomAcpProviderResponse(
  * 归一化 `GetConfigSummaryResponse`，完整保留增量字段并防止 Connect-Web 省略空数组或映射。
  */
 export function normalizeConfigSummaryResponse(
-  raw?: Partial<GetConfigSummaryResponse__Output> | null,
+  raw?: Partial<GetConfigSummaryResponse__Output> | Partial<ProtoGetConfigSummaryResponse__Output> | null,
 ): GetConfigSummaryResponse__Output {
   const rawRecord = raw as Record<string, unknown> | undefined;
   const rawCustomProviders = raw?.customAcpProviders ?? rawRecord?.custom_acp_providers;
@@ -937,6 +1010,61 @@ export function normalizeConfigSummaryResponse(
           ),
         }
       : {}),
+    marketplace: normalizeMarketplaceSettingsSummary(raw?.marketplace ?? rawRecord?.marketplace),
+  };
+}
+
+/** 归一化 `MarketplaceSettingsSummary`（旧版 Daemon 未返回该子消息时返回 `null` 以便前端识别能力降级）。 */
+export function normalizeMarketplaceSettingsSummary(
+  raw: unknown,
+): MarketplaceSettingsSummaryDto | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const r = raw as Record<string, unknown>;
+  const asBool = (primary: unknown, fallback: unknown, def: boolean): boolean => {
+    if (primary !== undefined && primary !== null) return Boolean(primary);
+    if (fallback !== undefined && fallback !== null) return Boolean(fallback);
+    return def;
+  };
+  const parseEco = (
+    obj: unknown,
+    defaultMcp: boolean,
+  ): EcosystemDiscoveryFlagsDto => {
+    const e = (obj && typeof obj === 'object' ? obj : {}) as Record<string, unknown>;
+    return {
+      enabled: asBool(e.enabled, undefined, true),
+      skills: asBool(e.skills, undefined, true),
+      plugins: asBool(e.plugins, undefined, true),
+      mcp: asBool(e.mcp, undefined, defaultMcp),
+    };
+  };
+  const rawProviders = (r.localMarketProviders ?? r.local_market_providers) as
+    | Record<string, unknown>
+    | undefined;
+  const rawMode = String(r.discoveryTrustMode ?? r.discovery_trust_mode ?? '').trim();
+  const discoveryTrustMode: MarketplaceDiscoveryTrustMode =
+    rawMode === 'manual_all' ? 'manual_all' : 'safe_auto';
+  const rawDirs = r.customDiscoveryDirs ?? r.custom_discovery_dirs;
+  return {
+    pluginsEnabled: asBool(r.pluginsEnabled, r.plugins_enabled, true),
+    autoUseGlobal: asBool(r.autoUseGlobal, r.auto_use_global, true),
+    discoveryTrustMode,
+    autoDiscoverWorkspace: asBool(r.autoDiscoverWorkspace, r.auto_discover_workspace, true),
+    builtinMarketEnabled: asBool(r.builtinMarketEnabled, r.builtin_market_enabled, true),
+    autoLocalMarkets: asBool(r.autoLocalMarkets, r.auto_local_markets, true),
+    localMarketProviders: {
+      claudeCode: asBool(rawProviders?.claudeCode, rawProviders?.claude_code, true),
+      codex: asBool(rawProviders?.codex, undefined, true),
+    },
+    autoCheckUpdates: asBool(r.autoCheckUpdates, r.auto_check_updates, true),
+    agentsEcosystem: parseEco(r.agentsEcosystem ?? r.agents_ecosystem, false),
+    claudeEcosystem: parseEco(r.claudeEcosystem ?? r.claude_ecosystem, true),
+    codexEcosystem: parseEco(r.codexEcosystem ?? r.codex_ecosystem, true),
+    customDiscoveryDirs: Array.isArray(rawDirs)
+      ? rawDirs.map((d) => String(d ?? '')).filter(Boolean)
+      : [],
+    liveMetrics: normalizeMarketplaceLiveMetrics(r.liveMetrics ?? r.live_metrics),
   };
 }
 
@@ -1470,9 +1598,16 @@ export interface McpServerSummaryDto {
   readonly lastError: string;
   readonly enabled: boolean;
   readonly status: string;
-  readonly originKind: 'settings' | 'plugin';
+  readonly originKind: 'settings' | 'plugin' | 'external';
   readonly sourcePluginId: string;
   readonly tools: readonly McpToolSummaryDto[];
+  readonly originEcosystem?: string;
+  readonly originScope?: string;
+  readonly readonlyExternal?: boolean;
+  readonly approvalState?: string;
+  readonly originKey?: string;
+  readonly sourceSha256?: string;
+  readonly shadowedEcosystems?: readonly string[];
 }
 
 /** 新增或局部更新自定义 MCP 服务器的请求载荷（`ConfigService.UpsertMcpServer`）。 */
@@ -1525,22 +1660,34 @@ export function normalizeMcpServerSummary(raw: unknown): McpServerSummaryDto {
   const connected = Boolean(r.connected);
   const rawStatus = asStr(r.status);
   const status = rawStatus || (connected ? 'connected' : enabled ? 'disconnected' : 'disabled');
-  const originKind = asStr(r.originKind) === 'plugin' ? 'plugin' : 'settings';
+  const rawOrigin = asStr(r.originKind ?? r.origin_kind);
+  const originKind: 'settings' | 'plugin' | 'external' =
+    rawOrigin === 'plugin' ? 'plugin' : rawOrigin === 'external' ? 'external' : 'settings';
   const toolCount =
     typeof r.toolCount === 'number' && Number.isFinite(r.toolCount)
       ? r.toolCount
-      : Number(r.toolCount ?? tools.length) || tools.length;
+      : Number(r.toolCount ?? r.tool_count ?? tools.length) || tools.length;
+  const rawShadowed = r.shadowedEcosystems ?? r.shadowed_ecosystems;
   return {
     name: asStr(r.name),
     transport: asStr(r.transport),
     target: asStr(r.target),
     connected,
     toolCount,
-    lastError: asStr(r.lastError),
+    lastError: asStr(r.lastError ?? r.last_error),
     enabled,
     status,
     originKind,
-    sourcePluginId: asStr(r.sourcePluginId),
+    sourcePluginId: asStr(r.sourcePluginId ?? r.source_plugin_id),
     tools,
+    originEcosystem: asStr(r.originEcosystem ?? r.origin_ecosystem),
+    originScope: asStr(r.originScope ?? r.origin_scope),
+    readonlyExternal: Boolean(r.readonlyExternal ?? r.readonly_external),
+    approvalState: asStr(r.approvalState ?? r.approval_state),
+    originKey: asStr(r.originKey ?? r.origin_key),
+    sourceSha256: asStr(r.sourceSha256 ?? r.source_sha256),
+    shadowedEcosystems: Array.isArray(rawShadowed)
+      ? rawShadowed.map((v) => asStr(v)).filter(Boolean)
+      : [],
   };
 }

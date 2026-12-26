@@ -28,6 +28,7 @@ import {
   formatMarketSourceKindLabel,
   formatSyncTimestamp,
   isAgentMarketSource,
+  isUnimplementedRpcError,
 } from './marketHelpers';
 
 // ==============================
@@ -57,6 +58,9 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
   const sourcesUnimplemented = useMarketStore((s) => s.sourcesUnimplemented);
   const loadSources = useMarketStore((s) => s.loadSources);
   const upsertSource = useMarketStore((s) => s.upsertSource);
+  const setTargetExternalCapabilityDecision = useMarketStore(
+    (s) => s.setTargetExternalCapabilityDecision,
+  );
 
   const [togglingSourceId, setTogglingSourceId] = React.useState<string | null>(null);
 
@@ -65,27 +69,51 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
       if (togglingSourceId) return;
       setTogglingSourceId(source.id);
       try {
-        await upsertSource({
-          id: source.id,
-          name: source.name,
-          kind: source.kind,
-          url: source.url,
-          enabled: nextEnabled,
-          scope: source.scope,
-          pinnedPubkeys: source.pinnedPubkeys,
-        });
+        if (source.autoDiscovered) {
+          try {
+            await setTargetExternalCapabilityDecision({
+              originKey: `market_source:${source.id}`,
+              capabilityKind: 'market_source',
+              originEcosystem: source.ecosystem || 'claude_code',
+              enabled: nextEnabled,
+            });
+          } catch (err) {
+            if (!isUnimplementedRpcError(err)) {
+              throw err;
+            }
+            await upsertSource({
+              id: source.id,
+              name: source.name,
+              kind: source.kind,
+              url: source.url,
+              enabled: nextEnabled,
+              scope: source.scope,
+              pinnedPubkeys: source.pinnedPubkeys,
+            });
+          }
+        } else {
+          await upsertSource({
+            id: source.id,
+            name: source.name,
+            kind: source.kind,
+            url: source.url,
+            enabled: nextEnabled,
+            scope: source.scope,
+            pinnedPubkeys: source.pinnedPubkeys,
+          });
+        }
         pushToast(
           nextEnabled
             ? t('market.sources.toastEnabled', { name: source.name })
             : t('market.sources.toastDisabled', { name: source.name }),
         );
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : t('market.sources.toastToggleFailed'), 'error');
+        pushToast(presentError(err, t('market.sources.toastToggleFailed')).message, 'error');
       } finally {
         setTogglingSourceId(null);
       }
     },
-    [pushToast, t, togglingSourceId, upsertSource],
+    [pushToast, setTargetExternalCapabilityDecision, t, togglingSourceId, upsertSource],
   );
 
   const { verdorSources, agentSources } = React.useMemo(() => {

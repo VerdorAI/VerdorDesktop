@@ -26,6 +26,7 @@ import {
   Puzzle,
   Search,
   Sparkles,
+  Store,
   Type,
   X,
 } from 'lucide-react';
@@ -35,6 +36,7 @@ import { cn } from '@/lib/utils';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
+import { usePluginStore } from '@/stores/plugin.store';
 import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { ContextualDeviceScopePill } from './components/ContextualDeviceScopePill';
 import { useModelRegistryOverview } from './hooks/useModelRegistryOverview';
@@ -91,7 +93,37 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
   const devices = useConnectionStore((s) => s.devices);
   const nodes = useConnectionStore((s) => s.nodes);
   const profiles = useConnectionStore((s) => s.profiles);
-  const { nodeKey, harnesses: targetHarnesses } = useSettingsTargetDevice();
+  const {
+    targetNodeId,
+    nodeKey,
+    harnesses: targetHarnesses,
+    configSummary: targetConfigSummary,
+  } = useSettingsTargetDevice();
+
+  const targetPluginBucket = usePluginStore((s) => {
+    if (targetNodeId && s.byNode[targetNodeId]) {
+      return s.byNode[targetNodeId];
+    }
+    if (!targetNodeId || s.activeNodeId === targetNodeId || s.activeNodeId === 'default') {
+      return { plugins: s.plugins, pluginsEnabled: s.pluginsEnabled };
+    }
+    return null;
+  });
+
+  const marketplaceSummary = targetConfigSummary?.marketplace ?? null;
+  const marketplacePluginsEnabled =
+    marketplaceSummary?.pluginsEnabled ?? targetPluginBucket?.pluginsEnabled ?? true;
+  const marketplacePendingApprovals = React.useMemo(() => {
+    const untrustedCount = targetPluginBucket
+      ? targetPluginBucket.plugins.filter(
+          (p) =>
+            !p.trusted ||
+            p.state === 'untrusted' ||
+            p.discoveryApprovalState === 'needs_approval',
+        ).length
+      : 0;
+    return Math.max(marketplaceSummary?.liveMetrics.pendingApprovals ?? 0, untrustedCount);
+  }, [marketplaceSummary?.liveMetrics.pendingApprovals, targetPluginBucket]);
 
   const { externalHarnessUnregisteredTotal } = useModelRegistryOverview(nodeKey);
 
@@ -269,6 +301,27 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
               className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full bg-background/70 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-muted-foreground"
             >
               {readyAgentsCount}
+            </span>
+          ) : null}
+
+          {item.id === 'marketplace' && !marketplacePluginsEnabled ? (
+            <span
+              data-slot="settings-nav-marketplace-disabled-badge"
+              className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full bg-background/70 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-muted-foreground"
+            >
+              {t('nav.marketplaceDisabledBadge')}
+            </span>
+          ) : null}
+
+          {item.id === 'marketplace' &&
+          marketplacePluginsEnabled &&
+          marketplacePendingApprovals > 0 ? (
+            <span
+              data-slot="settings-nav-marketplace-pending-badge"
+              title={t('nav.marketplacePendingTitle', { count: marketplacePendingApprovals })}
+              className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-amber"
+            >
+              {t('nav.marketplacePendingBadge', { count: marketplacePendingApprovals })}
             </span>
           ) : null}
 
@@ -475,6 +528,8 @@ function renderNavIcon(iconName: string): React.ReactNode {
       return <Bot className={cls} strokeWidth={1.75} />;
     case 'sparkles':
       return <Sparkles className={cls} strokeWidth={1.75} />;
+    case 'store':
+      return <Store className={cls} strokeWidth={1.75} />;
     case 'puzzle':
       return <Puzzle className={cls} strokeWidth={1.75} />;
     case 'file-text':

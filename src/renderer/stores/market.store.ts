@@ -39,6 +39,8 @@ import {
   type ScanLocalExternalPluginsInput,
   type ScanLocalExternalPluginsResult,
   type SearchMarketInput,
+  type SetExternalCapabilityDecisionInput,
+  type SetExternalCapabilityDecisionResult,
   type SetPluginSecretsInput,
   type SetPluginSecretsResult,
   type SkillInfo__Output,
@@ -291,6 +293,11 @@ export interface MarketStoreState {
     req: InstallExternalPluginInput,
     workspaceRoot?: string,
   ) => Promise<InstallExternalPluginResult>;
+  /** 在目标设备上持久化只读外部发现能力（插件/MCP/技能/本机市场源）的确认启用或幽篁侧停用决策（`design/0087`）。 */
+  setTargetExternalCapabilityDecision: (
+    req: SetExternalCapabilityDecisionInput,
+    workspaceRoot?: string,
+  ) => Promise<SetExternalCapabilityDecisionResult>;
 
   /** 单台设备断连时仅清除该设备的市场缓存，绝不影响其余在线设备。 */
   resetNode: (nodeId: string) => void;
@@ -1453,6 +1460,51 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
       }
       const res = await client.installExternalPlugin(req);
       await refreshTargetPlugins(workspaceRoot, expectedNode);
+      return res;
+    },
+
+    setTargetExternalCapabilityDecision: async (req, workspaceRoot = '') => {
+      const expectedNode = resolveNodeKey(get());
+      const client = getScopedMarketClient(expectedNode);
+      if (typeof client.setExternalCapabilityDecision !== 'function') {
+        const err = new Error('UNIMPLEMENTED: PluginService.SetExternalCapabilityDecision') as Error & {
+          grpcCode?: number;
+          code?: string;
+        };
+        err.grpcCode = 12;
+        err.code = 'UNIMPLEMENTED';
+        throw err;
+      }
+      const resetAtStart = marketResetGen;
+      const payload: SetExternalCapabilityDecisionInput = {
+        originKey: req.originKey,
+        workspaceRoot: req.workspaceRoot ?? '',
+        capabilityKind: req.capabilityKind,
+        originEcosystem: req.originEcosystem,
+        ...(req.expectedSourceSha256 !== undefined
+          ? { expectedSourceSha256: req.expectedSourceSha256 }
+          : {}),
+        ...(req.approved !== undefined ? { approved: req.approved } : {}),
+        ...(req.enabled !== undefined ? { enabled: req.enabled } : {}),
+      };
+      const res = await client.setExternalCapabilityDecision(payload);
+      if (marketResetGen === resetAtStart && resolveNodeKey(get()) === expectedNode) {
+        const refreshWsRoot = workspaceRoot || req.workspaceRoot || '';
+        const tasks: Promise<unknown>[] = [];
+        if (req.capabilityKind === 'market_source') {
+          tasks.push(get().loadSources(false), get().searchCatalog());
+        } else {
+          tasks.push(
+            refreshTargetPlugins(refreshWsRoot, expectedNode),
+            get().loadMcpServers(),
+            get().loadSkills(refreshWsRoot),
+          );
+        }
+        await Promise.allSettled(tasks);
+        if (useConnectionStore.getState().focusedNodeId === expectedNode) {
+          void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+        }
+      }
       return res;
     },
 

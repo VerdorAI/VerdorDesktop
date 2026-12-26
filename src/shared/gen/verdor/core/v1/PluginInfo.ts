@@ -44,6 +44,13 @@ export interface PluginInfo {
   'bundleComponents'?: (_verdor_core_v1_PluginBundleComponent)[];
   'readmeRelPath'?: (string);
   'supportsBoardTracking'?: (boolean);
+  'originEcosystem'?: (string);
+  'readonlyExternal'?: (boolean);
+  'originKey'?: (string);
+  'discoveryApprovalState'?: (string);
+  'shadowedEcosystems'?: (string)[];
+  'sourceSha256'?: (string);
+  'hasNativeHooks'?: (boolean);
 }
 
 export interface PluginInfo__Output {
@@ -78,4 +85,11 @@ export interface PluginInfo__Output {
   'bundleComponents': (_verdor_core_v1_PluginBundleComponent__Output)[];
   'readmeRelPath': (string);
   'supportsBoardTracking': (boolean);
+  'originEcosystem': (string);
+  'readonlyExternal': (boolean);
+  'originKey': (string);
+  'discoveryApprovalState': (string);
+  'shadowedEcosystems': (string)[];
+  'sourceSha256': (string);
+  'hasNativeHooks': (boolean);
 }

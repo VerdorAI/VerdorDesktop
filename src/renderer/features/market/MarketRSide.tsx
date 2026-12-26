@@ -49,6 +49,7 @@ import {
 import {
   classifyPluginPermissionRisk,
   type PluginBundleComponentDto,
+  type SetExternalCapabilityDecisionInput,
 } from '@shared/types/index';
 import { VerdorMarkdown } from '@/components/markdown';
 import { Button } from '@/components/ui/button';
@@ -82,6 +83,7 @@ import {
   formatMcpTransportLabel,
   formatPermissionLabel,
   formatRuntimeKindLabel,
+  formatShadowedEcosystemsLabel,
   formatSizeBytes,
   formatSupportModeLabel,
   formatSyncTimestamp,
@@ -91,6 +93,9 @@ import {
   getVerificationBadgeMeta,
   isAgentBundlePlugin,
   isAgentMarketSource,
+  isExternalCapabilityEnabled,
+  isExternalNeedsApproval,
+  isUnimplementedRpcError,
   isUntrustedPlugin,
 } from './marketHelpers';
 
@@ -136,7 +141,15 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const plugins = usePluginStore((s) =>
     targetNodeId && s.byNode[targetNodeId] ? s.byNode[targetNodeId].plugins : s.plugins,
   );
+  const pluginsEnabled = usePluginStore((s) =>
+    targetNodeId && s.byNode[targetNodeId]
+      ? s.byNode[targetNodeId].pluginsEnabled
+      : s.pluginsEnabled,
+  );
   const setTargetPluginTrust = useMarketStore((s) => s.setTargetPluginTrust);
+  const setTargetExternalCapabilityDecision = useMarketStore(
+    (s) => s.setTargetExternalCapabilityDecision,
+  );
   const updateTargetImportedPlugin = useMarketStore((s) => s.updateTargetImportedPlugin);
   const uninstallTargetPlugin = useMarketStore((s) => s.uninstallTargetPlugin);
 
@@ -150,6 +163,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const installing = useMarketStore((s) => s.installing);
   const updates = useMarketStore((s) => s.updates);
   const mcpServers = useMarketStore((s) => s.mcpServers);
+  const skills = useMarketStore((s) => s.skills);
   const reconnectingMcpName = useMarketStore((s) => s.reconnectingMcpName);
   const skillContentByKey = useMarketStore((s) => s.skillContentByKey);
   const skillContentLoadingKey = useMarketStore((s) => s.skillContentLoadingKey);
@@ -179,7 +193,44 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const [dangerBusy, setDangerBusy] = React.useState(false);
   const [pluginActionBusy, setPluginActionBusy] = React.useState(false);
   const [togglingPluginEnabled, setTogglingPluginEnabled] = React.useState(false);
+  const [externalDecisionBusy, setExternalDecisionBusy] = React.useState(false);
   const [savingPluginPermissions, setSavingPluginPermissions] = React.useState(false);
+
+  const handleExternalCapabilityDecision = React.useCallback(
+    async (
+      req: SetExternalCapabilityDecisionInput,
+      displayName: string,
+      action: 'approve' | 'disable' | 'enable',
+    ) => {
+      if (!pluginsEnabled || externalDecisionBusy) return;
+      setExternalDecisionBusy(true);
+      try {
+        await setTargetExternalCapabilityDecision(req, workspaceRoot);
+        if (action === 'approve') {
+          pushToast(t('market.installed.toastExternalApproved', { name: displayName }));
+        } else if (action === 'disable') {
+          pushToast(t('market.installed.toastExternalDisabled', { name: displayName }));
+        } else {
+          pushToast(t('market.installed.toastExternalEnabled', { name: displayName }));
+        }
+      } catch (err) {
+        pushToast(
+          presentError(err, t('market.installed.toastExternalDecisionFailed')).message,
+          'error',
+        );
+      } finally {
+        setExternalDecisionBusy(false);
+      }
+    },
+    [
+      externalDecisionBusy,
+      pluginsEnabled,
+      pushToast,
+      setTargetExternalCapabilityDecision,
+      t,
+      workspaceRoot,
+    ],
+  );
   const [permissionDraft, setPermissionDraft] = React.useState<{
     readonly signature: string;
     readonly permissions: readonly string[];
@@ -931,10 +982,28 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     }
 
     const updateEntry = updates.find((u) => u.pluginId === plugin.pluginId);
+    const isReadonlyExternal = Boolean(plugin.readonlyExternal);
+    const needsExternalApproval = isExternalNeedsApproval(
+      plugin.readonlyExternal,
+      plugin.discoveryApprovalState,
+    );
+    const externalEnabled = isExternalCapabilityEnabled(
+      plugin.discoveryApprovalState,
+      plugin.enabled,
+    );
+    const resolvedOriginEco =
+      (plugin.originEcosystem || '').trim() ||
+      (plugin.origin && plugin.origin.ecosystem !== 'unspecified'
+        ? plugin.origin.ecosystem
+        : 'claude_code');
+    const resolvedOriginKey =
+      (plugin.originKey || '').trim() || `plugin:${resolvedOriginEco}:${plugin.pluginId}`;
+    const shadowedText = formatShadowedEcosystemsLabel(plugin.shadowedEcosystems);
     const untrusted = isUntrustedPlugin(plugin);
-    const canUninstall = plugin.source !== 'builtin';
-    const isMarketPlugin = Boolean(plugin.marketOrigin);
-    const isImportedPlugin = Boolean(plugin.origin && plugin.origin.ecosystem !== 'unspecified');
+    const canUninstall = plugin.source !== 'builtin' && !isReadonlyExternal;
+    const isMarketPlugin = !isReadonlyExternal && Boolean(plugin.marketOrigin);
+    const isImportedPlugin =
+      !isReadonlyExternal && Boolean(plugin.origin && plugin.origin.ecosystem !== 'unspecified');
     const isAgentBundle = isAgentBundlePlugin(plugin);
 
     const handleOpenBundleFile = (relPath: string, label: string) => {
@@ -1104,7 +1173,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       plugin.permissions.some((perm) => selectedPermissionSet.has(perm) !== grantedPermissionSet.has(perm));
 
     const handleToggleEnabled = async () => {
-      if (togglingPluginEnabled || pluginActionBusy) return;
+      if (!pluginsEnabled || togglingPluginEnabled || pluginActionBusy) return;
       const nextEnabled = !plugin.enabled;
       setTogglingPluginEnabled(true);
       try {
@@ -1175,7 +1244,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 <Boxes className="size-3" strokeWidth={1.75} />
                 <span>
                   {t('market.rside.ecosystemPlugin', {
-                    name: formatEcosystemDisplayName(plugin.origin?.ecosystem || 'claude_code'),
+                    name: formatEcosystemDisplayName(
+                      (plugin.origin && plugin.origin.ecosystem !== 'unspecified'
+                        ? plugin.origin.ecosystem
+                        : plugin.originEcosystem) || 'claude_code',
+                    ),
                   })}
                 </span>
               </span>
@@ -1184,31 +1257,75 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 {formatRuntimeKindLabel(plugin.runtimeKind)}
               </span>
             )}
+            {isReadonlyExternal ? (
+              <span
+                data-slot="market-rside-readonly-external-badge"
+                className="rounded-sm border border-[var(--verdor-lapis)]/30 bg-[var(--verdor-lapis)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--verdor-lapis)]"
+              >
+                {t('market.installed.readonlyExternalBadge')}
+              </span>
+            ) : null}
             {plugin.version ? (
               <span className="font-mono text-[11px] text-muted-foreground">v{plugin.version}</span>
             ) : null}
             <span
               className={cn(
                 'rounded-sm border px-2 py-0.5 text-[11px] font-medium',
-                untrusted
+                untrusted || needsExternalApproval
                   ? 'border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 text-[var(--verdor-amber)]'
-                  : plugin.enabled
+                  : (isReadonlyExternal ? externalEnabled : plugin.enabled)
                     ? 'border-emphasis/30 bg-emphasis/10 text-emphasis'
                     : 'border-border bg-secondary text-muted-foreground',
               )}
             >
-              {untrusted
+              {untrusted || needsExternalApproval
                 ? t('market.rside.statusUntrusted')
-                : plugin.enabled
+                : (isReadonlyExternal ? externalEnabled : plugin.enabled)
                   ? t('market.rside.statusEnabled')
                   : t('market.rside.statusDisabled')}
             </span>
-            {!untrusted ? (
+            {isReadonlyExternal ? (
+              !needsExternalApproval ? (
+                <Button
+                  type="button"
+                  variant={externalEnabled ? 'outline' : 'default'}
+                  size="sm"
+                  disabled={!pluginsEnabled || externalDecisionBusy}
+                  data-slot="market-rside-external-toggle-btn"
+                  data-enabled={externalEnabled ? 'true' : 'false'}
+                  aria-pressed={externalEnabled}
+                  onClick={() =>
+                    void handleExternalCapabilityDecision(
+                      {
+                        originKey: resolvedOriginKey,
+                        workspaceRoot: plugin.workspaceRoot || '',
+                        capabilityKind: 'plugin',
+                        originEcosystem: resolvedOriginEco,
+                        expectedSourceSha256: plugin.sourceSha256 || '',
+                        enabled: !externalEnabled,
+                      },
+                      plugin.displayName || plugin.pluginId,
+                      externalEnabled ? 'disable' : 'enable',
+                    )
+                  }
+                  className="ml-auto h-7 px-2.5 text-[11.5px]"
+                >
+                  {externalDecisionBusy ? (
+                    <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
+                  ) : null}
+                  <span>
+                    {externalEnabled
+                      ? t('market.installed.disableInVerdor')
+                      : t('market.installed.enableInVerdor')}
+                  </span>
+                </Button>
+              ) : null
+            ) : !untrusted ? (
               <Button
                 type="button"
                 variant={plugin.enabled ? 'outline' : 'default'}
                 size="sm"
-                disabled={togglingPluginEnabled || pluginActionBusy}
+                disabled={!pluginsEnabled || togglingPluginEnabled || pluginActionBusy}
                 data-slot="market-plugin-toggle-enabled"
                 data-enabled={plugin.enabled ? 'true' : 'false'}
                 aria-pressed={plugin.enabled}
@@ -1232,7 +1349,94 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           ) : null}
         </div>
 
-        {untrusted ? <PluginTrustCard plugin={plugin} /> : null}
+        {isReadonlyExternal ? (
+          <div
+            data-slot="market-rside-readonly-external-note"
+            className="space-y-1.5 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px] text-muted-foreground"
+          >
+            <div>{t('market.installed.readonlyExternalNote')}</div>
+            {plugin.hasNativeHooks ? (
+              <div
+                data-slot="market-rside-hooks-skipped-hint"
+                className="text-[11.5px] text-foreground/85"
+              >
+                {t('market.installed.hooksSkippedHint')}
+              </div>
+            ) : null}
+            {shadowedText ? (
+              <div
+                data-slot="market-rside-shadowed-notice"
+                className="text-[11.5px] text-muted-foreground"
+              >
+                {t('market.installed.shadowedNotice', { ecosystems: shadowedText })}
+              </div>
+            ) : null}
+          </div>
+        ) : shadowedText ? (
+          <div
+            data-slot="market-rside-shadowed-notice"
+            className="rounded-lg border border-border/80 bg-secondary/35 px-3 py-2 text-[11.5px] text-muted-foreground"
+          >
+            {t('market.installed.shadowedNotice', { ecosystems: shadowedText })}
+          </div>
+        ) : null}
+
+        {isReadonlyExternal && needsExternalApproval ? (
+          <div
+            data-slot="market-rside-external-approval-card"
+            className="space-y-2.5 rounded-lg border border-[var(--verdor-amber)]/40 bg-[var(--verdor-amber)]/10 p-3 text-[12px]"
+          >
+            <div className="flex items-start gap-2">
+              <ShieldAlert
+                className="mt-0.5 size-4 shrink-0 text-[var(--verdor-amber)]"
+                strokeWidth={1.75}
+              />
+              <div className="min-w-0 space-y-1">
+                {plugin.workspaceRoot ? (
+                  <div className="font-medium text-foreground">
+                    {t('market.installed.workspaceDefaultDenyHint')}
+                  </div>
+                ) : null}
+                {plugin.sourceSha256 ? (
+                  <div className="truncate font-mono text-[11px] text-muted-foreground select-text">
+                    {t('market.rside.checksumLabel', { hash: plugin.sourceSha256.slice(0, 20) })}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+            <div className="flex items-center justify-end">
+              <Button
+                type="button"
+                size="sm"
+                disabled={!pluginsEnabled || externalDecisionBusy}
+                data-slot="market-rside-external-approve-btn"
+                onClick={() =>
+                  void handleExternalCapabilityDecision(
+                    {
+                      originKey: resolvedOriginKey,
+                      workspaceRoot: plugin.workspaceRoot || '',
+                      capabilityKind: 'plugin',
+                      originEcosystem: resolvedOriginEco,
+                      expectedSourceSha256: plugin.sourceSha256 || '',
+                      approved: true,
+                      enabled: true,
+                    },
+                    plugin.displayName || plugin.pluginId,
+                    'approve',
+                  )
+                }
+                className="border border-[var(--verdor-amber)]/45 bg-[var(--verdor-amber)]/20 text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/30"
+              >
+                {externalDecisionBusy ? (
+                  <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} />
+                ) : null}
+                <span>{t('market.installed.reviewAndConfirm')}</span>
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {untrusted && !isReadonlyExternal ? <PluginTrustCard plugin={plugin} /> : null}
 
         {plugin.marketOrigin ? (
           <div className="space-y-1 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
@@ -1296,7 +1500,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         />
 
         {plugin.permissions.length > 0 ? (
-          untrusted ? (
+          untrusted || isReadonlyExternal ? (
             <div className="space-y-1.5 rounded-lg border border-border/80 bg-background/50 p-3">
               <div className="text-[12px] font-medium text-foreground">{t('market.rside.declaredPermissions')}</div>
               <div className="flex flex-wrap gap-1.5">
@@ -1539,9 +1743,21 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
     const statusMeta = getMcpStatusMeta(server);
     const isPluginManaged = server.originKind === 'plugin';
+    const isReadonlyExternal = Boolean(server.readonlyExternal);
+    const needsExternalApproval = isExternalNeedsApproval(
+      server.readonlyExternal,
+      server.approvalState,
+    );
+    const externalEnabled = isExternalCapabilityEnabled(server.approvalState, server.enabled);
+    const resolvedOriginEco = (server.originEcosystem || '').trim() || 'claude_code';
+    const resolvedOriginKey =
+      (server.originKey || '').trim() || `mcp:${resolvedOriginEco}:${server.name}`;
+    const mcpWorkspaceRoot = server.originScope === 'workspace' ? workspaceRoot : '';
+    const shadowedText = formatShadowedEcosystemsLabel(server.shadowedEcosystems);
     const isReconnecting = reconnectingMcpName === server.name;
 
     const handleDeleteMcp = async () => {
+      if (isReadonlyExternal) return;
       setDangerBusy(true);
       try {
         await deleteMcpServer(server.name);
@@ -1558,7 +1774,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     const managedTail = t('market.rside.managedByPluginTail');
 
     return (
-      <div data-slot="market-rside-mcp" className="space-y-4 text-[12.5px]">
+      <div
+        data-slot="market-rside-mcp"
+        data-readonly-external={isReadonlyExternal ? 'true' : 'false'}
+        className="space-y-4 text-[12.5px]"
+      >
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-secondary px-2 py-0.5 text-[11.5px]">
             <span className={cn('size-2 rounded-full', statusMeta.dotClass)} />
@@ -1567,7 +1787,14 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
             {formatMcpTransportLabel(server.transport)}
           </span>
-          {isPluginManaged ? (
+          {isReadonlyExternal ? (
+            <span
+              data-slot="market-rside-readonly-external-badge"
+              className="rounded-sm border border-[var(--verdor-lapis)]/30 bg-[var(--verdor-lapis)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--verdor-lapis)]"
+            >
+              {t('market.installed.readonlyExternalBadge')}
+            </span>
+          ) : isPluginManaged ? (
             <span className="rounded-sm border border-emphasis/30 bg-emphasis/10 px-2 py-0.5 text-[11px] font-medium text-emphasis">
               {t('market.rside.injectedByPlugin', {
                 name: server.sourcePluginId || t('market.installed.extensionFallback'),
@@ -1578,7 +1805,91 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               {t('market.rside.manualConfig')}
             </span>
           )}
+          {server.originEcosystem ? (
+            <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
+              {formatEcosystemDisplayName(server.originEcosystem)}
+            </span>
+          ) : null}
         </div>
+
+        {isReadonlyExternal ? (
+          <div
+            data-slot="market-rside-readonly-external-note"
+            className="space-y-1.5 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px] text-muted-foreground"
+          >
+            <div>{t('market.installed.readonlyExternalNote')}</div>
+            {shadowedText ? (
+              <div
+                data-slot="market-rside-shadowed-notice"
+                className="text-[11.5px] text-muted-foreground"
+              >
+                {t('market.installed.shadowedNotice', { ecosystems: shadowedText })}
+              </div>
+            ) : null}
+          </div>
+        ) : shadowedText ? (
+          <div
+            data-slot="market-rside-shadowed-notice"
+            className="rounded-lg border border-border/80 bg-secondary/35 px-3 py-2 text-[11.5px] text-muted-foreground"
+          >
+            {t('market.installed.shadowedNotice', { ecosystems: shadowedText })}
+          </div>
+        ) : null}
+
+        {isReadonlyExternal && needsExternalApproval ? (
+          <div
+            data-slot="market-rside-external-approval-card"
+            className="space-y-2.5 rounded-lg border border-[var(--verdor-amber)]/40 bg-[var(--verdor-amber)]/10 p-3 text-[12px]"
+          >
+            <div className="flex items-start gap-2">
+              <ShieldAlert
+                className="mt-0.5 size-4 shrink-0 text-[var(--verdor-amber)]"
+                strokeWidth={1.75}
+              />
+              <div className="min-w-0 space-y-1">
+                {server.originScope === 'workspace' ? (
+                  <div className="font-medium text-foreground">
+                    {t('market.installed.workspaceDefaultDenyHint')}
+                  </div>
+                ) : null}
+                {server.sourceSha256 ? (
+                  <div className="truncate font-mono text-[11px] text-muted-foreground select-text">
+                    {t('market.rside.checksumLabel', { hash: server.sourceSha256.slice(0, 20) })}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+            <div className="flex items-center justify-end">
+              <Button
+                type="button"
+                size="sm"
+                disabled={!pluginsEnabled || externalDecisionBusy}
+                data-slot="market-rside-external-approve-btn"
+                onClick={() =>
+                  void handleExternalCapabilityDecision(
+                    {
+                      originKey: resolvedOriginKey,
+                      workspaceRoot: mcpWorkspaceRoot,
+                      capabilityKind: 'mcp',
+                      originEcosystem: resolvedOriginEco,
+                      expectedSourceSha256: server.sourceSha256 || '',
+                      approved: true,
+                      enabled: true,
+                    },
+                    server.name,
+                    'approve',
+                  )
+                }
+                className="border border-[var(--verdor-amber)]/45 bg-[var(--verdor-amber)]/20 text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/30"
+              >
+                {externalDecisionBusy ? (
+                  <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} />
+                ) : null}
+                <span>{t('market.installed.reviewAndConfirm')}</span>
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         {/* 伴生插件直达卡片 */}
         {isPluginManaged && server.sourcePluginId ? (
@@ -1636,7 +1947,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             type="button"
             variant="outline"
             size="sm"
-            disabled={isReconnecting || !server.enabled}
+            disabled={
+              !pluginsEnabled ||
+              isReconnecting ||
+              (isReadonlyExternal ? !externalEnabled || needsExternalApproval : !server.enabled)
+            }
             onClick={() =>
               void reconnectMcpServer(server.name)
                 .then(() => pushToast(t('market.rside.toastMcpReconnected', { name: server.name })))
@@ -1652,7 +1967,40 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             <span>{isReconnecting ? t('market.rside.reconnecting') : t('market.rside.reconnect')}</span>
           </Button>
 
-          {!isPluginManaged ? (
+          {isReadonlyExternal ? (
+            !needsExternalApproval ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!pluginsEnabled || externalDecisionBusy}
+                data-slot="market-rside-external-toggle-btn"
+                onClick={() =>
+                  void handleExternalCapabilityDecision(
+                    {
+                      originKey: resolvedOriginKey,
+                      workspaceRoot: mcpWorkspaceRoot,
+                      capabilityKind: 'mcp',
+                      originEcosystem: resolvedOriginEco,
+                      expectedSourceSha256: server.sourceSha256 || '',
+                      enabled: !externalEnabled,
+                    },
+                    server.name,
+                    externalEnabled ? 'disable' : 'enable',
+                  )
+                }
+              >
+                {externalDecisionBusy ? (
+                  <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} />
+                ) : null}
+                <span>
+                  {externalEnabled
+                    ? t('market.installed.disableInVerdor')
+                    : t('market.installed.enableInVerdor')}
+                </span>
+              </Button>
+            ) : null
+          ) : !isPluginManaged ? (
             <>
               <Button
                 type="button"
@@ -1679,7 +2027,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           ) : null}
         </div>
 
-        {confirmDanger ? (
+        {confirmDanger && !isReadonlyExternal ? (
           <div className="space-y-2.5 rounded-lg border border-destructive/35 bg-destructive/8 p-3">
             <div className="font-medium text-destructive">
               {t('market.rside.confirmDeleteMcpTitle', { name: server.name })}
@@ -1751,6 +2099,29 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     const key = buildSkillPreviewKey(selection.scope, selection.name);
     const preview = skillContentByKey[key];
     const isLoading = skillContentLoadingKey === key;
+    const skillMeta =
+      skills.find(
+        (sk) =>
+          sk.name === selection.name &&
+          sk.scope === selection.scope &&
+          (!selection.path || sk.path === selection.path),
+      ) ?? skills.find((sk) => sk.name === selection.name && sk.scope === selection.scope);
+    const isReadonlyExternal = Boolean(skillMeta?.readonlyExternal);
+    const needsExternalApproval = isExternalNeedsApproval(
+      skillMeta?.readonlyExternal,
+      skillMeta?.discoveryApprovalState,
+    );
+    const externalEnabled = isExternalCapabilityEnabled(
+      skillMeta?.discoveryApprovalState,
+      skillMeta?.enabled ?? true,
+    );
+    const resolvedOriginEco = (skillMeta?.originEcosystem || '').trim() || 'claude_code';
+    const resolvedOriginKey =
+      (skillMeta?.originKey || '').trim() || `skill:${resolvedOriginEco}:${selection.name}`;
+    const skillScopeLower = (skillMeta?.originScope || selection.scope || '').trim().toLowerCase();
+    const skillWorkspaceRoot =
+      skillScopeLower === 'workspace' || skillScopeLower === 'project' ? workspaceRoot : '';
+    const shadowedText = formatShadowedEcosystemsLabel(skillMeta?.shadowedEcosystems);
 
     const handleSelectReference = async (refPath: string) => {
       setSelectedSkillRefPath(refPath);
@@ -1772,9 +2143,26 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       : (preview?.content ?? '');
 
     return (
-      <div data-slot="market-rside-skill" className="space-y-4 text-[12.5px]">
+      <div
+        data-slot="market-rside-skill"
+        data-readonly-external={isReadonlyExternal ? 'true' : 'false'}
+        className="space-y-4 text-[12.5px]"
+      >
         <div className="space-y-1.5 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
           <div className="flex flex-wrap items-center gap-2">
+            {isReadonlyExternal ? (
+              <span
+                data-slot="market-rside-readonly-external-badge"
+                className="rounded-sm border border-[var(--verdor-lapis)]/30 bg-[var(--verdor-lapis)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--verdor-lapis)]"
+              >
+                {t('market.installed.readonlyExternalBadge')}
+              </span>
+            ) : null}
+            {skillMeta?.originEcosystem ? (
+              <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
+                {formatEcosystemDisplayName(skillMeta.originEcosystem)}
+              </span>
+            ) : null}
             {preview?.sourcePluginId ? (
               <button
                 type="button"
@@ -1789,13 +2177,104 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 {t('market.rside.fromMarket', { id: preview.sourceMarketId })}
               </span>
             ) : null}
+            {isReadonlyExternal && !needsExternalApproval ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!pluginsEnabled || externalDecisionBusy}
+                data-slot="market-rside-external-toggle-btn"
+                onClick={() =>
+                  void handleExternalCapabilityDecision(
+                    {
+                      originKey: resolvedOriginKey,
+                      workspaceRoot: skillWorkspaceRoot,
+                      capabilityKind: 'skill',
+                      originEcosystem: resolvedOriginEco,
+                      expectedSourceSha256: skillMeta?.sourceSha256 || '',
+                      enabled: !externalEnabled,
+                    },
+                    selection.name,
+                    externalEnabled ? 'disable' : 'enable',
+                  )
+                }
+                className="ml-auto h-7 px-2.5 text-[11.5px]"
+              >
+                {externalDecisionBusy ? (
+                  <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
+                ) : null}
+                <span>
+                  {externalEnabled
+                    ? t('market.installed.disableInVerdor')
+                    : t('market.installed.enableInVerdor')}
+                </span>
+              </Button>
+            ) : null}
           </div>
           {selection.path || preview?.path ? (
             <div className="truncate font-mono text-[11px] text-muted-foreground select-text">
               {preview?.path || selection.path}
             </div>
           ) : null}
+          {isReadonlyExternal ? (
+            <div
+              data-slot="market-rside-readonly-external-note"
+              className="text-[11.5px] text-muted-foreground"
+            >
+              {t('market.installed.readonlyExternalNote')}
+            </div>
+          ) : null}
+          {shadowedText ? (
+            <div
+              data-slot="market-rside-shadowed-notice"
+              className="text-[11.5px] text-muted-foreground"
+            >
+              {t('market.installed.shadowedNotice', { ecosystems: shadowedText })}
+            </div>
+          ) : null}
         </div>
+
+        {isReadonlyExternal && needsExternalApproval ? (
+          <div
+            data-slot="market-rside-external-approval-card"
+            className="space-y-2.5 rounded-lg border border-[var(--verdor-amber)]/40 bg-[var(--verdor-amber)]/10 p-3 text-[12px]"
+          >
+            {skillMeta?.sourceSha256 ? (
+              <div className="truncate font-mono text-[11px] text-muted-foreground select-text">
+                {t('market.rside.checksumLabel', { hash: skillMeta.sourceSha256.slice(0, 20) })}
+              </div>
+            ) : null}
+            <div className="flex items-center justify-end">
+              <Button
+                type="button"
+                size="sm"
+                disabled={!pluginsEnabled || externalDecisionBusy}
+                data-slot="market-rside-external-approve-btn"
+                onClick={() =>
+                  void handleExternalCapabilityDecision(
+                    {
+                      originKey: resolvedOriginKey,
+                      workspaceRoot: skillWorkspaceRoot,
+                      capabilityKind: 'skill',
+                      originEcosystem: resolvedOriginEco,
+                      expectedSourceSha256: skillMeta?.sourceSha256 || '',
+                      approved: true,
+                      enabled: true,
+                    },
+                    selection.name,
+                    'approve',
+                  )
+                }
+                className="border border-[var(--verdor-amber)]/45 bg-[var(--verdor-amber)]/20 text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/30"
+              >
+                {externalDecisionBusy ? (
+                  <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} />
+                ) : null}
+                <span>{t('market.installed.reviewAndConfirm')}</span>
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         {/* 参考资料文件切换胶囊 */}
         {preview && preview.references.length > 0 ? (
@@ -1981,6 +2460,26 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         <MarketSourceForm
           existing={source}
           onSubmit={async (input) => {
+            if (source.autoDiscovered) {
+              try {
+                await setTargetExternalCapabilityDecision({
+                  originKey: `market_source:${source.id}`,
+                  capabilityKind: 'market_source',
+                  originEcosystem: source.ecosystem || 'claude_code',
+                  enabled: input.enabled,
+                });
+                pushToast(
+                  input.enabled
+                    ? t('market.sources.toastEnabled', { name: source.name })
+                    : t('market.sources.toastDisabled', { name: source.name }),
+                );
+                return;
+              } catch (err) {
+                if (!isUnimplementedRpcError(err)) {
+                  throw err;
+                }
+              }
+            }
             const saved = await upsertSource(input);
             pushToast(t('market.rside.toastSourceSaved', { name: saved.name }));
           }}

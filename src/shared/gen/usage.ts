@@ -34,6 +34,7 @@ export interface ProtoGrpcType {
         HarnessMultiAccountSupport: EnumTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
+        MarketplaceLiveMetrics: MessageTypeDefinition
         ModelUsageRow: MessageTypeDefinition
         ProjectUsageRow: MessageTypeDefinition
         ProviderQuotaSnapshot: MessageTypeDefinition

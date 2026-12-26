@@ -55,6 +55,8 @@ import type {
   ReadPluginBundleFileResult,
   RemoveMarketSourceInput,
   RemoveMarketSourceResult,
+  RescanMarketplaceCapabilitiesInput,
+  RescanMarketplaceCapabilitiesResult,
   ResolvePluginApprovalInput,
   ResolvePluginApprovalResult,
   ResolvePluginMentionInput,
@@ -63,6 +65,8 @@ import type {
   ScanLocalExternalPluginsResult,
   SearchMarketInput,
   SearchMarketResult,
+  SetExternalCapabilityDecisionInput,
+  SetExternalCapabilityDecisionResult,
   SetPluginSecretsInput,
   SetPluginSecretsResult,
   SetPluginTrustInput,
@@ -303,4 +307,12 @@ export interface PluginPreviewBridge {
   ): Promise<GetPluginSecretStatusResult>;
   /** 原子写入或清除指定插件声明的 `secret:<key>` 隔离凭据（Write-Only）。 */
   setPluginSecrets?(req: SetPluginSecretsInput): Promise<SetPluginSecretsResult>;
+  /** 触发市场源与标准文件夹立即重扫并返回实时能力汇总指标（`design/0087`）。 */
+  rescanMarketplaceCapabilities?(
+    req?: RescanMarketplaceCapabilitiesInput,
+  ): Promise<RescanMarketplaceCapabilitiesResult>;
+  /** 记录只读外部发现能力的确认启用或幽篁侧停用决策，绝不改写原目录文件（`design/0087`）。 */
+  setExternalCapabilityDecision?(
+    req: SetExternalCapabilityDecisionInput,
+  ): Promise<SetExternalCapabilityDecisionResult>;
 }
