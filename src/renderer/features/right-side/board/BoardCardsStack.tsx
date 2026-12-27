@@ -12,6 +12,7 @@ import {
   type SessionSummary__Output,
 } from '@shared/types/index';
 import { useNavigate } from '@tanstack/react-router';
+import { Layers, Maximize2 } from 'lucide-react';
 import { m } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';
 import type { ExternalSubagentState, SessionViewState } from '@/entities/timeline';
@@ -47,6 +48,7 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { AgentsCard } from './AgentsCard';
 import { DeliverablesCard } from './DeliverablesCard';
+import { useBoardRepositories } from './useBoardRepositories';
 import { useBoardSort } from './useBoardSort';
 import { PluginStatusCard, isCompatibleBoardStatusDrag } from './PluginStatusCard';
 import { ProjectContextCard } from './ProjectContextCard';
@@ -194,6 +196,9 @@ export interface BoardCardsStackProps {
   paneIdx?: 0 | 1;
   embedded?: boolean;
   overlay?: boolean;
+  /** 窄屏覆盖态是否临时收束为 36px 单行微缩实况胶囊（Compact HUD Pill）。 */
+  overlayCompact?: boolean;
+  onOverlayCompactChange?: (compact: boolean) => void;
   floatingWidthPx?: number;
   draggingWidth?: boolean;
   onResetFloatingWidth?: () => void;
@@ -203,12 +208,14 @@ export interface BoardCardsStackProps {
   onFloatingWidthPointerCancel?: () => void;
 }
 
-/** 在内嵌平铺看板与外部裸浮看板之间复用同一组语义卡片。 */
+/** 在内嵌独立分卡与外部悬浮独立光学分卡之间复用同一组语义卡片。 */
 export const BoardCardsStack = React.memo(function BoardCardsStack({
   visible = true,
   paneIdx = 0,
   embedded = false,
   overlay = false,
+  overlayCompact = false,
+  onOverlayCompactChange,
   floatingWidthPx,
   draggingWidth = false,
   onResetFloatingWidth,
@@ -568,6 +575,11 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     ],
   );
 
+  const projectScope = useBoardRepositories();
+  const handleCollapseToPill = useCallback(() => {
+    onOverlayCompactChange?.(true);
+  }, [onOverlayCompactChange]);
+
   const projectNode = (
     <ProjectContextCard
       project={snapshot.project}
@@ -578,6 +590,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       floatingWidthPx={floatingWidthPx}
       draggingWidth={draggingWidth}
       onResetFloatingWidth={onResetFloatingWidth}
+      onCollapseToPill={overlay && onOverlayCompactChange ? handleCollapseToPill : undefined}
       onFloatingWidthPointerDown={onFloatingWidthPointerDown}
       onFloatingWidthPointerMove={onFloatingWidthPointerMove}
       onFloatingWidthPointerUp={onFloatingWidthPointerUp}
@@ -643,9 +656,9 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
     deliverables: snapshot.deliverables.length ? deliverablesNode : null,
   };
   const ids = order.filter((id) => cards[id] !== null);
-  const { preview, ...sortEvents } = useBoardSort(ids);
+  const { displayIds, draggingId, preview, ...sortEvents } = useBoardSort(ids);
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
-  const totalFloatingCards = ids.length + 1;
+  const totalFloatingCards = displayIds.length + 1;
   const trailingAnimatedIndex = visible ? totalFloatingCards - 1 : 0;
 
   // 外部悬浮看板（column / overlay）在显隐切换或首次滑入时向工作台布局门禁登记动画生命周期，
@@ -712,18 +725,34 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
   const wrapCard = (id: BoardCardId | 'project', index: number) => {
     const node = id === 'project' ? projectNode : cards[id];
     const key = id === 'project' ? undefined : id;
+    const isDraggedPlaceholder = key !== undefined && draggingId === key;
+
     if (embedded) {
       return (
-        <div key={id} data-board-key={key} className="relative min-w-0 break-inside-avoid [&:not(:first-child)]:before:mx-4 [&:not(:first-child)]:before:block [&:not(:first-child)]:before:h-px [&:not(:first-child)]:before:bg-border/55">
+        <div
+          key={id}
+          data-board-key={key}
+          className={`relative min-w-0 rounded-lg ${isDraggedPlaceholder ? 'board-card-drag-placeholder' : ''}`}
+        >
           {node}
         </div>
       );
     }
-    const delay = computeStaggerDelaySec(visible ? index : ids.length - index, CHOREO_STAGGER_BOARD_CARD_SEC);
+
+    const delay = computeStaggerDelaySec(
+      visible ? index : displayIds.length - index,
+      CHOREO_STAGGER_BOARD_CARD_SEC,
+    );
     const hidden = { opacity: 0, x: effectiveMotionMode === 'full' ? '110%' : '0%' };
-    const transition = resolveVelvetTransition(resolvedMotionMode, visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS, {
-      delaySec: delay, isWindowVisible, dragging: draggingWidth,
-    });
+    const transition = resolveVelvetTransition(
+      resolvedMotionMode,
+      visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS,
+      {
+        delaySec: delay,
+        isWindowVisible,
+        dragging: draggingWidth,
+      },
+    );
     const isTrailingCard = index === trailingAnimatedIndex;
     return (
       <m.div
@@ -733,24 +762,121 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
         animate={visible ? { opacity: 1, x: '0%' } : hidden}
         transition={transition}
         onAnimationComplete={isTrailingCard ? handleTrailingCardAnimationComplete : undefined}
-        className="min-w-0"
+        className={`min-w-0 rounded-xl ${isDraggedPlaceholder ? 'board-card-drag-placeholder' : ''}`}
       >
         {node}
       </m.div>
     );
   };
 
+  if (!embedded && overlay && overlayCompact) {
+    const liveAgents =
+      snapshot.agentsAndWatchers.subAgents.filter(
+        (a) => a.status === 'running' || a.status === 'approval',
+      ).length + snapshot.agentsAndWatchers.watchers.filter((w) => w.active).length;
+    const liveTerminals = snapshot.terminals.filter((item) => item.active ?? item.running).length;
+    const liveTotal = liveAgents + liveTerminals;
+    const hasPending =
+      overviewBase.pendingApprovals.length > 0 ||
+      snapshot.agentsAndWatchers.subAgents.some((a) => a.status === 'approval');
+    const pillTitle = projectScope.projectName || snapshot.project.name;
+    const pct = snapshot.project.contextPercent;
+    const pillHidden = {
+      opacity: 0,
+      scale: effectiveMotionMode === 'full' ? 0.92 : 1,
+      x: effectiveMotionMode === 'full' ? 24 : 0,
+    };
+    const pillTransition = resolveVelvetTransition(
+      resolvedMotionMode,
+      visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS,
+      { isWindowVisible },
+    );
+    return (
+      <m.button
+        type="button"
+        data-slot="floating-board-compact-pill"
+        aria-label={t('board.expandFromPillAria')}
+        title={t('board.expandFromPillTitle')}
+        onClick={() => onOverlayCompactChange?.(false)}
+        initial={visible && effectiveMotionMode !== 'off' ? pillHidden : false}
+        animate={visible ? { opacity: 1, scale: 1, x: 0 } : pillHidden}
+        transition={pillTransition}
+        className="board-card-overlay inline-flex h-9 max-w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-xs text-foreground transition-colors duration-150 hover:border-emphasis/45 focus-visible:outline-2 focus-visible:outline-primary"
+      >
+        <Layers className="size-3.5 shrink-0 text-emphasis" aria-hidden="true" />
+        <span className="max-w-[132px] truncate font-medium">{pillTitle}</span>
+        {pct !== null ? (
+          <>
+            <span aria-hidden="true" className="h-3 w-px bg-border/80" />
+            <span
+              className={`font-mono text-[11px] font-medium tabular-nums ${
+                pct >= 88 ? 'text-destructive' : pct >= 72 ? 'text-amber' : 'text-emphasis'
+              }`}
+            >
+              {pct}%
+            </span>
+          </>
+        ) : null}
+        {hasPending || liveTotal > 0 ? (
+          <>
+            <span aria-hidden="true" className="h-3 w-px bg-border/80" />
+            <span
+              className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                hasPending ? 'text-amber' : 'text-emphasis'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`size-1.5 rounded-full ${hasPending ? 'bg-amber' : 'bg-primary'}`}
+              />
+              <span>
+                {hasPending
+                  ? t('board.compactPillPending')
+                  : t('board.compactPillActive', { count: liveTotal })}
+              </span>
+            </span>
+          </>
+        ) : null}
+        <Maximize2 className="ml-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+      </m.button>
+    );
+  }
+
+  if (embedded) {
+    return (
+      <div
+        {...sortEvents}
+        data-slot="board-cards-stack"
+        data-board-embedded="true"
+        className="flex min-w-0 flex-col gap-2"
+      >
+        {wrapCard('project', 0)}
+        {displayIds.length > 0 ? (
+          <div
+            data-slot="board-activity-grid"
+            className={
+              displayIds.length === 1
+                ? 'grid min-w-0 grid-cols-1 gap-2'
+                : 'grid min-w-0 grid-cols-1 gap-2 @min-[600px]:grid-cols-2 @min-[600px]:items-start @min-[600px]:gap-2.5'
+            }
+          >
+            {displayIds.map((id, index) => wrapCard(id, index + 1))}
+          </div>
+        ) : null}
+        {preview}
+      </div>
+    );
+  }
+
   return (
     <div
       {...sortEvents}
       data-slot="board-cards-stack"
-      data-board-embedded={embedded}
-      className={embedded
-        ? 'min-w-0 @min-[600px]:columns-2 @min-[600px]:gap-0 @min-[600px]:[&>div:nth-child(3)]:break-before-column @min-[600px]:[&>div:nth-child(3)]:before:hidden'
-        : 'flex min-w-0 flex-col gap-2.5'}
+      data-board-embedded="false"
+      className="flex min-w-0 flex-col gap-2.5"
     >
       {wrapCard('project', 0)}
-      {ids.map((id, index) => wrapCard(id, index + 1))}
+      {displayIds.map((id, index) => wrapCard(id, index + 1))}
       {preview}
     </div>
   );

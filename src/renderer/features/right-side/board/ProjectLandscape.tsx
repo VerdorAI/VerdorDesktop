@@ -1,28 +1,45 @@
 import { memo, useId } from 'react';
 
-/** 首卡共用一幅山景，遮罩让远山在上下文刻度前淡出。 */
+/**
+ * `[Renderer]` 工作区首卡右上角柔雾水墨远山与孤月微光（`design/0011 v2`）。
+ *
+ * @remarks
+ * 采用纯柔和贝塞尔曲线构筑双层远山薄雾 + 柔月微光，100% 消费语义色 `currentColor`（绑定 `text-emphasis`），
+ * 通过双轴蒙版自然溶入四套主题纸墨底面，避免高频锯齿剪影干扰主标题与分支可读性。
+ */
 export const ProjectLandscape = memo(function ProjectLandscape() {
-  const pine = useId();
+  const moonGlowId = useId();
   return (
     <svg
       aria-hidden="true"
-      viewBox="0 0 180 106"
-      className="pointer-events-none absolute top-0 right-0 h-[85px] w-36 text-emphasis [mask-image:linear-gradient(to_right,transparent_20%,currentColor_73%),linear-gradient(to_bottom,currentColor_30%,transparent_66%)] [mask-composite:intersect] @[327px]:h-[106px] @[327px]:w-[180px]"
-      fill="currentColor"
+      viewBox="0 0 210 108"
+      fill="none"
+      className="pointer-events-none absolute top-0 right-0 h-[88px] w-[168px] text-emphasis [mask-image:linear-gradient(to_right,transparent_8%,black_62%),linear-gradient(to_bottom,black_38%,transparent_94%)] [mask-composite:intersect] @[327px]:h-[104px] @[327px]:w-[204px]"
     >
       <defs>
-        <path id={pine} d="M0 0l-1 5 .6-.4-1.4 3.8 1.1-.6L-2.6 12l2.4-.6V14h.5v-2.6l2 .5L.8 8l1 .4L.4 4.6l.7.7Z" />
+        <radialGradient id={moonGlowId} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="currentColor" stopOpacity="0.26" />
+          <stop offset="55%" stopColor="currentColor" stopOpacity="0.08" />
+          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+        </radialGradient>
       </defs>
-      <path opacity=".05" d="M0 0h180v88H0z" />
-      <circle cx="129" cy="27" r="10" opacity=".32" />
-      <path opacity=".12" d="M0 53L19 49 36 42 52 45 71 36 82 37 94 30 99 31 105 29 114 36 118 36 124 40 140 34 155 36 180 20V89H0Z" />
-      <path opacity=".2" d="M0 62L30 49 46 50 65 48 73 44 88 38 94 39 108 46 112 45 134 37 142 31 151 30 163 22 170 25 180 21V89H0Z" />
-      <g opacity=".35">
-        <path d="M0 65Q32 58 52 55L65 50 69 51 78 49 99 54 113 53 123 49 126 50 145 45 154 39 161 40 173 33 180 34V87H0Z" />
-        {Array.from({ length: 32 }, (_, i) => (
-          <use key={i} href={`#${pine}`} transform={`translate(${125 + i * 1.9} ${48 - i * .56 - Math.sin(i * 18) * 2}) scale(${.3 + i * .013 + Math.cos(i * 34) * .14})`} />
-        ))}
-      </g>
+      <circle cx="168" cy="24" r="24" fill={`url(#${moonGlowId})`} />
+      <circle cx="168" cy="24" r="6.2" fill="currentColor" opacity="0.22" />
+      <path
+        d="M0 78 C 36 62, 64 46, 98 52 C 126 57, 146 34, 176 32 C 192 31, 202 36, 210 30 L 210 108 L 0 108 Z"
+        fill="currentColor"
+        opacity="0.08"
+      />
+      <path
+        d="M0 88 C 44 74, 80 56, 118 62 C 148 66, 172 46, 210 42 L 210 108 L 0 108 Z"
+        fill="currentColor"
+        opacity="0.13"
+      />
+      <path
+        d="M24 108 C 68 82, 108 74, 144 76 C 174 77, 192 64, 210 58 L 210 108 Z"
+        fill="currentColor"
+        opacity="0.19"
+      />
     </svg>
   );
 });

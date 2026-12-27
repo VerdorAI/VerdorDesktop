@@ -28,29 +28,51 @@ interface BoardCardProps {
   children?: ReactNode;
 }
 
-/** 看板活动分区（design/0011）：折叠触发器与可点击的端口、操作徽标互为兄弟节点。 */
+/**
+ * `[Renderer]` 实况看板独立模块化活动 Card 外壳（`design/0011 v2` · `spec/0015`）。
+ *
+ * @remarks
+ * - 悬浮态与内嵌态均严格按模块切开为独立闭合 Card（悬浮 `rounded-xl` 光学分卡，内嵌 `rounded-lg` 素笺分卡）；
+ * - 静音双端顶栏（`h-9`）：左轴对齐 `[14px 图标 + 12.5px 标题 + 11px 等宽总计数]`，
+ *   右轴展示高信号实时微标、柔和折角与常态轻显的六点拖拽手柄；
+ * - 折叠/拖拽按钮铺满整头，手柄设 `pointer-events-none` 确保零拖拽盲区，独立动作徽标（如 `:5173`）
+ *   挂 `data-no-sort-drag="true"` 隔离点击。
+ */
 export function BoardCard({
-  icon: Icon, title, aside, badge, liveTone, embedded, overlay, collapsible,
-  open = true, onToggle, ariaLabel, dataSlot, children,
+  icon: Icon,
+  title,
+  aside,
+  badge,
+  liveTone,
+  embedded,
+  overlay,
+  collapsible,
+  open = true,
+  onToggle,
+  ariaLabel,
+  dataSlot,
+  children,
 }: BoardCardProps) {
   const { t } = useAppTranslation('rightSide');
   const expanded = !collapsible || open;
+
   return (
     <section
       data-slot={dataSlot}
       data-board-surface={embedded ? 'embedded' : overlay ? 'overlay' : 'column'}
       className={cn(
-        '@container relative min-w-0 text-card-foreground',
-        embedded ? 'px-2 py-1' : 'rounded-lg border border-border p-[3px]',
-        !embedded && (overlay ? 'bg-card/98 shadow-[var(--shadow-float-panel)]' : 'bg-card shadow-sm'),
+        '@container relative min-w-0 p-1.5 text-card-foreground select-none',
+        embedded
+          ? 'rounded-lg board-card-embedded'
+          : overlay
+            ? 'rounded-xl board-card-overlay'
+            : 'rounded-xl board-card-floating',
       )}
     >
       <div
         data-board-header=""
-        className={cn(
-          'group/header relative flex h-10 min-w-0 items-center gap-2 transition-colors duration-150 hover:bg-accent/55 focus-within:bg-accent/55',
-          embedded ? 'rounded-md px-2' : 'rounded-sm px-3',
-        )}
+        title={collapsible ? t('board.dragSortHint') : undefined}
+        className="group/header relative flex h-9 min-w-0 items-center gap-1.5 rounded-md px-2 transition-colors duration-150 hover:bg-accent/55 focus-within:bg-accent/55"
       >
         {collapsible && (
           <button
@@ -58,23 +80,61 @@ export function BoardCard({
             data-board-toggle=""
             aria-expanded={expanded}
             aria-label={ariaLabel ?? (open ? t('board.collapseCard', { title }) : t('board.expandCard', { title }))}
-            aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+            aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
             onClick={onToggle}
             className="absolute inset-0 touch-none cursor-grab rounded-[inherit] focus-visible:outline-2 focus-visible:outline-primary active:cursor-grabbing"
           />
         )}
-        {Icon && <Icon className="pointer-events-none size-4 shrink-0 text-muted-foreground" aria-hidden />}
-        <h3 className="pointer-events-none shrink-0 text-[13px] font-medium text-foreground">{title}</h3>
-        {collapsible && <ChevronDown className={cn('pointer-events-none size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-out motion-reduce:transition-none', expanded && 'rotate-180')} aria-hidden />}
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">{aside}</span>
-        <span className="ml-auto inline-flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
-          {liveTone && <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', liveTone === 'amber' ? 'bg-amber' : 'bg-primary')} />}
-          {badge && <span className="relative inline-flex min-w-0 items-center">{badge}</span>}
+        {Icon && (
+          <Icon
+            className="pointer-events-none size-3.5 shrink-0 text-muted-foreground/85 transition-colors duration-150 group-hover/header:text-foreground"
+            aria-hidden
+          />
+        )}
+        <h3 className="pointer-events-none shrink-0 text-[12.5px] font-medium tracking-[-0.01em] text-foreground">
+          {title}
+        </h3>
+        {aside !== undefined && aside !== null && (
+          <span className="pointer-events-none shrink-0 font-mono text-[11px] text-muted-foreground/80 tabular-nums">
+            {aside}
+          </span>
+        )}
+        <span className="ml-auto inline-flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+          {liveTone && (
+            <span
+              aria-hidden
+              className={cn(
+                'pointer-events-none size-1.5 shrink-0 rounded-full',
+                liveTone === 'amber' ? 'bg-amber' : 'bg-primary',
+              )}
+            />
+          )}
+          {badge && (
+            <span data-no-sort-drag="true" className="relative z-[1] inline-flex min-w-0 items-center">
+              {badge}
+            </span>
+          )}
+          {collapsible && (
+            <ChevronDown
+              className={cn(
+                'pointer-events-none size-3.5 shrink-0 text-muted-foreground/55 transition-transform duration-150 ease-out group-hover/header:text-muted-foreground motion-reduce:transition-none',
+                expanded && 'rotate-180',
+              )}
+              aria-hidden
+            />
+          )}
+          {collapsible && (
+            <GripVertical
+              aria-hidden
+              className="pointer-events-none size-3.5 shrink-0 text-muted-foreground/40 transition-colors duration-150 group-hover/header:text-foreground/80"
+            />
+          )}
         </span>
-        {collapsible && <GripVertical aria-hidden className="pointer-events-none size-4 shrink-0 text-muted-foreground/55 group-hover/header:text-foreground" />}
       </div>
       <VelvetCollapse open={expanded} lazyMount>
-        <div inert={!expanded} className="min-w-0 px-1 pb-1">{children}</div>
+        <div inert={!expanded} className="min-w-0 pt-0.5 pb-0.5">
+          {children}
+        </div>
       </VelvetCollapse>
     </section>
   );
@@ -86,19 +146,28 @@ export function BoardCompleted({ count, children }: { count: number; children: R
   const [open, setOpen] = useState(false);
   if (!count) return null;
   return (
-    <div data-slot="board-completed">
+    <div data-slot="board-completed" className="mt-0.5">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-[11.5px] text-muted-foreground transition-colors duration-150 hover:bg-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+        className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11.5px] text-muted-foreground transition-colors duration-150 hover:bg-accent/55 hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
       >
-        <CheckCircle2 className="size-3.5" aria-hidden />{t('board.completedSection')}
-        <span className="font-mono text-[11px] tabular-nums">{count}</span>
-        <ChevronDown className={cn('ml-auto size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none', open && 'rotate-180')} aria-hidden />
+        <CheckCircle2 className="size-3 shrink-0 opacity-75" aria-hidden />
+        <span>{t('board.completedSection')}</span>
+        <span className="font-mono text-[10.5px] opacity-80 tabular-nums">{count}</span>
+        <ChevronDown
+          className={cn(
+            'ml-auto size-3.5 opacity-60 transition-transform duration-150 ease-out motion-reduce:transition-none',
+            open && 'rotate-180',
+          )}
+          aria-hidden
+        />
       </button>
       <VelvetCollapse open={open} lazyMount>
-        <div inert={!open}>{children}</div>
+        <div inert={!open} className="pt-0.5">
+          {children}
+        </div>
       </VelvetCollapse>
     </div>
   );
@@ -106,5 +175,5 @@ export function BoardCompleted({ count, children }: { count: number; children: R
 
 /** 独立展示时使用的空态；看板聚合层不挂载空分区。 */
 export function BoardEmpty({ children }: { children: ReactNode }) {
-  return <p className="px-1 py-1.5 text-xs leading-relaxed text-muted-foreground">{children}</p>;
+  return <p className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">{children}</p>;
 }

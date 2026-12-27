@@ -6,7 +6,8 @@ import { boardActionClass } from './board/BoardCard';
 import { useDesktopBoardLayout } from './board/boardPlacement';
 
 /**
- * 右侧实况看板标签页：内嵌态采用纯净无框平铺分区并隐藏 y 轴滚动条；形态切换统一归口设置中心（`design/0011`、`design/0025`）。
+ * 右侧实况看板标签页（`design/0011 v2`）：
+ * 内嵌态在极轻退隐纸墨托底上承载按模块独立切开的素笺分卡，支持单列与宽屏 Bento 均衡栅格及整卡拖拽重排。
  */
 export function RightSideBoardTab({ paneIdx = 0 }: { paneIdx?: 0 | 1 } = {}) {
   const { t } = useAppTranslation('rightSide');
@@ -49,9 +50,9 @@ export function RightSideBoardTab({ paneIdx = 0 }: { paneIdx?: 0 | 1 } = {}) {
       id={`right-board-${paneIdx}`}
       inert={!rightOpen}
       data-slot="right-board-tab"
-      className="@container flex h-full min-h-0 select-none flex-col bg-card"
+      className="@container board-embedded-canvas flex h-full min-h-0 select-none flex-col"
     >
-      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto py-1">
+      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto p-2.5">
         <BoardCardsStack paneIdx={paneIdx} embedded />
       </div>
     </section>

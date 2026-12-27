@@ -1,11 +1,23 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { createPortal } from 'react-dom';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react';
 import type { BoardCardId } from '@shared/board-preferences';
+import { resolveEffectiveMotionMode } from '@/lib/motion';
 import { useUiStore } from '@/stores/ui.store';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 /** 在可见子序列中移动卡片，暂时隐藏的分组不丢失原位置。工作区不是可排序项。 */
 export function moveVisibleCard(
-  order: readonly BoardCardId[], visible: readonly BoardCardId[], id: BoardCardId, to: number,
+  order: readonly BoardCardId[],
+  visible: readonly BoardCardId[],
+  id: BoardCardId,
+  to: number,
 ): readonly BoardCardId[] {
   const from = visible.indexOf(id);
   if (from < 0 || from === to || to < 0 || to >= visible.length) return order;
@@ -13,28 +25,135 @@ export function moveVisibleCard(
   next.splice(from, 1);
   next.splice(to, 0, id);
   let i = 0;
-  return order.map((key) => visible.includes(key) ? next[i++] : key);
+  return order.map((key) => (visible.includes(key) ? next[i++] : key));
 }
 
-interface DropHint {
-  label: string;
-  left: number;
-  top: number;
-  line: { left: number; top: number; width: number } | null;
+function captureCardRects(root: HTMLElement): Map<string, DOMRect> {
+  const rects = new Map<string, DOMRect>();
+  root.querySelectorAll<HTMLElement>('[data-board-key]').forEach((el) => {
+    const key = el.dataset.boardKey;
+    if (key) rects.set(key, el.getBoundingClientRect());
+  });
+  return rects;
 }
 
-/** 在真实滚动容器上判定插槽。只有松手时写偏好，拖动中不重排 DOM 或重挂载会话。 */
+function playFlipAnimations(
+  root: HTMLElement,
+  firstRects: Map<string, DOMRect>,
+  skipKey: string | null,
+) {
+  const { resolvedMotionMode, isWindowVisible } = useUiStore.getState();
+  const mode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  if (mode === 'off') return;
+  const duration = mode === 'reduced' ? 110 : 240;
+
+  root.querySelectorAll<HTMLElement>('[data-board-key]').forEach((el) => {
+    const key = el.dataset.boardKey;
+    if (!key || key === skipKey) return;
+    const first = firstRects.get(key);
+    if (!first) return;
+    const last = el.getBoundingClientRect();
+    const dx = first.left - last.left;
+    const dy = first.top - last.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+    if (typeof el.animate === 'function') {
+      el.animate(
+        [
+          { transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)` },
+          { transform: 'translate3d(0, 0, 0)' },
+        ],
+        { duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+      );
+    }
+  });
+}
+
+function sanitizeCloneNode(node: HTMLElement): HTMLElement {
+  const clone = node.cloneNode(true) as HTMLElement;
+  clone.removeAttribute('id');
+  clone.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+  clone.setAttribute('aria-hidden', 'true');
+  return clone;
+}
+
+/**
+ * `[Renderer]` 实况看板 1:1 整卡实体拖拽 + FLIP 丝绒让位排序 Hook（`design/0011 v2`）。
+ *
+ * @remarks
+ * - 支持单列悬浮栈、内嵌单列与内嵌 2D Bento 双列网格的全卡片跟手拖拽；
+ * - 拖拽时克隆真实卡片 1:1 跟随指针，原位化为等高光学虚线占位槽，相邻卡片经 `useLayoutEffect` + WAAPI FLIP 平滑让位；
+ * - 仅在松手时写入持久化顺序 `boardCardOrder`；`Escape` 或中断自动恢复原序；
+ * - 支持键盘聚焦组头按 `Alt + ↑/↓/←/→` 同等丝绒重排。
+ */
 export function useBoardSort(visible: readonly BoardCardId[]) {
-  const [hint, setHint] = useState<DropHint | null>(null);
-  const abort = useRef<(() => void) | null>(null);
-  const keys = visible.join(',');
-  useEffect(() => () => abort.current?.(), [keys]);
+  const [liveOrder, setLiveOrder] = useState<readonly BoardCardId[] | null>(null);
+  const [draggingId, setDraggingId] = useState<BoardCardId | null>(null);
+  const abortRef = useRef<(() => void) | null>(null);
+  const pendingFlipRef = useRef<{
+    root: HTMLElement;
+    rects: Map<string, DOMRect>;
+    skipKey: string | null;
+  } | null>(null);
 
-  function commit(root: HTMLElement, id: BoardCardId, to: number) {
+  const visibleKey = visible.join(',');
+  useEffect(() => {
+    return () => {
+      abortRef.current?.();
+    };
+  }, [visibleKey]);
+
+  const displayIds =
+    liveOrder &&
+    liveOrder.length === visible.length &&
+    liveOrder.every((id) => visible.includes(id))
+      ? liveOrder
+      : visible;
+
+  const displayKey = displayIds.join(',');
+  useIsomorphicLayoutEffect(() => {
+    const pending = pendingFlipRef.current;
+    if (!pending) return;
+    pendingFlipRef.current = null;
+    playFlipAnimations(pending.root, pending.rects, pending.skipKey);
+  }, [displayKey]);
+
+  function commitOrder(root: HTMLElement, nextVisibleOrder: readonly BoardCardId[], focusId: BoardCardId) {
     const { boardCardOrder, setBoardCardOrder } = useUiStore.getState();
-    const next = moveVisibleCard(boardCardOrder, visible, id, to);
-    if (next === boardCardOrder) return;
-    setBoardCardOrder(next);
+    let idx = 0;
+    const merged = boardCardOrder.map((key) => (visible.includes(key) ? nextVisibleOrder[idx++] : key));
+    const changed = merged.some((key, i) => key !== boardCardOrder[i]);
+    if (!changed) return;
+    setBoardCardOrder(merged);
+    requestAnimationFrame(() => {
+      const head = root.querySelector<HTMLButtonElement>(`[data-board-key="${focusId}"] [data-board-toggle]`);
+      head?.focus({ preventScroll: true });
+      head?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (!event.altKey || !['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      return;
+    }
+    const target = event.target as HTMLElement;
+    if (!target.matches('[data-board-toggle]')) return;
+    const id = target.closest<HTMLElement>('[data-board-key]')?.dataset.boardKey as BoardCardId | undefined;
+    if (!id) return;
+    const delta = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
+    const from = visible.indexOf(id);
+    const to = from + delta;
+    if (from < 0 || to < 0 || to >= visible.length) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    const root = event.currentTarget;
+    pendingFlipRef.current = {
+      root,
+      rects: captureCardRects(root),
+      skipKey: null,
+    };
+    const nextOrder = moveVisibleCard(useUiStore.getState().boardCardOrder, visible, id, to);
+    useUiStore.getState().setBoardCardOrder(nextOrder);
     requestAnimationFrame(() => {
       const head = root.querySelector<HTMLButtonElement>(`[data-board-key="${id}"] [data-board-toggle]`);
       head?.focus({ preventScroll: true });
@@ -42,103 +161,200 @@ export function useBoardSort(visible: readonly BoardCardId[]) {
     });
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (!event.altKey || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
-    const target = event.target as HTMLElement;
-    if (!target.matches('[data-board-toggle]')) return;
-    const id = target.closest<HTMLElement>('[data-board-key]')?.dataset.boardKey as BoardCardId;
-    event.preventDefault();
-    event.stopPropagation();
-    commit(event.currentTarget, id, visible.indexOf(id) + (event.key === 'ArrowDown' ? 1 : -1));
-  }
-
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary || event.button !== 0 || visible.length < 2) return;
-    const head = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-board-toggle]');
+    const targetEl = event.target as HTMLElement | null;
+    if (targetEl?.closest('[data-no-sort-drag="true"]')) return;
+    const head = targetEl?.closest<HTMLButtonElement>('[data-board-toggle]');
     const source = head?.closest<HTMLElement>('[data-board-key]');
     if (!head || !source) return;
+
     const root = event.currentTarget;
-    const cards = Array.from(root.querySelectorAll<HTMLElement>('[data-board-key]'));
-    const id = source.dataset.boardKey as BoardCardId;
-    const from = visible.indexOf(id);
+    const id = source.dataset.boardKey as BoardCardId | undefined;
+    if (!id || !visible.includes(id)) return;
+
     const scroll = root.closest<HTMLElement>('.overflow-y-auto, .overflow-auto');
-    const label = source.querySelector('h3')?.textContent ?? '';
     const { pointerId, clientX, clientY } = event;
+    const initRect = source.getBoundingClientRect();
+    const offsetX = clientX - initRect.left;
+    const offsetY = clientY - initRect.top;
+
     const controller = new AbortController();
     const options = { signal: controller.signal };
-    let target = -1;
-    let x = clientX;
-    let y = clientY;
-    let timer: number | undefined;
     let dragging = false;
+    let clone: HTMLElement | null = null;
+    let autoScrollTimer: number | undefined;
+    let currentOrder: BoardCardId[] = [...visible];
+    let lastX = clientX;
+    let lastY = clientY;
 
-    function point() {
-      const column = cards.filter((el) => {
+    const updateReorder = (cx: number, cy: number) => {
+      const activityRoot = source.parentElement ?? root;
+      const cards = Array.from(activityRoot.querySelectorAll<HTMLElement>(':scope > [data-board-key]'));
+      if (cards.length < 2) return;
+      const isGrid = getComputedStyle(activityRoot).display === 'grid';
+      const activeIdx = currentOrder.indexOf(id);
+      if (activeIdx < 0) return;
+
+      for (const el of cards) {
+        const otherKey = el.dataset.boardKey as BoardCardId | undefined;
+        if (!otherKey || otherKey === id) continue;
+        const otherIdx = currentOrder.indexOf(otherKey);
+        if (otherIdx < 0) continue;
         const rect = el.getBoundingClientRect();
-        return x >= rect.left - 4 && x <= rect.right + 4;
-      });
-      const box = (scroll ?? root).getBoundingClientRect();
-      const next = column.find((el) => {
-        const rect = el.querySelector('[data-board-header]')!.getBoundingClientRect();
-        const delta = y - rect.top - rect.height / 2;
-        return Math.abs(delta) < 2 ? cards.indexOf(el) < from : delta < 0;
-      });
-      const anchor = next ?? column.at(-1);
-      let line: DropHint['line'] = null;
-      target = -1;
-      if (anchor && y >= box.top && y <= box.bottom) {
-        const slot = cards.indexOf(anchor) + (next ? 0 : 1);
-        target = slot > from ? slot - 1 : slot;
-        const rect = anchor.getBoundingClientRect();
-        if (target !== from) line = {
-          left: rect.left + 6, width: rect.width - 12,
-          top: Math.min(box.bottom - 2, Math.max(box.top, next ? rect.top : rect.bottom)),
-        };
-      }
-      setHint({ label, line, left: Math.max(6, Math.min(innerWidth - 92, x + 10)), top: Math.max(6, Math.min(innerHeight - 42, y + 8)) });
-    }
 
-    function end(drop = false) {
-      controller.abort();
-      abort.current = null;
-      window.clearInterval(timer);
-      if (!dragging) return;
-      setHint(null);
-      if (drop) commit(root, id, target);
-    }
-    abort.current = () => end();
-    window.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== pointerId) return;
-      x = e.clientX;
-      y = e.clientY;
-      if (!dragging) {
-        if (Math.hypot(x - clientX, y - clientY) < 5) return;
-        dragging = true;
-        // 捕获到容器而不是标题按钮，松手不会额外折叠卡片。
-        root.setPointerCapture(pointerId);
-        if (scroll) timer = window.setInterval(() => {
-          const rect = scroll.getBoundingClientRect();
-          if (y > rect.bottom - 32 || y < rect.top + 32) {
-            scroll.scrollTop += y < rect.top + 32 ? -10 : 10;
-            point();
-          }
-        }, 20);
+        let shouldSwap = false;
+        if (isGrid) {
+          const inX = cx >= rect.left + rect.width * 0.14 && cx <= rect.right - rect.width * 0.14;
+          const inY = cy >= rect.top + rect.height * 0.14 && cy <= rect.bottom - rect.height * 0.14;
+          shouldSwap = inX && inY;
+        } else {
+          const midY = rect.top + rect.height / 2;
+          shouldSwap = (activeIdx < otherIdx && cy > midY) || (activeIdx > otherIdx && cy < midY);
+        }
+
+        if (shouldSwap) {
+          pendingFlipRef.current = {
+            root,
+            rects: captureCardRects(root),
+            skipKey: id,
+          };
+          const next = [...currentOrder];
+          next.splice(activeIdx, 1);
+          next.splice(otherIdx, 0, id);
+          currentOrder = next;
+          setLiveOrder(next);
+          break;
+        }
       }
-      point();
+    };
+
+    const cleanupCloneImmediate = () => {
+      clone?.remove();
+      clone = null;
+    };
+
+    const end = (drop = false) => {
+      controller.abort();
+      abortRef.current = null;
+      window.clearInterval(autoScrollTimer);
+      if (!dragging) return;
+
+      const finalOrder = [...currentOrder];
+      const { resolvedMotionMode, isWindowVisible } = useUiStore.getState();
+      const mode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+      const settleTarget = root.querySelector<HTMLElement>(`[data-board-key="${id}"]`);
+
+      if (clone && settleTarget && mode !== 'off') {
+        const dest = settleTarget.getBoundingClientRect();
+        const activeClone = clone;
+        clone = null;
+        const dur = mode === 'reduced' ? 95 : 185;
+        if (typeof activeClone.animate === 'function') {
+          const anim = activeClone.animate(
+            [
+              {
+                left: activeClone.style.left,
+                top: activeClone.style.top,
+                transform: 'scale(1.018)',
+              },
+              {
+                left: `${dest.left}px`,
+                top: `${dest.top}px`,
+                transform: 'scale(1)',
+              },
+            ],
+            { duration: dur, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' },
+          );
+          anim.onfinish = () => {
+            activeClone.remove();
+            setDraggingId(null);
+            setLiveOrder(null);
+          };
+        } else {
+          activeClone.remove();
+          setDraggingId(null);
+          setLiveOrder(null);
+        }
+      } else {
+        cleanupCloneImmediate();
+        setDraggingId(null);
+        setLiveOrder(null);
+      }
+
+      if (drop) {
+        commitOrder(root, finalOrder, id);
+      }
+    };
+
+    abortRef.current = () => {
+      cleanupCloneImmediate();
+      controller.abort();
+      window.clearInterval(autoScrollTimer);
+      setDraggingId(null);
+      setLiveOrder(null);
+    };
+
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (e.pointerId !== pointerId) return;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        if (!dragging) {
+          if (Math.hypot(lastX - clientX, lastY - clientY) < 5) return;
+          dragging = true;
+          // 捕获到容器而不是标题按钮，松手绝不会误触发折叠点击。
+          try {
+            root.setPointerCapture(pointerId);
+          } catch {
+            // 忽略脱离捕获状态
+          }
+          const rect = source.getBoundingClientRect();
+          clone = sanitizeCloneNode(source);
+          clone.classList.add('board-card-drag-clone');
+          clone.style.width = `${rect.width}px`;
+          clone.style.height = `${rect.height}px`;
+          clone.style.left = `${rect.left}px`;
+          clone.style.top = `${rect.top}px`;
+          clone.style.transform = 'scale(1.018)';
+          document.body.appendChild(clone);
+          setDraggingId(id);
+
+          if (scroll) {
+            autoScrollTimer = window.setInterval(() => {
+              const sRect = scroll.getBoundingClientRect();
+              if (lastY > sRect.bottom - 36 || lastY < sRect.top + 36) {
+                scroll.scrollTop += lastY < sRect.top + 36 ? -10 : 10;
+                updateReorder(lastX, lastY);
+              }
+            }, 20);
+          }
+        }
+        if (clone) {
+          clone.style.left = `${lastX - offsetX}px`;
+          clone.style.top = `${lastY - offsetY}px`;
+        }
+        updateReorder(lastX, lastY);
+      },
+      options,
+    );
+
+    window.addEventListener('pointerup', (e) => {
+      if (e.pointerId === pointerId) end(true);
     }, options);
-    window.addEventListener('pointerup', (e) => { if (e.pointerId === pointerId) end(true); }, options);
-    window.addEventListener('pointercancel', () => end(), options);
-    window.addEventListener('blur', () => end(), options);
-    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') end(); }, options);
+    window.addEventListener('pointercancel', () => end(false), options);
+    window.addEventListener('blur', () => end(false), options);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') end(false);
+    }, options);
   }
 
-  const preview = hint && createPortal(
-    <div aria-hidden className="pointer-events-none fixed inset-0 z-[var(--z-popover)]">
-      {hint.line && <div className="absolute h-0.5 rounded-full bg-primary" style={hint.line} />}
-      <div className="absolute rounded-lg border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-[var(--shadow-popover)]" style={{ left: hint.left, top: hint.top }}>
-        {hint.label}
-      </div>
-    </div>, document.body,
-  );
-  return { onKeyDown, onPointerDown, preview };
+  return {
+    displayIds,
+    draggingId,
+    onKeyDown,
+    onPointerDown,
+    preview: null,
+  };
 }

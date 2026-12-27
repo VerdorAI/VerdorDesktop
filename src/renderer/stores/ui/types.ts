@@ -388,6 +388,8 @@ export interface UiStoreState {
   /** 实况看板承载形态（内嵌右侧 Tab 或外部悬浮于主对话区）。 */
   boardPlacement: BoardPlacement;
   floatingBoardVisible: boolean;
+  /** 实况看板窄屏覆盖态是否临时收束为 36px 单行微缩胶囊（纯运行时会话态，不落盘）。 */
+  floatingOverlayCompact: boolean;
   /** 实况看板窄屏覆盖悬浮高度百分比（限幅 `[20, 85]`，默认 `30`）。 */
   floatingOverlayHeightPct: number;
   /** 实况看板外部悬浮宽度像素值（限幅 `[300, 520]`，默认 `356`）。 */
@@ -647,6 +649,8 @@ export interface UiStoreState {
   setFloatingOverlayHeightPct: (pct: number) => void;
   /** 调节实况看板外部悬浮宽度像素值（限幅 `[300, 520]`）并异步持久化。 */
   setFloatingBoardWidthPx: (widthPx: number) => void;
+  /** 切换实况看板窄屏覆盖态的微缩实况胶囊临时收束状态（纯内存，不落盘）。 */
+  setFloatingOverlayCompact: (compact: boolean) => void;
   /** 保存看板活动分组顺序。 */
   setBoardCardOrder: (order: readonly BoardCardId[]) => void;
   /** 保存活动状态上限。 */

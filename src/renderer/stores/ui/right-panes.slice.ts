@@ -188,6 +188,7 @@ type RightPanesActions = Pick<
   | 'setBoardCardOrder'
   | 'setBoardStatusLimit'
   | 'setFloatingBoardWidthPx'
+  | 'setFloatingOverlayCompact'
   | 'toggleBoardVisibility'
   | 'applySessionStartBoard'
   | 'revealBoardForSubagent'
@@ -733,7 +734,7 @@ export const createRightPanesSlice: StateCreator<
   },
 
   setBoardPlacement: (boardPlacement) => {
-    set({ boardPlacement, floatingBoardVisible: true });
+    set({ boardPlacement, floatingBoardVisible: true, floatingOverlayCompact: false });
     void getVerdorClient()
       .updatePreferences({ boardPlacement })
       .catch(() => {});
@@ -767,6 +768,10 @@ export const createRightPanesSlice: StateCreator<
       .catch(() => {});
   },
 
+  setFloatingOverlayCompact: (floatingOverlayCompact) => {
+    set({ floatingOverlayCompact });
+  },
+
   toggleBoardVisibility: (floating) => {
     const ui = get();
     if (floating) {
@@ -780,7 +785,11 @@ export const createRightPanesSlice: StateCreator<
 
   applySessionStartBoard: () => {
     const prev = get();
-    set((state) => ({ floatingBoardVisible: true, sessionBoardRevealSeq: state.sessionBoardRevealSeq + 1 }));
+    set((state) => ({
+      floatingBoardVisible: true,
+      floatingOverlayCompact: false,
+      sessionBoardRevealSeq: state.sessionBoardRevealSeq + 1,
+    }));
     if (prev.boardPlacement === 'floating') {
       // 悬浮看板由 FloatingBoardOverlay 独立呈现，收起右侧面板避免旧的「文件系统/Git」在会话启动后自动弹出。
       if (prev.rightOpen) {
@@ -814,7 +823,7 @@ export const createRightPanesSlice: StateCreator<
 
     // 悬浮模式下桌面宽屏由 FloatingBoardOverlay 实时呈现，靠 subagentRevealSeq 展开「智能体」卡即可。
     if (prev.boardPlacement === 'floating') {
-      set({ floatingBoardVisible: true });
+      set({ floatingBoardVisible: true, floatingOverlayCompact: false });
       return;
     }
 

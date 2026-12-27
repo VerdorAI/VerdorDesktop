@@ -61,6 +61,10 @@ export function DeliverablesCard({
   const [open, setOpen] = useState(true);
   if (!items.length) return null;
 
+  const unreadCount = items.filter((item) =>
+    Boolean(item.artifactId?.trim() && item.version && item.seenVersion !== undefined && item.version > item.seenVersion),
+  ).length;
+
   return (
     <BoardCard
       dataSlot="board-deliverables-card"
@@ -71,6 +75,14 @@ export function DeliverablesCard({
       collapsible
       open={open}
       onToggle={() => setOpen(!open)}
+      liveTone={unreadCount > 0 ? 'primary' : null}
+      badge={
+        unreadCount > 0 ? (
+          <span className="text-[11px] font-medium text-emphasis">
+            {t('board.deliverables.unreadCount', { count: unreadCount })}
+          </span>
+        ) : null
+      }
       aside={items.length}
     >
       {items.map((item) => {
@@ -112,7 +124,7 @@ export function DeliverablesCard({
           };
 
           return (
-            <div key={item.id} className="flex min-w-0 items-center">
+            <div key={item.id} className="group/deliverable flex min-w-0 items-center">
               <button
                 type="button"
                 data-slot="board-deliverable-artifact"
@@ -137,7 +149,7 @@ export function DeliverablesCard({
                         {versionBadge ? (
                           <span
                             data-slot="board-deliverable-version"
-                            className="rounded bg-muted px-1.5 font-mono text-[10.5px] leading-[18px] text-muted-foreground tabular"
+                            className="rounded-sm bg-muted px-1.5 py-[1px] font-mono text-[10.5px] leading-[17px] text-muted-foreground tabular-nums"
                           >
                             {versionBadge}
                           </span>
@@ -148,7 +160,7 @@ export function DeliverablesCard({
                   subtitle={subtitle}
                   tail={
                     item.createdAtLabel ? (
-                      <span className="shrink-0 font-mono text-[11px] tabular">
+                      <span className="shrink-0 font-mono text-[11px] tabular-nums">
                         {item.createdAtLabel}
                       </span>
                     ) : undefined
@@ -159,7 +171,7 @@ export function DeliverablesCard({
                 <button
                   type="button"
                   aria-label={t('board.deliverables.quoteAria', { title: resolvedTitle })}
-                  className={`${boardActionClass} shrink-0 hover:text-emphasis`}
+                  className={`${boardActionClass} shrink-0 opacity-65 group-hover/deliverable:opacity-100 focus-visible:opacity-100 hover:text-emphasis`}
                   onClick={() => {
                     insertFileReferenceIntoActiveComposer({
                       filePath: linkedPath,

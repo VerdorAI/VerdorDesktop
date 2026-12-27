@@ -262,11 +262,22 @@ export const BoardPlacementPickerGrid: React.FC<BoardPlacementPickerGridProps> =
             <div className="h-1.5 w-2/3 rounded-full bg-foreground/55" />
             <div className="h-1 w-full rounded-full bg-muted-foreground/30" />
           </div>
-          {/* 右停靠分栏 */}
-          <div className="w-14 shrink-0 space-y-1 rounded-sm border border-border/70 bg-card p-1.5">
-            <div className="h-1.5 w-full rounded-full bg-primary/70" />
-            <div className="h-1 w-4/5 rounded-full bg-muted-foreground/30" />
-            <div className="h-1 w-full rounded-full bg-muted-foreground/25" />
+          {/* 右停靠分栏：v2 独立模块分卡示意（通栏工作区卡 + 下方双列 Bento 分卡） */}
+          <div className="flex w-16 shrink-0 flex-col gap-1 rounded-sm border border-border/70 bg-muted/45 p-1">
+            <div className="space-y-0.5 rounded-xs border border-border/70 bg-card p-1">
+              <div className="h-1 w-3/4 rounded-full bg-foreground/65" />
+              <div className="h-[2px] w-full rounded-full bg-emphasis/75" />
+            </div>
+            <div className="grid flex-1 grid-cols-2 gap-1">
+              <div className="space-y-0.5 rounded-xs border border-border/70 bg-card p-1">
+                <div className="h-1 w-4/5 rounded-full bg-emphasis/70" />
+                <div className="h-0.5 w-full rounded-full bg-muted-foreground/30" />
+              </div>
+              <div className="space-y-0.5 rounded-xs border border-border/70 bg-card p-1">
+                <div className="h-1 w-3/4 rounded-full bg-muted-foreground/55" />
+                <div className="h-0.5 w-full rounded-full bg-muted-foreground/25" />
+              </div>
+            </div>
           </div>
         </div>
 
@@ -307,14 +318,17 @@ export const BoardPlacementPickerGrid: React.FC<BoardPlacementPickerGridProps> =
                 width: `${previewWidthPct}%`,
                 height: `${previewHeightPct}%`,
               }}
-              className="absolute right-1.5 bottom-1.5 flex flex-col justify-between rounded-sm border border-emphasis/55 bg-card/95 p-1.5 shadow-sm"
+              className="absolute right-1.5 bottom-1.5 flex flex-col justify-between gap-1"
             >
-              <div className="space-y-1">
+              <div className="space-y-0.5 rounded-sm border border-emphasis/55 bg-card/95 p-1 shadow-sm">
                 <div className="h-1 w-8 rounded-full bg-primary" />
-                <div className="h-1 w-full rounded-full bg-muted-foreground/30" />
+                <div className="h-[2px] w-full rounded-full bg-emphasis/75" />
               </div>
-              <div className="truncate rounded-xs border border-dashed border-emphasis/50 px-1 py-0.5 text-center font-mono text-[8.5px] leading-none text-emphasis tabular-nums">
-                {floatingBoardWidthPx}px · {floatingOverlayHeightPct}%
+              <div className="flex flex-1 flex-col justify-between rounded-sm border border-emphasis/45 bg-card/95 p-1 shadow-sm">
+                <div className="h-0.5 w-4/5 rounded-full bg-muted-foreground/35" />
+                <div className="truncate rounded-xs border border-dashed border-emphasis/50 px-1 py-0.5 text-center font-mono text-[8.5px] leading-none text-emphasis tabular-nums">
+                  {floatingBoardWidthPx}px · {floatingOverlayHeightPct}%
+                </div>
               </div>
             </div>
           </div>

@@ -119,6 +119,13 @@
     "collapseCard": "Collapse {{title}}",
     "expandCard": "Expand {{title}}",
     "completedSection": "Completed",
+    "collapseToPillAria": "Collapse to compact pill",
+    "collapseToPillTitle": "Collapse to compact status pill",
+    "expandFromPillAria": "Expand floating board",
+    "expandFromPillTitle": "Click to expand floating live board",
+    "compactPillPending": "Pending",
+    "compactPillActive": "{{count}} active",
+    "dragSortHint": "Hold to reorder · Click to toggle",
     "agents": {
       "title": "Agents",
       "collapseAria": "Collapse agents",
@@ -150,7 +157,8 @@
     },
     "deliverables": {
       "title": "Deliverables",
-      "quoteAria": "Reference {{title}}"
+      "quoteAria": "Reference {{title}}",
+      "unreadCount": "{{count}} new"
     },
     "gitStatus": {
       "detachedHead": "Detached HEAD",
@@ -175,7 +183,9 @@
       "untrackFailedToast": "Failed to remove item from board status",
       "untrackAria": "Remove {{label}} from board status",
       "untrackDragHint": "Release to remove from board status",
-      "undoAction": "Undo"
+      "undoAction": "Undo",
+      "overflowHint": "{{count}} more active items hidden",
+      "adjustLimit": "Adjust limit"
     },
     "project": {
       "projectsCount": "{{count}} projects",

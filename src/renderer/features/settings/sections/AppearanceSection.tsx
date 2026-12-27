@@ -397,6 +397,8 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
           </div>
 
           <SettingsRow
+            rowId="settings-row-board-status-limit"
+            focused={focusRowId === 'settings-row-board-status-limit'}
             title={t('appearance.boardStatusLimitTitle')}
             description={t('appearance.boardStatusLimitDescription')}
           >

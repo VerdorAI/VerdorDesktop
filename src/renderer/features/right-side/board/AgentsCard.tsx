@@ -158,7 +158,7 @@ function AgentRow({ agent, now, activeSubagentId, onFocusSession, onInspectSubag
               kind: sessionId ? t('board.agents.subsession') : t('board.agents.subagent'),
               role,
             })}
-            className={`${boardActionClass} min-h-5 px-1 text-[11px] hover:text-destructive`} onClick={cancel}>
+            className={`${boardActionClass} min-h-5 rounded-sm px-1 text-[11px] opacity-75 group-hover/record:opacity-100 focus-visible:opacity-100 hover:text-destructive`} onClick={cancel}>
             <Square size={10} aria-hidden="true" />{cancelling ? t('board.agents.cancelling') : t('board.agents.cancel')}
           </button>
         )}
@@ -209,7 +209,19 @@ export function AgentsCard({
       collapsible open={open} onToggle={() => setCollapsedAt(open ? revealSeq : undefined)}
       ariaLabel={open ? t('board.agents.collapseAria') : t('board.agents.expandAria')}
       liveTone={online.some((agent) => agent.status === 'approval') ? 'amber' : liveCount ? 'primary' : null}
-      badge={liveCount ? <span className="text-[11.5px] text-emphasis">{t('board.agents.runningCount', { count: liveCount })}</span> : null}
+      badge={
+        liveCount ? (
+          <span
+            className={
+              online.some((agent) => agent.status === 'approval')
+                ? 'text-[11px] font-medium text-amber'
+                : 'text-[11px] font-medium text-emphasis'
+            }
+          >
+            {t('board.agents.runningCount', { count: liveCount })}
+          </span>
+        ) : null
+      }
       aside={agents.totalCount}
     >
       {cancelledCount > 0 && <span className="sr-only">{t('board.agents.cancelledCountSr', { count: cancelledCount })}</span>}

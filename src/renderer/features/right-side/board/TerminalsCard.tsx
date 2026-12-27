@@ -114,9 +114,9 @@ function portButton(item: LiveTerminalItem, t: TranslateFn) {
       type="button"
       aria-label={t('board.terminals.previewPortAria', { port: previewPort })}
       onClick={() => useBrowserStore.getState().openUrlInRightBrowser(previewUrl)}
-      className="inline-flex items-center gap-1 rounded bg-emphasis/10 px-1.5 py-0.5 font-mono text-[11px] text-emphasis hover:bg-emphasis/20"
+      className="inline-flex cursor-pointer items-center gap-1 rounded-sm bg-emphasis/10 px-1.5 py-[1px] font-mono text-[10.5px] leading-[17px] text-emphasis tabular-nums transition-colors duration-150 hover:bg-emphasis/18 focus-visible:outline-2 focus-visible:outline-primary"
     >
-      <Globe size={12} aria-hidden />:{previewPort}
+      <Globe size={11} aria-hidden />:{previewPort}
     </button>
   );
 }
@@ -208,9 +208,9 @@ export function BoardTerminalRow({
                   data-slot="board-terminal-stop-btn"
                   aria-label={t('board.terminals.stopAria', { title: item.title })}
                   onClick={() => onStop(item.taskId)}
-                  className={`${boardActionClass} size-5 min-h-0 justify-center p-0 hover:text-destructive`}
+                  className={`${boardActionClass} size-5 min-h-0 justify-center rounded-sm p-0 opacity-75 group-hover/record:opacity-100 focus-visible:opacity-100 hover:text-destructive`}
                 >
-                  <Square size={12} aria-hidden="true" />
+                  <Square size={11} aria-hidden="true" />
                 </button>
               )}
             </>

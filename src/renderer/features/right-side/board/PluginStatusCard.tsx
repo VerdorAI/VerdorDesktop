@@ -128,6 +128,14 @@ const TONE_CLASSES: Readonly<Record<PluginSemanticTone, string>> = {
   destructive: 'text-destructive bg-destructive/10',
 };
 
+const TONE_DOT_CLASSES: Readonly<Record<PluginSemanticTone, string>> = {
+  default: 'bg-foreground/60',
+  muted: 'bg-muted-foreground/75',
+  primary: 'bg-emphasis',
+  amber: 'bg-amber',
+  destructive: 'bg-destructive',
+};
+
 interface StatusCardError {
   readonly pluginId: string;
   readonly raw: unknown;
@@ -311,11 +319,15 @@ const BoardStatusRow: React.FC<{
         item.value ? (
           <span
             className={cn(
-              'max-w-[45%] truncate rounded px-1.5 text-[11px] leading-[19px]',
+              'inline-flex max-w-[45%] shrink-0 items-center gap-1 truncate rounded-sm px-1.5 py-[1px] text-[10.5px] font-medium leading-[17px]',
               TONE_CLASSES[item.tone] ?? TONE_CLASSES.default,
             )}
           >
-            {item.value}
+            <span
+              aria-hidden="true"
+              className={cn('size-[5px] shrink-0 rounded-full', TONE_DOT_CLASSES[item.tone] ?? TONE_DOT_CLASSES.default)}
+            />
+            <span className="truncate">{item.value}</span>
           </span>
         ) : undefined
       }
@@ -495,7 +507,7 @@ export function PluginStatusCard({
   });
 
   const limit = normalizeBoardLimit(statusLimit);
-  const { active, completed } = React.useMemo(() => {
+  const { active, completed, hiddenActiveCount } = React.useMemo(() => {
     const activeAll: LiveBoardStatusItem[] = [];
     const completedAll: LiveBoardStatusItem[] = [];
     for (const item of items) {
@@ -508,9 +520,11 @@ export function PluginStatusCard({
     activeAll.sort(
       (a, b) => trackSourcePriority(a.trackSource) - trackSourcePriority(b.trackSource),
     );
+    const visibleActive = activeAll.slice(0, limit);
     return {
-      active: activeAll.slice(0, limit),
+      active: visibleActive,
       completed: completedAll,
+      hiddenActiveCount: Math.max(0, activeAll.length - visibleActive.length),
     };
   }, [items, limit]);
 
@@ -665,6 +679,23 @@ export function PluginStatusCard({
         ) : null}
 
         {active.map(renderStatus)}
+        {hiddenActiveCount > 0 ? (
+          <button
+            type="button"
+            data-slot="board-status-overflow-hint"
+            onClick={() =>
+              useUiStore.getState().openSettingsModal('appearance', 'settings-row-board-status-limit')
+            }
+            className="mt-0.5 flex h-7 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 text-[11px] text-muted-foreground transition-colors duration-150 hover:bg-accent/55 hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            <span className="truncate">
+              {t('rightSide:board.pluginStatus.overflowHint', { count: hiddenActiveCount })}
+            </span>
+            <span className="shrink-0 font-medium text-emphasis">
+              {t('rightSide:board.pluginStatus.adjustLimit')}
+            </span>
+          </button>
+        ) : null}
         {completed.length > 0 ? (
           <BoardCompleted count={completed.length}>{completed.map(renderStatus)}</BoardCompleted>
         ) : null}

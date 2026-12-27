@@ -10,9 +10,13 @@ import {
 } from './board/boardPlacement';
 
 /**
- * 对话区外部悬浮实况看板（`design/0011`、`design/0008`）。
- * 宽屏独立占列、窄屏按外观设置的覆盖高度悬浮；卡片固定位于主画布右侧滚动条（`right-6`）之内侧，
- * 彻底隐藏自身 y 轴滚动条并支持直接左右拖拽第一张「项目」卡片调宽。
+ * 对话区外部悬浮实况看板（`design/0011 v2`、`design/0008`）。
+ *
+ * @remarks
+ * - 宽屏（`>=960px`）独立占列：以独立 `.popover-glass` 光学分卡栈停驻主画布右侧滚动条（`right-6`）内侧；
+ * - 窄屏（`<960px`）覆盖态：微通透独立分卡栈 + 一键收束为 `36px` 单行微缩实况胶囊（Compact HUD Pill），
+ *   切回宽屏占列时自动忽略临时收束态；
+ * - 支持直接左右拖拽首张工作区卡片调宽（`300–520px`，双击复位 `356px`）。
  */
 export function FloatingBoardOverlay({
   chatAvailWidth,
@@ -37,6 +41,8 @@ export function FloatingBoardOverlay({
   const heightPct = useUiStore((state) => state.floatingOverlayHeightPct);
   const widthPx = useUiStore((state) => state.floatingBoardWidthPx);
   const visible = useUiStore((state) => state.floatingBoardVisible);
+  const overlayCompact = useUiStore((state) => state.floatingOverlayCompact);
+  const setOverlayCompact = useUiStore((state) => state.setFloatingOverlayCompact);
   const detectedDesktop = useDesktopBoardLayout();
   const desktop = desktopOverride ?? detectedDesktop;
   const layout = resolveBoardLayout(placement, chatAvailWidth, desktop);
@@ -51,6 +57,7 @@ export function FloatingBoardOverlay({
   const [draftWidthPx, setDraftWidthPx] = useState<number | null>(null);
 
   const covered = layout === 'overlay';
+  const compactActive = covered && overlayCompact;
   const maxWidth = covered ? 460 : 520;
   const activeWidthPx = clampFloatingBoardWidth(draftWidthPx ?? widthPx, maxWidth);
 
@@ -117,30 +124,43 @@ export function FloatingBoardOverlay({
       aria-hidden={!visible}
       data-slot="floating-board-overlay"
       data-board-layout={layout}
+      data-overlay-compact={compactActive ? 'true' : undefined}
       aria-label={t('shell.floatingBoardAria')}
       className={`z-[var(--z-side-float)] flex min-h-0 max-w-[calc(100%_-_2rem)] select-none flex-col ${
-        covered ? 'absolute right-6 top-1' : 'absolute top-0 right-6 bottom-0 pl-2 pt-3 pb-4'
+        compactActive
+          ? 'absolute top-2.5 right-6 items-end'
+          : covered
+            ? 'absolute right-6 top-1'
+            : 'absolute top-0 right-6 bottom-0 pl-2 pt-3 pb-4'
       }`}
       style={{
-        width: `${activeWidthPx}px`,
+        width: compactActive ? 'auto' : `${activeWidthPx}px`,
         marginRight: rightInset,
         ...(rightX ? { x: rightX } : {}),
-        ...(covered ? { height: `${heightPct}%`, minHeight: '172px', maxHeight: 'calc(100% - 140px)' } : {}),
+        ...(covered && !compactActive
+          ? { height: `${heightPct}%`, minHeight: '172px', maxHeight: 'calc(100% - 140px)' }
+          : {}),
       }}
     >
       <div
         data-slot="floating-board-scroll"
-        className={`no-scrollbar min-h-0 flex-1 overflow-y-auto ${
-          covered
-            ? 'px-1.5 pt-3 pb-6 [mask-image:linear-gradient(to_bottom,black_calc(100%_-_28px),transparent)]'
-            : 'px-0.5 pb-2'
-        }`}
+        className={
+          compactActive
+            ? 'min-h-0'
+            : `no-scrollbar min-h-0 flex-1 overflow-y-auto ${
+                covered
+                  ? 'px-1.5 pt-3 pb-6 [mask-image:linear-gradient(to_bottom,black_calc(100%_-_28px),transparent)]'
+                  : 'px-0.5 pb-2'
+              }`
+        }
       >
-        {/* 壳体常驻保留滚动位置，只有卡片栈编排进退。 */}
+        {/* 壳体常驻保留滚动位置，只有卡片栈与微缩胶囊按 SOP 物理弹簧编排进退。 */}
         <BoardCardsStack
           visible={visible}
           embedded={false}
           overlay={covered}
+          overlayCompact={compactActive}
+          onOverlayCompactChange={covered ? setOverlayCompact : undefined}
           floatingWidthPx={activeWidthPx}
           draggingWidth={draftWidthPx !== null}
           onResetFloatingWidth={handleResetWidth}

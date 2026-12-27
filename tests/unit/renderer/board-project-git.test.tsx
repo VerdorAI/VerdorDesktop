@@ -7,7 +7,15 @@ const actions = vi.hoisted(() => ({
   setGitTargetRoot: vi.fn(), setGitSubView: vi.fn(), setDiffFilter: vi.fn(),
   openRightSideForDiff: vi.fn(), collapsePaneSheet: vi.fn(),
 }));
-vi.mock('@/stores/ui.store', () => ({ useUiStore: { getState: () => actions } }));
+vi.mock('@/stores/ui.store', () => {
+  const uiState = { resolvedMotionMode: 'full', isWindowVisible: true };
+  return {
+    useUiStore: Object.assign(
+      (select?: (value: typeof uiState) => unknown) => (select ? select(uiState) : uiState),
+      { getState: () => actions },
+    ),
+  };
+});
 vi.mock('@/stores/workspace.store', () => {
   const clean = { branch: 'main', isGitRepo: true, dirty: false, changes: [], ahead: 0, behind: 0 };
   const state = { gitStatusByRoot: {
@@ -28,12 +36,13 @@ function render(roots: string[]) {
 
 it('只渲染挂载仓，未同步与有远端差异的仓不混入无变更折叠组', () => {
   const html = render(['/a', '/worktree', '/focus', '/b', '/remote', '/pending']);
-  const [active, quiet] = html.split('<details');
+  const [active, quiet] = html.split('data-slot="board-git-quiet-group"');
   expect(active).toContain('worktree · topic');
   expect(active).toContain('pending · 待同步');
   expect(active).toContain('↓2');
   expect(active.match(/↑1/g)).toHaveLength(1);
   expect(quiet).toContain('其余 2 个项目无变更');
+  expect(quiet).toContain('data-slot="velvet-collapse"');
   expect(quiet.match(/board-git-row/g)).toHaveLength(2);
   expect(html).not.toMatch(/secret.ts|unmounted|board-git-actions/);
 });
@@ -41,7 +50,7 @@ it('只渲染挂载仓，未同步与有远端差异的仓不混入无变更折�
 it('单个干净仓保留直达入口', () => {
   const html = render(['/a']);
   expect(html).toContain('工作树干净');
-  expect(html).not.toContain('<details');
+  expect(html).not.toContain('data-slot="board-git-quiet-group"');
 });
 
 it('进入指定分栏的仓库变更列表，不打开文件详情', () => {

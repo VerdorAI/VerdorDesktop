@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import type * as React from 'react';
-import { ChevronDown, Copy, Folder, Layers, ShieldAlert } from 'lucide-react';
+import { ChevronDown, Copy, Folder, Layers, Minimize2, ShieldAlert } from 'lucide-react';
 import { ResizeHandle } from '@/components/ui/resize-handle';
+import { VelvetCollapse } from '@/components/ui/velvet-collapse';
 import type { LiveOverviewSnapshot } from '@/entities/live-overview';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { resolveContextUsageSeverity } from '@/lib/contextUsageSeverity';
@@ -30,12 +30,21 @@ export interface ProjectContextCardProps {
   floatingWidthPx?: number;
   draggingWidth?: boolean;
   onResetFloatingWidth?: () => void;
+  onCollapseToPill?: () => void;
   onFloatingWidthPointerDown?: (edge: 'left' | 'right', event: React.PointerEvent<HTMLDivElement>) => void;
   onFloatingWidthPointerMove?: (event: React.PointerEvent<HTMLDivElement>) => void;
   onFloatingWidthPointerUp?: (event: React.PointerEvent<HTMLDivElement>) => void;
   onFloatingWidthPointerCancel?: () => void;
 }
 
+/**
+ * `[Renderer]` 实况看板首张独立「工作区 Card」（幽篁案头印，`design/0011 v2`）。
+ *
+ * @remarks
+ * 固定在看板首位不参与拖拽排序，提供双层柔雾水墨远山、`3px` 精密微刻上下文轨、
+ * `VelvetCollapse` 上下文详情与可复制路径、无框项目分支清单以及底部待审批直达警示条；
+ * 在覆盖态下右上角额外提供一键收束为 `36px` 微缩实况胶囊的轻盈入口。
+ */
 export function ProjectContextCard({
   project,
   git,
@@ -44,6 +53,7 @@ export function ProjectContextCard({
   overlay = false,
   draggingWidth = false,
   onResetFloatingWidth,
+  onCollapseToPill,
   onFloatingWidthPointerDown,
   onFloatingWidthPointerMove,
   onFloatingWidthPointerUp,
@@ -59,14 +69,20 @@ export function ProjectContextCard({
       : project.workspaceRoleLabel;
   const host = [project.nodeLabel, role].filter(Boolean).join(' · ');
   const { contextPercent, effectiveCwd } = project;
-  const filled = Math.round((contextPercent ?? 0) * 32 / 100);
+  const clampedPct = contextPercent === null ? 0 : Math.max(0, Math.min(100, contextPercent));
   const ctxSeverity = resolveContextUsageSeverity(contextPercent);
-  const tone =
+  const toneText =
     ctxSeverity === 'critical'
       ? 'text-destructive'
       : ctxSeverity === 'warning'
         ? 'text-amber'
         : 'text-emphasis';
+  const toneFill =
+    ctxSeverity === 'critical'
+      ? 'bg-destructive'
+      : ctxSeverity === 'warning'
+        ? 'bg-amber'
+        : 'bg-emphasis';
   const rulesSep = locale === 'zh-CN' ? '、' : ', ';
   const details = [
     [t('board.project.detailRules'), project.instructionFiles.join(rulesSep)],
@@ -87,10 +103,10 @@ export function ProjectContextCard({
   }
 
   const surface = embedded
-    ? 'bg-transparent'
+    ? 'rounded-lg board-card-embedded'
     : overlay
-      ? 'rounded-lg border border-border bg-card/98 shadow-[var(--shadow-float-panel)]'
-      : 'rounded-lg border border-border bg-card shadow-sm';
+      ? 'rounded-xl board-card-overlay'
+      : 'rounded-xl board-card-floating';
 
   return (
     <section
@@ -115,79 +131,149 @@ export function ProjectContextCard({
           className="absolute top-2 bottom-2 -left-1.5 z-[var(--z-local-float)] w-2.5"
         />
       ) : null}
-      <div className="relative overflow-hidden rounded-[inherit] px-[13px] pt-[17px] pb-3 @[327px]:px-4">
-        <ProjectLandscape />
-        <div className="relative flex items-center gap-[9px] @[327px]:gap-[11px]">
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-emphasis/15 bg-emphasis/10 text-emphasis">
-            <Layers className="size-[21px]" aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <h3 className="truncate text-[15px] leading-[1.35] font-semibold tracking-[-0.25px]">{scope.projectName || project.name}</h3>
-            {host ? <p title={host} className="mt-[3px] truncate text-[11px] leading-4 text-muted-foreground">{host}</p> : null}
-          </div>
-        </div>
-        <div className="relative mt-3 -mb-0.5">
-          <button type="button" aria-expanded={detailsOpen} onClick={() => setDetailsOpen(!detailsOpen)} className="-mx-1.5 flex h-[29px] w-[calc(100%+0.75rem)] cursor-pointer items-center gap-2.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-primary">
-            {t('board.project.contextLabel')}
-            <span role="meter" aria-label={t('board.project.contextMeterAria')} aria-valuenow={contextPercent ?? undefined} aria-valuemin={0} aria-valuemax={100} data-context-severity={contextPercent === null ? undefined : ctxSeverity} className={`flex h-2.5 flex-1 items-center gap-[3px] ${tone}`}>
-              {Array.from({ length: 32 }, (_, i) => (
-                <span key={i} className={`flex-1 rounded-[1px] ${i < filled ? 'h-2.5 bg-current' : 'h-2 bg-muted-foreground/25'}`} />
-              ))}
+
+      <div className="relative overflow-hidden rounded-[inherit]">
+        <div className="relative px-3.5 pt-3.5 pb-3 @[327px]:px-4">
+          <ProjectLandscape />
+
+          <div
+            className="relative flex items-center gap-2.5"
+            onDoubleClick={overlay && onCollapseToPill ? onCollapseToPill : undefined}
+          >
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emphasis/10 text-emphasis">
+              <Layers className="size-[17px]" aria-hidden="true" />
             </span>
-            {contextPercent === null ? t('board.project.pendingSync') : <code className={tone}>{contextPercent}%</code>}
-            <ChevronDown aria-hidden="true" className={`size-3.5 transition-transform duration-150 ease-out ${detailsOpen ? 'rotate-180' : ''}`} />
-          </button>
-          <VelvetCollapse open={detailsOpen} lazyMount>
-          <div inert={!detailsOpen}>
-          <dl data-slot="board-project-details" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 gap-y-[7px] pt-2.5 text-xs">
-            {details.map(([label, value]) => (
-              <div key={label} className="contents">
-                <dt className="text-muted-foreground">{label}</dt>
-                <dd title={value} className="truncate text-right select-text">{value}</dd>
-              </div>
-            ))}
-          </dl>
-          {effectiveCwd ? (
-            <button
-              type="button"
-              title={t('board.project.copyWorkdirTitle', { path: effectiveCwd })}
-              aria-label={t('board.project.copyWorkdirAria')}
-              onClick={copyPath}
-              className="mt-[11px] flex w-full items-center gap-2 rounded-md bg-muted/50 px-1.5 py-[5px] font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
-            >
-              <Folder aria-hidden="true" className="size-3.5 shrink-0" />
-              <span dir="rtl" className="flex-1 truncate text-left select-text"><bdi>{effectiveCwd}</bdi></span>
-              <Copy aria-hidden="true" className="size-[13px] shrink-0" />
-            </button>
-          ) : null}
+            <div className="min-w-0 flex-1">
+              <h3 className="truncate text-[14.5px] leading-[1.32] font-semibold tracking-[-0.015em] text-foreground">
+                {scope.projectName || project.name}
+              </h3>
+              {host ? (
+                <p title={host} className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-muted-foreground">
+                  <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-emphasis/75" />
+                  <span className="truncate">{host}</span>
+                </p>
+              ) : null}
+            </div>
+            {overlay && onCollapseToPill ? (
+              <button
+                type="button"
+                data-slot="floating-board-collapse-pill-btn"
+                aria-label={t('board.collapseToPillAria')}
+                title={t('board.collapseToPillTitle')}
+                onClick={onCollapseToPill}
+                className="relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <Minimize2 className="size-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
           </div>
-          </VelvetCollapse>
-        </div>
-        {git ? <GitStatusCard git={git} scope={scope} paneIdx={paneIdx} /> : null}
-      </div>
-      {approvals.length > 0 ? (
-        <div className={embedded ? 'mx-3 mb-2.5 flex flex-col gap-1.5' : 'flex flex-col overflow-hidden rounded-b-[inherit]'}>
-          {approvals.map((approval) => (
+
+          {/* 3px 精密微刻上下文轨 */}
+          <div className="relative mt-3">
             <button
-              key={approval.approvalId}
               type="button"
-              data-slot="board-approval-strip"
-              onClick={() => focusApproval(approval.approvalId)}
-              className={`flex w-full min-w-0 items-center justify-between gap-2 border-amber/30 bg-amber/10 text-left text-xs text-amber transition-colors duration-150 hover:bg-amber/15 focus-visible:outline-2 focus-visible:outline-primary ${embedded ? 'rounded-lg border px-2.5 py-1.5' : 'border-t px-3.5 py-2'}`}
+              aria-expanded={detailsOpen}
+              onClick={() => setDetailsOpen(!detailsOpen)}
+              className="-mx-1.5 flex h-7 w-[calc(100%+0.75rem)] cursor-pointer items-center gap-2.5 rounded-md px-1.5 text-[11.5px] text-muted-foreground transition-colors duration-150 hover:bg-accent/55 hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
             >
-              <span className="flex min-w-0 items-center gap-1.5">
-                <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate font-medium">
-                  {t('board.project.pendingApproval', { tool: approval.toolName })}
+              <span className="shrink-0">{t('board.project.contextLabel')}</span>
+              <span
+                role="meter"
+                aria-label={t('board.project.contextMeterAria')}
+                aria-valuenow={contextPercent ?? undefined}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                data-context-severity={contextPercent === null ? undefined : ctxSeverity}
+                className="relative h-[3px] flex-1 overflow-hidden rounded-full bg-muted-foreground/20"
+              >
+                <span
+                  style={{ width: `${clampedPct}%` }}
+                  className={`block h-full rounded-full transition-[width] duration-300 ease-out motion-reduce:transition-none ${toneFill}`}
+                />
+                <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex justify-evenly">
+                  <span className="h-full w-px bg-card/75" />
+                  <span className="h-full w-px bg-card/75" />
+                  <span className="h-full w-px bg-card/75" />
                 </span>
               </span>
-              <span className="shrink-0 rounded-md bg-primary px-2 py-0.5 text-[10.5px] font-medium text-primary-foreground">
-                {t('board.project.handleApproval')}
-              </span>
+              {contextPercent === null ? (
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                  {t('board.project.pendingSync')}
+                </span>
+              ) : (
+                <code className={`shrink-0 font-mono text-[11.5px] font-medium tabular-nums ${toneText}`}>
+                  {contextPercent}%
+                </code>
+              )}
+              <ChevronDown
+                aria-hidden="true"
+                className={`size-3.5 shrink-0 opacity-65 transition-transform duration-150 ease-out motion-reduce:transition-none ${detailsOpen ? 'rotate-180' : ''}`}
+              />
             </button>
-          ))}
+
+            <VelvetCollapse open={detailsOpen} lazyMount>
+              <div inert={!detailsOpen} className="pt-2">
+                <div className="rounded-lg bg-muted/38 px-2.5 py-2">
+                  <dl
+                    data-slot="board-project-details"
+                    className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[11.5px]"
+                  >
+                    {details.map(([label, value]) => (
+                      <div key={label} className="contents">
+                        <dt className="text-muted-foreground">{label}</dt>
+                        <dd title={value} className="truncate text-right font-mono text-foreground/90 select-text tabular-nums">
+                          {value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {effectiveCwd ? (
+                    <button
+                      type="button"
+                      title={t('board.project.copyWorkdirTitle', { path: effectiveCwd })}
+                      aria-label={t('board.project.copyWorkdirAria')}
+                      onClick={copyPath}
+                      className="mt-2 flex w-full cursor-pointer items-center gap-1.5 rounded-md bg-card/85 px-2 py-1 font-mono text-[11px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <Folder aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span dir="rtl" className="flex-1 truncate text-left select-text">
+                        <bdi>{effectiveCwd}</bdi>
+                      </span>
+                      <Copy aria-hidden="true" className="size-3 shrink-0" />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </VelvetCollapse>
+          </div>
+
+          {git ? <GitStatusCard git={git} scope={scope} paneIdx={paneIdx} embedded={embedded} /> : null}
         </div>
-      ) : null}
+
+        {approvals.length > 0 ? (
+          <div className="flex flex-col border-t border-amber/25">
+            {approvals.map((approval) => (
+              <button
+                key={approval.approvalId}
+                type="button"
+                data-slot="board-approval-strip"
+                onClick={() => focusApproval(approval.approvalId)}
+                className="flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 bg-amber/10 px-3.5 py-2 text-left text-xs text-amber transition-colors duration-150 hover:bg-amber/16 focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate font-medium">
+                    {t('board.project.pendingApproval', { tool: approval.toolName })}
+                  </span>
+                </span>
+                <span className="shrink-0 rounded-md bg-primary px-2 py-0.5 text-[10.5px] font-medium text-primary-foreground">
+                  {t('board.project.handleApproval')}
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
     </section>
   );
 }

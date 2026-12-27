@@ -119,6 +119,13 @@
     "collapseCard": "收起{{title}}",
     "expandCard": "展开{{title}}",
     "completedSection": "已完成",
+    "collapseToPillAria": "收束为精简胶囊",
+    "collapseToPillTitle": "收束为精简实况胶囊",
+    "expandFromPillAria": "展开悬浮看板",
+    "expandFromPillTitle": "点击展开悬浮实况看板",
+    "compactPillPending": "待审",
+    "compactPillActive": "{{count}} 活跃",
+    "dragSortHint": "按住拖拽排序 · 单击展开或收起",
     "agents": {
       "title": "智能体",
       "collapseAria": "收起智能体",
@@ -150,7 +157,8 @@
     },
     "deliverables": {
       "title": "产物",
-      "quoteAria": "引用 {{title}}"
+      "quoteAria": "引用 {{title}}",
+      "unreadCount": "{{count}} 新版本"
     },
     "gitStatus": {
       "detachedHead": "分离头指针",
@@ -175,7 +183,9 @@
       "untrackFailedToast": "移除看板状态失败",
       "untrackAria": "移出看板状态 {{label}}",
       "untrackDragHint": "松手立即移出看板状态",
-      "undoAction": "撤回"
+      "undoAction": "撤回",
+      "overflowHint": "另有 {{count}} 条活跃状态未展开",
+      "adjustLimit": "调整上限"
     },
     "project": {
       "projectsCount": "{{count}} 个项目",

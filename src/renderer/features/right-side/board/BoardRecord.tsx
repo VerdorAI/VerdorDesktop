@@ -14,13 +14,15 @@ const tones = {
   cancelled: 'muted',
   unknown: 'muted',
 } as const;
+
 const dots = {
-  primary: 'bg-primary',
+  primary: 'bg-emphasis',
   lapis: 'bg-lapis',
   amber: 'bg-amber',
   destructive: 'bg-destructive',
-  muted: 'bg-muted-foreground',
+  muted: 'bg-muted-foreground/75',
 };
+
 const tags = {
   primary: 'bg-emphasis/10 text-emphasis',
   lapis: 'bg-lapis/10 text-lapis',
@@ -29,31 +31,69 @@ const tags = {
   muted: 'bg-muted text-muted-foreground',
 };
 
-export const recordClass = 'relative flex w-full min-w-0 min-h-[52px] items-start gap-1.5 rounded-md px-1.5 py-[7px] text-left transition-colors duration-150 hover:bg-accent/45 focus-within:bg-accent/45 @[331px]:gap-[9px] @[331px]:px-[11px]';
+/** 静音轴线双行条目容器样式（`design/0011 v2`：去 `24×24` 灰方框，线性图标直贴左轴）。 */
+export const recordClass =
+  'group/record relative flex w-full min-w-0 min-h-[48px] items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-150 hover:bg-accent/45 focus-within:bg-accent/45';
 
-export function BoardRecord({ icon, title, badge, subtitle, tail }: {
+/**
+ * `[Renderer]` 实况看板静音轴线双行条目布局原语（Linear Quiet Left-Axis）。
+ */
+export function BoardRecord({
+  icon,
+  title,
+  badge,
+  subtitle,
+  tail,
+}: {
   icon: ReactNode;
   title: ReactNode;
   badge?: ReactNode;
   subtitle: ReactNode;
   tail?: ReactNode;
 }) {
-  return <>
-    <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-md bg-muted/70 text-muted-foreground">{icon}</span>
-    <span className="min-w-0 flex-1">
-      <span className="flex items-center gap-1.5">
-        <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium leading-[19px] text-foreground">{title}</span>
-        {badge}
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className="mt-[2px] inline-flex size-[18px] shrink-0 items-center justify-center text-muted-foreground/85"
+      >
+        {icon}
       </span>
-      <span className="mt-1 flex items-center gap-1.5 text-[11.5px] leading-4 text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">{subtitle}</span>
-        {tail}
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5">
+          <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium leading-[19px] text-foreground">
+            {title}
+          </span>
+          {badge}
+        </span>
+        <span className="mt-0.5 flex items-center gap-1.5 text-[11.5px] leading-4 text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate">{subtitle}</span>
+          {tail}
+        </span>
       </span>
-    </span>
-  </>;
+    </>
+  );
 }
 
-export function BoardActivity({ session, status, label, title, subtitle, time, icon, detail, footer, actions, badge, onOpen, slot, openLabel }: {
+/**
+ * `[Renderer]` 带 `spec/0015` `4px` 方形微点状态标与 `0015 v2` 无头悬停详情卡的标准活动行。
+ */
+export function BoardActivity({
+  session,
+  status,
+  label,
+  title,
+  subtitle,
+  time,
+  icon,
+  detail,
+  footer,
+  actions,
+  badge,
+  onOpen,
+  slot,
+  openLabel,
+}: {
   session?: LiveSubAgentItem['session'];
   status: BoardActivityStatus;
   label: string;
@@ -72,18 +112,43 @@ export function BoardActivity({ session, status, label, title, subtitle, time, i
   const tone = tones[status];
   const row = (
     <div className={recordClass}>
-      <BoardRecord icon={icon} title={onOpen ? (
-        <button type="button" data-slot={slot} onClick={onOpen}
-          className="block w-full cursor-pointer truncate text-left after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-primary">
-          {openLabel && <span className="sr-only">{openLabel} </span>}{title}
-        </button>
-      ) : title} subtitle={subtitle} badge={<>
-        {badge}
-        <span data-slot="subagent-status-badge" className={`shrink-0 rounded px-1.5 text-[11px] leading-[19px] ${tags[tone]}`}>{label}</span>
-      </>} tail={<>
-        {actions && <span className="relative flex shrink-0 items-center gap-1">{actions}</span>}
-        {time && <span className="shrink-0 font-mono text-[11px] tabular-nums">{time}</span>}
-      </>} />
+      <BoardRecord
+        icon={icon}
+        title={
+          onOpen ? (
+            <button
+              type="button"
+              data-slot={slot}
+              onClick={onOpen}
+              className="block w-full cursor-pointer truncate text-left after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-primary"
+            >
+              {openLabel && <span className="sr-only">{openLabel} </span>}
+              {title}
+            </button>
+          ) : (
+            title
+          )
+        }
+        subtitle={subtitle}
+        badge={
+          <>
+            {badge}
+            <span
+              data-slot="subagent-status-badge"
+              className={`inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-[1px] text-[10.5px] font-medium leading-[17px] ${tags[tone]}`}
+            >
+              <span aria-hidden="true" className={`size-[5px] shrink-0 rounded-full ${dots[tone]}`} />
+              <span>{label}</span>
+            </span>
+          </>
+        }
+        tail={
+          <>
+            {actions && <span className="relative z-[1] flex shrink-0 items-center gap-1">{actions}</span>}
+            {time && <span className="shrink-0 font-mono text-[11px] tabular-nums">{time}</span>}
+          </>
+        }
+      />
     </div>
   );
   const statusMeta = { label, tone, dotClassName: dots[tone] };
@@ -94,9 +159,31 @@ export function BoardActivity({ session, status, label, title, subtitle, time, i
         : status === 'running' || status === 'failed'
           ? status
           : 'idle';
-    return <SessionDetailHoverCard side="left" taskMeta={subtitle} session={session} displayTitle={session.title || title} indicator={indicator} statusOverride={statusMeta}>{row}</SessionDetailHoverCard>;
+    return (
+      <SessionDetailHoverCard
+        side="left"
+        taskMeta={subtitle}
+        session={session}
+        displayTitle={session.title || title}
+        indicator={indicator}
+        statusOverride={statusMeta}
+      >
+        {row}
+      </SessionDetailHoverCard>
+    );
   }
-  return <SessionDetailHoverCard side="left" displayTitle={title} activity={{
-    status: statusMeta, time, detail: detail || subtitle, footer,
-  }}>{row}</SessionDetailHoverCard>;
+  return (
+    <SessionDetailHoverCard
+      side="left"
+      displayTitle={title}
+      activity={{
+        status: statusMeta,
+        time,
+        detail: detail || subtitle,
+        footer,
+      }}
+    >
+      {row}
+    </SessionDetailHoverCard>
+  );
 }

@@ -515,6 +515,81 @@ html:not(.dark) :is([data-overlay-portal="true"] .popover-glass, .popover-glass[
   backdrop-filter: none;
 }
 
+/* 实况看板 v2 独立模块化光学分卡材质（design/0011 · spec/0008 · spec/0015） */
+.board-embedded-canvas {
+  background-color: color-mix(in srgb, var(--muted) 26%, var(--card));
+}
+
+.board-card-embedded {
+  background-color: var(--card);
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 3%, transparent);
+}
+
+.board-card-floating {
+  background-color: color-mix(in srgb, var(--popover) 98.5%, transparent);
+  border: 1px solid var(--popover-border, var(--border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--foreground) 7%, transparent),
+    var(--shadow-popover);
+}
+
+html:not(.dark) .board-card-floating {
+  background-color: color-mix(in srgb, var(--popover) 99%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--background) 80%, transparent),
+    var(--shadow-popover);
+}
+
+.board-card-overlay {
+  background-color: color-mix(in srgb, var(--popover) 88%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--popover-border, var(--border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--foreground) 8%, transparent),
+    var(--shadow-float-panel, var(--shadow-popover));
+}
+
+html:not(.dark) .board-card-overlay {
+  background-color: color-mix(in srgb, var(--popover) 90%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--background) 85%, transparent),
+    var(--shadow-float-panel, var(--shadow-popover));
+}
+
+html[data-motion="reduced"] .board-card-overlay,
+html[data-motion="off"] .board-card-overlay,
+html [data-overlay-portal="true"] .board-card-overlay {
+  background-color: var(--popover);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.board-card-drag-placeholder {
+  border-style: dashed !important;
+  border-color: color-mix(in srgb, var(--emphasis) 50%, transparent) !important;
+  background-color: color-mix(in srgb, var(--emphasis) 5%, transparent) !important;
+  box-shadow: none !important;
+}
+
+.board-card-drag-placeholder > * {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.board-card-drag-clone {
+  position: fixed;
+  z-index: var(--z-popover);
+  pointer-events: none;
+  margin: 0;
+  will-change: transform, left, top;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--foreground) 12%, transparent),
+    0 20px 44px -10px color-mix(in srgb, var(--foreground) 22%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--emphasis) 42%, transparent);
+}
+
 /* 通用 HoverCard v2 内凹槽、微光骨架与降级代码目标行独立 2px 左导引条（design/0015 v2 · spec/0008） */
 .hovercard-well {
   background-color: var(--hovercard-well);
