@@ -238,6 +238,7 @@ describe('Settings 入口收口与各设置域面板行为', () => {
       manifestHash: 'abc123def456',
       trusted: true,
       enabled: true,
+      enabledOverrideOp: 'set_explicit',
       grantedPermissions: [],
     });
     trustCardHarness.unmount();

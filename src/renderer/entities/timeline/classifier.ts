@@ -9,6 +9,7 @@
 
 import { type JsonRecord, parseDiffStats, readStringField, safeParseJson } from './diff-parser';
 import { detectGitEvent } from './git-event-parser';
+import { isExplicitInheritModelValue, normalizeSubagentModelId } from './subagentModel';
 import {
   ACTIVITY_VERB_LABELS,
   tChat,
@@ -271,7 +272,9 @@ function extractSubagentMetadata(
     'instruction',
     'message',
   ]);
-  const model = readStringField(input, ['Model', 'model', 'model_id', 'modelId']);
+  const rawModel = readStringField(input, ['Model', 'model', 'model_id', 'modelId']);
+  const model = normalizeSubagentModelId(rawModel);
+  const inheritModel = isExplicitInheritModelValue(rawModel);
   const childId = linkedSubagentId?.trim() || extractChildIdFromOutput(output);
   const parsedOutput = safeParseJson(output);
   const outputTitle = readStringField(parsedOutput, ['title', 'Title']);
@@ -293,7 +296,8 @@ function extractSubagentMetadata(
     ...(effectiveRole ? { role: effectiveRole } : {}),
     ...(agentType ? { agentType } : {}),
     ...(effectivePrompt ? { prompt: effectivePrompt } : {}),
-    ...(model && model !== 'inherit' ? { model } : {}),
+    ...(model ? { model } : {}),
+    ...(inheritModel ? { inheritModel: true } : {}),
     ...(childId ? { childId } : {}),
     ...(isolatedWorktree ? { isolatedWorktree: true } : {}),
   };

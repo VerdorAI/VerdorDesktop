@@ -123,6 +123,8 @@ export interface ChatTimelineProps {
   onSendSuggestedPrompt?: (prompt: string) => Promise<boolean> | boolean;
   /** 当前是否禁用「下一步推荐」直发按钮（如断线、待审批或待确认跨渠道接续）。 */
   sendSuggestedPromptDisabled?: boolean;
+  /** 首次挂载时是否跳过顺序入场动画（默认 `true`；仅由 SubAgent 返回主对话/切往子会话重挂载时传 `false`）。 */
+  skipInitialEnter?: boolean;
   /** 附加到最外层滚动容器的自定义样式类名。 */
   className?: string;
 }
@@ -161,6 +163,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
   onRecapVisibilityChange,
   onSendSuggestedPrompt,
   sendSuggestedPromptDisabled = false,
+  skipInitialEnter = true,
   className,
 }: ChatTimelineProps) {
   const { t } = useAppTranslation('chat');
@@ -285,6 +288,7 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     ready: timelineDataReady,
     motionMode: effectiveMotionMode,
     enableExit: false,
+    skipInitialEnter,
     enterDurationMs:
       effectiveMotionMode === 'full' ? TIMELINE_SEQUENTIAL_ENTER_CAP_MS : undefined,
   });

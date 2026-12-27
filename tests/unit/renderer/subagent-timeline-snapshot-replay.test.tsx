@@ -141,6 +141,8 @@ describe('SubAgent 历史快照重放与跨引擎路由回归', () => {
           canCancel: false,
           cwd: '',
           updatedUnixMs: '1765000040000',
+          modelId: '',
+          modelProvider: '',
         },
       ],
       recentEvents: [
@@ -161,6 +163,8 @@ describe('SubAgent 历史快照重放与跨引擎路由回归', () => {
               canCancel: false,
               cwd: '',
               updatedUnixMs: '1765000010000',
+              modelId: '',
+              modelProvider: '',
             },
           },
         }),
@@ -293,6 +297,8 @@ describe('SubAgent 历史快照重放与跨引擎路由回归', () => {
           canCancel: false,
           cwd: '',
           updatedUnixMs: '1765000030000',
+          modelId: '',
+          modelProvider: '',
         },
       ],
       recentEvents: [

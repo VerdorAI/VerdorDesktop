@@ -78,6 +78,8 @@ function areBoardSubagentsEquivalent(
       a.description !== b.description ||
       a.state !== b.state ||
       a.canCancel !== b.canCancel ||
+      (a.modelId ?? '') !== (b.modelId ?? '') ||
+      (a.modelProvider ?? '') !== (b.modelProvider ?? '') ||
       a.activities.length !== b.activities.length
     ) {
       return false;
@@ -235,6 +237,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
   const overviewBase = useSessionStore(
     useShallow((state) => ({
       session: state.view.session,
+      configOptions: state.view.configOptions,
       currentRepoContext: state.view.currentRepoContext,
       pendingApprovals: state.view.pendingApprovals,
       activeTurnId: state.view.activeTurnId,

@@ -70,6 +70,24 @@ export function computeSequentialEntranceDelaysSec(count: number): readonly numb
  * 在真实带几何尺寸的浏览器视口中仅保留与当前可视区域相交的单元，避免屏外历史块占用错峰预算。
  */
 export function collectOrderedEntranceTargets(scrollEl: HTMLElement): HTMLElement[] {
+  const subagentColumnEl = scrollEl.querySelector<HTMLElement>('[data-slot="subagent-view-column"]');
+  if (subagentColumnEl) {
+    const subTargets: HTMLElement[] = [];
+    for (const child of Array.from(subagentColumnEl.children)) {
+      if (!(child instanceof HTMLElement)) continue;
+      if (child.dataset.slot === 'message-turn') {
+        for (const turnBlock of Array.from(child.children)) {
+          if (turnBlock instanceof HTMLElement) {
+            subTargets.push(turnBlock);
+          }
+        }
+      } else {
+        subTargets.push(child);
+      }
+    }
+    return selectVisibleEntranceTargets(scrollEl, subTargets);
+  }
+
   const columnEl =
     scrollEl.querySelector<HTMLElement>('[data-slot="chat-timeline-column"]') ?? scrollEl;
   const rawTargets: HTMLElement[] = [];
@@ -112,6 +130,13 @@ export function collectOrderedEntranceTargets(scrollEl: HTMLElement): HTMLElemen
     }
   }
 
+  return selectVisibleEntranceTargets(scrollEl, rawTargets);
+}
+
+function selectVisibleEntranceTargets(
+  scrollEl: HTMLElement,
+  rawTargets: HTMLElement[],
+): HTMLElement[] {
   if (rawTargets.length === 0) {
     return [];
   }

@@ -13,6 +13,8 @@ export interface ExternalSubagentSnapshot {
   'canCancel'?: (boolean);
   'cwd'?: (string);
   'updatedUnixMs'?: (number | string | Long);
+  'modelId'?: (string);
+  'modelProvider'?: (string);
 }
 
 export interface ExternalSubagentSnapshot__Output {
@@ -26,4 +28,6 @@ export interface ExternalSubagentSnapshot__Output {
   'canCancel': (boolean);
   'cwd': (string);
   'updatedUnixMs': (string);
+  'modelId': (string);
+  'modelProvider': (string);
 }

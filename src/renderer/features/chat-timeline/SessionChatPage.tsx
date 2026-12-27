@@ -385,6 +385,11 @@ export function SessionChatPage({
   const { t } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const activeSubagentId = useSessionStore((s) => s.activeSubagentId);
+  const wasViewingSubagentRef = React.useRef(Boolean(activeSubagentId));
+  const returningFromSubagent = !activeSubagentId && wasViewingSubagentRef.current;
+  React.useEffect(() => {
+    wasViewingSubagentRef.current = Boolean(activeSubagentId);
+  }, [activeSubagentId]);
   const focusExternalSubagent = useSessionStore((s) => s.focusExternalSubagent);
   const selectSession = useSessionStore((s) => s.selectSession);
   const sendCommand = useSessionStore((s) => s.sendCommand);
@@ -2764,6 +2769,7 @@ export function SessionChatPage({
           <ChatTimeline
             hasFloatingPlan={false}
             scrollLocked={isAskFloatingVisible}
+            skipInitialEnter={!returningFromSubagent}
             columnBoardReservePx={effectiveColumnBoardReservePx}
             bottomFloatingRimOffsetPx={floatingRimBottomOffsetPx}
             onUserWheelScroll={handleTimelineWheelScroll}

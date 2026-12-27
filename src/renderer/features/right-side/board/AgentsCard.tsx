@@ -7,6 +7,7 @@ import {
   type LiveOverviewSnapshot,
   type LiveSubAgentItem,
 } from '@/entities/live-overview';
+import { formatSubagentModelPresentation } from '@/entities/timeline';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -49,6 +50,7 @@ function AgentRow({ agent, now, activeSubagentId, onFocusSession, onInspectSubag
   const [cancelling, setCancelling] = useState(false);
   const [fresh, setFresh] = useState(() => !initialIds.has(agent.id));
   const mode = useUiStore((s) => s.isWindowVisible ? s.resolvedMotionMode : 'off');
+  const configOptions = useSessionStore((s) => s.view.configOptions);
   useEffect(() => {
     initialIds.add(agent.id);
     if (!fresh) return;
@@ -64,6 +66,20 @@ function AgentRow({ agent, now, activeSubagentId, onFocusSession, onInspectSubag
   const taskMeta = agent.isSubSession
     ? [t('board.agents.collabTask'), agent.agentType].filter(Boolean).join(' · ')
     : agent.agentType || t('board.agents.subagent');
+  const modelPresentation = useMemo(
+    () =>
+      formatSubagentModelPresentation({
+        modelId: agent.modelId,
+        modelProvider: agent.modelProvider,
+        configOptions,
+      }),
+    [agent.modelId, agent.modelProvider, configOptions],
+  );
+  const footerModelText = modelPresentation
+    ? agent.modelInherited
+      ? `${modelPresentation.label}（${t('board.agents.inheritedModel')}）`
+      : modelPresentation.label
+    : '';
 
   function activate() {
     if (sessionId) void (onFocusSession ?? useSessionStore.getState().selectSession)(sessionId);
@@ -108,9 +124,9 @@ function AgentRow({ agent, now, activeSubagentId, onFocusSession, onInspectSubag
       <BoardActivity
         session={agent.session}
         title={role}
-        subtitle={[taskMeta, purpose].filter(Boolean).join(' · ')}
+        subtitle={[taskMeta, modelPresentation?.label, purpose].filter(Boolean).join(' · ')}
         detail={agent.latestText || purpose}
-        footer={[taskMeta, agent.modelId].filter(Boolean).join(' · ')}
+        footer={[taskMeta, footerModelText].filter(Boolean).join(' · ')}
         status={agent.status}
         label={t(statusLabelKey[agent.status])}
         time={

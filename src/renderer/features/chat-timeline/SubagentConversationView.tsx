@@ -1,34 +1,47 @@
 /**
- * `[Renderer]` 外部只读子代理对话观察视图（`design/0038`）。
+ * `[Renderer]` 外部只读子代理对话观察视图（`design/0038` · `BUG 0188`）。
  *
  * @remarks
- * 当用户点击主时间线中的子代理委派小卡片或右侧实况看板「智能体」条目时，
- * 在当前会话主画布内平滑切入本视图：
- * - **高度复用主对话渲染体系**：直接将外部子代理的同构 `TimelineItem[]` 组装为标准
- *   {@link TimelineTurn} 交由 {@link MessageTurn} 渲染（复用 `ActivityTimeline`、`TimelineStep`、
- *   Diff 翻页计数与右侧预览、`GitTimelineItem` 与 `VerdorMarkdown` 正文）；
+ * 当用户点击右侧实况看板「智能体」条目或审批跳转进入外部子代理时，在当前会话主画布内平滑切入本视图：
+ * - **高度复用主对话渲染与动效体系**：直接将外部子代理的同构 `TimelineItem[]` 组装为标准
+ *   {@link TimelineTurn} 交由 {@link MessageTurn} 渲染，并接入与 {@link ChatTimeline} 完全同源的
+ *   {@link useDelayedTransitionStage} + {@link createViewSwitchMotionPreset} + {@link runSequentialTimelineEntrance}
+ *   三档入场编排（`full` 视口逐块顺序滑入、`reduced` 纯透明淡入、`off` 瞬态直出）；
  * - **单焦点审批与严格无对话框边界**：所有子代理的权限审批统一收口在主对话（Main）展示与裁决，
  *   本只读视图绝不渲染 `ApprovalDock` 或 `ComposerBar`，仅在存在待审批时于底部只读栏提示返回主对话处理。
  */
 
 import * as React from 'react';
-import { ArrowLeft, Bot, Eye, Loader2, ShieldAlert, Square } from 'lucide-react';
+import { m } from 'motion/react';
+import { ArrowLeft, Bot, Cpu, Eye, Loader2, ShieldAlert, Square } from 'lucide-react';
 import { CorridorColumn } from '@/app/layout/CorridorMotion';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useMediaLightboxStore } from '@/components/common/mediaLightbox.store';
 import { ScrollEdgeBlurFade } from '@/components/common/ScrollEdgeBlurFade';
 import {
   buildSubagentTimelineTurn,
+  formatSubagentModelPresentation,
   isAsyncSubagentSpawnTool,
+  resolveSubagentEffectiveModel,
   type ExternalSubagentState,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
+import { isBrowserAsyncRenderRuntime, useDelayedTransitionStage } from '@/lib/asyncRender';
 import { formatDurationMs } from '@/lib/format';
+import {
+  createViewSwitchMotionPreset,
+  EASE_OUT_EXPO,
+  resolveEffectiveMotionMode,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { MessageTurn } from './MessageTurn';
+import {
+  runSequentialTimelineEntrance,
+  TIMELINE_SEQUENTIAL_ENTER_CAP_MS,
+} from './sequentialTimelineEntrance';
 
 // ==============================
 // 导出属性契约与只读对话观察视图
@@ -37,7 +50,7 @@ import { MessageTurn } from './MessageTurn';
 export interface SubagentConversationViewProps {
   /** 待查看的外部子代理标识（L1 `childSessionId`、L2 `meta:<tcID>` 或 L3 派生 ID）。 */
   readonly subagentId: string;
-  /** 返回顶层主对话视图的回调。 */
+  /** 返回顶层主对话或上级协作任务视图的回调。 */
   readonly onBack: () => void;
   /** 点击任意文件 Diff 计数时的跳转回调（透传给复用的 `MessageTurn`）。 */
   readonly onOpenDiff?: (filePath?: string) => void;
@@ -46,6 +59,9 @@ export interface SubagentConversationViewProps {
   /** 附加到根容器的样式类名。 */
   readonly className?: string;
 }
+
+const AGY_SHARDED_SUBAGENT_PATTERN = /^agy-subagent:.+:\d+$/;
+const LIVE_SCROLL_BOTTOM_THRESHOLD_PX = 48;
 
 function extractAliasParentToolCallId(cleanId: string): string {
   if (cleanId.startsWith('meta:')) {
@@ -66,6 +82,28 @@ function extractAliasParentToolCallId(cleanId: string): string {
     return cleanId.slice('tool-'.length).trim();
   }
   return '';
+}
+
+function deriveLogicalSubagentKey(
+  sessionId: string | undefined,
+  rawSubagentId: string,
+  externalSubagent: ExternalSubagentState | null,
+  parentTool: ToolCallTimelineItem | null,
+): string {
+  const cleanId = rawSubagentId.trim();
+  const effectiveId = (externalSubagent?.subagentId || cleanId).trim();
+  // 多实例分片（如 swarm worker-1 / worker-2）保留完整分片 ID 以区分不同 worker 切换动画。
+  const anchor = AGY_SHARDED_SUBAGENT_PATTERN.test(effectiveId)
+    ? effectiveId
+    : AGY_SHARDED_SUBAGENT_PATTERN.test(cleanId)
+      ? cleanId
+      : (
+          parentTool?.toolCallId ||
+          externalSubagent?.parentToolCallId ||
+          extractAliasParentToolCallId(cleanId) ||
+          effectiveId
+        ).trim();
+  return `${sessionId || 'none'}::${anchor || 'subagent'}`;
 }
 
 function resolveSubagentContext(
@@ -143,7 +181,7 @@ function resolveSubagentContext(
 }
 
 /**
- * `[Renderer]` 复用主对话渲染管线的外部子代理只读观察界面（无输入对话框）。
+ * `[Renderer]` 复用主对话渲染管线与视图切换动效编排的外部子代理只读观察界面（无输入对话框）。
  */
 export function SubagentConversationView({
   subagentId,
@@ -154,8 +192,11 @@ export function SubagentConversationView({
 }: SubagentConversationViewProps) {
   const { t } = useAppTranslation('chat');
   const view = useSessionStore((s) => s.view);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const [cancelling, setCancelling] = React.useState(false);
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
+  const userScrolledUpRef = React.useRef(false);
 
   const { externalSubagent, parentTool } = React.useMemo(
     () => resolveSubagentContext(view.items, view.externalSubagents, subagentId),
@@ -163,6 +204,10 @@ export function SubagentConversationView({
   );
 
   const effectiveSubagentId = externalSubagent?.subagentId || subagentId;
+  const logicalSubagentKey = React.useMemo(
+    () => deriveLogicalSubagentKey(view.session?.sessionId, subagentId, externalSubagent, parentTool),
+    [externalSubagent, parentTool, subagentId, view.session?.sessionId],
+  );
 
   const isParentTurnRunning = React.useMemo(() => {
     if (view.turnStatus !== 'TURN_STATUS_RUNNING') return false;
@@ -183,6 +228,40 @@ export function SubagentConversationView({
       }),
     [effectiveSubagentId, externalSubagent, isParentTurnRunning, parentTool],
   );
+
+  // 对齐 ActiveTurnTail：切入运行中 SubAgent 首帧将已有条目记入 hydratedItemIds 与 animatedStepIds，
+  // 确保外层顺序滑入与内层因果步进不发生双动画叠加或 460ms 左轨错序；切入后流式新到步骤仍正常入链。
+  const hydratedSnapshotRef = React.useRef<{
+    key: string;
+    captured: boolean;
+    ids: Set<string>;
+    animatedStepIds: Set<string>;
+  }>({
+    key: logicalSubagentKey,
+    captured: false,
+    ids: new Set(),
+    animatedStepIds: new Set(),
+  });
+  if (hydratedSnapshotRef.current.key !== logicalSubagentKey) {
+    hydratedSnapshotRef.current = {
+      key: logicalSubagentKey,
+      captured: false,
+      ids: new Set(),
+      animatedStepIds: new Set(),
+    };
+  }
+  if (!hydratedSnapshotRef.current.captured) {
+    hydratedSnapshotRef.current.captured = true;
+    for (const item of subTurn.items) {
+      if (!item.id) continue;
+      hydratedSnapshotRef.current.ids.add(item.id);
+      if (item.kind === 'thinking' || item.kind === 'tool_call') {
+        hydratedSnapshotRef.current.animatedStepIds.add(item.id);
+      }
+    }
+  }
+  const hydratedItemIds = hydratedSnapshotRef.current.ids;
+  const animatedStepIds = hydratedSnapshotRef.current.animatedStepIds;
 
   const subApprovals = React.useMemo(
     () =>
@@ -246,6 +325,92 @@ export function SubagentConversationView({
   const isFailed = rawState === 'failed' || rawState === 'error' || Boolean(parentTool?.isError);
   const isLive = isRunning || isApproval;
 
+  // 接入与 ChatTimeline 同源的视图切换状态机与顺序滑入编排（spec/0008 · spec/0020 · BUG 0188）。
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+  const viewSwitchPreset = React.useMemo(
+    () => createViewSwitchMotionPreset(resolvedMotionMode, isWindowVisible),
+    [isWindowVisible, resolvedMotionMode],
+  );
+  const subagentTransition = useDelayedTransitionStage(logicalSubagentKey, {
+    ready: true,
+    motionMode: effectiveMotionMode,
+    enableExit: false,
+    skipInitialEnter: false,
+    enterDurationMs:
+      effectiveMotionMode === 'full' ? TIMELINE_SEQUENTIAL_ENTER_CAP_MS : undefined,
+  });
+
+  const lastSequentialEnterEpochRef = React.useRef(0);
+  const sequentialEntranceCleanupRef = React.useRef<(() => void) | null>(null);
+  const isLiveRef = React.useRef(isLive);
+  isLiveRef.current = isLive;
+
+  React.useLayoutEffect(() => {
+    const enterEpoch = subagentTransition.enterEpoch;
+    if (
+      !subagentTransition.showContent ||
+      subagentTransition.stage !== 'entering' ||
+      enterEpoch <= 0
+    ) {
+      return;
+    }
+    if (lastSequentialEnterEpochRef.current === enterEpoch) {
+      return;
+    }
+    lastSequentialEnterEpochRef.current = enterEpoch;
+    userScrolledUpRef.current = false;
+
+    const viewport = scrollRef.current;
+    if (!viewport) return;
+
+    // 切入或切换 SubAgent 首帧先同步重置滚动条（运行态吸底、已完结置顶），杜绝跨子代理残留旧 scrollTop。
+    viewport.scrollTop = isLiveRef.current ? viewport.scrollHeight : 0;
+
+    if (effectiveMotionMode !== 'full') {
+      return;
+    }
+
+    sequentialEntranceCleanupRef.current?.();
+    sequentialEntranceCleanupRef.current = runSequentialTimelineEntrance(viewport, {
+      motionMode: effectiveMotionMode,
+      onComplete: () => {
+        sequentialEntranceCleanupRef.current = null;
+        subagentTransition.markEnterSettled();
+      },
+    });
+  }, [
+    effectiveMotionMode,
+    logicalSubagentKey,
+    subagentTransition.enterEpoch,
+    subagentTransition.markEnterSettled,
+    subagentTransition.showContent,
+    subagentTransition.stage,
+  ]);
+
+  React.useEffect(() => {
+    return () => {
+      sequentialEntranceCleanupRef.current?.();
+      sequentialEntranceCleanupRef.current = null;
+    };
+  }, [logicalSubagentKey, effectiveMotionMode]);
+
+  // 处于运行态且用户未主动上翻历史时，新流式步骤到达保持平滑吸底。
+  const liveTailVersion = `${subTurn.items.length}:${externalSubagent?.latestText.length ?? 0}`;
+  React.useEffect(() => {
+    if (!isLive || userScrolledUpRef.current) return;
+    const viewport = scrollRef.current;
+    if (!viewport) return;
+    viewport.scrollTop = viewport.scrollHeight;
+  }, [isLive, liveTailVersion, logicalSubagentKey]);
+
+  const handleScroll = React.useCallback(() => {
+    const viewport = scrollRef.current;
+    if (!viewport) return;
+    const distanceFromBottom =
+      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+    userScrolledUpRef.current = distanceFromBottom > LIVE_SCROLL_BOTTOM_THRESHOLD_PX;
+  }, []);
+
   const statusText = isApproval
     ? t('subagent.statusApproval')
     : isRunning
@@ -265,9 +430,39 @@ export function SubagentConversationView({
   const typeTag =
     agentType && agentType.toLowerCase() !== roleTitle.toLowerCase() ? agentType : '';
   const parentTitle = view.session?.title?.trim() || t('subagent.defaultParent');
+  const isParentSubSession = Boolean(
+    (view.session?.parentSessionId || '').trim() || (view.session?.subsessionDepth ?? 0) > 0,
+  );
+  const backLabel = isParentSubSession ? t('subagent.backToSubsession') : t('subagent.backToMain');
   const canCancel = Boolean(externalSubagent?.canCancel && isLive);
   const durationLabel =
     !isLive && parentTool?.durationMs ? formatDurationMs(parentTool.durationMs) : '';
+
+  // 解析并格式化子代理所用模型（Daemon 权威上报 > 委派入参显式指定 > 同引擎继承兜底；未知诚实隐藏）。
+  const resolvedModel = React.useMemo(
+    () =>
+      resolveSubagentEffectiveModel({
+        externalSubagent,
+        parentTool,
+        session: view.session,
+        configOptions: view.configOptions,
+      }),
+    [externalSubagent, parentTool, view.configOptions, view.session],
+  );
+  const modelPresentation = React.useMemo(
+    () =>
+      formatSubagentModelPresentation({
+        modelId: resolvedModel.modelId,
+        modelProvider: resolvedModel.modelProvider,
+        configOptions: view.configOptions,
+      }),
+    [resolvedModel.modelId, resolvedModel.modelProvider, view.configOptions],
+  );
+  const modelTooltip = modelPresentation
+    ? resolvedModel.inherited
+      ? `${modelPresentation.fullTitle} · ${t('subagent.modelInheritedHint')}`
+      : modelPresentation.fullTitle
+    : '';
 
   const handleCancel = React.useCallback(async () => {
     if (!externalSubagent || !externalSubagent.canCancel || cancelling) return;
@@ -307,17 +502,55 @@ export function SubagentConversationView({
   const hasRichProgress = subTurn.items.some((entry) => entry.kind !== 'user');
   const hasPendingApprovalsInMain = subApprovals.length > 0;
 
+  const useReducedStageFade =
+    effectiveMotionMode === 'reduced' && subagentTransition.stage === 'entering';
+  const stageInitial = useReducedStageFade ? viewSwitchPreset.enter.initial : false;
+  const stageAnimateTarget = useReducedStageFade
+    ? viewSwitchPreset.enter.animate
+    : { opacity: 1, y: 0 };
+  const stageTransition = useReducedStageFade
+    ? viewSwitchPreset.enter.transition
+    : { duration: 0 };
+
+  const browserRuntime = isBrowserAsyncRenderRuntime();
+  const headerInitial =
+    !browserRuntime
+      ? false
+      : effectiveMotionMode === 'full'
+        ? { opacity: 0, y: -4 }
+        : effectiveMotionMode === 'reduced'
+          ? { opacity: 0 }
+          : false;
+  const footerInitial =
+    !browserRuntime
+      ? false
+      : effectiveMotionMode === 'full'
+        ? { opacity: 0, y: 6 }
+        : effectiveMotionMode === 'reduced'
+          ? { opacity: 0 }
+          : false;
+  const chromeTransition =
+    effectiveMotionMode === 'full'
+      ? { duration: 0.18, ease: EASE_OUT_EXPO }
+      : effectiveMotionMode === 'reduced'
+        ? { duration: 0.11, ease: 'easeOut' as const }
+        : { duration: 0 };
+
   return (
     <div
       data-slot="subagent-conversation-view"
       data-subagent-id={subagentId}
+      data-transition-stage={subagentTransition.stage}
       className={cn('relative flex h-full min-h-0 flex-1 flex-col', className)}
     >
-      {/* 顶部返回与面包屑状态条 */}
-      <header
+      {/* 顶部返回与面包屑状态条（仅随容器首次挂载轻量入场，SubAgent 间切换保持稳态不闪烁） */}
+      <m.header
         data-slot="subagent-view-header"
+        initial={headerInitial}
+        animate={{ opacity: 1, y: 0 }}
+        transition={chromeTransition}
         style={reserveStyle}
-        className="shrink-0 border-b border-border/65 bg-background/96 px-6 py-2.5"
+        className="shrink-0 select-none border-b border-border/50 bg-transparent px-6 py-2.5"
       >
         <CorridorColumn
           style={stageMaxWidthStyle}
@@ -331,14 +564,14 @@ export function SubagentConversationView({
               className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[12.5px] font-medium text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
             >
               <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>{t('subagent.backToMain')}</span>
+              <span>{backLabel}</span>
             </button>
 
             <span className="text-border" aria-hidden="true">
               /
             </span>
 
-            <span className="hidden max-w-[11rem] truncate text-muted-foreground sm:inline">
+            <span className="hidden max-w-[10rem] truncate text-muted-foreground sm:inline">
               {parentTitle}
             </span>
 
@@ -369,6 +602,20 @@ export function SubagentConversationView({
               </span>
             ) : null}
 
+            {modelPresentation ? (
+              <span
+                data-slot="subagent-view-model"
+                data-model-id={resolvedModel.modelId}
+                data-model-inherited={resolvedModel.inherited ? 'true' : undefined}
+                title={modelTooltip}
+                aria-label={t('subagent.modelAria', { model: modelPresentation.label })}
+                className="inline-flex max-w-[13rem] min-w-0 shrink items-center gap-1 rounded-md bg-muted/70 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
+              >
+                <Cpu className="size-3 shrink-0 text-muted-foreground/85" strokeWidth={1.75} aria-hidden="true" />
+                <span className="truncate">{modelPresentation.label}</span>
+              </span>
+            ) : null}
+
             <span
               data-slot="subagent-view-status"
               className={cn(
@@ -385,7 +632,8 @@ export function SubagentConversationView({
               {isLive ? (
                 <span
                   className={cn(
-                    'size-1.5 rounded-full animate-pulse',
+                    'size-1.5 rounded-full',
+                    effectiveMotionMode === 'full' && 'animate-pulse',
                     isApproval ? 'bg-amber' : 'bg-primary',
                   )}
                   aria-hidden="true"
@@ -408,64 +656,90 @@ export function SubagentConversationView({
             </button>
           ) : null}
         </CorridorColumn>
-      </header>
+      </m.header>
 
-      {/* 中间对话阅读廊：100% 复用主对话 MessageTurn 渲染管线（审批统一收口于主对话，此处恒传空审批集） */}
-      <div className="isolate relative flex min-h-0 flex-1 flex-col">
-        <div
-          ref={scrollRef}
-          data-slot="subagent-view-scroll"
-          data-timeline-scroll
-          style={reserveStyle}
-          className="verdor-floating-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-6"
+      {/* 中间对话阅读廊：100% 复用主对话 MessageTurn 渲染管线与顺序滑入编排 */}
+      <div className="isolate relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <m.div
+          key={`subagent-stage:${logicalSubagentKey}`}
+          data-slot="subagent-stage-motion"
+          data-stage={subagentTransition.stage}
+          initial={stageInitial}
+          animate={stageAnimateTarget}
+          transition={stageTransition}
+          onAnimationComplete={() => {
+            if (useReducedStageFade) {
+              subagentTransition.markEnterSettled();
+            }
+          }}
+          className="flex min-h-0 flex-1 flex-col"
         >
-          <CorridorColumn style={stageMaxWidthStyle} className="mx-auto w-full space-y-3">
-            {hasVisibleBody ? (
-              <MessageTurn
-                key={`${view.session?.sessionId}:${effectiveSubagentId}`}
-                turn={subTurn}
-                isActiveTurn={isLive}
-                isLatestTurn
-                isHydrated={!isLive}
-                capabilities={view.capabilities}
-                onOpenDiff={onOpenDiff}
-                canFork={false}
-                canRollback={false}
-                canRollbackFiles={false}
-              />
-            ) : (
-              <div className="rounded-xl border border-border/70 bg-card/70 px-5 py-6 text-center text-[13px] text-muted-foreground">
-                {isLive ? t('subagent.initializing') : t('subagent.noRecords')}
-              </div>
-            )}
+          <div
+            ref={scrollRef}
+            data-slot="subagent-view-scroll"
+            data-timeline-scroll
+            onScroll={handleScroll}
+            style={reserveStyle}
+            className="verdor-floating-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-6"
+          >
+            <CorridorColumn
+              style={stageMaxWidthStyle}
+              className="mx-auto w-full"
+            >
+              <div data-slot="subagent-view-column" className="w-full space-y-3">
+                {hasVisibleBody ? (
+                  <MessageTurn
+                    key={logicalSubagentKey}
+                    turn={subTurn}
+                    isActiveTurn={isLive}
+                    isLatestTurn
+                    isHydrated={!isLive}
+                    hydratedItemIds={hydratedItemIds}
+                    animatedStepIds={animatedStepIds}
+                    capabilities={view.capabilities}
+                    onOpenDiff={onOpenDiff}
+                    canFork={false}
+                    canRollback={false}
+                    canRollbackFiles={false}
+                  />
+                ) : (
+                  <div className="select-none rounded-xl border border-border/70 bg-card/70 px-5 py-6 text-center text-[13px] text-muted-foreground">
+                    {isLive ? t('subagent.initializing') : t('subagent.noRecords')}
+                  </div>
+                )}
 
-            {isLive ? (
-              <div
-                data-slot="subagent-live-progress"
-                className="flex items-center gap-2 text-[12.5px] text-muted-foreground"
-              >
-                <Loader2 className="size-3.5 spin-slow text-emphasis" strokeWidth={1.75} />
-                <span>
-                  {hasRichProgress
-                    ? t('subagent.liveProgressRich')
-                    : t('subagent.liveProgressStarting')}
-                </span>
+                {isLive ? (
+                  <div
+                    data-slot="subagent-live-progress"
+                    className="flex select-none items-center gap-2 text-[12.5px] text-muted-foreground"
+                  >
+                    <Loader2 className="size-3.5 spin-slow text-emphasis" strokeWidth={1.75} />
+                    <span>
+                      {hasRichProgress
+                        ? t('subagent.liveProgressRich')
+                        : t('subagent.liveProgressStarting')}
+                    </span>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-          </CorridorColumn>
-        </div>
+            </CorridorColumn>
+          </div>
+        </m.div>
         <ScrollEdgeBlurFade
           scrollRef={scrollRef}
-          observeKey={`${view.session?.sessionId ?? ''}:${effectiveSubagentId}`}
+          observeKey={`${logicalSubagentKey}:${subagentTransition.stage}`}
           rightInsetPx={10}
         />
       </div>
 
       {/* 底部只读提示栏：严格无对话框 / 无输入舱；有待审批时引导回到主对话统一裁决 */}
-      <footer
+      <m.footer
         data-slot="subagent-readonly-footer"
+        initial={footerInitial}
+        animate={{ opacity: 1, y: 0 }}
+        transition={chromeTransition}
         style={reserveStyle}
-        className="shrink-0 px-6 pb-4 pt-2"
+        className="shrink-0 select-none px-6 pb-4 pt-2"
       >
         <CorridorColumn
           style={stageMaxWidthStyle}
@@ -499,10 +773,10 @@ export function SubagentConversationView({
                 : 'text-emphasis hover:bg-emphasis/10',
             )}
           >
-            {hasPendingApprovalsInMain ? t('subagent.gotoMainApproval') : t('subagent.backToMain')}
+            {hasPendingApprovalsInMain ? t('subagent.gotoMainApproval') : backLabel}
           </button>
         </CorridorColumn>
-      </footer>
+      </m.footer>
 
       <ChatStageResizeHandles columnBoardReservePx={columnBoardReservePx} />
     </div>

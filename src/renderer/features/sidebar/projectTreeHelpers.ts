@@ -291,11 +291,30 @@ export function formatCompactModelLabel(modelId?: string | null, provider?: stri
   if (gptMatch) {
     return gptMatch[1].replace(/^gpt/i, 'GPT').replace(/_/g, '-');
   }
-  const geminiMatch = /^gemini[-_]([\d.]+)(?:[-_](pro|flash))?/i.exec(lower);
+  const geminiCodenameMatch =
+    /^gemini[-_]([\d.]+)[-_](carbon|neon|helium|hydrogen|argon)(?:[-_](xhigh|high|medium|low))?$/i.exec(
+      lower,
+    );
+  if (geminiCodenameMatch) {
+    const codename =
+      geminiCodenameMatch[2]!.charAt(0).toUpperCase() +
+      geminiCodenameMatch[2]!.slice(1).toLowerCase();
+    const effortRaw = geminiCodenameMatch[3]?.toLowerCase();
+    const effort =
+      effortRaw === 'xhigh'
+        ? ' (XHigh)'
+        : effortRaw
+          ? ` (${effortRaw.charAt(0).toUpperCase()}${effortRaw.slice(1)})`
+          : '';
+    return `Gemini ${codename}${effort}`;
+  }
+  const geminiMatch = /^gemini[-_]([\d.]+)(?:[-_](pro|flash[-_]?lite|flash))?(?:[-_](preview|exp|thinking))?$/i.exec(lower);
   if (geminiMatch) {
-    return geminiMatch[2] && geminiMatch[2] === 'flash'
-      ? `Gemini ${geminiMatch[1]} Flash`
-      : `Gemini ${geminiMatch[1]}`;
+    const variant = geminiMatch[2]?.toLowerCase() ?? '';
+    if (variant.includes('lite')) return `Gemini ${geminiMatch[1]} Flash Lite`;
+    if (variant === 'flash') return `Gemini ${geminiMatch[1]} Flash`;
+    if (variant === 'pro') return `Gemini ${geminiMatch[1]} Pro`;
+    return `Gemini ${geminiMatch[1]}`;
   }
   const deepseekMatch = /^deepseek[-_](r\d+|v\d+(?:\.\d+)?)/i.exec(lower);
   if (deepseekMatch) {

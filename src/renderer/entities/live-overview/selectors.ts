@@ -28,6 +28,12 @@ import {
   isSubSessionCreationToolCall,
   isSubagentToolCall,
 } from '@/entities/timeline/classifier';
+import {
+  canSubagentInheritParentModel,
+  extractSessionActiveModelId,
+  normalizeSubagentModelId,
+  selectAuthoritativeSubagentModel,
+} from '@/entities/timeline/subagentModel';
 import type {
   ExternalSubagentActivityStep,
   SessionViewState,
@@ -114,6 +120,8 @@ export interface LiveSubAgentItem {
   readonly harnessKind?: SessionSummary__Output['harnessKind'];
   readonly providerId?: string;
   readonly modelId?: string;
+  readonly modelProvider?: string;
+  readonly modelInherited?: boolean;
   readonly controlMode?: SessionSummary__Output['controlMode'];
   readonly canCancel?: boolean;
   readonly activityCount?: number;
@@ -553,7 +561,10 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       ? session.harnessKind
       : undefined;
   const parentProviderId = (session?.providerId || '').trim() || undefined;
-  const parentModelId = (session?.modelId || '').trim() || undefined;
+  const parentModelId = extractSessionActiveModelId(session, view.configOptions) || undefined;
+  const parentModelProvider = (session?.modelProvider || '').trim() || undefined;
+  const externalById = new Map<string, (typeof view.externalSubagents)[number]>();
+  const externalMergedFromTool = new Set<string>();
   const approvals = new Set(view.pendingApprovals.map((approval) => approval.toolCallId));
   const toolByCallId = new Map<string, ToolCallTimelineItem>();
   for (const item of view.items) {
@@ -708,6 +719,9 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     if (updatedMs > 0) {
       externalUpdatedMsById.set(subId, updatedMs);
     }
+    externalById.set(subId, ext);
+    const extModelId = normalizeSubagentModelId(ext.modelId);
+    const extModelProvider = (ext.modelProvider || '').trim();
 
     subAgents.set(subId, {
       id: subId,
@@ -720,7 +734,8 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       isSubSession: false,
       ...(parentHarnessKind ? { harnessKind: parentHarnessKind } : {}),
       ...(parentProviderId ? { providerId: parentProviderId } : {}),
-      ...(parentModelId ? { modelId: parentModelId } : {}),
+      ...(extModelId ? { modelId: extModelId } : {}),
+      ...(extModelProvider ? { modelProvider: extModelProvider } : {}),
       canCancel: Boolean(ext.canCancel),
       activityCount: ext.activities.length,
       ...(latestActivity ? { latestActivity } : {}),
@@ -835,6 +850,22 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
           mergedCreatedMs,
         );
         const isMergedLive = mergedStatus === 'running' || mergedStatus === 'approval';
+        externalMergedFromTool.add(key);
+        const linkedExt = externalById.get(key);
+        const explicitToolModel = normalizeSubagentModelId(subMeta?.model);
+        const authoritativeModel = selectAuthoritativeSubagentModel(explicitToolModel, linked.modelId);
+        const allowInherit = canSubagentInheritParentModel({
+          toolName: item.toolName,
+          subagentId: key,
+          recognitionTier: linkedExt?.recognitionTier,
+          explicitInherit: Boolean(subMeta?.inheritModel),
+        });
+        const resolvedModelId = authoritativeModel || (allowInherit && parentModelId ? parentModelId : '');
+        const resolvedModelProvider =
+          linked.modelProvider || (!authoritativeModel && resolvedModelId ? parentModelProvider : undefined);
+        const resolvedModelInherited =
+          Boolean(resolvedModelId) &&
+          (!authoritativeModel || (Boolean(subMeta?.inheritModel) && !explicitToolModel));
         subAgents.set(key, {
           ...linked,
           role: mergedRole,
@@ -842,7 +873,9 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
           ...(mergedPurpose ? { spawnPurpose: mergedPurpose } : {}),
           ...(!linked.harnessKind && parentHarnessKind ? { harnessKind: parentHarnessKind } : {}),
           ...(!linked.providerId && parentProviderId ? { providerId: parentProviderId } : {}),
-          ...(subMeta?.model && !linked.modelId ? { modelId: subMeta.model } : {}),
+          ...(resolvedModelId ? { modelId: resolvedModelId } : {}),
+          ...(resolvedModelProvider ? { modelProvider: resolvedModelProvider } : {}),
+          ...(resolvedModelInherited ? { modelInherited: true } : {}),
           hint: linked.latestActivity || mergedPurpose || linked.hint,
           status: mergedStatus,
           ...(mergedCreatedMs > 0 ? { createdUnixMs: mergedCreatedMs } : {}),
@@ -888,7 +921,15 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
             typeof args.harness_kind === 'string' && args.harness_kind.trim()
               ? undefined
               : parentHarnessKind;
-          const delegateModelId = subMeta?.model || parentModelId;
+          const explicitDelegateModel = normalizeSubagentModelId(subMeta?.model);
+          const allowDelegateInherit = canSubagentInheritParentModel({
+            toolName: item.toolName,
+            subagentId: childId,
+            explicitInherit: Boolean(subMeta?.inheritModel),
+          });
+          const delegateModelId =
+            explicitDelegateModel || (allowDelegateInherit && parentModelId ? parentModelId : '');
+          const delegateModelInherited = Boolean(delegateModelId) && !explicitDelegateModel;
           const isDelegateLive = derivedStatus === 'running' || derivedStatus === 'approval';
           subAgents.set(key, {
             id: key,
@@ -905,6 +946,12 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
               : {}),
             ...(linked?.modelId || delegateModelId
               ? { modelId: linked?.modelId ?? delegateModelId }
+              : {}),
+            ...(!linked?.modelId && delegateModelInherited
+              ? {
+                  modelInherited: true,
+                  ...(parentModelProvider ? { modelProvider: parentModelProvider } : {}),
+                }
               : {}),
             status: derivedStatus,
             hint: promptText || hint,
@@ -994,6 +1041,29 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
           createdAtLabel: dateLabel(nextTimestamp),
         },
       });
+    }
+  }
+
+  // 对未在父时间线匹配到委派工具的独立 external_subagent，仅当满足同引擎继承条件时才回落父会话模型。
+  if (parentModelId) {
+    for (const [subId, entry] of subAgents.entries()) {
+      if (entry.kind !== 'external_subagent' || entry.modelId || externalMergedFromTool.has(subId)) {
+        continue;
+      }
+      const ext = externalById.get(subId);
+      if (
+        canSubagentInheritParentModel({
+          subagentId: subId,
+          recognitionTier: ext?.recognitionTier,
+        })
+      ) {
+        subAgents.set(subId, {
+          ...entry,
+          modelId: parentModelId,
+          ...(parentModelProvider ? { modelProvider: parentModelProvider } : {}),
+          modelInherited: true,
+        });
+      }
     }
   }
 

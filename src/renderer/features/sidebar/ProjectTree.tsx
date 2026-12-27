@@ -503,13 +503,17 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       }
       // 严守视角正交不变量：点击会话行直达其真实归属 `/nodes/$nodeId/sessions/$sessionId`，绝不篡改 viewScope。
       React.startTransition(() => {
+        const sessionStore = useSessionStore.getState();
+        if (sessionStore.activeSessionId === session.sessionId && sessionStore.activeSubagentId) {
+          sessionStore.focusExternalSubagent(null);
+        }
         if (targetNodeId) {
           void navigate({
             to: '/nodes/$nodeId/sessions/$sessionId',
             params: { nodeId: targetNodeId, sessionId: session.sessionId },
           });
         } else {
-          void useSessionStore.getState().selectSession(session.sessionId);
+          void sessionStore.selectSession(session.sessionId);
         }
       });
     },

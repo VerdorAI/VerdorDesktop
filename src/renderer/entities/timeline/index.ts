@@ -138,6 +138,19 @@ export {
 } from './reducer';
 export { buildSubagentTimelineTurn } from './reducer-subagents';
 export {
+  canSubagentInheritParentModel,
+  extractSessionActiveModelId,
+  formatReadableModelSlug,
+  formatSubagentModelPresentation,
+  isExplicitInheritModelValue,
+  isSubagentModelPlaceholder,
+  normalizeSubagentModelId,
+  resolveSubagentEffectiveModel,
+  selectAuthoritativeSubagentModel,
+  type ResolvedSubagentModel,
+  type SubagentModelPresentation,
+} from './subagentModel';
+export {
   hydrateSessionSnapshot,
   mergeRefreshedSessionSnapshot,
   prependOlderSessionMessages,

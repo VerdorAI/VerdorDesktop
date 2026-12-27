@@ -15,6 +15,7 @@ import type {
 } from '@shared/types/index';
 import { classifyActivityStep, isAsyncSubagentSpawnTool } from './classifier';
 import { parseTimestamp } from './reducer-helpers';
+import { selectAuthoritativeSubagentModel } from './subagentModel';
 import {
   tChat,
   type ExternalSubagentActivityStep,
@@ -72,6 +73,8 @@ function createPlaceholderSubagent(subagentId: string, ts: number): ExternalSuba
     state: 'running',
     canCancel: false,
     cwd: '',
+    modelId: '',
+    modelProvider: '',
     createdUnixMs: ts,
     updatedUnixMs: ts,
     activities: [],
@@ -106,6 +109,8 @@ function mergeSnapshotIntoState(
     state: snap.state !== undefined && snap.state !== '' ? snap.state : (existing?.state ?? ''),
     canCancel: snap.canCancel,
     cwd: snap.cwd || existing?.cwd || '',
+    modelId: selectAuthoritativeSubagentModel(existing?.modelId, snap.modelId),
+    modelProvider: (snap.modelProvider || existing?.modelProvider || '').trim(),
     createdUnixMs,
     updatedUnixMs,
     activities: existing?.activities ?? [],
@@ -384,6 +389,8 @@ function reconcileSubagentAliases(
         parentToolCallId: merged.parentToolCallId || alias.parentToolCallId,
         title: merged.title || alias.title,
         description: merged.description || alias.description,
+        modelId: selectAuthoritativeSubagentModel(alias.modelId, merged.modelId),
+        modelProvider: (merged.modelProvider || alias.modelProvider || '').trim(),
         createdUnixMs,
         updatedUnixMs,
         activities: nextActivities,

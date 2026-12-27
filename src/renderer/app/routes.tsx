@@ -684,6 +684,8 @@ export function createVerdorRouter(
         (store.activeSessionKey?.nodeId && store.activeSessionKey.nodeId !== params.nodeId)
       ) {
         void store.selectSession(params.sessionId, params.nodeId);
+      } else if (store.activeSubagentId) {
+        store.focusExternalSubagent(null);
       }
     },
     component: () => {

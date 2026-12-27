@@ -358,6 +358,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
           preferredTargetNodeId ||
           effectiveNodeId;
         React.startTransition(() => {
+          const sessionStore = useSessionStore.getState();
+          if (sessionStore.activeSessionId === sessionId && sessionStore.activeSubagentId) {
+            sessionStore.focusExternalSubagent(null);
+          }
           if (targetNodeId) {
             void navigate({
               to: '/nodes/$nodeId/sessions/$sessionId',

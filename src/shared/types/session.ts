@@ -1509,6 +1509,8 @@ export function normalizeExternalSubagentSnapshot(
     canCancel: Boolean(rec.canCancel ?? rec.can_cancel),
     cwd: String(rec.cwd ?? ''),
     updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+    modelId: String(rec.modelId ?? rec.model_id ?? ''),
+    modelProvider: String(rec.modelProvider ?? rec.model_provider ?? ''),
   };
 }
 

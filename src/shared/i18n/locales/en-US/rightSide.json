@@ -143,6 +143,7 @@
       "cancel": "Stop",
       "backgroundWatcher": "Background watcher",
       "watching": "Watching",
+      "inheritedModel": "Inherited from current chat",
       "stopped": "Stopped"
     },
     "deliverables": {

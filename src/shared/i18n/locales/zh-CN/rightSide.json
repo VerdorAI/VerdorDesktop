@@ -143,6 +143,7 @@
       "cancel": "中止",
       "backgroundWatcher": "后台监听",
       "watching": "监听中",
+      "inheritedModel": "继承自当前对话",
       "stopped": "已停止"
     },
     "deliverables": {

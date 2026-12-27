@@ -380,8 +380,10 @@ export interface SubagentStepMetadata {
   readonly agentType?: string;
   /** 委派任务指令或摘要说明。 */
   readonly prompt?: string;
-  /** 指定运行的模型名称（可选）。 */
+  /** 指定运行的模型名称（可选，已剔除 inherit/default 等占位词）。 */
   readonly model?: string;
+  /** 委派入参是否显式声明继承父会话模型（如 `Model: "inherit"`）。 */
+  readonly inheritModel?: boolean;
   /** 从返回载荷提取出的关联子代理或子会话标识（如 `conversationId`、`agentId`、`subSessionId`）。 */
   readonly childId?: string;
   /** 子会话是否启用隔离 Git 工作树（仅 `subsession` 派生时有效）。 */
@@ -438,6 +440,10 @@ export interface ExternalSubagentState {
   readonly canCancel: boolean;
   /** 子代理有效工作目录（可选）。 */
   readonly cwd: string;
+  /** 子代理实际使用或声明的模型标识（可选，由 Daemon 权威透传）。 */
+  readonly modelId?: string;
+  /** 子代理模型对应的供应方标识（可选）。 */
+  readonly modelProvider?: string;
   /** 首次观测到该子代理的时间戳（Unix 毫秒）。 */
   readonly createdUnixMs: number;
   /** 最近一次状态或活动更新时间戳（Unix 毫秒）。 */
