@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Dialog } from '@base-ui/react/dialog';
-import { ArrowLeft, ChevronsRight, PanelRightClose, X } from 'lucide-react';
+import { ArrowLeft, ChevronsRight, ExternalLink, PanelRightClose, X } from 'lucide-react';
 import { FileTypeColorIcon } from '@/components/icons';
 import {
   buildFileLabelDragDescriptor,
@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils';
 import { detectRuntime } from '@/platform/runtime';
 import { useArtifactStore } from '@/stores/artifact.store';
 import { useBrowserStore } from '@/stores/browser.store';
+import { usePluginStore } from '@/stores/plugin.store';
 import {
   resolveSessionFocusWorkspaceRoot,
   resolveSessionMounts,
@@ -134,6 +135,58 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   const closeTabInPane = useUiStore((s) => s.closeTabInPane);
   const openPluginInPane = useUiStore((s) => s.openPluginInPane);
   const closePluginTabInPane = useUiStore((s) => s.closePluginTabInPane);
+  const pushToast = useUiStore((s) => s.pushToast);
+  const activePluginInfo = usePluginStore((s) =>
+    activePluginSlot
+      ? s.plugins.find((p) => p.pluginId === activePluginSlot.pluginId) ?? null
+      : null,
+  );
+  const popOutBlueprint = React.useMemo(() => {
+    if (!activePluginInfo || !activePluginInfo.enabled || !activePluginInfo.trusted) {
+      return null;
+    }
+    if (!activePluginInfo.abilitiesProvides.includes('ui.window@v1')) {
+      return null;
+    }
+    return (
+      activePluginInfo.windows?.find(
+        (w) => w.preset === 'panel' && w.allowPopOutFromTab,
+      ) ?? null
+    );
+  }, [activePluginInfo]);
+  const handlePopOutPluginTab = React.useCallback(async () => {
+    if (!activePluginSlot || !activePluginInfo || !popOutBlueprint) return;
+    const res = await usePluginStore.getState().popOutPluginTab({
+      pluginId: activePluginInfo.pluginId,
+      pluginDisplayName: activePluginInfo.displayName || activePluginSlot.title,
+      pluginIcon: popOutBlueprint.icon || activePluginSlot.icon,
+      workspaceRoot: activePluginInfo.workspaceRoot || useWorkspaceStore.getState().workspaceRoot,
+      sessionId: useSessionStore.getState().activeSessionId ?? '',
+      windowKey: popOutBlueprint.windowKey,
+      blueprint: popOutBlueprint,
+      title: popOutBlueprint.title || activePluginSlot.title,
+      uiMode: popOutBlueprint.uiMode,
+      viewId: (pane.selectedItemPath && pane.selectedItemPath !== 'main'
+        ? pane.selectedItemPath
+        : popOutBlueprint.viewId) || 'main',
+      entry: popOutBlueprint.entry,
+      grantedPermissions: activePluginInfo.grantedPermissions,
+    });
+    if (res.ok) {
+      closePluginTabInPane(paneIdx, activePluginSlot.tabId);
+    } else {
+      pushToast(t('shell.popOutToWindowFailed'), 'warning');
+    }
+  }, [
+    activePluginInfo,
+    activePluginSlot,
+    closePluginTabInPane,
+    pane.selectedItemPath,
+    paneIdx,
+    popOutBlueprint,
+    pushToast,
+    t,
+  ]);
   const activateFileTabGuarded = useUiStore((s) => s.activateFileTabGuarded);
   const pinFileTabInPane = useUiStore((s) => s.pinFileTabInPane);
   const closeFileTabGuarded = useUiStore((s) => s.closeFileTabGuarded);
@@ -640,6 +693,20 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               align="end"
               placement="trailing"
             />
+
+            {!isMobileViewport && activePluginSlot && popOutBlueprint ? (
+              <button
+                type="button"
+                data-slot="right-plugin-pop-out-btn"
+                data-plugin-id={activePluginSlot.pluginId}
+                onClick={() => void handlePopOutPluginTab()}
+                aria-label={t('shell.popOutToWindow')}
+                title={t('shell.popOutToWindow')}
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            ) : null}
 
             {!isMobileViewport && isOverlaySheet && !isFilePreviewMaximized ? (
               <button
