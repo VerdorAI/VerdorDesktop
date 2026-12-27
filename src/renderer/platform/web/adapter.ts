@@ -52,10 +52,33 @@ import type {
   CancelContinuationResponse__Output,
   CheckMarketUpdatesInput,
   CheckMarketUpdatesResult,
+  ClosePluginWindowInput,
+  ClosePluginWindowResult,
+  DockPluginWindowInput,
+  DockPluginWindowResult,
+  ListPluginWindowsInput,
+  ListPluginWindowsResult,
+  OpenPluginWindowInput,
+  OpenPluginWindowResult,
+  PluginWindowCommandEvent,
+  PluginWindowDockedEvent,
+  PluginWindowListChangedEvent,
+  PopOutPluginTabInput,
+  PopOutPluginTabResult,
+  ReadPluginAssetChunkInput,
+  ReadPluginAssetChunkResult,
+  ReportPluginWindowStateInput,
+  ReportPluginWindowStateResult,
   RescanMarketplaceCapabilitiesInput,
   RescanMarketplaceCapabilitiesResult,
   SetExternalCapabilityDecisionInput,
   SetExternalCapabilityDecisionResult,
+  SetPluginAutoPopupSuppressedInput,
+  SetPluginAutoPopupSuppressedResult,
+  ToggleAllPluginOverlaysInput,
+  ToggleAllPluginOverlaysResult,
+  UpdatePluginWindowInput,
+  UpdatePluginWindowResult,
   CompletePluginMentionInput,
   CompletePluginMentionResult,
   CommitContinuationInput,
@@ -290,6 +313,7 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   sanitizeNotificationPreferences,
 } from '@shared/types/notifications';
+import { normalizePluginWindowCommandNotice } from '@shared/types/plugin';
 import {
   buildCanonicalArtifactRef,
   computeArtifactOriginHash,
@@ -1753,6 +1777,123 @@ export class WebConnectAdapter implements VerdorClient {
     req: SetExternalCapabilityDecisionInput,
   ): Promise<SetExternalCapabilityDecisionResult> {
     return pluginRpc.setExternalCapabilityDecisionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 流式分片读取受信任插件沙盒内的大体积静态资产（`design/0091`）。 */
+  readPluginAssetChunk(req: ReadPluginAssetChunkInput): Promise<ReadPluginAssetChunkResult> {
+    const endpoint = req.nodeId?.trim()
+      ? this.root.getEndpointConfigForNode(req.nodeId.trim())
+      : this.getEndpointConfig();
+    return pluginRpc.readPluginAssetChunkViaConnect(endpoint, req);
+  }
+
+  /** 向归属守护进程上报插件独立窗口脱敏状态快照（`design/0091`）。 */
+  reportPluginWindowState(
+    req: ReportPluginWindowStateInput,
+  ): Promise<ReportPluginWindowStateResult> {
+    const endpoint = req.nodeId?.trim()
+      ? this.root.getEndpointConfigForNode(req.nodeId.trim())
+      : this.getEndpointConfig();
+    const prefs = readPreferencesFromStorage();
+    return pluginRpc.reportPluginWindowStateViaConnect(endpoint, {
+      ...req,
+      clientId: req.clientId?.trim() || prefs.clientId,
+    });
+  }
+
+  openPluginWindow(_req: OpenPluginWindowInput): Promise<OpenPluginWindowResult> {
+    return Promise.resolve({ ok: false, errorReason: 'UNSUPPORTED' });
+  }
+
+  updatePluginWindow(_req: UpdatePluginWindowInput): Promise<UpdatePluginWindowResult> {
+    return Promise.resolve({ ok: false, errorReason: 'UNSUPPORTED' });
+  }
+
+  closePluginWindow(_req?: ClosePluginWindowInput): Promise<ClosePluginWindowResult> {
+    return Promise.resolve({ ok: true, closedCount: 0 });
+  }
+
+  listPluginWindows(_req?: ListPluginWindowsInput): Promise<ListPluginWindowsResult> {
+    const prefs = readPreferencesFromStorage();
+    return Promise.resolve({
+      windows: [],
+      overlaysHidden: Boolean(prefs.pluginWindows?.overlaysHidden),
+    });
+  }
+
+  async setPluginAutoPopupSuppressed(
+    req: SetPluginAutoPopupSuppressedInput,
+  ): Promise<SetPluginAutoPopupSuppressedResult> {
+    const prefs = readPreferencesFromStorage();
+    const key = req.daemonId?.trim()
+      ? `${req.daemonId.trim()}::${req.pluginId.trim()}`
+      : req.pluginId.trim();
+    const current = new Set(prefs.pluginWindows?.suppressedAutoPopupPlugins ?? []);
+    if (req.suppressed) {
+      if (key) current.add(key);
+    } else {
+      current.delete(key);
+      current.delete(req.pluginId.trim());
+    }
+    const nextList = Array.from(current);
+    await this.updatePreferences({
+      pluginWindows: {
+        ...(prefs.pluginWindows ?? {}),
+        suppressedAutoPopupPlugins: nextList,
+      },
+    });
+    return {
+      ok: true,
+      suppressed: Boolean(req.suppressed),
+      suppressedAutoPopupPlugins: nextList,
+    };
+  }
+
+  async toggleAllPluginOverlays(
+    req?: ToggleAllPluginOverlaysInput,
+  ): Promise<ToggleAllPluginOverlaysResult> {
+    const prefs = readPreferencesFromStorage();
+    const nextHidden =
+      typeof req?.hidden === 'boolean' ? req.hidden : !Boolean(prefs.pluginWindows?.overlaysHidden);
+    await this.updatePreferences({
+      pluginWindows: {
+        ...(prefs.pluginWindows ?? {}),
+        overlaysHidden: nextHidden,
+      },
+    });
+    return { overlaysHidden: nextHidden, affectedCount: 0 };
+  }
+
+  popOutPluginTab(_req: PopOutPluginTabInput): Promise<PopOutPluginTabResult> {
+    return Promise.resolve({ ok: false, errorReason: 'UNSUPPORTED' });
+  }
+
+  dockPluginWindow(req: DockPluginWindowInput): Promise<DockPluginWindowResult> {
+    return Promise.resolve({ ok: false, pluginId: req.pluginId, windowKey: req.windowKey });
+  }
+
+  /** 订阅 Connect-Web 通知流中的 `PluginWindowCommandNotice` 事件（严格透传 `nodeId`）。 */
+  onPluginWindowCommand(cb: (event: WithNodeId<PluginWindowCommandEvent>) => void): () => void {
+    return this.onNotice((frame) => {
+      if (frame.payload === 'pluginWindowCommand' && frame.pluginWindowCommand) {
+        const normalized = normalizePluginWindowCommandNotice(
+          frame.pluginWindowCommand,
+          frame.nodeId,
+        );
+        cb({
+          ...normalized,
+          nodeId: frame.nodeId ?? '',
+        });
+      }
+    });
+  }
+
+  onPluginWindowListChanged(_cb: (event: PluginWindowListChangedEvent) => void): () => void {
+    return () => undefined;
+  }
+
+  onPluginWindowDocked(_cb: (event: PluginWindowDockedEvent) => void): () => void {
+    return () => undefined;
   }
 
   /** 获取远端节点已登录助手的订阅配额与本地用量总览。 */

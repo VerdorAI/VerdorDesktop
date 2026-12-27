@@ -21,7 +21,7 @@
  * @packageDocumentation
  */
 
-export { IPC_EVENTS, IPC_INVOKE } from './channels';
+export { IPC_COMPUTER_CONTROL, IPC_EVENTS, IPC_INVOKE, IPC_PLUGIN_WINDOW } from './channels';
 export type {
   ArtifactAPI,
   AutomationAPI,

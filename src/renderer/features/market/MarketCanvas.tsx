@@ -10,23 +10,14 @@
 
 import * as React from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
-import { AnimatePresence, m, type Transition } from 'motion/react';
-import { Globe, PanelLeftOpen, Plus, Settings } from 'lucide-react';
+import { ChevronLeft, Globe, PanelLeftOpen, Plus, Settings } from 'lucide-react';
 import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
 import { WindowControls } from '@/components/layout/WindowControls';
 import { Button } from '@/components/ui/button';
 import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
 import { useSettingsTargetNodeStore } from '@/features/settings/settingsTargetNode';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
-import { floatingShellVariants } from '@/components/ui/floating-panel';
-import { ResizeHandle } from '@/components/ui/resize-handle';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import {
-  SPRING_VELVET_DISMISS,
-  SPRING_VELVET_PANEL,
-  TRANSITION_REDUCED_FADE,
-  resolveVelvetTransition,
-} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { isMacPlatform } from '@/lib/keybindings';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -35,6 +26,7 @@ import {
   useConnectionStore,
 } from '@/stores/connection.store';
 import {
+  buildMarketItemKey,
   useMarketStore,
   type MarketAddTrack,
   type MarketInstalledTab,
@@ -43,10 +35,7 @@ import {
 import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import {
-  MARKET_DETAIL_WIDTH_MAX,
-  MARKET_DETAIL_WIDTH_MIN,
   MOBILE_BREAKPOINT_PX,
-  RIGHT_BASE_CHAT_MIN_RESERVE,
   useUiStore,
 } from '@/stores/ui.store';
 import { MarketDiscoverView } from './MarketDiscoverView';
@@ -55,12 +44,10 @@ import { MarketRSide } from './MarketRSide';
 import { isExternalNeedsApproval, isUntrustedPlugin } from './marketHelpers';
 
 // ==============================
-// 私有动画与断点常量
+// 私有断点常量与导出类型
 // ==============================
 
 const NARROW_SIDEBAR_BREAKPOINT = 1024;
-const DETAIL_MARGIN_GAP = 10;
-const WIDE_DRAWER_DEFAULT_PX = 504;
 
 export type ActiveMarketTab = 'verdor' | 'agent' | 'installed';
 
@@ -116,12 +103,13 @@ export const MarketCanvas: React.FC = () => {
   );
 
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
-  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
-  const marketDetailWidthPx = useUiStore((s) => s.marketDetailWidthPx);
-  const setMarketDetailWidthPx = useUiStore((s) => s.setMarketDetailWidthPx);
+  const sidebarOpen = useUiStore((s) => s.sidebarOpen);
 
   const targetNodeId = useMarketStore((s) => s.targetNodeId);
   const setTargetNodeId = useMarketStore((s) => s.setTargetNodeId);
+  const selection = useMarketStore((s) => s.activeSelection);
+  const setSelection = useMarketStore((s) => s.setActiveSelection);
+  const detailByKey = useMarketStore((s) => s.detailByKey);
 
   const connectedDevices = React.useMemo(
     () => devices.filter((d) => d.status === 'connected'),
@@ -220,31 +208,10 @@ export const MarketCanvas: React.FC = () => {
   const activeTab: ActiveMarketTab = resolveActiveMarketTab(search.view, search.section);
   const installedTab: MarketInstalledTab = resolveInstalledSubTab(search.tab);
 
-  const [selection, setSelection] = React.useState<MarketSelection | null>(() => {
-    if (typeof search.plugin === 'string' && search.plugin.trim().length > 0) {
-      return { kind: 'plugin', pluginId: search.plugin.trim() };
-    }
-    if (typeof search.item === 'string' && search.item.includes('/')) {
-      const idx = search.item.indexOf('/');
-      return {
-        kind: 'catalog',
-        sourceId: search.item.slice(0, idx),
-        listingId: search.item.slice(idx + 1),
-      };
-    }
-    if (search.view === 'sources') {
-      return { kind: 'sources' };
-    }
-    return null;
-  });
-  const [wideRead, setWideRead] = React.useState(false);
-  const [draggingDetail, setDraggingDetail] = React.useState(false);
-  const [draftDetailWidth, setDraftDetailWidth] = React.useState<number | null>(null);
   const [viewportWidth, setViewportWidth] = React.useState<number>(() =>
     typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440,
   );
   const canvasRef = React.useRef<HTMLDivElement | null>(null);
-  const resizeCleanupRef = React.useRef<(() => void) | null>(null);
 
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -252,39 +219,26 @@ export const MarketCanvas: React.FC = () => {
     window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('resize', onResize);
-      resizeCleanupRef.current?.();
     };
   }, []);
 
   React.useEffect(() => {
     if (typeof search.plugin === 'string' && search.plugin.trim().length > 0) {
       const targetPluginId = search.plugin.trim();
-      setSelection((prev) =>
-        prev?.kind === 'plugin' && prev.pluginId === targetPluginId
-          ? prev
-          : { kind: 'plugin', pluginId: targetPluginId },
-      );
+      setSelection({ kind: 'plugin', pluginId: targetPluginId });
       return;
     }
     if (typeof search.item === 'string' && search.item.includes('/')) {
       const idx = search.item.indexOf('/');
       const sourceId = search.item.slice(0, idx);
       const listingId = search.item.slice(idx + 1);
-      setSelection((prev) =>
-        prev?.kind === 'catalog' && prev.sourceId === sourceId && prev.listingId === listingId
-          ? prev
-          : { kind: 'catalog', sourceId, listingId },
-      );
+      setSelection({ kind: 'catalog', sourceId, listingId });
       return;
     }
     if (search.view === 'sources') {
-      setSelection((prev) =>
-        prev?.kind === 'sources' || prev?.kind === 'source' || prev?.kind === 'source_create'
-          ? prev
-          : { kind: 'sources' },
-      );
+      setSelection({ kind: 'sources' });
     }
-  }, [search.item, search.plugin, search.view]);
+  }, [search.item, search.plugin, search.view, setSelection]);
 
   const lastRouteNodeIdRef = React.useRef<string | null>(routeNodeId);
 
@@ -294,7 +248,6 @@ export const MarketCanvas: React.FC = () => {
     lastRouteNodeIdRef.current = routeNodeId;
 
     if (routeChanged && isTargetNodeConnected(routeNodeId) && routeNodeId !== targetNodeId) {
-      setWideRead(false);
       setSelection(null);
       void setTargetNodeId(routeNodeId, { workspaceRoot: activeWorkspaceRoot, reload: false });
       return;
@@ -345,7 +298,7 @@ export const MarketCanvas: React.FC = () => {
     }
   }, [activeTab, nodeKey, setEcosystem, searchCatalog]);
 
-  // 单层 Escape 退栈：宽屏阅读 → 关闭右侧详情（高优先级模态窗打开时不拦截）
+  // 单层 Escape 退栈：从详情页返回列表（高优先级模态窗打开时不拦截）
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -360,12 +313,6 @@ export const MarketCanvas: React.FC = () => {
       ) {
         return;
       }
-      if (wideRead) {
-        event.preventDefault();
-        event.stopPropagation();
-        setWideRead(false);
-        return;
-      }
       if (selection) {
         event.preventDefault();
         event.stopPropagation();
@@ -374,7 +321,7 @@ export const MarketCanvas: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selection, wideRead]);
+  }, [selection, setSelection]);
 
   const updateRouteSearch = React.useCallback(
     (
@@ -403,7 +350,6 @@ export const MarketCanvas: React.FC = () => {
     (nextNodeId: string) => {
       const clean = nextNodeId.trim();
       if (!clean || clean === 'all') return;
-      setWideRead(false);
       setSelection(null);
       lastRouteNodeIdRef.current = clean;
       const nextWorkspaceRoot =
@@ -411,39 +357,40 @@ export const MarketCanvas: React.FC = () => {
       void setTargetNodeId(clean, { workspaceRoot: nextWorkspaceRoot, reload: false });
       updateRouteSearch({}, clean);
     },
-    [focusedNodeId, rawWorkspaceRoot, setTargetNodeId, updateRouteSearch],
+    [focusedNodeId, rawWorkspaceRoot, setSelection, setTargetNodeId, updateRouteSearch],
   );
 
   const handleSelectActiveTab = React.useCallback(
     (nextTab: ActiveMarketTab) => {
-      setWideRead(false);
+      setSelection(null);
       updateRouteSearch({ view: nextTab });
     },
-    [updateRouteSearch],
+    [setSelection, updateRouteSearch],
   );
 
   const handleSelectInstalledTab = React.useCallback(
     (nextTab: MarketInstalledTab) => {
-      setWideRead(false);
+      setSelection(null);
       updateRouteSearch({ view: 'installed', tab: nextTab });
     },
-    [updateRouteSearch],
+    [setSelection, updateRouteSearch],
   );
 
-  const handleOpenAddWizard = React.useCallback((opts?: OpenAddWizardOptions) => {
-    setWideRead(false);
-    setSelection({
-      kind: 'add',
-      track: opts?.track,
-      agentSubTab: opts?.agentSubTab,
-      pluginSubTab: opts?.pluginSubTab,
-    });
-  }, []);
+  const handleOpenAddWizard = React.useCallback(
+    (opts?: OpenAddWizardOptions) => {
+      setSelection({
+        kind: 'add',
+        track: opts?.track,
+        agentSubTab: opts?.agentSubTab,
+        pluginSubTab: opts?.pluginSubTab,
+      });
+    },
+    [setSelection],
+  );
 
   const handleOpenSourcesDrawer = React.useCallback(() => {
-    setWideRead(false);
     setSelection({ kind: 'sources' });
-  }, []);
+  }, [setSelection]);
 
   const handleOpenMarketplaceSettings = React.useCallback(() => {
     if (effectiveTargetNodeId) {
@@ -453,60 +400,12 @@ export const MarketCanvas: React.FC = () => {
   }, [effectiveTargetNodeId]);
 
   const handleOpenAddSource = React.useCallback(() => {
-    setWideRead(false);
     setSelection({ kind: 'source_create' });
-  }, []);
+  }, [setSelection]);
 
   const handleCloseDetail = React.useCallback(() => {
-    setWideRead(false);
     setSelection(null);
-  }, []);
-
-  // 动态拖拽调宽 Market RSide（严格保证 minWidth=360 且左侧 Market LSide >= 420px）
-  const handleStartResizeDetail = React.useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      if (wideRead) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const canvasRect = canvasRef.current?.getBoundingClientRect();
-      if (!canvasRect) return;
-
-      document.body.classList.add('resizing-col');
-      setDraggingDetail(true);
-
-      const maxAllowed = Math.min(
-        MARKET_DETAIL_WIDTH_MAX,
-        Math.max(
-          MARKET_DETAIL_WIDTH_MIN,
-          Math.floor(canvasRect.width - RIGHT_BASE_CHAT_MIN_RESERVE - DETAIL_MARGIN_GAP * 3),
-        ),
-      );
-      let latestWidth = marketDetailWidthPx;
-
-      const onMove = (moveEvent: MouseEvent) => {
-        const raw = Math.round(canvasRect.right - moveEvent.clientX - DETAIL_MARGIN_GAP);
-        latestWidth = Math.max(MARKET_DETAIL_WIDTH_MIN, Math.min(maxAllowed, raw));
-        setDraftDetailWidth(latestWidth);
-      };
-
-      const cleanup = () => {
-        document.body.classList.remove('resizing-col');
-        setDraggingDetail(false);
-        setDraftDetailWidth(null);
-        setMarketDetailWidthPx(latestWidth);
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', cleanup);
-        window.removeEventListener('blur', cleanup);
-        resizeCleanupRef.current = null;
-      };
-
-      resizeCleanupRef.current = cleanup;
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', cleanup);
-      window.addEventListener('blur', cleanup);
-    },
-    [marketDetailWidthPx, setMarketDetailWidthPx, wideRead],
-  );
+  }, [setSelection]);
 
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
@@ -516,6 +415,38 @@ export const MarketCanvas: React.FC = () => {
   const isMobileViewport = viewportWidth < MOBILE_BREAKPOINT_PX;
   const showExpandSidebarBtn = isNarrowViewport;
   const needsTrafficLightOffset = hasMacTrafficLights && isNarrowViewport;
+  const needsCollapsedToggleOffset = !isNarrowViewport && !sidebarOpen;
+
+  const selectionTitle = React.useMemo(() => {
+    if (!selection) return '';
+    switch (selection.kind) {
+      case 'plugin':
+        return (
+          plugins.find((p) => p.pluginId === selection.pluginId)?.displayName ||
+          selection.pluginId
+        );
+      case 'catalog': {
+        const key = buildMarketItemKey(selection.sourceId, selection.listingId);
+        return detailByKey[key]?.summary.displayName || selection.listingId;
+      }
+      case 'mcp':
+        return selection.name;
+      case 'mcp_create':
+        return t('market.rside.title.mcpCreate');
+      case 'mcp_edit':
+        return t('market.rside.title.mcpEdit', { name: selection.name });
+      case 'skill':
+        return selection.name;
+      case 'sources':
+        return t('market.rside.title.sources');
+      case 'source':
+        return sources.find((s) => s.id === selection.sourceId)?.name || selection.sourceId;
+      case 'source_create':
+        return t('market.rside.title.sourceCreate');
+      case 'add':
+        return t('market.rside.title.add');
+    }
+  }, [detailByKey, plugins, selection, sources, t]);
 
   const hasUntrustedPlugins = React.useMemo(
     () =>
@@ -543,44 +474,11 @@ export const MarketCanvas: React.FC = () => {
   );
   const installedTotalCount = plugins.length + mcpServers.length + standaloneSkillCount;
 
-  const isWideDrawerSelection =
-    selection?.kind === 'add' ||
-    selection?.kind === 'sources' ||
-    selection?.kind === 'source' ||
-    selection?.kind === 'source_create';
   const isSourcesDrawerActive =
     selection?.kind === 'sources' ||
     selection?.kind === 'source' ||
     selection?.kind === 'source_create';
-  const isCompactTopbar =
-    isMobileViewport || Boolean(selection) || viewportWidth < 1280;
-
-  const canvasAvailWidth = canvasRef.current?.clientWidth || viewportWidth;
-  const dynamicMaxDetailWidth = Math.min(
-    MARKET_DETAIL_WIDTH_MAX,
-    Math.max(
-      MARKET_DETAIL_WIDTH_MIN,
-      Math.floor(canvasAvailWidth - RIGHT_BASE_CHAT_MIN_RESERVE - DETAIL_MARGIN_GAP * 3),
-    ),
-  );
-  const preferredWidth =
-    draftDetailWidth ??
-    (isWideDrawerSelection
-      ? Math.max(marketDetailWidthPx, WIDE_DRAWER_DEFAULT_PX)
-      : marketDetailWidthPx);
-  const effectiveDetailWidth = Math.max(
-    MARKET_DETAIL_WIDTH_MIN,
-    Math.min(dynamicMaxDetailWidth, preferredWidth),
-  );
-
-  const detailEnterTransition: Transition = resolveVelvetTransition(
-    resolvedMotionMode,
-    SPRING_VELVET_PANEL,
-  );
-  const detailExitTransition: Transition = resolveVelvetTransition(
-    resolvedMotionMode,
-    SPRING_VELVET_DISMISS,
-  );
+  const isCompactTopbar = isMobileViewport || viewportWidth < 1180;
 
   const primaryTabs: ReadonlyArray<{
     readonly id: ActiveMarketTab;
@@ -602,40 +500,55 @@ export const MarketCanvas: React.FC = () => {
     <div
       ref={canvasRef}
       data-slot="market-canvas"
-      className="relative flex h-full min-h-0 w-full overflow-hidden select-none"
+      className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-sidebar select-none"
     >
-      {/* Market LSide：底层无边框主列表画布 */}
-      <div
-        data-slot="market-lside"
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      {/* 1. 单层 52px 无底线 L 型顶栏（与侧栏共享 bg-sidebar；选中详情时原地切面包屑返回，零双重顶栏） */}
+      <header
+        data-slot="market-topbar"
+        style={
+          isElectron
+            ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
+            : undefined
+        }
+        className={cn(
+          'flex shrink-0 items-center justify-between gap-2 bg-sidebar px-5',
+          isElectron ? 'verdor-drag-region h-[52px]' : 'h-12',
+          needsTrafficLightOffset && 'pl-[92px]',
+          needsCollapsedToggleOffset && (hasMacTrafficLights ? 'pl-[84px]' : 'pl-[48px]'),
+        )}
       >
-        {/* 统一顶部上下文栏（双市场平级导航 + 固定右侧精简操作带） */}
-        <header
-          data-slot="market-topbar"
-          style={
-            isElectron
-              ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
-              : undefined
-          }
-          className={cn(
-            'flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-4',
-            isElectron ? 'verdor-drag-region h-[52px]' : 'h-12',
-            needsTrafficLightOffset && 'pl-[92px]',
-          )}
-        >
-          <div className="flex min-w-0 shrink-0 items-center gap-2">
-            {showExpandSidebarBtn ? (
+        <div className="flex min-w-0 items-center gap-2">
+          {showExpandSidebarBtn ? (
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label={t('market.canvas.expandSidebar')}
+              title={t('market.canvas.expandSidebarTitle')}
+              className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground"
+            >
+              <PanelLeftOpen className="size-4" strokeWidth={1.75} />
+            </button>
+          ) : null}
+
+          {selection ? (
+            <div className="flex min-w-0 items-center gap-1.5">
               <button
                 type="button"
-                onClick={toggleSidebar}
-                aria-label={t('market.canvas.expandSidebar')}
-                title={t('market.canvas.expandSidebarTitle')}
-                className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                data-slot="market-rside-mobile-back"
+                onClick={handleCloseDetail}
+                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1.5 text-[13px] text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
               >
-                <PanelLeftOpen className="size-4" strokeWidth={1.75} />
+                <ChevronLeft className="size-3.5" strokeWidth={1.8} />
+                <span>{t('market.rside.back')}</span>
               </button>
-            ) : null}
-
+              <span aria-hidden="true" className="text-[13px] text-muted-foreground/45">
+                /
+              </span>
+              <h1 className="truncate text-[15px] font-medium text-foreground">
+                {selectionTitle}
+              </h1>
+            </div>
+          ) : (
             <SegmentedControl
               role="tablist"
               tone="bordered"
@@ -669,60 +582,62 @@ export const MarketCanvas: React.FC = () => {
                 ),
               }))}
             />
-          </div>
+          )}
+        </div>
 
-          <div
-            className="flex min-w-0 shrink-0 items-center gap-1.5"
-            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-          >
-            <ContextualDeviceScopePill
-              mode="target"
-              value={effectiveTargetNodeId}
-              onChange={handleTargetDeviceChange}
-              compact={isCompactTopbar}
-              popoverTitle={t('market.canvas.devicePopoverTitle')}
-              switchToastPrefix={t('market.canvas.deviceSwitchToastPrefix')}
-            />
-            {!isMobileViewport ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-slot="market-topbar-action-sources"
-                aria-pressed={isSourcesDrawerActive}
-                title={t('market.canvas.sourcesTitle', { count: sources.length })}
-                onClick={handleOpenSourcesDrawer}
-                className={cn(
-                  'shrink-0 whitespace-nowrap',
-                  isCompactTopbar && 'px-2.5',
-                  isSourcesDrawerActive && 'border-emphasis/50 bg-emphasis/8 text-emphasis',
-                )}
-              >
-                <Globe className="size-3.5" strokeWidth={1.75} />
-                <span>
-                  {isCompactTopbar
-                    ? t('market.canvas.sourcesShort', { count: sources.length })
-                    : t('market.canvas.sourcesFull', { count: sources.length })}
-                </span>
-              </Button>
-            ) : null}
-            {!isMobileViewport ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-slot="market-topbar-action-settings"
-                title={t('market.canvas.openSettingsTitle')}
-                onClick={handleOpenMarketplaceSettings}
-                className={cn(
-                  'shrink-0 whitespace-nowrap',
-                  isCompactTopbar && 'px-2.5',
-                )}
-              >
-                <Settings className="size-3.5" strokeWidth={1.75} />
-                <span>{t('market.canvas.openSettings')}</span>
-              </Button>
-            ) : null}
+        <div
+          className="flex min-w-0 shrink-0 items-center gap-1.5"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        >
+          <ContextualDeviceScopePill
+            mode="target"
+            value={effectiveTargetNodeId}
+            onChange={handleTargetDeviceChange}
+            compact={isCompactTopbar}
+            popoverTitle={t('market.canvas.devicePopoverTitle')}
+            switchToastPrefix={t('market.canvas.deviceSwitchToastPrefix')}
+          />
+          {!isMobileViewport && !selection ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-slot="market-topbar-action-sources"
+              aria-pressed={isSourcesDrawerActive}
+              title={t('market.canvas.sourcesTitle', { count: sources.length })}
+              onClick={handleOpenSourcesDrawer}
+              className={cn(
+                'shrink-0 whitespace-nowrap bg-background',
+                isCompactTopbar && 'px-2.5',
+                isSourcesDrawerActive && 'border-emphasis/50 bg-emphasis/8 text-emphasis',
+              )}
+            >
+              <Globe className="size-3.5" strokeWidth={1.75} />
+              <span>
+                {isCompactTopbar
+                  ? t('market.canvas.sourcesShort', { count: sources.length })
+                  : t('market.canvas.sourcesFull', { count: sources.length })}
+              </span>
+            </Button>
+          ) : null}
+          {!isMobileViewport && !selection ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-slot="market-topbar-action-settings"
+              title={t('market.canvas.openSettingsTitle')}
+              onClick={handleOpenMarketplaceSettings}
+              className={cn(
+                'shrink-0 whitespace-nowrap bg-background',
+                isCompactTopbar && 'px-2.5',
+              )}
+            >
+              <Settings className="size-3.5" strokeWidth={1.75} />
+              <span>{t('market.canvas.openSettings')}</span>
+            </Button>
+          ) : null}
+          {!selection ? (
             <Button
               type="button"
               size="sm"
@@ -733,174 +648,84 @@ export const MarketCanvas: React.FC = () => {
               <Plus className="size-3.5" strokeWidth={1.75} />
               <span>{isCompactTopbar ? t('market.canvas.addShort') : t('market.canvas.addFull')}</span>
             </Button>
-            {!(selection && !isMobileViewport) ? (
-              <WindowControls size="topbar" withDivider />
-            ) : null}
-          </div>
-        </header>
-
-        {/* Market LSide 唯一主滚动容器 */}
-        <div className="contain-panel min-h-0 flex-1 overflow-y-auto px-6 py-6">
-          <div className="mx-auto w-full max-w-[1040px]">
-            {showTargetDeviceBanner && targetDevice ? (
-              <div
-                data-slot="market-target-device-banner"
-                data-target-node-id={targetDevice.deviceId}
-                className="mb-4 flex items-center gap-2 rounded-lg border border-border/75 bg-secondary/35 px-3 py-2 text-[12px] text-muted-foreground"
-              >
-                <span
-                  aria-hidden="true"
-                  className="size-2 shrink-0 rounded-full"
-                  style={{
-                    backgroundColor: resolveDeviceColorTone(targetDevice.colorToken).dotColor,
-                  }}
-                />
-                <span className="min-w-0 truncate">
-                  {t('market.targetDeviceBanner', { device: targetDeviceAlias })}
-                </span>
-              </div>
-            ) : null}
-            {activeTab === 'installed' ? (
-              <MarketInstalledView
-                activeTab={installedTab}
-                onChangeTab={handleSelectInstalledTab}
-                selection={selection}
-                onSelect={(next) => setSelection(next)}
-                onOpenAddWizard={handleOpenAddWizard}
-                workspaceRoot={activeWorkspaceRoot}
-              />
-            ) : (
-              <MarketDiscoverView
-                marketMode={activeTab}
-                selection={selection}
-                workspaceRoot={activeWorkspaceRoot}
-                onSelectListing={(item) => {
-                  setSelection({
-                    kind: 'catalog',
-                    sourceId: item.sourceId,
-                    listingId: item.listingId,
-                  });
-                }}
-                onGoInstalled={() => handleSelectActiveTab('installed')}
-                onOpenAddWizard={handleOpenAddWizard}
-                onOpenSources={handleOpenSourcesDrawer}
-                onOpenAddSource={handleOpenAddSource}
-              />
-            )}
-          </div>
+          ) : null}
+          <WindowControls size="topbar" withDivider />
         </div>
-      </div>
+      </header>
 
-      {/* 宽屏阅读模式 Z-25 遮罩层 */}
-      <AnimatePresence>
-        {selection && wideRead && !isMobileViewport ? (
-          <m.div
-            key="market-wide-backdrop"
-            data-slot="market-rside-wide-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={TRANSITION_REDUCED_FADE}
-            onClick={() => setWideRead(false)}
-            className="fixed inset-0 z-[calc(var(--z-sheet)-1)] bg-black/20 dark:bg-black/40"
-          />
-        ) : null}
-      </AnimatePresence>
-
-      {/* Market RSide：圆角 12px 全高悬浮详情/向导抽屉 */}
-      <AnimatePresence initial={false}>
+      {/* 2. 左上 12px 圆角无缝纸墨主舞台（与 WorkbenchShell navigation-corners 像素级咬合） */}
+      <div
+        data-slot="market-lside"
+        className={cn(
+          'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background',
+          sidebarOpen && !isNarrowViewport && 'rounded-tl-xl',
+        )}
+      >
         {selection ? (
-          isMobileViewport ? (
-            <m.aside
-              key="market-rside-mobile"
-              initial={resolvedMotionMode === 'off' ? false : { x: '100%' }}
-              animate={{ x: 0, transition: detailEnterTransition }}
-              exit={{ x: '100%', transition: detailExitTransition }}
-              className="fixed inset-0 z-[var(--z-sheet)] flex flex-col bg-card"
-            >
-              <MarketRSide
-                selection={selection}
-                workspaceRoot={activeWorkspaceRoot}
-                wideRead={false}
-                isMobile
-                onToggleWideRead={() => {}}
-                onClose={handleCloseDetail}
-                onSelect={(next) => setSelection(next)}
-              />
-            </m.aside>
-          ) : wideRead ? (
-            <m.aside
-              key="market-rside-wide"
-              initial={resolvedMotionMode === 'off' ? false : { opacity: 0, x: 24 }}
-              animate={{ opacity: 1, x: 0, transition: detailEnterTransition }}
-              exit={{ opacity: 0, x: 24, transition: detailExitTransition }}
-              style={{ width: 'min(900px, calc(100% - 48px))' }}
-              className={cn(
-                floatingShellVariants({ surface: 'card' }),
-                'fixed top-2.5 right-2.5 bottom-2.5 z-[var(--z-sheet)] overflow-hidden rounded-xl border border-border bg-card',
-              )}
-            >
-              <MarketRSide
-                selection={selection}
-                workspaceRoot={activeWorkspaceRoot}
-                wideRead
-                isMobile={false}
-                showWindowControls
-                onToggleWideRead={() => setWideRead(false)}
-                onClose={handleCloseDetail}
-                onSelect={(next) => setSelection(next)}
-              />
-            </m.aside>
-          ) : (
-            <m.aside
-              key="market-rside-docked"
-              initial={
-                resolvedMotionMode === 'full'
-                  ? { opacity: 0.01, x: 24 }
-                  : { opacity: 0 }
-              }
-              animate={{ opacity: 1, x: 0, transition: detailEnterTransition }}
-              exit={
-                resolvedMotionMode === 'full'
-                  ? { opacity: 0, x: 24, transition: detailExitTransition }
-                  : { opacity: 0, transition: detailExitTransition }
-              }
-              style={{ width: effectiveDetailWidth }}
-              className={cn(
-                'relative my-2.5 mr-2.5 shrink-0',
-                draggingDetail ? '' : 'tx-panel',
-              )}
-            >
-              <ResizeHandle
-                orientation="vertical"
-                active={draggingDetail}
-                aria-label={t('market.canvas.resizeDetailAria')}
-                data-slot="market-rside-resize-handle"
-                onMouseDown={handleStartResizeDetail}
-                className="absolute top-3 bottom-3 left-0 z-[var(--z-local-float)] w-[6px] justify-start pl-[1px]"
-              />
-
-              <div
-                className={cn(
-                  floatingShellVariants({ surface: 'card' }),
-                  'h-full w-full overflow-hidden rounded-xl border border-border bg-card',
-                )}
-              >
-                <MarketRSide
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <MarketRSide
+              layoutMode="center"
+              selection={selection}
+              workspaceRoot={activeWorkspaceRoot}
+              wideRead={false}
+              isMobile={isMobileViewport}
+              onToggleWideRead={() => {}}
+              onClose={handleCloseDetail}
+              onSelect={(next) => setSelection(next)}
+            />
+          </div>
+        ) : (
+          <div className="contain-panel min-h-0 flex-1 overflow-y-auto px-6 py-6">
+            <div className="mx-auto w-full max-w-[1040px]">
+              {showTargetDeviceBanner && targetDevice ? (
+                <div
+                  data-slot="market-target-device-banner"
+                  data-target-node-id={targetDevice.deviceId}
+                  className="mb-4 flex items-center gap-2 rounded-lg border border-border/75 bg-secondary/35 px-3 py-2 text-[12px] text-muted-foreground"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-2 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor: resolveDeviceColorTone(targetDevice.colorToken).dotColor,
+                    }}
+                  />
+                  <span className="min-w-0 truncate">
+                    {t('market.targetDeviceBanner', { device: targetDeviceAlias })}
+                  </span>
+                </div>
+              ) : null}
+              {activeTab === 'installed' ? (
+                <MarketInstalledView
+                  activeTab={installedTab}
+                  onChangeTab={handleSelectInstalledTab}
+                  selection={selection}
+                  onSelect={(next) => setSelection(next)}
+                  onOpenAddWizard={handleOpenAddWizard}
+                  workspaceRoot={activeWorkspaceRoot}
+                />
+              ) : (
+                <MarketDiscoverView
+                  marketMode={activeTab}
                   selection={selection}
                   workspaceRoot={activeWorkspaceRoot}
-                  wideRead={false}
-                  isMobile={false}
-                  showWindowControls
-                  onToggleWideRead={() => setWideRead(true)}
-                  onClose={handleCloseDetail}
-                  onSelect={(next) => setSelection(next)}
+                  onSelectListing={(item) => {
+                    setSelection({
+                      kind: 'catalog',
+                      sourceId: item.sourceId,
+                      listingId: item.listingId,
+                    });
+                  }}
+                  onGoInstalled={() => handleSelectActiveTab('installed')}
+                  onOpenAddWizard={handleOpenAddWizard}
+                  onOpenSources={handleOpenSourcesDrawer}
+                  onOpenAddSource={handleOpenAddSource}
                 />
-              </div>
-            </m.aside>
-          )
-        ) : null}
-      </AnimatePresence>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

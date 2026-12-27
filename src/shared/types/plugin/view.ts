@@ -10,6 +10,7 @@ import type {
   PluginSemanticSurface,
   PluginSemanticTone,
 } from './manifest';
+import type { PluginWindowSummaryDto } from './window';
 
 // ==============================
 // SDUI 视图节点、文档与差分补丁结构
@@ -83,6 +84,8 @@ export interface PluginViewDocumentDto {
   readonly staleAfterMs?: number;
   /** 服务端提示后台正在静默刷新数据的指示标记（`design/0078`）。 */
   readonly revalidatingHint?: boolean;
+  /** 独立窗口/悬浮挂件脱敏紧凑状态摘要（`design/0091`，对应 `PluginViewDocument #12`）。 */
+  readonly windowSummary?: PluginWindowSummaryDto | null;
 }
 
 /**

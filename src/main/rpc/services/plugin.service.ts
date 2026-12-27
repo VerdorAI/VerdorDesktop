@@ -66,12 +66,16 @@ import {
   type PreviewLinkResult,
   type QueryPluginDataInput,
   type QueryPluginDataResult,
+  type ReadPluginAssetChunkInput,
+  type ReadPluginAssetChunkResult,
   type ReadPluginAssetInput,
   type ReadPluginAssetResult,
   type ReadPluginBundleFileInput,
   type ReadPluginBundleFileResult,
   type RemoveMarketSourceInput,
   type RemoveMarketSourceResult,
+  type ReportPluginWindowStateInput,
+  type ReportPluginWindowStateResult,
   type RescanMarketplaceCapabilitiesInput,
   type RescanMarketplaceCapabilitiesResult,
   type ResolvePluginApprovalInput,
@@ -1578,6 +1582,116 @@ export class PluginRpcService {
             return;
           }
           resolve(normalizeSetExternalCapabilityDecisionResult(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 流式分片读取受信任插件沙盒内的大体积静态资产（单片 `<= 1 MiB`，上限 `64 MiB`，`design/0091`）。
+   *
+   * @param req - 分片读取请求（`offset` 默认 `0`，`maxBytes` 默认 `1048576`）
+   * @param nodeId - 目标节点标识，省略时使用 `req.nodeId` 或连接池当前活跃节点
+   */
+  public readPluginAssetChunk(
+    req: ReadPluginAssetChunkInput,
+    nodeId?: string,
+  ): Promise<ReadPluginAssetChunkResult> {
+    const conn = this.pool.get(req.nodeId?.trim() || nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    const offset =
+      typeof req.offset === 'number' && Number.isFinite(req.offset) && req.offset > 0
+        ? Math.floor(req.offset)
+        : 0;
+    const maxBytes =
+      typeof req.maxBytes === 'number' && Number.isFinite(req.maxBytes) && req.maxBytes > 0
+        ? Math.min(1_048_576, Math.floor(req.maxBytes))
+        : 1_048_576;
+    return new Promise((resolve, reject) => {
+      conn.plugin.readPluginAssetChunk(
+        {
+          pluginId: req.pluginId.trim(),
+          workspaceRoot: req.workspaceRoot?.trim() ?? '',
+          assetPath: req.assetPath,
+          offset: String(offset),
+          maxBytes,
+          ifNoneMatch: req.ifNoneMatch ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          const rawChunk = res?.chunk;
+          const bytes =
+            rawChunk instanceof Uint8Array
+              ? rawChunk
+              : Buffer.isBuffer(rawChunk)
+                ? new Uint8Array(rawChunk)
+                : new Uint8Array(0);
+          const totalBytes = Number(res?.totalBytes ?? 0);
+          resolve({
+            notModified: Boolean(res?.notModified),
+            contentType: res?.contentType || 'application/octet-stream',
+            etag: res?.etag ?? '',
+            fileSha256: (res?.fileSha256 ?? '').trim().toLowerCase(),
+            totalBytes: Number.isFinite(totalBytes) && totalBytes >= 0 ? Math.floor(totalBytes) : 0,
+            chunk: bytes,
+            eof: Boolean(res?.eof),
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 向归属守护进程上报本机当前已打开的插件独立窗口脱敏快照（供 `host.window@v1 ListPluginWindows` 查询，`design/0091`）。
+   *
+   * @remarks
+   * 当连接旧版守护进程返回 gRPC `UNIMPLEMENTED` 时静默降级为 `{ ok: false, unimplemented: true }`，不阻塞桌面窗口流转。
+   */
+  public reportPluginWindowState(
+    req: ReportPluginWindowStateInput,
+    nodeId?: string,
+  ): Promise<ReportPluginWindowStateResult> {
+    const conn = this.pool.get(req.nodeId?.trim() || nodeId);
+    if (!conn) {
+      return Promise.resolve({ ok: false });
+    }
+    const clientId = req.clientId?.trim() || this.pool.getClientId();
+    return new Promise((resolve, reject) => {
+      conn.plugin.reportPluginWindowState(
+        {
+          clientId,
+          pluginId: req.pluginId.trim(),
+          workspaceRoot: req.workspaceRoot?.trim() ?? '',
+          windows: (req.windows ?? []).map((w) => ({
+            windowKey: w.windowKey,
+            preset: w.preset,
+            title: w.title,
+            visible: Boolean(w.visible),
+            focused: Boolean(w.focused),
+            alwaysOnTop: Boolean(w.alwaysOnTop),
+            logicalWidth: Math.max(0, Math.round(w.logicalWidth)),
+            logicalHeight: Math.max(0, Math.round(w.logicalHeight)),
+          })),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PREVIEW_LINK_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({ ok: false, unimplemented: true });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({ ok: Boolean(res?.ok) });
         },
       );
     });

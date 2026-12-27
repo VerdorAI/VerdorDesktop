@@ -3,8 +3,12 @@
  */
 
 import type {
+  ClosePluginWindowInput,
+  ClosePluginWindowResult,
   CompletePluginMentionInput,
   CompletePluginMentionResult,
+  DockPluginWindowInput,
+  DockPluginWindowResult,
   ExternalPluginInspectionDto,
   GetPluginSecretStatusInput,
   GetPluginSecretStatusResult,
@@ -17,11 +21,21 @@ import type {
   ListPendingPluginApprovalsInput,
   ListPluginBoardStatusInput,
   ListPluginSlashCommandsInput,
+  ListPluginWindowsInput,
+  ListPluginWindowsResult,
   NoticeFrame__Output,
+  OpenPluginWindowInput,
+  OpenPluginWindowResult,
   PluginActionApprovalDto,
   PluginBoardStatusItemDto,
   PluginInfoDto,
+  PluginOpenWindowInstanceDto,
   PluginSlashCommandDescriptorDto,
+  PluginWindowChromeModeDto,
+  PluginWindowCommandEvent,
+  PluginWindowPresetDto,
+  PopOutPluginTabInput,
+  PopOutPluginTabResult,
   QueryPluginDataInput,
   QueryPluginDataResult,
   ResolvePluginApprovalInput,
@@ -30,11 +44,14 @@ import type {
   ResolvePluginMentionResult,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
+  SetPluginAutoPopupSuppressedInput,
+  SetPluginAutoPopupSuppressedResult,
   SetPluginSecretsInput,
   SetPluginSecretsResult,
   SetPluginTrustInput,
   SuggestPluginCommitMessageInput,
   SuggestPluginCommitMessageResult,
+  ToggleAllPluginOverlaysResult,
   TrackPluginBoardStatusInput,
   TrackPluginBoardStatusResult,
   UninstallPluginInput,
@@ -43,6 +60,8 @@ import type {
   UntrackPluginBoardStatusResult,
   UpdateImportedPluginInput,
   UpdateImportedPluginResult,
+  UpdatePluginWindowInput,
+  UpdatePluginWindowResult,
 } from '@shared/types/index';
 import type { CachedPluginViewEntry } from '@/features/plugins/sdui/viewCache';
 
@@ -76,6 +95,36 @@ export interface QueryPluginDataStoreInput extends QueryPluginDataInput {
   readonly force?: boolean;
   /** 为 `true` 且存在已过期旧缓存时，立即返回旧快照并在后台并发去重重验。 */
   readonly staleWhileRevalidate?: boolean;
+}
+
+/** 纯 Web SPA 运行时顶层自由浮动插件窗口状态（`design/0091 §工作方式.5.1`）。 */
+export interface WebFloatingPluginWindowState {
+  readonly runtimeKey: string;
+  readonly nodeId: string;
+  readonly daemonId: string;
+  readonly pluginId: string;
+  readonly pluginDisplayName: string;
+  readonly pluginIcon: string;
+  readonly windowKey: string;
+  readonly preset: PluginWindowPresetDto;
+  readonly uiMode: 'declarative' | 'html';
+  readonly chromeMode: PluginWindowChromeModeDto;
+  readonly title: string;
+  readonly viewId: string;
+  readonly entry: string;
+  readonly workspaceRoot: string;
+  readonly sessionId: string;
+  readonly initialState?: Readonly<Record<string, unknown>>;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly zOrder: number;
+  readonly visible: boolean;
+  readonly alwaysOnTop: boolean;
+  readonly resizable: boolean;
+  readonly dockedEdge: 'left' | 'right' | null;
+  readonly allowDockToRightSide: boolean;
 }
 
 /** 单节点插件清单、SDUI 视图缓存与审批状态隔离分桶。 */
@@ -145,6 +194,55 @@ export interface PluginStoreState {
   pendingApprovals: PluginActionApprovalDto[];
   /** 当前工作区已启用插件注册的协议级斜杠命令列表。 */
   slashCommands: PluginSlashCommandDescriptorDto[];
+  /** 当前本机已打开的插件独立窗口脱敏快照列表（跨设备实时汇总）。 */
+  openPluginWindows: PluginOpenWindowInstanceDto[];
+  /** 全局「隐藏全部悬浮扩展」开关态。 */
+  pluginOverlaysHidden: boolean;
+  /** 已设置「禁止后台自动弹出窗口」的插件抑制键集合。 */
+  suppressedAutoPopupPlugins: string[];
+  /** 纯 Web SPA 运行时工作台顶层自由浮动多窗口状态列表。 */
+  webFloatingWindows: WebFloatingPluginWindowState[];
+
+  /** 同步主进程广播的独立窗口快照列表与全局悬浮隐藏态。 */
+  syncPluginWindowsSnapshot: (snapshot: {
+    readonly windows: readonly PluginOpenWindowInstanceDto[];
+    readonly overlaysHidden: boolean;
+  }) => void;
+  /** 同步已禁止后台自动弹窗的插件名单（来自桌面偏好水合或切换回执）。 */
+  setSuppressedAutoPopupPlugins: (keys: readonly string[]) => void;
+  /** 主动拉取当前已打开插件独立窗口快照。 */
+  refreshPluginWindows: (filter?: ListPluginWindowsInput) => Promise<ListPluginWindowsResult>;
+  /** 打开或聚焦指定插件独立窗口（Electron 走主进程原生窗口，Web SPA 走顶层浮动窗口层）。 */
+  openPluginWindow: (input: OpenPluginWindowInput) => Promise<OpenPluginWindowResult>;
+  /** 更新已打开插件独立窗口属性或尺寸。 */
+  updatePluginWindow: (input: UpdatePluginWindowInput) => Promise<UpdatePluginWindowResult>;
+  /** 关闭指定插件独立窗口（可按节点/插件/窗口键批量关闭）。 */
+  closePluginWindow: (input?: ClosePluginWindowInput) => Promise<ClosePluginWindowResult>;
+  /** 将右侧栏插件页签一键拆出为独立面板窗口。 */
+  popOutPluginTab: (input: PopOutPluginTabInput) => Promise<PopOutPluginTabResult>;
+  /** 将独立面板窗口一键收拢回工作台右侧栏。 */
+  dockPluginWindow: (input: DockPluginWindowInput) => Promise<DockPluginWindowResult>;
+  /** 一键隐藏或恢复全部悬浮扩展。 */
+  toggleAllPluginOverlays: (hidden?: boolean) => Promise<ToggleAllPluginOverlaysResult>;
+  /** 设置或取消指定插件「禁止自动弹出窗口」抑制开关。 */
+  setPluginAutoPopupSuppressed: (
+    input: SetPluginAutoPopupSuppressedInput,
+  ) => Promise<SetPluginAutoPopupSuppressedResult>;
+  /** 处理来自守护进程流式的 `PluginWindowCommandEvent`（纯 Web SPA 消费并落地至浮动层）。 */
+  handlePluginWindowCommand: (event: PluginWindowCommandEvent) => Promise<void>;
+  /** 将指定 Web 浮动窗口置顶至浮动层最前。 */
+  bringWebFloatingWindowToFront: (runtimeKey: string) => void;
+  /** 更新指定 Web 浮动窗口的坐标、尺寸或吸附边缘。 */
+  updateWebFloatingWindowRect: (
+    runtimeKey: string,
+    patch: {
+      readonly x?: number;
+      readonly y?: number;
+      readonly width?: number;
+      readonly height?: number;
+      readonly dockedEdge?: 'left' | 'right' | null;
+    },
+  ) => void;
 
   /**
    * 刷新指定工作区的插件列表并同步右侧栏 `ui.right_side@v1` 槽位注册态。

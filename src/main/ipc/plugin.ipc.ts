@@ -5,8 +5,10 @@ import {
   serializeStructuredIpcError,
   type BuildPluginAssetUrlInput,
   type CheckMarketUpdatesInput,
+  type ClosePluginWindowInput,
   type CompletePluginMentionInput,
   type DaemonBrowserCookieEntry,
+  type DockPluginWindowInput,
   type GetMarketItemInput,
   type GetPluginSecretStatusInput,
   type GetPluginViewInput,
@@ -20,28 +22,37 @@ import {
   type ListPendingPluginApprovalsInput,
   type ListPluginBoardStatusInput,
   type ListPluginSlashCommandsInput,
+  type ListPluginWindowsInput,
   type ListPluginsInput,
+  type OpenPluginWindowInput,
+  type PopOutPluginTabInput,
   type PreviewLinkInput,
   type QueryPluginDataInput,
+  type ReadPluginAssetChunkInput,
   type ReadPluginAssetInput,
   type ReadPluginBundleFileInput,
   type RemoveMarketSourceInput,
+  type ReportPluginWindowStateInput,
   type RescanMarketplaceCapabilitiesInput,
   type ResolvePluginApprovalInput,
   type ResolvePluginMentionInput,
   type ScanLocalExternalPluginsInput,
   type SearchMarketInput,
   type SetExternalCapabilityDecisionInput,
+  type SetPluginAutoPopupSuppressedInput,
   type SetPluginSecretsInput,
   type SetPluginTrustInput,
   type SuggestPluginCommitMessageInput,
+  type ToggleAllPluginOverlaysInput,
   type TrackPluginBoardStatusInput,
   type UninstallPluginInput,
   type UntrackPluginBoardStatusInput,
   type UpdateImportedPluginInput,
+  type UpdatePluginWindowInput,
   type UpsertMarketSourceInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
+import type { PluginWindowManager } from '../plugin-window';
 import { registerPluginOriginBinding } from '../protocol/plugin-protocol';
 import { getMainRuntimeProfile } from '../rpc/client-pool';
 import {
@@ -60,7 +71,10 @@ import {
  * @param manager - 主进程 {@link ConnectionManager} 实例
  * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表
  */
-export function registerPluginIpc(manager: ConnectionManager): string[] {
+export function registerPluginIpc(
+  manager: ConnectionManager,
+  pluginWindows?: PluginWindowManager,
+): string[] {
   const handleScoped = <R>(
     channel: string,
     fn: (bridge: ReturnType<ConnectionManager['getBridge']>, args: unknown[], nodeId?: string) => R,
@@ -80,12 +94,16 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
   handleScoped(IPC_INVOKE.pluginPreviewLink, (bridge, [req]) =>
     bridge.previewLink(req as PreviewLinkInput),
   );
-  handleScoped(IPC_INVOKE.pluginListPlugins, (bridge, [req]) =>
-    bridge.listPlugins(req as ListPluginsInput | undefined),
-  );
-  handleScoped(IPC_INVOKE.pluginSetTrust, (bridge, [req]) =>
-    bridge.setPluginTrust(req as SetPluginTrustInput),
-  );
+  handleScoped(IPC_INVOKE.pluginListPlugins, async (bridge, [req], nodeId) => {
+    const res = await bridge.listPlugins(req as ListPluginsInput | undefined);
+    pluginWindows?.syncPluginCatalog(nodeId, res?.plugins);
+    return res;
+  });
+  handleScoped(IPC_INVOKE.pluginSetTrust, async (bridge, [req], nodeId) => {
+    const res = await bridge.setPluginTrust(req as SetPluginTrustInput);
+    pluginWindows?.upsertPluginCatalogEntry(nodeId, res);
+    return res;
+  });
   handleScoped(IPC_INVOKE.pluginReadAsset, (bridge, [req]) =>
     bridge.readPluginAsset(req as ReadPluginAssetInput),
   );
@@ -103,10 +121,12 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
       '';
     const resolvedDaemonId =
       req.daemonId?.trim() || resolveDaemonIdForNode(manager, effectiveNodeId) || effectiveNodeId;
+    const cachedPerms = pluginWindows?.getCachedPluginPermissions(effectiveNodeId, req.pluginId);
     return registerPluginOriginBinding({
       ...req,
       nodeId: effectiveNodeId || resolvedDaemonId,
       daemonId: resolvedDaemonId,
+      ...(cachedPerms ? { grantedPermissions: cachedPerms } : {}),
     });
   });
   handleScoped(IPC_INVOKE.pluginGetView, (bridge, [req]) =>
@@ -221,6 +241,105 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
   handleScoped(IPC_INVOKE.pluginSetExternalCapabilityDecision, (bridge, [req]) =>
     bridge.setExternalCapabilityDecision(req as SetExternalCapabilityDecisionInput),
   );
+  handleScoped(IPC_INVOKE.pluginReadAssetChunk, (bridge, [req]) => {
+    const input = req as ReadPluginAssetChunkInput;
+    const targetBridge = input?.nodeId?.trim()
+      ? resolveScopedBridge(manager, input.nodeId)
+      : bridge;
+    return targetBridge.readPluginAssetChunk(input);
+  });
+  handleScoped(IPC_INVOKE.pluginReportWindowState, (bridge, [req]) => {
+    const input = req as ReportPluginWindowStateInput;
+    const targetBridge = input?.nodeId?.trim()
+      ? resolveScopedBridge(manager, input.nodeId)
+      : bridge;
+    return targetBridge.reportPluginWindowState(input);
+  });
+
+  ipcMain.handle(IPC_INVOKE.pluginWindowOpen, (_evt, ...rawArgs: unknown[]) => {
+    const { nodeId: scopedNodeId, args } = extractScopedIpcArgs(rawArgs);
+    if (!pluginWindows) {
+      return { ok: false, errorReason: 'UNSUPPORTED' };
+    }
+    const req = args[0] as OpenPluginWindowInput;
+    return pluginWindows.openWindow({
+      ...req,
+      ...(scopedNodeId && !req?.nodeId ? { nodeId: scopedNodeId } : {}),
+    });
+  });
+  ipcMain.handle(IPC_INVOKE.pluginWindowUpdate, (_evt, ...rawArgs: unknown[]) => {
+    const { nodeId: scopedNodeId, args } = extractScopedIpcArgs(rawArgs);
+    if (!pluginWindows) {
+      return { ok: false, errorReason: 'UNSUPPORTED' };
+    }
+    const req = args[0] as UpdatePluginWindowInput;
+    return pluginWindows.updateWindow({
+      ...req,
+      ...(scopedNodeId && !req?.nodeId ? { nodeId: scopedNodeId } : {}),
+    });
+  });
+  ipcMain.handle(IPC_INVOKE.pluginWindowClose, (_evt, ...rawArgs: unknown[]) => {
+    const { nodeId: scopedNodeId, args } = extractScopedIpcArgs(rawArgs);
+    if (!pluginWindows) {
+      return { ok: true, closedCount: 0 };
+    }
+    const req = (args[0] as ClosePluginWindowInput | undefined) ?? {};
+    return pluginWindows.closeWindow({
+      ...req,
+      ...(scopedNodeId && !req.nodeId ? { nodeId: scopedNodeId } : {}),
+    });
+  });
+  ipcMain.handle(IPC_INVOKE.pluginWindowList, (_evt, ...rawArgs: unknown[]) => {
+    const { nodeId: scopedNodeId, args } = extractScopedIpcArgs(rawArgs);
+    if (!pluginWindows) {
+      return { windows: [], overlaysHidden: false };
+    }
+    const req = (args[0] as ListPluginWindowsInput | undefined) ?? {};
+    return pluginWindows.listWindows({
+      ...req,
+      ...(scopedNodeId && !req.nodeId ? { nodeId: scopedNodeId } : {}),
+    });
+  });
+  ipcMain.handle(IPC_INVOKE.pluginWindowSetAutoPopupSuppressed, (_evt, ...rawArgs: unknown[]) => {
+    const { nodeId: scopedNodeId, args } = extractScopedIpcArgs(rawArgs);
+    if (!pluginWindows) {
+      return { ok: false, suppressed: false, suppressedAutoPopupPlugins: [] };
+    }
+    const req = args[0] as SetPluginAutoPopupSuppressedInput;
+    return pluginWindows.setAutoPopupSuppressed({
+      ...req,
+      ...(scopedNodeId && !req?.nodeId ? { nodeId: scopedNodeId } : {}),
+    });
+  });
+  ipcMain.handle(IPC_INVOKE.pluginWindowToggleAllOverlays, (_evt, ...rawArgs: unknown[]) => {
+    const { args } = extractScopedIpcArgs(rawArgs);
+    if (!pluginWindows) {
+      return { overlaysHidden: false, affectedCount: 0 };
+    }
+    return pluginWindows.toggleAllOverlays(args[0] as ToggleAllPluginOverlaysInput | undefined);
+  });
+  ipcMain.handle(IPC_INVOKE.pluginWindowPopOutTab, (_evt, ...rawArgs: unknown[]) => {
+    const { nodeId: scopedNodeId, args } = extractScopedIpcArgs(rawArgs);
+    if (!pluginWindows) {
+      return { ok: false, errorReason: 'UNSUPPORTED' };
+    }
+    const req = args[0] as PopOutPluginTabInput;
+    return pluginWindows.popOutPluginTab({
+      ...req,
+      ...(scopedNodeId && !req?.nodeId ? { nodeId: scopedNodeId } : {}),
+    });
+  });
+  ipcMain.handle(IPC_INVOKE.pluginWindowDock, (_evt, ...rawArgs: unknown[]) => {
+    const { nodeId: scopedNodeId, args } = extractScopedIpcArgs(rawArgs);
+    if (!pluginWindows) {
+      return { ok: false, pluginId: '', windowKey: '' };
+    }
+    const req = args[0] as DockPluginWindowInput;
+    return pluginWindows.dockPluginWindow({
+      ...req,
+      ...(scopedNodeId && !req?.nodeId ? { nodeId: scopedNodeId } : {}),
+    });
+  });
 
   return [
     IPC_INVOKE.pluginPreviewLink,
@@ -260,5 +379,15 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.pluginSetSecrets,
     IPC_INVOKE.pluginRescanMarketplaceCapabilities,
     IPC_INVOKE.pluginSetExternalCapabilityDecision,
+    IPC_INVOKE.pluginReadAssetChunk,
+    IPC_INVOKE.pluginReportWindowState,
+    IPC_INVOKE.pluginWindowOpen,
+    IPC_INVOKE.pluginWindowUpdate,
+    IPC_INVOKE.pluginWindowClose,
+    IPC_INVOKE.pluginWindowList,
+    IPC_INVOKE.pluginWindowSetAutoPopupSuppressed,
+    IPC_INVOKE.pluginWindowToggleAllOverlays,
+    IPC_INVOKE.pluginWindowPopOutTab,
+    IPC_INVOKE.pluginWindowDock,
   ];
 }

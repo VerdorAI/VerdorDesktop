@@ -25,7 +25,25 @@
     "computerDefaultApp": "Target Window",
     "computerDefaultState": "Active",
     "computerTakeover": "Pause & Take Over",
-    "computerStop": "Stop Computer Control"
+    "computerStop": "Stop Computer Control",
+    "hideAllPluginOverlays": "Hide All Floating Extensions",
+    "restoreAllPluginOverlays": "Restore All Floating Extensions",
+    "pluginWindowsMenu": "Open Extension Windows ({{count}})",
+    "pluginWindowFocus": "Show & Focus",
+    "pluginWindowClose": "Close Window",
+    "pluginWindowsCloseAll": "Close All Extension Windows"
+  },
+  "pluginWindowMenu": {
+    "sourceHeader": "{{pluginName}}",
+    "sourceHeaderWithDevice": "{{pluginName}} · {{deviceAlias}}",
+    "pinWindow": "Keep on Top",
+    "unpinWindow": "Unpin from Top",
+    "dockToRightSide": "Dock Back to Right Side",
+    "hideAllOverlays": "Hide All Floating Extensions",
+    "suppressAutoPopup": "Stop Auto-Opening Windows",
+    "allowAutoPopup": "Allow Auto-Opening Windows",
+    "focusMainWindow": "Focus Main Window",
+    "closeWindow": "Close Window"
   },
   "sidebar": {
     "conversations": "Conversations",
@@ -502,6 +520,7 @@
       "recentSessions": "Recent Chats & Projects",
       "archivedSessions": "Archived Chats",
       "rightSide": "Right Panel",
+      "pluginWindows": "Extension Windows",
       "workbench": "Workbench & View",
       "nodes": "Devices & Connections"
     },
@@ -552,7 +571,12 @@
       "openConnect": "Open Devices & Connections",
       "openSettings": "Open Preferences",
       "openDiagnostics": "System Diagnostics & Troubleshooting",
-      "openExportLogs": "Export Diagnostic Logs"
+      "openExportLogs": "Export Diagnostic Logs",
+      "hideAllPluginOverlays": "Hide All Floating Extensions",
+      "restoreAllPluginOverlays": "Restore All Floating Extensions",
+      "focusPluginWindow": "Focus Window: {{title}}",
+      "closePluginWindow": "Close Window: {{title}}",
+      "closeAllPluginWindows": "Close All Extension Windows ({{count}})"
     },
     "motion": {
       "fullLabel": "Motion: Full",
@@ -572,7 +596,10 @@
       "switchedToDark": "Switched to Dark Theme",
       "switchedToLight": "Switched to Light Theme",
       "motionSwitched": "Motion preference set to: {{label}}",
-      "connectBeforeSettings": "Connect to a device before opening Preferences"
+      "connectBeforeSettings": "Connect to a device before opening Preferences",
+      "overlaysHidden": "All floating extensions hidden",
+      "overlaysRestored": "All floating extensions restored",
+      "pluginWindowsClosed": "Closed all extension windows"
     },
     "keywords": {
       "newChat": "新建对话 new chat session",
@@ -600,7 +627,10 @@
       "openConnect": "设备与连接 节点与连接 设置 connect devices daemon hub remote local",
       "openSettings": "偏好设置 设置 外观 字体 项目 设备 settings preferences appearance fonts harnesses models devices",
       "openDiagnostics": "诊断 系统诊断 排障 守护进程 diagnostics debug pid socket troubleshoot",
-      "openExportLogs": "导出日志 诊断日志 日志 日志包 报错 反馈 export logs zip diagnostics"
+      "openExportLogs": "导出日志 诊断日志 日志 日志包 报错 反馈 export logs zip diagnostics",
+      "toggleOverlays": "floating extension overlay widget hide restore 悬浮扩展 挂件",
+      "pluginWindow": "extension window panel overlay plugin 扩展窗口 独立窗口",
+      "closeAllPluginWindows": "close all extension plugin windows 关闭全部扩展窗口"
     },
     "deviceBadgePrefix": "Device",
     "switchToAllDevices": "Switch view scope to All Devices",

@@ -58,6 +58,8 @@ export interface PlatformCapabilities {
   readonly canEmbedNativeBrowser: boolean;
   /** 是否支持本地连接下的单窗口电脑控制（Electron 为 `true`，纯 Web 为 `false`）。 */
   readonly canUseComputerControl: boolean;
+  /** 是否支持创建操作系统级独立插件窗口与透明悬浮表面（Electron 为 `true`，纯 Web 降级为工作台内浮动层并设为 `false`）。 */
+  readonly canFloatWindow: boolean;
   /** 是否支持附着到守护进程交互式 PTY 终端并接收流式输出。 */
   readonly canAttachPty: boolean;
   /** 是否允许无需浏览器权限弹窗直接静默枚举本机已安装字体（Electron 为 `true`，纯 Web 为 `false`）。 */
@@ -160,6 +162,7 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
       canOpenLocalLogsDir: true,
       canEmbedNativeBrowser: true,
       canUseComputerControl: true,
+      canFloatWindow: true,
       canAttachPty: true,
       canAutoEnumerateLocalFonts: true,
       canUseNativeNotifications: true,
@@ -177,6 +180,7 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
     canOpenLocalLogsDir: false,
     canEmbedNativeBrowser: false,
     canUseComputerControl: false,
+    canFloatWindow: false,
     canAttachPty: true,
     canAutoEnumerateLocalFonts: false,
     canUseNativeNotifications: false,

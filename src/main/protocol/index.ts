@@ -11,18 +11,33 @@
  */
 
 export {
+  buildPluginSandboxCsp,
   clearAllPluginOriginBindings,
   clearPluginOriginBindingsForNode,
+  DEFAULT_PLUGIN_ASSET_CHUNK_BYTES,
   parseVerdorPluginUrl,
   PLUGIN_PRIVILEGED_SCHEME,
   registerPluginOriginBinding,
   registerPluginProtocolHandler,
   registerPluginProtocolScheme,
   resolvePluginOriginBinding,
+  SMALL_PLUGIN_ASSET_FAST_PATH_BYTES,
+  updatePluginOriginPermissions,
   VERDOR_PLUGIN_SCHEME,
   type ParsedVerdorPluginUrl,
   type PluginOriginBinding,
+  type RegisterPluginProtocolOptions,
 } from './plugin-protocol';
+
+export {
+  DEFAULT_PLUGIN_ASSET_CACHE_MAX_BYTES,
+  MAX_PLUGIN_ASSET_CHUNKED_BYTES,
+  parseByteRangeHeader,
+  PluginAssetDiskCache,
+  type ParsedByteRangeResult,
+  type PluginAssetCacheEntry,
+  type PluginAssetDiskCacheOptions,
+} from './plugin-asset-cache';
 
 export {
   ARTIFACT_PRIVILEGED_SCHEME,

@@ -25,12 +25,14 @@ import type {
   ComputerControlWindowState,
 } from '../../shared/types/computer';
 import { getMainLocale, tMain } from '../i18n';
+import {
+  getAuxiliaryWindowKind,
+  markAuxiliaryWindow,
+} from '../app/auxiliary-window';
 
 // ==============================
 // 辅助窗口标记与安全载荷校验工具
 // ==============================
-
-const auxiliaryWindows = new WeakSet<BrowserWindow>();
 
 const VALID_INTENTS: ReadonlySet<ComputerControlIntent> = new Set([
   'takeover',
@@ -49,29 +51,28 @@ const SAFE_PREVIEW_IMAGE_RE =
 /**
  * 将指定窗口标记为电脑控制辅助窗口（透明景深光幕或独立控制浮窗）。
  *
+ * @remarks
+ * 薄转发至 {@link markAuxiliaryWindow}（`kind: 'computer'`），保持历史调用与单测零回归。
+ *
  * @param win - 需要标记的 Electron `BrowserWindow` 实例。
  */
 export function markAuxiliaryComputerWindow(win: BrowserWindow): void {
-  auxiliaryWindows.add(win);
-  try {
-    (win as unknown as { __verdorAuxiliary?: boolean }).__verdorAuxiliary = true;
-  } catch {
-    // 忽略只读模拟窗口对象
-  }
+  markAuxiliaryWindow(win, 'computer');
 }
 
 /**
  * 判断指定窗口是否为电脑控制辅助窗口（非主应用界面窗口）。
  *
+ * @remarks
+ * 薄转发至 {@link getAuxiliaryWindowKind}，仅对 `'computer'` 类别辅助窗口返回 `true`。
+ *
  * @param win - 待检测的窗口对象。
- * @returns 若为辅助覆盖层或控制浮窗则返回 `true`。
+ * @returns 若为电脑控制辅助覆盖层或控制浮窗则返回 `true`。
  */
 export function isAuxiliaryComputerWindow(
   win: BrowserWindow | null | undefined,
 ): boolean {
-  if (!win) return false;
-  if (auxiliaryWindows.has(win)) return true;
-  return (win as unknown as { __verdorAuxiliary?: boolean }).__verdorAuxiliary === true;
+  return getAuxiliaryWindowKind(win) === 'computer';
 }
 
 /** 仅放行严格校验的 base64 单帧图像 Data URL，拦截任意 SVG / HTML 脚本载荷。 */

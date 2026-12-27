@@ -32,6 +32,16 @@
  */
 
 export {
+  getAuxiliaryWindowKind,
+  getFocusedAuxiliaryPanelWindow,
+  hasFocusedAuxiliaryPanelWindow,
+  isAuxiliaryWindow,
+  isAuxiliaryWindowOfKind,
+  isPluginAuxiliaryWindow,
+  markAuxiliaryWindow,
+  type AuxiliaryWindowKind,
+} from './auxiliary-window';
+export {
   acquireSingleInstanceLock,
   isAppQuitting,
   isPreparedForUpdateQuit,
@@ -55,6 +65,7 @@ export {
 } from './logger';
 export {
   findArtifactOriginInFrameAncestors,
+  findPluginOriginInFrameAncestors,
   installMainNetworkGuard,
   MainNetworkGuard,
   type ArtifactFrameOriginMatch,
@@ -64,6 +75,8 @@ export {
   type NamedNetworkGuardRule,
   type NetworkGuardFrameLike,
   type NetworkGuardSessionLike,
+  type PluginBlockedRequestReport,
+  type PluginFrameOriginMatch,
 } from './network-guard';
 export {
   installAppSessionPermissions,
@@ -106,6 +119,9 @@ export {
 export { setupApplicationMenu, type ApplicationMenuOptions } from './menu';
 export {
   TrayManager,
+  type ComputerTrayStatus,
+  type PluginWindowTrayItem,
+  type PluginWindowsTraySnapshot,
   type TrayConnectionStatus,
   type TrayManagerOptions,
 } from './tray';

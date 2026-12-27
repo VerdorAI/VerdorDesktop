@@ -28,6 +28,8 @@
     "selectRightModuleAria": "Select right panel tool",
     "collabModules": "Tools",
     "collapseDetail": "Collapse detail",
+    "popOutToWindow": "Pop out to window",
+    "popOutToWindowFailed": "Unable to pop out to window",
     "preparingExtensionView": "Preparing extension view…",
     "pluginDetailTitle": "{{title}} Details",
     "pluginDetailFallback": "Extension detail view appears here.",

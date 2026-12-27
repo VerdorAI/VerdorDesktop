@@ -153,6 +153,13 @@ export {
   normalizePluginViewDocument,
   normalizePluginViewNode,
   normalizePluginViewPatch,
+  normalizePluginOpenWindowInstance,
+  normalizePluginWindowBlueprint,
+  normalizePluginWindowCommandNotice,
+  normalizePluginWindowPlatform,
+  normalizePluginWindowPopover,
+  normalizePluginWindowSummary,
+  normalizePluginWindowSummaryTone,
   normalizeQueryPluginDataResponse,
   normalizeTrackPluginBoardStatusResponse,
   normalizeUntrackPluginBoardStatusResponse,
@@ -160,3 +167,4 @@ export {
 } from './normalizers';
 
 export * from './market';
+export * from './window';

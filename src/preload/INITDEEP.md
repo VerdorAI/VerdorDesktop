@@ -4,7 +4,7 @@
 
 ## 概述
 
-Electron 受限沙盒预加载层（`contextIsolation: true`），经 `scripts/build-electron.mjs` 并行产出两份独立脚本：主工作台窗口预加载 `dist/preload/index.cjs`（暴露白名单 `window.verdor` 与多设备定向 `forNode(nodeId)`）以及独立电脑控制浮窗极简预加载 `dist/preload/computer-control.cjs`（仅暴露 `window.verdorComputerControl`）。
+Electron 受限沙盒预加载层（`contextIsolation: true`），经 `scripts/build-electron.mjs` 并行产出三份独立脚本：主工作台窗口预加载 `dist/preload/index.cjs`（暴露白名单 `window.verdor` 与多设备定向 `forNode(nodeId)`）、独立电脑控制浮窗极简预加载 `dist/preload/computer-control.cjs`（仅暴露 `window.verdorComputerControl`）以及插件独立窗口轻壳极简预加载 `dist/preload/plugin-window.cjs`（仅暴露 `window.verdorPluginWindow`）。
 
 ## 目录结构
 
@@ -12,6 +12,7 @@ Electron 受限沙盒预加载层（`contextIsolation: true`），经 `scripts/b
 src/preload/
 ├── index.ts                # 主工作台窗口入口：组装并暴露 window.verdor 白名单对象与 forNode(nodeId) 定向视图
 ├── computer-control.ts     # 电脑控制浮窗专用极简入口：仅暴露 window.verdorComputerControl（与 window.verdor 完全隔离）
+├── plugin-window.ts        # 插件独立窗口与附属气泡专用极简入口：仅暴露 window.verdorPluginWindow（与 window.verdor 完全隔离）
 └── namespaces/             # 按 18 个业务域拆分的受控 IPC 桥接命名空间
     ├── index.ts            # 命名空间聚合导出与 defaultPreloadInvoke / subscribeIpcEvent 基础设施
     ├── artifact.api.ts     # 产物版本库、分块内容与评论线程桥接（嵌套命名空间 artifact）
@@ -41,12 +42,13 @@ src/preload/
 | 新增主工作台跨进程白名单方法 | `namespaces/*.api.ts` + `index.ts` | 同步更新 `../shared/contracts/` 与 `../main/ipc/`；支持按节点路由的方法应使用工厂函数接收 `PreloadInvokeFn` |
 | 检查 `window.verdor` 顶层与嵌套结构 | `index.ts` | 注意 `browser`、`computer`、`project`、`updater`、`hub`、`deepLink`、`devices`、`usage`、`automation`、`artifact`、`notifications`、`diagnostics` 为嵌套命名空间，另含 `forNode(nodeId)` |
 | 修改独立电脑控制浮窗桥接 | `computer-control.ts` | 严格白名单校验 `ALLOWED_INTENTS` 与 `ALLOWED_CONFIRM_DECISIONS`，禁止扩展至其他业务 IPC |
+| 修改插件独立窗口极简桥接 | `plugin-window.ts` | 仅挂载于 `plugin-window.html`，严禁向插件子窗注入主工作台 `window.verdor` 或裸 `ipcRenderer` |
 | 排查事件订阅泄漏 | `namespaces/*.api.ts` | 确认每个 `on*` 均返回幂等注销函数 `() => void` |
 
 ## 约定
 
 - **严禁裸露 `ipcRenderer`**：绝对禁止向 `window` 暴露 `ipcRenderer`、`ipcRenderer.send`、`IpcRendererEvent` 或接收任意动态通道字符串的转发函数；`forNode(nodeId)` 仅对白名单命名空间附加 `{ __verdorNodeId }` 路由参数；
-- **双窗口桥接隔离**：电脑控制辅助浮窗（`src/main/computer/control-window.ts`）只挂载 `computer-control.cjs`，严禁注入主桥接 `window.verdor`；
+- **多窗口桥接隔离**：电脑控制辅助浮窗（`src/main/computer/control-window.ts`）只挂载 `computer-control.cjs`，插件独立窗口与附属气泡（`src/main/plugin-window/`）只挂载 `plugin-window.cjs`，均严禁注入主桥接 `window.verdor`；
 - **契约与注销一致性**：`window.verdor` 必须严格满足 `../shared/contracts/desktop-api.ts` 定义的 `VerdorDesktopApi`，所有 `on*` 订阅返回幂等注销回调 `() => void`。
 
 ## 反模式

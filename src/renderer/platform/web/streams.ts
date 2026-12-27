@@ -2527,6 +2527,7 @@ const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   ['automationChanged', 'automation_changed'],
   ['artifactChanged', 'artifact_changed'],
   ['directEndpointsChanged', 'direct_endpoints_changed'],
+  ['pluginWindowCommand', 'plugin_window_command'],
 ];
 
 const SESSION_EVENT_MAPPINGS: ReadonlyArray<
@@ -3116,6 +3117,47 @@ export function normalizeNoticeFrame(
             : [],
           certSha256: String(dec.certSha256 ?? dec.cert_sha256 ?? ''),
           updatedUnixMs: String(dec.updatedUnixMs ?? dec.updated_unix_ms ?? '0'),
+        };
+      } else if (camelKey === 'pluginWindowCommand') {
+        const pwc = val as Record<string, unknown>;
+        const rawAlwaysOnTop = pwc.alwaysOnTop ?? pwc.always_on_top;
+        const rawResizable = pwc.resizable;
+        const rawVisible = pwc.visible;
+        const rawSummary = pwc.summary;
+        const summaryObj =
+          rawSummary && typeof rawSummary === 'object'
+            ? (rawSummary as Record<string, unknown>)
+            : null;
+        normalized.pluginWindowCommand = {
+          pluginId: String(pwc.pluginId ?? pwc.plugin_id ?? ''),
+          workspaceRoot: String(pwc.workspaceRoot ?? pwc.workspace_root ?? ''),
+          sessionId: String(pwc.sessionId ?? pwc.session_id ?? ''),
+          op: String(pwc.op ?? 'open'),
+          windowKey: String(pwc.windowKey ?? pwc.window_key ?? ''),
+          preset: String(pwc.preset ?? 'panel'),
+          blueprintKey: String(pwc.blueprintKey ?? pwc.blueprint_key ?? ''),
+          title: String(pwc.title ?? ''),
+          viewId: String(pwc.viewId ?? pwc.view_id ?? ''),
+          entry: String(pwc.entry ?? ''),
+          stateJson: String(pwc.stateJson ?? pwc.state_json ?? ''),
+          preferredWidth: Number(pwc.preferredWidth ?? pwc.preferred_width ?? 0) || 0,
+          preferredHeight: Number(pwc.preferredHeight ?? pwc.preferred_height ?? 0) || 0,
+          ...(typeof rawAlwaysOnTop === 'boolean' ? { alwaysOnTop: rawAlwaysOnTop } : {}),
+          ...(typeof rawResizable === 'boolean' ? { resizable: rawResizable } : {}),
+          userInitiated: Boolean(pwc.userInitiated ?? pwc.user_initiated),
+          ...(typeof rawVisible === 'boolean' ? { visible: rawVisible } : {}),
+          summary: summaryObj
+            ? {
+                tone: String(summaryObj.tone ?? 'default'),
+                title: String(summaryObj.title ?? ''),
+                subtitle: String(summaryObj.subtitle ?? ''),
+                badgeCount: Number(summaryObj.badgeCount ?? summaryObj.badge_count ?? 0) || 0,
+                targetSessionId: String(
+                  summaryObj.targetSessionId ?? summaryObj.target_session_id ?? '',
+                ),
+              }
+            : null,
+          refreshView: Boolean(pwc.refreshView ?? pwc.refresh_view),
         };
       } else {
         normalized[camelKey] = val;

@@ -97,7 +97,7 @@ function tokenize(input: string): Token[] {
       continue;
     }
 
-    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_') {
+    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_' || ch === '$') {
       let ident = ch;
       i += 1;
       while (
@@ -106,6 +106,7 @@ function tokenize(input: string): Token[] {
           (input[i] >= 'A' && input[i] <= 'Z') ||
           (input[i] >= '0' && input[i] <= '9') ||
           input[i] === '_' ||
+          input[i] === '$' ||
           input[i] === '.' ||
           input[i] === '-')
       ) {
@@ -129,10 +130,17 @@ function tokenize(input: string): Token[] {
   return tokens;
 }
 
-function resolveStatePath(path: string, state: Record<string, unknown>): unknown {
+/**
+ * `[Renderer]` 按安全路径（支持 `state.*`、`$host.*` 与普通属性路径）读取嵌套状态值并拦截原型链逃逸。
+ *
+ * @param path - 点分属性路径（如 `'$host.activityState'`、`state.tab`）
+ * @param state - 当前 SDUI 视图状态字典（可含宿主注入的 `$host` 只读命名空间）
+ * @returns 对应属性的值；路径非法、触碰原型链键或未命中时返回 `undefined`
+ */
+export function resolveSafeStatePath(path: string, state: Record<string, unknown>): unknown {
   const parts = path.split('.').filter(Boolean);
   if (parts.length === 0) return undefined;
-  // 同时兼容 `state.foo.bar` 完整前缀与 `foo.bar` 简写路径
+  // 同时兼容 `state.foo.bar` 完整前缀、`$host.activityState` 宿主只读命名空间与 `foo.bar` 简写路径
   const startIdx = parts[0] === 'state' ? 1 : 0;
   let cur: unknown = state;
   for (let i = startIdx; i < parts.length; i += 1) {
@@ -147,6 +155,10 @@ function resolveStatePath(path: string, state: Record<string, unknown>): unknown
     }
   }
   return cur;
+}
+
+function resolveStatePath(path: string, state: Record<string, unknown>): unknown {
+  return resolveSafeStatePath(path, state);
 }
 
 // 基于白名单语法的递归下降表达式解析器（绝不触发任意 JS 执行）

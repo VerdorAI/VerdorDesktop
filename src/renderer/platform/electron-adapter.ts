@@ -72,10 +72,33 @@ import {
   type CheckHarnessCatalogUpdatesResponse__Output,
   type CheckMarketUpdatesInput,
   type CheckMarketUpdatesResult,
+  type ClosePluginWindowInput,
+  type ClosePluginWindowResult,
+  type DockPluginWindowInput,
+  type DockPluginWindowResult,
+  type ListPluginWindowsInput,
+  type ListPluginWindowsResult,
+  type OpenPluginWindowInput,
+  type OpenPluginWindowResult,
+  type PluginWindowCommandEvent,
+  type PluginWindowDockedEvent,
+  type PluginWindowListChangedEvent,
+  type PopOutPluginTabInput,
+  type PopOutPluginTabResult,
+  type ReadPluginAssetChunkInput,
+  type ReadPluginAssetChunkResult,
+  type ReportPluginWindowStateInput,
+  type ReportPluginWindowStateResult,
   type RescanMarketplaceCapabilitiesInput,
   type RescanMarketplaceCapabilitiesResult,
   type SetExternalCapabilityDecisionInput,
   type SetExternalCapabilityDecisionResult,
+  type SetPluginAutoPopupSuppressedInput,
+  type SetPluginAutoPopupSuppressedResult,
+  type ToggleAllPluginOverlaysInput,
+  type ToggleAllPluginOverlaysResult,
+  type UpdatePluginWindowInput,
+  type UpdatePluginWindowResult,
   type CompletePluginMentionInput,
   type CompletePluginMentionResult,
   type CommitContinuationInput,
@@ -2182,6 +2205,138 @@ export class ElectronIpcAdapter implements VerdorClient {
       );
     }
     return this.bridge.setExternalCapabilityDecision(req);
+  }
+
+  /** 流式分片读取受信任插件沙盒内的大体积静态资产（支持按 `req.nodeId` 定向路由）。 */
+  readPluginAssetChunk(req: ReadPluginAssetChunkInput): Promise<ReadPluginAssetChunkResult> {
+    const targetNode = req.nodeId?.trim();
+    if (targetNode && typeof this.bridge.forNode === 'function') {
+      const { nodeId: _ignored, ...rest } = req;
+      const scoped = this.forNode(targetNode);
+      if (typeof scoped.readPluginAssetChunk === 'function') {
+        return scoped.readPluginAssetChunk(rest);
+      }
+    }
+    if (typeof this.bridge.readPluginAssetChunk !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: PluginService.ReadPluginAssetChunk'));
+    }
+    return this.bridge.readPluginAssetChunk(req).catch((err) => {
+      throw deserializeStructuredIpcError(err);
+    });
+  }
+
+  /** 向归属守护进程上报插件独立窗口脱敏状态快照（旧版 Preload 静默降级）。 */
+  reportPluginWindowState(
+    req: ReportPluginWindowStateInput,
+  ): Promise<ReportPluginWindowStateResult> {
+    const targetNode = req.nodeId?.trim();
+    if (targetNode && typeof this.bridge.forNode === 'function') {
+      const { nodeId: _ignored, ...rest } = req;
+      const scoped = this.forNode(targetNode);
+      if (typeof scoped.reportPluginWindowState === 'function') {
+        return scoped.reportPluginWindowState(rest);
+      }
+    }
+    if (typeof this.bridge.reportPluginWindowState !== 'function') {
+      return Promise.resolve({ ok: false, unimplemented: true });
+    }
+    return this.bridge.reportPluginWindowState(req);
+  }
+
+  /** 打开或激活插件独立窗口/悬浮挂件。 */
+  openPluginWindow(req: OpenPluginWindowInput): Promise<OpenPluginWindowResult> {
+    if (typeof this.bridge.openPluginWindow !== 'function') {
+      return Promise.resolve({ ok: false, errorReason: 'UNSUPPORTED' });
+    }
+    return this.bridge.openPluginWindow(req);
+  }
+
+  /** 更新已打开插件独立窗口属性。 */
+  updatePluginWindow(req: UpdatePluginWindowInput): Promise<UpdatePluginWindowResult> {
+    if (typeof this.bridge.updatePluginWindow !== 'function') {
+      return Promise.resolve({ ok: false, errorReason: 'UNSUPPORTED' });
+    }
+    return this.bridge.updatePluginWindow(req);
+  }
+
+  /** 关闭指定或全部插件独立窗口。 */
+  closePluginWindow(req?: ClosePluginWindowInput): Promise<ClosePluginWindowResult> {
+    if (typeof this.bridge.closePluginWindow !== 'function') {
+      return Promise.resolve({ ok: false, closedCount: 0 });
+    }
+    return this.bridge.closePluginWindow(req);
+  }
+
+  /** 列举本机当前存活的插件独立窗口列表与全局悬浮显隐态。 */
+  listPluginWindows(req?: ListPluginWindowsInput): Promise<ListPluginWindowsResult> {
+    if (typeof this.bridge.listPluginWindows !== 'function') {
+      return Promise.resolve({ windows: [], overlaysHidden: false });
+    }
+    return this.bridge.listPluginWindows(req);
+  }
+
+  /** 设置或取消指定插件后台自动弹出独立窗口的本机抑制开关。 */
+  setPluginAutoPopupSuppressed(
+    req: SetPluginAutoPopupSuppressedInput,
+  ): Promise<SetPluginAutoPopupSuppressedResult> {
+    if (typeof this.bridge.setPluginAutoPopupSuppressed !== 'function') {
+      return Promise.resolve({
+        ok: false,
+        suppressed: Boolean(req.suppressed),
+        suppressedAutoPopupPlugins: [],
+      });
+    }
+    return this.bridge.setPluginAutoPopupSuppressed(req);
+  }
+
+  /** 一键隐藏或恢复全部插件悬浮挂件。 */
+  toggleAllPluginOverlays(
+    req?: ToggleAllPluginOverlaysInput,
+  ): Promise<ToggleAllPluginOverlaysResult> {
+    if (typeof this.bridge.toggleAllPluginOverlays !== 'function') {
+      return Promise.resolve({ overlaysHidden: Boolean(req?.hidden), affectedCount: 0 });
+    }
+    return this.bridge.toggleAllPluginOverlays(req);
+  }
+
+  /** 将工作台右侧栏插件页签拆出为独立 `panel` 窗口。 */
+  popOutPluginTab(req: PopOutPluginTabInput): Promise<PopOutPluginTabResult> {
+    if (typeof this.bridge.popOutPluginTab !== 'function') {
+      return Promise.resolve({ ok: false, errorReason: 'UNSUPPORTED' });
+    }
+    return this.bridge.popOutPluginTab(req);
+  }
+
+  /** 将独立 `panel` 窗口收拢回工作台右侧栏。 */
+  dockPluginWindow(req: DockPluginWindowInput): Promise<DockPluginWindowResult> {
+    if (typeof this.bridge.dockPluginWindow !== 'function') {
+      return Promise.resolve({ ok: false, pluginId: req.pluginId, windowKey: req.windowKey });
+    }
+    return this.bridge.dockPluginWindow(req);
+  }
+
+  /** 订阅守护进程下发的 `PluginWindowCommandNotice` 事件（严格透传 `nodeId`）。 */
+  onPluginWindowCommand(cb: (event: WithNodeId<PluginWindowCommandEvent>) => void): () => void {
+    if (typeof this.bridge.onPluginWindowCommand === 'function') {
+      return this.bridge.onPluginWindowCommand(cb);
+    }
+    return () => undefined;
+  }
+
+  /** 订阅主进程独立插件窗口列表变更事件。 */
+  onPluginWindowListChanged(cb: (event: PluginWindowListChangedEvent) => void): () => void {
+    if (typeof this.bridge.onPluginWindowListChanged === 'function') {
+      return this.bridge.onPluginWindowListChanged(cb);
+    }
+    return () => undefined;
+  }
+
+  /** 订阅独立 `panel` 窗口请求收拢回主工作台右侧栏事件。 */
+  onPluginWindowDocked(cb: (event: PluginWindowDockedEvent) => void): () => void {
+    if (typeof this.bridge.onPluginWindowDocked === 'function') {
+      return this.bridge.onPluginWindowDocked(cb);
+    }
+    return () => undefined;
   }
 
   /** 获取已登录智能体的订阅配额与本地用量总览。 */

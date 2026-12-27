@@ -21,6 +21,7 @@ import {
 import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
+  AppWindow,
   ArrowLeft,
   ArrowRight,
   ArrowUpCircle,
@@ -53,7 +54,8 @@ import {
 } from '@shared/types/index';
 import { VerdorMarkdown } from '@/components/markdown';
 import { Button } from '@/components/ui/button';
-import { PluginTrustCard } from '@/features/plugins';
+import { PluginIframeHost, PluginTrustCard } from '@/features/plugins';
+import { SettingsSwitch } from '@/features/settings/components/SettingRow';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { SheetContentLoading } from '@/features/right-side/SheetContentLoading';
 import {
@@ -68,7 +70,9 @@ import {
   useMarketStore,
   type MarketSelection,
 } from '@/stores/market.store';
+import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
+import { isPluginAutoPopupSuppressed } from '@/stores/plugin/windowActions';
 import { useUiStore } from '@/stores/ui.store';
 import { MarketAddWizard } from './MarketAddWizard';
 import { MarketMcpForm, MarketSourceForm } from './MarketForms';
@@ -115,6 +119,8 @@ export interface MarketRSideProps {
   readonly workspaceRoot: string;
   readonly wideRead: boolean;
   readonly isMobile: boolean;
+  /** 呈现模式：`'center'` 为全宽中间主区详情与设置页，`'drawer'` 保留给旧抽屉单测兼容。 */
+  readonly layoutMode?: 'drawer' | 'center';
   readonly showWindowControls?: boolean;
   readonly onToggleWideRead: () => void;
   readonly onClose: () => void;
@@ -122,13 +128,14 @@ export interface MarketRSideProps {
 }
 
 /**
- * `[Renderer]` 市场右侧详情与向导内容面板（置于浮动圆角卡容器内）。
+ * `[Renderer]` 市场与扩展详情、插件内嵌设置面板与导入向导主视图。
  */
 export const MarketRSide: React.FC<MarketRSideProps> = ({
   selection,
   workspaceRoot,
   wideRead,
   isMobile,
+  layoutMode = 'drawer',
   showWindowControls = false,
   onToggleWideRead,
   onClose,
@@ -146,6 +153,19 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       ? s.byNode[targetNodeId].pluginsEnabled
       : s.pluginsEnabled,
   );
+  const openPluginWindows = usePluginStore((s) => s.openPluginWindows);
+  const suppressedAutoPopupPlugins = usePluginStore((s) => s.suppressedAutoPopupPlugins);
+  const openPluginWindow = usePluginStore((s) => s.openPluginWindow);
+  const closePluginWindow = usePluginStore((s) => s.closePluginWindow);
+  const setPluginAutoPopupSuppressed = usePluginStore((s) => s.setPluginAutoPopupSuppressed);
+  const targetDeviceDaemonId = useConnectionStore((s) => {
+    const key = targetNodeId || s.focusedNodeId || s.activeNodeId || '';
+    const devDaemon = key ? s.devicesById[key]?.daemonId : undefined;
+    if (devDaemon) return devDaemon;
+    const allowHandshake =
+      s.devices.length === 0 || !key || key === s.focusedNodeId || key === s.activeNodeId;
+    return (allowHandshake ? s.connection.handshake?.daemonId : undefined) || key || 'local';
+  });
   const setTargetPluginTrust = useMarketStore((s) => s.setTargetPluginTrust);
   const setTargetExternalCapabilityDecision = useMarketStore(
     (s) => s.setTargetExternalCapabilityDecision,
@@ -242,6 +262,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const [activeSkillRefContent, setActiveSkillRefContent] = React.useState<string | null>(null);
   const [activeBundleRelPath, setActiveBundleRelPath] = React.useState<string>('');
   const [activeBundleLabel, setActiveBundleLabel] = React.useState<string>('');
+  const [inlinePanelHeight, setInlinePanelHeight] = React.useState<number>(520);
 
   const selectedPlugin = React.useMemo(
     () =>
@@ -265,6 +286,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     setActiveSkillRefContent(null);
     setActiveBundleRelPath('');
     setActiveBundleLabel('');
+    setInlinePanelHeight(520);
     clearInspection();
 
     const triggerFetch = () => {
@@ -1603,6 +1625,257 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           workspaceRoot={workspaceRoot}
         />
 
+        {/* 独立窗口与悬浮扩展治理区（design/0091：蓝图快捷开关、已开实例管理与自动弹窗一键抑制，同时放行只读外部 Codex 宠物） */}
+        {((plugin.windows && plugin.windows.length > 0) ||
+          openPluginWindows.some(
+            (w) =>
+              w.pluginId === plugin.pluginId &&
+              (!targetNodeId || !w.nodeId || w.nodeId === targetNodeId),
+          )) ? (() => {
+          const pluginOpenWindows = openPluginWindows.filter(
+            (w) =>
+              w.pluginId === plugin.pluginId &&
+              (!targetNodeId || !w.nodeId || w.nodeId === targetNodeId),
+          );
+          const openByKey = new Map(pluginOpenWindows.map((w) => [w.windowKey, w]));
+          const autoPopupSuppressed = isPluginAutoPopupSuppressed(
+            suppressedAutoPopupPlugins,
+            plugin.pluginId,
+            targetDeviceDaemonId,
+          );
+          const canOperateWindows = Boolean(
+            pluginsEnabled &&
+              (isReadonlyExternal
+                ? externalEnabled && !needsExternalApproval
+                : plugin.enabled && plugin.trusted),
+          );
+          const inlinePanelBp =
+            layoutMode === 'center' && canOperateWindows && !isReadonlyExternal
+              ? (plugin.windows ?? []).find((w) => w.preset === 'panel' && w.uiMode === 'html')
+              : undefined;
+          const remainingBlueprints = (plugin.windows ?? []).filter(
+            (bp) => !inlinePanelBp || bp.windowKey !== inlinePanelBp.windowKey,
+          );
+
+          return (
+            <>
+              {inlinePanelBp ? (
+                <section
+                  data-slot="market-plugin-inline-settings-panel"
+                  className="overflow-hidden rounded-xl border border-border/80 bg-card/80"
+                >
+                  <div className="flex items-center justify-between gap-2 border-b border-border/65 px-4 py-3">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-[13px] font-semibold text-foreground">
+                        {inlinePanelBp.title || t('plugins.windows.inlinePanelTitle')}
+                      </div>
+                      <div className="text-[11.5px] text-muted-foreground">
+                        {t('plugins.windows.inlinePanelDesc')}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-slot="market-plugin-inline-popout-btn"
+                      onClick={() => {
+                        void openPluginWindow({
+                          ...(targetNodeId ? { nodeId: targetNodeId } : {}),
+                          daemonId: targetDeviceDaemonId,
+                          pluginId: plugin.pluginId,
+                          pluginDisplayName: plugin.displayName || plugin.pluginId,
+                          pluginIcon: inlinePanelBp.icon || plugin.rightSide?.icon || '',
+                          workspaceRoot: plugin.workspaceRoot || workspaceRoot,
+                          windowKey: inlinePanelBp.windowKey,
+                          blueprint: inlinePanelBp,
+                          preset: 'panel',
+                          uiMode: inlinePanelBp.uiMode,
+                          chromeMode: inlinePanelBp.chromeMode,
+                          title: inlinePanelBp.title || plugin.displayName || plugin.pluginId,
+                          viewId: inlinePanelBp.viewId || 'main',
+                          entry: inlinePanelBp.entry || './ui/index.html',
+                          alwaysOnTop: inlinePanelBp.alwaysOnTop,
+                          resizable: inlinePanelBp.resizable,
+                          userInitiated: true,
+                          grantedPermissions: plugin.grantedPermissions,
+                        });
+                      }}
+                      className="h-7 shrink-0 gap-1.5 px-2.5 text-[11.5px]"
+                    >
+                      <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span>{t('plugins.windows.popOutToWindow')}</span>
+                    </Button>
+                  </div>
+                  <PluginIframeHost
+                    pluginId={plugin.pluginId}
+                    nodeId={targetNodeId ?? undefined}
+                    daemonId={targetDeviceDaemonId}
+                    entry={inlinePanelBp.entry || 'index.html'}
+                    workspaceRoot={plugin.workspaceRoot || workspaceRoot}
+                    slot="sheet"
+                    onContentHeight={setInlinePanelHeight}
+                    style={{ height: inlinePanelHeight }}
+                    className="block w-full border-0 bg-background"
+                  />
+                </section>
+              ) : null}
+              <section
+              data-slot="market-plugin-windows-section"
+              className="space-y-2.5 rounded-lg border border-border/80 bg-background/50 p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-[12px] font-medium text-foreground">
+                  <AppWindow className="size-3.5 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{t('plugins.windows.sectionTitle')}</span>
+                </div>
+                {pluginOpenWindows.length > 0 ? (
+                  <span className="rounded-sm bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] text-foreground">
+                    {t('plugins.windows.openCount', { count: pluginOpenWindows.length })}
+                  </span>
+                ) : null}
+              </div>
+
+              {remainingBlueprints.length > 0 ? (
+                <div className="space-y-1.5">
+                  {remainingBlueprints.map((bp) => {
+                    const activeWin = openByKey.get(bp.windowKey);
+                    return (
+                      <div
+                        key={bp.windowKey}
+                        data-slot="market-plugin-window-blueprint-row"
+                        data-window-key={bp.windowKey}
+                        data-preset={bp.preset}
+                        className="flex items-center justify-between gap-2 rounded-md border border-border/80 bg-card/80 px-2.5 py-2"
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-[12px] font-medium text-foreground">
+                              {bp.title || bp.windowKey}
+                            </span>
+                            <span
+                              className={cn(
+                                'rounded-sm px-1.5 py-0.5 text-[10px] font-medium',
+                                bp.preset === 'overlay'
+                                  ? 'bg-[var(--verdor-lapis)]/12 text-[var(--verdor-lapis)]'
+                                  : 'bg-emphasis/10 text-emphasis',
+                              )}
+                            >
+                              {bp.preset === 'overlay'
+                                ? t('plugins.windows.presetOverlay')
+                                : t('plugins.windows.presetPanel')}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={activeWin ? 'outline' : 'default'}
+                            disabled={!canOperateWindows}
+                            data-slot="market-plugin-window-open-btn"
+                            data-window-key={bp.windowKey}
+                            onClick={() => {
+                              void openPluginWindow({
+                                ...(targetNodeId ? { nodeId: targetNodeId } : {}),
+                                daemonId: targetDeviceDaemonId,
+                                pluginId: plugin.pluginId,
+                                pluginDisplayName: plugin.displayName || plugin.pluginId,
+                                pluginIcon: bp.icon || plugin.rightSide?.icon || '',
+                                workspaceRoot: plugin.workspaceRoot || workspaceRoot,
+                                windowKey: bp.windowKey,
+                                blueprint: bp,
+                                preset: bp.preset,
+                                uiMode: bp.uiMode,
+                                chromeMode: bp.chromeMode,
+                                title: bp.title || plugin.displayName || plugin.pluginId,
+                                viewId: bp.viewId || 'main',
+                                entry: bp.entry || './ui/index.html',
+                                alwaysOnTop: bp.alwaysOnTop,
+                                resizable: bp.resizable,
+                                userInitiated: true,
+                                grantedPermissions: plugin.grantedPermissions,
+                              }).then((res) => {
+                                if (!res.ok) {
+                                  pushToast(
+                                    res.errorReason === 'PLUGIN_WINDOW_QUOTA_EXCEEDED'
+                                      ? t('plugins.windows.quotaExceededToast')
+                                      : t('plugins.windows.openFailedToast'),
+                                    'warning',
+                                  );
+                                }
+                              });
+                            }}
+                            className="h-6.5 px-2 text-[11px]"
+                          >
+                            {activeWin
+                              ? t('plugins.windows.focusWindow')
+                              : t('plugins.windows.openWindow')}
+                          </Button>
+                          {activeWin ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              data-slot="market-plugin-window-close-btn"
+                              data-window-key={bp.windowKey}
+                              onClick={() => {
+                                void closePluginWindow({
+                                  ...(targetNodeId ? { nodeId: targetNodeId } : {}),
+                                  pluginId: plugin.pluginId,
+                                  windowKey: bp.windowKey,
+                                });
+                              }}
+                              className="h-6.5 px-2 text-[11px]"
+                            >
+                              {t('plugins.windows.closeWindow')}
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              <div className="flex items-center justify-between gap-3 border-t border-border/65 pt-2.5">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-[11.5px] font-medium text-foreground">
+                    {t('plugins.windows.suppressAutoPopupTitle')}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {t('plugins.windows.suppressAutoPopupDesc')}
+                  </div>
+                </div>
+                <SettingsSwitch
+                  checked={autoPopupSuppressed}
+                  dataSlot="market-plugin-suppress-auto-popup-switch"
+                  ariaLabel={t('plugins.windows.suppressAutoPopupTitle')}
+                  onCheckedChange={(checked) => {
+                    void setPluginAutoPopupSuppressed({
+                      ...(targetNodeId ? { nodeId: targetNodeId } : {}),
+                      daemonId: targetDeviceDaemonId,
+                      pluginId: plugin.pluginId,
+                      suppressed: checked,
+                    }).then(() => {
+                      pushToast(
+                        checked
+                          ? t('plugins.windows.suppressAutoPopupOnToast', {
+                              name: plugin.displayName || plugin.pluginId,
+                            })
+                          : t('plugins.windows.suppressAutoPopupOffToast', {
+                              name: plugin.displayName || plugin.pluginId,
+                            }),
+                      );
+                    });
+                  }}
+                />
+              </div>
+            </section>
+            </>
+          );
+        })() : null}
+
         {plugin.permissions.length > 0 ? (
           untrusted || isReadonlyExternal ? (
             <div className="space-y-1.5 rounded-lg border border-border/80 bg-background/50 p-3">
@@ -2642,123 +2915,136 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     );
   };
 
-  const hasCustomWindowControls = showWindowControls && shouldRenderCustomWindowControls();
+  const isCenterLayout = layoutMode === 'center';
+  const hasCustomWindowControls =
+    !isCenterLayout && showWindowControls && shouldRenderCustomWindowControls();
 
   return (
     <div
       data-slot="market-rside"
+      data-layout-mode={layoutMode}
       data-wide-read={wideRead ? 'true' : 'false'}
-      className="flex h-full min-h-0 flex-col overflow-hidden bg-card text-foreground select-none"
+      className={cn(
+        'flex h-full min-h-0 flex-col overflow-hidden text-foreground select-none',
+        isCenterLayout ? 'bg-background' : 'bg-card',
+      )}
     >
-      {/* 详情卡顶部固定栏 */}
-      <header
-        style={
-          hasCustomWindowControls
-            ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
-            : undefined
-        }
-        className={cn(
-          'flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/80 px-4',
-          hasCustomWindowControls && 'verdor-drag-region pr-2.5',
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          {isMobile ? (
-            <button
-              type="button"
-              data-slot="market-rside-mobile-back"
-              onClick={onClose}
-              className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[12.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              <ArrowLeft className="size-4" strokeWidth={1.75} />
-              <span>{t('market.rside.back')}</span>
-            </button>
-          ) : (
-            <span aria-hidden="true" className="shrink-0">
-              {headerMeta.icon}
-            </span>
+      {/* 详情卡顶部固定栏（center 模式下已合并进 MarketCanvas 单层 52px 面包屑顶栏，杜绝双重顶栏叠罗汉） */}
+      {!isCenterLayout ? (
+        <header
+          style={
+            hasCustomWindowControls
+              ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
+              : undefined
+          }
+          className={cn(
+            'flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-4',
+            hasCustomWindowControls && 'verdor-drag-region pr-2.5',
           )}
-          <div className="min-w-0">
-            <h2 className="truncate text-[13.5px] font-semibold text-foreground">
-              {headerMeta.title}
-            </h2>
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            {isMobile ? (
+              <button
+                type="button"
+                data-slot="market-rside-mobile-back"
+                onClick={onClose}
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <ArrowLeft className="size-4" strokeWidth={1.75} />
+                <span>{t('market.rside.back')}</span>
+              </button>
+            ) : (
+              <span aria-hidden="true" className="shrink-0">
+                {headerMeta.icon}
+              </span>
+            )}
+            <div className="min-w-0">
+              <h2 className="truncate text-[13.5px] font-semibold text-foreground">
+                {headerMeta.title}
+              </h2>
+            </div>
           </div>
-        </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          {!isMobile ? (
+          <div className="flex shrink-0 items-center gap-1">
+            {!isMobile ? (
+              <button
+                type="button"
+                data-slot="market-rside-wide-toggle"
+                onClick={onToggleWideRead}
+                aria-label={
+                  wideRead ? t('market.rside.exitWideRead') : t('market.rside.enterWideRead')
+                }
+                title={
+                  wideRead ? t('market.rside.exitWideRead') : t('market.rside.enterWideRead')
+                }
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                {wideRead ? (
+                  <Minimize2 className="size-3.5" strokeWidth={1.75} />
+                ) : (
+                  <Maximize2 className="size-3.5" strokeWidth={1.75} />
+                )}
+              </button>
+            ) : null}
+
             <button
               type="button"
-              data-slot="market-rside-wide-toggle"
-              onClick={onToggleWideRead}
-              aria-label={
-                wideRead ? t('market.rside.exitWideRead') : t('market.rside.enterWideRead')
-              }
-              title={
-                wideRead ? t('market.rside.exitWideRead') : t('market.rside.enterWideRead')
-              }
+              data-slot="market-rside-close"
+              onClick={onClose}
+              aria-label={t('market.rside.closeDetail')}
+              title={t('market.rside.closeDetailTitle')}
               className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
-              {wideRead ? (
-                <Minimize2 className="size-3.5" strokeWidth={1.75} />
-              ) : (
-                <Maximize2 className="size-3.5" strokeWidth={1.75} />
-              )}
+              <X className="size-4" strokeWidth={1.75} />
             </button>
-          ) : null}
+            {hasCustomWindowControls ? <WindowControls size="card" withDivider /> : null}
+          </div>
+        </header>
+      ) : null}
 
-          <button
-            type="button"
-            data-slot="market-rside-close"
-            onClick={onClose}
-            aria-label={t('market.rside.closeDetail')}
-            title={t('market.rside.closeDetailTitle')}
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-4" strokeWidth={1.75} />
-          </button>
-          {hasCustomWindowControls ? <WindowControls size="card" withDivider /> : null}
-        </div>
-      </header>
-
-      {/* 独立滚动正文：首帧让出抽屉展开与顶栏响应，下一帧再异步挂载 Markdown/向导/工具列表 */}
+      {/* 独立滚动正文：首帧让出顶栏响应，下一帧再异步挂载 Markdown/向导/内嵌设置面板 */}
       <div
         data-market-rside-ready={bodyReady ? 'true' : 'false'}
-        className="contain-panel min-h-0 flex-1 overflow-y-auto px-5 py-4"
-      >
-        {!bodyReady ? (
-          <SheetContentLoading
-            variant="document"
-            label={t('market.rside.preparingDetail')}
-            className="px-0 py-10"
-          />
-        ) : (
-          <>
-            {selection.kind === 'catalog' ? renderCatalogDetail() : null}
-            {selection.kind === 'plugin' ? renderPluginDetail() : null}
-            {selection.kind === 'mcp' ||
-            selection.kind === 'mcp_create' ||
-            selection.kind === 'mcp_edit'
-              ? renderMcpDetail()
-              : null}
-            {selection.kind === 'skill' ? renderSkillDetail() : null}
-            {selection.kind === 'sources' ||
-            selection.kind === 'source' ||
-            selection.kind === 'source_create'
-              ? renderSourceDetail()
-              : null}
-            {selection.kind === 'add' ? (
-              <MarketAddWizard
-                initialTrack={selection.track}
-                initialPluginSubTab={selection.pluginSubTab}
-                initialAgentSubTab={selection.agentSubTab}
-                workspaceRoot={workspaceRoot}
-                onSelect={onSelect}
-                onClose={onClose}
-              />
-            ) : null}
-          </>
+        className={cn(
+          'contain-panel min-h-0 flex-1 overflow-y-auto',
+          isCenterLayout ? 'px-6 py-5' : 'px-5 py-4',
         )}
+      >
+        <div className={cn(isCenterLayout && 'mx-auto w-full max-w-[920px]')}>
+          {!bodyReady ? (
+            <SheetContentLoading
+              variant="document"
+              label={t('market.rside.preparingDetail')}
+              className="px-0 py-10"
+            />
+          ) : (
+            <>
+              {selection.kind === 'catalog' ? renderCatalogDetail() : null}
+              {selection.kind === 'plugin' ? renderPluginDetail() : null}
+              {selection.kind === 'mcp' ||
+              selection.kind === 'mcp_create' ||
+              selection.kind === 'mcp_edit'
+                ? renderMcpDetail()
+                : null}
+              {selection.kind === 'skill' ? renderSkillDetail() : null}
+              {selection.kind === 'sources' ||
+              selection.kind === 'source' ||
+              selection.kind === 'source_create'
+                ? renderSourceDetail()
+                : null}
+              {selection.kind === 'add' ? (
+                <MarketAddWizard
+                  initialTrack={selection.track}
+                  initialPluginSubTab={selection.pluginSubTab}
+                  initialAgentSubTab={selection.agentSubTab}
+                  workspaceRoot={workspaceRoot}
+                  onSelect={onSelect}
+                  onClose={onClose}
+                />
+              ) : null}
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

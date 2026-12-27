@@ -7,6 +7,11 @@ import {
   type SduiHostContextValue,
 } from './primitives/context';
 import { SduiNode } from './SduiNode';
+import {
+  mergeSduiHostState,
+  useSduiHostActivity,
+  type SduiHostActivitySnapshot,
+} from './hostActivity';
 import type { SduiActionContext } from './sduiStyles';
 
 // ==============================
@@ -30,6 +35,8 @@ export interface SduiRendererProps {
   onAction: SduiActionHandler;
   /** 可选宿主面板作用域上下文（供 `dataKey` 切片拉取与本地跳转消费）。 */
   hostContext?: SduiHostContextValue;
+  /** 可选外部注入的 `$host` 只读脱敏活动摘要（供独立窗口壳与单测直传）。 */
+  hostActivityOverride?: Partial<SduiHostActivitySnapshot>;
   /** 是否以全出血无框 `edge` 模式渲染（去除外层卡片间距，由 `toolbar` 与原语直接接管边界）。 */
   edgeChrome?: boolean;
   /** 追加至根容器的自定义 CSS 类名。 */
@@ -88,9 +95,15 @@ export const SduiRenderer: React.FC<SduiRendererProps> = ({
   onStateChange = NOOP_STATE_CHANGE,
   onAction,
   hostContext,
+  hostActivityOverride,
   edgeChrome = false,
   className,
 }) => {
+  const hostActivity = useSduiHostActivity(undefined, hostActivityOverride);
+  const effectiveState = React.useMemo(
+    () => mergeSduiHostState(state, hostActivity),
+    [hostActivity, state],
+  );
   const isEdge = Boolean(edgeChrome || document.chromeMode === 'edge');
   const leadsWithFrameless = rootLeadsWithFramelessBar(
     document.root?.kind,
@@ -125,7 +138,7 @@ export const SduiRenderer: React.FC<SduiRendererProps> = ({
       {document.root ? (
         <SduiNode
           node={document.root}
-          state={state}
+          state={effectiveState}
           onStateChange={onStateChange}
           onAction={onAction}
         />
@@ -142,7 +155,7 @@ export const SduiRenderer: React.FC<SduiRendererProps> = ({
             <SduiNode
               key={act.id || `footer-${idx}`}
               node={act}
-              state={state}
+              state={effectiveState}
               onStateChange={onStateChange}
               onAction={onAction}
             />

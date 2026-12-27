@@ -255,7 +255,11 @@ describe('MainNetworkGuard 祖先链拦截、7 CDN 只读白名单与离线切�
     });
     guard.install();
 
-    expect(guard.listRuleNames()).toEqual(['artifact-sandbox-egress', 'custom-test-blocker']);
+    expect(guard.listRuleNames()).toEqual([
+      'artifact-sandbox-egress',
+      'plugin-sandbox-egress',
+      'custom-test-blocker',
+    ]);
     expect(
       dispatchBeforeRequest({
         url: 'https://example.com/blocked-by-custom',
@@ -265,7 +269,10 @@ describe('MainNetworkGuard 祖先链拦截、7 CDN 只读白名单与离线切�
     ).toBe(true);
 
     guard.unregisterRule('custom-test-blocker');
-    expect(guard.listRuleNames()).toEqual(['artifact-sandbox-egress']);
+    expect(guard.listRuleNames()).toEqual([
+      'artifact-sandbox-egress',
+      'plugin-sandbox-egress',
+    ]);
     guard.dispose();
   });
 

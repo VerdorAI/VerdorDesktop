@@ -401,6 +401,61 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
         }
         return true;
       }
+      if (act.actionKind === 'open_window') {
+        const parsed = parseActionPayloadObject(act.payloadJson);
+        const windowKey = String(parsed.windowKey ?? parsed.window_key ?? 'main').trim() || 'main';
+        const preset =
+          parsed.preset === 'overlay'
+            ? 'overlay'
+            : parsed.preset === 'panel'
+              ? 'panel'
+              : undefined;
+        const initialState =
+          parsed.initialState &&
+          typeof parsed.initialState === 'object' &&
+          !Array.isArray(parsed.initialState)
+            ? (parsed.initialState as Record<string, unknown>)
+            : undefined;
+        const res = await usePluginStore.getState().openPluginWindow({
+          pluginId,
+          workspaceRoot,
+          sessionId: activeSessionId,
+          windowKey,
+          ...(typeof parsed.blueprintKey === 'string' && parsed.blueprintKey.trim()
+            ? { blueprintKey: parsed.blueprintKey.trim() }
+            : {}),
+          ...(preset ? { preset } : {}),
+          ...(typeof parsed.title === 'string' && parsed.title.trim()
+            ? { title: parsed.title.trim() }
+            : {}),
+          ...(typeof parsed.viewId === 'string' && parsed.viewId.trim()
+            ? { viewId: parsed.viewId.trim() }
+            : {}),
+          ...(typeof parsed.entry === 'string' && parsed.entry.trim()
+            ? { entry: parsed.entry.trim() }
+            : {}),
+          ...(initialState ? { initialState } : {}),
+          ...(typeof parsed.width === 'number' ? { width: parsed.width } : {}),
+          ...(typeof parsed.height === 'number' ? { height: parsed.height } : {}),
+          ...(typeof parsed.alwaysOnTop === 'boolean' ? { alwaysOnTop: parsed.alwaysOnTop } : {}),
+          ...(typeof parsed.resizable === 'boolean' ? { resizable: parsed.resizable } : {}),
+          userInitiated: true,
+        });
+        if (!res.ok && res.errorReason) {
+          setActionError({ raw: '', errorReason: res.errorReason });
+          return false;
+        }
+        return res.ok;
+      }
+      if (act.actionKind === 'close_window') {
+        const parsed = parseActionPayloadObject(act.payloadJson);
+        const windowKey = String(parsed.windowKey ?? parsed.window_key ?? '').trim();
+        await usePluginStore.getState().closePluginWindow({
+          pluginId,
+          ...(windowKey ? { windowKey } : {}),
+        });
+        return true;
+      }
 
       try {
         const res = await invokePluginAction({

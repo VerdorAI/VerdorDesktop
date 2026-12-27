@@ -52,6 +52,19 @@ import type {
   TrackPluginBoardStatusResult,
   UntrackPluginBoardStatusResult,
 } from './view';
+import type {
+  PluginOpenWindowInstanceDto,
+  PluginWindowBlueprintDto,
+  PluginWindowChromeModeDto,
+  PluginWindowClickThroughModeDto,
+  PluginWindowCommandEvent,
+  PluginWindowPlatformDto,
+  PluginWindowPlatformModeDto,
+  PluginWindowPopoverDto,
+  PluginWindowPresetDto,
+  PluginWindowSummaryDto,
+  PluginWindowSummaryToneDto,
+} from './window';
 
 // ==============================
 // 导出枚举与语义令牌归一化函数
@@ -328,6 +341,12 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
   const releaseStage = normalizePluginReleaseStage(r.releaseStage ?? r.release_stage);
   const enabledMode = normalizePluginEnabledMode(r.enabledMode ?? r.enabled_mode);
   const rawDefaultEnabled = r.defaultEnabled ?? r.default_enabled;
+  const rawWindows = r.windows;
+  const windows = Array.isArray(rawWindows)
+    ? rawWindows
+        .map(normalizePluginWindowBlueprint)
+        .filter((w): w is PluginWindowBlueprintDto => w !== null)
+    : undefined;
 
   return {
     pluginId: asStr(r.pluginId ?? r.plugin_id),
@@ -418,6 +437,7 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
       ? { defaultEnabled: rawDefaultEnabled }
       : {}),
     ...(source === 'builtin' && enabledMode ? { enabledMode } : {}),
+    ...(windows && windows.length > 0 ? { windows } : {}),
   };
 }
 
@@ -603,6 +623,7 @@ export function normalizePluginViewDocument(raw: unknown): PluginViewDocumentDto
   const staleAfterMs =
     rawStale !== undefined && rawStale !== null ? Math.max(0, Math.trunc(asNum(rawStale))) : undefined;
   const rawRevalidating = r.revalidatingHint ?? r.revalidating_hint;
+  const windowSummary = normalizePluginWindowSummary(r.windowSummary ?? r.window_summary);
   return {
     viewId: asStr(r.viewId ?? r.view_id),
     layoutHash: asStr(r.layoutHash ?? r.layout_hash),
@@ -619,6 +640,7 @@ export function normalizePluginViewDocument(raw: unknown): PluginViewDocumentDto
     ...(chromeMode !== undefined ? { chromeMode } : {}),
     ...(staleAfterMs !== undefined ? { staleAfterMs } : {}),
     ...(typeof rawRevalidating === 'boolean' ? { revalidatingHint: rawRevalidating } : {}),
+    ...(windowSummary ? { windowSummary } : {}),
   };
 }
 
@@ -681,7 +703,9 @@ export function classifyPluginPermissionRisk(permission: string): PluginPermissi
   const perm = permission.trim().toLowerCase();
   if (!perm) return 'standard';
   if (HIGH_RISK_PERMISSIONS.has(perm) || perm.startsWith('shell:')) return 'high_risk';
-  if (perm === 'ui:navigate') return 'sensitive';
+  if (perm === 'ui:navigate' || perm === 'window:manage' || perm === 'window:pointer_vector') {
+    return 'sensitive';
+  }
   if (SENSITIVE_PERMISSION_PREFIXES.some((prefix) => perm.startsWith(prefix))) {
     return 'sensitive';
   }
@@ -729,6 +753,9 @@ const PLUGIN_PERMISSION_LABELS: Record<SupportedLocale, Record<string, string>> 
     'ui:open_sheet': '展开扩展详情视图',
     'ui:compose_quote': '向输入框填入引用内容',
     'ui:navigate': '跳转至项目文件或变更面板',
+    'window:manage': '在后台自动打开或管理独立扩展窗口',
+    'window:pointer_vector': '感知光标相对悬浮挂件的方向与距离',
+    'window:wasm_eval': '在隔离窗口中运行本地计算模块',
     'events:session': '接收对话变更通知',
     'events:runtime': '接收对话运行状态通知',
     'events:turn': '接收回复进度与完成通知',
@@ -781,6 +808,9 @@ const PLUGIN_PERMISSION_LABELS: Record<SupportedLocale, Record<string, string>> 
     'ui:open_sheet': 'Open extension detail view',
     'ui:compose_quote': 'Insert quoted content into the composer',
     'ui:navigate': 'Navigate to project files or changes panel',
+    'window:manage': 'Open or manage independent extension windows in the background',
+    'window:pointer_vector': 'Sense relative cursor direction and distance to floating overlays',
+    'window:wasm_eval': 'Run local compute modules inside isolated extension windows',
     'events:session': 'Receive conversation update events',
     'events:runtime': 'Receive conversation runtime status events',
     'events:turn': 'Receive reply progress and completion events',
@@ -1111,6 +1141,204 @@ export function normalizeUntrackPluginBoardStatusResponse(
     items,
     ...(errorReason ? { errorReason } : {}),
     ...(errorMetadata ? { errorMetadata } : {}),
+  };
+}
+
+// ==============================
+// 导出独立窗口蓝图、摘要与指令归一化函数（design/0091）
+// ==============================
+
+/**
+ * 归一化独立窗口/悬浮挂件紧凑状态摘要色调令牌（显式支持 `'done'`，`design/0091`）。
+ */
+export function normalizePluginWindowSummaryTone(raw: unknown): PluginWindowSummaryToneDto {
+  const s = asStr(raw).trim().toLowerCase();
+  if (
+    s === 'primary' ||
+    s === 'muted' ||
+    s === 'amber' ||
+    s === 'done' ||
+    s === 'destructive'
+  ) {
+    return s;
+  }
+  return 'default';
+}
+
+/**
+ * 将原始 `PluginWindowSummary` 归一化为 {@link PluginWindowSummaryDto}；空对象或非对象返回 `null`。
+ */
+export function normalizePluginWindowSummary(raw: unknown): PluginWindowSummaryDto | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const title = asStr(r.title).trim().slice(0, 40);
+  const subtitle = asStr(r.subtitle).trim().slice(0, 80);
+  const targetSessionId = asStr(r.targetSessionId ?? r.target_session_id).trim();
+  const badgeCount = Math.max(0, Math.trunc(asNum(r.badgeCount ?? r.badge_count)));
+  const tone = normalizePluginWindowSummaryTone(r.tone);
+  if (!title && !subtitle && badgeCount === 0 && !targetSessionId && tone === 'default') {
+    return null;
+  }
+  return {
+    tone,
+    title,
+    subtitle,
+    badgeCount,
+    targetSessionId,
+  };
+}
+
+/**
+ * 将原始 `PluginWindowPopoverInfo` 归一化为 {@link PluginWindowPopoverDto}。
+ */
+export function normalizePluginWindowPopover(raw: unknown): PluginWindowPopoverDto | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const rawMaxW = Math.trunc(asNum(r.maxWidth ?? r.max_width));
+  const rawMaxH = Math.trunc(asNum(r.maxHeight ?? r.max_height));
+  return {
+    enabled: Boolean(r.enabled),
+    viewId: asStr(r.viewId ?? r.view_id).trim(),
+    maxWidth: rawMaxW > 0 ? Math.max(160, Math.min(320, rawMaxW)) : 280,
+    maxHeight: rawMaxH > 0 ? Math.max(80, Math.min(240, rawMaxH)) : 160,
+  };
+}
+
+/**
+ * 将原始 `PluginWindowPlatformInfo` 归一化为 {@link PluginWindowPlatformDto}。
+ */
+export function normalizePluginWindowPlatform(raw: unknown): PluginWindowPlatformDto | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const rawMode = asStr(r.mode).trim().toLowerCase();
+  const mode: PluginWindowPlatformModeDto =
+    rawMode === 'in_workbench' || rawMode === 'badge' || rawMode === 'hidden'
+      ? rawMode
+      : 'declarative';
+  return {
+    mode,
+    viewId: asStr(r.viewId ?? r.view_id).trim(),
+    staticViewPath: asStr(r.staticViewPath ?? r.static_view_path).trim(),
+    liveCapsuleSync: Boolean(r.liveCapsuleSync ?? r.live_capsule_sync),
+  };
+}
+
+/**
+ * 将原始 `PluginWindowBlueprintInfo` 归一化为 {@link PluginWindowBlueprintDto}；缺失合法 `windowKey` 时返回 `null`。
+ */
+export function normalizePluginWindowBlueprint(raw: unknown): PluginWindowBlueprintDto | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const windowKey = asStr(r.windowKey ?? r.window_key).trim();
+  if (!windowKey) return null;
+  const rawPreset = asStr(r.preset).trim().toLowerCase();
+  const preset: PluginWindowPresetDto = rawPreset === 'overlay' ? 'overlay' : 'panel';
+  const rawUiMode = asStr(r.uiMode ?? r.ui_mode).trim().toLowerCase();
+  const uiMode: 'declarative' | 'html' = rawUiMode === 'html' ? 'html' : 'declarative';
+  const rawChrome = asStr(r.chromeMode ?? r.chrome_mode).trim().toLowerCase();
+  const chromeMode: PluginWindowChromeModeDto =
+    rawChrome === 'frameless' ? 'frameless' : 'standard';
+  const rawClickThrough = asStr(r.clickThrough ?? r.click_through).trim().toLowerCase();
+  const clickThrough: PluginWindowClickThroughModeDto =
+    rawClickThrough === 'regions' || rawClickThrough === 'dynamic_hit_test'
+      ? rawClickThrough
+      : 'none';
+  const popover = normalizePluginWindowPopover(r.popover);
+  const mobile = normalizePluginWindowPlatform(r.mobile);
+  const web = normalizePluginWindowPlatform(r.web);
+  const tui = normalizePluginWindowPlatform(r.tui);
+  const rawResizable = r.resizable;
+  const rawAlwaysOnTop = r.alwaysOnTop ?? r.always_on_top;
+  const rawTransparent = r.transparent;
+  return {
+    windowKey,
+    preset,
+    title: asStr(r.title).trim(),
+    icon: asStr(r.icon).trim(),
+    autoOpenOnEnable: Boolean(r.autoOpenOnEnable ?? r.auto_open_on_enable),
+    allowPopOutFromTab: Boolean(r.allowPopOutFromTab ?? r.allow_pop_out_from_tab),
+    uiMode,
+    entry: asStr(r.entry).trim(),
+    viewId: asStr(r.viewId ?? r.view_id).trim(),
+    staticViewPath: asStr(r.staticViewPath ?? r.static_view_path).trim(),
+    chromeMode,
+    defaultWidth: Math.max(0, Math.trunc(asNum(r.defaultWidth ?? r.default_width))),
+    defaultHeight: Math.max(0, Math.trunc(asNum(r.defaultHeight ?? r.default_height))),
+    minWidth: Math.max(0, Math.trunc(asNum(r.minWidth ?? r.min_width))),
+    minHeight: Math.max(0, Math.trunc(asNum(r.minHeight ?? r.min_height))),
+    maxWidth: Math.max(0, Math.trunc(asNum(r.maxWidth ?? r.max_width))),
+    maxHeight: Math.max(0, Math.trunc(asNum(r.maxHeight ?? r.max_height))),
+    resizable: typeof rawResizable === 'boolean' ? rawResizable : preset === 'panel',
+    alwaysOnTop: typeof rawAlwaysOnTop === 'boolean' ? rawAlwaysOnTop : preset === 'overlay',
+    transparent: typeof rawTransparent === 'boolean' ? rawTransparent : preset === 'overlay',
+    clickThrough,
+    snapToEdge: Boolean(r.snapToEdge ?? r.snap_to_edge),
+    showOnAllWorkspaces: Boolean(r.showOnAllWorkspaces ?? r.show_on_all_workspaces),
+    ...(popover ? { popover } : {}),
+    ...(mobile ? { mobile } : {}),
+    ...(web ? { web } : {}),
+    ...(tui ? { tui } : {}),
+  };
+}
+
+/**
+ * 将原始 `PluginOpenWindowInstance` 归一化为 {@link PluginOpenWindowInstanceDto}。
+ */
+export function normalizePluginOpenWindowInstance(raw: unknown): PluginOpenWindowInstanceDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawPreset = asStr(r.preset).trim().toLowerCase();
+  const preset: PluginWindowPresetDto = rawPreset === 'overlay' ? 'overlay' : 'panel';
+  return {
+    windowKey: asStr(r.windowKey ?? r.window_key).trim(),
+    preset,
+    title: asStr(r.title),
+    visible: Boolean(r.visible),
+    focused: Boolean(r.focused),
+    alwaysOnTop: Boolean(r.alwaysOnTop ?? r.always_on_top),
+    logicalWidth: Math.max(0, Math.trunc(asNum(r.logicalWidth ?? r.logical_width))),
+    logicalHeight: Math.max(0, Math.trunc(asNum(r.logicalHeight ?? r.logical_height))),
+  };
+}
+
+/**
+ * 将原始 `PluginWindowCommandNotice`（兼容 gRPC 与 Connect-Web snake_case）归一化为 {@link PluginWindowCommandEvent}。
+ */
+export function normalizePluginWindowCommandNotice(
+  raw: unknown,
+  nodeId?: string,
+): PluginWindowCommandEvent {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawOp = asStr(r.op).trim().toLowerCase();
+  const op: 'open' | 'update' | 'close' =
+    rawOp === 'update' || rawOp === 'close' ? rawOp : 'open';
+  const rawPreset = asStr(r.preset).trim().toLowerCase();
+  const preset: PluginWindowPresetDto = rawPreset === 'overlay' ? 'overlay' : 'panel';
+  const rawAlwaysOnTop = r.alwaysOnTop ?? r.always_on_top;
+  const rawResizable = r.resizable;
+  const rawVisible = r.visible;
+  const summary = normalizePluginWindowSummary(r.summary);
+  const resolvedNodeId = (nodeId ?? asStr(r.nodeId ?? r.node_id)).trim();
+  return {
+    pluginId: asStr(r.pluginId ?? r.plugin_id).trim(),
+    workspaceRoot: asStr(r.workspaceRoot ?? r.workspace_root).trim(),
+    sessionId: asStr(r.sessionId ?? r.session_id).trim(),
+    op,
+    windowKey: asStr(r.windowKey ?? r.window_key).trim(),
+    preset,
+    blueprintKey: asStr(r.blueprintKey ?? r.blueprint_key).trim(),
+    title: asStr(r.title).trim(),
+    viewId: asStr(r.viewId ?? r.view_id).trim(),
+    entry: asStr(r.entry).trim(),
+    stateJson: asStr(r.stateJson ?? r.state_json),
+    preferredWidth: Math.max(0, Math.trunc(asNum(r.preferredWidth ?? r.preferred_width))),
+    preferredHeight: Math.max(0, Math.trunc(asNum(r.preferredHeight ?? r.preferred_height))),
+    ...(typeof rawAlwaysOnTop === 'boolean' ? { alwaysOnTop: rawAlwaysOnTop } : {}),
+    ...(typeof rawResizable === 'boolean' ? { resizable: rawResizable } : {}),
+    userInitiated: Boolean(r.userInitiated ?? r.user_initiated),
+    ...(typeof rawVisible === 'boolean' ? { visible: rawVisible } : {}),
+    ...(summary ? { summary } : {}),
+    refreshView: Boolean(r.refreshView ?? r.refresh_view),
+    ...(resolvedNodeId ? { nodeId: resolvedNodeId } : {}),
   };
 }
 

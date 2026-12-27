@@ -452,6 +452,26 @@ export const IPC_INVOKE = {
   pluginRescanMarketplaceCapabilities: 'verdor:plugin:rescan-marketplace-capabilities',
   /** PluginService：记录只读外部发现能力的确认启用或幽篁侧停用决策（design/0087）。 */
   pluginSetExternalCapabilityDecision: 'verdor:plugin:set-external-capability-decision',
+  /** PluginService：流式分片读取插件沙盒内大体积静态资产（上限 64 MiB，design/0091）。 */
+  pluginReadAssetChunk: 'verdor:plugin:read-asset-chunk',
+  /** PluginService：向守护进程上报本机当前已打开的插件独立窗口脱敏快照（design/0091）。 */
+  pluginReportWindowState: 'verdor:plugin:report-window-state',
+  /** PluginWindowManager：打开或激活插件独立窗口/悬浮挂件（design/0091）。 */
+  pluginWindowOpen: 'verdor:plugin:window-open',
+  /** PluginWindowManager：更新已打开插件独立窗口属性（design/0091）。 */
+  pluginWindowUpdate: 'verdor:plugin:window-update',
+  /** PluginWindowManager：关闭指定或全部插件独立窗口（design/0091）。 */
+  pluginWindowClose: 'verdor:plugin:window-close',
+  /** PluginWindowManager：列举本机当前存活的插件独立窗口列表（design/0091）。 */
+  pluginWindowList: 'verdor:plugin:window-list',
+  /** PluginWindowManager：设置或取消某插件后台自动弹出独立窗口的本机抑制开关（design/0091）。 */
+  pluginWindowSetAutoPopupSuppressed: 'verdor:plugin:window-set-auto-popup-suppressed',
+  /** PluginWindowManager：一键隐藏或恢复全部插件悬浮挂件（design/0091）。 */
+  pluginWindowToggleAllOverlays: 'verdor:plugin:window-toggle-all-overlays',
+  /** PluginWindowManager：将工作台右侧栏插件页签拆出为独立 panel 窗口（design/0091）。 */
+  pluginWindowPopOutTab: 'verdor:plugin:window-pop-out-tab',
+  /** PluginWindowManager：将独立 panel 窗口一键收拢回工作台右侧栏（design/0091）。 */
+  pluginWindowDock: 'verdor:plugin:window-dock',
 
   /** ProjectService：向「设置 → 项目库」登记合法本地仓库目录。 */
   projectRegisterRepo: 'verdor:project:register-repo',
@@ -726,6 +746,12 @@ export const IPC_EVENTS = {
   artifactNetworkBlocked: 'verdor:event:artifact-network-blocked',
   /** 主进程本机网络代理运行态变更推送事件（含与本机服务双向收敛，design/0089）。 */
   proxyLocalStateChanged: 'verdor:event:proxy-local-state-changed',
+  /** 守护进程下发的 `host.window@v1` 插件独立窗口调度命令事件（透传 `nodeId`，design/0091）。 */
+  pluginWindowCommand: 'verdor:event:plugin-window-command',
+  /** 主进程独立插件窗口列表或全局悬浮显隐态变更推送事件（design/0091）。 */
+  pluginWindowListChanged: 'verdor:event:plugin-window-list-changed',
+  /** 独立插件 panel 窗口请求收拢回主工作台右侧栏的恢复事件（design/0091）。 */
+  pluginWindowDocked: 'verdor:event:plugin-window-docked',
 } as const;
 
 // ==============================
@@ -746,4 +772,38 @@ export const IPC_COMPUTER_CONTROL = {
   intent: 'verdor:computer-control:intent',
   /** 控制浮窗向主进程回传本地显式动作确认结果（仅本次允许 / 拒绝）。 */
   confirmDecision: 'verdor:computer-control:confirm-decision',
+} as const;
+
+// ==============================
+// 独立插件多窗口与无头气泡专用微通道（与主渲染窗口隔离，design/0091）
+// ==============================
+
+/**
+ * 插件独立窗口（`panel` / `overlay` / `popoverWin`）专用受限 IPC 通道映射表。
+ *
+ * @remarks
+ * 仅供 `src/preload/plugin-window.ts` 与 `src/main/plugin-window/` 之间通信使用，
+ * 绝不挂入主工作台 `window.verdor` 命名空间。
+ */
+export const IPC_PLUGIN_WINDOW = {
+  /** 宿主壳就绪握手，拉取当前窗口完整初始化上下文载荷。 */
+  ready: 'verdor:plugin-window:ready',
+  /** 主进程向指定插件独立窗口单播推送上下文与环境变更。 */
+  context: 'verdor:plugin-window:context',
+  /** 主进程向指定独立窗口单播推送主进程指针拖拽位移与速度。 */
+  dragState: 'verdor:plugin-window:drag-state',
+  /** 主进程向已授权 `overlay` 窗口单播推送脱敏相对光标极角。 */
+  pointerVector: 'verdor:plugin-window:pointer-vector',
+  /** 主进程向独立窗口单播推送用户点击原生右键菜单中插件自定义动作。 */
+  menuAction: 'verdor:plugin-window:menu-action',
+  /** 主进程向当前聚焦 `plugin-panel` 同步退出防误触提示状态。 */
+  quitGuardState: 'verdor:plugin-window:quit-guard-state',
+  /** 主进程向独立无头次级弹出卡（`popoverWin`）单播推送渲染文档与象限。 */
+  popoverDocument: 'verdor:plugin-window:popover-document',
+  /** 宿主壳向主进程发起白名单受控请求（`ipcRenderer.invoke`）。 */
+  action: 'verdor:plugin-window:action',
+  /** 宿主壳向主进程上报实时点击穿透命中态（高频单向 `ipcRenderer.send`）。 */
+  hitTest: 'verdor:plugin-window:hit-test',
+  /** 宿主壳向主进程通知指针拖拽开始/结束（单向 `ipcRenderer.send`）。 */
+  dragEvent: 'verdor:plugin-window:drag-event',
 } as const;

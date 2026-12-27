@@ -56,6 +56,7 @@ import { presentError } from '@/lib/presentError';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from './connection.store';
 import { usePluginStore } from './plugin.store';
+import { maybeAutoOpenWindowOnPluginEnable } from './plugin/windowActions';
 
 // ==============================
 // 导出辅助类型与键构造器
@@ -161,6 +162,8 @@ export interface PerNodeMarketBucket {
 export interface MarketStoreState {
   /** 当前市场单机操作目标设备 ID（恒为具体单台设备 ID 或 `null`，绝不为 `'all'`）。 */
   readonly targetNodeId: string | null;
+  /** 左侧导览栏与中间主画布共享的当前选中详情上下文（`null` 表示显示发现/总览列表）。 */
+  readonly activeSelection: MarketSelection | null;
   /** 按节点 ID 缓存的市场数据分桶（切机时保留快照，断连时按 `resetNode` 精准清理）。 */
   readonly byNode: Readonly<Record<string, PerNodeMarketBucket>>;
 
@@ -229,6 +232,7 @@ export interface MarketStoreState {
     nodeId: string,
     options?: { readonly workspaceRoot?: string; readonly reload?: boolean },
   ) => Promise<void>;
+  setActiveSelection: (next: MarketSelection | null) => void;
   setEcosystem: (eco: MarketEcosystemFilter) => void;
   setFilters: (patch: Partial<MarketDiscoverFilters>) => void;
   resetFilters: () => void;
@@ -450,6 +454,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
 
   return {
     targetNodeId: null,
+    activeSelection: null,
     byNode: {},
 
     sources: [],
@@ -581,6 +586,10 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
           get().checkUpdates(),
         ]);
       }
+    },
+
+    setActiveSelection: (next) => {
+      set({ activeSelection: next });
     },
 
     setEcosystem: (eco) => {
@@ -1353,7 +1362,24 @@ export const useMarketStore = create<MarketStoreState>((set, get) => {
       const expectedNode = resolveNodeKey(state);
       const client = getScopedMarketClient(expectedNode);
       if (typeof client.setPluginTrust !== 'function') return null;
+      const prevPlugin = getTargetInstalledPlugins(expectedNode).find(
+        (p) => p.pluginId === params.pluginId,
+      );
+      const previouslyEnabled = Boolean(prevPlugin?.enabled && prevPlugin?.trusted);
       const updated = await client.setPluginTrust(params);
+      const pluginStore = usePluginStore.getState();
+      if (params.enabled === false) {
+        void pluginStore
+          .closePluginWindow({ nodeId: expectedNode, pluginId: params.pluginId })
+          .catch(() => {});
+      } else if (updated) {
+        maybeAutoOpenWindowOnPluginEnable({
+          plugin: updated,
+          previouslyEnabled,
+          nodeId: expectedNode,
+          openPluginWindow: pluginStore.openPluginWindow,
+        });
+      }
       await refreshTargetPlugins(params.workspaceRoot ?? '', expectedNode);
       return updated;
     },

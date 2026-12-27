@@ -117,6 +117,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
       ? s.byNode[targetNodeId].unimplemented
       : s.unimplemented,
   );
+  const openPluginWindows = usePluginStore((s) => s.openPluginWindows);
   const refreshPlugins = usePluginStore((s) => s.refreshPlugins);
 
   const updates = useMarketStore((s) => s.updates);
@@ -484,6 +485,13 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             : formatRuntimeKindLabel(plugin.runtimeKind);
     const mktName =
       plugin.origin?.marketplaceName || plugin.marketOrigin?.sourceId || '';
+    const hasPanelBlueprint = Boolean(plugin.windows?.some((w) => w.preset === 'panel'));
+    const hasOverlayBlueprint = Boolean(plugin.windows?.some((w) => w.preset === 'overlay'));
+    const openWindowCount = openPluginWindows.filter(
+      (w) =>
+        w.pluginId === plugin.pluginId &&
+        (!targetNodeId || !w.nodeId || w.nodeId === targetNodeId),
+    ).length;
 
     return (
       <div
@@ -540,6 +548,32 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
                 {ecoLabel}
               </span>
+              {hasPanelBlueprint ? (
+                <span
+                  data-slot="market-plugin-window-badge"
+                  data-preset="panel"
+                  className="rounded-sm border border-emphasis/25 bg-emphasis/8 px-1.5 py-0.5 text-[10.5px] font-medium text-emphasis"
+                >
+                  {t('plugins.windows.badgeIndependentWindow')}
+                </span>
+              ) : null}
+              {hasOverlayBlueprint ? (
+                <span
+                  data-slot="market-plugin-window-badge"
+                  data-preset="overlay"
+                  className="rounded-sm border border-[var(--verdor-lapis)]/30 bg-[var(--verdor-lapis)]/10 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--verdor-lapis)]"
+                >
+                  {t('plugins.windows.badgeFloatingOverlay')}
+                </span>
+              ) : null}
+              {openWindowCount > 0 ? (
+                <span
+                  data-slot="market-plugin-open-windows-count"
+                  className="rounded-sm border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] text-foreground"
+                >
+                  {t('plugins.windows.openCount', { count: openWindowCount })}
+                </span>
+              ) : null}
               {isReadonlyExternal ? (
                 <span
                   data-slot="market-readonly-external-badge"

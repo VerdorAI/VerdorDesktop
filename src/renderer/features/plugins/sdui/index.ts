@@ -34,7 +34,34 @@
  */
 
 export { SduiRenderer, type SduiActionContext, type SduiRendererProps } from './SduiRenderer';
-export { evaluateSafeBool, evaluateSafeExpr, interpolateSafeText } from './safeExpr';
+export {
+  evaluateSafeBool,
+  evaluateSafeExpr,
+  interpolateSafeText,
+  resolveSafeStatePath,
+} from './safeExpr';
+export {
+  deriveHostActivitySnapshot,
+  mergeSduiHostState,
+  useSduiHostActivity,
+  type DeriveHostActivityInput,
+  type SduiHostActivitySnapshot,
+  type SduiHostActivityState,
+} from './hostActivity';
+export {
+  SduiSpriteSheetNode,
+  SpriteSheetRuntimeContext,
+  computePolarSectorIndex,
+  encodeAlphaHitBitmap,
+  resolveSpriteSheetTrack,
+  type ResolvedSpriteTrackResult,
+  type SduiSpriteSheetNodeProps,
+  type SpriteSheetDragOverrideTracks,
+  type SpriteSheetPointerAngleTrack,
+  type SpriteSheetRuntimeContextValue,
+  type SpriteSheetTrackBinding,
+  type SpriteSheetTrackConfig,
+} from './primitives/SduiSpriteSheetNode';
 export {
   PluginViewCache,
   applyPluginViewPatches,

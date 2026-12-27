@@ -27,6 +27,7 @@ import type { SessionRightSideChangedNotice as _verdor_core_v1_SessionRightSideC
 import type { AutomationChangedNotice as _verdor_core_v1_AutomationChangedNotice, AutomationChangedNotice__Output as _verdor_core_v1_AutomationChangedNotice__Output } from '../../../verdor/core/v1/AutomationChangedNotice';
 import type { ArtifactChangedNotice as _verdor_core_v1_ArtifactChangedNotice, ArtifactChangedNotice__Output as _verdor_core_v1_ArtifactChangedNotice__Output } from '../../../verdor/core/v1/ArtifactChangedNotice';
 import type { DirectEndpointsChangedNotice as _verdor_core_v1_DirectEndpointsChangedNotice, DirectEndpointsChangedNotice__Output as _verdor_core_v1_DirectEndpointsChangedNotice__Output } from '../../../verdor/core/v1/DirectEndpointsChangedNotice';
+import type { PluginWindowCommandNotice as _verdor_core_v1_PluginWindowCommandNotice, PluginWindowCommandNotice__Output as _verdor_core_v1_PluginWindowCommandNotice__Output } from '../../../verdor/core/v1/PluginWindowCommandNotice';
 import type { Long } from '@grpc/proto-loader';
 
 export interface NoticeFrame {
@@ -59,7 +60,8 @@ export interface NoticeFrame {
   'automationChanged'?: (_verdor_core_v1_AutomationChangedNotice | null);
   'artifactChanged'?: (_verdor_core_v1_ArtifactChangedNotice | null);
   'directEndpointsChanged'?: (_verdor_core_v1_DirectEndpointsChangedNotice | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState"|"pluginActionApproval"|"computerControlState"|"sessionRightSideChanged"|"automationChanged"|"artifactChanged"|"directEndpointsChanged";
+  'pluginWindowCommand'?: (_verdor_core_v1_PluginWindowCommandNotice | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState"|"pluginActionApproval"|"computerControlState"|"sessionRightSideChanged"|"automationChanged"|"artifactChanged"|"directEndpointsChanged"|"pluginWindowCommand";
 }
 
 export interface NoticeFrame__Output {
@@ -92,5 +94,6 @@ export interface NoticeFrame__Output {
   'automationChanged'?: (_verdor_core_v1_AutomationChangedNotice__Output | null);
   'artifactChanged'?: (_verdor_core_v1_ArtifactChangedNotice__Output | null);
   'directEndpointsChanged'?: (_verdor_core_v1_DirectEndpointsChangedNotice__Output | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState"|"pluginActionApproval"|"computerControlState"|"sessionRightSideChanged"|"automationChanged"|"artifactChanged"|"directEndpointsChanged";
+  'pluginWindowCommand'?: (_verdor_core_v1_PluginWindowCommandNotice__Output | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold"|"noticeGap"|"configChanged"|"harnessCatalogChanged"|"repoLibraryChanged"|"browserControlState"|"pluginActionApproval"|"computerControlState"|"sessionRightSideChanged"|"automationChanged"|"artifactChanged"|"directEndpointsChanged"|"pluginWindowCommand";
 }

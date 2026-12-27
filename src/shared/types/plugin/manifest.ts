@@ -6,6 +6,7 @@
  */
 
 import type { MarketPluginOriginDto } from './market';
+import type { PluginWindowBlueprintDto } from './window';
 
 // ==============================
 // 插件运行态、来源与视觉语义枚举类型
@@ -254,6 +255,8 @@ export interface PluginInfoDto {
   readonly defaultEnabled?: boolean;
   /** 仅内置插件有效：当前启停状态归属（`'default'` 跟随版本默认 | `'explicit'` 手动设置，`design/0088`）。 */
   readonly enabledMode?: PluginEnabledModeDto;
+  /** `ui.window@v1` 声明的独立窗口与悬浮挂件静态蓝图列表（`design/0091`）。 */
+  readonly windows?: readonly PluginWindowBlueprintDto[];
 }
 
 /** 内置插件发布阶段（`design/0088`）。 */

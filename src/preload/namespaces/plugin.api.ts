@@ -6,13 +6,15 @@
  * 通过白名单 {@link IPC_INVOKE} 通道由主进程 `plugin.ipc.ts` 委托 `PluginRpcService` 处理。
  */
 
-import { IPC_INVOKE } from '../../shared/contracts/channels';
+import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type { PluginPreviewBridge } from '../../shared/contracts/desktop-api';
 import type {
   BuildPluginAssetUrlInput,
   CheckMarketUpdatesInput,
+  ClosePluginWindowInput,
   CompletePluginMentionInput,
   DaemonBrowserCookieEntry,
+  DockPluginWindowInput,
   GetMarketItemInput,
   GetPluginSecretStatusInput,
   GetPluginViewInput,
@@ -26,28 +28,44 @@ import type {
   ListPendingPluginApprovalsInput,
   ListPluginBoardStatusInput,
   ListPluginSlashCommandsInput,
+  ListPluginWindowsInput,
   ListPluginsInput,
+  OpenPluginWindowInput,
+  PluginWindowCommandEvent,
+  PluginWindowDockedEvent,
+  PluginWindowListChangedEvent,
+  PopOutPluginTabInput,
   PreviewLinkInput,
   QueryPluginDataInput,
+  ReadPluginAssetChunkInput,
   ReadPluginAssetInput,
   ReadPluginBundleFileInput,
   RemoveMarketSourceInput,
+  ReportPluginWindowStateInput,
   RescanMarketplaceCapabilitiesInput,
   ResolvePluginApprovalInput,
   ResolvePluginMentionInput,
   ScanLocalExternalPluginsInput,
   SearchMarketInput,
   SetExternalCapabilityDecisionInput,
+  SetPluginAutoPopupSuppressedInput,
   SetPluginSecretsInput,
   SetPluginTrustInput,
   SuggestPluginCommitMessageInput,
+  ToggleAllPluginOverlaysInput,
   TrackPluginBoardStatusInput,
   UninstallPluginInput,
   UntrackPluginBoardStatusInput,
   UpdateImportedPluginInput,
+  UpdatePluginWindowInput,
   UpsertMarketSourceInput,
+  WithNodeId,
 } from '../../shared/types';
-import { defaultPreloadInvoke, type PreloadInvokeFn } from './connection.api';
+import {
+  defaultPreloadInvoke,
+  subscribeIpcEvent,
+  type PreloadInvokeFn,
+} from './connection.api';
 
 // ==============================
 // 插件命名空间类型与 Preload 桥接实现
@@ -129,6 +147,32 @@ export function createPluginApi(
       invoke(IPC_INVOKE.pluginRescanMarketplaceCapabilities, req),
     setExternalCapabilityDecision: (req: SetExternalCapabilityDecisionInput) =>
       invoke(IPC_INVOKE.pluginSetExternalCapabilityDecision, req),
+    readPluginAssetChunk: (req: ReadPluginAssetChunkInput) =>
+      invoke(IPC_INVOKE.pluginReadAssetChunk, req),
+    reportPluginWindowState: (req: ReportPluginWindowStateInput) =>
+      invoke(IPC_INVOKE.pluginReportWindowState, req),
+    openPluginWindow: (req: OpenPluginWindowInput) =>
+      invoke(IPC_INVOKE.pluginWindowOpen, req),
+    updatePluginWindow: (req: UpdatePluginWindowInput) =>
+      invoke(IPC_INVOKE.pluginWindowUpdate, req),
+    closePluginWindow: (req?: ClosePluginWindowInput) =>
+      invoke(IPC_INVOKE.pluginWindowClose, req),
+    listPluginWindows: (req?: ListPluginWindowsInput) =>
+      invoke(IPC_INVOKE.pluginWindowList, req),
+    setPluginAutoPopupSuppressed: (req: SetPluginAutoPopupSuppressedInput) =>
+      invoke(IPC_INVOKE.pluginWindowSetAutoPopupSuppressed, req),
+    toggleAllPluginOverlays: (req?: ToggleAllPluginOverlaysInput) =>
+      invoke(IPC_INVOKE.pluginWindowToggleAllOverlays, req),
+    popOutPluginTab: (req: PopOutPluginTabInput) =>
+      invoke(IPC_INVOKE.pluginWindowPopOutTab, req),
+    dockPluginWindow: (req: DockPluginWindowInput) =>
+      invoke(IPC_INVOKE.pluginWindowDock, req),
+    onPluginWindowCommand: (cb) =>
+      subscribeIpcEvent<WithNodeId<PluginWindowCommandEvent>>(IPC_EVENTS.pluginWindowCommand, cb),
+    onPluginWindowListChanged: (cb) =>
+      subscribeIpcEvent<PluginWindowListChangedEvent>(IPC_EVENTS.pluginWindowListChanged, cb),
+    onPluginWindowDocked: (cb) =>
+      subscribeIpcEvent<PluginWindowDockedEvent>(IPC_EVENTS.pluginWindowDocked, cb),
   };
 }
 

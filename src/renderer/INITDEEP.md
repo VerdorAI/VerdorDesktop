@@ -10,7 +10,8 @@
 
 ```text
 src/renderer/
-├── main.tsx        # React 19 客户端挂载入口（先初始化双语 i18n，再挂载根应用）
+├── main.tsx        # React 19 主工作台挂载入口（先初始化双语 i18n，再挂载根应用）
+├── plugin-window-host/ # 独立多页轻壳入口（plugin-window.html）：PanelWindowShell / OverlayWindowShell / PopoverWindowShell / WindowHostBridge / 零重型依赖 SDUI 轻壳渲染器
 ├── app/            # App.tsx、Providers.tsx（LazyMotion/流订阅/状态水合）、NotificationsCoordinator.tsx、ErrorBoundary.tsx、routes.tsx、layout/（WorkbenchShell / WelcomeStage / WorkbenchAmbientCanvas / CorridorMotion）
 ├── platform/       # 双运行时适配（ElectronIpcAdapter / WebConnectAdapter / WebHubClient）与能力矩阵
 ├── stores/         # Zustand 5 十五域状态库（connection / session / workspace / ui / project / workspace-canvas / plugin / market / browser / terminal / computer / artifact / archive / automation / usage）与跨库协调器
@@ -31,7 +32,8 @@ src/renderer/
 | 切换双端能力、定向节点调用或接入新接口 | [`platform/INITDEEP.md`](./platform/INITDEEP.md) | 统一经 `getVerdorClient()`、`forNode(nodeId)` 与 `getPlatformCapabilities()` |
 | 修改前端状态切片、多设备分桶或帧归约 | [`stores/INITDEEP.md`](./stores/INITDEEP.md) | 15 个 Zustand Store 切片与无循环协调桥接 |
 | 修改无头原语、代码/Markdown 编辑器或图标网关 | [`components/INITDEEP.md`](./components/INITDEEP.md) | `@base-ui/react`、CodeMirror 6、Tiptap v3、`VerdorMarkdown`、`FloatingFindBar` 与多色图标网关 |
-| 开发或修改业务功能面板 | [`features/INITDEEP.md`](./features/INITDEEP.md) | 按 20 个垂直业务域隔离组织 |
+| 开发或修改业务功能面板 | [`features/INITDEEP.md`](./features/INITDEEP.md) | 按 20 个垂直业务域隔离组织（含 `plugins/` `SduiSpriteSheetNode` 与纯 Web `PluginFloatingPanelLayer`） |
+| 修改插件独立窗口轻壳与 `WindowHostBridge` | `plugin-window-host/` (`PanelWindowShell` / `OverlayWindowShell` / `PopoverWindowShell` / `windowBridge.ts`) | 经 `vite.config.mts` 双多页入口打包至 `dist/renderer/plugin-window.html`，零编辑器/图表/终端重型 chunk 混入 |
 | 修改前端双语切换或报错文案映射 | `i18n/` (`index.ts` / `useAppTranslation.ts`) · `lib/presentError.ts` | 消费 `@shared/i18n/locales/{zh-CN,en-US}/*.json`，`react-i18next` 仅限本层导入 |
 | 调整时间线归约器、实况看板选择器或 Harness 矩阵 | `entities/` (`timeline/` / `live-overview/` / `harness/`) | 纯函数领域逻辑，支持 Node 环境单测直接验证 |
 | 调整弹簧真源、OKLCH 语法色盘、字体或快捷键栈 | `lib/` (`motion.ts` / `syntax-palette/` / `fonts/` / `keybindings.ts`) | `motion.ts` 为全仓唯一物理弹簧参数真源（`SPRING_VELVET_*`） |

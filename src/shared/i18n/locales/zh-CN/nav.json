@@ -25,7 +25,25 @@
     "computerDefaultApp": "目标窗口",
     "computerDefaultState": "进行中",
     "computerTakeover": "暂停由你操作",
-    "computerStop": "立即停止电脑控制"
+    "computerStop": "立即停止电脑控制",
+    "hideAllPluginOverlays": "隐藏全部悬浮扩展",
+    "restoreAllPluginOverlays": "恢复全部悬浮扩展",
+    "pluginWindowsMenu": "已开启的扩展窗口（{{count}}）",
+    "pluginWindowFocus": "定位并显示",
+    "pluginWindowClose": "关闭窗口",
+    "pluginWindowsCloseAll": "关闭全部扩展窗口"
+  },
+  "pluginWindowMenu": {
+    "sourceHeader": "{{pluginName}}",
+    "sourceHeaderWithDevice": "{{pluginName}} · {{deviceAlias}}",
+    "pinWindow": "固定置顶",
+    "unpinWindow": "取消置顶",
+    "dockToRightSide": "收拢回右侧栏",
+    "hideAllOverlays": "隐藏全部悬浮扩展",
+    "suppressAutoPopup": "不再自动弹出窗口",
+    "allowAutoPopup": "允许自动弹出窗口",
+    "focusMainWindow": "返回主窗口",
+    "closeWindow": "关闭此窗口"
   },
   "sidebar": {
     "conversations": "对话",
@@ -502,6 +520,7 @@
       "recentSessions": "最近对话与项目",
       "archivedSessions": "已归档对话",
       "rightSide": "右侧面板动作",
+      "pluginWindows": "扩展独立窗口",
       "workbench": "工作台与视图动作",
       "nodes": "节点与连接"
     },
@@ -552,7 +571,12 @@
       "openConnect": "打开设备与连接",
       "openSettings": "打开偏好设置",
       "openDiagnostics": "系统诊断与排障详情",
-      "openExportLogs": "导出诊断日志"
+      "openExportLogs": "导出诊断日志",
+      "hideAllPluginOverlays": "隐藏全部悬浮扩展",
+      "restoreAllPluginOverlays": "恢复全部悬浮扩展",
+      "focusPluginWindow": "切换至窗口：{{title}}",
+      "closePluginWindow": "关闭窗口：{{title}}",
+      "closeAllPluginWindows": "关闭全部扩展独立窗口（{{count}}）"
     },
     "motion": {
       "fullLabel": "动效档位：完整动效",
@@ -572,7 +596,10 @@
       "switchedToDark": "已切换至深色主题",
       "switchedToLight": "已切换至浅色主题",
       "motionSwitched": "动效档位已切换为：{{label}}",
-      "connectBeforeSettings": "请先连接节点后再打开偏好设置"
+      "connectBeforeSettings": "请先连接节点后再打开偏好设置",
+      "overlaysHidden": "已隐藏全部悬浮扩展",
+      "overlaysRestored": "已恢复全部悬浮扩展",
+      "pluginWindowsClosed": "已关闭全部扩展独立窗口"
     },
     "keywords": {
       "newChat": "新建对话 new chat session",
@@ -600,7 +627,10 @@
       "openConnect": "设备与连接 节点与连接 设置 connect devices daemon hub remote local",
       "openSettings": "偏好设置 设置 外观 字体 项目 设备 settings preferences appearance fonts harnesses models devices",
       "openDiagnostics": "诊断 系统诊断 排障 守护进程 diagnostics debug pid socket troubleshoot",
-      "openExportLogs": "导出日志 诊断日志 日志 日志包 报错 反馈 export logs zip diagnostics"
+      "openExportLogs": "导出日志 诊断日志 日志 日志包 报错 反馈 export logs zip diagnostics",
+      "toggleOverlays": "悬浮扩展 挂件 隐藏 恢复 overlay floating widget hide restore",
+      "pluginWindow": "扩展窗口 独立窗口 面板 悬浮 panel overlay window plugin",
+      "closeAllPluginWindows": "关闭全部扩展窗口 独立窗口 close all extension plugin windows"
     },
     "deviceBadgePrefix": "设备",
     "switchToAllDevices": "切换视角至全部设备",

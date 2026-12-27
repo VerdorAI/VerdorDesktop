@@ -16,6 +16,8 @@
  *   - 外部依赖（`external`）：排除 `electron`，仅从宿主 Electron 运行时解析 `contextBridge` 与 `ipcRenderer`。
  * - **电脑控制浮窗预加载入口**：`src/preload/computer-control.ts` -> `dist/preload/computer-control.cjs`
  *   - 构建目标与主预加载一致，仅注入独立非激活浮窗的极简控制桥接。
+ * - **插件独立窗口预加载入口**：`src/preload/plugin-window.ts` -> `dist/preload/plugin-window.cjs`
+ *   - 仅供 `panel` / `overlay` / `popoverWin` 独立窗口宿主壳挂载，仅暴露受限 `window.verdorPluginWindow`。
  */
 
 import { build } from 'esbuild';
@@ -49,6 +51,16 @@ await Promise.all([
   build({
     entryPoints: [path.join(rootDir, 'src/preload/computer-control.ts')],
     outfile: path.join(rootDir, 'dist/preload/computer-control.cjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node22',
+    sourcemap: true,
+    external: ['electron'],
+  }),
+  build({
+    entryPoints: [path.join(rootDir, 'src/preload/plugin-window.ts')],
+    outfile: path.join(rootDir, 'dist/preload/plugin-window.cjs'),
     bundle: true,
     platform: 'node',
     format: 'cjs',

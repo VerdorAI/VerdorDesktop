@@ -3,6 +3,7 @@
  */
 
 export { MarketCanvas } from './MarketCanvas';
+export { MarketSidebarPanel, type MarketSidebarPanelProps } from './MarketSidebarPanel';
 export { MarketDiscoverView, type MarketDiscoverViewProps } from './MarketDiscoverView';
 export { MarketInstalledView, type MarketInstalledViewProps } from './MarketInstalledView';
 export { MarketSourcesView, type MarketSourcesViewProps } from './MarketSourcesView';

@@ -1,5 +1,8 @@
 import { app, BrowserWindow } from 'electron';
-import { isAuxiliaryComputerWindow } from '../computer/control-window';
+import {
+  isAuxiliaryWindow,
+  isAuxiliaryWindowOfKind,
+} from './auxiliary-window';
 import type { ConnectionManager } from '../connection-manager';
 import type { TrayManager } from './tray';
 import type { WindowManager } from './window-manager';
@@ -75,6 +78,9 @@ export interface AppLifecycleDependencies {
 
   /** 可选的通知编排中枢与 macOS 灵动岛辅助程序销毁钩子，在退出与更新重启时调用。 */
   disposeNotifications?: () => Promise<void> | void;
+
+  /** 可选的插件独立多窗口管理器落盘与销毁钩子，在真实退出或无托盘关最后主窗时调用（`design/0091`）。 */
+  disposePluginWindows?: () => Promise<void> | void;
 }
 
 /**
@@ -133,11 +139,26 @@ function destroyAuxiliaryComputerWindows(): void {
     return;
   }
   for (const win of BrowserWindow.getAllWindows()) {
-    if (isAuxiliaryComputerWindow(win) && !win.isDestroyed()) {
+    if (isAuxiliaryWindowOfKind(win, 'computer') && !win.isDestroyed()) {
       try {
         win.destroy();
       } catch {
-        // 忽略退出或主窗口关闭阶段辅助窗口的销毁异常
+        // 忽略退出或主窗口关闭阶段电脑控制辅助窗口的销毁异常
+      }
+    }
+  }
+}
+
+function destroyAllAuxiliaryWindows(): void {
+  if (typeof BrowserWindow?.getAllWindows !== 'function') {
+    return;
+  }
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (isAuxiliaryWindow(win) && !win.isDestroyed()) {
+      try {
+        win.destroy();
+      } catch {
+        // 忽略退出阶段辅助窗口的销毁异常
       }
     }
   }
@@ -148,7 +169,7 @@ function hasSurvivingMainAppWindows(): boolean {
     return false;
   }
   return BrowserWindow.getAllWindows().some(
-    (win) => !win.isDestroyed() && !isAuxiliaryComputerWindow(win),
+    (win) => !win.isDestroyed() && !isAuxiliaryWindow(win),
   );
 }
 
@@ -156,13 +177,23 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
   let isShuttingDown = false;
 
   app.on('browser-window-created', (_event, win) => {
-    if (isAuxiliaryComputerWindow(win) || typeof win?.on !== 'function') {
+    if (isAuxiliaryWindow(win) || typeof win?.on !== 'function') {
       return;
     }
     win.on('closed', () => {
-      // 主界面全部关闭后立即回收透明景深光幕与控制浮窗，避免 Windows/Linux 进程被辅助窗口挂住
+      // 主界面全部关闭后立即回收电脑控制透明景深光幕与控制浮窗
       if (!hasSurvivingMainAppWindows()) {
         destroyAuxiliaryComputerWindows();
+        // macOS 关闭主窗驻留 Dock、或 Windows/Linux 有系统托盘后台常驻时，插件独立窗口保持存活；
+        // 非 darwin 且无原生系统托盘时关闭最后一个主窗口意味着进程即将退出，须精确落盘并销毁插件独立窗口。
+        if (process.platform !== 'darwin' && !deps.trayManager?.hasNativeTray()) {
+          try {
+            void deps.disposePluginWindows?.();
+          } catch {
+            // 忽略收尾异常，继续清理剩余辅助窗口
+          }
+          destroyAllAuxiliaryWindows();
+        }
       }
     });
   });
@@ -179,6 +210,12 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
     destroyAuxiliaryComputerWindows();
     // macOS 惯例下关闭全部窗口后应用仍驻留 Dock，仅 Windows/Linux 直接退出进程
     if (process.platform !== 'darwin') {
+      try {
+        void deps.disposePluginWindows?.();
+      } catch {
+        // 忽略退出前插件窗口落盘异常
+      }
+      destroyAllAuxiliaryWindows();
       app.quit();
     }
   });
@@ -195,7 +232,12 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
       } catch {
         // 忽略清理异常，保持同步放行
       }
-      destroyAuxiliaryComputerWindows();
+      try {
+        void deps.disposePluginWindows?.();
+      } catch {
+        // 忽略清理异常，保持同步放行
+      }
+      destroyAllAuxiliaryWindows();
       try {
         void deps.disposeComputerUse?.();
       } catch {
@@ -226,7 +268,12 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
     } catch {
       // 退出期间继续回收 IPC、托盘与连接资源。
     }
-    destroyAuxiliaryComputerWindows();
+    try {
+      void deps.disposePluginWindows?.();
+    } catch {
+      // 退出期间忽略插件独立窗口同步落盘的非致命异常
+    }
+    destroyAllAuxiliaryWindows();
 
     try {
       deps.unregisterIpc?.();

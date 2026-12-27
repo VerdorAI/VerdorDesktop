@@ -40,6 +40,7 @@
  */
 
 export * from './PluginActionApprovalBanner';
+export * from './PluginFloatingPanelLayer';
 export * from './PluginIframeHost';
 export * from './PluginPaneContent';
 export * from './PluginTrustCard';

@@ -25,6 +25,7 @@ import {
 } from '@shared/types/connection';
 import { isUiLanguagePreference } from '@shared/i18n/index';
 import { sanitizeFontPreferences } from '@shared/font-sanitize';
+import { sanitizePluginWindowPreferences } from '@shared/types/plugin/window';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   sanitizeNotificationPreferences,
@@ -494,6 +495,11 @@ export function readPreferencesFromStorage(): DesktopPreferences {
     } else {
       delete result.lastNewSessionDeviceId;
     }
+    if (candidate.pluginWindows !== undefined) {
+      result.pluginWindows = sanitizePluginWindowPreferences(candidate.pluginWindows);
+    } else {
+      delete result.pluginWindows;
+    }
     return stripForbiddenSecretFields(result);
   } catch {
     return fallback;
@@ -510,6 +516,9 @@ export function writePreferencesToStorage(prefs: DesktopPreferences): void {
   const sanitized = stripForbiddenSecretFields({
     ...prefs,
     routing: sanitizeRoutingPolicy(prefs.routing, DEFAULT_ROUTING_POLICY),
+    ...(prefs.pluginWindows !== undefined
+      ? { pluginWindows: sanitizePluginWindowPreferences(prefs.pluginWindows) }
+      : {}),
   });
   const storage = getSafeLocalStorage();
   pendingPreferences = { ...sanitized };

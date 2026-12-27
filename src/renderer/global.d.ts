@@ -15,6 +15,7 @@
  */
 
 import type { VerdorDesktopApi } from '@shared/contracts/desktop-api';
+import type { PluginWindowPreloadApi } from '@shared/types/plugin';
 
 // ==============================
 // 双运行时宿主窗口视图类型
@@ -45,6 +46,10 @@ declare global {
      * 访问宿主能力，禁止直接依赖 `window.verdor`。
      */
     verdor?: VerdorDesktopApi;
+    /**
+     * 独立插件窗口宿主轻壳（`plugin-window.html`）极简 Preload 注入的受限桥接对象。
+     */
+    verdorPluginWindow?: PluginWindowPreloadApi;
   }
 }
 

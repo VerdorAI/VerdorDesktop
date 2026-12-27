@@ -78,12 +78,16 @@ import {
   type PreviewLinkResult,
   type QueryPluginDataInput,
   type QueryPluginDataResult,
+  type ReadPluginAssetChunkInput,
+  type ReadPluginAssetChunkResult,
   type ReadPluginAssetInput,
   type ReadPluginAssetResult,
   type ReadPluginBundleFileInput,
   type ReadPluginBundleFileResult,
   type RemoveMarketSourceInput,
   type RemoveMarketSourceResult,
+  type ReportPluginWindowStateInput,
+  type ReportPluginWindowStateResult,
   type ResolvePluginApprovalInput,
   type ResolvePluginApprovalResult,
   type ResolvePluginMentionInput,
@@ -1199,4 +1203,99 @@ export async function setExternalCapabilityDecisionViaConnect(
     },
   );
   return normalizeSetExternalCapabilityDecisionResult(raw);
+}
+
+/**
+ * 通过 Connect-Web 分片读取插件沙盒静态资产（单片 `<= 1 MiB`，上限 `64 MiB`，`design/0091`）。
+ *
+ * @internal
+ */
+export async function readPluginAssetChunkViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ReadPluginAssetChunkInput,
+): Promise<ReadPluginAssetChunkResult> {
+  const offset =
+    typeof req.offset === 'number' && Number.isFinite(req.offset) && req.offset > 0
+      ? Math.floor(req.offset)
+      : 0;
+  const maxBytes =
+    typeof req.maxBytes === 'number' && Number.isFinite(req.maxBytes) && req.maxBytes > 0
+      ? Math.min(1_048_576, Math.floor(req.maxBytes))
+      : 1_048_576;
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    {
+      notModified?: boolean;
+      not_modified?: boolean;
+      contentType?: string;
+      content_type?: string;
+      etag?: string;
+      fileSha256?: string;
+      file_sha256?: string;
+      totalBytes?: string | number;
+      total_bytes?: string | number;
+      chunk?: string;
+      eof?: boolean;
+    }
+  >(endpoint, 'verdor.core.v1.PluginService', 'ReadPluginAssetChunk', {
+    pluginId: req.pluginId.trim(),
+    workspaceRoot: req.workspaceRoot?.trim() ?? '',
+    assetPath: req.assetPath,
+    offset: String(offset),
+    maxBytes,
+    ifNoneMatch: req.ifNoneMatch ?? '',
+  });
+  const decoded =
+    typeof raw.chunk === 'string' && raw.chunk.length > 0 && typeof atob === 'function'
+      ? Uint8Array.from(atob(raw.chunk), (c) => c.charCodeAt(0))
+      : new Uint8Array(0);
+  const totalBytes = Number(raw.totalBytes ?? raw.total_bytes ?? 0);
+  return {
+    notModified: Boolean(raw.notModified ?? raw.not_modified),
+    contentType: raw.contentType ?? raw.content_type ?? 'application/octet-stream',
+    etag: raw.etag ?? '',
+    fileSha256: String(raw.fileSha256 ?? raw.file_sha256 ?? '').trim().toLowerCase(),
+    totalBytes: Number.isFinite(totalBytes) && totalBytes >= 0 ? Math.floor(totalBytes) : 0,
+    chunk: decoded,
+    eof: Boolean(raw.eof),
+  };
+}
+
+/**
+ * 通过 Connect-Web 上报客户端当前已打开插件独立窗口的脱敏状态快照（`design/0091`）。
+ *
+ * @internal
+ */
+export async function reportPluginWindowStateViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ReportPluginWindowStateInput,
+): Promise<ReportPluginWindowStateResult> {
+  try {
+    const raw = await invokeConnectUnary<Record<string, unknown>, { ok?: boolean }>(
+      endpoint,
+      'verdor.core.v1.PluginService',
+      'ReportPluginWindowState',
+      {
+        clientId: req.clientId?.trim() ?? '',
+        pluginId: req.pluginId.trim(),
+        workspaceRoot: req.workspaceRoot?.trim() ?? '',
+        windows: (req.windows ?? []).map((w) => ({
+          windowKey: w.windowKey,
+          preset: w.preset,
+          title: w.title,
+          visible: Boolean(w.visible),
+          focused: Boolean(w.focused),
+          alwaysOnTop: Boolean(w.alwaysOnTop),
+          logicalWidth: Math.max(0, Math.round(w.logicalWidth)),
+          logicalHeight: Math.max(0, Math.round(w.logicalHeight)),
+        })),
+      },
+    );
+    return { ok: Boolean(raw.ok) };
+  } catch (err) {
+    if (isUnimplementedConnectError(err)) {
+      return { ok: false, unimplemented: true };
+    }
+    throw err;
+  }
 }

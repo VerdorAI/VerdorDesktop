@@ -22,6 +22,7 @@ import {
   type ArtifactBlockedRequestReport,
 } from '../../shared/types/artifact';
 import { VERDOR_ARTIFACT_SCHEME } from '../protocol/artifact-protocol';
+import { VERDOR_PLUGIN_SCHEME } from '../protocol/plugin-protocol';
 
 // ==============================
 // 导出可测试接口与规则契约
@@ -102,11 +103,27 @@ export interface NamedNetworkGuardRule {
   readonly evaluate: (details: BeforeRequestDetailsLike) => { readonly cancel: boolean } | null;
 }
 
-/** 祖先链溯源结果。 */
+/** 祖先链溯源结果（产物沙箱）。 */
 export interface ArtifactFrameOriginMatch {
   readonly isArtifactContext: true;
   readonly originHash: string;
   readonly matchedUrl: string;
+}
+
+/** 祖先链溯源结果（插件沙箱，`design/0091`）。 */
+export interface PluginFrameOriginMatch {
+  readonly isPluginContext: true;
+  readonly originHash: string;
+  readonly matchedUrl: string;
+}
+
+/** 插件沙箱出站请求被拦截时的上报记录（`design/0091`）。 */
+export interface PluginBlockedRequestReport {
+  readonly originHash: string;
+  readonly url: string;
+  readonly method: string;
+  readonly reason: 'cross_plugin_origin' | 'disallowed_egress';
+  readonly timestampUnixMs: number;
 }
 
 export interface MainNetworkGuardOptions {
@@ -116,6 +133,8 @@ export interface MainNetworkGuardOptions {
   readonly resolveArtifactId?: (originHash: string) => string | undefined;
   /** 可选：每次拦截源自产物沙箱的外联请求时触发的通知回调。 */
   readonly onBlockedRequest?: (report: ArtifactBlockedRequestReport) => void;
+  /** 可选：每次拦截源自 `verdor-plugin://` 沙箱的跨插件或公网外联请求时触发的回调（`design/0091`）。 */
+  readonly onPluginBlockedRequest?: (report: PluginBlockedRequestReport) => void;
   /** 可选：保存对话框标题提供器。 */
   readonly getSaveDialogTitle?: () => string;
   /** 可选自定义 Session（默认绑定 `session.defaultSession`，单测可注入 Mock）。 */
@@ -127,6 +146,8 @@ export interface MainNetworkGuardOptions {
 // ==============================
 
 const ARTIFACT_SCHEME_PREFIX = `${VERDOR_ARTIFACT_SCHEME}:`;
+const PLUGIN_SCHEME_PREFIX = `${VERDOR_PLUGIN_SCHEME}:`;
+const PLUGIN_ORIGIN_HASH_RE = /^[a-f0-9]{26}$/;
 const MAX_FRAME_ANCESTOR_DEPTH = 32;
 const MAX_SUBTREE_FRAME_NODES = 256;
 
@@ -293,6 +314,107 @@ export function findArtifactOriginInFrameAncestors(
   return null;
 }
 
+function extractPluginOriginFromValue(raw: string | undefined | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith(PLUGIN_SCHEME_PREFIX)) {
+    try {
+      const parsed = new URL(trimmed);
+      const host = parsed.hostname.toLowerCase();
+      return host || null;
+    } catch {
+      const match = /^verdor-plugin:\/\/([^/?#]+)/i.exec(trimmed);
+      return match ? match[1]!.toLowerCase() : null;
+    }
+  }
+  if (lower.startsWith(`blob:${PLUGIN_SCHEME_PREFIX}`)) {
+    return extractPluginOriginFromValue(trimmed.slice('blob:'.length));
+  }
+  return null;
+}
+
+/**
+ * 沿 `details.frame` 及其全部 `parent` / `top` 祖先节点（上限 32 层）同时校验 `url` 与 `origin`，
+ * 判断请求是否源自 `verdor-plugin://` 插件沙箱上下文（`design/0091 §3.2`）。
+ *
+ * @remarks
+ * 即便插件内部套嵌 `<iframe srcdoc>` 或 `data:` 子帧（导致子帧 `origin === "null"` 且 `initiator === "null"`），
+ * 祖先链 `cursor.url` 与 `cursor.origin` 仍精确锁定所属 26 位 `<originHash>`，杜绝跨插件互访与一切公网外联。
+ */
+export function findPluginOriginInFrameAncestors(
+  details: Pick<BeforeRequestDetailsLike, 'frame' | 'initiator' | 'referrer'>,
+): PluginFrameOriginMatch | null {
+  const visited = new Set<NetworkGuardFrameLike>();
+  let cursor: NetworkGuardFrameLike | null | undefined = details.frame;
+  let depth = 0;
+
+  while (cursor && depth < MAX_FRAME_ANCESTOR_DEPTH && !visited.has(cursor)) {
+    visited.add(cursor);
+    depth += 1;
+
+    const fromUrl = extractPluginOriginFromValue(cursor.url);
+    if (fromUrl) {
+      return {
+        isPluginContext: true,
+        originHash: fromUrl,
+        matchedUrl: cursor.url ?? '',
+      };
+    }
+
+    const fromOrigin = extractPluginOriginFromValue(cursor.origin);
+    if (fromOrigin) {
+      return {
+        isPluginContext: true,
+        originHash: fromOrigin,
+        matchedUrl: cursor.origin ?? '',
+      };
+    }
+
+    cursor = cursor.parent;
+  }
+
+  const topFrame = details.frame?.top;
+  if (topFrame && !visited.has(topFrame)) {
+    const fromTopUrl = extractPluginOriginFromValue(topFrame.url);
+    if (fromTopUrl) {
+      return {
+        isPluginContext: true,
+        originHash: fromTopUrl,
+        matchedUrl: topFrame.url ?? '',
+      };
+    }
+    const fromTopOrigin = extractPluginOriginFromValue(topFrame.origin);
+    if (fromTopOrigin) {
+      return {
+        isPluginContext: true,
+        originHash: fromTopOrigin,
+        matchedUrl: topFrame.origin ?? '',
+      };
+    }
+  }
+
+  const fromInitiator = extractPluginOriginFromValue(details.initiator);
+  if (fromInitiator) {
+    return {
+      isPluginContext: true,
+      originHash: fromInitiator,
+      matchedUrl: details.initiator ?? '',
+    };
+  }
+  const fromReferrer = extractPluginOriginFromValue(details.referrer);
+  if (fromReferrer) {
+    return {
+      isPluginContext: true,
+      originHash: fromReferrer,
+      matchedUrl: details.referrer ?? '',
+    };
+  }
+
+  return null;
+}
+
 // ==============================
 // 导出集中式网络守卫类与安装入口
 // ==============================
@@ -322,6 +444,12 @@ export class MainNetworkGuard {
     this.registerRule({
       name: 'artifact-sandbox-egress',
       evaluate: (details) => this.evaluateArtifactEgress(details),
+    });
+
+    // 注册内置第二优先级规则：插件沙箱零外联与跨插件隔离守卫（design/0091 §3.2）
+    this.registerRule({
+      name: 'plugin-sandbox-egress',
+      evaluate: (details) => this.evaluatePluginEgress(details),
     });
   }
 
@@ -463,6 +591,84 @@ export class MainNetworkGuard {
     }
 
     return true;
+  }
+
+  private evaluatePluginEgress(
+    details: BeforeRequestDetailsLike,
+  ): { readonly cancel: boolean } | null {
+    const match = findPluginOriginInFrameAncestors(details);
+    if (!match) {
+      return null;
+    }
+
+    const method = (details.method || 'GET').trim().toUpperCase();
+    const rawUrl = (details.url || '').trim();
+    if (!rawUrl) {
+      return this.recordPluginBlock(match.originHash, rawUrl, method, 'disallowed_egress');
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return this.recordPluginBlock(match.originHash, rawUrl, method, 'disallowed_egress');
+    }
+
+    const protocolLower = parsed.protocol.toLowerCase();
+
+    // 1. 仅放行与祖先帧完全同一 26 位 <originHash> 的 verdor-plugin:// 资源，100% 拦截跨插件访问
+    if (protocolLower === PLUGIN_SCHEME_PREFIX) {
+      const targetOrigin = parsed.hostname.toLowerCase();
+      if (
+        PLUGIN_ORIGIN_HASH_RE.test(match.originHash) &&
+        targetOrigin === match.originHash
+      ) {
+        return { cancel: false };
+      }
+      if (!PLUGIN_ORIGIN_HASH_RE.test(match.originHash) && targetOrigin === match.originHash) {
+        return { cancel: false };
+      }
+      return this.recordPluginBlock(match.originHash, rawUrl, method, 'cross_plugin_origin');
+    }
+
+    // 2. 允许 data:、about: 与同源 blob:（严禁跨插件 blob: 或其他协议 blob:）
+    if (protocolLower === 'data:' || protocolLower === 'about:') {
+      return { cancel: false };
+    }
+    if (protocolLower === 'blob:') {
+      const innerLower = rawUrl.slice('blob:'.length).trim().toLowerCase();
+      if (innerLower.startsWith(PLUGIN_SCHEME_PREFIX)) {
+        const innerOrigin = extractPluginOriginFromValue(rawUrl);
+        if (innerOrigin && innerOrigin === match.originHash) {
+          return { cancel: false };
+        }
+        return this.recordPluginBlock(match.originHash, rawUrl, method, 'cross_plugin_origin');
+      }
+      if (innerLower.startsWith('null/')) {
+        // 允许不透明帧内创建的本地对象 URL，但绝不放行 blob:http/https/file/verdor-artifact
+        return { cancel: false };
+      }
+      return this.recordPluginBlock(match.originHash, rawUrl, method, 'disallowed_egress');
+    }
+
+    // 3. 100% 阻断一切 http(s)/ws(s)/file/verdor-artifact 等外部与跨协议出站请求
+    return this.recordPluginBlock(match.originHash, rawUrl, method, 'disallowed_egress');
+  }
+
+  private recordPluginBlock(
+    originHash: string,
+    url: string,
+    method: string,
+    reason: PluginBlockedRequestReport['reason'],
+  ): { readonly cancel: true } {
+    this.options.onPluginBlockedRequest?.({
+      originHash,
+      url,
+      method,
+      reason,
+      timestampUnixMs: Date.now(),
+    });
+    return { cancel: true };
   }
 
   private evaluateArtifactEgress(

@@ -334,6 +334,7 @@ export interface ProtoGrpcType {
         PluginLifecycleState: EnumTypeDefinition
         PluginLinkRuleInfo: MessageTypeDefinition
         PluginMentionCandidateItem: MessageTypeDefinition
+        PluginOpenWindowInstance: MessageTypeDefinition
         PluginRegisteredView: MessageTypeDefinition
         PluginRightSideInfo: MessageTypeDefinition
         PluginRuntimeKind: EnumTypeDefinition
@@ -350,6 +351,11 @@ export interface ProtoGrpcType {
         PluginViewNode: MessageTypeDefinition
         PluginViewPatch: MessageTypeDefinition
         PluginViewPatchedNotice: MessageTypeDefinition
+        PluginWindowBlueprintInfo: MessageTypeDefinition
+        PluginWindowCommandNotice: MessageTypeDefinition
+        PluginWindowPlatformInfo: MessageTypeDefinition
+        PluginWindowPopoverInfo: MessageTypeDefinition
+        PluginWindowSummary: MessageTypeDefinition
         PrepareContinuationRequest: MessageTypeDefinition
         PrepareContinuationResponse: MessageTypeDefinition
         PreviewArchiveSessionRequest: MessageTypeDefinition
@@ -369,6 +375,8 @@ export interface ProtoGrpcType {
         QuotaThresholdNotice: MessageTypeDefinition
         ReadContinuationPreviewRequest: MessageTypeDefinition
         ReadContinuationPreviewResponse: MessageTypeDefinition
+        ReadPluginAssetChunkRequest: MessageTypeDefinition
+        ReadPluginAssetChunkResponse: MessageTypeDefinition
         ReadPluginAssetRequest: MessageTypeDefinition
         ReadPluginAssetResponse: MessageTypeDefinition
         ReadPluginBundleFileRequest: MessageTypeDefinition
@@ -395,6 +403,8 @@ export interface ProtoGrpcType {
         RepoLibraryChangedNotice: MessageTypeDefinition
         RepoRenameProposalNotice: MessageTypeDefinition
         RepoTagRef: MessageTypeDefinition
+        ReportPluginWindowStateRequest: MessageTypeDefinition
+        ReportPluginWindowStateResponse: MessageTypeDefinition
         RequestedModel: MessageTypeDefinition
         RescanMarketplaceCapabilitiesRequest: MessageTypeDefinition
         RescanMarketplaceCapabilitiesResponse: MessageTypeDefinition

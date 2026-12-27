@@ -160,12 +160,16 @@ import type {
   QueryPluginDataResult,
   ReadContinuationPreviewInput,
   ReadContinuationPreviewResponse__Output,
+  ReadPluginAssetChunkInput,
+  ReadPluginAssetChunkResult,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
   ReadPluginBundleFileInput,
   ReadPluginBundleFileResult,
   ReadSkillContentInput,
   ReadSkillContentResponse__Output,
+  ReportPluginWindowStateInput,
+  ReportPluginWindowStateResult,
   ResolvePluginApprovalInput,
   ResolvePluginApprovalResult,
   ResolvePluginMentionInput,
@@ -815,6 +819,18 @@ export class VerdorRpcFacade extends EventEmitter {
       return () => undefined;
     }
     return conn.dialed.bindLifecycle(handlers);
+  }
+
+  /**
+   * 立即唤醒指定节点底层传输（如退避中的 VerdorHub E2EE 中继隧道）执行下一轮重连尝试。
+   */
+  public wakeTransportReconnect(nodeId = this.pool.getActiveNodeId()): boolean {
+    const conn = this.pool.get(nodeId);
+    if (!conn?.dialed.wakeReconnect) {
+      return false;
+    }
+    conn.dialed.wakeReconnect();
+    return true;
   }
 
   /** 注入主进程电脑控制协调器，用于响应本机专用 `ComputerService` 控制流。 */
@@ -2060,6 +2076,22 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<SetExternalCapabilityDecisionResult> {
     return this.pluginService.setExternalCapabilityDecision(req, nodeId);
+  }
+
+  /** 流式分片读取插件沙盒静态资产，详见 {@link PluginRpcService.readPluginAssetChunk}。 */
+  public readPluginAssetChunk(
+    req: ReadPluginAssetChunkInput,
+    nodeId?: string,
+  ): Promise<ReadPluginAssetChunkResult> {
+    return this.pluginService.readPluginAssetChunk(req, nodeId);
+  }
+
+  /** 向归属守护进程上报插件独立窗口脱敏状态快照，详见 {@link PluginRpcService.reportPluginWindowState}。 */
+  public reportPluginWindowState(
+    req: ReportPluginWindowStateInput,
+    nodeId?: string,
+  ): Promise<ReportPluginWindowStateResult> {
+    return this.pluginService.reportPluginWindowState(req, nodeId);
   }
 
   /** 向项目库登记本机目录，详见 {@link ProjectRpcService.registerRepo}。 */

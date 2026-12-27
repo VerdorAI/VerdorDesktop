@@ -37,6 +37,7 @@ import path from 'node:path';
 import { app, nativeImage, nativeTheme, powerMonitor, safeStorage, shell } from 'electron';
 import {
   acquireSingleInstanceLock,
+  hasFocusedAuxiliaryPanelWindow,
   initDesktopMainLogger,
   installAppSessionPermissions,
   installMainNetworkGuard,
@@ -54,6 +55,7 @@ import {
   WindowManager,
   type DesktopRuntimeContext,
 } from './app';
+import { PluginWindowManager } from './plugin-window';
 import { ConnectionManager } from './connection-manager';
 import { resolveVerdorPaths } from './daemon/paths';
 import {
@@ -87,6 +89,7 @@ import {
   clearAllPluginOriginBindings,
   clearPluginOriginBindingsForNode,
   DeepLinkController,
+  PluginAssetDiskCache,
   registerArtifactProtocolHandler,
   registerDeepLinkProtocolClient,
   registerPluginProtocolHandler,
@@ -277,6 +280,7 @@ if (hasSingleInstanceLock) {
 
     let trayManager: TrayManager | null = null;
     let notificationOrchestrator: NotificationOrchestrator | null = null;
+    let pluginWindowManager: PluginWindowManager | null = null;
     const computerOverlay = new ExternalWindowDofOverlayManager();
     let computerController: ComputerController;
     const computerControlWindow = new ComputerControlWindowManager({
@@ -297,6 +301,12 @@ if (hasSingleInstanceLock) {
       isMainWindowForeground: () => windowManager?.isMainWindowForeground() ?? false,
       onStateChanged: (snapshot) => {
         broadcastToWindows(IPC_EVENTS.computerStateChanged, snapshot);
+        const isActive = Boolean(
+          snapshot?.activeLease &&
+            snapshot.activeLease.state !== 'idle' &&
+            snapshot.activeLease.state !== 'stopped',
+        );
+        pluginWindowManager?.setComputerUseActive(isActive);
       },
       onHandbackHintChanged: (hint) => {
         broadcastToWindows(IPC_EVENTS.computerHandbackHintChanged, hint);
@@ -435,8 +445,22 @@ if (hasSingleInstanceLock) {
       },
     });
 
+    pluginWindowManager = new PluginWindowManager({
+      connectionManager,
+      store: connectionManager.getStore(),
+      focusMainWindow: () => windowManager?.focusOrCreateMainWindow(),
+      onListChanged: (event) => {
+        broadcastToWindows(IPC_EVENTS.pluginWindowListChanged, event);
+        trayManager?.setPluginWindowsSnapshot(pluginWindowManager?.getTraySnapshot() ?? null);
+      },
+      onDocked: (event) => {
+        broadcastToWindows(IPC_EVENTS.pluginWindowDocked, event);
+      },
+    });
+
     const onNoticeForNotifications = (frame: unknown) => {
       void notificationOrchestrator?.handleNoticeFrame(frame as never);
+      pluginWindowManager?.handleNoticeFrame(frame as never);
     };
     const onConnStateForNotifications = (state: { status?: string }) => {
       if (state?.status) {
@@ -446,13 +470,20 @@ if (hasSingleInstanceLock) {
     const onUpdaterForNotifications = (snapshot: unknown) => {
       void notificationOrchestrator?.handleUpdaterSnapshot(snapshot as never);
     };
-    const onPowerLock = () => notificationOrchestrator?.handleScreenLockChanged(true);
-    const onPowerUnlock = () => notificationOrchestrator?.handleScreenLockChanged(false);
+    const onPowerLock = () => {
+      notificationOrchestrator?.handleScreenLockChanged(true);
+      pluginWindowManager?.handleScreenLockChanged(true);
+    };
+    const onPowerUnlock = () => {
+      notificationOrchestrator?.handleScreenLockChanged(false);
+      pluginWindowManager?.handleScreenLockChanged(false);
+    };
     const onPowerResume = () => {
       connectionManager.getRouteOrchestrator().onPowerResume();
     };
     const onNativeThemeUpdated = () => {
       void notificationOrchestrator?.handlePreferencesUpdated();
+      pluginWindowManager?.broadcastContextRefresh();
     };
 
     connectionManager.on('notice', onNoticeForNotifications);
@@ -467,10 +498,14 @@ if (hasSingleInstanceLock) {
     const quitGuard = new QuitGuardController({
       hasVisibleWindow: () => {
         const win = windowManager?.getMainWindow();
-        return Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
+        const mainVisible = Boolean(
+          win && !win.isDestroyed() && win.isVisible() && !win.isMinimized(),
+        );
+        return mainVisible || hasFocusedAuxiliaryPanelWindow();
       },
       onStateChange: (state) => {
         broadcastToWindows(IPC_EVENTS.quitGuardState, state);
+        pluginWindowManager?.broadcastQuitGuardStateToFocusedPanel(state);
       },
       onConfirmQuit: () => {
         markAppQuitting();
@@ -493,6 +528,9 @@ if (hasSingleInstanceLock) {
     });
     const artifactCache = new ArtifactDiskCache({
       cacheDir: path.join(app.getPath('userData'), 'artifact-cache'),
+    });
+    const pluginAssetCache = new PluginAssetDiskCache({
+      cacheDir: path.join(app.getPath('userData'), 'plugin-asset-cache'),
     });
     const isArtifactOfflineOnly = () =>
       Boolean(connectionManager.getStore().loadPreferences().artifactWebOfflineOnly);
@@ -526,15 +564,22 @@ if (hasSingleInstanceLock) {
           browserSurfaces.refreshLocale();
           computerController.refreshLocale();
           trayManager?.refreshLocale();
+          pluginWindowManager?.broadcastContextRefresh();
+        },
+        onPreferencesUpdated: () => {
+          pluginWindowManager?.broadcastContextRefresh();
         },
         artifactDeps: {
           cache: artifactCache,
           protocolController: artifactProtocolController,
           networkGuard,
         },
+        pluginWindows: pluginWindowManager,
       },
     );
-    const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
+    const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager, {
+      cache: pluginAssetCache,
+    });
 
     const prevConnectedNodeIds = new Set<string>(
       connectionManager.getDevicesState().activeDeviceIds,
@@ -546,12 +591,15 @@ if (hasSingleInstanceLock) {
           clearPluginOriginBindingsForNode(disconnectedNodeId);
           artifactProtocolController.clearBindingsForNode(disconnectedNodeId);
           notificationOrchestrator?.handleNodeDisconnected(disconnectedNodeId);
+          pluginWindowManager?.handleNodeDisconnected(disconnectedNodeId);
         }
       }
       prevConnectedNodeIds.clear();
       for (const activeNodeId of nextConnected) {
         prevConnectedNodeIds.add(activeNodeId);
       }
+      trayManager?.setPluginWindowsSnapshot(pluginWindowManager?.getTraySnapshot() ?? null);
+      pluginWindowManager?.broadcastContextRefresh();
     };
     connectionManager.on('devicesStateChanged', onDevicesStateForCleanup);
 
@@ -578,8 +626,25 @@ if (hasSingleInstanceLock) {
         const currentMuted = notificationOrchestrator.getStatus().mutedUntilUnixMs;
         notificationOrchestrator.setMuteUntil(currentMuted ? null : Date.now() + 60 * 60 * 1000);
       },
+      onToggleAllPluginOverlays: () => {
+        pluginWindowManager?.toggleAllOverlays();
+      },
+      onFocusPluginWindow: (item) => {
+        pluginWindowManager?.focusWindowByKey(item.nodeId, item.pluginId, item.windowKey);
+      },
+      onClosePluginWindow: (item) => {
+        pluginWindowManager?.closeWindow({
+          nodeId: item.nodeId,
+          pluginId: item.pluginId,
+          windowKey: item.windowKey,
+        });
+      },
+      onCloseAllPluginWindows: () => {
+        pluginWindowManager?.closeWindow();
+      },
     });
     trayManager.init();
+    trayManager.setPluginWindowsSnapshot(pluginWindowManager.getTraySnapshot());
     connectionManager.on('stateChanged', (state) => {
       trayManager.setStatus(state.status);
     });
@@ -591,6 +656,7 @@ if (hasSingleInstanceLock) {
       trayManager,
       disposeComputerUse: () => computerController.dispose('app_shutdown'),
       disposeNotifications: () => notificationOrchestrator?.dispose(),
+      disposePluginWindows: () => pluginWindowManager?.dispose(),
       unregisterIpc: () => {
         connectionManager.off('notice', onNoticeForNotifications);
         connectionManager.off('stateChanged', onConnStateForNotifications);

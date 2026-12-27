@@ -26,6 +26,7 @@ import {
 } from '@/stores/connection.store';
 import { defaultFilter } from 'cmdk';
 import { useArchiveStore } from '@/stores/archive.store';
+import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -117,6 +118,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   const selectSession = useSessionStore((s) => s.selectSession);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const openPluginWindows = usePluginStore((s) => s.openPluginWindows);
+  const pluginOverlaysHidden = usePluginStore((s) => s.pluginOverlaysHidden);
+  const hasOverlayCapablePlugin = usePluginStore((s) =>
+    s.plugins.some(
+      (p) => p.enabled && p.trusted && Boolean(p.windows?.some((w) => w.preset === 'overlay')),
+    ),
+  );
   const nodes = useConnectionStore((s) => s.nodes);
   const devices = useConnectionStore((s) => s.devices);
   const devicesById = useConnectionStore((s) => s.devicesById);
@@ -399,7 +407,64 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
     setExportLogsModalOpen(true);
   }, [setExportLogsModalOpen]);
 
-  const { rightSideItems, workbenchItems, nodeItems } = React.useMemo(
+  const handleToggleAllPluginOverlays = React.useCallback(() => {
+    void usePluginStore
+      .getState()
+      .toggleAllPluginOverlays()
+      .then((res) => {
+        pushToast(
+          res.overlaysHidden
+            ? t('commandPalette.toasts.overlaysHidden')
+            : t('commandPalette.toasts.overlaysRestored'),
+        );
+      })
+      .catch(() => {});
+  }, [pushToast, t]);
+
+  const handleFocusPluginWindow = React.useCallback(
+    (win: (typeof openPluginWindows)[number]) => {
+      if (!win.pluginId) return;
+      void usePluginStore
+        .getState()
+        .openPluginWindow({
+          ...(win.nodeId ? { nodeId: win.nodeId } : {}),
+          ...(win.daemonId ? { daemonId: win.daemonId } : {}),
+          pluginId: win.pluginId,
+          windowKey: win.windowKey,
+          preset: win.preset,
+          title: win.title,
+          userInitiated: true,
+        })
+        .catch(() => {});
+    },
+    [],
+  );
+
+  const handleClosePluginWindow = React.useCallback(
+    (win: (typeof openPluginWindows)[number]) => {
+      void usePluginStore
+        .getState()
+        .closePluginWindow({
+          ...(win.nodeId ? { nodeId: win.nodeId } : {}),
+          ...(win.pluginId ? { pluginId: win.pluginId } : {}),
+          windowKey: win.windowKey,
+        })
+        .catch(() => {});
+    },
+    [],
+  );
+
+  const handleCloseAllPluginWindows = React.useCallback(() => {
+    void usePluginStore
+      .getState()
+      .closePluginWindow()
+      .then(() => {
+        pushToast(t('commandPalette.toasts.pluginWindowsClosed'));
+      })
+      .catch(() => {});
+  }, [pushToast, t]);
+
+  const { rightSideItems, pluginWindowItems, workbenchItems, nodeItems } = React.useMemo(
     () =>
       buildCommandPaletteActionGroups({
         effectiveNodeId,
@@ -435,6 +500,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
         openExportLogsModal,
         openSettingsModal,
         t,
+        openPluginWindows,
+        pluginOverlaysHidden,
+        hasOverlayCapablePlugin,
+        onToggleAllPluginOverlays: handleToggleAllPluginOverlays,
+        onFocusPluginWindow: handleFocusPluginWindow,
+        onClosePluginWindow: handleClosePluginWindow,
+        onCloseAllPluginWindows: handleCloseAllPluginWindows,
         navigateTo: ({ to, params, search }) => {
           void navigate({ to: to as never, params: params as never, search: search as never });
         },
@@ -474,6 +546,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
       openExportLogsModal,
       openSettingsModal,
       t,
+      openPluginWindows,
+      pluginOverlaysHidden,
+      hasOverlayCapablePlugin,
+      handleToggleAllPluginOverlays,
+      handleFocusPluginWindow,
+      handleClosePluginWindow,
+      handleCloseAllPluginWindows,
       navigate,
     ],
   );
@@ -683,6 +762,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                   <CommandGroup heading={t('commandPalette.groups.rightSide')}>
                     {rightSideItems.map(renderActionCommandItem)}
                   </CommandGroup>
+
+                  {pluginWindowItems.length > 0 ? (
+                    <>
+                      <CommandSeparator />
+                      <CommandGroup heading={t('commandPalette.groups.pluginWindows')}>
+                        {pluginWindowItems.map(renderActionCommandItem)}
+                      </CommandGroup>
+                    </>
+                  ) : null}
 
                   <CommandSeparator />
 

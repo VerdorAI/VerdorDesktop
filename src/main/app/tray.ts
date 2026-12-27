@@ -23,6 +23,30 @@ export interface ComputerTrayStatus {
 }
 
 /**
+ * `[Main]` 系统托盘中列出的单个已开启插件独立窗口摘要项（`design/0091`）。
+ */
+export interface PluginWindowTrayItem {
+  readonly nodeId: string;
+  readonly pluginId: string;
+  readonly windowKey: string;
+  readonly preset: 'panel' | 'overlay';
+  readonly title: string;
+  readonly pluginDisplayName: string;
+  readonly deviceAlias?: string;
+  readonly visible: boolean;
+}
+
+/**
+ * `[Main]` 系统托盘插件独立窗口与悬浮挂件总控快照（`design/0091`）。
+ */
+export interface PluginWindowsTraySnapshot {
+  readonly overlaysHidden: boolean;
+  readonly overlayCount: number;
+  readonly multiDevice: boolean;
+  readonly windows: readonly PluginWindowTrayItem[];
+}
+
+/**
  * `[Main]` 系统托盘管理器初始化选项。
  */
 export interface TrayManagerOptions {
@@ -49,6 +73,18 @@ export interface TrayManagerOptions {
 
   /** 用户通过托盘菜单切换「暂停提醒 1 小时 / 恢复提醒」时的回调。 */
   onToggleNotificationMute?: () => void;
+
+  /** 用户通过托盘菜单一键切换「隐藏 / 恢复全部悬浮扩展」时的回调（`design/0091`）。 */
+  onToggleAllPluginOverlays?: () => void;
+
+  /** 用户通过托盘子菜单定位并聚焦某个已开启插件独立窗口时的回调（`design/0091`）。 */
+  onFocusPluginWindow?: (item: PluginWindowTrayItem) => void;
+
+  /** 用户通过托盘子菜单关闭某个已开启插件独立窗口时的回调（`design/0091`）。 */
+  onClosePluginWindow?: (item: PluginWindowTrayItem) => void;
+
+  /** 用户通过托盘子菜单一键关闭全部插件独立窗口时的回调（`design/0091`）。 */
+  onCloseAllPluginWindows?: () => void;
 }
 
 /**
@@ -63,6 +99,7 @@ export interface TrayManagerOptions {
 export class TrayManager {
   private status: TrayConnectionStatus = 'disconnected';
   private computerStatus: ComputerTrayStatus | null = null;
+  private pluginWindowsSnapshot: PluginWindowsTraySnapshot | null = null;
   private notificationsMuted = false;
   private initialized = false;
   private tray: Tray | null = null;
@@ -169,6 +206,14 @@ export class TrayManager {
     this.syncTrayPresentation();
   }
 
+  /**
+   * 同步更新托盘中的插件独立窗口与悬浮扩展总控快照（`design/0091`）。
+   */
+  public setPluginWindowsSnapshot(snapshot: PluginWindowsTraySnapshot | null): void {
+    this.pluginWindowsSnapshot = snapshot;
+    this.syncTrayPresentation();
+  }
+
   /** 语言切换后按最新主进程语言重建托盘菜单与悬停提示。 */
   public refreshLocale(): void {
     this.syncTrayPresentation();
@@ -236,11 +281,71 @@ export class TrayManager {
         ]
       : [];
 
+    const pluginWindowItems: MenuItemConstructorOptions[] = [];
+    const pwSnap = this.pluginWindowsSnapshot;
+    if (pwSnap) {
+      if (this.options.onToggleAllPluginOverlays && (pwSnap.overlayCount > 0 || pwSnap.overlaysHidden)) {
+        pluginWindowItems.push({
+          label: pwSnap.overlaysHidden
+            ? tMain('nav:tray.restoreAllPluginOverlays')
+            : tMain('nav:tray.hideAllPluginOverlays'),
+          click: () => {
+            this.options.onToggleAllPluginOverlays?.();
+          },
+        });
+      }
+      if (pwSnap.windows.length > 0) {
+        const subItems: MenuItemConstructorOptions[] = pwSnap.windows.map((item) => {
+          const baseTitle = item.title.trim() || item.pluginDisplayName || item.pluginId;
+          const label =
+            pwSnap.multiDevice && item.deviceAlias?.trim()
+              ? `${baseTitle} · ${item.deviceAlias.trim()}`
+              : baseTitle;
+          return {
+            label,
+            submenu: [
+              {
+                label: tMain('nav:tray.pluginWindowFocus'),
+                click: () => {
+                  this.options.onFocusPluginWindow?.(item);
+                },
+              },
+              {
+                label: tMain('nav:tray.pluginWindowClose'),
+                click: () => {
+                  this.options.onClosePluginWindow?.(item);
+                },
+              },
+            ],
+          };
+        });
+        if (this.options.onCloseAllPluginWindows) {
+          subItems.push(
+            { type: 'separator' },
+            {
+              label: tMain('nav:tray.pluginWindowsCloseAll'),
+              click: () => {
+                this.options.onCloseAllPluginWindows?.();
+              },
+            },
+          );
+        }
+        pluginWindowItems.push({
+          label: tMain('nav:tray.pluginWindowsMenu', { count: pwSnap.windows.length }),
+          submenu: subItems,
+        });
+      }
+      if (pluginWindowItems.length > 0) {
+        pluginWindowItems.push({ type: 'separator' });
+      }
+    }
+
     const menuTemplate: MenuItemConstructorOptions[] = [
       { label: titlePrefix, enabled: false },
       { label: tMain('nav:tray.nodeStatus', { status: statusLabel }), enabled: false },
       { type: 'separator' },
       ...computerItems,
+      ...pluginWindowItems,
       {
         label: tMain('nav:tray.showMainWindow'),
         click: () => {

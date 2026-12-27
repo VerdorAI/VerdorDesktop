@@ -1,9 +1,12 @@
 import type * as React from 'react';
 import {
   Activity,
+  AppWindow,
   CalendarClock,
   CircleOff,
   Download,
+  Eye,
+  EyeOff,
   FolderTree,
   Gauge,
   GitBranch,
@@ -23,8 +26,13 @@ import {
   SquareTerminal,
   Store,
   Sun,
+  X,
 } from 'lucide-react';
-import type { DeviceColorId, DeviceRecord } from '@shared/types/index';
+import type {
+  DeviceColorId,
+  DeviceRecord,
+  PluginOpenWindowInstanceDto,
+} from '@shared/types/index';
 import {
   resolveDeviceDisplayName,
   resolveDeviceLinkLabel,
@@ -294,6 +302,27 @@ export interface CommandPaletteBuildInput {
   /** 可选：来自 `useAppTranslation('nav')` 的翻译函数；省略时默认回退至 `rendererI18n`。 */
   t?: CommandPaletteTranslator;
 
+  /** 可选：当前已打开的插件独立窗口脱敏快照列表（`design/0091`）。 */
+  openPluginWindows?: readonly PluginOpenWindowInstanceDto[];
+
+  /** 可选：全局悬浮扩展当前是否处于一键隐藏态。 */
+  pluginOverlaysHidden?: boolean;
+
+  /** 可选：是否存在已启用且声明悬浮扩展的插件（用于在窗口隐藏时仍保留恢复入口）。 */
+  hasOverlayCapablePlugin?: boolean;
+
+  /** 可选：一键隐藏 / 恢复全部悬浮扩展回调。 */
+  onToggleAllPluginOverlays?: () => void;
+
+  /** 可选：定位并聚焦某个已开启插件独立窗口的回调。 */
+  onFocusPluginWindow?: (win: PluginOpenWindowInstanceDto) => void;
+
+  /** 可选：关闭某个已开启插件独立窗口的回调。 */
+  onClosePluginWindow?: (win: PluginOpenWindowInstanceDto) => void;
+
+  /** 可选：关闭全部已开启插件独立窗口的回调。 */
+  onCloseAllPluginWindows?: () => void;
+
   /** 前端路由跳转函数。 */
   navigateTo: (target: {
     to: string;
@@ -310,6 +339,9 @@ export interface CommandPaletteBuildInput {
 export interface CommandPaletteActionGroups {
   /** 第二组：右侧面板模块与布局操作。 */
   rightSideItems: CommandActionItem[];
+
+  /** 扩展独立窗口与悬浮挂件全局治理操作（`design/0091`）。 */
+  pluginWindowItems: CommandActionItem[];
 
   /** 第三组：工作台主题、侧栏与动效操作。 */
   workbenchItems: CommandActionItem[];
@@ -797,5 +829,75 @@ export function buildCommandPaletteActionGroups(
     },
   ];
 
-  return { rightSideItems, workbenchItems, nodeItems };
+  const openPluginWindows = input.openPluginWindows ?? [];
+  const hasAnyOverlay =
+    Boolean(input.pluginOverlaysHidden) ||
+    Boolean(input.hasOverlayCapablePlugin) ||
+    openPluginWindows.some((w) => w.preset === 'overlay');
+  const multiDeviceOnline = (input.devices?.length ?? 0) > 1;
+  const pluginWindowItems: CommandActionItem[] = [];
+
+  if (hasAnyOverlay && input.onToggleAllPluginOverlays) {
+    const overlaysHidden = Boolean(input.pluginOverlaysHidden);
+    pluginWindowItems.push({
+      key: 'plugin-overlays-toggle',
+      value: `${t('commandPalette.keywords.toggleOverlays')} ${
+        overlaysHidden
+          ? t('commandPalette.actions.restoreAllPluginOverlays')
+          : t('commandPalette.actions.hideAllPluginOverlays')
+      }`,
+      label: overlaysHidden
+        ? t('commandPalette.actions.restoreAllPluginOverlays')
+        : t('commandPalette.actions.hideAllPluginOverlays'),
+      icon: overlaysHidden ? Eye : EyeOff,
+      iconClassName: 'text-emphasis',
+      dataSlot: 'command-item-toggle-plugin-overlays',
+      onSelect: () => input.runAndClose(() => input.onToggleAllPluginOverlays?.()),
+    });
+  }
+
+  for (const win of openPluginWindows) {
+    const baseTitle = win.title || win.pluginDisplayName || win.pluginId || win.windowKey;
+    const displayTitle =
+      multiDeviceOnline && win.deviceAlias ? `${baseTitle} · ${win.deviceAlias}` : baseTitle;
+    const runtimeKey = `${win.nodeId ?? 'local'}::${win.pluginId ?? ''}::${win.windowKey}`;
+    if (input.onFocusPluginWindow) {
+      pluginWindowItems.push({
+        key: `plugin-window-focus-${runtimeKey}`,
+        value: `${t('commandPalette.keywords.pluginWindow')} ${displayTitle} ${win.pluginId ?? ''} ${win.windowKey}`,
+        label: t('commandPalette.actions.focusPluginWindow', { title: displayTitle }),
+        icon: AppWindow,
+        deviceColorToken: multiDeviceOnline ? win.deviceColorToken : undefined,
+        trailingTag: win.preset,
+        dataSlot: `command-item-focus-plugin-window-${win.windowKey}`,
+        onSelect: () => input.runAndClose(() => input.onFocusPluginWindow?.(win)),
+      });
+    }
+    if (input.onClosePluginWindow) {
+      pluginWindowItems.push({
+        key: `plugin-window-close-${runtimeKey}`,
+        value: `${t('commandPalette.keywords.pluginWindow')} close 关闭 ${displayTitle} ${win.pluginId ?? ''} ${win.windowKey}`,
+        label: t('commandPalette.actions.closePluginWindow', { title: displayTitle }),
+        icon: X,
+        dataSlot: `command-item-close-plugin-window-${win.windowKey}`,
+        onSelect: () => input.runAndClose(() => input.onClosePluginWindow?.(win)),
+      });
+    }
+  }
+
+  if (openPluginWindows.length > 1 && input.onCloseAllPluginWindows) {
+    pluginWindowItems.push({
+      key: 'plugin-windows-close-all',
+      value: `${t('commandPalette.keywords.closeAllPluginWindows')} ${t('commandPalette.actions.closeAllPluginWindows', { count: openPluginWindows.length })}`,
+      label: t('commandPalette.actions.closeAllPluginWindows', {
+        count: openPluginWindows.length,
+      }),
+      icon: X,
+      iconClassName: 'text-destructive',
+      dataSlot: 'command-item-close-all-plugin-windows',
+      onSelect: () => input.runAndClose(() => input.onCloseAllPluginWindows?.()),
+    });
+  }
+
+  return { rightSideItems, pluginWindowItems, workbenchItems, nodeItems };
 }

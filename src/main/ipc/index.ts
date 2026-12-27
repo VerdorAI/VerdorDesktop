@@ -42,10 +42,11 @@
 
 import { BrowserWindow, ipcMain } from 'electron';
 import { IPC_EVENTS } from '../../shared/contracts/channels';
-import type { WindowManager } from '../app';
+import { normalizePluginWindowCommandNotice } from '../../shared/types/plugin';
+import { isAuxiliaryWindow, type WindowManager } from '../app';
 import type { BrowserAutomationController, BrowserSurfaceManager } from '../browser';
 import type { ComputerController } from '../computer';
-import { isAuxiliaryComputerWindow } from '../computer/control-window';
+import type { PluginWindowManager } from '../plugin-window';
 import { registerBrowserIpc } from './browser.ipc';
 import { registerComputerIpc } from './computer.ipc';
 import type { ConnectionManager } from '../connection-manager';
@@ -87,7 +88,7 @@ import type { DesktopUpdaterService } from '../updater';
 export function broadcastToWindows(channel: string, payload: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (
-      !isAuxiliaryComputerWindow(win) &&
+      !isAuxiliaryWindow(win) &&
       !win.isDestroyed() &&
       !win.webContents.isDestroyed()
     ) {
@@ -120,13 +121,31 @@ export function registerVerdorIpc(
   notifications?: NotificationOrchestrator,
   options?: {
     readonly onLocaleChanged?: (locale: string) => void;
+    readonly onPreferencesUpdated?: () => void;
     readonly artifactDeps?: RegisterArtifactIpcDeps;
+    readonly pluginWindows?: PluginWindowManager;
   },
 ): () => void {
   const onStateChanged = (state: unknown) => broadcastToWindows(IPC_EVENTS.connectionState, state);
   const onDevicesStateChanged = (snapshot: unknown) =>
     broadcastToWindows(IPC_EVENTS.devicesStateChanged, snapshot);
-  const onNotice = (frame: unknown) => broadcastToWindows(IPC_EVENTS.noticeFrame, frame);
+  const onNotice = (frame: unknown) => {
+    broadcastToWindows(IPC_EVENTS.noticeFrame, frame);
+    if (frame && typeof frame === 'object') {
+      const f = frame as {
+        readonly nodeId?: string;
+        readonly payload?: string;
+        readonly pluginWindowCommand?: unknown;
+      };
+      if (f.payload === 'pluginWindowCommand' && f.pluginWindowCommand) {
+        const normalized = normalizePluginWindowCommandNotice(f.pluginWindowCommand, f.nodeId);
+        broadcastToWindows(IPC_EVENTS.pluginWindowCommand, {
+          ...normalized,
+          ...(f.nodeId ? { nodeId: f.nodeId } : {}),
+        });
+      }
+    }
+  };
   const onCallbackFrame = (frame: unknown) => broadcastToWindows(IPC_EVENTS.callbackFrame, frame);
   const onSessionFrame = (frame: unknown) => broadcastToWindows(IPC_EVENTS.sessionFrame, frame);
   const onSessionSnapshotRefresh = (payload: unknown) =>
@@ -158,6 +177,7 @@ export function registerVerdorIpc(
     ...registerConnectionIpc(manager, {
       onPreferencesUpdated: () => {
         void notifications?.handlePreferencesUpdated();
+        options?.onPreferencesUpdated?.();
       },
       onLocaleChanged: options?.onLocaleChanged,
     }),
@@ -171,7 +191,7 @@ export function registerVerdorIpc(
     ...registerConfigIpc(manager),
     ...registerProxyIpc(manager),
     ...registerHubIpc(manager),
-    ...registerPluginIpc(manager),
+    ...registerPluginIpc(manager, options?.pluginWindows),
     ...registerProjectIpc(manager),
     ...registerUsageIpc(manager),
     ...registerAutomationIpc(manager),

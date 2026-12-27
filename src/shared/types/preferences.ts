@@ -53,6 +53,7 @@ import type {
   NetworkProxySettingsPatchInput,
   NetworkProxySettingsSummaryDto,
 } from './proxy';
+import type { PluginWindowDesktopPreferences } from './plugin/window';
 
 // ==============================
 // Proto 脱敏配置类型重导出
@@ -1587,6 +1588,8 @@ export interface DesktopPreferences {
   lastNewSessionDeviceId?: string;
   /** 本机客户端非密网络代理偏好设置（绝不含明文密码，`design/0089`）。 */
   networkProxy?: DesktopNetworkProxyPreferences;
+  /** 插件独立窗口几何记忆、自动弹窗抑制名单与悬浮扩展全局显隐偏好（`design/0091`）。 */
+  pluginWindows?: PluginWindowDesktopPreferences;
 }
 
 // ==============================

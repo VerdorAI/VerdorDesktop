@@ -11,10 +11,14 @@ import type {
   BuildPluginAssetUrlResult,
   CheckMarketUpdatesInput,
   CheckMarketUpdatesResult,
+  ClosePluginWindowInput,
+  ClosePluginWindowResult,
   CompletePluginMentionInput,
   CompletePluginMentionResult,
   DaemonBrowserCookieEntry,
   DaemonBrowserImportCookiesResult,
+  DockPluginWindowInput,
+  DockPluginWindowResult,
   ExternalPluginInspectionDto,
   GetMarketItemInput,
   GetPluginSecretStatusInput,
@@ -38,23 +42,36 @@ import type {
   ListPluginBoardStatusInput,
   ListPluginSlashCommandsInput,
   ListPluginSlashCommandsResult,
+  ListPluginWindowsInput,
+  ListPluginWindowsResult,
   ListPluginsInput,
   ListPluginsResult,
   MarketInspectionDto,
   MarketListingDetailDto,
   MarketSourceInfoDto,
+  OpenPluginWindowInput,
+  OpenPluginWindowResult,
   PluginBoardStatusItemDto,
   PluginInfoDto,
+  PluginWindowCommandEvent,
+  PluginWindowDockedEvent,
+  PluginWindowListChangedEvent,
+  PopOutPluginTabInput,
+  PopOutPluginTabResult,
   PreviewLinkInput,
   PreviewLinkResult,
   QueryPluginDataInput,
   QueryPluginDataResult,
+  ReadPluginAssetChunkInput,
+  ReadPluginAssetChunkResult,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
   ReadPluginBundleFileInput,
   ReadPluginBundleFileResult,
   RemoveMarketSourceInput,
   RemoveMarketSourceResult,
+  ReportPluginWindowStateInput,
+  ReportPluginWindowStateResult,
   RescanMarketplaceCapabilitiesInput,
   RescanMarketplaceCapabilitiesResult,
   ResolvePluginApprovalInput,
@@ -67,11 +84,15 @@ import type {
   SearchMarketResult,
   SetExternalCapabilityDecisionInput,
   SetExternalCapabilityDecisionResult,
+  SetPluginAutoPopupSuppressedInput,
+  SetPluginAutoPopupSuppressedResult,
   SetPluginSecretsInput,
   SetPluginSecretsResult,
   SetPluginTrustInput,
   SuggestPluginCommitMessageInput,
   SuggestPluginCommitMessageResult,
+  ToggleAllPluginOverlaysInput,
+  ToggleAllPluginOverlaysResult,
   TrackPluginBoardStatusInput,
   TrackPluginBoardStatusResult,
   UninstallPluginInput,
@@ -80,7 +101,10 @@ import type {
   UntrackPluginBoardStatusResult,
   UpdateImportedPluginInput,
   UpdateImportedPluginResult,
+  UpdatePluginWindowInput,
+  UpdatePluginWindowResult,
   UpsertMarketSourceInput,
+  WithNodeId,
 } from '../../types/index';
 
 // ==============================
@@ -315,4 +339,38 @@ export interface PluginPreviewBridge {
   setExternalCapabilityDecision?(
     req: SetExternalCapabilityDecisionInput,
   ): Promise<SetExternalCapabilityDecisionResult>;
+  /** 流式分片读取受信任插件沙盒内的大体积静态资产（单片 `<= 1 MiB`，上限 `64 MiB`，`design/0091`）。 */
+  readPluginAssetChunk?(
+    req: ReadPluginAssetChunkInput,
+  ): Promise<ReadPluginAssetChunkResult>;
+  /** 向归属守护进程上报本机当前已打开的插件独立窗口脱敏快照（`design/0091`）。 */
+  reportPluginWindowState?(
+    req: ReportPluginWindowStateInput,
+  ): Promise<ReportPluginWindowStateResult>;
+  /** 打开或激活一个插件独立窗口或悬浮挂件（`design/0091`）。 */
+  openPluginWindow?(req: OpenPluginWindowInput): Promise<OpenPluginWindowResult>;
+  /** 更新已打开插件独立窗口的标题、尺寸、置顶或摘要属性（`design/0091`）。 */
+  updatePluginWindow?(req: UpdatePluginWindowInput): Promise<UpdatePluginWindowResult>;
+  /** 关闭指定或全部插件独立窗口（`design/0091`）。 */
+  closePluginWindow?(req?: ClosePluginWindowInput): Promise<ClosePluginWindowResult>;
+  /** 列举当前宿主已打开的插件独立窗口脱敏实例列表与悬浮全局显隐态（`design/0091`）。 */
+  listPluginWindows?(req?: ListPluginWindowsInput): Promise<ListPluginWindowsResult>;
+  /** 设置或取消指定插件后台自动弹出独立窗口的本机抑制状态（`design/0091`）。 */
+  setPluginAutoPopupSuppressed?(
+    req: SetPluginAutoPopupSuppressedInput,
+  ): Promise<SetPluginAutoPopupSuppressedResult>;
+  /** 一键隐藏或恢复全部插件悬浮挂件（`design/0091`）。 */
+  toggleAllPluginOverlays?(
+    req?: ToggleAllPluginOverlaysInput,
+  ): Promise<ToggleAllPluginOverlaysResult>;
+  /** 将工作台右侧栏插件页签一键拆出为独立 `panel` 窗口（`design/0091`）。 */
+  popOutPluginTab?(req: PopOutPluginTabInput): Promise<PopOutPluginTabResult>;
+  /** 将独立 `panel` 窗口一键收拢回工作台右侧栏（`design/0091`）。 */
+  dockPluginWindow?(req: DockPluginWindowInput): Promise<DockPluginWindowResult>;
+  /** 订阅守护进程下发的 `PluginWindowCommandNotice` 事件（严格透传归属 `nodeId`，`design/0091`）。 */
+  onPluginWindowCommand?(cb: (event: WithNodeId<PluginWindowCommandEvent>) => void): () => void;
+  /** 订阅宿主已打开插件独立窗口列表与全局悬浮显隐态变更事件（`design/0091`）。 */
+  onPluginWindowListChanged?(cb: (event: PluginWindowListChangedEvent) => void): () => void;
+  /** 订阅独立 `panel` 窗口请求收拢回主工作台右侧栏的事件（`design/0091`）。 */
+  onPluginWindowDocked?(cb: (event: PluginWindowDockedEvent) => void): () => void;
 }

@@ -39,12 +39,17 @@ import {
 } from './ui.store';
 import { isBrowserAsyncRenderRuntime } from '@/lib/asyncRender';
 import { dispatchPluginNoticeFrame, syncRightSideSlots } from './plugin/helpers';
+import {
+  createPluginWindowStoreActions,
+  maybeAutoOpenWindowOnPluginEnable,
+} from './plugin/windowActions';
 import type {
   OptimisticPluginSheetSnapshot,
   PendingPluginComposeQuote,
   PluginNodeBucket,
   PluginStoreState as BasePluginStoreState,
   QueryPluginDataStoreInput,
+  WebFloatingPluginWindowState,
 } from './plugin/types';
 
 // ==============================
@@ -56,6 +61,7 @@ export type {
   PendingPluginComposeQuote,
   PluginNodeBucket,
   QueryPluginDataStoreInput,
+  WebFloatingPluginWindowState,
 } from './plugin/types';
 export type { PluginRightSideSlot };
 
@@ -478,7 +484,12 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
   byNode: {},
   reviewDraftsByView: {},
   replyDraftsByView: {},
+  openPluginWindows: [],
+  pluginOverlaysHidden: false,
+  suppressedAutoPopupPlugins: [],
+  webFloatingWindows: [],
   ...createEmptyPluginBucket(),
+  ...createPluginWindowStoreActions(set, get),
 
   addReviewDraft: (viewKey, draft) => {
     const key = viewKey.trim();
@@ -1091,7 +1102,21 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     if (typeof client.setPluginTrust !== 'function') {
       return null;
     }
+    const prevPlugin = get().plugins.find((p) => p.pluginId === params.pluginId);
+    const previouslyEnabled = Boolean(prevPlugin?.enabled && prevPlugin?.trusted);
     const updated = await client.setPluginTrust(params);
+    if (params.enabled === false) {
+      void get()
+        .closePluginWindow({ nodeId: targetNodeKey, pluginId: params.pluginId })
+        .catch(() => {});
+    } else if (updated) {
+      maybeAutoOpenWindowOnPluginEnable({
+        plugin: updated,
+        previouslyEnabled,
+        nodeId: targetNodeKey,
+        openPluginWindow: get().openPluginWindow,
+      });
+    }
     void get()
       .refreshPlugins(params.workspaceRoot ?? '', targetNodeKey)
       .catch(() => {
@@ -1765,11 +1790,15 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       const nextReplyDrafts = Object.fromEntries(
         Object.entries(prev.replyDraftsByView).filter(([k]) => !k.startsWith(draftPrefix)),
       );
+      const nextWebFloating = prev.webFloatingWindows.filter((w) => w.nodeId !== clean);
+      const nextOpenWindows = prev.openPluginWindows.filter((w) => w.nodeId !== clean);
       if (prev.activeNodeId === clean) {
         return {
           byNode: nextByNode,
           reviewDraftsByView: nextReviewDrafts,
           replyDraftsByView: nextReplyDrafts,
+          webFloatingWindows: nextWebFloating,
+          openPluginWindows: nextOpenWindows,
           ...createEmptyPluginBucket(),
         };
       }
@@ -1777,6 +1806,8 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
         byNode: nextByNode,
         reviewDraftsByView: nextReviewDrafts,
         replyDraftsByView: nextReplyDrafts,
+        webFloatingWindows: nextWebFloating,
+        openPluginWindows: nextOpenWindows,
       };
     });
   },
@@ -1795,6 +1826,8 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       byNode: {},
       reviewDraftsByView: {},
       replyDraftsByView: {},
+      openPluginWindows: [],
+      webFloatingWindows: [],
       ...createEmptyPluginBucket(),
     });
   },

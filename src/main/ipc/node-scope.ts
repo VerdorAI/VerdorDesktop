@@ -76,24 +76,42 @@ export function resolveScopedBridge(
 }
 
 /**
- * 按给定 `nodeId` 从 `ConnectionManager` 反查权威 `daemonId`（未命中时回退聚焦握手或 `nodeId`）。
+ * 按给定 `nodeId` 从 `ConnectionManager` 反查权威 `daemonId`（未命中时按单机/聚焦范围回退握手 `daemonId`，确保跨窗口 `originHash` 唯一一致）。
  */
 export function resolveDaemonIdForNode(
   manager: ConnectionManager,
   nodeId?: string,
 ): string {
   const trimmed = nodeId?.trim();
-  if (trimmed && typeof manager.listDevices === 'function') {
-    const dev = manager
-      .listDevices()
-      .find((d) => d.deviceId === trimmed || d.daemonId === trimmed);
+  const devices =
+    typeof manager.listDevices === 'function' ? manager.listDevices() : [];
+  if (trimmed) {
+    const dev = devices.find(
+      (d) => d.deviceId === trimmed || d.daemonId === trimmed,
+    );
     if (dev?.daemonId) {
       return dev.daemonId;
     }
   }
-  const focusedDaemonId = manager.getState().handshake?.daemonId ?? '';
+  const focusedDaemonId = (manager.getState().handshake?.daemonId ?? '').trim();
   if (!trimmed) {
     return focusedDaemonId;
   }
-  return focusedDaemonId === trimmed ? focusedDaemonId : trimmed;
+  const focusedNodeId =
+    typeof manager.getFocusedNodeId === 'function'
+      ? (manager.getFocusedNodeId() ?? '').trim()
+      : '';
+  // 单机直连或目标即为当前聚焦节点 / local 哨兵时，统一返回握手权威 daemonId，
+  // 杜绝主工作台内嵌 iframe 与独立 overlay 窗口算出不同 26-hex originHash 导致 IndexedDB / BroadcastChannel 分裂。
+  if (
+    focusedDaemonId &&
+    (focusedDaemonId === trimmed ||
+      trimmed === 'local' ||
+      trimmed === 'default' ||
+      (focusedNodeId && trimmed === focusedNodeId) ||
+      devices.length === 0)
+  ) {
+    return focusedDaemonId;
+  }
+  return trimmed;
 }

@@ -28,6 +28,8 @@
     "selectRightModuleAria": "选择右侧模块",
     "collabModules": "协作模块",
     "collapseDetail": "收起详情",
+    "popOutToWindow": "拆出为独立窗口",
+    "popOutToWindowFailed": "暂时无法拆出独立窗口",
     "preparingExtensionView": "正在准备扩展视图…",
     "pluginDetailTitle": "{{title}}详情",
     "pluginDetailFallback": "此区域用于展示扩展详情视图。",

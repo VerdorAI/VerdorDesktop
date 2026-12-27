@@ -535,8 +535,27 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         if (typeof prefs.terminalHeight === 'number' && prefs.terminalHeight > 0) {
           useTerminalStore.setState({ drawerHeight: prefs.terminalHeight });
         }
+        if (prefs.pluginWindows) {
+          const pluginStore = usePluginStore.getState();
+          if (Array.isArray(prefs.pluginWindows.suppressedAutoPopupPlugins)) {
+            pluginStore.setSuppressedAutoPopupPlugins(
+              prefs.pluginWindows.suppressedAutoPopupPlugins,
+            );
+          }
+          if (typeof prefs.pluginWindows.overlaysHidden === 'boolean') {
+            pluginStore.syncPluginWindowsSnapshot({
+              windows: pluginStore.openPluginWindows,
+              overlaysHidden: prefs.pluginWindows.overlaysHidden,
+            });
+          }
+        }
         return prefs;
       });
+
+    void usePluginStore
+      .getState()
+      .refreshPluginWindows()
+      .catch(() => {});
 
     void useConnectionStore
       .getState()
@@ -863,6 +882,20 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     const unsubArtifactNetworkBlocked = client.artifact?.onArtifactNetworkBlocked?.((report) => {
       useArtifactStore.getState().recordNetworkBlocked(report);
+    });
+
+    const unsubPluginWindowCommand = client.onPluginWindowCommand?.((event) => {
+      void usePluginStore.getState().handlePluginWindowCommand(event);
+    });
+    const unsubPluginWindowListChanged = client.onPluginWindowListChanged?.((snapshot) => {
+      usePluginStore.getState().syncPluginWindowsSnapshot(snapshot);
+    });
+    const unsubPluginWindowDocked = client.onPluginWindowDocked?.((event) => {
+      const ui = useUiStore.getState();
+      ui.setRightOpen(true);
+      ui.openPluginInPane(0, `plugin:${event.pluginId}`, {
+        ...(event.viewId ? { viewId: event.viewId } : {}),
+      });
     });
 
     // M5 / design/0087：按 nodeId 120ms 防抖合并刷新插件与市场状态，避免连续通知触发冗余网络请求。
@@ -1379,6 +1412,9 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       unsubCallbackFrame?.();
       unsubArtifactEvent?.();
       unsubArtifactNetworkBlocked?.();
+      unsubPluginWindowCommand?.();
+      unsubPluginWindowListChanged?.();
+      unsubPluginWindowDocked?.();
       unsubNotice();
       unsubRightSideAutoSync();
       unsubRightSideBeforeUnload();

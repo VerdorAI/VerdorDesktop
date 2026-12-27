@@ -6,7 +6,10 @@
  */
 
 import * as React from 'react';
-import { computePluginOriginHash } from '@shared/types/index';
+import {
+  computePluginOriginHash,
+  type PluginWindowPresetDto,
+} from '@shared/types/index';
 import { detectRuntime, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
@@ -53,6 +56,10 @@ export interface PluginIframeHostProps {
   slot: 'compact' | 'sheet';
   /** 追加至 `<iframe>` 元素上的自定义 CSS 类名。 */
   className?: string;
+  /** 内联样式覆写（例如按内容自撑高度避免嵌套滚动条）。 */
+  style?: React.CSSProperties;
+  /** 插件子帧上报内容高度（`window:reportContentHeight`）时的受控回调。 */
+  onContentHeight?: (heightPx: number) => void;
 }
 
 /**
@@ -94,7 +101,6 @@ const INJECTED_CSS_TOKENS = [
   '--border',
   '--input',
   '--ring',
-  '--radius',
   '--verdor-radius-xs',
   '--verdor-radius-sm',
   '--verdor-radius-md',
@@ -111,6 +117,70 @@ const INJECTED_CSS_TOKENS = [
   '--verdor-ease',
   '--verdor-duration',
 ] as const;
+
+const REGISTERED_PLUGIN_ORIGIN_URL_RE = /^verdor-plugin:\/\/[0-9a-f]{26}(?:\/|$)/i;
+
+/**
+ * `PluginIframeHost` 白名单允许的插件 -> 宿主消息类型集合。
+ */
+export const ALLOWED_PLUGIN_IFRAME_MESSAGE_TYPES: ReadonlySet<string> = new Set([
+  'ready',
+  'composeQuote',
+  'callBackend',
+  'window:open',
+  'window:update',
+  'window:close',
+  'window:list',
+  'window:reportContentHeight',
+]);
+
+/** 判断 URL 是否属于经 26 位十六进制 `<originHash>` 隔离登记的 `verdor-plugin://` 协议源。 */
+export function isRegisteredVerdorPluginUrl(url: string): boolean {
+  return REGISTERED_PLUGIN_ORIGIN_URL_RE.test(url.trim());
+}
+
+/**
+ * 按双运行时安全模型计算 `<iframe sandbox>` 属性（`design/0091 §工作方式.3.2` · `design/0071`）：
+ * - Electron 桌面端且目标严格为 26 位 `<originHash>` 独占源：启用 `allow-scripts allow-same-origin`
+ *   恢复真实自然 Origin 与严格 `event.origin === expectedOrigin` 校验；
+ * - 纯 Web SPA 运行时（或任何非 26 位回退源）：锁死 `allow-scripts`（严禁 `allow-same-origin`），
+ *   强制不透明 `Origin: "null"` 并经 `MessageChannel` 端口通信。
+ */
+export function resolvePluginIframeSandbox(
+  runtime: 'electron' | 'web',
+  src: string,
+): string {
+  if (runtime === 'electron' && isRegisteredVerdorPluginUrl(src)) {
+    return 'allow-scripts allow-same-origin';
+  }
+  return 'allow-scripts';
+}
+
+/** 校验 `window.message` 来源是否符合当前运行态沙箱约束。 */
+export function isAllowedPluginIframeMessageOrigin(params: {
+  readonly runtime: 'electron' | 'web';
+  readonly sandbox: string;
+  readonly eventOrigin: string;
+  readonly expectedOrigin: string;
+}): boolean {
+  const { runtime, sandbox, eventOrigin, expectedOrigin } = params;
+  const hasSameOrigin = sandbox.split(/\s+/).includes('allow-same-origin');
+  if (runtime === 'electron' && hasSameOrigin) {
+    return Boolean(expectedOrigin) && eventOrigin === expectedOrigin;
+  }
+  // 不透明沙箱（Web SPA 或降级 URL）仅接受 `'null'` 或显式同源，外加 `event.source === iframeWin` 双重绑定
+  return eventOrigin === 'null';
+}
+
+function isUserGestureActive(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const activation = (
+    navigator as Navigator & {
+      readonly userActivation?: { readonly isActive?: boolean; readonly hasBeenActive?: boolean };
+    }
+  ).userActivation;
+  return Boolean(activation?.isActive);
+}
 
 // ==============================
 // 导出令牌采集、协议解析与沙箱宿主组件
@@ -212,6 +282,8 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
   sessionId = '',
   slot,
   className,
+  style,
+  onContentHeight,
 }) => {
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
   const resolvedTheme = useUiStore((s) => s.resolvedTheme);
@@ -221,14 +293,21 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
   const setPendingComposeQuote = usePluginStore((s) => s.setPendingComposeQuote);
   const refreshNonce = usePluginStore((s) => s.refreshNonceByPlugin[pluginId] ?? 0);
   const focusedNodeId = useConnectionStore((s) => s.focusedNodeId ?? s.activeNodeId);
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const devicesCount = useConnectionStore((s) => s.devices.length);
   const devicesById = useConnectionStore((s) => s.devicesById);
   const handshakeDaemonId = useConnectionStore((s) => s.connection.handshake?.daemonId);
 
   const targetNodeId = (nodeId ?? '').trim() || focusedNodeId || '';
+  const allowHandshakeFallback =
+    devicesCount === 0 ||
+    !targetNodeId ||
+    targetNodeId === focusedNodeId ||
+    targetNodeId === activeNodeId;
   const targetDaemonId =
     (daemonId ?? '').trim() ||
     (targetNodeId ? devicesById[targetNodeId]?.daemonId : undefined) ||
-    handshakeDaemonId ||
+    (allowHandshakeFallback ? handshakeDaemonId : undefined) ||
     targetNodeId ||
     'local';
 
@@ -280,26 +359,46 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
   }, [entry, fallbackTarget, pluginId, targetDaemonId, targetNodeId, workspaceRoot]);
 
   const { src, expectedOrigin } = resolvedTarget;
+  const runtime = detectRuntime();
+  const sandboxAttr = resolvePluginIframeSandbox(runtime, src);
+  const usesOpaqueSandbox = !sandboxAttr.split(/\s+/).includes('allow-same-origin');
+  const postTargetOrigin = usesOpaqueSandbox ? '*' : expectedOrigin;
+  const activePortRef = React.useRef<MessagePort | null>(null);
+
+  const postToSandbox = React.useCallback(
+    (msg: PluginBridgeEnvelope) => {
+      if (usesOpaqueSandbox && activePortRef.current) {
+        try {
+          activePortRef.current.postMessage(msg);
+          return;
+        } catch {
+          // 端口失效时降级尝试 iframeWin.postMessage
+        }
+      }
+      const win = iframeRef.current?.contentWindow;
+      if (!win) return;
+      try {
+        win.postMessage(msg, postTargetOrigin);
+      } catch {
+        // 子帧尚未完成 origin 提交或已卸载时静默忽略
+      }
+    },
+    [postTargetOrigin, usesOpaqueSandbox],
+  );
 
   const pushThemeTokens = React.useCallback(() => {
-    const win = iframeRef.current?.contentWindow;
-    if (!win) return;
     const themePayload = collectHostThemeTokens();
-    const msg: PluginBridgeEnvelope = {
+    postToSandbox({
       channel: PLUGIN_IFRAME_CHANNEL,
       type: 'host:theme',
       payload: {
         ...themePayload,
+        palette: colorPalette,
         slot,
         pluginId,
       },
-    };
-    try {
-      win.postMessage(msg, expectedOrigin);
-    } catch {
-      // 子帧尚未完成 origin 提交前静默忽略投递错误
-    }
-  }, [expectedOrigin, pluginId, slot]);
+    });
+  }, [colorPalette, pluginId, postToSandbox, slot]);
 
   React.useEffect(() => {
     pushThemeTokens();
@@ -307,56 +406,32 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
 
   React.useEffect(() => {
     if (refreshNonce === 0) return;
-    const win = iframeRef.current?.contentWindow;
-    if (!win) return;
-    try {
-      win.postMessage(
-        {
-          channel: PLUGIN_IFRAME_CHANNEL,
-          type: 'host:event',
-          payload: { event: 'refresh_view', nonce: refreshNonce, slot },
-        } satisfies PluginBridgeEnvelope,
-        expectedOrigin,
-      );
-    } catch {
-      // 忽略页面卸载期间的跨域 postMessage 失败
-    }
-  }, [refreshNonce, expectedOrigin, slot]);
+    postToSandbox({
+      channel: PLUGIN_IFRAME_CHANNEL,
+      type: 'host:event',
+      payload: { event: 'refresh_view', nonce: refreshNonce, slot },
+    });
+  }, [refreshNonce, postToSandbox, slot]);
 
-  React.useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      const iframeWin = iframeRef.current?.contentWindow;
-      if (!iframeWin || event.source !== iframeWin) {
-        return;
-      }
-      if (event.origin !== expectedOrigin) {
-        return;
-      }
-      const data = event.data as Partial<PluginBridgeEnvelope> | null;
+  const handleIncomingEnvelope = React.useCallback(
+    (
+      raw: unknown,
+      replyFn: (payload: Record<string, unknown>) => void,
+    ) => {
+      const data = raw as Partial<PluginBridgeEnvelope> | null;
       if (!data || data.channel !== PLUGIN_IFRAME_CHANNEL || typeof data.type !== 'string') {
         return;
       }
-
-      const reply = (payload: Record<string, unknown>) => {
-        if (!data.id) return;
-        try {
-          iframeWin.postMessage(
-            {
-              channel: PLUGIN_IFRAME_CHANNEL,
-              id: data.id,
-              type: 'host:response',
-              payload,
-            } satisfies PluginBridgeEnvelope,
-            expectedOrigin,
-          );
-        } catch {
-          // 忽略已卸载分离的 iframe 帧
+      if (!ALLOWED_PLUGIN_IFRAME_MESSAGE_TYPES.has(data.type)) {
+        if (data.id) {
+          replyFn({ ok: false, error: 'UNSUPPORTED_MESSAGE_TYPE' });
         }
-      };
+        return;
+      }
 
       if (data.type === 'ready') {
         pushThemeTokens();
-        reply({ ok: true });
+        replyFn({ ok: true });
         return;
       }
 
@@ -365,7 +440,7 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
         if (quote) {
           setPendingComposeQuote(quote);
         }
-        reply({ ok: Boolean(quote) });
+        replyFn({ ok: Boolean(quote) });
         return;
       }
 
@@ -373,7 +448,7 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
         const actionId =
           typeof data.payload?.actionId === 'string' ? data.payload.actionId : '';
         if (!actionId) {
-          reply({ ok: false, error: 'actionId is required' });
+          replyFn({ ok: false, error: 'actionId is required' });
           return;
         }
         void invokePluginAction({
@@ -386,26 +461,269 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
           payloadJson: JSON.stringify(data.payload?.payload ?? {}),
         })
           .then((res) => {
-            reply({ ok: Boolean(res?.ok), result: res });
+            replyFn({ ok: Boolean(res?.ok), result: res });
           })
           .catch((err) => {
-            reply({ ok: false, error: err instanceof Error ? err.message : String(err) });
+            replyFn({ ok: false, error: err instanceof Error ? err.message : String(err) });
           });
+        return;
       }
+
+      if (data.type === 'window:open') {
+        const payload = data.payload ?? {};
+        const windowKey = typeof payload.windowKey === 'string' ? payload.windowKey.trim() : '';
+        if (!windowKey) {
+          replyFn({ ok: false, errorReason: 'INVALID_ARGUMENT' });
+          return;
+        }
+        const preset: PluginWindowPresetDto | undefined =
+          payload.preset === 'overlay'
+            ? 'overlay'
+            : payload.preset === 'panel'
+              ? 'panel'
+              : undefined;
+        const initialState =
+          payload.initialState &&
+          typeof payload.initialState === 'object' &&
+          !Array.isArray(payload.initialState)
+            ? (payload.initialState as Record<string, unknown>)
+            : undefined;
+        void usePluginStore
+          .getState()
+          .openPluginWindow({
+            ...(targetNodeId ? { nodeId: targetNodeId } : {}),
+            daemonId: targetDaemonId,
+            pluginId,
+            workspaceRoot,
+            sessionId,
+            windowKey,
+            ...(typeof payload.blueprintKey === 'string' && payload.blueprintKey.trim()
+              ? { blueprintKey: payload.blueprintKey.trim() }
+              : {}),
+            ...(preset ? { preset } : {}),
+            ...(typeof payload.title === 'string' ? { title: payload.title } : {}),
+            ...(typeof payload.viewId === 'string' ? { viewId: payload.viewId } : {}),
+            ...(typeof payload.entry === 'string' ? { entry: payload.entry } : {}),
+            ...(initialState ? { initialState } : {}),
+            ...(typeof payload.width === 'number' ? { width: payload.width } : {}),
+            ...(typeof payload.height === 'number' ? { height: payload.height } : {}),
+            ...(typeof payload.alwaysOnTop === 'boolean'
+              ? { alwaysOnTop: payload.alwaysOnTop }
+              : {}),
+            ...(typeof payload.resizable === 'boolean' ? { resizable: payload.resizable } : {}),
+            userInitiated:
+              isUserGestureActive() ||
+              (typeof document !== 'undefined' && document.activeElement === iframeRef.current),
+          })
+          .then((res) => replyFn(res as unknown as Record<string, unknown>))
+          .catch((err) =>
+            replyFn({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+          );
+        return;
+      }
+
+      if (data.type === 'window:update') {
+        const payload = data.payload ?? {};
+        const windowKey = typeof payload.windowKey === 'string' ? payload.windowKey.trim() : '';
+        if (!windowKey) {
+          replyFn({ ok: false, errorReason: 'INVALID_ARGUMENT' });
+          return;
+        }
+        const rawSummary =
+          payload.summary && typeof payload.summary === 'object' && !Array.isArray(payload.summary)
+            ? (payload.summary as Record<string, unknown>)
+            : null;
+        void usePluginStore
+          .getState()
+          .updatePluginWindow({
+            ...(targetNodeId ? { nodeId: targetNodeId } : {}),
+            pluginId,
+            windowKey,
+            ...(typeof payload.title === 'string' ? { title: payload.title } : {}),
+            ...(typeof payload.width === 'number' ? { width: payload.width } : {}),
+            ...(typeof payload.height === 'number' ? { height: payload.height } : {}),
+            ...(typeof payload.alwaysOnTop === 'boolean'
+              ? { alwaysOnTop: payload.alwaysOnTop }
+              : {}),
+            ...(typeof payload.visible === 'boolean' ? { visible: payload.visible } : {}),
+            ...(typeof payload.contentProtection === 'boolean'
+              ? { contentProtection: payload.contentProtection }
+              : {}),
+            ...(rawSummary
+              ? {
+                  summary: {
+                    tone:
+                      rawSummary.tone === 'primary' ||
+                      rawSummary.tone === 'muted' ||
+                      rawSummary.tone === 'amber' ||
+                      rawSummary.tone === 'done' ||
+                      rawSummary.tone === 'destructive'
+                        ? rawSummary.tone
+                        : 'default',
+                    title: typeof rawSummary.title === 'string' ? rawSummary.title.slice(0, 40) : '',
+                    subtitle:
+                      typeof rawSummary.subtitle === 'string' ? rawSummary.subtitle.slice(0, 80) : '',
+                    badgeCount:
+                      typeof rawSummary.badgeCount === 'number' && Number.isFinite(rawSummary.badgeCount)
+                        ? Math.max(0, Math.trunc(rawSummary.badgeCount))
+                        : 0,
+                    targetSessionId:
+                      typeof rawSummary.targetSessionId === 'string' ? rawSummary.targetSessionId : '',
+                  },
+                }
+              : payload.summary === null
+                ? { summary: null }
+                : {}),
+          })
+          .then((res) => replyFn(res as unknown as Record<string, unknown>))
+          .catch((err) =>
+            replyFn({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+          );
+        return;
+      }
+
+      if (data.type === 'window:reportContentHeight') {
+        const rawH = Number(data.payload?.height);
+        if (Number.isFinite(rawH) && rawH > 0 && onContentHeight) {
+          onContentHeight(Math.max(240, Math.min(2400, Math.ceil(rawH))));
+        }
+        return;
+      }
+
+      if (data.type === 'window:close') {
+        const payload = data.payload ?? {};
+        const windowKey = typeof payload.windowKey === 'string' ? payload.windowKey.trim() : '';
+        void usePluginStore
+          .getState()
+          .closePluginWindow({
+            ...(targetNodeId ? { nodeId: targetNodeId } : {}),
+            pluginId,
+            ...(windowKey ? { windowKey } : {}),
+          })
+          .then((res) => replyFn(res as unknown as Record<string, unknown>))
+          .catch((err) =>
+            replyFn({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+          );
+        return;
+      }
+
+      if (data.type === 'window:list') {
+        void usePluginStore
+          .getState()
+          .refreshPluginWindows({
+            ...(targetNodeId ? { nodeId: targetNodeId } : {}),
+            pluginId,
+          })
+          .then((res) => replyFn({ ok: true, windows: res.windows }))
+          .catch((err) =>
+            replyFn({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+          );
+      }
+    },
+    [
+      invokePluginAction,
+      onContentHeight,
+      pluginId,
+      pushThemeTokens,
+      sessionId,
+      setPendingComposeQuote,
+      slot,
+      targetDaemonId,
+      targetNodeId,
+      workspaceRoot,
+    ],
+  );
+
+  // 纯 Web SPA 不可授 allow-same-origin：onLoad 后主动建立 MessageChannel 私有端口握手
+  const disposeActivePort = React.useCallback(() => {
+    const port = activePortRef.current;
+    if (port) {
+      port.onmessage = null;
+      try {
+        port.close();
+      } catch {
+        // 忽略已关闭端口
+      }
+      activePortRef.current = null;
+    }
+  }, []);
+
+  const handleIframeLoad = React.useCallback(() => {
+    if (usesOpaqueSandbox && typeof MessageChannel !== 'undefined') {
+      const iframeWin = iframeRef.current?.contentWindow;
+      if (iframeWin) {
+        disposeActivePort();
+        const channel = new MessageChannel();
+        const hostPort = channel.port1;
+        activePortRef.current = hostPort;
+        hostPort.onmessage = (event: MessageEvent) => {
+          const data = event.data as Partial<PluginBridgeEnvelope> | null;
+          handleIncomingEnvelope(data, (payload) => {
+            if (!data?.id) return;
+            try {
+              hostPort.postMessage({
+                channel: PLUGIN_IFRAME_CHANNEL,
+                id: data.id,
+                type: 'host:response',
+                payload,
+              } satisfies PluginBridgeEnvelope);
+            } catch {
+              // 忽略已关闭端口
+            }
+          });
+        };
+        hostPort.start();
+        try {
+          iframeWin.postMessage(
+            {
+              channel: PLUGIN_IFRAME_CHANNEL,
+              type: 'host:initPort',
+              payload: { pluginId, slot },
+            } satisfies PluginBridgeEnvelope,
+            '*',
+            [channel.port2],
+          );
+        } catch {
+          // 子帧未就绪时由 fallback postMessage 兜底
+        }
+      }
+    }
+    pushThemeTokens();
+  }, [disposeActivePort, handleIncomingEnvelope, pluginId, pushThemeTokens, slot, usesOpaqueSandbox]);
+
+  React.useEffect(() => disposeActivePort, [disposeActivePort]);
+
+  React.useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      const iframeWin = iframeRef.current?.contentWindow;
+      if (!iframeWin || event.source !== iframeWin) {
+        return;
+      }
+      if (
+        !isAllowedPluginIframeMessageOrigin({
+          runtime,
+          sandbox: sandboxAttr,
+          eventOrigin: event.origin,
+          expectedOrigin,
+        })
+      ) {
+        return;
+      }
+      const data = event.data as Partial<PluginBridgeEnvelope> | null;
+      handleIncomingEnvelope(data, (payload) => {
+        if (!data?.id) return;
+        postToSandbox({
+          channel: PLUGIN_IFRAME_CHANNEL,
+          id: data.id,
+          type: 'host:response',
+          payload,
+        });
+      });
     };
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [
-    expectedOrigin,
-    invokePluginAction,
-    pluginId,
-    pushThemeTokens,
-    sessionId,
-    setPendingComposeQuote,
-    slot,
-    workspaceRoot,
-  ]);
+  }, [expectedOrigin, handleIncomingEnvelope, postToSandbox, runtime, sandboxAttr]);
 
   return (
     <iframe
@@ -414,9 +732,11 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
       data-slot="plugin-iframe-host"
       data-plugin-id={pluginId}
       data-plugin-slot={slot}
+      data-runtime={runtime}
       src={src}
-      sandbox="allow-scripts"
-      onLoad={pushThemeTokens}
+      sandbox={sandboxAttr}
+      onLoad={handleIframeLoad}
+      style={style}
       className={className || 'h-full min-h-[260px] w-full rounded-lg border border-border bg-background'}
     />
   );

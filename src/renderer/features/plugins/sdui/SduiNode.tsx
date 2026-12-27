@@ -36,6 +36,7 @@ import {
 import { SduiFilePreviewNode } from './primitives/SduiFilePreviewNode';
 import { SduiFileTreeNode } from './primitives/SduiFileTreeNode';
 import { SduiGitGraphNode } from './primitives/SduiGitGraphNode';
+import { SduiSpriteSheetNode } from './primitives/SduiSpriteSheetNode';
 import { SduiTableNode } from './SduiTableNode';
 import {
   SURFACE_CLASS,
@@ -891,6 +892,9 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
           {renderChildren()}
         </div>
       );
+
+    case 'sprite_sheet':
+      return <SduiSpriteSheetNode node={node} state={state} onAction={onAction} />;
 
     default:
       return (

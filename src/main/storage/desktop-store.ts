@@ -13,6 +13,7 @@ import {
   sanitizeNotificationPreferences,
 } from '../../shared/types/notifications';
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
+import { sanitizePluginWindowPreferences } from '../../shared/types/plugin/window';
 import type {
   DesktopPreferences,
   DeviceUserMetadata,
@@ -268,6 +269,12 @@ export class DesktopStore {
       merged.networkProxy = sanitizeNetworkProxyPreferences(
         patch.networkProxy,
         current.networkProxy,
+      );
+    }
+    if ('pluginWindows' in patch) {
+      merged.pluginWindows = sanitizePluginWindowPreferences(
+        patch.pluginWindows,
+        current.pluginWindows,
       );
     }
     return this.savePreferences(merged);

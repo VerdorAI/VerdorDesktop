@@ -152,27 +152,36 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'chrome130',
     rolldownOptions: {
+      input: {
+        main: path.resolve(rootDir, 'index.html'),
+        'plugin-window': path.resolve(rootDir, 'plugin-window.html'),
+      },
       output: {
         codeSplitting: {
           groups: [
             {
               name: 'vendor-react',
-              test: /node_modules\/(?:react|react-dom|scheduler)\//,
+              test: /node_modules[\\/](?:react|react-dom|scheduler|use-sync-external-store)[\\/]/,
               priority: 30,
             },
             {
               name: 'vendor-tanstack',
-              test: /node_modules\/@tanstack\//,
+              test: /node_modules[\\/]@tanstack[\\/]/,
               priority: 25,
             },
             {
+              name: 'vendor-motion',
+              test: /node_modules[\\/](?:motion|motion-dom|motion-utils|framer-motion)[\\/]/,
+              priority: 22,
+            },
+            {
               name: 'vendor-ui',
-              test: /node_modules\/(?:@radix-ui|lucide-react|cmdk|react-resizable-panels|class-variance-authority|clsx|tailwind-merge)\//,
+              test: /node_modules[\\/](?:@base-ui|@floating-ui|@radix-ui|lucide-react|cmdk|react-resizable-panels|class-variance-authority|clsx|tailwind-merge)[\\/]/,
               priority: 20,
             },
             {
               name: 'vendor-rpc',
-              test: /node_modules\/(?:@connectrpc|@bufbuild|zustand)\//,
+              test: /node_modules[\\/](?:@connectrpc|@bufbuild|zustand)[\\/]/,
               priority: 15,
             },
           ],

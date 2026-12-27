@@ -41,6 +41,7 @@ import {
 } from '../../shared/types/proxy';
 import { normalizeBoardLimit, normalizeBoardOrder } from '../../shared/board-preferences';
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
+import { sanitizePluginWindowPreferences } from '../../shared/types/plugin/window';
 
 // ==============================
 // 导出内部白名单与原子落盘辅助函数
@@ -526,6 +527,12 @@ export function sanitizePreferences(
     sanitized.networkProxy = sanitizeNetworkProxyPreferences(
       input.networkProxy,
       defaults.networkProxy ?? DEFAULT_DESKTOP_NETWORK_PROXY_PREFERENCES,
+    );
+  }
+  if (input.pluginWindows !== undefined || defaults.pluginWindows !== undefined) {
+    sanitized.pluginWindows = sanitizePluginWindowPreferences(
+      input.pluginWindows,
+      defaults.pluginWindows,
     );
   }
 
