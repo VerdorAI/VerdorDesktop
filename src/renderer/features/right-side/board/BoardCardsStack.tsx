@@ -743,7 +743,8 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       visible ? index : displayIds.length - index,
       CHOREO_STAGGER_BOARD_CARD_SEC,
     );
-    const hidden = { opacity: 0, x: effectiveMotionMode === 'full' ? '110%' : '0%' };
+    const offscreenX = (floatingWidthPx ?? 356) + 32;
+    const hidden = { opacity: 0, x: effectiveMotionMode === 'full' ? offscreenX : 0 };
     const transition = resolveVelvetTransition(
       resolvedMotionMode,
       visible ? SPRING_VELVET_CARD : SPRING_VELVET_DISMISS,
@@ -759,7 +760,7 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
         key={id}
         data-board-key={key}
         initial={visible && effectiveMotionMode !== 'off' ? hidden : false}
-        animate={visible ? { opacity: 1, x: '0%' } : hidden}
+        animate={visible ? { opacity: 1, x: 0 } : hidden}
         transition={transition}
         onAnimationComplete={isTrailingCard ? handleTrailingCardAnimationComplete : undefined}
         className={`min-w-0 rounded-xl ${isDraggedPlaceholder ? 'board-card-drag-placeholder' : ''}`}
@@ -801,7 +802,9 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
         initial={visible && effectiveMotionMode !== 'off' ? pillHidden : false}
         animate={visible ? { opacity: 1, scale: 1, x: 0 } : pillHidden}
         transition={pillTransition}
-        className="board-card-overlay inline-flex h-9 max-w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-xs text-foreground transition-colors duration-150 hover:border-emphasis/45 focus-visible:outline-2 focus-visible:outline-primary"
+        className={`board-card-overlay inline-flex h-9 max-w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-xs text-foreground transition-colors duration-150 hover:border-emphasis/45 focus-visible:outline-2 focus-visible:outline-primary ${
+          visible ? 'pointer-events-auto' : 'pointer-events-none'
+        }`}
       >
         <Layers className="size-3.5 shrink-0 text-emphasis" aria-hidden="true" />
         <span className="max-w-[132px] truncate font-medium">{pillTitle}</span>
@@ -873,7 +876,9 @@ export const BoardCardsStack = React.memo(function BoardCardsStack({
       {...sortEvents}
       data-slot="board-cards-stack"
       data-board-embedded="false"
-      className="flex min-w-0 flex-col gap-2.5"
+      className={`flex min-w-0 flex-col gap-2.5 ${
+        visible ? 'pointer-events-auto' : 'pointer-events-none'
+      }`}
     >
       {wrapCard('project', 0)}
       {displayIds.map((id, index) => wrapCard(id, index + 1))}

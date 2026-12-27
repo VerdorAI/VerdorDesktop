@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { RouterContextProvider, createMemoryHistory } from '@tanstack/react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -244,5 +246,51 @@ describe('实况看板 v2（独立模块化分卡、通栏 Bento 与覆盖态微
     );
     expect(delivHtml).toContain('1 新版本');
     expect(delivHtml).toContain('data-slot="board-deliverable-unread-dot"');
+  });
+
+  it('悬浮看板卡片无外部下投影且滚动槽延伸至最右缘透传滚动条交互', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/renderer/styles/globals.css'), 'utf8');
+    const floatingBlocks = css.match(/(?:html:not\(\.dark\)\s+)?\.board-card-(?:floating|overlay)\s*\{[^}]*\}/g) ?? [];
+    expect(floatingBlocks.length).toBeGreaterThanOrEqual(4);
+    for (const block of floatingBlocks) {
+      expect(block).not.toContain('--shadow-popover');
+      expect(block).not.toContain('--shadow-float-panel');
+    }
+
+    const ui = useUiStore.getState();
+    ui.reset();
+    ui.setBoardPlacement('floating');
+    const router = makeRouter();
+
+    const columnHtml = renderToStaticMarkup(
+      <RouterContextProvider router={router}>
+        <FloatingBoardOverlay chatAvailWidth={1120} desktop placement="floating" />
+      </RouterContextProvider>,
+    );
+    expect(columnHtml).toContain('data-slot="floating-board-overlay"');
+    expect(columnHtml).toContain('right-6');
+    expect(columnHtml).toContain('-mr-6');
+    expect(columnHtml).toContain('overflow-x-hidden overflow-y-auto');
+    expect(columnHtml).toContain('pointer-events-none');
+    expect(columnHtml).toContain('data-board-embedded="false"');
+    expect(columnHtml).toContain('pointer-events-auto');
+
+    const overlayHtml = renderToStaticMarkup(
+      <RouterContextProvider router={router}>
+        <FloatingBoardOverlay chatAvailWidth={820} desktop placement="floating" />
+      </RouterContextProvider>,
+    );
+    expect(overlayHtml).toContain('data-board-layout="overlay"');
+    expect(overlayHtml).toContain('-mr-6');
+    expect(overlayHtml).toContain('pr-[30px]');
+    expect(overlayHtml).toContain('overflow-x-hidden overflow-y-auto');
+
+    useUiStore.setState({ floatingBoardVisible: false });
+    const hiddenHtml = renderToStaticMarkup(
+      <RouterContextProvider router={router}>
+        <FloatingBoardOverlay chatAvailWidth={1120} desktop placement="floating" />
+      </RouterContextProvider>,
+    );
+    expect(hiddenHtml).not.toContain('pointer-events-auto');
   });
 });

@@ -126,7 +126,7 @@ export function FloatingBoardOverlay({
       data-board-layout={layout}
       data-overlay-compact={compactActive ? 'true' : undefined}
       aria-label={t('shell.floatingBoardAria')}
-      className={`z-[var(--z-side-float)] flex min-h-0 max-w-[calc(100%_-_2rem)] select-none flex-col ${
+      className={`pointer-events-none z-[var(--z-side-float)] flex min-h-0 max-w-[calc(100%_-_2rem)] select-none flex-col ${
         compactActive
           ? 'absolute top-2.5 right-6 items-end'
           : covered
@@ -146,15 +146,16 @@ export function FloatingBoardOverlay({
         data-slot="floating-board-scroll"
         className={
           compactActive
-            ? 'min-h-0'
-            : `no-scrollbar min-h-0 flex-1 overflow-y-auto ${
+            ? 'pointer-events-none min-h-0'
+            : `pointer-events-none no-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto ${
                 covered
-                  ? 'px-1.5 pt-3 pb-6 [mask-image:linear-gradient(to_bottom,black_calc(100%_-_28px),transparent)]'
-                  : 'px-0.5 pb-2'
+                  ? '-ml-1.5 -mr-6 pt-3 pb-6 pl-3 pr-[30px] [mask-image:linear-gradient(to_bottom,black_calc(100%_-_28px),transparent)]'
+                  : '-ml-2 -mr-6 pb-2 pl-2.5 pr-[26px]'
               }`
         }
       >
-        {/* 壳体常驻保留滚动位置，只有卡片栈与微缩胶囊按 SOP 物理弹簧编排进退。 */}
+        {/* 壳体与滚动槽全透传指针（不遮挡右侧纵轴滚动条与卡片下方空白区），
+            右缘经 -mr-6 贴齐窗口右界/RSide 左缘，保证弹入滑出贴最边缘穿行而不被滚动条槽裁切。 */}
         <BoardCardsStack
           visible={visible}
           embedded={false}
