@@ -40,6 +40,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { openExternalBrowserUrl } from '@/features/approval/AuthGuideCard';
+import { resolveKnownProviderAuthMode } from '@/features/composer/providerCatalog';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -93,7 +94,18 @@ const NATIVE_UNSUPPORTED_AUTH_KINDS = new Set<string>([
 ]);
 
 /**
- * 判断指定助手是否支持服务端统一流式认证与退出动作（仅 `antigravity`、23 款精选与 `custom:*` 支持）。
+ * 判断指定助手是否通过外部环境变量或本机命令（如 `DEEPSEEK_API_KEY` / `dsh web`）独立提供凭据，
+ * 不在幽篁内展示伪造的统一登录按钮与认证状态徽标。
+ */
+export function isExternalEnvAuthHarness(
+  harness: Pick<HarnessInfo__Output, 'id' | 'kind' | 'displayName' | 'isCustom'>,
+): boolean {
+  return resolveKnownProviderAuthMode(harness) === 'external-env';
+}
+
+/**
+ * 判断指定助手是否支持服务端统一流式认证与退出动作（仅 `antigravity`、支持统一认证的精选 ACP 助手与 `custom:*` 支持，
+ * 排除原生直连引擎及外部环境变量鉴权引擎）。
  */
 export function supportsUnifiedAcpAuth(harness: HarnessInfo__Output): boolean {
   const idLower = (harness.id || '').trim().toLowerCase();
@@ -102,6 +114,9 @@ export function supportsUnifiedAcpAuth(harness: HarnessInfo__Output): boolean {
   }
   if (idLower === 'antigravity' || harness.kind === 'HARNESS_KIND_ANTIGRAVITY') {
     return true;
+  }
+  if (isExternalEnvAuthHarness(harness)) {
+    return false;
   }
   if (
     NATIVE_UNSUPPORTED_AUTH_IDS.has(idLower) ||
@@ -212,6 +227,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
     harness.installState === 'HARNESS_INSTALL_STATE_ON_DEMAND_ENABLED';
   const isPiEngine =
     (harness.id || '').trim().toLowerCase() === 'pi' || harness.kind === 'HARNESS_KIND_PI';
+  const isExternalEnvAuth = isExternalEnvAuthHarness(harness);
   const canUseUnifiedAuth = supportsUnifiedAcpAuth(harness);
   const canSwitchSource = Boolean(harness.hasSystemBinary && hasManagedCopy);
 
@@ -646,7 +662,10 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                   {sourceBadge.label}
                 </span>
 
-                {isInstalled && !isPiEngine && harness.authState === 'HARNESS_AUTH_STATE_AUTHENTICATED' ? (
+                {isInstalled &&
+                !isPiEngine &&
+                !isExternalEnvAuth &&
+                harness.authState === 'HARNESS_AUTH_STATE_AUTHENTICATED' ? (
                   <>
                     <span aria-hidden="true">·</span>
                     <span
@@ -657,7 +676,10 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                       {t('components.acpProvider.authLoggedIn')}
                     </span>
                   </>
-                ) : isInstalled && !isPiEngine && harness.authState === 'HARNESS_AUTH_STATE_REQUIRED' ? (
+                ) : isInstalled &&
+                  !isPiEngine &&
+                  !isExternalEnvAuth &&
+                  harness.authState === 'HARNESS_AUTH_STATE_REQUIRED' ? (
                   <>
                     <span aria-hidden="true">·</span>
                     <span
@@ -800,7 +822,10 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                   {sourceBadge.label}
                 </span>
 
-                {isInstalled && !isPiEngine && harness.authState === 'HARNESS_AUTH_STATE_AUTHENTICATED' ? (
+                {isInstalled &&
+                !isPiEngine &&
+                !isExternalEnvAuth &&
+                harness.authState === 'HARNESS_AUTH_STATE_AUTHENTICATED' ? (
                   <>
                     <span aria-hidden="true">·</span>
                     <span
@@ -811,7 +836,10 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
                       {t('components.acpProvider.authLoggedIn')}
                     </span>
                   </>
-                ) : isInstalled && !isPiEngine && harness.authState === 'HARNESS_AUTH_STATE_REQUIRED' ? (
+                ) : isInstalled &&
+                  !isPiEngine &&
+                  !isExternalEnvAuth &&
+                  harness.authState === 'HARNESS_AUTH_STATE_REQUIRED' ? (
                   <>
                     <span aria-hidden="true">·</span>
                     <span

@@ -84,7 +84,7 @@ import {
   SettingsSectionDivider,
 } from './SettingRow';
 import { SettingsSelect } from './SettingsSelect';
-import { supportsUnifiedAcpAuth } from './AcpProviderCard';
+import { isExternalEnvAuthHarness, supportsUnifiedAcpAuth } from './AcpProviderCard';
 import { formatInstallStageLabel } from './modelProviderUtils';
 
 // ==============================
@@ -598,7 +598,9 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
 
   const isRefreshingProvider = refreshingIds.includes(providerId);
   const isPiEngine = providerId === 'pi' || harness.kind === 'HARNESS_KIND_PI';
-  const canUseUnifiedAuth = !isPiEngine && (supportsUnifiedAcpAuth(harness) || isMultiAccount);
+  const isExternalEnvAuth = isExternalEnvAuthHarness(harness);
+  const canUseUnifiedAuth =
+    !isPiEngine && !isExternalEnvAuth && (supportsUnifiedAcpAuth(harness) || isMultiAccount);
   const legacyNonDefaultAccounts = React.useMemo(
     () =>
       effectiveAccounts.filter(
@@ -606,7 +608,8 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
       ),
     [effectiveAccounts],
   );
-  const showAccountsSection = !isPiEngine || legacyNonDefaultAccounts.length > 0;
+  const showAccountsSection =
+    !isExternalEnvAuth && (!isPiEngine || legacyNonDefaultAccounts.length > 0);
   const normalizedRunner = (harness.onDemandRunner || '').trim().toLowerCase();
   const configuredLaunchMode = currentOptions.launch_mode;
   const onDemandEnabled =
@@ -1149,7 +1152,9 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
               <p className="mt-1 text-[13px] text-muted-foreground">
                 {isPiEngine
                   ? t('components.engineDetail.headerDescPi')
-                  : t('components.engineDetail.headerDescDefault')}
+                  : isExternalEnvAuth
+                    ? t('components.engineDetail.headerDescExternalEnv')
+                    : t('components.engineDetail.headerDescDefault')}
               </p>
             </div>
           </div>
@@ -1217,6 +1222,44 @@ export const EngineDetailView: React.FC<EngineDetailViewProps> = ({
             {t('components.engineDetail.migrateBannerButton')}
           </Button>
         </div>
+      ) : null}
+
+      {/* 分区 1（外部凭据态）：隐藏伪造登录按钮与认证状态徽标，展示真实凭据与运行环境配置指引 */}
+      {isExternalEnvAuth ? (
+        <>
+          <SettingsGroupCard
+            title={t('components.engineDetail.externalCredentials.title')}
+            description={t('components.engineDetail.externalCredentials.description')}
+            dataSlot="engine-detail-external-credentials-section"
+          >
+            <div
+              data-slot="engine-detail-external-credentials-card"
+              className="space-y-2.5 rounded-xl border border-border/80 bg-card/60 px-4 py-3.5"
+            >
+              <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
+                <KeyRound className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
+                <span>
+                  {t('components.engineDetail.externalCredentials.guideHeading', {
+                    name: harness.displayName || harness.id,
+                  })}
+                </span>
+              </div>
+              <ul className="list-disc space-y-1.5 pl-5 text-[12px] leading-relaxed text-muted-foreground select-text">
+                <li>{t('components.engineDetail.externalCredentials.stepApiKey')}</li>
+                <li>{t('components.engineDetail.externalCredentials.stepEngineEnv')}</li>
+                <li>{t('components.engineDetail.externalCredentials.stepWebLogin')}</li>
+              </ul>
+              <p
+                data-slot="engine-detail-external-credentials-runtime"
+                className="border-t border-border/60 pt-2 text-[11.5px] leading-relaxed text-muted-foreground select-text"
+              >
+                {t('components.engineDetail.externalCredentials.runtimeNote')}
+              </p>
+            </div>
+          </SettingsGroupCard>
+
+          <SettingsSectionDivider />
+        </>
       ) : null}
 
       {/* 分区 1：账号与额度（Pi 直接读取本机列表，不展示登录面板；仅当存在历史遗留独立条目时允许清理） */}

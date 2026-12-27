@@ -336,8 +336,8 @@
       },
       "harnesses-agents-others": {
         "title": "Other Assistants Catalog",
-        "description": "Manage Antigravity, Gemini CLI, Cursor, GitHub Copilot, Kimi, Qwen, OpenCode, and other coding assistants",
-        "keywords": "其他助手 外部编码助手 托管安装 一键安装 检查更新 登录认证 按需拉起 antigravity gemini cursor copilot kiro junie devin grok mistral factory auggie gitlab kimi qwen codebuddy minimax qoder dimcode opencode cline kilo goose deepagents fast-agent npx uvx assistants"
+        "description": "Manage Antigravity, Gemini CLI, Cursor, GitHub Copilot, DeepSeek Harness, Kimi, Qwen, OpenCode, and other coding assistants",
+        "keywords": "其他助手 外部编码助手 托管安装 一键安装 检查更新 登录认证 按需拉起 antigravity gemini cursor copilot kiro junie devin grok mistral factory auggie gitlab kimi qwen codebuddy minimax qoder dimcode deepseek deepseek-harness dsh opencode cline kilo goose deepagents fast-agent npx uvx assistants"
       },
       "harnesses-agents-custom": {
         "title": "Custom External Assistants",
@@ -1823,7 +1823,17 @@
       "errorSaveConfig": "Could not save settings",
       "errorSwitchDefaultAccount": "Could not switch default account",
       "errorUninstallManaged": "Could not uninstall managed version",
+      "externalCredentials": {
+        "description": "This assistant authenticates via environment variables or its local CLI; no in-app sign-in is required.",
+        "guideHeading": "How to configure credentials for {{name}}",
+        "runtimeNote": "Runtime requirement: Node.js >= 24.22.3 (or >= 26.13.1) is required on this machine.",
+        "stepApiKey": "Set the DEEPSEEK_API_KEY environment variable on your system (takes effect on your next chat).",
+        "stepEngineEnv": "Or provide your credential variable (such as DEEPSEEK_API_KEY) in the engine environment options.",
+        "stepWebLogin": "Alternatively, run \"dsh web\" in your terminal to sign in—Verdor will reuse that local session automatically.",
+        "title": "Credentials & Sign-In"
+      },
       "headerDescDefault": "Manage accounts, engine parameters, isolation mode, and executable path for this engine.",
+      "headerDescExternalEnv": "Authenticates via environment variables or local CLI login—no in-app sign-in needed. Manage runtime options, isolation mode, and executable path here.",
       "headerDescPi": "Reads local Pi models and config directly with no sign-in needed. Manage engine options, isolation mode, and executable path here.",
       "hostDefaultAccountLabel": "Local Default Account",
       "installFailedContext": "Installation failed",

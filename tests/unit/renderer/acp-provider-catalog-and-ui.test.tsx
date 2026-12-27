@@ -84,8 +84,8 @@ function makeHarness(overrides: Partial<HarnessInfo__Output>): HarnessInfo__Outp
   });
 }
 
-describe('W3.2 品牌图标注册表与 24 款精选助手目录解析', () => {
-  const CURATED_24_PROVIDERS = [
+describe('W3.2 品牌图标注册表与 25 款精选助手目录解析', () => {
+  const CURATED_25_PROVIDERS = [
     // 国际 12 款
     { id: 'antigravity', expectedIcon: 'antigravity' },
     { id: 'gemini', expectedIcon: 'gemini' },
@@ -99,13 +99,14 @@ describe('W3.2 品牌图标注册表与 24 款精选助手目录解析', () => {
     { id: 'factory-droid', expectedIcon: 'factory' },
     { id: 'auggie', expectedIcon: 'augment' },
     { id: 'gitlab-duo', expectedIcon: 'gitlab' },
-    // 国内 6 款
+    // 国内 7 款
     { id: 'kimi-code', expectedIcon: 'kimi' },
     { id: 'qwen-code', expectedIcon: 'qwen' },
     { id: 'codebuddy-code', expectedIcon: 'tencentcloud' },
     { id: 'minimax-code', expectedIcon: 'minimax' },
     { id: 'qoder', expectedIcon: 'qoder' },
     { id: 'dimcode', expectedIcon: 'dimcode' },
+    { id: 'deepseek-harness', expectedIcon: 'deepseek' },
     // 开源 6 款
     { id: 'opencode', expectedIcon: 'opencode' },
     { id: 'cline', expectedIcon: 'cline' },
@@ -115,8 +116,8 @@ describe('W3.2 品牌图标注册表与 24 款精选助手目录解析', () => {
     { id: 'fast-agent', expectedIcon: 'fastagent' },
   ] as const;
 
-  it('24 款精选 providerId 均能映射到有效品牌图标资产（18 lobe-icons + 6 内联单色 SVG）', () => {
-    for (const item of CURATED_24_PROVIDERS) {
+  it('25 款精选 providerId 均能映射到有效品牌图标资产（19 lobe-icons + 6 内联单色 SVG）', () => {
+    for (const item of CURATED_25_PROVIDERS) {
       const resolved = resolveAiBrandId({ providerId: item.id });
       expect(resolved, `providerId=${item.id} 应解析到预期品牌`).toBe(item.expectedIcon);
       const asset = resolved ? getAiBrandAsset(resolved) : null;

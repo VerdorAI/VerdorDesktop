@@ -181,6 +181,7 @@ export {
   mergeWarmedConfigOptions,
   partitionProvidersByReadiness,
   protoConfigOptionsToSessionConfigOptions,
+  resolveKnownProviderAuthMode,
   resolvePermissionModeOption,
   saveCachedProviderConfigOptions,
   splitCompositeModelValue,

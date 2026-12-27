@@ -514,6 +514,7 @@
       "minimax-code": "MiniMax Code · MiniMax 编码助手",
       "qoder": "Qoder CLI · 智能代码协作终端助手",
       "dimcode": "DimCode · 轻量工程编码助手",
+      "deepseek-harness": "DeepSeek Harness · DeepSeek 官方编码智能体，支持多模型路由与工具审批",
       "opencode": "OpenCode · 支持执行计划与动态模型配置",
       "cline": "Cline · 支持多步工程任务与工具权限审批",
       "kilo": "Kilo Code · 多模型开源编码助手",

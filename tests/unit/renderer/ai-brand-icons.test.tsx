@@ -49,6 +49,12 @@ describe('AI 品牌图标解析器（design/0026）', () => {
     expect(
       resolveAiBrandId({ providerId: 'github-copilot', harnessKind: 'HARNESS_KIND_ACP' }),
     ).toBe('githubcopilot');
+    expect(
+      resolveAiBrandId({ providerId: 'deepseek-harness', harnessKind: 'HARNESS_KIND_ACP' }),
+    ).toBe('deepseek');
+    expect(resolveAiBrandId({ providerId: 'dsh', harnessKind: 'HARNESS_KIND_ACP' })).toBe(
+      'deepseek',
+    );
   });
 
   it('自定义未知网关诚实返回 null，不强行冒充官方品牌', () => {

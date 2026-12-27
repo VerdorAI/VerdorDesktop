@@ -514,6 +514,7 @@
       "minimax-code": "MiniMax Code · MiniMax coding assistant",
       "qoder": "Qoder CLI · Collaborative terminal coding assistant",
       "dimcode": "DimCode · Lightweight engineering assistant",
+      "deepseek-harness": "DeepSeek Harness · Official DeepSeek coding assistant with multi-model routing and tool approvals",
       "opencode": "OpenCode · Execution plans and dynamic model settings",
       "cline": "Cline · Multi-step engineering tasks with tool approval",
       "kilo": "Kilo Code · Multi-model open-source coding assistant",

@@ -336,8 +336,8 @@
       },
       "harnesses-agents-others": {
         "title": "其他助手目录",
-        "description": "统一管理 Antigravity、Gemini CLI、Cursor、GitHub Copilot、Kimi、Qwen、OpenCode 等外部编码助手",
-        "keywords": "其他助手 外部编码助手 托管安装 一键安装 检查更新 登录认证 按需拉起 antigravity gemini cursor copilot kiro junie devin grok mistral factory auggie gitlab kimi qwen codebuddy minimax qoder dimcode opencode cline kilo goose deepagents fast-agent npx uvx assistants"
+        "description": "统一管理 Antigravity、Gemini CLI、Cursor、GitHub Copilot、DeepSeek Harness、Kimi、Qwen、OpenCode 等外部编码助手",
+        "keywords": "其他助手 外部编码助手 托管安装 一键安装 检查更新 登录认证 按需拉起 antigravity gemini cursor copilot kiro junie devin grok mistral factory auggie gitlab kimi qwen codebuddy minimax qoder dimcode deepseek deepseek-harness dsh opencode cline kilo goose deepagents fast-agent npx uvx assistants"
       },
       "harnesses-agents-custom": {
         "title": "自定义外部助手",
@@ -1823,7 +1823,17 @@
       "errorSaveConfig": "保存配置失败",
       "errorSwitchDefaultAccount": "切换默认账号失败",
       "errorUninstallManaged": "卸载托管版失败",
+      "externalCredentials": {
+        "description": "该助手由环境变量或本机命令独立完成鉴权，无需在幽篁内发起登录流程。",
+        "guideHeading": "如何为 {{name}} 配置访问凭据",
+        "runtimeNote": "运行环境要求：本机需安装 Node.js >= 24.22.3（或 >= 26.13.1）。",
+        "stepApiKey": "在系统环境变量中配置 DEEPSEEK_API_KEY（保存后新开对话即自动生效）。",
+        "stepEngineEnv": "或在引擎环境变量选项中填入凭据变量（如 DEEPSEEK_API_KEY）。",
+        "stepWebLogin": "也可先在终端运行「dsh web」完成账号登录，幽篁将自动沿用本机登录态。",
+        "title": "凭据与登录方式"
+      },
       "headerDescDefault": "管理该引擎的账号、专属运行参数、隔离接管模式与程序路径。",
+      "headerDescExternalEnv": "通过环境变量或本机命令提供访问凭据，无需在幽篁内点击登录；可管理专属运行参数、隔离接管模式与程序路径。",
       "headerDescPi": "直接读取本机 Pi 模型与配置列表，无需在幽篁内登录；可管理专属运行参数、隔离接管模式与程序路径。",
       "hostDefaultAccountLabel": "本机默认账号",
       "installFailedContext": "安装失败",

@@ -170,6 +170,8 @@ export interface NamedProviderEntry extends ProviderDisplayMeta {
   readonly harnessKind: HarnessKind;
   /** 是否使用 VerdorDaemon 内置模型目录。 */
   readonly usesCoreModelCatalog: boolean;
+  /** 认证方式标注：默认走 ACP 统一流式登录；`'external-env'` 表示通过环境变量或本机命令独立鉴权，不展示伪造的登录按钮。 */
+  readonly authMode?: 'acp' | 'external-env';
   /** 建会前预探或建会后同步得到的动态配置项。 */
   readonly configOptions: readonly SessionConfigOption[];
   /** 生态分组（原生 / 国际 / 国内 / 开源 / 自定义）。 */
@@ -222,6 +224,7 @@ interface KnownProviderPreset {
   readonly transportLabel: string;
   readonly harnessKind: HarnessKind;
   readonly usesCoreModelCatalog: boolean;
+  readonly authMode?: 'acp' | 'external-env';
   readonly summaryKey: string;
   readonly defaults: Partial<ProviderCapabilityFlags>;
 }
@@ -595,6 +598,22 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     },
   },
   {
+    providerId: 'deepseek-harness',
+    aliases: ['dsh', 'deepseek-dsh'],
+    iconKey: 'deepseek',
+    displayName: 'DeepSeek Harness',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    authMode: 'external-env',
+    summaryKey: 'catalog.presetSummary.deepseek-harness',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: false,
+      supportsStreaming: false,
+    },
+  },
+  {
     providerId: 'opencode',
     aliases: ['open-code'],
     iconKey: 'opencode',
@@ -884,6 +903,7 @@ export function buildProviderCatalog(
       summary,
       iconKey: (raw.iconKey || '').trim() || preset?.iconKey || providerId,
       usesCoreModelCatalog,
+      ...(preset?.authMode ? { authMode: preset.authMode } : {}),
       capabilities,
       configOptions,
       group: raw.group,
@@ -1354,13 +1374,82 @@ export function resolvePermissionModeOption(
 }
 
 /**
- * 从复合模型值（如 `'anthropic::claude-sonnet-4-5'` 或纯模型 ID）拆解出 `(modelProvider, modelId)`。
+ * 查询具名引擎在静态目录中声明的认证模式（如 `'external-env'` 表示通过环境变量或本机命令独立鉴权）。
+ */
+export function resolveKnownProviderAuthMode(
+  harnessOrId:
+    | Pick<HarnessInfo__Output, 'id' | 'kind' | 'displayName' | 'isCustom'>
+    | string
+    | null
+    | undefined,
+): 'acp' | 'external-env' | undefined {
+  if (!harnessOrId) return undefined;
+  if (typeof harnessOrId === 'string') {
+    const clean = harnessOrId.trim().toLowerCase().replace(/_/g, '-');
+    if (!clean || clean.startsWith('custom:')) return undefined;
+    const matched = KNOWN_PROVIDER_PRESETS.find(
+      (preset) =>
+        preset.providerId === clean ||
+        preset.aliases?.some((alias) => alias.toLowerCase() === clean),
+    );
+    return matched?.authMode;
+  }
+  return matchKnownProviderPreset(harnessOrId)?.authMode;
+}
+
+/**
+ * 解析严格 2 元素非空字符串 JSON 数组模型值（如 `'["deepseek-official","deepseek-v4-flash"]'`）。
+ */
+function parseJsonModelTuple(
+  trimmed: string,
+): { readonly modelProvider: string; readonly modelId: string } | null {
+  if (trimmed.length < 7 || !trimmed.startsWith('[') || !trimmed.endsWith(']')) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!Array.isArray(parsed) || parsed.length !== 2) return null;
+    if (typeof parsed[0] !== 'string' || typeof parsed[1] !== 'string') return null;
+    const modelProvider = parsed[0].trim();
+    const modelId = parsed[1].trim();
+    if (!modelProvider || !modelId) return null;
+    return { modelProvider, modelId };
+  } catch {
+    return null;
+  }
+}
+
+function isValidConfigChoice(
+  value: string | undefined | null,
+  label: string | undefined | null,
+): boolean {
+  if (String(value ?? '').trim() !== '') return true;
+  return String(label ?? '').trim() !== '';
+}
+
+function hasExplicitEmptyChoice(
+  choices: readonly Pick<SessionConfigChoice, 'value' | 'label'>[] | undefined,
+): boolean {
+  if (!choices || choices.length === 0) return false;
+  return choices.some(
+    (choice) =>
+      String(choice?.value ?? '').trim() === '' && String(choice?.label ?? '').trim() !== '',
+  );
+}
+
+/**
+ * 从复合模型值（如 `'anthropic::claude-sonnet-4-5'`、JSON 二元组 `'["deepseek-official","deepseek-v4-flash"]'` 或纯模型 ID）
+ * 拆解出 `(modelProvider, modelId)`。
  */
 export function splitCompositeModelValue(
   rawValue?: string,
 ): { readonly modelProvider?: string; readonly modelId?: string } {
   const trimmed = (rawValue || '').trim();
   if (!trimmed) return {};
+  const tuple = parseJsonModelTuple(trimmed);
+  if (tuple) {
+    return tuple;
+  }
   const sep = trimmed.indexOf('::');
   if (sep > 0) {
     return {
@@ -1611,39 +1700,71 @@ export function protoConfigOptionsToSessionConfigOptions(
     const kindLower = String(opt.kind || '').trim().toLowerCase();
     const isBoolean = kindLower === 'boolean' || kindLower === 'bool';
 
+    if (isBoolean) {
+      return {
+        id,
+        name: opt.name || defaultConfigOptionLabel(category, id),
+        category,
+        kind: 'boolean',
+        currentBool: Boolean(opt.currentBool),
+        sourceLabel,
+      };
+    }
+
+    const choices: SessionConfigChoice[] = (opt.choices ?? [])
+      .filter((c: ProtoSessionConfigChoice__Output) => Boolean(c && isValidConfigChoice(c.value, c.label)))
+      .map((c: ProtoSessionConfigChoice__Output) => {
+        const split = category === 'model' ? splitCompositeModelValue(c.value) : {};
+        const rawEfforts = category === 'model' ? (c.effortChoices ?? []) : [];
+        const effortChoices: SessionConfigChoice[] = rawEfforts
+          .filter((e) => Boolean(e && isValidConfigChoice(e.value, e.label)))
+          .map((e) => {
+            const val = String(e.value ?? '').trim();
+            return {
+              value: val,
+              label: String(e.label || val).trim(),
+              meta: e.description || e.group || undefined,
+            };
+          });
+        const rawDefaultEffort =
+          category === 'model' ? String(c.defaultEffort ?? '').trim() : '';
+        const defaultEffort =
+          category === 'model'
+            ? rawDefaultEffort !== ''
+              ? rawDefaultEffort
+              : hasExplicitEmptyChoice(effortChoices)
+                ? ''
+                : undefined
+            : undefined;
+        const effortProbed =
+          category === 'model' ? Boolean(c.effortProbed || effortChoices.length > 0) : false;
+        const normalizedValue =
+          String(c.value ?? '').trim() === '' ? '' : c.value;
+        return {
+          value: normalizedValue,
+          label: String(c.label || normalizedValue).trim(),
+          meta: c.description || c.group || undefined,
+          ...(split.modelProvider ? { providerId: split.modelProvider } : {}),
+          ...(effortProbed ? { effortProbed: true, effortChoices } : {}),
+          ...(defaultEffort !== undefined ? { defaultEffort } : {}),
+        };
+      });
+
+    const hasEmptyChoice = hasExplicitEmptyChoice(choices);
+    const currentValue =
+      opt.currentValue !== undefined && opt.currentValue !== null && opt.currentValue !== ''
+        ? opt.currentValue
+        : hasEmptyChoice && opt.currentValue === ''
+          ? ''
+          : undefined;
+
     return {
       id,
       name: opt.name || defaultConfigOptionLabel(category, id),
       category,
-      kind: isBoolean ? 'boolean' : 'select',
-      ...(isBoolean
-        ? { currentBool: Boolean(opt.currentBool) }
-        : {
-            currentValue: opt.currentValue || undefined,
-            choices: (opt.choices ?? []).map((c: ProtoSessionConfigChoice__Output) => {
-              const split = category === 'model' ? splitCompositeModelValue(c.value) : {};
-              const rawEfforts = category === 'model' ? (c.effortChoices ?? []) : [];
-              const effortChoices: SessionConfigChoice[] = rawEfforts
-                .filter((e) => Boolean(e && String(e.value || '').trim()))
-                .map((e) => ({
-                  value: e.value,
-                  label: e.label || e.value,
-                  meta: e.description || e.group || undefined,
-                }));
-              const defaultEffort =
-                category === 'model' ? String(c.defaultEffort || '').trim() || undefined : undefined;
-              const effortProbed =
-                category === 'model' ? Boolean(c.effortProbed || effortChoices.length > 0) : false;
-              return {
-                value: c.value,
-                label: c.label || c.value,
-                meta: c.description || c.group || undefined,
-                ...(split.modelProvider ? { providerId: split.modelProvider } : {}),
-                ...(effortProbed ? { effortProbed: true, effortChoices } : {}),
-                ...(defaultEffort ? { defaultEffort } : {}),
-              };
-            }),
-          }),
+      kind: 'select',
+      currentValue,
+      choices,
       sourceLabel,
     };
   });
@@ -1665,9 +1786,15 @@ export function extractDraftCreateOptions(
 
   for (const opt of options) {
     if (opt.category === 'model' && opt.currentValue) {
-      const split = splitCompositeModelValue(opt.currentValue);
+      const rawModelValue = opt.currentValue.trim();
+      const jsonTuple = parseJsonModelTuple(rawModelValue);
+      const split = jsonTuple ?? splitCompositeModelValue(rawModelValue);
       modelProvider = split.modelProvider;
       modelId = split.modelId;
+      // 对 JSON 二元组等复合不透明协议值同步保留原始值至 harnessOptions.model，确保建会零歧义。
+      if (jsonTuple) {
+        harnessOptions.model = rawModelValue;
+      }
       continue;
     }
 
@@ -1787,14 +1914,16 @@ function sanitizeLeafEffortChoices(
   const seen = new Set<string>();
   const out: SessionConfigChoice[] = [];
   for (const c of choices) {
-    const val = (c?.value || '').trim();
-    if (!val) continue;
+    if (!c) continue;
+    const val = String(c.value ?? '').trim();
+    const label = String(c.label ?? '').trim();
+    if (!val && !label) continue;
     const low = val.toLowerCase();
     if (seen.has(low)) continue;
     seen.add(low);
     out.push({
       value: val,
-      label: (c.label || val).trim(),
+      label: label || val,
       ...(c.meta ? { meta: c.meta } : {}),
     });
   }
@@ -1835,7 +1964,7 @@ function preserveModelChoiceEffortMetadata(
         ...choice,
         effortProbed: true,
         effortChoices: prev.effortChoices ?? [],
-        ...(prev.defaultEffort && !choice.defaultEffort
+        ...(prev.defaultEffort !== undefined && choice.defaultEffort === undefined
           ? { defaultEffort: prev.defaultEffort }
           : {}),
       };
@@ -1860,13 +1989,18 @@ function loadCachedModelEffortMap(): Record<string, CachedModelEffortSpec> {
       const rawChoices = Array.isArray(rec.choices)
         ? sanitizeLeafEffortChoices(rec.choices as SessionConfigChoice[])
         : [];
+      const rawDefault =
+        typeof rec.defaultEffort === 'string' ? rec.defaultEffort.trim() : undefined;
       const defaultEffort =
-        typeof rec.defaultEffort === 'string' && rec.defaultEffort.trim()
-          ? rec.defaultEffort.trim()
+        rawDefault !== undefined && (rawDefault !== '' || hasExplicitEmptyChoice(rawChoices))
+          ? rawDefault
           : undefined;
+      const rawPreferred =
+        typeof rec.preferredEffort === 'string' ? rec.preferredEffort.trim() : undefined;
       const preferredEffort =
-        typeof rec.preferredEffort === 'string' && rec.preferredEffort.trim()
-          ? rec.preferredEffort.trim()
+        rawPreferred !== undefined &&
+        (rawPreferred !== '' || !probed || hasExplicitEmptyChoice(rawChoices))
+          ? rawPreferred
           : undefined;
       const updatedAtMs =
         typeof rec.updatedAtMs === 'number' && Number.isFinite(rec.updatedAtMs)
@@ -1875,8 +2009,8 @@ function loadCachedModelEffortMap(): Record<string, CachedModelEffortSpec> {
       out[key] = {
         probed,
         choices: rawChoices,
-        ...(defaultEffort ? { defaultEffort } : {}),
-        ...(preferredEffort ? { preferredEffort } : {}),
+        ...(defaultEffort !== undefined ? { defaultEffort } : {}),
+        ...(preferredEffort !== undefined ? { preferredEffort } : {}),
         updatedAtMs,
       };
     }
@@ -1973,19 +2107,32 @@ export function recordModelEffortCacheFromOptions(
     if (!key) return;
     const existing = map[key];
     const choices = sanitizeLeafEffortChoices(rawChoices);
-    const cleanDefault = (defaultEffort || '').trim() || undefined;
+    const allowsEmpty = hasExplicitEmptyChoice(choices);
+    const cleanDefault =
+      defaultEffort !== undefined
+        ? defaultEffort.trim() !== ''
+          ? defaultEffort.trim()
+          : allowsEmpty
+            ? ''
+            : undefined
+        : undefined;
     let keptPreferred: string | undefined;
-    if (existing?.preferredEffort && choices.length > 0) {
-      const matched = choices.find(
-        (c) => c.value.toLowerCase() === existing.preferredEffort!.toLowerCase(),
-      );
-      if (matched) keptPreferred = matched.value;
+    if (existing?.preferredEffort !== undefined && choices.length > 0) {
+      const target = existing.preferredEffort.trim().toLowerCase();
+      if (target === '') {
+        if (allowsEmpty) {
+          keptPreferred = '';
+        }
+      } else {
+        const matched = choices.find((c) => c.value.trim().toLowerCase() === target);
+        if (matched) keptPreferred = matched.value;
+      }
     }
     map[key] = {
       probed: true,
       choices,
-      ...(cleanDefault ? { defaultEffort: cleanDefault } : {}),
-      ...(keptPreferred ? { preferredEffort: keptPreferred } : {}),
+      ...(cleanDefault !== undefined ? { defaultEffort: cleanDefault } : {}),
+      ...(keptPreferred !== undefined ? { preferredEffort: keptPreferred } : {}),
       updatedAtMs: now,
     };
     recordedKeys.add(key);
@@ -2005,7 +2152,7 @@ export function recordModelEffortCacheFromOptions(
       upsertProbed(
         activeModelVal,
         effortOpt.choices,
-        existing?.defaultEffort || effortOpt.currentValue,
+        existing?.defaultEffort !== undefined ? existing.defaultEffort : effortOpt.currentValue,
       );
     }
   }
@@ -2017,21 +2164,27 @@ export function recordModelEffortCacheFromOptions(
 
 /**
  * 记住用户在指定模型上显式点选的思考深度偏好（独立按模型保存，切回该模型时自动恢复）。
+ *
+ * @remarks
+ * 允许显式记住空串 `""`（如 `Provider default`）以覆盖旧档位偏好，防止切模或刷新后旧档位回弹。
  */
 export function rememberModelEffortPreference(
   scope: ModelEffortCacheScope,
   modelValue: string,
-  effortValue: string,
+  effortValue: string | undefined,
 ): void {
   const key = buildModelEffortCacheKey(scope, modelValue);
-  const cleanEffort = (effortValue || '').trim();
-  if (!key || !cleanEffort) return;
+  if (!key || effortValue === undefined) return;
+  const cleanEffort = effortValue.trim();
   const map = loadCachedModelEffortMap();
   const existing = map[key];
+  if (cleanEffort === '' && existing?.probed && !hasExplicitEmptyChoice(existing.choices)) {
+    return;
+  }
   map[key] = {
     probed: existing?.probed ?? false,
     choices: existing?.choices ?? [],
-    ...(existing?.defaultEffort ? { defaultEffort: existing.defaultEffort } : {}),
+    ...(existing?.defaultEffort !== undefined ? { defaultEffort: existing.defaultEffort } : {}),
     preferredEffort: cleanEffort,
     updatedAtMs: Date.now(),
   };
@@ -2047,20 +2200,25 @@ function pickEffortValueForModel(
   },
 ): string {
   if (choices.length === 0) return '';
+  const allowsEmpty = hasExplicitEmptyChoice(choices);
   const findExact = (candidate?: string): string | undefined => {
-    const clean = (candidate || '').trim().toLowerCase();
-    if (!clean) return undefined;
+    if (candidate === undefined) return undefined;
+    const clean = candidate.trim().toLowerCase();
+    if (!clean) {
+      if (!allowsEmpty) return undefined;
+      return choices.find((c) => c.value.trim() === '' && c.label.trim() !== '')?.value;
+    }
     return choices.find((c) => c.value.trim().toLowerCase() === clean)?.value;
   };
 
   const byPreferred = findExact(hints.preferred);
-  if (byPreferred) return byPreferred;
+  if (byPreferred !== undefined) return byPreferred;
 
   const byCurrent = findExact(hints.current);
-  if (byCurrent) return byCurrent;
+  if (byCurrent !== undefined) return byCurrent;
 
   const byDefault = findExact(hints.defaultEffort);
-  if (byDefault) return byDefault;
+  if (byDefault !== undefined) return byDefault;
 
   // 若先前档位（如 Neon 的 `xhigh`）在新模型（如 Carbon 的 `low/medium/high`）中不存在，
   // 向下夹取到最接近的合法档位（`high`），避免突兀跳回 `low`。
@@ -2136,7 +2294,8 @@ export function syncEffortOptionForActiveModel(
 
   if (activeChoice?.effortProbed) {
     resolvedChoices = sanitizeLeafEffortChoices(activeChoice.effortChoices);
-    resolvedDefault = activeChoice.defaultEffort || cached?.defaultEffort;
+    resolvedDefault =
+      activeChoice.defaultEffort !== undefined ? activeChoice.defaultEffort : cached?.defaultEffort;
   } else if (cached?.probed) {
     resolvedChoices = sanitizeLeafEffortChoices(cached.choices);
     resolvedDefault = cached.defaultEffort;
@@ -2219,7 +2378,9 @@ function defaultConfigOptionLabel(category: SessionConfigCategory, id: string): 
 // 私有规范化辅助函数
 // ==============================
 
-function matchKnownProviderPreset(raw: HarnessInfo__Output): KnownProviderPreset | undefined {
+function matchKnownProviderPreset(
+  raw: Pick<HarnessInfo__Output, 'id' | 'kind' | 'displayName' | 'isCustom'>,
+): KnownProviderPreset | undefined {
   const rawIdLower = (raw.id || '').trim().toLowerCase();
   const idHyphen = rawIdLower.replace(/_/g, '-');
   const nameLower = (raw.displayName || '').trim().toLowerCase();
@@ -2811,9 +2972,15 @@ export function mergeWarmedConfigOptions(
     if (fresh.kind === 'boolean') {
       return { ...fresh, currentBool: prev.currentBool ?? fresh.currentBool };
     }
-    const prevVal = (prev.currentValue ?? '').trim();
-    if (!prevVal) return fresh;
+    if (prev.currentValue === undefined) return fresh;
+    const prevVal = prev.currentValue.trim();
     if (!fresh.choices || fresh.choices.length === 0) {
+      return fresh;
+    }
+    if (prevVal === '') {
+      if (hasExplicitEmptyChoice(fresh.choices)) {
+        return { ...fresh, currentValue: '' };
+      }
       return fresh;
     }
     if (fresh.choices.some((choice) => choice.value === prevVal)) {
