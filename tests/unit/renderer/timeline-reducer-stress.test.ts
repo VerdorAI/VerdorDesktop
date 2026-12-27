@@ -489,6 +489,7 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
       runtimeState: null,
       composerDraft: null,
       rightSideState: null,
+      plans: [],
       sessionTasks: [],
       messages: [
         {

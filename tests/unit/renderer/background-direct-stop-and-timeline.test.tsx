@@ -377,6 +377,7 @@ describe('后台命令协议原生直停、保守态判定与 Timeline 原位收
       runtimeState: null,
       composerDraft: null,
       rightSideState: null,
+      plans: [],
       sessionTasks: [
         makeBgTask({
           taskId: 'ext-persisted-1',

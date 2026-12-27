@@ -61,6 +61,10 @@
         "active": "Running",
         "done": "Ran"
       },
+      "plan": {
+        "active": "Updating plan",
+        "done": "Updated plan"
+      },
       "subagent": {
         "active": "Starting subagent",
         "done": "Started subagent"
@@ -109,6 +113,8 @@
       "editCount": "Edit {{count}}",
       "exec": "Command",
       "execCount": "Commands {{count}}",
+      "plan": "Plan",
+      "planCount": "Plan {{count}}",
       "subagent": "Subagent",
       "subagentCount": "Subagents {{count}}",
       "subsession": "Sub-session",
@@ -130,6 +136,11 @@
       "planUpdate": "Update execution plan",
       "planUpdateWithCount": "Update execution plan · {{done}}/{{total}}",
       "planClear": "Clear execution plan",
+      "planCreate": "Add step · {{subject}}",
+      "planCreateFallback": "Add plan step",
+      "planUpdateStep": "Update step · {{status}}",
+      "planUpdateStepWithSubject": "Update step · {{subject}}",
+      "planList": "Review plan steps",
       "multiProjectCommit": "{{count}} project commits",
       "multiProjectMultiCommit": "{{repoCount}} projects · {{count}} commits",
       "multiCommit": "{{count}} commits",
@@ -552,13 +563,19 @@
     "allDone": "All done",
     "allSkipped": "Skipped",
     "hasFailed": "Has failures",
+    "pending": "Pending",
     "inProgress": "In progress",
+    "completed": "Completed",
+    "skipped": "Skipped",
+    "failed": "Failed",
     "stepSkipped": "Skipped",
     "stepFailed": "Failed",
     "stepsAria": "Execution plan steps",
     "shortLabel": "Plan",
     "runningFallback": "Running",
-    "parallelSuffix": "{{count}} in progress"
+    "parallelSuffix": "{{count}} in progress",
+    "parallelActive": "{{count}} in progress",
+    "blockedBy": "Waiting on prior steps"
   },
   "rim": {
     "askCollapsedWithCount": "Questions waiting for your input ({{count}})",

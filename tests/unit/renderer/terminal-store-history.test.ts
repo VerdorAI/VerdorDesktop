@@ -160,6 +160,7 @@ describe('分桶隔离与代次防迟到响应', () => {
         runtimeState: null,
         accountId: '',
         accountLabel: '',
+        plans: [],
         sessionTasks: [attachedTask],
       },
     });

@@ -22,6 +22,7 @@ import {
   normalizeReadContinuationPreviewResponse,
   normalizeSendSessionCommandResponse,
   normalizeSessionForkPoint,
+  normalizeSessionPlanSnapshots,
   normalizeSessionRuntimeState,
   normalizeSessionSummary,
   normalizeSessionTagDefinition,
@@ -516,6 +517,7 @@ export class SessionRpcService {
             runtimeState: res.runtimeState ? normalizeSessionRuntimeState(res.runtimeState) : null,
             composerDraft: res.composerDraft ?? null,
             rightSideState: res.rightSideState ?? null,
+            plans: normalizeSessionPlanSnapshots(res.plans),
           });
         },
       );

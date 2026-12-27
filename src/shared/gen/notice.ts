@@ -323,6 +323,9 @@ export interface ProtoGrpcType {
         NoticeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NoticeServiceClient> & { service: _verdor_core_v1_NoticeServiceDefinition }
         PathTranslateDirection: EnumTypeDefinition
         PendingApproval: MessageTypeDefinition
+        PlanEntryStatus: EnumTypeDefinition
+        PlanKind: EnumTypeDefinition
+        PlanUpdatedEvent: MessageTypeDefinition
         PluginActionApprovalInfo: MessageTypeDefinition
         PluginActionApprovalNotice: MessageTypeDefinition
         PluginActionApprovalState: EnumTypeDefinition
@@ -437,6 +440,8 @@ export interface ProtoGrpcType {
         SessionControlMode: EnumTypeDefinition
         SessionForkPoint: MessageTypeDefinition
         SessionHeartbeatEvent: MessageTypeDefinition
+        SessionPlanEntry: MessageTypeDefinition
+        SessionPlanSnapshot: MessageTypeDefinition
         SessionRecap: MessageTypeDefinition
         SessionRecapState: EnumTypeDefinition
         SessionRecapStatus: MessageTypeDefinition

@@ -127,6 +127,8 @@ function deriveToolPhaseAndStage(verb: ActivityVerbKind): {
       return { phase: 'approval', stageLabel: tChat('heartbeat.waitingApproval') };
     case 'thinking':
       return { phase: 'thinking', stageLabel: tChat('heartbeat.thinking') };
+    case 'plan':
+      return { phase: 'thinking', stageLabel: tChat('activity.verbs.plan.active') };
     case 'exec':
     case 'git_commit':
     case 'git_push':

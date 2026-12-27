@@ -33,6 +33,7 @@ import {
   applyToolCallDelta,
   applyToolCallStarted,
 } from './reducer-tools';
+import { syncWatchAttachedPlans } from './reducer-plans';
 import {
   applySubagentMessage,
   applySubagentStreamDelta,
@@ -195,6 +196,13 @@ export function dispatchSessionFrameEvent(
         ev.externalSubagents,
         ts,
       );
+      const hasIncomingPlans = Boolean(ev.plans && ev.plans.length > 0);
+      const nextHasServerPlans = prev.hasServerPlans || hasIncomingPlans;
+      const nextPlans = syncWatchAttachedPlans(prev.plans, ev.plans, {
+        hasServerPlans: prev.hasServerPlans,
+        hasIncomingReplay,
+        watchLatestSeq,
+      });
       const syncedWatchSession = nextSession
         ? preserveLocalOptimisticTurn
           ? nextSession.waitingForDecision
@@ -249,6 +257,10 @@ export function dispatchSessionFrameEvent(
           : {}),
         externalSubagents: nextExternalSubagents,
         ...(nextRuntimeState !== undefined ? { runtimeState: nextRuntimeState } : {}),
+        ...(nextPlans !== prev.plans ? { plans: nextPlans } : {}),
+        ...(nextHasServerPlans !== prev.hasServerPlans
+          ? { hasServerPlans: nextHasServerPlans }
+          : {}),
       };
       const nextState: SessionViewState =
         settledCommittedTurns !== prev.committedTurns || nextActiveTurn !== prev.activeTurn

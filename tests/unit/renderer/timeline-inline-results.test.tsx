@@ -35,6 +35,7 @@ function snapshot(): GetSessionSnapshotResponse__Output {
     runtimeState: null,
     composerDraft: null,
     rightSideState: null,
+    plans: [],
     sessionTasks: [],
     messages: ['a', 'b'].map((key, i) => ({
       requestedModel: null,

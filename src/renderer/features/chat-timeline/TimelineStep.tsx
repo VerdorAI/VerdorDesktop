@@ -10,6 +10,7 @@ import {
   FolderOpen,
   GitBranch,
   Lightbulb,
+  ListChecks,
   Loader2,
   MessageCircleQuestion,
   Pencil,
@@ -1181,7 +1182,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                   ? 'text-destructive'
                   : isRunning
                     ? 'verdor-step-text-shimmer'
-                    : verb === 'search'
+                    : verb === 'search' || verb === 'plan'
                       ? 'text-foreground/85'
                       : 'text-foreground/90',
               )}
@@ -1195,7 +1196,8 @@ export const TimelineStep = React.memo(function TimelineStep({
               <span
                 title={targetTitle}
                 className={cn(
-                  'min-w-0 truncate font-mono text-[12px]',
+                  'min-w-0 truncate',
+                  verb === 'plan' ? 'text-[12.5px]' : 'font-mono text-[12px]',
                   isRunning && !tool.isError ? 'verdor-step-text-shimmer-muted' : 'text-muted-foreground',
                 )}
               >
@@ -1263,7 +1265,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             dataSlot="tool-detail-collapse"
           >
             <div className="space-y-2 pt-[7px]">
-              {inputText && (command || !outputText) ? (
+              {inputText && (command || verb === 'plan' || !outputText) ? (
                 <pre className="overflow-x-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[12px] leading-[1.6] text-muted-foreground whitespace-pre-wrap select-text">
                   {inputText}
                 </pre>
@@ -1361,6 +1363,8 @@ export function renderVerbIcon(
       return <Pencil className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     case 'exec':
       return <Terminal className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+    case 'plan':
+      return <ListChecks className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     case 'subagent':
       return <Bot className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     case 'git_commit':

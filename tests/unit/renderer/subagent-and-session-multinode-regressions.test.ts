@@ -53,6 +53,7 @@ describe('WIP-08 / WIP-09 · 跨回合活跃外部子代理保护与并行多子
       runtimeState: null,
       composerDraft: null,
       rightSideState: null,
+      plans: [],
       sessionTasks: [],
       messages: [],
       externalSubagents: [

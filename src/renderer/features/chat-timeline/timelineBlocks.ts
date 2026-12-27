@@ -24,6 +24,7 @@ import {
   type TimelineTurn,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
+import { isPlanTrackingToolCall } from '@/entities/timeline/classifier';
 import {
   isApprovalAllowed,
   isAskUserQuestionToolName,
@@ -280,6 +281,16 @@ const AGENT_SELF_ACTION_TOOL_NAMES = new Set([
   'write_todos',
   'todowrite',
   'set_plan',
+  'taskcreate',
+  'task_create',
+  'taskupdate',
+  'task_update',
+  'tasklist',
+  'task_list',
+  'taskget',
+  'task_get',
+  'todo',
+  'todos',
 ]);
 
 function extractNormalizedToolBaseName(toolName: string): string {
@@ -306,10 +317,12 @@ function extractNormalizedToolBaseName(toolName: string): string {
 function isAgentOrOptimizedToolCall(node: ToolCallTimelineItem): boolean {
   if (isCompactToolCall(node)) return true;
   if (
+    node.activity.verb === 'plan' ||
     node.activity.verb === 'subagent' ||
     node.activity.verb === 'subsession' ||
     node.activity.verb === 'question' ||
-    Boolean(node.linkedSubagentId)
+    Boolean(node.linkedSubagentId) ||
+    isPlanTrackingToolCall(node.toolName)
   ) {
     return true;
   }

@@ -63,6 +63,7 @@ function makeIdleSnapshot(
     runtimeState: null,
     composerDraft: null,
     rightSideState: null,
+    plans: [],
     sessionTasks: [],
     messages: [
       {

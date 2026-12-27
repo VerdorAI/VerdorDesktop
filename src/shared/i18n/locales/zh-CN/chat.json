@@ -61,6 +61,10 @@
         "active": "执行中",
         "done": "已执行"
       },
+      "plan": {
+        "active": "正在更新计划",
+        "done": "已更新计划"
+      },
       "subagent": {
         "active": "创建子代理中",
         "done": "已创建子代理"
@@ -109,6 +113,8 @@
       "editCount": "编辑 {{count}}",
       "exec": "命令",
       "execCount": "命令 {{count}}",
+      "plan": "计划",
+      "planCount": "计划 {{count}}",
       "subagent": "子代理",
       "subagentCount": "子代理 {{count}}",
       "subsession": "子会话",
@@ -130,6 +136,11 @@
       "planUpdate": "更新执行计划",
       "planUpdateWithCount": "更新执行计划 · {{done}}/{{total}}",
       "planClear": "清空执行计划",
+      "planCreate": "新增步骤 · {{subject}}",
+      "planCreateFallback": "新增计划步骤",
+      "planUpdateStep": "推进步骤 · {{status}}",
+      "planUpdateStepWithSubject": "推进步骤 · {{subject}}",
+      "planList": "查看计划步骤",
       "multiProjectCommit": "{{count}} 个项目提交",
       "multiProjectMultiCommit": "{{repoCount}} 个项目 · {{count}} 个提交",
       "multiCommit": "{{count}} 个提交",
@@ -552,13 +563,19 @@
     "allDone": "全部完成",
     "allSkipped": "已跳过",
     "hasFailed": "有失败项",
+    "pending": "待处理",
     "inProgress": "进行中",
+    "completed": "已完成",
+    "skipped": "已跳过",
+    "failed": "执行失败",
     "stepSkipped": "已跳过",
     "stepFailed": "失败",
     "stepsAria": "执行计划步骤",
     "shortLabel": "计划",
     "runningFallback": "执行中",
-    "parallelSuffix": "等 {{count}} 项进行中"
+    "parallelSuffix": "等 {{count}} 项进行中",
+    "parallelActive": "等 {{count}} 项进行中",
+    "blockedBy": "等待前置步骤"
   },
   "rim": {
     "askCollapsedWithCount": "有待确认的问题（共 {{count}} 题）",

@@ -16,6 +16,7 @@ import type {
   HarnessCapabilities__Output,
   PendingApproval__Output,
   SessionConfigOption__Output,
+  SessionPlanSnapshot__Output,
   SessionSummary__Output,
   SlashCommandInfo__Output,
   TurnAttachmentInput,
@@ -51,6 +52,7 @@ export type ActivityVerbKind =
   | 'search'
   | 'edit'
   | 'exec'
+  | 'plan'
   | 'subagent'
   | 'subsession'
   | 'git_commit'
@@ -91,6 +93,7 @@ const ACTIVITY_VERB_KINDS: readonly ActivityVerbKind[] = [
   'search',
   'edit',
   'exec',
+  'plan',
   'subagent',
   'subsession',
   'git_commit',
@@ -1144,6 +1147,10 @@ export interface SessionViewState {
   readonly approvalExecutions?: Readonly<Record<string, ApprovalExecution__Output>>;
   /** Daemon 权威会话运行态投影（带单调 `revision`，BUG 0112）。 */
   readonly runtimeState?: SessionRuntimeState__Output | null;
+  /** Daemon 权威维护的会话步骤计划快照列表（按 `(subagentId, planId)` 槽位隔离，`design/0075`）。 */
+  readonly plans: readonly SessionPlanSnapshot__Output[];
+  /** 当前会话是否已通过快照、附着或实时帧观测到服务端权威计划通道（`design/0075`）。 */
+  readonly hasServerPlans: boolean;
 }
 
 /**
@@ -1180,5 +1187,7 @@ export function createEmptySessionViewState(): SessionViewState {
     externalSubagents: [],
     continuationMarkers: [],
     activeContinuation: null,
+    plans: [],
+    hasServerPlans: false,
   };
 }

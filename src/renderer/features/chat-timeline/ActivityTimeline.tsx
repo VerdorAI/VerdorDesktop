@@ -100,6 +100,7 @@ function buildToolGroupSummary(
   let search = 0;
   let edit = 0;
   let exec = 0;
+  let plan = 0;
   let subagent = 0;
   let subsession = 0;
   let other = 0;
@@ -121,6 +122,9 @@ function buildToolGroupSummary(
         break;
       case 'exec':
         exec += 1;
+        break;
+      case 'plan':
+        plan += 1;
         break;
       case 'subagent':
         subagent += 1;
@@ -148,6 +152,7 @@ function buildToolGroupSummary(
   if (search > 0) parts.push(search > 1 ? tGroup('activity.groupSummary.searchCount', { count: search }) : tGroup('activity.groupSummary.search'));
   if (edit > 0) parts.push(edit > 1 ? tGroup('activity.groupSummary.editCount', { count: edit }) : tGroup('activity.groupSummary.edit'));
   if (exec > 0) parts.push(exec > 1 ? tGroup('activity.groupSummary.execCount', { count: exec }) : tGroup('activity.groupSummary.exec'));
+  if (plan > 0) parts.push(plan > 1 ? tGroup('activity.groupSummary.planCount', { count: plan }) : tGroup('activity.groupSummary.plan'));
   if (subagent > 0) parts.push(subagent > 1 ? tGroup('activity.groupSummary.subagentCount', { count: subagent }) : tGroup('activity.groupSummary.subagent'));
   if (subsession > 0) parts.push(subsession > 1 ? tGroup('activity.groupSummary.subsessionCount', { count: subsession }) : tGroup('activity.groupSummary.subsession'));
   if (other > 0) parts.push(other > 1 ? tGroup('activity.groupSummary.otherCount', { count: other }) : tGroup('activity.groupSummary.other'));

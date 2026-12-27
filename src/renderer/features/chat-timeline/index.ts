@@ -78,12 +78,15 @@ export {
   FloatingPlanListContent,
   FloatingPlanPill,
   extractSessionPlanEntries,
+  mapServerPlanToFloatingEntries,
+  selectPrimaryChecklistPlan,
   type ContextStripPlanPillProps,
   type DockedPlanRimBarProps,
   type FloatingPlanEntry,
   type FloatingPlanEntryStatus,
   type FloatingPlanListContentProps,
   type FloatingPlanPillProps,
+  type MappedFloatingPlan,
 } from './FloatingPlanPill';
 export {
   GitTimelineItem,

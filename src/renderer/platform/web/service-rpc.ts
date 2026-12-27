@@ -76,6 +76,7 @@ import {
   normalizeScanLocalSkillsResponse,
   normalizeSendSessionCommandResponse,
   normalizeSessionForkPoint,
+  normalizeSessionPlanSnapshots,
   normalizeSessionSummary,
   normalizeSessionTagDefinition,
   normalizeSetProviderAuthResponse,
@@ -498,6 +499,7 @@ export function normalizeConnectSessionSnapshot(
     rightSideState: normalizeConnectSessionRightSideProto(
       rec.rightSideState ?? rec.right_side_state,
     ),
+    plans: normalizeSessionPlanSnapshots(rec.plans),
     sessionTasks: Array.isArray(rec.sessionTasks ?? rec.session_tasks)
       ? ((rec.sessionTasks ?? rec.session_tasks) as unknown[]).map((item) =>
           normalizeBackgroundTaskSummary(item),

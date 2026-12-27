@@ -1,6 +1,21 @@
+/**
+ * `[Renderer]` 会话执行计划权威筛选转换器、旧版兜底提取器与多形态步骤进度胶囊组件。
+ *
+ * @remarks
+ * 本模块运行于 `[Renderer]` 渲染进程，承载输入舱底栏左下角计划胶囊 {@link ContextStripPlanPill}、
+ * 顶部悬浮胶囊 {@link FloatingPlanPill}、顶沿展开轨 {@link DockedPlanRimBar} 及共享清单内容
+ * {@link FloatingPlanListContent}，并向 `SessionChatPage` 暴露服务端权威计划筛选与转换纯函数
+ * {@link selectPrimaryChecklistPlan} / {@link mapServerPlanToFloatingEntries}。
+ * 对应设计与规范见 `design/0019`、`design/0075`、`spec/0007`、`spec/0008` 与 `incidents/0004`。
+ */
+
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { AlertCircle, Check, ChevronDown, ChevronUp, ListChecks, Minus } from 'lucide-react';
+import type {
+  PlanEntryStatus__Output,
+  SessionPlanSnapshot__Output,
+} from '@shared/types/index';
 import {
   DockedRim,
   DockedRimBody,
@@ -13,10 +28,10 @@ import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
-// 导出计划条目类型、提取器与组件属性
+// 导出计划条目类型与组件属性
 // ==============================
 
-/** ACP / 会话执行计划步骤五态枚举（兼容 `update_steps` 的 `done` / `skipped` / `failed`）。 */
+/** ACP / 会话执行计划步骤五态枚举（对齐 `design/0075` 规范五态）。 */
 export type FloatingPlanEntryStatus =
   | 'pending'
   | 'in_progress'
@@ -25,17 +40,37 @@ export type FloatingPlanEntryStatus =
   | 'failed';
 
 /**
- * 单条执行计划步骤结构（兼容 ACP `PlanEntry` 覆盖式快照语义）。
+ * 单条执行计划步骤结构（兼容服务端 `SessionPlanEntry` 与旧版前端兜底快照）。
  */
 export interface FloatingPlanEntry {
   /** 可选步骤唯一标识。 */
   readonly id?: string;
-  /** 步骤展示文案（单行摘要与清单正文）。 */
+  /** 步骤展示文案（展开清单正文与默认摘要）。 */
   readonly content: string;
+  /** 可选进行中动名词文案（如 Claude Code `activeForm`），收起态单行摘要优先展示。 */
+  readonly activeLabel?: string;
+  /** 可选步骤详细说明。 */
+  readonly description?: string;
   /** 当前步骤执行状态。 */
   readonly status: FloatingPlanEntryStatus;
   /** 可选优先级标注（如 `'high'` / `'medium'` / `'low'`）。 */
   readonly priority?: string;
+  /** 可选前置依赖步骤 ID 列表（`design/0075`）。 */
+  readonly blockedBy?: readonly string[];
+  /** 可选执行归属标识（如子代理角色或标识）。 */
+  readonly owner?: string;
+}
+
+/**
+ * 服务端权威计划快照经 {@link mapServerPlanToFloatingEntries} 转换后的胶囊渲染视图结构（`design/0075`）。
+ */
+export interface MappedFloatingPlan {
+  /** 归一化后的有序步骤条目数组。 */
+  readonly entries: FloatingPlanEntry[];
+  /** 可选计划级简短说明文案（如 Codex `explanation`）。 */
+  readonly explanation?: string;
+  /** 可选计划标题。 */
+  readonly title?: string;
 }
 
 /**
@@ -44,6 +79,8 @@ export interface FloatingPlanEntry {
 export interface FloatingPlanPillProps {
   /** 待展示的有序执行计划步骤列表；空数组时组件不渲染。 */
   readonly entries: readonly FloatingPlanEntry[];
+  /** 可选计划级说明文案；非空时在展开清单顶部以柔和次级文案呈现。 */
+  readonly explanation?: string;
   /** 可选受控 Popover 展开状态（便于单测或外部联动）。 */
   readonly open?: boolean;
   /** Popover 展开/收起状态变更回调。 */
@@ -58,6 +95,8 @@ export interface FloatingPlanPillProps {
 export interface ContextStripPlanPillProps {
   /** 待展示的有序执行计划步骤列表；空数组时组件不渲染。 */
   readonly entries: readonly FloatingPlanEntry[];
+  /** 可选计划级说明文案；非空时在展开清单顶部以柔和次级文案呈现。 */
+  readonly explanation?: string;
   /** 可选受控 Popover 展开状态（便于单测或外部联动）。 */
   readonly open?: boolean;
   /** Popover 展开/收起状态变更回调。 */
@@ -72,6 +111,8 @@ export interface ContextStripPlanPillProps {
 export interface DockedPlanRimBarProps {
   /** 待展示的有序执行计划步骤列表；空数组时组件不渲染。 */
   readonly entries: readonly FloatingPlanEntry[];
+  /** 可选计划级说明文案；非空时在展开清单顶部以柔和次级文案呈现。 */
+  readonly explanation?: string;
   /** 可选受控展开状态（便于单测或外部联动）。 */
   readonly open?: boolean;
   /** 展开/收起状态变更回调。 */
@@ -84,6 +125,142 @@ export interface DockedPlanRimBarProps {
   readonly bare?: boolean;
   /** 附加到顶沿计划轨容器的样式类名。 */
   readonly className?: string;
+}
+
+// ==============================
+// 导出服务端权威计划筛选与转换函数
+// ==============================
+
+/**
+ * 从会话权威计划快照列表中确定性选取最新一份主会话步骤清单（`design/0075`）。
+ *
+ * @remarks
+ * - 严格筛选 `subagentId === ''` 且 `kind === 'PLAN_KIND_CHECKLIST'` 的槽位，
+ *   隔离外部子代理计划（`subagentId !== ''`）与方案文档（`PLAN_KIND_MARKDOWN`）；
+ * - 使用 `BigInt` 安全比较 `int64`/`uint64` 字符串，按 `updatedUnixMs DESC, revision DESC`
+ *   确定性选取最新一份活跃清单。
+ *
+ * @param plans - 服务端下发的会话权威计划快照列表
+ * @returns 最新一份主会话步骤清单快照；无匹配清单时返回 `null`
+ */
+export function selectPrimaryChecklistPlan(
+  plans: readonly SessionPlanSnapshot__Output[],
+): SessionPlanSnapshot__Output | null {
+  let best: SessionPlanSnapshot__Output | null = null;
+  let bestUpdated = 0n;
+  let bestRevision = 0n;
+
+  for (const plan of plans) {
+    if (!plan) continue;
+    if ((plan.subagentId ?? '').trim() !== '') continue;
+    if (plan.kind !== 'PLAN_KIND_CHECKLIST') continue;
+
+    const candUpdated = parsePlanBigInt(plan.updatedUnixMs);
+    const candRevision = parsePlanBigInt(plan.revision);
+
+    if (
+      !best ||
+      candUpdated > bestUpdated ||
+      (candUpdated === bestUpdated && candRevision > bestRevision)
+    ) {
+      best = plan;
+      bestUpdated = candUpdated;
+      bestRevision = candRevision;
+    }
+  }
+
+  return best;
+}
+
+/**
+ * 将服务端权威 {@link SessionPlanSnapshot__Output} 转换为前端执行计划胶囊消费的条目与元数据（`design/0075`）。
+ *
+ * @remarks
+ * 完整映射 `PLAN_ENTRY_STATUS_*` 规范五态以及 `activeLabel`、`description`、`priority`、
+ * `blockedBy`、`owner` 与计划级 `explanation` / `title` 字段。
+ *
+ * @param plan - 服务端权威主会话计划快照
+ * @returns 归一化后的 {@link MappedFloatingPlan} 对象
+ */
+export function mapServerPlanToFloatingEntries(
+  plan: SessionPlanSnapshot__Output,
+): MappedFloatingPlan {
+  const entries: FloatingPlanEntry[] = [];
+  const rawEntries = plan.entries ?? [];
+
+  for (let idx = 0; idx < rawEntries.length; idx += 1) {
+    const item = rawEntries[idx];
+    if (!item) continue;
+    const content = (item.content ?? '').trim() || (item.activeLabel ?? '').trim();
+    if (!content) continue;
+
+    const id = (item.id ?? '').trim() || `plan-${idx}`;
+    const activeLabel = (item.activeLabel ?? '').trim();
+    const description = (item.description ?? '').trim();
+    const priority = (item.priority ?? '').trim();
+    const owner = (item.owner ?? '').trim();
+    const blockedBy = (item.blockedBy ?? [])
+      .map((dep) => (typeof dep === 'string' ? dep.trim() : ''))
+      .filter(Boolean);
+
+    entries.push({
+      id,
+      content,
+      ...(activeLabel ? { activeLabel } : {}),
+      ...(description ? { description } : {}),
+      status: mapProtoPlanEntryStatus(item.status),
+      ...(priority ? { priority } : {}),
+      ...(blockedBy.length > 0 ? { blockedBy } : {}),
+      ...(owner ? { owner } : {}),
+    });
+  }
+
+  const explanation = (plan.explanation ?? '').trim();
+  const title = (plan.title ?? '').trim();
+
+  return {
+    entries,
+    ...(explanation ? { explanation } : {}),
+    ...(title ? { title } : {}),
+  };
+}
+
+// ==============================
+// 私有状态归一化、摘要与依赖判定辅助
+// ==============================
+
+function parsePlanBigInt(raw?: string | number | null): bigint {
+  if (raw === undefined || raw === null) return 0n;
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? BigInt(Math.trunc(raw)) : 0n;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return 0n;
+  try {
+    return BigInt(trimmed);
+  } catch {
+    return 0n;
+  }
+}
+
+function mapProtoPlanEntryStatus(
+  status: PlanEntryStatus__Output | string | undefined,
+): FloatingPlanEntryStatus {
+  switch (status) {
+    case 'PLAN_ENTRY_STATUS_COMPLETED':
+      return 'completed';
+    case 'PLAN_ENTRY_STATUS_IN_PROGRESS':
+      return 'in_progress';
+    case 'PLAN_ENTRY_STATUS_SKIPPED':
+      return 'skipped';
+    case 'PLAN_ENTRY_STATUS_FAILED':
+      return 'failed';
+    case 'PLAN_ENTRY_STATUS_PENDING':
+    case 'PLAN_ENTRY_STATUS_UNSPECIFIED':
+      return 'pending';
+    default:
+      return normalizePlanStatus(status);
+  }
 }
 
 function summarizePlanEntries(entries: readonly FloatingPlanEntry[]) {
@@ -129,6 +306,51 @@ function summarizePlanEntries(entries: readonly FloatingPlanEntry[]) {
     hasFailed,
     currentStep: fallbackStep,
   };
+}
+
+function formatCollapsedPlanSummary(
+  summary: ReturnType<typeof summarizePlanEntries>,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  if (summary.allSkipped) {
+    return t('plan.allSkipped');
+  }
+  const step = summary.currentStep;
+  if (!step) {
+    return t('plan.runningFallback');
+  }
+  const primaryText =
+    step.status === 'in_progress'
+      ? step.activeLabel?.trim() || step.content
+      : step.content;
+  if (!primaryText) {
+    return t('plan.runningFallback');
+  }
+  if (summary.inProgressCount > 1) {
+    return `${primaryText} · ${t('plan.parallelActive', { count: summary.inProgressCount })}`;
+  }
+  return primaryText;
+}
+
+function hasUnresolvedBlockedBy(
+  entry: FloatingPlanEntry,
+  statusById: ReadonlyMap<string, FloatingPlanEntryStatus>,
+): boolean {
+  if (entry.status === 'completed' || entry.status === 'skipped') {
+    return false;
+  }
+  if (!entry.blockedBy || entry.blockedBy.length === 0) {
+    return false;
+  }
+  for (const rawDepId of entry.blockedBy) {
+    const depId = rawDepId.trim();
+    if (!depId) continue;
+    const depStatus = statusById.get(depId);
+    if (depStatus !== 'completed' && depStatus !== 'skipped') {
+      return true;
+    }
+  }
+  return false;
 }
 
 const PLAN_TOOL_NAME_RE =
@@ -190,15 +412,47 @@ function parsePlanEntriesCandidate(raw: unknown): {
             ? rec.text.trim()
             : typeof rec.step === 'string'
               ? rec.step.trim()
-              : '';
+              : typeof rec.subject === 'string'
+                ? rec.subject.trim()
+                : '';
     if (!content) continue;
+    const activeLabel =
+      typeof rec.activeLabel === 'string' && rec.activeLabel.trim()
+        ? rec.activeLabel.trim()
+        : typeof rec.active_label === 'string' && rec.active_label.trim()
+          ? rec.active_label.trim()
+          : typeof rec.activeForm === 'string' && rec.activeForm.trim()
+            ? rec.activeForm.trim()
+            : typeof rec.active_form === 'string' && rec.active_form.trim()
+              ? rec.active_form.trim()
+              : undefined;
+    const description =
+      typeof rec.description === 'string' && rec.description.trim()
+        ? rec.description.trim()
+        : undefined;
+    const rawBlockedBy = Array.isArray(rec.blockedBy)
+      ? rec.blockedBy
+      : Array.isArray(rec.blocked_by)
+        ? rec.blocked_by
+        : null;
+    const blockedBy = rawBlockedBy
+      ? rawBlockedBy
+          .filter((dep): dep is string => typeof dep === 'string' && dep.trim().length > 0)
+          .map((dep) => dep.trim())
+      : [];
+    const owner =
+      typeof rec.owner === 'string' && rec.owner.trim() ? rec.owner.trim() : undefined;
     result.push({
       id: typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `plan-${idx}`,
       content,
+      ...(activeLabel ? { activeLabel } : {}),
+      ...(description ? { description } : {}),
       status: normalizePlanStatus(rec.status ?? rec.state),
       ...(typeof rec.priority === 'string' && rec.priority.trim()
         ? { priority: rec.priority.trim() }
         : {}),
+      ...(blockedBy.length > 0 ? { blockedBy } : {}),
+      ...(owner ? { owner } : {}),
     });
   }
   return { recognized: true, entries: result };
@@ -246,11 +500,17 @@ function parsePlanEntriesFromPlainText(rawText: string): FloatingPlanEntry[] {
   return result;
 }
 
+// ==============================
+// 导出旧版守护进程兼容提取器与共享清单组件
+// ==============================
+
 /**
- * `[Renderer]` 从会话/轮次时间轴条目中提取最新一份全量覆盖的执行计划快照。
+ * `[Renderer]` 从会话/轮次时间轴条目中提取最新一份全量覆盖的执行计划快照（旧版 Daemon 只读兜底）。
  *
  * @remarks
- * - 倒序扫描时间轴中由 ACP `Plan` / `update_plan` / `plan_update` / `todo_write` 等规划工具写入的载荷；
+ * - 仅在连接不支持 `session_plans.v1` 能力且未收到服务端计划帧的旧版节点时作为兜底使用；
+ * - 倒序扫描时间轴中由 ACP `Plan` / `update_plan` / `plan_update` / `update_steps` / `todo_write`
+ *   等规划工具写入的载荷，支持规范五态与 `activeForm` / `blockedBy` 可选提取；
  * - **M06 空列表立即终止语义**：当最新计划事件显式提供空列表 `[]` 时立即停止向前扫描并返回 `[]`，
  *   绝不穿透回显已被清空的历史旧计划；
  * - 同时兼容 JSON 结构化条目与 `plan_update` Markdown 任务文本行。
@@ -312,10 +572,12 @@ export interface FloatingPlanListContentProps {
   readonly allDone: boolean;
   readonly hasFailed?: boolean;
   readonly allSkipped?: boolean;
+  /** 可选计划级说明文案；非空时在清单顶部以柔和次级文案呈现。 */
+  readonly explanation?: string;
 }
 
 /**
- * `[Renderer]` 顶部悬浮执行计划 Popover 内部完整步骤清单（完成划除 / 进行中呼吸高亮 / 待办置灰 / 已跳过斜体 / 失败警示）。
+ * `[Renderer]` 执行计划完整步骤清单（完成划除 / 进行中呼吸高亮 / 待办空心环 / 已跳过斜体 / 失败警示 / 前置依赖提示）。
  */
 export const FloatingPlanListContent = React.memo(function FloatingPlanListContent({
   entries,
@@ -324,22 +586,45 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
   allDone,
   hasFailed,
   allSkipped,
+  explanation,
 }: FloatingPlanListContentProps) {
   const { t } = useAppTranslation('chat');
   const resolvedHasFailed = hasFailed ?? entries.some((entry) => entry.status === 'failed');
   const resolvedAllSkipped =
     allSkipped ?? (entries.length > 0 && entries.every((entry) => entry.status === 'skipped'));
+  const resolvedAllDone = allDone && !resolvedHasFailed && !resolvedAllSkipped;
+  const trimmedExplanation = explanation?.trim() || '';
+
+  const statusById = React.useMemo(() => {
+    const map = new Map<string, FloatingPlanEntryStatus>();
+    for (const entry of entries) {
+      const id = entry.id?.trim();
+      if (id) {
+        map.set(id, entry.status);
+      }
+    }
+    return map;
+  }, [entries]);
+
   return (
-    <div data-slot="floating-plan-list-content" className="space-y-2.5">
+    <div data-slot="floating-plan-list-content" className="space-y-2.5 select-none">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
-          <ListChecks className="size-3.5 text-lapis" strokeWidth={1.8} />
+          <ListChecks className="size-3.5 text-lapis" strokeWidth={1.8} aria-hidden="true" />
           <span>{t('plan.title')}</span>
-          <span className="font-mono text-[11px] tabular">
-            {doneCount}/{totalCount}
-          </span>
+          {!resolvedAllSkipped ? (
+            <span
+              data-slot="floating-plan-list-progress"
+              className={cn(
+                'font-mono text-[11px] tabular',
+                resolvedHasFailed && 'text-destructive',
+              )}
+            >
+              {doneCount}/{totalCount}
+            </span>
+          ) : null}
         </div>
-        {allDone ? (
+        {resolvedAllDone ? (
           <span className="text-[11px] font-medium text-emphasis">{t('plan.allDone')}</span>
         ) : resolvedHasFailed ? (
           <span className="text-[11px] font-medium text-destructive">{t('plan.hasFailed')}</span>
@@ -349,6 +634,15 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
           <span className="text-[11px] text-muted-foreground">{t('plan.inProgress')}</span>
         )}
       </div>
+
+      {trimmedExplanation ? (
+        <p
+          data-slot="floating-plan-explanation"
+          className="text-[11.5px] leading-snug text-muted-foreground/85 break-words"
+        >
+          {trimmedExplanation}
+        </p>
+      ) : null}
 
       <div
         role="list"
@@ -360,6 +654,7 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
           const isInProgress = entry.status === 'in_progress';
           const isSkipped = entry.status === 'skipped';
           const isFailed = entry.status === 'failed';
+          const isBlocked = hasUnresolvedBlockedBy(entry, statusById);
           return (
             <div
               key={entry.id || `step-${idx}`}
@@ -395,7 +690,17 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
                   <span className="size-2 rounded-full border border-muted-foreground/50" />
                 )}
               </span>
-              <span className="min-w-0 flex-1 break-words">{entry.content}</span>
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <span className="block break-words">{entry.content}</span>
+                {isBlocked ? (
+                  <span
+                    data-slot="floating-plan-step-blocked"
+                    className="block text-[10.5px] font-normal not-italic text-muted-foreground/70"
+                  >
+                    {t('plan.blockedBy')}
+                  </span>
+                ) : null}
+              </div>
               {isSkipped ? (
                 <span className="shrink-0 text-[10.5px] not-italic text-muted-foreground/75">
                   {t('plan.stepSkipped')}
@@ -414,21 +719,22 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
 });
 
 // ==============================
-// 导出顶部悬浮执行计划胶囊组件
+// 导出多形态执行计划胶囊组件
 // ==============================
 
 /**
- * `[Renderer]` 悬浮于对话主区顶部中央的单行执行计划胶囊（`design/0019 §5.2`）。
+ * `[Renderer]` 悬浮于对话主区顶部中央的单行执行计划胶囊（`design/0019 §5.2`、`design/0075`）。
  *
  * @remarks
  * - **不打断阅读流**：以 `pointer-events-none absolute top-2.5 inset-x-0 z-20 flex justify-center`
  *   悬浮在消息流上方，不再在消息气泡间插入笨重大卡；
- * - **原生复用 `@base-ui/react/popover`**：常态单行呈现呼吸点/对勾、`计划`、当前步骤摘要与 `done/total`；
+ * - **原生复用 `@base-ui/react/popover`**：常态单行呈现呼吸点/对勾/警示/跳过态、`计划`、当前步骤摘要与 `done/total`；
  *   点击向下展开完整步骤清单，并在开合时向 `useUiStore` 广播遮挡计数以保护 `WebContentsView`；
  * - **Hook 顺序严格合规**：所有 React Hook 均声明在任何早期 `return` 之前（遵循 `incidents/0004`）。
  */
 export const FloatingPlanPill = React.memo(function FloatingPlanPill({
   entries,
+  explanation,
   open: controlledOpen,
   onOpenChange,
   className,
@@ -477,27 +783,15 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
     [isControlled, onOpenChange, syncPopoverOcclusion],
   );
 
-  const {
-    doneCount,
-    totalCount,
-    entryCount,
-    inProgressCount,
-    allDone,
-    allSkipped,
-    hasFailed,
-    currentStep,
-  } = React.useMemo(() => summarizePlanEntries(entries), [entries]);
+  const summary = React.useMemo(() => summarizePlanEntries(entries), [entries]);
+  const { doneCount, totalCount, entryCount, inProgressCount, allDone, allSkipped, hasFailed } =
+    summary;
 
   if (entryCount === 0) {
     return null;
   }
 
-  const summaryText =
-    currentStep?.content
-      ? inProgressCount > 1
-        ? `${currentStep.content} · ${t('plan.parallelSuffix', { count: inProgressCount })}`
-        : currentStep.content
-      : t('plan.runningFallback');
+  const summaryText = formatCollapsedPlanSummary(summary, t);
 
   return (
     <div
@@ -511,9 +805,16 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
         <Popover.Trigger
           data-slot="floating-plan-pill"
           data-plan-completed={allDone ? 'true' : 'false'}
+          data-plan-failed={hasFailed ? 'true' : undefined}
+          data-plan-skipped={allSkipped ? 'true' : undefined}
           data-plan-open={open ? 'true' : 'false'}
           style={{ boxShadow: 'var(--shadow-popover)' }}
-          className="pointer-events-auto inline-flex max-w-[min(520px,calc(100vw-32px))] items-center gap-2 rounded-full border border-border/85 bg-card/98 px-3.5 py-1.5 text-[12px] text-foreground tx-fast cursor-pointer hover:border-emphasis/45 hover:bg-card"
+          className={cn(
+            'pointer-events-auto inline-flex max-w-[min(520px,calc(100vw-32px))] cursor-pointer select-none items-center gap-2 rounded-full border bg-card/98 px-3.5 py-1.5 text-[12px] tx-fast hover:bg-card',
+            hasFailed
+              ? 'border-destructive/40 text-destructive hover:border-destructive/60'
+              : 'border-border/85 text-foreground hover:border-emphasis/45',
+          )}
         >
           {allDone ? (
             <Check
@@ -537,30 +838,48 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
             <span
               data-slot="plan-running-dot"
               aria-hidden="true"
-              className="size-2 shrink-0 rounded-full bg-primary dot-running"
+              className={cn(
+                'size-2 shrink-0 rounded-full dot-running',
+                hasFailed ? 'bg-destructive' : 'bg-primary',
+              )}
             />
           )}
 
-          <span className="shrink-0 font-medium text-foreground/90">{t('plan.shortLabel')}</span>
+          <span
+            className={cn(
+              'shrink-0 font-medium',
+              hasFailed ? 'text-destructive' : 'text-foreground/90',
+            )}
+          >
+            {t('plan.shortLabel')}
+          </span>
 
           <span
             data-slot="plan-current-summary"
-            className="truncate text-muted-foreground"
+            className={cn('truncate', hasFailed ? 'text-destructive/90' : 'text-muted-foreground')}
             title={summaryText}
           >
             {summaryText}
           </span>
 
-          <span
-            data-slot="plan-progress-count"
-            className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/85 tabular"
-          >
-            {doneCount}/{totalCount}
-          </span>
+          {!allSkipped ? (
+            <span
+              data-slot="plan-progress-count"
+              className={cn(
+                'shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10.5px] tabular',
+                hasFailed
+                  ? 'bg-destructive/10 text-destructive'
+                  : 'bg-muted text-foreground/85',
+              )}
+            >
+              {doneCount}/{totalCount}
+            </span>
+          ) : null}
 
           <ChevronDown
             className={cn(
-              'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+              'size-3.5 shrink-0 transition-transform duration-150',
+              hasFailed ? 'text-destructive/80' : 'text-muted-foreground',
               open && 'rotate-180',
             )}
             strokeWidth={1.75}
@@ -577,7 +896,7 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
           >
             <Popover.Popup
               data-slot="floating-plan-popover"
-              className="popover-glass w-[min(440px,calc(100vw-24px))] rounded-xl border border-border p-3.5 text-[12.5px] text-popover-foreground outline-none"
+              className="popover-glass w-[min(440px,calc(100vw-24px))] rounded-xl border border-border p-3.5 text-[12.5px] text-popover-foreground outline-none select-none"
             >
               <FloatingPlanListContent
                 entries={entries}
@@ -586,6 +905,7 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
                 allDone={allDone}
                 hasFailed={hasFailed}
                 allSkipped={allSkipped}
+                explanation={explanation}
               />
             </Popover.Popup>
           </Popover.Positioner>
@@ -599,7 +919,7 @@ const PLAN_PILL_HOVER_OPEN_DELAY_MS = 240;
 const PLAN_PILL_HOVER_CLOSE_DELAY_MS = 180;
 
 /**
- * `[Renderer]` 位于输入舱底栏左下角（`SessionContextStrip` 左侧）的轻盈执行计划胶囊。
+ * `[Renderer]` 位于输入舱底栏左下角（`SessionContextStrip` 左侧）的轻盈执行计划胶囊（`design/0075`）。
  *
  * @remarks
  * 将常驻型执行计划从输入舱顶沿 `ComposerDockedRim` 剥离至底栏左下角，与右下角剩余额度/上下文胶囊对称呼应：
@@ -611,6 +931,7 @@ const PLAN_PILL_HOVER_CLOSE_DELAY_MS = 180;
  */
 export const ContextStripPlanPill = React.memo(function ContextStripPlanPill({
   entries,
+  explanation,
   open: controlledOpen,
   onOpenChange,
   className,
@@ -746,33 +1067,22 @@ export const ContextStripPlanPill = React.memo(function ContextStripPlanPill({
     }, PLAN_PILL_HOVER_CLOSE_DELAY_MS);
   }, [isControlled, onOpenChange]);
 
-  const {
-    doneCount,
-    totalCount,
-    entryCount,
-    inProgressCount,
-    allDone,
-    allSkipped,
-    hasFailed,
-    currentStep,
-  } = React.useMemo(() => summarizePlanEntries(entries), [entries]);
+  const summary = React.useMemo(() => summarizePlanEntries(entries), [entries]);
+  const { doneCount, totalCount, entryCount, inProgressCount, allDone, allSkipped, hasFailed } =
+    summary;
 
   if (entryCount === 0) {
     return null;
   }
 
-  const summaryText =
-    currentStep?.content
-      ? inProgressCount > 1
-        ? `${currentStep.content} · ${t('plan.parallelSuffix', { count: inProgressCount })}`
-        : currentStep.content
-      : t('plan.runningFallback');
-
+  const summaryText = formatCollapsedPlanSummary(summary, t);
   const isFailedTone = hasFailed && inProgressCount === 0;
-  const surfaceClass = isFailedTone
+  const surfaceClass = hasFailed
     ? 'bg-destructive/10 text-destructive hover:bg-destructive/16'
     : 'bg-foreground/[0.045] text-muted-foreground hover:bg-accent/75 hover:text-foreground';
-  const triggerAriaLabel = `${t('plan.title')} · ${summaryText} · ${doneCount}/${totalCount}`;
+  const triggerAriaLabel = allSkipped
+    ? `${t('plan.title')} · ${summaryText}`
+    : `${t('plan.title')} · ${summaryText} · ${doneCount}/${totalCount}`;
 
   return (
     <Popover.Root open={panelOpen} onOpenChange={handleOpenChange}>
@@ -780,14 +1090,15 @@ export const ContextStripPlanPill = React.memo(function ContextStripPlanPill({
         type="button"
         data-slot="context-strip-plan-trigger"
         data-plan-completed={allDone ? 'true' : 'false'}
-        data-plan-failed={isFailedTone ? 'true' : undefined}
+        data-plan-failed={hasFailed ? 'true' : undefined}
+        data-plan-skipped={allSkipped ? 'true' : undefined}
         data-plan-open={panelOpen ? 'true' : 'false'}
         aria-label={triggerAriaLabel}
         title={summaryText}
         onMouseEnter={handleHoverEnterTrigger}
         onMouseLeave={handleHoverLeave}
         className={cn(
-          'inline-flex h-6 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11.5px] tabular tx-fast',
+          'inline-flex h-6 min-w-0 max-w-full cursor-pointer select-none items-center gap-1.5 rounded-full px-2.5 text-[11.5px] tabular tx-fast',
           surfaceClass,
           className,
         )}
@@ -817,14 +1128,17 @@ export const ContextStripPlanPill = React.memo(function ContextStripPlanPill({
           <span
             data-slot="context-strip-plan-running-dot"
             aria-hidden="true"
-            className="size-1.5 shrink-0 rounded-full bg-primary dot-running"
+            className={cn(
+              'size-1.5 shrink-0 rounded-full dot-running',
+              hasFailed ? 'bg-destructive' : 'bg-primary',
+            )}
           />
         )}
 
         <span
           className={cn(
             'shrink-0 font-medium',
-            isFailedTone ? 'text-destructive' : 'text-foreground/85',
+            hasFailed ? 'text-destructive' : 'text-foreground/85',
           )}
         >
           {t('plan.shortLabel')}
@@ -838,15 +1152,17 @@ export const ContextStripPlanPill = React.memo(function ContextStripPlanPill({
           {summaryText}
         </span>
 
-        <span
-          data-slot="context-strip-plan-progress"
-          className={cn(
-            'shrink-0 font-mono text-[11px] font-medium tabular',
-            isFailedTone ? 'text-destructive' : 'text-foreground/80',
-          )}
-        >
-          {doneCount}/{totalCount}
-        </span>
+        {!allSkipped ? (
+          <span
+            data-slot="context-strip-plan-progress"
+            className={cn(
+              'shrink-0 font-mono text-[11px] font-medium tabular',
+              hasFailed ? 'text-destructive' : 'text-foreground/80',
+            )}
+          >
+            {doneCount}/{totalCount}
+          </span>
+        ) : null}
       </Popover.Trigger>
 
       <Popover.Portal>
@@ -872,6 +1188,7 @@ export const ContextStripPlanPill = React.memo(function ContextStripPlanPill({
               allDone={allDone}
               hasFailed={hasFailed}
               allSkipped={allSkipped}
+              explanation={explanation}
             />
           </Popover.Popup>
         </Popover.Positioner>
@@ -881,7 +1198,7 @@ export const ContextStripPlanPill = React.memo(function ContextStripPlanPill({
 });
 
 /**
- * `[Renderer]` 停靠于输入卡片顶沿的向上展开式执行计划轨。
+ * `[Renderer]` 停靠于输入卡片顶沿的向上展开式执行计划轨（`design/0075`）。
  *
  * @remarks
  * 承接会话执行计划展示，避免再在顶沿与时间轴内嵌审批卡重复堆叠状态条：
@@ -891,6 +1208,7 @@ export const ContextStripPlanPill = React.memo(function ContextStripPlanPill({
  */
 export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
   entries,
+  explanation,
   open: controlledOpen,
   onOpenChange,
   bare = false,
@@ -924,27 +1242,15 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
     };
   }, [handleOpenChange, open]);
 
-  const {
-    doneCount,
-    totalCount,
-    entryCount,
-    inProgressCount,
-    allDone,
-    allSkipped,
-    hasFailed,
-    currentStep,
-  } = React.useMemo(() => summarizePlanEntries(entries), [entries]);
+  const summary = React.useMemo(() => summarizePlanEntries(entries), [entries]);
+  const { doneCount, totalCount, entryCount, inProgressCount, allDone, allSkipped, hasFailed } =
+    summary;
 
   if (entryCount === 0) {
     return null;
   }
 
-  const summaryText =
-    currentStep?.content
-      ? inProgressCount > 1
-        ? `${currentStep.content} · ${t('plan.parallelSuffix', { count: inProgressCount })}`
-        : currentStep.content
-      : t('plan.runningFallback');
+  const summaryText = formatCollapsedPlanSummary(summary, t);
 
   const innerContent = (
     <>
@@ -957,6 +1263,7 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
             allDone={allDone}
             hasFailed={hasFailed}
             allSkipped={allSkipped}
+            explanation={explanation}
           />
         </DockedRimBody>
       </VelvetCollapse>
@@ -992,16 +1299,29 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
             <span
               data-slot="docked-plan-running-dot"
               aria-hidden="true"
-              className="size-1.5 shrink-0 rounded-full bg-primary dot-running"
+              className={cn(
+                'size-1.5 shrink-0 rounded-full dot-running',
+                hasFailed ? 'bg-destructive' : 'bg-primary',
+              )}
             />
           )}
-          <span className="shrink-0 font-medium text-foreground/90">{t('plan.shortLabel')}</span>
+          <span
+            className={cn(
+              'shrink-0 font-medium',
+              hasFailed ? 'text-destructive' : 'text-foreground/90',
+            )}
+          >
+            {t('plan.shortLabel')}
+          </span>
           <span className="text-muted-foreground/55" aria-hidden="true">
             ·
           </span>
           <span
             data-slot="docked-plan-current-summary"
-            className="min-w-0 truncate text-muted-foreground"
+            className={cn(
+              'min-w-0 truncate',
+              hasFailed ? 'text-destructive/90' : 'text-muted-foreground',
+            )}
             title={summaryText}
           >
             {summaryText}
@@ -1009,15 +1329,23 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
         </span>
 
         <span className="flex shrink-0 items-center gap-2">
-          <span
-            data-slot="docked-plan-progress-count"
-            className="rounded-full bg-background/80 px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-foreground/85 tabular"
-          >
-            {doneCount}/{totalCount}
-          </span>
+          {!allSkipped ? (
+            <span
+              data-slot="docked-plan-progress-count"
+              className={cn(
+                'rounded-full px-1.5 py-0.5 font-mono text-[10.5px] leading-none tabular',
+                hasFailed
+                  ? 'bg-destructive/10 text-destructive'
+                  : 'bg-background/80 text-foreground/85',
+              )}
+            >
+              {doneCount}/{totalCount}
+            </span>
+          ) : null}
           <ChevronUp
             className={cn(
-              'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+              'size-3.5 shrink-0 transition-transform duration-150',
+              hasFailed ? 'text-destructive/80' : 'text-muted-foreground',
               open && 'rotate-180',
             )}
             strokeWidth={1.75}
@@ -1034,6 +1362,8 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
         data-slot="docked-plan-rim-bar"
         data-plan-open={open ? 'true' : 'false'}
         data-plan-completed={allDone ? 'true' : 'false'}
+        data-plan-failed={hasFailed ? 'true' : undefined}
+        data-plan-skipped={allSkipped ? 'true' : undefined}
         className={className}
       >
         {innerContent}
@@ -1046,6 +1376,8 @@ export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
       data-slot="docked-plan-rim-bar"
       data-plan-open={open ? 'true' : 'false'}
       data-plan-completed={allDone ? 'true' : 'false'}
+      data-plan-failed={hasFailed ? 'true' : undefined}
+      data-plan-skipped={allSkipped ? 'true' : undefined}
       className={className}
     >
       {innerContent}

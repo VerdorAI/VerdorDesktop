@@ -24,7 +24,9 @@ import {
   normalizeHarnessCapabilities,
   normalizeInstallHarnessResponse,
   normalizePendingApproval,
+  normalizePlanUpdatedEvent,
   normalizeSessionConfigOptions,
+  normalizeSessionPlanSnapshots,
   normalizeSessionRuntimeState,
   normalizeSessionSummary,
   normalizeSlashCommands,
@@ -2564,6 +2566,7 @@ const SESSION_EVENT_MAPPINGS: ReadonlyArray<
   ['continuationCommitted', 'continuation_committed'],
   ['approvalExecutionChanged', 'approval_execution_changed'],
   ['runtimeStateChanged', 'runtime_state_changed'],
+  ['planUpdated', 'plan_updated'],
   ['backgroundTaskUpdated', 'background_task_updated'],
 ];
 
@@ -2636,12 +2639,15 @@ export function normalizeSessionServerFrame(
           controlMode: wa.controlMode ?? wa.control_mode ?? 'SESSION_CONTROL_MODE_UNSPECIFIED',
           providerId: String(wa.providerId ?? wa.provider_id ?? ''),
           runtimeState: normalizeSessionRuntimeState(wa.runtimeState ?? wa.runtime_state),
+          plans: normalizeSessionPlanSnapshots(wa.plans),
           sessionTasks: Array.isArray(wa.sessionTasks ?? wa.session_tasks)
             ? ((wa.sessionTasks ?? wa.session_tasks) as unknown[]).map((item) =>
                 normalizeBackgroundTaskSummary(item),
               )
             : [],
         };
+      } else if (camelKey === 'planUpdated') {
+        normalized.planUpdated = normalizePlanUpdatedEvent(val);
       } else if (camelKey === 'backgroundTaskUpdated') {
         normalized.backgroundTaskUpdated = normalizeBackgroundTaskSummary(val);
       } else if (camelKey === 'subagentUpdated') {

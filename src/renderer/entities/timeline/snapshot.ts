@@ -17,6 +17,7 @@ import { classifyActivityStep } from './classifier';
 import { completedSubSessionId } from './subsession-notice';
 import { applySessionFrame, compareSeq, flattenTurns, parseTimestamp } from './reducer';
 import { buildContextWindow, buildUsage, settleRunningItemsForTerminalTurn } from './reducer-helpers';
+import { hydrateSessionPlans } from './reducer-plans';
 import {
   applySessionTasksToTimeline,
   mergeToolInputJson,
@@ -412,6 +413,7 @@ export function hydrateSessionSnapshot(
       initialApprovalExecutions[exec.approvalId] = exec;
     }
   }
+  const initialPlans = hydrateSessionPlans(snapshot.plans);
 
   let state: SessionViewState = {
     session: snapshot.session ?? null,
@@ -447,6 +449,8 @@ export function hydrateSessionSnapshot(
     activeContinuation: initialActiveContinuation,
     approvalExecutions: initialApprovalExecutions,
     runtimeState: snapshot.runtimeState ?? null,
+    plans: initialPlans,
+    hasServerPlans: initialPlans.length > 0,
   };
 
   // 若存在 recentEvents，按 BigInt seq 升序排序后幂等重放，还原尚未固化到 assistant 消息中的活跃轮工具与流式进度。
@@ -532,6 +536,12 @@ export function hydrateSessionSnapshot(
         (frame.event === 'sessionRolledBack' || frame.event === 'sessionRedone') &&
         isWithinAuthoritativeSnapshot
       ) {
+        continue;
+      }
+
+      // snapshot.plans 与 snapshot.messages / snapshot.session 取自同一只读事务的权威计划终态；
+      // 跳过权威快照窗口内的历史 planUpdated 事件，防止已回退轮次或已清空槽位的旧事件倒灌覆盖权威快照（design/0075）。
+      if (frame.event === 'planUpdated' && isWithinAuthoritativeSnapshot) {
         continue;
       }
 
@@ -694,6 +704,7 @@ export function hydrateSessionSnapshot(
             frame.event === 'availableCommandsUpdated' ||
             frame.event === 'continuationUpdated' ||
             frame.event === 'continuationCommitted' ||
+            frame.event === 'planUpdated' ||
             isExternalSubagentFrame(frame)
           ) {
             const prevSession = state.session;

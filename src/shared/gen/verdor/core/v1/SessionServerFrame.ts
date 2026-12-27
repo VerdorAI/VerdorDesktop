@@ -31,6 +31,7 @@ import type { ContinuationUpdatedEvent as _verdor_core_v1_ContinuationUpdatedEve
 import type { ContinuationCommittedEvent as _verdor_core_v1_ContinuationCommittedEvent, ContinuationCommittedEvent__Output as _verdor_core_v1_ContinuationCommittedEvent__Output } from '../../../verdor/core/v1/ContinuationCommittedEvent';
 import type { ApprovalExecutionChangedEvent as _verdor_core_v1_ApprovalExecutionChangedEvent, ApprovalExecutionChangedEvent__Output as _verdor_core_v1_ApprovalExecutionChangedEvent__Output } from '../../../verdor/core/v1/ApprovalExecutionChangedEvent';
 import type { RuntimeStateChangedEvent as _verdor_core_v1_RuntimeStateChangedEvent, RuntimeStateChangedEvent__Output as _verdor_core_v1_RuntimeStateChangedEvent__Output } from '../../../verdor/core/v1/RuntimeStateChangedEvent';
+import type { PlanUpdatedEvent as _verdor_core_v1_PlanUpdatedEvent, PlanUpdatedEvent__Output as _verdor_core_v1_PlanUpdatedEvent__Output } from '../../../verdor/core/v1/PlanUpdatedEvent';
 import type { BackgroundTaskSummary as _verdor_core_v1_BackgroundTaskSummary, BackgroundTaskSummary__Output as _verdor_core_v1_BackgroundTaskSummary__Output } from '../../../verdor/core/v1/BackgroundTaskSummary';
 import type { Long } from '@grpc/proto-loader';
 
@@ -70,8 +71,9 @@ export interface SessionServerFrame {
   'continuationCommitted'?: (_verdor_core_v1_ContinuationCommittedEvent | null);
   'approvalExecutionChanged'?: (_verdor_core_v1_ApprovalExecutionChangedEvent | null);
   'runtimeStateChanged'?: (_verdor_core_v1_RuntimeStateChangedEvent | null);
+  'planUpdated'?: (_verdor_core_v1_PlanUpdatedEvent | null);
   'backgroundTaskUpdated'?: (_verdor_core_v1_BackgroundTaskSummary | null);
-  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged"|"continuationUpdated"|"continuationCommitted"|"approvalExecutionChanged"|"runtimeStateChanged"|"backgroundTaskUpdated";
+  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged"|"continuationUpdated"|"continuationCommitted"|"approvalExecutionChanged"|"runtimeStateChanged"|"planUpdated"|"backgroundTaskUpdated";
 }
 
 export interface SessionServerFrame__Output {
@@ -110,6 +112,7 @@ export interface SessionServerFrame__Output {
   'continuationCommitted'?: (_verdor_core_v1_ContinuationCommittedEvent__Output | null);
   'approvalExecutionChanged'?: (_verdor_core_v1_ApprovalExecutionChangedEvent__Output | null);
   'runtimeStateChanged'?: (_verdor_core_v1_RuntimeStateChangedEvent__Output | null);
+  'planUpdated'?: (_verdor_core_v1_PlanUpdatedEvent__Output | null);
   'backgroundTaskUpdated'?: (_verdor_core_v1_BackgroundTaskSummary__Output | null);
-  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged"|"continuationUpdated"|"continuationCommitted"|"approvalExecutionChanged"|"runtimeStateChanged"|"backgroundTaskUpdated";
+  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged"|"continuationUpdated"|"continuationCommitted"|"approvalExecutionChanged"|"runtimeStateChanged"|"planUpdated"|"backgroundTaskUpdated";
 }

@@ -80,6 +80,9 @@ import type {
 } from '../gen/verdor/core/v1/MergeTagDefinitionsResponse';
 import type { MessageRole__Output } from '../gen/verdor/core/v1/MessageRole';
 import type { PendingApproval, PendingApproval__Output } from '../gen/verdor/core/v1/PendingApproval';
+import type { PlanEntryStatus, PlanEntryStatus__Output } from '../gen/verdor/core/v1/PlanEntryStatus';
+import type { PlanKind, PlanKind__Output } from '../gen/verdor/core/v1/PlanKind';
+import type { PlanUpdatedEvent, PlanUpdatedEvent__Output } from '../gen/verdor/core/v1/PlanUpdatedEvent';
 import type { PrepareContinuationRequest, PrepareContinuationRequest__Output } from '../gen/verdor/core/v1/PrepareContinuationRequest';
 import type { PrepareContinuationResponse, PrepareContinuationResponse__Output } from '../gen/verdor/core/v1/PrepareContinuationResponse';
 import type { QueueUpdatedEvent, QueueUpdatedEvent__Output } from '../gen/verdor/core/v1/QueueUpdatedEvent';
@@ -97,6 +100,8 @@ import type { SendSessionCommandResponse, SendSessionCommandResponse__Output } f
 import type { SessionConfigChoice, SessionConfigChoice__Output } from '../gen/verdor/core/v1/SessionConfigChoice';
 import type { SessionConfigOption, SessionConfigOption__Output } from '../gen/verdor/core/v1/SessionConfigOption';
 import type { SessionForkPoint, SessionForkPoint__Output } from '../gen/verdor/core/v1/SessionForkPoint';
+import type { SessionPlanEntry, SessionPlanEntry__Output } from '../gen/verdor/core/v1/SessionPlanEntry';
+import type { SessionPlanSnapshot, SessionPlanSnapshot__Output } from '../gen/verdor/core/v1/SessionPlanSnapshot';
 import type { SessionRecapState, SessionRecapState__Output } from '../gen/verdor/core/v1/SessionRecapState';
 import type { SessionRecapStatus, SessionRecapStatus__Output } from '../gen/verdor/core/v1/SessionRecapStatus';
 import type { SessionRecapTagChange, SessionRecapTagChange__Output } from '../gen/verdor/core/v1/SessionRecapTagChange';
@@ -268,6 +273,12 @@ export type {
   ListSessionMessagesResponse__Output,
   PendingApproval,
   PendingApproval__Output,
+  PlanEntryStatus,
+  PlanEntryStatus__Output,
+  PlanKind,
+  PlanKind__Output,
+  PlanUpdatedEvent,
+  PlanUpdatedEvent__Output,
   PrepareContinuationRequest,
   PrepareContinuationRequest__Output,
   PrepareContinuationResponse,
@@ -283,6 +294,10 @@ export type {
   SendSessionCommandResponse__Output,
   SessionForkPoint,
   SessionForkPoint__Output,
+  SessionPlanEntry,
+  SessionPlanEntry__Output,
+  SessionPlanSnapshot,
+  SessionPlanSnapshot__Output,
   SessionServerFrame__Output,
   SessionSummary,
   SessionSummary__Output,
@@ -2144,5 +2159,156 @@ export function normalizeSessionRuntimeState(raw: unknown): SessionRuntimeState_
     promptSuggestionTurnId: String(
       rec.promptSuggestionTurnId ?? rec.prompt_suggestion_turn_id ?? '',
     ),
+  };
+}
+
+// ==============================
+// 会话任务与步骤计划协议归一化（design/0075）
+// ==============================
+
+const PLAN_KIND_BY_NUM: readonly PlanKind__Output[] = [
+  'PLAN_KIND_UNSPECIFIED',
+  'PLAN_KIND_CHECKLIST',
+  'PLAN_KIND_MARKDOWN',
+];
+
+const PLAN_ENTRY_STATUS_BY_NUM: readonly PlanEntryStatus__Output[] = [
+  'PLAN_ENTRY_STATUS_UNSPECIFIED',
+  'PLAN_ENTRY_STATUS_PENDING',
+  'PLAN_ENTRY_STATUS_IN_PROGRESS',
+  'PLAN_ENTRY_STATUS_COMPLETED',
+  'PLAN_ENTRY_STATUS_SKIPPED',
+  'PLAN_ENTRY_STATUS_FAILED',
+];
+
+/**
+ * 归一化协议级 `PlanKind__Output` 枚举（兼容数字枚举与 Proto3 JSON 字符串枚举，`design/0075`）。
+ *
+ * @param raw - 原始 `kind` 枚举值
+ * @returns 规范化的 {@link PlanKind__Output}；未知值回退为 `'PLAN_KIND_UNSPECIFIED'`
+ */
+export function normalizePlanKind(raw: unknown): PlanKind__Output {
+  if (typeof raw === 'number') {
+    return PLAN_KIND_BY_NUM[raw] ?? 'PLAN_KIND_UNSPECIFIED';
+  }
+  if (
+    typeof raw === 'string' &&
+    PLAN_KIND_BY_NUM.includes(raw as PlanKind__Output)
+  ) {
+    return raw as PlanKind__Output;
+  }
+  return 'PLAN_KIND_UNSPECIFIED';
+}
+
+/**
+ * 归一化协议级 `PlanEntryStatus__Output` 5 态枚举（兼容数字枚举与 Proto3 JSON 字符串枚举，`design/0075`）。
+ *
+ * @param raw - 原始 `status` 枚举值
+ * @returns 规范化的 {@link PlanEntryStatus__Output}；未知值回退为 `'PLAN_ENTRY_STATUS_UNSPECIFIED'`
+ */
+export function normalizePlanEntryStatus(raw: unknown): PlanEntryStatus__Output {
+  if (typeof raw === 'number') {
+    return PLAN_ENTRY_STATUS_BY_NUM[raw] ?? 'PLAN_ENTRY_STATUS_UNSPECIFIED';
+  }
+  if (
+    typeof raw === 'string' &&
+    PLAN_ENTRY_STATUS_BY_NUM.includes(raw as PlanEntryStatus__Output)
+  ) {
+    return raw as PlanEntryStatus__Output;
+  }
+  return 'PLAN_ENTRY_STATUS_UNSPECIFIED';
+}
+
+/**
+ * 归一化单条计划步骤 `SessionPlanEntry__Output`（兼容 camelCase 与 snake_case 并补齐 `blockedBy ?? []`，`design/0075`）。
+ *
+ * @param raw - 原始计划步骤对象
+ * @returns 规范化的 {@link SessionPlanEntry__Output}
+ */
+export function normalizeSessionPlanEntry(raw: unknown): SessionPlanEntry__Output {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawBlockedBy = rec.blockedBy ?? rec.blocked_by;
+  return {
+    id: String(rec.id ?? ''),
+    content: String(rec.content ?? ''),
+    activeLabel: String(rec.activeLabel ?? rec.active_label ?? ''),
+    description: String(rec.description ?? ''),
+    status: normalizePlanEntryStatus(rec.status),
+    priority: String(rec.priority ?? ''),
+    blockedBy: Array.isArray(rawBlockedBy)
+      ? rawBlockedBy
+          .map((item) => String(item ?? '').trim())
+          .filter((item) => item.length > 0)
+      : [],
+    owner: String(rec.owner ?? ''),
+  };
+}
+
+/**
+ * 归一化单份会话计划快照 `SessionPlanSnapshot__Output`（兼容 Electron gRPC 与 Connect-Web Proto3 JSON，`design/0075`）。
+ *
+ * @remarks
+ * 兼容全部 camelCase 与 snake_case 线缆字段名（`plan_id` / `subagent_id` / `active_label` /
+ * `blocked_by` / `markdown_content` / `file_path` / `turn_id` / `updated_unix_ms`），
+ * 并对被 Proto3 JSON 省略的 `entries` 与 `blockedBy` 强制补齐空数组 `[]`。
+ *
+ * @param raw - 原始计划快照载荷
+ * @returns 规范化的 {@link SessionPlanSnapshot__Output}；无效或空载荷返回 `null`
+ */
+export function normalizeSessionPlanSnapshot(raw: unknown): SessionPlanSnapshot__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const rawEntries = rec.entries;
+  return {
+    planId: String(rec.planId ?? rec.plan_id ?? ''),
+    subagentId: String(rec.subagentId ?? rec.subagent_id ?? ''),
+    kind: normalizePlanKind(rec.kind),
+    title: String(rec.title ?? ''),
+    explanation: String(rec.explanation ?? ''),
+    entries: Array.isArray(rawEntries)
+      ? rawEntries
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .map((item) => normalizeSessionPlanEntry(item))
+      : [],
+    markdownContent: String(rec.markdownContent ?? rec.markdown_content ?? ''),
+    filePath: String(rec.filePath ?? rec.file_path ?? ''),
+    turnId: String(rec.turnId ?? rec.turn_id ?? ''),
+    revision: String(rec.revision ?? '0'),
+    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+  };
+}
+
+/**
+ * 归一化会话计划快照列表（输入缺省或非数组时强制归为 `[]`，`design/0075`）。
+ *
+ * @param raw - 原始 `plans` 数组载荷
+ * @returns 过滤无效项并完成字段归一化的 {@link SessionPlanSnapshot__Output} 数组
+ */
+export function normalizeSessionPlanSnapshots(raw: unknown): SessionPlanSnapshot__Output[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SessionPlanSnapshot__Output[] = [];
+  for (const item of raw) {
+    const normalized = normalizeSessionPlanSnapshot(item);
+    if (normalized) {
+      out.push(normalized);
+    }
+  }
+  return out;
+}
+
+/**
+ * 归一化 `PlanUpdatedEvent__Output` 实时帧载荷（兼容 camelCase 与 snake_case，`design/0075`）。
+ *
+ * @param raw - 原始 `planUpdated` / `plan_updated` 载荷
+ * @returns 规范化的 {@link PlanUpdatedEvent__Output}
+ */
+export function normalizePlanUpdatedEvent(raw: unknown): PlanUpdatedEvent__Output {
+  if (!raw || typeof raw !== 'object') {
+    return { plan: null, removed: false };
+  }
+  const rec = raw as Record<string, unknown>;
+  return {
+    plan: normalizeSessionPlanSnapshot(rec.plan),
+    removed: rec.removed === true,
   };
 }

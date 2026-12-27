@@ -297,6 +297,7 @@ describe('自动化暂停态文案、未水合切换恢复、WatchAttached 空�
         runtimeState: null,
         accountId: '',
         accountLabel: '',
+        plans: [],
         sessionTasks: [],
       },
     });

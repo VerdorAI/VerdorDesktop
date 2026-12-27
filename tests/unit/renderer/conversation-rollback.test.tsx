@@ -100,6 +100,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
       runtimeState: null,
       composerDraft: null,
       rightSideState: null,
+      plans: [],
       sessionTasks: [],
     });
 
@@ -247,6 +248,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
       runtimeState: null,
       composerDraft: null,
       rightSideState: null,
+      plans: [],
       sessionTasks: [],
     });
 

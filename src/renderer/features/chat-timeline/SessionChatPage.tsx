@@ -109,6 +109,8 @@ import { ParentRemoteReleaseBar, SubSessionTakeoverDock } from './SubSessionTake
 import {
   ContextStripPlanPill,
   extractSessionPlanEntries,
+  mapServerPlanToFloatingEntries,
+  selectPrimaryChecklistPlan,
   type FloatingPlanEntry,
 } from './FloatingPlanPill';
 import { useSessionContinuation } from './useSessionContinuation';
@@ -226,6 +228,12 @@ export function buildPendingAuthSnapshot(
     mentions: extractMentionsFromMarkup(markup),
   };
 }
+
+const EMPTY_PLAN_ENTRIES: readonly FloatingPlanEntry[] = [];
+const EMPTY_RESOLVED_PLAN: {
+  readonly entries: readonly FloatingPlanEntry[];
+  readonly explanation?: string;
+} = { entries: EMPTY_PLAN_ENTRIES };
 
 function extractUrlFromError(err: unknown): string | undefined {
   const text = err instanceof Error ? err.message : String(err ?? '');
@@ -398,6 +406,8 @@ export function SessionChatPage({
   const releaseSessionControl = useSessionStore((s) => s.releaseSessionControl);
   const sessions = useSessionStore((s) => s.sessions);
   const sessionItems = useSessionStore((s) => s.view.items);
+  const sessionPlans = useSessionStore((s) => s.view.plans);
+  const hasServerPlans = useSessionStore((s) => s.view.hasServerPlans);
   // 仅订阅稳定的子代理 ID 指纹串，防止子代理流式输出期间 50fps 触发整页重渲染并饿死看板并发更新。
   const externalSubagentIdsKey = useSessionStore((s) =>
     s.view.externalSubagents
@@ -625,10 +635,30 @@ export function SessionChatPage({
     setWorkspaceRoot(effectiveWorkspaceRoot);
   }, [effectiveWorkspaceRoot, setWorkspaceRoot]);
 
-  const resolvedPlanEntries = React.useMemo(() => {
-    if (propPlanEntries) return propPlanEntries;
+  // 权威计划源切换判据（design/0075）：新版 Daemon 协商 session_plans.v1 或已观测到服务端计划通道时，
+  // 严格消费服务端主会话 checklist 计划（空态绝不回退鞭尸旧工具块）；仅旧版节点平滑回退前端只读兜底。
+  const supportsServerPlans =
+    Boolean(daemonCapabilities?.includes('session_plans.v1')) || hasServerPlans;
+
+  const serverResolvedPlan = React.useMemo(() => {
+    if (!supportsServerPlans) return EMPTY_RESOLVED_PLAN;
+    const primary = selectPrimaryChecklistPlan(sessionPlans);
+    if (!primary) return EMPTY_RESOLVED_PLAN;
+    return mapServerPlanToFloatingEntries(primary);
+  }, [supportsServerPlans, sessionPlans]);
+
+  const legacyExtractedPlanEntries = React.useMemo(() => {
+    if (propPlanEntries || supportsServerPlans) return EMPTY_PLAN_ENTRIES;
     return extractSessionPlanEntries(sessionItems);
-  }, [propPlanEntries, sessionItems]);
+  }, [propPlanEntries, supportsServerPlans, sessionItems]);
+
+  const resolvedPlanEntries = propPlanEntries
+    ? propPlanEntries
+    : supportsServerPlans
+      ? serverResolvedPlan.entries
+      : legacyExtractedPlanEntries;
+  const resolvedPlanExplanation =
+    !propPlanEntries && supportsServerPlans ? serverResolvedPlan.explanation : undefined;
 
   const hasPlanEntries = resolvedPlanEntries.length > 0;
   const activeAuthPrompt = propAuthPrompt !== undefined ? propAuthPrompt : localAuthPrompt;
@@ -2849,7 +2879,11 @@ export function SessionChatPage({
               contextStripLeftSlot={
                 composerProps?.contextStripLeftSlot ??
                 (!archived && hasPlanEntries ? (
-                  <ContextStripPlanPill key={sessionKey} entries={resolvedPlanEntries} />
+                  <ContextStripPlanPill
+                    key={sessionKey}
+                    entries={resolvedPlanEntries}
+                    explanation={resolvedPlanExplanation}
+                  />
                 ) : undefined)
               }
               onFloatingRimOverhangChange={setMeasuredFloatingRimOverhangPx}

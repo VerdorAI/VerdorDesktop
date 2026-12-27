@@ -72,6 +72,43 @@ const ASYNC_SPAWN_SUBAGENT_TOOL_NAMES = new Set([
   'create_sub_session',
 ]);
 
+const PLAN_CREATE_TOOL_NAMES = new Set([
+  'taskcreate',
+  'task_create',
+]);
+
+const PLAN_UPDATE_STEP_TOOL_NAMES = new Set([
+  'taskupdate',
+  'task_update',
+]);
+
+const PLAN_LIST_TOOL_NAMES = new Set([
+  'tasklist',
+  'task_list',
+  'taskget',
+  'task_get',
+]);
+
+const PLAN_REPLACE_TOOL_NAMES = new Set([
+  'update_steps',
+  'set_steps',
+  'update_plan',
+  'plan_update',
+  'todo_write',
+  'write_todos',
+  'todowrite',
+  'set_plan',
+  'todo',
+  'todos',
+]);
+
+const PLAN_TRACKING_TOOL_NAMES = new Set([
+  ...PLAN_REPLACE_TOOL_NAMES,
+  ...PLAN_CREATE_TOOL_NAMES,
+  ...PLAN_UPDATE_STEP_TOOL_NAMES,
+  ...PLAN_LIST_TOOL_NAMES,
+]);
+
 function extractToolCandidateBases(rawToolName: string): readonly string[] {
   const normalized = (rawToolName || '').trim().toLowerCase();
   if (!normalized) return [];
@@ -342,9 +379,179 @@ function extractQuestionTarget(input: Record<string, unknown> | null): string {
   return '';
 }
 
+/**
+ * 判断工具调用是否属于多引擎任务与步骤进度追踪工具（`design/0075`）。
+ *
+ * @remarks
+ * 在剥离 `mcp__<server>__`、`.`、`:`、`/` 命名空间以及 ACP 前导执行动词（如 `Run update_steps`）后，
+ * 按小写精确匹配计划与任务步骤工具白名单，避免误伤 `plan_mode`、`EnterPlanMode` 或子代理 `Task` 等工具。
+ *
+ * @param toolName - 原始工具名称
+ * @returns 命中任务/步骤进度追踪工具返回 `true`，否则返回 `false`
+ */
+export function isPlanTrackingToolCall(toolName: string): boolean {
+  return extractToolCandidateBases(toolName).some((base) => PLAN_TRACKING_TOOL_NAMES.has(base));
+}
+
+function resolvePlanStepStatusLabel(rawStatus: string): string {
+  const normalized = rawStatus.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (!normalized) return '';
+  switch (normalized) {
+    case 'pending':
+    case 'todo':
+    case 'open':
+    case 'not_started':
+    case 'notstarted':
+      return tChat('plan.pending');
+    case 'in_progress':
+    case 'inprogress':
+    case 'running':
+    case 'active':
+    case 'working':
+    case 'doing':
+      return tChat('plan.inProgress');
+    case 'completed':
+    case 'done':
+    case 'finished':
+    case 'success':
+      return tChat('plan.completed');
+    case 'skipped':
+    case 'skip':
+    case 'cancelled':
+    case 'canceled':
+    case 'deleted':
+    case 'removed':
+      return tChat('plan.skipped');
+    case 'failed':
+    case 'error':
+    case 'errored':
+      return tChat('plan.failed');
+    default:
+      return '';
+  }
+}
+
+function extractPlanListFromInput(input: JsonRecord | null): unknown[] | null {
+  if (!input) return null;
+  for (const key of ['steps', 'entries', 'plan', 'todos', 'items', 'tasks']) {
+    const value = input[key];
+    if (Array.isArray(value)) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function formatPlanListCountTarget(list: readonly unknown[]): string {
+  if (list.length === 0) {
+    return tChat('activity.targets.planClear');
+  }
+  let done = 0;
+  let skipped = 0;
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as JsonRecord;
+    const rawStatus = readStringField(record, ['status', 'state']).toLowerCase();
+    if (
+      rawStatus === 'done' ||
+      rawStatus === 'completed' ||
+      rawStatus === 'finished' ||
+      rawStatus === 'success' ||
+      (!rawStatus && (record.done === true || record.completed === true))
+    ) {
+      done += 1;
+    } else if (
+      rawStatus === 'skipped' ||
+      rawStatus === 'skip' ||
+      rawStatus === 'cancelled' ||
+      rawStatus === 'canceled'
+    ) {
+      skipped += 1;
+    }
+  }
+  const effectiveTotal = list.length - skipped;
+  return tChat('activity.targets.planUpdateWithCount', {
+    done,
+    total: effectiveTotal > 0 ? effectiveTotal : list.length,
+  });
+}
+
+function extractPlanTarget(toolName: string, input: JsonRecord | null): string {
+  const bases = extractToolCandidateBases(toolName);
+
+  if (bases.some((base) => PLAN_CREATE_TOOL_NAMES.has(base))) {
+    const subject = compactSingleLine(
+      readStringField(input, ['subject', 'Subject', 'title', 'Title', 'content', 'Content']),
+      64,
+    );
+    return subject
+      ? tChat('activity.targets.planCreate', { subject })
+      : tChat('activity.targets.planCreateFallback');
+  }
+
+  if (bases.some((base) => PLAN_UPDATE_STEP_TOOL_NAMES.has(base))) {
+    const subject = compactSingleLine(
+      readStringField(input, ['subject', 'Subject', 'title', 'Title', 'activeForm', 'active_form']),
+      56,
+    );
+    const statusLabel = resolvePlanStepStatusLabel(
+      readStringField(input, ['status', 'Status', 'state', 'State']),
+    );
+    if (subject) {
+      return tChat('activity.targets.planUpdateStepWithSubject', {
+        subject: statusLabel ? `${subject} · ${statusLabel}` : subject,
+      });
+    }
+    if (statusLabel) {
+      return tChat('activity.targets.planUpdateStep', { status: statusLabel });
+    }
+    return tChat('activity.targets.planUpdate');
+  }
+
+  if (bases.some((base) => PLAN_LIST_TOOL_NAMES.has(base))) {
+    return tChat('activity.targets.planList');
+  }
+
+  const list = extractPlanListFromInput(input);
+  if (list) {
+    return formatPlanListCountTarget(list);
+  }
+
+  // 兼容 Pi `todo` 等以 action 字段区分操作的扩展工具
+  const action = readStringField(input, ['action', 'Action']).toLowerCase();
+  if (action === 'clear' || action === 'reset') {
+    return tChat('activity.targets.planClear');
+  }
+  if (action === 'list' || action === 'get' || action === 'show') {
+    return tChat('activity.targets.planList');
+  }
+  if (action === 'add' || action === 'create') {
+    const subject = compactSingleLine(
+      readStringField(input, ['subject', 'title', 'text', 'content']),
+      64,
+    );
+    return subject
+      ? tChat('activity.targets.planCreate', { subject })
+      : tChat('activity.targets.planCreateFallback');
+  }
+  if (action === 'toggle' || action === 'complete' || action === 'update') {
+    const statusLabel = resolvePlanStepStatusLabel(
+      readStringField(input, ['status', 'state']) || (action === 'complete' ? 'completed' : ''),
+    );
+    if (statusLabel) {
+      return tChat('activity.targets.planUpdateStep', { status: statusLabel });
+    }
+  }
+
+  return tChat('activity.targets.planUpdate');
+}
+
 function classifyBaseVerb(normalizedToolName: string): ActivityVerbKind {
   if (isQuestionToolName(normalizedToolName)) {
     return 'question';
+  }
+  if (isPlanTrackingToolCall(normalizedToolName)) {
+    return 'plan';
   }
   if (
     normalizedToolName.includes('think') ||
@@ -759,15 +966,20 @@ export function classifyActivityStep(
   }
 
   const verb = classifyBaseVerb(normalizedName);
-  const filePath = extractActivityFilePath(toolName, input, output, verb) ||
-    (verb === 'edit' && !input ? extractStreamingEditPath(inputJson) : '') ||
-    (verb === 'search' ? readStringField(input, ['directory', 'dir', 'root']) : '') ||
-    (verb === 'read' || verb === 'edit' ? options?.previousFilePath || '' : '');
+  const filePath =
+    verb === 'plan'
+      ? ''
+      : extractActivityFilePath(toolName, input, output, verb) ||
+        (verb === 'edit' && !input ? extractStreamingEditPath(inputJson) : '') ||
+        (verb === 'search' ? readStringField(input, ['directory', 'dir', 'root']) : '') ||
+        (verb === 'read' || verb === 'edit' ? options?.previousFilePath || '' : '');
   const diffStats = verb === 'edit' ? parseDiffStats(inputJson, output) : undefined;
 
   let target = '';
   if (verb === 'question') {
     target = extractQuestionTarget(input) || tChat('activity.targets.questionFallback');
+  } else if (verb === 'plan') {
+    target = extractPlanTarget(toolName, input);
   } else if (verb === 'read' || verb === 'edit') {
     // 前缀动词已明确表达「读取/编辑」动作，禁止回退展示原始工具名（如 `read_file`）。
     target = filePath;
@@ -786,52 +998,6 @@ export function classifyActivityStep(
       target = tChat('activity.targets.subsessionCancel');
     } else if (baseName === 'list_subsessions') {
       target = tChat('activity.targets.subsessionList');
-    } else if (
-      extractToolCandidateBases(toolName).some(
-        (b) =>
-          b === 'update_steps' ||
-          b === 'set_steps' ||
-          b === 'update_plan' ||
-          b === 'plan_update' ||
-          b === 'todo_write' ||
-          b === 'write_todos' ||
-          b === 'todowrite' ||
-          b === 'set_plan',
-      )
-    ) {
-      const list = Array.isArray(input?.steps)
-        ? input.steps
-        : Array.isArray(input?.entries)
-          ? input.entries
-          : Array.isArray(input?.plan)
-            ? input.plan
-            : Array.isArray(input?.todos)
-              ? input.todos
-              : null;
-      if (list) {
-        if (list.length === 0) {
-          target = tChat('activity.targets.planClear');
-        } else {
-          let done = 0;
-          let skipped = 0;
-          for (const entry of list) {
-            if (!entry || typeof entry !== 'object') continue;
-            const rawStatus = readStringField(entry as JsonRecord, ['status', 'state']).toLowerCase();
-            if (rawStatus === 'done' || rawStatus === 'completed' || rawStatus === 'finished' || rawStatus === 'success') {
-              done += 1;
-            } else if (rawStatus === 'skipped' || rawStatus === 'skip' || rawStatus === 'cancelled' || rawStatus === 'canceled') {
-              skipped += 1;
-            }
-          }
-          const effectiveTotal = list.length - skipped;
-          target = tChat('activity.targets.planUpdateWithCount', {
-            done,
-            total: effectiveTotal > 0 ? effectiveTotal : list.length,
-          });
-        }
-      } else {
-        target = tChat('activity.targets.planUpdate');
-      }
     } else if (
       baseName === 'call_mcp_tool' ||
       baseName === 'use_mcp_tool' ||

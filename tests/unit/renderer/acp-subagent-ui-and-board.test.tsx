@@ -322,6 +322,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       runtimeState: null,
       composerDraft: null,
       rightSideState: null,
+      plans: [],
       sessionTasks: [],
     };
     const hydrated = hydrateSessionSnapshot(snapRes);
@@ -1220,6 +1221,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       runtimeState: null,
       composerDraft: null,
       rightSideState: null,
+      plans: [],
       sessionTasks: [],
     };
 

@@ -186,6 +186,9 @@ export interface ProtoGrpcType {
         MessageRole: EnumTypeDefinition
         PathTranslateDirection: EnumTypeDefinition
         PendingApproval: MessageTypeDefinition
+        PlanEntryStatus: EnumTypeDefinition
+        PlanKind: EnumTypeDefinition
+        PlanUpdatedEvent: MessageTypeDefinition
         PrepareContinuationRequest: MessageTypeDefinition
         PrepareContinuationResponse: MessageTypeDefinition
         PreviewArchiveSessionRequest: MessageTypeDefinition
@@ -232,6 +235,8 @@ export interface ProtoGrpcType {
         SessionControlMode: EnumTypeDefinition
         SessionForkPoint: MessageTypeDefinition
         SessionHeartbeatEvent: MessageTypeDefinition
+        SessionPlanEntry: MessageTypeDefinition
+        SessionPlanSnapshot: MessageTypeDefinition
         SessionRecap: MessageTypeDefinition
         SessionRecapState: EnumTypeDefinition
         SessionRecapStatus: MessageTypeDefinition

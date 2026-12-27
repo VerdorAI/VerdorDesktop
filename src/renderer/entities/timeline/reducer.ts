@@ -9,6 +9,7 @@
 
 import type { SessionServerFrame__Output } from '@shared/types/index';
 import { compareSeq, flattenTurns, parseTimestamp } from './reducer-helpers';
+import { applyPlanUpdatedToPlans } from './reducer-plans';
 import { applyToolEditProgressCallback } from './reducer-tools';
 import { dispatchSessionFrameEvent, mergePendingApprovals } from './reducer-turns';
 import {
@@ -76,12 +77,17 @@ export function applySessionFrame(
       prev.pendingApprovals.some(
         (item) => item.approvalId === frame.approvalResolved?.approvalId,
       ));
-  if (!allowReplay && seq !== '0' && compareSeq(seq, prev.latestSeq) <= 0) {
+  const seqCmp = compareSeq(seq, prev.latestSeq);
+  // 允许与 sessionRolledBack / sessionRedone 共用同一 out.EventSeq 的 planUpdated 伴随帧
+  // 进入下方槽位 revision 单调去重裁决；重复同 revision 帧会在槽位层原引用丢弃。
+  const isSameSeqPlanUpdate = frame.event === 'planUpdated' && seqCmp === 0;
+  if (!allowReplay && seq !== '0' && seqCmp <= 0) {
     if (
       frame.event !== 'watchAttached' &&
       frame.event !== 'heartbeat' &&
       frame.event !== 'streamGap' &&
-      !isForwardedSubSessionApproval
+      !isForwardedSubSessionApproval &&
+      !isSameSeqPlanUpdate
     ) {
       return prev;
     }
@@ -176,6 +182,25 @@ export function applySessionFrame(
     } else {
       next = { ...prev, latestSeq: nextLatestSeq };
     }
+  } else if (frame.event === 'planUpdated') {
+    const ev = frame.planUpdated;
+    const nextPlans = applyPlanUpdatedToPlans(prev.plans, ev);
+    const nextHasServerPlans = prev.hasServerPlans || Boolean(ev);
+    if (
+      nextPlans === prev.plans &&
+      nextHasServerPlans === prev.hasServerPlans &&
+      nextLatestSeq === prev.latestSeq
+    ) {
+      return prev;
+    }
+    next = {
+      ...prev,
+      latestSeq: nextLatestSeq,
+      ...(nextPlans !== prev.plans ? { plans: nextPlans } : {}),
+      ...(nextHasServerPlans !== prev.hasServerPlans
+        ? { hasServerPlans: nextHasServerPlans }
+        : {}),
+    };
   } else {
     next = dispatchSessionFrameEvent(prev, frame, seq, nextLatestSeq, ts, turnId);
     // 换段后首个用户回合若尚未携带段署名，从最新会话投影或匹配标记补齐，确保新段实时署名准确且不覆写历史旧轮。
