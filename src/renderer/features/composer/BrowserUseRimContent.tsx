@@ -8,12 +8,13 @@
  */
 
 import * as React from 'react';
-import { Eye, Globe, Hand, Play, RotateCcw, Wrench } from 'lucide-react';
-import type {
-  BrowserControlState,
-  BrowserPaneKey,
-  BrowserSurfaceKey,
-  BrowserTabControlAction,
+import { Check, Eye, Globe, Hand, Play, RotateCcw, Wrench } from 'lucide-react';
+import {
+  extractBrowserTempReleaseReason,
+  type BrowserControlState,
+  type BrowserPaneKey,
+  type BrowserSurfaceKey,
+  type BrowserTabControlAction,
 } from '@shared/types/browser';
 import { Button } from '@/components/ui/button';
 import { DockedRimRow } from '@/components/ui/docked-rim';
@@ -42,6 +43,8 @@ export interface BrowserRimActiveTarget {
   readonly url?: string;
   /** 是否由用户手动移交给智能体。 */
   readonly handedOffFromUser?: boolean;
+  /** 可选暂停或智能体主动临时释放原因（`temp_release:<reason>`）。 */
+  readonly pauseReason?: string;
   /** 开发者工具当前是否处于打开状态。 */
   readonly devtoolsOpened?: boolean;
   /** 当前会话下所有处于非空闲受控态的浏览器标签总数。 */
@@ -139,9 +142,17 @@ export function selectActiveBrowserRimTarget(
   }
 
   if (candidates.length > 0) {
+    const scoreCandidate = (c: Candidate): number => {
+      if (
+        c.controlState === 'paused_by_human' &&
+        extractBrowserTempReleaseReason(c.tab.pauseReason) !== null
+      ) {
+        return 5;
+      }
+      return CONTROL_STATE_PRIORITY[c.controlState];
+    };
     candidates.sort((a, b) => {
-      const stateDiff =
-        CONTROL_STATE_PRIORITY[b.controlState] - CONTROL_STATE_PRIORITY[a.controlState];
+      const stateDiff = scoreCandidate(b) - scoreCandidate(a);
       if (stateDiff !== 0) return stateDiff;
       if (a.isPaneActive !== b.isPaneActive) return a.isPaneActive ? -1 : 1;
       return 0;
@@ -155,6 +166,7 @@ export function selectActiveBrowserRimTarget(
       title: best.tab.navState?.title || best.tab.title || '',
       url: best.tab.navState?.url || best.tab.url || '',
       handedOffFromUser: Boolean(best.tab.handedOffFromUser),
+      pauseReason: best.tab.pauseReason,
       devtoolsOpened: Boolean(best.tab.devtoolsOpened),
       controlledCount,
     };
@@ -190,6 +202,8 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
   const isStandby = target.controlState === 'agent_standby';
   const isHuman = target.controlState === 'paused_by_human';
   const isDevTools = target.controlState === 'paused_by_devtools';
+  const tempReleaseReason = isHuman ? extractBrowserTempReleaseReason(target.pauseReason) : null;
+  const isTempReleased = tempReleaseReason !== null;
 
   const pageLabel = extractDisplayLabel(target.title, target.url, t('browserRim.fallbackPage'));
   const extraSuffix =
@@ -206,7 +220,15 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
         ? t('browserRim.statusStandbyHandedOff', { page: pageLabel, extra: extraSuffix })
         : t('browserRim.statusStandby', { page: pageLabel, extra: extraSuffix })
       : isHuman
-        ? t('browserRim.statusHuman', { page: pageLabel, extra: extraSuffix })
+        ? isTempReleased
+          ? tempReleaseReason
+            ? t('browserRim.statusTempReleased', {
+                reason: tempReleaseReason,
+                page: pageLabel,
+                extra: extraSuffix,
+              })
+            : t('browserRim.statusTempReleasedDefault', { page: pageLabel, extra: extraSuffix })
+          : t('browserRim.statusHuman', { page: pageLabel, extra: extraSuffix })
         : target.devtoolsOpened
           ? t('browserRim.statusDevtoolsOpen', { page: pageLabel, extra: extraSuffix })
           : t('browserRim.statusDevtoolsClosed', { page: pageLabel, extra: extraSuffix });
@@ -295,8 +317,14 @@ export const BrowserUseRimContent: React.FC<BrowserUseRimContentProps> = ({
             data-slot="browser-rim-resume"
             onClick={() => void onAction!(surfaceKey, 'resume')}
           >
-            <Play className="size-3" strokeWidth={1.8} aria-hidden="true" />
-            <span>{t('browserRim.actionContinue')}</span>
+            {isTempReleased ? (
+              <Check className="size-3" strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <Play className="size-3" strokeWidth={1.8} aria-hidden="true" />
+            )}
+            <span>
+              {isTempReleased ? t('browserRim.actionCompleteResume') : t('browserRim.actionContinue')}
+            </span>
           </Button>
         ) : null}
 

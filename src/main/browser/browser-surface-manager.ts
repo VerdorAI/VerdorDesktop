@@ -126,7 +126,17 @@ export interface BrowserSurfaceManagerHooks {
   /** 返回该表面是否处于智能体受控态（用于阻止受控页弹窗静默唤起系统外链）。 */
   isSurfaceControlled?: (paneKey: BrowserSurfaceKey) => boolean;
   /** 受控态顶层导航/重定向域名白名单守卫（返回 `false` 时阻断未授权外域跳转）。 */
-  isControlledNavigationAllowed?: (paneKey: BrowserSurfaceKey, targetUrl: string) => boolean;
+  isControlledNavigationAllowed?: (
+    paneKey: BrowserSurfaceKey,
+    targetUrl: string,
+    context?: { readonly isRedirect?: boolean },
+  ) => boolean;
+  /** 受控态页面触发 `target="_blank"` 或 `window.open`（合法 HTTP/HTTPS）时在内置浏览器创建新标签页的回调。 */
+  onControlledWindowOpen?: (
+    sourcePaneKey: BrowserSurfaceKey,
+    targetUrl: string,
+    disposition: string,
+  ) => void;
   /** 当表面被销毁或驱逐时通知自动化控制器撤销绑定并解绑调试通道。 */
   onSurfaceDisposed?: (
     paneKey: BrowserSurfaceKey,
@@ -389,6 +399,18 @@ export class BrowserSurfaceManager {
   public pulseVirtualCursorClick(paneKey: BrowserSurfaceKey, x: number, y: number): void {
     if (!this.isSurfaceVisualPacingEnabled(paneKey)) return;
     this.dofOverlays.pulseVirtualCursorClick(paneKey, x, y);
+  }
+
+  /** 在虚拟 AI 鼠标落点播放顺应滚动方向的流光脉冲反馈。 */
+  public pulseVirtualCursorScroll(
+    paneKey: BrowserSurfaceKey,
+    x: number,
+    y: number,
+    deltaX: number,
+    deltaY: number,
+  ): void {
+    if (!this.isSurfaceVisualPacingEnabled(paneKey)) return;
+    this.dofOverlays.pulseVirtualCursorScroll(paneKey, x, y, deltaX, deltaY);
   }
 
   /** 隐藏虚拟 AI 鼠标。 */
@@ -1259,14 +1281,17 @@ export class BrowserSurfaceManager {
         recentConsoleErrors: [...surface.consoleIssues],
       });
     };
-    const guardNavigation = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => {
+    const guardNavigation = (
+      event: { url: string; isMainFrame: boolean; preventDefault(): void },
+      isRedirect: boolean,
+    ) => {
       try {
         const safeUrl = validateAllowedBrowserUrl(event.url);
         if (
           event.isMainFrame &&
           this.hooks.isSurfaceControlled?.(paneKey) &&
           this.hooks.isControlledNavigationAllowed &&
-          !this.hooks.isControlledNavigationAllowed(paneKey, safeUrl)
+          !this.hooks.isControlledNavigationAllowed(paneKey, safeUrl, { isRedirect })
         ) {
           event.preventDefault();
           surface.lastError = tMain('notifications:shell.browserErrors.externalNavBlocked', {
@@ -1283,16 +1308,28 @@ export class BrowserSurfaceManager {
       }
     };
 
-    contents.on('will-frame-navigate', guardNavigation);
-    contents.on('will-redirect', guardNavigation);
+    contents.on('will-frame-navigate', (ev) => guardNavigation(ev, false));
+    contents.on('will-redirect', (ev) => guardNavigation(ev, true));
     contents.on('context-menu', (event) => {
       if (this.hooks.isSurfaceControlled?.(paneKey)) {
         event.preventDefault();
       }
     });
     contents.setWindowOpenHandler(({ url, disposition }) => {
-      // 智能体受控标签页禁止弹窗静默唤起外部系统应用或新建标签页，防止钓鱼页面逃逸。
+      // 智能体受控标签页严禁唤起外部系统应用（shell.openExternal）或逃逸至用户 Cookie 分区；
+      // 仅当挂载了自动化控制器 onControlledWindowOpen 且目标域名通过受控导航守卫时，才在当前会话隔离内置浏览器创建新标签页（design/0090）。
       if (this.hooks.isSurfaceControlled?.(paneKey)) {
+        const safeControlledUrl = allowedUrl(url);
+        if (
+          safeControlledUrl &&
+          this.hooks.onControlledWindowOpen &&
+          (!this.hooks.isControlledNavigationAllowed ||
+            this.hooks.isControlledNavigationAllowed(paneKey, safeControlledUrl, {
+              isRedirect: false,
+            }))
+        ) {
+          this.hooks.onControlledWindowOpen(paneKey, safeControlledUrl, disposition);
+        }
         return { action: 'deny' };
       }
       const safeUrl = allowedUrl(url);

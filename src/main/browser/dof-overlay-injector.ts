@@ -219,6 +219,22 @@ class BaseDofOverlayManager<K extends string, TContext> {
     );
   }
 
+  public pulseVirtualCursorScroll(
+    key: K,
+    x: number,
+    y: number,
+    deltaX: number,
+    deltaY: number,
+  ): void {
+    const slot = this.slots.get(key);
+    if (!slot || !this.isVisualPacingActive(key)) return;
+    slot.cursorPos = { x, y };
+    this.runOverlayScript(
+      slot,
+      `window.__verdorScrollCursor && window.__verdorScrollCursor(${JSON.stringify(x)}, ${JSON.stringify(y)}, ${JSON.stringify(deltaX)}, ${JSON.stringify(deltaY)});`,
+    );
+  }
+
   public hideVirtualCursor(key: K): void {
     const slot = this.slots.get(key);
     if (!slot) return;
@@ -608,6 +624,17 @@ export class NativeDofOverlayManager {
     this.core.pulseVirtualCursorClick(paneKey, x, y);
   }
 
+  /** 在虚拟鼠标落点播放顺应滚动方向的弹性脉冲与流光波纹动效。 */
+  public pulseVirtualCursorScroll(
+    paneKey: BrowserSurfaceKey,
+    x: number,
+    y: number,
+    deltaX: number,
+    deltaY: number,
+  ): void {
+    this.core.pulseVirtualCursorScroll(paneKey, x, y, deltaX, deltaY);
+  }
+
   /** 柔和隐藏虚拟 AI 指针（人工接管、收回标签或关闭页面时调用）。 */
   public hideVirtualCursor(paneKey: BrowserSurfaceKey): void {
     this.core.hideVirtualCursor(paneKey);
@@ -904,6 +931,17 @@ export class ExternalWindowDofOverlayManager {
   /** 在外部窗口虚拟指针落点触发点击水波纹。 */
   public pulseVirtualCursorClick(slotKey: string, x: number, y: number): void {
     this.core.pulseVirtualCursorClick(slotKey, x, y);
+  }
+
+  /** 在外部窗口虚拟指针落点触发滚动方向流光波纹。 */
+  public pulseVirtualCursorScroll(
+    slotKey: string,
+    x: number,
+    y: number,
+    deltaX: number,
+    deltaY: number,
+  ): void {
+    this.core.pulseVirtualCursorScroll(slotKey, x, y, deltaX, deltaY);
   }
 
   /** 柔和隐藏外部窗口虚拟 AI 指针。 */
@@ -1290,6 +1328,18 @@ const OVERLAY_CSS = `
     background: rgba(150, 180, 232, 0.32);
     filter: blur(1px);
   }
+  .cursor-scroll-pulse {
+    position: fixed;
+    width: 16px;
+    height: 26px;
+    margin-left: -8px;
+    margin-top: -13px;
+    border-radius: 9999px;
+    pointer-events: none;
+    box-sizing: border-box;
+    border: 1.25px solid rgba(110, 146, 204, 0.58);
+    background: radial-gradient(ellipse, rgba(196, 214, 242, 0.30) 0%, rgba(110, 146, 204, 0.08) 62%, transparent 82%);
+  }
 
   /* 受控窗口内首次单击时的非侵入轻提示气泡（双击才真正接管） */
   #takeover-hint {
@@ -1631,6 +1681,63 @@ const OVERLAY_SCRIPT = `
           { duration: 220, easing: 'ease-out', fill: 'forwards' },
         );
         coreAnim.onfinish = () => core.remove();
+      }
+    };
+
+    window.__verdorScrollCursor = (x, y, deltaX, deltaY) => {
+      const el = document.getElementById('ai-cursor');
+      const inner = document.getElementById('ai-cursor-inner');
+      const stage = document.getElementById('cursor-stage');
+      if (el) {
+        cursorX = x;
+        cursorY = y;
+        el.style.opacity = '0.90';
+        el.style.transform = 'translate3d(' + (x - 4.5) + 'px, ' + (y - 4) + 'px, 0)';
+      }
+      const reducedMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reducedMotion) return;
+
+      const shiftX = Math.max(-7, Math.min(7, -(Number(deltaX) || 0) * 0.025));
+      const shiftY = Math.max(-9, Math.min(9, -(Number(deltaY) || 0) * 0.028));
+      if (inner && typeof inner.animate === 'function') {
+        inner.getAnimations().forEach((a) => a.cancel());
+        inner.animate(
+          [
+            { transform: 'translate3d(0, 0, 0) scale(1)' },
+            { transform: 'translate3d(' + shiftX + 'px, ' + shiftY + 'px, 0) scale(0.94)', offset: 0.38 },
+            { transform: 'translate3d(0, 0, 0) scale(1)' },
+          ],
+          { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        );
+      }
+      if (stage) {
+        const ring = document.createElement('div');
+        ring.className = 'cursor-scroll-pulse';
+        ring.style.left = x + 'px';
+        ring.style.top = y + 'px';
+        const horizontal = Math.abs(Number(deltaX) || 0) > Math.abs(Number(deltaY) || 0);
+        if (horizontal) {
+          ring.style.width = '26px';
+          ring.style.height = '16px';
+          ring.style.marginLeft = '-13px';
+          ring.style.marginTop = '-8px';
+        }
+        if (currentPalette) {
+          ring.style.borderColor = currentPalette.cursorRing;
+        }
+        stage.appendChild(ring);
+        const driftX = Math.max(-18, Math.min(18, -(Number(deltaX) || 0) * 0.05));
+        const driftY = Math.max(-22, Math.min(22, -(Number(deltaY) || 0) * 0.06));
+        const ringAnim = ring.animate(
+          [
+            { opacity: 0.76, transform: 'translate3d(0, 0, 0) scale(0.65)' },
+            { opacity: 0, transform: 'translate3d(' + driftX + 'px, ' + driftY + 'px, 0) scale(1.65)' },
+          ],
+          { duration: 360, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'forwards' },
+        );
+        ringAnim.onfinish = () => ring.remove();
       }
     };
 

@@ -36,12 +36,24 @@ export interface AXRefTarget {
   readonly name: string;
 }
 
+/** 局部可滚动容器的实时滚动偏移元数据（`design/0090`）。 */
+export interface AXScrollableNodeMeta {
+  readonly scrollTop: number;
+  readonly maxScrollTop: number;
+  readonly scrollLeft: number;
+  readonly maxScrollLeft: number;
+}
+
 /** 快照编译参数。 */
 export interface AXSnapshotOptions {
   readonly snapshotEpoch: number;
   readonly interactiveOnly?: boolean;
   readonly maxNodes?: number;
   readonly maxChars?: number;
+  /** 可选：限定允许纳入快照的 `backendDOMNodeId` 集合（用于 `scope_selector` 或 `viewport_only` 裁剪）。 */
+  readonly allowedBackendNodeIds?: ReadonlySet<number>;
+  /** 可选：页面内检测到的局部可滚动容器表（以 `backendDOMNodeId` 为键），为其分配 `ref` 并标注 `(scrollable)`。 */
+  readonly scrollableNodes?: ReadonlyMap<number, AXScrollableNodeMeta>;
 }
 
 /** 快照编译结果。 */
@@ -112,6 +124,8 @@ export function compileAXTreeNodes(
   const maxNodes = Math.max(10, Math.min(options.maxNodes ?? DEFAULT_MAX_NODES, 500));
   const maxChars = Math.max(1000, Math.min(options.maxChars ?? DEFAULT_MAX_CHARS, 24_000));
   const epoch = options.snapshotEpoch;
+  const allowedSet = options.allowedBackendNodeIds;
+  const scrollableMap = options.scrollableNodes;
 
   const byId = new Map<string, CdpAXNode>();
   for (const node of nodes) {
@@ -127,6 +141,29 @@ export function compileAXTreeNodes(
       truncated: false,
       refs: new Map(),
     };
+  }
+
+  // 若启用了 allowedBackendNodeIds（如 scope_selector 子树限定），预计算包含匹配后代的可达分支，避免剪断祖先路径。
+  let branchHasAllowed: Set<string> | null = null;
+  if (allowedSet) {
+    branchHasAllowed = new Set<string>();
+    const preVisited = new Set<string>();
+    const markAllowed = (nodeId: string): boolean => {
+      if (preVisited.has(nodeId)) return branchHasAllowed!.has(nodeId);
+      preVisited.add(nodeId);
+      const node = byId.get(nodeId);
+      if (!node) return false;
+      let hit =
+        typeof node.backendDOMNodeId === 'number' && allowedSet.has(node.backendDOMNodeId);
+      if (Array.isArray(node.childIds)) {
+        for (const childId of node.childIds) {
+          if (markAllowed(childId)) hit = true;
+        }
+      }
+      if (hit) branchHasAllowed!.add(nodeId);
+      return hit;
+    };
+    markAllowed(root.nodeId);
   }
 
   const lines: string[] = [];
@@ -149,6 +186,7 @@ export function compileAXTreeNodes(
   const walk = (nodeId: string, depth: number): void => {
     if (truncated || visited.has(nodeId)) return;
     visited.add(nodeId);
+    if (branchHasAllowed && !branchHasAllowed.has(nodeId)) return;
     const node = byId.get(nodeId);
     if (!node) return;
 
@@ -161,32 +199,46 @@ export function compileAXTreeNodes(
       return;
     }
 
-    const role = String(node.role?.value ?? '').trim();
+    const backendId = typeof node.backendDOMNodeId === 'number' ? node.backendDOMNodeId : 0;
+    const isDirectlyAllowed = !allowedSet || (backendId > 0 && allowedSet.has(backendId));
+    const scrollMeta = backendId > 0 ? scrollableMap?.get(backendId) : undefined;
+    const isScrollableContainer = Boolean(scrollMeta);
+
+    const rawRole = String(node.role?.value ?? '').trim();
+    const role =
+      isScrollableContainer && (!rawRole || rawRole === 'generic' || rawRole === 'none')
+        ? 'scrollable-region'
+        : rawRole;
     const rawName = sanitizeInlineText(String(node.name?.value ?? ''), 140);
-    const isInteractive = INTERACTIVE_ROLES.has(role);
+    const isInteractive = INTERACTIVE_ROLES.has(rawRole);
     const isHeadingOrLandmark =
-      role === 'heading' || role === 'dialog' || role === 'alertdialog' || role === 'alert';
+      rawRole === 'heading' ||
+      rawRole === 'dialog' ||
+      rawRole === 'alertdialog' ||
+      rawRole === 'alert';
     const includeNode =
-      !node.ignored &&
+      isDirectlyAllowed &&
+      (!node.ignored || isScrollableContainer) &&
       role !== '' &&
       role !== 'none' &&
       role !== 'generic' &&
       role !== 'InlineTextBox' &&
       (isInteractive ||
+        isScrollableContainer ||
         isHeadingOrLandmark ||
-        (!interactiveOnly && (STRUCTURAL_ROLES.has(role) || rawName !== '')));
+        (!interactiveOnly && (STRUCTURAL_ROLES.has(rawRole) || rawName !== '')));
 
     let nextDepth = depth;
     if (includeNode) {
       const indent = '  '.repeat(Math.min(depth, 8));
       let refTag = '';
-      if (isInteractive && typeof node.backendDOMNodeId === 'number' && node.backendDOMNodeId > 0) {
+      if ((isInteractive || isScrollableContainer) && backendId > 0) {
         refSeq += 1;
         const ref = `e${refSeq}@${epoch}`;
         refs.set(ref, {
           ref,
           epoch,
-          backendDOMNodeId: node.backendDOMNodeId,
+          backendDOMNodeId: backendId,
           role,
           name: rawName,
         });
@@ -196,11 +248,21 @@ export function compileAXTreeNodes(
       const attrs: string[] = [];
       if (rawName) attrs.push(`"${rawName}"`);
 
-      const redactedValue = extractSafeNodeValue(node, role, rawName);
+      const redactedValue = extractSafeNodeValue(node, rawRole, rawName);
       if (redactedValue !== undefined) {
         attrs.push(`value="${redactedValue}"`);
       }
       const states = extractCompactStates(node);
+      if (scrollMeta) {
+        const parts: string[] = ['scrollable'];
+        if (scrollMeta.maxScrollTop > 0) {
+          parts.push(`y=${Math.round(scrollMeta.scrollTop)}/${Math.round(scrollMeta.maxScrollTop)}`);
+        }
+        if (scrollMeta.maxScrollLeft > 0) {
+          parts.push(`x=${Math.round(scrollMeta.scrollLeft)}/${Math.round(scrollMeta.maxScrollLeft)}`);
+        }
+        states.push(parts.join(' '));
+      }
       if (states.length > 0) {
         attrs.push(`(${states.join(', ')})`);
       }

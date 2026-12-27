@@ -424,12 +424,15 @@
       "agentStandbyHandedOff": "对话已结束 · 页面处于托管锁定中",
       "agentStandby": "对话已结束 · 页面处于托管锁定中",
       "pausedByHuman": "已由你接管 · 智能体已暂停操作",
+      "tempReleased": "等待你完成操作：{{reason}}",
+      "tempReleasedDefault": "已临时交由你操作 · 完成后点击恢复",
       "pausedByDevtoolsOpen": "开发者工具已打开 · 智能体已暂停，关闭后可恢复",
       "pausedByDevtoolsClosed": "开发者工具已关闭 · 点击恢复后继续交由智能体",
       "exitAnnotation": "退出圈选",
       "pauseControl": "暂停接管",
       "reclaimTab": "取消控制",
       "resumeAgent": "继续交由智能体",
+      "completeAndResume": "已完成，交回智能体",
       "resumeControl": "恢复控制"
     }
   },

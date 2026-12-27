@@ -971,6 +971,7 @@ export const RightSideBrowserTab: React.FC<{
               mode={depthMode}
               devtoolsOpened={Boolean(activeTab?.devtoolsOpened)}
               handedOffFromUser={Boolean(activeTab?.handedOffFromUser)}
+              pauseReason={activeTab?.pauseReason}
               hostRef={hostRef}
               useNativePortal={nativeViewportLive}
               ownerId={`browser-pill-${paneKey}`}
@@ -986,6 +987,7 @@ export const RightSideBrowserTab: React.FC<{
             mode={depthMode}
             devtoolsOpened={Boolean(activeTab?.devtoolsOpened)}
             handedOffFromUser={Boolean(activeTab?.handedOffFromUser)}
+            pauseReason={activeTab?.pauseReason}
             dockedBelowViewport
             ownerId={`browser-pill-${paneKey}`}
             onAction={(action) => handleTabControlAction(activeSurfaceKey, action)}

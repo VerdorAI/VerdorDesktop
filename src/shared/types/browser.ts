@@ -299,6 +299,22 @@ export type BrowserControlState =
 /** 用户针对浏览器标签页发起的控制权转换动作。 */
 export type BrowserTabControlAction = 'handoff' | 'pause' | 'resume' | 'reclaim';
 
+/** 智能体主动调用 `verdor_browser_temporary_release` 临时释放控制权时的 `pauseReason` 协议前缀（`design/0090`）。 */
+export const BROWSER_TEMP_RELEASE_PAUSE_PREFIX = 'temp_release:';
+
+/** 对话回合已结束后用户在内置浏览器点击完成恢复时上报给 Daemon 的一次性边缘信号前缀（`design/0090`）。 */
+export const BROWSER_TEMP_RELEASE_COMPLETED_PREFIX = 'temp_release_completed:';
+
+/**
+ * 若 `pauseReason` 表示智能体主动发起的临时释放等待态，提取并返回面向用户展示的协助说明；否则返回 `null`。
+ */
+export function extractBrowserTempReleaseReason(pauseReason?: string | null): string | null {
+  if (typeof pauseReason !== 'string') return null;
+  if (!pauseReason.startsWith(BROWSER_TEMP_RELEASE_PAUSE_PREFIX)) return null;
+  const reason = pauseReason.slice(BROWSER_TEMP_RELEASE_PAUSE_PREFIX.length).trim();
+  return reason || '';
+}
+
 /** 主进程向渲染层推送的浏览器受控状态变更快照。 */
 export interface BrowserControlStateEvent {
   readonly surfaceKey: BrowserSurfaceKey;

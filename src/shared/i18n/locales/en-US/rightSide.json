@@ -424,12 +424,15 @@
       "agentStandbyHandedOff": "Turn finished · Page remains locked on standby",
       "agentStandby": "Turn finished · Page remains locked on standby",
       "pausedByHuman": "You are in control · Agent paused",
+      "tempReleased": "Waiting for your action: {{reason}}",
+      "tempReleasedDefault": "Temporarily released for you · Click Done when ready",
       "pausedByDevtoolsOpen": "DevTools open · Agent paused until closed",
       "pausedByDevtoolsClosed": "DevTools closed · Click Resume to return control to agent",
       "exitAnnotation": "Exit Picker",
       "pauseControl": "Take Over",
       "reclaimTab": "Cancel Control",
       "resumeAgent": "Resume Agent",
+      "completeAndResume": "Done & Resume",
       "resumeControl": "Resume"
     }
   },

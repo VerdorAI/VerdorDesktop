@@ -13,8 +13,11 @@
 
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { Hand, MousePointerClick, Play, RotateCcw, Wrench, X } from 'lucide-react';
-import type { BrowserTabControlAction } from '@shared/types/browser';
+import { Check, Hand, MousePointerClick, Play, RotateCcw, Wrench, X } from 'lucide-react';
+import {
+  extractBrowserTempReleaseReason,
+  type BrowserTabControlAction,
+} from '@shared/types/browser';
 import { ControlStatusPill, type ControlStatusPillAction } from '@/components/ui/ControlStatusPill';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
@@ -42,6 +45,8 @@ export interface BrowserControlPillProps {
   readonly devtoolsOpened?: boolean;
   /** 当前页签是否由用户手工移交给智能体。 */
   readonly handedOffFromUser?: boolean;
+  /** 可选暂停或智能体主动临时释放原因（例如 `temp_release:<reason>`）。 */
+  readonly pauseReason?: string;
   /** 浏览器视口宿主容器引用，用于计算原生透明子窗口底部居中定位矩形。 */
   readonly hostRef?: React.RefObject<HTMLElement | null>;
   /** 原生 `WebContentsView` 当前是否处于真实可见态（为 `true` 时使用专用透明子窗口浮在原生层之上）。 */
@@ -63,6 +68,7 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
   mode,
   devtoolsOpened = false,
   handedOffFromUser = false,
+  pauseReason,
   hostRef,
   useNativePortal = false,
   dockedBelowViewport = false,
@@ -178,7 +184,7 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
       window.removeEventListener('scroll', scheduleSync, true);
       window.removeEventListener('transitionend', scheduleSync, true);
     };
-  }, [portalSlot, shouldPortal, hostRef, ownerId, mode, devtoolsOpened, handedOffFromUser]);
+  }, [portalSlot, shouldPortal, hostRef, ownerId, mode, devtoolsOpened, handedOffFromUser, pauseReason]);
 
   if (mode === 'idle') return null;
 
@@ -187,6 +193,8 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
   const isHuman = mode === 'paused_by_human';
   const isDevTools = mode === 'paused_by_devtools';
   const isAnnotating = mode === 'annotating';
+  const tempReleaseReason = isHuman ? extractBrowserTempReleaseReason(pauseReason) : null;
+  const isTempReleased = tempReleaseReason !== null;
 
   const statusText = isAnnotating
     ? t('browser.pill.annotating')
@@ -199,7 +207,11 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
           ? t('browser.pill.agentStandbyHandedOff')
           : t('browser.pill.agentStandby')
         : isHuman
-          ? t('browser.pill.pausedByHuman')
+          ? isTempReleased
+            ? tempReleaseReason
+              ? t('browser.pill.tempReleased', { reason: tempReleaseReason })
+              : t('browser.pill.tempReleasedDefault')
+            : t('browser.pill.pausedByHuman')
           : devtoolsOpened
             ? t('browser.pill.pausedByDevtoolsOpen')
             : t('browser.pill.pausedByDevtoolsClosed');
@@ -243,8 +255,14 @@ export const BrowserControlPill: React.FC<BrowserControlPillProps> = ({
     actions.push(
       {
         id: 'resume',
-        label: t('browser.pill.resumeAgent'),
-        icon: <Play className="size-3.5" strokeWidth={1.85} aria-hidden="true" />,
+        label: isTempReleased
+          ? t('browser.pill.completeAndResume')
+          : t('browser.pill.resumeAgent'),
+        icon: isTempReleased ? (
+          <Check className="size-3.5" strokeWidth={2} aria-hidden="true" />
+        ) : (
+          <Play className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
+        ),
         variant: 'primary',
         iconOnly: true,
         dataSlot: 'browser-pill-resume',

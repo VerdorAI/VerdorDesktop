@@ -9,8 +9,13 @@
 
 import { nativeImage, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 import { tMain } from '../i18n';
 import {
+  BROWSER_TEMP_RELEASE_COMPLETED_PREFIX,
+  BROWSER_TEMP_RELEASE_PAUSE_PREFIX,
+  extractBrowserTempReleaseReason,
   formatSessionBrowserSurfaceKey,
   parseBrowserSurfaceKey,
   toSafeBrowserSessionKey,
@@ -34,6 +39,7 @@ import {
   compileAXTreeNodes,
   parseRefEpoch,
   type AXRefTarget,
+  type AXScrollableNodeMeta,
   type CdpAXNode,
 } from './ax-snapshot';
 import {
@@ -134,6 +140,21 @@ interface ScreenshotScaleMeta {
   readonly coordScaleY: number;
 }
 
+interface PendingJsDialogInfo {
+  readonly type: string;
+  readonly message: string;
+  readonly defaultPrompt?: string;
+  readonly url?: string;
+  readonly openedAt: number;
+}
+
+interface PendingTemporaryRelease {
+  readonly requestId: string;
+  readonly reason: string;
+  readonly resolve: (outcome: { resultJson: string }) => void;
+  readonly reject: (err: BrowserActionError) => void;
+}
+
 interface ControlledSurfaceState {
   readonly surfaceKey: BrowserSurfaceKey;
   readonly tabId: string;
@@ -151,6 +172,18 @@ interface ControlledSurfaceState {
   snapshotEpoch: number;
   refs: ReadonlyMap<string, AXRefTarget>;
   approvedHosts: Set<string>;
+  /** 当前表面所属会话是否处于 YOLO 完全权限模式（网页跨域导航与重定向免授权直通）。 */
+  yoloBypass: boolean;
+  /** 显式 loadURL / 导航执行嵌套深度（非零期间自动接纳服务端 301/302 重定向目标主机）。 */
+  navigatingLoadDepth: number;
+  /** 当前挂起未处理的页面原生 JavaScript 弹窗（alert / confirm / prompt）。 */
+  pendingDialog: PendingJsDialogInfo | null;
+  /** 等待同步弹窗打开信号的唤醒回调集合（防止触发弹窗的动作卡死 30s）。 */
+  dialogWaiters: Set<() => void>;
+  /** 挂起等待用户点击「完成并继续」的临时释放请求句柄。 */
+  pendingTempRelease: PendingTemporaryRelease | null;
+  /** 单次交互动作期间捕获的受控页 `target="_blank"` / `window.open` 内置新标签摘要。 */
+  lastChildTabOpened: { readonly tabId: string; readonly url: string } | null;
   syntheticMouseQueue: SyntheticMouseExpectation[];
   syntheticKeyQueue: SyntheticKeyExpectation[];
   /** 当前表面正在执行的 CDP 合成输入派发嵌套深度（回显免拦截保护）。 */
@@ -227,8 +260,10 @@ export class BrowserAutomationController {
     this.deps.surfaces.setHooks({
       isSurfaceBusy: (paneKey) => this.isSurfaceBusy(paneKey),
       isSurfaceControlled: (paneKey) => this.isSurfaceControlled(paneKey),
-      isControlledNavigationAllowed: (paneKey, targetUrl) =>
-        this.isControlledNavigationAllowed(paneKey, targetUrl),
+      isControlledNavigationAllowed: (paneKey, targetUrl, ctx) =>
+        this.isControlledNavigationAllowed(paneKey, targetUrl, ctx),
+      onControlledWindowOpen: (paneKey, targetUrl, disposition) =>
+        this.handleControlledWindowOpen(paneKey, targetUrl, disposition),
       onSurfaceDisposed: (paneKey, reason) => this.handleSurfaceDisposed(paneKey, reason),
     });
   }
@@ -294,13 +329,32 @@ export class BrowserAutomationController {
     return isAgentLockedControlState(this.entriesBySurface.get(surfaceKey)?.controlState);
   }
 
-  /** 校验受控表面顶层导航或 302 重定向的目标主机是否已获授权（信任主机列表或本标签已审批外域）。 */
-  public isControlledNavigationAllowed(surfaceKey: BrowserSurfaceKey, targetUrl: string): boolean {
+  /** 校验受控表面顶层导航或 302 重定向的目标主机是否已获授权（YOLO 全放行、301/302 重定向链与同主域子域自动接纳，`design/0090`）。 */
+  public isControlledNavigationAllowed(
+    surfaceKey: BrowserSurfaceKey,
+    targetUrl: string,
+    context?: { readonly isRedirect?: boolean },
+  ): boolean {
     const entry = this.entriesBySurface.get(surfaceKey);
     if (!entry || !isAgentLockedControlState(entry.controlState)) return true;
     const host = normalizeHostname(targetUrl);
     if (!host) return false;
-    return this.allowedDomains.has(host) || entry.approvedHosts.has(host);
+    if (entry.yoloBypass) {
+      entry.approvedHosts.add(host);
+      return true;
+    }
+    if (this.allowedDomains.has(host) || entry.approvedHosts.has(host)) {
+      return true;
+    }
+    if (entry.navigatingLoadDepth > 0 || Boolean(context?.isRedirect)) {
+      entry.approvedHosts.add(host);
+      return true;
+    }
+    if (isSameRegistrableSiteHost(host, this.allowedDomains, entry.approvedHosts)) {
+      entry.approvedHosts.add(host);
+      return true;
+    }
+    return false;
   }
 
   /** 返回当前所有受控/暂停态的标签页状态快照（用于受控租约状态检查）。 */
@@ -508,16 +562,45 @@ export class BrowserAutomationController {
         this.emitState(entry);
         throw new Error('请先关闭开发者工具窗口，再恢复智能体控制');
       }
+      const prevTempReleaseReason = extractBrowserTempReleaseReason(entry.pauseReason);
+      const pendingRelease = entry.pendingTempRelease;
+      entry.pendingTempRelease = null;
+
       await this.ensureDebuggerAttached(entry, contents);
       const currentUrl = contents.getURL();
       const host = normalizeHostname(currentUrl);
       if (host) entry.approvedHosts.add(host);
       entry.controlEpoch += 1;
       entry.controlState = 'agent_controlled';
-      entry.pauseReason = '';
       entry.devtoolsOpened = false;
       entry.displayHost = extractDisplayHost(currentUrl);
       entry.title = contents.getTitle();
+
+      if (pendingRelease) {
+        // 情况 A：当前对话回合仍在等待 temporary_release 返回 -> 直接唤醒挂起指令，同一回合零中断继续！
+        entry.pauseReason = '';
+        const ev = this.emitState(entry);
+        pendingRelease.resolve({
+          resultJson: JSON.stringify({
+            status: 'resumed',
+            tab_id: entry.tabId,
+            url: currentUrl,
+            title: entry.title,
+            control_epoch: entry.controlEpoch,
+          }),
+        });
+        return ev;
+      }
+
+      if (prevTempReleaseReason !== null) {
+        // 情况 B：对话回合已结束 -> 携带一次性 temp_release_completed 信号通知 Daemon 自动拉起新对话，随后归零本地 pauseReason。
+        entry.pauseReason = `${BROWSER_TEMP_RELEASE_COMPLETED_PREFIX}${prevTempReleaseReason}`;
+        const completedEv = this.emitState(entry);
+        entry.pauseReason = '';
+        return { ...completedEv, pauseReason: undefined };
+      }
+
+      entry.pauseReason = '';
       return this.emitState(entry);
     }
 
@@ -742,20 +825,28 @@ export class BrowserAutomationController {
       },
     });
 
+    const isUnboundedWait = cmd.action.trim() === 'temporary_release';
     const timeoutMs = cmd.timeoutMs > 0 ? Math.min(cmd.timeoutMs, 60_000) : 30_000;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        reject(new BrowserActionError('TIMEOUT', `浏览器指令 ${cmd.action} 执行超时`));
-      }, timeoutMs);
-    });
+    const timeoutPromise = isUnboundedWait
+      ? null
+      : new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new BrowserActionError('TIMEOUT', `浏览器指令 ${cmd.action} 执行超时`));
+          }, timeoutMs);
+        });
 
     const work = this.dispatchAction(cmd, args);
     // 挂接静默错误吸收：若 abort/timeout 率先赢下竞态，防止底层迟到 reject 触发 unhandledRejection。
     work.catch(() => {});
 
     try {
-      const outcome = await Promise.race([work, abortPromise, timeoutPromise]);
+      const racers: Array<Promise<{ resultJson: string; imagePng?: Uint8Array }>> = [
+        work,
+        abortPromise,
+      ];
+      if (timeoutPromise) racers.push(timeoutPromise);
+      const outcome = await Promise.race(racers);
       if (aborted) {
         return failResult(cmd.requestId, aborted.code, aborted.message);
       }
@@ -852,8 +943,9 @@ export class BrowserAutomationController {
       throw new BrowserActionError('TAB_NOT_FOUND', '目标受控标签页已关闭');
     }
 
-    // 登记来自 Daemon 已审批的本次外域主机租约。
+    // 登记来自 Daemon 已审批的本次外域主机租约与 YOLO 免网页授权状态。
     this.recordApprovedHostFromPayload(entry, args);
+    this.syncYoloModeFromPayload(entry, args);
 
     if (action === 'close_tab') {
       const tabId = entry.tabId;
@@ -873,6 +965,10 @@ export class BrowserAutomationController {
       return { resultJson: JSON.stringify({ closed: true, tab_id: tabId }) };
     }
 
+    if (action === 'temporary_release') {
+      return this.actionTemporaryRelease(cmd, args, entry, contents);
+    }
+
     // 处于灰色待命锁定态（agent_standby）的标签页在收到新回合任意浏览器操作指令时自动重新点亮为绿色活跃受控态。
     if (entry.controlState === 'agent_standby') {
       entry.controlState = 'agent_controlled';
@@ -881,6 +977,7 @@ export class BrowserAutomationController {
     }
 
     if (action === 'navigate') {
+      this.assertNoBlockingDialog(entry);
       const navAction = typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
       if (navAction === 'back') {
         if (contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack();
@@ -898,7 +995,9 @@ export class BrowserAutomationController {
       const safeUrl = validateAllowedBrowserUrl(rawUrl);
       const targetHost = normalizeHostname(safeUrl);
       if (targetHost) entry.approvedHosts.add(targetHost);
-      await contents.loadURL(safeUrl);
+      await this.withNavigatingLoad(entry, () => contents.loadURL(safeUrl));
+      const landedHost = normalizeHostname(contents.getURL());
+      if (landedHost) entry.approvedHosts.add(landedHost);
       entry.documentEpoch += 1;
       entry.displayHost = extractDisplayHost(contents.getURL());
       entry.title = contents.getTitle();
@@ -936,21 +1035,65 @@ export class BrowserAutomationController {
     await this.ensureDebuggerAttached(entry, contents);
     this.assertStillActive(entry, cmd.expectedControlEpoch);
 
+    if (action === 'handle_dialog') {
+      const accept = Boolean(args.accept);
+      const promptText =
+        typeof args.prompt_text === 'string' ? args.prompt_text : undefined;
+      const dialogSnap = entry.pendingDialog;
+      entry.pendingDialog = null;
+      await contents.debugger.sendCommand('Page.handleJavaScriptDialog', {
+        accept,
+        ...(promptText !== undefined ? { promptText } : {}),
+      });
+      return {
+        resultJson: JSON.stringify({
+          handled: true,
+          accepted: accept,
+          ...(dialogSnap
+            ? { type: dialogSnap.type, message: dialogSnap.message }
+            : {}),
+        }),
+      };
+    }
+
     if (action === 'snapshot') {
+      if (entry.pendingDialog) {
+        return {
+          resultJson: JSON.stringify({
+            tab_id: entry.tabId,
+            url: contents.getURL(),
+            title: contents.getTitle(),
+            snapshot_epoch: entry.snapshotEpoch,
+            control_epoch: entry.controlEpoch,
+            node_count: 0,
+            truncated: false,
+            pending_dialog: entry.pendingDialog,
+            tree: `[JavaScript ${entry.pendingDialog.type} dialog open: "${entry.pendingDialog.message}" — call verdor_browser_handle_dialog to accept or dismiss]`,
+          }),
+        };
+      }
       const interactiveOnly = args.interactive_only !== false;
+      const viewportOnly = Boolean(args.viewport_only);
+      const scopeSelector =
+        typeof args.scope_selector === 'string' ? args.scope_selector.trim() : '';
       const maxChars = clampInt(args.max_chars, 12_000, 1000, 24_000);
       // 智能体读取页面结构快照时仅在前台可视化节律开启时触发海浪扫屏，后台离屏静默跳过。
       if (this.isSurfaceVisualPacingEnabled(entry.surfaceKey)) {
         this.deps.surfaces.triggerScreenshotWave?.(entry.surfaceKey);
       }
-      const axRes = (await contents.debugger.sendCommand('Accessibility.getFullAXTree')) as {
-        nodes?: CdpAXNode[];
-      };
+      const [axRes, filterAndScroll] = await Promise.all([
+        contents.debugger.sendCommand('Accessibility.getFullAXTree') as Promise<{
+          nodes?: CdpAXNode[];
+        }>,
+        this.collectSnapshotDomHints(contents, scopeSelector, viewportOnly),
+      ]);
       entry.snapshotEpoch += 1;
       const compiled = compileAXTreeNodes(axRes.nodes ?? [], {
         snapshotEpoch: entry.snapshotEpoch,
         interactiveOnly,
         maxChars,
+        allowedBackendNodeIds: filterAndScroll.allowedBackendNodeIds,
+        scrollableNodes: filterAndScroll.scrollableNodes,
       });
       entry.refs = compiled.refs;
       return {
@@ -966,6 +1109,8 @@ export class BrowserAutomationController {
         }),
       };
     }
+
+    this.assertNoBlockingDialog(entry);
 
     if (action === 'screenshot') {
       const fullPage = Boolean(args.full_page);
@@ -1052,34 +1197,104 @@ export class BrowserAutomationController {
     }
 
     if (action === 'click') {
-      const ref = typeof args.ref === 'string' ? args.ref.trim() : '';
-      let center: { x: number; y: number };
-      let targetLabel = ref;
-      if (ref) {
-        const target = this.resolveRef(entry, ref);
-        center = await this.resolveElementCenter(contents, target.backendDOMNodeId);
-      } else {
-        center = this.resolveProportionalClickTarget(entry, args);
-        targetLabel = 'proportional_point';
-      }
+      const resolvedTarget = await this.resolvePointTarget(entry, contents, args, 'click');
       const button = normalizeMouseButton(args.button);
       const clickCount = args.double_click ? 2 : 1;
-      await this.dispatchSyntheticClick(
+      const modifiers = Array.isArray(args.modifiers) ? args.modifiers.map(String) : [];
+      const modifierMask = computeModifierMask(modifiers);
+      entry.lastChildTabOpened = null;
+      await this.raceWithDialogOpening(entry, () =>
+        this.dispatchSyntheticClick(
+          entry,
+          contents,
+          resolvedTarget.x,
+          resolvedTarget.y,
+          button,
+          clickCount,
+          cmd.expectedControlEpoch,
+          modifierMask,
+        ),
+      );
+      const openedChild = entry.lastChildTabOpened as
+        | { readonly tabId: string; readonly url: string }
+        | null;
+      entry.lastChildTabOpened = null;
+      return {
+        resultJson: JSON.stringify({
+          clicked: resolvedTarget.label,
+          x: Math.round(resolvedTarget.x),
+          y: Math.round(resolvedTarget.y),
+          ...(openedChild
+            ? { opened_tab: { tab_id: openedChild.tabId, url: openedChild.url } }
+            : {}),
+          ...(entry.pendingDialog ? { pending_dialog: entry.pendingDialog } : {}),
+        }),
+      };
+    }
+
+    if (action === 'hover') {
+      const resolvedTarget = await this.resolvePointTarget(entry, contents, args, 'hover');
+      const holdMs = clampInt(args.hold_ms, 180, 0, 5_000);
+      await this.glideCursorTo(
         entry,
         contents,
-        center.x,
-        center.y,
-        button,
-        clickCount,
+        resolvedTarget.x,
+        resolvedTarget.y,
+        cmd.expectedControlEpoch,
+      );
+      if (holdMs > 0) {
+        await this.waitCancellable(entry, cmd.expectedControlEpoch, holdMs);
+      }
+      return {
+        resultJson: JSON.stringify({
+          hovered: resolvedTarget.label,
+          x: Math.round(resolvedTarget.x),
+          y: Math.round(resolvedTarget.y),
+          hold_ms: holdMs,
+        }),
+      };
+    }
+
+    if (action === 'drag') {
+      const fromTarget = await this.resolvePointTarget(
+        entry,
+        contents,
+        extractPrefixedTargetArgs(args, 'from_'),
+        'drag(from)',
+      );
+      const toTarget = await this.resolvePointTarget(
+        entry,
+        contents,
+        extractPrefixedTargetArgs(args, 'to_'),
+        'drag(to)',
+      );
+      const steps = clampInt(args.steps, 12, 4, 30);
+      await this.dispatchSyntheticDrag(
+        entry,
+        contents,
+        fromTarget.x,
+        fromTarget.y,
+        toTarget.x,
+        toTarget.y,
+        steps,
         cmd.expectedControlEpoch,
       );
       return {
         resultJson: JSON.stringify({
-          clicked: targetLabel,
-          x: Math.round(center.x),
-          y: Math.round(center.y),
+          dragged: true,
+          from: { x: Math.round(fromTarget.x), y: Math.round(fromTarget.y) },
+          to: { x: Math.round(toTarget.x), y: Math.round(toTarget.y) },
+          steps,
         }),
       };
+    }
+
+    if (action === 'select') {
+      return this.actionSelectOption(entry, contents, args);
+    }
+
+    if (action === 'upload_file') {
+      return this.actionUploadFiles(entry, contents, args);
     }
 
     if (action === 'fill') {
@@ -1133,24 +1348,33 @@ export class BrowserAutomationController {
           await this.waitCancellable(entry, cmd.expectedControlEpoch, 140);
         }
         this.assertStillActive(entry, cmd.expectedControlEpoch);
-        await this.withSyntheticDispatch(entry, async () => {
-          this.expectSyntheticKey(entry, 'Enter');
-          this.expectSyntheticKey(entry, 'Enter');
-          await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
-            type: 'keyDown',
-            key: 'Enter',
-            code: 'Enter',
-            windowsVirtualKeyCode: 13,
-          });
-          await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
-            type: 'keyUp',
-            key: 'Enter',
-            code: 'Enter',
-            windowsVirtualKeyCode: 13,
-          });
-        });
+        await this.raceWithDialogOpening(entry, () =>
+          this.withSyntheticDispatch(entry, async () => {
+            this.expectSyntheticKey(entry, 'Enter');
+            this.expectSyntheticKey(entry, 'Enter');
+            await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+              type: 'keyDown',
+              key: 'Enter',
+              code: 'Enter',
+              windowsVirtualKeyCode: 13,
+            });
+            await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+              type: 'keyUp',
+              key: 'Enter',
+              code: 'Enter',
+              windowsVirtualKeyCode: 13,
+            });
+          }),
+        );
       }
-      return { resultJson: JSON.stringify({ filled: ref, length: value.length, submitted: submit }) };
+      return {
+        resultJson: JSON.stringify({
+          filled: ref,
+          length: value.length,
+          submitted: submit,
+          ...(entry.pendingDialog ? { pending_dialog: entry.pendingDialog } : {}),
+        }),
+      };
     }
 
     if (action === 'press' || action === 'press_key') {
@@ -1163,50 +1387,32 @@ export class BrowserAutomationController {
       }
       const modifiers = Array.isArray(args.modifiers) ? args.modifiers.map(String) : [];
       const mask = computeModifierMask(modifiers);
-      await this.withSyntheticDispatch(entry, async () => {
-        this.expectSyntheticKey(entry, key);
-        this.expectSyntheticKey(entry, key);
-        await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
-          type: 'keyDown',
-          key,
-          modifiers: mask,
-        });
-        await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
-          type: 'keyUp',
-          key,
-          modifiers: mask,
-        });
-      });
-      return { resultJson: JSON.stringify({ pressed: key }) };
+      await this.raceWithDialogOpening(entry, () =>
+        this.withSyntheticDispatch(entry, async () => {
+          this.expectSyntheticKey(entry, key);
+          this.expectSyntheticKey(entry, key);
+          await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+            type: 'keyDown',
+            key,
+            modifiers: mask,
+          });
+          await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+            type: 'keyUp',
+            key,
+            modifiers: mask,
+          });
+        }),
+      );
+      return {
+        resultJson: JSON.stringify({
+          pressed: key,
+          ...(entry.pendingDialog ? { pending_dialog: entry.pendingDialog } : {}),
+        }),
+      };
     }
 
     if (action === 'scroll') {
-      const { deltaX, deltaY } = resolveScrollDeltas(args);
-      let x: number;
-      let y: number;
-      const ref = typeof args.ref === 'string' ? args.ref.trim() : '';
-      if (ref) {
-        const target = this.resolveRef(entry, ref);
-        const center = await this.resolveElementCenter(contents, target.backendDOMNodeId);
-        x = center.x;
-        y = center.y;
-      } else {
-        const bounds = this.deps.surfaces.getSurfaceBounds(entry.surfaceKey);
-        x = Math.max(10, Math.round((bounds?.width ?? 600) / 2));
-        y = Math.max(10, Math.round((bounds?.height ?? 600) / 2));
-      }
-      await this.glideCursorTo(entry, contents, x, y, cmd.expectedControlEpoch);
-      await this.withSyntheticDispatch(entry, async () => {
-        this.expectSyntheticMouse(entry, 'mouseWheel', 'none');
-        await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
-          type: 'mouseWheel',
-          x,
-          y,
-          deltaX,
-          deltaY,
-        });
-      });
-      return { resultJson: JSON.stringify({ scrolled: true, delta_x: deltaX, delta_y: deltaY }) };
+      return this.actionScroll(entry, contents, args, cmd.expectedControlEpoch);
     }
 
     if (action === 'wait') {
@@ -1258,16 +1464,18 @@ export class BrowserAutomationController {
     if (action === 'evaluate') {
       const expression = String(args.expression ?? '').trim();
       if (!expression) throw new BrowserActionError('INVALID_ARGUMENT', 'expression 不能为空');
-      const res = (await contents.debugger.sendCommand('Runtime.evaluate', {
-        expression,
-        returnByValue: true,
-        awaitPromise: true,
-        timeout: 5_000,
-      })) as {
-        result?: { type?: string; value?: unknown; description?: string };
-        exceptionDetails?: { text?: string };
-      };
-      if (res.exceptionDetails) {
+      const res = await this.raceWithDialogOpening(entry, () =>
+        contents.debugger.sendCommand('Runtime.evaluate', {
+          expression,
+          returnByValue: true,
+          awaitPromise: true,
+          timeout: 5_000,
+        }) as Promise<{
+          result?: { type?: string; value?: unknown; description?: string };
+          exceptionDetails?: { text?: string };
+        }>,
+      );
+      if (res && res.exceptionDetails) {
         throw new BrowserActionError(
           'EVALUATE_ERROR',
           res.exceptionDetails.text ?? '页面脚本执行抛出异常',
@@ -1275,8 +1483,9 @@ export class BrowserAutomationController {
       }
       return {
         resultJson: JSON.stringify({
-          type: res.result?.type ?? 'undefined',
-          value: res.result?.value ?? res.result?.description ?? null,
+          type: res?.result?.type ?? 'undefined',
+          value: res?.result?.value ?? res?.result?.description ?? null,
+          ...(entry.pendingDialog ? { pending_dialog: entry.pendingDialog } : {}),
         }),
       };
     }
@@ -1457,6 +1666,7 @@ export class BrowserAutomationController {
     const initialHost = normalizeHostname(safeUrl);
     if (initialHost) entry.approvedHosts.add(initialHost);
     this.recordApprovedHostFromPayload(entry, args);
+    this.syncYoloModeFromPayload(entry, args);
 
     entry.controlEpoch = 1;
     entry.controlState = 'agent_controlled';
@@ -1466,7 +1676,9 @@ export class BrowserAutomationController {
 
     // Electron 45 实测：空白 WebContents 在首次 loadURL 提交文档前调用 Accessibility.enable 会永久挂起；
     // 因此先完成首次导航，再附着并启用 CDP 调试域（带超时保护，绝不死锁）。
-    await contents.loadURL(safeUrl);
+    await this.withNavigatingLoad(entry, () => contents.loadURL(safeUrl));
+    const landedHost = normalizeHostname(contents.getURL());
+    if (landedHost) entry.approvedHosts.add(landedHost);
     entry.documentEpoch += 1;
     entry.displayHost = extractDisplayHost(contents.getURL());
     entry.title = contents.getTitle();
@@ -1710,6 +1922,12 @@ export class BrowserAutomationController {
       snapshotEpoch: 0,
       refs: new Map(),
       approvedHosts: new Set(),
+      yoloBypass: false,
+      navigatingLoadDepth: 0,
+      pendingDialog: null,
+      dialogWaiters: new Set(),
+      pendingTempRelease: null,
+      lastChildTabOpened: null,
       syntheticMouseQueue: [],
       syntheticKeyQueue: [],
       syntheticDispatchDepth: 0,
@@ -1734,12 +1952,16 @@ export class BrowserAutomationController {
     const sessionId = cmd.sessionId;
     const trimmed = cmd.tabId.trim();
 
-    // 1. 优先命中已处于受控/暂停态的标签页（严格执行人工接管、DevTools 互斥与 controlEpoch 守卫）
+    // 1. 优先命中已处于受控/暂停态的标签页（严格执行人工接管、DevTools 互斥与 controlEpoch 守卫；智能体主动临时释放态在新回合自动无缝重附着接管）
     if (trimmed) {
       const surfaceKey = this.lookupSurfaceByTab(sessionId, trimmed);
       if (surfaceKey) {
         const existing = this.entriesBySurface.get(surfaceKey);
         if (existing && existing.ownerSessionId === sessionId) {
+          if (this.isTemporarilyReleasedEntry(existing) && cmd.action.trim() !== 'temporary_release') {
+            await this.autoReclaimFromTemporaryRelease(existing, args);
+            return existing;
+          }
           this.assertStillActive(existing, cmd.expectedControlEpoch);
           return existing;
         }
@@ -1752,8 +1974,13 @@ export class BrowserAutomationController {
         }
       }
       if (owned.length === 1) {
-        this.assertStillActive(owned[0], cmd.expectedControlEpoch);
-        return owned[0];
+        const sole = owned[0]!;
+        if (this.isTemporarilyReleasedEntry(sole) && cmd.action.trim() !== 'temporary_release') {
+          await this.autoReclaimFromTemporaryRelease(sole, args);
+          return sole;
+        }
+        this.assertStillActive(sole, cmd.expectedControlEpoch);
+        return sole;
       }
       if (owned.length > 1) {
         throw new BrowserActionError(
@@ -1898,6 +2125,7 @@ export class BrowserAutomationController {
     const host = normalizeHostname(currentUrl);
     if (host) entry.approvedHosts.add(host);
     this.recordApprovedHostFromPayload(entry, args);
+    this.syncYoloModeFromPayload(entry, args);
 
     entry.controlEpoch = 1;
     entry.pauseReason = '';
@@ -1955,7 +2183,7 @@ export class BrowserAutomationController {
         event.preventDefault();
       }
 
-      if (type === 'mouseDown' || type === 'contextMenu') {
+      if (type === 'mouseDown' || type === 'contextMenu' || type === 'mouseWheel') {
         const now = Date.now();
         if (now - entry.lastBlockedHintAt >= BLOCKED_INPUT_HINT_COOLDOWN_MS) {
           entry.lastBlockedHintAt = now;
@@ -2098,6 +2326,31 @@ export class BrowserAutomationController {
           item.errorText = String(params.errorText ?? 'failed').slice(0, 120);
           item.durationMs = Date.now() - item.startedAt;
         }
+      } else if (method === 'Page.javascriptDialogOpening') {
+        const dialogType = String(params.type ?? 'alert').toLowerCase();
+        if (dialogType === 'beforeunload') {
+          void contents.debugger
+            .sendCommand('Page.handleJavaScriptDialog', { accept: true })
+            .catch(() => {});
+          return;
+        }
+        entry.pendingDialog = {
+          type: dialogType,
+          message: String(params.message ?? '').slice(0, 500),
+          ...(typeof params.defaultPrompt === 'string' && params.defaultPrompt
+            ? { defaultPrompt: params.defaultPrompt.slice(0, 200) }
+            : {}),
+          ...(typeof params.url === 'string' && params.url
+            ? { url: params.url.slice(0, 240) }
+            : {}),
+          openedAt: Date.now(),
+        };
+        for (const wake of [...entry.dialogWaiters]) {
+          wake();
+        }
+        entry.dialogWaiters.clear();
+      } else if (method === 'Page.javascriptDialogClosed') {
+        entry.pendingDialog = null;
       }
     };
 
@@ -2157,6 +2410,7 @@ export class BrowserAutomationController {
           new Error(`${method} timeout`),
         ).catch(() => {});
       await Promise.all([
+        enableDomain('Page.enable'),
         enableDomain('Accessibility.enable'),
         enableDomain('DOM.enable'),
         enableDomain('Runtime.enable'),
@@ -2306,6 +2560,301 @@ export class BrowserAutomationController {
     if (typeof args._approved_host !== 'string') return;
     const host = normalizeHostEntry(args._approved_host);
     if (host) entry.approvedHosts.add(host);
+  }
+
+  private syncYoloModeFromPayload(
+    entry: ControlledSurfaceState,
+    args: Record<string, unknown>,
+  ): void {
+    if (typeof args._yolo_mode === 'boolean') {
+      entry.yoloBypass = args._yolo_mode;
+    }
+  }
+
+  private async withNavigatingLoad<T>(
+    entry: ControlledSurfaceState,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    entry.navigatingLoadDepth += 1;
+    try {
+      return await fn();
+    } finally {
+      entry.navigatingLoadDepth = Math.max(0, entry.navigatingLoadDepth - 1);
+    }
+  }
+
+  private isTemporarilyReleasedEntry(entry: ControlledSurfaceState): boolean {
+    return (
+      entry.controlState === 'paused_by_human' &&
+      extractBrowserTempReleaseReason(entry.pauseReason) !== null
+    );
+  }
+
+  private async autoReclaimFromTemporaryRelease(
+    entry: ControlledSurfaceState,
+    args: Record<string, unknown>,
+  ): Promise<void> {
+    const contents = this.deps.surfaces.getWebContents(entry.surfaceKey);
+    if (!contents) {
+      this.reclaimEntry(entry, 'surface_destroyed', true);
+      throw new BrowserActionError('TAB_NOT_FOUND', '目标标签页已关闭，无法重新接管');
+    }
+    if (contents.isDevToolsOpened()) {
+      entry.devtoolsOpened = true;
+      entry.controlState = 'paused_by_devtools';
+      entry.pauseReason = 'devtools_attached';
+      this.emitState(entry);
+      throw new BrowserActionError('DEVTOOLS_ATTACHED', '开发者工具已打开，智能体操作已暂停');
+    }
+    entry.pendingTempRelease = null;
+    this.syncYoloModeFromPayload(entry, args);
+    this.recordApprovedHostFromPayload(entry, args);
+    const currentUrl = contents.getURL();
+    const host = normalizeHostname(currentUrl);
+    if (host) entry.approvedHosts.add(host);
+    entry.controlEpoch += 1;
+    entry.controlState = 'agent_controlled';
+    entry.pauseReason = '';
+    entry.devtoolsOpened = false;
+    entry.displayHost = extractDisplayHost(currentUrl);
+    entry.title = contents.getTitle();
+    await this.ensureDebuggerAttached(entry, contents);
+    this.emitState(entry);
+  }
+
+  private async actionTemporaryRelease(
+    cmd: IncomingBrowserCommand,
+    args: Record<string, unknown>,
+    entry: ControlledSurfaceState,
+    contents: WebContents,
+  ): Promise<{ resultJson: string }> {
+    const rawReason = typeof args.reason === 'string' ? args.reason : '';
+    const cleanReason = rawReason.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 220);
+    if (!cleanReason) {
+      throw new BrowserActionError('INVALID_ARGUMENT', 'temporary_release 必须提供非空的 reason 说明');
+    }
+
+    if (entry.pendingTempRelease) {
+      const stale = entry.pendingTempRelease;
+      entry.pendingTempRelease = null;
+      stale.reject(new BrowserActionError('COMMAND_CANCELLED', '已被新的临时释放请求替换'));
+    }
+
+    if (this.isForegroundSession(entry.ownerSessionId)) {
+      this.deps.onTabMaterializeRequest({
+        requestId: `focus_${randomUUID().slice(0, 10)}`,
+        sessionId: entry.ownerSessionId,
+        tabId: entry.tabId,
+        surfaceKey: entry.surfaceKey,
+        url: contents.getURL(),
+        controlled: true,
+        background: false,
+        preserveExistingUrl: true,
+      });
+    }
+
+    entry.controlState = 'paused_by_human';
+    entry.controlEpoch += 1;
+    entry.pauseReason = `${BROWSER_TEMP_RELEASE_PAUSE_PREFIX}${cleanReason}`;
+    entry.displayHost = extractDisplayHost(contents.getURL());
+    entry.title = contents.getTitle();
+    this.deps.surfaces.hideVirtualCursor?.(entry.surfaceKey);
+    this.emitState(entry);
+
+    return new Promise<{ resultJson: string }>((resolve, reject) => {
+      const handle: PendingTemporaryRelease = {
+        requestId: cmd.requestId,
+        reason: cleanReason,
+        resolve: (outcome) => {
+          if (entry.pendingTempRelease === handle) {
+            entry.pendingTempRelease = null;
+          }
+          resolve(outcome);
+        },
+        reject: (err) => {
+          if (entry.pendingTempRelease === handle) {
+            entry.pendingTempRelease = null;
+          }
+          reject(err);
+        },
+      };
+      entry.pendingTempRelease = handle;
+      const inflight = this.inflightCommands.get(cmd.requestId);
+      if (inflight) {
+        const origAbort = inflight.abort;
+        this.inflightCommands.set(cmd.requestId, {
+          surfaceKey: inflight.surfaceKey,
+          abort: (code, message) => {
+            // 对话回合中止或指令取消时仅结束挂起等待器，保持页面处于解锁释放态供用户继续填表并在完成后重新拉起对话！
+            if (entry.pendingTempRelease === handle) {
+              entry.pendingTempRelease = null;
+            }
+            origAbort(code, message);
+          },
+        });
+      }
+    });
+  }
+
+  private assertNoBlockingDialog(entry: ControlledSurfaceState): void {
+    if (!entry.pendingDialog) return;
+    throw new BrowserActionError(
+      'DIALOG_OPEN',
+      `当前受控页面存在未处理的原生 ${entry.pendingDialog.type} 弹窗（"${entry.pendingDialog.message}"），请先调用 verdor_browser_handle_dialog 处理`,
+    );
+  }
+
+  private async raceWithDialogOpening<T>(
+    entry: ControlledSurfaceState,
+    fn: () => Promise<T>,
+  ): Promise<T | undefined> {
+    if (entry.pendingDialog) return undefined;
+    let wakeFn: (() => void) | null = null;
+    const dialogOpenedPromise = new Promise<undefined>((resolve) => {
+      wakeFn = () => resolve(undefined);
+      entry.dialogWaiters.add(wakeFn);
+    });
+    try {
+      const work = fn();
+      work.catch(() => {});
+      return await Promise.race([work, dialogOpenedPromise]);
+    } finally {
+      if (wakeFn) entry.dialogWaiters.delete(wakeFn);
+    }
+  }
+
+  private handleControlledWindowOpen(
+    sourcePaneKey: BrowserSurfaceKey,
+    targetUrl: string,
+    disposition: string,
+  ): void {
+    const sourceEntry = this.entriesBySurface.get(sourcePaneKey);
+    if (!sourceEntry || !sourceEntry.ownerSessionId) return;
+    const safeUrl = validateAllowedBrowserUrl(targetUrl);
+    const sid = sourceEntry.ownerSessionId;
+
+    // 预生成新 tabId 并立即记入源 entry，使触发 target="_blank" 的 click 指令能在返回体中同步携带 opened_tab。
+    let canControlChild = true;
+    try {
+      this.ensureSessionTabCapacityWithStandbyEviction(sid);
+    } catch {
+      canControlChild = false;
+    }
+    const childTabId = `${canControlChild ? 'ai' : 'preview'}-${randomUUID().slice(0, 8)}`;
+    sourceEntry.lastChildTabOpened = { tabId: childTabId, url: safeUrl };
+
+    void this.materializeChildWindowTab(
+      sid,
+      childTabId,
+      safeUrl,
+      canControlChild,
+      sourceEntry.yoloBypass,
+      disposition !== 'background-tab',
+    ).catch(() => {});
+  }
+
+  private async materializeChildWindowTab(
+    sessionId: string,
+    tabId: string,
+    safeUrl: string,
+    controlled: boolean,
+    yoloBypass: boolean,
+    activate: boolean,
+  ): Promise<void> {
+    const isForeground = this.isForegroundSession(sessionId);
+    const defaultSurfaceKey: BrowserSurfaceKey = sessionId.trim()
+      ? formatSessionBrowserSurfaceKey(sessionId, 'pane-0', tabId)
+      : `pane-0::${tabId}`;
+    const materializeRequestId = `mat_${randomUUID().slice(0, 10)}`;
+
+    if (!controlled) {
+      this.deps.onTabMaterializeRequest({
+        requestId: materializeRequestId,
+        sessionId,
+        tabId,
+        surfaceKey: defaultSurfaceKey,
+        url: safeUrl,
+        viewport: 'fill',
+        controlled: false,
+        background: !isForeground || !activate,
+      });
+      return;
+    }
+
+    let surfaceKey = defaultSurfaceKey;
+    let contents: WebContents;
+    if (isForeground && activate) {
+      const ack = await new Promise<{ surfaceKey: BrowserSurfaceKey; bounds: BrowserViewportBounds }>(
+        (resolve, reject) => {
+          const timer = setTimeout(() => {
+            this.pendingMaterializations.delete(materializeRequestId);
+            reject(new BrowserActionError('MATERIALIZE_TIMEOUT', '等待桌面端创建新标签页超时'));
+          }, MATERIALIZE_TIMEOUT_MS);
+          this.pendingMaterializations.set(materializeRequestId, {
+            sessionId,
+            tabId,
+            resolve,
+            reject,
+            timer,
+          });
+          this.deps.onTabMaterializeRequest({
+            requestId: materializeRequestId,
+            sessionId,
+            tabId,
+            surfaceKey: defaultSurfaceKey,
+            url: safeUrl,
+            viewport: 'fill',
+            background: false,
+          });
+        },
+      );
+      surfaceKey = ack.surfaceKey;
+      contents = this.deps.surfaces.ensureIsolatedSurface(surfaceKey, sessionId, ack.bounds, {
+        hiddenOffscreen: false,
+      });
+    } else {
+      const offscreenBounds: BrowserViewportBounds = {
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 800,
+        insetPx: 0,
+      };
+      contents = this.deps.surfaces.ensureIsolatedSurface(
+        surfaceKey,
+        sessionId,
+        offscreenBounds,
+        { hiddenOffscreen: true },
+      );
+      this.deps.onTabMaterializeRequest({
+        requestId: materializeRequestId,
+        sessionId,
+        tabId,
+        surfaceKey,
+        url: safeUrl,
+        viewport: 'fill',
+        background: true,
+      });
+    }
+
+    const childEntry = this.createEntry(surfaceKey, tabId, sessionId, false);
+    childEntry.yoloBypass = yoloBypass;
+    const host = normalizeHostname(safeUrl);
+    if (host) childEntry.approvedHosts.add(host);
+    childEntry.controlEpoch = 1;
+    childEntry.controlState = 'agent_controlled';
+    childEntry.displayHost = extractDisplayHost(safeUrl);
+    this.bindWebContentsListeners(childEntry, contents);
+    this.emitState(childEntry);
+
+    await this.withNavigatingLoad(childEntry, () => contents.loadURL(safeUrl));
+    const landedHost = normalizeHostname(contents.getURL());
+    if (landedHost) childEntry.approvedHosts.add(landedHost);
+    childEntry.documentEpoch += 1;
+    childEntry.displayHost = extractDisplayHost(contents.getURL());
+    childEntry.title = contents.getTitle();
+    await this.ensureDebuggerAttached(childEntry, contents);
+    this.emitState(childEntry);
   }
 
   private abortInflightForSurface(
@@ -2479,6 +3028,7 @@ export class BrowserAutomationController {
     button: 'left' | 'right' | 'middle',
     clickCount: number,
     expectedEpoch: number,
+    modifiers = 0,
   ): Promise<void> {
     // 严格遵守“鼠标滑行到位后才触发点击”的物理时序。
     await this.glideCursorTo(entry, contents, x, y, expectedEpoch);
@@ -2497,6 +3047,7 @@ export class BrowserAutomationController {
           y,
           button,
           clickCount: i,
+          ...(modifiers ? { modifiers } : {}),
         });
       });
       if (visualPacing) {
@@ -2511,8 +3062,969 @@ export class BrowserAutomationController {
           y,
           button,
           clickCount: i,
+          ...(modifiers ? { modifiers } : {}),
         });
       });
+    }
+  }
+
+  private async dispatchSyntheticDrag(
+    entry: ControlledSurfaceState,
+    contents: WebContents,
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    steps: number,
+    expectedEpoch: number,
+  ): Promise<void> {
+    await this.glideCursorTo(entry, contents, fromX, fromY, expectedEpoch);
+    const visualPacing = this.isSurfaceVisualPacingEnabled(entry.surfaceKey);
+    if (visualPacing) {
+      this.deps.surfaces.pulseVirtualCursorClick?.(entry.surfaceKey, fromX, fromY);
+    }
+    await this.withSyntheticDispatch(entry, async () => {
+      this.expectSyntheticMouse(entry, 'mouseDown', 'left');
+      await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x: fromX,
+        y: fromY,
+        button: 'left',
+        buttons: 1,
+        clickCount: 1,
+      });
+    });
+
+    if (visualPacing) {
+      this.deps.surfaces.moveVirtualCursor?.(entry.surfaceKey, toX, toY);
+    }
+
+    for (let i = 1; i <= steps; i += 1) {
+      if (visualPacing) {
+        await this.waitCancellable(entry, expectedEpoch, 22);
+      }
+      this.assertStillActive(entry, expectedEpoch);
+      const raw = i / steps;
+      const t = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
+      const curX = fromX + (toX - fromX) * t;
+      const curY = fromY + (toY - fromY) * t;
+      await this.withSyntheticDispatch(entry, async () => {
+        this.expectSyntheticMouse(entry, 'mouseMove', 'left');
+        await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x: curX,
+          y: curY,
+          button: 'left',
+          buttons: 1,
+        });
+      });
+    }
+
+    this.assertStillActive(entry, expectedEpoch);
+    await this.withSyntheticDispatch(entry, async () => {
+      this.expectSyntheticMouse(entry, 'mouseUp', 'left');
+      await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: toX,
+        y: toY,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+      });
+    });
+  }
+
+  private async resolvePointTarget(
+    entry: ControlledSurfaceState,
+    contents: WebContents,
+    args: Record<string, unknown>,
+    actionName: string,
+  ): Promise<{ x: number; y: number; label: string }> {
+    const ref = typeof args.ref === 'string' ? args.ref.trim() : '';
+    if (ref) {
+      const target = this.resolveRef(entry, ref);
+      const center = await this.resolveElementCenter(contents, target.backendDOMNodeId);
+      return { x: center.x, y: center.y, label: ref };
+    }
+    const selector = typeof args.selector === 'string' ? args.selector.trim() : '';
+    if (selector) {
+      const center = await this.resolveSelectorCenter(contents, selector);
+      return { x: center.x, y: center.y, label: selector };
+    }
+    const pt = this.resolveProportionalClickTarget(entry, args, actionName);
+    return { x: pt.x, y: pt.y, label: 'proportional_point' };
+  }
+
+  private async resolveSelectorCenter(
+    contents: WebContents,
+    selector: string,
+  ): Promise<{ x: number; y: number }> {
+    const evalRes = (await contents.debugger.sendCommand('Runtime.evaluate', {
+      expression: `(() => {
+        const els = Array.from(document.querySelectorAll(${JSON.stringify(selector)}));
+        const el = els.find((item) => !item.closest('[data-verdor-internal-overlay="dof"], [data-verdor-annotation-host]'));
+        if (!el) return null;
+        if (typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+        const rect = el.getBoundingClientRect();
+        if (!rect || (rect.width <= 0 && rect.height <= 0)) return null;
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      })()`,
+      returnByValue: true,
+    })) as { result?: { value?: { x?: number; y?: number } | null } };
+    const val = evalRes?.result?.value;
+    if (!val || typeof val.x !== 'number' || typeof val.y !== 'number') {
+      throw new BrowserActionError('ELEMENT_NOT_FOUND', `未找到可见选择器元素：${selector}`);
+    }
+    return { x: val.x, y: val.y };
+  }
+
+  private async resolveTargetRemoteObjectId(
+    entry: ControlledSurfaceState,
+    contents: WebContents,
+    args: Record<string, unknown>,
+    defaultSelector?: string,
+  ): Promise<string> {
+    const ref = typeof args.ref === 'string' ? args.ref.trim() : '';
+    if (ref) {
+      const target = this.resolveRef(entry, ref);
+      const resolved = (await contents.debugger.sendCommand('DOM.resolveNode', {
+        backendNodeId: target.backendDOMNodeId,
+      })) as { object?: { objectId?: string } };
+      if (resolved?.object?.objectId) {
+        return resolved.object.objectId;
+      }
+      throw new BrowserActionError('STALE_REF', `无法解析元素句柄 ${ref} 对应的 DOM 节点`);
+    }
+    const selector =
+      typeof args.selector === 'string' && args.selector.trim()
+        ? args.selector.trim()
+        : (defaultSelector ?? '');
+    if (!selector) {
+      throw new BrowserActionError('INVALID_ARGUMENT', '必须提供 ref 或 selector 以定位目标元素');
+    }
+    const evalRes = (await contents.debugger.sendCommand('Runtime.evaluate', {
+      expression: `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find((el) => !el.closest('[data-verdor-internal-overlay="dof"], [data-verdor-annotation-host]')) || null`,
+      returnByValue: false,
+    })) as { result?: { objectId?: string; subtype?: string } };
+    if (!evalRes?.result?.objectId || evalRes.result.subtype === 'null') {
+      throw new BrowserActionError('ELEMENT_NOT_FOUND', `未找到匹配选择器的元素：${selector}`);
+    }
+    return evalRes.result.objectId;
+  }
+
+  private async actionSelectOption(
+    entry: ControlledSurfaceState,
+    contents: WebContents,
+    args: Record<string, unknown>,
+  ): Promise<{ resultJson: string }> {
+    const objectId = await this.resolveTargetRemoteObjectId(entry, contents, args, 'select');
+    const values: string[] = Array.isArray(args.values)
+      ? args.values.map(String)
+      : typeof args.value === 'string'
+        ? [args.value]
+        : [];
+    const labels: string[] = Array.isArray(args.labels)
+      ? args.labels.map(String)
+      : typeof args.label === 'string'
+        ? [args.label]
+        : [];
+    const index =
+      typeof args.index === 'number' && Number.isInteger(args.index) && args.index >= 0
+        ? args.index
+        : null;
+    if (values.length === 0 && labels.length === 0 && index === null) {
+      throw new BrowserActionError(
+        'INVALID_ARGUMENT',
+        'select 必须至少提供 value/values、label/labels 或 index 之一',
+      );
+    }
+
+    const callRes = (await contents.debugger.sendCommand('Runtime.callFunctionOn', {
+      objectId,
+      arguments: [{ values, labels, index }],
+      returnByValue: true,
+      functionDeclaration: `function(criteria) {
+        const selectEl = this.tagName === 'SELECT' ? this : (typeof this.querySelector === 'function' ? this.querySelector('select') : null);
+        if (!selectEl || selectEl.tagName !== 'SELECT') {
+          return { ok: false, error: '目标元素不是原生 <select> 下拉框' };
+        }
+        const opts = Array.from(selectEl.options || []);
+        if (opts.length === 0) {
+          return { ok: false, error: '下拉框中没有可选择的 <option>' };
+        }
+        const matched = [];
+        if (criteria.index !== null && criteria.index >= 0 && criteria.index < opts.length) {
+          matched.push(opts[criteria.index]);
+        } else {
+          const valSet = new Set(criteria.values || []);
+          const lblSet = new Set((criteria.labels || []).map((s) => String(s).trim()));
+          for (const opt of opts) {
+            const text = String(opt.textContent || opt.label || '').trim();
+            if (valSet.has(opt.value) || lblSet.has(text) || lblSet.has(opt.label)) {
+              matched.push(opt);
+              if (!selectEl.multiple) break;
+            }
+          }
+        }
+        if (matched.length === 0) {
+          return { ok: false, error: '未找到匹配的下拉选项' };
+        }
+        if (selectEl.multiple) {
+          const targetSet = new Set(matched);
+          for (const opt of opts) opt.selected = targetSet.has(opt);
+        } else {
+          const chosen = matched[0];
+          const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+          if (setter) setter.call(selectEl, chosen.value);
+          else selectEl.value = chosen.value;
+          chosen.selected = true;
+        }
+        selectEl.dispatchEvent(new Event('input', { bubbles: true }));
+        selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+        const selectedOpts = Array.from(selectEl.selectedOptions || []);
+        return {
+          ok: true,
+          selected_values: selectedOpts.map((o) => o.value),
+          selected_labels: selectedOpts.map((o) => String(o.textContent || o.label || '').trim()),
+        };
+      }`,
+    })) as {
+      result?: {
+        value?: {
+          ok?: boolean;
+          error?: string;
+          selected_values?: string[];
+          selected_labels?: string[];
+        };
+      };
+    };
+
+    const payload = callRes?.result?.value;
+    if (!payload?.ok) {
+      throw new BrowserActionError('INVALID_ARGUMENT', payload?.error ?? '下拉框选项设置失败');
+    }
+    return {
+      resultJson: JSON.stringify({
+        selected_values: payload.selected_values ?? [],
+        selected_labels: payload.selected_labels ?? [],
+      }),
+    };
+  }
+
+  private async actionUploadFiles(
+    entry: ControlledSurfaceState,
+    contents: WebContents,
+    args: Record<string, unknown>,
+  ): Promise<{ resultJson: string }> {
+    const rawPaths = Array.isArray(args.paths) ? args.paths : [];
+    if (rawPaths.length === 0 || rawPaths.length > 20) {
+      throw new BrowserActionError(
+        'INVALID_ARGUMENT',
+        'upload_file 的 paths 参数必须包含 1 到 20 个本地文件路径',
+      );
+    }
+
+    const validFiles: string[] = [];
+    for (const item of rawPaths) {
+      const trimmed = typeof item === 'string' ? item.trim() : '';
+      if (!trimmed) {
+        throw new BrowserActionError('INVALID_ARGUMENT', '文件路径不能为空字符串');
+      }
+      const resolved = path.resolve(trimmed);
+      let stat: Awaited<ReturnType<typeof fs.lstat>>;
+      try {
+        stat = await fs.lstat(resolved);
+      } catch {
+        throw new BrowserActionError('FILE_NOT_FOUND', `待上传的本地文件不存在：${resolved}`);
+      }
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        throw new BrowserActionError(
+          'INVALID_ARGUMENT',
+          `upload_file 仅允许真实普通文件（拒绝目录与符号链接）：${resolved}`,
+        );
+      }
+      validFiles.push(resolved);
+    }
+
+    const objectId = await this.resolveTargetRemoteObjectId(
+      entry,
+      contents,
+      args,
+      'input[type="file"]',
+    );
+    const inputObjRes = (await contents.debugger.sendCommand('Runtime.callFunctionOn', {
+      objectId,
+      returnByValue: false,
+      functionDeclaration: `function() {
+        if (this.tagName === 'INPUT' && String(this.type).toLowerCase() === 'file') return this;
+        if (typeof this.querySelector === 'function') {
+          const inner = this.querySelector('input[type="file"]');
+          if (inner) return inner;
+        }
+        if (this.tagName === 'LABEL' && this.htmlFor) {
+          const linked = document.getElementById(this.htmlFor);
+          if (linked && linked.tagName === 'INPUT' && String(linked.type).toLowerCase() === 'file') {
+            return linked;
+          }
+        }
+        return null;
+      }`,
+    })) as { result?: { objectId?: string; subtype?: string } };
+
+    const fileInputObjectId =
+      inputObjRes?.result?.objectId && inputObjRes.result.subtype !== 'null'
+        ? inputObjRes.result.objectId
+        : objectId;
+
+    await contents.debugger.sendCommand('DOM.setFileInputFiles', {
+      files: validFiles,
+      objectId: fileInputObjectId,
+    });
+    await contents.debugger
+      .sendCommand('Runtime.callFunctionOn', {
+        objectId: fileInputObjectId,
+        functionDeclaration: `function() {
+          this.dispatchEvent(new Event('input', { bubbles: true }));
+          this.dispatchEvent(new Event('change', { bubbles: true }));
+        }`,
+      })
+      .catch(() => {});
+
+    return {
+      resultJson: JSON.stringify({
+        uploaded_count: validFiles.length,
+        file_names: validFiles.map((p) => path.basename(p)),
+      }),
+    };
+  }
+
+  private async actionScroll(
+    entry: ControlledSurfaceState,
+    contents: WebContents,
+    args: Record<string, unknown>,
+    expectedEpoch: number,
+  ): Promise<{ resultJson: string }> {
+    const intoView = Boolean(args.into_view);
+    const jumpTo =
+      typeof args.to === 'string' ? args.to.trim().toLowerCase() : '';
+    const ref = typeof args.ref === 'string' ? args.ref.trim() : '';
+    const selector = typeof args.selector === 'string' ? args.selector.trim() : '';
+
+    if (intoView) {
+      if (!ref && !selector) {
+        throw new BrowserActionError('INVALID_ARGUMENT', 'into_view=true 时必须提供 ref 或 selector');
+      }
+      const objectId = await this.resolveTargetRemoteObjectId(entry, contents, args);
+      await contents.debugger.sendCommand('Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: `function() {
+          if (typeof this.scrollIntoView === 'function') {
+            this.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
+          }
+        }`,
+      });
+      const metrics = await this.readScrollMetricsAtPoint(contents, null, null);
+      return {
+        resultJson: JSON.stringify({
+          scrolled: true,
+          into_view: true,
+          actually_moved: true,
+          delta_x: 0,
+          delta_y: 0,
+          ...metrics,
+        }),
+      };
+    }
+
+    let x: number;
+    let y: number;
+    let targetBackendNodeId: number | null = null;
+    if (ref) {
+      const target = this.resolveRef(entry, ref);
+      targetBackendNodeId = target.backendDOMNodeId;
+      const center = await this.resolveElementCenter(contents, target.backendDOMNodeId);
+      x = center.x;
+      y = center.y;
+    } else if (selector) {
+      const center = await this.resolveSelectorCenter(contents, selector);
+      x = center.x;
+      y = center.y;
+    } else if (
+      typeof args.ratio_x === 'number' ||
+      typeof args.ratio_y === 'number' ||
+      typeof args.image_x === 'number' ||
+      typeof args.image_y === 'number'
+    ) {
+      const pt = this.resolveProportionalClickTarget(entry, args, 'scroll');
+      x = pt.x;
+      y = pt.y;
+    } else {
+      const bounds = this.deps.surfaces.getSurfaceBounds(entry.surfaceKey);
+      const vw = bounds?.width ?? entry.lastScreenshotMeta?.viewportWidth ?? 600;
+      const vh = bounds?.height ?? entry.lastScreenshotMeta?.viewportHeight ?? 600;
+      x = Math.max(10, Math.round(vw / 2));
+      y = Math.max(10, Math.round(vh / 2));
+    }
+
+    await this.glideCursorTo(entry, contents, x, y, expectedEpoch);
+    const visualPacing = this.isSurfaceVisualPacingEnabled(entry.surfaceKey);
+
+    if (jumpTo === 'top' || jumpTo === 'bottom') {
+      const jumpDeltaY = jumpTo === 'top' ? -480 : 480;
+      if (visualPacing) {
+        this.deps.surfaces.pulseVirtualCursorScroll?.(entry.surfaceKey, x, y, 0, jumpDeltaY);
+      }
+      const jumpRes = await this.scrollDomContainerAtTarget(
+        contents,
+        targetBackendNodeId,
+        x,
+        y,
+        0,
+        0,
+        jumpTo,
+      );
+      return {
+        resultJson: JSON.stringify({
+          scrolled: true,
+          to: jumpTo,
+          delta_x: 0,
+          delta_y: jumpRes.movedY,
+          actually_moved: jumpRes.actuallyMoved,
+          scroll_x: jumpRes.scrollX,
+          scroll_y: jumpRes.scrollY,
+          max_scroll_x: jumpRes.maxScrollX,
+          max_scroll_y: jumpRes.maxScrollY,
+          at_top: jumpRes.atTop,
+          at_bottom: jumpRes.atBottom,
+        }),
+      };
+    }
+
+    const { deltaX, deltaY } = resolveScrollDeltas(args);
+    const before = await this.readScrollMetricsAtPoint(contents, targetBackendNodeId, { x, y });
+
+    if (visualPacing) {
+      this.deps.surfaces.pulseVirtualCursorScroll?.(entry.surfaceKey, x, y, deltaX, deltaY);
+      const totalMag = Math.max(Math.abs(deltaX), Math.abs(deltaY));
+      const wheelSteps = totalMag >= 240 ? 4 : 2;
+      let sentX = 0;
+      let sentY = 0;
+      for (let step = 1; step <= wheelSteps; step += 1) {
+        this.assertStillActive(entry, expectedEpoch);
+        const targetCumX = Math.round((deltaX * step) / wheelSteps);
+        const targetCumY = Math.round((deltaY * step) / wheelSteps);
+        const stepDX = targetCumX - sentX;
+        const stepDY = targetCumY - sentY;
+        sentX = targetCumX;
+        sentY = targetCumY;
+        await this.withSyntheticDispatch(entry, async () => {
+          this.expectSyntheticMouse(entry, 'mouseWheel', 'none');
+          await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+            type: 'mouseWheel',
+            x,
+            y,
+            deltaX: stepDX,
+            deltaY: stepDY,
+          });
+        });
+        if (step < wheelSteps) {
+          await this.waitCancellable(entry, expectedEpoch, 24);
+        }
+      }
+    } else {
+      await this.withSyntheticDispatch(entry, async () => {
+        this.expectSyntheticMouse(entry, 'mouseWheel', 'none');
+        await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseWheel',
+          x,
+          y,
+          deltaX,
+          deltaY,
+        });
+      });
+    }
+
+    let after = await this.readScrollMetricsAtPoint(contents, targetBackendNodeId, { x, y });
+    let moved =
+      before.measured && after.measured
+        ? Math.abs(after.scroll_x - before.scroll_x) >= 1 ||
+          Math.abs(after.scroll_y - before.scroll_y) >= 1
+        : true;
+
+    // 若合成滚轮因页面虚拟容器/离屏合成未产生实际位移，且目标容器确实有剩余滚动空间，则执行精准 DOM 容器兜底滚动。
+    if (
+      before.measured &&
+      after.measured &&
+      !moved &&
+      ((deltaY > 0 && !after.at_bottom) ||
+        (deltaY < 0 && !after.at_top) ||
+        (deltaX !== 0 && after.max_scroll_x > 0))
+    ) {
+      const domFallback = await this.scrollDomContainerAtTarget(
+        contents,
+        targetBackendNodeId,
+        x,
+        y,
+        deltaX,
+        deltaY,
+      );
+      if (domFallback.measured) {
+        after = {
+          measured: true,
+          scroll_x: domFallback.scrollX,
+          scroll_y: domFallback.scrollY,
+          max_scroll_x: domFallback.maxScrollX,
+          max_scroll_y: domFallback.maxScrollY,
+          at_top: domFallback.atTop,
+          at_bottom: domFallback.atBottom,
+        };
+        moved =
+          domFallback.actuallyMoved ||
+          Math.abs(after.scroll_x - before.scroll_x) >= 1 ||
+          Math.abs(after.scroll_y - before.scroll_y) >= 1;
+      }
+    }
+
+    const { measured, ...publicMetrics } = after;
+    return {
+      resultJson: JSON.stringify({
+        scrolled: true,
+        delta_x: deltaX,
+        delta_y: deltaY,
+        ...(measured ? { actually_moved: moved, ...publicMetrics } : {}),
+      }),
+    };
+  }
+
+  private async readScrollMetricsAtPoint(
+    contents: WebContents,
+    backendNodeId: number | null,
+    point: { x: number; y: number } | null,
+  ): Promise<{
+    measured: boolean;
+    scroll_x: number;
+    scroll_y: number;
+    max_scroll_x: number;
+    max_scroll_y: number;
+    at_top: boolean;
+    at_bottom: boolean;
+  }> {
+    const fallback = {
+      measured: false,
+      scroll_x: 0,
+      scroll_y: 0,
+      max_scroll_x: 0,
+      max_scroll_y: 0,
+      at_top: true,
+      at_bottom: false,
+    };
+    try {
+      let objectId: string | undefined;
+      if (backendNodeId !== null && backendNodeId > 0) {
+        const resolved = (await contents.debugger
+          .sendCommand('DOM.resolveNode', { backendNodeId })
+          .catch(() => undefined)) as { object?: { objectId?: string } } | undefined;
+        objectId = resolved?.object?.objectId;
+      }
+      const script = `function(pt) {
+        const isScrollable = (el) => {
+          if (!el || el.nodeType !== 1) return false;
+          if (el === document.scrollingElement || el === document.documentElement) {
+            return el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
+          }
+          const st = window.getComputedStyle(el);
+          const oy = st.overflowY;
+          const ox = st.overflowX;
+          const canY = (oy === 'auto' || oy === 'scroll' || oy === 'overlay') && el.scrollHeight > el.clientHeight + 1;
+          const canX = (ox === 'auto' || ox === 'scroll' || ox === 'overlay') && el.scrollWidth > el.clientWidth + 1;
+          return canY || canX;
+        };
+        let cur = (this && this.nodeType === 1) ? this : (pt && typeof document.elementFromPoint === 'function' ? document.elementFromPoint(pt.x, pt.y) : null);
+        while (cur && cur !== document.body && cur !== document.documentElement) {
+          if (isScrollable(cur)) break;
+          cur = cur.parentElement;
+        }
+        const target = (cur && isScrollable(cur)) ? cur : (document.scrollingElement || document.documentElement);
+        if (!target) return null;
+        const sx = Math.round(target.scrollLeft || 0);
+        const sy = Math.round(target.scrollTop || 0);
+        const maxX = Math.max(0, Math.round((target.scrollWidth || 0) - (target.clientWidth || 0)));
+        const maxY = Math.max(0, Math.round((target.scrollHeight || 0) - (target.clientHeight || 0)));
+        return { sx, sy, maxX, maxY };
+      }`;
+      const res = objectId
+        ? ((await contents.debugger
+            .sendCommand('Runtime.callFunctionOn', {
+              objectId,
+              arguments: [point],
+              returnByValue: true,
+              functionDeclaration: script,
+            })
+            .catch(() => undefined)) as
+            | { result?: { value?: { sx?: number; sy?: number; maxX?: number; maxY?: number } | null } }
+            | undefined)
+        : ((await contents.debugger
+            .sendCommand('Runtime.evaluate', {
+              expression: `(${script}).call(null, ${JSON.stringify(point)})`,
+              returnByValue: true,
+            })
+            .catch(() => undefined)) as
+            | { result?: { value?: { sx?: number; sy?: number; maxX?: number; maxY?: number } | null } }
+            | undefined);
+      const val = res?.result?.value;
+      if (!val || typeof val.sy !== 'number') return fallback;
+      const sx = val.sx ?? 0;
+      const sy = val.sy ?? 0;
+      const maxX = val.maxX ?? 0;
+      const maxY = val.maxY ?? 0;
+      return {
+        measured: true,
+        scroll_x: sx,
+        scroll_y: sy,
+        max_scroll_x: maxX,
+        max_scroll_y: maxY,
+        at_top: sy <= 1,
+        at_bottom: maxY <= 0 || sy >= maxY - 2,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  private async scrollDomContainerAtTarget(
+    contents: WebContents,
+    backendNodeId: number | null,
+    x: number,
+    y: number,
+    deltaX: number,
+    deltaY: number,
+    jumpTo?: 'top' | 'bottom',
+  ): Promise<{
+    measured: boolean;
+    actuallyMoved: boolean;
+    movedY: number;
+    scrollX: number;
+    scrollY: number;
+    maxScrollX: number;
+    maxScrollY: number;
+    atTop: boolean;
+    atBottom: boolean;
+  }> {
+    try {
+      let objectId: string | undefined;
+      if (backendNodeId !== null && backendNodeId > 0) {
+        const resolved = (await contents.debugger
+          .sendCommand('DOM.resolveNode', { backendNodeId })
+          .catch(() => undefined)) as { object?: { objectId?: string } } | undefined;
+        objectId = resolved?.object?.objectId;
+      }
+      const fnBody = `function(params) {
+        const isScrollable = (el) => {
+          if (!el || el.nodeType !== 1) return false;
+          if (el === document.scrollingElement || el === document.documentElement) {
+            return el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
+          }
+          const st = window.getComputedStyle(el);
+          const oy = st.overflowY;
+          const ox = st.overflowX;
+          const canY = (oy === 'auto' || oy === 'scroll' || oy === 'overlay') && el.scrollHeight > el.clientHeight + 1;
+          const canX = (ox === 'auto' || ox === 'scroll' || ox === 'overlay') && el.scrollWidth > el.clientWidth + 1;
+          return canY || canX;
+        };
+        let cur = (this && this.nodeType === 1) ? this : (typeof document.elementFromPoint === 'function' ? document.elementFromPoint(params.x, params.y) : null);
+        while (cur && cur !== document.body && cur !== document.documentElement) {
+          if (isScrollable(cur)) break;
+          cur = cur.parentElement;
+        }
+        const target = (cur && isScrollable(cur)) ? cur : (document.scrollingElement || document.documentElement);
+        if (!target) return null;
+        const prevX = target.scrollLeft || 0;
+        const prevY = target.scrollTop || 0;
+        if (params.jumpTo === 'top') {
+          target.scrollTop = 0;
+        } else if (params.jumpTo === 'bottom') {
+          target.scrollTop = target.scrollHeight;
+        } else {
+          target.scrollLeft = prevX + params.dx;
+          target.scrollTop = prevY + params.dy;
+        }
+        target.dispatchEvent(new Event('scroll', { bubbles: target === document.scrollingElement }));
+        const sx = Math.round(target.scrollLeft || 0);
+        const sy = Math.round(target.scrollTop || 0);
+        const maxX = Math.max(0, Math.round((target.scrollWidth || 0) - (target.clientWidth || 0)));
+        const maxY = Math.max(0, Math.round((target.scrollHeight || 0) - (target.clientHeight || 0)));
+        return {
+          moved: Math.abs(sx - prevX) >= 1 || Math.abs(sy - prevY) >= 1,
+          movedY: Math.round(sy - prevY),
+          sx,
+          sy,
+          maxX,
+          maxY,
+        };
+      }`;
+      const arg = { x, y, dx: deltaX, dy: deltaY, jumpTo: jumpTo ?? '' };
+      const res = objectId
+        ? ((await contents.debugger
+            .sendCommand('Runtime.callFunctionOn', {
+              objectId,
+              arguments: [arg],
+              returnByValue: true,
+              functionDeclaration: fnBody,
+            })
+            .catch(() => undefined)) as
+            | {
+                result?: {
+                  value?: {
+                    moved?: boolean;
+                    movedY?: number;
+                    sx?: number;
+                    sy?: number;
+                    maxX?: number;
+                    maxY?: number;
+                  } | null;
+                };
+              }
+            | undefined)
+        : ((await contents.debugger
+            .sendCommand('Runtime.evaluate', {
+              expression: `(${fnBody}).call(null, ${JSON.stringify(arg)})`,
+              returnByValue: true,
+            })
+            .catch(() => undefined)) as
+            | {
+                result?: {
+                  value?: {
+                    moved?: boolean;
+                    movedY?: number;
+                    sx?: number;
+                    sy?: number;
+                    maxX?: number;
+                    maxY?: number;
+                  } | null;
+                };
+              }
+            | undefined);
+      const val = res?.result?.value;
+      if (!val || typeof val.sy !== 'number') {
+        return {
+          measured: false,
+          actuallyMoved: false,
+          movedY: 0,
+          scrollX: 0,
+          scrollY: 0,
+          maxScrollX: 0,
+          maxScrollY: 0,
+          atTop: true,
+          atBottom: false,
+        };
+      }
+      const sy = val.sy ?? 0;
+      const maxY = val.maxY ?? 0;
+      return {
+        measured: true,
+        actuallyMoved: Boolean(val.moved),
+        movedY: val.movedY ?? 0,
+        scrollX: val.sx ?? 0,
+        scrollY: sy,
+        maxScrollX: val.maxX ?? 0,
+        maxScrollY: maxY,
+        atTop: sy <= 1,
+        atBottom: maxY <= 0 || sy >= maxY - 2,
+      };
+    } catch {
+      return {
+        measured: false,
+        actuallyMoved: false,
+        movedY: 0,
+        scrollX: 0,
+        scrollY: 0,
+        maxScrollX: 0,
+        maxScrollY: 0,
+        atTop: true,
+        atBottom: false,
+      };
+    }
+  }
+
+  private async collectSnapshotDomHints(
+    contents: WebContents,
+    scopeSelector: string,
+    viewportOnly: boolean,
+  ): Promise<{
+    allowedBackendNodeIds?: ReadonlySet<number>;
+    scrollableNodes?: ReadonlyMap<number, AXScrollableNodeMeta>;
+  }> {
+    try {
+      const groupName = 'verdor_ax_hints';
+      const evalRes = (await contents.debugger
+        .sendCommand('Runtime.evaluate', {
+          objectGroup: groupName,
+          returnByValue: false,
+          expression: `(() => {
+            if (!document || !document.body) return null;
+            const vw = window.innerWidth || 1280;
+            const vh = window.innerHeight || 800;
+            const scopeSel = ${JSON.stringify(scopeSelector)};
+            const vpOnly = ${JSON.stringify(viewportOnly)};
+            let root = document.documentElement;
+            if (scopeSel) {
+              const found = Array.from(document.querySelectorAll(scopeSel)).find(
+                (el) => !el.closest('[data-verdor-internal-overlay="dof"], [data-verdor-annotation-host]'),
+              );
+              if (!found) return { emptyScope: true };
+              root = found;
+            }
+            const scrollables = [];
+            const allowed = (scopeSel || vpOnly) ? [] : null;
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+            let node = root;
+            let count = 0;
+            while (node && count < 1500) {
+              count += 1;
+              if (!node.closest || !node.closest('[data-verdor-internal-overlay="dof"], [data-verdor-annotation-host]')) {
+                let inVp = true;
+                if (vpOnly) {
+                  const r = node.getBoundingClientRect();
+                  inVp = r.bottom >= 0 && r.right >= 0 && r.top <= vh && r.left <= vw && (r.width > 0 || r.height > 0);
+                }
+                if (allowed && inVp) {
+                  allowed.push(node);
+                }
+                if (inVp && node !== document.documentElement && node !== document.body && scrollables.length < 24) {
+                  const st = window.getComputedStyle(node);
+                  const oy = st.overflowY;
+                  const ox = st.overflowX;
+                  const maxY = Math.round((node.scrollHeight || 0) - (node.clientHeight || 0));
+                  const maxX = Math.round((node.scrollWidth || 0) - (node.clientWidth || 0));
+                  const canY = (oy === 'auto' || oy === 'scroll' || oy === 'overlay') && maxY > 4;
+                  const canX = (ox === 'auto' || ox === 'scroll' || ox === 'overlay') && maxX > 4;
+                  if (canY || canX) {
+                    scrollables.push({
+                      el: node,
+                      st: Math.round(node.scrollTop || 0),
+                      my: Math.max(0, maxY),
+                      sl: Math.round(node.scrollLeft || 0),
+                      mx: Math.max(0, maxX),
+                    });
+                  }
+                }
+              }
+              node = walker.nextNode();
+            }
+            return { emptyScope: false, scrollables, allowed };
+          })()`,
+        })
+        .catch(() => undefined)) as
+        | { result?: { objectId?: string; subtype?: string } }
+        | undefined;
+
+      const rootObjId = evalRes?.result?.objectId;
+      if (!rootObjId || evalRes?.result?.subtype === 'null') {
+        return {};
+      }
+
+      try {
+        const metaRes = (await contents.debugger
+          .sendCommand('Runtime.callFunctionOn', {
+            objectId: rootObjId,
+            returnByValue: true,
+            functionDeclaration: `function() {
+              if (this.emptyScope) return { emptyScope: true, scrollCount: 0, allowedCount: 0, metas: [] };
+              return {
+                emptyScope: false,
+                scrollCount: Array.isArray(this.scrollables) ? this.scrollables.length : 0,
+                allowedCount: Array.isArray(this.allowed) ? this.allowed.length : -1,
+                metas: Array.isArray(this.scrollables)
+                  ? this.scrollables.map((s) => ({ st: s.st, my: s.my, sl: s.sl, mx: s.mx }))
+                  : [],
+              };
+            }`,
+          })
+          .catch(() => undefined)) as
+          | {
+              result?: {
+                value?: {
+                  emptyScope?: boolean;
+                  scrollCount?: number;
+                  allowedCount?: number;
+                  metas?: Array<{ st: number; my: number; sl: number; mx: number }>;
+                };
+              };
+            }
+          | undefined;
+
+        const info = metaRes?.result?.value;
+        if (!info) return {};
+        if (info.emptyScope) {
+          return { allowedBackendNodeIds: new Set<number>() };
+        }
+
+        const scrollableNodes = new Map<number, AXScrollableNodeMeta>();
+        const scrollCount = info.scrollCount ?? 0;
+        for (let i = 0; i < scrollCount; i += 1) {
+          const elRes = (await contents.debugger
+            .sendCommand('Runtime.callFunctionOn', {
+              objectId: rootObjId,
+              arguments: [{ idx: i }],
+              returnByValue: false,
+              functionDeclaration: 'function(a) { return this.scrollables?.[a.idx]?.el || null; }',
+            })
+            .catch(() => undefined)) as { result?: { objectId?: string } } | undefined;
+          const elObjId = elRes?.result?.objectId;
+          if (!elObjId) continue;
+          const desc = (await contents.debugger
+            .sendCommand('DOM.describeNode', { objectId: elObjId })
+            .catch(() => undefined)) as { node?: { backendNodeId?: number } } | undefined;
+          const backendId = desc?.node?.backendNodeId;
+          const m = info.metas?.[i];
+          if (typeof backendId === 'number' && backendId > 0 && m) {
+            scrollableNodes.set(backendId, {
+              scrollTop: m.st,
+              maxScrollTop: m.my,
+              scrollLeft: m.sl,
+              maxScrollLeft: m.mx,
+            });
+          }
+        }
+
+        let allowedBackendNodeIds: Set<number> | undefined;
+        if (typeof info.allowedCount === 'number' && info.allowedCount >= 0) {
+          allowedBackendNodeIds = new Set<number>();
+          const cap = Math.min(info.allowedCount, 600);
+          for (let i = 0; i < cap; i += 1) {
+            const elRes = (await contents.debugger
+              .sendCommand('Runtime.callFunctionOn', {
+                objectId: rootObjId,
+                arguments: [{ idx: i }],
+                returnByValue: false,
+                functionDeclaration: 'function(a) { return this.allowed?.[a.idx] || null; }',
+              })
+              .catch(() => undefined)) as { result?: { objectId?: string } } | undefined;
+            const elObjId = elRes?.result?.objectId;
+            if (!elObjId) continue;
+            const desc = (await contents.debugger
+              .sendCommand('DOM.describeNode', { objectId: elObjId })
+              .catch(() => undefined)) as { node?: { backendNodeId?: number } } | undefined;
+            const backendId = desc?.node?.backendNodeId;
+            if (typeof backendId === 'number' && backendId > 0) {
+              allowedBackendNodeIds.add(backendId);
+            }
+          }
+        }
+
+        return {
+          ...(allowedBackendNodeIds ? { allowedBackendNodeIds } : {}),
+          ...(scrollableNodes.size > 0 ? { scrollableNodes } : {}),
+        };
+      } finally {
+        await contents.debugger
+          .sendCommand('Runtime.releaseObjectGroup', { objectGroup: groupName })
+          .catch(() => {});
+      }
+    } catch {
+      return {};
     }
   }
 
@@ -2556,6 +4068,7 @@ export class BrowserAutomationController {
   private resolveProportionalClickTarget(
     entry: ControlledSurfaceState,
     args: Record<string, unknown>,
+    actionName = 'click',
   ): { x: number; y: number } {
     const bounds = this.deps.surfaces.getSurfaceBounds(entry.surfaceKey);
     const maxW = Math.max(2, bounds?.width ?? entry.lastScreenshotMeta?.viewportWidth ?? 800);
@@ -2596,7 +4109,7 @@ export class BrowserAutomationController {
 
     throw new BrowserActionError(
       'INVALID_ARGUMENT',
-      'click 必须提供 ref，或提供比例坐标 ratio_x/ratio_y（0~1）或 image_x/image_y',
+      `${actionName} 必须提供 ref、selector，或提供比例坐标 ratio_x/ratio_y（0~1）或 image_x/image_y`,
     );
   }
 
@@ -2796,15 +4309,77 @@ function sanitizeUrlOriginPath(rawUrl: string): { origin: string; path: string }
 
 function resolveScrollDeltas(args: Record<string, unknown>): { deltaX: number; deltaY: number } {
   const direction = typeof args.direction === 'string' ? args.direction.trim().toLowerCase() : '';
-  const amount = clampInt(args.amount_px, 360, 10, 4000);
+  const amount = clampInt(args.amount_px, 420, 10, 5000);
   if (direction === 'up') return { deltaX: 0, deltaY: -amount };
   if (direction === 'down') return { deltaX: 0, deltaY: amount };
   if (direction === 'left') return { deltaX: -amount, deltaY: 0 };
   if (direction === 'right') return { deltaX: amount, deltaY: 0 };
   return {
-    deltaX: clampInt(args.delta_x, 0, -4000, 4000),
-    deltaY: clampInt(args.delta_y, 360, -4000, 4000),
+    deltaX: clampInt(args.delta_x, 0, -5000, 5000),
+    deltaY: clampInt(args.delta_y, 420, -5000, 5000),
   };
+}
+
+function extractPrefixedTargetArgs(
+  args: Record<string, unknown>,
+  prefix: 'from_' | 'to_',
+): Record<string, unknown> {
+  return {
+    ref: args[`${prefix}ref`],
+    selector: args[`${prefix}selector`],
+    ratio_x: args[`${prefix}ratio_x`],
+    ratio_y: args[`${prefix}ratio_y`],
+    image_x: args[`${prefix}image_x`],
+    image_y: args[`${prefix}image_y`],
+  };
+}
+
+const MULTI_PART_PUBLIC_SUFFIXES = new Set<string>([
+  'com.cn',
+  'net.cn',
+  'org.cn',
+  'gov.cn',
+  'edu.cn',
+  'co.uk',
+  'org.uk',
+  'co.jp',
+  'ne.jp',
+  'com.hk',
+  'com.tw',
+  'com.au',
+  'co.kr',
+  'com.sg',
+]);
+
+function extractRegistrableDomain(host: string): string {
+  const normalized = normalizeHostEntry(host);
+  if (!normalized || normalized === 'localhost' || /^[\d.:]+$/.test(normalized)) {
+    return normalized;
+  }
+  const parts = normalized.split('.').filter(Boolean);
+  if (parts.length <= 2) return normalized;
+  const lastTwo = `${parts[parts.length - 2]}.${parts[parts.length - 1]}`;
+  if (MULTI_PART_PUBLIC_SUFFIXES.has(lastTwo) && parts.length >= 3) {
+    return `${parts[parts.length - 3]}.${lastTwo}`;
+  }
+  return lastTwo;
+}
+
+function isSameRegistrableSiteHost(
+  targetHost: string,
+  ...approvedSets: ReadonlyArray<ReadonlySet<string>>
+): boolean {
+  const targetBase = extractRegistrableDomain(targetHost);
+  if (!targetBase || !targetBase.includes('.')) return false;
+  for (const set of approvedSets) {
+    for (const approved of set) {
+      if (!approved || approved === 'localhost' || /^[\d.:]+$/.test(approved)) continue;
+      if (extractRegistrableDomain(approved) === targetBase) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function compressScreenshotProportionally(
