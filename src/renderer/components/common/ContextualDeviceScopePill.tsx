@@ -13,7 +13,12 @@
 
 import * as React from 'react';
 import { Check, ChevronDown, Plus } from 'lucide-react';
-import type { DeviceActiveLinkKind, DeviceColorId, DeviceRecord } from '@shared/types/index';
+import {
+  OFFLINE_LOCAL_NODE_SENTINEL,
+  type DeviceActiveLinkKind,
+  type DeviceColorId,
+  type DeviceRecord,
+} from '@shared/types/index';
 import {
   DEFAULT_LOCAL_DEVICE_COLOR,
   resolveDeviceColorTone,
@@ -22,6 +27,7 @@ import { PopoverActionRow, PopoverSectionLabel } from '@/components/ui/headless-
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { getPlatformCapabilities } from '@/platform/runtime';
 import {
   resolvePreferredTargetNodeId,
   useConnectionStore,
@@ -130,6 +136,8 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
   className,
 }) => {
   const { t } = useAppTranslation('common');
+  const { t: tSettings } = useAppTranslation('settings');
+  const isElectronRuntime = getPlatformCapabilities().runtime === 'electron';
   const devices = useConnectionStore((s) => s.devices);
   const devicesById = useConnectionStore((s) => s.devicesById);
   const localDeviceId = useConnectionStore((s) => s.localDeviceId);
@@ -199,11 +207,13 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
   }, [onManageDevices, openSettingsModal, updateOpen]);
 
   // 归一化当前已连设备清单；在旧版单节点态/精简单测中从 connection 优雅合成单条记录
+  // target 模式在 Electron 运行时若暂无已连本机设备，自动补入常驻离线本机哨兵（design/0089 §1）
   const connectedItems = React.useMemo<readonly PillDeviceItem[]>(() => {
+    const baseItems: PillDeviceItem[] = [];
     if (devices.length > 0) {
-      return devices
-        .filter((d) => d.status === 'connected')
-        .map((device) => ({
+      for (const device of devices) {
+        if (device.status !== 'connected') continue;
+        baseItems.push({
           deviceId: device.deviceId,
           displayName: resolveDeviceDisplayName(device, t),
           isLocal: device.isLocal,
@@ -211,10 +221,9 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
           activeLinkKind: device.activeLinkKind,
           latencyMs: device.latencyMs,
           reconnecting: device.reconnecting,
-        }));
-    }
-
-    if (connection.status === 'connected') {
+        });
+      }
+    } else if (connection.status === 'connected') {
       const nodeId = focusedNodeId || activeNodeId || 'local-daemon';
       const activeNode = nodes.find((n) => n.nodeId === nodeId);
       const matchedProfile = profiles.find(
@@ -236,21 +245,46 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
             : matchedProfile?.transport === 'direct_tcp'
               ? 'custom_direct'
               : 'hub_zk_relay';
-      return [
-        {
-          deviceId: nodeId,
-          displayName,
-          isLocal,
-          colorToken: isLocal ? DEFAULT_LOCAL_DEVICE_COLOR : 'lapis',
-          activeLinkKind: fallbackLink,
-          latencyMs: connection.latencyMs ?? null,
-          reconnecting: Boolean(connection.reconnecting),
-        },
-      ];
+      baseItems.push({
+        deviceId: nodeId,
+        displayName,
+        isLocal,
+        colorToken: isLocal ? DEFAULT_LOCAL_DEVICE_COLOR : 'lapis',
+        activeLinkKind: fallbackLink,
+        latencyMs: connection.latencyMs ?? null,
+        reconnecting: Boolean(connection.reconnecting),
+      });
     }
 
-    return [];
-  }, [activeNodeId, connection, devices, focusedNodeId, nodes, profiles, t]);
+    if (
+      mode === 'target' &&
+      isElectronRuntime &&
+      !baseItems.some((item) => item.isLocal)
+    ) {
+      baseItems.unshift({
+        deviceId: OFFLINE_LOCAL_NODE_SENTINEL,
+        displayName: tSettings('sections.proxy.offlineLocalLabel'),
+        isLocal: true,
+        colorToken: DEFAULT_LOCAL_DEVICE_COLOR,
+        activeLinkKind: 'local_uds',
+        latencyMs: null,
+        reconnecting: false,
+      });
+    }
+
+    return baseItems;
+  }, [
+    activeNodeId,
+    connection,
+    devices,
+    focusedNodeId,
+    isElectronRuntime,
+    mode,
+    nodes,
+    profiles,
+    t,
+    tSettings,
+  ]);
 
   const preferredTargetId = React.useMemo(
     () =>

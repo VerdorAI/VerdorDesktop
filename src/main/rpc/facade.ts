@@ -50,6 +50,8 @@ import type {
   DeleteProjectInput,
   DeleteProviderAuthInput,
   DeleteProviderAuthResponse__Output,
+  DetectSystemProxyInput,
+  DetectSystemProxyResponseDto,
   DeleteSessionResponse__Output,
   DetachProjectMountInput,
   DirectCredentialSummaryDto,
@@ -175,6 +177,8 @@ import type {
   SuggestSessionTagsResponse__Output,
   TestCapabilityModelInput,
   TestCapabilityModelResponse__Output,
+  TestNetworkProxyInput,
+  TestNetworkProxyResponseDto,
   RedoSessionInput,
   RedoSessionResponse__Output,
   RefreshProviderQuotaInput,
@@ -1787,6 +1791,22 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 强制重连指定 MCP 服务器，详见 {@link ConfigRpcService.reconnectMcpServer}。 */
   public reconnectMcpServer(name: string, nodeId?: string): Promise<McpServerSummaryDto> {
     return this.configService.reconnectMcpServer(name, nodeId);
+  }
+
+  /** 探测当前节点宿主机系统代理快照，详见 {@link ConfigRpcService.detectSystemProxy}。 */
+  public detectSystemProxy(
+    req?: DetectSystemProxyInput,
+    nodeId?: string,
+  ): Promise<DetectSystemProxyResponseDto> {
+    return this.configService.detectSystemProxy(req, nodeId);
+  }
+
+  /** 通过当前节点网络栈验证代理或草稿连通性，详见 {@link ConfigRpcService.testNetworkProxy}。 */
+  public testNetworkProxy(
+    req?: TestNetworkProxyInput,
+    nodeId?: string,
+  ): Promise<TestNetworkProxyResponseDto> {
+    return this.configService.testNetworkProxy(req, nodeId);
   }
 
   /** 预览链接悬停卡片（按端点缓存 `UNIMPLEMENTED`），详见 {@link PluginRpcService.previewLink}。 */

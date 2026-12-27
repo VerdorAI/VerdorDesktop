@@ -32,6 +32,13 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   sanitizeNotificationPreferences,
 } from '../../shared/types/notifications';
+import {
+  DEFAULT_DESKTOP_NETWORK_PROXY_PREFERENCES,
+  normalizeNetworkProxyMode,
+  normalizeNetworkProxyProtocol,
+  type DesktopNetworkProxyPreferences,
+  type ProxyEndpointDto,
+} from '../../shared/types/proxy';
 import { normalizeBoardLimit, normalizeBoardOrder } from '../../shared/board-preferences';
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 
@@ -515,8 +522,135 @@ export function sanitizePreferences(
       sanitized.lastNewSessionDeviceId = trimmedDeviceId;
     }
   }
+  if (input.networkProxy !== undefined || defaults.networkProxy !== undefined) {
+    sanitized.networkProxy = sanitizeNetworkProxyPreferences(
+      input.networkProxy,
+      defaults.networkProxy ?? DEFAULT_DESKTOP_NETWORK_PROXY_PREFERENCES,
+    );
+  }
 
   return sanitized;
+}
+
+/**
+ * `[Main]` 严格按非密白名单清洗桌面端网络代理偏好（`preferences.json` 的 `networkProxy` 分区，`design/0089`）。
+ *
+ * @remarks
+ * - 严禁落盘任何 `password` 字段或含 `user:pass@` 的主机地址；
+ * - 端口自动钳制至 `[1, 65535]`，自定义直连名单条数上限为 `128`；
+ * - 完整保留 `updatedAtUnixMs`、`pendingSyncToLocalDaemon` 与桌面专属 `applyToBrowser`。
+ *
+ * @internal
+ */
+export function sanitizeNetworkProxyPreferences(
+  input: Partial<DesktopNetworkProxyPreferences> | null | undefined,
+  fallback: DesktopNetworkProxyPreferences = DEFAULT_DESKTOP_NETWORK_PROXY_PREFERENCES,
+): DesktopNetworkProxyPreferences {
+  const src =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {};
+
+  const mode =
+    src.mode !== undefined ? normalizeNetworkProxyMode(src.mode) : normalizeNetworkProxyMode(fallback.mode);
+  const usePerProtocol =
+    typeof src.usePerProtocol === 'boolean' ? src.usePerProtocol : Boolean(fallback.usePerProtocol);
+
+  const unified =
+    'unified' in src ? sanitizeProxyEndpoint(src.unified) : sanitizeProxyEndpoint(fallback.unified);
+  const http =
+    'http' in src ? sanitizeProxyEndpoint(src.http) : sanitizeProxyEndpoint(fallback.http);
+  const https =
+    'https' in src ? sanitizeProxyEndpoint(src.https) : sanitizeProxyEndpoint(fallback.https);
+  const socks5 =
+    'socks5' in src ? sanitizeProxyEndpoint(src.socks5) : sanitizeProxyEndpoint(fallback.socks5);
+
+  const rawUsername =
+    typeof src.username === 'string'
+      ? src.username
+      : typeof fallback.username === 'string'
+        ? fallback.username
+        : '';
+  const username = rawUsername.replace(/[\r\n\0]/g, '').trim().slice(0, 128);
+
+  const bypassPrivateRanges =
+    typeof src.bypassPrivateRanges === 'boolean'
+      ? src.bypassPrivateRanges
+      : typeof fallback.bypassPrivateRanges === 'boolean'
+        ? fallback.bypassPrivateRanges
+        : true;
+
+  const rawBypass = Array.isArray(src.bypassList) ? src.bypassList : fallback.bypassList;
+  const bypassList: string[] = [];
+  const seenBypass = new Set<string>();
+  if (Array.isArray(rawBypass)) {
+    for (const item of rawBypass) {
+      if (bypassList.length >= MAX_PROXY_BYPASS_ENTRIES) {
+        break;
+      }
+      if (typeof item !== 'string') {
+        continue;
+      }
+      const cleaned = item.replace(/[\r\n\0]/g, '').trim().slice(0, 256);
+      if (!cleaned) {
+        continue;
+      }
+      const dedupeKey = cleaned.toLowerCase();
+      if (seenBypass.has(dedupeKey)) {
+        continue;
+      }
+      seenBypass.add(dedupeKey);
+      bypassList.push(cleaned);
+    }
+  }
+
+  const applyToHarnesses =
+    typeof src.applyToHarnesses === 'boolean'
+      ? src.applyToHarnesses
+      : typeof fallback.applyToHarnesses === 'boolean'
+        ? fallback.applyToHarnesses
+        : true;
+  const applyToTerminal =
+    typeof src.applyToTerminal === 'boolean'
+      ? src.applyToTerminal
+      : typeof fallback.applyToTerminal === 'boolean'
+        ? fallback.applyToTerminal
+        : true;
+  const applyToBrowser =
+    typeof src.applyToBrowser === 'boolean'
+      ? src.applyToBrowser
+      : typeof fallback.applyToBrowser === 'boolean'
+        ? fallback.applyToBrowser
+        : true;
+
+  const rawUpdatedAt =
+    typeof src.updatedAtUnixMs === 'number' ? src.updatedAtUnixMs : fallback.updatedAtUnixMs;
+  const updatedAtUnixMs =
+    typeof rawUpdatedAt === 'number' && Number.isFinite(rawUpdatedAt) && rawUpdatedAt >= 0
+      ? Math.floor(rawUpdatedAt)
+      : 0;
+
+  const pendingSyncToLocalDaemon =
+    typeof src.pendingSyncToLocalDaemon === 'boolean'
+      ? src.pendingSyncToLocalDaemon
+      : Boolean(fallback.pendingSyncToLocalDaemon);
+
+  return {
+    mode,
+    usePerProtocol,
+    unified,
+    http,
+    https,
+    socks5,
+    username,
+    bypassPrivateRanges,
+    bypassList,
+    applyToHarnesses,
+    applyToTerminal,
+    applyToBrowser,
+    updatedAtUnixMs,
+    pendingSyncToLocalDaemon,
+  };
 }
 
 /**
@@ -657,6 +791,59 @@ const VALID_MARKDOWN_SCALES = new Set<NonNullable<DesktopPreferences['markdownSc
   'md',
   'lg',
 ]);
+const MAX_PROXY_BYPASS_ENTRIES = 128;
+
+function sanitizeProxyEndpoint(raw: unknown): ProxyEndpointDto | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const r = raw as Record<string, unknown>;
+  if (typeof r.host !== 'string') {
+    return null;
+  }
+  let host = r.host.replace(/[\r\n\0]/g, '').trim();
+  if (!host) {
+    return null;
+  }
+  // 防御性剥离误传入的 scheme/userinfo/path/port，确保 preferences.json 永不落盘凭据或脏主机
+  if (host.includes('://')) {
+    try {
+      host = new URL(host).hostname;
+    } catch {
+      host = host.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '');
+    }
+  }
+  if (host.includes('@')) {
+    host = host.slice(host.lastIndexOf('@') + 1);
+  }
+  host = host.split(/[/?#]/, 1)[0] ?? '';
+  if (host.startsWith('[')) {
+    const closeIdx = host.indexOf(']');
+    if (closeIdx > 1) {
+      host = host.slice(1, closeIdx);
+    }
+  } else {
+    const colonIdx = host.lastIndexOf(':');
+    if (colonIdx > 0 && /^\d+$/.test(host.slice(colonIdx + 1)) && host.indexOf(':') === colonIdx) {
+      host = host.slice(0, colonIdx);
+    }
+  }
+  host = host.replace(/^\[|\]$/g, '').trim();
+  if (!host || host.length > 255 || /[\s/@?#]/.test(host)) {
+    return null;
+  }
+
+  const rawPort = typeof r.port === 'number' ? r.port : Number(r.port);
+  if (!Number.isFinite(rawPort)) {
+    return null;
+  }
+  const port = Math.min(65535, Math.max(1, Math.round(rawPort)));
+  return {
+    protocol: normalizeNetworkProxyProtocol(r.protocol),
+    host,
+    port,
+  };
+}
 
 function sanitizeRightPane(
   pane: Partial<PersistedRightPaneState> | undefined,

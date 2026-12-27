@@ -12,11 +12,22 @@ import * as grpc from '@grpc/grpc-js';
 import { VERDOR_METADATA_KEYS } from '../../shared/proto-types';
 import type { DirectTcpRemoteConfig } from '../../shared/types';
 import {
+  createLocalProxyForwardBridge,
+  openSocketViaProxy,
+  type ResolvedProxyHop,
+} from '../network/proxy-tunnel';
+import {
   createBaseChannelOptions,
   type DialedTransport,
   type TlsPinningParams,
   type TlsPinningResult,
 } from './types';
+
+/** `[Main]` 按 Direct TLS 目标解析上游代理跳点的回调签名。 */
+export type DirectTlsProxyResolver = (
+  host: string,
+  port: number,
+) => Promise<ResolvedProxyHop | null>;
 
 // ==============================
 // 导出指纹校验与 Direct TLS 拨号接口
@@ -145,7 +156,7 @@ export function parseHostPort(address: string): { host: string; port: number } {
 export async function probeAndPinTlsCertificates(
   params: TlsPinningParams,
 ): Promise<TlsPinningResult> {
-  const { address, certSha256, serverName, timeoutMs = 5_000 } = params;
+  const { address, certSha256, serverName, timeoutMs = 5_000, proxy, proxyResolver } = params;
   const expectedHex = normalizeSha256Hex(certSha256);
   if (!isValidSha256Hex(expectedHex)) {
     throw new Error(
@@ -156,6 +167,13 @@ export async function probeAndPinTlsCertificates(
   const { host, port } = parseHostPort(address);
   const sslTargetName = serverName?.trim() || (net.isIP(host) !== 0 ? 'localhost' : host);
 
+  const effectiveProxy =
+    proxy !== undefined ? proxy : proxyResolver ? await proxyResolver(host, port) : null;
+  let tunneledRawSocket: net.Socket | undefined;
+  if (effectiveProxy) {
+    tunneledRawSocket = await openSocketViaProxy(effectiveProxy, host, port, timeoutMs);
+  }
+
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (fn: () => void) => {
@@ -165,17 +183,26 @@ export async function probeAndPinTlsCertificates(
       fn();
     };
 
-    const socket = tls.connect({
-      host,
-      port,
-      minVersion: 'TLSv1.3',
-      ALPNProtocols: ['h2'],
-      rejectUnauthorized: false,
-      servername: sslTargetName,
-    });
+    const socket = tunneledRawSocket
+      ? tls.connect({
+          socket: tunneledRawSocket,
+          minVersion: 'TLSv1.3',
+          ALPNProtocols: ['h2'],
+          rejectUnauthorized: false,
+          servername: sslTargetName,
+        })
+      : tls.connect({
+          host,
+          port,
+          minVersion: 'TLSv1.3',
+          ALPNProtocols: ['h2'],
+          rejectUnauthorized: false,
+          servername: sslTargetName,
+        });
 
     const timer = setTimeout(() => {
       socket.destroy();
+      tunneledRawSocket?.destroy();
       finish(() => reject(new Error(`TLS fingerprint probe timed out for ${address}`)));
     }, timeoutMs);
 
@@ -242,14 +269,18 @@ export async function probeAndPinTlsCertificates(
  */
 export async function dialDirectTlsTransport(
   config: DirectTcpRemoteConfig,
-  opts?: { readonly timeoutMs?: number },
+  opts?: { readonly timeoutMs?: number; readonly proxyResolver?: DirectTlsProxyResolver },
 ): Promise<DialedTransport> {
   const { address, certSha256, bearerToken, serverName } = config;
+  const { host, port } = parseHostPort(address);
+  const proxyHop = opts?.proxyResolver ? await opts.proxyResolver(host, port) : null;
+
   const { pinnedRootCerts, expectedHex, sslTargetName } = await probeAndPinTlsCertificates({
     address,
     certSha256,
     serverName,
     timeoutMs: opts?.timeoutMs,
+    proxy: proxyHop,
   });
 
   const sslCreds = new PinnedTlsChannelCredentials(expectedHex, sslTargetName, pinnedRootCerts);
@@ -264,16 +295,37 @@ export async function dialDirectTlsTransport(
   });
 
   const credentials = grpc.credentials.combineChannelCredentials(sslCreds, callCreds);
-  const dialTarget = address.trim();
+  const endpointAddress = address.trim();
+
+  if (proxyHop) {
+    const bridge = await createLocalProxyForwardBridge({
+      proxy: proxyHop,
+      targetHost: host,
+      targetPort: port,
+      connectTimeoutMs: opts?.timeoutMs,
+    });
+    return {
+      targetKind: 'direct_tcp',
+      dialTarget: bridge.dialTarget,
+      credentials,
+      channelOptions: createBaseChannelOptions({
+        'grpc.default_authority': endpointAddress,
+        'grpc.ssl_target_name_override': sslTargetName,
+      }),
+      endpointAddress,
+      transportLabel: 'Direct TLS TCP (Proxy)',
+      cleanup: () => bridge.close(),
+    };
+  }
 
   return {
     targetKind: 'direct_tcp',
-    dialTarget,
+    dialTarget: endpointAddress,
     credentials,
     channelOptions: createBaseChannelOptions({
       'grpc.ssl_target_name_override': sslTargetName,
     }),
-    endpointAddress: dialTarget,
+    endpointAddress,
     transportLabel: 'Direct TLS TCP',
   };
 }

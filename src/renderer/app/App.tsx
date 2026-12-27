@@ -4,10 +4,11 @@
 
 import React from 'react';
 import { I18nextProvider } from 'react-i18next';
-import { RouterProvider } from '@tanstack/react-router';
+import { Outlet, RouterProvider, useLocation } from '@tanstack/react-router';
 import { rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { QuitGuardHud } from '@/components/common/QuitGuardHud';
+import { ToastViewport } from '@/components/common/ToastViewport';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/app/ErrorBoundary';
 import { NotificationsCoordinator } from '@/app/NotificationsCoordinator';
@@ -22,6 +23,8 @@ import {
 } from '@/app/routes';
 import { SessionChatPage } from '@/features/chat-timeline';
 import { ConnectionPage, DeepLinkCoordinator } from '@/features/connection';
+import { DiagnosticsModal } from '@/features/harness-config';
+import { ExportLogsDialog, SettingsModal } from '@/features/settings';
 import { WorkspacePage } from '@/features/workspace-inspector';
 import {
   clearLaunchEmblemSnapshot,
@@ -137,7 +140,31 @@ const SessionRouteView: React.FC = () => {
   );
 };
 
+/**
+ * 顶层路由根布局：在未挂载 {@link WorkbenchShell} 的冷启动 / `#/connect` 路由下
+ * 仍常驻挂载 {@link SettingsModal} 与 {@link ToastViewport}，确保离线阶段可直接配置本机网络代理（`design/0089 §1`）；
+ * 进入 `/nodes/*` 后由 {@link WorkbenchShell} 接管并携带左侧活动栏，杜绝双实例重复挂载。
+ */
+const AppRootLayout: React.FC = () => {
+  const location = useLocation();
+  const isWorkbenchRoute = location.pathname.startsWith('/nodes/');
+  return (
+    <>
+      <Outlet />
+      {!isWorkbenchRoute ? (
+        <>
+          <SettingsModal />
+          <DiagnosticsModal />
+          <ExportLogsDialog />
+          <ToastViewport />
+        </>
+      ) : null}
+    </>
+  );
+};
+
 const appRouter = createVerdorRouter({
+  RootLayout: AppRootLayout,
   ConnectView: ConnectionPage,
   WorkbenchLayout: WorkbenchShell,
   SessionEmptyView: WelcomeStage,
@@ -324,8 +351,10 @@ const AppRouterHost: React.FC = () => {
             'conversations',
             'browser',
             'computer',
+            'proxy',
             'agents',
             'advanced',
+            'marketplace',
             'harnesses',
             'models',
             'instructions',

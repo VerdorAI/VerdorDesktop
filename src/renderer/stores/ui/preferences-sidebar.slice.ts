@@ -260,10 +260,12 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   'models',
   'agents',
   'advanced',
+  'marketplace',
   'instructions',
   'conversations',
   'browser',
   'computer',
+  'proxy',
   'devices',
   'about',
 ]);

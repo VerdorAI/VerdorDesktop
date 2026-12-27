@@ -11,6 +11,7 @@ import {
   Kanban,
   Layers,
   Moon,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -92,6 +93,16 @@ function defaultNavTranslator(key: string, options?: Record<string, unknown>): s
 function defaultCommonTranslator(key: string, options?: Record<string, unknown>): string {
   const result = rendererI18n.t(key, {
     ns: 'common',
+    lng: getActiveRendererLocale(),
+    ...(options ?? {}),
+  });
+  return typeof result === 'string' ? result : String(result);
+}
+
+// 默认基于全局 rendererI18n 构造 settings 命名空间翻译器，供设置分区直达条目复用。
+function defaultSettingsTranslator(key: string, options?: Record<string, unknown>): string {
+  const result = rendererI18n.t(key, {
+    ns: 'settings',
     lng: getActiveRendererLocale(),
     ...(options ?? {}),
   });
@@ -743,6 +754,21 @@ export function buildCommandPaletteActionGroups(
           } else {
             input.pushToast(t('commandPalette.toasts.connectBeforeSettings'), 'warning');
             input.navigateTo({ to: '/connect' });
+          }
+        }),
+    },
+    {
+      key: 'open-proxy-settings',
+      value: `${defaultSettingsTranslator('searchIndex.sections.proxy.title')} ${defaultSettingsTranslator('searchIndex.sections.proxy.subtitle')} ${defaultSettingsTranslator('searchIndex.items.proxy-mode.keywords')}`,
+      label: defaultSettingsTranslator('searchIndex.sections.proxy.title'),
+      icon: Network,
+      dataSlot: 'command-item-proxy-settings',
+      onSelect: () =>
+        input.runAndClose(() => {
+          if (input.openSettingsModal) {
+            input.openSettingsModal('proxy');
+          } else {
+            useUiStore.getState().openSettingsModal('proxy');
           }
         }),
     },

@@ -48,6 +48,7 @@ import type {
   HubUserProfile,
 } from './apis/hub';
 import type { PluginPreviewBridge } from './apis/plugin';
+import type { DesktopProxyBridge } from './apis/proxy';
 import type { DesktopProjectBridge } from './apis/project.api';
 import type {
   DesktopQuitGuardBridge,
@@ -123,6 +124,7 @@ export type {
   DesktopNotificationsBridge,
   DesktopPackageUpdateStatus,
   DesktopProjectBridge,
+  DesktopProxyBridge,
   DesktopQuitGuardBridge,
   DesktopSelfUpdateInfo,
   DesktopUpdateTrack,
@@ -228,6 +230,8 @@ export interface VerdorDesktopApi
   readonly diagnostics?: DesktopDiagnosticsBridge;
   /** 多设备并行连接池、智能选路策略与直连凭据管理双栖桥接（`design/0082`）。 */
   readonly devices?: DesktopDevicesBridge;
+  /** Electron 桌面端本机网络代理离线/在线一体化桥接（纯 Web 运行时缺省，`design/0089`）。 */
+  readonly proxy?: DesktopProxyBridge;
   /** 返回绑定至指定设备槽位 `nodeId` 的白名单定向桌面桥接视图（绝不暴露裸 `ipcRenderer`）。 */
   readonly forNode?: (nodeId: string) => VerdorDesktopApi;
 }

@@ -78,6 +78,7 @@ const NAV_SECTION_BLUEPRINTS: readonly SettingsNavSectionBlueprint[] = Object.fr
   { id: 'conversations', group: 'workspace_data', scope: 'device', icon: 'history' },
   { id: 'browser', group: 'workspace_data', scope: 'device', icon: 'globe' },
   { id: 'computer', group: 'workspace_data', scope: 'device', icon: 'monitor' },
+  { id: 'proxy', group: 'workspace_data', scope: 'device', icon: 'network' },
 
   // 4. 系统与设备（本机管理）
   { id: 'devices', group: 'system', scope: 'app', icon: 'laptop' },
@@ -281,6 +282,11 @@ const SEARCH_ITEM_BLUEPRINTS: readonly SettingsSearchItemBlueprint[] = Object.fr
     requiresCapability: 'nativeBrowser',
   },
 
+  // 08b. 网络代理（设备专属，design/0089）
+  { id: 'proxy-mode', sectionId: 'proxy', rowId: 'settings-row-proxy-mode' },
+  { id: 'proxy-bypass', sectionId: 'proxy', rowId: 'settings-row-proxy-bypass' },
+  { id: 'proxy-scope', sectionId: 'proxy', rowId: 'settings-row-proxy-scope' },
+
   // 09. 设备与连接
   { id: 'devices-nodes', sectionId: 'devices', rowId: 'settings-row-device-nodes' },
   {
@@ -309,7 +315,7 @@ const SEARCH_ITEM_BLUEPRINTS: readonly SettingsSearchItemBlueprint[] = Object.fr
 // ==============================
 
 /**
- * 动态生成设置中心左侧导览 14 个一级分类元数据（严格保持 4 组顺序与作用域不变）。
+ * 动态生成设置中心左侧导览 15 个一级分类元数据（严格保持 4 组顺序与作用域不变）。
  */
 export function getSettingsNavSections(
   t: SettingsTranslator = defaultSettingsT,

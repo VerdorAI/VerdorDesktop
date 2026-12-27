@@ -29,6 +29,8 @@ import type {
   DeleteModelProviderResponse__Output,
   DeleteProviderAuthInput,
   DeleteProviderAuthResponse__Output,
+  DetectSystemProxyInput,
+  DetectSystemProxyResponseDto,
   DiscardWorkspaceFilesInput,
   DiscardWorkspaceFilesResponse__Output,
   FetchProviderModelsInput,
@@ -95,6 +97,8 @@ import type {
   SuggestCommitMessageResponse__Output,
   TestCapabilityModelInput,
   TestCapabilityModelResponse__Output,
+  TestNetworkProxyInput,
+  TestNetworkProxyResponseDto,
   TestProviderConnectionInput,
   TestProviderConnectionResponse__Output,
   UpdateHarnessAccountInput,
@@ -402,6 +406,10 @@ export interface ConfigDesktopApi {
   setMcpServerEnabled?(req: SetMcpServerEnabledInput): Promise<McpServerSummaryDto>;
   /** 触发指定 MCP 服务器强制重连与工具重载。 */
   reconnectMcpServer?(name: string): Promise<McpServerSummaryDto>;
+  /** 探测当前节点宿主机操作系统代理快照（`design/0089`）。 */
+  detectSystemProxy?(req?: DetectSystemProxyInput): Promise<DetectSystemProxyResponseDto>;
+  /** 通过当前节点网络栈执行代理连通性测试（`design/0089`）。 */
+  testNetworkProxy?(req?: TestNetworkProxyInput): Promise<TestNetworkProxyResponseDto>;
 }
 
 /**
@@ -492,6 +500,10 @@ export interface ConfigWriteBridge {
   setMcpServerEnabled(req: SetMcpServerEnabledInput): Promise<McpServerSummaryDto>;
   /** 触发指定 MCP 服务器强制重连与工具重载。 */
   reconnectMcpServer(name: string): Promise<McpServerSummaryDto>;
+  /** 探测当前节点宿主机操作系统代理快照（`design/0089`）。 */
+  detectSystemProxy?(req?: DetectSystemProxyInput): Promise<DetectSystemProxyResponseDto>;
+  /** 通过当前节点网络栈执行代理连通性测试（`design/0089`）。 */
+  testNetworkProxy?(req?: TestNetworkProxyInput): Promise<TestNetworkProxyResponseDto>;
 }
 
 // ==============================

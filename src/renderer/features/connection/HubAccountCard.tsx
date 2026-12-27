@@ -20,6 +20,7 @@ import {
   KeyRound,
   Laptop,
   Link2,
+  Network,
   Plus,
   RefreshCw,
   RotateCw,
@@ -45,6 +46,7 @@ import {
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
+import { useUiStore } from '@/stores/ui.store';
 import { REMOTE_INPUT_CLASS } from './remoteNodeConfig';
 
 // ==============================
@@ -109,6 +111,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
   className,
 }) => {
   const { t } = useAppTranslation('nav');
+  const { t: tSettings } = useAppTranslation('settings');
   const connection = useConnectionStore((s) => s.connection);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const probeResult = useConnectionStore((s) => s.probeResult);
@@ -1001,9 +1004,20 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
           <div
             role="alert"
             data-slot="hub-card-error"
-            className="mt-3 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
+            className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
           >
-            {presentError(actionError).message}
+            <span className="min-w-0 flex-1">{presentError(actionError).message}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-slot="hub-card-configure-proxy-btn"
+              onClick={() => useUiStore.getState().openSettingsModal('proxy')}
+              className="h-6 shrink-0 gap-1 px-2 text-[11.5px] text-foreground"
+            >
+              <Network className="size-3" strokeWidth={1.75} aria-hidden="true" />
+              <span>{tSettings('sections.proxy.configureProxyAction')}</span>
+            </Button>
           </div>
         ) : null}
 

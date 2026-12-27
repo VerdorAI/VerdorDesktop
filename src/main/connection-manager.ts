@@ -45,6 +45,7 @@ import {
   verifyTofuPubKey,
 } from '../shared/relay';
 import {
+  buildProxyEndpointKey,
   DEFAULT_ROUTING_POLICY,
   sanitizeRoutingPolicy,
   type CheckDaemonUpdateResponse__Output,
@@ -64,10 +65,12 @@ import {
   type HandshakeResponse__Output,
   type HarnessInfo__Output,
   type LocalDaemonProbeResult,
+  type LocalNetworkProxyStateDto,
   type NoticeFrame__Output,
   type RoutingPolicy,
   type SessionServerFrame__Output,
   type UpdateDaemonResponse__Output,
+  type UpdateLocalNetworkProxyInput,
   type WithNodeId,
 } from '../shared/types';
 import { normalizeUpdateChannel, type UpdateChannel } from '../shared/contracts/apis/updater';
@@ -115,9 +118,17 @@ import {
   DirectCredentialsStore,
   HubSessionStore,
   KnownDaemonsStore,
+  ProxyCredentialsStore,
   type SafeStorageAdapter,
   type StoredDirectCredential,
 } from './storage';
+import {
+  ProxyManager,
+  readLocalDaemonProxyAuthSafely,
+  type ElectronAppLike,
+  type ElectronNetModuleLike,
+  type ElectronSessionModuleLike,
+} from './network/proxy-manager';
 import type { HubE2eeDialDeps, TransportTarget } from './transport';
 
 // ==============================
@@ -151,6 +162,10 @@ export interface ConnectionManagerOptions {
   hubFetchImpl?: typeof globalThis.fetch;
   hubOpenExternalUrl?: (url: string) => Promise<void> | void;
   hubDialDeps?: Omit<HubE2eeDialDeps, 'hubService' | 'tofuStore'>;
+  proxyManager?: ProxyManager;
+  proxyElectronSession?: ElectronSessionModuleLike;
+  proxyElectronApp?: ElectronAppLike;
+  proxyElectronNet?: ElectronNetModuleLike;
 }
 
 /** `[Main]` 本地连接拨号前的随包基线守护服务预同步门控输入。 */
@@ -236,11 +251,14 @@ export class ConnectionManager extends EventEmitter {
   private readonly knownDaemons: KnownDaemonsStore;
   private readonly hubSessionStore: HubSessionStore;
   private readonly directCredentialsStore: DirectCredentialsStore;
+  private readonly proxyCredentialsStore: ProxyCredentialsStore;
+  private readonly proxyManager: ProxyManager;
   private readonly hubService: HubRpcService;
   private readonly rpc: VerdorRpcFacade;
   private readonly deviceRegistry: DeviceRegistry;
   private readonly cutoverFence: CutoverFenceController;
   private readonly routeOrchestrator: RouteOrchestrator;
+  private localProxyConvergeChain: Promise<void> = Promise.resolve();
 
   private sidecar: EphemeralSidecar;
   private readonly explicitDaemonBinary?: string;
@@ -297,10 +315,23 @@ export class ConnectionManager extends EventEmitter {
       this.paths.desktopDirectCredentialsFile,
       options.hubSafeStorage,
     );
+    this.proxyCredentialsStore = new ProxyCredentialsStore(
+      this.paths.desktopProxyCredentialsFile,
+      options.hubSafeStorage,
+    );
+    this.proxyManager =
+      options.proxyManager ??
+      new ProxyManager({
+        store: this.store,
+        credentials: this.proxyCredentialsStore,
+        electronSession: options.proxyElectronSession,
+        electronApp: options.proxyElectronApp,
+        electronNet: options.proxyElectronNet,
+      });
     this.hubService = new HubRpcService({
       sessionStore: this.hubSessionStore,
       knownDaemons: this.knownDaemons,
-      fetchImpl: options.hubFetchImpl,
+      fetchImpl: options.hubFetchImpl ?? this.proxyManager.createMainFetch(),
       openExternalUrl: options.hubOpenExternalUrl,
       localDaemon: {
         probePersistentIdentity: () => this.probePersistentLocalDaemonIdentity(),
@@ -324,6 +355,7 @@ export class ConnectionManager extends EventEmitter {
         tofuStore: this.knownDaemons,
         ...options.hubDialDeps,
       },
+      directTlsProxyResolver: (host, port) => this.proxyManager.resolveDirectTlsProxy(host, port),
     });
 
     this.deviceRegistry = new DeviceRegistry({
@@ -400,13 +432,28 @@ export class ConnectionManager extends EventEmitter {
         }
       }
 
-      // 2. CRITICAL SECURITY LOCK：ComputerController 严格锁定唯一本机 local_uds 槽位，
+      // 2. CRITICAL SECURITY LOCK：ComputerController 与本机代理双向收敛严格锁定唯一本机 local_uds 槽位，
       //    坚决丢弃一切来自远端节点的 computerControlState / configChanged 帧！
-      if (this.computerController && this.isLocalNoticeNode(frame.nodeId)) {
-        if (frame.payload === 'computerControlState' && frame.computerControlState) {
-          this.computerController.handleDaemonNotice(frame.computerControlState);
-        } else if (frame.payload === 'configChanged') {
-          void this.computerController.refreshStatus().catch(() => {});
+      if (this.isLocalNoticeNode(frame.nodeId)) {
+        if (this.computerController) {
+          if (frame.payload === 'computerControlState' && frame.computerControlState) {
+            this.computerController.handleDaemonNotice(frame.computerControlState);
+          } else if (frame.payload === 'configChanged') {
+            void this.computerController.refreshStatus().catch(() => {});
+          }
+        }
+        if (
+          frame.payload === 'configChanged' &&
+          frame.configChanged?.scope === 'network_proxy'
+        ) {
+          const targetLocalId = this.localNodeId;
+          if (targetLocalId) {
+            void this.convergeLocalNetworkProxy(targetLocalId, 'notice').catch((err) => {
+              logMainWarn('proxy', 'Failed to converge local network proxy from daemon notice', {
+                error: err instanceof Error ? err.message : String(err),
+              });
+            });
+          }
         }
       }
 
@@ -466,6 +513,114 @@ export class ConnectionManager extends EventEmitter {
   /** 获取主进程 `safeStorage` 直连凭据加密存储实例。 */
   public getDirectCredentialsStore(): DirectCredentialsStore {
     return this.directCredentialsStore;
+  }
+
+  /** 获取主进程 `safeStorage` 代理凭据加密存储实例（`design/0089`）。 */
+  public getProxyCredentialsStore(): ProxyCredentialsStore {
+    return this.proxyCredentialsStore;
+  }
+
+  /** 获取主进程网络代理统一管理器（`design/0089`）。 */
+  public getProxyManager(): ProxyManager {
+    return this.proxyManager;
+  }
+
+  /**
+   * 更新本机桌面端网络代理配置；若本机 UDS Daemon 在线，则立即同步推送并消除待收敛标记，
+   * 绝不串写任何远端设备。
+   */
+  public async updateLocalNetworkProxy(
+    req: UpdateLocalNetworkProxyInput,
+  ): Promise<LocalNetworkProxyStateDto> {
+    const localState = await this.proxyManager.updateLocalConfig({
+      ...req,
+      markPendingSync: true,
+    });
+    const localId = this.localNodeId;
+    const localSlot = localId ? this.slots.get(localId) : null;
+    if (
+      localId &&
+      localSlot &&
+      localSlot.isLocal &&
+      localSlot.status === 'connected' &&
+      this.rpc.isLocalUdsTransport(localId)
+    ) {
+      try {
+        const patch = this.proxyManager.buildDaemonSyncPatch(
+          req.clearAuth === true || !localState.authConfigured,
+        );
+        const updatedSummary = await this.rpc.updateSettings({ networkProxy: patch }, localId);
+        const daemonUpdatedAt = Number(updatedSummary.networkProxy?.updatedAtUnixMs || '0') || 0;
+        return this.proxyManager.markSyncedToLocalDaemon(daemonUpdatedAt || undefined);
+      } catch (err) {
+        logMainWarn('proxy', 'Failed to push local network proxy update to local daemon', {
+          localNodeId: localId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return localState;
+  }
+
+  /**
+   * 仅针对本机 `local_uds` 节点执行 Desktop ↔ Local Daemon 网络代理双向收敛（`design/0089`）。
+   *
+   * @remarks
+   * - 握手阶段：若桌面端在离线期间存在待推更新且 `localUpdatedAt >= daemonUpdatedAt`，推送至本机 Daemon 并清标；
+   * - 否则（含收到本机 `ConfigChangedNotice{ scope: "network_proxy" }` 或 CLI 修改本机 Daemon）：
+   *   回写 `DesktopStore`（保留 `applyToBrowser`），且在 `authConfigured` 变更时仅由同机安全只读
+   *   `~/.verdor/daemon/auth.json`（校验 `0600` + 禁软链）刷新 `ProxyCredentialsStore`，全程零 gRPC 传密。
+   */
+  public convergeLocalNetworkProxy(
+    localNodeId: string,
+    trigger: 'handshake' | 'notice' = 'handshake',
+  ): Promise<void> {
+    const task = this.localProxyConvergeChain.then(async () => {
+      const resolvedLocalId = localNodeId.trim();
+      if (!resolvedLocalId || this.localNodeId !== resolvedLocalId) {
+        return;
+      }
+      const slot = this.slots.get(resolvedLocalId);
+      if (
+        !slot ||
+        !slot.isLocal ||
+        slot.status !== 'connected' ||
+        !this.rpc.isLocalUdsTransport(resolvedLocalId)
+      ) {
+        return;
+      }
+
+      const summary = await this.rpc.getConfigSummary(resolvedLocalId);
+      const daemonProxy = summary.networkProxy;
+      if (!daemonProxy) {
+        return;
+      }
+
+      const localPref = this.proxyManager.getConfig();
+      const localUpdatedAt = localPref.updatedAtUnixMs || 0;
+      const daemonUpdatedAt = Number(daemonProxy.updatedAtUnixMs || '0') || 0;
+
+      if (
+        trigger === 'handshake' &&
+        localPref.pendingSyncToLocalDaemon &&
+        localUpdatedAt >= daemonUpdatedAt
+      ) {
+        const patch = this.proxyManager.buildDaemonSyncPatch(daemonProxy.authConfigured);
+        const updated = await this.rpc.updateSettings({ networkProxy: patch }, resolvedLocalId);
+        const nextTs = Number(updated.networkProxy?.updatedAtUnixMs || '0') || undefined;
+        this.proxyManager.markSyncedToLocalDaemon(nextTs);
+        return;
+      }
+
+      const daemonEndpointKey = buildProxyEndpointKey(daemonProxy);
+      const daemonCred =
+        daemonProxy.authConfigured && daemonEndpointKey
+          ? readLocalDaemonProxyAuthSafely(this.paths.daemonDir, daemonEndpointKey)
+          : null;
+      await this.proxyManager.applyConvergedFromLocalDaemon(daemonProxy, daemonCred);
+    });
+    this.localProxyConvergeChain = task.catch(() => undefined);
+    return task;
   }
 
   /** 获取多设备权威身份注册表。 */
@@ -1599,6 +1754,13 @@ export class ConnectionManager extends EventEmitter {
       if (isHubRelay && normalizedHandshake.daemonId) {
         void this.maybeAutoEnrollDirectCredential(normalizedHandshake.daemonId);
       }
+      if (isLocalMode && isLocalUds) {
+        void this.convergeLocalNetworkProxy(resolvedDeviceId, 'handshake').catch((err) => {
+          logMainWarn('proxy', 'Failed to converge local network proxy after handshake', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+      }
       if (!isLocalMode) {
         this.routeOrchestrator.scheduleBackgroundPromotion(resolvedDeviceId, false);
       }
@@ -1851,6 +2013,7 @@ export class ConnectionManager extends EventEmitter {
   }
 
   public async shutdown(): Promise<void> {
+    this.proxyManager.dispose();
     this.routeOrchestrator.dispose();
     this.hubService.cancelPendingOAuthFlow();
     await this.disconnect();

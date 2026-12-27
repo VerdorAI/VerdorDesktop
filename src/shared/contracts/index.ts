@@ -35,6 +35,7 @@ export type {
   DesktopEventSubscriptions,
   DesktopHubBridge,
   DesktopProjectBridge,
+  DesktopProxyBridge,
   DesktopQuitGuardBridge,
   DesktopUsageBridge,
   DesktopWorkspaceBridge,

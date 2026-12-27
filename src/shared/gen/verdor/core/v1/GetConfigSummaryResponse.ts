@@ -8,6 +8,7 @@ import type { CustomAcpProviderSummary as _verdor_core_v1_CustomAcpProviderSumma
 import type { BrowserAllowedDomains as _verdor_core_v1_BrowserAllowedDomains, BrowserAllowedDomains__Output as _verdor_core_v1_BrowserAllowedDomains__Output } from '../../../verdor/core/v1/BrowserAllowedDomains';
 import type { ComputerAllowedApps as _verdor_core_v1_ComputerAllowedApps, ComputerAllowedApps__Output as _verdor_core_v1_ComputerAllowedApps__Output } from '../../../verdor/core/v1/ComputerAllowedApps';
 import type { MarketplaceSettingsSummary as _verdor_core_v1_MarketplaceSettingsSummary, MarketplaceSettingsSummary__Output as _verdor_core_v1_MarketplaceSettingsSummary__Output } from '../../../verdor/core/v1/MarketplaceSettingsSummary';
+import type { NetworkProxySettingsSummary as _verdor_core_v1_NetworkProxySettingsSummary, NetworkProxySettingsSummary__Output as _verdor_core_v1_NetworkProxySettingsSummary__Output } from '../../../verdor/core/v1/NetworkProxySettingsSummary';
 
 export interface GetConfigSummaryResponse {
   'defaultProvider'?: (string);
@@ -57,6 +58,7 @@ export interface GetConfigSummaryResponse {
   'directAdvertiseAddrs'?: (string)[];
   'directEffectiveListenAddr'?: (string);
   'marketplace'?: (_verdor_core_v1_MarketplaceSettingsSummary | null);
+  'networkProxy'?: (_verdor_core_v1_NetworkProxySettingsSummary | null);
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";
@@ -115,6 +117,7 @@ export interface GetConfigSummaryResponse__Output {
   'directAdvertiseAddrs': (string)[];
   'directEffectiveListenAddr': (string);
   'marketplace': (_verdor_core_v1_MarketplaceSettingsSummary__Output | null);
+  'networkProxy': (_verdor_core_v1_NetworkProxySettingsSummary__Output | null);
   '_browserUseEnabled'?: "browserUseEnabled";
   '_enableFullCdpAccess'?: "enableFullCdpAccess";
   '_computerUseEnabled'?: "computerUseEnabled";

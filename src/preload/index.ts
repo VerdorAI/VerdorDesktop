@@ -44,6 +44,7 @@ import {
   devicesApi,
   hubApi,
   notificationsApi,
+  proxyApi,
   type PreloadInvokeFn,
 } from './namespaces/index';
 
@@ -73,6 +74,7 @@ function createVerdorApi(
     artifact: createArtifactApi(invoke),
     notifications: notificationsApi,
     diagnostics: createDiagnosticsApi(invoke),
+    proxy: proxyApi,
     ...createWorkspaceApi(invoke),
     ...createConfigApi(invoke),
     ...createPluginApi(invoke),

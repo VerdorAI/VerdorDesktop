@@ -23,6 +23,7 @@ import {
   FileText,
   Keyboard,
   Loader2,
+  Network,
   PackageCheck,
   RefreshCw,
 } from 'lucide-react';
@@ -620,6 +621,17 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                     >
                       <ExternalLink className="size-3" strokeWidth={1.75} />
                       <span>{t('sections.about.goToDownload')}</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-slot="settings-about-configure-proxy-btn"
+                      onClick={() => setSettingsSection('proxy')}
+                      className="h-7 gap-1 px-2 text-[12px]"
+                    >
+                      <Network className="size-3" strokeWidth={1.75} />
+                      <span>{t('sections.proxy.configureProxyAction')}</span>
                     </Button>
                   </>
                 ) : (desktopUpdate.status === 'downloaded' ||

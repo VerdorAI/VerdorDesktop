@@ -83,6 +83,8 @@ import type {
   DeleteModelProviderResponse__Output,
   DeleteProviderAuthInput,
   DeleteProviderAuthResponse__Output,
+  DetectSystemProxyInput,
+  DetectSystemProxyResponseDto,
   DeleteSessionResponse__Output,
   DesktopPreferences,
   DiscardWorkspaceFilesInput,
@@ -265,6 +267,8 @@ import type {
   StageWorkspaceFilesResponse__Output,
   StreamErrorEvent,
   TaskScope,
+  TestNetworkProxyInput,
+  TestNetworkProxyResponseDto,
   TestProviderConnectionInput,
   TestProviderConnectionResponse__Output,
   UpdateAutomationInputDto,
@@ -444,6 +448,9 @@ export class WebConnectAdapter implements VerdorClient {
 
   /** 纯静态 Web 运行时不支持本地电脑控制，诚实降级为 `undefined`。 */
   readonly computer: undefined = undefined;
+
+  /** 纯静态 Web 运行时无本机 Electron 网络栈代理，诚实降级为 `undefined`（`design/0089`）。 */
+  readonly proxy: undefined = undefined;
 
   /**
    * 纯静态 Web 运行时不持有 Electron 原生 `WebContentsView`（`canEmbedNativeBrowser === false`），
@@ -1532,6 +1539,16 @@ export class WebConnectAdapter implements VerdorClient {
   /** 触发远端指定 MCP 服务器强制重连与工具重载。 */
   reconnectMcpServer(name: string): Promise<McpServerSummaryDto> {
     return serviceRpc.reconnectMcpServerViaConnect(this.getEndpointConfig(), name);
+  }
+
+  /** 探测远端节点宿主机操作系统代理快照（`design/0089`）。 */
+  detectSystemProxy(req?: DetectSystemProxyInput): Promise<DetectSystemProxyResponseDto> {
+    return serviceRpc.detectSystemProxyViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 通过远端节点网络栈验证代理或草稿连通性（`design/0089`）。 */
+  testNetworkProxy(req?: TestNetworkProxyInput): Promise<TestNetworkProxyResponseDto> {
+    return serviceRpc.testNetworkProxyViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 获取远端节点身份与公钥指纹摘要。 */

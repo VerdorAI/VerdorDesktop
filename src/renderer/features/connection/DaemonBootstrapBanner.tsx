@@ -9,11 +9,12 @@
 import * as React from 'react';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { presentError } from '@/lib/presentError';
-import { FolderOpen, Globe, Loader2, RefreshCw } from 'lucide-react';
+import { FolderOpen, Globe, Loader2, Network, RefreshCw } from 'lucide-react';
 import { clampPercentInt } from '@shared/contracts/apis/updater';
 import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
 // 导出属性契约与本地服务准备卡片组件
@@ -47,6 +48,7 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
   className,
 }) => {
   const { t } = useAppTranslation('nav');
+  const { t: tSettings } = useAppTranslation('settings');
   const peakRef = React.useRef<{ key: string; value: number }>({ key: '', value: 0 });
   const isPreparing =
     bootstrap.status === 'checking' ||
@@ -173,6 +175,20 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
               <FolderOpen className="size-3.5" strokeWidth={1.75} />
               <span>{t('connection.bootstrap.selectLocalBinary')}</span>
             </Button>
+
+            {isError || Boolean(bootstrap.error) ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-slot="daemon-bootstrap-proxy-btn"
+                onClick={() => useUiStore.getState().openSettingsModal('proxy')}
+                className="h-7 gap-1.5 px-2.5 text-[12px]"
+              >
+                <Network className="size-3.5" strokeWidth={1.75} />
+                <span>{tSettings('sections.proxy.configureProxyAction')}</span>
+              </Button>
+            ) : null}
 
             {onSkipToRemote ? (
               <Button

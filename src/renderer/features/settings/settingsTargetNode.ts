@@ -13,13 +13,14 @@
 import * as React from 'react';
 import { create } from 'zustand';
 import type { VerdorClient } from '@shared/contracts/desktop-api';
-import type {
-  DeviceRecord,
-  GetConfigSummaryResponse__Output,
-  HandshakeResponse__Output,
-  HarnessInfo__Output,
+import {
+  OFFLINE_LOCAL_NODE_SENTINEL,
+  type DeviceRecord,
+  type GetConfigSummaryResponse__Output,
+  type HandshakeResponse__Output,
+  type HarnessInfo__Output,
 } from '@shared/types/index';
-import { getVerdorClient } from '@/platform/runtime';
+import * as platformRuntime from '@/platform/runtime';
 import {
   isDeviceLive,
   resolvePreferredTargetNodeId,
@@ -56,6 +57,30 @@ export const useSettingsTargetNodeStore = create<SettingsTargetNodeStoreState>((
 // ==============================
 
 /**
+ * 判断当前设置目标是否为离线本机哨兵（`__local__`）且尚未出现活跃本机设备。
+ */
+export function isOfflineLocalSettingsTarget(
+  targetNodeId: string | null | undefined,
+  devices: readonly DeviceRecord[] = [],
+): boolean {
+  if (targetNodeId !== OFFLINE_LOCAL_NODE_SENTINEL) {
+    return false;
+  }
+  return !devices.some((device) => device.isLocal && isDeviceLive(device));
+}
+
+function isElectronRuntimeSafe(): boolean {
+  try {
+    return (
+      typeof platformRuntime.getPlatformCapabilities === 'function' &&
+      platformRuntime.getPlatformCapabilities().runtime === 'electron'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 结合用户显式选定的 `selectedNodeId` 与当前连接池快照，解析最终生效的单机设置目标设备 ID。
  */
 export function resolveSettingsTargetNodeId(
@@ -73,6 +98,18 @@ export function resolveSettingsTargetNodeId(
   >,
 ): string | null {
   const cleanSelected = selectedNodeId?.trim() || null;
+  const isElectron = isElectronRuntimeSafe();
+  const liveLocalDevice = connState.devices.find(
+    (device) => device.isLocal && isDeviceLive(device),
+  );
+
+  if (cleanSelected === OFFLINE_LOCAL_NODE_SENTINEL) {
+    if (liveLocalDevice) {
+      return liveLocalDevice.deviceId;
+    }
+    return OFFLINE_LOCAL_NODE_SENTINEL;
+  }
+
   if (connState.devices.length > 0) {
     if (cleanSelected) {
       const selectedDevice = connState.devicesById[cleanSelected];
@@ -80,12 +117,22 @@ export function resolveSettingsTargetNodeId(
         return selectedDevice.deviceId;
       }
     }
-    return resolvePreferredTargetNodeId(connState);
+    const preferred = resolvePreferredTargetNodeId(connState);
+    if (preferred) {
+      return preferred;
+    }
+    return isElectron ? OFFLINE_LOCAL_NODE_SENTINEL : null;
   }
   if (cleanSelected) {
     return cleanSelected;
   }
-  return connState.focusedNodeId ?? connState.activeNodeId ?? null;
+  const fallback = connState.focusedNodeId ?? connState.activeNodeId ?? null;
+  if (fallback) {
+    return fallback;
+  }
+  return isElectron && connState.connection.status !== 'connected'
+    ? OFFLINE_LOCAL_NODE_SENTINEL
+    : null;
 }
 
 /**
@@ -110,13 +157,14 @@ export function getEffectiveSettingsTargetNodeId(explicitNodeId?: string | null)
  * 杜绝切换设置对象时误打活跃会话所在节点；兼容未桩化 `forNode` 的精简单测客户端。
  */
 export function getSettingsScopedClient(explicitNodeId?: string | null): VerdorClient {
-  const client = getVerdorClient();
+  const client = platformRuntime.getVerdorClient();
   const targetId = getEffectiveSettingsTargetNodeId(explicitNodeId);
   const forNode = client.forNode as ((nodeId: string) => VerdorClient) | undefined;
   if (
     targetId &&
     targetId !== 'default' &&
     targetId !== 'all' &&
+    targetId !== OFFLINE_LOCAL_NODE_SENTINEL &&
     typeof forNode === 'function'
   ) {
     return forNode.call(client, targetId);
@@ -170,6 +218,7 @@ export interface SettingsTargetDeviceSnapshot {
   readonly device: DeviceRecord | null;
   readonly isConnected: boolean;
   readonly isLocalTransport: boolean;
+  readonly isOfflineLocal: boolean;
   readonly endpointAddress: string;
   readonly harnesses: readonly HarnessInfo__Output[];
   readonly handshake: HandshakeResponse__Output | null;
@@ -178,7 +227,7 @@ export interface SettingsTargetDeviceSnapshot {
 }
 
 /**
- * 订阅当前设置目标设备的完整运行态视图（兼容多设备池与旧版单节点连接态）。
+ * 订阅当前设置目标设备的完整运行态视图（兼容多设备池、离线本机哨兵与旧版单节点连接态）。
  */
 export function useSettingsTargetDevice(
   explicitNodeId?: string | null,
@@ -190,6 +239,7 @@ export function useSettingsTargetDevice(
       ? cleanExplicit
       : resolvedTargetNodeId;
 
+  const devices = useConnectionStore((s) => s.devices);
   const devicesById = useConnectionStore((s) => s.devicesById);
   const connection = useConnectionStore((s) => s.connection);
   const configSummaryByNode = useConnectionStore((s) => s.configSummaryByNode);
@@ -197,6 +247,21 @@ export function useSettingsTargetDevice(
   const fallbackConfigNodeId = useConnectionStore((s) => s.configSummaryNodeId);
 
   return React.useMemo(() => {
+    if (isOfflineLocalSettingsTarget(targetNodeId, devices)) {
+      return {
+        targetNodeId: OFFLINE_LOCAL_NODE_SENTINEL,
+        device: null,
+        isConnected: false,
+        isLocalTransport: false,
+        isOfflineLocal: true,
+        endpointAddress: '',
+        harnesses: [],
+        handshake: null,
+        configSummary: null,
+        nodeKey: OFFLINE_LOCAL_NODE_SENTINEL,
+      };
+    }
+
     const device = targetNodeId ? (devicesById[targetNodeId] ?? null) : null;
     if (device) {
       const summary = configSummaryByNode[device.deviceId] ?? null;
@@ -205,6 +270,7 @@ export function useSettingsTargetDevice(
         device,
         isConnected: device.status === 'connected',
         isLocalTransport: device.status === 'connected' && device.isLocalTransport === true,
+        isOfflineLocal: false,
         endpointAddress: device.endpointAddress,
         harnesses: device.harnesses,
         handshake: device.handshake,
@@ -223,6 +289,7 @@ export function useSettingsTargetDevice(
       isConnected: connection.status === 'connected',
       isLocalTransport:
         connection.status === 'connected' && connection.isLocalTransport === true,
+      isOfflineLocal: false,
       endpointAddress: connection.endpointAddress,
       harnesses: connection.harnesses,
       handshake: connection.handshake,
@@ -236,6 +303,7 @@ export function useSettingsTargetDevice(
     connection.harnesses,
     connection.isLocalTransport,
     connection.status,
+    devices,
     devicesById,
     fallbackConfigNodeId,
     fallbackConfigSummary,

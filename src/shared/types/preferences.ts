@@ -48,6 +48,11 @@ import {
   type MarketplaceLiveMetricsDto,
 } from './plugin/market';
 import type { ConnectionMode, RemoteTransportKind, RoutingPolicy } from './connection';
+import type {
+  DesktopNetworkProxyPreferences,
+  NetworkProxySettingsPatchInput,
+  NetworkProxySettingsSummaryDto,
+} from './proxy';
 
 // ==============================
 // Proto 脱敏配置类型重导出
@@ -165,6 +170,7 @@ export type GetConfigSummaryResponse__Output = Omit<
   | 'directAdvertiseAddrs'
   | 'directEffectiveListenAddr'
   | 'marketplace'
+  | 'networkProxy'
 > & {
   directAutoEnabled?: boolean;
   directAllowPublicWan?: boolean;
@@ -173,6 +179,7 @@ export type GetConfigSummaryResponse__Output = Omit<
   directAdvertiseAddrs?: string[];
   directEffectiveListenAddr?: string;
   marketplace?: MarketplaceSettingsSummaryDto | null;
+  networkProxy?: NetworkProxySettingsSummaryDto | null;
 };
 
 // ==============================
@@ -646,6 +653,8 @@ export interface UpdateSettingsInput {
   readonly computerUseAllowedApps?: readonly string[];
   /** 应用市场设置与全局发现策略局部更新载荷（`design/0087`）。 */
   readonly marketplace?: MarketplaceSettingsPatchInput;
+  /** 网络代理配置局部更新载荷（`design/0089`）。 */
+  readonly networkProxy?: NetworkProxySettingsPatchInput;
 }
 
 /**
@@ -1576,6 +1585,8 @@ export interface DesktopPreferences {
   viewScope?: 'all' | string;
   /** 在「全部设备」视角下新建对话时默认预选的上次目标设备 ID（`design/0082`）。 */
   lastNewSessionDeviceId?: string;
+  /** 本机客户端非密网络代理偏好设置（绝不含明文密码，`design/0089`）。 */
+  networkProxy?: DesktopNetworkProxyPreferences;
 }
 
 // ==============================

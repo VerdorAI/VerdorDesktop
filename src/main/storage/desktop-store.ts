@@ -25,6 +25,7 @@ import {
   ensurePrivateDir,
   sanitizeDevicesMetaMap,
   sanitizeDeviceUserMetadata,
+  sanitizeNetworkProxyPreferences,
   sanitizePreferences,
   VALID_REMOTE_TRANSPORTS,
   writeJsonAtomically,
@@ -262,6 +263,12 @@ export class DesktopStore {
       } else {
         delete merged.lastNewSessionDeviceId;
       }
+    }
+    if ('networkProxy' in patch) {
+      merged.networkProxy = sanitizeNetworkProxyPreferences(
+        patch.networkProxy,
+        current.networkProxy,
+      );
     }
     return this.savePreferences(merged);
   }

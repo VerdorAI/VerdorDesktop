@@ -43,3 +43,9 @@ export {
   KnownDaemonsSecurityError,
   KnownDaemonsStore,
 } from './known-daemons';
+export {
+  ProxyCredentialsSecurityError,
+  ProxyCredentialsStore,
+  type ProxyCredentialsSaveResult,
+  type StoredProxyCredential,
+} from './proxy-credentials';

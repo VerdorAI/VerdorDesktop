@@ -46,6 +46,7 @@ export {
   parseHostPort,
   probeAndPinTlsCertificates,
   verifyPeerCertificateFingerprint,
+  type DirectTlsProxyResolver,
 } from './direct-tls';
 export { dialSshTunnelTransport, ManagedSshTunnel } from './ssh-tunnel';
 export {
@@ -54,6 +55,7 @@ export {
   DEFAULT_HUB_RELAY_WS_PATH,
   dialHubE2eeTransport,
   HubE2eeTunnel,
+  resolveDefaultWebSocketFactory,
   resolveRelaySocketBaseDir,
   WebSocketBinaryTransport,
   type HubE2eeDialDeps,

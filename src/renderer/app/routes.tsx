@@ -38,7 +38,7 @@ export type NodeDrawerKind = 'harnesses' | 'config';
 /** 全屏工作区检查器路由的子视图页签标识。 */
 export type WorkspaceRouteTab = 'changes' | 'worktrees' | 'checkpoints';
 
-/** 设置路由的子分区标识（覆盖全局设置模态窗 10 大分类，并向后兼容 `fonts` / `harnesses` / `extensions` / `diagnostics` 深链）。 */
+/** 设置路由的子分区标识（覆盖全局设置模态窗 15 大分类，并向后兼容 `fonts` / `harnesses` / `extensions` / `diagnostics` 深链）。 */
 export type SettingsRouteSection =
   | 'appearance'
   | 'typography'
@@ -48,6 +48,7 @@ export type SettingsRouteSection =
   | 'models'
   | 'agents'
   | 'advanced'
+  | 'marketplace'
   | 'harnesses'
   | 'instructions'
   | 'extensions'
@@ -55,6 +56,7 @@ export type SettingsRouteSection =
   | 'conversations'
   | 'browser'
   | 'computer'
+  | 'proxy'
   | 'devices'
   | 'about'
   | 'diagnostics';
@@ -232,6 +234,7 @@ const VALID_SETTINGS_ROUTE_SECTIONS: ReadonlySet<string> = new Set<SettingsRoute
   'models',
   'agents',
   'advanced',
+  'marketplace',
   'harnesses',
   'instructions',
   'extensions',
@@ -239,6 +242,7 @@ const VALID_SETTINGS_ROUTE_SECTIONS: ReadonlySet<string> = new Set<SettingsRoute
   'conversations',
   'browser',
   'computer',
+  'proxy',
   'devices',
   'about',
   'diagnostics',

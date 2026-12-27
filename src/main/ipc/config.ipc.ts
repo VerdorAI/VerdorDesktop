@@ -8,6 +8,7 @@ import type {
   DeleteModelCatalogBindingInput,
   DeleteModelProviderInput,
   DeleteProviderAuthInput,
+  DetectSystemProxyInput,
   FetchProviderModelsInput,
   GetHarnessThirdPartyModelsInput,
   ListHarnessAccountsInput,
@@ -18,6 +19,7 @@ import type {
   SetMcpServerEnabledInput,
   SetProviderAuthInput,
   TestCapabilityModelInput,
+  TestNetworkProxyInput,
   TestProviderConnectionInput,
   UpdateHarnessAccountInput,
   UpdateHarnessConfigInput,
@@ -140,6 +142,12 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
   handleScoped(IPC_INVOKE.configReconnectMcpServer, (bridge, [name]) =>
     bridge.reconnectMcpServer(name as string),
   );
+  handleScoped(IPC_INVOKE.configDetectSystemProxy, (bridge, [req]) =>
+    bridge.detectSystemProxy(req as DetectSystemProxyInput | undefined),
+  );
+  handleScoped(IPC_INVOKE.configTestNetworkProxy, (bridge, [req]) =>
+    bridge.testNetworkProxy(req as TestNetworkProxyInput | undefined),
+  );
 
   return [
     IPC_INVOKE.configGetSummary,
@@ -175,5 +183,7 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.configDeleteMcpServer,
     IPC_INVOKE.configSetMcpServerEnabled,
     IPC_INVOKE.configReconnectMcpServer,
+    IPC_INVOKE.configDetectSystemProxy,
+    IPC_INVOKE.configTestNetworkProxy,
   ];
 }

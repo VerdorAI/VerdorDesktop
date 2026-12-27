@@ -1124,7 +1124,10 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           'default';
         invalidateModelMetadataCatalog(currentNodeKey);
         invalidateModelRegistryOverview(currentNodeKey);
-        void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+        void useConnectionStore
+          .getState()
+          .refreshConfigSummary(frame.nodeId || undefined)
+          .catch(() => {});
         const configScope = (
           frame.configChanged?.scope ??
           ((rawNoticeFrame.config_changed as { scope?: string } | undefined)?.scope ?? '')

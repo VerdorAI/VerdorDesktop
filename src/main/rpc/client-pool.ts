@@ -26,7 +26,10 @@ import { resolveLocale, type SupportedLocale } from '../../shared/i18n/index';
 import type { DesktopRuntimeProfile } from '../app/runtime-isolation';
 import { getMainLocale } from '../i18n';
 import { resolveProtoRootDir } from '../daemon/locator';
-import { dialDirectTlsTransport } from '../transport/direct-tls';
+import {
+  dialDirectTlsTransport,
+  type DirectTlsProxyResolver,
+} from '../transport/direct-tls';
 import { dialHubE2eeTransport, type HubE2eeDialDeps } from '../transport/hub-e2ee';
 import { dialSshTunnelTransport } from '../transport/ssh-tunnel';
 import type { DialedTransport, TransportTarget } from '../transport/types';
@@ -193,6 +196,11 @@ export interface GrpcClientPoolOptions {
    * 拨号 `hub_zk_relay` 零知识中继隧道时注入的 Hub 服务与本地 TOFU 信任库依赖。
    */
   hubDialDeps?: HubE2eeDialDeps;
+
+  /**
+   * 拨号 `direct_tcp`（Direct TLS 1.3）时解析上游代理跳点的可选回调（`design/0089`）。
+   */
+  directTlsProxyResolver?: DirectTlsProxyResolver;
 }
 
 // ==============================
@@ -203,13 +211,16 @@ export interface GrpcClientPoolOptions {
 async function dialTransport(
   target: TransportTarget,
   hubDialDeps?: HubE2eeDialDeps,
-  opts?: { readonly timeoutMs?: number },
+  opts?: { readonly timeoutMs?: number; readonly directTlsProxyResolver?: DirectTlsProxyResolver },
 ): Promise<DialedTransport> {
   switch (target.kind) {
     case 'uds':
       return dialUdsTransport(target.socketPath);
     case 'direct_tcp':
-      return dialDirectTlsTransport(target.config, opts);
+      return dialDirectTlsTransport(target.config, {
+        timeoutMs: opts?.timeoutMs,
+        proxyResolver: opts?.directTlsProxyResolver,
+      });
     case 'ssh_tunnel':
       return dialSshTunnelTransport(target.config);
     case 'hub_zk_relay':
@@ -239,6 +250,7 @@ export class GrpcClientPool {
   private readonly clientVersion: string;
   private readonly pkg: VerdorCoreGrpcPackage;
   private readonly hubDialDeps?: HubE2eeDialDeps;
+  private readonly directTlsProxyResolver?: DirectTlsProxyResolver;
   private readonly connections = new Map<string, NodeRpcConnection>();
   private readonly pendingOps = new Map<string, Promise<unknown>>();
   private readonly inFlightByConn = new WeakMap<NodeRpcConnection, ConnectionInFlightState>();
@@ -255,6 +267,7 @@ export class GrpcClientPool {
     this.clientId = options.clientId;
     this.clientVersion = options.clientVersion ?? '0.1.0';
     this.hubDialDeps = options.hubDialDeps;
+    this.directTlsProxyResolver = options.directTlsProxyResolver;
     const protoRoot = resolveProtoRootDir(options.protoRootDir);
     this.pkg = loadVerdorCorePackage(protoRoot);
   }
@@ -448,7 +461,10 @@ export class GrpcClientPool {
     nodeId: string,
     opts?: { readonly timeoutMs?: number },
   ): Promise<NodeRpcConnection> {
-    const dialed = await dialTransport(target, this.hubDialDeps, opts);
+    const dialed = await dialTransport(target, this.hubDialDeps, {
+      ...opts,
+      directTlsProxyResolver: this.directTlsProxyResolver,
+    });
     try {
       return this.buildNodeConnection(nodeId, dialed);
     } catch (err) {
@@ -648,7 +664,9 @@ export class GrpcClientPool {
     return this.runSerialized(nodeId, async () => {
       await this.closeNodeInternal(nodeId);
 
-      const dialed = await dialTransport(target, this.hubDialDeps);
+      const dialed = await dialTransport(target, this.hubDialDeps, {
+        directTlsProxyResolver: this.directTlsProxyResolver,
+      });
       try {
         const connection = this.buildNodeConnection(nodeId, dialed);
         this.connections.set(nodeId, connection);

@@ -22,6 +22,7 @@ import {
   Keyboard,
   Laptop,
   Monitor,
+  Network,
   Palette,
   Puzzle,
   Search,
@@ -30,6 +31,7 @@ import {
   Type,
   X,
 } from 'lucide-react';
+import type { NetworkProxyMode } from '@shared/types/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatKeybindingHint } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
@@ -95,6 +97,9 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
   const profiles = useConnectionStore((s) => s.profiles);
   const {
     targetNodeId,
+    device: targetDevice,
+    isLocalTransport: targetIsLocalTransport,
+    isOfflineLocal: targetIsOfflineLocal,
     nodeKey,
     harnesses: targetHarnesses,
     configSummary: targetConfigSummary,
@@ -131,6 +136,49 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const navHoverPlate = useHoverPlate({ coalesce: true });
   const [desktopVersionLabel, setDesktopVersionLabel] = React.useState<string | null>(null);
+  const [localProxyMode, setLocalProxyMode] = React.useState<NetworkProxyMode | null>(null);
+
+  const capabilities = getPlatformCapabilities();
+  const isElectron = capabilities.runtime === 'electron';
+  const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
+
+  React.useEffect(() => {
+    if (!isElectron) return;
+    let active = true;
+    let unsub: (() => void) | undefined;
+    try {
+      const proxyBridge = getVerdorClient()?.proxy;
+      if (!proxyBridge) return;
+      void proxyBridge
+        .getLocalConfig()
+        .then((snap) => {
+          if (active && snap?.config?.mode) {
+            setLocalProxyMode(snap.config.mode);
+          }
+        })
+        .catch(() => {});
+      if (typeof proxyBridge.onLocalStateChanged === 'function') {
+        unsub = proxyBridge.onLocalStateChanged((snap) => {
+          if (active && snap?.config?.mode) {
+            setLocalProxyMode(snap.config.mode);
+          }
+        });
+      }
+    } catch {
+      // 测试环境或客户端未初始化时静默省略
+    }
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [isElectron]);
+
+  const targetIsLocal =
+    targetIsOfflineLocal ||
+    (targetDevice !== null ? targetDevice.isLocal : targetIsLocalTransport);
+  const resolvedProxyMode: NetworkProxyMode | null = targetIsOfflineLocal
+    ? localProxyMode
+    : (targetConfigSummary?.networkProxy?.mode ?? (targetIsLocal ? localProxyMode : null));
 
   const hasSearchResults = Boolean(searchResultsNode);
   React.useEffect(() => {
@@ -158,10 +206,6 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
       active = false;
     };
   }, [isMobile]);
-
-  const capabilities = getPlatformCapabilities();
-  const isElectron = capabilities.runtime === 'electron';
-  const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
 
   // 计算可用设备节点数：优先读取统一去重设备池，旧单节点态回退合并本机与支持档案
   const deviceCount = React.useMemo(() => {
@@ -322,6 +366,18 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
               className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full border border-amber/35 bg-amber/10 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-amber"
             >
               {t('nav.marketplacePendingBadge', { count: marketplacePendingApprovals })}
+            </span>
+          ) : null}
+
+          {item.id === 'proxy' &&
+          (resolvedProxyMode === 'manual' || resolvedProxyMode === 'direct') ? (
+            <span
+              data-slot="settings-nav-proxy-badge"
+              className="tabular inline-flex min-w-[18px] items-center justify-center rounded-full bg-background/70 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-muted-foreground"
+            >
+              {resolvedProxyMode === 'manual'
+                ? t('nav.proxyManualBadge')
+                : t('nav.proxyDirectBadge')}
             </span>
           ) : null}
 
@@ -540,6 +596,8 @@ function renderNavIcon(iconName: string): React.ReactNode {
       return <Globe className={cls} strokeWidth={1.75} />;
     case 'monitor':
       return <Monitor className={cls} strokeWidth={1.75} />;
+    case 'network':
+      return <Network className={cls} strokeWidth={1.75} />;
     case 'history':
       return <History className={cls} strokeWidth={1.75} />;
     case 'laptop':

@@ -34,6 +34,7 @@ import {
 } from '@/components/layout/WindowControls';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { OFFLINE_LOCAL_NODE_SENTINEL } from '@shared/types/index';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useMarketStore } from '@/stores/market.store';
@@ -55,6 +56,7 @@ import { DevicesConnectionSection } from './sections/DevicesConnectionSection';
 import { GlobalInstructionsSection } from './sections/GlobalInstructionsSection';
 import { MarketplaceSection } from './sections/MarketplaceSection';
 import { ModelsProvidersSection } from './sections/ModelsProvidersSection';
+import { NetworkProxySection } from './sections/NetworkProxySection';
 import { NotificationsSection } from './sections/NotificationsSection';
 import { ShortcutsAboutSection } from './sections/ShortcutsAboutSection';
 import { ShortcutsSection } from './sections/ShortcutsSection';
@@ -129,6 +131,7 @@ const SETTINGS_VISUAL_ORDER = new Map<SettingsSectionId, number>(
       'conversations',
       'browser',
       'computer',
+      'proxy',
       'about',
     ] as const satisfies readonly SettingsSectionId[]
   ).map((id, index) => [id, index]),
@@ -239,16 +242,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
         const preferred = useConnectionStore.getState().getPreferredTargetNodeId();
         const currentSelected = useSettingsTargetNodeStore.getState().selectedNodeId;
         const connState = useConnectionStore.getState();
+        const hasLiveLocalDevice = connState.devices.some(
+          (device) => device.isLocal && (device.status === 'connected' || device.reconnecting),
+        );
         const stillLive =
-          currentSelected &&
-          (connState.devices.length === 0 ||
+          Boolean(currentSelected) &&
+          ((currentSelected === OFFLINE_LOCAL_NODE_SENTINEL && !hasLiveLocalDevice) ||
+            connState.devices.length === 0 ||
             Boolean(
-              connState.devicesById[currentSelected] &&
+              currentSelected &&
+                connState.devicesById[currentSelected] &&
                 (connState.devicesById[currentSelected].status === 'connected' ||
                   connState.devicesById[currentSelected].reconnecting),
             ));
         if (!stillLive && preferred) {
           useSettingsTargetNodeStore.getState().setSelectedNodeId(preferred);
+        } else if (!stillLive && !preferred && getPlatformCapabilities().runtime === 'electron') {
+          useSettingsTargetNodeStore.getState().setSelectedNodeId(OFFLINE_LOCAL_NODE_SENTINEL);
         }
       }
       if (isMobile) {
@@ -698,6 +708,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ activityBar, class
         return <BrowserSection focusRowId={highlightedRowId} />;
       case 'computer':
         return <ComputerSection focusRowId={highlightedRowId} />;
+      case 'proxy':
+        return <NetworkProxySection focusRowId={highlightedRowId} />;
       case 'devices':
         return <DevicesConnectionSection focusRowId={highlightedRowId} />;
       case 'about':

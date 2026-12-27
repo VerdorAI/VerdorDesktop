@@ -170,17 +170,7 @@ export class WebSocketBinaryTransport implements BinaryTransport {
     timeoutMs = DEFAULT_HUB_RELAY_CONNECT_TIMEOUT_MS,
     factory?: WebSocketFactory,
   ): Promise<WebSocketBinaryTransport> {
-    const createWs: WebSocketFactory =
-      factory ??
-      ((url) => {
-        const GlobalWs = globalThis.WebSocket as unknown as
-          | (new (url: string) => WebSocketLike)
-          | undefined;
-        if (typeof GlobalWs !== 'function') {
-          throw new Error('当前运行时缺少原生 WebSocket 支持，无法建立 VerdorHub 中继连接');
-        }
-        return new GlobalWs(url);
-      });
+    const createWs: WebSocketFactory = factory ?? resolveDefaultWebSocketFactory();
 
     const ws = createWs(wsUrl);
     ws.binaryType = 'arraybuffer';
@@ -1389,4 +1379,57 @@ function waitForSocketDrainOrClose(socket: net.Socket): Promise<void> {
     socket.once('close', done);
     socket.once('error', done);
   });
+}
+
+/**
+ * 在 Electron 45.5.0 就绪主进程中优先使用 Chromium 原生 `electron.net.WebSocket`（自动遵循
+ * `session.defaultSession` 的代理配置、PAC 与 `407` 鉴权）；纯 Node 单元测试与未就绪阶段回退 `globalThis.WebSocket`。
+ */
+export function resolveDefaultWebSocketFactory(electronOverride?: {
+  readonly app?: { readonly isReady?: () => boolean };
+  readonly net?: { readonly WebSocket?: unknown };
+  readonly session?: { readonly defaultSession?: unknown };
+}): WebSocketFactory {
+  const electronMod = electronOverride ?? resolveAmbientElectronForWs();
+  const isReady = Boolean(electronMod?.app?.isReady?.());
+  const ElectronNetWs = (electronMod?.net as { WebSocket?: unknown } | undefined)?.WebSocket as
+    | (new (url: string, opts?: { session?: unknown }) => WebSocketLike)
+    | undefined;
+  if (isReady && typeof ElectronNetWs === 'function') {
+    const defaultSession = electronMod?.session?.defaultSession;
+    return (url) =>
+      defaultSession ? new ElectronNetWs(url, { session: defaultSession }) : new ElectronNetWs(url);
+  }
+
+  return (url) => {
+    const GlobalWs = globalThis.WebSocket as unknown as
+      | (new (url: string) => WebSocketLike)
+      | undefined;
+    if (typeof GlobalWs !== 'function') {
+      throw new Error('当前运行时缺少原生 WebSocket 支持，无法建立 VerdorHub 中继连接');
+    }
+    return new GlobalWs(url);
+  };
+}
+
+function resolveAmbientElectronForWs():
+  | {
+      readonly app?: { readonly isReady?: () => boolean };
+      readonly net?: { readonly WebSocket?: unknown };
+      readonly session?: { readonly defaultSession?: unknown };
+    }
+  | undefined {
+  if (!process.versions?.electron) {
+    return undefined;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('electron') as {
+      readonly app?: { readonly isReady?: () => boolean };
+      readonly net?: { readonly WebSocket?: unknown };
+      readonly session?: { readonly defaultSession?: unknown };
+    };
+  } catch {
+    return undefined;
+  }
 }

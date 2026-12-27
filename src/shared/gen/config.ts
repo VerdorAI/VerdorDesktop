@@ -35,6 +35,9 @@ export interface ProtoGrpcType {
         DeleteModelProviderResponse: MessageTypeDefinition
         DeleteProviderAuthRequest: MessageTypeDefinition
         DeleteProviderAuthResponse: MessageTypeDefinition
+        DetectSystemProxyRequest: MessageTypeDefinition
+        DetectSystemProxyResponse: MessageTypeDefinition
+        DetectedSystemProxySnapshot: MessageTypeDefinition
         DiagnosticCheck: MessageTypeDefinition
         DiagnosticLogFile: MessageTypeDefinition
         DirectAdvertiseAddrs: MessageTypeDefinition
@@ -98,9 +101,13 @@ export interface ProtoGrpcType {
         ModelDefinition: MessageTypeDefinition
         ModelMetadataQuery: MessageTypeDefinition
         ModelProviderSummary: MessageTypeDefinition
+        NetworkProxySettingsPatch: MessageTypeDefinition
+        NetworkProxySettingsSummary: MessageTypeDefinition
         OAuthAuthInput: MessageTypeDefinition
         PlatformAIActivityEntry: MessageTypeDefinition
         ProviderPreset: MessageTypeDefinition
+        ProxyBypassList: MessageTypeDefinition
+        ProxyEndpoint: MessageTypeDefinition
         ReconnectMcpServerRequest: MessageTypeDefinition
         ReconnectMcpServerResponse: MessageTypeDefinition
         ResolveModelMetadataRequest: MessageTypeDefinition
@@ -128,6 +135,8 @@ export interface ProtoGrpcType {
         TaskStatus: EnumTypeDefinition
         TestCapabilityModelRequest: MessageTypeDefinition
         TestCapabilityModelResponse: MessageTypeDefinition
+        TestNetworkProxyRequest: MessageTypeDefinition
+        TestNetworkProxyResponse: MessageTypeDefinition
         TestProviderConnectionRequest: MessageTypeDefinition
         TestProviderConnectionResponse: MessageTypeDefinition
         TurnStatus: EnumTypeDefinition

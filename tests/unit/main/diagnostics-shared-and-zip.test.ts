@@ -97,6 +97,31 @@ describe('diagnostics shared redaction, time filtering and zip archiver', () => 
     expect(second.redactionCount).toBe(0);
   });
 
+  it('redacts extended proxy URL protocols and single-token userinfo idempotently', () => {
+    const raw = [
+      'socks4a=socks4a://singleToken@proxy.internal:1080',
+      'socks4=socks4://tok2@10.0.0.1:1080',
+      'socks5h=socks5h://alice:s3cr3t@127.0.0.1:1081',
+      'bridge=http://vprx:0123456789abcdef0123456789abcdef@127.0.0.1:12345',
+      'ws=wss://relayToken@hub.verdor.dev/bridge',
+    ].join('\n');
+
+    const first = sanitizeDiagnosticText(raw);
+    expect(first.redactionCount).toBe(5);
+    expect(first.text).toContain('socks4a://[REDACTED]@proxy.internal:1080');
+    expect(first.text).toContain('socks4://[REDACTED]@10.0.0.1:1080');
+    expect(first.text).toContain('socks5h://[REDACTED]@127.0.0.1:1081');
+    expect(first.text).toContain('http://[REDACTED]@127.0.0.1:12345');
+    expect(first.text).toContain('wss://[REDACTED]@hub.verdor.dev/bridge');
+    for (const leaked of ['singleToken', 'tok2', 's3cr3t', '0123456789abcdef']) {
+      expect(first.text).not.toContain(leaked);
+    }
+
+    const second = sanitizeDiagnosticText(first.text);
+    expect(second.text).toBe(first.text);
+    expect(second.redactionCount).toBe(0);
+  });
+
   it('deep-redacts sensitive object keys in diagnostics JSON without mutating input', () => {
     const input = {
       path: '/Users/xiaolfeng/.verdor/daemon',

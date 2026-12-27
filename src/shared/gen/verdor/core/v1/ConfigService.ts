@@ -16,6 +16,8 @@ import type { DeleteModelProviderRequest as _verdor_core_v1_DeleteModelProviderR
 import type { DeleteModelProviderResponse as _verdor_core_v1_DeleteModelProviderResponse, DeleteModelProviderResponse__Output as _verdor_core_v1_DeleteModelProviderResponse__Output } from '../../../verdor/core/v1/DeleteModelProviderResponse';
 import type { DeleteProviderAuthRequest as _verdor_core_v1_DeleteProviderAuthRequest, DeleteProviderAuthRequest__Output as _verdor_core_v1_DeleteProviderAuthRequest__Output } from '../../../verdor/core/v1/DeleteProviderAuthRequest';
 import type { DeleteProviderAuthResponse as _verdor_core_v1_DeleteProviderAuthResponse, DeleteProviderAuthResponse__Output as _verdor_core_v1_DeleteProviderAuthResponse__Output } from '../../../verdor/core/v1/DeleteProviderAuthResponse';
+import type { DetectSystemProxyRequest as _verdor_core_v1_DetectSystemProxyRequest, DetectSystemProxyRequest__Output as _verdor_core_v1_DetectSystemProxyRequest__Output } from '../../../verdor/core/v1/DetectSystemProxyRequest';
+import type { DetectSystemProxyResponse as _verdor_core_v1_DetectSystemProxyResponse, DetectSystemProxyResponse__Output as _verdor_core_v1_DetectSystemProxyResponse__Output } from '../../../verdor/core/v1/DetectSystemProxyResponse';
 import type { ExportDiagnosticLogsRequest as _verdor_core_v1_ExportDiagnosticLogsRequest, ExportDiagnosticLogsRequest__Output as _verdor_core_v1_ExportDiagnosticLogsRequest__Output } from '../../../verdor/core/v1/ExportDiagnosticLogsRequest';
 import type { ExportDiagnosticLogsResponse as _verdor_core_v1_ExportDiagnosticLogsResponse, ExportDiagnosticLogsResponse__Output as _verdor_core_v1_ExportDiagnosticLogsResponse__Output } from '../../../verdor/core/v1/ExportDiagnosticLogsResponse';
 import type { FetchProviderModelsRequest as _verdor_core_v1_FetchProviderModelsRequest, FetchProviderModelsRequest__Output as _verdor_core_v1_FetchProviderModelsRequest__Output } from '../../../verdor/core/v1/FetchProviderModelsRequest';
@@ -58,6 +60,8 @@ import type { SetProviderAuthRequest as _verdor_core_v1_SetProviderAuthRequest, 
 import type { SetProviderAuthResponse as _verdor_core_v1_SetProviderAuthResponse, SetProviderAuthResponse__Output as _verdor_core_v1_SetProviderAuthResponse__Output } from '../../../verdor/core/v1/SetProviderAuthResponse';
 import type { TestCapabilityModelRequest as _verdor_core_v1_TestCapabilityModelRequest, TestCapabilityModelRequest__Output as _verdor_core_v1_TestCapabilityModelRequest__Output } from '../../../verdor/core/v1/TestCapabilityModelRequest';
 import type { TestCapabilityModelResponse as _verdor_core_v1_TestCapabilityModelResponse, TestCapabilityModelResponse__Output as _verdor_core_v1_TestCapabilityModelResponse__Output } from '../../../verdor/core/v1/TestCapabilityModelResponse';
+import type { TestNetworkProxyRequest as _verdor_core_v1_TestNetworkProxyRequest, TestNetworkProxyRequest__Output as _verdor_core_v1_TestNetworkProxyRequest__Output } from '../../../verdor/core/v1/TestNetworkProxyRequest';
+import type { TestNetworkProxyResponse as _verdor_core_v1_TestNetworkProxyResponse, TestNetworkProxyResponse__Output as _verdor_core_v1_TestNetworkProxyResponse__Output } from '../../../verdor/core/v1/TestNetworkProxyResponse';
 import type { TestProviderConnectionRequest as _verdor_core_v1_TestProviderConnectionRequest, TestProviderConnectionRequest__Output as _verdor_core_v1_TestProviderConnectionRequest__Output } from '../../../verdor/core/v1/TestProviderConnectionRequest';
 import type { TestProviderConnectionResponse as _verdor_core_v1_TestProviderConnectionResponse, TestProviderConnectionResponse__Output as _verdor_core_v1_TestProviderConnectionResponse__Output } from '../../../verdor/core/v1/TestProviderConnectionResponse';
 import type { UpdateHarnessAccountRequest as _verdor_core_v1_UpdateHarnessAccountRequest, UpdateHarnessAccountRequest__Output as _verdor_core_v1_UpdateHarnessAccountRequest__Output } from '../../../verdor/core/v1/UpdateHarnessAccountRequest';
@@ -138,6 +142,15 @@ export interface ConfigServiceClient extends grpc.Client {
   deleteProviderAuth(argument: _verdor_core_v1_DeleteProviderAuthRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteProviderAuthResponse__Output>): grpc.ClientUnaryCall;
   deleteProviderAuth(argument: _verdor_core_v1_DeleteProviderAuthRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteProviderAuthResponse__Output>): grpc.ClientUnaryCall;
   deleteProviderAuth(argument: _verdor_core_v1_DeleteProviderAuthRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteProviderAuthResponse__Output>): grpc.ClientUnaryCall;
+  
+  DetectSystemProxy(argument: _verdor_core_v1_DetectSystemProxyRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DetectSystemProxyResponse__Output>): grpc.ClientUnaryCall;
+  DetectSystemProxy(argument: _verdor_core_v1_DetectSystemProxyRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DetectSystemProxyResponse__Output>): grpc.ClientUnaryCall;
+  DetectSystemProxy(argument: _verdor_core_v1_DetectSystemProxyRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DetectSystemProxyResponse__Output>): grpc.ClientUnaryCall;
+  DetectSystemProxy(argument: _verdor_core_v1_DetectSystemProxyRequest, callback: grpc.requestCallback<_verdor_core_v1_DetectSystemProxyResponse__Output>): grpc.ClientUnaryCall;
+  detectSystemProxy(argument: _verdor_core_v1_DetectSystemProxyRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DetectSystemProxyResponse__Output>): grpc.ClientUnaryCall;
+  detectSystemProxy(argument: _verdor_core_v1_DetectSystemProxyRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DetectSystemProxyResponse__Output>): grpc.ClientUnaryCall;
+  detectSystemProxy(argument: _verdor_core_v1_DetectSystemProxyRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DetectSystemProxyResponse__Output>): grpc.ClientUnaryCall;
+  detectSystemProxy(argument: _verdor_core_v1_DetectSystemProxyRequest, callback: grpc.requestCallback<_verdor_core_v1_DetectSystemProxyResponse__Output>): grpc.ClientUnaryCall;
   
   ExportDiagnosticLogs(argument: _verdor_core_v1_ExportDiagnosticLogsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ExportDiagnosticLogsResponse__Output>): grpc.ClientUnaryCall;
   ExportDiagnosticLogs(argument: _verdor_core_v1_ExportDiagnosticLogsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ExportDiagnosticLogsResponse__Output>): grpc.ClientUnaryCall;
@@ -328,6 +341,15 @@ export interface ConfigServiceClient extends grpc.Client {
   testCapabilityModel(argument: _verdor_core_v1_TestCapabilityModelRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TestCapabilityModelResponse__Output>): grpc.ClientUnaryCall;
   testCapabilityModel(argument: _verdor_core_v1_TestCapabilityModelRequest, callback: grpc.requestCallback<_verdor_core_v1_TestCapabilityModelResponse__Output>): grpc.ClientUnaryCall;
   
+  TestNetworkProxy(argument: _verdor_core_v1_TestNetworkProxyRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TestNetworkProxyResponse__Output>): grpc.ClientUnaryCall;
+  TestNetworkProxy(argument: _verdor_core_v1_TestNetworkProxyRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_TestNetworkProxyResponse__Output>): grpc.ClientUnaryCall;
+  TestNetworkProxy(argument: _verdor_core_v1_TestNetworkProxyRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TestNetworkProxyResponse__Output>): grpc.ClientUnaryCall;
+  TestNetworkProxy(argument: _verdor_core_v1_TestNetworkProxyRequest, callback: grpc.requestCallback<_verdor_core_v1_TestNetworkProxyResponse__Output>): grpc.ClientUnaryCall;
+  testNetworkProxy(argument: _verdor_core_v1_TestNetworkProxyRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TestNetworkProxyResponse__Output>): grpc.ClientUnaryCall;
+  testNetworkProxy(argument: _verdor_core_v1_TestNetworkProxyRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_TestNetworkProxyResponse__Output>): grpc.ClientUnaryCall;
+  testNetworkProxy(argument: _verdor_core_v1_TestNetworkProxyRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TestNetworkProxyResponse__Output>): grpc.ClientUnaryCall;
+  testNetworkProxy(argument: _verdor_core_v1_TestNetworkProxyRequest, callback: grpc.requestCallback<_verdor_core_v1_TestNetworkProxyResponse__Output>): grpc.ClientUnaryCall;
+  
   TestProviderConnection(argument: _verdor_core_v1_TestProviderConnectionRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TestProviderConnectionResponse__Output>): grpc.ClientUnaryCall;
   TestProviderConnection(argument: _verdor_core_v1_TestProviderConnectionRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_TestProviderConnectionResponse__Output>): grpc.ClientUnaryCall;
   TestProviderConnection(argument: _verdor_core_v1_TestProviderConnectionRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TestProviderConnectionResponse__Output>): grpc.ClientUnaryCall;
@@ -417,6 +439,8 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   
   DeleteProviderAuth: grpc.handleUnaryCall<_verdor_core_v1_DeleteProviderAuthRequest__Output, _verdor_core_v1_DeleteProviderAuthResponse>;
   
+  DetectSystemProxy: grpc.handleUnaryCall<_verdor_core_v1_DetectSystemProxyRequest__Output, _verdor_core_v1_DetectSystemProxyResponse>;
+  
   ExportDiagnosticLogs: grpc.handleUnaryCall<_verdor_core_v1_ExportDiagnosticLogsRequest__Output, _verdor_core_v1_ExportDiagnosticLogsResponse>;
   
   FetchProviderModels: grpc.handleUnaryCall<_verdor_core_v1_FetchProviderModelsRequest__Output, _verdor_core_v1_FetchProviderModelsResponse>;
@@ -459,6 +483,8 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   
   TestCapabilityModel: grpc.handleUnaryCall<_verdor_core_v1_TestCapabilityModelRequest__Output, _verdor_core_v1_TestCapabilityModelResponse>;
   
+  TestNetworkProxy: grpc.handleUnaryCall<_verdor_core_v1_TestNetworkProxyRequest__Output, _verdor_core_v1_TestNetworkProxyResponse>;
+  
   TestProviderConnection: grpc.handleUnaryCall<_verdor_core_v1_TestProviderConnectionRequest__Output, _verdor_core_v1_TestProviderConnectionResponse>;
   
   UpdateHarnessAccount: grpc.handleUnaryCall<_verdor_core_v1_UpdateHarnessAccountRequest__Output, _verdor_core_v1_UpdateHarnessAccountResponse>;
@@ -485,6 +511,7 @@ export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   DeleteModelCatalogBinding: MethodDefinition<_verdor_core_v1_DeleteModelCatalogBindingRequest, _verdor_core_v1_DeleteModelCatalogBindingResponse, _verdor_core_v1_DeleteModelCatalogBindingRequest__Output, _verdor_core_v1_DeleteModelCatalogBindingResponse__Output>
   DeleteModelProvider: MethodDefinition<_verdor_core_v1_DeleteModelProviderRequest, _verdor_core_v1_DeleteModelProviderResponse, _verdor_core_v1_DeleteModelProviderRequest__Output, _verdor_core_v1_DeleteModelProviderResponse__Output>
   DeleteProviderAuth: MethodDefinition<_verdor_core_v1_DeleteProviderAuthRequest, _verdor_core_v1_DeleteProviderAuthResponse, _verdor_core_v1_DeleteProviderAuthRequest__Output, _verdor_core_v1_DeleteProviderAuthResponse__Output>
+  DetectSystemProxy: MethodDefinition<_verdor_core_v1_DetectSystemProxyRequest, _verdor_core_v1_DetectSystemProxyResponse, _verdor_core_v1_DetectSystemProxyRequest__Output, _verdor_core_v1_DetectSystemProxyResponse__Output>
   ExportDiagnosticLogs: MethodDefinition<_verdor_core_v1_ExportDiagnosticLogsRequest, _verdor_core_v1_ExportDiagnosticLogsResponse, _verdor_core_v1_ExportDiagnosticLogsRequest__Output, _verdor_core_v1_ExportDiagnosticLogsResponse__Output>
   FetchProviderModels: MethodDefinition<_verdor_core_v1_FetchProviderModelsRequest, _verdor_core_v1_FetchProviderModelsResponse, _verdor_core_v1_FetchProviderModelsRequest__Output, _verdor_core_v1_FetchProviderModelsResponse__Output>
   GetConfigSummary: MethodDefinition<_verdor_core_v1_GetConfigSummaryRequest, _verdor_core_v1_GetConfigSummaryResponse, _verdor_core_v1_GetConfigSummaryRequest__Output, _verdor_core_v1_GetConfigSummaryResponse__Output>
@@ -506,6 +533,7 @@ export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   SetMcpServerEnabled: MethodDefinition<_verdor_core_v1_SetMcpServerEnabledRequest, _verdor_core_v1_SetMcpServerEnabledResponse, _verdor_core_v1_SetMcpServerEnabledRequest__Output, _verdor_core_v1_SetMcpServerEnabledResponse__Output>
   SetProviderAuth: MethodDefinition<_verdor_core_v1_SetProviderAuthRequest, _verdor_core_v1_SetProviderAuthResponse, _verdor_core_v1_SetProviderAuthRequest__Output, _verdor_core_v1_SetProviderAuthResponse__Output>
   TestCapabilityModel: MethodDefinition<_verdor_core_v1_TestCapabilityModelRequest, _verdor_core_v1_TestCapabilityModelResponse, _verdor_core_v1_TestCapabilityModelRequest__Output, _verdor_core_v1_TestCapabilityModelResponse__Output>
+  TestNetworkProxy: MethodDefinition<_verdor_core_v1_TestNetworkProxyRequest, _verdor_core_v1_TestNetworkProxyResponse, _verdor_core_v1_TestNetworkProxyRequest__Output, _verdor_core_v1_TestNetworkProxyResponse__Output>
   TestProviderConnection: MethodDefinition<_verdor_core_v1_TestProviderConnectionRequest, _verdor_core_v1_TestProviderConnectionResponse, _verdor_core_v1_TestProviderConnectionRequest__Output, _verdor_core_v1_TestProviderConnectionResponse__Output>
   UpdateHarnessAccount: MethodDefinition<_verdor_core_v1_UpdateHarnessAccountRequest, _verdor_core_v1_UpdateHarnessAccountResponse, _verdor_core_v1_UpdateHarnessAccountRequest__Output, _verdor_core_v1_UpdateHarnessAccountResponse__Output>
   UpdateHarnessConfig: MethodDefinition<_verdor_core_v1_UpdateHarnessConfigRequest, _verdor_core_v1_UpdateHarnessConfigResponse, _verdor_core_v1_UpdateHarnessConfigRequest__Output, _verdor_core_v1_UpdateHarnessConfigResponse__Output>

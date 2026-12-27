@@ -365,6 +365,19 @@ export const IPC_INVOKE = {
   configSetMcpServerEnabled: 'verdor:config:set-mcp-server-enabled',
   /** ConfigService：触发指定 MCP 服务器强制重连与工具重载。 */
   configReconnectMcpServer: 'verdor:config:reconnect-mcp-server',
+  /** ConfigService：探测当前节点宿主机操作系统/环境变量代理快照（design/0089）。 */
+  configDetectSystemProxy: 'verdor:config:detect-system-proxy',
+  /** ConfigService：通过当前节点网络栈验证代理或草稿配置连通性（design/0089）。 */
+  configTestNetworkProxy: 'verdor:config:test-network-proxy',
+
+  /** Proxy：读取本机桌面端网络代理运行态与系统探测快照（design/0089）。 */
+  proxyGetLocalConfig: 'verdor:proxy:get-local-config',
+  /** Proxy：更新本机桌面端网络代理配置与安全凭据（design/0089）。 */
+  proxyUpdateLocalConfig: 'verdor:proxy:update-local-config',
+  /** Proxy：重新探测本机桌面端操作系统代理状态（design/0089）。 */
+  proxyDetectLocalSystem: 'verdor:proxy:detect-local-system',
+  /** Proxy：使用本机桌面端网络栈执行代理连通性测试（design/0089）。 */
+  proxyTestLocal: 'verdor:proxy:test-local',
 
   /** PluginService：解析目标 URL 为统一五模板链接预览卡片数据。 */
   pluginPreviewLink: 'verdor:plugin:preview-link',
@@ -711,6 +724,8 @@ export const IPC_EVENTS = {
   artifactEvent: 'verdor:event:artifact-event',
   /** 主进程网络守卫拦截源自 `verdor-artifact:` 外联请求后的柔和提示与计数事件。 */
   artifactNetworkBlocked: 'verdor:event:artifact-network-blocked',
+  /** 主进程本机网络代理运行态变更推送事件（含与本机服务双向收敛，design/0089）。 */
+  proxyLocalStateChanged: 'verdor:event:proxy-local-state-changed',
 } as const;
 
 // ==============================

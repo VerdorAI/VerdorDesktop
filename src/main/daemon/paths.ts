@@ -105,6 +105,9 @@ export interface ResolvedVerdorPaths {
   /** 桌面端 `safeStorage` 加密直连凭据文件（`direct_credentials.enc.json`）路径。 */
   desktopDirectCredentialsFile: string;
 
+  /** 桌面端 `safeStorage` 加密代理认证凭据文件（`proxy_auth.enc.json`）路径（`design/0089`）。 */
+  desktopProxyCredentialsFile: string;
+
   /** 桌面端窗口几何状态文件（`window-state.json`）路径。 */
   desktopWindowStateFile: string;
 
@@ -394,6 +397,7 @@ export function resolveVerdorPaths(options?: {
     desktopProfilesFile: pathMod.join(desktopDir, 'profiles.json'),
     desktopDevicesFile: pathMod.join(desktopDir, 'devices.json'),
     desktopDirectCredentialsFile: pathMod.join(desktopDir, 'direct_credentials.enc.json'),
+    desktopProxyCredentialsFile: pathMod.join(desktopDir, 'proxy_auth.enc.json'),
     desktopWindowStateFile: pathMod.join(desktopDir, 'window-state.json'),
     desktopLogsDir: pathMod.join(desktopDir, 'logs'),
     desktopLogFile: pathMod.join(desktopDir, 'logs', 'desktop.log'),

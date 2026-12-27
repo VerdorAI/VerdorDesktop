@@ -65,6 +65,8 @@ export function createConfigApi(
     deleteMcpServer: (req) => invoke(IPC_INVOKE.configDeleteMcpServer, req),
     setMcpServerEnabled: (req) => invoke(IPC_INVOKE.configSetMcpServerEnabled, req),
     reconnectMcpServer: (name) => invoke(IPC_INVOKE.configReconnectMcpServer, name),
+    detectSystemProxy: (req) => invoke(IPC_INVOKE.configDetectSystemProxy, req),
+    testNetworkProxy: (req) => invoke(IPC_INVOKE.configTestNetworkProxy, req),
   };
 }
 

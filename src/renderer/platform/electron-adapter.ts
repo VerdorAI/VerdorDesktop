@@ -18,6 +18,7 @@ import type {
   DesktopDiagnosticsBridge,
   DesktopNotificationsBridge,
   DesktopProjectBridge,
+  DesktopProxyBridge,
   DesktopUpdaterBridge,
   DesktopUsageBridge,
   HubApi,
@@ -143,6 +144,8 @@ import {
   DeleteModelProviderResponse__Output,
   DeleteProviderAuthInput,
   DeleteProviderAuthResponse__Output,
+  DetectSystemProxyInput,
+  DetectSystemProxyResponseDto,
   DeleteSessionResponse__Output,
   DesktopPreferences,
   DiscardWorkspaceFilesInput,
@@ -284,6 +287,8 @@ import {
   StageWorkspaceFilesResponse__Output,
   StreamErrorEvent,
   TaskScope,
+  TestNetworkProxyInput,
+  TestNetworkProxyResponseDto,
   TestProviderConnectionInput,
   TestProviderConnectionResponse__Output,
   UpdateHarnessConfigInput,
@@ -480,6 +485,11 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 设置「关于与更新」诊断日志脱敏导出与本机日志目录定位桥接（透传 `window.verdor.diagnostics`）。 */
   get diagnostics(): DesktopDiagnosticsBridge | undefined {
     return this.bridge.diagnostics;
+  }
+
+  /** Electron 桌面端本机网络代理离线/在线一体化桥接（透传 `window.verdor.proxy`，`design/0089`）。 */
+  get proxy(): DesktopProxyBridge | undefined {
+    return this.bridge.proxy;
   }
 
   /** 获取当前守护进程连接状态快照。 */
@@ -1698,6 +1708,22 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.ReconnectMcpServer'));
     }
     return this.bridge.reconnectMcpServer(name);
+  }
+
+  /** 探测当前节点宿主机操作系统代理快照（`design/0089`）。 */
+  detectSystemProxy(req?: DetectSystemProxyInput): Promise<DetectSystemProxyResponseDto> {
+    if (typeof this.bridge.detectSystemProxy !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.DetectSystemProxy'));
+    }
+    return this.bridge.detectSystemProxy(req);
+  }
+
+  /** 通过当前节点网络栈验证代理或草稿连通性（`design/0089`）。 */
+  testNetworkProxy(req?: TestNetworkProxyInput): Promise<TestNetworkProxyResponseDto> {
+    if (typeof this.bridge.testNetworkProxy !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.TestNetworkProxy'));
+    }
+    return this.bridge.testNetworkProxy(req);
   }
 
   /** 获取守护进程节点身份与证书/Noise 公钥指纹。 */

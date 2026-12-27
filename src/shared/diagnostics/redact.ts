@@ -148,7 +148,8 @@ const RE_AUTH_HEADER =
   /\b(?:Authorization|Proxy-Authorization|x-api-key|x-verdor-token)\s*:\s*[^\r\n]+/gi;
 const RE_COOKIE_HEADER = /\b(?:Set-)?Cookie\s*:\s*[^\r\n]+/gi;
 const RE_BEARER_OR_BASIC = /\b(?:Bearer|Basic)\s+[^\s"',;)\]}]+/gi;
-const RE_URL_USERINFO = /\b((?:https?|wss?|socks5h?|ssh|ftp):\/\/)([^/\s@:]+):([^/\s@]+)@/gi;
+const RE_URL_USERINFO =
+  /\b((?:https?|wss?|socks(?:4a?|5h?)?|ssh|ftp):\/\/)([^\s/?#@"'<>]+)@/gi;
 const RE_VERDOR_PAIR_PARAM =
   /(verdor:\/\/hub\/pair[^\s"'<>]*?[?&](?:code|token|pairing_code)=)([^&\s"'<>]+)/gi;
 const RE_KV_SECRET =
@@ -193,8 +194,12 @@ function sanitizeSecretsOnly(raw: string): DiagnosticRedactionResult {
     total += pass.hits;
   }
 
-  text = text.replace(RE_URL_USERINFO, (match, scheme: string, user: string, pass: string) => {
-    if (user === REDACTED_PLACEHOLDER && pass === REDACTED_PLACEHOLDER) {
+  text = text.replace(RE_URL_USERINFO, (match, scheme: string, userinfo: string) => {
+    const normalized = userinfo.toUpperCase();
+    if (
+      normalized === REDACTED_PLACEHOLDER ||
+      normalized === `${REDACTED_PLACEHOLDER}:${REDACTED_PLACEHOLDER}`
+    ) {
       return match;
     }
     total += 1;

@@ -61,6 +61,7 @@ import { registerHubIpc } from './hub.ipc';
 import { registerNotificationsIpc } from './notifications.ipc';
 import { registerPluginIpc } from './plugin.ipc';
 import { registerProjectIpc } from './project.ipc';
+import { registerProxyIpc } from './proxy.ipc';
 import { registerSessionIpc } from './session.ipc';
 import { registerShellIpc } from './shell.ipc';
 import { registerUpdaterIpc } from './updater.ipc';
@@ -137,7 +138,10 @@ export function registerVerdorIpc(
   const onStreamError = (info: unknown) => broadcastToWindows(IPC_EVENTS.streamError, info);
   const onUpdaterStateChanged = (snapshot: unknown) =>
     broadcastToWindows(IPC_EVENTS.updaterStateChanged, snapshot);
+  const onProxyLocalStateChanged = (state: unknown) =>
+    broadcastToWindows(IPC_EVENTS.proxyLocalStateChanged, state);
 
+  const proxyManager = manager.getProxyManager();
   manager.on('stateChanged', onStateChanged);
   manager.on('devicesStateChanged', onDevicesStateChanged);
   manager.on('notice', onNotice);
@@ -148,6 +152,7 @@ export function registerVerdorIpc(
   manager.on('artifactEvent', onArtifactEvent);
   manager.on('streamError', onStreamError);
   updater?.on('stateChanged', onUpdaterStateChanged);
+  proxyManager.on('stateChanged', onProxyLocalStateChanged);
 
   const registeredChannels = [
     ...registerConnectionIpc(manager, {
@@ -164,6 +169,7 @@ export function registerVerdorIpc(
     ...registerComputerIpc(windows, computerController),
     ...registerWorkspaceIpc(manager),
     ...registerConfigIpc(manager),
+    ...registerProxyIpc(manager),
     ...registerHubIpc(manager),
     ...registerPluginIpc(manager),
     ...registerProjectIpc(manager),
@@ -192,6 +198,7 @@ export function registerVerdorIpc(
     manager.off('artifactEvent', onArtifactEvent);
     manager.off('streamError', onStreamError);
     updater?.off('stateChanged', onUpdaterStateChanged);
+    proxyManager.off('stateChanged', onProxyLocalStateChanged);
     for (const channel of registeredChannels) {
       ipcMain.removeHandler(channel);
     }

@@ -34,6 +34,7 @@ import {
   captureWithoutEmbeddedDof,
   type InwardDofOverlayMode,
 } from './dof-overlay-injector';
+import type { ProxyManager } from '../network/proxy-manager';
 
 // ==============================
 // 导出宿主依赖与浏览器管理器
@@ -153,6 +154,8 @@ export class BrowserSurfaceManager {
   private offscreenHost: OffscreenSurfaceHost | null = null;
   private cookieChangeTimer: ReturnType<typeof setTimeout> | null = null;
   private disposeCookieWatcher: (() => void) | null = null;
+  private proxyManager: ProxyManager | null = null;
+  private readonly registeredProxyPartitions = new Map<string, () => void>();
   private hooks: BrowserSurfaceManagerHooks = {};
   private nextFreezeToken = 1;
 
@@ -171,6 +174,43 @@ export class BrowserSurfaceManager {
   /** 动态挂载自动化控制器的生命周期与租约钩子。 */
   public setHooks(hooks: BrowserSurfaceManagerHooks): void {
     this.hooks = hooks;
+  }
+
+  /** 绑定主进程代理管理器，以便将所有动态创建的预览分区实时同步至 `applyToBrowser` 代理策略（`design/0089`）。 */
+  public attachProxyManager(proxyManager: ProxyManager | null): void {
+    this.clearRegisteredProxyPartitions();
+    this.proxyManager = proxyManager;
+    if (!proxyManager) {
+      return;
+    }
+    this.registerPartitionWithProxyManager('persist:verdor-preview');
+  }
+
+  private registerPartitionWithProxyManager(partition: string): void {
+    if (!this.proxyManager || !partition || this.registeredProxyPartitions.has(partition)) {
+      return;
+    }
+    if (typeof session?.fromPartition !== 'function') {
+      return;
+    }
+    try {
+      const targetSession = session.fromPartition(partition);
+      const unregister = this.proxyManager.registerSession(targetSession, 'browser');
+      this.registeredProxyPartitions.set(partition, unregister);
+    } catch {
+      // 忽略纯 Node 测试或受限会话环境下的分区注册异常
+    }
+  }
+
+  private clearRegisteredProxyPartitions(): void {
+    for (const unregister of this.registeredProxyPartitions.values()) {
+      try {
+        unregister();
+      } catch {
+        // 忽略清理异常
+      }
+    }
+    this.registeredProxyPartitions.clear();
   }
 
   /** 同步当前主窗口正在查看的会话 ID（`null` 表示欢迎页），并立即挂起非前台会话的原生视图与景深光幕（BUG 0163）。 */
@@ -821,6 +861,7 @@ export class BrowserSurfaceManager {
     }
     this.disposeCookieWatcher?.();
     this.disposeCookieWatcher = null;
+    this.clearRegisteredProxyPartitions();
   }
 
   private installCookieChangeWatcher(): void {
@@ -1167,6 +1208,7 @@ export class BrowserSurfaceManager {
       webSecurity: true,
       ...(hiddenOffscreen ? { backgroundThrottling: false } : {}),
     };
+    this.registerPartitionWithProxyManager(partition);
     const view = this.host.createView({ webPreferences });
     // 与渲染层 rounded-lg（8px）圆角容器精确对齐，避免原生视图直角刺破边框与内向景深光幕。
     const viewWithRadius = view as WebContentsView & { setBorderRadius?: (radius: number) => void };

@@ -215,6 +215,14 @@ if (hasSingleInstanceLock) {
       hubSafeStorage: safeStorage,
       hubOpenExternalUrl: (url) => shell.openExternal(url),
     });
+    // 启动即初始化本机代理管理器：挂载 app.on('login') 407 双次熔断并同步三路 Electron Session（design/0089）
+    try {
+      await connectionManager.getProxyManager().initialize();
+    } catch (err) {
+      logMainError('proxy', 'Failed to initialize desktop ProxyManager', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     const initialPrefs = connectionManager.getStore().loadPreferences();
     const initialLocale = resolveEffectiveLocale(
       normalizeUiLanguagePreference(initialPrefs.uiLanguage),
@@ -223,6 +231,9 @@ if (hasSingleInstanceLock) {
     setMainLocale(initialLocale);
     connectionManager.setClientLocale(initialLocale);
     const updaterService = new DesktopUpdaterService(connectionManager);
+    connectionManager
+      .getProxyManager()
+      .setActiveDownloadChecker(() => updaterService.hasActiveDownloads());
     // 将随包基线守护服务同步门控注入连接管理器：冷启动需硬性更新时在广播 connected 前原子完成，停留在启卷加载屏提示用户
     connectionManager.attachLocalDaemonSyncGate(updaterService.createConnectionSyncGate());
     // 阶段 A（启动前，仅打包态生效）：清扫陈旧更新残留并在缺失/损坏时从随包 verdor.gz 零网提取基线服务（await 防首连竞态）
@@ -241,6 +252,7 @@ if (hasSingleInstanceLock) {
       undefined,
       (event) => broadcastToWindows(IPC_EVENTS.browserOpenLinkInTab, event),
     );
+    browserSurfaces.attachProxyManager(connectionManager.getProxyManager());
     const browserAutomation = new BrowserAutomationController({
       surfaces: browserSurfaces,
       isMainWindowVisible: () => {

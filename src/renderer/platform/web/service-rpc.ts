@@ -40,6 +40,7 @@ import {
   normalizeDeleteCustomAcpProviderResponse,
   normalizeDeleteModelProviderResponse,
   normalizeDeleteProviderAuthResponse,
+  normalizeDetectedSystemProxySnapshot,
   normalizeDeliveryQueue,
   normalizeExternalSubagentSnapshots,
   normalizeFetchProviderModelsResponse,
@@ -59,6 +60,7 @@ import {
   normalizeMcpServerSummary,
   normalizeMergeTagDefinitionsResult,
   normalizeModelProviderSummary,
+  normalizeNetworkProxySettingsSummary,
   normalizePendingApproval,
   normalizePrepareContinuationResponse,
   normalizePreviewAutomationScheduleResult,
@@ -82,6 +84,7 @@ import {
   normalizeSlashCommands,
   normalizeStoredMessage,
   normalizeTaskTimelineEvent,
+  normalizeTestNetworkProxyResponse,
   normalizeTestProviderConnectionResponse,
   normalizeTurnCheckpointSummary,
   normalizeUninstallHarnessResponse,
@@ -138,6 +141,8 @@ import {
   type InspectRegisteredRepoResult,
   type DeleteProviderAuthInput,
   type DeleteProviderAuthResponse__Output,
+  type DetectSystemProxyInput,
+  type DetectSystemProxyResponseDto,
   type DeleteSessionResponse__Output,
   type DetachProjectMountInput,
   type DiscardWorkspaceFilesInput,
@@ -198,6 +203,7 @@ import {
   type MentionCandidate__Output,
   type ModelDefinitionInput,
   type ModelProviderSummary__Output,
+  type NetworkProxySettingsPatchInput,
   type PendingApproval,
   type PendingApproval__Output,
   type PrepareContinuationInput,
@@ -208,6 +214,7 @@ import {
   type ProjectSummary__Output,
   type ProviderPreset__Output,
   type ProviderUsageDetailDto,
+  type ProxyEndpointDto,
   type ReadContinuationPreviewInput,
   type ReadContinuationPreviewResponse__Output,
   type ReadExternalFileInput,
@@ -275,6 +282,8 @@ import {
   type TestCapabilityModelResponse__Output,
   type GetPlatformAICapabilityStatusResponse__Output,
   type PlatformAIActivityEntry__Output,
+  type TestNetworkProxyInput,
+  type TestNetworkProxyResponseDto,
   type TestProviderConnectionInput,
   type TestProviderConnectionResponse__Output,
   type TranslatedPathEntry__Output,
@@ -380,7 +389,13 @@ export function normalizeConnectHarnessConfigSummary(
 export function normalizeConnectConfigSummary(
   raw: Partial<GetConfigSummaryResponse__Output>,
 ): GetConfigSummaryResponse__Output {
-  return normalizeConfigSummaryResponse(raw);
+  const base = normalizeConfigSummaryResponse(raw);
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawProxy = rec.networkProxy ?? rec.network_proxy;
+  return {
+    ...base,
+    networkProxy: rawProxy ? normalizeNetworkProxySettingsSummary(rawProxy) : null,
+  };
 }
 
 /**
@@ -2540,6 +2555,9 @@ export async function updateSettingsViaConnect(
           },
         }
       : {}),
+    ...(req.networkProxy !== undefined
+      ? { networkProxy: serializeConnectNetworkProxyPatch(req.networkProxy) }
+      : {}),
   };
   const res = await invokeConnectUnary<
     Record<string, unknown>,
@@ -3187,6 +3205,79 @@ export async function reconnectMcpServerViaConnect(
     throw new Error('ReconnectMcpServer 返回空服务摘要');
   }
   return normalizeMcpServerSummary(res.server);
+}
+
+function serializeConnectProxyEndpoint(
+  ep: ProxyEndpointDto | null | undefined,
+): Record<string, unknown> {
+  if (!ep) {
+    return { protocol: '', host: '', port: 0 };
+  }
+  return {
+    protocol: ep.protocol,
+    host: ep.host,
+    port: ep.port,
+  };
+}
+
+function serializeConnectNetworkProxyPatch(
+  patch: NetworkProxySettingsPatchInput,
+): Record<string, unknown> {
+  return {
+    ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+    ...(patch.usePerProtocol !== undefined ? { usePerProtocol: patch.usePerProtocol } : {}),
+    ...(patch.unified !== undefined ? { unified: serializeConnectProxyEndpoint(patch.unified) } : {}),
+    ...(patch.http !== undefined ? { http: serializeConnectProxyEndpoint(patch.http) } : {}),
+    ...(patch.https !== undefined ? { https: serializeConnectProxyEndpoint(patch.https) } : {}),
+    ...(patch.socks5 !== undefined ? { socks5: serializeConnectProxyEndpoint(patch.socks5) } : {}),
+    ...(patch.username !== undefined ? { username: patch.username } : {}),
+    ...(patch.password !== undefined ? { password: patch.password } : {}),
+    ...(patch.clearAuth !== undefined ? { clearAuth: patch.clearAuth } : {}),
+    ...(patch.bypassPrivateRanges !== undefined
+      ? { bypassPrivateRanges: patch.bypassPrivateRanges }
+      : {}),
+    ...(patch.bypassList !== undefined ? { bypassList: { entries: [...patch.bypassList] } } : {}),
+    ...(patch.applyToHarnesses !== undefined
+      ? { applyToHarnesses: patch.applyToHarnesses }
+      : {}),
+    ...(patch.applyToTerminal !== undefined ? { applyToTerminal: patch.applyToTerminal } : {}),
+  };
+}
+
+/** 探测远端节点宿主机操作系统代理快照（`design/0089`）。 @internal */
+export async function detectSystemProxyViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: DetectSystemProxyInput,
+): Promise<DetectSystemProxyResponseDto> {
+  const res = await invokeConnectUnary<{ forceRefresh: boolean }, { detected?: unknown }>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'DetectSystemProxy',
+    { forceRefresh: Boolean(req?.forceRefresh) },
+  );
+  return {
+    detected: normalizeDetectedSystemProxySnapshot(res?.detected),
+  };
+}
+
+/** 通过远端节点网络栈验证代理或草稿连通性（`design/0089`）。 @internal */
+export async function testNetworkProxyViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: TestNetworkProxyInput,
+): Promise<TestNetworkProxyResponseDto> {
+  const res = await invokeConnectUnary<Record<string, unknown>, Record<string, unknown>>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'TestNetworkProxy',
+    {
+      targetUrl: req?.targetUrl ?? '',
+      ...(req?.draftOverride
+        ? { draftOverride: serializeConnectNetworkProxyPatch(req.draftOverride) }
+        : {}),
+      ...(req?.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+    },
+  );
+  return normalizeTestNetworkProxyResponse(res);
 }
 
 /** 获取远端节点身份与公钥指纹摘要。 @internal */

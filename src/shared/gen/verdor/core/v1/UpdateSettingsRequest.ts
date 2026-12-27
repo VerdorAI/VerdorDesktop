@@ -5,6 +5,7 @@ import type { BrowserAllowedDomains as _verdor_core_v1_BrowserAllowedDomains, Br
 import type { ComputerAllowedApps as _verdor_core_v1_ComputerAllowedApps, ComputerAllowedApps__Output as _verdor_core_v1_ComputerAllowedApps__Output } from '../../../verdor/core/v1/ComputerAllowedApps';
 import type { DirectAdvertiseAddrs as _verdor_core_v1_DirectAdvertiseAddrs, DirectAdvertiseAddrs__Output as _verdor_core_v1_DirectAdvertiseAddrs__Output } from '../../../verdor/core/v1/DirectAdvertiseAddrs';
 import type { MarketplaceSettingsPatch as _verdor_core_v1_MarketplaceSettingsPatch, MarketplaceSettingsPatch__Output as _verdor_core_v1_MarketplaceSettingsPatch__Output } from '../../../verdor/core/v1/MarketplaceSettingsPatch';
+import type { NetworkProxySettingsPatch as _verdor_core_v1_NetworkProxySettingsPatch, NetworkProxySettingsPatch__Output as _verdor_core_v1_NetworkProxySettingsPatch__Output } from '../../../verdor/core/v1/NetworkProxySettingsPatch';
 
 export interface UpdateSettingsRequest {
   'defaultProvider'?: (string);
@@ -41,6 +42,7 @@ export interface UpdateSettingsRequest {
   'directLanBeaconEnabled'?: (boolean);
   'directAdvertiseAddrs'?: (_verdor_core_v1_DirectAdvertiseAddrs | null);
   'marketplace'?: (_verdor_core_v1_MarketplaceSettingsPatch | null);
+  'networkProxy'?: (_verdor_core_v1_NetworkProxySettingsPatch | null);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -107,6 +109,7 @@ export interface UpdateSettingsRequest__Output {
   'directLanBeaconEnabled'?: (boolean);
   'directAdvertiseAddrs': (_verdor_core_v1_DirectAdvertiseAddrs__Output | null);
   'marketplace': (_verdor_core_v1_MarketplaceSettingsPatch__Output | null);
+  'networkProxy': (_verdor_core_v1_NetworkProxySettingsPatch__Output | null);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";

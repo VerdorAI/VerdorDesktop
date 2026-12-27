@@ -2,6 +2,7 @@ import * as grpc from '@grpc/grpc-js';
 import type { FetchProviderModelsRequest } from '../../../shared/gen/verdor/core/v1/FetchProviderModelsRequest';
 import type { GetHubRelayStatusResponse__Output } from '../../../shared/gen/verdor/core/v1/GetHubRelayStatusResponse';
 import type { ModelDefinition } from '../../../shared/gen/verdor/core/v1/ModelDefinition';
+import type { NetworkProxySettingsPatch } from '../../../shared/gen/verdor/core/v1/NetworkProxySettingsPatch';
 import type { SetHubRelayConfigRequest } from '../../../shared/gen/verdor/core/v1/SetHubRelayConfigRequest';
 import type { SetProviderAuthRequest } from '../../../shared/gen/verdor/core/v1/SetProviderAuthRequest';
 import type { TestProviderConnectionRequest } from '../../../shared/gen/verdor/core/v1/TestProviderConnectionRequest';
@@ -18,6 +19,7 @@ import {
   normalizeDeleteHarnessAccountResponse,
   normalizeDeleteModelProviderResponse,
   normalizeDeleteProviderAuthResponse,
+  normalizeDetectedSystemProxySnapshot,
   normalizeFetchProviderModelsResponse,
   normalizeHarnessAccountSummary,
   normalizeHarnessConfigSummary,
@@ -27,11 +29,13 @@ import {
   normalizeMcpServerSummary,
   normalizeModelCatalogBinding,
   normalizeModelProviderSummary,
+  normalizeNetworkProxySettingsSummary,
   normalizeProviderPresetList,
   normalizeResolveModelMetadataResponse,
   normalizeSearchModelCatalogResponse,
   normalizeSetDefaultHarnessAccountResponse,
   normalizeSetProviderAuthResponse,
+  normalizeTestNetworkProxyResponse,
   normalizeTestProviderConnectionResponse,
   toProtoHarnessIsolationMode,
   type CreateHarnessAccountInput,
@@ -49,6 +53,8 @@ import {
   type DeleteModelProviderResponse__Output,
   type DeleteProviderAuthInput,
   type DeleteProviderAuthResponse__Output,
+  type DetectSystemProxyInput,
+  type DetectSystemProxyResponseDto,
   type ExportDiagnosticLogsRequest,
   type ExportDiagnosticLogsResponse__Output,
   type FetchProviderModelsInput,
@@ -66,7 +72,9 @@ import {
   type McpServerSummaryDto,
   type ModelDefinitionInput,
   type ModelProviderSummary__Output,
+  type NetworkProxySettingsPatchInput,
   type ProviderPreset__Output,
+  type ProxyEndpointDto,
   type ResolveModelMetadataInput,
   type ResolveModelMetadataResponse__Output,
   type SaveHarnessThirdPartyModelsInput,
@@ -80,6 +88,8 @@ import {
   type SetProviderAuthResponse__Output,
   type TestCapabilityModelInput,
   type TestCapabilityModelResponse__Output,
+  type TestNetworkProxyInput,
+  type TestNetworkProxyResponseDto,
   type TestProviderConnectionInput,
   type TestProviderConnectionResponse__Output,
   type UpdateHarnessAccountInput,
@@ -170,6 +180,53 @@ function toProtoModelDefinition(model: ModelDefinitionInput): ModelDefinition {
   };
 }
 
+function toProtoProxyEndpoint(ep: ProxyEndpointDto | null | undefined) {
+  if (!ep) {
+    return { protocol: '', host: '', port: 0 };
+  }
+  return {
+    protocol: ep.protocol,
+    host: ep.host,
+    port: ep.port,
+  };
+}
+
+function toProtoNetworkProxyPatch(
+  patch: NetworkProxySettingsPatchInput,
+): NetworkProxySettingsPatch {
+  return {
+    ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+    ...(patch.usePerProtocol !== undefined ? { usePerProtocol: patch.usePerProtocol } : {}),
+    ...(patch.unified !== undefined ? { unified: toProtoProxyEndpoint(patch.unified) } : {}),
+    ...(patch.http !== undefined ? { http: toProtoProxyEndpoint(patch.http) } : {}),
+    ...(patch.https !== undefined ? { https: toProtoProxyEndpoint(patch.https) } : {}),
+    ...(patch.socks5 !== undefined ? { socks5: toProtoProxyEndpoint(patch.socks5) } : {}),
+    ...(patch.username !== undefined ? { username: patch.username } : {}),
+    ...(patch.password !== undefined ? { password: patch.password } : {}),
+    ...(patch.clearAuth !== undefined ? { clearAuth: patch.clearAuth } : {}),
+    ...(patch.bypassPrivateRanges !== undefined
+      ? { bypassPrivateRanges: patch.bypassPrivateRanges }
+      : {}),
+    ...(patch.bypassList !== undefined ? { bypassList: { entries: [...patch.bypassList] } } : {}),
+    ...(patch.applyToHarnesses !== undefined
+      ? { applyToHarnesses: patch.applyToHarnesses }
+      : {}),
+    ...(patch.applyToTerminal !== undefined ? { applyToTerminal: patch.applyToTerminal } : {}),
+  };
+}
+
+function normalizeConfigSummaryWithProxy(raw: unknown): GetConfigSummaryResponse__Output {
+  const base = normalizeConfigSummaryResponse(
+    raw as Partial<GetConfigSummaryResponse__Output> | null | undefined,
+  );
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawProxy = rec.networkProxy ?? rec.network_proxy;
+  return {
+    ...base,
+    networkProxy: rawProxy ? normalizeNetworkProxySettingsSummary(rawProxy) : null,
+  };
+}
+
 // ==============================
 // 导出 ConfigService 主进程 RPC 包装器
 // ==============================
@@ -212,7 +269,7 @@ export class ConfigRpcService {
             reject(new Error('Empty GetConfigSummaryResponse'));
             return;
           }
-          resolve(normalizeConfigSummaryResponse(res));
+          resolve(normalizeConfigSummaryWithProxy(res));
         },
       );
     });
@@ -392,7 +449,11 @@ export class ConfigRpcService {
             },
           }
         : {}),
+      ...(req.networkProxy !== undefined
+        ? { networkProxy: toProtoNetworkProxyPatch(req.networkProxy) }
+        : {}),
     };
+    const secrets = [req.networkProxy?.password];
 
     return new Promise((resolve, reject) => {
       conn.config.updateSettings(
@@ -401,14 +462,14 @@ export class ConfigRpcService {
         conn.buildCallOptions(),
         (err, res) => {
           if (err) {
-            reject(formatGrpcError(err));
+            reject(redactGrpcError(err, secrets));
             return;
           }
           if (!res?.summary) {
             reject(new Error('Empty UpdateSettingsResponse'));
             return;
           }
-          resolve(normalizeConfigSummaryResponse(res.summary));
+          resolve(normalizeConfigSummaryWithProxy(res.summary));
         },
       );
     });
@@ -1470,6 +1531,60 @@ export class ConfigRpcService {
             return;
           }
           resolve({ deleted: Boolean(res?.deleted) });
+        },
+      );
+    });
+  }
+
+  /** 探测当前节点宿主机操作系统/环境变量代理快照（`design/0089`）。 */
+  public detectSystemProxy(
+    req?: DetectSystemProxyInput,
+    nodeId?: string,
+  ): Promise<DetectSystemProxyResponseDto> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.detectSystemProxy(
+        { forceRefresh: Boolean(req?.forceRefresh) },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            detected: normalizeDetectedSystemProxySnapshot(res?.detected),
+          });
+        },
+      );
+    });
+  }
+
+  /** 通过当前节点网络栈执行网络代理或草稿覆盖连通性测试（`design/0089`）。 */
+  public testNetworkProxy(
+    req?: TestNetworkProxyInput,
+    nodeId?: string,
+  ): Promise<TestNetworkProxyResponseDto> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    const secrets = [req?.draftOverride?.password];
+    const callTimeoutMs = Math.max(15_000, (req?.timeoutMs ?? 8_000) + 5_000);
+    return new Promise((resolve, reject) => {
+      conn.config.testNetworkProxy(
+        {
+          targetUrl: req?.targetUrl ?? '',
+          ...(req?.draftOverride
+            ? { draftOverride: toProtoNetworkProxyPatch(req.draftOverride) }
+            : {}),
+          ...(req?.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(callTimeoutMs),
+        (err, res) => {
+          if (err) {
+            reject(redactGrpcError(err, secrets));
+            return;
+          }
+          resolve(normalizeTestNetworkProxyResponse(res));
         },
       );
     });

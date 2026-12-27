@@ -55,6 +55,7 @@ export { hubApi, type HubPreloadApi } from './hub.api';
 export { notificationsApi } from './notifications.api';
 export { createPluginApi, pluginApi, type PluginPreloadApi } from './plugin.api';
 export { createProjectApi, projectApi } from './project.api';
+export { proxyApi } from './proxy.api';
 export { createSessionApi, sessionApi, type SessionPreloadApi } from './session.api';
 export { createUpdaterApi, updaterApi } from './updater.api';
 export { createUsageApi, usageApi } from './usage.api';

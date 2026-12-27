@@ -6,6 +6,7 @@ import {
   ChevronsRight,
   CircleStop,
   Clock,
+  Info,
   Lock,
   MessageSquareQuote,
   Pause,
@@ -17,6 +18,7 @@ import {
   SquareTerminal,
   Terminal,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { BackgroundTaskSummary__Output, TaskCategory__Output } from '@shared/types/index';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
@@ -44,7 +46,7 @@ import {
 } from '@/lib/asyncRender';
 import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
-import { getPlatformCapabilities } from '@/platform/runtime';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import {
@@ -187,6 +189,7 @@ export function RightSideTerminalTab({
   inlineDetail = false,
 }: RightSideTerminalTabProps) {
   const { t } = useAppTranslation(['rightSide', 'common']);
+  const { t: tSettings } = useAppTranslation('settings');
   const { workspaceRoot, canonicalRoot, sessionId } = useTerminalTasks();
   const sessionSummary = useSessionStore((state) => state.view.session);
   const archivedSession = useArchivedSession(sessionId, sessionSummary);
@@ -207,6 +210,43 @@ export function RightSideTerminalTab({
   const isOverlaySheet = sheetOpen && !inlineDetail;
   const showSplitLayout = isOverlaySheet || inlineDetail;
   const connected = useConnectionStore((state) => state.connection.status === 'connected');
+  const currentProxyGeneration = useConnectionStore((state) => {
+    const nodeId = state.focusedNodeId || state.activeNodeId;
+    const summary =
+      (nodeId ? state.configSummaryByNode[nodeId] : null) ?? state.configSummary;
+    return summary?.networkProxy?.generation ?? '';
+  });
+  const focusedNodeIsLocal = useConnectionStore((state) => {
+    const nodeId = state.focusedNodeId || state.activeNodeId;
+    if (nodeId && state.devicesById[nodeId]) {
+      return state.devicesById[nodeId].isLocal;
+    }
+    return state.connection.isLocalTransport === true;
+  });
+  const [localProxyGeneration, setLocalProxyGeneration] = useState<string>('');
+  const [staleProxyTaskIds, setStaleProxyTaskIds] = useState<ReadonlySet<string>>(() => new Set());
+  const prevProxyGenerationRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!focusedNodeIsLocal) {
+      setLocalProxyGeneration('');
+      return;
+    }
+    let unsub: (() => void) | undefined;
+    try {
+      const proxyBridge = getVerdorClient()?.proxy;
+      if (proxyBridge?.onLocalStateChanged) {
+        unsub = proxyBridge.onLocalStateChanged((snap) => {
+          setLocalProxyGeneration(String(snap.generation ?? ''));
+        });
+      }
+    } catch {
+      // 测试或纯 Web 环境下无本机代理桥接，静默跳过
+    }
+    return () => {
+      unsub?.();
+    };
+  }, [focusedNodeIsLocal]);
   const workspaceTasks = useTerminalStore((state) => state.tasks);
   const sessionBucket = useTerminalStore((state) =>
     sessionId ? state.sessionTasksBySessionId[sessionId] : undefined,
@@ -250,6 +290,57 @@ export function RightSideTerminalTab({
     () => [...userTasks, ...agentTasks, ...scheduleTasks],
     [agentTasks, scheduleTasks, userTasks],
   );
+  const effectiveProxyGeneration = focusedNodeIsLocal
+    ? [currentProxyGeneration, localProxyGeneration].filter(Boolean).join(':')
+    : currentProxyGeneration;
+  const userTasksRef = useRef(userTasks);
+  userTasksRef.current = userTasks;
+
+  // 监测网络代理代次变化：已打开的运行中交互终端顶部展示可关闭的温和重开提醒（design/0089 §6.3）
+  useEffect(() => {
+    const prev = prevProxyGenerationRef.current;
+    if (!effectiveProxyGeneration) {
+      return;
+    }
+    if (!prev) {
+      prevProxyGenerationRef.current = effectiveProxyGeneration;
+      return;
+    }
+    if (prev !== effectiveProxyGeneration) {
+      prevProxyGenerationRef.current = effectiveProxyGeneration;
+      const openRunningUserPtys = userTasksRef.current
+        .filter((task) => task.status === 'TASK_STATUS_RUNNING')
+        .map((task) => task.taskId);
+      if (openRunningUserPtys.length > 0) {
+        setStaleProxyTaskIds((current) => {
+          const next = new Set(current);
+          for (const id of openRunningUserPtys) {
+            next.add(id);
+          }
+          return next;
+        });
+      }
+    }
+  }, [effectiveProxyGeneration]);
+
+  // 清理已退出或已移除终端的过期提醒状态
+  useEffect(() => {
+    if (staleProxyTaskIds.size === 0) return;
+    const runningUserIds = new Set(
+      userTasks
+        .filter((task) => task.status === 'TASK_STATUS_RUNNING')
+        .map((task) => task.taskId),
+    );
+    setStaleProxyTaskIds((current) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of current) {
+        if (runningUserIds.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : current;
+    });
+  }, [staleProxyTaskIds.size, userTasks]);
   const groups = useMemo(
     () =>
       [
@@ -1004,6 +1095,33 @@ export function RightSideTerminalTab({
           >
             <ErrorMessage error={error} action={t('terminal.tab.operationFailed')} />
           </p>
+        ) : null}
+        {selectedId && staleProxyTaskIds.has(selectedId) ? (
+          <div
+            role="status"
+            data-slot="terminal-proxy-stale-notice"
+            className="flex items-center justify-between gap-2 border-b border-border/80 bg-muted/45 px-2.5 py-1 text-[11.5px] text-muted-foreground select-none"
+          >
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Info className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">{tSettings('sections.proxy.terminalStaleNotice')}</span>
+            </span>
+            <button
+              type="button"
+              data-slot="terminal-proxy-stale-dismiss"
+              aria-label={t('common:actions.close', { defaultValue: 'Close' })}
+              onClick={() =>
+                setStaleProxyTaskIds((current) => {
+                  const next = new Set(current);
+                  next.delete(selectedId);
+                  return next;
+                })
+              }
+              className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
         ) : null}
 
         <div className="relative min-h-0 flex-1 select-text">

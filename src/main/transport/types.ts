@@ -4,6 +4,7 @@ import type {
   HubZkRelayRemoteConfig,
   SshTunnelRemoteConfig,
 } from '../../shared/types';
+import type { ResolvedProxyHop } from '../network/proxy-tunnel';
 
 // ==============================
 // 导出传输目标与拨号结果类型
@@ -69,6 +70,12 @@ export interface TlsPinningParams {
    * @defaultValue 5000
    */
   timeoutMs?: number;
+
+  /** 可选已解析的上游代理跳点（`null` 表示强制直连；`undefined` 时可由 `proxyResolver` 解析）。 */
+  proxy?: ResolvedProxyHop | null;
+
+  /** 可选动态代理路由解析器（由主进程 {@link ProxyManager.resolveDirectTlsProxy} 注入）。 */
+  proxyResolver?: (host: string, port: number) => Promise<ResolvedProxyHop | null>;
 }
 
 /**
@@ -164,6 +171,7 @@ export const DEFAULT_GRPC_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
  *   对齐为 {@link DEFAULT_GRPC_MAX_MESSAGE_BYTES}（64 MiB）。
  */
 export const DEFAULT_GRPC_CHANNEL_OPTIONS: grpc.ChannelOptions = {
+  'grpc.enable_http_proxy': 0,
   'grpc.keepalive_time_ms': 20_000,
   'grpc.keepalive_timeout_ms': 10_000,
   'grpc.keepalive_permit_without_calls': 1,

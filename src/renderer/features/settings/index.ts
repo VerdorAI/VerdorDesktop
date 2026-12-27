@@ -20,6 +20,7 @@ export {
 export {
   getEffectiveSettingsTargetNodeId,
   getSettingsScopedClient,
+  isOfflineLocalSettingsTarget,
   resolveSettingsTargetNodeId,
   useSettingsTargetDevice,
   useSettingsTargetNodeId,
@@ -119,6 +120,10 @@ export {
 } from './sections/ConversationsPrivacySection';
 export { ComputerSection, type ComputerSectionProps } from './sections/ComputerSection';
 export { BrowserSection } from './sections/BrowserSection';
+export {
+  NetworkProxySection,
+  type NetworkProxySectionProps,
+} from './sections/NetworkProxySection';
 export {
   BambooControlCard,
   type BambooControlCardProps,

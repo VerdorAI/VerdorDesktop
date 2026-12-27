@@ -886,7 +886,7 @@ export class DesktopUpdaterService extends EventEmitter {
           }
         : undefined,
       updateOrigin: this.updateOriginOverride,
-      fetcher: this.fetcher,
+      fetcher: this.resolveEffectiveFetcher(),
     });
 
     if (isStale()) {
@@ -1487,7 +1487,7 @@ export class DesktopUpdaterService extends EventEmitter {
           currentVersion: '0.0.0',
           coreProtocol: 1,
           updateOrigin: this.updateOriginOverride,
-          fetcher: this.fetcher,
+          fetcher: this.resolveEffectiveFetcher(),
           onProgress: (p) => {
             const nextStatus =
               p.stage === 'checking'
@@ -2088,7 +2088,7 @@ export class DesktopUpdaterService extends EventEmitter {
         currentVersion: service.currentVersion || '0.0.0',
         coreProtocol: this.manager.getState().handshake?.protocolVersion || 1,
         updateOrigin: this.updateOriginOverride,
-        fetcher: this.fetcher,
+        fetcher: this.resolveEffectiveFetcher(),
         onProgress: (p) => {
           const nextStatus =
             p.stage === 'checking'
@@ -2651,7 +2651,7 @@ export class DesktopUpdaterService extends EventEmitter {
         allowLoopback,
         publicKeyBase64: this.publicKeyBase64,
         platform: this.platform,
-        fetcher: this.fetcher,
+        fetcher: this.resolveEffectiveFetcher(),
         signal: controller.signal,
         onProgress: (ev) => {
           if (isStale()) return;
@@ -2717,6 +2717,27 @@ export class DesktopUpdaterService extends EventEmitter {
     }
   }
 
+  /** 查询当前是否存在进行中的应用/服务包下载（供 `ProxyManager` 避让 `closeAllConnections`）。 */
+  public hasActiveDownloads(): boolean {
+    return Boolean(
+      this.activeElectronDownload !== null ||
+        this.selfReplaceAbortController !== null ||
+        this.snapshot.bootstrap.status === 'downloading' ||
+        this.snapshot.desktop.status === 'downloading' ||
+        this.snapshot.service?.status === 'downloading',
+    );
+  }
+
+  private resolveEffectiveFetcher(): typeof fetch | undefined {
+    if (this.fetcher) {
+      return this.fetcher;
+    }
+    if (typeof this.manager.getProxyManager === 'function') {
+      return this.manager.getProxyManager().createMainFetch();
+    }
+    return undefined;
+  }
+
   private getAutoUpdater(): ElectronAutoUpdaterLike | null {
     if (this.injectedAutoUpdater) {
       return this.injectedAutoUpdater;
@@ -2764,6 +2785,25 @@ export class DesktopUpdaterService extends EventEmitter {
     updaterClient.autoDownload = false;
     updaterClient.autoInstallOnAppQuit = false;
     updaterClient.allowPrerelease = this.resolveEffectiveChannel() !== 'stable';
+
+    updaterClient.on('login', (rawAuthInfo, rawCallback) => {
+      const authInfo = rawAuthInfo as {
+        isProxy?: boolean;
+        host?: string;
+        port?: number;
+        scheme?: string;
+        realm?: string;
+      };
+      const callback =
+        typeof rawCallback === 'function'
+          ? (rawCallback as (username?: string, password?: string) => void)
+          : () => undefined;
+      if (!authInfo?.isProxy || typeof this.manager.getProxyManager !== 'function') {
+        callback();
+        return;
+      }
+      this.manager.getProxyManager().handleProxyLogin(authInfo, callback);
+    });
 
     updaterClient.on('download-progress', (rawProgress) => {
       const active = this.activeElectronDownload;
