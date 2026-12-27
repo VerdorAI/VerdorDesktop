@@ -471,7 +471,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
     );
   }
 
-  if (!plugin.trusted || plugin.state === 'untrusted') {
+  if (!plugin.trusted || plugin.state === 'untrusted' || plugin.requiresPermissionReview) {
     return <PluginTrustCard plugin={plugin} />;
   }
 

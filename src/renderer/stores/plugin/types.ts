@@ -32,6 +32,7 @@ import type {
   ScanLocalExternalPluginsResult,
   SetPluginSecretsInput,
   SetPluginSecretsResult,
+  SetPluginTrustInput,
   SuggestPluginCommitMessageInput,
   SuggestPluginCommitMessageResult,
   TrackPluginBoardStatusInput,
@@ -194,16 +195,9 @@ export interface PluginStoreState {
     nodeId?: string,
   ) => void;
   /**
-   * 更新工作区随仓或第三方插件的信任及启用授权策略，并在成功后自动刷新插件列表。
+   * 更新工作区随仓、内置或第三方插件的信任、权限及启停授权策略，并在成功后自动刷新插件列表。
    */
-  setPluginTrust: (params: {
-    pluginId: string;
-    workspaceRoot?: string;
-    manifestHash?: string;
-    trusted: boolean;
-    enabled: boolean;
-    grantedPermissions?: readonly string[];
-  }) => Promise<PluginInfoDto | null>;
+  setPluginTrust: (params: SetPluginTrustInput) => Promise<PluginInfoDto | null>;
   /**
    * 按增量协商协议（`knownLayoutHash` + `knownDataRev`）加载或刷新插件 SDUI 视图。
    *

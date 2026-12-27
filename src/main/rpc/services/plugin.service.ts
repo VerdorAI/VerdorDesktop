@@ -25,6 +25,7 @@ import {
   normalizeSetExternalCapabilityDecisionResult,
   normalizeTrackPluginBoardStatusResponse,
   normalizeUntrackPluginBoardStatusResponse,
+  toProtoPluginEnabledOverrideOp,
   type CheckMarketUpdatesInput,
   type CheckMarketUpdatesResult,
   type CompletePluginMentionInput,
@@ -319,6 +320,7 @@ export class PluginRpcService {
     if (!conn) {
       return Promise.reject(new Error('Not connected to VerdorDaemon'));
     }
+    const protoOverrideOp = toProtoPluginEnabledOverrideOp(req.enabledOverrideOp);
     return new Promise((resolve, reject) => {
       conn.plugin.setPluginTrust(
         {
@@ -328,6 +330,7 @@ export class PluginRpcService {
           trusted: req.trusted,
           enabled: req.enabled,
           grantedPermissions: req.grantedPermissions ? [...req.grantedPermissions] : [],
+          ...(protoOverrideOp ? { enabledOverrideOp: protoOverrideOp } : {}),
         },
         conn.buildMetadata(),
         conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),

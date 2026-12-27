@@ -43,6 +43,7 @@ import {
   type SetExternalCapabilityDecisionResult,
   type SetPluginSecretsInput,
   type SetPluginSecretsResult,
+  type SetPluginTrustInput,
   type SkillInfo__Output,
   type UninstallPluginInput,
   type UninstallPluginResult,
@@ -263,14 +264,7 @@ export interface MarketStoreState {
   importSkill: (input: ImportSkillInput) => Promise<ImportSkillResult>;
 
   // 定向走 targetNodeId 的插件治理 RPC（避免受主工作台 focusedNodeId 串机影响）
-  setTargetPluginTrust: (params: {
-    readonly pluginId: string;
-    readonly workspaceRoot?: string;
-    readonly manifestHash?: string;
-    readonly trusted: boolean;
-    readonly enabled: boolean;
-    readonly grantedPermissions?: readonly string[];
-  }) => Promise<PluginInfoDto | null>;
+  setTargetPluginTrust: (params: SetPluginTrustInput) => Promise<PluginInfoDto | null>;
   uninstallTargetPlugin: (
     req: UninstallPluginInput,
     workspaceRoot?: string,

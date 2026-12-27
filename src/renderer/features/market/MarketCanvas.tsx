@@ -522,7 +522,7 @@ export const MarketCanvas: React.FC = () => {
       plugins.some((p) =>
         p.readonlyExternal
           ? isExternalNeedsApproval(p.readonlyExternal, p.discoveryApprovalState)
-          : isUntrustedPlugin(p),
+          : isUntrustedPlugin(p) || p.requiresPermissionReview,
       ) ||
       mcpServers.some((srv) =>
         isExternalNeedsApproval(srv.readonlyExternal, srv.approvalState),

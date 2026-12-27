@@ -3,6 +3,7 @@ import { ShieldAlert, ShieldCheck } from 'lucide-react';
 import {
   classifyPluginPermissionRisk,
   type PluginInfoDto,
+  type SetPluginTrustInput,
 } from '@shared/types/index';
 import { describePluginPermissionLocalized } from '@/features/market/marketHelpers';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
@@ -19,6 +20,8 @@ import { usePluginStore } from '@/stores/plugin.store';
 export interface PluginTrustCardProps {
   /** 待审批的工作区随仓扩展或存在待确认敏感权限的扩展元信息 DTO。 */
   plugin: PluginInfoDto;
+  /** 可选：自定义信任提交回调（市场内传入定向多机的 `setTargetPluginTrust`，缺省回退 `usePluginStore.setPluginTrust`）。 */
+  onSubmitTrust?: (req: SetPluginTrustInput) => Promise<unknown>;
 }
 
 // ==============================
@@ -34,9 +37,10 @@ export interface PluginTrustCardProps {
  * - 升级复核确认仅保存授权变更，严格保留用户原有的 `enabled` 启停状态；
  * - 底层指纹与运行方式收纳在可折叠「查看验证摘要」区，保持主视图符合 `spec/0007` L0–L2 文案规范。
  */
-export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
+export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin, onSubmitTrust }) => {
   const { t } = useAppTranslation('market');
   const setPluginTrust = usePluginStore((s) => s.setPluginTrust);
+  const submitTrust = onSubmitTrust ?? setPluginTrust;
   const [submitting, setSubmitting] = React.useState(false);
 
   const isUpgradeReview = plugin.trusted && plugin.requiresPermissionReview;
@@ -88,14 +92,15 @@ export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
         : isUpgradeReview
           ? [...plugin.grantedPermissions]
           : [];
-      await setPluginTrust({
+      await submitTrust({
         pluginId: plugin.pluginId,
         workspaceRoot: plugin.workspaceRoot,
         manifestHash: plugin.manifestHash,
         trusted: approve || isUpgradeReview,
-        // 升级复核严格保持原启停状态，绝不擅自重新启用已停用扩展。
+        // 升级复核严格保持原启停状态与 enabledMode，绝不擅自重新启用或锁死默认态（design/0088）。
         enabled: isUpgradeReview ? plugin.enabled : approve,
         grantedPermissions,
+        enabledOverrideOp: isUpgradeReview ? 'preserve' : 'set_explicit',
       });
     } finally {
       setSubmitting(false);

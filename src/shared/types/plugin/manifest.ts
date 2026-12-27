@@ -248,7 +248,26 @@ export interface PluginInfoDto {
   readonly sourceSha256?: string;
   /** 只读安全模式下是否检测到并跳过了原生 `hooks/`（`design/0087`）。 */
   readonly hasNativeHooks?: boolean;
+  /** 仅内置插件有效：发布阶段（`'stable' | 'beta'`；旧版服务端或非内置为空，`design/0088`）。 */
+  readonly releaseStage?: PluginReleaseStageDto;
+  /** 仅内置插件有效：当前版本清单声明的默认启用态（`design/0088`）。 */
+  readonly defaultEnabled?: boolean;
+  /** 仅内置插件有效：当前启停状态归属（`'default'` 跟随版本默认 | `'explicit'` 手动设置，`design/0088`）。 */
+  readonly enabledMode?: PluginEnabledModeDto;
 }
+
+/** 内置插件发布阶段（`design/0088`）。 */
+export type PluginReleaseStageDto = 'stable' | 'beta';
+
+/** 内置插件启停状态归属模式：`'default'` 跟随版本默认自动切换，`'explicit'` 用户手动锁定（`design/0088`）。 */
+export type PluginEnabledModeDto = 'default' | 'explicit';
+
+/** 调用 `SetPluginTrust` 时对插件启停覆写态的操作语义（`design/0088`）。 */
+export type PluginEnabledOverrideOpDto =
+  | 'unspecified'
+  | 'set_explicit'
+  | 'preserve'
+  | 'follow_default';
 
 /** 外部导入插件的来源追踪信息。 */
 export interface ImportedPluginOriginDto {
@@ -426,6 +445,8 @@ export interface SetPluginTrustInput {
   readonly enabled: boolean;
   /** 本次授予的权限标识集合。 */
   readonly grantedPermissions?: readonly string[];
+  /** 可选：显式指定启停覆写态操作语义（`'set_explicit'` | `'preserve'` | `'follow_default'`，`design/0088`）。 */
+  readonly enabledOverrideOp?: PluginEnabledOverrideOpDto;
 }
 
 /**

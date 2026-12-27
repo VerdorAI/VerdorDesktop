@@ -32,6 +32,7 @@ import {
   normalizeSetExternalCapabilityDecisionResult,
   normalizeTrackPluginBoardStatusResponse,
   normalizeUntrackPluginBoardStatusResponse,
+  toProtoPluginEnabledOverrideOp,
   type CheckMarketUpdatesInput,
   type CheckMarketUpdatesResult,
   type CompletePluginMentionInput,
@@ -252,6 +253,7 @@ export async function setPluginTrustViaConnect(
   endpoint: ConnectEndpointConfig,
   req: SetPluginTrustInput,
 ): Promise<PluginInfoDto> {
+  const protoOverrideOp = toProtoPluginEnabledOverrideOp(req.enabledOverrideOp);
   const raw = await invokeConnectUnary<Record<string, unknown>, { plugin?: unknown }>(
     endpoint,
     'verdor.core.v1.PluginService',
@@ -263,6 +265,7 @@ export async function setPluginTrustViaConnect(
       trusted: req.trusted,
       enabled: req.enabled,
       grantedPermissions: req.grantedPermissions ? [...req.grantedPermissions] : [],
+      ...(protoOverrideOp ? { enabledOverrideOp: protoOverrideOp } : {}),
     },
   );
   return normalizePluginInfo(raw.plugin);

@@ -21,11 +21,14 @@ import type {
   PluginActionApprovalStateDto,
   PluginBundleComponentDto,
   PluginChromeModeDto,
+  PluginEnabledModeDto,
+  PluginEnabledOverrideOpDto,
   PluginInfoDto,
   PluginLifecycleStateDto,
   PluginMentionCandidateDto,
   PluginPermissionRiskTier,
   PluginRegisteredViewDto,
+  PluginReleaseStageDto,
   PluginRightSideInfoDto,
   PluginRuntimeKindDto,
   PluginSecretKeyStatusDto,
@@ -211,6 +214,57 @@ export function normalizePluginLifecycleState(raw: unknown): PluginLifecycleStat
   return 'unspecified';
 }
 
+/**
+ * 将内置插件发布阶段字符串安全归一化为 {@link PluginReleaseStageDto}（`design/0088`）。
+ *
+ * @param raw - 原始发布阶段字符串
+ * @returns `'beta'` 或 `'stable'`；为空或未识别时返回 `undefined`（兼容旧版服务端与非内置插件）
+ */
+export function normalizePluginReleaseStage(raw: unknown): PluginReleaseStageDto | undefined {
+  const s = asStr(raw).trim().toLowerCase();
+  if (s === 'beta') return 'beta';
+  if (s === 'stable') return 'stable';
+  return undefined;
+}
+
+/**
+ * 将 Proto `PluginEnabledMode` 枚举值归一化为 {@link PluginEnabledModeDto}（`design/0088`）。
+ *
+ * @param raw - 来自 gRPC 或 Connect JSON 的枚举值
+ * @returns `'default'` 或 `'explicit'`；`UNSPECIFIED` 或缺失时返回 `undefined`
+ */
+export function normalizePluginEnabledMode(raw: unknown): PluginEnabledModeDto | undefined {
+  const s = asStr(raw).trim().toUpperCase();
+  if (s === 'PLUGIN_ENABLED_MODE_DEFAULT' || s === 'DEFAULT' || raw === 1) return 'default';
+  if (s === 'PLUGIN_ENABLED_MODE_EXPLICIT' || s === 'EXPLICIT' || raw === 2) return 'explicit';
+  return undefined;
+}
+
+/**
+ * 将 {@link PluginEnabledOverrideOpDto} 转换为完整 Proto 枚举名，供 Electron gRPC 与 Web Connect JSON 共用（`design/0088`）。
+ *
+ * @remarks
+ * 当入参未传或为 `'unspecified'` 时返回 `undefined`，调用方应省略该字段以保持对旧版 Daemon 零额外字段兼容。
+ */
+export function toProtoPluginEnabledOverrideOp(
+  op: PluginEnabledOverrideOpDto | undefined,
+):
+  | 'PLUGIN_ENABLED_OVERRIDE_OP_SET_EXPLICIT'
+  | 'PLUGIN_ENABLED_OVERRIDE_OP_PRESERVE'
+  | 'PLUGIN_ENABLED_OVERRIDE_OP_FOLLOW_DEFAULT'
+  | undefined {
+  switch (op) {
+    case 'set_explicit':
+      return 'PLUGIN_ENABLED_OVERRIDE_OP_SET_EXPLICIT';
+    case 'preserve':
+      return 'PLUGIN_ENABLED_OVERRIDE_OP_PRESERVE';
+    case 'follow_default':
+      return 'PLUGIN_ENABLED_OVERRIDE_OP_FOLLOW_DEFAULT';
+    default:
+      return undefined;
+  }
+}
+
 // ==============================
 // 导出结构对象归一化函数
 // ==============================
@@ -270,12 +324,17 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
     Boolean(r.supportsBoardTracking ?? r.supports_board_tracking) ||
     abilitiesProvides.includes('board.status@v1');
 
+  const source = normalizePluginSourceKind(r.source);
+  const releaseStage = normalizePluginReleaseStage(r.releaseStage ?? r.release_stage);
+  const enabledMode = normalizePluginEnabledMode(r.enabledMode ?? r.enabled_mode);
+  const rawDefaultEnabled = r.defaultEnabled ?? r.default_enabled;
+
   return {
     pluginId: asStr(r.pluginId ?? r.plugin_id),
     displayName: asStr(r.displayName ?? r.display_name) || asStr(r.pluginId ?? r.plugin_id),
     version: asStr(r.version) || '0.1.0',
     description: asStr(r.description),
-    source: normalizePluginSourceKind(r.source),
+    source,
     workspaceRoot: asStr(r.workspaceRoot ?? r.workspace_root),
     runtimeKind: normalizePluginRuntimeKind(r.runtimeKind ?? r.runtime_kind),
     state: normalizePluginLifecycleState(r.state),
@@ -354,6 +413,11 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
       : [],
     sourceSha256: asStr(r.sourceSha256 ?? r.source_sha256),
     hasNativeHooks: Boolean(r.hasNativeHooks ?? r.has_native_hooks),
+    ...(source === 'builtin' && releaseStage ? { releaseStage } : {}),
+    ...(source === 'builtin' && typeof rawDefaultEnabled === 'boolean'
+      ? { defaultEnabled: rawDefaultEnabled }
+      : {}),
+    ...(source === 'builtin' && enabledMode ? { enabledMode } : {}),
   };
 }
 

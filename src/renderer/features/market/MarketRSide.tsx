@@ -182,6 +182,8 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const loadSkillContent = useMarketStore((s) => s.loadSkillContent);
   const loadPluginBundleFile = useMarketStore((s) => s.loadPluginBundleFile);
   const loadSources = useMarketStore((s) => s.loadSources);
+  const loadMcpServers = useMarketStore((s) => s.loadMcpServers);
+  const loadSkills = useMarketStore((s) => s.loadSkills);
   const upsertSource = useMarketStore((s) => s.upsertSource);
   const removeSource = useMarketStore((s) => s.removeSource);
 
@@ -193,6 +195,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const [dangerBusy, setDangerBusy] = React.useState(false);
   const [pluginActionBusy, setPluginActionBusy] = React.useState(false);
   const [togglingPluginEnabled, setTogglingPluginEnabled] = React.useState(false);
+  const [resettingDefault, setResettingDefault] = React.useState(false);
   const [externalDecisionBusy, setExternalDecisionBusy] = React.useState(false);
   const [savingPluginPermissions, setSavingPluginPermissions] = React.useState(false);
 
@@ -1172,8 +1175,15 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       !untrusted &&
       plugin.permissions.some((perm) => selectedPermissionSet.has(perm) !== grantedPermissionSet.has(perm));
 
+    const isDisabledByConfig =
+      plugin.source === 'builtin' &&
+      !plugin.enabled &&
+      plugin.lastError.toLowerCase().includes('disabled by settings.json');
+
     const handleToggleEnabled = async () => {
-      if (!pluginsEnabled || togglingPluginEnabled || pluginActionBusy) return;
+      if (!pluginsEnabled || isDisabledByConfig || togglingPluginEnabled || resettingDefault || pluginActionBusy) {
+        return;
+      }
       const nextEnabled = !plugin.enabled;
       setTogglingPluginEnabled(true);
       try {
@@ -1184,16 +1194,57 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           trusted: true,
           enabled: nextEnabled,
           grantedPermissions: [...plugin.grantedPermissions],
+          enabledOverrideOp: 'set_explicit',
         });
         pushToast(
           nextEnabled
             ? t('market.installed.toastPluginEnabled', { name: plugin.displayName || plugin.pluginId })
             : t('market.installed.toastPluginDisabled', { name: plugin.displayName || plugin.pluginId }),
         );
+        void loadMcpServers();
+        void loadSkills(workspaceRoot);
       } catch (err) {
         pushToast(presentError(err, t('market.rside.toastToggleFailed')).message, 'error');
       } finally {
         setTogglingPluginEnabled(false);
+      }
+    };
+
+    const handleResetToDefault = async () => {
+      if (
+        !pluginsEnabled ||
+        isDisabledByConfig ||
+        plugin.source !== 'builtin' ||
+        resettingDefault ||
+        togglingPluginEnabled ||
+        pluginActionBusy
+      ) {
+        return;
+      }
+      setResettingDefault(true);
+      try {
+        await setTargetPluginTrust({
+          pluginId: plugin.pluginId,
+          workspaceRoot: plugin.workspaceRoot,
+          manifestHash: plugin.manifestHash,
+          trusted: true,
+          enabled: Boolean(plugin.defaultEnabled),
+          grantedPermissions: [...plugin.grantedPermissions],
+          enabledOverrideOp: 'follow_default',
+        });
+        setPermissionDraft(null);
+        pushToast(
+          t('market.rside.toastResetToDefault', { name: plugin.displayName || plugin.pluginId }),
+        );
+        void loadMcpServers();
+        void loadSkills(workspaceRoot);
+      } catch (err) {
+        pushToast(
+          presentError(err, t('market.rside.toastResetToDefaultFailed')).message,
+          'error',
+        );
+      } finally {
+        setResettingDefault(false);
       }
     };
 
@@ -1222,6 +1273,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           trusted: true,
           enabled: plugin.enabled,
           grantedPermissions: nextGranted,
+          enabledOverrideOp: 'preserve',
         });
         setPermissionDraft(null);
         pushToast(t('market.rside.toastPermissionsSaved', { name: plugin.displayName || plugin.pluginId }));
@@ -1267,6 +1319,14 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             ) : null}
             {plugin.version ? (
               <span className="font-mono text-[11px] text-muted-foreground">v{plugin.version}</span>
+            ) : null}
+            {plugin.releaseStage === 'beta' ? (
+              <span
+                data-slot="market-rside-beta-badge"
+                className="rounded-sm border border-[var(--verdor-amber)]/30 bg-[var(--verdor-amber)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--verdor-amber)]"
+              >
+                {t('market.installed.betaBadge')}
+              </span>
             ) : null}
             <span
               className={cn(
@@ -1325,7 +1385,13 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 type="button"
                 variant={plugin.enabled ? 'outline' : 'default'}
                 size="sm"
-                disabled={!pluginsEnabled || togglingPluginEnabled || pluginActionBusy}
+                disabled={
+                  !pluginsEnabled ||
+                  isDisabledByConfig ||
+                  togglingPluginEnabled ||
+                  resettingDefault ||
+                  pluginActionBusy
+                }
                 data-slot="market-plugin-toggle-enabled"
                 data-enabled={plugin.enabled ? 'true' : 'false'}
                 aria-pressed={plugin.enabled}
@@ -1346,6 +1412,42 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
           {plugin.description ? (
             <p className="leading-relaxed text-foreground/90 select-text">{plugin.description}</p>
+          ) : null}
+          {plugin.source === 'builtin' &&
+          pluginsEnabled &&
+          (isDisabledByConfig || plugin.enabledMode) ? (
+            <div
+              data-slot="market-rside-builtin-state-note"
+              className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] leading-relaxed text-muted-foreground"
+            >
+              <span>
+                {isDisabledByConfig
+                  ? t('market.rside.builtinStateDisabledByConfig')
+                  : plugin.enabledMode === 'explicit'
+                    ? plugin.enabled
+                      ? t('market.rside.builtinStateExplicitOn')
+                      : t('market.rside.builtinStateExplicitOff')
+                    : plugin.enabled
+                      ? t('market.rside.builtinStateDefaultOn')
+                      : plugin.releaseStage === 'beta'
+                        ? t('market.rside.builtinStateDefaultBetaOff')
+                        : t('market.rside.builtinStateDefaultStableOff')}
+              </span>
+              {!isDisabledByConfig && plugin.enabledMode === 'explicit' ? (
+                <button
+                  type="button"
+                  disabled={resettingDefault || togglingPluginEnabled || pluginActionBusy}
+                  data-slot="market-rside-reset-default-btn"
+                  onClick={() => void handleResetToDefault()}
+                  className="inline-flex items-center gap-1 text-[11.5px] font-medium text-emphasis transition-colors hover:underline disabled:pointer-events-none disabled:opacity-50"
+                >
+                  {resettingDefault ? (
+                    <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
+                  ) : null}
+                  <span>{t('market.rside.resetToDefault')}</span>
+                </button>
+              ) : null}
+            </div>
           ) : null}
         </div>
 
@@ -1436,7 +1538,9 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           </div>
         ) : null}
 
-        {untrusted && !isReadonlyExternal ? <PluginTrustCard plugin={plugin} /> : null}
+        {!isReadonlyExternal && (untrusted || plugin.requiresPermissionReview) ? (
+          <PluginTrustCard plugin={plugin} onSubmitTrust={setTargetPluginTrust} />
+        ) : null}
 
         {plugin.marketOrigin ? (
           <div className="space-y-1 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">

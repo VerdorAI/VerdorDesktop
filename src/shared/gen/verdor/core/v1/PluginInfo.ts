@@ -10,6 +10,7 @@ import type { ImportedPluginOrigin as _verdor_core_v1_ImportedPluginOrigin, Impo
 import type { MarketPluginOrigin as _verdor_core_v1_MarketPluginOrigin, MarketPluginOrigin__Output as _verdor_core_v1_MarketPluginOrigin__Output } from '../../../verdor/core/v1/MarketPluginOrigin';
 import type { PluginSlashCommandDescriptor as _verdor_core_v1_PluginSlashCommandDescriptor, PluginSlashCommandDescriptor__Output as _verdor_core_v1_PluginSlashCommandDescriptor__Output } from '../../../verdor/core/v1/PluginSlashCommandDescriptor';
 import type { PluginBundleComponent as _verdor_core_v1_PluginBundleComponent, PluginBundleComponent__Output as _verdor_core_v1_PluginBundleComponent__Output } from '../../../verdor/core/v1/PluginBundleComponent';
+import type { PluginEnabledMode as _verdor_core_v1_PluginEnabledMode, PluginEnabledMode__Output as _verdor_core_v1_PluginEnabledMode__Output } from '../../../verdor/core/v1/PluginEnabledMode';
 import type { Long } from '@grpc/proto-loader';
 
 export interface PluginInfo {
@@ -51,6 +52,9 @@ export interface PluginInfo {
   'shadowedEcosystems'?: (string)[];
   'sourceSha256'?: (string);
   'hasNativeHooks'?: (boolean);
+  'releaseStage'?: (string);
+  'defaultEnabled'?: (boolean);
+  'enabledMode'?: (_verdor_core_v1_PluginEnabledMode);
 }
 
 export interface PluginInfo__Output {
@@ -92,4 +96,7 @@ export interface PluginInfo__Output {
   'shadowedEcosystems': (string)[];
   'sourceSha256': (string);
   'hasNativeHooks': (boolean);
+  'releaseStage': (string);
+  'defaultEnabled': (boolean);
+  'enabledMode': (_verdor_core_v1_PluginEnabledMode__Output);
 }

@@ -94,6 +94,8 @@ export interface ProtoGrpcType {
         PluginActionApprovalState: EnumTypeDefinition
         PluginBoardStatusItem: MessageTypeDefinition
         PluginBundleComponent: MessageTypeDefinition
+        PluginEnabledMode: EnumTypeDefinition
+        PluginEnabledOverrideOp: EnumTypeDefinition
         PluginInfo: MessageTypeDefinition
         PluginLifecycleState: EnumTypeDefinition
         PluginLinkRuleInfo: MessageTypeDefinition

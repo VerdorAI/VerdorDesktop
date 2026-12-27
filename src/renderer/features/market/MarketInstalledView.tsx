@@ -265,6 +265,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
           trusted: true,
           enabled: nextEnabled,
           grantedPermissions: [...plugin.grantedPermissions],
+          enabledOverrideOp: 'set_explicit',
         });
         pushToast(
           nextEnabled
@@ -520,6 +521,22 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                   v{plugin.version}
                 </span>
               ) : null}
+              {plugin.releaseStage === 'beta' ? (
+                <span
+                  data-slot="market-plugin-beta-badge"
+                  className="rounded-sm border border-[var(--verdor-amber)]/30 bg-[var(--verdor-amber)]/10 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--verdor-amber)]"
+                >
+                  {t('market.installed.betaBadge')}
+                </span>
+              ) : null}
+              {plugin.trusted && plugin.requiresPermissionReview && !isReadonlyExternal ? (
+                <span
+                  data-slot="market-plugin-permission-review-badge"
+                  className="rounded-sm border border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--verdor-amber)]"
+                >
+                  {t('market.installed.permissionReviewBadge')}
+                </span>
+              ) : null}
               <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
                 {ecoLabel}
               </span>
@@ -648,7 +665,13 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
           ) : (
             <SettingsSwitch
               checked={plugin.enabled}
-              disabled={!pluginsEnabled || togglingPluginId === plugin.pluginId}
+              disabled={
+                !pluginsEnabled ||
+                togglingPluginId === plugin.pluginId ||
+                (plugin.source === 'builtin' &&
+                  !plugin.enabled &&
+                  plugin.lastError.toLowerCase().includes('disabled by settings.json'))
+              }
               ariaLabel={t('market.installed.togglePluginAria', { name: plugin.displayName || plugin.pluginId })}
               onCheckedChange={(checked) => void handleTogglePlugin(plugin, checked)}
             />
