@@ -404,22 +404,48 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
     (event: React.MouseEvent<HTMLDivElement>) => {
       if (!canResize) return;
       event.preventDefault();
+      document.body.classList.add('resizing-col');
+      useUiStore.getState().setSidebarDragging(true);
       const offset = integrated ? ACTIVITY_BAR_WIDTH : 0;
+      let rafId: number | null = null;
+      let pendingWidth: number | null = null;
+      const flushWidth = () => {
+        if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(rafId);
+        }
+        rafId = null;
+        if (pendingWidth !== null) {
+          const widthToApply = pendingWidth;
+          pendingWidth = null;
+          setSidebarWidth(widthToApply);
+        }
+      };
       const onMove = (moveEvent: MouseEvent) => {
-        const clamped = Math.min(
+        pendingWidth = Math.min(
           SIDEBAR_WIDTH_MAX,
           Math.max(SIDEBAR_WIDTH_MIN, Math.round(moveEvent.clientX - offset)),
         );
-        setSidebarWidth(clamped);
+        if (typeof window.requestAnimationFrame !== 'function') {
+          flushWidth();
+          return;
+        }
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(flushWidth);
+        }
       };
       const cleanup = () => {
+        flushWidth();
+        document.body.classList.remove('resizing-col');
+        useUiStore.getState().setSidebarDragging(false);
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', cleanup);
+        window.removeEventListener('blur', cleanup);
         resizeCleanupRef.current = null;
       };
       resizeCleanupRef.current = cleanup;
       window.addEventListener('mousemove', onMove);
       window.addEventListener('mouseup', cleanup);
+      window.addEventListener('blur', cleanup);
     },
     [canResize, integrated, setSidebarWidth],
   );

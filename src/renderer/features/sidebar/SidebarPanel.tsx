@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useNavigate, useRouter } from '@tanstack/react-router';
+import { useLocation, useNavigate } from '@tanstack/react-router';
 import {
   CalendarClock,
   Gauge,
@@ -105,7 +105,27 @@ export interface SidebarPanelProps {
  * @param props - 组件属性 {@link SidebarPanelProps}
  * @returns 左侧边栏 `<aside>` 元素
  */
-export const SidebarPanel: React.FC<SidebarPanelProps> = ({
+type SidebarNavRouteKind = 'market' | 'usage' | 'artifacts' | 'automations' | '';
+
+function useSafeSidebarNavRoute(enabled: boolean): SidebarNavRouteKind {
+  try {
+    return useLocation({
+      select: (loc) => {
+        if (!enabled) return '';
+        const pathname = loc.pathname;
+        if (pathname.endsWith('/market')) return 'market';
+        if (pathname.endsWith('/usage')) return 'usage';
+        if (pathname.endsWith('/artifacts')) return 'artifacts';
+        if (pathname.endsWith('/automations')) return 'automations';
+        return '';
+      },
+    });
+  } catch {
+    return '';
+  }
+}
+
+export const SidebarPanel: React.FC<SidebarPanelProps> = React.memo(function SidebarPanel({
   onCollapse,
   onNavigateDone,
   integrated = false,
@@ -115,16 +135,16 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   onPinSidebar,
   onOverlayLockChange,
   className,
-}) => {
+}) {
   const { t } = useAppTranslation('nav');
   const navigate = useNavigate();
-  const router = useRouter({ warn: false });
-  const currentPathname = router?.state?.location?.pathname ?? '';
+  const activeNavRoute = useSafeSidebarNavRoute(!integrated);
 
   const resolvedTheme = useUiStore((s) => s.resolvedTheme);
   const setTheme = useUiStore((s) => s.setTheme);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
-  const sidebarWidth = useUiStore((s) => s.sidebarWidth);
+  const needsSidebarWidth = !inDrawer && !integrated;
+  const sidebarWidth = useUiStore((s) => (needsSidebarWidth ? s.sidebarWidth : 0));
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth);
   const viewingArchive = useArchiveStore((s) => s.supported && s.viewing);
   const sidebarQuery = useUiStore((s) => s.sidebarQuery);
@@ -135,20 +155,20 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const viewScope = useConnectionStore((s) => s.viewScope);
-  const devices = useConnectionStore((s) => s.devices);
-  const isMarketActive = currentPathname.endsWith('/market');
-  const isUsageActive = currentPathname.endsWith('/usage');
-  const isArtifactsActive = currentPathname.endsWith('/artifacts');
-  const isAutomationsActive = currentPathname.endsWith('/automations');
+  const hasDevices = useConnectionStore((s) => s.devices.length > 0);
+  const isMarketActive = activeNavRoute === 'market';
+  const isUsageActive = activeNavRoute === 'usage';
+  const isArtifactsActive = activeNavRoute === 'artifacts';
+  const isAutomationsActive = activeNavRoute === 'automations';
 
   const resolveScopeRouteNodeId = React.useCallback((): string | null => {
     const conn = useConnectionStore.getState();
     if (!hasAnyLiveDeviceInStore(conn)) return null;
-    if (devices.length > 0) {
+    if (hasDevices) {
       return viewScope === 'all' ? 'all' : viewScope;
     }
     return activeNodeId;
-  }, [activeNodeId, devices.length, viewScope]);
+  }, [activeNodeId, hasDevices, viewScope]);
 
   const resolveMarketNodeId = React.useCallback((): string | null => {
     const conn = useConnectionStore.getState();
@@ -322,13 +342,34 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       document.body.classList.add('resizing-col');
       useUiStore.getState().setSidebarDragging(true);
 
+      let rafId: number | null = null;
+      let pendingWidth: number | null = null;
+      const flushWidth = () => {
+        if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(rafId);
+        }
+        rafId = null;
+        if (pendingWidth !== null) {
+          const widthToApply = pendingWidth;
+          pendingWidth = null;
+          setSidebarWidth(widthToApply);
+        }
+      };
+
       const handleMouseMove = (moveEvent: MouseEvent) => {
         const rawWidth = moveEvent.clientX - (integrated ? ACTIVITY_BAR_WIDTH : FLOATING_EDGE_GAP);
-        const nextWidth = Math.max(SIDEBAR_WIDTH_MIN, Math.min(SIDEBAR_WIDTH_MAX, rawWidth));
-        setSidebarWidth(nextWidth);
+        pendingWidth = Math.max(SIDEBAR_WIDTH_MIN, Math.min(SIDEBAR_WIDTH_MAX, Math.round(rawWidth)));
+        if (typeof window.requestAnimationFrame !== 'function') {
+          flushWidth();
+          return;
+        }
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(flushWidth);
+        }
       };
 
       const cleanup = () => {
+        flushWidth();
         document.body.classList.remove('resizing-col');
         useUiStore.getState().setSidebarDragging(false);
         window.removeEventListener('mousemove', handleMouseMove);
@@ -344,6 +385,12 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     },
     [canResize, integrated, setSidebarWidth],
   );
+
+  const onNavigateDoneRef = React.useRef(onNavigateDone);
+  onNavigateDoneRef.current = onNavigateDone;
+  const handleProjectSelectSession = React.useCallback(() => {
+    onNavigateDoneRef.current?.();
+  }, []);
 
   const isSettingsActive = settingsModalOpen;
   const isFloatingCard = floating && !inDrawer && !integrated;
@@ -626,8 +673,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         <ArchiveList integrated={integrated} onNavigateDone={onNavigateDone} />
       </> : (
         <ProjectTree
-          onSelectSession={() => onNavigateDone?.()}
-          onNewSessionInProject={() => onNavigateDone?.()}
+          onSelectSession={handleProjectSelectSession}
           onOverlayLockChange={setTreeOverlayLocked}
           deferSelectNotifyMs={isPeek ? 220 : 0}
           className={integrated ? 'pl-1 pr-2.5' : undefined}
@@ -699,5 +745,5 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       ) : null}
     </aside>
   );
-};
+});
 SidebarPanel.displayName = 'SidebarPanel';

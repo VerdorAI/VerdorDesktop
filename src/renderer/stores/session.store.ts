@@ -4834,11 +4834,17 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         }
       }
 
-      // 仅当会话低频摘要字段（latestSeq / undoCount / redoCount）或收到 continuationCommitted 换段确认时
-      // 才重建 sessions / sessionsByNode 引用，避免流式增量期间触发侧栏重渲染（BUG 0087），同时确保双桶严格同帧同步。
+      // 仅当会话低频摘要字段（turnStatus / undoCount / redoCount / 落定态 latestSeq）或收到 continuationCommitted 换段确认时
+      // 才重建 sessions / sessionsByNode 引用；流式运行期不因单调推进的 latestSeq 克隆列表，避免触发侧栏高频重渲与同步写盘（BUG 0087 / BUG 0189）。
       const hasContinuationCommitted = relevant.some(
         (frame) => frame.event === 'continuationCommitted',
       );
+      const authoritativeTurnStatus = nextView.session
+        ? resolveAuthoritativeTurnStatus(nextView.turnStatus, nextView.session.turnStatus)
+        : nextView.turnStatus;
+      const isNowStreaming =
+        nextView.activeTurn?.status === 'running' ||
+        authoritativeTurnStatus === 'TURN_STATUS_RUNNING';
       const activeNodeHint = prev.activeSessionKey?.nodeId ?? prev.nodeIdBySessionId[activeId];
       let nextSessions = prev.sessions;
       let nextSessionsByNode = prev.sessionsByNode;
@@ -4886,8 +4892,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             const nextUpdatedUnixMs = hasCommittedUserFrame
               ? target.updatedUnixMs || cur.updatedUnixMs
               : cur.updatedUnixMs;
+            const shouldSyncLatestSeq = !isNowStreaming && cur.latestSeq !== effectiveLatestSeq;
             if (
-              cur.latestSeq !== effectiveLatestSeq ||
+              shouldSyncLatestSeq ||
               cur.turnStatus !== effectiveTurnStatus ||
               cur.undoCount !== target.undoCount ||
               cur.redoCount !== target.redoCount ||
@@ -4896,7 +4903,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               return {
                 ...cur,
                 turnStatus: effectiveTurnStatus,
-                latestSeq: effectiveLatestSeq,
+                latestSeq: isNowStreaming ? cur.latestSeq : effectiveLatestSeq,
                 undoCount: target.undoCount,
                 redoCount: target.redoCount,
                 updatedUnixMs: nextUpdatedUnixMs,
@@ -4931,9 +4938,6 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         nextSessionsByNode = patchedDecision.nextSessionsByNode;
       }
 
-      const isNowStreaming =
-        nextView.activeTurn?.status === 'running' ||
-        nextView.session?.turnStatus === 'TURN_STATUS_RUNNING';
       if (!isNowStreaming) {
         const nextSeq = Math.max(
           parseSeqNumber(nextView.latestSeq),

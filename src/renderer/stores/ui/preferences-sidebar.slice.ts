@@ -431,7 +431,11 @@ export const createPreferencesSidebarSlice: StateCreator<
   [],
   [],
   PreferencesSidebarActions
-> = (set, get) => ({
+> = (set, get) => {
+  // 拖拽调宽期间仅内存态更新宽度，松手 setSidebarDragging(false) 时单次持久化，消除 120–240Hz 同步写盘风暴（BUG 0189 R7）。
+  let sidebarWidthDirtyDuringDrag = false;
+
+  return {
   hydrateFromPreferences: async () => {
     try {
       const prefs = await getVerdorClient().getPreferences();
@@ -1008,7 +1012,13 @@ export const createPreferencesSidebarSlice: StateCreator<
 
   setSidebarWidth: (width) => {
     const sidebarWidth = clamp(width, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX);
+    if (get().sidebarWidth === sidebarWidth) return;
     set({ sidebarWidth });
+    if (get().sidebarDragging) {
+      sidebarWidthDirtyDuringDrag = true;
+      return;
+    }
+    sidebarWidthDirtyDuringDrag = false;
     void getVerdorClient()
       .updatePreferences({ sidebarWidth })
       .catch(() => {});
@@ -1300,7 +1310,16 @@ export const createPreferencesSidebarSlice: StateCreator<
   },
 
   setSidebarDragging: (sidebarDragging) => {
+    const wasDragging = get().sidebarDragging;
+    if (wasDragging === sidebarDragging) return;
     set({ sidebarDragging });
+    if (wasDragging && !sidebarDragging && sidebarWidthDirtyDuringDrag) {
+      sidebarWidthDirtyDuringDrag = false;
+      const sidebarWidth = get().sidebarWidth;
+      void getVerdorClient()
+        .updatePreferences({ sidebarWidth })
+        .catch(() => {});
+    }
   },
 
   setRightDragging: (rightDragging) => {
@@ -1364,4 +1383,5 @@ export const createPreferencesSidebarSlice: StateCreator<
       toasts: prev.toasts.filter((t) => t.id !== id),
     }));
   },
-});
+  };
+};

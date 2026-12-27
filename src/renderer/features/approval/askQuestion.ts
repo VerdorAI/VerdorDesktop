@@ -1059,6 +1059,66 @@ export function findPendingTurnAskQuestion(
  * 只要最新一轮中出现尚未完成（或非阻塞式已完成但尚待用户答复）的问答工具调用（即便 `inputJson` 仍在流式拼接中），
  * 即刻返回 `true`，杜绝回合收敛瞬间待发队列抢先自动发出而冲掉用户决策。
  */
+const EMPTY_PENDING_QUESTION_IDS: readonly string[] = [];
+const pendingQuestionCandidatesCache = new WeakMap<TimelineTurn, readonly string[]>();
+
+/**
+ * 对单轮不可变 `TimelineTurn` 执行一次倒序扫描并缓存未决问答 `toolCallId` 列表（`BUG 0189` R5）。
+ *
+ * @remarks
+ * - 同帧内 `session.store.isViewWaitingForDecision`、`ProjectTree` 与 `SessionChatPage` 持相同 `TimelineTurn`
+ *   引用重复调用时 O(1) 命中 `WeakMap`；
+ * - 常规不含 `ask_question` 工具的流式回合仅做单遍倒序检查，不分配 `Set`、不执行多余遍历。
+ */
+function resolveTurnPendingQuestionToolCallIds(turn: TimelineTurn): readonly string[] {
+  const cached = pendingQuestionCandidatesCache.get(turn);
+  if (cached !== undefined) return cached;
+
+  let resolvedApprovalIds: Set<string> | null = null;
+  let turnHasReply: boolean | null = null;
+  let sawSubsequentToolCall = false;
+  let candidates: string[] | null = null;
+
+  for (let i = turn.items.length - 1; i >= 0; i -= 1) {
+    const item = turn.items[i];
+    if (!item) continue;
+    if (item.kind === 'user' || item.kind === 'steer' || item.kind === 'follow_up') {
+      const body = item.kind === 'user' ? stripContextDeltaPrefix(item.text) : item.text;
+      if (parseAskUserQuestionReplyMessage(body)) {
+        break;
+      }
+      continue;
+    }
+    if (item.kind !== 'tool_call') continue;
+    const isQuestionTool =
+      isAskUserQuestionToolName(item.toolName) || Boolean(parseAskUserQuestionInput(item.toolName, item.inputJson));
+    if (!isQuestionTool) {
+      sawSubsequentToolCall = true;
+      continue;
+    }
+    if (resolvedApprovalIds === null) {
+      resolvedApprovalIds = collectResolvedApprovalToolCallIds(turn);
+    }
+    if (isQuestionToolSettledByApproval(item, resolvedApprovalIds)) {
+      continue;
+    }
+    if (item.status === 'completed') {
+      if (turnHasReply === null) {
+        turnHasReply = turnContainsAskQuestionReply(turn);
+      }
+      if (!isCompletedNonBlockingQuestionStillPending(item, sawSubsequentToolCall, turnHasReply)) {
+        continue;
+      }
+    }
+    if (candidates === null) candidates = [];
+    candidates.push(item.toolCallId);
+  }
+
+  const result = candidates ?? EMPTY_PENDING_QUESTION_IDS;
+  pendingQuestionCandidatesCache.set(turn, result);
+  return result;
+}
+
 export function hasPendingAskQuestionDecision(
   committedTurns: readonly TimelineTurn[],
   activeTurn: TimelineTurn | null,
@@ -1080,40 +1140,17 @@ export function hasPendingAskQuestionDecision(
     return false;
   }
 
-  const submitted = options?.submittedQuestionIds ?? [];
-  const turnHasReply = turnContainsAskQuestionReply(latestTurn);
-  const resolvedApprovalToolCallIds = collectResolvedApprovalToolCallIds(latestTurn);
+  const candidates = resolveTurnPendingQuestionToolCallIds(latestTurn);
+  if (candidates.length === 0) {
+    return options?.runtimeWaitingForDecision === true;
+  }
 
-  let sawSubsequentToolCall = false;
-  for (let i = latestTurn.items.length - 1; i >= 0; i -= 1) {
-    const item = latestTurn.items[i];
-    if (!item) continue;
-    if (item.kind === 'user' || item.kind === 'steer' || item.kind === 'follow_up') {
-      const body = item.kind === 'user' ? stripContextDeltaPrefix(item.text) : item.text;
-      if (parseAskUserQuestionReplyMessage(body)) {
-        return options?.runtimeWaitingForDecision === true;
-      }
-      continue;
-    }
-    if (item.kind !== 'tool_call') continue;
-    const isQuestionTool =
-      isAskUserQuestionToolName(item.toolName) || Boolean(parseAskUserQuestionInput(item.toolName, item.inputJson));
-    if (!isQuestionTool) {
-      sawSubsequentToolCall = true;
-      continue;
-    }
-    if (isQuestionToolSettledByApproval(item, resolvedApprovalToolCallIds)) {
-      continue;
-    }
-    if (
-      item.status === 'completed' &&
-      !isCompletedNonBlockingQuestionStillPending(item, sawSubsequentToolCall, turnHasReply)
-    ) {
-      continue;
-    }
-    if (submitted.includes(item.toolCallId)) continue;
-    if (dismissed?.has(item.toolCallId)) continue;
-    if (blocked?.has(item.toolCallId)) return true;
+  const submitted = options?.submittedQuestionIds ?? [];
+  for (let i = 0; i < candidates.length; i += 1) {
+    const toolCallId = candidates[i]!;
+    if (submitted.includes(toolCallId)) continue;
+    if (dismissed?.has(toolCallId)) continue;
+    if (blocked?.has(toolCallId)) return true;
     return true;
   }
   return options?.runtimeWaitingForDecision === true;

@@ -111,6 +111,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const sidebarWidth = useUiStore((s) => s.sidebarWidth);
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
+  const handleCollapseSidebar = React.useCallback(() => setSidebarOpen(false), [setSidebarOpen]);
+  const handlePinSidebar = React.useCallback(() => setSidebarOpen(true), [setSidebarOpen]);
   const sidebarDragging = useUiStore((s) => s.sidebarDragging);
   const rightOpen = useUiStore((s) => s.rightOpen);
   const rightBaseWidth = useUiStore((s) => s.rightBaseWidth);
@@ -711,35 +713,35 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                   {isProjectsRoute ? (
                     <WorkspaceSidebarPanel
                       integrated
-                      onCollapse={() => setSidebarOpen(false)}
+                      onCollapse={handleCollapseSidebar}
                       className="h-full"
                     />
                   ) : isArtifactsRoute ? (
                     <ArtifactsSidebarPanel
                       integrated
-                      onCollapse={() => setSidebarOpen(false)}
+                      onCollapse={handleCollapseSidebar}
                       className="h-full"
                     />
                   ) : isAutomationsRoute ? (
                     <AutomationSidebarPanel
                       integrated
-                      onCollapse={() => setSidebarOpen(false)}
+                      onCollapse={handleCollapseSidebar}
                       className="h-full"
                     />
                   ) : isUsageRoute ? (
                     <UsageSidebarPanel
                       integrated
-                      onCollapse={() => setSidebarOpen(false)}
+                      onCollapse={handleCollapseSidebar}
                       className="h-full"
                     />
                   ) : isMarketRoute ? (
                     <MarketSidebarPanel
                       integrated
-                      onCollapse={() => setSidebarOpen(false)}
+                      onCollapse={handleCollapseSidebar}
                       className="h-full"
                     />
                   ) : (
-                    <SidebarPanel integrated onCollapse={() => setSidebarOpen(false)} className="h-full" />
+                    <SidebarPanel integrated onCollapse={handleCollapseSidebar} className="h-full" />
                   )}
                 </m.div>
               </m.div>
@@ -754,7 +756,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       {!isNarrowViewport && !holdSidebarForWelcomeIntro && !sidebarOpen ? (
         <SidebarHoverPeek
           enabled
-          onPinSidebar={() => setSidebarOpen(true)}
+          onPinSidebar={handlePinSidebar}
           renderContent={
             isProjectsRoute
               ? ({ onPinSidebar, onOverlayLockChange }) => (

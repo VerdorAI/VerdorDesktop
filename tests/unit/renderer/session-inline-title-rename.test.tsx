@@ -24,6 +24,8 @@ vi.mock('react', async () => {
     ...actual,
     useState: ((...args: Parameters<typeof actual.useState>) =>
       hookBridge.current ? hookBridge.current.useState(...args) : actual.useState(...args)) as typeof actual.useState,
+    useReducer: ((...args: Parameters<typeof actual.useReducer>) =>
+      hookBridge.current?.useReducer ? hookBridge.current.useReducer(...args) : actual.useReducer(...args)) as typeof actual.useReducer,
     useMemo: ((...args: Parameters<typeof actual.useMemo>) =>
       hookBridge.current ? hookBridge.current.useMemo(...args) : actual.useMemo(...args)) as typeof actual.useMemo,
     useCallback: ((...args: Parameters<typeof actual.useCallback>) =>
@@ -58,6 +60,40 @@ vi.mock('@tanstack/react-router', () => ({
   useLocation: () => ({ pathname: routerMocks.pathname }),
   useNavigate: () => routerMocks.navigate,
 }));
+
+// Node Hook Harness 环境下外部模块 CJS require('react') 不经由 vi.mock('react')，对齐 right-files 单测直出虚拟项。
+vi.mock('@tanstack/react-virtual', async () => {
+  const actual = await vi.importActual<typeof import('@tanstack/react-virtual')>('@tanstack/react-virtual');
+  return {
+    ...actual,
+    useVirtualizer: (options: {
+      count: number;
+      estimateSize: (index: number) => number;
+      getItemKey?: (index: number) => string | number;
+      paddingEnd?: number;
+    }) => {
+      let start = 0;
+      const items = Array.from({ length: options.count }, (_, index) => {
+        const size = options.estimateSize(index);
+        const entry = {
+          index,
+          start,
+          size,
+          end: start + size,
+          key: options.getItemKey ? options.getItemKey(index) : index,
+        };
+        start += size;
+        return entry;
+      });
+      return {
+        getTotalSize: () => start + (options.paddingEnd ?? 0),
+        getVirtualItems: () => items,
+        measure: () => {},
+        scrollToIndex: () => {},
+      };
+    },
+  };
+});
 
 vi.mock('@/features/archive/ArchiveProvider', () => ({
   useArchiveActions: () => ({ archive: vi.fn() }),

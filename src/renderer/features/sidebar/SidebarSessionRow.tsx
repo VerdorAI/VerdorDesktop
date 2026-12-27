@@ -106,8 +106,16 @@ export interface SidebarSessionRowProps {
   readonly deviceReconnecting?: boolean;
   /** 是否禁用详情悬浮卡（用于控制原生 `title` 兜底显示）。 */
   readonly hoverCardDisabled: boolean;
-  /** 当前节点已探测的智能体引擎列表（引用稳定）。 */
-  readonly harnesses: readonly HarnessInfo__Output[];
+  /** 可选：在所属分组内的 0-based 序号（供拍平虚拟列表下的 FLIP 编排精确识别同组重排）。 */
+  readonly sectionIndex?: number;
+  /** 可选：预解析的智能体品牌标识标量（传入后无需传递 `harnesses` 数组，阻断心跳重渲击穿 `React.memo`）。 */
+  readonly agentProviderId?: string;
+  /** 可选：预解析的智能体图标键标量。 */
+  readonly agentIconKey?: string;
+  /** 可选：预解析的智能体可读标签标量。 */
+  readonly agentLabel?: string;
+  /** 可选兼容：当前节点已探测的智能体引擎列表（未传预解析标量时回退查找）。 */
+  readonly harnesses?: readonly HarnessInfo__Output[];
   /** 将行间高亮滑板移动至目标 DOM 节点。 */
   readonly onHoverTarget: (target: HTMLElement | null) => void;
   /** 单击选中会话回调。 */
@@ -168,6 +176,10 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   deviceOffline = false,
   deviceReconnecting = false,
   hoverCardDisabled,
+  sectionIndex,
+  agentProviderId,
+  agentIconKey,
+  agentLabel: precomputedAgentLabel,
   harnesses,
   onHoverTarget,
   onSelectSession,
@@ -196,16 +208,21 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   const primaryTagColor = primaryTag ? resolveTagColorOption(primaryTag.colorToken) : null;
   const sessionProviderId = (session.providerId || '').trim();
   const matchedHarness =
-    (sessionProviderId
-      ? harnesses.find((h) => (h.id || '').trim().toLowerCase() === sessionProviderId.toLowerCase()) ??
-        null
-      : null) ??
-    (session.harnessKind &&
-    session.harnessKind !== 'HARNESS_KIND_ACP' &&
-    session.harnessKind !== 'HARNESS_KIND_UNSPECIFIED'
-      ? harnesses.find((h) => h.kind === session.harnessKind) ?? null
-      : null);
-  const agentLabel = formatAgentDisplayLabel(session.harnessKind, harnesses, sessionProviderId);
+    precomputedAgentLabel !== undefined
+      ? null
+      : (sessionProviderId
+          ? harnesses?.find((h) => (h.id || '').trim().toLowerCase() === sessionProviderId.toLowerCase()) ??
+            null
+          : null) ??
+        (session.harnessKind &&
+        session.harnessKind !== 'HARNESS_KIND_ACP' &&
+        session.harnessKind !== 'HARNESS_KIND_UNSPECIFIED'
+          ? harnesses?.find((h) => h.kind === session.harnessKind) ?? null
+          : null);
+  const resolvedAgentProviderId = agentProviderId ?? (sessionProviderId || matchedHarness?.id);
+  const resolvedAgentIconKey = agentIconKey ?? matchedHarness?.iconKey;
+  const agentLabel =
+    precomputedAgentLabel ?? formatAgentDisplayLabel(session.harnessKind, harnesses ?? [], sessionProviderId);
   const deviceTone =
     showDeviceBadge && deviceAlias ? resolveDeviceColorTone(deviceColorToken) : null;
   const offlineBadgeLabel = deviceOffline
@@ -242,8 +259,8 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           >
             <HarnessBrandIcon
               kind={session.harnessKind}
-              providerId={sessionProviderId || matchedHarness?.id}
-              iconKey={matchedHarness?.iconKey}
+              providerId={resolvedAgentProviderId}
+              iconKey={resolvedAgentIconKey}
               size={14}
               variant="color"
             />
@@ -480,6 +497,8 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
     <div
       data-slot="sidebar-session-row"
       data-session-id={session.sessionId}
+      data-status-group={sectionId}
+      data-section-index={sectionIndex}
       data-hover-session-id={isArchiving || isEditing ? undefined : session.sessionId}
       className="session-row group/s relative z-[2]"
       onMouseEnter={(event) => {

@@ -290,15 +290,19 @@ export function useSidebarCardChoreography({
     const sectionHeaderEls = new Map<SidebarStatusGroup, HTMLElement>();
 
     const sectionEls = container.querySelectorAll<HTMLElement>('[data-slot="sidebar-status-section"][data-status-group]');
+    let foundNestedRows = false;
     sectionEls.forEach((secEl) => {
       const groupId = secEl.dataset.statusGroup as SidebarStatusGroup | undefined;
       if (!groupId) return;
-      const headerEl = secEl.querySelector<HTMLElement>('[data-slot="sidebar-section-header"]');
-      if (headerEl) {
-        nextSectionTops.set(groupId, headerEl.getBoundingClientRect().top - containerRect.top);
-        sectionHeaderEls.set(groupId, headerEl);
-      }
+      const headerEl =
+        secEl.querySelector<HTMLElement>('[data-slot="sidebar-section-header"]') ?? secEl;
+      nextSectionTops.set(groupId, headerEl.getBoundingClientRect().top - containerRect.top);
+      sectionHeaderEls.set(groupId, headerEl);
+
       const rows = secEl.querySelectorAll<HTMLElement>('[data-slot="sidebar-session-row"][data-session-id]');
+      if (rows.length > 0) {
+        foundNestedRows = true;
+      }
       rows.forEach((rowEl, idx) => {
         const sid = rowEl.dataset.sessionId;
         if (!sid) return;
@@ -314,6 +318,36 @@ export function useSidebarCardChoreography({
         nextCardMap.set(sid, snap);
       });
     });
+
+    // 拍平虚拟列表模式下，行节点与组头平级挂载在独立虚拟槽位壳内（内层独占 FLIP transform，互不干扰）。
+    if (!foundNestedRows) {
+      const groupCounters = new Map<SidebarStatusGroup, number>();
+      const flatRowEls = container.querySelectorAll<HTMLElement>(
+        '[data-slot="sidebar-session-row"][data-session-id]',
+      );
+      flatRowEls.forEach((rowEl) => {
+        const sid = rowEl.dataset.sessionId;
+        const groupId = rowEl.dataset.statusGroup as SidebarStatusGroup | undefined;
+        if (!sid || !groupId) return;
+        const parsedIdx =
+          rowEl.dataset.sectionIndex !== undefined
+            ? Number.parseInt(rowEl.dataset.sectionIndex, 10)
+            : Number.NaN;
+        const fallbackIdx = groupCounters.get(groupId) ?? 0;
+        const index = Number.isFinite(parsedIdx) ? parsedIdx : fallbackIdx;
+        groupCounters.set(groupId, fallbackIdx + 1);
+        const top = rowEl.getBoundingClientRect().top - containerRect.top;
+        const snap: SidebarCardLayoutSnapshot = {
+          sessionId: sid,
+          sectionId: groupId,
+          index,
+          top,
+        };
+        rowElementsById.set(sid, rowEl);
+        nextCards.push(snap);
+        nextCardMap.set(sid, snap);
+      });
+    }
 
     const prevCards = prevCardsRef.current;
     const prevSections = prevSectionsRef.current;
@@ -405,6 +439,13 @@ export function useSidebarCardChoreography({
           }
 
           // Full 档：「抽出 → 让位 → 塞入」单控制柄物理编排（y 走丝绒停靠弹簧，x/scale 走同步轻抽曲线，零竞态清理）
+          const virtualSlotEl =
+            el.parentElement?.dataset.slot === 'sidebar-virtual-slot'
+              ? el.parentElement
+              : null;
+          if (virtualSlotEl) {
+            virtualSlotEl.style.zIndex = '5';
+          }
           el.classList.add('verdor-sidebar-card-lifted');
           el.dataset.cardMoving = 'true';
           el.style.willChange = 'transform';
@@ -423,6 +464,9 @@ export function useSidebarCardChoreography({
             },
             () => {
               window.clearTimeout(timer);
+              if (virtualSlotEl) {
+                virtualSlotEl.style.zIndex = '';
+              }
               el.classList.remove('verdor-sidebar-card-lifted');
               delete el.dataset.cardMoving;
               el.style.transform = '';
@@ -628,6 +672,13 @@ export interface UseSidebarActivePlateOptions {
   readonly isDragging: boolean;
   /** 来自 {@link useSidebarCardChoreography} 的主角迁移 ID 集合，用于同步滑板微错拍。 */
   readonly lastLiftedIdsRef: React.RefObject<ReadonlySet<string>>;
+  /**
+   * 可选：由拍平虚拟列表预计算的活跃会话精确顶部偏移（px）；传入时 O(1) 定位，
+   * 活跃行滚出视口卸载后底板仍精准停靠且滚回即显（`BUG 0189` R1）；未传时回退 DOM 查询兼容既有调用与单测。
+   */
+  readonly activeItemOffsetTop?: number | null;
+  /** 可选：配合 `activeItemOffsetTop` 使用的活跃卡片固定高度（px，默认 `54`）。 */
+  readonly activeItemHeight?: number;
 }
 
 /** {@link useSidebarActivePlate} 返回句柄。 */
@@ -651,6 +702,8 @@ export function useSidebarActivePlate({
   isWindowVisible,
   isDragging,
   lastLiftedIdsRef,
+  activeItemOffsetTop,
+  activeItemHeight = 54,
 }: UseSidebarActivePlateOptions): SidebarActivePlateHandle {
   const plateRef = React.useRef<HTMLDivElement | null>(null);
   const [plateReady, setPlateReady] = React.useState(false);
@@ -681,46 +734,65 @@ export function useSidebarActivePlate({
         return;
       }
 
-      let targetBtn: HTMLElement | null = null;
-      const candidateRows = container.querySelectorAll<HTMLElement>(
-        '[data-slot="sidebar-session-row"][data-session-id]',
-      );
-      for (const row of candidateRows) {
-        if (row.dataset.sessionId === activeSessionId) {
-          targetBtn = row;
-          break;
+      let nextX = 0;
+      let nextY = 0;
+      let nextW = 0;
+      let nextH = 0;
+
+      if (activeItemOffsetTop !== undefined) {
+        if (activeItemOffsetTop === null) {
+          stopPlateAnim();
+          lastGeomRef.current = null;
+          plate.style.opacity = '0';
+          plate.style.willChange = '';
+          return;
         }
-      }
-      if (!targetBtn) {
-        stopPlateAnim();
-        lastGeomRef.current = null;
-        plate.style.opacity = '0';
-        plate.style.willChange = '';
-        return;
-      }
+        nextX = 0;
+        nextY = activeItemOffsetTop;
+        nextW = container.clientWidth > 0 ? container.clientWidth : container.getBoundingClientRect().width;
+        nextH = activeItemHeight;
+      } else {
+        let targetBtn: HTMLElement | null = null;
+        const candidateRows = container.querySelectorAll<HTMLElement>(
+          '[data-slot="sidebar-session-row"][data-session-id]',
+        );
+        for (const row of candidateRows) {
+          if (row.dataset.sessionId === activeSessionId) {
+            targetBtn = row;
+            break;
+          }
+        }
+        if (!targetBtn) {
+          stopPlateAnim();
+          lastGeomRef.current = null;
+          plate.style.opacity = '0';
+          plate.style.willChange = '';
+          return;
+        }
 
-      // 优先使用 offsetTop / offsetLeft（不受目标行正在执行的 FLIP transform 干扰），精准锚定目标卡槽。
-      let offsetX = 0;
-      let offsetY = 0;
-      let cursor: HTMLElement | null = targetBtn;
-      while (cursor && cursor !== container) {
-        offsetX += cursor.offsetLeft;
-        offsetY += cursor.offsetTop;
-        cursor = cursor.offsetParent as HTMLElement | null;
-      }
-      let nextX = offsetX;
-      let nextY = offsetY;
-      let nextW = targetBtn.offsetWidth;
-      let nextH = targetBtn.offsetHeight;
+        // 优先使用 offsetTop / offsetLeft（不受目标行正在执行的 FLIP transform 干扰），精准锚定目标卡槽。
+        let offsetX = 0;
+        let offsetY = 0;
+        let cursor: HTMLElement | null = targetBtn;
+        while (cursor && cursor !== container) {
+          offsetX += cursor.offsetLeft;
+          offsetY += cursor.offsetTop;
+          cursor = cursor.offsetParent as HTMLElement | null;
+        }
+        nextX = offsetX;
+        nextY = offsetY;
+        nextW = targetBtn.offsetWidth;
+        nextH = targetBtn.offsetHeight;
 
-      // jsdom 等无 offsetParent 布局环境回退 getBoundingClientRect
-      if (cursor !== container || nextW <= 0 || nextH <= 0) {
-        const cRect = container.getBoundingClientRect();
-        const tRect = targetBtn.getBoundingClientRect();
-        nextX = tRect.left - cRect.left;
-        nextY = tRect.top - cRect.top;
-        nextW = tRect.width;
-        nextH = tRect.height;
+        // jsdom 等无 offsetParent 布局环境回退 getBoundingClientRect
+        if (cursor !== container || nextW <= 0 || nextH <= 0) {
+          const cRect = container.getBoundingClientRect();
+          const tRect = targetBtn.getBoundingClientRect();
+          nextX = tRect.left - cRect.left;
+          nextY = tRect.top - cRect.top;
+          nextW = tRect.width;
+          nextH = tRect.height;
+        }
       }
 
       if (nextW <= 0 || nextH <= 0) {
@@ -838,6 +910,8 @@ export function useSidebarActivePlate({
       setPlateReady((prev) => (prev ? prev : true));
     },
     [
+      activeItemHeight,
+      activeItemOffsetTop,
       activeSessionId,
       containerRef,
       isDragging,

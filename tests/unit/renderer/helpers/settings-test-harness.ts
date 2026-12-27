@@ -2,6 +2,7 @@ import type * as React from 'react';
 
 export interface HookDispatcher {
   useState: typeof React.useState;
+  useReducer?: typeof React.useReducer;
   useMemo: typeof React.useMemo;
   useCallback: typeof React.useCallback;
   useRef: typeof React.useRef;
@@ -99,6 +100,14 @@ export function mountHookHarness<P extends object>(
         };
         return [slot.value, setState] as never;
       }) as typeof React.useState,
+      useReducer: ((reducer: (state: unknown, action: unknown) => unknown, initialArg: unknown, init?: (arg: unknown) => unknown) => {
+        const slot = assertSlot('state');
+        if (!mounted) slot.value = typeof init === 'function' ? init(initialArg) : initialArg;
+        const dispatch = (action: unknown) => {
+          slot.value = reducer(slot.value, action);
+        };
+        return [slot.value, dispatch] as never;
+      }) as typeof React.useReducer,
       useMemo: ((factory: () => unknown, deps?: readonly unknown[]) => {
         const slot = assertSlot('memo');
         if (!mounted || depsChanged(slot.deps, deps)) {

@@ -99,8 +99,18 @@ export function buildBlurSwapMotionConfig(
   };
 }
 
+function readEffectiveMotionMode(): ReturnType<typeof resolveEffectiveMotionMode> {
+  const { resolvedMotionMode, isWindowVisible } = useUiStore.getState();
+  return resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+}
+
 /**
  * `[Renderer]` 仅在文本变更瞬间播放瞬态高斯模糊过渡的轻量文字容器。
+ *
+ * @remarks
+ * 常态对 `useUiStore` 保持严格 `0` 订阅（避免百条列表挂出 `2N` 个高频订阅器，见 `BUG 0189` R3）；
+ * 仅在 `text` 变化触发动画的 `<= 280ms` 在途窗口内临时订阅并在切入 `'off'` 或窗口离屏时即时 `cancel()`，
+ * 完整遵守 `spec/0020` 条款 8。
  */
 export const BlurSwapText: React.FC<BlurSwapTextProps> = React.memo(function BlurSwapText({
   text,
@@ -117,10 +127,6 @@ export const BlurSwapText: React.FC<BlurSwapTextProps> = React.memo(function Blu
   const [outgoingText, setOutgoingText] = React.useState<string | null>(null);
   const [outgoingGen, setOutgoingGen] = React.useState(0);
 
-  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
-  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
-  const effectiveMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
-
   React.useLayoutEffect(() => {
     const previous = prevTextRef.current;
     const changed = previous !== text;
@@ -131,6 +137,7 @@ export const BlurSwapText: React.FC<BlurSwapTextProps> = React.memo(function Blu
 
     const gen = ++swapGenRef.current;
     const el = incomingRef.current;
+    const effectiveMode = readEffectiveMotionMode();
     const motionConfig = buildBlurSwapMotionConfig(effectiveMode, crossfade, blurPx);
     if (!el || !motionConfig || typeof el.animate !== 'function') {
       setOutgoingText(null);
@@ -148,14 +155,49 @@ export const BlurSwapText: React.FC<BlurSwapTextProps> = React.memo(function Blu
       duration: motionConfig.incomingDurationMs,
       easing: `cubic-bezier(${EASE_OUT_EXPO.join(',')})`,
     });
-    return () => animation.cancel();
-  }, [blurPx, crossfade, effectiveMode, text]);
+
+    let active = true;
+    const unsubscribe =
+      typeof useUiStore.subscribe === 'function'
+        ? useUiStore.subscribe((state) => {
+            if (!active) return;
+            if (resolveEffectiveMotionMode(state.resolvedMotionMode, state.isWindowVisible) === 'off') {
+              active = false;
+              animation.cancel();
+              if (swapGenRef.current === gen) {
+                setOutgoingText(null);
+              }
+              unsubscribe?.();
+            }
+          })
+        : undefined;
+
+    if (animation.finished && typeof animation.finished.then === 'function') {
+      void animation.finished.then(
+        () => {
+          active = false;
+          unsubscribe?.();
+        },
+        () => {
+          active = false;
+          unsubscribe?.();
+        },
+      );
+    }
+
+    return () => {
+      active = false;
+      unsubscribe?.();
+      animation.cancel();
+    };
+  }, [blurPx, crossfade, text]);
 
   React.useLayoutEffect(() => {
     if (!crossfade || outgoingText === null) {
       return;
     }
     const el = outgoingRef.current;
+    const effectiveMode = readEffectiveMotionMode();
     const motionConfig = buildBlurSwapMotionConfig(effectiveMode, crossfade, blurPx);
     if (!el || !motionConfig || typeof el.animate !== 'function') {
       setOutgoingText(null);
@@ -169,22 +211,41 @@ export const BlurSwapText: React.FC<BlurSwapTextProps> = React.memo(function Blu
       fill: 'forwards',
     });
 
+    let active = true;
     const clearIfCurrent = () => {
+      active = false;
+      unsubscribe?.();
       if (swapGenRef.current === gen) {
         setOutgoingText(null);
       }
     };
 
+    const unsubscribe =
+      typeof useUiStore.subscribe === 'function'
+        ? useUiStore.subscribe((state) => {
+            if (!active) return;
+            if (resolveEffectiveMotionMode(state.resolvedMotionMode, state.isWindowVisible) === 'off') {
+              animation.cancel();
+              clearIfCurrent();
+            }
+          })
+        : undefined;
+
     const timer = window.setTimeout(clearIfCurrent, motionConfig.outgoingDurationMs + 40);
     if (animation.finished && typeof animation.finished.then === 'function') {
-      void animation.finished.then(clearIfCurrent, () => undefined);
+      void animation.finished.then(clearIfCurrent, () => {
+        active = false;
+        unsubscribe?.();
+      });
     }
 
     return () => {
+      active = false;
+      unsubscribe?.();
       window.clearTimeout(timer);
       animation.cancel();
     };
-  }, [blurPx, crossfade, effectiveMode, outgoingGen, outgoingText]);
+  }, [blurPx, crossfade, outgoingGen, outgoingText]);
 
   if (!crossfade) {
     return (
