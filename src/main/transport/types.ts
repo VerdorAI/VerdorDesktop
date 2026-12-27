@@ -141,6 +141,11 @@ export interface DialedTransport {
   bindLifecycle?: (handlers: TransportLifecycleHandlers) => () => void;
 
   /**
+   * 可选：在网络代理或网络接口变化时立即唤醒正处于退避等待中的自动重连循环。
+   */
+  wakeReconnect?: () => void;
+
+  /**
    * 可选的传输层资源回收回调（例如停止受管 SSH 隧道进程并删除临时套接字目录）。
    * 未定义时表示该传输无需额外清理除 gRPC 通道外的外部资源。
    */

@@ -89,6 +89,7 @@ import {
   isManagedDaemonBinaryPath,
   readManagedDaemonManifest,
 } from '../daemon/locator';
+import { PROXY_LOGIN_BREAKER_WINDOW_MS } from '../network/proxy-manager';
 import { fetchBatchUpdateCheck } from './batch-check';
 import {
   discardStagedDesktopUpdate,
@@ -243,6 +244,7 @@ export class DesktopUpdaterService extends EventEmitter {
   private bundledDaemonInfo: BundledDaemonInfo | null = null;
   private lastGateEvaluatedNodeIdentity: string | null = null;
   private lastPreDialSyncedVersion: string | null = null;
+  private lastUpdaterProxyAuth: { readonly host: string; readonly port?: number } | null = null;
   private readonly lastSilentCheckByNodeKey = new Map<string, number>();
   private readonly servicesByNodeId = new Map<string, LinkedServiceUpdateInfo>();
 
@@ -2802,10 +2804,22 @@ export class DesktopUpdaterService extends EventEmitter {
         callback();
         return;
       }
-      this.manager.getProxyManager().handleProxyLogin(authInfo, callback);
+      const submitted = this.manager.getProxyManager().handleProxyLogin(authInfo, callback, undefined, {
+        scopeKey: `updater:${this.electronCheckSeq}:${authInfo.scheme ?? ''}:${authInfo.realm ?? ''}`,
+        windowMs: PROXY_LOGIN_BREAKER_WINDOW_MS,
+      });
+      if (submitted && authInfo.host?.trim()) {
+        this.lastUpdaterProxyAuth = { host: authInfo.host.trim(), port: authInfo.port };
+      }
     });
 
     updaterClient.on('download-progress', (rawProgress) => {
+      if (this.lastUpdaterProxyAuth && typeof this.manager.getProxyManager === 'function') {
+        this.manager
+          .getProxyManager()
+          .clearAuthStrikes(this.lastUpdaterProxyAuth.host, this.lastUpdaterProxyAuth.port);
+        this.lastUpdaterProxyAuth = null;
+      }
       const active = this.activeElectronDownload;
       if (
         !active ||
@@ -2830,6 +2844,12 @@ export class DesktopUpdaterService extends EventEmitter {
     });
 
     updaterClient.on('update-downloaded', (rawInfo) => {
+      if (this.lastUpdaterProxyAuth && typeof this.manager.getProxyManager === 'function') {
+        this.manager
+          .getProxyManager()
+          .clearAuthStrikes(this.lastUpdaterProxyAuth.host, this.lastUpdaterProxyAuth.port);
+        this.lastUpdaterProxyAuth = null;
+      }
       const active = this.activeElectronDownload;
       if (
         !active ||

@@ -209,7 +209,7 @@ export function normalizeProxyEndpoint(raw: unknown): ProxyEndpointDto | null {
     return null;
   }
   const r = raw as Record<string, unknown>;
-  const host = typeof r.host === 'string' ? r.host.trim() : '';
+  const host = typeof r.host === 'string' ? r.host.trim().replace(/^\[|\]$/g, '') : '';
   const portNum = Number(r.port ?? 0);
   if (!host || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
     return null;
@@ -232,13 +232,20 @@ export function buildProxyEndpointKey(input: {
   socks5?: ProxyEndpointDto | null;
 }): string {
   const fmt = (ep?: ProxyEndpointDto | null): string => {
-    if (!ep || !ep.host.trim() || !ep.port) {
+    const cleanHost = ep?.host ? ep.host.trim().replace(/^\[|\]$/g, '').toLowerCase() : '';
+    if (!ep || !cleanHost || !ep.port) {
       return '';
     }
-    return `${normalizeNetworkProxyProtocol(ep.protocol)}://${ep.host.trim().toLowerCase()}:${ep.port}`;
+    return `${normalizeNetworkProxyProtocol(ep.protocol)}://${cleanHost}:${ep.port}`;
   };
   if (input.usePerProtocol) {
-    return `per|http=${fmt(input.http)}|https=${fmt(input.https)}|socks5=${fmt(input.socks5)}`;
+    const h = fmt(input.http);
+    const hs = fmt(input.https);
+    const s = fmt(input.socks5);
+    if (!h && !hs && !s) {
+      return '';
+    }
+    return `per|http=${h}|https=${hs}|socks5=${s}`;
   }
   const u = fmt(input.unified);
   return u ? `unified|${u}` : '';

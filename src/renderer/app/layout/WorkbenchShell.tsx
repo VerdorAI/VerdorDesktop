@@ -9,17 +9,14 @@ import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useArchiveStore } from '@/stores/archive.store';
 import { ArchiveProvider } from '@/features/archive/ArchiveProvider';
 import { CommandPalette } from '@/components/common/CommandPalette';
-import { ToastViewport } from '@/components/common/ToastViewport';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { MagicSendGenieOverlay } from '@/components/ui/magic-send-genie';
 import { serializeEditorToMarkup } from '@/features/composer';
 import { GlobalMediaLightboxHost } from '@/components/common/MediaLightboxModal';
 import { useMediaLightboxStore } from '@/components/common/mediaLightbox.store';
-import { DiagnosticsModal } from '@/features/harness-config';
 import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
 import { PluginFloatingPanelLayer } from '@/features/plugins/PluginFloatingPanelLayer';
 import { resolveFloatingBoardMetrics } from '@/features/right-side/board/boardPlacement';
-import { ExportLogsDialog, SettingsModal } from '@/features/settings';
 import { WorkspaceSidebarPanel } from '@/features/projects';
 import { ArtifactsSidebarPanel } from '@/features/artifacts/ArtifactsSidebarPanel';
 import { AutomationSidebarPanel } from '@/features/automation/AutomationSidebarPanel';
@@ -884,16 +881,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         isMobileViewport={isMobileViewport}
       />
 
-      {/* 4. 全局最高层级浮层：Genie 消息飞行层、命令面板、编辑对话弹窗、全局设置大卡片、L3 诊断弹窗（Z-40）与 Toast 队列（Z-50） */}
+      {/* 4. 工作台专属浮层（全局设置大卡片、L3 诊断弹窗、日志导出与 Toast 队列已统一常驻挂载于 AppRootLayout） */}
       <PluginFloatingPanelLayer />
       <MagicSendGenieOverlay />
       <CommandPalette />
       <EditSessionModal />
-      <SettingsModal activityBar={<ActivityBar settings />} />
-      <DiagnosticsModal />
-      <ExportLogsDialog />
       <GlobalMediaLightboxHost />
-      <ToastViewport />
     </div>
     </ArchiveProvider>
   );

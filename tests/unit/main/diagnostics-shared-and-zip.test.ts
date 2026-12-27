@@ -122,6 +122,26 @@ describe('diagnostics shared redaction, time filtering and zip archiver', () => 
     expect(second.redactionCount).toBe(0);
   });
 
+  it('redacts URL userinfo containing @ in password idempotently without eating adjacent emails', () => {
+    const raw = [
+      'proxy=http://alice:P@ssw0rd!@proxy.corp:8080/v1',
+      'multi=https://bob:a@b@c@10.0.0.9:3128/api?ok=1',
+      'url=https://verdor.dev/docs email=alice@company.com',
+    ].join('\n');
+
+    const first = sanitizeDiagnosticText(raw);
+    expect(first.text).toContain('proxy=http://[REDACTED]@proxy.corp:8080/v1');
+    expect(first.text).toContain('multi=https://[REDACTED]@10.0.0.9:3128/api?ok=1');
+    expect(first.text).toContain('url=https://verdor.dev/docs email=a***@company.com');
+    for (const leaked of ['alice:P', 'ssw0rd!', 'a@b@c', 'alice@company.com']) {
+      expect(first.text).not.toContain(leaked);
+    }
+
+    const second = sanitizeDiagnosticText(first.text);
+    expect(second.text).toBe(first.text);
+    expect(second.redactionCount).toBe(0);
+  });
+
   it('deep-redacts sensitive object keys in diagnostics JSON without mutating input', () => {
     const input = {
       path: '/Users/xiaolfeng/.verdor/daemon',

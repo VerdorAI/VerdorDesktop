@@ -166,6 +166,7 @@ export interface ConnectionManagerOptions {
   proxyElectronSession?: ElectronSessionModuleLike;
   proxyElectronApp?: ElectronAppLike;
   proxyElectronNet?: ElectronNetModuleLike;
+  proxyWakeThrottleMs?: number;
 }
 
 /** `[Main]` 本地连接拨号前的随包基线守护服务预同步门控输入。 */
@@ -241,6 +242,7 @@ interface ManagedDeviceSlot {
 
 const MAX_RECENT_SIDECAR_EXITS = 5;
 const MAX_SIDECAR_EXIT_STDERR_CHARS = 8192;
+const DEFAULT_PROXY_WAKE_THROTTLE_MS = 150;
 
 /**
  * `[Main]` 统一管理多设备并行连接池、智能选路与切流、本机探测及 RPC 流事件转发的核心类。
@@ -259,6 +261,12 @@ export class ConnectionManager extends EventEmitter {
   private readonly cutoverFence: CutoverFenceController;
   private readonly routeOrchestrator: RouteOrchestrator;
   private localProxyConvergeChain: Promise<void> = Promise.resolve();
+  private readonly proxyWakeThrottleMs: number;
+  private readonly proxyWakeInFlight = new Set<string>();
+  private proxyWakeTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastProxyCoreKey: string;
+  private lastProxyCoreRevision: number;
+  private readonly onProxyStateChangedBound: (next: LocalNetworkProxyStateDto) => void;
 
   private sidecar: EphemeralSidecar;
   private readonly explicitDaemonBinary?: string;
@@ -479,6 +487,17 @@ export class ConnectionManager extends EventEmitter {
     this.rpc.on('backgroundFrame', (frame) => this.emit('backgroundFrame', frame));
     this.rpc.on('artifactEvent', (frame) => this.emit('artifactEvent', frame));
     this.rpc.on('streamError', (info) => this.emit('streamError', info));
+
+    this.proxyWakeThrottleMs = Math.max(
+      0,
+      options.proxyWakeThrottleMs ?? DEFAULT_PROXY_WAKE_THROTTLE_MS,
+    );
+    this.lastProxyCoreKey = buildProxyCoreSignature(this.proxyManager.getLocalState());
+    this.lastProxyCoreRevision = this.proxyManager.getCoreRevision();
+    this.onProxyStateChangedBound = (next) => {
+      this.handleProxyStateChanged(next);
+    };
+    this.proxyManager.on('stateChanged', this.onProxyStateChangedBound);
   }
 
   // ==============================
@@ -528,38 +547,58 @@ export class ConnectionManager extends EventEmitter {
   /**
    * 更新本机桌面端网络代理配置；若本机 UDS Daemon 在线，则立即同步推送并消除待收敛标记，
    * 绝不串写任何远端设备。
+   *
+   * @remarks
+   * - 与 {@link convergeLocalNetworkProxy} 串行排入同一 `localProxyConvergeChain`，杜绝通知回写竞态；
+   * - 尊重调用方传入的 `req.markPendingSync === false`（如前端已先完成本机 Daemon RPC 写回后的本地同步）
+   *   及仅修改桌面专属 `applyToBrowser` 的场景，严禁重复调用 `rpc.updateSettings`；
+   * - 仅当 `req.clearAuth === true` 时才向 Daemon 下发 `clearAuth: true`，绝不因本地未存密误删 Daemon
+   *   `auth.json` 中的 `${ENV_VAR}` 凭据。
    */
-  public async updateLocalNetworkProxy(
+  public updateLocalNetworkProxy(
     req: UpdateLocalNetworkProxyInput,
   ): Promise<LocalNetworkProxyStateDto> {
-    const localState = await this.proxyManager.updateLocalConfig({
-      ...req,
-      markPendingSync: true,
-    });
-    const localId = this.localNodeId;
-    const localSlot = localId ? this.slots.get(localId) : null;
-    if (
-      localId &&
-      localSlot &&
-      localSlot.isLocal &&
-      localSlot.status === 'connected' &&
-      this.rpc.isLocalUdsTransport(localId)
-    ) {
-      try {
-        const patch = this.proxyManager.buildDaemonSyncPatch(
-          req.clearAuth === true || !localState.authConfigured,
-        );
-        const updatedSummary = await this.rpc.updateSettings({ networkProxy: patch }, localId);
-        const daemonUpdatedAt = Number(updatedSummary.networkProxy?.updatedAtUnixMs || '0') || 0;
-        return this.proxyManager.markSyncedToLocalDaemon(daemonUpdatedAt || undefined);
-      } catch (err) {
-        logMainWarn('proxy', 'Failed to push local network proxy update to local daemon', {
-          localNodeId: localId,
-          error: err instanceof Error ? err.message : String(err),
+    const task = this.localProxyConvergeChain.then(async () => {
+      const hasDaemonFields = hasDaemonProxyFieldChanges(req);
+      if (req.markPendingSync === false || !hasDaemonFields) {
+        return this.proxyManager.updateLocalConfig({
+          ...req,
+          markPendingSync: false,
         });
       }
-    }
-    return localState;
+
+      const localState = await this.proxyManager.updateLocalConfig({
+        ...req,
+        markPendingSync: true,
+      });
+      const localId = this.localNodeId;
+      const localSlot = localId ? this.slots.get(localId) : null;
+      if (
+        localId &&
+        localSlot &&
+        localSlot.isLocal &&
+        localSlot.status === 'connected' &&
+        this.rpc.isLocalUdsTransport(localId)
+      ) {
+        try {
+          const patch = this.proxyManager.buildDaemonSyncPatch(req.clearAuth === true);
+          const updatedSummary = await this.rpc.updateSettings({ networkProxy: patch }, localId);
+          const daemonUpdatedAt = Number(updatedSummary.networkProxy?.updatedAtUnixMs || '0') || 0;
+          return this.proxyManager.markSyncedToLocalDaemon(daemonUpdatedAt || undefined);
+        } catch (err) {
+          logMainWarn('proxy', 'Failed to push local network proxy update to local daemon', {
+            localNodeId: localId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      return localState;
+    });
+    this.localProxyConvergeChain = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    return task;
   }
 
   /**
@@ -567,8 +606,9 @@ export class ConnectionManager extends EventEmitter {
    *
    * @remarks
    * - 握手阶段：若桌面端在离线期间存在待推更新且 `localUpdatedAt >= daemonUpdatedAt`，推送至本机 Daemon 并清标；
-   * - 否则（含收到本机 `ConfigChangedNotice{ scope: "network_proxy" }` 或 CLI 修改本机 Daemon）：
-   *   回写 `DesktopStore`（保留 `applyToBrowser`），且在 `authConfigured` 变更时仅由同机安全只读
+   * - 通知阶段：若本地存在时间戳更新的未推变更（`pendingSyncToLocalDaemon && localUpdatedAt > daemonUpdatedAt`），
+   *   跳过用旧 Daemon 快照覆写本地；
+   * - 否则回写 `DesktopStore`（保留 `applyToBrowser`），且在 `authConfigured` 变更时仅由同机安全只读
    *   `~/.verdor/daemon/auth.json`（校验 `0600` + 禁软链）刷新 `ProxyCredentialsStore`，全程零 gRPC 传密。
    */
   public convergeLocalNetworkProxy(
@@ -609,6 +649,14 @@ export class ConnectionManager extends EventEmitter {
         const updated = await this.rpc.updateSettings({ networkProxy: patch }, resolvedLocalId);
         const nextTs = Number(updated.networkProxy?.updatedAtUnixMs || '0') || undefined;
         this.proxyManager.markSyncedToLocalDaemon(nextTs);
+        return;
+      }
+
+      if (
+        trigger === 'notice' &&
+        localPref.pendingSyncToLocalDaemon &&
+        localUpdatedAt > daemonUpdatedAt
+      ) {
         return;
       }
 
@@ -2013,6 +2061,12 @@ export class ConnectionManager extends EventEmitter {
   }
 
   public async shutdown(): Promise<void> {
+    this.proxyManager.off('stateChanged', this.onProxyStateChangedBound);
+    if (this.proxyWakeTimer !== null) {
+      clearTimeout(this.proxyWakeTimer);
+      this.proxyWakeTimer = null;
+    }
+    this.proxyWakeInFlight.clear();
     this.proxyManager.dispose();
     this.routeOrchestrator.dispose();
     this.hubService.cancelPendingOAuthFlow();
@@ -2247,8 +2301,112 @@ export class ConnectionManager extends EventEmitter {
   }
 
   // ==============================
-  // 私有槽位提交、E2EE 自动授信、通知处理与清理逻辑
+  // 私有代理变更唤醒、槽位提交、E2EE 自动授信、通知处理与清理逻辑
   // ==============================
+
+  private handleProxyStateChanged(next: LocalNetworkProxyStateDto): void {
+    const nextKey = buildProxyCoreSignature(next);
+    const nextRev = this.proxyManager.getCoreRevision();
+    const changed = nextKey !== this.lastProxyCoreKey || nextRev !== this.lastProxyCoreRevision;
+    this.lastProxyCoreKey = nextKey;
+    this.lastProxyCoreRevision = nextRev;
+    if (!changed) {
+      return;
+    }
+    this.scheduleRemoteRelayWakeOnProxyChange();
+  }
+
+  private scheduleRemoteRelayWakeOnProxyChange(): void {
+    if (this.proxyWakeTimer !== null) {
+      clearTimeout(this.proxyWakeTimer);
+    }
+    this.proxyWakeTimer = setTimeout(() => {
+      this.proxyWakeTimer = null;
+      this.wakeRemoteRelaysAfterProxyChange();
+    }, this.proxyWakeThrottleMs);
+    this.proxyWakeTimer.unref?.();
+  }
+
+  private wakeRemoteRelaysAfterProxyChange(): void {
+    const devicesToReconnect = new Map<string, string | undefined>();
+    let hasHealthyRemote = false;
+
+    for (const slot of this.slots.values()) {
+      if (slot.isLocal) {
+        continue;
+      }
+      if (slot.reconnecting) {
+        this.rpc.wakeTransportReconnect(slot.poolNodeId);
+        continue;
+      }
+      if (slot.status === 'error' || slot.status === 'disconnected') {
+        devicesToReconnect.set(slot.deviceId, slot.hubUrl ?? undefined);
+      } else if (slot.status === 'connected') {
+        hasHealthyRemote = true;
+      }
+    }
+
+    for (const device of this.deviceRegistry.listDevices()) {
+      if (device.isLocal || (this.localNodeId && device.deviceId === this.localNodeId)) {
+        continue;
+      }
+      const activeSlot = this.slots.get(device.deviceId);
+      if (activeSlot && activeSlot.status === 'connected') {
+        continue;
+      }
+      if (
+        device.status === 'error' ||
+        (device.status === 'disconnected' && Boolean(device.error) && device.hubUrls.length > 0)
+      ) {
+        if (!devicesToReconnect.has(device.deviceId)) {
+          devicesToReconnect.set(device.deviceId, device.hubUrls[0]);
+        }
+      }
+    }
+
+    for (const [deviceId, hubUrl] of devicesToReconnect.entries()) {
+      if (this.proxyWakeInFlight.has(deviceId)) {
+        continue;
+      }
+      this.proxyWakeInFlight.add(deviceId);
+      void this.connectDevice(deviceId, hubUrl ? { hubUrl } : undefined)
+        .catch((err) => {
+          logMainWarn('proxy', 'Failed to wake remote device reconnect after proxy change', {
+            deviceId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        })
+        .finally(() => {
+          this.proxyWakeInFlight.delete(deviceId);
+        });
+    }
+
+    const lastTarget = this.lastHubNodeTarget;
+    if (
+      lastTarget &&
+      lastTarget.daemonId !== this.localNodeId &&
+      !devicesToReconnect.has(lastTarget.daemonId) &&
+      !this.slots.has(lastTarget.daemonId) &&
+      this.state.status === 'error' &&
+      !this.proxyWakeInFlight.has(lastTarget.daemonId)
+    ) {
+      this.proxyWakeInFlight.add(lastTarget.daemonId);
+      void this.connectHubNode(lastTarget.daemonId, { hubUrl: lastTarget.hubUrl })
+        .catch((err) => {
+          logMainWarn('proxy', 'Failed to wake last Hub node reconnect after proxy change', {
+            daemonId: lastTarget.daemonId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        })
+        .finally(() => {
+          this.proxyWakeInFlight.delete(lastTarget.daemonId);
+        });
+    }
+
+    if (hasHealthyRemote) {
+      this.routeOrchestrator.onNetworkChanged();
+    }
+  }
 
   private updateState(patch: Partial<ConnectionState>): ConnectionState {
     this.state = {
@@ -3016,6 +3174,46 @@ export class ConnectionManager extends EventEmitter {
 // ==============================
 // 私有响应归一化与辅助函数
 // ==============================
+
+function hasDaemonProxyFieldChanges(req: UpdateLocalNetworkProxyInput): boolean {
+  return (
+    req.mode !== undefined ||
+    req.usePerProtocol !== undefined ||
+    req.unified !== undefined ||
+    req.http !== undefined ||
+    req.https !== undefined ||
+    req.socks5 !== undefined ||
+    req.username !== undefined ||
+    req.password !== undefined ||
+    req.clearAuth === true ||
+    req.bypassPrivateRanges !== undefined ||
+    req.bypassList !== undefined ||
+    req.applyToHarnesses !== undefined ||
+    req.applyToTerminal !== undefined
+  );
+}
+
+function buildProxyCoreSignature(state: LocalNetworkProxyStateDto): string {
+  const cfg = state.config;
+  const fmtEp = (ep: { protocol: string; host: string; port: number } | null | undefined) =>
+    ep ? `${ep.protocol}://${ep.host.trim().toLowerCase().replace(/^\[|\]$/g, '')}:${ep.port}` : '';
+  const bypass = [...cfg.bypassList]
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+    .sort()
+    .join(',');
+  return [
+    `mode=${cfg.mode}`,
+    `per=${cfg.usePerProtocol ? '1' : '0'}`,
+    `u=${fmtEp(cfg.unified)}`,
+    `h=${fmtEp(cfg.http)}`,
+    `hs=${fmtEp(cfg.https)}`,
+    `s=${fmtEp(cfg.socks5)}`,
+    `auth=${state.authConfigured ? '1' : '0'}:${cfg.username.trim()}:${state.credentialEndpointKey}`,
+    `priv=${cfg.bypassPrivateRanges ? '1' : '0'}`,
+    `bypass=${bypass}`,
+  ].join('|');
+}
 
 function normalizeMainHandshakeResponse(
   raw: HandshakeResponse__Output,

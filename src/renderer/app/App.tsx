@@ -25,6 +25,7 @@ import { SessionChatPage } from '@/features/chat-timeline';
 import { ConnectionPage, DeepLinkCoordinator } from '@/features/connection';
 import { DiagnosticsModal } from '@/features/harness-config';
 import { ExportLogsDialog, SettingsModal } from '@/features/settings';
+import { ActivityBar } from '@/features/sidebar';
 import { WorkspacePage } from '@/features/workspace-inspector';
 import {
   clearLaunchEmblemSnapshot,
@@ -141,19 +142,22 @@ const SessionRouteView: React.FC = () => {
 };
 
 /**
- * 顶层路由根布局：在未挂载 {@link WorkbenchShell} 的冷启动 / `#/connect` 路由下
- * 仍常驻挂载 {@link SettingsModal} 与 {@link ToastViewport}，确保离线阶段可直接配置本机网络代理（`design/0089 §1`）；
- * 进入 `/nodes/*` 后由 {@link WorkbenchShell} 接管并携带左侧活动栏，杜绝双实例重复挂载。
+ * 顶层路由根布局：在非透明浮窗（排除 `/overlay/*`）路由下单一常驻挂载 {@link SettingsModal}、
+ * {@link DiagnosticsModal}、{@link ExportLogsDialog} 与 {@link ToastViewport}；
+ * 进入 `/nodes/*` 时原地注入工作台 `activityBar` 而不卸载重挂，确保 `#/connect` 切至 `/nodes/*`
+ * 期间绝不丢失未保存的网络代理草稿（`design/0089 §1`）。
  */
-const AppRootLayout: React.FC = () => {
+export const AppRootLayout: React.FC = () => {
   const location = useLocation();
+  const isOverlayRoute =
+    location.pathname === '/overlay' || location.pathname.startsWith('/overlay/');
   const isWorkbenchRoute = location.pathname.startsWith('/nodes/');
   return (
     <>
       <Outlet />
-      {!isWorkbenchRoute ? (
+      {!isOverlayRoute ? (
         <>
-          <SettingsModal />
+          <SettingsModal activityBar={isWorkbenchRoute ? <ActivityBar settings /> : undefined} />
           <DiagnosticsModal />
           <ExportLogsDialog />
           <ToastViewport />

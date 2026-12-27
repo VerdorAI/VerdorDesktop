@@ -67,12 +67,25 @@ export const PREVIEW_BROWSER_PARTITION = 'persist:verdor-preview';
 /** 连通性测试默认公网探测目标 URL。 */
 export const DEFAULT_PROXY_TEST_TARGET_URL = 'https://verdor.dev/update/api/v1/health';
 
-/** 407 认证失败熔断阈值：同一 `(host, port, authHash)` 连续提交凭据达到 2 次后第 3 次触发熔断取消。 */
+/** 407 认证失败熔断阈值：同一请求或作用域连续提交凭据达到 2 次后第 3 次触发熔断取消。 */
 export const MAX_PROXY_AUTH_STRIKES = 2;
 
-const AUTH_BREAKER_WINDOW_MS = 60_000;
+/** `app.on('login')` 与 `autoUpdater.on('login')` 全局 407 熔断短去重窗口（5 秒）。 */
+export const PROXY_LOGIN_BREAKER_WINDOW_MS = 5_000;
+
+const AUTH_BREAKER_WINDOW_MS = PROXY_LOGIN_BREAKER_WINDOW_MS;
 const SYSTEM_PROXY_CACHE_TTL_MS = 15_000;
 const MAX_REDIRECT_HOPS = 20;
+
+/** {@link ProxyManager.handleProxyLogin} 可选熔断作用域与窗口控制参数。 */
+export interface ProxyLoginOptions {
+  /** 请求/会话级熔断作用域键（如 `wc:<id>|<url>` 或 `updater:<seq>`），避免多并发首次正常 407 互相累加误熔断。 */
+  readonly scopeKey?: string;
+  /** 为 `true` 时跳过全局熔断表，由调用方（如 {@link createMainFetch}）按单请求实例级计数器熔断。 */
+  readonly skipGlobalBreaker?: boolean;
+  /** 可选覆盖全局熔断时间窗口（毫秒）。 */
+  readonly windowMs?: number;
+}
 
 /** 与 Electron `ProxyConfig` 兼容的最小结构。 */
 export interface ElectronProxyConfigLike {
@@ -108,6 +121,7 @@ export interface ElectronIncomingMessageLike extends EventEmitter {
   readonly statusCode: number;
   readonly statusMessage?: string;
   readonly headers: Record<string, string | string[]>;
+  pause?(): void;
   resume?(): void;
 }
 
@@ -193,6 +207,7 @@ export class ProxyManager extends EventEmitter {
   private readonly extraSessions = new Map<ElectronSessionLike, ManagedSessionKind>();
   private readonly authAttempts = new Map<string, { count: number; lastAtMs: number }>();
   private generation = 0;
+  private coreRevision = 0;
   private lastDetectedSystem: DetectedSystemProxySnapshotDto = createEmptySystemSnapshot(0);
   private lastDetectedAtMs = 0;
   private uninstallAppLoginFn: (() => void) | null = null;
@@ -431,14 +446,28 @@ export class ProxyManager extends EventEmitter {
       this.credentials.clear();
     }
 
+    const coreChanged =
+      !areCoreDesktopProxyPreferencesEqual(prev, nextConfig) || clearAuth || hasNewPassword;
+
     this.store.updatePreferences({ networkProxy: nextConfig });
     this.generation += 1;
+    if (coreChanged) {
+      this.coreRevision += 1;
+    }
     this.resetAuthBreaker();
     await this.syncAllSessions({ closeConnections: true });
 
     const nextState = this.getLocalState();
     this.emit('stateChanged', nextState);
     return nextState;
+  }
+
+  /**
+   * 返回仅在影响主网络栈的实质代理配置（`mode`/端点/认证/`bypass*`）变化时单调递增的版本号
+   * （仅切换 `applyToBrowser` 不会递增，供 {@link ConnectionManager} 判定是否唤醒远端中继重连）。
+   */
+  public getCoreRevision(): number {
+    return this.coreRevision;
   }
 
   /**
@@ -544,8 +573,14 @@ export class ProxyManager extends EventEmitter {
       return this.getLocalState();
     }
 
+    const coreChanged =
+      !areCoreDesktopProxyPreferencesEqual(prev, nextConfig) || credChanged;
+
     this.store.updatePreferences({ networkProxy: nextConfig });
     this.generation += 1;
+    if (coreChanged) {
+      this.coreRevision += 1;
+    }
     this.resetAuthBreaker();
     await this.syncAllSessions({ closeConnections: Boolean(configChanged || prevCred !== null || credChanged) });
 
@@ -585,7 +620,12 @@ export class ProxyManager extends EventEmitter {
 
   /**
    * 处理 `app.on('login')`、`autoUpdater.on('login')` 与 `net.request` `'login'` 代理认证挑战，
-   * 按 `(host, port, authHash)` 实施 **2 次 `407` 熔断器**防止无限重试循环。
+   * 按 `(host, port, authHash, scopeKey)` 实施 **2 次 `407` 熔断器**防止无限重试循环。
+   *
+   * @remarks
+   * - 当调用方（如 {@link createMainFetch}）传入 `{ skipGlobalBreaker: true }` 时，跳过全局计数表，
+   *   改由调用方维护单次 `ClientRequest` 实例级局部计数器，彻底杜绝并发正常请求首次 `407` 互相累加误熔断；
+   * - 已触发熔断拒单分支严禁更新 `lastAtMs`，保证保留首次触发时间戳并在窗口到期后自动自愈。
    *
    * @returns 若已提交凭据返回 `true`；若非代理认证、无匹配凭据或已触发熔断取消返回 `false`
    */
@@ -593,6 +633,7 @@ export class ProxyManager extends EventEmitter {
     authInfo: ElectronAuthInfoLike | null | undefined,
     callback: (username?: string, password?: string) => void,
     overrideCredential?: { readonly username: string; readonly password: string } | null,
+    loginOptions?: ProxyLoginOptions,
   ): boolean {
     if (!authInfo?.isProxy) {
       return false;
@@ -617,6 +658,11 @@ export class ProxyManager extends EventEmitter {
       return false;
     }
 
+    if (loginOptions?.skipGlobalBreaker) {
+      callback(cred.username, cred.password);
+      return true;
+    }
+
     const hostNorm = (authInfo.host ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '');
     const portNorm = Number.isInteger(authInfo.port) ? authInfo.port! : 0;
     const authHash = crypto
@@ -624,22 +670,59 @@ export class ProxyManager extends EventEmitter {
       .update(`${cred.username}\0${cred.password}`, 'utf8')
       .digest('hex')
       .slice(0, 16);
-    const breakerKey = `${hostNorm}:${portNorm}:${authHash}`;
+    const scopeNorm = (loginOptions?.scopeKey ?? '').trim();
+    const breakerKey = scopeNorm
+      ? `${hostNorm}:${portNorm}:${authHash}:${scopeNorm}`
+      : `${hostNorm}:${portNorm}:${authHash}`;
 
     const nowMs = this.now();
+    const windowMs =
+      typeof loginOptions?.windowMs === 'number' &&
+      Number.isFinite(loginOptions.windowMs) &&
+      loginOptions.windowMs > 0
+        ? loginOptions.windowMs
+        : AUTH_BREAKER_WINDOW_MS;
     const prev = this.authAttempts.get(breakerKey);
-    const effectiveCount =
-      prev && nowMs - prev.lastAtMs <= AUTH_BREAKER_WINDOW_MS ? prev.count : 0;
+    const withinWindow = Boolean(prev && nowMs - prev.lastAtMs <= windowMs);
+    const effectiveCount = withinWindow ? prev!.count : 0;
 
     if (effectiveCount >= MAX_PROXY_AUTH_STRIKES) {
-      this.authAttempts.set(breakerKey, { count: effectiveCount + 1, lastAtMs: nowMs });
+      // 已触发熔断拒单分支严禁更新 lastAtMs，保留既有时间戳以确保窗口到期自动自愈
       callback();
       return false;
+    }
+
+    if (this.authAttempts.size >= 128) {
+      const pruneTtl = Math.max(windowMs, AUTH_BREAKER_WINDOW_MS);
+      for (const [k, entry] of this.authAttempts.entries()) {
+        if (nowMs - entry.lastAtMs > pruneTtl) {
+          this.authAttempts.delete(k);
+        }
+      }
     }
 
     this.authAttempts.set(breakerKey, { count: effectiveCount + 1, lastAtMs: nowMs });
     callback(cred.username, cred.password);
     return true;
+  }
+
+  /**
+   * 清空指定代理端点 `(host, port)` 的全局 407 认证失败计数（在请求获得非 `407` 响应后调用）；
+   * 未传 `host` 时清空全部失败记录。
+   */
+  public clearAuthStrikes(host?: string, port?: number): void {
+    const hostNorm = (host ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+    if (!hostNorm) {
+      this.authAttempts.clear();
+      return;
+    }
+    const hasPort = typeof port === 'number' && Number.isInteger(port) && port > 0;
+    const prefix = hasPort ? `${hostNorm}:${port}:` : `${hostNorm}:`;
+    for (const key of this.authAttempts.keys()) {
+      if (key.startsWith(prefix)) {
+        this.authAttempts.delete(key);
+      }
+    }
   }
 
   /** 清空 407 认证熔断计数（在用户更新代理配置或凭据后自动调用）。 */
@@ -661,8 +744,8 @@ export class ProxyManager extends EventEmitter {
 
     const listener = (
       event: { preventDefault(): void },
-      _webContents: unknown,
-      _details: unknown,
+      webContents: unknown,
+      details: unknown,
       authInfo: ElectronAuthInfoLike,
       callback: (username?: string, password?: string) => void,
     ) => {
@@ -670,7 +753,10 @@ export class ProxyManager extends EventEmitter {
         return;
       }
       event.preventDefault();
-      this.handleProxyLogin(authInfo, callback);
+      this.handleProxyLogin(authInfo, callback, undefined, {
+        scopeKey: buildAppLoginScopeKey(webContents, details),
+        windowMs: PROXY_LOGIN_BREAKER_WINDOW_MS,
+      });
     };
 
     electronApp.on('login', listener);
@@ -1125,6 +1211,15 @@ export function createMainFetch(
 
       let settled = false;
       let redirectCount = 0;
+      let requestAuthStrikes = 0;
+      const challengedProxies = new Map<string, { readonly host: string; readonly port?: number }>();
+
+      const clearChallengedProxies = () => {
+        for (const entry of challengedProxies.values()) {
+          proxyManager.clearAuthStrikes(entry.host, entry.port);
+        }
+        challengedProxies.clear();
+      };
 
       const detachAbort = () => {
         if (signal) {
@@ -1165,7 +1260,26 @@ export function createMainFetch(
           callback();
           return;
         }
-        proxyManager.handleProxyLogin(authInfo, callback, options?.overrideCredential);
+        if (requestAuthStrikes >= MAX_PROXY_AUTH_STRIKES) {
+          callback();
+          return;
+        }
+        const submitted = proxyManager.handleProxyLogin(
+          authInfo,
+          callback,
+          options?.overrideCredential,
+          { skipGlobalBreaker: true },
+        );
+        if (submitted) {
+          requestAuthStrikes += 1;
+          const host = (authInfo.host ?? '').trim();
+          if (host) {
+            challengedProxies.set(`${host.toLowerCase()}:${authInfo.port ?? 0}`, {
+              host,
+              port: authInfo.port,
+            });
+          }
+        }
       });
 
       req.on(
@@ -1179,6 +1293,8 @@ export function createMainFetch(
           if (settled) {
             return;
           }
+          clearChallengedProxies();
+          requestAuthStrikes = 0;
           if (requestedRedirect === 'manual') {
             const respHeaders = buildHeadersFromRecord(responseHeaders);
             if (redirectUrl) {
@@ -1226,6 +1342,9 @@ export function createMainFetch(
         }
 
         const status = Number(incoming.statusCode) || 200;
+        if (status !== 407) {
+          clearChallengedProxies();
+        }
         const statusText = typeof incoming.statusMessage === 'string' ? incoming.statusMessage : '';
         const respHeaders = buildHeadersFromRecord(incoming.headers);
 
@@ -1235,14 +1354,16 @@ export function createMainFetch(
           return;
         }
 
+        let streamClosed = false;
+        let onStreamAbortRef: (() => void) | null = null;
         const bodyStream = new ReadableStream<Uint8Array>({
           start(controller) {
-            let streamClosed = false;
+            let ended = false;
             const closeStream = () => {
               if (streamClosed) return;
               streamClosed = true;
-              if (signal) {
-                signal.removeEventListener('abort', onStreamAbort);
+              if (signal && onStreamAbortRef) {
+                signal.removeEventListener('abort', onStreamAbortRef);
               }
               try {
                 controller.close();
@@ -1253,8 +1374,8 @@ export function createMainFetch(
             const errorStream = (err: unknown) => {
               if (streamClosed) return;
               streamClosed = true;
-              if (signal) {
-                signal.removeEventListener('abort', onStreamAbort);
+              if (signal && onStreamAbortRef) {
+                signal.removeEventListener('abort', onStreamAbortRef);
               }
               try {
                 controller.error(err);
@@ -1270,6 +1391,7 @@ export function createMainFetch(
                 // 忽略中止异常
               }
             };
+            onStreamAbortRef = onStreamAbort;
 
             if (signal) {
               if (signal.aborted) {
@@ -1289,16 +1411,37 @@ export function createMainFetch(
                     : new Uint8Array(Buffer.from(chunk));
               try {
                 controller.enqueue(bytes);
+                if ((controller.desiredSize ?? 1) <= 0) {
+                  incoming.pause?.();
+                }
               } catch {
                 streamClosed = true;
               }
             });
-            incoming.once('end', closeStream);
-            incoming.once('close', closeStream);
+            incoming.once('end', () => {
+              ended = true;
+              closeStream();
+            });
+            incoming.once('close', () => {
+              if (!ended) {
+                errorStream(new Error('Response stream closed prematurely before end'));
+              } else {
+                closeStream();
+              }
+            });
             incoming.once('error', errorStream);
             incoming.once('aborted', () => errorStream(toAbortError(signal?.reason)));
           },
+          pull() {
+            if (!streamClosed) {
+              incoming.resume?.();
+            }
+          },
           cancel() {
+            streamClosed = true;
+            if (signal && onStreamAbortRef) {
+              signal.removeEventListener('abort', onStreamAbortRef);
+            }
             try {
               req.abort();
             } catch {
@@ -1351,9 +1494,23 @@ export function readLocalDaemonProxyAuthSafely(
   if (!daemonDir.trim() || !expectedKey) {
     return null;
   }
-  const authFile = path.join(daemonDir, 'auth.json');
+  const resolvedDaemonDir = path.resolve(daemonDir);
+  const parentDir = path.dirname(resolvedDaemonDir);
+  const authFile = path.join(resolvedDaemonDir, 'auth.json');
   try {
-    const dirStat = fs.lstatSync(daemonDir);
+    if (parentDir && parentDir !== resolvedDaemonDir) {
+      const isDarwinSystemSymlink =
+        process.platform === 'darwin' &&
+        (parentDir === '/tmp' || parentDir === '/var' || parentDir === '/etc');
+      const parentStat = fs.lstatSync(parentDir);
+      if (parentStat.isSymbolicLink() && !isDarwinSystemSymlink) {
+        return null;
+      }
+      if (!parentStat.isSymbolicLink() && !parentStat.isDirectory()) {
+        return null;
+      }
+    }
+    const dirStat = fs.lstatSync(resolvedDaemonDir);
     if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
       return null;
     }
@@ -1362,12 +1519,15 @@ export function readLocalDaemonProxyAuthSafely(
       return null;
     }
     if (process.platform !== 'win32') {
+      if ((dirStat.mode & 0o077) !== 0) {
+        return null;
+      }
       if ((fileStat.mode & 0o077) !== 0) {
         return null;
       }
       if (typeof process.geteuid === 'function') {
         const euid = process.geteuid();
-        if (euid !== 0 && fileStat.uid !== euid) {
+        if (euid !== 0 && (dirStat.uid !== euid || fileStat.uid !== euid)) {
           return null;
         }
       }
@@ -1421,8 +1581,9 @@ export function buildElectronProxyConfig(
     if (config.http) {
       parts.push(`http=${formatChromiumProxyUri(config.http)}`);
     }
-    if (config.https) {
-      parts.push(`https=${formatChromiumProxyUri(config.https)}`);
+    const effectiveHttps = config.https ?? config.http;
+    if (effectiveHttps) {
+      parts.push(`https=${formatChromiumProxyUri(effectiveHttps)}`);
     }
     if (config.socks5) {
       parts.push(`socks=${formatChromiumProxyUri(config.socks5)}`);
@@ -1434,7 +1595,13 @@ export function buildElectronProxyConfig(
     return { mode: 'direct' };
   }
 
-  const bypassSet = new Set<string>(['localhost', '127.0.0.1', '[::1]']);
+  const bypassSet = new Set<string>([
+    'localhost',
+    '*.localhost',
+    '127.0.0.1',
+    '127.0.0.0/8',
+    '[::1]',
+  ]);
   if (config.bypassPrivateRanges) {
     for (const rule of PRIVATE_BYPASS_RULES) {
       bypassSet.add(rule);
@@ -1442,9 +1609,18 @@ export function buildElectronProxyConfig(
   }
   for (const raw of config.bypassList) {
     const cleaned = raw.replace(/[\r\n\0,\s]/g, '').trim();
-    if (cleaned) {
-      bypassSet.add(cleaned);
+    if (!cleaned || cleaned.toLowerCase() === '<-loopback>') {
+      continue;
     }
+    if (cleaned.startsWith('.')) {
+      const bare = cleaned.replace(/^\.+/, '');
+      if (bare) {
+        bypassSet.add(bare);
+        bypassSet.add(`*.${bare}`);
+      }
+      continue;
+    }
+    bypassSet.add(cleaned);
   }
 
   return {
@@ -2072,7 +2248,7 @@ function formatDetectedSystemRoute(
   return ep ? `${ep.protocol}://${ep.host}:${ep.port}` : 'direct';
 }
 
-function areDesktopProxyPreferencesEqual(
+function areCoreDesktopProxyPreferencesEqual(
   a: DesktopNetworkProxyPreferences,
   b: DesktopNetworkProxyPreferences,
 ): boolean {
@@ -2090,11 +2266,47 @@ function areDesktopProxyPreferencesEqual(
     a.username === b.username &&
     a.bypassPrivateRanges === b.bypassPrivateRanges &&
     a.bypassList.length === b.bypassList.length &&
-    a.bypassList.every((v, idx) => v === b.bypassList[idx]) &&
+    a.bypassList.every((v, idx) => v === b.bypassList[idx])
+  );
+}
+
+function areDesktopProxyPreferencesEqual(
+  a: DesktopNetworkProxyPreferences,
+  b: DesktopNetworkProxyPreferences,
+): boolean {
+  return (
+    areCoreDesktopProxyPreferencesEqual(a, b) &&
     a.applyToHarnesses === b.applyToHarnesses &&
     a.applyToTerminal === b.applyToTerminal &&
     a.applyToBrowser === b.applyToBrowser
   );
+}
+
+function buildAppLoginScopeKey(webContents: unknown, details: unknown): string {
+  const wcId =
+    webContents && typeof webContents === 'object' && 'id' in webContents
+      ? String((webContents as { id?: unknown }).id ?? '')
+      : '';
+  const rawUrl =
+    details &&
+    typeof details === 'object' &&
+    'url' in details &&
+    typeof (details as { url?: unknown }).url === 'string'
+      ? (details as { url: string }).url.trim()
+      : '';
+  let normUrl = '';
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      normUrl = `${parsed.origin}${parsed.pathname}`;
+    } catch {
+      normUrl = rawUrl.slice(0, 256);
+    }
+  }
+  if (wcId || normUrl) {
+    return `wc:${wcId}|${normUrl}`;
+  }
+  return 'app';
 }
 
 function buildStructuredProxyError(reason: string, message: string): Error {

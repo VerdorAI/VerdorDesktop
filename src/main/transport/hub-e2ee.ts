@@ -418,6 +418,7 @@ export class HubE2eeTunnel implements HubE2eeTransportHandle {
   } | null = null;
   private smoothedLatencyMs: number | null = null;
   private reconnecting = false;
+  private reconnectBackoffWake: (() => void) | null = null;
   private closed = false;
 
   private constructor(params: {
@@ -581,6 +582,18 @@ export class HubE2eeTunnel implements HubE2eeTransportHandle {
   }
 
   /**
+   * 当本机网络代理或网络接口变更时，立即唤醒正处于指数退避睡眠中的自动重连循环。
+   */
+  public wakeReconnect(): void {
+    if (this.closed || !this.reconnecting) {
+      return;
+    }
+    const wake = this.reconnectBackoffWake;
+    this.reconnectBackoffWake = null;
+    wake?.();
+  }
+
+  /**
    * 幂等关闭隧道：断开所有本地桥接 socket、关闭本地监听、发送 Yamux `GoAway`、
    * 销毁 Noise 会话密钥并 `unlink` 本地 `.sock` 文件。
    */
@@ -590,6 +603,9 @@ export class HubE2eeTunnel implements HubE2eeTransportHandle {
     }
     this.closed = true;
     this.reconnecting = false;
+    const wake = this.reconnectBackoffWake;
+    this.reconnectBackoffWake = null;
+    wake?.();
     this.lifecycleListeners.clear();
 
     for (const sock of this.pendingReconnectSockets.splice(0, this.pendingReconnectSockets.length)) {
@@ -753,7 +769,7 @@ export class HubE2eeTunnel implements HubE2eeTransportHandle {
         this.reconnectInitialBackoffMs * 2 ** (attempt - 1),
       );
       const jitterFactor = 0.85 + Math.random() * 0.3;
-      await sleepMs(Math.max(10, Math.round(baseDelay * jitterFactor)));
+      await this.sleepReconnectBackoff(Math.max(10, Math.round(baseDelay * jitterFactor)));
 
       if (this.closed) {
         return;
@@ -809,6 +825,28 @@ export class HubE2eeTunnel implements HubE2eeTransportHandle {
     this.reconnecting = false;
     this.emitTerminalDisconnect(lastError);
     await this.close();
+  }
+
+  private sleepReconnectBackoff(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      if (this.closed) {
+        resolve();
+        return;
+      }
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (this.reconnectBackoffWake === done) {
+          this.reconnectBackoffWake = null;
+        }
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      timer.unref?.();
+      this.reconnectBackoffWake = done;
+    });
   }
 
   private handleLocalConnection(socket: net.Socket): void {
@@ -1001,6 +1039,7 @@ export async function dialHubE2eeTransport(
     endpointAddress: `hub://${hubHost}/${daemonId}`,
     transportLabel: '中继加密连接',
     bindLifecycle: (handlers) => tunnel.bindLifecycle(handlers),
+    wakeReconnect: () => tunnel.wakeReconnect(),
     cleanup: () => tunnel.close(),
   };
 }

@@ -21,6 +21,7 @@ export {
   getEffectiveSettingsTargetNodeId,
   getSettingsScopedClient,
   isOfflineLocalSettingsTarget,
+  openLocalProxySettings,
   resolveSettingsTargetNodeId,
   useSettingsTargetDevice,
   useSettingsTargetNodeId,

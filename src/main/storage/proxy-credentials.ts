@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { SafeStorageAdapter } from './hub-session';
+import { ensurePrivateDir } from './store-sanitize';
 
 // ==============================
 // 导出代理凭据存储契约、安全错误与存储类
@@ -175,7 +176,7 @@ export class ProxyCredentialsStore {
   public clear(): void {
     this.memoryFallback = undefined;
     this.persistedInSecureStorage = false;
-    assertNotSymlinkIfExists(path.dirname(this.filePath), 'directory');
+    assertAncestorDirsSafeIfExist(path.dirname(this.filePath));
     assertNotSymlinkIfExists(this.filePath, 'file');
     if (fs.existsSync(this.filePath)) {
       fs.unlinkSync(this.filePath);
@@ -191,7 +192,7 @@ export class ProxyCredentialsStore {
       return this.memoryFallback ? { ...this.memoryFallback } : null;
     }
 
-    assertNotSymlinkIfExists(path.dirname(this.filePath), 'directory');
+    assertAncestorDirsSafeIfExist(path.dirname(this.filePath));
     assertNotSymlinkIfExists(this.filePath, 'file');
 
     if (!fs.existsSync(this.filePath)) {
@@ -360,14 +361,62 @@ function assertNotSymlinkIfExists(targetPath: string, expectedKind: 'file' | 'di
   }
 }
 
-function ensurePrivateDirNoSymlink(dirPath: string): void {
-  assertNotSymlinkIfExists(dirPath, 'directory');
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+function assertAncestorDirsSafeIfExist(dirPath: string): void {
+  const target = path.resolve(dirPath);
+  const parsed = path.parse(target);
+  const rel = target.slice(parsed.root.length);
+  const parts = rel.split(path.sep).filter(Boolean);
+  let acc = parsed.root;
+  for (const part of parts) {
+    acc = path.join(acc, part);
+    const isDarwinSysLink =
+      process.platform === 'darwin' && (acc === '/tmp' || acc === '/var' || acc === '/etc');
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(acc);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        return;
+      }
+      throw err;
+    }
+    if (stat.isSymbolicLink()) {
+      if (isDarwinSysLink) {
+        continue;
+      }
+      throw new ProxyCredentialsSecurityError(`拒绝访问符号链接父路径: ${acc}`);
+    }
+    if (!stat.isDirectory()) {
+      throw new ProxyCredentialsSecurityError(`拒绝访问非目录父路径: ${acc}`);
+    }
   }
-  assertNotSymlinkIfExists(dirPath, 'directory');
-  if (process.platform !== 'win32') {
-    fs.chmodSync(dirPath, 0o700);
+  if (process.platform !== 'win32' && typeof process.geteuid === 'function') {
+    try {
+      const targetStat = fs.lstatSync(target);
+      const euid = process.geteuid();
+      if (euid !== 0 && targetStat.uid !== euid) {
+        throw new ProxyCredentialsSecurityError(
+          `目录属主不匹配 (${target}: uid=${targetStat.uid}, euid=${euid})`,
+        );
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw err;
+      }
+    }
+  }
+}
+
+function ensurePrivateDirNoSymlink(dirPath: string): void {
+  try {
+    ensurePrivateDir(dirPath);
+  } catch (err) {
+    if (err instanceof ProxyCredentialsSecurityError) {
+      throw err;
+    }
+    throw new ProxyCredentialsSecurityError(
+      err instanceof Error ? err.message : String(err),
+    );
   }
 }
 

@@ -27,6 +27,7 @@ import {
   useConnectionStore,
   type ConnectionStoreState,
 } from '@/stores/connection.store';
+import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
 // 导出设置目标设备轻量状态库
@@ -77,6 +78,33 @@ function isElectronRuntimeSafe(): boolean {
     );
   } catch {
     return false;
+  }
+}
+
+/**
+ * 锁定本机作用域并打开（或切换至）设置中心「网络代理」分区（`design/0089` P1-3 修复）。
+ *
+ * @remarks
+ * 供本机引导下载失败、VerdorHub 接入失败与桌面应用更新失败等本机故障入口统一调用：
+ * 优先锁定活跃本机设备，否则在 Electron 下锁定离线本机哨兵 {@link OFFLINE_LOCAL_NODE_SENTINEL}，
+ * 避免当前聚焦远端设备时误改远端代理配置。
+ */
+export function openLocalProxySettings(): void {
+  const conn = useConnectionStore.getState();
+  const liveLocal = conn.devices.find((device) => device.isLocal && isDeviceLive(device));
+  if (liveLocal) {
+    useSettingsTargetNodeStore.getState().setSelectedNodeId(liveLocal.deviceId);
+  } else if (isElectronRuntimeSafe()) {
+    useSettingsTargetNodeStore.getState().setSelectedNodeId(OFFLINE_LOCAL_NODE_SENTINEL);
+  } else if (conn.localDeviceId) {
+    useSettingsTargetNodeStore.getState().setSelectedNodeId(conn.localDeviceId);
+  }
+
+  const ui = useUiStore.getState();
+  if (ui.settingsModalOpen) {
+    ui.setSettingsSection('proxy');
+  } else {
+    ui.openSettingsModal('proxy');
   }
 }
 

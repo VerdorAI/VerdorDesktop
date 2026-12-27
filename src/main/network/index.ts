@@ -12,6 +12,7 @@ export {
   MAX_PROXY_AUTH_STRIKES,
   parseChromiumProxyString,
   PREVIEW_BROWSER_PARTITION,
+  PROXY_LOGIN_BREAKER_WINDOW_MS,
   ProxyManager,
   readLocalDaemonProxyAuthSafely,
   type CreateMainFetchOptions,
@@ -24,6 +25,7 @@ export {
   type ElectronSessionLike,
   type ElectronSessionModuleLike,
   type ManagedSessionKind,
+  type ProxyLoginOptions,
   type ProxyManagerOptions,
 } from './proxy-manager';
 export {

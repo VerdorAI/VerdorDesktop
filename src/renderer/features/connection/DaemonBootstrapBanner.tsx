@@ -13,8 +13,8 @@ import { FolderOpen, Globe, Loader2, Network, RefreshCw } from 'lucide-react';
 import { clampPercentInt } from '@shared/contracts/apis/updater';
 import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
 import { Button } from '@/components/ui/button';
+import { openLocalProxySettings } from '@/features/settings/settingsTargetNode';
 import { cn } from '@/lib/utils';
-import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
 // 导出属性契约与本地服务准备卡片组件
@@ -182,7 +182,7 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
                 variant="outline"
                 size="sm"
                 data-slot="daemon-bootstrap-proxy-btn"
-                onClick={() => useUiStore.getState().openSettingsModal('proxy')}
+                onClick={openLocalProxySettings}
                 className="h-7 gap-1.5 px-2.5 text-[12px]"
               >
                 <Network className="size-3.5" strokeWidth={1.75} />

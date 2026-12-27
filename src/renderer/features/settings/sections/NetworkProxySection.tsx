@@ -166,18 +166,55 @@ function endpointToDraft(
   };
 }
 
+function isValidProxyHost(host: string): boolean {
+  if (!host || host.length > 255 || /[\s\r\n\0/?#@[\]]/.test(host)) {
+    return false;
+  }
+  if (host.includes(':')) {
+    const colonCount = (host.match(/:/g) ?? []).length;
+    return colonCount >= 2 && /^[0-9a-fA-F:.]+$/.test(host);
+  }
+  return /^[A-Za-z0-9._-]+$/.test(host) && !host.startsWith('.') && !host.endsWith('.');
+}
+
+interface ParsedEndpointDraftResult {
+  readonly endpoint: ProxyEndpointDto | null;
+  readonly invalid: boolean;
+  readonly empty: boolean;
+  readonly hostInvalid: boolean;
+  readonly portInvalid: boolean;
+}
+
 function parseEndpointDraft(
   draft: EndpointDraft,
   fixedProtocol?: NetworkProxyProtocol,
-): { readonly endpoint: ProxyEndpointDto | null; readonly invalid: boolean; readonly empty: boolean } {
-  const host = draft.host.trim();
+): ParsedEndpointDraftResult {
+  const rawHost = draft.host.trim();
+  const host = rawHost.replace(/^\[|\]$/g, '').trim();
   const portText = draft.port.trim();
-  if (!host && !portText) {
-    return { endpoint: null, invalid: false, empty: true };
+  if (!rawHost && !portText) {
+    return {
+      endpoint: null,
+      invalid: false,
+      empty: true,
+      hostInvalid: false,
+      portInvalid: false,
+    };
   }
+  const hostInvalid =
+    (!rawHost && Boolean(portText)) || (Boolean(rawHost) && !isValidProxyHost(host));
   const portNum = Number(portText);
-  if (!host || !/^\d+$/.test(portText) || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
-    return { endpoint: null, invalid: true, empty: false };
+  const portOutOfRange =
+    Boolean(portText) &&
+    (!/^\d+$/.test(portText) || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535);
+  if (hostInvalid || !portText || portOutOfRange) {
+    return {
+      endpoint: null,
+      invalid: true,
+      empty: false,
+      hostInvalid,
+      portInvalid: portOutOfRange,
+    };
   }
   return {
     endpoint: {
@@ -187,6 +224,8 @@ function parseEndpointDraft(
     },
     invalid: false,
     empty: false,
+    hostInvalid: false,
+    portInvalid: false,
   };
 }
 
@@ -196,7 +235,7 @@ function draftFromSaved(saved: SavedProxySnapshot): ProxyFormDraft {
     usePerProtocol: saved.usePerProtocol,
     unified: endpointToDraft(saved.unified, 'http'),
     http: endpointToDraft(saved.http, 'http'),
-    https: endpointToDraft(saved.https, 'http'),
+    https: endpointToDraft(saved.https, saved.https?.protocol ?? 'http'),
     socks5: endpointToDraft(saved.socks5, 'socks5'),
     needAuth: saved.authConfigured || Boolean(saved.username.trim()),
     username: saved.username,
@@ -270,7 +309,9 @@ function snapshotFromLocalState(state: LocalNetworkProxyStateDto): SavedProxySna
 function sameEndpoint(a: ProxyEndpointDto | null, b: ProxyEndpointDto | null): boolean {
   if (!a && !b) return true;
   if (!a || !b) return false;
-  return a.protocol === b.protocol && a.host === b.host && a.port === b.port;
+  const hostA = a.host.trim().replace(/^\[|\]$/g, '');
+  const hostB = b.host.trim().replace(/^\[|\]$/g, '');
+  return a.protocol === b.protocol && hostA === hostB && a.port === b.port;
 }
 
 function sameStringList(a: readonly string[], b: readonly string[]): boolean {
@@ -284,6 +325,8 @@ function formatEndpointText(ep: ProxyEndpointDto): string {
 
 function resolveManualEndpoints(draft: ProxyFormDraft): {
   readonly valid: boolean;
+  readonly hostInvalid: boolean;
+  readonly portInvalid: boolean;
   readonly unified: ProxyEndpointDto | null;
   readonly http: ProxyEndpointDto | null;
   readonly https: ProxyEndpointDto | null;
@@ -293,6 +336,8 @@ function resolveManualEndpoints(draft: ProxyFormDraft): {
     const parsed = parseEndpointDraft(draft.unified);
     return {
       valid: !parsed.invalid && !parsed.empty && parsed.endpoint !== null,
+      hostInvalid: parsed.hostInvalid,
+      portInvalid: parsed.portInvalid,
       unified: parsed.endpoint,
       http: null,
       https: null,
@@ -300,12 +345,14 @@ function resolveManualEndpoints(draft: ProxyFormDraft): {
     };
   }
   const httpRes = parseEndpointDraft(draft.http, 'http');
-  const httpsRes = parseEndpointDraft(draft.https, 'http');
+  const httpsRes = parseEndpointDraft(draft.https);
   const socksRes = parseEndpointDraft(draft.socks5, 'socks5');
   const anyInvalid = httpRes.invalid || httpsRes.invalid || socksRes.invalid;
   const anyPresent = Boolean(httpRes.endpoint || httpsRes.endpoint || socksRes.endpoint);
   return {
     valid: !anyInvalid && anyPresent,
+    hostInvalid: httpRes.hostInvalid || httpsRes.hostInvalid || socksRes.hostInvalid,
+    portInvalid: httpRes.portInvalid || httpsRes.portInvalid || socksRes.portInvalid,
     unified: null,
     http: httpRes.endpoint,
     https: httpsRes.endpoint,
@@ -428,6 +475,7 @@ export const NetworkProxySection: React.FC<NetworkProxySectionProps> = ({ focusR
     !isOfflineLocal && isConnected && Boolean(effectiveSummary) && effectiveSummary?.networkProxy == null;
   const isFormReadOnly =
     isRemoteReadOnly || (!canUseLocalBridge && (!isConnected || isDaemonUnsupported));
+  const canRunConnectivityTest = !isRemoteReadOnly && (canUseLocalBridge || isConnected);
 
   const [saved, setSaved] = React.useState<SavedProxySnapshot>(DEFAULT_SAVED_SNAPSHOT);
   const [draft, setDraft] = React.useState<ProxyFormDraft>(() => draftFromSaved(DEFAULT_SAVED_SNAPSHOT));
@@ -569,6 +617,19 @@ export const NetworkProxySection: React.FC<NetworkProxySectionProps> = ({ focusR
   }, [canUseLocalBridge, client, nodeKey, targetNodeId]);
 
   const manualEndpoints = React.useMemo(() => resolveManualEndpoints(draft), [draft]);
+  const manualValidationErrorMessage = React.useMemo(() => {
+    if (draft.mode !== 'manual') return '';
+    if (manualEndpoints.hostInvalid && manualEndpoints.portInvalid) {
+      return t('sections.proxy.validationInvalidHostAndPort');
+    }
+    if (manualEndpoints.hostInvalid) {
+      return t('sections.proxy.validationInvalidHost');
+    }
+    if (manualEndpoints.portInvalid) {
+      return t('sections.proxy.validationInvalidPort');
+    }
+    return '';
+  }, [draft.mode, manualEndpoints.hostInvalid, manualEndpoints.portInvalid, t]);
   const currentEndpointKey = React.useMemo(
     () =>
       buildProxyEndpointKey({
@@ -818,6 +879,70 @@ export const NetworkProxySection: React.FC<NetworkProxySectionProps> = ({ focusR
     }));
   };
 
+  const applyPerProtocolParsedUrl = (
+    rowKey: 'http' | 'https' | 'socks5',
+    rawText: string,
+  ): boolean => {
+    const parsed = parseProxyUrlDraft(rawText);
+    if (!parsed) return false;
+    const nextProtocol: NetworkProxyProtocol =
+      rowKey === 'socks5'
+        ? 'socks5'
+        : rowKey === 'https'
+          ? parsed.protocol === 'https'
+            ? 'https'
+            : 'http'
+          : 'http';
+    const hadEmbeddedSecret = Boolean(parsed.password || parsed.username);
+    setDraft((prev) => ({
+      ...prev,
+      [rowKey]: {
+        protocol: nextProtocol,
+        host: parsed.host,
+        port: String(parsed.port),
+      },
+    }));
+    setForceAuthReenter(false);
+    pushToast(
+      t(
+        hadEmbeddedSecret
+          ? 'sections.proxy.pasteStrippedAuthToast'
+          : 'sections.proxy.pasteParsedToast',
+      ),
+      hadEmbeddedSecret ? 'warning' : 'info',
+    );
+    return true;
+  };
+
+  const handlePerProtocolHostPaste = (
+    rowKey: 'http' | 'https' | 'socks5',
+    event: React.ClipboardEvent<HTMLInputElement>,
+  ) => {
+    const pasted = event.clipboardData?.getData('text') ?? '';
+    if (!pasted) return;
+    if (applyPerProtocolParsedUrl(rowKey, pasted)) {
+      event.preventDefault();
+    }
+  };
+
+  const handlePerProtocolHostChange = (
+    rowKey: 'http' | 'https' | 'socks5',
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const nextVal = event.currentTarget.value;
+    if (
+      nextVal.length - draft[rowKey].host.length >= 6 &&
+      nextVal.includes('://') &&
+      applyPerProtocolParsedUrl(rowKey, nextVal)
+    ) {
+      return;
+    }
+    setDraft((prev) => ({
+      ...prev,
+      [rowKey]: { ...prev[rowKey], host: nextVal },
+    }));
+  };
+
   const handleSaveManual = () => {
     if (isFormReadOnly || saving || needsPasswordReentry || !manualEndpoints.valid) return;
     void persistDraft(draft);
@@ -865,7 +990,7 @@ export const NetworkProxySection: React.FC<NetworkProxySectionProps> = ({ focusR
   };
 
   const handleTestProxy = async () => {
-    if (isRemoteReadOnly || testFeedback.status === 'testing') return;
+    if (!canRunConnectivityTest || testFeedback.status === 'testing') return;
     if (draft.mode === 'manual' && !manualEndpoints.valid) return;
     const expectedTargetId = targetNodeId;
     const expectedNodeKey = nodeKey;
@@ -1288,7 +1413,7 @@ export const NetworkProxySection: React.FC<NetworkProxySectionProps> = ({ focusR
                   variant="outline"
                   size="sm"
                   data-slot="proxy-test-btn"
-                  disabled={isRemoteReadOnly || testFeedback.status === 'testing'}
+                  disabled={!canRunConnectivityTest || testFeedback.status === 'testing'}
                   onClick={() => void handleTestProxy()}
                   className="h-7 px-2.5 text-[12px]"
                 >
@@ -1436,22 +1561,37 @@ export const NetworkProxySection: React.FC<NetworkProxySectionProps> = ({ focusR
                         <span className="text-[12px] font-medium text-muted-foreground">
                           {row.label}
                         </span>
-                        <input
-                          type="text"
-                          autoComplete="off"
-                          disabled={isFormReadOnly}
-                          data-slot={`proxy-${row.key}-host-input`}
-                          aria-label={`${row.label} ${t('sections.proxy.hostLabel')}`}
-                          placeholder={t('sections.proxy.perProtocolHostPlaceholder')}
-                          value={rowVal.host}
-                          onChange={(event) =>
-                            setDraft((prev) => ({
-                              ...prev,
-                              [row.key]: { ...prev[row.key], host: event.currentTarget.value },
-                            }))
-                          }
-                          className="h-[34px] w-full rounded-md border border-input bg-card px-2.5 font-mono text-[12.5px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 select-text tx-fast focus:border-primary/65 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
-                        />
+                        <div className="flex min-w-0 items-center gap-2">
+                          {row.key === 'https' ? (
+                            <SettingsSegmentedControl<'http' | 'https'>
+                              value={rowVal.protocol === 'https' ? 'https' : 'http'}
+                              disabled={isFormReadOnly}
+                              ariaLabel={t('sections.proxy.httpsProtocolAriaLabel')}
+                              onChange={(nextProto) =>
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  https: { ...prev.https, protocol: nextProto },
+                                }))
+                              }
+                              options={[
+                                { value: 'http', label: 'HTTP', dataSlot: 'proxy-https-proto-http' },
+                                { value: 'https', label: 'HTTPS', dataSlot: 'proxy-https-proto-https' },
+                              ]}
+                            />
+                          ) : null}
+                          <input
+                            type="text"
+                            autoComplete="off"
+                            disabled={isFormReadOnly}
+                            data-slot={`proxy-${row.key}-host-input`}
+                            aria-label={`${row.label} ${t('sections.proxy.hostLabel')}`}
+                            placeholder={t('sections.proxy.perProtocolHostPlaceholder')}
+                            value={rowVal.host}
+                            onPaste={(event) => handlePerProtocolHostPaste(row.key, event)}
+                            onChange={(event) => handlePerProtocolHostChange(row.key, event)}
+                            className="h-[34px] min-w-0 flex-1 rounded-md border border-input bg-card px-2.5 font-mono text-[12.5px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 select-text tx-fast focus:border-primary/65 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
+                          />
+                        </div>
                         <input
                           type="text"
                           inputMode="numeric"
@@ -1480,6 +1620,17 @@ export const NetworkProxySection: React.FC<NetworkProxySectionProps> = ({ focusR
                 })}
               </div>
             )}
+
+            {manualValidationErrorMessage ? (
+              <div
+                data-slot="proxy-manual-validation-error"
+                role="alert"
+                className="flex items-center gap-1.5 text-[12px] text-destructive"
+              >
+                <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>{manualValidationErrorMessage}</span>
+              </div>
+            ) : null}
 
             {/* 次级复选开关：按协议分设 / 认证凭据 */}
             <div className="flex flex-wrap items-center gap-5 pt-0.5">
@@ -1693,7 +1844,7 @@ export const NetworkProxySection: React.FC<NetworkProxySectionProps> = ({ focusR
                 size="sm"
                 data-slot="proxy-test-btn"
                 disabled={
-                  isRemoteReadOnly ||
+                  !canRunConnectivityTest ||
                   testFeedback.status === 'testing' ||
                   !manualEndpoints.valid
                 }
@@ -1752,7 +1903,7 @@ export const NetworkProxySection: React.FC<NetworkProxySectionProps> = ({ focusR
               variant="outline"
               size="sm"
               data-slot="proxy-test-btn"
-              disabled={isRemoteReadOnly || testFeedback.status === 'testing'}
+              disabled={!canRunConnectivityTest || testFeedback.status === 'testing'}
               onClick={() => void handleTestProxy()}
               className="h-7 shrink-0 px-2.5 text-[12px]"
             >

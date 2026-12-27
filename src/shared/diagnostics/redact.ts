@@ -149,7 +149,7 @@ const RE_AUTH_HEADER =
 const RE_COOKIE_HEADER = /\b(?:Set-)?Cookie\s*:\s*[^\r\n]+/gi;
 const RE_BEARER_OR_BASIC = /\b(?:Bearer|Basic)\s+[^\s"',;)\]}]+/gi;
 const RE_URL_USERINFO =
-  /\b((?:https?|wss?|socks(?:4a?|5h?)?|ssh|ftp):\/\/)([^\s/?#@"'<>]+)@/gi;
+  /\b((?:https?|wss?|socks(?:4a?|5h?)?|ssh|ftp):\/\/)([^\s/?#"'<>]+)@/gi;
 const RE_VERDOR_PAIR_PARAM =
   /(verdor:\/\/hub\/pair[^\s"'<>]*?[?&](?:code|token|pairing_code)=)([^&\s"'<>]+)/gi;
 const RE_KV_SECRET =

@@ -20,7 +20,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { BackgroundTaskSummary__Output, TaskCategory__Output } from '@shared/types/index';
+import type {
+  BackgroundTaskSummary__Output,
+  NetworkProxySettingsSummaryDto,
+  ProxyEndpointDto,
+  TaskCategory__Output,
+} from '@shared/types/index';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { Button } from '@/components/ui/button';
 import { PopoverSectionLabel } from '@/components/ui/headless-popover';
@@ -76,6 +81,55 @@ export interface RightSideTerminalTabProps {
 
 /** 已结束历史 `ANSI_STREAM` 终端同时保活的 `XtermViewport` 最大槽位数。 */
 export const HISTORICAL_XTERM_LRU_LIMIT = 6;
+
+/**
+ * 构造影响终端与后台命令代理环境的有效签名（忽略 `applyToBrowser` 与 `applyToHarnesses` 等无关字段）。
+ */
+export function buildTerminalEffectiveProxySignature(
+  proxy:
+    | Pick<
+        NetworkProxySettingsSummaryDto,
+        | 'mode'
+        | 'usePerProtocol'
+        | 'unified'
+        | 'http'
+        | 'https'
+        | 'socks5'
+        | 'authConfigured'
+        | 'username'
+        | 'bypassPrivateRanges'
+        | 'bypassList'
+        | 'applyToTerminal'
+      >
+    | null
+    | undefined,
+): string {
+  if (!proxy) {
+    return '';
+  }
+  if (!proxy.applyToTerminal) {
+    return 'term=0';
+  }
+  const fmtEp = (ep: ProxyEndpointDto | null | undefined): string =>
+    ep ? `${ep.protocol}://${ep.host.trim().toLowerCase().replace(/^\[|\]$/g, '')}:${ep.port}` : '';
+  const bypass = [...proxy.bypassList]
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+    .sort()
+    .join(',');
+  return [
+    'term=1',
+    `mode=${proxy.mode}`,
+    `per=${proxy.usePerProtocol ? '1' : '0'}`,
+    `u=${fmtEp(proxy.unified)}`,
+    `h=${fmtEp(proxy.http)}`,
+    `hs=${fmtEp(proxy.https)}`,
+    `s=${fmtEp(proxy.socks5)}`,
+    `auth=${proxy.authConfigured ? '1' : '0'}:${(proxy.username ?? '').trim()}`,
+    `priv=${proxy.bypassPrivateRanges ? '1' : '0'}`,
+    `bypass=${bypass}`,
+  ].join('|');
+}
 
 const compactActionButton =
   'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border/80 bg-background/70 px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45';
@@ -210,11 +264,14 @@ export function RightSideTerminalTab({
   const isOverlaySheet = sheetOpen && !inlineDetail;
   const showSplitLayout = isOverlaySheet || inlineDetail;
   const connected = useConnectionStore((state) => state.connection.status === 'connected');
-  const currentProxyGeneration = useConnectionStore((state) => {
+  const activeProxyNodeKey = useConnectionStore(
+    (state) => state.focusedNodeId || state.activeNodeId || 'default',
+  );
+  const daemonTerminalProxySignature = useConnectionStore((state) => {
     const nodeId = state.focusedNodeId || state.activeNodeId;
     const summary =
       (nodeId ? state.configSummaryByNode[nodeId] : null) ?? state.configSummary;
-    return summary?.networkProxy?.generation ?? '';
+    return buildTerminalEffectiveProxySignature(summary?.networkProxy);
   });
   const focusedNodeIsLocal = useConnectionStore((state) => {
     const nodeId = state.focusedNodeId || state.activeNodeId;
@@ -223,27 +280,52 @@ export function RightSideTerminalTab({
     }
     return state.connection.isLocalTransport === true;
   });
-  const [localProxyGeneration, setLocalProxyGeneration] = useState<string>('');
+  const [localTerminalProxySignature, setLocalTerminalProxySignature] = useState<string>('');
   const [staleProxyTaskIds, setStaleProxyTaskIds] = useState<ReadonlySet<string>>(() => new Set());
-  const prevProxyGenerationRef = useRef<string>('');
+  const prevProxySigRef = useRef<{ readonly nodeKey: string; readonly sig: string }>({
+    nodeKey: activeProxyNodeKey,
+    sig: daemonTerminalProxySignature,
+  });
 
   useEffect(() => {
     if (!focusedNodeIsLocal) {
-      setLocalProxyGeneration('');
+      setLocalTerminalProxySignature('');
       return;
     }
+    let cancelled = false;
     let unsub: (() => void) | undefined;
     try {
       const proxyBridge = getVerdorClient()?.proxy;
+      if (proxyBridge?.getLocalConfig) {
+        void proxyBridge
+          .getLocalConfig()
+          .then((snap) => {
+            if (cancelled) return;
+            setLocalTerminalProxySignature(
+              buildTerminalEffectiveProxySignature({
+                ...snap.config,
+                authConfigured: snap.authConfigured,
+              }),
+            );
+          })
+          .catch(() => {});
+      }
       if (proxyBridge?.onLocalStateChanged) {
         unsub = proxyBridge.onLocalStateChanged((snap) => {
-          setLocalProxyGeneration(String(snap.generation ?? ''));
+          if (cancelled) return;
+          setLocalTerminalProxySignature(
+            buildTerminalEffectiveProxySignature({
+              ...snap.config,
+              authConfigured: snap.authConfigured,
+            }),
+          );
         });
       }
     } catch {
       // 测试或纯 Web 环境下无本机代理桥接，静默跳过
     }
     return () => {
+      cancelled = true;
       unsub?.();
     };
   }, [focusedNodeIsLocal]);
@@ -290,24 +372,37 @@ export function RightSideTerminalTab({
     () => [...userTasks, ...agentTasks, ...scheduleTasks],
     [agentTasks, scheduleTasks, userTasks],
   );
-  const effectiveProxyGeneration = focusedNodeIsLocal
-    ? [currentProxyGeneration, localProxyGeneration].filter(Boolean).join(':')
-    : currentProxyGeneration;
+  const effectiveTerminalProxySignature = focusedNodeIsLocal
+    ? daemonTerminalProxySignature || localTerminalProxySignature
+    : daemonTerminalProxySignature;
   const userTasksRef = useRef(userTasks);
   userTasksRef.current = userTasks;
 
-  // 监测网络代理代次变化：已打开的运行中交互终端顶部展示可关闭的温和重开提醒（design/0089 §6.3）
+  // 监测影响终端的有效代理签名变化：仅实际影响终端代理时提示已打开的运行中交互终端重开（design/0089 §6.3）
   useEffect(() => {
-    const prev = prevProxyGenerationRef.current;
-    if (!effectiveProxyGeneration) {
+    const prev = prevProxySigRef.current;
+    if (prev.nodeKey !== activeProxyNodeKey) {
+      prevProxySigRef.current = {
+        nodeKey: activeProxyNodeKey,
+        sig: effectiveTerminalProxySignature,
+      };
       return;
     }
-    if (!prev) {
-      prevProxyGenerationRef.current = effectiveProxyGeneration;
+    if (!effectiveTerminalProxySignature) {
       return;
     }
-    if (prev !== effectiveProxyGeneration) {
-      prevProxyGenerationRef.current = effectiveProxyGeneration;
+    if (!prev.sig) {
+      prevProxySigRef.current = {
+        nodeKey: activeProxyNodeKey,
+        sig: effectiveTerminalProxySignature,
+      };
+      return;
+    }
+    if (prev.sig !== effectiveTerminalProxySignature) {
+      prevProxySigRef.current = {
+        nodeKey: activeProxyNodeKey,
+        sig: effectiveTerminalProxySignature,
+      };
       const openRunningUserPtys = userTasksRef.current
         .filter((task) => task.status === 'TASK_STATUS_RUNNING')
         .map((task) => task.taskId);
@@ -321,7 +416,7 @@ export function RightSideTerminalTab({
         });
       }
     }
-  }, [effectiveProxyGeneration]);
+  }, [activeProxyNodeKey, effectiveTerminalProxySignature]);
 
   // 清理已退出或已移除终端的过期提醒状态
   useEffect(() => {

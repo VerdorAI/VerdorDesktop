@@ -43,10 +43,10 @@ import {
   formatHubErrorMessage,
   formatHubTimestamp,
 } from '@/features/hub';
+import { openLocalProxySettings } from '@/features/settings/settingsTargetNode';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
-import { useUiStore } from '@/stores/ui.store';
 import { REMOTE_INPUT_CLASS } from './remoteNodeConfig';
 
 // ==============================
@@ -1012,7 +1012,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
               variant="outline"
               size="sm"
               data-slot="hub-card-configure-proxy-btn"
-              onClick={() => useUiStore.getState().openSettingsModal('proxy')}
+              onClick={openLocalProxySettings}
               className="h-6 shrink-0 gap-1 px-2 text-[11.5px] text-foreground"
             >
               <Network className="size-3" strokeWidth={1.75} aria-hidden="true" />

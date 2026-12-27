@@ -51,7 +51,7 @@ import {
   SettingsSectionDivider,
 } from '../components/SettingRow';
 import type { SettingsTranslator } from '../searchIndex';
-import { useSettingsTargetDevice } from '../settingsTargetNode';
+import { openLocalProxySettings, useSettingsTargetDevice } from '../settingsTargetNode';
 
 // ==============================
 // 导出属性契约与常量定义
@@ -627,7 +627,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                       variant="ghost"
                       size="sm"
                       data-slot="settings-about-configure-proxy-btn"
-                      onClick={() => setSettingsSection('proxy')}
+                      onClick={openLocalProxySettings}
                       className="h-7 gap-1 px-2 text-[12px]"
                     >
                       <Network className="size-3" strokeWidth={1.75} />

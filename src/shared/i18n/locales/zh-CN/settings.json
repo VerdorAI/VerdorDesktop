@@ -202,7 +202,7 @@
       "proxy-mode": {
         "title": "代理方式",
         "description": "自动遵循系统代理、手动配置代理或不使用代理",
-        "keywords": "代理 网络代理 翻墙 HTTP HTTPS SOCKS5 系统代理 直连 proxy network socks"
+        "keywords": "代理 网络代理 企业代理 转发 隧道 HTTP HTTPS SOCKS5 系统代理 直连 proxy network socks"
       },
       "proxy-bypass": {
         "title": "直连名单",
@@ -640,6 +640,7 @@
       "perProtocolHttpsFallbackHint": "HTTPS 留空时将沿用 HTTP 代理",
       "httpProxyLabel": "HTTP 代理",
       "httpsProxyLabel": "HTTPS 代理",
+      "httpsProtocolAriaLabel": "选择 HTTPS 代理协议",
       "socks5ProxyLabel": "SOCKS5 代理",
       "authCheckbox": "需要用户名与密码",
       "usernameLabel": "用户名",
@@ -653,6 +654,10 @@
       "clearAuthButton": "清除凭据",
       "keepPasswordButton": "取消修改",
       "pasteParsedToast": "已自动拆解粘贴的代理地址",
+      "pasteStrippedAuthToast": "已自动拆解代理地址并清除链接中的密码，请在下方的认证区域安全输入凭据",
+      "validationInvalidHost": "请输入有效的代理主机名或 IP 地址（勿包含空格、路径或多余符号）",
+      "validationInvalidPort": "端口号须为 1 到 65535 之间的整数",
+      "validationInvalidHostAndPort": "请输入有效的代理主机名，并将端口设置在 1 到 65535 之间",
       "saveButton": "保存更改",
       "savingButton": "保存中…",
       "resetButton": "还原",
