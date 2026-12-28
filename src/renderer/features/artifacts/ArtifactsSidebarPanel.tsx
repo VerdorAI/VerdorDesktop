@@ -27,7 +27,6 @@ import {
   Pencil,
   Puzzle,
   RefreshCw,
-  Search,
   Settings,
   Sun,
   Trash2,
@@ -57,7 +56,7 @@ import {
   resolveArtifactsEffectiveScope,
   resolveArtifactTargetNodeId,
 } from '@/features/right-side/artifacts/artifactDeviceHelpers';
-import { NodeSwitcher } from '@/features/sidebar';
+import { NodeSwitcher, SidebarSearchInput } from '@/features/sidebar';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatRelativeTimeIntl } from '@/lib/formatIntl';
 import { isMacPlatform } from '@/lib/keybindings';
@@ -401,8 +400,8 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
 
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
-  const showTrafficLightSpacer =
-    isElectron && isMacPlatform() && !isWindowFullscreen && !integrated;
+  const hasMacTrafficLights = isElectron && isMacPlatform() && !isWindowFullscreen;
+  const showTrafficLightSpacer = hasMacTrafficLights && !integrated;
   const enableHeaderDragRegion = isElectron && !inDrawer && !isPeek;
   const commandPaletteHint = React.useMemo(
     () => (isMacPlatform() ? '⌘K' : 'Ctrl+K'),
@@ -1085,20 +1084,17 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
         className,
       )}
     >
-      {integrated ? (
-        <div
-          aria-hidden="true"
-          className={cn('verdor-drag-region shrink-0', isElectron ? 'h-[52px]' : 'h-12')}
-        />
-      ) : null}
-
-      {/* 1. 顶栏：纯净 Verdor 字标 + 回收站 / 刷新快捷按钮 */}
+      {/* 1. 顶栏：集成态直接并入顶部 52px/48px 顶栏展示 Verdor 字标与回收站/刷新快捷按钮 */}
       <div
         data-slot="artifacts-sidebar-header"
         className={cn(
-          'flex shrink-0 items-center justify-between px-3',
+          'flex shrink-0 items-center justify-between gap-2',
           enableHeaderDragRegion && 'verdor-drag-region',
-          integrated ? 'mb-2 h-8' : showTrafficLightSpacer ? 'h-[52px]' : 'h-12',
+          integrated
+            ? cn(isElectron ? 'h-[52px]' : 'h-12', hasMacTrafficLights ? 'pl-[80px] pr-2' : 'px-2')
+            : showTrafficLightSpacer
+              ? 'h-[52px] px-3'
+              : 'h-12 px-3',
         )}
         style={
           enableHeaderDragRegion
@@ -1108,11 +1104,12 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
       >
         <div
           className={cn(
-            'flex items-center px-1 py-1 select-none',
+            'flex shrink-0 items-center py-1 select-none',
+            !integrated && 'px-1',
             showTrafficLightSpacer && 'pl-[80px]',
           )}
         >
-          <span className="verdor-brand-script text-foreground">Verdor</span>
+          <span className="verdor-brand-script whitespace-nowrap text-foreground">Verdor</span>
         </div>
 
         <div
@@ -1187,39 +1184,16 @@ export const ArtifactsSidebarPanel: React.FC<ArtifactsSidebarPanelProps> = ({
           integrated ? 'shrink-0 space-y-2 px-2 pb-2' : 'shrink-0 space-y-2 px-2.5 pb-2'
         }
       >
-        <div className="relative flex items-center">
-          <Search
-            className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <input
-            type="text"
-            value={queryInput}
-            onChange={(event) => handleQueryChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && queryInput) {
-                event.stopPropagation();
-                handleQueryChange('');
-              }
-            }}
-            placeholder={t('artifacts.filters.searchPlaceholder')}
-            aria-label={t('artifacts.filters.searchAria')}
-            className={cn(
-              'h-8 w-full select-text border border-sidebar-border pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none',
-              integrated ? 'rounded-lg bg-transparent' : 'rounded-md bg-background',
-            )}
-          />
-          <button
-            type="button"
-            onClick={() => setCommandPaletteOpen(true)}
-            className="absolute right-2.5 cursor-pointer font-mono text-[10.5px] font-medium text-muted-foreground/80 tx-fast hover:text-foreground"
-            title={t('artifacts.global.commandPaletteTitle', { shortcut: commandPaletteHint })}
-            aria-label={t('artifacts.global.commandPaletteAria')}
-          >
-            {commandPaletteHint}
-          </button>
-        </div>
+        <SidebarSearchInput
+          value={queryInput}
+          onChange={handleQueryChange}
+          placeholder={t('artifacts.filters.searchPlaceholder')}
+          ariaLabel={t('artifacts.filters.searchAria')}
+          integrated={integrated}
+          commandPaletteTitle={t('artifacts.global.commandPaletteTitle', { shortcut: commandPaletteHint })}
+          commandPaletteAriaLabel={t('artifacts.global.commandPaletteAria')}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        />
 
         <div
           data-slot="artifacts-sidebar-type-filters"

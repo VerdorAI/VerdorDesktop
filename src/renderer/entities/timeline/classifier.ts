@@ -343,15 +343,20 @@ function extractSubagentMetadata(
 
 function isQuestionToolName(normalizedToolName: string): boolean {
   if (!normalizedToolName) return false;
+  if (
+    normalizedToolName.includes('askuserquestion') ||
+    normalizedToolName.includes('ask_user_question')
+  ) {
+    return true;
+  }
+  const tail = extractToolBaseName(normalizedToolName);
   return (
-    normalizedToolName === 'ask_question' ||
-    normalizedToolName === 'askuserquestion' ||
-    normalizedToolName === 'ask_user_question' ||
-    normalizedToolName.endsWith(':ask_question') ||
-    normalizedToolName.endsWith('.ask_question') ||
-    normalizedToolName.endsWith(':askuserquestion') ||
-    normalizedToolName.endsWith('.askuserquestion') ||
-    normalizedToolName.includes('askuserquestion')
+    tail === 'ask_question' ||
+    tail === 'askuserquestion' ||
+    tail === 'ask_user_question' ||
+    tail === 'ask-user-question' ||
+    tail === 'request_user_input' ||
+    tail === 'requestuserinput'
   );
 }
 

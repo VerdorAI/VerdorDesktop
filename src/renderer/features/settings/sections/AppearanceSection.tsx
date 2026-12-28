@@ -13,6 +13,12 @@
 
 import * as React from 'react';
 import { BOARD_STATUS_MAX, BOARD_STATUS_MIN } from '@shared/board-preferences';
+import {
+  SIDEBAR_GROUP_LIMIT_DEFAULT,
+  SIDEBAR_GROUP_LIMIT_MAX,
+  SIDEBAR_GROUP_LIMIT_MIN,
+  SIDEBAR_GROUP_LIMIT_UNLIMITED,
+} from '@shared/sidebar-preferences';
 import { isUiLanguagePreference, type UiLanguagePreference } from '@shared/i18n/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { ChevronDown, Minus, Plus } from 'lucide-react';
@@ -248,6 +254,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
 
         <SettingsGroupCard dataSlot="settings-chat-layout-card">
           <TimelinePreferencesRow focused={focusRowId === 'settings-row-chat-timeline'} />
+          <SidebarGroupLimitRow focused={focusRowId === 'settings-row-sidebar-group-limit'} />
         </SettingsGroupCard>
       </section>
 
@@ -691,6 +698,127 @@ export function TimelinePreferencesRow({ focused }: { focused: boolean }) {
               >
                 <Plus className="size-3" strokeWidth={2} aria-hidden="true" />
               </button>
+            </div>
+          </div>
+        ) : null}
+      </SettingsConditionalSubRow>
+    </fieldset>
+  );
+}
+
+/** 侧边栏「分组」视图每组默认展示条数偏好行（`0` 为全部显示，`3`–`20` 为分批载入条数）。 */
+export function SidebarGroupLimitRow({ focused }: { focused: boolean }) {
+  const { t } = useAppTranslation('settings');
+  const limit = useUiStore((s) => s.sidebarWorkspaceGroupLimit ?? SIDEBAR_GROUP_LIMIT_DEFAULT);
+  const setLimit = useUiStore((s) => s.setSidebarWorkspaceGroupLimit);
+  const lastFiniteRef = React.useRef(
+    limit > SIDEBAR_GROUP_LIMIT_UNLIMITED ? limit : SIDEBAR_GROUP_LIMIT_DEFAULT,
+  );
+  if (limit > SIDEBAR_GROUP_LIMIT_UNLIMITED) {
+    lastFiniteRef.current = limit;
+  }
+
+  const isLimited = limit > SIDEBAR_GROUP_LIMIT_UNLIMITED;
+  const activeMode: 'limited' | 'unlimited' = isLimited ? 'limited' : 'unlimited';
+  const sliderValue = isLimited ? limit : lastFiniteRef.current;
+  const sliderPct = Math.round(
+    ((sliderValue - SIDEBAR_GROUP_LIMIT_MIN) /
+      (SIDEBAR_GROUP_LIMIT_MAX - SIDEBAR_GROUP_LIMIT_MIN)) *
+      100,
+  );
+
+  const modeOptions = React.useMemo<readonly SegmentedControlOption<'limited' | 'unlimited'>[]>(
+    () => [
+      {
+        value: 'limited',
+        label: t('appearance.sidebarGroupLimit.options.limited'),
+        dataSlot: 'settings-sidebar-group-mode-limited',
+      },
+      {
+        value: 'unlimited',
+        label: t('appearance.sidebarGroupLimit.options.unlimited'),
+        dataSlot: 'settings-sidebar-group-mode-unlimited',
+      },
+    ],
+    [t],
+  );
+
+  return (
+    <fieldset
+      data-settings-row-id="settings-row-sidebar-group-limit"
+      data-slot="settings-sidebar-group-limit-row"
+      className={cn(
+        'min-w-0',
+        focused && 'settings-row-focus-pulse rounded-lg',
+      )}
+    >
+      <legend className="sr-only">{t('appearance.sidebarGroupLimit.title')}</legend>
+      <div className="-mx-3 flex min-h-[68px] flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-lg px-3 py-3 tx-fast hover:bg-accent/40">
+        <div className="min-w-0 flex-1 basis-44">
+          <div className="text-[14px] font-medium leading-5 text-foreground">
+            {t('appearance.sidebarGroupLimit.title')}
+          </div>
+          <p className="mt-1 text-[13px] leading-5 text-muted-foreground">
+            {t('appearance.sidebarGroupLimit.description')}
+          </p>
+        </div>
+        <SegmentedControl
+          role="radiogroup"
+          radioName="sidebar-group-limit-mode"
+          ariaLabel={t('appearance.sidebarGroupLimit.ariaLabel')}
+          dataSlot="settings-sidebar-group-limit-mode"
+          value={activeMode}
+          options={modeOptions}
+          onChange={(nextMode) => {
+            if (nextMode === 'unlimited') {
+              setLimit(SIDEBAR_GROUP_LIMIT_UNLIMITED);
+            } else {
+              setLimit(lastFiniteRef.current || SIDEBAR_GROUP_LIMIT_DEFAULT);
+            }
+          }}
+        />
+      </div>
+
+      <SettingsConditionalSubRow
+        open={isLimited}
+        dataSlot="settings-sidebar-group-limit-subrow"
+      >
+        {isLimited ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+            <div className="min-w-0 flex-1 basis-44">
+              <label
+                htmlFor="sidebar-group-limit-slider"
+                className="block text-[13.5px] font-medium leading-5 text-foreground"
+              >
+                {t('appearance.sidebarGroupLimit.countLabel')}
+              </label>
+              <p className="mt-0.5 text-[12.5px] leading-5 text-muted-foreground">
+                {t('appearance.sidebarGroupLimit.countHint', { count: sliderValue })}
+              </p>
+            </div>
+            <div className="flex min-w-0 shrink-0 items-center gap-3">
+              <input
+                id="sidebar-group-limit-slider"
+                type="range"
+                min={SIDEBAR_GROUP_LIMIT_MIN}
+                max={SIDEBAR_GROUP_LIMIT_MAX}
+                step={1}
+                value={sliderValue}
+                onChange={(event) => setLimit(event.currentTarget.valueAsNumber)}
+                aria-label={t('appearance.sidebarGroupLimit.sliderAriaLabel')}
+                aria-valuetext={t('appearance.sidebarGroupLimit.value', { count: sliderValue })}
+                data-slot="settings-sidebar-group-limit-slider"
+                className="verdor-slider w-36 min-w-0 cursor-pointer"
+                style={{
+                  background: `linear-gradient(to right, var(--primary) 0%, var(--primary) ${sliderPct}%, var(--muted) ${sliderPct}%, var(--muted) 100%)`,
+                }}
+              />
+              <span
+                data-slot="settings-sidebar-group-limit-value"
+                className="w-11 shrink-0 text-right font-mono text-[12px] text-foreground tabular-nums"
+              >
+                {t('appearance.sidebarGroupLimit.value', { count: sliderValue })}
+              </span>
             </div>
           </div>
         ) : null}

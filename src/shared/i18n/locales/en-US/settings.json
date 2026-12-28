@@ -72,6 +72,19 @@
       "decrementAriaLabel": "Decrease visible steps",
       "incrementAriaLabel": "Increase visible steps",
       "unit": "steps"
+    },
+    "sidebarGroupLimit": {
+      "title": "Sessions per Group",
+      "description": "Choose how many chats appear initially in each group when viewing the sidebar by workspace.",
+      "ariaLabel": "Sessions per Group",
+      "options": {
+        "limited": "Load in batches",
+        "unlimited": "Show all"
+      },
+      "countLabel": "Initial chats per group",
+      "countHint": "Show {{count}} chats per group first; clicking \"Load more\" reveals {{count}} more each time.",
+      "sliderAriaLabel": "Initial chats per workspace group",
+      "value": "{{count}}"
     }
   },
   "aiOutputLocale": {
@@ -228,6 +241,11 @@
         "title": "Chat Timeline",
         "description": "Choose how many intermediate steps appear per reply without affecting the response text",
         "keywords": "时间线 时间轴 对话时间线 Timeline 过程步骤 全部显示 完全折叠 只显示最近 chat steps collapsed recent"
+      },
+      "appearance-sidebar-group-limit": {
+        "title": "Sessions per Group",
+        "description": "Set how many chats appear initially per workspace group in the sidebar and load more in batches",
+        "keywords": "分组 工作区分组 侧边栏 显示条数 对话上限 载入更多 懒加载 不限 全部显示 sidebar group workspace limit load more lazy"
       },
       "appearance-board-placement": {
         "title": "Live Board Mode & Sizing",

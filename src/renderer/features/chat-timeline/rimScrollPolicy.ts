@@ -19,6 +19,9 @@ export const RIM_AUTO_COLLAPSE_MIN_WHEEL_DELTA_PX = 4;
 /** 判定视口已紧贴最底部的容差像素（已在底沿时向下继续滚动不误折叠托盘）。 */
 export const RIM_WHEEL_BOTTOM_TOLERANCE_PX = 2;
 
+/** Ask 交互托盘刚激活弹出后的入场弹簧防误触冷却窗口（毫秒，避免 macOS 触控板残余惯性滚轮首帧将其秒缩，BUG 0204 N4）。 */
+export const ASK_RIM_ENTRANCE_WHEEL_GRACE_MS = 320;
+
 /** 单层折叠态悬浮托盘（Ask 或队列单行摘要条）在未完成 DOM 测量时的回退探出高度（像素）。 */
 export const FALLBACK_SINGLE_COLLAPSED_RIM_OVERHANG_PX = 32;
 
@@ -60,6 +63,21 @@ export interface FloatingRimPresenceSummary {
 // ==============================
 // 导出纯策略判定与高度计算函数
 // ==============================
+
+/**
+ * 判断一次时间轴滚轮事件是否落在 Ask 托盘刚弹出后的入场防误触冷却窗口内（`BUG 0204` N4）。
+ */
+export function isWithinAskRimEntranceWheelGrace(
+  activatedAtMs: number,
+  nowMs: number,
+  graceMs = ASK_RIM_ENTRANCE_WHEEL_GRACE_MS,
+): boolean {
+  if (!Number.isFinite(activatedAtMs) || activatedAtMs <= 0 || !Number.isFinite(nowMs)) {
+    return false;
+  }
+  const elapsed = nowMs - activatedAtMs;
+  return elapsed >= 0 && elapsed < graceMs;
+}
 
 /**
  * 判断一次时间轴滚轮事件是否应触发默认展开的顶沿托盘自动折叠。

@@ -16,7 +16,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Play,
-  Search,
   Settings,
   SquarePen,
   Sun,
@@ -36,7 +35,7 @@ import { ResizeHandle } from '@/components/ui/resize-handle';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { StatusSpine } from '@/components/ui/status-badge';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
-import { NodeSwitcher } from '@/features/sidebar';
+import { NodeSwitcher, SidebarSearchInput } from '@/features/sidebar';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatRelativeTimeIntl } from '@/lib/formatIntl';
 import { isMacPlatform } from '@/lib/keybindings';
@@ -233,8 +232,8 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
 
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
-  const showTrafficLightSpacer =
-    isElectron && isMacPlatform() && !isWindowFullscreen && !integrated;
+  const hasMacTrafficLights = isElectron && isMacPlatform() && !isWindowFullscreen;
+  const showTrafficLightSpacer = hasMacTrafficLights && !integrated;
   const enableHeaderDragRegion = isElectron && !inDrawer && !isPeek;
   const commandPaletteHint = React.useMemo(
     () => (isMacPlatform() ? '⌘K' : 'Ctrl+K'),
@@ -504,20 +503,17 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
         className,
       )}
     >
-      {integrated ? (
-        <div
-          aria-hidden="true"
-          className={cn('verdor-drag-region shrink-0', isElectron ? 'h-[52px]' : 'h-12')}
-        />
-      ) : null}
-
-      {/* 1. 顶栏：纯净 Verdor 字标 + 新建计划图标按钮 */}
+      {/* 1. 顶栏：集成态直接并入顶部 52px/48px 顶栏展示 Verdor 字标与新建计划按钮 */}
       <div
         data-slot="automation-sidebar-header"
         className={cn(
-          'flex shrink-0 items-center justify-between px-3',
+          'flex shrink-0 items-center justify-between gap-2',
           enableHeaderDragRegion && 'verdor-drag-region',
-          integrated ? 'mb-2 h-8' : showTrafficLightSpacer ? 'h-[52px]' : 'h-12',
+          integrated
+            ? cn(isElectron ? 'h-[52px]' : 'h-12', hasMacTrafficLights ? 'pl-[80px] pr-2' : 'px-2')
+            : showTrafficLightSpacer
+              ? 'h-[52px] px-3'
+              : 'h-12 px-3',
         )}
         style={
           enableHeaderDragRegion
@@ -527,11 +523,12 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
       >
         <div
           className={cn(
-            'flex items-center px-1 py-1 select-none',
+            'flex shrink-0 items-center py-1 select-none',
+            !integrated && 'px-1',
             showTrafficLightSpacer && 'pl-[80px]',
           )}
         >
-          <span className="verdor-brand-script text-foreground">Verdor</span>
+          <span className="verdor-brand-script whitespace-nowrap text-foreground">Verdor</span>
         </div>
 
         <div
@@ -543,7 +540,10 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
             data-slot="automation-sidebar-new-btn"
             disabled={unsupportedByOldDaemon}
             onClick={handleCreateSchedule}
-            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-foreground/80 tx-fast hover:bg-sidebar-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+            className={cn(
+              'flex cursor-pointer items-center justify-center rounded-md text-foreground/80 tx-fast hover:bg-sidebar-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40',
+              integrated ? 'size-8' : 'size-7',
+            )}
             aria-label={t('automation.sidebar.createAria')}
             title={t('automation.sidebar.createAria')}
           >
@@ -576,38 +576,16 @@ export const AutomationSidebarPanel: React.FC<AutomationSidebarPanelProps> = ({
 
       {/* 2. 搜索框 + 紧凑触发方式筛选 */}
       <div className={integrated ? 'shrink-0 space-y-2 px-2 pb-2' : 'shrink-0 space-y-2 px-2.5 pb-2'}>
-        <div className="relative flex items-center">
-          <Search
-            className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
-            strokeWidth={1.75}
-          />
-          <input
-            type="text"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && query) {
-                event.stopPropagation();
-                setQuery('');
-              }
-            }}
-            placeholder={t('automation.sidebar.searchPlaceholder')}
-            aria-label={t('automation.sidebar.searchAria')}
-            className={cn(
-              'h-8 w-full select-text border border-sidebar-border pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none',
-              integrated ? 'rounded-lg bg-transparent' : 'rounded-md bg-background',
-            )}
-          />
-          <button
-            type="button"
-            onClick={() => setCommandPaletteOpen(true)}
-            className="absolute right-2.5 cursor-pointer font-mono text-[10.5px] font-medium text-muted-foreground/80 tx-fast hover:text-foreground"
-            title={t('automation.sidebar.commandPaletteTitle', { shortcut: commandPaletteHint })}
-            aria-label={t('automation.sidebar.commandPaletteAria')}
-          >
-            {commandPaletteHint}
-          </button>
-        </div>
+        <SidebarSearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder={t('automation.sidebar.searchPlaceholder')}
+          ariaLabel={t('automation.sidebar.searchAria')}
+          integrated={integrated}
+          commandPaletteTitle={t('automation.sidebar.commandPaletteTitle', { shortcut: commandPaletteHint })}
+          commandPaletteAriaLabel={t('automation.sidebar.commandPaletteAria')}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        />
 
         <SegmentedControl
           role="tablist"

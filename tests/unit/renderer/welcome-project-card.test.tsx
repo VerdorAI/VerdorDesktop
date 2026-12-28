@@ -373,6 +373,21 @@ describe('design/0074：欢迎舞台「素笺双栏」与欢迎态顶栏收敛',
     expect(rosterMatch?.[0]).toContain('overflow-x-hidden');
     expect(rosterMatch?.[0]).toContain('overflow-y-auto');
 
+    // 顶栏顺序：原地向左展开的搜索框 → 添加项目 → 技能，且添加项目不再混入下方花名册网格
+    const toolbarStart = html.indexOf('data-slot="welcome-project-toolbar"');
+    const rosterStart = html.indexOf('data-slot="welcome-repo-roster"');
+    expect(toolbarStart).toBeGreaterThan(-1);
+    expect(rosterStart).toBeGreaterThan(toolbarStart);
+    const toolbarSlice = html.slice(toolbarStart, rosterStart);
+    const rosterSlice = html.slice(rosterStart);
+    const searchIdx = toolbarSlice.indexOf('data-slot="welcome-project-search"');
+    const addBtnIdx = toolbarSlice.indexOf('data-slot="welcome-add-repo-btn"');
+    const skillsIdx = toolbarSlice.indexOf('data-slot="session-skills-popover"');
+    expect(searchIdx).toBeGreaterThan(-1);
+    expect(addBtnIdx).toBeGreaterThan(searchIdx);
+    expect(skillsIdx).toBeGreaterThan(addBtnIdx);
+    expect(rosterSlice).not.toContain('data-slot="welcome-add-repo-btn"');
+
     // 花名册内部按钮严禁使用 -mx-* / -ml-* / -mr-* 负水平外边距（否则会被滚动视口裁切并触发横向溢出）
     const repoButtons = html.match(/<button[^>]*data-slot="welcome-(?:repo-item|add-repo-btn)"[^>]*>/g) ?? [];
     expect(repoButtons.length).toBe(sampleRepos.length + 1);

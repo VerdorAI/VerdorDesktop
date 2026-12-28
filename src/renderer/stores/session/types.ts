@@ -200,6 +200,18 @@ export interface SessionStoreState {
   activeTurn: TimelineTurn | null;
   /** 是否正在拉取会话摘要列表。 */
   loadingSessions: boolean;
+  /** 按节点分桶的未归档会话服务端总数（含子会话；供分页懒加载判断剩余量）。 */
+  sessionsTotalByNode: Record<string, number>;
+  /** 按节点分桶标记是否仍有尚未载入的更早对话页。 */
+  sessionsHasMoreByNode: Record<string, boolean>;
+  /** 按节点分桶标记是否正在触底追加下一页对话。 */
+  loadingMoreSessionsByNode: Record<string, boolean>;
+  /** 最近一次向后端发起远端检索的查询词（仅当存在未载入历史页时启用）。 */
+  remoteSearchQuery: string;
+  /** 是否正在向后端执行全量历史会话检索。 */
+  remoteSearchLoading: boolean;
+  /** 后端远端检索命中的补充顶层会话（按节点分桶隔离，不污染分页主列表偏移量）。 */
+  remoteSearchSessionsByNode: Record<string, SessionSummary__Output[]>;
   /** 是否正在加载选中会话的历史快照。 */
   loadingSnapshot: boolean;
   /** 是否正在向上分页懒加载更早期的历史消息。 */
@@ -277,13 +289,22 @@ export interface SessionStoreState {
     options?: { readonly workspaceRoot?: string; readonly projectId?: string },
   ) => Promise<SessionSummary__Output[]>;
   /**
-   * 刷新顶层会话列表（默认 `includeSubsessions: false`，防御性过滤子会话）；请求失败时保留当前 `sessions` 不抛出异常。
+   * 刷新顶层会话列表（按页真分页懒加载，默认首页 50 条并自动保留已翻页深度）；请求失败时保留当前 `sessions` 不抛出异常。
    */
   refreshSessions: (
     workspaceRoot?: string,
     projectId?: string,
     nodeId?: string,
   ) => Promise<SessionSummary__Output[]>;
+  /**
+   * 触底追加下一页历史会话（每次拉取 `SESSION_LIST_PAGE_SIZE = 50` 条并按节点单飞防重入）。
+   * 传入 `nodeId` 时仅翻该节点，省略时在多设备 `'all'` 视角下为所有 `hasMore` 节点同步续载下一页。
+   */
+  loadMoreSessions: (nodeId?: string) => Promise<SessionSummary__Output[]>;
+  /**
+   * 当存在尚未载入的历史分页时，向后端按标题/标签执行服务端全文检索，将未载入的老对话合并供侧栏展示。
+   */
+  searchSessionsRemote: (query: string, viewScope?: 'all' | string) => Promise<void>;
   /**
    * 拉取全局可复用的会话标签定义列表；旧版 Daemon 不支持时返回空数组且不抛出异常。
    */

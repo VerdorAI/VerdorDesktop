@@ -2692,44 +2692,64 @@ html[data-motion='off'] .verdor-live-ticker-in {
 
 .session-row-time {
   opacity: 1;
-  transition: opacity 130ms cubic-bezier(0.2, 0, 0, 1);
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity 150ms var(--ease-panel),
+    transform 200ms var(--ease-panel);
+}
+
+.session-row-pin {
+  transform: translate3d(0, 0, 0);
+  transition: transform 200ms var(--ease-panel);
 }
 
 .session-row-actions {
   opacity: 0;
-  transform: translate3d(0, 0, 0) scale(0.96);
+  transform: translate3d(6px, 0, 0);
   pointer-events: none;
   transition:
-    opacity 140ms cubic-bezier(0.2, 0, 0, 1),
-    transform 140ms cubic-bezier(0.2, 0, 0, 1);
+    opacity 180ms var(--ease-panel),
+    transform 200ms var(--ease-panel);
 }
 
 .session-row:hover .session-row-time,
 .session-row[data-actions-active='true'] .session-row-time,
 .session-row[data-kb-focus='true'] .session-row-time {
   opacity: 0;
+  transform: translate3d(-6px, 0, 0);
+}
+
+.session-row:hover .session-row-pin,
+.session-row[data-actions-active='true'] .session-row-pin,
+.session-row[data-kb-focus='true'] .session-row-pin {
+  transform: translate3d(-22px, 0, 0);
 }
 
 .session-row:hover .session-row-actions,
 .session-row[data-actions-active='true'] .session-row-actions,
 .session-row[data-kb-focus='true'] .session-row-actions {
   opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1);
+  transform: translate3d(0, 0, 0);
   pointer-events: auto;
   @starting-style {
     opacity: 0;
-    transform: translate3d(0, 0, 0) scale(0.96);
+    transform: translate3d(6px, 0, 0);
   }
 }
 
 /* 滚动静默期冻结 .session-row:hover 淡换与全部状态行主按钮非合成 color / background 瞬变，保持 pointer-events: auto 零吞点击（BUG 0191） */
 [data-scrolling='true'] .session-row:hover .session-row-time {
   opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+[data-scrolling='true'] .session-row:hover .session-row-pin {
+  transform: translate3d(0, 0, 0);
 }
 
 [data-scrolling='true'] .session-row:hover .session-row-actions {
   opacity: 0;
-  transform: translate3d(0, 0, 0) scale(0.96);
+  transform: translate3d(6px, 0, 0);
   pointer-events: none;
 }
 
@@ -2771,6 +2791,10 @@ html[data-motion='reduced'] .session-row-actions {
   transition: opacity 100ms ease-out;
 }
 
+html[data-motion='reduced'] .session-row-pin {
+  transition: none;
+}
+
 html[data-motion='reduced'] .session-row:hover .session-row-time,
 html[data-motion='reduced'] .session-row[data-actions-active='true'] .session-row-time,
 html[data-motion='reduced'] .session-row[data-kb-focus='true'] .session-row-time,
@@ -2785,6 +2809,7 @@ html[data-motion='reduced'] .session-row[data-kb-focus='true'] .session-row-acti
 }
 
 html[data-motion='off'] .session-row-time,
+html[data-motion='off'] .session-row-pin,
 html[data-motion='off'] .session-row-actions {
   transition: none;
 }

@@ -495,6 +495,8 @@ export interface ListSessionsInput {
   parentSessionId?: string;
   /** 是否在结果中包含子会话（默认 `false` 仅返回顶层会话）。 */
   includeSubsessions?: boolean;
+  /** 可选标题或标签子串过滤（后端不区分大小写）。 */
+  query?: string;
   /** 分页返回条数上限。 */
   limit?: number;
   /** 分页偏移量。 */

@@ -40,6 +40,7 @@ import {
   type ProxyEndpointDto,
 } from '../../shared/types/proxy';
 import { normalizeBoardLimit, normalizeBoardOrder } from '../../shared/board-preferences';
+import { normalizeSidebarGroupLimit } from '../../shared/sidebar-preferences';
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 import { sanitizePluginWindowPreferences } from '../../shared/types/plugin/window';
 
@@ -510,6 +511,11 @@ export function sanitizePreferences(
         : false;
   if (input.boardCardOrder !== undefined) sanitized.boardCardOrder = normalizeBoardOrder(input.boardCardOrder);
   if (input.boardStatusLimit !== undefined) sanitized.boardStatusLimit = normalizeBoardLimit(input.boardStatusLimit);
+  if (input.sidebarWorkspaceGroupLimit !== undefined) {
+    sanitized.sidebarWorkspaceGroupLimit = normalizeSidebarGroupLimit(
+      input.sidebarWorkspaceGroupLimit,
+    );
+  }
   if (input.boardPlacement === 'embedded' || input.boardPlacement === 'floating') {
     sanitized.boardPlacement = input.boardPlacement;
   }

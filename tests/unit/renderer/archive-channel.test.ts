@@ -75,9 +75,9 @@ describe('归档箱与设备隔离', () => {
     expect(client.unarchiveSession).toHaveBeenCalledWith({
       sessionId: 's', recoveryMode: 'ARCHIVE_RECOVERY_MODE_KEEP_EXISTING',
     });
-    expect(client.listSessionsPage).toHaveBeenCalledTimes(5);
-    // BUG 0095 取消 refreshSessions 无意义双发后，3 次活跃列表刷新共发出 3 次 listSessions。
-    expect(client.listSessions).toHaveBeenCalledTimes(3);
+    // 归档箱（首次 2 页 + 归档/回收/恢复后各 1 次 = 5 次）与活跃列表真分页刷新（归档/回收/恢复后各 1 次 = 3 次）均走 listSessionsPage，单次刷新绝不双发。
+    expect(client.listSessionsPage).toHaveBeenCalledTimes(8);
+    expect(client.listSessions).not.toHaveBeenCalled();
   });
 
   it('切换设备清空两侧列表，丢弃旧列表和旧快照', async () => {

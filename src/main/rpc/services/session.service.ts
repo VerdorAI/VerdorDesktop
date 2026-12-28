@@ -328,6 +328,7 @@ export class SessionRpcService {
             projectId: workspaceRootOrInput.projectId ?? projectId ?? '',
             parentSessionId: workspaceRootOrInput.parentSessionId ?? '',
             includeSubsessions: Boolean(workspaceRootOrInput.includeSubsessions),
+            ...(workspaceRootOrInput.query ? { query: workspaceRootOrInput.query } : {}),
             limit: workspaceRootOrInput.limit ?? 200,
             offset: workspaceRootOrInput.offset ?? 0,
             archiveFilter: workspaceRootOrInput.archiveFilter,

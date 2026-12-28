@@ -54,6 +54,7 @@
 
 export { ActivityBar, type ActivityBarProps } from './ActivityBar';
 export { SidebarPanel, type SidebarPanelProps } from './SidebarPanel';
+export { SidebarSearchInput, type SidebarSearchInputProps } from './SidebarSearchInput';
 export { SidebarHoverPeek, type SidebarHoverPeekProps } from './SidebarHoverPeek';
 export {
   SessionContextMenu,
@@ -78,23 +79,32 @@ export {
   SIDEBAR_SESSION_ROW_GAP_PX,
   SIDEBAR_SESSION_ROW_HEIGHT_PX,
   buildSidebarStatusSections,
+  buildSidebarWorkspaceSections,
   computeStableNameHash,
   deriveSidebarStatusGroup,
   filterProjectGroups,
   flattenSidebarSectionsToVirtualRows,
+  formatPrimaryWorkspaceBadgeLabel,
   formatSessionMountBadge,
   hasPendingTimelineDecision,
+  matchSessionWorkspacePresets,
   matchesRepoFilter,
   resolveSessionDisplayTitle,
+  resolveSessionRepoInfo,
   sortSessionsWithPins,
   type BuildSidebarStatusSectionsOptions,
   type FilterProjectGroupsOptions,
   type FlatSidebarVirtualItem,
   type FlattenedSidebarVirtualLayout,
   type ProjectTreeProps,
+  type ResolvedSessionRepoInfo,
+  type SessionWorkspaceMatch,
+  type SidebarSectionId,
+  type SidebarSectionKind,
   type SidebarStatusGroup,
   type SidebarStatusSection,
   type SidebarStatusSessionItem,
+  type SidebarWorkspaceGroupId,
 } from './ProjectTree';
 export {
   classifySidebarCardMoves,

@@ -15,6 +15,7 @@ import {
 } from '@shared/types/index';
 import { classifyActivityStep } from './classifier';
 import { parseTimestamp } from './reducer-helpers';
+import { resolveEnrichedToolName } from './reducer-tools';
 import { readRequestedModel } from './requested-model';
 import { completedSubSessionId } from './subsession-notice';
 import {
@@ -82,7 +83,7 @@ export function storedMessagesToTurns(
   // 既使每条正常 toolUse + toolResult 仅执行一次 classifyActivityStep，又防止乱序 toolResult 重复消费生成双卡。
   const prematchedToolResults = new Map<
     string,
-    { output: string; isError: boolean; toolMeta: ToolInvocationMeta__Output | null }
+    { toolName: string; output: string; isError: boolean; toolMeta: ToolInvocationMeta__Output | null }
   >();
   const seenToolUseIds = new Set<string>();
   for (const msg of messages) {
@@ -99,6 +100,10 @@ export function storedMessagesToTurns(
         const prevPrematched = prematchedToolResults.get(tcId);
         const resultMeta = normalizeToolInvocationMeta(block.toolResult.toolMeta) ?? null;
         prematchedToolResults.set(tcId, {
+          toolName: resolveEnrichedToolName(
+            prevPrematched?.toolName ?? '',
+            block.toolResult.toolName || '',
+          ),
           output: block.toolResult.output,
           isError: block.toolResult.isError,
           toolMeta: mergeToolInvocationMeta(prevPrematched?.toolMeta, resultMeta) ?? null,
@@ -179,11 +184,14 @@ export function storedMessagesToTurns(
       } else if (block.block === 'toolUse' && block.toolUse) {
         const useMeta = normalizeToolInvocationMeta(block.toolUse.toolMeta) ?? null;
         const matchedResult = prematchedToolResults.get(block.toolUse.toolCallId);
+        const effectiveToolName = matchedResult
+          ? resolveEnrichedToolName(block.toolUse.toolName, matchedResult.toolName)
+          : block.toolUse.toolName;
         const mergedMeta = matchedResult
           ? (mergeToolInvocationMeta(useMeta, matchedResult.toolMeta) ?? null)
           : useMeta;
         const activity = classifyActivityStep(
-          block.toolUse.toolName,
+          effectiveToolName,
           block.toolUse.inputJson,
           matchedResult ? matchedResult.output : '',
           repoContext,
@@ -197,7 +205,7 @@ export function storedMessagesToTurns(
           kind: 'tool_call',
           turnId: msgTurnId,
           toolCallId: block.toolUse.toolCallId,
-          toolName: block.toolUse.toolName,
+          toolName: effectiveToolName,
           inputJson: block.toolUse.inputJson,
           output: matchedResult ? matchedResult.output : '',
           isError: matchedResult ? matchedResult.isError : false,
@@ -225,9 +233,13 @@ export function storedMessagesToTurns(
         const existingIdx = toolIndex.get(block.toolResult.toolCallId);
         if (existingIdx !== undefined) {
           const prev = flatItems[existingIdx] as ToolCallTimelineItem;
+          const nextToolName = resolveEnrichedToolName(
+            prev.toolName,
+            block.toolResult.toolName || '',
+          );
           const mergedMeta = mergeToolInvocationMeta(prev.toolMeta, resultMeta) ?? null;
           const activity = classifyActivityStep(
-            prev.toolName,
+            nextToolName,
             prev.inputJson,
             block.toolResult.output,
             repoContext,
@@ -235,6 +247,7 @@ export function storedMessagesToTurns(
           );
           flatItems[existingIdx] = {
             ...prev,
+            toolName: nextToolName,
             output: block.toolResult.output,
             isError: block.toolResult.isError,
             status: 'completed',

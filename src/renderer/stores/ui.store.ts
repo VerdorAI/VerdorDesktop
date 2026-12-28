@@ -49,6 +49,7 @@ export type {
   SettingsSectionInput,
   SidebarKindFilter,
   SidebarSessionIndicator,
+  SidebarViewMode,
   SupportedLocale,
   ThemeMode,
   UiLanguagePreference,

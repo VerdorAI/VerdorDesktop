@@ -238,6 +238,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
   className,
 }) => {
   const { t } = useAppTranslation('projects');
+  const { t: tCommon } = useAppTranslation('common');
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const devicesById = useConnectionStore((s) => s.devicesById);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
@@ -546,6 +547,22 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
     toggleDraftRepoId,
   ]);
 
+  const addProjectBtn = (
+    <button
+      type="button"
+      disabled={isReadOnly || addingRepo}
+      data-slot="welcome-add-repo-btn"
+      title={t('welcome.addRepoTitle')}
+      onClick={() => void handleAddProject()}
+      className="inline-flex h-[26px] shrink-0 items-center gap-1 rounded-md px-2 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+    >
+      <Plus className="size-3.5 shrink-0" strokeWidth={1.75} />
+      <span className="whitespace-nowrap">
+        {addingRepo ? t('welcome.opening') : t('library.addProject')}
+      </span>
+    </button>
+  );
+
   const skillsNode = (
     <div className={cn(isReadOnly && 'pointer-events-none opacity-55')}>
       <SessionSkillsPopover
@@ -770,6 +787,7 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                 >
                   <Search className="size-3.5" strokeWidth={1.8} />
                 </button>
+                {addProjectBtn}
                 {skillsNode}
                 <button
                   type="button"
@@ -922,91 +940,122 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
               >
                 <div className="flex min-h-[26px] items-center justify-between gap-2.5">
                   <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-                    {searchOpen ? (
-                      <div className="flex h-6 min-w-0 max-w-[240px] flex-1 items-center gap-1.5 rounded-md bg-muted/65 px-2 text-muted-foreground">
-                        <Search className="size-3 shrink-0" strokeWidth={1.8} />
-                        <input
-                          ref={searchInputRef}
-                          type="text"
-                          value={searchQuery}
-                          onChange={(event) => setSearchQuery(event.target.value)}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Escape') {
-                              event.stopPropagation();
-                              setSearchQuery('');
-                              setSearchOpen(false);
-                            }
-                          }}
-                          placeholder={t('welcome.filterProjectsPlaceholder')}
-                          aria-label={t('welcome.filterProjectsAria')}
-                          className="min-w-0 flex-1 bg-transparent text-[11.5px] text-foreground outline-none placeholder:text-muted-foreground/70"
-                        />
-                        {searchQuery ? (
-                          <button
-                            type="button"
-                            aria-label={t('welcome.clearFilterAria')}
-                            onClick={() => setSearchQuery('')}
-                            className="flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
-                          >
-                            <X className="size-3" strokeWidth={1.9} />
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : (
+                    <span className="shrink-0 text-[10.5px] tracking-[0.05em] text-muted-foreground/75">
+                      {t('common.project')}
+                    </span>
+                    {draftRepoIds.length > 0 ? (
                       <>
-                        <span className="shrink-0 text-[10.5px] tracking-[0.05em] text-muted-foreground/75">
-                          {t('common.project')}
-                        </span>
-                        {draftRepoIds.length > 0 ? (
-                          <>
-                            <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground tabular">
-                              <span className="whitespace-nowrap">
-                                {t('welcome.selectedPrefix')}<strong className="font-medium text-foreground">{draftRepoIds.length}</strong>
-                              </span>
-                              {extraCount > 0 ? (
-                                <span
-                                  data-slot="welcome-extra-count"
-                                  className="whitespace-nowrap font-mono text-[10.5px] text-lapis"
-                                >
-                                  {t('welcome.extraCount', { count: extraCount })}
-                                </span>
-                              ) : null}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={isReadOnly}
-                              data-slot="welcome-project-clear"
-                              onClick={handleClearSelection}
-                              className="shrink-0 rounded-md px-1 py-0.5 text-[11.5px] text-muted-foreground/80 tx-fast cursor-pointer hover:text-foreground disabled:pointer-events-none"
-                            >
-                              {t('common.clear')}
-                            </button>
-                          </>
-                        ) : (
-                          <span className="truncate text-[11px] text-muted-foreground/80">
-                            {t('welcome.pickOrAsk')}
+                        <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground tabular">
+                          <span className="whitespace-nowrap">
+                            {t('welcome.selectedPrefix')}<strong className="font-medium text-foreground">{draftRepoIds.length}</strong>
                           </span>
-                        )}
+                          {extraCount > 0 ? (
+                            <span
+                              data-slot="welcome-extra-count"
+                              className="whitespace-nowrap font-mono text-[10.5px] text-lapis"
+                            >
+                              {t('welcome.extraCount', { count: extraCount })}
+                            </span>
+                          ) : null}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isReadOnly}
+                          data-slot="welcome-project-clear"
+                          onClick={handleClearSelection}
+                          className="shrink-0 rounded-md px-1 py-0.5 text-[11.5px] text-muted-foreground/80 tx-fast cursor-pointer hover:text-foreground disabled:pointer-events-none"
+                        >
+                          {t('common.clear')}
+                        </button>
                       </>
+                    ) : (
+                      <span className="truncate text-[11px] text-muted-foreground/80">
+                        {t('welcome.pickOrAsk')}
+                      </span>
                     )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={isReadOnly}
-                      onClick={handleOpenSearch}
-                      aria-label={t('welcome.filterProjectsAria')}
-                      title={t('welcome.filterProjectsAria')}
+                  <div
+                    data-slot="welcome-project-toolbar"
+                    className="flex shrink-0 items-center gap-1"
+                  >
+                    <div
+                      data-slot="welcome-project-search"
+                      data-open={searchOpen ? 'true' : 'false'}
                       className={cn(
-                        'flex size-[26px] items-center justify-center rounded-md tx-fast cursor-pointer disabled:pointer-events-none',
+                        'flex h-[26px] shrink-0 items-center overflow-hidden rounded-md border',
+                        effectiveMotionMode === 'off'
+                          ? 'transition-none'
+                          : 'transition-[width,background-color,border-color] duration-200 ease-[var(--ease-panel)]',
                         searchOpen
-                          ? 'bg-accent text-foreground'
-                          : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
+                          ? 'w-[144px] @[420px]/welcome-roster:w-[176px] border-border/75 bg-background/80 pr-1 focus-within:border-primary/65'
+                          : 'w-[26px] border-transparent bg-transparent hover:bg-accent/70',
                       )}
                     >
-                      <Search className="size-3.5" strokeWidth={1.8} />
-                    </button>
+                      <button
+                        type="button"
+                        disabled={isReadOnly}
+                        data-slot="welcome-project-search-trigger"
+                        onClick={handleOpenSearch}
+                        aria-expanded={searchOpen}
+                        aria-label={t('welcome.filterProjectsAria')}
+                        title={t('welcome.filterProjectsAria')}
+                        className="flex size-[24px] shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:text-foreground disabled:pointer-events-none"
+                      >
+                        <Search className="size-3.5" strokeWidth={1.8} />
+                      </button>
+                      <input
+                        ref={searchInputRef}
+                        type="text"
+                        tabIndex={searchOpen ? 0 : -1}
+                        aria-hidden={!searchOpen || undefined}
+                        value={searchQuery}
+                        onChange={(event) => setSearchQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') {
+                            event.stopPropagation();
+                            if (searchQuery) {
+                              setSearchQuery('');
+                            } else {
+                              setSearchOpen(false);
+                            }
+                          }
+                        }}
+                        placeholder={t('welcome.filterProjectsPlaceholder')}
+                        aria-label={t('welcome.filterProjectsAria')}
+                        className={cn(
+                          'min-w-0 flex-1 bg-transparent text-[11.5px] text-foreground select-text outline-none placeholder:text-muted-foreground/70',
+                          effectiveMotionMode === 'off'
+                            ? 'transition-none'
+                            : 'transition-opacity duration-150 ease-out',
+                          searchOpen ? 'pr-1 opacity-100' : 'pointer-events-none opacity-0',
+                        )}
+                      />
+                      {searchOpen ? (
+                        <button
+                          type="button"
+                          data-slot="welcome-project-search-clear"
+                          aria-label={
+                            searchQuery ? t('welcome.clearFilterAria') : tCommon('actions.close')
+                          }
+                          title={
+                            searchQuery ? t('welcome.clearFilterAria') : tCommon('actions.close')
+                          }
+                          onClick={() => {
+                            if (searchQuery) {
+                              setSearchQuery('');
+                              searchInputRef.current?.focus();
+                            } else {
+                              setSearchOpen(false);
+                            }
+                          }}
+                          className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
+                        >
+                          <X className="size-3" strokeWidth={1.9} />
+                        </button>
+                      ) : null}
+                    </div>
+                    {addProjectBtn}
                     {skillsNode}
                     <button
                       type="button"
@@ -1096,20 +1145,6 @@ export const WelcomeProjectCard: React.FC<WelcomeProjectCardProps> = ({
                         </button>
                       );
                     })}
-
-                    {!searchQuery.trim() ? (
-                      <button
-                        type="button"
-                        disabled={isReadOnly || addingRepo}
-                        data-slot="welcome-add-repo-btn"
-                        title={t('welcome.addRepoTitle')}
-                        onClick={() => void handleAddProject()}
-                        className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-[12px] text-muted-foreground/80 tx-fast cursor-pointer hover:bg-accent/55 hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
-                      >
-                        <Plus className="-ml-0.5 size-3.5 shrink-0" strokeWidth={1.8} />
-                        <span className="min-w-0 flex-1 truncate">{addingRepo ? t('welcome.opening') : t('library.addProject')}</span>
-                      </button>
-                    ) : null}
                   </div>
                 )}
               </div>

@@ -26,6 +26,7 @@ import {
 import { isUiLanguagePreference } from '@shared/i18n/index';
 import { sanitizeFontPreferences } from '@shared/font-sanitize';
 import { sanitizePluginWindowPreferences } from '@shared/types/plugin/window';
+import { normalizeSidebarGroupLimit } from '@shared/sidebar-preferences';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   sanitizeNotificationPreferences,
@@ -621,6 +622,11 @@ export function patchPreferencesInStorage(
     } else {
       delete merged.marketDetailWidthPx;
     }
+  }
+  if ('sidebarWorkspaceGroupLimit' in patch) {
+    merged.sidebarWorkspaceGroupLimit = normalizeSidebarGroupLimit(
+      patch.sidebarWorkspaceGroupLimit,
+    );
   }
   if ('realtimeDeliveryEnabled' in patch) {
     merged.realtimeDeliveryEnabled = patch.realtimeDeliveryEnabled === true;

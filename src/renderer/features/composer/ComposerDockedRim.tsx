@@ -253,7 +253,9 @@ export function resolveDockedRimLayers(input: ComposerDockedRimInput): ResolvedD
     })
     .map((entry) => entry.item);
 
-  // 1. 存在高优先级独占展开型悬浮层（如 Ask 展开态 / 跨渠道切换接续）：独占唯一悬浮壳体，其余项暂避退让。
+  // 1. 存在高优先级独占展开型悬浮层（如 Ask 展开态 / 跨渠道切换接续）：独占唯一悬浮壳体，其余项暂避退让；
+  // BUG 0204 (N4): 若存在优先级严格高于 exclusiveExpanded 的最小单行摘要条（如已折叠的高优 Ask 摘要条
+  // priority=50 面对 priority=45 接续浮层），仍须保留在壳体底沿，严禁低优浮层吞没高优待答提问。
   const exclusiveExpanded = sorted
     .filter(
       (item) =>
@@ -263,9 +265,20 @@ export function resolveDockedRimLayers(input: ComposerDockedRimInput): ResolvedD
     )
     .at(-1);
   if (exclusiveExpanded) {
+    const exclusivePriority = exclusiveExpanded.priority ?? 0;
+    const higherPrioritySingleLine = sorted.filter(
+      (item) =>
+        item !== exclusiveExpanded &&
+        (item.priority ?? 0) > exclusivePriority &&
+        isMinimalSingleLineRim(item),
+    );
+    const floatingItems =
+      higherPrioritySingleLine.length > 0
+        ? [exclusiveExpanded, ...higherPrioritySingleLine]
+        : [exclusiveExpanded];
     return {
       dockedItems: [],
-      floatingItems: [exclusiveExpanded],
+      floatingItems,
       floatingItem: exclusiveExpanded,
       stackOverlay: null,
     };

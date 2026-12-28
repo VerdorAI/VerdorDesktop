@@ -4,6 +4,7 @@
 
 import { create } from 'zustand';
 import { BOARD_CARD_ORDER, BOARD_STATUS_MIN } from '@shared/board-preferences';
+import { SIDEBAR_GROUP_LIMIT_DEFAULT } from '@shared/sidebar-preferences';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   sanitizeNotificationPreferences,
@@ -61,6 +62,19 @@ import type { UiStoreState } from './types';
  *   `useWorkspaceStore`）中应使用 `useUiStore.getState()` 直接调用动作；
  * - **重置与 DOM 同步**：调用 `reset()` 会将主题与动效属性重新同步至 `document.documentElement`。
  */
+const SIDEBAR_VIEW_MODE_STORAGE_KEY = 'verdor.sidebarViewMode';
+
+function readInitialSidebarViewMode(): 'status' | 'workspace' | 'free' {
+  if (typeof window === 'undefined') return 'status';
+  try {
+    const raw = window.localStorage?.getItem(SIDEBAR_VIEW_MODE_STORAGE_KEY);
+    if (raw === 'workspace' || raw === 'free') return raw;
+    return 'status';
+  } catch {
+    return 'status';
+  }
+}
+
 export const useUiStore = create<UiStoreState>((set, get, api) => ({
   theme: INITIAL_THEME_MODE,
   resolvedTheme: resolveTheme(INITIAL_THEME_MODE),
@@ -75,6 +89,8 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
   sidebarPeekOpen: false,
   sidebarQuery: '',
+  sidebarViewMode: readInitialSidebarViewMode(),
+  sidebarWorkspaceGroupLimit: SIDEBAR_GROUP_LIMIT_DEFAULT,
   sidebarKindFilter: 'all',
   sidebarRepoFilter: null,
   pinnedSessionIds: [],
@@ -184,6 +200,8 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
       sidebarPeekOpen: false,
       sidebarQuery: '',
+      sidebarViewMode: 'status',
+      sidebarWorkspaceGroupLimit: SIDEBAR_GROUP_LIMIT_DEFAULT,
       sidebarKindFilter: 'all',
       sidebarRepoFilter: null,
       pinnedSessionIds: [],

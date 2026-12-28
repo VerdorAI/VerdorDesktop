@@ -60,6 +60,9 @@ import { recordRendererLog } from '@/lib/rendererLogBuffer';
 import { getVerdorClient } from '@/platform/runtime';
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import {
+  collectCandidatePendingQuestionToolIds,
+  findPendingTurnAskQuestion,
+  hasActiveLocalQuestionSuppression,
   hasPendingAskQuestionDecision,
   isAskUserQuestionToolName,
 } from '@/features/approval/askQuestion';
@@ -433,6 +436,14 @@ function isFrameForActiveNode(
  * 避免生命周期通知风暴重复触发昂贵的 `ListSessions` RPC。
  */
 const DEFAULT_LIST_SESSIONS_LIMIT = 200;
+/** 左侧边栏会话列表按页真分页懒加载的单页条数（首屏轻快，触底续载自动突破旧版 200 条上限）。 */
+export const SESSION_LIST_PAGE_SIZE = 50;
+/** 后台事件触发 `refreshSessions` 时单次重刷前段的最大窗口条数（已翻页超过此窗口时保留尾部已载入老对话）。 */
+const SESSION_LIST_REFRESH_MAX_WINDOW = 200;
+/** 侧边栏存在未载入历史页时，服务端远端检索单节点最大返回条数。 */
+const SESSION_REMOTE_SEARCH_LIMIT = 100;
+/** 单页恰好全被子会话占满时的最大连续顺延补翻次数。 */
+const MAX_CONSECUTIVE_SUBSESSION_SKIP_PAGES = 3;
 const REFRESH_COALESCE_MS = 120;
 const REFRESH_FAILURE_BACKOFF_MS = [300, 800, 1500] as const;
 
@@ -444,6 +455,11 @@ interface ScopedRefreshFlight {
 const inFlightRefreshByScope = new Map<string, ScopedRefreshFlight>();
 const scheduledRefreshTimerByScope = new Map<string, ReturnType<typeof setTimeout>>();
 const consecutiveRefreshFailuresByScope = new Map<string, number>();
+/** 按节点追踪顺序分页已消费的 SQL 偏移水位（不受搜索补充结果干扰）。 */
+const loadedOffsetByNode = new Map<string, number>();
+/** 按节点单飞追踪在途的触底续载请求。 */
+const inFlightLoadMoreByNode = new Map<string, Promise<SessionSummary__Output[]>>();
+let remoteSearchGen = 0;
 let tagNoticeRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleTagNoticeRefresh(callback: () => void): void {
@@ -461,6 +477,9 @@ function clearRefreshCoordinators(): void {
   }
   scheduledRefreshTimerByScope.clear();
   consecutiveRefreshFailuresByScope.clear();
+  loadedOffsetByNode.clear();
+  inFlightLoadMoreByNode.clear();
+  remoteSearchGen += 1;
   inFlightSubSessionLoadByParent.clear();
   if (tagNoticeRefreshTimer) {
     clearTimeout(tagNoticeRefreshTimer);
@@ -1056,6 +1075,9 @@ function canCacheSessionView(view: SessionViewState): boolean {
       view.turnStatus !== 'TURN_STATUS_RUNNING' &&
       view.session.turnStatus !== 'TURN_STATUS_RUNNING' &&
       view.pendingApprovals.length === 0 &&
+      !view.runtimeState?.waitingForDecision &&
+      !view.session.waitingForDecision &&
+      !isViewWaitingForDecision(view) &&
       !view.externalSubagents.some(
         (s) => s.state === 'running' || s.state === 'requires_action',
       ) &&
@@ -1196,10 +1218,11 @@ function isSameTimelineItemShapeForCacheReuse(a: TimelineItem, b: TimelineItem):
   }
   if (a.kind === 'tool_call' && b.kind === 'tool_call') {
     return (
+      a.toolName === b.toolName &&
       a.status === b.status &&
       Boolean(a.isError) === Boolean(b.isError) &&
       a.output.length === b.output.length &&
-      a.inputJson.length === b.inputJson.length
+      a.inputJson === b.inputJson
     );
   }
   if (a.kind === 'approval_resolved' && b.kind === 'approval_resolved') {
@@ -1352,6 +1375,44 @@ function setSessionPendingDecision(
 
 const submittedQuestionToolIdsBySessionMap = new Map<string, Set<string>>();
 const queuedQuestionReplyBySession = new Map<string, Map<string, string>>();
+const activeSessionNoticeReconcileTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function clearActiveSessionNoticeReconcileTimers(): void {
+  for (const timer of activeSessionNoticeReconcileTimers.values()) {
+    clearTimeout(timer);
+  }
+  activeSessionNoticeReconcileTimers.clear();
+}
+
+function pruneSubmittedQuestionToolIdsFromSnapshot(
+  sessionId: string,
+  view: SessionViewState,
+): boolean {
+  const sid = sessionId.trim();
+  if (!sid) return false;
+  const subSet = submittedQuestionToolIdsBySessionMap.get(sid);
+  if (!subSet || subSet.size === 0) return false;
+  const queuedStillActive = new Set<string>(queuedQuestionReplyBySession.get(sid)?.values() ?? []);
+  const candidateIds = new Set<string>(
+    collectCandidatePendingQuestionToolIds(view.committedTurns, view.activeTurn, {
+      runtimeWaitingForDecision: view.runtimeState?.waitingForDecision,
+      runtimeWaitingDecisionTurnId: view.runtimeState?.waitingDecisionTurnId,
+    }),
+  );
+  let changed = false;
+  for (const tid of Array.from(subSet)) {
+    if (queuedStillActive.has(tid)) continue;
+    // 权威快照中该 toolCallId 已不再属于最新未决候选提问（说明回复已被服务端消费或已推进至新回合），立即回收以免残留毒化后续提问（BUG 0204 #5b）。
+    if (!candidateIds.has(tid)) {
+      subSet.delete(tid);
+      changed = true;
+    }
+  }
+  if (subSet.size === 0) {
+    submittedQuestionToolIdsBySessionMap.delete(sid);
+  }
+  return changed;
+}
 
 function buildSubmittedQuestionToolIdsRecord(): Record<string, readonly string[]> {
   if (submittedQuestionToolIdsBySessionMap.size === 0) return {};
@@ -1486,13 +1547,21 @@ function isViewWaitingForDecision(view: SessionViewState, sessionIdHint?: string
   const sid = (sessionIdHint || view.session?.sessionId || '').trim();
   const dismissedQuestionToolIds = sid ? collectDismissedQuestionToolIds(sid) : undefined;
   const submittedQuestionIds = sid ? getSubmittedQuestionToolIdsForSession(sid) : undefined;
-  const hasLocalSuppression = Boolean(
-    (dismissedQuestionToolIds && dismissedQuestionToolIds.size > 0) ||
-      (submittedQuestionIds && submittedQuestionIds.length > 0),
-  );
   if (view.turnStatus === 'TURN_STATUS_ABORTED') {
     return false;
   }
+  // BUG 0204 (#5b): 仅当本地抑制集精准命中当前候选回合的未决提问时才压制服务端 waitingForDecision，
+  // 杜绝历史残留旧 toolCallId 仅因集合非空就一刀切抹杀后续新轮次的提问决策态。
+  const hasLocalSuppression = hasActiveLocalQuestionSuppression(
+    view.committedTurns,
+    view.activeTurn,
+    {
+      dismissedQuestionToolIds,
+      submittedQuestionIds,
+      runtimeWaitingForDecision: view.runtimeState?.waitingForDecision,
+      runtimeWaitingDecisionTurnId: view.runtimeState?.waitingDecisionTurnId,
+    },
+  );
   if (hasLocalSuppression) {
     // 存在乐观隐藏审批或已提交待收敛的 AskQuestion 时，不得被尚未更新的旧 runtimeState / session.waitingForDecision
     // 盲目翻回 true；严格结合当前时间线判定是否还有其他未作答的新提问。
@@ -1909,6 +1978,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   committedTurns: [],
   activeTurn: null,
   loadingSessions: false,
+  sessionsTotalByNode: {},
+  sessionsHasMoreByNode: {},
+  loadingMoreSessionsByNode: {},
+  remoteSearchQuery: '',
+  remoteSearchLoading: false,
+  remoteSearchSessionsByNode: {},
   loadingSnapshot: false,
   loadingOlderMessages: false,
   olderMessagesError: null,
@@ -2063,41 +2138,108 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           workspaceRoot,
           ...(projectId ? { projectId } : {}),
         };
-        const allWithSubs = await client.listSessions({
-          ...baseQuery,
-          includeSubsessions: true,
-        });
-
-        const normalizedAll = (allWithSubs ?? []).map((item) => normalizeSessionSummary(item));
+        const isUnfiltered = !workspaceRoot && !projectId;
         const grouped: Record<string, SessionSummary__Output[]> = {};
-        let hasAnySubSession = false;
-        let topLevel = normalizedAll.filter((item) => {
-          if (isSubSessionSummary(item)) {
-            hasAnySubSession = true;
-            const parentId = item.parentSessionId.trim();
-            if (parentId) {
-              if (!grouped[parentId]) {
-                grouped[parentId] = [];
-              }
-              grouped[parentId].push(item);
-            }
-            return false;
-          }
-          return true;
-        });
+        let topLevel: SessionSummary__Output[] = [];
+        let pageTotal = 0;
+        let consumedOffset = 0;
+        let nextHasMore = false;
+        let usedPagedApi = false;
+        const prevLoadedOffset = isUnfiltered ? (loadedOffsetByNode.get(targetNodeId) ?? 0) : 0;
+        const refreshLimit = isUnfiltered
+          ? Math.min(
+              SESSION_LIST_REFRESH_MAX_WINDOW,
+              Math.max(SESSION_LIST_PAGE_SIZE, prevLoadedOffset),
+            )
+          : DEFAULT_LIST_SESSIONS_LIMIT;
 
-        if (hasAnySubSession && normalizedAll.length >= DEFAULT_LIST_SESSIONS_LIMIT) {
-          const topList = await client
-            .listSessions({
-              ...baseQuery,
-              includeSubsessions: false,
-            })
-            .catch(() => null);
-          if (topList !== null) {
-            topLevel = topList
-              .map((item) => normalizeSessionSummary(item))
-              .filter((item) => !isSubSessionSummary(item));
+        const collectPageItems = (rawItems: readonly SessionSummary__Output[]) => {
+          let hasSub = false;
+          for (const raw of rawItems) {
+            const item = normalizeSessionSummary(raw);
+            if (isSubSessionSummary(item)) {
+              hasSub = true;
+              const parentId = item.parentSessionId.trim();
+              if (parentId) {
+                if (!grouped[parentId]) {
+                  grouped[parentId] = [];
+                }
+                grouped[parentId].push(item);
+              }
+            } else {
+              topLevel.push(item);
+            }
           }
+          return hasSub;
+        };
+
+        if (typeof client.listSessionsPage === 'function') {
+          usedPagedApi = true;
+          const firstPage = await client.listSessionsPage({
+            ...baseQuery,
+            includeSubsessions: true,
+            limit: refreshLimit,
+            offset: 0,
+          });
+          const firstRows = firstPage?.sessions ?? [];
+          collectPageItems(firstRows);
+          consumedOffset = firstRows.length;
+          pageTotal = Math.max(firstPage?.total ?? 0, consumedOffset);
+
+          // 极端保护：若首页恰好全被子会话占满但库里还有更早记录，最多连续顺延 3 页直至拿到顶层会话。
+          let skipCount = 0;
+          while (
+            topLevel.length === 0 &&
+            consumedOffset < pageTotal &&
+            firstRows.length > 0 &&
+            skipCount < MAX_CONSECUTIVE_SUBSESSION_SKIP_PAGES
+          ) {
+            skipCount += 1;
+            const extraPage = await client.listSessionsPage({
+              ...baseQuery,
+              includeSubsessions: true,
+              limit: SESSION_LIST_PAGE_SIZE,
+              offset: consumedOffset,
+            });
+            const extraRows = extraPage?.sessions ?? [];
+            if (extraRows.length === 0) break;
+            collectPageItems(extraRows);
+            consumedOffset += extraRows.length;
+            pageTotal = Math.max(extraPage?.total ?? pageTotal, consumedOffset);
+          }
+
+          if (isUnfiltered) {
+            const effectiveOffset =
+              prevLoadedOffset > refreshLimit
+                ? Math.min(pageTotal, Math.max(consumedOffset, prevLoadedOffset))
+                : consumedOffset;
+            loadedOffsetByNode.set(targetNodeId, effectiveOffset);
+            nextHasMore = effectiveOffset < pageTotal && consumedOffset > 0;
+          }
+        } else {
+          const allWithSubs = await client.listSessions({
+            ...baseQuery,
+            includeSubsessions: true,
+          });
+          const normalizedAll = (allWithSubs ?? []).map((item) => normalizeSessionSummary(item));
+          const hasAnySubSession = collectPageItems(normalizedAll);
+
+          if (hasAnySubSession && normalizedAll.length >= DEFAULT_LIST_SESSIONS_LIMIT) {
+            const topList = await client
+              .listSessions({
+                ...baseQuery,
+                includeSubsessions: false,
+              })
+              .catch(() => null);
+            if (topList !== null) {
+              topLevel = topList
+                .map((item) => normalizeSessionSummary(item))
+                .filter((item) => !isSubSessionSummary(item));
+            }
+          }
+          pageTotal = topLevel.length;
+          consumedOffset = topLevel.length;
+          nextHasMore = false;
         }
 
         if (refreshSessionsGenByNode.get(targetNodeId) !== gen) {
@@ -2113,7 +2255,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           for (const item of prevSessions) {
             prevById.set(item.sessionId, item);
           }
-          return topLevel.map((item) => {
+          const seenIds = new Set<string>();
+          const mergedHead = topLevel.map((item) => {
+            seenIds.add(item.sessionId);
             const merged = mergeSessionSummaryMonotonic(prevById.get(item.sessionId), item);
             const pendingOpt = pendingOptimisticTurnsBySession.get(item.sessionId);
             if (
@@ -2129,9 +2273,18 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             }
             return merged;
           });
+          // 若用户已向下翻页超过单次刷新窗口（>200 条），保留已加载的尾部历史会话防列表回缩跳动。
+          if (usedPagedApi && isUnfiltered && prevLoadedOffset > refreshLimit) {
+            for (const oldItem of prevSessions) {
+              if (!seenIds.has(oldItem.sessionId) && !isSessionRecentlyDeleted(oldItem.sessionId)) {
+                seenIds.add(oldItem.sessionId);
+                mergedHead.push(oldItem);
+              }
+            }
+          }
+          return mergedHead;
         };
 
-        const isUnfiltered = !workspaceRoot && !projectId;
         set((prev) => {
           const nextSubMap: Record<string, SessionSummary__Output[]> = {
             ...prev.subSessionsByParentId,
@@ -2260,6 +2413,18 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             sessionsByNode: nextSessionsByNode,
             nodeIdBySessionId: nextNodeIdIndex,
             subSessionsByParentId: nextSubMap,
+            ...(isUnfiltered
+              ? {
+                  sessionsTotalByNode: {
+                    ...prev.sessionsTotalByNode,
+                    [targetNodeId]: Math.max(pageTotal, mergedNodeSessions.length),
+                  },
+                  sessionsHasMoreByNode: {
+                    ...prev.sessionsHasMoreByNode,
+                    [targetNodeId]: nextHasMore,
+                  },
+                }
+              : {}),
             ...(nextDecisionMap !== prev.pendingDecisionBySession
               ? { pendingDecisionBySession: nextDecisionMap }
               : {}),
@@ -2311,6 +2476,296 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     flight.promise = promise;
     inFlightRefreshByScope.set(scopeKey, flight);
     return promise;
+  },
+
+  loadMoreSessions: async (nodeId?: string) => {
+    const connState = useConnectionStore.getState();
+    const stateBefore = get();
+    const explicitNodeId = (nodeId ?? '').trim();
+    const targetNodeIds: string[] = [];
+
+    if (explicitNodeId) {
+      targetNodeIds.push(explicitNodeId);
+    } else if ((connState.viewScope || 'all') === 'all') {
+      for (const [nid, hasMore] of Object.entries(stateBefore.sessionsHasMoreByNode)) {
+        if (hasMore) targetNodeIds.push(nid);
+      }
+      if (targetNodeIds.length === 0) {
+        return stateBefore.sessions;
+      }
+    } else {
+      const scopedNode = (connState.viewScope || '').trim() || resolveFocusedOrDefaultNodeId();
+      if (scopedNode && stateBefore.sessionsHasMoreByNode[scopedNode]) {
+        targetNodeIds.push(scopedNode);
+      } else {
+        return stateBefore.sessions;
+      }
+    }
+
+    const loadSingleNodePage = (nid: string): Promise<SessionSummary__Output[]> => {
+      const existing = inFlightLoadMoreByNode.get(nid);
+      if (existing) return existing;
+
+      const task = (async (): Promise<SessionSummary__Output[]> => {
+        const snap = get();
+        if (!snap.sessionsHasMoreByNode[nid]) {
+          return snap.sessionsByNode[nid] ?? snap.sessions;
+        }
+        const client = getScopedSessionClient(nid);
+        if (typeof client.listSessionsPage !== 'function') {
+          set((prev) => ({
+            sessionsHasMoreByNode: { ...prev.sessionsHasMoreByNode, [nid]: false },
+            loadingMoreSessionsByNode: { ...prev.loadingMoreSessionsByNode, [nid]: false },
+          }));
+          return get().sessionsByNode[nid] ?? get().sessions;
+        }
+
+        const startGen = refreshSessionsGenByNode.get(nid) ?? 0;
+        let offset = loadedOffsetByNode.get(nid) ?? (snap.sessionsByNode[nid]?.length ?? 0);
+        set((prev) => ({
+          loadingMoreSessionsByNode: { ...prev.loadingMoreSessionsByNode, [nid]: true },
+        }));
+
+        try {
+          const appendedTop: SessionSummary__Output[] = [];
+          const appendedSubs: Record<string, SessionSummary__Output[]> = {};
+          let pageTotal = snap.sessionsTotalByNode[nid] ?? offset;
+          let lastBatchLen = 0;
+          let attempts = 0;
+
+          do {
+            attempts += 1;
+            const page = await client.listSessionsPage({
+              includeSubsessions: true,
+              limit: SESSION_LIST_PAGE_SIZE,
+              offset,
+            });
+            const rows = page?.sessions ?? [];
+            lastBatchLen = rows.length;
+            pageTotal = Math.max(page?.total ?? pageTotal, offset + rows.length);
+            if (rows.length === 0) break;
+
+            for (const raw of rows) {
+              const item = normalizeSessionSummary(raw);
+              if (isSubSessionSummary(item)) {
+                const parentId = item.parentSessionId.trim();
+                if (parentId) {
+                  if (!appendedSubs[parentId]) appendedSubs[parentId] = [];
+                  appendedSubs[parentId].push(item);
+                }
+              } else if (!isSessionRecentlyDeleted(item.sessionId)) {
+                appendedTop.push(item);
+              }
+            }
+            offset += rows.length;
+          } while (
+            appendedTop.length === 0 &&
+            offset < pageTotal &&
+            lastBatchLen > 0 &&
+            attempts <= MAX_CONSECUTIVE_SUBSESSION_SKIP_PAGES
+          );
+
+          if ((refreshSessionsGenByNode.get(nid) ?? 0) !== startGen) {
+            return get().sessionsByNode[nid] ?? get().sessions;
+          }
+
+          loadedOffsetByNode.set(nid, offset);
+          const nextHasMore = offset < pageTotal && lastBatchLen > 0;
+
+          set((prev) => {
+            const prevBucket = prev.sessionsByNode[nid] ?? (Object.keys(prev.sessionsByNode).length === 0 ? prev.sessions : []);
+            const indexById = new Map<string, number>();
+            const mergedBucket: SessionSummary__Output[] = prevBucket.map((item, idx) => {
+              indexById.set(item.sessionId, idx);
+              return item;
+            });
+
+            for (const item of appendedTop) {
+              const existingIdx = indexById.get(item.sessionId);
+              if (existingIdx !== undefined) {
+                mergedBucket[existingIdx] = mergeSessionSummaryMonotonic(
+                  mergedBucket[existingIdx],
+                  item,
+                );
+              } else {
+                indexById.set(item.sessionId, mergedBucket.length);
+                mergedBucket.push(item);
+              }
+            }
+
+            const nextSubMap: Record<string, SessionSummary__Output[]> = {
+              ...prev.subSessionsByParentId,
+            };
+            for (const [parentId, subs] of Object.entries(appendedSubs)) {
+              const existingSubs = nextSubMap[parentId] ?? [];
+              const subById = new Map<string, SessionSummary__Output>();
+              for (const s of existingSubs) subById.set(s.sessionId, s);
+              for (const s of subs) {
+                subById.set(s.sessionId, mergeSessionSummaryMonotonic(subById.get(s.sessionId), s));
+              }
+              nextSubMap[parentId] = sortSubSessionsDesc(Array.from(subById.values()));
+            }
+
+            const nextSessionsByNode: Record<string, SessionSummary__Output[]> = {
+              ...prev.sessionsByNode,
+              [nid]: mergedBucket,
+            };
+            const nextNodeIdIndex = rebuildNodeIdIndex(
+              nextSessionsByNode,
+              nextSubMap,
+              prev.nodeIdBySessionId,
+            );
+
+            let nextDecisionMap = prev.pendingDecisionBySession;
+            for (const item of appendedTop) {
+              if (item.waitingForDecision) {
+                nextDecisionMap = setSessionPendingDecision(nextDecisionMap, item.sessionId, true);
+              }
+            }
+
+            const latestConn = useConnectionStore.getState();
+            const hasMultiNode =
+              latestConn.devices.length > 1 || Object.keys(nextSessionsByNode).length > 1;
+            const nextSessions = hasMultiNode
+              ? projectTopLevelSessions(nextSessionsByNode, latestConn.viewScope, {
+                  pendingApprovalBySession: prev.pendingApprovalBySession,
+                  pendingDecisionBySession: nextDecisionMap,
+                })
+              : mergedBucket;
+
+            return {
+              sessions: nextSessions,
+              sessionsByNode: nextSessionsByNode,
+              nodeIdBySessionId: nextNodeIdIndex,
+              subSessionsByParentId: nextSubMap,
+              sessionsTotalByNode: {
+                ...prev.sessionsTotalByNode,
+                [nid]: Math.max(pageTotal, mergedBucket.length),
+              },
+              sessionsHasMoreByNode: {
+                ...prev.sessionsHasMoreByNode,
+                [nid]: nextHasMore,
+              },
+              loadingMoreSessionsByNode: {
+                ...prev.loadingMoreSessionsByNode,
+                [nid]: false,
+              },
+              ...(nextDecisionMap !== prev.pendingDecisionBySession
+                ? { pendingDecisionBySession: nextDecisionMap }
+                : {}),
+            };
+          });
+
+          return get().sessionsByNode[nid] ?? get().sessions;
+        } catch {
+          set((prev) => ({
+            loadingMoreSessionsByNode: { ...prev.loadingMoreSessionsByNode, [nid]: false },
+          }));
+          return get().sessionsByNode[nid] ?? get().sessions;
+        }
+      })().finally(() => {
+        if (inFlightLoadMoreByNode.get(nid) === task) {
+          inFlightLoadMoreByNode.delete(nid);
+        }
+      });
+
+      inFlightLoadMoreByNode.set(nid, task);
+      return task;
+    };
+
+    await Promise.all(targetNodeIds.map((nid) => loadSingleNodePage(nid)));
+    return get().sessions;
+  },
+
+  searchSessionsRemote: async (query: string, viewScope?: 'all' | string) => {
+    const trimmed = query.trim();
+    const gen = ++remoteSearchGen;
+    if (!trimmed) {
+      set((prev) => {
+        if (
+          !prev.remoteSearchQuery &&
+          !prev.remoteSearchLoading &&
+          Object.keys(prev.remoteSearchSessionsByNode).length === 0
+        ) {
+          return prev;
+        }
+        return {
+          remoteSearchQuery: '',
+          remoteSearchLoading: false,
+          remoteSearchSessionsByNode: {},
+        };
+      });
+      return;
+    }
+
+    const state = get();
+    const effectiveScope = (viewScope ?? useConnectionStore.getState().viewScope ?? 'all').trim() || 'all';
+    const candidateNodes: string[] = [];
+    if (effectiveScope === 'all') {
+      for (const [nid, hasMore] of Object.entries(state.sessionsHasMoreByNode)) {
+        if (hasMore) candidateNodes.push(nid);
+      }
+    } else if (state.sessionsHasMoreByNode[effectiveScope]) {
+      candidateNodes.push(effectiveScope);
+    }
+
+    if (candidateNodes.length === 0) {
+      set({
+        remoteSearchQuery: trimmed,
+        remoteSearchLoading: false,
+        remoteSearchSessionsByNode: {},
+      });
+      return;
+    }
+
+    set({
+      remoteSearchQuery: trimmed,
+      remoteSearchLoading: true,
+    });
+
+    const settled = await Promise.allSettled(
+      candidateNodes.map(async (nid) => {
+        const client = getScopedSessionClient(nid);
+        if (typeof client.listSessionsPage !== 'function') {
+          return { nid, sessions: [] as SessionSummary__Output[] };
+        }
+        const page = await client.listSessionsPage({
+          query: trimmed,
+          includeSubsessions: false,
+          limit: SESSION_REMOTE_SEARCH_LIMIT,
+          offset: 0,
+        });
+        const top = (page?.sessions ?? [])
+          .map((item) => normalizeSessionSummary(item))
+          .filter((item) => !isSubSessionSummary(item) && !isSessionRecentlyDeleted(item.sessionId));
+        return { nid, sessions: top };
+      }),
+    );
+
+    if (remoteSearchGen !== gen) return;
+
+    const nextByNode: Record<string, SessionSummary__Output[]> = {};
+    for (const res of settled) {
+      if (res.status === 'fulfilled' && res.value.sessions.length > 0) {
+        nextByNode[res.value.nid] = res.value.sessions;
+      }
+    }
+
+    set((prev) => {
+      const nextNodeIdIndex = { ...prev.nodeIdBySessionId };
+      for (const [nid, list] of Object.entries(nextByNode)) {
+        for (const item of list) {
+          if (!nextNodeIdIndex[item.sessionId]) {
+            nextNodeIdIndex[item.sessionId] = nid;
+          }
+        }
+      }
+      return {
+        remoteSearchLoading: false,
+        remoteSearchSessionsByNode: nextByNode,
+        nodeIdBySessionId: nextNodeIdIndex,
+      };
+    });
   },
 
   loadTagDefinitions: async (nodeId) => {
@@ -2961,6 +3416,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const client = getScopedSessionClient(targetNodeId);
     const gen = ++selectSessionGen;
     historyWindowEpoch += 1;
+    clearActiveSessionNoticeReconcileTimers();
 
     // 切换会话前先冲刷上一会话仍在批处理窗口内排队的流式帧。
     get().flushPendingFrames();
@@ -3151,6 +3607,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             mergedOptimistic.pendingApprovals,
             mergedOptimistic,
           );
+          const prunedSubmitted = pruneSubmittedQuestionToolIdsFromSnapshot(
+            sessionId,
+            mergedOptimistic,
+          );
           const filteredApprovals = filterOutOptimisticallyDismissedApprovals(
             sessionId,
             mergedOptimistic.pendingApprovals,
@@ -3252,6 +3712,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             pendingDecisionBySession: nextDecisionMap,
             ...(prunedDismissed
               ? { optimisticallyDismissedQuestionToolIdsBySession: buildDismissedQuestionToolIdsRecord() }
+              : {}),
+            ...(prunedSubmitted
+              ? { submittedQuestionToolIdsBySession: buildSubmittedQuestionToolIdsRecord() }
               : {}),
           };
         });
@@ -3430,6 +3893,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       resolveFocusedOrDefaultNodeId();
     selectSessionGen += 1;
     historyWindowEpoch += 1;
+    clearActiveSessionNoticeReconcileTimers();
     get().flushPendingFrames();
     if (prevId) {
       if (prevState.view.session?.sessionId === prevId) {
@@ -3596,6 +4060,24 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     useUiStore.getState().removeSessionReadSeq(req.sessionId, targetNodeId);
     clearSessionDeliveryLocalPayloads(req.sessionId);
     pendingOptimisticTurnsBySession.delete(req.sessionId);
+    const prevOffsetAfterDel = loadedOffsetByNode.get(targetNodeId);
+    if (prevOffsetAfterDel && prevOffsetAfterDel > 0) {
+      loadedOffsetByNode.set(targetNodeId, Math.max(0, prevOffsetAfterDel - 1));
+    }
+    set((prev) => {
+      const remoteBucket = prev.remoteSearchSessionsByNode[targetNodeId];
+      if (!remoteBucket || !remoteBucket.some((item) => item.sessionId === req.sessionId)) {
+        return prev;
+      }
+      const filtered = remoteBucket.filter((item) => item.sessionId !== req.sessionId);
+      const nextRemote = { ...prev.remoteSearchSessionsByNode };
+      if (filtered.length > 0) {
+        nextRemote[targetNodeId] = filtered;
+      } else {
+        delete nextRemote[targetNodeId];
+      }
+      return { remoteSearchSessionsByNode: nextRemote };
+    });
 
     if (get().activeSessionId === req.sessionId) {
       selectSessionGen += 1;
@@ -4812,13 +5294,24 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           };
           const restoredCommittedTurns = prev.view.committedTurns.slice(0, -1);
           const restoredFg =
-            priorWait.prevForegroundPhase ?? ('SESSION_FOREGROUND_PHASE_WAITING_ASYNC' as const);
-          // Q-09：若期间 runtimeState.revision 已前进，绝不用旧快照整体覆盖导致新审批/队列或修订号倒退！
+            restoredDecisionWaiting === true
+              ? ('SESSION_FOREGROUND_PHASE_WAITING_DECISION' as const)
+              : (priorWait.prevForegroundPhase ?? ('SESSION_FOREGROUND_PHASE_WAITING_ASYNC' as const));
+          const restoredWaitingTurnId =
+            restoredDecisionWaiting === true
+              ? (!newerRuntimeArrived && decisionSnap?.prevRuntimeWaitingDecisionTurnId) ||
+                prev.view.runtimeState?.waitingDecisionTurnId ||
+                ''
+              : restoredDecisionWaiting === false
+                ? ''
+                : undefined;
+          // Q-09 / BUG 0204 (#3)：若期间 runtimeState.revision 已前进，绝不用旧快照整体覆盖导致新审批/队列或修订号倒退；
+          // 同时必须透传 restoredDecisionWaiting 与 waitingDecisionTurnId，杜绝早退分支丢失飞途刚到达的 AskQuestion 等待态。
           const hasNewerWaitRuntime = hasNewerRuntimeStateRevision(
             prev.view.runtimeState?.revision,
             priorWait.prevRuntimeStateRevision,
           );
-          const restoredRt = hasNewerWaitRuntime
+          const baseRestoredRt = hasNewerWaitRuntime
             ? prev.view.runtimeState
               ? {
                   ...prev.view.runtimeState,
@@ -4836,6 +5329,22 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                     foregroundPhase: restoredFg,
                   }
                 : null));
+          const restoredRt =
+            baseRestoredRt && restoredDecisionWaiting !== undefined
+              ? {
+                  ...baseRestoredRt,
+                  waitingForDecision: restoredDecisionWaiting,
+                  ...(restoredWaitingTurnId !== undefined
+                    ? { waitingDecisionTurnId: restoredWaitingTurnId }
+                    : {}),
+                  ...(restoredDecisionWaiting
+                    ? {
+                        foregroundPhase:
+                          'SESSION_FOREGROUND_PHASE_WAITING_DECISION' as const,
+                      }
+                    : {}),
+                }
+              : baseRestoredRt;
           const patched = patchSessionSummaryInTopAndBuckets(
             prev.sessions,
             prev.sessionsByNode,
@@ -4846,6 +5355,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               activeTurnId: priorWait.prevActiveTurnId,
               turnStatus: priorWait.prevTurnStatus || 'TURN_STATUS_RUNNING',
               foregroundPhase: restoredFg,
+              ...(restoredDecisionWaiting !== undefined
+                ? { waitingForDecision: restoredDecisionWaiting }
+                : {}),
             }),
           );
           const nextViewSession = prev.view.session
@@ -4854,6 +5366,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 activeTurnId: priorWait.prevActiveTurnId,
                 turnStatus: priorWait.prevTurnStatus || 'TURN_STATUS_RUNNING',
                 foregroundPhase: restoredFg,
+                ...(restoredDecisionWaiting !== undefined
+                  ? { waitingForDecision: restoredDecisionWaiting }
+                  : {}),
               }
             : prev.view.session;
           const nextView: SessionViewState = {
@@ -5727,6 +6242,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         mergedWithOptimistic.pendingApprovals,
         mergedWithOptimistic,
       );
+      const prunedRefreshSubmitted = pruneSubmittedQuestionToolIdsFromSnapshot(
+        payload.sessionId,
+        mergedWithOptimistic,
+      );
       const filteredRefreshApprovals = filterOutOptimisticallyDismissedApprovals(
         payload.sessionId,
         mergedWithOptimistic.pendingApprovals,
@@ -5836,6 +6355,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         ...(prunedRefreshDismissed
           ? { optimisticallyDismissedQuestionToolIdsBySession: buildDismissedQuestionToolIdsRecord() }
           : {}),
+        ...(prunedRefreshSubmitted
+          ? { submittedQuestionToolIdsBySession: buildSubmittedQuestionToolIdsRecord() }
+          : {}),
       };
     });
     markSessionReadIfNeeded(
@@ -5932,6 +6454,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 normalizeForegroundPhaseForCompare(
                   resolveEffectiveForegroundPhase(cachedForNotice.view),
                 ) !== normalizeForegroundPhaseForCompare(changed.foregroundPhase)) ||
+              (changed.action === 'updated' &&
+                Boolean(changed.waitingForDecision) !==
+                  Boolean(
+                    cachedForNotice.view.session?.waitingForDecision ||
+                      cachedForNotice.view.runtimeState?.waitingForDecision,
+                  )) ||
               (Boolean(noticeSeqStr) && cachedForNotice.view.latestSeq !== noticeSeqStr),
           );
           if (shouldEvictForAction) {
@@ -6278,16 +6806,25 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                   }
                 : prev.view.session;
             const nextViewRuntime =
-              isActiveTarget &&
-              !nextWait &&
-              prev.view.runtimeState &&
-              (prev.view.runtimeState.waitingForDecision ||
-                Boolean(prev.view.runtimeState.waitingDecisionTurnId))
-                ? {
-                    ...prev.view.runtimeState,
-                    waitingForDecision: false,
-                    waitingDecisionTurnId: '',
-                  }
+              isActiveTarget && prev.view.runtimeState
+                ? !nextWait &&
+                  (prev.view.runtimeState.waitingForDecision ||
+                    Boolean(prev.view.runtimeState.waitingDecisionTurnId))
+                  ? {
+                      ...prev.view.runtimeState,
+                      waitingForDecision: false,
+                      waitingDecisionTurnId: '',
+                    }
+                  : nextWait &&
+                      (!prev.view.runtimeState.waitingForDecision ||
+                        (hasNoticeFgPhase &&
+                          prev.view.runtimeState.foregroundPhase !== noticeFgPhase))
+                    ? {
+                        ...prev.view.runtimeState,
+                        waitingForDecision: true,
+                        ...(hasNoticeFgPhase ? { foregroundPhase: noticeFgPhase } : {}),
+                      }
+                    : prev.view.runtimeState
                 : prev.view.runtimeState;
             const viewChanged =
               nextViewSession !== prev.view.session || nextViewRuntime !== prev.view.runtimeState;
@@ -6318,6 +6855,79 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                 : {}),
             };
           });
+          // BUG 0204 (#6c): 当活跃主会话通过 Notice 收到 waitingForDecision=true，但本地视图尚未拿到对应提问工具帧时，
+          // 经短暂防抖拉取快照执行静默对账，兜底首帧/跨流丢帧导致 Rim 缺失而不误弹断连横幅。
+          if (nextWait && get().activeSessionId === targetSid && !get().loadingSnapshot) {
+            const liveView = get().view;
+            const hasLocalAskAlready =
+              liveView.pendingApprovals.some((a) => isAskUserQuestionToolName(a.toolName)) ||
+              Boolean(
+                findPendingTurnAskQuestion(liveView.committedTurns, liveView.activeTurn, {
+                  runtimeWaitingForDecision: true,
+                  runtimeWaitingDecisionTurnId: liveView.runtimeState?.waitingDecisionTurnId,
+                }),
+              );
+            if (!hasLocalAskAlready) {
+              const timerKey = `decision:${targetSid}`;
+              const existingTimer = activeSessionNoticeReconcileTimers.get(timerKey);
+              if (existingTimer) clearTimeout(existingTimer);
+              const snapshotGen = selectSessionGen;
+              const timer = setTimeout(() => {
+                activeSessionNoticeReconcileTimers.delete(timerKey);
+                const cur = get();
+                if (selectSessionGen !== snapshotGen || cur.activeSessionId !== targetSid) return;
+                const alreadyRecovered =
+                  cur.view.pendingApprovals.some((a) => isAskUserQuestionToolName(a.toolName)) ||
+                  Boolean(
+                    findPendingTurnAskQuestion(cur.view.committedTurns, cur.view.activeTurn, {
+                      runtimeWaitingForDecision: true,
+                      runtimeWaitingDecisionTurnId: cur.view.runtimeState?.waitingDecisionTurnId,
+                    }),
+                  );
+                if (alreadyRecovered) return;
+                void getScopedSessionClient(noticeNodeId)
+                  .getSessionSnapshot(targetSid, 200)
+                  .then((snapshot) => {
+                    if (selectSessionGen !== snapshotGen || get().activeSessionId !== targetSid) {
+                      return;
+                    }
+                    const hydrated = hydrateSessionSnapshot(
+                      snapshot,
+                      seedDeliveryDraftsForSession(targetSid, get().view.deliveryDrafts),
+                    );
+                    set((prev) => {
+                      if (selectSessionGen !== snapshotGen || prev.activeSessionId !== targetSid) {
+                        return prev;
+                      }
+                      const merged = mergePendingOptimisticTurnIntoView(
+                        targetSid,
+                        mergeRefreshedSessionSnapshot(prev.view, hydrated),
+                      );
+                      const filteredApprovals = filterOutOptimisticallyDismissedApprovals(
+                        targetSid,
+                        merged.pendingApprovals,
+                      );
+                      const finalView =
+                        filteredApprovals === merged.pendingApprovals
+                          ? merged
+                          : { ...merged, pendingApprovals: filteredApprovals };
+                      return {
+                        view: finalView,
+                        committedTurns: finalView.committedTurns,
+                        activeTurn: finalView.activeTurn,
+                        pendingDecisionBySession: setSessionPendingDecision(
+                          prev.pendingDecisionBySession,
+                          targetSid,
+                          isViewWaitingForDecision(finalView, targetSid),
+                        ),
+                      };
+                    });
+                  })
+                  .catch(() => {});
+              }, 120);
+              activeSessionNoticeReconcileTimers.set(timerKey, timer);
+            }
+          }
         }
       }
       void get().refreshSessions('', '', noticeNodeId);
@@ -6608,6 +7218,76 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             })
             .catch(() => {});
         }
+      } else if (
+        sessionId === state.activeSessionId &&
+        normalizedApprovalId &&
+        !state.loadingSnapshot &&
+        !state.view.pendingApprovals.some((item) => item.approvalId === normalizedApprovalId) &&
+        !hasResolvedApprovalInView(state.view, normalizedApprovalId)
+      ) {
+        // BUG 0204 (#6b): 活跃主会话自身收到 approvalPending Notice 但实时流尚未送达 approvalRequested 时，
+        // 经 120ms 防抖拉取快照对账补齐缺失审批，既避免正常流式双拉取又消除「侧栏亮红点但主视图无 Rim」。
+        const targetSid = sessionId;
+        const timerKey = `approval:${targetSid}`;
+        const existingTimer = activeSessionNoticeReconcileTimers.get(timerKey);
+        if (existingTimer) clearTimeout(existingTimer);
+        const snapshotGen = selectSessionGen;
+        const timer = setTimeout(() => {
+          activeSessionNoticeReconcileTimers.delete(timerKey);
+          const cur = get();
+          if (selectSessionGen !== snapshotGen || cur.activeSessionId !== targetSid) return;
+          if (
+            isApprovalOptimisticallyDismissed(normalizedApprovalId) ||
+            resolvedApprovalNoticeIds.has(normalizedApprovalId) ||
+            cur.view.pendingApprovals.some((item) => item.approvalId === normalizedApprovalId) ||
+            hasResolvedApprovalInView(cur.view, normalizedApprovalId)
+          ) {
+            return;
+          }
+          void getScopedSessionClient(noticeNodeId)
+            .getSessionSnapshot(targetSid, 200)
+            .then((snapshot) => {
+              if (selectSessionGen !== snapshotGen || get().activeSessionId !== targetSid) {
+                return;
+              }
+              const incoming = (snapshot.pendingApprovals ?? [])
+                .map((item) => normalizePendingApproval(item))
+                .filter(
+                  (item) =>
+                    !resolvedApprovalNoticeIds.has(item.approvalId) &&
+                    !isApprovalOptimisticallyDismissed(item.approvalId),
+                );
+              if (incoming.length === 0) return;
+              set((prev) => {
+                if (selectSessionGen !== snapshotGen || prev.activeSessionId !== targetSid) {
+                  return prev;
+                }
+                const merged = mergePendingApprovals(
+                  prev.view.pendingApprovals,
+                  incoming,
+                  prev.view,
+                );
+                if (merged.length === prev.view.pendingApprovals.length) return prev;
+                const nextIdsMap = syncSessionApprovalsInMap(
+                  prev.pendingApprovalIdsBySession,
+                  targetSid,
+                  merged,
+                  prev.view.session?.parentSessionId ?? '',
+                  prev.pendingApprovalBySession,
+                );
+                return {
+                  view: { ...prev.view, pendingApprovals: merged },
+                  pendingApprovalIdsBySession: nextIdsMap,
+                  pendingApprovalBySession: derivePendingCounts(
+                    nextIdsMap,
+                    prev.pendingApprovalBySession,
+                  ),
+                };
+              });
+            })
+            .catch(() => {});
+        }, 120);
+        activeSessionNoticeReconcileTimers.set(timerKey, timer);
       }
     } else if (frame.payload === 'approvalResolved' && frame.approvalResolved) {
       const { sessionId, approvalId } = frame.approvalResolved;
@@ -6728,6 +7408,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     evictCachedSessionViewsForNode(cleanNodeId);
     resetCoordinatorForNode(cleanNodeId);
     refreshSessionsGenByNode.delete(cleanNodeId);
+    loadedOffsetByNode.delete(cleanNodeId);
+    inFlightLoadMoreByNode.delete(cleanNodeId);
     const scopePrefix = `${cleanNodeId}\0`;
     for (const key of [...inFlightRefreshByScope.keys()]) {
       if (key.startsWith(scopePrefix)) inFlightRefreshByScope.delete(key);
@@ -6771,6 +7453,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     set((prev) => {
       const nextSessionsByNode = { ...prev.sessionsByNode };
       delete nextSessionsByNode[cleanNodeId];
+      const nextSessionsTotalByNode = { ...prev.sessionsTotalByNode };
+      delete nextSessionsTotalByNode[cleanNodeId];
+      const nextSessionsHasMoreByNode = { ...prev.sessionsHasMoreByNode };
+      delete nextSessionsHasMoreByNode[cleanNodeId];
+      const nextLoadingMoreByNode = { ...prev.loadingMoreSessionsByNode };
+      delete nextLoadingMoreByNode[cleanNodeId];
+      const nextRemoteSearchByNode = { ...prev.remoteSearchSessionsByNode };
+      delete nextRemoteSearchByNode[cleanNodeId];
       const nextTagDefinitionsByNode = { ...prev.tagDefinitionsByNode };
       delete nextTagDefinitionsByNode[cleanNodeId];
       const focusedAfterDrop = resolveFocusedOrDefaultNodeId();
@@ -6813,6 +7503,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       return {
         sessions: nextSessions,
         sessionsByNode: nextSessionsByNode,
+        sessionsTotalByNode: nextSessionsTotalByNode,
+        sessionsHasMoreByNode: nextSessionsHasMoreByNode,
+        loadingMoreSessionsByNode: nextLoadingMoreByNode,
+        remoteSearchSessionsByNode: nextRemoteSearchByNode,
         tagDefinitionsByNode: nextTagDefinitionsByNode,
         ...(cleanNodeId === focusedAfterDrop ? { tagDefinitions: [] } : {}),
         nodeIdBySessionId: nextNodeIdBySessionId,
@@ -6861,6 +7555,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     optimisticallyDismissedApprovalsById.clear();
     submittedQuestionToolIdsBySessionMap.clear();
     queuedQuestionReplyBySession.clear();
+    clearActiveSessionNoticeReconcileTimers();
     clearAllRecentlyDeletedSessions();
     resetSessionBatcherForTests();
     const empty = createEmptySessionViewState();
@@ -6878,6 +7573,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       committedTurns: empty.committedTurns,
       activeTurn: empty.activeTurn,
       loadingSessions: false,
+      sessionsTotalByNode: {},
+      sessionsHasMoreByNode: {},
+      loadingMoreSessionsByNode: {},
+      remoteSearchQuery: '',
+      remoteSearchLoading: false,
+      remoteSearchSessionsByNode: {},
       loadingSnapshot: false,
       loadingOlderMessages: false,
       olderMessagesError: null,

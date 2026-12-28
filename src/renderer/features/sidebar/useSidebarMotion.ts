@@ -25,7 +25,7 @@ import {
   type ResolvedMotionMode,
 } from '@/lib/motion';
 import type { SidebarSessionIndicator } from '@/stores/ui.store';
-import type { SidebarStatusGroup, SidebarStatusSection } from './projectTreeHelpers';
+import type { SidebarSectionId, SidebarStatusSection } from './projectTreeHelpers';
 
 // ==============================
 // 导出纯分类算法与状态竖线淡出辅助
@@ -35,8 +35,8 @@ import type { SidebarStatusGroup, SidebarStatusSection } from './projectTreeHelp
 export interface SidebarCardLayoutSnapshot {
   /** 会话唯一标识（虚拟模式优先传入 `${nodeId}::${sessionId}` 复合键，兼容旧调用传裸 `sessionId`）。 */
   readonly sessionId: string;
-  /** 所属状态分组 ID。 */
-  readonly sectionId: SidebarStatusGroup;
+  /** 所属分组 ID（状态分组或虚拟工作区分组）。 */
+  readonly sectionId: SidebarSectionId;
   /** 在所属分组内的 0-based 下标。 */
   readonly index: number;
   /** 相对列表内容容器顶部的垂直像素偏移。 */
@@ -119,7 +119,7 @@ export function classifySidebarCardMoves(
 
   // 先识别同分组内发生组内名次变化的条目，以便区分主动跳位卡与被动让位卡
   const sameSectionReorderedByGroup = new Map<
-    SidebarStatusGroup,
+    SidebarSectionId,
     Array<{ readonly sessionId: string; readonly deltaIndex: number; readonly deltaY: number }>
   >();
 
@@ -194,7 +194,7 @@ export interface UseSidebarCardChoreographyOptions {
   /** 当前渲染的侧栏状态分组列表。 */
   readonly sections: readonly SidebarStatusSection[];
   /** 折叠分组映射。 */
-  readonly collapsedGroups: Readonly<Partial<Record<SidebarStatusGroup, boolean>>>;
+  readonly collapsedGroups: Readonly<Partial<Record<SidebarSectionId, boolean>>>;
   /** 切节点/搜索/筛选等上下文切换重置键（变更时静默重建坐标基线，不触发重排飞动）。 */
   readonly resetKey: string;
   /** 解析后的动效档位。 */
@@ -654,7 +654,7 @@ export function useSidebarCardChoreography({
     );
     let foundNestedRows = false;
     sectionEls.forEach((secEl) => {
-      const groupId = secEl.dataset.statusGroup as SidebarStatusGroup | undefined;
+      const groupId = secEl.dataset.statusGroup as SidebarSectionId | undefined;
       if (!groupId) return;
       const rows = secEl.querySelectorAll<HTMLElement>(
         '[data-slot="sidebar-session-row"][data-session-id]',
@@ -663,7 +663,7 @@ export function useSidebarCardChoreography({
         foundNestedRows = true;
       }
       rows.forEach((rowEl, idx) => {
-        const sid = rowEl.dataset.sessionKey || rowEl.dataset.sessionId;
+        const sid = rowEl.dataset.rowKey || rowEl.dataset.sessionKey || rowEl.dataset.sessionId;
         if (!sid) return;
         const top = rowEl.getBoundingClientRect().top - containerRect.top;
         const snap: SidebarCardLayoutSnapshot = {
@@ -679,13 +679,13 @@ export function useSidebarCardChoreography({
     });
 
     if (!foundNestedRows) {
-      const groupCounters = new Map<SidebarStatusGroup, number>();
+      const groupCounters = new Map<SidebarSectionId, number>();
       const flatRowEls = container.querySelectorAll<HTMLElement>(
         '[data-slot="sidebar-session-row"][data-session-id]',
       );
       flatRowEls.forEach((rowEl) => {
-        const sid = rowEl.dataset.sessionKey || rowEl.dataset.sessionId;
-        const groupId = rowEl.dataset.statusGroup as SidebarStatusGroup | undefined;
+        const sid = rowEl.dataset.rowKey || rowEl.dataset.sessionKey || rowEl.dataset.sessionId;
+        const groupId = rowEl.dataset.statusGroup as SidebarSectionId | undefined;
         if (!sid || !groupId) return;
         const parsedIdx =
           rowEl.dataset.sectionIndex !== undefined

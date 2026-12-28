@@ -5,7 +5,8 @@
  * 与 {@link @/features/sidebar#SidebarPanel}、{@link @/features/projects#WorkspaceSidebarPanel}、
  * {@link @/features/automation/AutomationSidebarPanel#AutomationSidebarPanel} 及
  * {@link @/features/usage/UsageSidebarPanel#UsageSidebarPanel} 像素级对齐 `WorkbenchShell` 240px 左侧槽位：
- * - `integrated` 模式采用「顶部 52px 拖拽留白行（避让 macOS 红绿灯与固定折叠按钮）+ 下方 `Verdor` 字标操作行」，
+ * - `integrated` 模式由顶栏直接承接 52px/48px 高度（macOS 非全屏下左侧留 `pl-[80px]` 避让红绿灯与固定折叠键），
+ *   并在其内放置 `Verdor` 字标与快捷操作按钮，下方紧贴最顶层渲染共享 `SidebarSearchInput`，
  *   容器严格 `w-full` 贴合外层 `sidebarWidth`，彻底杜绝双重扣除 `ACTIVITY_BAR_WIDTH` 产生的 52px 空白死缝；
  * - 置顶「发现市场」「已安装总览」「市场源」一级导览，下方按「已启用插件」「未启用 / 待确认」「MCP 服务」「独立技能」分组，
  *   配合平滑 `useHoverPlate` 滑板（`transition` + 行 `z-[1]`）与底部 `NodeSwitcher` 收口（`integrated` 下隐藏与 `ActivityBar` 重复的主题/设置按钮）。
@@ -25,16 +26,14 @@ import {
   Plug,
   Plus,
   Puzzle,
-  Search,
   Settings,
   Sun,
-  X,
 } from 'lucide-react';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { StatusSpine, type StatusSpineTone } from '@/components/ui/status-badge';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
-import { NodeSwitcher } from '@/features/sidebar';
+import { NodeSwitcher, SidebarSearchInput } from '@/features/sidebar';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
@@ -344,8 +343,8 @@ export const MarketSidebarPanel: React.FC<MarketSidebarPanelProps> = ({
 
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
-  const showTrafficLightSpacer =
-    isElectron && isMacPlatform() && !isWindowFullscreen && !integrated;
+  const hasMacTrafficLights = isElectron && isMacPlatform() && !isWindowFullscreen;
+  const showTrafficLightSpacer = hasMacTrafficLights && !integrated;
   const enableHeaderDragRegion = isElectron && !inDrawer && !isPeek;
   const commandPaletteHint = React.useMemo(
     () => (isMacPlatform() ? '⌘K' : 'Ctrl+K'),
@@ -379,21 +378,17 @@ export const MarketSidebarPanel: React.FC<MarketSidebarPanelProps> = ({
         className,
       )}
     >
-      {/* 顶栏安全拖拽留白（对齐 UsageSidebarPanel / WorkspaceSidebarPanel：彻底避让 macOS 红绿灯与固定折叠按钮） */}
-      {integrated ? (
-        <div
-          aria-hidden="true"
-          className={cn('verdor-drag-region shrink-0', isElectron ? 'h-[52px]' : 'h-12')}
-        />
-      ) : null}
-
-      {/* 1. 品牌与快捷操作行 */}
+      {/* 1. 顶栏：集成态直接并入顶部 52px/48px 顶栏展示 Verdor 字标与快捷操作按钮 */}
       <div
         data-slot="market-sidebar-header"
         className={cn(
-          'flex shrink-0 items-center justify-between px-3',
+          'flex shrink-0 items-center justify-between gap-2',
           enableHeaderDragRegion && 'verdor-drag-region',
-          integrated ? 'mb-2 h-8' : showTrafficLightSpacer ? 'h-[52px]' : 'h-12',
+          integrated
+            ? cn(isElectron ? 'h-[52px]' : 'h-12', hasMacTrafficLights ? 'pl-[80px] pr-2' : 'px-2')
+            : showTrafficLightSpacer
+              ? 'h-[52px] px-3'
+              : 'h-12 px-3',
         )}
         style={
           enableHeaderDragRegion
@@ -403,11 +398,12 @@ export const MarketSidebarPanel: React.FC<MarketSidebarPanelProps> = ({
       >
         <div
           className={cn(
-            'flex items-center px-1 py-1 select-none',
+            'flex shrink-0 items-center py-1 select-none',
+            !integrated && 'px-1',
             showTrafficLightSpacer && 'pl-[80px]',
           )}
         >
-          <span className="verdor-brand-script text-foreground">Verdor</span>
+          <span className="verdor-brand-script whitespace-nowrap text-foreground">Verdor</span>
         </div>
 
         <div
@@ -420,7 +416,10 @@ export const MarketSidebarPanel: React.FC<MarketSidebarPanelProps> = ({
             aria-label={t('market.sidebar.addButtonTitle')}
             title={t('market.sidebar.addButtonTitle')}
             onClick={() => selectCenterItem({ kind: 'add' })}
-            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground"
+            className={cn(
+              'flex cursor-pointer items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-sidebar-accent hover:text-foreground',
+              integrated ? 'size-8' : 'size-7',
+            )}
           >
             <Plus className="size-4" strokeWidth={1.85} />
           </button>
@@ -450,50 +449,17 @@ export const MarketSidebarPanel: React.FC<MarketSidebarPanelProps> = ({
 
       {/* 2. 搜索筛选框 */}
       <div className={integrated ? 'shrink-0 px-2 pb-1.5' : 'shrink-0 px-2.5 pb-1.5'}>
-        <div className="relative flex items-center">
-          <Search
-            className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && query) {
-                e.stopPropagation();
-                setQuery('');
-              }
-            }}
-            aria-label={t('market.sidebar.searchAria')}
-            placeholder={t('market.sidebar.searchPlaceholder')}
-            className={cn(
-              'h-8 w-full select-text border border-sidebar-border pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none',
-              integrated ? 'rounded-lg bg-transparent' : 'rounded-md bg-background',
-            )}
-          />
-          {query ? (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              aria-label={t('market.sidebar.clearSearch')}
-              className="absolute right-2 flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-            >
-              <X className="size-3" strokeWidth={1.85} />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setCommandPaletteOpen(true)}
-              className="absolute right-2.5 cursor-pointer font-mono text-[10.5px] font-medium text-muted-foreground/80 tx-fast hover:text-foreground"
-              title={t('usage.sidebar.commandPaletteTitle', { shortcut: commandPaletteHint })}
-              aria-label={t('usage.sidebar.commandPaletteAria')}
-            >
-              {commandPaletteHint}
-            </button>
-          )}
-        </div>
+        <SidebarSearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder={t('market.sidebar.searchPlaceholder')}
+          ariaLabel={t('market.sidebar.searchAria')}
+          clearAriaLabel={t('market.sidebar.clearSearch')}
+          integrated={integrated}
+          commandPaletteTitle={t('usage.sidebar.commandPaletteTitle', { shortcut: commandPaletteHint })}
+          commandPaletteAriaLabel={t('usage.sidebar.commandPaletteAria')}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        />
       </div>
 
       {/* 3. 中部唯一滚动区（平滑悬停滑板 + 无原生滚动条） */}

@@ -11,7 +11,7 @@
 
 import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
-import { Cpu, FolderGit2, GitBranch, MessageSquare, Pencil, Sparkles } from 'lucide-react';
+import { Cpu, FolderGit2, Folders, GitBranch, MessageSquare, Pencil, Sparkles } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
@@ -30,7 +30,11 @@ import { useSessionStore } from '@/stores/session.store';
 import { type SidebarSessionIndicator, useUiStore } from '@/stores/ui.store';
 import { resolveDeviceDisplayName, resolveDeviceLinkLabel } from './deviceDisplayHelpers';
 import { SessionRecapCard } from './SessionRecapCard';
-import { parseSessionTimestamp, type SidebarStatusSection } from './projectTreeHelpers';
+import {
+  matchSessionWorkspacePresets,
+  parseSessionTimestamp,
+  type SidebarStatusSection,
+} from './projectTreeHelpers';
 import {
   bindSessionHoverIntent,
   DETAIL_CLOSE_DELAY_MS,
@@ -174,6 +178,14 @@ export const SessionDetailHoverCard: React.FC<
   const effectiveProjectsById = useProjectStore((s) =>
     (effectiveNodeId ? s.byNode[effectiveNodeId]?.projectsById : undefined) ?? s.projectsById,
   );
+  const effectiveWorkspacePresets = useProjectStore((s) =>
+    (effectiveNodeId ? s.byNode[effectiveNodeId]?.workspacePresets : undefined) ??
+    s.workspacePresets,
+  );
+  const effectiveRegisteredRepos = useProjectStore((s) =>
+    (effectiveNodeId ? s.byNode[effectiveNodeId]?.registeredRepos : undefined) ??
+    s.registeredRepos,
+  );
   const forkedSourceId = (session?.forkedFromSessionId || '').trim();
   const forkedFromTitle = useSessionStore((s) => {
     if (!forkedSourceId) return '';
@@ -285,6 +297,18 @@ export const SessionDetailHoverCard: React.FC<
   const mounts = React.useMemo(
     () => (session ? resolveSessionMounts(session, effectiveProjectsById) : []),
     [effectiveProjectsById, session],
+  );
+  const matchedWorkspaces = React.useMemo(
+    () =>
+      session && effectiveWorkspacePresets.length > 0
+        ? matchSessionWorkspacePresets(
+            session,
+            effectiveProjectsById,
+            effectiveWorkspacePresets,
+            effectiveRegisteredRepos,
+          )
+        : [],
+    [effectiveProjectsById, effectiveRegisteredRepos, effectiveWorkspacePresets, session],
   );
   const tags = session?.tags ?? [];
   const statusMeta: IndicatorDetailMeta = activity
@@ -432,8 +456,25 @@ export const SessionDetailHoverCard: React.FC<
                 {activity.footer && <p className="break-all font-mono text-[11px]">{activity.footer}</p>}
               </div>
             ) : session && modelMeta && <>
-            {/* 关联项目：无框悬停高亮行（零灰盒套娃与嵌套分支白框） */}
+            {/* 关联虚拟工作区与项目：无框悬停高亮行（零灰盒套娃与嵌套分支白框） */}
             <div className="mt-3">
+              {matchedWorkspaces.length > 0 ? (
+                <div
+                  data-slot="session-detail-workspaces"
+                  className="mb-1.5 flex flex-wrap items-center gap-1.5"
+                >
+                  {matchedWorkspaces.map((match) => (
+                    <span
+                      key={match.preset.workspaceId || match.preset.name}
+                      data-slot="session-detail-workspace-pill"
+                      className="inline-flex h-5 max-w-full items-center gap-1 rounded-sm bg-emphasis/10 px-1.5 text-[11px] font-medium leading-none text-emphasis"
+                    >
+                      <Folders className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="truncate">{match.preset.name}</span>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
               {mounts.length === 0 ? (
                 <div
                   data-slot="session-detail-free-chat"

@@ -180,6 +180,9 @@ export function applySessionFrame(
         shouldApply && preserveLocalOptimisticTurn
           ? {
               ...incoming,
+              // BUG 0204 (#3): 乐观发送期间暂压 waitingForDecision 时严禁拉高 revision（对齐 watchAttached），
+              // 确保若发送拒单/失败回滚，rollbackOptimisticUserTurn 不会误判已收到新版非等待态而永久丢失问答卡。
+              revision: prev.runtimeState?.revision ?? '0',
               activeTurnId: prev.activeTurnId,
               turnStatus: 'TURN_STATUS_RUNNING' as const,
               waitingForDecision: false,

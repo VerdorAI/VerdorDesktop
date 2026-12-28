@@ -297,7 +297,14 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
 
     expect(html).not.toContain('Command + K');
     expect(html).not.toContain('Ctrl + K');
-    expect(html.includes('⌘K') || html.includes('Ctrl+K')).toBe(true);
+    const shortcutBtn = html.match(
+      /<button[^>]*data-slot="sidebar-search-shortcut"[^>]*>([\s\S]*?)<\/button>/,
+    );
+    expect(shortcutBtn).not.toBeNull();
+    expect(
+      (shortcutBtn?.[1] ?? '').includes('sidebar-search-shortcut-command-icon') ||
+        (shortcutBtn?.[1] ?? '').includes('Ctrl+K'),
+    ).toBe(true);
 
     expect(html).toContain('rounded-xl');
     expect(html).not.toContain('rounded-2xl');

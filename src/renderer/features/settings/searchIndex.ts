@@ -92,6 +92,11 @@ const SEARCH_ITEM_BLUEPRINTS: readonly SettingsSearchItemBlueprint[] = Object.fr
   { id: 'appearance-color-palette', sectionId: 'appearance', rowId: 'settings-row-color-palette' },
   { id: 'appearance-ui-language', sectionId: 'appearance', rowId: 'settings-row-ui-language' },
   { id: 'appearance-chat-timeline', sectionId: 'appearance', rowId: 'settings-row-chat-timeline' },
+  {
+    id: 'appearance-sidebar-group-limit',
+    sectionId: 'appearance',
+    rowId: 'settings-row-sidebar-group-limit',
+  },
   { id: 'appearance-board-placement', sectionId: 'appearance', rowId: 'settings-row-board-placement' },
   { id: 'appearance-motion', sectionId: 'appearance', rowId: 'settings-row-motion' },
   { id: 'appearance-ambient-background', sectionId: 'appearance', rowId: 'settings-row-ambient-background' },

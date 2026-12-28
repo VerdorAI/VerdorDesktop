@@ -88,6 +88,9 @@ export type SidebarSessionIndicator = 'approval_needed' | 'running' | 'failed' |
 /** 侧边栏顶部三段式会话类型筛选枚举（全部 / 自由对话 / 项目）。 */
 export type SidebarKindFilter = 'all' | 'free' | 'project';
 
+/** 左侧边栏列表组织视角：按状态流优先级（默认）、按虚拟工作区分组或仅查看纯自由对话。 */
+export type SidebarViewMode = 'status' | 'workspace' | 'free';
+
 /** 设置分类所属作用域：`'app'` 为本机桌面端/浏览器生效，`'device'` 为随目标设备服务联动。 */
 export type SettingsScope = 'app' | 'device';
 
@@ -366,6 +369,10 @@ export interface UiStoreState {
   sidebarPeekOpen: boolean;
   /** 左侧边栏搜索过滤关键词。 */
   sidebarQuery: string;
+  /** 左侧边栏列表组织视角（状态优先级流 / 虚拟工作区分组 / 自由对话）。 */
+  sidebarViewMode: SidebarViewMode;
+  /** 侧边栏「分组」视图每个分组默认先展示的对话条数上限（`0` 表示全部显示，`3`–`20` 为分批载入条数，默认 `5`）。 */
+  sidebarWorkspaceGroupLimit: number;
   /** 左侧边栏三段类型筛选（全部 / 自由对话 / 项目）。 */
   sidebarKindFilter: SidebarKindFilter;
   /** 左侧边栏按特定仓库细筛的仓库名或标识（空表示全部项目）。 */
@@ -593,6 +600,10 @@ export interface UiStoreState {
   setSidebarPeekOpen: (open: boolean) => void;
   /** 更新左侧边栏对话搜索过滤关键字。 */
   setSidebarQuery: (query: string) => void;
+  /** 切换左侧边栏列表组织视角（按状态流或按虚拟工作区分组），并持久化至本地存储。 */
+  setSidebarViewMode: (mode: SidebarViewMode) => void;
+  /** 设置侧边栏「分组」视图每组默认展示对话条数上限（`0` 表示不限，`3`–`20` 自动限幅）并异步持久化。 */
+  setSidebarWorkspaceGroupLimit: (limit: number) => void;
   /** 切换左侧边栏三段类型筛选（全部 / 自由对话 / 项目）。 */
   setSidebarKindFilter: (kind: SidebarKindFilter) => void;
   /** 切换左侧边栏按特定项目仓库细筛（传 `null` 清除）。 */

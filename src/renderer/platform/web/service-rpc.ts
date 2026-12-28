@@ -782,6 +782,7 @@ export async function listSessionsPageViaConnect(
           projectId,
           parentSessionId: '',
           includeSubsessions: false,
+          query: undefined,
           limit: undefined,
           offset: undefined,
         }
@@ -790,6 +791,7 @@ export async function listSessionsPageViaConnect(
           projectId: workspaceRootOrInput.projectId ?? projectId ?? '',
           parentSessionId: workspaceRootOrInput.parentSessionId ?? '',
           includeSubsessions: Boolean(workspaceRootOrInput.includeSubsessions),
+          query: workspaceRootOrInput.query,
           limit: workspaceRootOrInput.limit,
           offset: workspaceRootOrInput.offset,
         };
@@ -801,6 +803,7 @@ export async function listSessionsPageViaConnect(
     includeSubsessions: resolved.includeSubsessions,
     ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
     ...(resolved.parentSessionId ? { parentSessionId: resolved.parentSessionId } : {}),
+    ...(resolved.query ? { query: resolved.query } : {}),
     ...(resolved.limit !== undefined ? { limit: resolved.limit } : {}),
     ...(resolved.offset !== undefined ? { offset: resolved.offset } : {}),
   };

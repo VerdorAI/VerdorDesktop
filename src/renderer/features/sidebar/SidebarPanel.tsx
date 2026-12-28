@@ -12,12 +12,12 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   SquarePen,
-  Search,
   Settings,
   Store,
   Sun,
 } from 'lucide-react';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
+import { SegmentedControl, type SegmentedControlOption } from '@/components/ui/segmented-control';
 import { StatusSpine } from '@/components/ui/status-badge';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
@@ -37,12 +37,14 @@ import {
   FLOATING_EDGE_GAP,
   SIDEBAR_WIDTH_MAX,
   SIDEBAR_WIDTH_MIN,
+  type SidebarViewMode,
   useUiStore,
 } from '@/stores/ui.store';
 import { NodeSwitcher } from './NodeSwitcher';
 import { ArchiveList, ArchiveToggle } from '@/features/archive/ArchiveList';
 import { useArchiveStore } from '@/stores/archive.store';
 import { ProjectTree } from './ProjectTree';
+import { SidebarSearchInput } from './SidebarSearchInput';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 
 // ==============================
@@ -126,7 +128,7 @@ function useSafeSidebarNavRoute(enabled: boolean): SidebarNavRouteKind {
  *
  * @remarks
  * 依赖 TanStack Router（`useNavigate`）及 `uiStore` / `connectionStore` / `sessionStore`：
- * - **四段式固定布局**：顶栏（含「Verdor」字标与右侧「新对话」图标按钮）、搜索栏、中部唯一滚动的 {@link ProjectTree}（`overflow-y-auto no-scrollbar`）与底部收口区（其余区段均 `shrink-0` 静止）；
+ * - **四段式固定布局**：顶栏（集成态直接融合至窗口顶部 `52px`/`48px` 顶栏，左侧展示「Verdor」字标并在 macOS 非全屏下避让红绿灯与折叠键，右侧展示「新对话」图标按钮）、置顶共享搜索栏（{@link SidebarSearchInput}）、中部唯一滚动的 {@link ProjectTree}（`overflow-y-auto no-scrollbar`）与底部收口区（其余区段均 `shrink-0` 静止）；
  * - **Electron macOS 平台适配**：在桌面端非抽屉非预览态（`isElectron && !inDrawer && !isPeek`）下，顶栏启用 `-webkit-app-region: drag` 拖拽区，并保留 `pl-[68px]` 红绿灯窗口控制安全留白，内部按钮标记 `no-drag`；
  * - **右缘 6px 调宽手柄**：桌面嵌入模式及固定悬浮卡片模式下挂载，拖拽受 `[SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX]` 约束，组件卸载时自动注销全局鼠标监听并清理 `resizing-col` 类名。
  *
@@ -157,6 +159,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = React.memo(function Sid
   const viewingArchive = useArchiveStore((s) => s.supported && s.viewing);
   const sidebarQuery = useUiStore((s) => s.sidebarQuery);
   const setSidebarQuery = useUiStore((s) => s.setSidebarQuery);
+  const sidebarViewMode = useUiStore((s) => s.sidebarViewMode ?? 'status');
+  const setSidebarViewMode = useUiStore((s) => s.setSidebarViewMode);
   const sidebarKindFilter = useUiStore((s) => s.sidebarKindFilter);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const settingsModalOpen = useUiStore((s) => s.settingsModalOpen);
@@ -223,13 +227,34 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = React.memo(function Sid
     () => (isMacPlatform() ? '⌘N' : 'Ctrl+N'),
     [],
   );
-  // 仅 Electron macOS 非全屏窗口左上角存在原生红绿灯 (x=20, y=19，垂直中心 y=26px)，非集成态侧栏需为其让位
-  const showTrafficLightSpacer = isElectron && isMacPlatform() && !isWindowFullscreen && !integrated;
+  const viewModeOptions = React.useMemo<readonly SegmentedControlOption<SidebarViewMode>[]>(
+    () => [
+      {
+        value: 'status',
+        label: t('sidebar.panel.viewModeStatus'),
+        dataSlot: 'sidebar-view-mode-status',
+      },
+      {
+        value: 'workspace',
+        label: t('sidebar.panel.viewModeGroup'),
+        dataSlot: 'sidebar-view-mode-workspace',
+      },
+      {
+        value: 'free',
+        label: t('sidebar.panel.viewModeFree'),
+        dataSlot: 'sidebar-view-mode-free',
+      },
+    ],
+    [t],
+  );
+  // Electron macOS 非全屏窗口左上角存在原生红绿灯与固定折叠键（左缘占 0..124px），集成与非集成态均需为其让位
+  const hasMacTrafficLights = isElectron && isMacPlatform() && !isWindowFullscreen;
+  const showTrafficLightSpacer = hasMacTrafficLights && !integrated;
   const enableHeaderDragRegion = isElectron && !inDrawer && !isPeek;
 
   const handleOpenNewChat = React.useCallback(() => {
     openNewSessionDraft('');
-    if (sidebarKindFilter !== 'free' && selectedFilterRepoId) {
+    if (sidebarViewMode !== 'free' && sidebarKindFilter !== 'free' && selectedFilterRepoId) {
       setDraftRepoIds([selectedFilterRepoId]);
     } else {
       setDraftRepoIds([]);
@@ -254,6 +279,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = React.memo(function Sid
     selectedFilterRepoId,
     setDraftRepoIds,
     sidebarKindFilter,
+    sidebarViewMode,
   ]);
 
   const handleOpenMarket = React.useCallback(() => {
@@ -425,19 +451,19 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = React.memo(function Sid
         className,
       )}
     >
-      {integrated && (
-        <div
-          aria-hidden="true"
-          className={cn('verdor-drag-region shrink-0', isElectron ? 'h-[52px]' : 'h-12')}
-        />
-      )}
-      {/* 1. 固定顶栏（strict shrink-0） */}
+      {/* 1. 固定顶栏（strict shrink-0；集成态直接占据顶部 52px/48px 顶栏承接 Verdor 字标与新建对话按钮） */}
       <div
         data-slot="sidebar-header"
         className={cn(
-          'flex shrink-0 items-center justify-between',
+          'flex shrink-0 items-center justify-between gap-2',
           enableHeaderDragRegion && 'verdor-drag-region',
-          integrated ? 'h-8 mb-2 pl-1 pr-2.5' : isFloatingCard ? 'h-10 px-3' : showTrafficLightSpacer ? 'h-[52px] px-3' : 'h-12 px-3',
+          integrated
+            ? cn(isElectron ? 'h-[52px]' : 'h-12', hasMacTrafficLights ? 'pl-[80px] pr-2' : 'pl-1 pr-2')
+            : isFloatingCard
+              ? 'h-10 px-3'
+              : showTrafficLightSpacer
+                ? 'h-[52px] px-3'
+                : 'h-12 px-3',
         )}
         style={
           enableHeaderDragRegion
@@ -448,14 +474,14 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = React.memo(function Sid
         <div
           data-slot="sidebar-brand"
           className={cn(
-            'flex items-center gap-2',
+            'flex shrink-0 items-center gap-2',
             showTrafficLightSpacer && (isFloatingCard ? 'pl-[68px]' : 'pl-[80px]'),
           )}
         >
           <div className={cn('flex items-center py-1 select-none', !integrated && 'px-1')}>
             <span
               data-slot="sidebar-brand-title"
-              className="verdor-brand-script text-foreground"
+              className="verdor-brand-script whitespace-nowrap text-foreground"
             >
               Verdor
             </span>
@@ -470,7 +496,10 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = React.memo(function Sid
             type="button"
             data-slot="sidebar-new-chat"
             onClick={handleOpenNewChat}
-            className="flex size-7 items-center justify-center rounded-md text-foreground/80 tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground"
+            className={cn(
+              'flex items-center justify-center rounded-md text-foreground/80 tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground',
+              integrated ? 'size-8' : 'size-7',
+            )}
             aria-label={t('sidebar.panel.newChat')}
             title={t('sidebar.panel.newChatWithHint', { hint: newChatHint })}
           >
@@ -501,40 +530,33 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = React.memo(function Sid
         </div>
       </div>
 
-      {/* 2. 固定搜索框（非桌面集成模式保留市场与用量入口，strict shrink-0） */}
-      <div data-slot="sidebar-search" className={integrated ? 'shrink-0 pl-1 pr-2 pb-1.5' : 'shrink-0 space-y-1.5 px-2.5 pb-2'}>
-        <div className="relative flex items-center">
-          <Search
-            className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
-            strokeWidth={1.75}
+      {/* 2. 固定搜索框与状态/分组切换器（集成态直落内容区最顶部，与左侧活动栏首页入口齐平；非桌面集成模式保留市场与用量入口） */}
+      <div data-slot="sidebar-search" className={integrated ? 'shrink-0 space-y-2 pl-1 pr-2 pb-2' : 'shrink-0 space-y-1.5 px-2.5 pb-2'}>
+        <SidebarSearchInput
+          value={sidebarQuery}
+          onChange={setSidebarQuery}
+          placeholder={t('sidebar.panel.searchPlaceholder')}
+          ariaLabel={t('sidebar.panel.searchAriaLabel')}
+          integrated={integrated}
+          commandPaletteTitle={t('sidebar.panel.openCommandPaletteWithHint', { hint: commandPaletteHint })}
+          commandPaletteAriaLabel={t('sidebar.panel.openCommandPalette')}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        />
+
+        {!viewingArchive ? (
+          <SegmentedControl
+            role="tablist"
+            layout="grid"
+            size="md"
+            ariaLabel={t('sidebar.panel.viewModeAria')}
+            dataSlot="sidebar-view-mode"
+            value={sidebarViewMode}
+            onChange={setSidebarViewMode}
+            options={viewModeOptions}
+            className="w-full grid-cols-3 bg-sidebar-accent/45 p-[3px]"
+            itemClassName="px-0 text-[12px]"
           />
-          <input
-            type="text"
-            value={sidebarQuery}
-            onChange={(event) => setSidebarQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && sidebarQuery) {
-                event.stopPropagation();
-                setSidebarQuery('');
-              }
-            }}
-            placeholder={t('sidebar.panel.searchPlaceholder')}
-            aria-label={t('sidebar.panel.searchAriaLabel')}
-            className={cn(
-              'h-8 w-full select-text border border-sidebar-border pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none',
-              integrated ? 'rounded-lg bg-transparent' : 'rounded-md bg-background',
-            )}
-          />
-          <button
-            type="button"
-            onClick={() => setCommandPaletteOpen(true)}
-            className="absolute right-2.5 font-mono text-[10.5px] font-medium text-muted-foreground/80 tx-fast cursor-pointer hover:text-foreground select-none"
-            title={t('sidebar.panel.openCommandPaletteWithHint', { hint: commandPaletteHint })}
-            aria-label={t('sidebar.panel.openCommandPalette')}
-          >
-            {commandPaletteHint}
-          </button>
-        </div>
+        ) : null}
 
         {!integrated && (
           <div

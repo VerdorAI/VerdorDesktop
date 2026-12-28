@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ActivityBar, SidebarPanel } from '@/features/sidebar';
+import { ActivityBar, SidebarPanel, SidebarSearchInput } from '@/features/sidebar';
+import { setSimulatedRuntimeOverride } from '@/platform/runtime';
 import { useArchiveStore } from '@/stores/archive.store';
 import { useArtifactStore } from '@/stores/artifact.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -58,6 +59,17 @@ vi.mock('@/stores/usage.store', async (original) => {
 vi.mock('@/stores/artifact.store', async (original) => {
   const { useArtifactStore: store } = await original<typeof import('@/stores/artifact.store')>();
   return { useArtifactStore: Object.assign((select: (s: ReturnType<typeof store.getState>) => unknown) => select(store.getState()), store) };
+});
+vi.mock('@/stores/ui.store', async (original) => {
+  const actual = await original<typeof import('@/stores/ui.store')>();
+  const { useUiStore: store } = actual;
+  return {
+    ...actual,
+    useUiStore: Object.assign(
+      (select: (s: ReturnType<typeof store.getState>) => unknown) => select(store.getState()),
+      store,
+    ),
+  };
 });
 
 afterEach(() => {
@@ -244,8 +256,12 @@ describe('桌面活动栏与会话栏', () => {
       b: { ...base, providerId: 'b', level: 'critical', usedPercent: 95 },
     } });
     const panel = renderToStaticMarkup(<SidebarPanel integrated />);
-    const headerSlice = panel.slice(panel.indexOf('data-slot="sidebar-header"'), panel.indexOf('data-slot="sidebar-search"'));
+    const asideOpenEnd = panel.indexOf('>', panel.indexOf('data-slot="sidebar-panel"')) + 1;
+    const headerStart = panel.indexOf('<div data-slot="sidebar-header"');
+    expect(panel.slice(asideOpenEnd, headerStart).trim()).toBe('');
+    const headerSlice = panel.slice(headerStart, panel.indexOf('data-slot="sidebar-search"'));
     const searchSlice = panel.slice(panel.indexOf('data-slot="sidebar-search"'), panel.indexOf('data-slot="project-tree"'));
+    expect(headerSlice).toContain('data-slot="sidebar-brand"');
     expect(headerSlice).toContain('data-slot="sidebar-new-chat"');
     expect(searchSlice).not.toContain('data-slot="sidebar-new-chat"');
     expect(panel).not.toMatch(/sidebar-shortcuts|sidebar-kind-filter|sidebar-repo-filter|全部项目|自由对话/);
@@ -261,6 +277,82 @@ describe('桌面活动栏与会话栏', () => {
       expect(html).toContain('切换明暗主题');
       expect(html).not.toContain('data-sidebar-resize');
       expect(html).toContain('市场');
+    }
+  });
+
+  it('集成态顶栏按平台避让红绿灯与折叠键，并让搜索框按输入状态互斥展示清除键或 Lucide 图标快捷键', () => {
+    setSimulatedRuntimeOverride('electron');
+    try {
+      vi.stubGlobal('navigator', { platform: 'MacIntel' });
+      useUiStore.setState({ isWindowFullscreen: false, sidebarQuery: '' });
+      const macHtml = renderToStaticMarkup(<SidebarPanel integrated />);
+      const macHeader = macHtml.slice(
+        macHtml.indexOf('data-slot="sidebar-header"'),
+        macHtml.indexOf('data-slot="sidebar-search"'),
+      );
+      expect(macHeader).toContain('h-[52px]');
+      expect(macHeader).toContain('pl-[80px]');
+      // 空态展示 Lucide Command 图标 + K，不直接渲染 Unicode ⌘ 字符
+      const macShortcutBtn = macHtml.match(
+        /<button[^>]*data-slot="sidebar-search-shortcut"[^>]*>([\s\S]*?)<\/button>/,
+      );
+      expect(macShortcutBtn?.[1]).toContain('data-slot="sidebar-search-shortcut-command-icon"');
+      expect(macShortcutBtn?.[1]).toContain('<svg');
+      expect(macShortcutBtn?.[1]).toContain('>K<');
+      expect(macShortcutBtn?.[1]).not.toContain('⌘');
+      expect(macHtml).not.toContain('data-slot="sidebar-search-clear"');
+
+      // 全屏下不再预留红绿灯与折叠键宽度
+      useUiStore.setState({ isWindowFullscreen: true });
+      const macFullscreenHtml = renderToStaticMarkup(<SidebarPanel integrated />);
+      const macFullscreenHeader = macFullscreenHtml.slice(
+        macFullscreenHtml.indexOf('data-slot="sidebar-header"'),
+        macFullscreenHtml.indexOf('data-slot="sidebar-search"'),
+      );
+      expect(macFullscreenHeader).not.toContain('pl-[80px]');
+      expect(macFullscreenHeader).toContain('pl-1');
+
+      // Windows 平台下渲染标准 Ctrl+K
+      vi.stubGlobal('navigator', { platform: 'Win32' });
+      useUiStore.setState({ isWindowFullscreen: false, sidebarQuery: '' });
+      const winHtml = renderToStaticMarkup(<SidebarPanel integrated />);
+      const winShortcutBtn = winHtml.match(
+        /<button[^>]*data-slot="sidebar-search-shortcut"[^>]*>([\s\S]*?)<\/button>/,
+      );
+      expect(winShortcutBtn?.[1]).toContain('Ctrl+K');
+      expect(winShortcutBtn?.[1]).not.toContain('sidebar-search-shortcut-command-icon');
+
+      // 侧栏搜索词非空时，SidebarPanel 自动隐藏快捷键并渲染清空按钮
+      useUiStore.setState({ isWindowFullscreen: false, sidebarQuery: 'verdor' });
+      const withQueryHtml = renderToStaticMarkup(<SidebarPanel integrated />);
+      expect(withQueryHtml).toContain('data-slot="sidebar-search-clear"');
+      expect(withQueryHtml).not.toContain('data-slot="sidebar-search-shortcut"');
+
+      // 点击清空按钮立即调用 onChange('') 清空内容
+      const onChange = vi.fn();
+      const onOpenCommandPalette = vi.fn();
+      let clearButton: React.ReactElement<Record<string, unknown>> | null = null;
+      function CaptureSearch() {
+        const tree = SidebarSearchInput({
+          value: 'hello',
+          onChange,
+          placeholder: '搜索',
+          ariaLabel: '搜索',
+          integrated: true,
+          commandPaletteAriaLabel: '打开命令面板',
+          onOpenCommandPalette,
+        });
+        clearButton = findElement(tree, (el) => el.props['data-slot'] === 'sidebar-search-clear');
+        expect(findElement(tree, (el) => el.props['data-slot'] === 'sidebar-search-shortcut')).toBeNull();
+        return tree;
+      }
+      renderToStaticMarkup(<CaptureSearch />);
+      expect(clearButton).not.toBeNull();
+      ((clearButton as React.ReactElement | null)?.props as { onClick: () => void }).onClick();
+      expect(onChange).toHaveBeenCalledWith('');
+      expect(onOpenCommandPalette).not.toHaveBeenCalled();
+    } finally {
+      setSimulatedRuntimeOverride(null);
     }
   });
 });

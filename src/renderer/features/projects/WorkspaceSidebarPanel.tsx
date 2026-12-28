@@ -20,7 +20,6 @@ import {
   PanelLeftOpen,
   Pin,
   Plus,
-  Search,
   Settings,
   Sun,
   Tag,
@@ -33,7 +32,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { StatusSpine } from '@/components/ui/status-badge';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
-import { NodeSwitcher } from '@/features/sidebar';
+import { NodeSwitcher, SidebarSearchInput } from '@/features/sidebar';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { formatRelativeTime } from '@/lib/format';
 import { formatRelativeTimeIntl } from '@/lib/formatIntl';
@@ -308,8 +307,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
     () => (isMacPlatform() ? '⌘K' : 'Ctrl+K'),
     [],
   );
-  const showTrafficLightSpacer =
-    isElectron && isMacPlatform() && !isWindowFullscreen && !integrated;
+  const hasMacTrafficLights = isElectron && isMacPlatform() && !isWindowFullscreen;
+  const showTrafficLightSpacer = hasMacTrafficLights && !integrated;
   const enableHeaderDragRegion = isElectron && !inDrawer && !isPeek;
   const canResize = integrated && !inDrawer && !isPeek;
 
@@ -643,20 +642,17 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
         className,
       )}
     >
-      {integrated ? (
-        <div
-          aria-hidden="true"
-          className={cn('verdor-drag-region shrink-0', isElectron ? 'h-[52px]' : 'h-12')}
-        />
-      ) : null}
-
-      {/* 1. 顶栏：纯净 Verdor 字标 + 新建工作区按钮 */}
+      {/* 1. 顶栏：集成态直接并入顶部 52px/48px 顶栏展示 Verdor 字标与新建按钮 */}
       <div
         data-slot="workspace-sidebar-header"
         className={cn(
-          'flex shrink-0 items-center justify-between',
+          'flex shrink-0 items-center justify-between gap-2',
           enableHeaderDragRegion && 'verdor-drag-region',
-          integrated ? 'mb-2 h-8 pl-1 pr-2.5' : showTrafficLightSpacer ? 'h-[52px] px-3' : 'h-12 px-3',
+          integrated
+            ? cn(isElectron ? 'h-[52px]' : 'h-12', hasMacTrafficLights ? 'pl-[80px] pr-2' : 'pl-1 pr-2')
+            : showTrafficLightSpacer
+              ? 'h-[52px] px-3'
+              : 'h-12 px-3',
         )}
         style={
           enableHeaderDragRegion
@@ -666,12 +662,12 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
       >
         <div
           className={cn(
-            'flex items-center py-1 select-none',
+            'flex shrink-0 items-center py-1 select-none',
             !integrated && 'px-1',
             showTrafficLightSpacer && 'pl-[80px]',
           )}
         >
-          <span className="verdor-brand-script text-foreground">Verdor</span>
+          <span className="verdor-brand-script whitespace-nowrap text-foreground">Verdor</span>
         </div>
 
         <div
@@ -685,7 +681,8 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
                   type="button"
                   data-slot="workspace-new-btn"
                   className={cn(
-                    'flex size-7 cursor-pointer items-center justify-center rounded-md text-foreground/80 tx-fast hover:bg-sidebar-accent hover:text-foreground',
+                    'flex cursor-pointer items-center justify-center rounded-md text-foreground/80 tx-fast hover:bg-sidebar-accent hover:text-foreground',
+                    integrated ? 'size-8' : 'size-7',
                     plusMenuOpen && 'bg-sidebar-accent text-foreground',
                   )}
                   aria-label={t('common.create')}
@@ -752,39 +749,17 @@ export const WorkspaceSidebarPanel: React.FC<WorkspaceSidebarPanelProps> = ({
       </div>
 
       {/* 2. 搜索框 */}
-      <div className={integrated ? 'shrink-0 pl-1 pr-2 pb-1.5' : 'shrink-0 px-2.5 pb-2'}>
-        <div className="relative flex items-center">
-          <Search
-            className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
-            strokeWidth={1.75}
-          />
-          <input
-            type="text"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && query) {
-                event.stopPropagation();
-                setQuery('');
-              }
-            }}
-            placeholder={t('popover.searchWorkspacesOrProjectsPlaceholder')}
-            aria-label={t('popover.searchWorkspacesOrProjectsAria')}
-            className={cn(
-              'h-8 w-full select-text border border-sidebar-border pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none',
-              integrated ? 'rounded-lg bg-transparent' : 'rounded-md bg-background',
-            )}
-          />
-          <button
-            type="button"
-            onClick={() => setCommandPaletteOpen(true)}
-            className="absolute right-2.5 cursor-pointer font-mono text-[10.5px] font-medium text-muted-foreground/80 tx-fast hover:text-foreground"
-            title={t('sidebar.openCommandPaletteTitle', { shortcut: commandPaletteHint })}
-            aria-label={t('sidebar.openCommandPaletteAria')}
-          >
-            {commandPaletteHint}
-          </button>
-        </div>
+      <div className={integrated ? 'shrink-0 pl-1 pr-2 pb-2' : 'shrink-0 px-2.5 pb-2'}>
+        <SidebarSearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder={t('popover.searchWorkspacesOrProjectsPlaceholder')}
+          ariaLabel={t('popover.searchWorkspacesOrProjectsAria')}
+          integrated={integrated}
+          commandPaletteTitle={t('sidebar.openCommandPaletteTitle', { shortcut: commandPaletteHint })}
+          commandPaletteAriaLabel={t('sidebar.openCommandPaletteAria')}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        />
       </div>
 
       {/* 2.5 置顶双管理一级入口：全部项目 + 标签管理（正式能力，无 Beta 标识，永不被工作区搜索隐藏） */}

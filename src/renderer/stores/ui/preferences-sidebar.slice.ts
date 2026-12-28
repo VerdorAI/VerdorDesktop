@@ -3,6 +3,7 @@
  */
 
 import { normalizeBoardLimit, normalizeBoardOrder } from '@shared/board-preferences';
+import { normalizeSidebarGroupLimit } from '@shared/sidebar-preferences';
 import type { StateCreator } from 'zustand';
 import {
   isAmbientBackgroundMode,
@@ -540,6 +541,8 @@ type PreferencesSidebarActions = Pick<
   | 'setSidebarWidth'
   | 'setSidebarPeekOpen'
   | 'setSidebarQuery'
+  | 'setSidebarViewMode'
+  | 'setSidebarWorkspaceGroupLimit'
   | 'setSidebarKindFilter'
   | 'setSidebarRepoFilter'
   | 'togglePinSession'
@@ -736,6 +739,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         floatingOverlayHeightPct: clamp(prefs.floatingOverlayHeightPct ?? 30, 20, 85),
         boardCardOrder: normalizeBoardOrder(prefs.boardCardOrder),
         boardStatusLimit: normalizeBoardLimit(prefs.boardStatusLimit),
+        sidebarWorkspaceGroupLimit: normalizeSidebarGroupLimit(prefs.sidebarWorkspaceGroupLimit),
         floatingBoardWidthPx: Math.round(clamp(prefs.floatingBoardWidthPx ?? 356, 300, 520)),
         panes,
         inspectorOpen: rightOpen,
@@ -1188,6 +1192,26 @@ export const createPreferencesSidebarSlice: StateCreator<
 
   setSidebarQuery: (sidebarQuery) => {
     set({ sidebarQuery });
+  },
+
+  setSidebarViewMode: (sidebarViewMode) => {
+    set({ sidebarViewMode });
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage?.setItem('verdor.sidebarViewMode', sidebarViewMode);
+      } catch {
+        // 忽略隐私浏览或受限存储写入失败
+      }
+    }
+  },
+
+  setSidebarWorkspaceGroupLimit: (limit) => {
+    const sidebarWorkspaceGroupLimit = normalizeSidebarGroupLimit(limit);
+    if (get().sidebarWorkspaceGroupLimit === sidebarWorkspaceGroupLimit) return;
+    set({ sidebarWorkspaceGroupLimit });
+    void getVerdorClient()
+      .updatePreferences({ sidebarWorkspaceGroupLimit })
+      .catch(() => {});
   },
 
   setSidebarKindFilter: (sidebarKindFilter) => {

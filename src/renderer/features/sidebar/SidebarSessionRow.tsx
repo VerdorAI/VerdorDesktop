@@ -19,6 +19,7 @@ import {
   Check,
   Ellipsis,
   FolderGit2,
+  Folders,
   GitBranch,
   Globe,
   Loader2,
@@ -39,7 +40,7 @@ import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import type { resolveSessionBackgroundBrowserControlState } from '@/stores/browser.store';
 import { MAX_SESSION_TITLE_LENGTH } from '@/stores/session-title';
 import type { SidebarSessionIndicator } from '@/stores/ui.store';
-import { formatAgentDisplayLabel, type SidebarStatusGroup } from './projectTreeHelpers';
+import { formatAgentDisplayLabel, type SidebarSectionId } from './projectTreeHelpers';
 import { resolveTagColorOption, resolveTagIcon } from './tagRegistry';
 
 function defaultNavTranslate(key: string, options?: Record<string, unknown>): string {
@@ -127,6 +128,8 @@ export interface SessionRowHoverActionsProps {
   readonly session: SessionSummary__Output;
   readonly indicator: SidebarSessionIndicator;
   readonly isPinned: boolean;
+  /** 当父行内已由独立置顶图标平滑左滑到位承接视觉时，隐藏按钮内重复图标避免重影。 */
+  readonly hideActivePinIcon?: boolean;
   readonly nodeId?: string;
   readonly markReadLabel: string;
   readonly pinLabel: string;
@@ -148,9 +151,9 @@ const TITLE_EMPHASIZED_CLASS =
   'min-w-0 flex-1 truncate text-[13px] leading-[18px] font-medium text-foreground';
 const TITLE_NORMAL_CLASS =
   'min-w-0 flex-1 truncate text-[13px] leading-[18px] font-normal text-sidebar-foreground';
-const META_TIME_BASE_CLASS = 'flex min-w-[42px] shrink-0 items-center justify-end gap-1';
+const META_TIME_BASE_CLASS = 'flex min-w-[42px] shrink-0 items-center justify-end gap-0.5';
 const META_TIME_UNREAD_CLASS =
-  'flex min-w-[42px] shrink-0 items-center justify-end gap-1 session-row-meta-unread';
+  'flex min-w-[42px] shrink-0 items-center justify-end gap-0.5 session-row-meta-unread';
 const DEVICE_DOT_CLASS = 'size-[6px] shrink-0 rounded-full';
 const DEVICE_DOT_OFFLINE_CLASS = 'size-[6px] shrink-0 rounded-full opacity-50';
 const BROWSER_BADGE_PAUSED_CLASS =
@@ -160,9 +163,9 @@ const BROWSER_BADGE_STANDBY_CLASS =
 const BROWSER_BADGE_ACTIVE_CLASS =
   'inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10px] font-medium leading-none bg-emphasis/10 text-emphasis';
 const PIN_BTN_ACTIVE_CLASS =
-  'flex size-5 items-center justify-center rounded-sm tx-fast cursor-pointer bg-background/85 text-emphasis hover:bg-background';
+  'flex size-5 items-center justify-center rounded-sm tx-fast cursor-pointer bg-transparent text-emphasis hover:bg-foreground/[0.08]';
 const PIN_BTN_IDLE_CLASS =
-  'flex size-5 items-center justify-center rounded-sm tx-fast cursor-pointer text-muted-foreground hover:bg-background/85 hover:text-foreground';
+  'flex size-5 items-center justify-center rounded-sm tx-fast cursor-pointer bg-transparent text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground';
 
 const ROW_BTN_BASE =
   'relative flex h-[54px] w-full flex-col justify-between rounded-lg border p-2 text-left tx-fast ';
@@ -216,6 +219,7 @@ export const SessionRowHoverActions = React.memo(function SessionRowHoverActions
   session,
   indicator,
   isPinned,
+  hideActivePinIcon = false,
   nodeId,
   markReadLabel,
   pinLabel,
@@ -229,7 +233,7 @@ export const SessionRowHoverActions = React.memo(function SessionRowHoverActions
     <div
       data-slot="session-hover-actions"
       onDoubleClick={(event) => event.stopPropagation()}
-      className="session-row-actions absolute right-2 top-2 flex items-center gap-0.5"
+      className="session-row-actions absolute right-[9px] top-[8px] flex items-center gap-0.5"
     >
       {indicator === 'unread' ? (
         <button
@@ -237,7 +241,7 @@ export const SessionRowHoverActions = React.memo(function SessionRowHoverActions
           data-slot="session-quick-read"
           data-node-id={nodeId}
           onClick={(event) => onQuickMarkRead(event, session)}
-          className="flex size-5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-emphasis"
+          className="flex size-5 items-center justify-center rounded-sm bg-transparent text-muted-foreground tx-fast cursor-pointer hover:bg-foreground/[0.08] hover:text-emphasis"
           title={markReadLabel}
           aria-label={markReadLabel}
         >
@@ -252,14 +256,17 @@ export const SessionRowHoverActions = React.memo(function SessionRowHoverActions
         title={isPinned ? unpinLabel : pinLabel}
         aria-label={isPinned ? unpinLabel : pinLabel}
       >
-        <Pin className="size-3" strokeWidth={1.75} />
+        <Pin
+          className={isPinned && hideActivePinIcon ? 'size-3 opacity-0' : 'size-3'}
+          strokeWidth={1.75}
+        />
       </button>
 
       <button
         type="button"
         data-node-id={nodeId}
         onClick={(event) => onOpenContextMenuFromButton(event, session)}
-        className="flex size-5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-foreground"
+        className="flex size-5 items-center justify-center rounded-sm bg-transparent text-muted-foreground tx-fast cursor-pointer hover:bg-foreground/[0.08] hover:text-foreground"
         title={moreActionsLabel}
         aria-label={moreActionsLabel}
       >
@@ -276,8 +283,8 @@ SessionRowHoverActions.displayName = 'SessionRowHoverActions';
 export interface SidebarSessionRowProps {
   /** 原始会话摘要对象（直接引用自 `sessions` 列表，单行未变时保持引用一致）。 */
   readonly session: SessionSummary__Output;
-  /** 所属五级优先级分组标识。 */
-  readonly sectionId: SidebarStatusGroup;
+  /** 所属分组标识（状态分组或虚拟工作区分组）。 */
+  readonly sectionId: SidebarSectionId;
   /** 解析后的展示标题。 */
   readonly displayTitle: string;
   /** 可选：标题刚发生变更时的瞬态旧标题（由容器级 `340ms` 保活传入，仅此窗口惰性挂载 `BlurSwapText` 播模糊过渡，其余常态 0 Hook 单层 `<span>`）。 */
@@ -290,8 +297,16 @@ export interface SidebarSessionRowProps {
   readonly useFloatingActivePlate?: boolean;
   /** 是否为已置顶对话。 */
   readonly isPinned: boolean;
-  /** 已挂载项目短标文案；自由对话时为 `null`。 */
+  /** 已挂载项目或虚拟工作区短标文案；自由对话或分组视图内静默隐藏时为 `null`。 */
   readonly mountBadgeLabel: string | null;
+  /**
+   * 已挂载徽标类别：
+   * - `'workspace'`：虚拟工作区主代表（渲染 `Folders` 图标）；
+   * - `'project'`：普通仓库（渲染 `FolderGit2` 图标）；
+   * - `'extra'`：分组视图内仅展示相对当前工作区的区外额外项目计数（如 `+1`）；
+   * - `'hidden'`：分组视图内已由组头表达上下文且无额外项目，不渲染左下角徽标也不回退展示「自由对话」。
+   */
+  readonly mountBadgeKind?: 'workspace' | 'project' | 'extra' | 'hidden';
   /** 当前活跃派生子会话数。 */
   readonly activeSubSessionCount: number;
   /** 紧凑相对时间文案。 */
@@ -312,6 +327,8 @@ export interface SidebarSessionRowProps {
   readonly nodeId?: string;
   /** 跨设备稳定复合身份键（`${nodeId}::${sessionId}` 或裸 `sessionId`）。 */
   readonly scopedKey?: string;
+  /** 虚拟列表槽位唯一行键（分组视图同一会话跨多组时与 `scopedKey` 区分，防悬停与聚焦串行）。 */
+  readonly rowKey?: string;
   /** 虚拟列表预计算顶部偏移（px），配合 `onHoverRowOffset` 实现 O(1) 零 DOM 测量悬停滑板。 */
   readonly virtualTop?: number;
   /** 会话所属设备的紧凑展示别名（仅多设备混排态下展示）。 */
@@ -392,6 +409,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   useFloatingActivePlate = false,
   isPinned,
   mountBadgeLabel,
+  mountBadgeKind = 'project',
   activeSubSessionCount,
   relativeTimeLabel,
   isActive,
@@ -402,6 +420,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   bgBrowserControlState,
   nodeId,
   scopedKey,
+  rowKey,
   virtualTop,
   deviceAlias,
   deviceColorToken,
@@ -556,22 +575,20 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             data-slot="session-meta-time"
             className={indicator === 'unread' ? META_TIME_UNREAD_CLASS : META_TIME_BASE_CLASS}
           >
-            <span className="session-row-time flex items-center gap-1">
-              {isPinned ? (
-                <span
-                  data-slot="session-pin-indicator"
-                  className="inline-flex shrink-0 items-center text-emphasis/85"
-                  title={hoverCardDisabled ? pinnedLabel : undefined}
-                  aria-label={pinnedLabel}
-                >
-                  <Pin className="size-3" strokeWidth={1.75} />
-                </span>
-              ) : null}
-
-              <span className="font-mono text-[10.5px] text-muted-foreground/75 tabular">
-                {relativeTimeLabel}
-              </span>
+            <span className="session-row-time font-mono text-[10.5px] text-muted-foreground/75 tabular">
+              {relativeTimeLabel}
             </span>
+
+            {isPinned ? (
+              <span
+                data-slot="session-pin-indicator"
+                className="session-row-pin inline-flex size-5 shrink-0 items-center justify-center text-emphasis/90"
+                title={hoverCardDisabled ? pinnedLabel : undefined}
+                aria-label={pinnedLabel}
+              >
+                <Pin className="size-3" strokeWidth={1.75} />
+              </span>
+            ) : null}
           </span>
         )}
       </div>
@@ -582,12 +599,23 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           {mountBadgeLabel ? (
             <span
               data-slot="session-mount-badge"
-              className="inline-flex h-[17px] min-w-0 max-w-[138px] items-center gap-1 truncate rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] leading-none text-sidebar-foreground"
+              data-mount-kind={mountBadgeKind}
+              className={
+                mountBadgeKind === 'extra'
+                  ? 'inline-flex h-[17px] shrink-0 items-center gap-0.5 rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] leading-none text-muted-foreground tabular'
+                  : 'inline-flex h-[17px] min-w-0 max-w-[138px] items-center gap-1 truncate rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] leading-none text-sidebar-foreground'
+              }
             >
-              <FolderGit2 className="size-[11px] shrink-0 text-emphasis/90" strokeWidth={1.75} />
+              {mountBadgeKind === 'workspace' ? (
+                <Folders className="size-[11px] shrink-0 text-emphasis/90" strokeWidth={1.75} />
+              ) : mountBadgeKind === 'extra' ? (
+                <FolderGit2 className="size-[10.5px] shrink-0 text-muted-foreground/85" strokeWidth={1.75} />
+              ) : (
+                <FolderGit2 className="size-[11px] shrink-0 text-emphasis/90" strokeWidth={1.75} />
+              )}
               <span className="truncate">{mountBadgeLabel}</span>
             </span>
-          ) : (
+          ) : mountBadgeKind === 'hidden' ? null : (
             <span
               data-slot="session-free-badge"
               className="inline-flex h-[17px] min-w-0 items-center gap-1 whitespace-nowrap text-[11px] leading-none text-muted-foreground/75"
@@ -728,23 +756,26 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   );
 
   const resolvedScopedKey = scopedKey || (nodeId ? `${nodeId}::${session.sessionId}` : session.sessionId);
+  const resolvedRowKey = rowKey || resolvedScopedKey;
 
   return (
     <div
       data-slot="sidebar-session-row"
       data-session-id={session.sessionId}
       data-session-key={resolvedScopedKey}
+      data-row-key={resolvedRowKey}
       data-node-id={nodeId}
       data-status-group={sectionId}
       data-section-index={sectionIndex}
       data-actions-active={actionsActive ? 'true' : undefined}
       data-hover-session-id={isArchiving || isEditing ? undefined : session.sessionId}
       data-hover-session-key={isArchiving || isEditing ? undefined : resolvedScopedKey}
+      data-hover-row-key={isArchiving || isEditing ? undefined : resolvedRowKey}
       className="session-row group/s relative z-[2]"
       onMouseEnter={(event) => {
         if (!isArchiving && !isEditing) {
           if (onHoverRowOffset && virtualTop !== undefined) {
-            onHoverRowOffset(virtualTop, event.currentTarget, resolvedScopedKey);
+            onHoverRowOffset(virtualTop, event.currentTarget, resolvedRowKey);
           } else {
             onHoverTarget(event.currentTarget);
           }
@@ -813,6 +844,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           session={session}
           indicator={indicator}
           isPinned={isPinned}
+          hideActivePinIcon={isPinned}
           nodeId={nodeId}
           markReadLabel={strings?.markRead ?? t('sidebar.sessionRow.markRead')}
           pinLabel={strings?.pin ?? t('sidebar.sessionRow.pin')}

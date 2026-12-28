@@ -117,6 +117,7 @@ export {
 export {
   classifyActivityStep,
   isAsyncSubagentSpawnTool,
+  isPlanTrackingToolCall,
   isSubagentToolCall,
   parseDiffStats,
   type ClassifyActivityOptions,

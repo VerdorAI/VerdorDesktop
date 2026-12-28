@@ -72,6 +72,19 @@
       "decrementAriaLabel": "减少显示条数",
       "incrementAriaLabel": "增加显示条数",
       "unit": "条"
+    },
+    "sidebarGroupLimit": {
+      "title": "分组默认显示条数",
+      "description": "按「分组」查看侧边栏对话时，控制每个分组默认展示的对话数量。",
+      "ariaLabel": "分组默认显示条数",
+      "options": {
+        "limited": "分批载入",
+        "unlimited": "全部显示"
+      },
+      "countLabel": "每组默认展示",
+      "countHint": "每组先显示 {{count}} 条，点击「载入更多」时每次再增加 {{count}} 条。",
+      "sliderAriaLabel": "每组默认展示对话条数",
+      "value": "{{count}} 条"
     }
   },
   "aiOutputLocale": {
@@ -228,6 +241,11 @@
         "title": "对话时间线",
         "description": "选择每轮回复显示多少条过程步骤，不影响回复正文",
         "keywords": "时间线 时间轴 对话时间线 Timeline 过程步骤 全部显示 完全折叠 只显示最近 chat steps collapsed recent"
+      },
+      "appearance-sidebar-group-limit": {
+        "title": "分组默认显示条数",
+        "description": "按工作区分组查看侧边栏时，设置每组默认展示对话条数与分批载入上限",
+        "keywords": "分组 工作区分组 侧边栏 显示条数 对话上限 载入更多 懒加载 不限 全部显示 sidebar group workspace limit load more lazy"
       },
       "appearance-board-placement": {
         "title": "实况看板形态与尺寸",

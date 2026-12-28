@@ -24,7 +24,12 @@ import {
   type TurnAttachmentInput,
 } from '@shared/types/index';
 import { resolveAcpRunningMode } from '@/entities/harness/capabilities';
-import { tChat, type TimelineTurn, type TimelineTurnStatus } from '@/entities/timeline/index';
+import {
+  tChat,
+  type TimelineItem,
+  type TimelineTurn,
+  type TimelineTurnStatus,
+} from '@/entities/timeline/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import {
   ApprovalDock,
@@ -107,7 +112,10 @@ import {
 } from './ComposerRimContents';
 import { LiveActivitySvg } from './LiveActivitySvg';
 import { RepoRenameProposal } from './RepoRenameProposal';
-import { resolveEffectiveRimBottomOffsetPx } from './rimScrollPolicy';
+import {
+  isWithinAskRimEntranceWheelGrace,
+  resolveEffectiveRimBottomOffsetPx,
+} from './rimScrollPolicy';
 import { SubagentConversationView } from './SubagentConversationView';
 import { SubSessionManagedBar } from './SubSessionManagedBar';
 import { ParentRemoteReleaseBar, SubSessionTakeoverDock } from './SubSessionTakeoverDock';
@@ -367,6 +375,25 @@ function resolveSessionProviderDisplayName(
   return tChat('sessionPage.currentProviderFallback');
 }
 
+function hasSameQuestionRelevantItems(
+  prevItems: readonly TimelineItem[],
+  nextItems: readonly TimelineItem[],
+): boolean {
+  let i = 0;
+  let j = 0;
+  const isRelevant = (item: TimelineItem): boolean =>
+    item.kind !== 'assistant' && item.kind !== 'thinking';
+  while (true) {
+    while (i < prevItems.length && !isRelevant(prevItems[i]!)) i += 1;
+    while (j < nextItems.length && !isRelevant(nextItems[j]!)) j += 1;
+    if (i >= prevItems.length && j >= nextItems.length) return true;
+    if (i >= prevItems.length || j >= nextItems.length) return false;
+    if (prevItems[i] !== nextItems[j]) return false;
+    i += 1;
+    j += 1;
+  }
+}
+
 /**
  * `[Renderer]` 会话主舞台页面容器（对应 `/nodes/$nodeId/sessions/$sessionId`）。
  *
@@ -423,7 +450,26 @@ export function SessionChatPage({
   );
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
   const committedTurns = useSessionStore((s) => s.committedTurns);
-  // BUG 0100: 严禁在页面顶层订阅高频 50fps 变化的 s.activeTurn 对象，仅订阅低频标量切片。
+  // BUG 0100 / BUG 0204 (N6): 严禁在页面顶层订阅高频 50fps 变化的完整 s.activeTurn 对象，
+  // 也不得在 useMemo 内直读 getState().activeTurn 造成并发撕裂；改用结构稳定窄选择器，
+  // 仅当 activeTurn 内非流式文本/思考条目（tool_call / user / steer / follow_up / approval_resolved）结构变化时刷新引用。
+  const lastActiveTurnForQuestionsRef = React.useRef<TimelineTurn | null>(null);
+  const activeTurnForQuestions = useSessionStore(
+    React.useCallback((s) => {
+      const cur = s.activeTurn;
+      const prev = lastActiveTurnForQuestionsRef.current;
+      if (cur === prev) return prev;
+      if (!cur || !prev || cur.turnId !== prev.turnId || cur.status !== prev.status) {
+        lastActiveTurnForQuestionsRef.current = cur;
+        return cur;
+      }
+      if (hasSameQuestionRelevantItems(prev.items, cur.items)) {
+        return prev;
+      }
+      lastActiveTurnForQuestionsRef.current = cur;
+      return cur;
+    }, []),
+  );
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
   const activeTurnId = useSessionStore((s) => s.activeTurn?.turnId ?? s.view.activeTurnId);
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
@@ -776,9 +822,7 @@ export function SessionChatPage({
 
   const pendingTurnQuestion = React.useMemo(() => {
     if (archived || isViewingSubSession) return null;
-    // 依赖低频结构变化后的 sessionItems / activeTurnStatus / runtimeWaitingForDecision，仅在工具或轮次结构变更时重算。
-    const currentActiveTurn = useSessionStore.getState().activeTurn;
-    return findPendingTurnAskQuestion(committedTurns, currentActiveTurn, {
+    return findPendingTurnAskQuestion(committedTurns, activeTurnForQuestions, {
       blockedQuestionToolIds,
       submittedQuestionIds,
       dismissedQuestionToolIds,
@@ -789,9 +833,7 @@ export function SessionChatPage({
     archived,
     isViewingSubSession,
     committedTurns,
-    sessionItems,
-    activeTurnId,
-    activeTurnStatus,
+    activeTurnForQuestions,
     blockedQuestionToolIds,
     submittedQuestionIds,
     dismissedQuestionToolIds,
@@ -802,8 +844,7 @@ export function SessionChatPage({
   const hasPendingAskQuestion = React.useMemo(() => {
     if (archived || isViewingSubSession) return false;
     if (pendingTurnQuestion) return true;
-    const currentActiveTurn = useSessionStore.getState().activeTurn;
-    return hasPendingAskQuestionDecision(committedTurns, currentActiveTurn, {
+    return hasPendingAskQuestionDecision(committedTurns, activeTurnForQuestions, {
       blockedQuestionToolIds,
       submittedQuestionIds,
       dismissedQuestionToolIds,
@@ -815,9 +856,7 @@ export function SessionChatPage({
     isViewingSubSession,
     pendingTurnQuestion,
     committedTurns,
-    sessionItems,
-    activeTurnId,
-    activeTurnStatus,
+    activeTurnForQuestions,
     blockedQuestionToolIds,
     submittedQuestionIds,
     dismissedQuestionToolIds,
@@ -1666,13 +1705,17 @@ export function SessionChatPage({
   const subSessionRedirectApprovalCount = isViewingSubSession ? pendingApprovals.length : 0;
   const pluginPendingApprovals = usePluginStore((s) => s.pendingApprovals);
 
-  // BUG 0119：统一识别当前活跃的 Ask 交互提问（阻塞审批通道或 Turn 非阻塞通道），
-  // 展开态以磨砂玻璃悬浮层贴合输入舱顶沿向上弹出并锁定底层时间轴滚动；暂收态落回顶沿紧凑条并解锁滚动。
+  // BUG 0119 / BUG 0204 (N3): 统一识别当前活跃的 Ask 交互提问（阻塞审批通道或 Turn 非阻塞通道），
+  // 阻塞审批通道须验证 parseAskUserQuestionApproval 载荷有效，避免空占位审批渲染「0 个问题」空壳或退化裸卡。
   const primaryRimApproval = rimPendingApprovals[0];
+  const parsedPrimaryRimAsk = React.useMemo(
+    () => (primaryRimApproval ? parseAskUserQuestionApproval(primaryRimApproval) : null),
+    [primaryRimApproval],
+  );
   const hasRimAskApproval =
     !archived &&
     !isAiManagedMode &&
-    Boolean(primaryRimApproval && isAskUserQuestionToolName(primaryRimApproval.toolName));
+    Boolean(primaryRimApproval && parsedPrimaryRimAsk);
   const hasTurnAskQuestion =
     !archived &&
     !isAiManagedMode &&
@@ -1684,6 +1727,13 @@ export function SessionChatPage({
     : hasTurnAskQuestion && pendingTurnQuestion
       ? `turn:${pendingTurnQuestion.tool.toolCallId}`
       : '';
+  const askActivatedAtRef = React.useRef<{ key: string; at: number }>({ key: '', at: 0 });
+  if (askActivatedAtRef.current.key !== activeAskKey) {
+    askActivatedAtRef.current = {
+      key: activeAskKey,
+      at: activeAskKey ? performance.now() : 0,
+    };
+  }
   const isAskCollapsed = Boolean(activeAskKey) && collapsedAskKey === activeAskKey;
   const isAskFloatingVisible = Boolean(activeAskKey) && !isAskCollapsed;
 
@@ -1694,14 +1744,14 @@ export function SessionChatPage({
   }, [activeAskKey, collapsedAskKey]);
 
   const activeAskQuestionCount = React.useMemo(() => {
-    if (hasRimAskApproval && primaryRimApproval) {
-      return parseAskUserQuestionApproval(primaryRimApproval)?.questions.length ?? 0;
+    if (hasRimAskApproval && parsedPrimaryRimAsk) {
+      return parsedPrimaryRimAsk.questions.length;
     }
     if (hasTurnAskQuestion && pendingTurnQuestion) {
       return pendingTurnQuestion.parsed.questions.length;
     }
     return 0;
-  }, [hasRimAskApproval, hasTurnAskQuestion, pendingTurnQuestion, primaryRimApproval]);
+  }, [hasRimAskApproval, hasTurnAskQuestion, parsedPrimaryRimAsk, pendingTurnQuestion]);
 
   const handleOptimisticResolveAskApproval = React.useCallback(
     async (
@@ -2084,9 +2134,14 @@ export function SessionChatPage({
     }
   }, [collapsedQueueSessionKey, editingQueueItem, hasAnyQueue]);
 
-  // 用户在时间轴上用滚轮浏览时自动折叠默认展开的顶沿托盘（Ask / 待发队列），避免遮挡正文阅读。
+  // 用户在时间轴上用滚轮浏览时自动折叠默认展开的顶沿托盘（Ask / 待发队列），避免遮挡正文阅读；
+  // BUG 0204 (N4): 刚激活的 Ask 托盘保留 320ms 入场弹簧防误触冷却窗口，避免触控板残余惯性滚轮首帧将其秒缩。
   const handleTimelineWheelScroll = React.useCallback(() => {
-    if (activeAskKey && !isAskCollapsed) {
+    if (
+      activeAskKey &&
+      !isAskCollapsed &&
+      !isWithinAskRimEntranceWheelGrace(askActivatedAtRef.current.at, performance.now())
+    ) {
       setCollapsedAskKey(activeAskKey);
     }
     if (hasAnyQueue && !isQueueCollapsed && !editingQueueItem) {

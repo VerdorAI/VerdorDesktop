@@ -1550,6 +1550,8 @@ export interface DesktopPreferences {
   boardCardOrder?: readonly BoardCardId[];
   /** 看板中显示的活动状态上限，3–15 条。 */
   boardStatusLimit?: number;
+  /** 侧边栏「分组」视图每个工作区分组默认展示的对话条数上限（`0` 表示不限，`3`–`20` 表示分批条数，缺省为 `5`）。 */
+  sidebarWorkspaceGroupLimit?: number;
   /** Markdown 阅读字号尺度（`design/0023`，默认 `'md'`）。 */
   markdownScale?: MarkdownReadingScale;
   /** 右侧文件面板可写 Markdown 编辑态是否开启 800ms 停顿自动保存（`design/0055`，默认 `true`）。 */

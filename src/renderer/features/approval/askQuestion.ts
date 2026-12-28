@@ -10,7 +10,11 @@
  */
 
 import type { PendingApproval__Output } from '@shared/types/index';
-import type { TimelineTurn, ToolCallTimelineItem } from '@/entities/timeline/index';
+import {
+  isPlanTrackingToolCall,
+  type TimelineTurn,
+  type ToolCallTimelineItem,
+} from '@/entities/timeline/index';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 
 function tAsk(key: string, options?: Record<string, unknown>): string {
@@ -304,7 +308,9 @@ export function parseAskUserQuestionInput(
 
   const rawQuestions = Array.isArray(record.questions)
     ? record.questions
-    : typeof record.question === 'string'
+    : typeof record.question === 'string' ||
+        typeof record.prompt === 'string' ||
+        typeof record.title === 'string'
       ? [record]
       : [];
 
@@ -890,23 +896,108 @@ export function turnStartsWithAskQuestionReply(turn: TimelineTurn | null | undef
  * 随后等待用户通过下一轮输入作答；相反，若工具调用失败、输出已明确包含用户答复、或其后已出现新的非提问工具，
  * 则表明该提问已经解决，不得再重复弹窗或阻塞队列。
  */
+const PLACEHOLDER_ANSWER_VALUE_RE =
+  /^(?:pending|waiting(?:_for_user)?|null|none|\{\}|\[\]|nil)(?:\s+.*)?$/i;
+
+function isMeaningfulAnswerValue(value: unknown): boolean {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 && !PLACEHOLDER_ANSWER_VALUE_RE.test(trimmed);
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => isMeaningfulAnswerValue(entry));
+  }
+  if (value && typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).some((entry) =>
+      isMeaningfulAnswerValue(entry),
+    );
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return true;
+  }
+  return false;
+}
+
 function isCompletedNonBlockingQuestionStillPending(
   item: Extract<TimelineTurn['items'][number], { kind: 'tool_call' }>,
   sawSubsequentToolCall: boolean,
-  turnHasAskReply: boolean,
 ): boolean {
-  if (item.isError || sawSubsequentToolCall || turnHasAskReply) return false;
+  if (item.isError || sawSubsequentToolCall) return false;
   const output = (item.output ?? '').trim();
   if (!output) return true;
   if (parseAskUserQuestionReplyMessage(output)) return false;
+  // BUG 0204 (N1): 结构化 JSON 先按值判非空有效答案——既承认 {"answers":{"Q":"A"}} 已作答，
+  // 又杜绝 {"status":"pending","answers":{}}、{"answers":null}、{"selected_value":null} 遭正则误杀。
+  if (output.startsWith('{') && output.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(output) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        for (const key of ['answers', 'answer', 'selected_value', 'selectedValue']) {
+          if (key in record && isMeaningfulAnswerValue(record[key])) {
+            return false;
+          }
+        }
+        return !/\buser\s+(?:has\s+)?answered\b|用户已回答|已选择/i.test(output);
+      }
+    } catch {
+      // 非合法 JSON，继续走纯文本启发式检查
+    }
+  }
+  // BUG 0204 (N1): 严禁匹配裸「用户回答」（误杀「请等待用户回答」）或句中 `answer:`（误杀 `"Waiting for user's answer: ..."`）。
+  if (/\b(?:user\s+(?:has\s+)?answered|selected_value|selectedValue)\b|用户已回答|已选择/i.test(output)) {
+    return false;
+  }
   if (
-    /(?:\b(?:user\s+(?:has\s+)?answered|selected_value|selectedValue)|"answers?"\s*:|\banswers?\s*[:=]|\ba1\s*:|用户已回答|用户回答|已选择)/i.test(
+    /^\s*(?:answers?|a1)\s*:\s*(?!(?:pending|waiting(?:_for_user)?|null|none|\{\}|\[\]|nil)(?:[\s,"'}\]|]|$))["']?\S/im.test(
       output,
     )
   ) {
     return false;
   }
   return true;
+}
+
+function collectAnsweredQuestionNormsBeforeIndex(
+  items: readonly TimelineTurn['items'][number][],
+  endExclusive: number,
+): Set<string> | null {
+  let answered: Set<string> | null = null;
+  for (let i = 0; i < endExclusive; i += 1) {
+    const entry = items[i];
+    if (!entry) continue;
+    if (entry.kind !== 'user' && entry.kind !== 'steer' && entry.kind !== 'follow_up') {
+      continue;
+    }
+    const body = entry.kind === 'user' ? stripContextDeltaPrefix(entry.text) : entry.text;
+    const reply = parseAskUserQuestionReplyMessage(body);
+    if (!reply) continue;
+    if (answered === null) answered = new Set<string>();
+    for (const qa of reply.items) {
+      const norm = normalizeQuestionLineForMatch(qa.question);
+      if (norm) answered.add(norm);
+    }
+  }
+  return answered;
+}
+
+function isParsedQuestionCoveredByAnsweredSet(
+  parsed: ParsedAskUserQuestion | null,
+  answeredNorms: ReadonlySet<string> | null,
+): boolean {
+  if (!parsed || parsed.questions.length === 0 || !answeredNorms || answeredNorms.size === 0) {
+    return false;
+  }
+  return parsed.questions.every((q) => {
+    const norm = normalizeQuestionLineForMatch(q.question);
+    return Boolean(norm && answeredNorms.has(norm));
+  });
+}
+
+function isNonBlockingSubsequentTool(
+  item: Extract<TimelineTurn['items'][number], { kind: 'tool_call' }>,
+): boolean {
+  return Boolean(item.toolMeta?.synthetic) || isPlanTrackingToolCall(item.toolName);
 }
 
 function collectResolvedApprovalToolCallIds(turn: TimelineTurn): Set<string> {
@@ -927,14 +1018,6 @@ function isQuestionToolSettledByApproval(
     return true;
   }
   return Boolean(item.toolCallId && resolvedApprovalToolCallIds.has(item.toolCallId));
-}
-
-function turnContainsAskQuestionReply(turn: TimelineTurn): boolean {
-  return turn.items.some((item) => {
-    if (item.kind !== 'user' && item.kind !== 'steer' && item.kind !== 'follow_up') return false;
-    const body = item.kind === 'user' ? stripContextDeltaPrefix(item.text) : item.text;
-    return Boolean(parseAskUserQuestionReplyMessage(body));
-  });
 }
 
 /**
@@ -1022,7 +1105,6 @@ export function findPendingTurnAskQuestion(
     return null;
   }
   const submitted = options?.submittedQuestionIds ?? [];
-  const turnHasReply = turnContainsAskQuestionReply(latestTurn);
   const resolvedApprovalToolCallIds = collectResolvedApprovalToolCallIds(latestTurn);
 
   let sawSubsequentToolCall = false;
@@ -1041,7 +1123,9 @@ export function findPendingTurnAskQuestion(
     const isQuestionTool =
       isAskUserQuestionToolName(item.toolName) || Boolean(parseAskUserQuestionInput(item.toolName, item.inputJson));
     if (!isQuestionTool) {
-      sawSubsequentToolCall = true;
+      if (!isNonBlockingSubsequentTool(item)) {
+        sawSubsequentToolCall = true;
+      }
       continue;
     }
     if (isQuestionToolSettledByApproval(item, resolvedApprovalToolCallIds)) {
@@ -1049,7 +1133,7 @@ export function findPendingTurnAskQuestion(
     }
     if (
       item.status === 'completed' &&
-      !isCompletedNonBlockingQuestionStillPending(item, sawSubsequentToolCall, turnHasReply)
+      !isCompletedNonBlockingQuestionStillPending(item, sawSubsequentToolCall)
     ) {
       continue;
     }
@@ -1058,6 +1142,16 @@ export function findPendingTurnAskQuestion(
     if (blocked?.has(item.toolCallId)) continue;
     const parsed = parseAskUserQuestionInput(item.toolName, item.inputJson);
     if (parsed) {
+      // BUG 0092 + BUG 0204 (#5c): 若同轮更早出现的问答回执已覆盖该提问的全部题目（如回执后落定的重复终态工具帧），
+      // 跳过它；若为同轮 Steer 作答旧题后发起的全新题目，则保留并弹出。
+      if (
+        isParsedQuestionCoveredByAnsweredSet(
+          parsed,
+          collectAnsweredQuestionNormsBeforeIndex(latestTurn.items, i),
+        )
+      ) {
+        continue;
+      }
       return { turnId: latestTurn.turnId, tool: item, parsed };
     }
   }
@@ -1080,7 +1174,6 @@ function resolveTurnPendingQuestionToolCallIds(turn: TimelineTurn): readonly str
   if (cached !== undefined) return cached;
 
   let resolvedApprovalIds: Set<string> | null = null;
-  let turnHasReply: boolean | null = null;
   let sawSubsequentToolCall = false;
   let candidates: string[] | null = null;
 
@@ -1098,7 +1191,9 @@ function resolveTurnPendingQuestionToolCallIds(turn: TimelineTurn): readonly str
     const isQuestionTool =
       isAskUserQuestionToolName(item.toolName) || Boolean(parseAskUserQuestionInput(item.toolName, item.inputJson));
     if (!isQuestionTool) {
-      sawSubsequentToolCall = true;
+      if (!isNonBlockingSubsequentTool(item)) {
+        sawSubsequentToolCall = true;
+      }
       continue;
     }
     if (resolvedApprovalIds === null) {
@@ -1108,12 +1203,19 @@ function resolveTurnPendingQuestionToolCallIds(turn: TimelineTurn): readonly str
       continue;
     }
     if (item.status === 'completed') {
-      if (turnHasReply === null) {
-        turnHasReply = turnContainsAskQuestionReply(turn);
-      }
-      if (!isCompletedNonBlockingQuestionStillPending(item, sawSubsequentToolCall, turnHasReply)) {
+      if (!isCompletedNonBlockingQuestionStillPending(item, sawSubsequentToolCall)) {
         continue;
       }
+    }
+    const parsed = parseAskUserQuestionInput(item.toolName, item.inputJson);
+    if (
+      parsed &&
+      isParsedQuestionCoveredByAnsweredSet(
+        parsed,
+        collectAnsweredQuestionNormsBeforeIndex(turn.items, i),
+      )
+    ) {
+      continue;
     }
     if (candidates === null) candidates = [];
     candidates.push(item.toolCallId);
@@ -1122,6 +1224,60 @@ function resolveTurnPendingQuestionToolCallIds(turn: TimelineTurn): readonly str
   const result = candidates ?? EMPTY_PENDING_QUESTION_IDS;
   pendingQuestionCandidatesCache.set(turn, result);
   return result;
+}
+
+/**
+ * 提取当前候选回合中仍处于未决状态的提问 `toolCallId` 列表，供 Store 快照对账回收陈旧抑制项（`BUG 0204` #5b）。
+ */
+export function collectCandidatePendingQuestionToolIds(
+  committedTurns: readonly TimelineTurn[],
+  activeTurn: TimelineTurn | null,
+  options?: Pick<
+    PendingAskQuestionOptions,
+    'runtimeWaitingForDecision' | 'runtimeWaitingDecisionTurnId'
+  >,
+): readonly string[] {
+  const latestTurn = resolveDecisionCandidateTurn(committedTurns, activeTurn, options);
+  if (!latestTurn || latestTurn.status === 'aborted') {
+    return EMPTY_PENDING_QUESTION_IDS;
+  }
+  return resolveTurnPendingQuestionToolCallIds(latestTurn);
+}
+
+/**
+ * 判断本地已提交/乐观隐藏集合是否**精准命中**当前候选回合的待答提问（`BUG 0204` #5b）。
+ *
+ * @remarks
+ * 避免历史会话残留的旧 `submittedQuestionIds` 仅因数组非空就一刀切抹杀后续新轮次的 `runtimeWaitingForDecision`。
+ */
+export function hasActiveLocalQuestionSuppression(
+  committedTurns: readonly TimelineTurn[],
+  activeTurn: TimelineTurn | null,
+  options?: PendingAskQuestionOptions,
+): boolean {
+  const dismissed = options?.dismissedQuestionToolIds;
+  const submitted = options?.submittedQuestionIds;
+  if ((!dismissed || dismissed.size === 0) && (!submitted || submitted.length === 0)) {
+    return false;
+  }
+  if (dismissed?.has('__ask_question_dismissed__')) {
+    return true;
+  }
+  const latestTurn = resolveDecisionCandidateTurn(committedTurns, activeTurn, options);
+  if (!latestTurn || latestTurn.status === 'aborted') {
+    return false;
+  }
+  if (latestTurn.turnId && dismissed?.has(`__ask_question_dismissed_turn__:${latestTurn.turnId}`)) {
+    return true;
+  }
+  const candidates = resolveTurnPendingQuestionToolCallIds(latestTurn);
+  for (let i = 0; i < candidates.length; i += 1) {
+    const toolCallId = candidates[i]!;
+    if (dismissed?.has(toolCallId) || submitted?.includes(toolCallId)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

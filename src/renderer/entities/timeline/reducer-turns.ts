@@ -122,14 +122,14 @@ export function dispatchSessionFrameEvent(
         ev.turnStatus !== 'TURN_STATUS_RUNNING';
 
       // 当服务端紧随 watchAttached 补发 replayFromSeq..latestSeq 缺失重放帧时，严禁提前把 latestSeq
-      // 拉高到 ev.latestSeq，否则随后的重放帧（含重启崩溃收敛补发的 turnSettled）会被单调去重全部丢弃。
+      // 拉高到 ev.latestSeq，否则随后的重放帧（含新建会话 seq=1 首段重放或重启收敛补发的 turnSettled）会被单调去重全部丢弃（BUG 0204 #6a）。
       const hasIncomingReplay =
         Boolean(ev.replayFromSeq && ev.latestSeq) &&
         /^\d+$/.test(ev.replayFromSeq) &&
         compareSeq(ev.replayFromSeq, '0') > 0 &&
         compareSeq(ev.latestSeq, ev.replayFromSeq) >= 0 &&
-        compareSeq(nextLatestSeq, '0') > 0 &&
-        compareSeq(nextLatestSeq, ev.replayFromSeq) < 0;
+        ((compareSeq(nextLatestSeq, '0') > 0 && compareSeq(nextLatestSeq, ev.replayFromSeq) < 0) ||
+          (compareSeq(nextLatestSeq, '0') === 0 && ev.replayFromSeq === '1'));
       let watchLatestSeq = nextLatestSeq;
       if (hasIncomingReplay) {
         const replayFloor = (BigInt(ev.replayFromSeq) - 1n).toString();

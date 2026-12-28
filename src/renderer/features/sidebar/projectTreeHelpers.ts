@@ -12,9 +12,11 @@ import {
   type RegisteredRepo__Output,
   type SessionRuntimeState__Output,
   type SessionSummary__Output,
+  type WorkspacePreset__Output,
 } from '@shared/types/index';
 import type { TimelineTurn } from '@/entities/timeline';
 import {
+  hasActiveLocalQuestionSuppression,
   hasPendingAskQuestionDecision,
   isAskUserQuestionToolName,
 } from '@/features/approval/index';
@@ -32,6 +34,21 @@ import {
   type SidebarKindFilter,
   type SidebarSessionIndicator,
 } from '@/stores/ui.store';
+import {
+  buildRepoIdByPathMap,
+  formatPrimaryWorkspaceBadgeLabel,
+  matchSessionWorkspacePresets,
+  type SessionWorkspaceMatch,
+} from './workspaceGrouping';
+
+export {
+  buildRepoIdByPathMap,
+  formatPrimaryWorkspaceBadgeLabel,
+  matchSessionWorkspacePresets,
+  resolveSessionRepoInfo,
+  type ResolvedSessionRepoInfo,
+  type SessionWorkspaceMatch,
+} from './workspaceGrouping';
 
 // ==============================
 // 导出公共配置接口与五级优先级分层视图契约
@@ -54,6 +71,15 @@ export type SidebarStatusGroup =
   | 'week'
   | 'earlier';
 
+/** 虚拟工作区分组视图下的兜底或动态工作区分组标识。 */
+export type SidebarWorkspaceGroupId = 'ungrouped_projects' | 'free_chats' | `ws:${string}`;
+
+/** 侧边栏统一分组标识（兼容状态优先级流与虚拟工作区分组两种视角）。 */
+export type SidebarSectionId = SidebarStatusGroup | SidebarWorkspaceGroupId;
+
+/** 侧边栏分组的语义类别。 */
+export type SidebarSectionKind = 'status' | 'workspace' | 'fallback';
+
 /** 侧边栏单条会话的派生渲染条目。 */
 export interface SidebarStatusSessionItem {
   /** 原始会话摘要对象。 */
@@ -67,11 +93,17 @@ export interface SidebarStatusSessionItem {
   /** 互斥优先级状态指示器（`approval_needed > running > failed > unread > idle`）。 */
   readonly indicator: SidebarSessionIndicator;
   /** 归属的分层分组标识。 */
-  readonly group: SidebarStatusGroup;
+  readonly group: SidebarSectionId;
   /** 是否为已置顶对话。 */
   readonly isPinned: boolean;
-  /** 克制的已挂载项目微标（自由对话无关联项目时为 `null`）。 */
-  readonly mountBadge: { readonly label: string; readonly title: string } | null;
+  /** 克制的已挂载项目或虚拟工作区微标（自由对话无关联项目时为 `null`）。 */
+  readonly mountBadge: {
+    readonly label: string;
+    readonly title: string;
+    readonly kind?: 'workspace' | 'project';
+  } | null;
+  /** 命中的虚拟工作区列表（按权重降序；未命中任何工作区时为空数组）。 */
+  readonly matchedWorkspaces?: readonly SessionWorkspaceMatch[];
   /** 当前父会话下活跃子会话（`running` / `waiting_approval`）数量。 */
   readonly activeSubSessionCount: number;
   /** 是否因任一子会话存在待审批事件而驱动父会话进入 `需处理`。 */
@@ -82,14 +114,20 @@ export interface SidebarStatusSessionItem {
   readonly relativeTimeLabel: string;
 }
 
-/** 侧边栏单个分组的聚合结构。 */
+/** 侧边栏单个分组的聚合结构（兼容状态视图与虚拟工作区分组视图）。 */
 export interface SidebarStatusSection {
   /** 分组标识。 */
-  readonly id: SidebarStatusGroup;
-  /** 分组中文标题。 */
+  readonly id: SidebarSectionId;
+  /** 分组语义类型（缺省视作 `'status'`）。 */
+  readonly kind?: SidebarSectionKind;
+  /** 分组展示标题。 */
   readonly label: string;
   /** 分区内已排序的会话渲染条目列表。 */
   readonly items: readonly SidebarStatusSessionItem[];
+  /** 仅当 `kind === 'workspace'` 时附带对应的虚拟工作区预设对象（供组头快捷新建与排序）。 */
+  readonly workspacePreset?: WorkspacePreset__Output;
+  /** 仅当 `kind === 'workspace'` 时附带该工作区所属的设备节点 ID。 */
+  readonly workspaceNodeId?: string;
 }
 
 /** {@link buildSidebarStatusSections} 的输入参数。 */
@@ -123,7 +161,19 @@ export interface BuildSidebarStatusSectionsOptions {
   readonly projectsByNode?: Readonly<
     Record<string, Readonly<Record<string, ProjectSummary__Output>>>
   >;
-  /** 搜索过滤词（匹配标题、项目、标签名与模型短名）。 */
+  /** 可选：当前节点虚拟工作区预设清单（供卡片主工作区徽标与分组视图匹配）。 */
+  readonly workspacePresets?: readonly WorkspacePreset__Output[];
+  /** 可选：按节点分桶的虚拟工作区预设清单（多设备混排严格同节点隔离）。 */
+  readonly workspacePresetsByNode?: Readonly<
+    Record<string, readonly WorkspacePreset__Output[]>
+  >;
+  /** 可选：当前节点已登记仓库清单（用于无 `repoId` 的老挂载按路径反查补全）。 */
+  readonly registeredRepos?: readonly RegisteredRepo__Output[];
+  /** 可选：按节点分桶的已登记仓库清单。 */
+  readonly registeredReposByNode?: Readonly<
+    Record<string, readonly RegisteredRepo__Output[]>
+  >;
+  /** 搜索过滤词（匹配标题、项目、虚拟工作区、标签名与模型短名）。 */
   readonly query?: string;
   /** 对话类型筛选（`all` 全部 / `free` 自由对话 / `project` 项目）。 */
   readonly kindFilter?: SidebarKindFilter;
@@ -413,10 +463,12 @@ export function hasPendingTimelineDecision(
   ) {
     return true;
   }
-  const hasLocalSuppression = Boolean(
-    (options?.dismissedQuestionToolIds && options.dismissedQuestionToolIds.size > 0) ||
-      (options?.submittedQuestionIds && options.submittedQuestionIds.length > 0),
-  );
+  const hasLocalSuppression = hasActiveLocalQuestionSuppression(committedTurns, activeTurn, {
+    submittedQuestionIds: options?.submittedQuestionIds,
+    dismissedQuestionToolIds: options?.dismissedQuestionToolIds,
+    runtimeWaitingForDecision: runtimeState?.waitingForDecision,
+    runtimeWaitingDecisionTurnId: runtimeState?.waitingDecisionTurnId,
+  });
   if (hasLocalSuppression) {
     return hasPendingAskQuestionDecision(committedTurns, activeTurn, {
       submittedQuestionIds: options?.submittedQuestionIds,
@@ -519,18 +571,52 @@ export function resolveSessionDisplayTitle(
 }
 
 /**
- * 计算单条会话的克制已挂载项目微标（自由对话返回 `null`，1 挂载显仓库名，N 挂载显 `<主仓名> +(N-1)`）。
+ * 计算单条会话的克制已挂载项目或虚拟工作区微标。
+ *
+ * @remarks
+ * - 若会话挂载命中的虚拟工作区非空，取权重最高的主工作区展示：`工作区名`（全部在区内）或 `工作区名 +N`（含区外额外项目）；
+ * - 否则保持原有单仓/多仓展示（1 挂载显仓库名，N 挂载显 `<主仓名> +(N-1)`），自由对话返回 `null`。
  */
 export function formatSessionMountBadge(
   session: SessionSummary__Output,
   projectsById: Readonly<Record<string, ProjectSummary__Output>> = {},
-): { readonly label: string; readonly title: string } | null {
+  workspacePresets: readonly WorkspacePreset__Output[] = [],
+  registeredRepos: readonly RegisteredRepo__Output[] = [],
+  precomputedMatches?: readonly SessionWorkspaceMatch[],
+): {
+  readonly label: string;
+  readonly title: string;
+  readonly kind: 'workspace' | 'project';
+} | null {
   const mounts = resolveSessionMounts(session, projectsById);
+  const matches =
+    precomputedMatches ??
+    (workspacePresets.length > 0
+      ? matchSessionWorkspacePresets(session, projectsById, workspacePresets, registeredRepos)
+      : []);
+
+  if (matches.length > 0) {
+    const primary = matches[0]!;
+    const label = formatPrimaryWorkspaceBadgeLabel(primary);
+    const mountLines =
+      mounts.length > 0
+        ? mounts.map((m) => `${m.mountAlias}: ${m.activeTargetPath || m.originRootPath}`)
+        : session.workspaceRoot
+          ? [session.workspaceRoot]
+          : [];
+    return {
+      label,
+      title: mountLines.length > 0 ? `${primary.preset.name}\n${mountLines.join('\n')}` : primary.preset.name,
+      kind: 'workspace',
+    };
+  }
+
   if (mounts.length === 1) {
     const primary = mounts[0];
     return {
       label: primary.mountAlias || extractProjectName(primary.originRootPath),
       title: primary.activeTargetPath || primary.originRootPath,
+      kind: 'project',
     };
   }
   if (mounts.length > 1) {
@@ -540,6 +626,7 @@ export function formatSessionMountBadge(
       title: mounts
         .map((m) => `${m.mountAlias}: ${m.activeTargetPath || m.originRootPath}`)
         .join('\n'),
+      kind: 'project',
     };
   }
   // 无挂载虚拟项目按自由对话处理；仅兼容存量未绑定 projectId 的旧单仓会话。
@@ -547,6 +634,7 @@ export function formatSessionMountBadge(
     return {
       label: extractProjectName(session.workspaceRoot),
       title: session.workspaceRoot,
+      kind: 'project',
     };
   }
   return null;
@@ -626,17 +714,13 @@ export function sortSessionsWithPins<
   });
 }
 
-/**
- * 按五级优先级构建 Sidebar 分组视图：
- * 1. `已置顶`（最高优先级：所有已置顶会话无论处于何种状态均常驻最前，不跳入下方状态分组）
- * 2. `需处理`（未置顶的待审批 / 待用户决策 / 已失败会话）
- * 3. `进行中`（未置顶的正在流式输出或执行任务的会话）
- * 4. `已完成待查看`（未置顶的后台新完成且尚未查看）
- * 5. 稳定时间轴（`今天` → `近 7 天` → `更早`）
- */
-export function buildSidebarStatusSections(
+// 共享单条会话派生与过滤流水线，供状态优先级视图与虚拟工作区分组视图共同消费，确保指标与搜索语义 100% 一致。
+function deriveFilteredSidebarItems(
   options: BuildSidebarStatusSectionsOptions,
-): SidebarStatusSection[] {
+): {
+  readonly items: SidebarStatusSessionItem[];
+  readonly pinRank: ReadonlyMap<string, number>;
+} {
   const {
     sessions,
     sessionEntries,
@@ -650,6 +734,10 @@ export function buildSidebarStatusSections(
     localSessionAliases = {},
     projectsById = {},
     projectsByNode,
+    workspacePresets = [],
+    workspacePresetsByNode,
+    registeredRepos = [],
+    registeredReposByNode,
     query = '',
     kindFilter = 'all',
     filterRepo = null,
@@ -661,15 +749,19 @@ export function buildSidebarStatusSections(
   } = options;
 
   const normalizedQuery = query.trim().toLowerCase();
-  const buckets: Record<SidebarStatusGroup, SidebarStatusSessionItem[]> = {
-    pinned: [],
-    attention: [],
-    running: [],
-    completed_unread: [],
-    today: [],
-    week: [],
-    earlier: [],
-  };
+  const items: SidebarStatusSessionItem[] = [];
+
+  // 预建各节点路径反查索引，避免逐条会话重复扫描 registeredRepos
+  const defaultRepoPathMap =
+    registeredRepos.length > 0 ? buildRepoIdByPathMap(registeredRepos) : undefined;
+  const repoPathMapByNode = new Map<string, ReadonlyMap<string, string>>();
+  if (registeredReposByNode) {
+    for (const [nid, repos] of Object.entries(registeredReposByNode)) {
+      if (repos.length > 0) {
+        repoPathMapByNode.set(nid, buildRepoIdByPathMap(repos));
+      }
+    }
+  }
 
   const resolvedEntries =
     sessionEntries ??
@@ -690,7 +782,30 @@ export function buildSidebarStatusSections(
       : session.sessionId;
     const nodeProjectsById =
       (sessionNodeId ? projectsByNode?.[sessionNodeId] : undefined) ?? projectsById;
-    const mountBadge = formatSessionMountBadge(session, nodeProjectsById);
+    const nodePresets =
+      (sessionNodeId ? workspacePresetsByNode?.[sessionNodeId] : undefined) ?? workspacePresets;
+    const nodeRepos =
+      (sessionNodeId ? registeredReposByNode?.[sessionNodeId] : undefined) ?? registeredRepos;
+    const nodeRepoPathMap =
+      (sessionNodeId ? repoPathMapByNode.get(sessionNodeId) : undefined) ?? defaultRepoPathMap;
+
+    const matchedWorkspaces =
+      nodePresets.length > 0
+        ? matchSessionWorkspacePresets(
+            session,
+            nodeProjectsById,
+            nodePresets,
+            nodeRepos,
+            nodeRepoPathMap,
+          )
+        : [];
+    const mountBadge = formatSessionMountBadge(
+      session,
+      nodeProjectsById,
+      nodePresets,
+      nodeRepos,
+      matchedWorkspaces,
+    );
     const hasProject = mountBadge !== null;
 
     if (kindFilter === 'free' && hasProject) {
@@ -717,6 +832,7 @@ export function buildSidebarStatusSections(
         session.modelId ?? '',
         modelLabel,
         deviceAliasForSearch,
+        ...matchedWorkspaces.map((m) => m.preset.name),
         ...(session.tags ?? []).map((t) => t.name),
         ...mounts.flatMap((m) => [m.mountAlias, m.originRootPath, m.activeTargetPath]),
       ];
@@ -781,7 +897,7 @@ export function buildSidebarStatusSections(
     const timeBucket = resolveSessionTimeBucket(tsMs, nowUnixMs);
     const group = deriveSidebarStatusGroup(indicator, isPinned, timeBucket);
 
-    buckets[group].push({
+    items.push({
       session,
       ...(sessionNodeId ? { nodeId: sessionNodeId } : {}),
       scopedKey,
@@ -790,6 +906,7 @@ export function buildSidebarStatusSections(
       group,
       isPinned,
       mountBadge,
+      ...(matchedWorkspaces.length > 0 ? { matchedWorkspaces } : {}),
       activeSubSessionCount,
       hasSubSessionWaitingApproval,
       modelLabel,
@@ -797,7 +914,6 @@ export function buildSidebarStatusSections(
     });
   }
 
-  // 1. 已置顶：按 pinnedSessionIds 顺序固定排列（优先按复合身份匹配，防跨节点同 ID 碰撞），其余按更新时间倒序
   const pinRank = new Map<string, number>();
   pinnedSessionIds.forEach((rawKey, index) => {
     if (!pinRank.has(rawKey)) pinRank.set(rawKey, index);
@@ -806,19 +922,54 @@ export function buildSidebarStatusSections(
       pinRank.set(parsed.sessionId, index);
     }
   });
-  buckets.pinned.sort((a, b) => {
-    const rankA =
-      (a.scopedKey ? pinRank.get(a.scopedKey) : undefined) ??
-      pinRank.get(a.session.sessionId);
-    const rankB =
-      (b.scopedKey ? pinRank.get(b.scopedKey) : undefined) ??
-      pinRank.get(b.session.sessionId);
-    const hasA = rankA !== undefined;
-    const hasB = rankB !== undefined;
-    if (hasA !== hasB) return hasA ? -1 : 1;
-    if (hasA && hasB && rankA !== rankB) return rankA - rankB;
-    return parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session);
-  });
+
+  return { items, pinRank };
+}
+
+function comparePinnedOrder(
+  a: SidebarStatusSessionItem,
+  b: SidebarStatusSessionItem,
+  pinRank: ReadonlyMap<string, number>,
+): number {
+  const rankA =
+    (a.scopedKey ? pinRank.get(a.scopedKey) : undefined) ?? pinRank.get(a.session.sessionId);
+  const rankB =
+    (b.scopedKey ? pinRank.get(b.scopedKey) : undefined) ?? pinRank.get(b.session.sessionId);
+  const hasA = rankA !== undefined;
+  const hasB = rankB !== undefined;
+  if (hasA !== hasB) return hasA ? -1 : 1;
+  if (hasA && hasB && rankA !== rankB) return rankA - rankB;
+  return parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session);
+}
+
+/**
+ * 按五级优先级构建 Sidebar 分组视图：
+ * 1. `已置顶`（最高优先级：所有已置顶会话无论处于何种状态均常驻最前，不跳入下方状态分组）
+ * 2. `需处理`（未置顶的待审批 / 待用户决策 / 已失败会话）
+ * 3. `进行中`（未置顶的正在流式输出或执行任务的会话）
+ * 4. `已完成待查看`（未置顶的后台新完成且尚未查看）
+ * 5. 稳定时间轴（`今天` → `近 7 天` → `更早`）
+ */
+export function buildSidebarStatusSections(
+  options: BuildSidebarStatusSectionsOptions,
+): SidebarStatusSection[] {
+  const { items, pinRank } = deriveFilteredSidebarItems(options);
+  const buckets: Record<SidebarStatusGroup, SidebarStatusSessionItem[]> = {
+    pinned: [],
+    attention: [],
+    running: [],
+    completed_unread: [],
+    today: [],
+    week: [],
+    earlier: [],
+  };
+
+  for (const item of items) {
+    buckets[item.group as SidebarStatusGroup].push(item);
+  }
+
+  // 1. 已置顶：按 pinnedSessionIds 顺序固定排列（优先按复合身份匹配，防跨节点同 ID 碰撞），其余按更新时间倒序
+  buckets.pinned.sort((a, b) => comparePinnedOrder(a, b, pinRank));
 
   // 2. 需处理：按 待审批/待决策 > 已失败，同级按名称确定性 hash 排序（避免随时间戳跳动）
   buckets.attention.sort((a, b) => {
@@ -854,11 +1005,133 @@ export function buildSidebarStatusSections(
     if (buckets[id].length > 0) {
       sections.push({
         id,
+        kind: 'status',
         label: getStatusSectionLabel(id),
         items: buckets[id],
       });
     }
   }
+  return sections;
+}
+
+/**
+ * 按虚拟工作区构建 Sidebar 多对多分组视图：
+ * - 只要会话挂载项目命中某个虚拟工作区中至少 1 个项目，即同时归入该工作区分组（支持跨多个工作区并存展示）；
+ * - 置顶会话留在各自工作区组内置顶，其余按状态紧急度与更新时间倒序；
+ * - 无命中会话的空工作区隐藏；未命中任何虚拟工作区的会话拆分为「其他项目」与「自由对话」两个兜底组。
+ */
+export function buildSidebarWorkspaceSections(
+  options: BuildSidebarStatusSectionsOptions,
+): SidebarStatusSection[] {
+  const { items, pinRank } = deriveFilteredSidebarItems(options);
+
+  interface WorkspaceBucket {
+    readonly id: SidebarWorkspaceGroupId;
+    readonly preset: WorkspacePreset__Output;
+    readonly nodeId?: string;
+    readonly items: SidebarStatusSessionItem[];
+    latestTs: number;
+  }
+
+  const workspaceBuckets = new Map<string, WorkspaceBucket>();
+  const ungroupedProjectItems: SidebarStatusSessionItem[] = [];
+  const freeChatItems: SidebarStatusSessionItem[] = [];
+
+  for (const item of items) {
+    const matches = item.matchedWorkspaces ?? [];
+    if (matches.length === 0) {
+      if (item.mountBadge !== null) {
+        ungroupedProjectItems.push(item);
+      } else {
+        freeChatItems.push(item);
+      }
+      continue;
+    }
+
+    const itemTs = parseSessionTimestamp(item.session);
+    for (const match of matches) {
+      const wsId = (match.preset.workspaceId || match.preset.name).trim();
+      const bucketId: SidebarWorkspaceGroupId = item.nodeId
+        ? `ws:${item.nodeId}::${wsId}`
+        : `ws:${wsId}`;
+      let bucket = workspaceBuckets.get(bucketId);
+      if (!bucket) {
+        bucket = {
+          id: bucketId,
+          preset: match.preset,
+          ...(item.nodeId ? { nodeId: item.nodeId } : {}),
+          items: [],
+          latestTs: itemTs,
+        };
+        workspaceBuckets.set(bucketId, bucket);
+      }
+      bucket.items.push(item);
+      if (itemTs > bucket.latestTs) {
+        bucket.latestTs = itemTs;
+      }
+    }
+  }
+
+  const sortWorkspaceGroupItems = (list: SidebarStatusSessionItem[]) => {
+    list.sort((a, b) => {
+      if (a.isPinned !== b.isPinned) {
+        return a.isPinned ? -1 : 1;
+      }
+      if (a.isPinned && b.isPinned) {
+        return comparePinnedOrder(a, b, pinRank);
+      }
+      const priorityDiff = ATTENTION_PRIORITY[a.indicator] - ATTENTION_PRIORITY[b.indicator];
+      if (priorityDiff !== 0) return priorityDiff;
+      const tsDiff = parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session);
+      if (tsDiff !== 0) return tsDiff;
+      return a.session.sessionId.localeCompare(b.session.sessionId);
+    });
+  };
+
+  const orderedWorkspaceBuckets = [...workspaceBuckets.values()].sort((a, b) => {
+    const pinnedA = Boolean(a.preset.pinned);
+    const pinnedB = Boolean(b.preset.pinned);
+    if (pinnedA !== pinnedB) return pinnedA ? -1 : 1;
+    if (a.latestTs !== b.latestTs) return b.latestTs - a.latestTs;
+    const nameDiff = (a.preset.name ?? '').localeCompare(b.preset.name ?? '');
+    if (nameDiff !== 0) return nameDiff;
+    return a.id.localeCompare(b.id);
+  });
+
+  const sections: SidebarStatusSection[] = [];
+  for (const bucket of orderedWorkspaceBuckets) {
+    if (bucket.items.length === 0) continue;
+    sortWorkspaceGroupItems(bucket.items);
+    sections.push({
+      id: bucket.id,
+      kind: 'workspace',
+      label: bucket.preset.name.trim(),
+      items: bucket.items,
+      workspacePreset: bucket.preset,
+      ...(bucket.nodeId ? { workspaceNodeId: bucket.nodeId } : {}),
+    });
+  }
+
+  if (ungroupedProjectItems.length > 0) {
+    sortWorkspaceGroupItems(ungroupedProjectItems);
+    sections.push({
+      id: 'ungrouped_projects',
+      kind: 'fallback',
+      label: translateNav('sidebar.projectTree.sections.ungrouped_projects'),
+      items: ungroupedProjectItems,
+    });
+  }
+
+  if (freeChatItems.length > 0) {
+    sortWorkspaceGroupItems(freeChatItems);
+    sections.push({
+      id: 'free_chats',
+      kind: 'fallback',
+      label: translateNav('sidebar.projectTree.sections.free_chats'),
+      items: freeChatItems,
+    });
+  }
+
   return sections;
 }
 
