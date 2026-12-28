@@ -121,7 +121,7 @@ import {
   ShortcutsSection,
 } from '@/features/settings';
 import { formatKeybindingTokens, serializeKeyboardEventCombo } from '@/lib/keybindings';
-import { ProjectTree, SidebarPanel } from '@/features/sidebar';
+import { ProjectTree, SessionRowHoverActions, SidebarPanel } from '@/features/sidebar';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -403,7 +403,23 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
     expect(html).not.toContain('>待审批<');
     expect(html).not.toContain('>已失败<');
     expect(html).not.toContain('>执行中<');
-    expect(html).toContain('data-slot="session-quick-read"');
+    // BUG 0191：静态无悬停列表零预挂隐藏快捷操作按钮，仅悬停/聚焦/菜单态由 SessionRowHoverActions 单点按需挂载
+    expect(html).not.toContain('data-slot="session-quick-read"');
+    const unreadActionsHtml = renderToStaticMarkup(
+      React.createElement(SessionRowHoverActions, {
+        session: unreadSess,
+        indicator: 'unread',
+        isPinned: false,
+        markReadLabel: '标记已读',
+        pinLabel: '置顶对话',
+        unpinLabel: '取消置顶',
+        moreActionsLabel: '更多操作',
+        onQuickMarkRead: () => {},
+        onQuickPinToggle: () => {},
+        onOpenContextMenuFromButton: () => {},
+      }),
+    );
+    expect(unreadActionsHtml).toContain('data-slot="session-quick-read"');
     expect(html).toContain('data-slot="session-sidebar-tag"');
     expect(html).toContain('安全');
     expect(html).toContain('缺陷');

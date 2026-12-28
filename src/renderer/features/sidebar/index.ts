@@ -109,5 +109,13 @@ export {
   type UseSidebarActivePlateOptions,
   type UseSidebarCardChoreographyOptions,
 } from './useSidebarMotion';
+export {
+  SessionRowHoverActions,
+  SidebarSessionRow,
+  buildSidebarRowStaticStrings,
+  type SessionRowHoverActionsProps,
+  type SidebarRowStaticStrings,
+  type SidebarSessionRowProps,
+} from './SidebarSessionRow';
 export { NodeSwitcher, type NodeSwitcherProps } from './NodeSwitcher';
 export { WorktreeList, type WorktreeListProps } from './WorktreeList';

@@ -168,7 +168,7 @@ describe('Stage 3B.1 · SidebarSessionRow 设备徽标与离线缓存态', () =>
         displayTitle: '多设备联调任务',
         isActive: false,
         isPinned: false,
-        indicator: 'idle',
+        indicator: 'running',
         harnesses: [],
         deviceAlias: 'Mac Studio',
         deviceColorToken: 'lapis',
@@ -184,6 +184,25 @@ describe('Stage 3B.1 · SidebarSessionRow 设备徽标与离线缓存态', () =>
     expect(htmlWithBadge).toContain('var(--device-tone-lapis)');
     expect(htmlWithBadge).toContain('Mac Studio');
     expect(htmlWithBadge).not.toContain('data-slot="session-device-offline-badge"');
+
+    // 历史 idle 行短路跳过空态 StatusSpine 挂载，仍正常渲染设备微标（BUG 0191）
+    const htmlIdleWithBadge = renderToStaticMarkup(
+      React.createElement(SidebarSessionRow, {
+        ...noopRowHandlers,
+        session: baseSession,
+        nodeId: 'dev-studio',
+        displayTitle: '多设备联调任务',
+        isActive: false,
+        isPinned: false,
+        indicator: 'idle',
+        harnesses: [],
+        deviceAlias: 'Mac Studio',
+        deviceColorToken: 'lapis',
+        showDeviceBadge: true,
+      }),
+    );
+    expect(htmlIdleWithBadge).not.toContain('data-slot="session-status-spine"');
+    expect(htmlIdleWithBadge).toContain('data-slot="session-device-badge"');
 
     // 单设备视角下（showDeviceBadge=false）隐藏冗余设备徽标
     const htmlSingleScope = renderToStaticMarkup(

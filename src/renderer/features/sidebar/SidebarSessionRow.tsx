@@ -2,9 +2,14 @@
  * `[Renderer]` 侧边栏单条 54px 恒高会话卡片（`React.memo` 独立隔离单元）。
  *
  * @remarks
- * 严格遵循 `design/0007`、`design/0026`、`design/0027`、`spec/0007`、`spec/0008` 与 `BUG 0167`：
- * - **全标量 Props 浅比较隔离**：将 `mountBadgeLabel`、状态指示器、相对时间、编辑/归档/活跃标记全部展平为标量，
+ * 严格遵循 `design/0007`、`design/0026`、`design/0027`、`spec/0007`、`spec/0008`、`BUG 0167` 与 `BUG 0191`：
+ * - **全标量 Props 浅比较隔离**：将 `mountBadgeLabel`、状态指示器、相对时间、编辑/归档/活跃标记与品牌 ID 全部展平为标量，
  *   配合引用稳定的回调句柄，使切换活跃会话或单一会话状态变更时，其余兄弟行 100% 跳过 React diff；
+ * - **虚拟滚动极轻挂载热路径（`BUG 0191`）**：
+ *   - 约 90% 历史 `idle` 行跳过 `<StatusSpine>` 挂载（离场淡出态由容器 `320ms` 保活传入 `exitingSpineTone`）；
+ *   - 常态滚入行直出单层纯 `<span>` 标题，仅在同实例标题真实跃迁时惰性挂载 `<BlurSwapText initialPreviousText={...} />`（0 `useLayoutEffect`）；
+ *   - 行尾快捷操作区（{@link SessionRowHoverActions}）在虚拟列表内仅对当前悬停/聚焦/菜单打开的唯一 1 行按需挂载，滚动期严格 `0` 挂载；
+ *   - 热路径样式全部采用模块顶层静态常量与纯状态查表，零运行时 `cn()` / `tailwind-merge` 开销；
  * - **零重排纯合成层 Hover**：配合 `globals.css` `.session-row`（`contain: layout style`）与静态未读宽度预留，
  *   在 120Hz 快速扫动期间避免高斯模糊重绘与 `min-width` 回流。
  */
@@ -25,13 +30,12 @@ import type {
   HarnessInfo__Output,
   SessionSummary__Output,
 } from '@shared/types/index';
-import { HarnessBrandIcon } from '@/components/icons';
+import { HarnessBrandIcon, type AiBrandId } from '@/components/icons';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import { resolveDeviceColorTone } from '@/components/ui/device-color-registry';
 import { InlineTitleEditor } from '@/components/ui/inline-title-editor';
 import { StatusSpine, type StatusSpineTone } from '@/components/ui/status-badge';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
-import { cn } from '@/lib/utils';
 import type { resolveSessionBackgroundBrowserControlState } from '@/stores/browser.store';
 import { MAX_SESSION_TITLE_LENGTH } from '@/stores/session-title';
 import type { SidebarSessionIndicator } from '@/stores/ui.store';
@@ -47,14 +51,224 @@ function defaultNavTranslate(key: string, options?: Record<string, unknown>): st
   return typeof result === 'string' ? result : String(result);
 }
 
+// ==============================
+// 导出公共类型与预取静态文案快照
+// ==============================
+
 /** 后台浏览器接管状态返回类型。 */
 export type SidebarBackgroundBrowserControlState = ReturnType<
   typeof resolveSessionBackgroundBrowserControlState
 >;
 
+/**
+ * 父级容器预取的静态多语言文案快照（避免每条滚入的 `SidebarSessionRow` 重复调用 `i18next.t()`，`BUG 0191`）。
+ */
+export interface SidebarRowStaticStrings {
+  readonly editTitleAria: string;
+  readonly archiving: string;
+  readonly pinned: string;
+  readonly freeChat: string;
+  readonly reconnectingBadge: string;
+  readonly cachedOfflineHint: string;
+  readonly markRead: string;
+  readonly pin: string;
+  readonly unpin: string;
+  readonly moreActions: string;
+  readonly browserPausedTitle: string;
+  readonly browserStandbyTitle: string;
+  readonly browserActiveTitle: string;
+  readonly browserPausedAria: string;
+  readonly browserStandbyAria: string;
+  readonly browserActiveAria: string;
+  readonly browserPausedBadge: string;
+  readonly browserStandbyBadge: string;
+  readonly browserActiveBadge: string;
+  readonly indicators: Readonly<Record<SidebarSessionIndicator, string>>;
+}
+
+/**
+ * 构建 {@link SidebarRowStaticStrings} 快照，供 {@link ProjectTree} 按 `t` 记忆化复用于全部会话行。
+ */
+export function buildSidebarRowStaticStrings(
+  t: (key: string, options?: Record<string, unknown>) => string,
+): SidebarRowStaticStrings {
+  return {
+    editTitleAria: t('sidebar.sessionRow.editTitleAria'),
+    archiving: t('sidebar.sessionRow.archiving'),
+    pinned: t('sidebar.sessionRow.pinned'),
+    freeChat: t('sidebar.sessionRow.freeChat'),
+    reconnectingBadge: t('sidebar.deviceSwitcher.reconnectingBadge'),
+    cachedOfflineHint: t('sidebar.deviceSwitcher.cachedOfflineHint'),
+    markRead: t('sidebar.sessionRow.markRead'),
+    pin: t('sidebar.sessionRow.pin'),
+    unpin: t('sidebar.sessionRow.unpin'),
+    moreActions: t('sidebar.sessionRow.moreActions'),
+    browserPausedTitle: t('sidebar.sessionRow.browserPausedTitle'),
+    browserStandbyTitle: t('sidebar.sessionRow.browserStandbyTitle'),
+    browserActiveTitle: t('sidebar.sessionRow.browserActiveTitle'),
+    browserPausedAria: t('sidebar.sessionRow.browserPausedAria'),
+    browserStandbyAria: t('sidebar.sessionRow.browserStandbyAria'),
+    browserActiveAria: t('sidebar.sessionRow.browserActiveAria'),
+    browserPausedBadge: t('sidebar.sessionRow.browserPausedBadge'),
+    browserStandbyBadge: t('sidebar.sessionRow.browserStandbyBadge'),
+    browserActiveBadge: t('sidebar.sessionRow.browserActiveBadge'),
+    indicators: {
+      approval_needed: t('sidebar.projectTree.indicators.approval_needed'),
+      failed: t('sidebar.projectTree.indicators.failed'),
+      running: t('sidebar.projectTree.indicators.running'),
+      unread: t('sidebar.projectTree.indicators.unread'),
+      idle: t('sidebar.projectTree.indicators.idle'),
+    },
+  };
+}
+
+/** {@link SessionRowHoverActions} 组件属性。 */
+export interface SessionRowHoverActionsProps {
+  readonly session: SessionSummary__Output;
+  readonly indicator: SidebarSessionIndicator;
+  readonly isPinned: boolean;
+  readonly nodeId?: string;
+  readonly markReadLabel: string;
+  readonly pinLabel: string;
+  readonly unpinLabel: string;
+  readonly moreActionsLabel: string;
+  readonly onQuickMarkRead: (event: React.MouseEvent, session: SessionSummary__Output) => void;
+  readonly onQuickPinToggle: (event: React.MouseEvent, sessionId: string) => void;
+  readonly onOpenContextMenuFromButton: (
+    event: React.MouseEvent<HTMLButtonElement>,
+    session: SessionSummary__Output,
+  ) => void;
+}
+
 // ==============================
-// 导出组件 Props 接口
+// 私有静态类名常量表（热路径零 twMerge / cn()）
 // ==============================
+
+const TITLE_EMPHASIZED_CLASS =
+  'min-w-0 flex-1 truncate text-[13px] leading-[18px] font-medium text-foreground';
+const TITLE_NORMAL_CLASS =
+  'min-w-0 flex-1 truncate text-[13px] leading-[18px] font-normal text-sidebar-foreground';
+const META_TIME_BASE_CLASS = 'flex min-w-[42px] shrink-0 items-center justify-end gap-1';
+const META_TIME_UNREAD_CLASS =
+  'flex min-w-[42px] shrink-0 items-center justify-end gap-1 session-row-meta-unread';
+const DEVICE_DOT_CLASS = 'size-[6px] shrink-0 rounded-full';
+const DEVICE_DOT_OFFLINE_CLASS = 'size-[6px] shrink-0 rounded-full opacity-50';
+const BROWSER_BADGE_PAUSED_CLASS =
+  'inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10px] font-medium leading-none bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]';
+const BROWSER_BADGE_STANDBY_CLASS =
+  'inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10px] font-medium leading-none bg-muted text-muted-foreground';
+const BROWSER_BADGE_ACTIVE_CLASS =
+  'inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10px] font-medium leading-none bg-emphasis/10 text-emphasis';
+const PIN_BTN_ACTIVE_CLASS =
+  'flex size-5 items-center justify-center rounded-sm tx-fast cursor-pointer bg-background/85 text-emphasis hover:bg-background';
+const PIN_BTN_IDLE_CLASS =
+  'flex size-5 items-center justify-center rounded-sm tx-fast cursor-pointer text-muted-foreground hover:bg-background/85 hover:text-foreground';
+
+const ROW_BTN_BASE =
+  'relative flex h-[54px] w-full flex-col justify-between rounded-lg border p-2 text-left tx-fast ';
+const ROW_BTN_ARCHIVING =
+  `${ROW_BTN_BASE}cursor-wait border-border/60 bg-muted/35 text-muted-foreground opacity-70`;
+const ROW_BTN_OFFLINE =
+  `${ROW_BTN_BASE}cursor-pointer border-transparent text-muted-foreground opacity-60 hover:opacity-80 hover:text-foreground`;
+const ROW_BTN_ACTIVE_FLOATING_APPROVAL =
+  `${ROW_BTN_BASE}cursor-pointer border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/[0.06] text-foreground`;
+const ROW_BTN_ACTIVE_FLOATING_FAILED =
+  `${ROW_BTN_BASE}cursor-pointer border-destructive/35 bg-destructive/[0.06] text-foreground`;
+const ROW_BTN_ACTIVE_FLOATING_DEFAULT =
+  `${ROW_BTN_BASE}cursor-pointer border-transparent bg-transparent text-foreground`;
+const ROW_BTN_ACTIVE_STATIC =
+  `${ROW_BTN_BASE}cursor-pointer border-border bg-card text-foreground shadow-xs`;
+const ROW_BTN_IDLE_APPROVAL =
+  `${ROW_BTN_BASE}cursor-pointer border-[var(--verdor-amber)]/25 bg-[var(--verdor-amber)]/[0.06] text-foreground hover:bg-[var(--verdor-amber)]/[0.11]`;
+const ROW_BTN_IDLE_FAILED =
+  `${ROW_BTN_BASE}cursor-pointer border-destructive/25 bg-destructive/[0.06] text-foreground hover:bg-destructive/[0.10]`;
+const ROW_BTN_IDLE_DEFAULT =
+  `${ROW_BTN_BASE}cursor-pointer border-transparent text-sidebar-foreground hover:text-foreground`;
+
+function resolveRowButtonClassName(
+  isArchiving: boolean,
+  deviceOffline: boolean,
+  isActive: boolean,
+  useFloatingActivePlate: boolean,
+  indicator: SidebarSessionIndicator,
+): string {
+  if (isArchiving) return ROW_BTN_ARCHIVING;
+  if (deviceOffline && !isActive) return ROW_BTN_OFFLINE;
+  if (isActive) {
+    if (!useFloatingActivePlate) return ROW_BTN_ACTIVE_STATIC;
+    if (indicator === 'approval_needed') return ROW_BTN_ACTIVE_FLOATING_APPROVAL;
+    if (indicator === 'failed') return ROW_BTN_ACTIVE_FLOATING_FAILED;
+    return ROW_BTN_ACTIVE_FLOATING_DEFAULT;
+  }
+  if (indicator === 'approval_needed') return ROW_BTN_IDLE_APPROVAL;
+  if (indicator === 'failed') return ROW_BTN_IDLE_FAILED;
+  return ROW_BTN_IDLE_DEFAULT;
+}
+
+// ==============================
+// 导出单点快捷操作按钮组与组件 Props 接口
+// ==============================
+
+/**
+ * `[Renderer]` 会话行右上角快捷操作按钮组（已读 / 置顶 / 更多），在虚拟列表内仅对当前唯一激活行按需挂载。
+ */
+export const SessionRowHoverActions = React.memo(function SessionRowHoverActions({
+  session,
+  indicator,
+  isPinned,
+  nodeId,
+  markReadLabel,
+  pinLabel,
+  unpinLabel,
+  moreActionsLabel,
+  onQuickMarkRead,
+  onQuickPinToggle,
+  onOpenContextMenuFromButton,
+}: SessionRowHoverActionsProps) {
+  return (
+    <div
+      data-slot="session-hover-actions"
+      onDoubleClick={(event) => event.stopPropagation()}
+      className="session-row-actions absolute right-2 top-2 flex items-center gap-0.5"
+    >
+      {indicator === 'unread' ? (
+        <button
+          type="button"
+          data-slot="session-quick-read"
+          data-node-id={nodeId}
+          onClick={(event) => onQuickMarkRead(event, session)}
+          className="flex size-5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-emphasis"
+          title={markReadLabel}
+          aria-label={markReadLabel}
+        >
+          <Check className="size-3" strokeWidth={1.85} />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        data-node-id={nodeId}
+        onClick={(event) => onQuickPinToggle(event, session.sessionId)}
+        className={isPinned ? PIN_BTN_ACTIVE_CLASS : PIN_BTN_IDLE_CLASS}
+        title={isPinned ? unpinLabel : pinLabel}
+        aria-label={isPinned ? unpinLabel : pinLabel}
+      >
+        <Pin className="size-3" strokeWidth={1.75} />
+      </button>
+
+      <button
+        type="button"
+        data-node-id={nodeId}
+        onClick={(event) => onOpenContextMenuFromButton(event, session)}
+        className="flex size-5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-foreground"
+        title={moreActionsLabel}
+        aria-label={moreActionsLabel}
+      >
+        <Ellipsis className="size-3.5" strokeWidth={1.75} />
+      </button>
+    </div>
+  );
+});
+SessionRowHoverActions.displayName = 'SessionRowHoverActions';
 
 /**
  * {@link SidebarSessionRow} 组件属性（全部展平为原始标量与稳定引用，以最大化 `React.memo` 命中率）。
@@ -66,6 +280,8 @@ export interface SidebarSessionRowProps {
   readonly sectionId: SidebarStatusGroup;
   /** 解析后的展示标题。 */
   readonly displayTitle: string;
+  /** 可选：标题刚发生变更时的瞬态旧标题（由容器级 `340ms` 保活传入，仅此窗口惰性挂载 `BlurSwapText` 播模糊过渡，其余常态 0 Hook 单层 `<span>`）。 */
+  readonly titleSwapFrom?: string | null;
   /** 互斥状态指示器。 */
   readonly indicator: SidebarSessionIndicator;
   /** 跨分组重挂载且刚由有色状态转为 `idle` 时的过渡淡出书脊色阶（用于平滑淡出已完成竖线）。 */
@@ -112,6 +328,8 @@ export interface SidebarSessionRowProps {
   readonly hoverCardDisabled: boolean;
   /** 可选：在所属分组内的 0-based 序号（供拍平虚拟列表下的 FLIP 编排精确识别同组重排）。 */
   readonly sectionIndex?: number;
+  /** 可选：预解析的规范 AI 品牌 ID（跳过滚动热路径的重复 `resolveAiBrandId` 推断）。 */
+  readonly agentBrandId?: AiBrandId | null;
   /** 可选：预解析的智能体品牌标识标量（传入后无需传递 `harnesses` 数组，阻断心跳重渲击穿 `React.memo`）。 */
   readonly agentProviderId?: string;
   /** 可选：预解析的智能体图标键标量。 */
@@ -120,10 +338,16 @@ export interface SidebarSessionRowProps {
   readonly agentLabel?: string;
   /** 可选兼容：当前节点已探测的智能体引擎列表（未传预解析标量时回退查找）。 */
   readonly harnesses?: readonly HarnessInfo__Output[];
+  /** 是否挂载行尾快捷操作区（默认 `true` 兼容独立渲染；虚拟列表内仅对当前唯一悬停/聚焦/菜单行置 `true`）。 */
+  readonly hoverActionsMounted?: boolean;
+  /** 是否强制保持行尾快捷操作区可见（如上下文菜单正对该行展开期间）。 */
+  readonly actionsActive?: boolean;
+  /** 可选：父级预取的静态文案快照（零行级 `t()` 调用）。 */
+  readonly strings?: SidebarRowStaticStrings;
   /** 将行间高亮滑板移动至目标 DOM 节点。 */
   readonly onHoverTarget: (target: HTMLElement | null) => void;
   /** 可选：基于虚拟列表预计算顶部偏移的 O(1) 悬停滑板定位回调（免 `target.getBoundingClientRect()`）。 */
-  readonly onHoverRowOffset?: (top: number, target: HTMLElement) => void;
+  readonly onHoverRowOffset?: (top: number, target: HTMLElement, scopedKey?: string) => void;
   /** 单击选中会话回调（第二参数为多设备精确归属节点 ID，兼容单参数调用）。 */
   readonly onSelectSession: (session: SessionSummary__Output, nodeId?: string) => void;
   /** 双击进入行内重命名回调。 */
@@ -162,6 +386,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   session,
   sectionId,
   displayTitle,
+  titleSwapFrom = null,
   indicator,
   exitingSpineTone = null,
   useFloatingActivePlate = false,
@@ -185,10 +410,14 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   deviceReconnecting = false,
   hoverCardDisabled,
   sectionIndex,
+  agentBrandId,
   agentProviderId,
   agentIconKey,
   agentLabel: precomputedAgentLabel,
   harnesses,
+  hoverActionsMounted = true,
+  actionsActive = false,
+  strings,
   onHoverTarget,
   onHoverRowOffset,
   onSelectSession,
@@ -236,25 +465,30 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
     showDeviceBadge && deviceAlias ? resolveDeviceColorTone(deviceColorToken) : null;
   const offlineBadgeLabel = deviceOffline
     ? deviceReconnecting
-      ? t('sidebar.deviceSwitcher.reconnectingBadge')
-      : t('sidebar.deviceSwitcher.cachedOfflineHint')
+      ? (strings?.reconnectingBadge ?? t('sidebar.deviceSwitcher.reconnectingBadge'))
+      : (strings?.cachedOfflineHint ?? t('sidebar.deviceSwitcher.cachedOfflineHint'))
     : null;
   const isEmphasized =
     isActive ||
     indicator === 'approval_needed' ||
     indicator === 'failed' ||
     indicator === 'unread';
+  const titleClassName = isEmphasized ? TITLE_EMPHASIZED_CLASS : TITLE_NORMAL_CLASS;
+  const editTitleAria = strings?.editTitleAria ?? t('sidebar.sessionRow.editTitleAria');
+  const pinnedLabel = strings?.pinned ?? t('sidebar.sessionRow.pinned');
 
   const cardContent = (
     <>
-      {/* 左侧 2.5px 绝对定位语义书脊色（零布局挤压，支持平滑淡出/入场与跨组续淡） */}
-      <StatusSpine
-        data-slot="session-status-spine"
-        data-indicator={indicator}
-        tone={spineTone}
-        exitingTone={exitingSpineTone}
-        pulse={indicator === 'running'}
-      />
+      {/* 左侧 2.5px 绝对定位语义书脊色：idle 历史行短路为 null，仅活跃/离场淡出态挂载（BUG 0191） */}
+      {spineTone !== 'none' || exitingSpineTone ? (
+        <StatusSpine
+          data-slot="session-status-spine"
+          data-indicator={indicator}
+          tone={spineTone}
+          exitingTone={exitingSpineTone}
+          pulse={indicator === 'running'}
+        />
+      ) : null}
 
       {/* 第 1 行：左上 Agent 品牌标 + 对话标题（编辑态展开整行输入） | 右上 归档中 Loading 或 置顶 Pin + 静默相对时间 */}
       <div className="flex h-[18px] w-full items-center justify-between gap-1.5">
@@ -270,6 +504,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               kind={session.harnessKind}
               providerId={resolvedAgentProviderId}
               iconKey={resolvedAgentIconKey}
+              resolvedBrandId={agentBrandId}
               size={14}
               variant="color"
             />
@@ -281,7 +516,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               maxLength={MAX_SESSION_TITLE_LENGTH}
               disabled={isSavingRename}
               dataSlot="sidebar-session-title-input"
-              ariaLabel={t('sidebar.sessionRow.editTitleAria')}
+              ariaLabel={editTitleAria}
               onCommit={(nextTitle) =>
                 onCommitInlineRename(session.sessionId, editingInitialTitle, nextTitle)
               }
@@ -289,16 +524,18 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               className="flex-1"
               inputClassName="-my-[2px] h-[22px] rounded-sm px-1.5 py-0 text-[13px] font-medium leading-[18px]"
             />
-          ) : (
+          ) : titleSwapFrom !== null && titleSwapFrom !== displayTitle ? (
             <BlurSwapText
               text={displayTitle}
+              initialPreviousText={titleSwapFrom}
               crossfade
               dataSlot="sidebar-session-title"
-              className={cn(
-                'min-w-0 flex-1 truncate text-[13px] leading-[18px]',
-                isEmphasized ? 'font-medium text-foreground' : 'font-normal text-sidebar-foreground',
-              )}
+              className={titleClassName}
             />
+          ) : (
+            <span data-slot="sidebar-session-title" className={titleClassName}>
+              {displayTitle}
+            </span>
           )}
         </div>
 
@@ -308,23 +545,20 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-emphasis"
           >
             <Loader2 className="size-3 animate-spin" strokeWidth={2} aria-hidden="true" />
-            <span>{t('sidebar.sessionRow.archiving')}</span>
+            <span>{strings?.archiving ?? t('sidebar.sessionRow.archiving')}</span>
           </span>
         ) : (
           <span
             data-slot="session-meta-time"
-            className={cn(
-              'flex min-w-[42px] shrink-0 items-center justify-end gap-1',
-              indicator === 'unread' && 'session-row-meta-unread',
-            )}
+            className={indicator === 'unread' ? META_TIME_UNREAD_CLASS : META_TIME_BASE_CLASS}
           >
             <span className="session-row-time flex items-center gap-1">
               {isPinned ? (
                 <span
                   data-slot="session-pin-indicator"
                   className="inline-flex shrink-0 items-center text-emphasis/85"
-                  title={hoverCardDisabled ? t('sidebar.sessionRow.pinned') : undefined}
-                  aria-label={t('sidebar.sessionRow.pinned')}
+                  title={hoverCardDisabled ? pinnedLabel : undefined}
+                  aria-label={pinnedLabel}
                 >
                   <Pin className="size-3" strokeWidth={1.75} />
                 </span>
@@ -355,7 +589,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
               className="inline-flex h-[17px] min-w-0 items-center gap-1 whitespace-nowrap text-[11px] leading-none text-muted-foreground/75"
             >
               <MessageSquare className="size-[11px] shrink-0 opacity-75" strokeWidth={1.75} />
-              <span className="truncate">{t('sidebar.sessionRow.freeChat')}</span>
+              <span className="truncate">{strings?.freeChat ?? t('sidebar.sessionRow.freeChat')}</span>
             </span>
           )}
 
@@ -370,10 +604,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
                 data-slot="session-device-dot"
                 aria-hidden="true"
                 style={{ backgroundColor: deviceTone.dotColor }}
-                className={cn(
-                  'size-[6px] shrink-0 rounded-full',
-                  deviceOffline && 'opacity-50',
-                )}
+                className={deviceOffline ? DEVICE_DOT_OFFLINE_CLASS : DEVICE_DOT_CLASS}
               />
               <span className="truncate">{deviceAlias}</span>
             </span>
@@ -418,36 +649,35 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             <span
               data-slot="session-browser-control-badge"
               data-browser-control-state={bgBrowserControlState}
-              className={cn(
-                'inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10px] font-medium leading-none',
+              className={
                 bgBrowserControlState === 'paused_by_human'
-                  ? 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]'
+                  ? BROWSER_BADGE_PAUSED_CLASS
                   : bgBrowserControlState === 'agent_standby'
-                    ? 'bg-muted text-muted-foreground'
-                    : 'bg-emphasis/10 text-emphasis',
-              )}
+                    ? BROWSER_BADGE_STANDBY_CLASS
+                    : BROWSER_BADGE_ACTIVE_CLASS
+              }
               title={
                 bgBrowserControlState === 'paused_by_human'
-                  ? t('sidebar.sessionRow.browserPausedTitle')
+                  ? (strings?.browserPausedTitle ?? t('sidebar.sessionRow.browserPausedTitle'))
                   : bgBrowserControlState === 'agent_standby'
-                    ? t('sidebar.sessionRow.browserStandbyTitle')
-                    : t('sidebar.sessionRow.browserActiveTitle')
+                    ? (strings?.browserStandbyTitle ?? t('sidebar.sessionRow.browserStandbyTitle'))
+                    : (strings?.browserActiveTitle ?? t('sidebar.sessionRow.browserActiveTitle'))
               }
               aria-label={
                 bgBrowserControlState === 'paused_by_human'
-                  ? t('sidebar.sessionRow.browserPausedAria')
+                  ? (strings?.browserPausedAria ?? t('sidebar.sessionRow.browserPausedAria'))
                   : bgBrowserControlState === 'agent_standby'
-                    ? t('sidebar.sessionRow.browserStandbyAria')
-                    : t('sidebar.sessionRow.browserActiveAria')
+                    ? (strings?.browserStandbyAria ?? t('sidebar.sessionRow.browserStandbyAria'))
+                    : (strings?.browserActiveAria ?? t('sidebar.sessionRow.browserActiveAria'))
               }
             >
               <Globe className="size-2.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
               <span>
                 {bgBrowserControlState === 'paused_by_human'
-                  ? t('sidebar.sessionRow.browserPausedBadge')
+                  ? (strings?.browserPausedBadge ?? t('sidebar.sessionRow.browserPausedBadge'))
                   : bgBrowserControlState === 'agent_standby'
-                    ? t('sidebar.sessionRow.browserStandbyBadge')
-                    : t('sidebar.sessionRow.browserActiveBadge')}
+                    ? (strings?.browserStandbyBadge ?? t('sidebar.sessionRow.browserStandbyBadge'))
+                    : (strings?.browserActiveBadge ?? t('sidebar.sessionRow.browserActiveBadge'))}
               </span>
             </span>
           ) : null}
@@ -462,11 +692,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
             <span className="relative inline-flex items-center">
               <span
                 data-slot="session-sidebar-tag"
-                className={cn(
-                  'relative z-[3] inline-flex h-[17px] max-w-[88px] items-center gap-1 truncate rounded-sm px-1.5 text-[10.5px] leading-none',
-                  primaryTagColor.pillClassName,
-                  tags.length > 1 && 'verdor-tag-stack-front',
-                )}
+                className={`relative z-[3] inline-flex h-[17px] max-w-[88px] items-center gap-1 truncate rounded-sm px-1.5 text-[10.5px] leading-none ${primaryTagColor.pillClassName}${tags.length > 1 ? ' verdor-tag-stack-front' : ''}`}
               >
                 <PrimaryTagIcon className="size-[10px] shrink-0 opacity-90" strokeWidth={1.85} />
                 <span className="truncate">{primaryTag.name}</span>
@@ -478,12 +704,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
                     key={extraTag.tagId || `${extraTag.name}-${stackIdx}`}
                     aria-hidden="true"
                     data-slot="session-sidebar-tag-stack-layer"
-                    className={cn(
-                      'relative -ml-[4px] inline-block h-[17px] w-[8px] shrink-0 rounded-r-sm',
-                      stackIdx === 0 ? 'z-[2]' : 'z-[1] opacity-85',
-                      extraColor.pillClassName,
-                      'verdor-tag-stack-layer',
-                    )}
+                    className={`relative -ml-[4px] inline-block h-[17px] w-[8px] shrink-0 rounded-r-sm ${stackIdx === 0 ? 'z-[2]' : 'z-[1] opacity-85'} ${extraColor.pillClassName} verdor-tag-stack-layer`}
                   />
                 );
               })}
@@ -512,13 +733,14 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
       data-node-id={nodeId}
       data-status-group={sectionId}
       data-section-index={sectionIndex}
+      data-actions-active={actionsActive ? 'true' : undefined}
       data-hover-session-id={isArchiving || isEditing ? undefined : session.sessionId}
       data-hover-session-key={isArchiving || isEditing ? undefined : resolvedScopedKey}
       className="session-row group/s relative z-[2]"
       onMouseEnter={(event) => {
         if (!isArchiving && !isEditing) {
           if (onHoverRowOffset && virtualTop !== undefined) {
-            onHoverRowOffset(virtualTop, event.currentTarget);
+            onHoverRowOffset(virtualTop, event.currentTarget, resolvedScopedKey);
           } else {
             onHoverTarget(event.currentTarget);
           }
@@ -529,7 +751,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
       {isEditing ? (
         <div
           role="group"
-          aria-label={t('sidebar.sessionRow.editTitleAria')}
+          aria-label={editTitleAria}
           data-sid={session.sessionId}
           data-status-group={sectionId}
           data-indicator={indicator}
@@ -547,7 +769,7 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           aria-busy={isArchiving || undefined}
           aria-description={
             indicator !== 'idle'
-              ? t(`sidebar.projectTree.indicators.${indicator}`)
+              ? (strings?.indicators[indicator] ?? t(`sidebar.projectTree.indicators.${indicator}`))
               : undefined
           }
           onClick={(event) => {
@@ -569,75 +791,33 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
           data-device-offline={deviceOffline ? 'true' : undefined}
           data-pinned={isPinned ? 'true' : 'false'}
           data-active-subsessions={activeSubSessionCount}
-          className={cn(
-            'relative flex h-[54px] w-full flex-col justify-between rounded-lg border p-2 text-left tx-fast',
-            isArchiving
-              ? 'cursor-wait border-border/60 bg-muted/35 text-muted-foreground opacity-70'
-              : deviceOffline && !isActive
-                ? 'cursor-pointer border-transparent text-muted-foreground opacity-60 hover:opacity-80 hover:text-foreground'
-                : isActive
-                ? useFloatingActivePlate
-                  ? indicator === 'approval_needed'
-                    ? 'cursor-pointer border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/[0.06] text-foreground'
-                    : indicator === 'failed'
-                      ? 'cursor-pointer border-destructive/35 bg-destructive/[0.06] text-foreground'
-                      : 'cursor-pointer border-transparent bg-transparent text-foreground'
-                  : 'cursor-pointer border-border bg-card text-foreground shadow-xs'
-                : indicator === 'approval_needed'
-                  ? 'cursor-pointer border-[var(--verdor-amber)]/25 bg-[var(--verdor-amber)]/[0.06] text-foreground hover:bg-[var(--verdor-amber)]/[0.11]'
-                  : indicator === 'failed'
-                    ? 'cursor-pointer border-destructive/25 bg-destructive/[0.06] text-foreground hover:bg-destructive/[0.10]'
-                    : 'cursor-pointer border-transparent text-sidebar-foreground hover:text-foreground',
+          className={resolveRowButtonClassName(
+            isArchiving,
+            deviceOffline,
+            isActive,
+            useFloatingActivePlate,
+            indicator,
           )}
         >
           {cardContent}
         </button>
       )}
 
-      {/* Hover / 键盘聚焦态右上角快捷已读（未读态）、置顶与更多按钮（纯合成层交叉淡换，归档或标题编辑进行中隐藏防遮挡） */}
-      {!isArchiving && !isEditing ? (
-        <div
-          data-slot="session-hover-actions"
-          onDoubleClick={(event) => event.stopPropagation()}
-          className="session-row-actions absolute right-2 top-2 flex items-center gap-0.5"
-        >
-          {indicator === 'unread' ? (
-            <button
-              type="button"
-              data-slot="session-quick-read"
-              onClick={(event) => onQuickMarkRead(event, session)}
-              className="flex size-5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-emphasis"
-              title={t('sidebar.sessionRow.markRead')}
-              aria-label={t('sidebar.sessionRow.markRead')}
-            >
-              <Check className="size-3" strokeWidth={1.85} />
-            </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={(event) => onQuickPinToggle(event, session.sessionId)}
-            className={cn(
-              'flex size-5 items-center justify-center rounded-sm tx-fast cursor-pointer',
-              isPinned
-                ? 'bg-background/85 text-emphasis hover:bg-background'
-                : 'text-muted-foreground hover:bg-background/85 hover:text-foreground',
-            )}
-            title={isPinned ? t('sidebar.sessionRow.unpin') : t('sidebar.sessionRow.pin')}
-            aria-label={isPinned ? t('sidebar.sessionRow.unpin') : t('sidebar.sessionRow.pin')}
-          >
-            <Pin className="size-3" strokeWidth={1.75} />
-          </button>
-
-          <button
-            type="button"
-            onClick={(event) => onOpenContextMenuFromButton(event, session)}
-            className="flex size-5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-foreground"
-            title={t('sidebar.sessionRow.moreActions')}
-            aria-label={t('sidebar.sessionRow.moreActions')}
-          >
-            <Ellipsis className="size-3.5" strokeWidth={1.75} />
-          </button>
-        </div>
+      {/* Hover / 键盘聚焦 / 菜单展开态右上角快捷操作按钮组（滚动期虚拟列表内严格 0 挂载，BUG 0191） */}
+      {!isArchiving && !isEditing && hoverActionsMounted ? (
+        <SessionRowHoverActions
+          session={session}
+          indicator={indicator}
+          isPinned={isPinned}
+          nodeId={nodeId}
+          markReadLabel={strings?.markRead ?? t('sidebar.sessionRow.markRead')}
+          pinLabel={strings?.pin ?? t('sidebar.sessionRow.pin')}
+          unpinLabel={strings?.unpin ?? t('sidebar.sessionRow.unpin')}
+          moreActionsLabel={strings?.moreActions ?? t('sidebar.sessionRow.moreActions')}
+          onQuickMarkRead={onQuickMarkRead}
+          onQuickPinToggle={onQuickPinToggle}
+          onOpenContextMenuFromButton={onOpenContextMenuFromButton}
+        />
       ) : null}
     </div>
   );

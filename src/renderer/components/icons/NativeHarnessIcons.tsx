@@ -48,8 +48,8 @@ export type HarnessIconKind =
  *
  * @defaultValue `size = 18`
  */
-export const BambooHarnessIcon = React.forwardRef<SVGSVGElement, HarnessIconProps>(
-  ({ size = 18, ...props }, ref) => {
+export const BambooHarnessIcon = React.memo(
+  React.forwardRef<SVGSVGElement, HarnessIconProps>(({ size = 18, ...props }, ref) => {
     const gradId = React.useId();
     return (
       <IconBase ref={ref} size={size} viewBox="0 0 24 24" {...props}>
@@ -66,7 +66,7 @@ export const BambooHarnessIcon = React.forwardRef<SVGSVGElement, HarnessIconProp
         <path d="M12 14.4C9.6 13.6 7.9 12.3 7 10.9C9 11.2 10.8 12.4 12 14.4Z" fill="#dbe4f1" />
       </IconBase>
     );
-  },
+  }),
 );
 BambooHarnessIcon.displayName = 'BambooHarnessIcon';
 

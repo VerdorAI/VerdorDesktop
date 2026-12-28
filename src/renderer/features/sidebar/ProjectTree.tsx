@@ -58,12 +58,19 @@ import {
   type SidebarStatusSection,
   type SidebarStatusSessionItem,
 } from './projectTreeHelpers';
+import { resolveAiBrandId, type AiBrandId } from '@/components/icons';
+import type { StatusSpineTone } from '@/components/ui/status-badge';
 import {
   SessionContextMenu,
   type SessionContextMenuAnchor,
 } from './SessionContextMenu';
 import { SessionHoverLayer } from './SessionDetailHoverCard';
-import { SidebarSessionRow, type SidebarBackgroundBrowserControlState } from './SidebarSessionRow';
+import {
+  buildSidebarRowStaticStrings,
+  SidebarSessionRow,
+  type SidebarBackgroundBrowserControlState,
+  type SidebarRowStaticStrings,
+} from './SidebarSessionRow';
 import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { StatusColorLegendHoverCard } from './StatusColorLegendHoverCard';
 import {
@@ -104,6 +111,9 @@ export {
  */
 const EMPTY_PENDING_APPROVALS: readonly never[] = [];
 const EMPTY_PENDING_DECISIONS: Readonly<Record<string, number>> = {};
+/** 常态无淡出书脊/改名动画时复用的冻结空 Map，避免新建实例击穿 `SidebarVirtualViewport` 的 `React.memo`（BUG 0191 P1-1）。 */
+const EMPTY_EXITING_SPINE_MAP: ReadonlyMap<string, StatusSpineTone> = new Map();
+const EMPTY_TITLE_SWAP_MAP: ReadonlyMap<string, string> = new Map();
 /** 超过该可见会话条数时标记 `data-large-list`（兼容既有测试与样式钩子，BUG 0167 / BUG 0189）。 */
 const LARGE_SESSION_LIST_THRESHOLD = 60;
 
@@ -116,6 +126,14 @@ export const SIDEBAR_SESSION_ROW_GAP_PX = 2;
 export const SIDEBAR_LIST_PADDING_BOTTOM_PX = 8;
 
 const VIRTUAL_FALLBACK_RECT = { width: 240, height: 900 } as const;
+/** 状态书脊由有色态切入 `idle` 时的容器级离场保活时长（覆盖 260ms 淡出 + 跨组 2 rAF，BUG 0191）。 */
+const EXITING_SPINE_HOLD_MS = 320;
+/** 标题变更时惰性挂载 `BlurSwapText` 的容器级保活时长（覆盖 280ms 模糊交叉淡换后自动卸回单层 `<span>`，BUG 0191）。 */
+const TITLE_SWAP_HOLD_MS = 340;
+/** 滚动停稳后恢复指针悬停行快捷操作区的延迟（与 `useHoverPlate` 140ms 同拍）。 */
+const SCROLL_ACTIONS_RESUME_DELAY_MS = 140;
+/** 滚轮期提前唤醒操作区的鼠标物理位移阈值（与 `useHoverPlate` 6px 同拍）。 */
+const SCROLL_ACTIONS_WAKE_DISTANCE_PX = 6;
 const useIsoLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
@@ -161,6 +179,8 @@ export type FlatSidebarVirtualItem =
       readonly paddingBottomPx: number;
       readonly hasApproval: boolean;
       readonly hasFailed: boolean;
+      /** 预计算稳定槽位内联样式（GPU `translate3d`，滚动期 0 对象重建，BUG 0191）。 */
+      readonly slotStyle: React.CSSProperties;
     }
   | {
       readonly kind: 'session';
@@ -172,6 +192,8 @@ export type FlatSidebarVirtualItem =
       readonly item: SidebarStatusSessionItem;
       readonly top: number;
       readonly height: number;
+      /** 预计算稳定槽位内联样式（GPU `translate3d`，滚动期 0 对象重建，BUG 0191）。 */
+      readonly slotStyle: React.CSSProperties;
     };
 
 /** {@link flattenSidebarSectionsToVirtualRows} 产出结果。 */
@@ -236,6 +258,11 @@ export function flattenSidebarSectionsToVirtualRows(
       paddingBottomPx,
       hasApproval,
       hasFailed,
+      slotStyle: {
+        transform: `translate3d(0, ${runningTop}px, 0)`,
+        ...(paddingTopPx > 0 ? { paddingTop: `${paddingTopPx}px` } : {}),
+        ...(paddingBottomPx > 0 ? { paddingBottom: `${paddingBottomPx}px` } : {}),
+      },
     });
     runningTop += headerHeight;
 
@@ -269,6 +296,7 @@ export function flattenSidebarSectionsToVirtualRows(
         item,
         top: runningTop,
         height: rowHeight,
+        slotStyle: { transform: `translate3d(0, ${runningTop}px, 0)` },
       });
       virtualCards.push({
         sessionId: scopedKey,
@@ -1012,15 +1040,19 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   savingRenameSessionIdRef.current = savingRenameSessionId;
 
   // 委托式键盘聚焦标记（替代挂在每条 .session-row 上的 :has(:focus-visible)，零高频样式失效开销），
-  // 并同步记录聚焦会话 ID 供虚拟器 rangeExtractor 保活，防止滚轮滚动卸载焦点元素。
+  // 并同步记录聚焦会话键供虚拟器 rangeExtractor 保活与单点行尾快捷操作区按需挂载（BUG 0191）。
   const kbFocusedRowRef = React.useRef<HTMLElement | null>(null);
   const kbFocusedSessionKeyRef = React.useRef<string | null>(null);
+  const [kbFocusedSessionKey, setKbFocusedSessionKey] = React.useState<string | null>(null);
   const clearKbFocusedRow = React.useCallback(() => {
     if (kbFocusedRowRef.current) {
       delete kbFocusedRowRef.current.dataset.kbFocus;
       kbFocusedRowRef.current = null;
     }
-    kbFocusedSessionKeyRef.current = null;
+    if (kbFocusedSessionKeyRef.current !== null) {
+      kbFocusedSessionKeyRef.current = null;
+      setKbFocusedSessionKey(null);
+    }
   }, []);
 
   React.useEffect(() => clearKbFocusedRow, [clearKbFocusedRow]);
@@ -1040,7 +1072,11 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         }
         row.dataset.kbFocus = 'true';
         kbFocusedRowRef.current = row;
-        kbFocusedSessionKeyRef.current = row.dataset.sessionKey || row.dataset.sessionId || null;
+        const nextKey = row.dataset.sessionKey || row.dataset.sessionId || null;
+        if (kbFocusedSessionKeyRef.current !== nextKey) {
+          kbFocusedSessionKeyRef.current = nextKey;
+          setKbFocusedSessionKey(nextKey);
+        }
       } else {
         clearKbFocusedRow();
       }
@@ -1056,7 +1092,10 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       if (kbFocusedRowRef.current && kbFocusedRowRef.current !== nextRow) {
         delete kbFocusedRowRef.current.dataset.kbFocus;
         kbFocusedRowRef.current = null;
-        kbFocusedSessionKeyRef.current = null;
+        if (kbFocusedSessionKeyRef.current !== null) {
+          kbFocusedSessionKeyRef.current = null;
+          setKbFocusedSessionKey(null);
+        }
       }
     },
     [],
@@ -1086,6 +1125,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       const initialTitle =
         getLocalSessionAlias(aliases, nid, session.sessionId) ||
         resolveEditableSessionTitle(session, aliases);
+      // 登记行内编辑抑制键：提交退出经 React 19 自动批处理合帧时绝不将旧标题误触发为 BlurSwapText 回闪（BUG 0191 P0-2）。
+      suppressTitleSwapKeysRef.current.add(scopedKey);
       setEditingSession({
         sessionId: session.sessionId,
         scopedKey,
@@ -1130,10 +1171,37 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     [activeNodeId, selectedFilterRepoId, sidebarKindFilter, sidebarQuery, viewScope],
   );
 
-  // 记录上一帧每条会话的状态指示器（按复合身份键隔离多设备），供跨分组迁移时续接左侧竖线平滑淡出。
+  // 记录上一帧状态指示器与标题，维护容器级瞬态离场/切换保活表（useMemo 严格纯只读、所有 Ref 写入与单一清理定时器收口在 useEffect，BUG 0191 P0-2 / P1-1）：
+  // 1) 90% 历史 idle 行跳过 StatusSpine 挂载，同时保证 running/unread -> idle 的 260ms 书脊淡出不被滚动/重渲硬拔；
+  // 2) 常态行零 Hook 直出单层 <span> 标题，仅在非编辑态标题真实跃迁时保活 340ms 挂载 BlurSwapText 播双层模糊过渡。
   const prevIndicatorByKeyRef = React.useRef<Map<string, SidebarSessionIndicator>>(new Map());
-  React.useEffect(() => {
-    const nextMap = new Map<string, SidebarSessionIndicator>();
+  const prevTitleByKeyRef = React.useRef<Map<string, string>>(new Map());
+  const suppressTitleSwapKeysRef = React.useRef<Set<string>>(new Set());
+  const exitingSpineUntilRef = React.useRef<
+    Map<string, { readonly tone: StatusSpineTone; readonly expiresAt: number }>
+  >(new Map());
+  const titleSwapUntilRef = React.useRef<
+    Map<string, { readonly prevTitle: string; readonly expiresAt: number }>
+  >(new Map());
+  const transientHoldTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [transientHoldTick, setTransientHoldTick] = React.useState(0);
+
+  const { exitingSpineToneByKey, titleSwapFromByKey } = React.useMemo<{
+    readonly exitingSpineToneByKey: ReadonlyMap<string, StatusSpineTone>;
+    readonly titleSwapFromByKey: ReadonlyMap<string, string>;
+  }>(() => {
+    void transientHoldTick;
+    const now = Date.now();
+    const spineHoldMap = exitingSpineUntilRef.current;
+    const titleHoldMap = titleSwapUntilRef.current;
+    const prevIndicators = prevIndicatorByKeyRef.current;
+    const prevTitles = prevTitleByKeyRef.current;
+    const suppressedTitleKeys = suppressTitleSwapKeysRef.current;
+    let activeFades: Map<string, StatusSpineTone> | null = null;
+    let activeTitleSwaps: Map<string, string> | null = null;
+    const editingScopedKey = editingSession?.scopedKey ?? null;
+    const editingSid = editingSession?.sessionId ?? null;
+
     for (const sec of sections) {
       for (const item of sec.items) {
         const key =
@@ -1141,11 +1209,141 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           (item.nodeId
             ? makeScopedSessionKey(item.nodeId, item.session.sessionId)
             : item.session.sessionId);
-        nextMap.set(key, item.indicator);
+
+        // 1) 状态书脊 320ms 离场保活（纯只读推导）
+        if (item.indicator === 'idle') {
+          const newlyFaded = resolveSpineFadeTone(prevIndicators.get(key), 'idle');
+          const fadeTone =
+            newlyFaded ??
+            (() => {
+              const existing = spineHoldMap.get(key);
+              return existing && existing.expiresAt > now ? existing.tone : null;
+            })();
+          if (fadeTone) {
+            if (!activeFades) activeFades = new Map();
+            activeFades.set(key, fadeTone);
+          }
+        }
+
+        // 2) 标题跃迁 340ms BlurSwapText 惰性保活（行内编辑期及自动批处理退出首帧严格屏蔽回闪）
+        const isEditingRow = editingScopedKey
+          ? editingScopedKey === key
+          : Boolean(editingSid && editingSid === item.session.sessionId);
+        const isSuppressedInlineRename =
+          isEditingRow ||
+          savingRenameSessionId === item.session.sessionId ||
+          suppressedTitleKeys.has(key);
+        if (!isSuppressedInlineRename) {
+          const prevTitle = prevTitles.get(key);
+          const swapPrev =
+            prevTitle !== undefined && prevTitle !== item.displayTitle
+              ? prevTitle
+              : (() => {
+                  const existingSwap = titleHoldMap.get(key);
+                  return existingSwap &&
+                    existingSwap.expiresAt > now &&
+                    existingSwap.prevTitle !== item.displayTitle
+                    ? existingSwap.prevTitle
+                    : null;
+                })();
+          if (swapPrev !== null) {
+            if (!activeTitleSwaps) activeTitleSwaps = new Map();
+            activeTitleSwaps.set(key, swapPrev);
+          }
+        }
       }
     }
-    prevIndicatorByKeyRef.current = nextMap;
-  }, [sections]);
+    return {
+      exitingSpineToneByKey: activeFades ?? EMPTY_EXITING_SPINE_MAP,
+      titleSwapFromByKey: activeTitleSwaps ?? EMPTY_TITLE_SWAP_MAP,
+    };
+  }, [editingSession, savingRenameSessionId, sections, transientHoldTick]);
+
+  React.useEffect(() => {
+    const now = Date.now();
+    const prevIndicators = prevIndicatorByKeyRef.current;
+    const prevTitles = prevTitleByKeyRef.current;
+    const spineHoldMap = exitingSpineUntilRef.current;
+    const titleHoldMap = titleSwapUntilRef.current;
+    const suppressedTitleKeys = suppressTitleSwapKeysRef.current;
+    const editingScopedKey = editingSession?.scopedKey ?? null;
+    const editingSid = editingSession?.sessionId ?? null;
+    const nextIndicators = new Map<string, SidebarSessionIndicator>();
+    const nextTitles = new Map<string, string>();
+
+    for (const sec of sections) {
+      for (const item of sec.items) {
+        const key =
+          item.scopedKey ||
+          (item.nodeId
+            ? makeScopedSessionKey(item.nodeId, item.session.sessionId)
+            : item.session.sessionId);
+        nextIndicators.set(key, item.indicator);
+        nextTitles.set(key, item.displayTitle);
+
+        if (item.indicator !== 'idle') {
+          spineHoldMap.delete(key);
+        } else {
+          const newlyFaded = resolveSpineFadeTone(prevIndicators.get(key), 'idle');
+          if (newlyFaded) {
+            spineHoldMap.set(key, { tone: newlyFaded, expiresAt: now + EXITING_SPINE_HOLD_MS });
+          }
+        }
+
+        const isEditingRow = editingScopedKey
+          ? editingScopedKey === key
+          : Boolean(editingSid && editingSid === item.session.sessionId);
+        const isSuppressedInlineRename =
+          isEditingRow ||
+          savingRenameSessionId === item.session.sessionId ||
+          suppressedTitleKeys.has(key);
+        if (isSuppressedInlineRename) {
+          titleHoldMap.delete(key);
+        } else {
+          const prevTitle = prevTitles.get(key);
+          if (prevTitle !== undefined && prevTitle !== item.displayTitle) {
+            titleHoldMap.set(key, { prevTitle, expiresAt: now + TITLE_SWAP_HOLD_MS });
+          }
+        }
+      }
+    }
+    prevIndicatorByKeyRef.current = nextIndicators;
+    prevTitleByKeyRef.current = nextTitles;
+    // 仅在编辑与保存完全落定且 prevTitleByKeyRef 已同步为新标题后，再释放行内编辑抑制键（P0-2）。
+    if (!editingSession && !savingRenameSessionId && suppressedTitleKeys.size > 0) {
+      suppressedTitleKeys.clear();
+    }
+
+    if (transientHoldTimerRef.current !== null) {
+      clearTimeout(transientHoldTimerRef.current);
+      transientHoldTimerRef.current = null;
+    }
+    let earliestExpiry = Infinity;
+    for (const [key, entry] of spineHoldMap) {
+      if (entry.expiresAt <= now) spineHoldMap.delete(key);
+      else if (entry.expiresAt < earliestExpiry) earliestExpiry = entry.expiresAt;
+    }
+    for (const [key, entry] of titleHoldMap) {
+      if (entry.expiresAt <= now) titleHoldMap.delete(key);
+      else if (entry.expiresAt < earliestExpiry) earliestExpiry = entry.expiresAt;
+    }
+    if (Number.isFinite(earliestExpiry)) {
+      const waitMs = Math.max(16, earliestExpiry - now);
+      transientHoldTimerRef.current = setTimeout(() => {
+        transientHoldTimerRef.current = null;
+        setTransientHoldTick((tick) => tick + 1);
+      }, waitMs);
+    }
+  }, [editingSession, savingRenameSessionId, sections, transientHoldTick]);
+
+  React.useEffect(() => {
+    return () => {
+      if (transientHoldTimerRef.current !== null) {
+        clearTimeout(transientHoldTimerRef.current);
+        transientHoldTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const flatLayout = React.useMemo(
     () =>
@@ -1209,12 +1407,18 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       const deviceReconnecting = Boolean(ownerDevice?.reconnecting);
       const rowHarnesses = ownerDevice?.harnesses ?? harnesses;
       const agentDisplay = resolveSessionAgentDisplay(row.item.session, rowHarnesses);
+      const agentBrandId = resolveAiBrandId({
+        brand: agentDisplay.agentIconKey,
+        providerId: agentDisplay.agentProviderId,
+        harnessKind: row.item.session.harnessKind,
+      });
       map.set(row.scopedKey, {
         nodeId: sessionNodeId,
         deviceAlias,
         deviceColorToken: ownerDevice?.colorToken,
         deviceOffline,
         deviceReconnecting,
+        agentBrandId,
         agentProviderId: agentDisplay.agentProviderId,
         agentIconKey: agentDisplay.agentIconKey,
         agentLabel: agentDisplay.agentLabel,
@@ -1222,6 +1426,22 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     }
     return map;
   }, [devicesById, flatLayout.rows, harnesses, localDeviceFallbackTitle]);
+
+  const rowStaticStrings = React.useMemo<SidebarRowStaticStrings>(
+    () => buildSidebarRowStaticStrings(t),
+    [t],
+  );
+
+  const contextMenuScopedKey = React.useMemo<string | null>(() => {
+    if (!contextMenuAnchor) return null;
+    const sid = contextMenuAnchor.session.sessionId;
+    const nid = contextMenuAnchor.nodeId || effectiveNodeIdBySessionId[sid];
+    return nid ? makeScopedSessionKey(nid, sid) : sid;
+  }, [contextMenuAnchor, effectiveNodeIdBySessionId]);
+
+  const handleCloseContextMenu = React.useCallback(() => {
+    setContextMenuAnchor(null);
+  }, []);
 
   const earlierGroupArchiving = React.useMemo(() => {
     if (!archiveSupported) return false;
@@ -1237,18 +1457,6 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       void archive(items.map((item) => item.session), true);
     },
     [archive],
-  );
-
-  const handleHoverRowOffset = React.useCallback(
-    (top: number, target: HTMLElement) => {
-      const width = hoverPlate.containerRef.current?.clientWidth ?? 0;
-      if (width > 0) {
-        hoverPlate.moveToRect(0, top, width, SIDEBAR_SESSION_ROW_HEIGHT_PX);
-      } else {
-        hoverPlate.moveTo(target);
-      }
-    },
-    [hoverPlate],
   );
 
   React.useEffect(() => {
@@ -1320,8 +1528,12 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           editingSession={editingSession}
           savingRenameSessionId={savingRenameSessionId}
           kbFocusedSessionKeyRef={kbFocusedSessionKeyRef}
-          prevIndicatorByKeyRef={prevIndicatorByKeyRef}
+          kbFocusedSessionKey={kbFocusedSessionKey}
+          contextMenuScopedKey={contextMenuScopedKey}
+          exitingSpineToneByKey={exitingSpineToneByKey}
+          titleSwapFromByKey={titleSwapFromByKey}
           rowMetaByKey={rowMetaByKey}
+          rowStaticStrings={rowStaticStrings}
           bgBrowserControlBySession={bgBrowserControlBySession}
           showDeviceBadge={showDeviceBadge}
           hoverCardDisabled={hoverCardDisabled}
@@ -1332,7 +1544,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           toggleGroupCollapsed={toggleGroupCollapsed}
           onArchiveEarlier={handleArchiveEarlier}
           onMarkAllUnreadRead={handleMarkAllUnreadRead}
-          onHoverRowOffset={handleHoverRowOffset}
+          onCloseContextMenu={handleCloseContextMenu}
           onSelectSession={handleSelectSession}
           onStartInlineRename={handleStartInlineRename}
           onCommitInlineRename={handleCommitInlineRename}
@@ -1354,7 +1566,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       ) : null}
       <SessionContextMenu
         anchor={contextMenuAnchor}
-        onClose={() => setContextMenuAnchor(null)}
+        onClose={handleCloseContextMenu}
         onOverlayLockChange={setMenuOverlayLocked}
       />
     </div>
@@ -1363,7 +1575,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 ProjectTree.displayName = 'ProjectTree';
 
 // ==============================
-// 私有隔离虚拟视窗组件（将滚动期 flushSync 重渲严格限制在可见窗口内，P1-01 / P1-02）
+// 私有隔离虚拟视窗组件（非阻塞滚动调度、零同步回流与单点操作区，P1-01 / P1-02 / BUG 0191）
 // ==============================
 
 interface PrecomputedSidebarRowMeta {
@@ -1372,6 +1584,7 @@ interface PrecomputedSidebarRowMeta {
   readonly deviceColorToken?: import('@shared/types/index').DeviceColorId;
   readonly deviceOffline: boolean;
   readonly deviceReconnecting: boolean;
+  readonly agentBrandId: AiBrandId | null;
   readonly agentProviderId?: string;
   readonly agentIconKey?: string;
   readonly agentLabel: string;
@@ -1399,8 +1612,12 @@ interface SidebarVirtualViewportProps {
   } | null;
   readonly savingRenameSessionId: string | null;
   readonly kbFocusedSessionKeyRef: React.RefObject<string | null>;
-  readonly prevIndicatorByKeyRef: React.RefObject<Map<string, SidebarSessionIndicator>>;
+  readonly kbFocusedSessionKey: string | null;
+  readonly contextMenuScopedKey: string | null;
+  readonly exitingSpineToneByKey: ReadonlyMap<string, StatusSpineTone>;
+  readonly titleSwapFromByKey: ReadonlyMap<string, string>;
   readonly rowMetaByKey: ReadonlyMap<string, PrecomputedSidebarRowMeta>;
+  readonly rowStaticStrings: SidebarRowStaticStrings;
   readonly bgBrowserControlBySession: ReadonlyMap<string, SidebarBackgroundBrowserControlState>;
   readonly showDeviceBadge: boolean;
   readonly hoverCardDisabled: boolean;
@@ -1419,7 +1636,7 @@ interface SidebarVirtualViewportProps {
     event: React.MouseEvent,
     items: readonly SidebarStatusSessionItem[],
   ) => void;
-  readonly onHoverRowOffset: (top: number, target: HTMLElement) => void;
+  readonly onCloseContextMenu: () => void;
   readonly onSelectSession: (session: SessionSummary__Output, nodeId?: string) => void;
   readonly onStartInlineRename: (event: React.MouseEvent, session: SessionSummary__Output) => void;
   readonly onCommitInlineRename: (
@@ -1456,8 +1673,12 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
   editingSession,
   savingRenameSessionId,
   kbFocusedSessionKeyRef,
-  prevIndicatorByKeyRef,
+  kbFocusedSessionKey,
+  contextMenuScopedKey,
+  exitingSpineToneByKey,
+  titleSwapFromByKey,
   rowMetaByKey,
+  rowStaticStrings,
   bgBrowserControlBySession,
   showDeviceBadge,
   hoverCardDisabled,
@@ -1468,7 +1689,7 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
   toggleGroupCollapsed,
   onArchiveEarlier,
   onMarkAllUnreadRead,
-  onHoverRowOffset,
+  onCloseContextMenu,
   onSelectSession,
   onStartInlineRename,
   onCommitInlineRename,
@@ -1484,6 +1705,158 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
   const editingKeyRef = React.useRef<string | null>(null);
   editingKeyRef.current = editingSession?.scopedKey ?? editingSession?.sessionId ?? null;
   const isScrollingRef = React.useRef(false);
+
+  // 通过 ResizeObserver 缓存容器宽度并主动绑定 useHoverPlate 滚动监听（消除冷启动空列表异步挂载盲区与 .clientWidth 同步回流，BUG 0191）。
+  const containerWidthRef = React.useRef(0);
+  React.useEffect(() => {
+    hoverPlate.ensureBound();
+    const el = hoverPlate.containerRef.current;
+    if (!el) return;
+    const syncWidth = (width: number) => {
+      if (width > 0) containerWidthRef.current = width;
+    };
+    syncWidth(el.clientWidth);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry && entry.contentRect.width > 0) {
+        syncWidth(entry.contentRect.width);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hoverPlate]);
+
+  // 单点行尾快捷操作区状态：仅激活当前悬停 / 键盘聚焦 / 菜单展开的唯一 1 行，滚动期严格 0 挂载（BUG 0191）。
+  const [hoveredRowKey, setHoveredRowKey] = React.useState<string | null>(null);
+  const hoveredRowKeyRef = React.useRef<string | null>(null);
+  hoveredRowKeyRef.current = hoveredRowKey;
+  const contextMenuScopedKeyRef = React.useRef<string | null>(contextMenuScopedKey);
+  contextMenuScopedKeyRef.current = contextMenuScopedKey;
+  const onCloseContextMenuRef = React.useRef(onCloseContextMenu);
+  onCloseContextMenuRef.current = onCloseContextMenu;
+
+  React.useEffect(() => {
+    const scrollEl = listRef.current;
+    if (!scrollEl || typeof scrollEl.addEventListener !== 'function') return;
+    const doc = scrollEl.ownerDocument;
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastPointer: { x: number; y: number } | null = null;
+    let scrolling = false;
+
+    const clearResumeTimer = () => {
+      if (resumeTimer !== null) {
+        clearTimeout(resumeTimer);
+        resumeTimer = null;
+      }
+    };
+
+    const restoreHoveredUnderPointer = (x: number, y: number) => {
+      const container = hoverPlate.containerRef.current;
+      if (!container || typeof doc?.elementFromPoint !== 'function') return;
+      const hit = doc.elementFromPoint(x, y);
+      if (!hit || !container.contains(hit)) return;
+      const hitRow =
+        hit instanceof Element
+          ? hit.closest<HTMLElement>('[data-hover-session-key]')
+          : null;
+      const nextKey = hitRow?.dataset.hoverSessionKey ?? null;
+      if (nextKey && hoveredRowKeyRef.current !== nextKey) {
+        hoveredRowKeyRef.current = nextKey;
+        setHoveredRowKey(nextKey);
+      }
+    };
+
+    const onScroll = () => {
+      scrolling = true;
+      if (hoveredRowKeyRef.current !== null) {
+        hoveredRowKeyRef.current = null;
+        setHoveredRowKey(null);
+      }
+      if (contextMenuScopedKeyRef.current !== null) {
+        onCloseContextMenuRef.current();
+      }
+      clearResumeTimer();
+      resumeTimer = setTimeout(() => {
+        resumeTimer = null;
+        scrolling = false;
+        if (lastPointer) {
+          restoreHoveredUnderPointer(lastPointer.x, lastPointer.y);
+        }
+      }, SCROLL_ACTIONS_RESUME_DELAY_MS);
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType !== 'mouse') return;
+      const prev = lastPointer;
+      const next = { x: event.clientX, y: event.clientY };
+      lastPointer = next;
+      if (!scrolling) return;
+      // 滚动前未记录过指针基准点时仅落盘基准坐标，防触控板首点微抖误唤醒操作区（BUG 0191 P1-2）。
+      if (!prev || Math.hypot(next.x - prev.x, next.y - prev.y) < SCROLL_ACTIONS_WAKE_DISTANCE_PX) {
+        return;
+      }
+      scrolling = false;
+      clearResumeTimer();
+      restoreHoveredUnderPointer(next.x, next.y);
+    };
+
+    scrollEl.addEventListener('scroll', onScroll, { passive: true });
+    doc?.addEventListener('pointermove', onPointerMove, { capture: true, passive: true });
+    return () => {
+      clearResumeTimer();
+      scrollEl.removeEventListener('scroll', onScroll);
+      doc?.removeEventListener('pointermove', onPointerMove, { capture: true });
+    };
+  }, [hoverPlate.containerRef, listRef]);
+
+  const handleHoverRowOffset = React.useCallback(
+    (top: number, target: HTMLElement, scopedKey?: string) => {
+      // 滚动静默期直接复用缓存宽度记录抑制目标：0 次 .clientWidth 读取、0 次强制同步回流、0 次 setState（BUG 0191）。
+      const inScrollSilence =
+        hoverPlate.isScrolling() ||
+        hoverPlate.containerRef.current?.dataset?.scrolling === 'true';
+      const cachedWidth = containerWidthRef.current;
+      if (inScrollSilence) {
+        if (cachedWidth > 0) {
+          hoverPlate.moveToRect(0, top, cachedWidth, SIDEBAR_SESSION_ROW_HEIGHT_PX, target);
+        } else {
+          hoverPlate.moveTo(target);
+        }
+        return;
+      }
+      if (scopedKey && hoveredRowKeyRef.current !== scopedKey) {
+        hoveredRowKeyRef.current = scopedKey;
+        setHoveredRowKey(scopedKey);
+      }
+      const width =
+        cachedWidth > 0
+          ? cachedWidth
+          : (containerWidthRef.current = hoverPlate.containerRef.current?.clientWidth ?? 0);
+      if (width > 0) {
+        hoverPlate.moveToRect(0, top, width, SIDEBAR_SESSION_ROW_HEIGHT_PX, target);
+      } else {
+        hoverPlate.moveTo(target);
+      }
+    },
+    [hoverPlate],
+  );
+
+  const handleContainerMouseLeave = React.useCallback(() => {
+    hoverPlate.hide();
+    if (hoveredRowKeyRef.current !== null) {
+      hoveredRowKeyRef.current = null;
+      setHoveredRowKey(null);
+    }
+  }, [hoverPlate]);
+
+  const handleHeaderMouseEnter = React.useCallback(() => {
+    hoverPlate.hide();
+    if (hoveredRowKeyRef.current !== null) {
+      hoveredRowKeyRef.current = null;
+      setHoveredRowKey(null);
+    }
+  }, [hoverPlate]);
 
   // 全部虚拟器回调严格保持引用稳定，阻断 @tanstack/virtual-core getMeasurementOptions 滚动期反复缓存失效（P1-01）。
   const getScrollElement = React.useCallback(() => listRef.current, [listRef]);
@@ -1525,12 +1898,15 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
     [kbFocusedSessionKeyRef],
   );
 
+  // BUG 0191：显式关闭 useFlushSync 解除每 56px 同步打断 120Hz 帧预算，并锁定 overscan: 10（缓冲 560px 且守住 < 45 行测试上限）；
+  // 严禁开启 directDomUpdates（确定高度列表 0 渲染收益且强绑 ResizeObserver 属负优化）。
   const virtualizer = useVirtualizer({
     count: flatLayout.rows.length,
     getScrollElement,
     estimateSize,
     getItemKey,
-    overscan: 8,
+    overscan: 10,
+    useFlushSync: false,
     paddingEnd: SIDEBAR_LIST_PADDING_BOTTOM_PX,
     initialRect: VIRTUAL_FALLBACK_RECT,
     observeElementRect: observeSidebarElementRect,
@@ -1560,7 +1936,7 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
     resolvedMotionMode,
     isWindowVisible,
     disabled: isSidebarDragging,
-    onWillAnimate: hoverPlate.hide,
+    onWillAnimate: handleContainerMouseLeave,
     virtualCards: flatLayout.virtualCards,
     layoutOrderKey: flatLayout.orderSignature,
     scrollElementRef: listRef,
@@ -1589,7 +1965,7 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
       ref={hoverPlate.containerRef}
       data-virtualized="true"
       data-large-list={flatLayout.totalVisibleRows > LARGE_SESSION_LIST_THRESHOLD ? 'true' : undefined}
-      onMouseLeave={hoverPlate.hide}
+      onMouseLeave={handleContainerMouseLeave}
       style={{ height: `${Math.max(virtualizer.getTotalSize(), flatLayout.totalHeight)}px` }}
       className="relative w-full"
     >
@@ -1610,7 +1986,7 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
         if (!flatRow) return null;
 
         if (flatRow.kind === 'header') {
-          const { section, paddingTopPx, paddingBottomPx, hasApproval, hasFailed } = flatRow;
+          const { section, hasApproval, hasFailed } = flatRow;
           const collapsible =
             section.id === 'attention' ||
             section.id === 'running' ||
@@ -1625,12 +2001,8 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
               aria-label={section.label}
               data-slot="sidebar-status-section"
               data-status-group={section.id}
-              onMouseEnter={hoverPlate.hide}
-              style={{
-                transform: `translateY(${flatRow.top}px)`,
-                paddingTop: paddingTopPx > 0 ? `${paddingTopPx}px` : undefined,
-                paddingBottom: paddingBottomPx > 0 ? `${paddingBottomPx}px` : undefined,
-              }}
+              onMouseEnter={handleHeaderMouseEnter}
+              style={flatRow.slotStyle}
               className="absolute top-0 left-0 right-0 z-[2]"
             >
               <div
@@ -1772,17 +2144,20 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
         const bgBrowserControlState = !isActive
           ? (bgBrowserControlBySession.get(sid) ?? null)
           : null;
-        const exitingSpineTone = resolveSpineFadeTone(
-          prevIndicatorByKeyRef.current?.get(scopedKey),
-          item.indicator,
-        );
+        const exitingSpineTone = exitingSpineToneByKey.get(scopedKey) ?? null;
+        const titleSwapFrom = titleSwapFromByKey.get(scopedKey) ?? null;
+        const isMenuOpenOnRow = contextMenuScopedKey === scopedKey;
+        const hoverActionsMounted =
+          !isArchiving &&
+          !isEditing &&
+          (hoveredRowKey === scopedKey || kbFocusedSessionKey === scopedKey || isMenuOpenOnRow);
 
         return (
           <div
             key={flatRow.key}
             data-index={virtualRow.index}
             data-slot="sidebar-virtual-slot"
-            style={{ transform: `translateY(${flatRow.top}px)` }}
+            style={flatRow.slotStyle}
             className="absolute top-0 left-0 right-0 z-[2]"
           >
             <SidebarSessionRow
@@ -1792,6 +2167,7 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
               scopedKey={scopedKey}
               virtualTop={flatRow.top}
               displayTitle={item.displayTitle}
+              titleSwapFrom={titleSwapFrom}
               indicator={item.indicator}
               exitingSpineTone={exitingSpineTone}
               useFloatingActivePlate={activePlate.plateReady}
@@ -1812,11 +2188,15 @@ const SidebarVirtualViewport = React.memo(function SidebarVirtualViewport({
               deviceOffline={meta?.deviceOffline ?? false}
               deviceReconnecting={meta?.deviceReconnecting ?? false}
               hoverCardDisabled={hoverCardDisabled}
+              agentBrandId={meta?.agentBrandId}
               agentProviderId={meta?.agentProviderId}
               agentIconKey={meta?.agentIconKey}
               agentLabel={meta?.agentLabel}
+              hoverActionsMounted={hoverActionsMounted}
+              actionsActive={isMenuOpenOnRow}
+              strings={rowStaticStrings}
               onHoverTarget={hoverPlate.moveTo}
-              onHoverRowOffset={onHoverRowOffset}
+              onHoverRowOffset={handleHoverRowOffset}
               onSelectSession={onSelectSession}
               onStartInlineRename={onStartInlineRename}
               onCommitInlineRename={onCommitInlineRename}

@@ -11,7 +11,7 @@
 
 import * as React from 'react';
 import { AiBrandIcon } from './AiBrandIcon';
-import type { AiBrandVariant } from './aiBrandRegistry';
+import type { AiBrandId, AiBrandVariant } from './aiBrandRegistry';
 import type { HarnessIconKind } from './NativeHarnessIcons';
 
 export {
@@ -40,6 +40,8 @@ export interface HarnessBrandIconProps {
   readonly providerId?: string | null;
   /** 可选显式品牌图标键（优先于 `providerId` 推断）。 */
   readonly iconKey?: string | null;
+  /** 可选预解析的规范品牌 ID（由列表热路径透传，跳过重复 `resolveAiBrandId` 推断）。 */
+  readonly resolvedBrandId?: AiBrandId | null;
   /** 图标宽高尺寸（像素）。 @defaultValue 18 */
   readonly size?: number;
   /** 视觉变体：默认 `'color'` 优先彩标，低噪状态栏可选 `'mono'`。 @defaultValue 'color' */
@@ -62,26 +64,30 @@ export interface HarnessBrandIconProps {
  * <HarnessBrandIcon kind="HARNESS_KIND_ACP" providerId="gemini-cli" size={18} />
  * ```
  */
-export const HarnessBrandIcon: React.FC<HarnessBrandIconProps> = ({
+export const HarnessBrandIcon: React.FC<HarnessBrandIconProps> = React.memo(function HarnessBrandIcon({
   kind,
   providerId,
   iconKey,
+  resolvedBrandId,
   size = 18,
   variant = 'color',
   framed = false,
   label,
   className,
-}) => (
-  <AiBrandIcon
-    brand={iconKey}
-    providerId={providerId}
-    harnessKind={kind}
-    size={size}
-    variant={variant}
-    framed={framed}
-    label={label}
-    fallbackKind="generic"
-    className={className}
-  />
-);
+}) {
+  return (
+    <AiBrandIcon
+      brand={iconKey}
+      resolvedBrandId={resolvedBrandId}
+      providerId={providerId}
+      harnessKind={kind}
+      size={size}
+      variant={variant}
+      framed={framed}
+      label={label}
+      fallbackKind="generic"
+      className={className}
+    />
+  );
+});
 HarnessBrandIcon.displayName = 'HarnessBrandIcon';

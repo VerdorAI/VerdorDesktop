@@ -39,6 +39,11 @@ export interface BlurSwapTextProps {
   readonly multiline?: boolean;
   /** 可选自定义 `data-slot` 标识（默认 `'blur-swap-text'`）。 */
   readonly dataSlot?: string;
+  /**
+   * 可选首次挂载基线文案（供虚拟列表热路径惰性挂载使用，见 `BUG 0191`）。
+   * 传入且与首帧 `text` 不同时，组件在首帧挂载当即播放 `initialPreviousText → text` 的完整模糊切换。
+   */
+  readonly initialPreviousText?: string;
 }
 
 /** 单次高斯模糊文本切换的入场/退场 Web Animations API 配置。 */
@@ -119,10 +124,13 @@ export const BlurSwapText: React.FC<BlurSwapTextProps> = React.memo(function Blu
   blurPx,
   multiline = false,
   dataSlot = 'blur-swap-text',
+  initialPreviousText,
 }) {
   const incomingRef = React.useRef<HTMLSpanElement | null>(null);
   const outgoingRef = React.useRef<HTMLSpanElement | null>(null);
-  const prevTextRef = React.useRef(text);
+  const prevTextRef = React.useRef(initialPreviousText ?? text);
+  const latestTextRef = React.useRef(text);
+  latestTextRef.current = text;
   const swapGenRef = React.useRef(0);
   const [outgoingText, setOutgoingText] = React.useState<string | null>(null);
   const [outgoingGen, setOutgoingGen] = React.useState(0);
@@ -186,9 +194,15 @@ export const BlurSwapText: React.FC<BlurSwapTextProps> = React.memo(function Blu
     }
 
     return () => {
+      const interruptedBeforeFinish = active;
       active = false;
       unsubscribe?.();
       animation.cancel();
+      // React.StrictMode 首帧模拟卸载重放（同 text 未切换且动画尚未自然结束）时回滚 prevTextRef，
+      // 防止二次重放吞掉入场模糊动画并残留旧字重影（BUG 0191 Carbon 复核 P0-1）。
+      if (interruptedBeforeFinish && latestTextRef.current === text) {
+        prevTextRef.current = previous;
+      }
     };
   }, [blurPx, crossfade, text]);
 

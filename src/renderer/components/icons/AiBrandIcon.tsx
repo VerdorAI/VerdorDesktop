@@ -36,6 +36,8 @@ import { BambooHarnessIcon, GenericHarnessIcon } from './NativeHarnessIcons';
 export interface AiBrandIconProps {
   /** 显式品牌 ID 或别名（优先级最高）。 */
   readonly brand?: AiBrandId | string | null;
+  /** 可选预解析的规范品牌 ID（由列表热路径提前算好，跳过每行重复 `resolveAiBrandId` 匹配）。 */
+  readonly resolvedBrandId?: AiBrandId | null;
   /** 具名智能体或模型服务商 ID。 */
   readonly providerId?: string | null;
   /** 底层 Proto `HarnessKind` 枚举或短别名。 */
@@ -120,7 +122,7 @@ function renderFallbackNode(
         data-slot="ai-brand-icon"
         data-brand-id="fallback"
         data-render-mode="fallback"
-        className={cn('inline-flex shrink-0 items-center justify-center', className)}
+        className={className ? cn(NATIVE_WRAP_CLASS, className) : NATIVE_WRAP_CLASS}
       >
         <GenericHarnessIcon size={size} label={label} />
       </span>
@@ -164,8 +166,9 @@ function renderFallbackNode(
  * <AiBrandIcon brand="mcp" variant="mono" size={16} className="text-emphasis" />
  * ```
  */
-export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
+export const AiBrandIcon: React.FC<AiBrandIconProps> = React.memo(function AiBrandIcon({
   brand,
+  resolvedBrandId,
   providerId,
   harnessKind,
   modelId,
@@ -178,18 +181,20 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
   fallbackName,
   fallbackKind = 'initial',
   className,
-}) => {
+}) {
   const brandId = React.useMemo(
     () =>
-      resolveAiBrandId({
-        brand,
-        providerId,
-        harnessKind,
-        modelId,
-        apiStyle,
-        fallbackToApiStyle,
-      }),
-    [apiStyle, brand, fallbackToApiStyle, harnessKind, modelId, providerId],
+      resolvedBrandId !== undefined
+        ? resolvedBrandId
+        : resolveAiBrandId({
+            brand,
+            providerId,
+            harnessKind,
+            modelId,
+            apiStyle,
+            fallbackToApiStyle,
+          }),
+    [apiStyle, brand, fallbackToApiStyle, harnessKind, modelId, providerId, resolvedBrandId],
   );
 
   return (
@@ -204,7 +209,7 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
       className={className}
     />
   );
-};
+});
 AiBrandIcon.displayName = 'AiBrandIcon';
 
 /**
@@ -214,7 +219,7 @@ AiBrandIcon.displayName = 'AiBrandIcon';
  * 优先根据 `modelId` 识别真实模型家族（如 `openrouter/anthropic/claude-sonnet-4` 显示 Claude 标），
  * 未知自定义私有模型默认不渲染首字母方块以维持列表克制与视觉整洁。
  */
-export const ModelBrandIcon: React.FC<ModelBrandIconProps> = ({
+export const ModelBrandIcon: React.FC<ModelBrandIconProps> = React.memo(function ModelBrandIcon({
   modelId,
   modelProvider,
   providerId,
@@ -225,7 +230,7 @@ export const ModelBrandIcon: React.FC<ModelBrandIconProps> = ({
   fallbackName,
   fallbackKind = 'none',
   className,
-}) => {
+}) {
   const brandId = React.useMemo(
     () => resolveModelBrandId(modelId, modelProvider ?? providerId),
     [modelId, modelProvider, providerId],
@@ -243,7 +248,7 @@ export const ModelBrandIcon: React.FC<ModelBrandIconProps> = ({
       className={className}
     />
   );
-};
+});
 ModelBrandIcon.displayName = 'ModelBrandIcon';
 
 // ==============================
@@ -261,7 +266,15 @@ interface AiBrandIconCoreProps {
   readonly className?: string;
 }
 
-const AiBrandIconCore: React.FC<AiBrandIconCoreProps> = ({
+const NATIVE_WRAP_CLASS = 'inline-flex shrink-0 items-center justify-center';
+const IMG_BASE_CLASS = 'inline-block shrink-0 select-none object-contain';
+const IMG_RING_CLASS = 'inline-block shrink-0 select-none object-contain rounded-[22%] ring-1 ring-inset ring-border/70';
+const IMG_DARK_HIDDEN_CLASS = 'inline-block shrink-0 select-none object-contain dark:hidden';
+const IMG_DARK_HIDDEN_RING_CLASS = 'inline-block shrink-0 select-none object-contain dark:hidden rounded-[22%] ring-1 ring-inset ring-border/70';
+const MASK_BASE_CLASS = 'inline-block shrink-0 select-none';
+const DUAL_WRAP_CLASS = 'inline-flex shrink-0 select-none items-center justify-center';
+
+const AiBrandIconCore: React.FC<AiBrandIconCoreProps> = React.memo(function AiBrandIconCore({
   brandId,
   variant,
   size,
@@ -270,7 +283,7 @@ const AiBrandIconCore: React.FC<AiBrandIconCoreProps> = ({
   fallbackName,
   fallbackKind,
   className,
-}) => {
+}) {
   const syncAsset = React.useMemo<ResolvedBrandRenderAsset | null>(
     () => (brandId ? getSyncBrandRenderAsset(brandId, variant) : null),
     [brandId, variant],
@@ -312,7 +325,7 @@ const AiBrandIconCore: React.FC<AiBrandIconCoreProps> = ({
         data-slot="ai-brand-icon"
         data-brand-id={brandId}
         data-render-mode="native"
-        className={cn('inline-flex shrink-0 items-center justify-center', className)}
+        className={className ? cn(NATIVE_WRAP_CLASS, className) : NATIVE_WRAP_CLASS}
       >
         <BambooHarnessIcon size={size} label={label} />
       </span>
@@ -334,31 +347,36 @@ const AiBrandIconCore: React.FC<AiBrandIconCoreProps> = ({
   }
 
   const innerSize = framed ? Math.max(10, Math.round(size * 0.72)) : size;
+  // 列表小图标（<= 20px）使用同步解码避免虚拟列表滚入首帧延后二次光栅补绘（BUG 0191）
+  const imgDecoding: 'sync' | 'async' = innerSize <= 20 ? 'sync' : 'async';
 
-  const renderMaskSpan = (maskUrl: string, extraClassName?: string, attachSlot = true) => (
-    <span
-      role={label ? 'img' : undefined}
-      aria-label={label}
-      aria-hidden={label ? undefined : true}
-      data-slot={attachSlot && !framed ? 'ai-brand-icon' : undefined}
-      data-brand-id={attachSlot && !framed ? brandId : undefined}
-      data-render-mode="mask"
-      style={{
-        width: innerSize,
-        height: innerSize,
-        backgroundColor: 'currentColor',
-        maskImage: toSafeCssUrl(maskUrl),
-        WebkitMaskImage: toSafeCssUrl(maskUrl),
-        maskRepeat: 'no-repeat',
-        WebkitMaskRepeat: 'no-repeat',
-        maskPosition: 'center',
-        WebkitMaskPosition: 'center',
-        maskSize: 'contain',
-        WebkitMaskSize: 'contain',
-      }}
-      className={cn('inline-block shrink-0 select-none', extraClassName)}
-    />
-  );
+  const renderMaskSpan = (maskUrl: string, extraClassName?: string, attachSlot = true) => {
+    const cssMaskUrl = toSafeCssUrl(maskUrl);
+    return (
+      <span
+        role={label ? 'img' : undefined}
+        aria-label={label}
+        aria-hidden={label ? undefined : true}
+        data-slot={attachSlot && !framed ? 'ai-brand-icon' : undefined}
+        data-brand-id={attachSlot && !framed ? brandId : undefined}
+        data-render-mode="mask"
+        style={{
+          width: innerSize,
+          height: innerSize,
+          backgroundColor: 'currentColor',
+          maskImage: cssMaskUrl,
+          WebkitMaskImage: cssMaskUrl,
+          maskRepeat: 'no-repeat',
+          WebkitMaskRepeat: 'no-repeat',
+          maskPosition: 'center',
+          WebkitMaskPosition: 'center',
+          maskSize: 'contain',
+          WebkitMaskSize: 'contain',
+        }}
+        className={extraClassName ? cn(MASK_BASE_CLASS, extraClassName) : MASK_BASE_CLASS}
+      />
+    );
+  };
 
   const glyphNode =
     resolvedAsset.mode === 'img' && resolvedAsset.darkMonoUrl ? (
@@ -367,7 +385,7 @@ const AiBrandIconCore: React.FC<AiBrandIconCoreProps> = ({
         data-brand-id={framed ? undefined : brandId}
         data-render-mode={framed ? undefined : 'img'}
         style={{ width: innerSize, height: innerSize }}
-        className={cn('inline-flex shrink-0 select-none items-center justify-center', !framed && className)}
+        className={!framed && className ? cn(DUAL_WRAP_CLASS, className) : DUAL_WRAP_CLASS}
       >
         <img
           src={resolvedAsset.url}
@@ -376,12 +394,9 @@ const AiBrandIconCore: React.FC<AiBrandIconCoreProps> = ({
           alt={label ?? ''}
           aria-hidden={label ? undefined : true}
           draggable={false}
-          decoding="async"
+          decoding={imgDecoding}
           style={{ width: innerSize, height: innerSize }}
-          className={cn(
-            'inline-block shrink-0 select-none object-contain dark:hidden',
-            resolvedAsset.needsLightRing && 'rounded-[22%] ring-1 ring-inset ring-border/70',
-          )}
+          className={resolvedAsset.needsLightRing ? IMG_DARK_HIDDEN_RING_CLASS : IMG_DARK_HIDDEN_CLASS}
         />
         {renderMaskSpan(resolvedAsset.darkMonoUrl, 'hidden dark:inline-block', false)}
       </span>
@@ -393,16 +408,18 @@ const AiBrandIconCore: React.FC<AiBrandIconCoreProps> = ({
         alt={label ?? ''}
         aria-hidden={label ? undefined : true}
         draggable={false}
-        decoding="async"
+        decoding={imgDecoding}
         data-slot={framed ? undefined : 'ai-brand-icon'}
         data-brand-id={framed ? undefined : brandId}
         data-render-mode={framed ? undefined : 'img'}
         style={{ width: innerSize, height: innerSize }}
-        className={cn(
-          'inline-block shrink-0 select-none object-contain',
-          resolvedAsset.needsLightRing && 'rounded-[22%] ring-1 ring-inset ring-border/70',
-          !framed && className,
-        )}
+        className={
+          !framed && className
+            ? cn(resolvedAsset.needsLightRing ? IMG_RING_CLASS : IMG_BASE_CLASS, className)
+            : resolvedAsset.needsLightRing
+              ? IMG_RING_CLASS
+              : IMG_BASE_CLASS
+        }
       />
     ) : (
       renderMaskSpan(resolvedAsset.url, !framed ? className : undefined)
@@ -426,4 +443,4 @@ const AiBrandIconCore: React.FC<AiBrandIconCoreProps> = ({
       {glyphNode}
     </span>
   );
-};
+});
