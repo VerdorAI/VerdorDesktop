@@ -125,7 +125,7 @@ describe('BUG 0200 / 0202: Bilingual 512KB tool truncation, workspace preview pr
     expect(subItem?.kind).toBe('tool_call');
     if (subItem?.kind === 'tool_call') {
       expect(subItem.output.length).toBeLessThan(520 * 1024);
-      expect(subItem.output).toContain('Output truncated in the middle');
+      expect(subItem.output).toContain('Output truncated; middle portion omitted');
       expect(subItem.output).not.toMatch(/[\u4e00-\u9fa5]/);
     }
 
@@ -322,9 +322,10 @@ describe('BUG 0200 / 0202: Bilingual 512KB tool truncation, workspace preview pr
     expect(getCachedSessionRightSide('rs-clean-0', 'node-x')).toBeUndefined();
     expect(getCachedSessionRightSide('rs-clean-29', 'node-x')).toBeDefined();
 
-    // 3. terminal.store: ensureWatchTask 15s 定时器遇到终态任务自动清理，不再空转。
+    // 3. terminal.store: ensureWatchTask 15s 定时器遇到终态任务自动调用 releaseWatchTask 退订，不再空转。
     const watchBackground = vi.fn().mockResolvedValue({ watching: true });
-    setVerdorClientForTests({ watchBackground } as never);
+    const unwatchBackground = vi.fn().mockResolvedValue(undefined);
+    setVerdorClientForTests({ watchBackground, unwatchBackground } as never);
     useTerminalStore.setState({
       activeNodeId: 'default',
       tasks: [
@@ -339,7 +340,7 @@ describe('BUG 0200 / 0202: Bilingual 512KB tool truncation, workspace preview pr
     await useTerminalStore.getState().ensureWatchTask('bg-1');
     expect(watchBackground).toHaveBeenCalledTimes(1);
 
-    // 任务转为终态后推进 15s，定时器必须自我销毁不再重复 watchBackground。
+    // 任务转为终态后推进 15s，定时器必须经 releaseWatchTask 同步清理 watchedTaskIds 并退订流。
     useTerminalStore.setState({
       tasks: [
         {
@@ -352,5 +353,7 @@ describe('BUG 0200 / 0202: Bilingual 512KB tool truncation, workspace preview pr
     });
     await vi.advanceTimersByTimeAsync(90_000);
     expect(watchBackground).toHaveBeenCalledTimes(1);
+    expect(unwatchBackground).toHaveBeenCalledWith('bg-1');
+    expect(useTerminalStore.getState().watchedTaskIds['bg-1']).toBeUndefined();
   });
 });

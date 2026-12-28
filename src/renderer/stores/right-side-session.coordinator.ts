@@ -606,7 +606,8 @@ export function beforeLeaveSession(prevSessionId: string | null, nodeId?: string
 
 /**
  * 切入目标会话时的乐观瞬切动作：
- * 1. 切换 `useBrowserStore` 活跃会话分桶并通知主进程 `browser.setActiveSession(nextSessionId)`；
+ * 1. 先通知主进程 `browser.setActiveSession(nextSessionId)`，再切换 `useBrowserStore` 活跃会话分桶，
+ *    保证 `connectBrowserSurface` 紧随发出的 `revealSurface` 不会先于主进程活跃会话更新而被拒（P0-1）；
  * 2. 若命中有效热缓存则 0ms 瞬时投影至各 Store；
  * 3. 若首次进入未命中缓存，立即收起瞬态 Sheet 并清空残留文件路径，防止上一会话内容泄漏。
  */
@@ -619,8 +620,8 @@ export function enterSessionOptimistic(
   const lockedNodeId = (nodeId ?? '').trim() || resolveActiveNodeKey();
 
   useUiStore.getState().exitFilePreviewMaximize();
-  useBrowserStore.getState().setActiveSession(sid);
   void getScopedClient(lockedNodeId).browser?.setActiveSession?.(sid)?.catch(() => {});
+  useBrowserStore.getState().setActiveSession(sid);
 
   if (!sid) {
     collapseTransientSheetsForSwitch();

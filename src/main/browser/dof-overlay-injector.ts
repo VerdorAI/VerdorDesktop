@@ -467,10 +467,14 @@ class BaseDofOverlayManager<K extends string, TContext> {
     void overlay
       .loadURL(htmlUrl)
       .then(() => {
-        slot.creating = false;
-        if (this.slots.get(key) !== slot || overlay.isDestroyed()) {
-          this.resolveReadyWaiters(slot, false);
+        if (this.slots.get(key) !== slot || slot.window !== overlay) {
           if (!overlay.isDestroyed()) overlay.destroy();
+          return;
+        }
+        slot.creating = false;
+        if (overlay.isDestroyed()) {
+          slot.window = null;
+          this.resolveReadyWaiters(slot, false);
           return;
         }
         slot.ready = true;
@@ -481,10 +485,14 @@ class BaseDofOverlayManager<K extends string, TContext> {
         );
       })
       .catch(() => {
+        if (this.slots.get(key) !== slot || slot.window !== overlay) {
+          if (!overlay.isDestroyed()) overlay.destroy();
+          return;
+        }
         slot.creating = false;
+        slot.window = null;
         this.resolveReadyWaiters(slot, false);
         if (!overlay.isDestroyed()) overlay.destroy();
-        if (slot.window === overlay) slot.window = null;
       });
   }
 
@@ -719,9 +727,9 @@ export class NativeDofOverlayManager {
       }
     };
     const hideAllForParent = () => {
-      for (const [, slot] of this.core.getSlots()) {
-        if (slot.context.parent === parent && slot.window && !slot.window.isDestroyed()) {
-          slot.window.hide();
+      for (const [key, slot] of [...this.core.getSlots()]) {
+        if (slot.context.parent === parent) {
+          this.core.syncSlot(key, slot);
         }
       }
     };

@@ -76,14 +76,23 @@ export function storedMessagesToTurns(
   const flatItems: TimelineItem[] = [];
   const toolIndex = new Map<string, number>();
   // BUG 0199: 预先索引同快照内可配对的 toolResult（含 toolMeta 与 isError），
-  // 使每条 toolUse + toolResult 仅执行一次 classifyActivityStep，并完整保留 design/0093 内置工具元数据。
+  // 跳过 MESSAGE_ROLE_USER 且仅配对已先见 toolUse 的 toolCallId，
+  // 既使每条正常 toolUse + toolResult 仅执行一次 classifyActivityStep，又防止乱序 toolResult 重复消费生成双卡。
   const prematchedToolResults = new Map<
     string,
     { output: string; isError: boolean; toolMeta: ToolInvocationMeta__Output | null }
   >();
+  const seenToolUseIds = new Set<string>();
   for (const msg of messages) {
+    if (msg.role === 'MESSAGE_ROLE_USER') continue;
     for (const block of msg.blocks ?? []) {
-      if (block?.block === 'toolResult' && block.toolResult?.toolCallId) {
+      if (block?.block === 'toolUse' && block.toolUse?.toolCallId) {
+        seenToolUseIds.add(block.toolUse.toolCallId);
+      } else if (
+        block?.block === 'toolResult' &&
+        block.toolResult?.toolCallId &&
+        seenToolUseIds.has(block.toolResult.toolCallId)
+      ) {
         const tcId = block.toolResult.toolCallId;
         const prevPrematched = prematchedToolResults.get(tcId);
         const resultMeta = normalizeToolInvocationMeta(block.toolResult.toolMeta) ?? null;

@@ -724,7 +724,7 @@ export class BrowserSurfaceManager {
         this.clearPendingFreeze(surface);
         this.occludedPanes.add(paneKey);
         this.dofOverlays.dispose(paneKey);
-        return {};
+        return { rejectedInactiveSession: true };
       }
       this.occludedPanes.delete(paneKey);
       this.touchSurface(paneKey, surface);

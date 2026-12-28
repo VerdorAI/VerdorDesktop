@@ -11,6 +11,7 @@ import { resolveMotionConfigReduced } from '@/lib/motion';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import {
   registerDraftNodePoolProbe,
+  rescheduleUnsavedDraftsForNode,
   resetDraftNode,
 } from '@/features/composer/composerDraft';
 import { useArtifactStore } from '@/stores/artifact.store';
@@ -37,7 +38,7 @@ import {
 } from '@/stores/right-side-session.coordinator';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
-import { useUiStore } from '@/stores/ui.store';
+import { clearPendingSessionReadForNode, useUiStore } from '@/stores/ui.store';
 import { useUsageStore } from '@/stores/usage.store';
 import { useWorkspaceCanvasStore } from '@/stores/workspace-canvas.store';
 import { EXTERNAL_WORKSPACE_ROOT, useWorkspaceStore } from '@/stores/workspace.store';
@@ -136,6 +137,7 @@ export function cleanupDisconnectedNodeStores(
   if (!cleanId) return;
   resetCoordinatorForNode(cleanId);
   resetDraftNode(cleanId);
+  clearPendingSessionReadForNode(cleanId);
   resetStoreForNode(useSessionStore.getState(), cleanId, remainingConnectedCount);
   resetStoreForNode(useWorkspaceStore.getState(), cleanId, remainingConnectedCount);
   resetStoreForNode(useProjectStore.getState(), cleanId, remainingConnectedCount);
@@ -652,6 +654,8 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     const hydrateConnectedNodeTiered = (device: DeviceRecord) => {
       const nodeId = device.deviceId;
+      // 节点恢复在线后重新调度断连期间保留在内存的未落盘草稿（BUG 0174）。
+      rescheduleUnsavedDraftsForNode(nodeId);
       // Tier 1（即时）：仅拉取核心会话摘要 + Harness 目录，绝不阻塞首屏绘制。
       void useSessionStore.getState().loadSessions(nodeId);
       if (
@@ -754,6 +758,14 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         (previousStatus !== 'connected' || (nextEpoch !== '' && nextEpoch !== previousEpoch));
       connStore.applyConnectionState(state);
       if (isNewConnection) {
+        if (
+          previousStatus === 'connected' &&
+          previousEpoch !== '' &&
+          nextEpoch !== previousEpoch &&
+          useConnectionStore.getState().devices.length === 0
+        ) {
+          clearPendingSessionReadForNode(null);
+        }
         const workspace = useWorkspaceStore.getState();
         const { draftWorkspaceRoot } = useSessionStore.getState();
         const safeDraftRoot = sanitizeWorkspaceRpcRoot(draftWorkspaceRoot);
@@ -761,6 +773,11 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           workspace.setWorkspaceRoot(safeDraftRoot);
         }
         const activeNode = useConnectionStore.getState().focusedNodeId ?? useConnectionStore.getState().activeNodeId ?? undefined;
+        const draftNodeKey =
+          activeNode ||
+          state.endpointAddress ||
+          'default';
+        rescheduleUnsavedDraftsForNode(draftNodeKey);
         // Tier 1：即时加载会话列表
         void useSessionStore.getState().refreshSessions('', '', activeNode);
         // Tier 2：非阻塞延后拉取其余重型模块
@@ -803,6 +820,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         const latestConn = useConnectionStore.getState();
         const remainingLive = latestConn.devices.filter((d) => isDeviceLive(d)).length;
         if (latestConn.devices.length === 0 || remainingLive === 0) {
+          clearPendingSessionReadForNode(null);
           resetCoordinatorForNodeSwitch();
           useSessionStore.getState().reset();
           useProjectStore.getState().reset();

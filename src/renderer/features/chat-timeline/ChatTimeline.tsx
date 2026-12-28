@@ -389,6 +389,12 @@ export const ChatTimeline = React.memo(function ChatTimeline({
     return Boolean(effectiveCaps?.supportsCheckpointUndo);
   }, [activeSessionId, effectiveCaps?.supportsCheckpointUndo, hasActiveTurn, pendingApprovals.length]);
 
+  // 切换会话时立即同步清空检查点与外部漂移文件提示，避免 180ms 防抖窗口或目标会话不支持检查点时残留旧会话提示。
+  React.useLayoutEffect(() => {
+    setCheckpointByTurnId((prev) => (prev.size > 0 ? new Map() : prev));
+    setExternalDriftFiles((prev) => (prev.length > 0 ? [] : prev));
+  }, [activeSessionId]);
+
   // 空闲态下按需同步会话检查点摘要，驱动三模态回退菜单的文件计数与外部手改提示（零外部进程唤醒）。
   // BUG 0199: 在挂载门禁与快照加载落稳后再延迟 180ms 发起，避免快速连续切会话时对中间跳过会话齐射重型 git diff。
   React.useEffect(() => {
@@ -399,9 +405,9 @@ export const ChatTimeline = React.memo(function ChatTimeline({
       hasActiveTurn ||
       (!effectiveCaps?.supportsCheckpointUndo && !effectiveCaps?.supportsConversationRollback)
     ) {
-      if (!activeSessionId) {
-        setCheckpointByTurnId(new Map());
-        setExternalDriftFiles([]);
+      if (!activeSessionId || (!effectiveCaps?.supportsCheckpointUndo && !effectiveCaps?.supportsConversationRollback)) {
+        setCheckpointByTurnId((prev) => (prev.size > 0 ? new Map() : prev));
+        setExternalDriftFiles((prev) => (prev.length > 0 ? [] : prev));
       }
       return;
     }

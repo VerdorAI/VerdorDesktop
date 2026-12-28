@@ -52,6 +52,7 @@ import {
   rememberDeliveryGenieOrigin,
 } from '@/components/ui/magic-send-genie';
 import { isBrowserAsyncRenderRuntime } from '@/lib/asyncRender';
+import { getActiveRendererLocale } from '@/i18n';
 import { formatDaemonStatusNoticeMessage } from '@/lib/presentError';
 import { recordRendererLog } from '@/lib/rendererLogBuffer';
 import { getVerdorClient } from '@/platform/runtime';
@@ -970,6 +971,7 @@ const MAX_TOTAL_CACHED_SESSION_VIEW_CHARS = 8 * 1024 * 1024;
 interface CachedSessionViewEntry {
   readonly view: SessionViewState;
   readonly estimatedChars: number;
+  readonly locale: string;
 }
 
 const sessionViewLruCache = new Map<string, CachedSessionViewEntry>();
@@ -978,6 +980,29 @@ let totalCachedSessionViewChars = 0;
 function makeSessionViewCacheKey(nodeId: string | null | undefined, sessionId: string): string {
   const cleanNode = (nodeId ?? '').trim() || 'default';
   return `${cleanNode}::${sessionId.trim()}`;
+}
+
+function resolveEffectiveForegroundPhase(
+  view: Pick<SessionViewState, 'runtimeState' | 'session'>,
+): SessionSummary__Output['foregroundPhase'] | undefined {
+  const runtimePhase = view.runtimeState?.foregroundPhase;
+  if (runtimePhase && runtimePhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED') {
+    return runtimePhase;
+  }
+  return view.session?.foregroundPhase;
+}
+
+function normalizeForegroundPhaseForCompare(
+  phase: SessionSummary__Output['foregroundPhase'] | undefined,
+): string {
+  if (
+    !phase ||
+    phase === 'SESSION_FOREGROUND_PHASE_UNSPECIFIED' ||
+    phase === 'SESSION_FOREGROUND_PHASE_IDLE'
+  ) {
+    return 'SESSION_FOREGROUND_PHASE_UNSPECIFIED';
+  }
+  return phase;
 }
 
 function estimateSessionViewChars(view: SessionViewState): number {
@@ -1015,7 +1040,12 @@ function canCacheSessionView(view: SessionViewState): boolean {
       view.activeTurn === null &&
       view.turnStatus !== 'TURN_STATUS_RUNNING' &&
       view.session.turnStatus !== 'TURN_STATUS_RUNNING' &&
-      view.pendingApprovals.length === 0,
+      view.pendingApprovals.length === 0 &&
+      !view.externalSubagents.some(
+        (s) => s.state === 'running' || s.state === 'requires_action',
+      ) &&
+      normalizeForegroundPhaseForCompare(resolveEffectiveForegroundPhase(view)) ===
+        'SESSION_FOREGROUND_PHASE_UNSPECIFIED',
   );
 }
 
@@ -1028,6 +1058,10 @@ function deleteSessionViewCacheEntry(cacheKey: string): void {
 
 /**
  * 精确淘汰指定会话的空闲态切会话 LRU 视图缓存（供删除、归档、回滚、重做与远端变更通知调用）。
+ *
+ * @remarks
+ * 传入 `cleanNode === 'default'` 或缺省时按后缀 `::${sid}` 清理全部节点前缀；
+ * 传入具体 `daemonId` 时同步清理 `${cleanNode}::${sid}` 与 `default::${sid}`，彻底消除冷启动键前缀错位漏驱逐。
  */
 export function evictCachedSessionView(
   sessionId: string | null | undefined,
@@ -1036,8 +1070,9 @@ export function evictCachedSessionView(
   const sid = (sessionId ?? '').trim();
   if (!sid) return;
   const cleanNode = (nodeId ?? '').trim();
-  if (cleanNode) {
+  if (cleanNode && cleanNode !== 'default') {
     deleteSessionViewCacheEntry(makeSessionViewCacheKey(cleanNode, sid));
+    deleteSessionViewCacheEntry(makeSessionViewCacheKey('default', sid));
     return;
   }
   const suffix = `::${sid}`;
@@ -1082,7 +1117,11 @@ function cacheSessionView(
     return;
   }
   deleteSessionViewCacheEntry(cacheKey);
-  sessionViewLruCache.set(cacheKey, { view, estimatedChars });
+  sessionViewLruCache.set(cacheKey, {
+    view,
+    estimatedChars,
+    locale: getActiveRendererLocale(),
+  });
   totalCachedSessionViewChars += estimatedChars;
   while (
     sessionViewLruCache.size > MAX_CACHED_SESSION_VIEWS ||
@@ -1092,14 +1131,6 @@ function cacheSessionView(
     if (!oldestKey || oldestKey === cacheKey) break;
     deleteSessionViewCacheEntry(oldestKey);
   }
-}
-
-function normalizeForegroundPhaseForCompare(
-  phase: SessionSummary__Output['foregroundPhase'] | undefined,
-): string {
-  return phase && phase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED'
-    ? phase
-    : 'SESSION_FOREGROUND_PHASE_UNSPECIFIED';
 }
 
 function getValidatedCachedSessionView(
@@ -1114,10 +1145,11 @@ function getValidatedCachedSessionView(
   if (!entry) return null;
   const cached = entry.view;
   const isFreshAndIdle =
+    entry.locale === getActiveRendererLocale() &&
     canCacheSessionView(cached) &&
     cached.latestSeq === knownSummary.latestSeq &&
     cached.turnStatus === knownSummary.turnStatus &&
-    normalizeForegroundPhaseForCompare(cached.session?.foregroundPhase) ===
+    normalizeForegroundPhaseForCompare(resolveEffectiveForegroundPhase(cached)) ===
       normalizeForegroundPhaseForCompare(knownSummary.foregroundPhase) &&
     (cached.session?.archivedUnixMs ?? '') === (knownSummary.archivedUnixMs ?? '') &&
     (cached.session?.undoCount ?? 0) === (knownSummary.undoCount ?? 0) &&
@@ -1126,9 +1158,48 @@ function getValidatedCachedSessionView(
     deleteSessionViewCacheEntry(cacheKey);
     return null;
   }
+  const mergedSession = mergeSessionSummaryMonotonic(cached.session ?? undefined, knownSummary);
+  const refreshedSession =
+    cached.session?.harnessCapabilities && !mergedSession.harnessCapabilities
+      ? { ...mergedSession, harnessCapabilities: cached.session.harnessCapabilities }
+      : mergedSession;
+  const refreshedView =
+    refreshedSession === cached.session
+      ? cached
+      : { ...cached, session: refreshedSession };
   sessionViewLruCache.delete(cacheKey);
-  sessionViewLruCache.set(cacheKey, entry);
-  return cached;
+  sessionViewLruCache.set(cacheKey, {
+    ...entry,
+    view: refreshedView,
+  });
+  return refreshedView;
+}
+
+function isSameTimelineItemShapeForCacheReuse(a: TimelineItem, b: TimelineItem): boolean {
+  if (a.id !== b.id || a.kind !== b.kind) {
+    return false;
+  }
+  if (a.kind === 'tool_call' && b.kind === 'tool_call') {
+    return (
+      a.status === b.status &&
+      Boolean(a.isError) === Boolean(b.isError) &&
+      a.output.length === b.output.length &&
+      a.inputJson.length === b.inputJson.length
+    );
+  }
+  if (a.kind === 'approval_resolved' && b.kind === 'approval_resolved') {
+    return (
+      a.decision === b.decision &&
+      (a.reason?.length ?? 0) === (b.reason?.length ?? 0)
+    );
+  }
+  if (a.kind !== 'tool_call' && a.kind !== 'approval_resolved' && b.kind !== 'tool_call' && b.kind !== 'approval_resolved') {
+    return (
+      a.text.length === b.text.length &&
+      Boolean(a.isError) === Boolean(b.isError)
+    );
+  }
+  return false;
 }
 
 function canReuseCachedCommittedTurns(
@@ -1153,9 +1224,17 @@ function canReuseCachedCommittedTurns(
       !nextTurn ||
       prevTurn.turnId !== nextTurn.turnId ||
       prevTurn.status !== nextTurn.status ||
+      (prevTurn.errorMessage ?? '') !== (nextTurn.errorMessage ?? '') ||
       prevTurn.items.length !== nextTurn.items.length
     ) {
       return false;
+    }
+    for (let j = 0; j < nextTurn.items.length; j += 1) {
+      const prevItem = prevTurn.items[j];
+      const nextItem = nextTurn.items[j];
+      if (!prevItem || !nextItem || !isSameTimelineItemShapeForCacheReuse(prevItem, nextItem)) {
+        return false;
+      }
     }
   }
   return true;
@@ -1175,6 +1254,7 @@ function syncSessionApprovalsInMap(
   sessionId: string,
   approvals: readonly PendingApproval__Output[],
   parentSessionId = '',
+  prevCounts?: Readonly<Record<string, number>>,
 ): Record<string, string[]> {
   const currentApprovalIds = Array.from(
     new Set(approvals.map((a) => a.approvalId?.trim()).filter((id): id is string => Boolean(id))),
@@ -1190,7 +1270,11 @@ function syncSessionApprovalsInMap(
     return nextIds;
   };
 
-  if (!sameStringList(prevIds[sessionId], currentApprovalIds)) {
+  // 若旧版无 approvalId 通知曾降级将 pendingApprovalBySession[sessionId] 置为 >0，
+  // 当权威快照/帧确认 currentApprovalIds 为空时必须显式写入 []，确保 derivePendingCounts 将该计数归零不卡死。
+  const needsZeroOutFallbackCount =
+    currentApprovalIds.length === 0 && (prevCounts?.[sessionId] ?? 0) > 0;
+  if (!sameStringList(prevIds[sessionId], currentApprovalIds) || needsZeroOutFallbackCount) {
     ensureMutable()[sessionId] = currentApprovalIds;
   }
 
@@ -2176,14 +2260,6 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             markSessionReadIfNeeded(activeId, parseSeqNumber(activeSummary.latestSeq), targetNodeId);
           }
         }
-        // 全量未筛选列表刷新成功时，严格按 targetNodeId 隔离清理已删除/失效会话残留的本地 sessionReadSeq 条目（BUG 0198）。
-        if (isUnfiltered && topLevel.length > 0) {
-          const validIds = new Set<string>();
-          for (const item of normalizedAll) validIds.add(item.sessionId);
-          for (const item of topLevel) validIds.add(item.sessionId);
-          if (activeId && activeNode === targetNodeId) validIds.add(activeId);
-          useUiStore.getState().pruneSessionReadSeq(validIds, targetNodeId);
-        }
         return topLevel;
       } catch {
         const failCount = (consecutiveRefreshFailuresByScope.get(scopeKey) ?? 0) + 1;
@@ -3075,6 +3151,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             sessionId,
             finalHydrated.pendingApprovals,
             parentId,
+            prev.pendingApprovalBySession,
           );
           const nextPending = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
           const hydratedWaiting = isViewWaitingForDecision(finalHydrated, sessionId);
@@ -3220,6 +3297,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (isSessionNotFoundError(err)) {
         markSessionRecentlyDeleted(sessionId);
         handleSessionDeleted(sessionId, targetNodeId);
+        useUiStore.getState().removeSessionReadSeq(sessionId, targetNodeId);
         if (selectSessionGen === gen && get().activeSessionId === sessionId) {
           const empty = createEmptySessionViewState();
           set({
@@ -3500,6 +3578,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
     markSessionRecentlyDeleted(req.sessionId);
     handleSessionDeleted(req.sessionId, targetNodeId);
+    useUiStore.getState().removeSessionReadSeq(req.sessionId, targetNodeId);
     clearSessionDeliveryLocalPayloads(req.sessionId);
     pendingOptimisticTurnsBySession.delete(req.sessionId);
 
@@ -3763,6 +3842,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               sessionId,
               remaining,
               parentId,
+              prev.pendingApprovalBySession,
             );
             nextPendingMap = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
           }
@@ -3828,7 +3908,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           (item) => item.approvalId !== cleanApprovalId,
         );
         const parentId = prev.view.session?.parentSessionId?.trim() ?? '';
-        nextIdsMap = syncSessionApprovalsInMap(removedIdsMap, cleanSessionId, remaining, parentId);
+        nextIdsMap = syncSessionApprovalsInMap(
+          removedIdsMap,
+          cleanSessionId,
+          remaining,
+          parentId,
+          prev.pendingApprovalBySession,
+        );
         nextView = clearDecisionWaitingInView({
           ...prev.view,
           pendingApprovals: remaining,
@@ -3911,6 +3997,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           cleanSessionId,
           mergedApprovals,
           parentId,
+          prev.pendingApprovalBySession,
         );
         const hadPrevDecision =
           snapshot.prevPendingDecision ||
@@ -5336,6 +5423,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         activeId,
         nextView.pendingApprovals,
         parentId,
+        prev.pendingApprovalBySession,
       );
       const nextPendingMap = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
 
@@ -5497,6 +5585,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         payload.sessionId,
         mergedView.pendingApprovals,
         parentId,
+        prev.pendingApprovalBySession,
       );
       const refreshedWaiting = isViewWaitingForDecision(mergedView, payload.sessionId);
       const nextDecisionMap = setSessionPendingDecision(
@@ -5653,25 +5742,42 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const changed = frame.sessionChanged;
       if (changed?.sessionId) {
         const changedSid = changed.sessionId.trim();
-        const cachedForNotice = sessionViewLruCache.get(
-          makeSessionViewCacheKey(noticeNodeId, changedSid),
-        );
-        if (cachedForNotice) {
+        const matchingCacheEntries: CachedSessionViewEntry[] = [];
+        if (noticeNodeId && noticeNodeId !== 'default') {
+          const directEntry = sessionViewLruCache.get(
+            makeSessionViewCacheKey(noticeNodeId, changedSid),
+          );
+          if (directEntry) matchingCacheEntries.push(directEntry);
+          const defaultEntry = sessionViewLruCache.get(
+            makeSessionViewCacheKey('default', changedSid),
+          );
+          if (defaultEntry) matchingCacheEntries.push(defaultEntry);
+        } else {
+          const suffix = `::${changedSid}`;
+          for (const [key, entry] of sessionViewLruCache.entries()) {
+            if (key.endsWith(suffix)) {
+              matchingCacheEntries.push(entry);
+            }
+          }
+        }
+        if (matchingCacheEntries.length > 0) {
           const noticeSeqStr = changed.latestSeq ? String(changed.latestSeq) : '';
-          const shouldEvictForAction =
-            changed.action === 'deleted' ||
-            changed.action === 'archived' ||
-            changed.action === 'unarchived' ||
-            changed.action === 'turn_started' ||
-            changed.action === 'turn_settled' ||
-            changed.action === 'turn_aborted' ||
-            changed.action === 'rolled_back' ||
-            changed.action === 'redone' ||
-            (changed.action === 'runtime_phase_changed' &&
-              Boolean(changed.foregroundPhase) &&
-              normalizeForegroundPhaseForCompare(cachedForNotice.view.session?.foregroundPhase) !==
-                normalizeForegroundPhaseForCompare(changed.foregroundPhase)) ||
-            (Boolean(noticeSeqStr) && cachedForNotice.view.latestSeq !== noticeSeqStr);
+          const shouldEvictForAction = matchingCacheEntries.some(
+            (cachedForNotice) =>
+              changed.action === 'deleted' ||
+              changed.action === 'archived' ||
+              changed.action === 'unarchived' ||
+              changed.action === 'turn_started' ||
+              changed.action === 'turn_settled' ||
+              changed.action === 'turn_aborted' ||
+              changed.action === 'rolled_back' ||
+              changed.action === 'redone' ||
+              (changed.action === 'runtime_phase_changed' &&
+                normalizeForegroundPhaseForCompare(
+                  resolveEffectiveForegroundPhase(cachedForNotice.view),
+                ) !== normalizeForegroundPhaseForCompare(changed.foregroundPhase)) ||
+              (Boolean(noticeSeqStr) && cachedForNotice.view.latestSeq !== noticeSeqStr),
+          );
           if (shouldEvictForAction) {
             evictCachedSessionView(changedSid, noticeNodeId);
           }
@@ -5772,6 +5878,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         const deletedId = changed.sessionId;
         markSessionRecentlyDeleted(deletedId);
         handleSessionDeleted(deletedId, noticeNodeId);
+        useUiStore.getState().removeSessionReadSeq(deletedId, noticeNodeId);
         pendingOptimisticTurnsBySession.delete(deletedId);
         const clearedDeletedDismissed = clearOptimisticallyDismissedApprovalsForSession(deletedId);
         if (clearedDeletedDismissed) {
@@ -6067,7 +6174,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
       if (action === 'deleted') {
         markSessionRecentlyDeleted(sessionId);
-        handleSessionDeleted(sessionId);
+        handleSessionDeleted(sessionId, noticeNodeId);
+        useUiStore.getState().removeSessionReadSeq(sessionId, noticeNodeId);
         const currentState = get();
         const deletedSummary = findSessionSummaryInStore(sessionId, currentState);
         const wasActive = currentState.activeSessionId === sessionId;
@@ -6287,6 +6395,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               resolvedParentId,
               merged,
               prev.view.session?.parentSessionId ?? '',
+              prev.pendingApprovalBySession,
             );
             return {
               view: { ...prev.view, pendingApprovals: merged },
@@ -6321,6 +6430,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
                   resolvedParentId,
                   merged,
                   prev.view.session?.parentSessionId ?? '',
+                  prev.pendingApprovalBySession,
                 );
                 return {
                   view: { ...prev.view, pendingApprovals: merged },

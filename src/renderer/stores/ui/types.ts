@@ -610,6 +610,8 @@ export interface UiStoreState {
   ) => void;
   /** 立即冲刷待落盘的已读位点队列（用于切离会话、窗口隐藏或退出前保底）。 */
   flushPendingSessionReadSync: () => void;
+  /** 会话显式删除时精确移除指定节点对应的已读位点键与待发队列（不误伤已归档或分页外旧会话）。 */
+  removeSessionReadSeq: (sessionId: string, nodeId?: string | null) => void;
   /** 按指定节点的最新有效会话 ID 集合严格按节点隔离裁剪本地 `sessionReadSeq`，绝不误删其他设备条目。 */
   pruneSessionReadSeq: (validSessionIds: ReadonlySet<string>, nodeId?: string | null) => void;
   /** 批量标记多条会话为已读并持久化（供「已完成待查看 → 全部已读」调用）。 */

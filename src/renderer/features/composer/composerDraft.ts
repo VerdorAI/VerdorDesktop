@@ -175,7 +175,9 @@ export function registerDraftNodePoolProbe(
 }
 
 /**
- * 单节点断连/重置时取消该节点的未决草稿防抖定时器并释放该节点在内存中的草稿与 Blob URL（保留其他在线节点）。
+ * 单节点断连/重置时取消该节点的未决草稿防抖定时器，仅释放已确认落库服务端的干净缓存草稿与 Blob URL；
+ * 严格跳过仍位于 `unsavedDirtyKeys` 中的未落盘用户草稿（提示词/图片/引用/审阅批注，守护 BUG 0174），
+ * 并在节点恢复在线后通过 {@link rescheduleUnsavedDraftsForNode} 自动重新调度落盘。
  */
 export function resetDraftNode(nodeKey: string): void {
   const clean = nodeKey.trim();
@@ -184,21 +186,43 @@ export function resetDraftNode(nodeKey: string): void {
   let removedAny = false;
   for (const [k, prevDraft] of [...drafts.entries()]) {
     if (parseDraftKeyToServerTarget(k)?.nodeKey === clean) {
+      if (unsavedDirtyKeys.has(k)) {
+        continue;
+      }
       drafts.delete(k);
       localMutationVersion.delete(k);
-      unsavedDirtyKeys.delete(k);
       revokeRemovedPreviewUrls(prevDraft.files, []);
       removedAny = true;
-    }
-  }
-  for (const k of [...unsavedDirtyKeys]) {
-    if (parseDraftKeyToServerTarget(k)?.nodeKey === clean) {
-      unsavedDirtyKeys.delete(k);
     }
   }
   if (removedAny) {
     notifyAll();
   }
+}
+
+/**
+ * 节点重新恢复在线或切回活跃态时，为断连期保留在内存中的未落盘草稿（`unsavedDirtyKeys`）
+ * 重新调度 `schedulePersistDraft` 落盘，防止断连期间编辑的提示词与批注永久滞留内存（守护 BUG 0174）。
+ *
+ * @returns 本次成功重新调度的未落盘草稿条目数
+ */
+export function rescheduleUnsavedDraftsForNode(nodeKey: string): number {
+  const clean = nodeKey.trim();
+  if (!clean) return 0;
+  let scheduled = 0;
+  for (const key of [...unsavedDirtyKeys]) {
+    const target = parseDraftKeyToServerTarget(key);
+    if (!target || target.nodeKey !== clean) continue;
+    if (!drafts.has(key)) {
+      unsavedDirtyKeys.delete(key);
+      continue;
+    }
+    if (!matchesActiveNode(target)) continue;
+    if (persistTimers.has(key) || pendingServerSyncKeys.has(key)) continue;
+    schedulePersistDraft(key, false);
+    scheduled += 1;
+  }
+  return scheduled;
 }
 
 /**
@@ -294,6 +318,9 @@ export function setActiveDraftNodeKey(nodeKey: string | null): void {
     }
   }
   activeDraftNodeKey = normalized;
+  if (normalized) {
+    rescheduleUnsavedDraftsForNode(normalized);
+  }
 }
 
 function matchesActiveNode(target: ParsedServerDraftTarget): boolean {

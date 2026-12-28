@@ -381,12 +381,18 @@ export class DesktopStore {
               shouldCommit: () => gen === this.writeGen,
             },
           );
-          if (committed && gen === this.writeGen) {
-            this.lastWrittenPreferencesJson = targetSerialized;
+          if (committed) {
+            if (gen === this.writeGen) {
+              this.lastWrittenPreferencesJson = targetSerialized;
+            } else {
+              // 若提交后代次已推进，失效已落盘缓存快照确保后续同步或异步写盘绝不误跳过。
+              this.lastWrittenPreferencesJson = null;
+            }
           }
         })
         .catch(() => {
-          // 异步写盘失败时不污染串行链，下次更新或退出 flush 继续兜底落盘
+          // 异步写盘失败（如私有目录在运行期被外部删除）时复位目录自愈标记，不污染串行链。
+          this.privateDirsReady = false;
         });
     };
 

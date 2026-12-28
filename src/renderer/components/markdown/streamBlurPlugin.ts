@@ -480,21 +480,14 @@ function applyBlurTokens(
       }
 
       const tokens = splitStreamTokens(raw);
-      // BUG 0198: 已落定词元（durationMs === 0）合并为单一纯文本节点，避免长段中文在流式期间
-      // 残留数千个 `<span data-sd-animate="true" style="--sd-duration: 0ms">` DOM 节点。
-      let settledTextBuffer = '';
-      const flushSettledText = () => {
-        if (settledTextBuffer !== '') {
-          nextChildren.push({ type: 'text', value: settledTextBuffer });
-          settledTextBuffer = '';
-        }
-      };
+      const tokenNodes: HastNode[] = [];
+      let hasActiveToken = false;
 
       for (const token of tokens) {
         const tokenStart = state.charOffset;
         state.charOffset += token.length;
         if (ONLY_WHITESPACE_RE.test(token)) {
-          settledTextBuffer += token;
+          tokenNodes.push({ type: 'text', value: token });
           continue;
         }
 
@@ -502,14 +495,11 @@ function applyBlurTokens(
         if (firstTiming === null) {
           firstTiming = timing;
         }
-
-        if (timing.durationMs <= 0) {
-          settledTextBuffer += token;
-          continue;
+        if (timing.durationMs > 0) {
+          hasActiveToken = true;
         }
 
-        flushSettledText();
-        nextChildren.push({
+        tokenNodes.push({
           type: 'element',
           tagName: 'span',
           properties: {
@@ -518,9 +508,17 @@ function applyBlurTokens(
           },
           children: [{ type: 'text', value: token }],
         });
+      }
+
+      // BUG 0198: 仅当该文本节点内全部词元均已落定（!hasActiveToken）时整体坍缩为单一纯文本节点，
+      // 消除前序已结束段落与行内元素前缀的数千个 0ms <span>；当尾段仍有在途动画词元时保持原 <span>
+      // 位置序号不左移，确保在途 240ms 模糊动画零硬切、新到达词元不跳过揭示。
+      if (!hasActiveToken) {
+        nextChildren.push({ type: 'text', value: raw });
+      } else {
+        nextChildren.push(...tokenNodes);
         mutated = true;
       }
-      flushSettledText();
       continue;
     }
 

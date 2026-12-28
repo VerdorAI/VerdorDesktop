@@ -247,6 +247,13 @@ export function connectBrowserSurface({
     void showPromise
       .then(async (result) => {
         if (disposed || occluded || revision !== entry.visibilityRevision) return;
+        // 若主进程因活跃会话尚未切换完毕或已切离而拒绝恢复，回滚本地隐藏标记并保留静帧快照，
+        // 避免误清快照且确保后续重试可正确重显（杜绝永久白屏）。
+        if (result && typeof result === 'object' && result.rejectedInactiveSession === true) {
+          entry.hidden = true;
+          entry.boundsSent = undefined;
+          return;
+        }
         // BUG 0201 / BUG 0163: 若目标原生视图已在隐藏期间被主进程 10 分钟空闲回收或 16 槽容量驱逐，
         // 清除失效保活标记并自动回退按当前标签 URL 重新加载，彻底杜绝永久白屏。
         if (result && typeof result === 'object' && result.surfaceMissing === true) {

@@ -236,15 +236,15 @@ export interface WriteJsonAtomicallyAsyncOptions {
 }
 
 /**
- * `[Main]` 通过异步文件 I/O 执行同目录随机临时文件 + `0600` 权限 + `fs.promises.rename` 原子写入，
- * 避免高频偏好更新阻塞 Electron 主进程事件循环（`BUG 0198`）。
+ * `[Main]` 通过异步写入随机临时文件 + `0600` 权限 + 同同步执行栈内 `fs.renameSync` 原子提交，
+ * 避免高频偏好更新阻塞 Electron 主进程事件循环并彻底消除跨线程 `rename` 覆写窗口（`BUG 0198`）。
  *
  * @internal
  * @param filePath - 目标落盘文件路径
  * @param payload - 待序列化的 JSON 数据对象
  * @param preSerialized - 可选的预序列化 JSON 字符串，避免重复 `JSON.stringify`
  * @param options - 可选目录校验跳过与代次守卫配置
- * @returns 实际完成原子 `rename` 提交返回 `true`；因代次过期主动放弃返回 `false`
+ * @returns 实际完成原子 `renameSync` 提交返回 `true`；因代次过期主动放弃返回 `false`
  */
 export async function writeJsonAtomicallyAsync(
   filePath: string,
@@ -283,7 +283,9 @@ export async function writeJsonAtomicallyAsync(
       await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
       return false;
     }
-    await fs.promises.rename(tmpPath, filePath);
+    // 在 shouldCommit() 返回 true 的同一同步执行栈内立即完成同目录元数据 renameSync，
+    // 彻底关闭 shouldCommit() 到 libuv 线程池 uv_fs_rename 之间的跨线程竞态窗口。
+    fs.renameSync(tmpPath, filePath);
     return true;
   } catch (err) {
     try {
@@ -473,15 +475,21 @@ export function sanitizePreferences(
     typeof input.sessionReadSeq === 'object' &&
     !Array.isArray(input.sessionReadSeq)
   ) {
-    const readSeqMap: Record<string, number> = {};
-    let count = 0;
+    const validEntries: Array<[string, number]> = [];
     for (const [key, value] of Object.entries(input.sessionReadSeq)) {
-      if (count >= 2000) break;
       const k = key.trim();
       if (k.length > 0 && typeof value === 'number' && Number.isFinite(value) && value >= 0) {
-        readSeqMap[k] = Math.floor(value);
-        count += 1;
+        validEntries.push([k, Math.floor(value)]);
       }
+    }
+    // 超过 2000 条容量上限时保留最新写入的 2000 条，避免多年累积无界膨胀且不误裁近期会话。
+    const recentEntries =
+      validEntries.length > 2000
+        ? validEntries.slice(validEntries.length - 2000)
+        : validEntries;
+    const readSeqMap: Record<string, number> = {};
+    for (const [k, v] of recentEntries) {
+      readSeqMap[k] = v;
     }
     sanitized.sessionReadSeq = readSeqMap;
   }

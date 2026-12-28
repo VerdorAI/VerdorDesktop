@@ -221,6 +221,8 @@ export interface BrowserOccludedResult {
   readonly freezeToken?: number;
   /** 解除遮挡（`occluded === false` / `revealSurface`）时目标原生视图已被空闲驱逐或销毁（`BUG 0201 / 0163`），渲染层应按需回退重新导航加载。 */
   readonly surfaceMissing?: boolean;
+  /** 解除遮挡（`occluded === false` / `revealSurface`）时目标表面不属于当前活跃会话而被主进程拒绝恢复，渲染层应回滚本地可见状态并保留快照，允许后续重试重显。 */
+  readonly rejectedInactiveSession?: boolean;
 }
 
 /**

@@ -1368,7 +1368,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
           : state.byNode[watch.nodeId];
         const latestTask = taskBucket ? findTaskAcrossBuckets(taskBucket, watch.taskId) : undefined;
         if (latestTask && isTaskStatusTerminal(latestTask.status)) {
-          clearWatch(makeTerminalTaskKey(watch.nodeId, watch.taskId));
+          void get().releaseWatchTask(watch.taskId, watch.nodeId);
           return;
         }
         if (Date.now() - watch.lastActivity < 60_000) return;

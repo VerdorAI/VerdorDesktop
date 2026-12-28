@@ -7,6 +7,7 @@
  * 严格保持 `committedTurns` 引用稳定性以配合上层 `React.memo` 渲染优化。
  */
 
+import { rendererI18n } from '@/i18n';
 import {
   isOptimisticTurnId,
   tChat,
@@ -106,9 +107,66 @@ export const STREAMING_TOOL_OUTPUT_HEAD_CHARS = 128 * 1024;
 /** 流式工具输出头尾保留策略中的尾部字符配额（384 KB）。 */
 export const STREAMING_TOOL_OUTPUT_TAIL_CHARS = 384 * 1024;
 
+function safeSliceHead(str: string, maxLen: number): string {
+  if (maxLen <= 0) return '';
+  if (str.length <= maxLen) return str;
+  let end = maxLen;
+  const lastCode = str.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    end -= 1;
+  }
+  return str.slice(0, end);
+}
+
+function safeSliceTail(str: string, maxLen: number): string {
+  if (maxLen <= 0) return '';
+  if (str.length <= maxLen) return str;
+  let start = str.length - maxLen;
+  const firstCode = str.charCodeAt(start);
+  if (firstCode >= 0xdc00 && firstCode <= 0xdfff) {
+    start += 1;
+  }
+  return str.slice(start);
+}
+
+function collectTruncationSeparators(activeSep: string): readonly string[] {
+  const candidates = [activeSep];
+  for (const lng of ['zh-CN', 'en-US'] as const) {
+    const localized = String(rendererI18n.t('timeline.toolOutputTruncated', { ns: 'chat', lng }));
+    if (localized) {
+      const sep = `\n${localized}\n`;
+      if (!candidates.includes(sep)) {
+        candidates.push(sep);
+      }
+    }
+  }
+  return candidates;
+}
+
+function findExistingTruncationSeparator(
+  current: string,
+  candidates: readonly string[],
+): { readonly index: number; readonly length: number } | null {
+  const headCheckOffsets = [STREAMING_TOOL_OUTPUT_HEAD_CHARS, STREAMING_TOOL_OUTPUT_HEAD_CHARS - 1];
+  for (const sep of candidates) {
+    for (const offset of headCheckOffsets) {
+      if (offset >= 0 && current.startsWith(sep, offset)) {
+        return { index: offset, length: sep.length };
+      }
+    }
+  }
+  for (const sep of candidates) {
+    const idx = current.indexOf(sep);
+    if (idx >= 0 && idx <= STREAMING_TOOL_OUTPUT_HEAD_CHARS) {
+      return { index: idx, length: sep.length };
+    }
+  }
+  return null;
+}
+
 /**
- * 向流式工具输出追加增量片段并按 512 KB 上限执行头尾截断（`BUG 0200`），
- * 防止主工具流或子代理工具流持续输出导致 V8 堆内存无限膨胀。
+ * 向流式工具输出追加增量片段并按 512 KB 上限执行 UTF-16 代理对安全的头尾截断（`BUG 0200`），
+ * 保证截断提示语只出现一次、永不被吃进头尾区间且永不劈开 Emoji 等非 BMP 字符。
  *
  * @internal
  * @param current - 当前已累积的输出文本
@@ -116,14 +174,35 @@ export const STREAMING_TOOL_OUTPUT_TAIL_CHARS = 384 * 1024;
  * @returns 追加并按上限约束后的输出文本
  */
 export function appendBoundedToolOutput(current: string, delta: string): string {
-  const combined = current + delta;
-  if (combined.length <= MAX_STREAMING_TOOL_OUTPUT_CHARS) {
-    return combined;
+  if (!delta) return current;
+  if (current.length + delta.length <= MAX_STREAMING_TOOL_OUTPUT_CHARS) {
+    return current + delta;
   }
-  const head = combined.slice(0, STREAMING_TOOL_OUTPUT_HEAD_CHARS);
-  const tail = combined.slice(-STREAMING_TOOL_OUTPUT_TAIL_CHARS);
+
   const notice = tChat('timeline.toolOutputTruncated');
-  return `${head}\n${notice}\n${tail}`;
+  const sep = `\n${notice}\n`;
+  const maxHeadLen = Math.min(
+    STREAMING_TOOL_OUTPUT_HEAD_CHARS,
+    Math.max(0, MAX_STREAMING_TOOL_OUTPUT_CHARS - sep.length),
+  );
+  const existing = findExistingTruncationSeparator(current, collectTruncationSeparators(sep));
+
+  if (existing !== null) {
+    const head = safeSliceHead(current.slice(0, existing.index), maxHeadLen);
+    const tailBudget = Math.max(0, MAX_STREAMING_TOOL_OUTPUT_CHARS - head.length - sep.length);
+    const prevTail = current.slice(existing.index + existing.length);
+    const nextTail =
+      delta.length >= tailBudget
+        ? safeSliceTail(delta, tailBudget)
+        : safeSliceTail(prevTail + delta, tailBudget);
+    return `${head}${sep}${nextTail}`;
+  }
+
+  const combined = current + delta;
+  const head = safeSliceHead(combined, maxHeadLen);
+  const tailBudget = Math.max(0, MAX_STREAMING_TOOL_OUTPUT_CHARS - head.length - sep.length);
+  const tail = safeSliceTail(combined, tailBudget);
+  return `${head}${sep}${tail}`;
 }
 
 /**

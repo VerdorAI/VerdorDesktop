@@ -4,6 +4,7 @@ import {
   hydrateDraftFromServer,
   readDraft,
   registerDraftNodePoolProbe,
+  rescheduleUnsavedDraftsForNode,
   resetComposerDraftStoreForTests,
   resetDraftNode,
   sessionDraftKey,
@@ -211,15 +212,29 @@ describe('BUG 0198 / 0200: 50Hz approval identity, multi-device readSeq throttle
     expect(afterPrune['legacy-unscoped']).toBe(4);
   });
 
-  it('composerDraft: keeps multi-device drafts on setActiveDraftNodeKey, releases only on resetDraftNode, and protects welcome & unsaved BUG 0174 payloads from 24-slot LRU', () => {
+  it('composerDraft: resetDraftNode frees clean hydrated drafts while strictly preserving unsaved dirty drafts (BUG 0174) and reschedules on reconnect', async () => {
     const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
-    registerDraftNodePoolProbe(() => true);
+    const upsertByNode: Record<string, ReturnType<typeof vi.fn>> = {
+      'node-a': vi.fn().mockResolvedValue(undefined),
+      'node-b': vi.fn().mockResolvedValue(undefined),
+    };
+    setVerdorClientForTests({
+      upsertComposerDraft: vi.fn().mockResolvedValue(undefined),
+      forNode: (nid: string) => ({
+        upsertComposerDraft: upsertByNode[nid] ?? vi.fn().mockResolvedValue(undefined),
+      }),
+    } as never);
+
+    let nodeAOnline = true;
+    registerDraftNodePoolProbe((nid) => (nid === 'node-a' ? nodeAOnline : true));
     setActiveDraftNodeKey('node-a');
 
-    const keyA = sessionDraftKey('node-a', 's-a');
+    const keyAClean = sessionDraftKey('node-a', 's-a-clean');
+    const keyADirty = sessionDraftKey('node-a', 's-a-dirty');
     const keyB = sessionDraftKey('node-b', 's-b');
-    updateDraft(keyA, {
-      markup: 'Draft on A',
+    hydrateDraftFromServer(keyAClean, { markup: 'Hydrated clean on A', attachments: [] } as never);
+    updateDraft(keyADirty, {
+      markup: 'Unsaved prompt on A',
       files: [{ id: 'f1', kind: 'image', name: 'a.png', sizeLabel: '1 KB', previewUrl: 'blob:a-preview' }],
     });
     updateDraft(keyB, {
@@ -229,15 +244,29 @@ describe('BUG 0198 / 0200: 50Hz approval identity, multi-device readSeq throttle
 
     // 切换活跃节点绝不清空旧节点草稿与 Blob URL（保护多设备并发池）。
     setActiveDraftNodeKey('node-b');
-    expect(readDraft(keyA).markup).toBe('Draft on A');
+    expect(readDraft(keyAClean).markup).toBe('Hydrated clean on A');
+    expect(readDraft(keyADirty).markup).toBe('Unsaved prompt on A');
     expect(revokeSpy).not.toHaveBeenCalledWith('blob:a-preview');
 
-    // 仅在节点离线 resetDraftNode('node-a') 时释放该节点草稿与 Blob URL，完整保留 node-b。
+    // node-a 离线触发 resetDraftNode('node-a')：仅释放已落库干净草稿，严格保留未落盘脏草稿与图片 Blob URL，完整保留 node-b。
+    nodeAOnline = false;
     resetDraftNode('node-a');
-    expect(readDraft(keyA).markup).toBe('');
-    expect(revokeSpy).toHaveBeenCalledWith('blob:a-preview');
+    expect(readDraft(keyAClean).markup).toBe('');
+    expect(readDraft(keyADirty).markup).toBe('Unsaved prompt on A');
+    expect(revokeSpy).not.toHaveBeenCalledWith('blob:a-preview');
     expect(readDraft(keyB).markup).toBe('Draft on B');
     expect(revokeSpy).not.toHaveBeenCalledWith('blob:b-preview');
+
+    // node-a 重连恢复在线：rescheduleUnsavedDraftsForNode 自动重新触发防抖写盘。
+    nodeAOnline = true;
+    expect(rescheduleUnsavedDraftsForNode('node-a')).toBe(1);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(upsertByNode['node-a']).toHaveBeenCalledWith(
+      expect.objectContaining({
+        draftKey: 'session:s-a-dirty',
+        markup: 'Unsaved prompt on A',
+      }),
+    );
 
     // LRU 上限 24：保护 welcome 草稿与含 BUG 0174 quotes/reviewComments 的未落盘脏改，仅淘汰最老的已同步服务端草稿。
     const welcomeKey = welcomeDraftKey('node-b');

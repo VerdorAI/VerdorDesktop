@@ -325,9 +325,10 @@ function inferExtensionsTabFromFocusRow(
 // 每次排队的是提交时的完整快照；失败后仍继续保存下一次有效选择。
 let timelineWrites = Promise.resolve();
 
-// BUG 0198: 将高频已读位点同步收敛为 1000ms 尾缘节流批量落盘（离开会话/回合结算/失焦支持立即 flush），
+// BUG 0198: 将高频已读位点同步收敛为 1000ms 尾缘节流批量落盘（离开会话/回合结算/失焦/关窗支持立即 flush），
 // 并严格以 `${nodeId}::${sessionId}` 复合键分节点路由，杜绝流式输出期 50Hz 写盘与跨设备串写。
 const SESSION_READ_PERSIST_THROTTLE_MS = 1000;
+const MAX_SESSION_READ_SEQ_ENTRIES = 2000;
 
 interface PendingSessionReadEntry {
   readonly sessionId: string;
@@ -338,6 +339,41 @@ interface PendingSessionReadEntry {
 const pendingReadSeqBySession = new Map<string, PendingSessionReadEntry>();
 let pendingPreferencesReadSeqDirty = false;
 let pendingReadSeqTimer: ReturnType<typeof setTimeout> | null = null;
+let sessionReadLifecycleFlushBound = false;
+let latestSessionReadStateGetter: (() => UiStoreState) | null = null;
+
+function capSessionReadSeqMap(
+  map: Record<string, number>,
+  maxEntries = MAX_SESSION_READ_SEQ_ENTRIES,
+): Record<string, number> {
+  const keys = Object.keys(map);
+  if (keys.length <= maxEntries) return map;
+  const next = { ...map };
+  const overflow = keys.length - maxEntries;
+  for (let i = 0; i < overflow; i += 1) {
+    delete next[keys[i]!];
+  }
+  return next;
+}
+
+function ensureSessionReadLifecycleFlushListeners(get: () => UiStoreState): void {
+  latestSessionReadStateGetter = get;
+  if (
+    sessionReadLifecycleFlushBound ||
+    typeof window === 'undefined' ||
+    typeof window.addEventListener !== 'function'
+  ) {
+    return;
+  }
+  sessionReadLifecycleFlushBound = true;
+  const handlePageExit = () => {
+    if (latestSessionReadStateGetter) {
+      flushSessionReadPersistence(latestSessionReadStateGetter);
+    }
+  };
+  window.addEventListener('pagehide', handlePageExit);
+  window.addEventListener('beforeunload', handlePageExit);
+}
 
 /**
  * 丢弃并取消尚未冲刷的已读位点节流定时器（仅供 `useUiStore.reset()` 与单元测试清理）。
@@ -349,6 +385,27 @@ export function clearPendingSessionReadPersistence(): void {
   }
   pendingReadSeqBySession.clear();
   pendingPreferencesReadSeqDirty = false;
+}
+
+/**
+ * 清理指定节点（或单节点模式 `null`）尚未发出的已读位点待发队列，
+ * 防止单节点断连切服或设备下线时将旧节点的待发序号串写到新连接的 Daemon。
+ */
+export function clearPendingSessionReadForNode(nodeId: string | null): void {
+  const normalizedTarget = nodeId === null ? null : nodeId.trim() || null;
+  for (const [key, entry] of [...pendingReadSeqBySession.entries()]) {
+    if (entry.nodeId === normalizedTarget) {
+      pendingReadSeqBySession.delete(key);
+    }
+  }
+  if (
+    pendingReadSeqBySession.size === 0 &&
+    !pendingPreferencesReadSeqDirty &&
+    pendingReadSeqTimer !== null
+  ) {
+    clearTimeout(pendingReadSeqTimer);
+    pendingReadSeqTimer = null;
+  }
 }
 
 function flushSessionReadPersistence(get: () => UiStoreState): void {
@@ -365,18 +422,22 @@ function flushSessionReadPersistence(get: () => UiStoreState): void {
   pendingPreferencesReadSeqDirty = false;
   pendingReadSeqBySession.clear();
 
+  const latestMap = get().sessionReadSeq;
   if (shouldWritePreferences && typeof client.updatePreferences === 'function') {
-    const latestMap = get().sessionReadSeq;
     void Promise.resolve(client.updatePreferences({ sessionReadSeq: latestMap })).catch(() => {});
   }
   for (const entry of entries) {
     if (isSessionRecentlyDeleted(entry.sessionId)) continue;
+    const latestSeq = Math.max(
+      entry.seq,
+      getSessionReadSeq(latestMap, entry.nodeId, entry.sessionId),
+    );
     const scopedClient = getScopedPreferenceClient(entry.nodeId);
     if (typeof scopedClient.updateSessionMetadata === 'function') {
       void Promise.resolve(
         scopedClient.updateSessionMetadata({
           sessionId: entry.sessionId,
-          lastReadSeq: entry.seq,
+          lastReadSeq: latestSeq,
         }),
       ).catch(() => {});
     }
@@ -384,6 +445,7 @@ function flushSessionReadPersistence(get: () => UiStoreState): void {
 }
 
 function scheduleSessionReadFlush(get: () => UiStoreState): void {
+  ensureSessionReadLifecycleFlushListeners(get);
   if (pendingReadSeqTimer !== null) return;
   pendingReadSeqTimer = setTimeout(() => {
     pendingReadSeqTimer = null;
@@ -399,6 +461,7 @@ function queueSessionReadPersistence(
   get: () => UiStoreState,
   immediate: boolean,
 ): void {
+  ensureSessionReadLifecycleFlushListeners(get);
   const prevQueued = pendingReadSeqBySession.get(scopedKey);
   if (!prevQueued || seq > prevQueued.seq) {
     pendingReadSeqBySession.set(scopedKey, {
@@ -483,6 +546,7 @@ type PreferencesSidebarActions = Pick<
   | 'setLocalSessionAlias'
   | 'markSessionRead'
   | 'flushPendingSessionReadSync'
+  | 'removeSessionReadSeq'
   | 'pruneSessionReadSeq'
   | 'markSessionsReadBatch'
   | 'mergeRemoteReadSeqs'
@@ -688,11 +752,12 @@ export const createPreferencesSidebarSlice: StateCreator<
           if (prefs.sessionReadSeq && typeof prefs.sessionReadSeq === 'object') {
             for (const [sid, val] of Object.entries(prefs.sessionReadSeq)) {
               if (typeof val === 'number' && Number.isFinite(val) && val > (merged[sid] ?? 0)) {
+                delete merged[sid];
                 merged[sid] = Math.floor(val);
               }
             }
           }
-          return merged;
+          return capSessionReadSeqMap(merged);
         })(),
       };
 
@@ -1206,11 +1271,10 @@ export const createPreferencesSidebarSlice: StateCreator<
       return;
     }
     const nextSeq = Math.max(normalized, prevSeq);
-    const nextMap = {
-      ...get().sessionReadSeq,
-      [scopedKey]: nextSeq,
-    };
-    set({ sessionReadSeq: nextMap });
+    const nextMap = { ...get().sessionReadSeq };
+    delete nextMap[scopedKey];
+    nextMap[scopedKey] = nextSeq;
+    set({ sessionReadSeq: capSessionReadSeqMap(nextMap) });
     queueSessionReadPersistence(
       scopedKey,
       bareSessionId,
@@ -1223,6 +1287,33 @@ export const createPreferencesSidebarSlice: StateCreator<
 
   flushPendingSessionReadSync: () => {
     flushSessionReadPersistence(get);
+  },
+
+  removeSessionReadSeq: (sessionId, nodeId) => {
+    const raw = (sessionId ?? '').trim();
+    if (!raw) return;
+    const parsed = parseScopedSessionKey(raw);
+    const bareSessionId = parsed.sessionId;
+    if (!bareSessionId) return;
+    const effectiveNodeId = parsed.nodeId ?? resolveScopedPreferenceNodeId(nodeId);
+    const scopedKey = makeScopedSessionKey(effectiveNodeId, bareSessionId);
+    pendingReadSeqBySession.delete(scopedKey);
+    if (scopedKey !== bareSessionId && effectiveNodeId === null) {
+      pendingReadSeqBySession.delete(bareSessionId);
+    }
+
+    const current = get().sessionReadSeq;
+    const hasScoped = Object.prototype.hasOwnProperty.call(current, scopedKey);
+    const hasBare =
+      effectiveNodeId === null && Object.prototype.hasOwnProperty.call(current, bareSessionId);
+    if (!hasScoped && !hasBare) return;
+
+    const nextMap = { ...current };
+    if (hasScoped) delete nextMap[scopedKey];
+    if (hasBare) delete nextMap[bareSessionId];
+    set({ sessionReadSeq: nextMap });
+    pendingPreferencesReadSeqDirty = true;
+    scheduleSessionReadFlush(get);
   },
 
   pruneSessionReadSeq: (validSessionIds, nodeId) => {
@@ -1270,7 +1361,13 @@ export const createPreferencesSidebarSlice: StateCreator<
       const normalized = Math.floor(item.seq);
       const prevSeq = getSessionReadSeq(nextMap, effectiveNodeId, bareSessionId);
       if (normalized > prevSeq || !(scopedKey in nextMap)) {
-        nextMap[scopedKey] = Math.max(normalized, prevSeq);
+        const nextSeq = Math.max(normalized, prevSeq);
+        delete nextMap[scopedKey];
+        nextMap[scopedKey] = nextSeq;
+        const prevQueued = pendingReadSeqBySession.get(scopedKey);
+        if (prevQueued && prevQueued.seq <= nextSeq) {
+          pendingReadSeqBySession.delete(scopedKey);
+        }
         if (normalized > prevSeq) {
           changedItems.push({ sessionId: bareSessionId, seq: normalized, nodeId: effectiveNodeId });
         }
@@ -1278,10 +1375,11 @@ export const createPreferencesSidebarSlice: StateCreator<
       }
     }
     if (!changed) return;
-    set({ sessionReadSeq: nextMap });
+    const boundedMap = capSessionReadSeqMap(nextMap);
+    set({ sessionReadSeq: boundedMap });
     const client = getVerdorClient();
     if (typeof client.updatePreferences === 'function') {
-      void Promise.resolve(client.updatePreferences({ sessionReadSeq: nextMap })).catch(() => {});
+      void Promise.resolve(client.updatePreferences({ sessionReadSeq: boundedMap })).catch(() => {});
     }
     for (const item of changedItems) {
       if (isSessionRecentlyDeleted(item.sessionId)) continue;
@@ -1306,14 +1404,21 @@ export const createPreferencesSidebarSlice: StateCreator<
       const effectiveNodeId = parsed.nodeId ?? resolveScopedPreferenceNodeId(item.nodeId);
       const scopedKey = makeScopedSessionKey(effectiveNodeId, bareSessionId);
       const normalized = Math.floor(item.seq);
+      const prevQueued = pendingReadSeqBySession.get(scopedKey);
+      if (prevQueued && prevQueued.seq <= normalized) {
+        pendingReadSeqBySession.delete(scopedKey);
+      }
       const prevSeq = getSessionReadSeq(nextMap, effectiveNodeId, bareSessionId);
       if (normalized > prevSeq) {
+        delete nextMap[scopedKey];
         nextMap[scopedKey] = normalized;
         changed = true;
       }
     }
     if (changed) {
-      set({ sessionReadSeq: nextMap });
+      set({ sessionReadSeq: capSessionReadSeqMap(nextMap) });
+      pendingPreferencesReadSeqDirty = true;
+      scheduleSessionReadFlush(get);
     }
   },
 

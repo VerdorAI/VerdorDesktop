@@ -1649,6 +1649,20 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     return next;
   };
 
+  // 真 LRU 写入：先 delete 再重新赋值以将已存在键移至键序末尾，防止高频键退化为 FIFO 被误驱逐。
+  const upsertRecordLru = <V>(
+    record: Readonly<Record<string, V>>,
+    key: string,
+    value: V,
+    maxEntries: number,
+    protectedKeys?: ReadonlySet<string>,
+  ): Record<string, V> => {
+    const next: Record<string, V> = { ...record };
+    delete next[key];
+    next[key] = value;
+    return trimRecordLru(next, maxEntries, protectedKeys);
+  };
+
   const collectProtectedDirectoryCacheKeys = (
     state: Pick<WorkspaceStoreState, 'workspaceRoot' | 'expandedDirs'>,
     extraKeys: readonly string[] = [],
@@ -2048,8 +2062,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       set((prev) => ({
         gitCapabilities: { ...prev.gitCapabilities, supportsStageCommitRpc: true },
         ...(response.status && {
-          gitStatusByRoot: trimRecordLru(
-            { ...prev.gitStatusByRoot, [root]: response.status },
+          gitStatusByRoot: upsertRecordLru(
+            prev.gitStatusByRoot,
+            root,
+            response.status,
             MAX_GIT_STATUS_ROOTS,
             new Set(
               [root, prev.workspaceRoot, prev.gitTargetRoot, prev.gitStatusRoot].filter(
@@ -2718,8 +2734,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
               gitStatusByRoot:
                 nextStatus === prevCached
                   ? prev.gitStatusByRoot
-                  : trimRecordLru(
-                      { ...prev.gitStatusByRoot, [targetRoot]: nextStatus },
+                  : upsertRecordLru(
+                      prev.gitStatusByRoot,
+                      targetRoot,
+                      nextStatus,
                       MAX_GIT_STATUS_ROOTS,
                       new Set(
                         [targetRoot, prev.workspaceRoot, prev.gitTargetRoot, prev.gitStatusRoot].filter(
@@ -2834,11 +2852,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       // BUG 0173：不永久缓存空结果 []，避免新建文件或未命中监听子目录导致后续重复搜索一直命中死空缓存。
       if (candidates.length > 0) {
         set((prev) => ({
-          mentionsCache: trimRecordLru(
-            {
-              ...prev.mentionsCache,
-              [cacheKey]: candidates,
-            },
+          mentionsCache: upsertRecordLru(
+            prev.mentionsCache,
+            cacheKey,
+            candidates,
             MAX_MENTIONS_CACHE_ENTRIES,
             new Set([cacheKey]),
           ),
@@ -5259,6 +5276,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             if (nextGitStatusByRoot === prev.gitStatusByRoot) {
               nextGitStatusByRoot = { ...prev.gitStatusByRoot };
             }
+            delete nextGitStatusByRoot[root];
             nextGitStatusByRoot[root] = patchedStatus;
             if (prev.gitStatusRoot === root) {
               nextGitStatus = patchedStatus;
@@ -5426,8 +5444,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           if (cacheChanged || didPruneExpanded) {
             set((prev) => {
               let nextDirCache = cacheChanged
-                ? trimRecordLru(
-                    { ...prev.directoryCache, [key]: resolvedEntries },
+                ? upsertRecordLru(
+                    prev.directoryCache,
+                    key,
+                    resolvedEntries,
                     MAX_DIRECTORY_CACHE_ENTRIES,
                     collectProtectedDirectoryCacheKeys(prev, [key]),
                   )

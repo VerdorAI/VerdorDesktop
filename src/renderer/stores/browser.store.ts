@@ -29,6 +29,7 @@ import {
   type PersistedBrowserPaneState,
   type PersistedBrowserTabEntry,
 } from '@shared/types/right-side';
+import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from './ui.store';
 import type { EnqueueComposerQuoteInput } from './workspace.store';
 
@@ -588,10 +589,9 @@ function commitSessionBucket(
   nextBucket: SessionBrowserState,
   extra?: Partial<BrowserStoreState>,
 ): Partial<BrowserStoreState> {
-  const nextBySession = {
-    ...prev.bySession,
-    [sessionId]: nextBucket,
-  };
+  const nextBySession = { ...prev.bySession };
+  delete nextBySession[sessionId];
+  nextBySession[sessionId] = nextBucket;
   if (sessionId === prev.activeSessionId) {
     return {
       ...extra,
@@ -869,9 +869,11 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
       }
 
       const bucket = getSessionBucket(nextBySession, target);
-      if (!nextBySession[target]) {
-        nextBySession = { ...nextBySession, [target]: bucket };
-      }
+      // 真 LRU 键序刷新：将当前切入目标会话移至对象键末尾，防止高频会话因 FIFO 退化被误驱逐。
+      const refreshedBySession = { ...nextBySession };
+      delete refreshedBySession[target];
+      refreshedBySession[target] = bucket;
+      nextBySession = refreshedBySession;
 
       const MAX_BROWSER_SESSIONS = 16;
       const sessionKeys = Object.keys(nextBySession);
@@ -1092,6 +1094,7 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
         return {
           ...tab,
           hydratedLazy: true,
+          initialNavHandledByMain: false,
           snapshotDataUrl: null,
           navigationRequest: undefined,
         };
@@ -1821,6 +1824,12 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
     }
     const cleanSessionId = params.sessionId?.trim();
     if (cleanSessionId && cleanSessionId !== get().activeSessionId) {
+      const client = getVerdorClient();
+      const scoped =
+        cleanNodeId && cleanNodeId !== 'default' && typeof client.forNode === 'function'
+          ? client.forNode(cleanNodeId)
+          : client;
+      void scoped.browser?.setActiveSession?.(cleanSessionId)?.catch(() => {});
       get().setActiveSession(cleanSessionId);
     }
 
@@ -1965,7 +1974,7 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
         return prev;
       }
 
-      // 空闲手动表面被 LRU 驱逐时，保留标签条目并复位为懒加载态
+      // 空闲手动表面被 LRU 驱逐时，保留标签条目并复位为懒加载态（同时复位 initialNavHandledByMain 以便后续重建导航）
       if (event.surfaceDestroyed && !current.managedByAgent) {
         const nextTab: BrowserTabRecord = {
           ...current,
@@ -1976,6 +1985,7 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
           pauseReason: event.pauseReason,
           devtoolsOpened: false,
           hydratedLazy: true,
+          initialNavHandledByMain: false,
           snapshotDataUrl: null,
           navigationRequest: undefined,
         };

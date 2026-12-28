@@ -201,8 +201,8 @@ describe('spec/0020 流式连续高斯模糊文本与结构化富块快速入场
     expect(spans2[3].properties.style['--sd-duration']).toBe('240ms');
     expect(Number.parseInt(spans2[3].properties.style['--sd-delay'], 10)).toBeGreaterThan(0);
 
-    // 帧 3（t=1500ms，前 4 字早已完成 240ms + delay + 60ms 窗口）：
-    // 已落定前缀合并为单一纯文本节点（零 data-sd-animate span、防重播且避免 DOM 爆炸，BUG 0198），新字仍走 240ms blurIn
+    // 帧 3（t=1500ms，前 4 字已落定，末尾 2 字仍在途）：
+    // 文本段末尾仍有在途动画词元时保持固定 <span> 序号不左移（防 React 位置键复用意外腰斩动画），前 4 字转 0ms 静默态、新字走 240ms blurIn。
     fakeNow = 1500;
     const tree3 = makeParagraph('幽篁流式输出');
     plugin(tree3);
@@ -211,10 +211,47 @@ describe('spec/0020 流式连续高斯模糊文本与结构化富块快速入场
       value?: string;
       properties?: { style?: Record<string, string> };
     }>;
-    expect(nodes3).toHaveLength(3);
-    expect(nodes3[0]).toEqual({ type: 'text', value: '幽篁流式' });
-    expect(nodes3[1].properties?.style?.['--sd-duration']).toBe('240ms');
-    expect(nodes3[2].properties?.style?.['--sd-duration']).toBe('240ms');
+    expect(nodes3).toHaveLength(6);
+    expect(nodes3[0].properties?.style?.['--sd-duration']).toBe('0ms');
+    expect(nodes3[3].properties?.style?.['--sd-duration']).toBe('0ms');
+    expect(nodes3[4].properties?.style?.['--sd-duration']).toBe('240ms');
+    expect(nodes3[5].properties?.style?.['--sd-duration']).toBe('240ms');
+
+    // 帧 4（t=2200ms，整段所有词元全部落定）：整体坍缩为单一纯文本节点，零 <span> 残留（BUG 0198）。
+    fakeNow = 2200;
+    const tree4 = makeParagraph('幽篁流式输出');
+    plugin(tree4);
+    expect(tree4.children[0].children).toEqual([{ type: 'text', value: '幽篁流式输出' }]);
+
+    // 混合段落：行内元素 <code> 前的已落定文本段独立坍缩为单一 #text，后段含在途新词保持固定 <span> 序号。
+    const mixedTree = {
+      type: 'root',
+      children: [
+        {
+          type: 'element',
+          tagName: 'p',
+          properties: {},
+          children: [
+            { type: 'text', value: '幽篁流式输出' },
+            { type: 'element', tagName: 'code', properties: {}, children: [{ type: 'text', value: 'x' }] },
+            { type: 'text', value: '新词' },
+          ],
+        },
+      ],
+    };
+    plugin(mixedTree);
+    const mixedChildren = mixedTree.children[0].children as unknown as Array<{
+      type?: string;
+      tagName?: string;
+      value?: string;
+      properties?: { style?: Record<string, string> };
+    }>;
+    expect(mixedChildren[0]).toEqual({ type: 'text', value: '幽篁流式输出' });
+    expect(mixedChildren[1].tagName).toBe('code');
+    expect(mixedChildren[2].tagName).toBe('span');
+    expect(mixedChildren[2].properties?.style?.['--sd-duration']).toBe('240ms');
+    expect(mixedChildren[3].tagName).toBe('span');
+    expect(mixedChildren[3].properties?.style?.['--sd-duration']).toBe('240ms');
   });
 
   it('流式渲染产出逐字 sd-blurIn 波纹，同时表格/代码块/提示块走独立快速自下而上入场且静态消息零包裹', () => {

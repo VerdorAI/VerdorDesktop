@@ -268,6 +268,14 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
     event.preventDefault();
     isShuttingDown = true;
 
+    const store = deps.connectionManager.getStore();
+    try {
+      // 异步退出入口先同步落盘当前全部待写偏好，防止异步收尾异常或外部强杀造成丢失。
+      store.flushPendingPreferencesSync();
+    } catch {
+      // 退出期间忽略入口偏好冲刷异常，继续回收资源
+    }
+
     try {
       deps.windowManager.disposeBrowserSurfaces();
     } catch {
@@ -297,7 +305,6 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
 
     void Promise.all([
       pluginWindowsDisposePromise.finally(async () => {
-        const store = deps.connectionManager.getStore();
         try {
           store.flushPendingPreferencesSync();
         } catch {

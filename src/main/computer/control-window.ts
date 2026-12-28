@@ -453,9 +453,13 @@ export class ComputerControlWindowManager {
     void controlWin
       .loadURL(htmlUrl)
       .then(() => {
-        this.creating = false;
-        if (this.disposed || this.win !== controlWin || controlWin.isDestroyed()) {
+        if (this.disposed || this.win !== controlWin) {
           if (!controlWin.isDestroyed()) controlWin.destroy();
+          return;
+        }
+        this.creating = false;
+        if (controlWin.isDestroyed()) {
+          this.win = null;
           return;
         }
         this.ready = true;
@@ -468,11 +472,13 @@ export class ComputerControlWindowManager {
         controlWin.showInactive?.();
       })
       .catch(() => {
-        this.creating = false;
-        if (!controlWin.isDestroyed()) controlWin.destroy();
-        if (this.win === controlWin) {
-          this.win = null;
+        if (this.disposed || this.win !== controlWin) {
+          if (!controlWin.isDestroyed()) controlWin.destroy();
+          return;
         }
+        this.creating = false;
+        this.win = null;
+        if (!controlWin.isDestroyed()) controlWin.destroy();
       });
   }
 

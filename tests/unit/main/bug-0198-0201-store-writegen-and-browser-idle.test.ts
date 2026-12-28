@@ -121,10 +121,15 @@ class FakeContents extends EventEmitter {
 
 function createFakeMainWindow() {
   const childViews: unknown[] = [];
-  return {
+  const ee = new EventEmitter();
+  const state = { minimized: false };
+  return Object.assign(ee, {
+    setMinimized: (val: boolean) => {
+      state.minimized = val;
+    },
     isDestroyed: () => false,
     isVisible: () => true,
-    isMinimized: () => false,
+    isMinimized: () => state.minimized,
     getContentBounds: () => ({ x: 100, y: 100, width: 1200, height: 800 }),
     contentView: {
       addChildView: (v: unknown) => childViews.push(v),
@@ -133,7 +138,7 @@ function createFakeMainWindow() {
         if (idx >= 0) childViews.splice(idx, 1);
       },
     },
-  } as unknown as BrowserWindow;
+  }) as unknown as BrowserWindow & EventEmitter & { setMinimized: (val: boolean) => void };
 }
 
 describe('BUG 0198 / 0201: DesktopStore writeGen race guard & browser/overlay idle lifecycle', () => {
@@ -196,18 +201,37 @@ describe('BUG 0198 / 0201: DesktopStore writeGen race guard & browser/overlay id
     expect(remainingTemps).toEqual([]);
   });
 
-  it('DesktopStore: flushPendingPreferencesSync commits debounced update immediately before quit', () => {
-    vi.useFakeTimers();
+  it('DesktopStore: writeJsonAtomicallyAsync commits via sync fs.renameSync, self-heals deleted dir & flushes before quit', async () => {
     const { store } = createTempStore();
     store.loadPreferences();
+    const renameSyncSpy = vi.spyOn(fs, 'renameSync');
+    const asyncRenameSpy = vi.spyOn(fs.promises, 'rename');
 
-    store.updatePreferencesAsync({ sidebarWidth: 288 }, 150);
-    store.flushPendingPreferencesSync();
+    store.updatePreferencesAsync({ sidebarWidth: 276 }, 0);
+    await store.waitForAsyncPreferencesWrite();
+    expect(renameSyncSpy).toHaveBeenCalled();
+    expect(asyncRenameSpy).not.toHaveBeenCalled();
+
+    // 删除私有目录触发异步失败，随后再次异步写入应自动复位 privateDirsReady 并重建目录自愈。
+    fs.rmSync(store.getPaths().desktopDir, { recursive: true, force: true });
+    store.updatePreferencesAsync({ sidebarWidth: 280 }, 0);
+    await store.waitForAsyncPreferencesWrite();
+    store.updatePreferencesAsync({ sidebarWidth: 288 }, 0);
+    await store.waitForAsyncPreferencesWrite();
 
     const persisted = JSON.parse(
       fs.readFileSync(store.getPaths().desktopPreferencesFile, 'utf8'),
     ) as { sidebarWidth: number };
     expect(persisted.sidebarWidth).toBe(288);
+
+    // 防抖态下 flushPendingPreferencesSync 立即同步落盘。
+    vi.useFakeTimers();
+    store.updatePreferencesAsync({ sidebarWidth: 304 }, 150);
+    store.flushPendingPreferencesSync();
+    expect(
+      (JSON.parse(fs.readFileSync(store.getPaths().desktopPreferencesFile, 'utf8')) as { sidebarWidth: number })
+        .sidebarWidth,
+    ).toBe(304);
   });
 
   it('BrowserSurfaceManager: deferHide only throttles after commitOccludedHidden, AI takeover unthrottles, and 10m idle eviction notifies & signals surfaceMissing', async () => {
@@ -282,6 +306,12 @@ describe('BUG 0198 / 0201: DesktopStore writeGen race guard & browser/overlay id
     expect(busyContents.destroyed).toBe(false);
     expect(disposedEvents).toEqual([{ paneKey: idleKey, reason: 'lru' }]);
 
+    // 非活跃会话调用 revealSurface 必须返回 { rejectedInactiveSession: true } 供渲染层回滚隐藏态。
+    manager.setActiveSession('sess-other');
+    expect(await manager.revealSurface(busyTabKey, bounds)).toEqual({
+      rejectedInactiveSession: true,
+    });
+
     // 驱逐后再次 revealSurface 必须返回 { surfaceMissing: true } 提示渲染层重新加载防白屏（BUG 0163）。
     manager.setActiveSession('sess-1');
     const revealRes = await manager.revealSurface(idleKey, bounds);
@@ -304,6 +334,16 @@ describe('BUG 0198 / 0201: DesktopStore writeGen race guard & browser/overlay id
     const internalSlot = (dof as unknown as { core: { getSlot: (k: string) => { ready: boolean; lastAppliedMode: string | null } } }).core.getSlot(key);
     internalSlot.ready = true;
     internalSlot.lastAppliedMode = 'agent_controlled';
+
+    // 主窗最小化必须经 syncSlot 暂停 WAAPI 呼吸动效，而非仅调用 window.hide()。
+    win.setMinimized(true);
+    win.emit('minimize');
+    expect(dofWinRecord.executeJavaScript).toHaveBeenCalledWith(
+      expect.stringContaining('__verdorPauseDof'),
+    );
+    win.setMinimized(false);
+    internalSlot.lastAppliedMode = 'agent_controlled';
+    dofWinRecord.executeJavaScript.mockClear();
 
     dof.setMode(key, win, 'idle', bounds, false);
     expect(dofWinRecord.executeJavaScript).toHaveBeenCalledWith(

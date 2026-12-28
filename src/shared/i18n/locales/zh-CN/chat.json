@@ -38,7 +38,7 @@
     "checkpointTooltip": "在右侧预览本轮检查点与文件变更",
     "checkpointUnavailable": "当前对话暂无文件检查点",
     "slashFailed": "执行失败",
-    "toolOutputTruncated": "…（输出较长，已截断中间片段以控制内存占用）…"
+    "toolOutputTruncated": "…（输出较长，已省略中间部分内容）…"
   },
   "activity": {
     "verbs": {

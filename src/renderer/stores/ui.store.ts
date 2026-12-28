@@ -154,6 +154,7 @@ export {
 } from './ui/right-panes.slice';
 
 export {
+  clearPendingSessionReadForNode,
   getLocalSessionAlias,
   getSessionReadSeq,
   isSessionPinned,
