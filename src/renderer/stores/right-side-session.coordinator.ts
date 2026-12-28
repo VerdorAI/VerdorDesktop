@@ -155,11 +155,33 @@ interface PendingRightSideSnapshot {
 }
 
 const selfClientId = createStableClientId();
+const MAX_CACHED_RIGHT_SIDE_SESSIONS = 24;
 const cacheBySession = new Map<string, CachedSessionRightSide>();
 const persistenceUnsupportedByNode = new Set<string>();
 const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingSnapshots = new Map<string, PendingRightSideSnapshot>();
 const inFlightFlushes = new Map<string, Promise<void>>();
+
+function touchRightSideCacheEntry(cacheKey: string, entry: CachedSessionRightSide): void {
+  if (cacheBySession.has(cacheKey)) {
+    cacheBySession.delete(cacheKey);
+  }
+  cacheBySession.set(cacheKey, entry);
+  if (cacheBySession.size <= MAX_CACHED_RIGHT_SIDE_SESSIONS) return;
+  for (const [key, item] of [...cacheBySession.entries()]) {
+    if (cacheBySession.size <= MAX_CACHED_RIGHT_SIDE_SESSIONS) break;
+    if (
+      key === cacheKey ||
+      item.dirty ||
+      pendingTimers.has(key) ||
+      pendingSnapshots.has(key) ||
+      inFlightFlushes.has(key)
+    ) {
+      continue;
+    }
+    cacheBySession.delete(key);
+  }
+}
 
 /** 生成 `${nodeId}::${sessionId}` 复合 Right Side 热缓存与防抖键。 */
 export function makeRightSideCacheKey(nodeId: string | null | undefined, sessionId: string): string {
@@ -346,7 +368,7 @@ export function recordActiveDragGeometry(
     ],
   };
 
-  cacheBySession.set(cacheKey, {
+  touchRightSideCacheEntry(cacheKey, {
     nodeId: lockedNodeId,
     sessionId: sid,
     payload: nextPayload,
@@ -424,7 +446,7 @@ export function markSessionRightSideDirty(
   const cacheKey = makeRightSideCacheKey(lockedNodeId, sid);
   const snapshot = collectCurrentSessionPayload(sid, lockedNodeId);
   const existing = cacheBySession.get(cacheKey);
-  cacheBySession.set(cacheKey, {
+  touchRightSideCacheEntry(cacheKey, {
     nodeId: lockedNodeId,
     sessionId: sid,
     payload: snapshot,
@@ -555,7 +577,7 @@ export function beforeLeaveSession(prevSessionId: string | null, nodeId?: string
       (existing?.hydratedFromServer && payloadChanged),
   );
 
-  cacheBySession.set(cacheKey, {
+  touchRightSideCacheEntry(cacheKey, {
     nodeId: lockedNodeId,
     sessionId: sid,
     payload: snapshot,
@@ -654,7 +676,7 @@ export function hydrateSessionFromServer(
       browserAutomationDisabled: sanitizedLocal.browserAutomationDisabled,
       updatedUnixMs: Date.now(),
     };
-    cacheBySession.set(cacheKey, updated);
+    touchRightSideCacheEntry(cacheKey, updated);
     useBrowserStore.getState().hydrateSessionManualTabs(sid, sanitizedLocal.payload.browser);
     if (isCurrentActive) {
       projectPayloadToStores(sid, sanitizedLocal.payload);
@@ -691,7 +713,7 @@ export function hydrateSessionFromServer(
     updatedUnixMs: normalized?.updatedUnixMs || Date.now(),
   };
 
-  cacheBySession.set(cacheKey, nextCached);
+  touchRightSideCacheEntry(cacheKey, nextCached);
   // 合并服务端手动标签（默认 hydratedLazy: true）同时无损保留本机存活的 AI 受控标签
   useBrowserStore.getState().hydrateSessionManualTabs(sid, sanitized.payload.browser);
 
@@ -701,7 +723,7 @@ export function hydrateSessionFromServer(
   }
 
   if (!normalized && opts?.persistIfDefaultCreated) {
-    cacheBySession.set(cacheKey, { ...nextCached, dirty: true });
+    touchRightSideCacheEntry(cacheKey, { ...nextCached, dirty: true });
     schedulePersist(sid, sanitized.payload, lockedNodeId);
   }
 
@@ -746,7 +768,7 @@ export async function handleRightSideChangedNotice(
   // 3. 后台会话（或非当前聚焦节点的同名会话）：仅标记其热缓存过期，等待下次切入时重新拉取合并
   if (!activeSessionId || sid !== activeSessionId || targetNodeId !== activeNodeKey) {
     if (existing && !existing.dirty) {
-      cacheBySession.set(cacheKey, { ...existing, stale: true });
+      touchRightSideCacheEntry(cacheKey, { ...existing, stale: true });
     }
     return true;
   }
@@ -803,7 +825,7 @@ export function resanitizeActiveSession(
   const result = sanitizeSessionRightSide(currentPayload, sanitizeCtx);
   const existing = cacheBySession.get(cacheKey);
 
-  cacheBySession.set(cacheKey, {
+  touchRightSideCacheEntry(cacheKey, {
     nodeId: lockedNodeId,
     sessionId: sid,
     payload: result.payload,
@@ -857,7 +879,7 @@ export function handleSessionArchived(sessionId: string, nodeId?: string): void 
   const cacheKey = makeRightSideCacheKey(lockedNodeId, sid);
   const existing = cacheBySession.get(cacheKey);
   if (existing) {
-    cacheBySession.set(cacheKey, {
+    touchRightSideCacheEntry(cacheKey, {
       ...existing,
       readOnlyFiles: true,
       browserAutomationDisabled: true,
@@ -1370,7 +1392,7 @@ async function flushSingleSession(
   if (!snapshot) return;
 
   if (cachedEntry) {
-    cacheBySession.set(cacheKey, { ...cachedEntry, dirty: false });
+    touchRightSideCacheEntry(cacheKey, { ...cachedEntry, dirty: false });
   }
 
   const nodeKey = resolvedNodeId || resolveActiveNodeKey();
@@ -1416,7 +1438,7 @@ async function flushSingleSession(
       if (result?.conflict && serverState && !hasNewerPending) {
         const parsedRemote = parseSessionRightSideStatePayload(serverState.stateJson);
         if (parsedRemote && serverRevision > currentCache.revision) {
-          cacheBySession.set(cacheKey, {
+          touchRightSideCacheEntry(cacheKey, {
             ...currentCache,
             payload: parsedRemote,
             revision: serverRevision,
@@ -1435,7 +1457,7 @@ async function flushSingleSession(
         }
       }
 
-      cacheBySession.set(cacheKey, {
+      touchRightSideCacheEntry(cacheKey, {
         ...currentCache,
         revision: Math.max(currentCache.revision, serverRevision),
         hydratedFromServer: true,
@@ -1448,7 +1470,7 @@ async function flushSingleSession(
         persistenceUnsupportedByNode.add(nodeKey);
         const currentCache = cacheBySession.get(cacheKey);
         if (currentCache) {
-          cacheBySession.set(cacheKey, { ...currentCache, dirty: false });
+          touchRightSideCacheEntry(cacheKey, { ...currentCache, dirty: false });
         }
       }
       // 网络波动或离线时静默保留热缓存，绝不向用户抛未捕获异常

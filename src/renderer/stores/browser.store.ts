@@ -817,16 +817,94 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
 
   setActiveSession: (sessionId) => {
     const target = sessionId?.trim() || DEFAULT_BROWSER_SESSION_ID;
+    const revokeIfBlobUrl = (url: string | null | undefined): void => {
+      if (
+        url &&
+        url.startsWith('blob:') &&
+        typeof URL !== 'undefined' &&
+        typeof URL.revokeObjectURL === 'function'
+      ) {
+        URL.revokeObjectURL(url);
+      }
+    };
     set((prev) => {
       if (prev.activeSessionId === target && prev.bySession[target]) {
         return prev;
       }
-      const bucket = getSessionBucket(prev.bySession, target);
+      const prevSessionId = prev.activeSessionId;
+      let nextBySession = prev.bySession;
+
+      // BUG 0200: 切离会话时释放旧会话滞留的高分 snapshotDataUrl（若为 blob: 同步回收），
+      // 并将 bySession 桶收敛到有界上限（16），同时保护存活 AI 受控标签与已物化手动标签（BUG 0163 / 0175）。
+      if (prevSessionId && prevSessionId !== target && nextBySession[prevSessionId]) {
+        const prevBucket = nextBySession[prevSessionId];
+        let clearedAny = false;
+        const nextByPane: Record<BrowserPaneKey, BrowserPaneRecord> = {
+          'pane-0': prevBucket.byPane['pane-0'],
+          'pane-1': prevBucket.byPane['pane-1'],
+        };
+        for (const paneKey of ['pane-0', 'pane-1'] as const) {
+          const pane = prevBucket.byPane[paneKey];
+          const hasSnap = Boolean(pane.snapshotDataUrl) || pane.tabs.some((t) => Boolean(t.snapshotDataUrl));
+          if (!hasSnap) continue;
+          clearedAny = true;
+          revokeIfBlobUrl(pane.snapshotDataUrl);
+          const nextTabs = pane.tabs.map((t) => {
+            if (!t.snapshotDataUrl) return t;
+            revokeIfBlobUrl(t.snapshotDataUrl);
+            return { ...t, snapshotDataUrl: null };
+          });
+          nextByPane[paneKey] = {
+            ...pane,
+            snapshotDataUrl: null,
+            tabs: nextTabs,
+          };
+        }
+        if (clearedAny) {
+          nextBySession = {
+            ...nextBySession,
+            [prevSessionId]: { ...prevBucket, byPane: nextByPane },
+          };
+        }
+      }
+
+      const bucket = getSessionBucket(nextBySession, target);
+      if (!nextBySession[target]) {
+        nextBySession = { ...nextBySession, [target]: bucket };
+      }
+
+      const MAX_BROWSER_SESSIONS = 16;
+      const sessionKeys = Object.keys(nextBySession);
+      if (sessionKeys.length > MAX_BROWSER_SESSIONS) {
+        const trimmed = { ...nextBySession };
+        let count = sessionKeys.length;
+        for (const key of sessionKeys) {
+          if (count <= MAX_BROWSER_SESSIONS) break;
+          if (key === target || key === DEFAULT_BROWSER_SESSION_ID) continue;
+          const candidate = trimmed[key];
+          const hasProtectedLiveTab =
+            Boolean(candidate) &&
+            (['pane-0', 'pane-1'] as const).some((pk) =>
+              candidate.byPane[pk].tabs.some((tab) => isLiveControlledTab(tab) || !tab.hydratedLazy),
+            );
+          if (hasProtectedLiveTab) continue;
+          if (candidate) {
+            for (const pk of ['pane-0', 'pane-1'] as const) {
+              revokeIfBlobUrl(candidate.byPane[pk].snapshotDataUrl);
+              for (const tab of candidate.byPane[pk].tabs) {
+                revokeIfBlobUrl(tab.snapshotDataUrl);
+              }
+            }
+          }
+          delete trimmed[key];
+          count -= 1;
+        }
+        nextBySession = trimmed;
+      }
+
       return {
         activeSessionId: target,
-        bySession: prev.bySession[target]
-          ? prev.bySession
-          : { ...prev.bySession, [target]: bucket },
+        bySession: nextBySession,
         byPane: bucket.byPane,
         detectedLocalUrls: bucket.detectedLocalUrls,
         annotatingSurfaceKey: null,

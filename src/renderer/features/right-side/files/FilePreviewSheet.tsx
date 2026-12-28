@@ -389,16 +389,33 @@ export function FilePreviewSheet({
     }
   }, [activeText, t, ui]);
 
-  // 全部非外部可预览文本文件统一同步至 workspace.store.fileDrafts 基线。
+  // BUG 0200: 仅当该文件已存在草稿（如用户已进入编辑态或存在脏改/冲突）时同步磁盘基线，
+  // 只读预览不再提前复制全文进 fileDrafts；切换文件或关闭预览时清理干净草稿，彻底消除草稿永久泄漏。
   React.useEffect(() => {
     if (!preview || preview.isBinary || isExternal) return;
-    useWorkspaceStore
-      .getState()
-      .syncFileDraftBaseline(root, path, preview.textContent, preview.sha256, {
-        complete: !preview.truncated && preview.loadedFromStart !== false,
-        loadedFromStart: preview.loadedFromStart !== false,
-      });
+    const ws = useWorkspaceStore.getState();
+    if (!ws.fileDrafts[docKey]) return;
+    ws.syncFileDraftBaseline(root, path, preview.textContent, preview.sha256, {
+      complete: !preview.truncated && preview.loadedFromStart !== false,
+      loadedFromStart: preview.loadedFromStart !== false,
+    });
   }, [docKey, isExternal, path, preview, root]);
+
+  React.useEffect(() => {
+    if (isExternal || !root || !path) return;
+    return () => {
+      const ws = useWorkspaceStore.getState();
+      const draft = ws.fileDrafts[docKey];
+      if (
+        draft &&
+        draft.saveState === 'saved' &&
+        !draft.inFlight &&
+        draft.draftContent === draft.savedContent
+      ) {
+        ws.clearFileDraft(root, path);
+      }
+    };
+  }, [docKey, isExternal, path, root]);
 
   // 单文件唯一自动保存定时器（conflict/deleted/error 态自动暂停）。
   React.useEffect(() => {

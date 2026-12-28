@@ -1362,6 +1362,15 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
         }));
       }
       watch.timer = setInterval(() => {
+        const state = get();
+        const taskBucket = isSameTerminalNode(state.activeNodeId, watch.nodeId)
+          ? state
+          : state.byNode[watch.nodeId];
+        const latestTask = taskBucket ? findTaskAcrossBuckets(taskBucket, watch.taskId) : undefined;
+        if (latestTask && isTaskStatusTerminal(latestTask.status)) {
+          clearWatch(makeTerminalTaskKey(watch.nodeId, watch.taskId));
+          return;
+        }
         if (Date.now() - watch.lastActivity < 60_000) return;
         const currentKey = makeTerminalTaskKey(watch.nodeId, watch.taskId);
         if (watches.get(currentKey) !== watch) {

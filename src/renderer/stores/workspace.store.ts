@@ -1625,10 +1625,71 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   const commitDetailInFlight = new Map<string, Promise<GetGitCommitDetailResponse__Output | null>>();
   const commitFileDiffInFlight = new Map<string, Promise<GetFileDiffResponse__Output | null>>();
 
-  const withDrafts = (nextDrafts: Record<string, FileDraftEntry>) => ({
-    fileDrafts: nextDrafts,
-    markdownDrafts: nextDrafts,
-  });
+  // BUG 0200: 收口跨项目无界缓存与干净草稿上限，防止长驻桌面端主渲染进程堆积 GB 级 V8 堆内存。
+  const MAX_CLEAN_FILE_DRAFTS = 12;
+  const MAX_DIRECTORY_CACHE_ENTRIES = 256;
+  const MAX_MENTIONS_CACHE_ENTRIES = 48;
+  const MAX_GIT_STATUS_ROOTS = 16;
+
+  const trimRecordLru = <V>(
+    record: Record<string, V>,
+    maxEntries: number,
+    protectedKeys?: ReadonlySet<string>,
+  ): Record<string, V> => {
+    const keys = Object.keys(record);
+    if (keys.length <= maxEntries) return record;
+    const next = { ...record };
+    let size = keys.length;
+    for (const k of keys) {
+      if (size <= maxEntries) break;
+      if (protectedKeys?.has(k)) continue;
+      delete next[k];
+      size -= 1;
+    }
+    return next;
+  };
+
+  const collectProtectedDirectoryCacheKeys = (
+    state: Pick<WorkspaceStoreState, 'workspaceRoot' | 'expandedDirs'>,
+    extraKeys: readonly string[] = [],
+  ): Set<string> => {
+    const protectedSet = new Set<string>(extraKeys);
+    const activeRoot = sanitizeWorkspaceRpcRoot(state.workspaceRoot);
+    if (activeRoot) {
+      protectedSet.add(workspaceCacheKey(activeRoot, ''));
+      for (const dir of state.expandedDirs[activeRoot] ?? []) {
+        protectedSet.add(workspaceCacheKey(activeRoot, dir));
+      }
+    }
+    for (const [expRoot, dirs] of Object.entries(state.expandedDirs)) {
+      const safeExpRoot = sanitizeWorkspaceRpcRoot(expRoot);
+      if (!safeExpRoot) continue;
+      protectedSet.add(workspaceCacheKey(safeExpRoot, ''));
+      for (const dir of dirs) {
+        protectedSet.add(workspaceCacheKey(safeExpRoot, dir));
+      }
+    }
+    return protectedSet;
+  };
+
+  const withDrafts = (nextDrafts: Record<string, FileDraftEntry>) => {
+    let bounded = nextDrafts;
+    const cleanKeys = Object.keys(bounded).filter((k) => {
+      const d = bounded[k];
+      return Boolean(d && d.saveState === 'saved' && !d.inFlight && d.draftContent === d.savedContent);
+    });
+    if (cleanKeys.length > MAX_CLEAN_FILE_DRAFTS) {
+      bounded = { ...bounded };
+      const overflow = cleanKeys.length - MAX_CLEAN_FILE_DRAFTS;
+      for (let i = 0; i < overflow; i += 1) {
+        delete bounded[cleanKeys[i]!];
+      }
+    }
+    return {
+      fileDrafts: bounded,
+      markdownDrafts: bounded,
+    };
+  };
 
   const isMarkdownPath = (filePath: string): boolean => /\.mdx?$/i.test(filePath);
 
@@ -1747,16 +1808,16 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       seen.add(dir);
       out.push(dir);
     };
-    // 1. 纳入当前 Git 变更文件所在父目录，确保活跃改动区域的新建/删改文件毫秒级感知。
+    // 1. 纳入当前 Git 变更文件所在父目录（收敛上限 24，避免 macOS kqueue 单仓瞬开数百 FD，BUG 0202）。
     const gs = get().gitStatusByRoot[safeRoot];
     if (gs?.changes) {
       for (const ch of gs.changes) {
         const p = parentDirectory(ch.path);
         if (p) add(p);
-        if (out.length >= 64) break;
+        if (out.length >= 24) break;
       }
     }
-    // 2. 纳入根目录缓存中非忽略的直接一级子目录（上限 48 个），避免未展开子目录新建文件漏监听。
+    // 2. 纳入根目录缓存中非忽略的直接一级子目录（收敛上限 16，已展开目录由 dirs 独立精准覆盖，BUG 0202）。
     const rootEntries = get().directoryCache[workspaceCacheKey(safeRoot, '')];
     if (rootEntries) {
       let topCount = 0;
@@ -1767,7 +1828,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         }
         add(entry.path);
         topCount += 1;
-        if (topCount >= 48) break;
+        if (topCount >= 16) break;
       }
     }
     return out;
@@ -1987,7 +2048,15 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       set((prev) => ({
         gitCapabilities: { ...prev.gitCapabilities, supportsStageCommitRpc: true },
         ...(response.status && {
-          gitStatusByRoot: { ...prev.gitStatusByRoot, [root]: response.status },
+          gitStatusByRoot: trimRecordLru(
+            { ...prev.gitStatusByRoot, [root]: response.status },
+            MAX_GIT_STATUS_ROOTS,
+            new Set(
+              [root, prev.workspaceRoot, prev.gitTargetRoot, prev.gitStatusRoot].filter(
+                (item): item is string => Boolean(item),
+              ),
+            ),
+          ),
           ...((!prev.gitStatusRoot || prev.gitStatusRoot === root) && {
             gitStatusRoot: root, gitStatus: response.status, loadingGit: false,
           }),
@@ -2185,22 +2254,40 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     filePreviewEvictionTimer = timer;
   };
 
-  const usePreview = (key: string, preview: CachedFilePreview) => {
-    const now = Date.now();
-    const cache = { ...get().filePreviewCache };
+  const upsertBoundedFilePreviewCache = (
+    prevCache: Record<string, CachedFilePreview>,
+    key: string,
+    preview: CachedFilePreview,
+    now = Date.now(),
+  ): Record<string, CachedFilePreview> => {
+    const cache = { ...prevCache };
     if (cache[key]?.binaryObjectUrl && cache[key].binaryObjectUrl !== preview.binaryObjectUrl) {
       URL.revokeObjectURL(cache[key].binaryObjectUrl);
     }
     delete cache[key];
     cache[key] = preview;
     filePreviewExpiresAt.set(key, now + FILE_PREVIEW_IDLE_TTL_MS);
-    while (Object.keys(cache).length > FILE_PREVIEW_LIMIT) {
-      const oldest = Object.keys(cache)[0];
-      const url = cache[oldest].binaryObjectUrl;
-      if (url) URL.revokeObjectURL(url);
-      delete cache[oldest];
-      filePreviewExpiresAt.delete(oldest);
+    const cacheKeys = Object.keys(cache);
+    if (cacheKeys.length > FILE_PREVIEW_LIMIT) {
+      // BUG 0175: 淘汰旧预览时严格跳过当前正在可见阅读或存在未落盘脏改的文件，防止视图重载跳顶。
+      const activeVisiblePreviewKeys = getActiveVisibleFilePreviewKeys();
+      let size = cacheKeys.length;
+      for (const candidateKey of cacheKeys) {
+        if (size <= FILE_PREVIEW_LIMIT) break;
+        if (candidateKey === key || activeVisiblePreviewKeys.has(candidateKey)) continue;
+        const url = cache[candidateKey]?.binaryObjectUrl;
+        if (url) URL.revokeObjectURL(url);
+        delete cache[candidateKey];
+        filePreviewExpiresAt.delete(candidateKey);
+        size -= 1;
+      }
     }
+    return cache;
+  };
+
+  const usePreview = (key: string, preview: CachedFilePreview) => {
+    const now = Date.now();
+    const cache = upsertBoundedFilePreviewCache(get().filePreviewCache, key, preview, now);
     set({ filePreviewCache: cache });
     scheduleFilePreviewEviction(now);
     return preview;
@@ -2631,7 +2718,15 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
               gitStatusByRoot:
                 nextStatus === prevCached
                   ? prev.gitStatusByRoot
-                  : { ...prev.gitStatusByRoot, [targetRoot]: nextStatus },
+                  : trimRecordLru(
+                      { ...prev.gitStatusByRoot, [targetRoot]: nextStatus },
+                      MAX_GIT_STATUS_ROOTS,
+                      new Set(
+                        [targetRoot, prev.workspaceRoot, prev.gitTargetRoot, prev.gitStatusRoot].filter(
+                          (item): item is string => Boolean(item),
+                        ),
+                      ),
+                    ),
             }),
             ...(nextDiffCache !== prev.fileDiffCache && { fileDiffCache: nextDiffCache }),
             ...(show && {
@@ -2739,10 +2834,14 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       // BUG 0173：不永久缓存空结果 []，避免新建文件或未命中监听子目录导致后续重复搜索一直命中死空缓存。
       if (candidates.length > 0) {
         set((prev) => ({
-          mentionsCache: {
-            ...prev.mentionsCache,
-            [cacheKey]: candidates,
-          },
+          mentionsCache: trimRecordLru(
+            {
+              ...prev.mentionsCache,
+              [cacheKey]: candidates,
+            },
+            MAX_MENTIONS_CACHE_ENTRIES,
+            new Set([cacheKey]),
+          ),
         }));
       }
       return candidates;
@@ -4544,10 +4643,11 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
                 ...prev.fileDrafts,
                 [key]: nextDraft,
               }),
-              filePreviewCache: {
-                ...prev.filePreviewCache,
-                [key]: nextPreview,
-              },
+              filePreviewCache: upsertBoundedFilePreviewCache(
+                prev.filePreviewCache,
+                key,
+                nextPreview,
+              ),
               fileDiffCache: nextDiffCache,
             };
           });
@@ -4713,12 +4813,14 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
               isComplete: true,
             },
           }),
-          filePreviewCache: {
-            ...prev.filePreviewCache,
-            [key]: nextPreview,
-          },
+          filePreviewCache: upsertBoundedFilePreviewCache(
+            prev.filePreviewCache,
+            key,
+            nextPreview,
+          ),
         };
       });
+      scheduleFilePreviewEviction();
     },
 
     discardFileDraft: (root, inputPath) => {
@@ -5183,7 +5285,17 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           ...(nextRevisions !== prev.diffSyncRevisionByRoot && { diffSyncRevisionByRoot: nextRevisions }),
           ...(nextDirtyByRoot !== prev.diffDirtyByRoot && { diffDirtyByRoot: nextDirtyByRoot }),
           ...(nextDiffCache !== prev.fileDiffCache && { fileDiffCache: nextDiffCache }),
-          ...(nextGitStatusByRoot !== prev.gitStatusByRoot && { gitStatusByRoot: nextGitStatusByRoot }),
+          ...(nextGitStatusByRoot !== prev.gitStatusByRoot && {
+            gitStatusByRoot: trimRecordLru(
+              nextGitStatusByRoot,
+              MAX_GIT_STATUS_ROOTS,
+              new Set(
+                [prev.workspaceRoot, prev.gitTargetRoot, prev.gitStatusRoot].filter(
+                  (item): item is string => Boolean(item),
+                ),
+              ),
+            ),
+          }),
           ...(nextGitStatus !== prev.gitStatus && { gitStatus: nextGitStatus }),
         };
       });
@@ -5314,7 +5426,11 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           if (cacheChanged || didPruneExpanded) {
             set((prev) => {
               let nextDirCache = cacheChanged
-                ? { ...prev.directoryCache, [key]: resolvedEntries }
+                ? trimRecordLru(
+                    { ...prev.directoryCache, [key]: resolvedEntries },
+                    MAX_DIRECTORY_CACHE_ENTRIES,
+                    collectProtectedDirectoryCacheKeys(prev, [key]),
+                  )
                 : prev.directoryCache;
               if (didPruneExpanded) {
                 const keptSet = new Set(prunedExpanded);
@@ -5797,13 +5913,15 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           if (!keepStagedSwr) delete nextDiffCache[stagedDiffKey];
         }
         return {
-          filePreviewCache: {
-            ...state.filePreviewCache,
-            [key]: nextPreview,
-          },
+          filePreviewCache: upsertBoundedFilePreviewCache(
+            state.filePreviewCache,
+            key,
+            nextPreview,
+          ),
           ...(nextDiffCache !== state.fileDiffCache ? { fileDiffCache: nextDiffCache } : {}),
         };
       });
+      scheduleFilePreviewEviction();
       if (keepUnstagedSwr) {
         void get().loadFileDiff(safeRoot, path, false, { priority: 'high', force: true }).catch(() => {});
       }

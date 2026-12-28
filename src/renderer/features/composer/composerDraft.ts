@@ -94,6 +94,7 @@ export function parseDraftKeyToServerTarget(key: string): ParsedServerDraftTarge
 const DRAFT_PERSIST_DEBOUNCE_MS = 350;
 const MAX_DRAFT_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_DRAFT_INLINE_FILE_BYTES = 256 * 1024;
+const MAX_COMPOSER_DRAFTS = 24;
 /** 单条浏览器元素标注截图 Data URL 落盘体积上限（1 MiB），防止单条超大截图占用过多存储。 */
 const MAX_DRAFT_ANNOTATION_SNAPSHOT_CHARS = 1024 * 1024;
 /** 整份 `payload_json` 落盘安全上限（6 MiB），预留余量严防多张截图叠加突破 Daemon 8 MiB 上限。 */
@@ -104,6 +105,47 @@ const drafts = new Map<string, ComposerDraft>();
 const localMutationVersion = new Map<string, number>();
 const persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingServerSyncKeys = new Set<string>();
+// 记录存在尚未确认落盘至服务端的本地脏改键，防止 LRU 裁剪误丢未保存草稿（含 BUG 0174 quotes/reviewComments）。
+const unsavedDirtyKeys = new Set<string>();
+
+function pruneComposerDraftsLru(protectedKey?: string): void {
+  if (drafts.size <= MAX_COMPOSER_DRAFTS) return;
+  for (const key of [...drafts.keys()]) {
+    if (drafts.size <= MAX_COMPOSER_DRAFTS) break;
+    if (
+      key === protectedKey ||
+      parseDraftKeyToServerTarget(key)?.daemonDraftKey === 'welcome' ||
+      persistTimers.has(key) ||
+      pendingServerSyncKeys.has(key) ||
+      unsavedDirtyKeys.has(key)
+    ) {
+      continue;
+    }
+    const evicted = drafts.get(key);
+    drafts.delete(key);
+    localMutationVersion.delete(key);
+    if (evicted) {
+      revokeRemovedPreviewUrls(evicted.files, []);
+    }
+  }
+}
+
+function cancelPendingDraftTimersForNode(nodeKey: string): void {
+  const clean = nodeKey.trim();
+  if (!clean) return;
+  for (const [k, timer] of persistTimers.entries()) {
+    if (parseDraftKeyToServerTarget(k)?.nodeKey === clean) {
+      clearTimeout(timer);
+      persistTimers.delete(k);
+      pendingServerSyncKeys.delete(k);
+    }
+  }
+  for (const k of [...pendingServerSyncKeys]) {
+    if (parseDraftKeyToServerTarget(k)?.nodeKey === clean) {
+      pendingServerSyncKeys.delete(k);
+    }
+  }
+}
 const empty: ComposerDraft = { markup: '', files: [] };
 const listeners = new Set<() => void>();
 const activeInlineChipInserters = new Map<string, ActiveInlineChipInserter>();
@@ -132,21 +174,30 @@ export function registerDraftNodePoolProbe(
   draftNodePoolProbe = probe;
 }
 
-/** 单节点断连时取消该节点的未决草稿防抖定时器（保留其他在线节点的草稿与定时器）。 */
+/**
+ * 单节点断连/重置时取消该节点的未决草稿防抖定时器并释放该节点在内存中的草稿与 Blob URL（保留其他在线节点）。
+ */
 export function resetDraftNode(nodeKey: string): void {
   const clean = nodeKey.trim();
   if (!clean) return;
-  for (const [k, timer] of persistTimers.entries()) {
+  cancelPendingDraftTimersForNode(clean);
+  let removedAny = false;
+  for (const [k, prevDraft] of [...drafts.entries()]) {
     if (parseDraftKeyToServerTarget(k)?.nodeKey === clean) {
-      clearTimeout(timer);
-      persistTimers.delete(k);
-      pendingServerSyncKeys.delete(k);
+      drafts.delete(k);
+      localMutationVersion.delete(k);
+      unsavedDirtyKeys.delete(k);
+      revokeRemovedPreviewUrls(prevDraft.files, []);
+      removedAny = true;
     }
   }
-  for (const k of [...pendingServerSyncKeys]) {
+  for (const k of [...unsavedDirtyKeys]) {
     if (parseDraftKeyToServerTarget(k)?.nodeKey === clean) {
-      pendingServerSyncKeys.delete(k);
+      unsavedDirtyKeys.delete(k);
     }
+  }
+  if (removedAny) {
+    notifyAll();
   }
 }
 
@@ -235,11 +286,11 @@ export function setActiveDraftNodeKey(nodeKey: string | null): void {
   const normalized = nodeKey?.trim() || null;
   if (activeDraftNodeKey && activeDraftNodeKey !== normalized) {
     // 若处于多节点并发池且旧节点仍在线，其防抖草稿由 locked `client.forNode(target.nodeKey)` 安全落盘，不取消定时器；
-    // 仅在单节点切换模式或旧节点已离线时取消其挂起定时器，防止跨节点串写（BUG 0133）。
+    // 仅在单节点切换模式或旧节点已离线时取消其挂起定时器（绝不清空旧节点内存草稿，由 resetDraftNode 负责离线释放）。
     const prevNodeKey = activeDraftNodeKey;
     const prevPoolOnline = draftNodePoolProbe?.(prevNodeKey);
     if (prevPoolOnline !== true) {
-      resetDraftNode(prevNodeKey);
+      cancelPendingDraftTimersForNode(prevNodeKey);
     }
   }
   activeDraftNodeKey = normalized;
@@ -696,6 +747,9 @@ async function persistDraftNow(key: string): Promise<void> {
       if (typeof client.deleteComposerDraft === 'function') {
         await client.deleteComposerDraft(target.daemonDraftKey);
       }
+      if ((localMutationVersion.get(key) ?? 0) === expectedVersion) {
+        unsavedDirtyKeys.delete(key);
+      }
       return;
     }
     if (typeof client.upsertComposerDraft !== 'function') return;
@@ -712,6 +766,9 @@ async function persistDraftNow(key: string): Promise<void> {
       ...(payloadJson ? { payloadJson } : {}),
       updatedUnixMs: Date.now(),
     });
+    if ((localMutationVersion.get(key) ?? 0) === expectedVersion) {
+      unsavedDirtyKeys.delete(key);
+    }
   } catch {
     // 未连接节点或旧版 Daemon 尚未提供草稿 RPC 时静默降级为本窗口内存保留。
   } finally {
@@ -775,8 +832,15 @@ export function updateDraft(
     !next.files.length &&
     !(next.quotes?.length) &&
     !(next.reviewComments?.length);
-  if (!isNowEmpty) drafts.set(key, next);
-  else drafts.delete(key);
+  if (!isNowEmpty) {
+    unsavedDirtyKeys.add(key);
+    drafts.delete(key);
+    drafts.set(key, next);
+    pruneComposerDraftsLru(key);
+  } else {
+    drafts.delete(key);
+    unsavedDirtyKeys.delete(key);
+  }
   if (options?.keepPreviewUrls !== true) {
     revokeRemovedPreviewUrls(previous.files, next.files);
   }
@@ -862,7 +926,10 @@ export function restoreDraftIfEmpty(
     files: [...ensureLiveAttachmentPreviewUrls(backup.files)],
     hydratedVersion: globalHydrationCounter,
   };
+  unsavedDirtyKeys.add(key);
+  drafts.delete(key);
   drafts.set(key, next);
+  pruneComposerDraftsLru(key);
   localMutationVersion.set(key, (localMutationVersion.get(key) ?? 0) + 1);
   notifyAll();
   schedulePersistDraft(key, false);
@@ -931,7 +998,9 @@ export function hydrateDraftFromServer(
     ...(reviewComments.length > 0 ? { reviewComments } : {}),
     hydratedVersion: globalHydrationCounter,
   };
+  drafts.delete(key);
   drafts.set(key, next);
+  pruneComposerDraftsLru(key);
   revokeRemovedPreviewUrls(previous.files, next.files);
   if (quotes.length > 0 || reviewComments.length > 0) {
     draftPayloadHydrator?.(targetSessionId, { quotes, reviewComments });
@@ -994,6 +1063,7 @@ export function resetComposerDraftStoreForTests(): void {
   drafts.clear();
   activeInlineChipInserters.clear();
   localMutationVersion.clear();
+  unsavedDirtyKeys.clear();
   globalHydrationCounter = 0;
   activeDraftNodeKey = null;
   draftNodePoolProbe = null;
