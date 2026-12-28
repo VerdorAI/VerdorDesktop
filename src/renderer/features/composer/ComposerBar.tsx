@@ -397,7 +397,12 @@ export const ComposerBar = React.memo(function ComposerBar(props: ComposerBarPro
   const localDeviceId = useConnectionStore((s) => s.localDeviceId);
   const activeId = useSessionStore((s) => s.activeSessionId);
   const id = props.sessionId === undefined ? activeId : props.sessionId;
-  const sessionNodeId = useSessionStore((s) => (id ? s.nodeIdBySessionId[id] : undefined));
+  const sessionNodeId = useSessionStore((s) =>
+    id
+      ? (s.activeSessionKey?.sessionId === id && s.activeSessionKey.nodeId) ||
+        s.nodeIdBySessionId[id]
+      : undefined,
+  );
   const explicitTargetNode = (props.targetNodeId ?? '').trim();
   const node =
     explicitTargetNode ||
@@ -548,6 +553,7 @@ const DraftComposer = React.memo(function DraftComposer({
 
   const storeHarnesses = useConnectionStore((s) => s.connection.harnesses);
   const storeConnectionStatus = useConnectionStore((s) => s.connection.status);
+  const storeConnectionReconnecting = useConnectionStore((s) => Boolean(s.connection.reconnecting));
   const storeConnectionMode = useConnectionStore((s) => s.connection.mode);
   const storeIsLocalTransport = useConnectionStore((s) => s.connection.isLocalTransport === true);
   const storeConnectionEndpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
@@ -567,9 +573,13 @@ const DraftComposer = React.memo(function DraftComposer({
   const effectiveSessionId = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
   const resolvedMode: 'welcome' | 'chat' =
     propMode ?? (effectiveSessionId ? 'chat' : 'welcome');
-  const sessionNodeIdFromStore = useSessionStore((s) =>
-    effectiveSessionId ? s.nodeIdBySessionId[effectiveSessionId] : undefined,
-  );
+  const sessionNodeIdFromStore = useSessionStore((s) => {
+    if (!effectiveSessionId) return undefined;
+    if (s.activeSessionKey?.sessionId === effectiveSessionId && s.activeSessionKey.nodeId) {
+      return s.activeSessionKey.nodeId;
+    }
+    return s.nodeIdBySessionId[effectiveSessionId];
+  });
 
   const defaultWelcomeTargetNodeId = React.useMemo(
     () =>
@@ -641,6 +651,9 @@ const DraftComposer = React.memo(function DraftComposer({
   const targetDevice = effectiveTargetNodeId ? (devicesById[effectiveTargetNodeId] ?? null) : null;
   const harnesses = targetDevice ? targetDevice.harnesses : storeHarnesses;
   const connectionStatus = targetDevice ? targetDevice.status : storeConnectionStatus;
+  const nodeReconnecting = targetDevice
+    ? Boolean(targetDevice.reconnecting)
+    : storeConnectionReconnecting;
   const connectionMode = targetDevice ? targetDevice.mode : storeConnectionMode;
   const isLocalTransport = targetDevice
     ? targetDevice.isLocalTransport === true
@@ -3033,6 +3046,7 @@ const DraftComposer = React.memo(function DraftComposer({
   );
 
   const isDisconnected = connectionStatus !== 'connected' && !onSubmitDraft;
+  const isNodeUnavailable = isDisconnected || nodeReconnecting;
   const composerDropZoneId = `composer-drop-zone-${dropZoneId}`;
   const { isDraggingAny: isLabelDragReady, isHovered: isLabelDropHovered } = useLabelDropZone({
     id: composerDropZoneId,
@@ -3120,7 +3134,7 @@ const DraftComposer = React.memo(function DraftComposer({
     !hasContent ||
     hasResolvingPluginMention ||
     isBusySubmitting ||
-    isDisconnected ||
+    isNodeUnavailable ||
     !canSendRunning;
 
   const hasDaemonFollowUp = Boolean((sessionCaps ?? sessionSummary?.harnessCapabilities)?.daemonFollowUp);
@@ -3817,7 +3831,7 @@ const DraftComposer = React.memo(function DraftComposer({
                   onTriggerKeyDown={handleTriggerKeyDown}
                   onAcceptSuggestion={showGhostSuggestion ? handleAcceptPromptSuggestion : undefined}
                   onEscapeEmpty={
-                    isMainTurnRunning
+                    isMainTurnRunning && !isNodeUnavailable
                       ? () => {
                           void handleInterrupt();
                         }
@@ -3856,6 +3870,7 @@ const DraftComposer = React.memo(function DraftComposer({
               targetDevices={devices}
               onSelectTargetDevice={handleSelectTargetDevice}
               isDisconnected={isDisconnected}
+              interruptDisabled={isNodeUnavailable}
               isSubmitting={isBusySubmitting}
               isTurnRunning={isMainTurnRunning}
               runningMode={runningMode}
@@ -3975,7 +3990,7 @@ const DraftComposer = React.memo(function DraftComposer({
             contextUsage={contextUsage}
             modelMetadata={activeModelMetadata}
             onCompactContext={effectiveSessionId ? handleCompactContext : undefined}
-            compactDisabled={isDisconnected || sendingCommand}
+            compactDisabled={isNodeUnavailable || sendingCommand}
             leftSlot={contextStripLeftSlot}
             className="mt-1.5"
           />

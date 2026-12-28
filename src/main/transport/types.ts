@@ -167,17 +167,18 @@ export interface DialedTransport {
 export const DEFAULT_GRPC_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
 
 /**
- * `[Main]` 默认的 HTTP/2 Keepalive 与单消息体积通道参数配置。
+ * `[Main]` 默认的 HTTP/2 Keepalive 与单消息体积通道参数配置（`design/0094`）。
  *
  * @remarks
- * - Keepalive：采用 20 秒发送 Ping、10 秒等待 ACK 且允许无活跃调用时发送探测的策略，
- *   配合应用层 25 秒心跳共同防止 `frps` 或家用 NAT 网关因空闲超时静默掐断长流连接；
+ * - Keepalive：采用 15 秒发送 Ping（满足 Daemon `KeepaliveEnforcementPolicy.MinTime = 10s`）、
+ *   10 秒等待 ACK 且允许无活跃调用时发送探测的策略，配合节点级 15 秒 `WatchNotices` 心跳在 25–27s
+ *   内确证静默网络黑洞，并防止 `frps` 或家用 NAT 网关因空闲超时静默掐断长流连接；
  * - 消息上限：将 `grpc.max_receive_message_length` 与 `grpc.max_send_message_length`
  *   对齐为 {@link DEFAULT_GRPC_MAX_MESSAGE_BYTES}（64 MiB）。
  */
 export const DEFAULT_GRPC_CHANNEL_OPTIONS: grpc.ChannelOptions = {
   'grpc.enable_http_proxy': 0,
-  'grpc.keepalive_time_ms': 20_000,
+  'grpc.keepalive_time_ms': 15_000,
   'grpc.keepalive_timeout_ms': 10_000,
   'grpc.keepalive_permit_without_calls': 1,
   'grpc.max_receive_message_length': DEFAULT_GRPC_MAX_MESSAGE_BYTES,

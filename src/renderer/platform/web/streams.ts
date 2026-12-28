@@ -72,13 +72,67 @@ import {
 } from './rpc';
 
 // ==============================
+// 导出 Web 节点保活看门狗常量与事件类型（design/0094）
+// ==============================
+
+/** 纯 Web SPA `WatchNotices` 软看门狗超时（22 秒：15s 心跳 + 7s 抖动余量）。 */
+export const WEB_NOTICE_WATCHDOG_SOFT_MS = 22_000;
+/** 旧版 25s Daemon 自适应软看门狗超时（32 秒）。 */
+export const WEB_NOTICE_WATCHDOG_LEGACY_SOFT_MS = 32_000;
+/** 纯 Web SPA `WatchNotices` 硬超时（35 秒）。 */
+export const WEB_NOTICE_WATCHDOG_HARD_MS = 35_000;
+/** 旧版 25s Daemon 自适应硬超时（45 秒）。 */
+export const WEB_NOTICE_WATCHDOG_LEGACY_HARD_MS = 45_000;
+/** 旧版 25s Daemon 心跳间隔自适应判定下界（22 秒）。 */
+export const WEB_LEGACY_HEARTBEAT_INTERVAL_MIN_MS = 22_000;
+/** 旧版 25s Daemon 心跳间隔自适应判定上界（35 秒）。 */
+export const WEB_LEGACY_HEARTBEAT_INTERVAL_MAX_MS = 35_000;
+
+/**
+ * 纯 Web 端按 `nodeId` 发射的同构节点保活遥测事件（与主进程 `NodeNoticeLivenessEvent` 对齐）。
+ *
+ * @internal
+ */
+export type WebNodeNoticeLivenessEvent =
+  | {
+      readonly nodeId: string;
+      readonly kind: 'alive';
+      readonly receivedAtUnixMs: number;
+      readonly daemonEpoch: string;
+      readonly epochChanged: boolean;
+      readonly observedHeartbeatIntervalMs?: number;
+    }
+  | {
+      readonly nodeId: string;
+      readonly kind: 'soft_timeout';
+      readonly silenceMs: number;
+      readonly gen: number;
+    }
+  | {
+      readonly nodeId: string;
+      readonly kind: 'stream_dropped';
+      readonly attempt: number;
+      readonly httpStatus?: number;
+      readonly error: string;
+      readonly fatal: boolean;
+    };
+
+// ==============================
 // 内部流管理中心类（@internal）
 // ==============================
 
 interface NodeNoticeStreamState {
   controller: AbortController | null;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
+  watchdogTimer: ReturnType<typeof setTimeout> | null;
+  watchdogStage: 'soft' | 'hard' | null;
+  rearmWatchdog: (() => void) | null;
   reconnectGen: number;
+  active: boolean;
+  lastHeartbeatFrameAtMs: number | null;
+  lastLivenessConfirmedAtMs: number | null;
+  adaptiveSoftMs: number;
+  adaptiveHardMs: number;
   lastNoticeId: string;
   lastNoticeDaemonEpoch: string;
 }
@@ -193,14 +247,20 @@ export class WebStreamHub {
   private readonly artifactStreamsByNode = new Map<string, NodeArtifactStreamState>();
   private readonly artifactUnsupportedHostKeys = new Set<string>();
   private internalNoticeObserver: ((frame: WithNodeId<NoticeFrame__Output>) => void) | null = null;
+  private nodeLivenessObserver: ((event: WebNodeNoticeLivenessEvent) => void) | null = null;
+  private nodeAlivePredicate: ((nodeId: string) => boolean) | null = null;
+  private visibilityWatchdogPaused = false;
+  private readonly nowFn: () => number;
 
   /**
    * 构造流管理中心并配置 16–32ms / 64KB 微批合并窗口。
    *
    * @param streamBatchWindowMs - 可选微批时间窗（毫秒，默认 `20`）
+   * @param now - 可选时钟函数（供单元测试与保活看门狗对齐）
    */
-  constructor(streamBatchWindowMs = 20) {
+  constructor(streamBatchWindowMs = 20, now?: () => number) {
     this.streamBatchWindowMs = streamBatchWindowMs;
+    this.nowFn = now ?? (() => Date.now());
   }
 
   private getOrCreateSessionBatcher(
@@ -238,13 +298,29 @@ export class WebStreamHub {
       state = {
         controller: null,
         reconnectTimer: null,
+        watchdogTimer: null,
+        watchdogStage: null,
+        rearmWatchdog: null,
         reconnectGen: 0,
+        active: false,
+        lastHeartbeatFrameAtMs: null,
+        lastLivenessConfirmedAtMs: null,
+        adaptiveSoftMs: WEB_NOTICE_WATCHDOG_SOFT_MS,
+        adaptiveHardMs: WEB_NOTICE_WATCHDOG_HARD_MS,
         lastNoticeId: '0',
         lastNoticeDaemonEpoch: '',
       };
       this.noticeStreamsByNode.set(bucket, state);
     }
     return state;
+  }
+
+  private clearNoticeWatchdog(state: NodeNoticeStreamState): void {
+    if (state.watchdogTimer !== null) {
+      clearTimeout(state.watchdogTimer);
+      state.watchdogTimer = null;
+    }
+    state.watchdogStage = null;
   }
 
   private getOrCreateCallbackState(nodeId?: string): NodeCallbackStreamState {
@@ -289,6 +365,76 @@ export class WebStreamHub {
     this.internalNoticeObserver = observer;
   }
 
+  /** 注册节点级保活看门狗事件观察者（供 `WebConnectAdapter` 驱动节点重连状态机，`design/0094`）。 */
+  setNodeLivenessObserver(
+    observer: ((event: WebNodeNoticeLivenessEvent) => void) | null,
+  ): void {
+    this.nodeLivenessObserver = observer;
+  }
+
+  /** 注册节点槽位存活判定回调（替代 `noticeListeners.size > 0` 作为 `WatchNotices` 保活重连门控）。 */
+  setNodeAlivePredicate(predicate: ((nodeId: string) => boolean) | null): void {
+    this.nodeAlivePredicate = predicate;
+  }
+
+  /** 查询指定节点当前是否已启动 `WatchNotices` 保活流或重连调度。 */
+  isWatchingNotices(nodeId?: string): boolean {
+    const state = this.noticeStreamsByNode.get(toNodeBucketKey(nodeId));
+    return Boolean(state && state.active && (state.controller !== null || state.reconnectTimer !== null));
+  }
+
+  /**
+   * 主动 `Handshake(5s)` 探活成功后确认保活并重装看门狗，**绝不覆写 `lastHeartbeatFrameAtMs`**
+   * （确保旧版 25s Daemon 的 32s 自适应升档不被阻断）。
+   */
+  confirmNodeLivenessProbe(nodeId: string, gen?: number): boolean {
+    const state = this.noticeStreamsByNode.get(toNodeBucketKey(nodeId));
+    if (!state || !state.active || !state.controller) {
+      return false;
+    }
+    if (gen !== undefined && state.reconnectGen !== gen) {
+      return false;
+    }
+    state.lastLivenessConfirmedAtMs = this.nowFn();
+    state.rearmWatchdog?.();
+    return true;
+  }
+
+  /**
+   * 响应浏览器标签页可见性变化：后台隐藏时暂缓纯计时器看门狗防节流误杀，恢复可见后重装看门狗。
+   */
+  setVisibilityWatchdogPaused(paused: boolean): void {
+    this.visibilityWatchdogPaused = paused;
+    for (const state of this.noticeStreamsByNode.values()) {
+      if (paused) {
+        this.clearNoticeWatchdog(state);
+      } else if (state.active && state.controller) {
+        state.rearmWatchdog?.();
+      }
+    }
+  }
+
+  /** 当节点重启恢复且 `daemon_epoch` 变更时，对指定节点所有正在观察的会话触发快照自愈校准。 */
+  refreshNodeSessionSnapshots(nodeId: string, endpoint: ConnectEndpointConfig): void {
+    const target = nodeId.trim();
+    if (!target || !endpoint.baseUrl) return;
+    const sessionIds = new Set<string>();
+    for (const entry of this.sessionStreams.values()) {
+      if (entry.nodeId === target) {
+        sessionIds.add(entry.sessionId);
+      }
+    }
+    for (const [scopedKey, rec] of this.sessionRecoveryBySession.entries()) {
+      if (rec.nodeId === target) {
+        const sep = scopedKey.indexOf('::');
+        if (sep >= 0) sessionIds.add(scopedKey.slice(sep + 2));
+      }
+    }
+    for (const sessionId of sessionIds) {
+      this.beginSessionRecovery(sessionId, endpoint, 'reconnect', 0, target);
+    }
+  }
+
   /** 设置会话快照拉取器（供 Web `streamGap`/断流/解析异常自愈闭环复用，BUG 0109）。 */
   setSessionSnapshotFetcher(
     fetcher:
@@ -311,6 +457,7 @@ export class WebStreamHub {
         : '') ||
       undefined;
     const noticeState = this.getOrCreateNoticeState(explicitNodeId);
+    const nowMs = this.nowFn();
     if (normalized.noticeId && normalized.noticeId !== '0') {
       try {
         if (BigInt(normalized.noticeId) > BigInt(noticeState.lastNoticeId || '0')) {
@@ -320,12 +467,52 @@ export class WebStreamHub {
         noticeState.lastNoticeId = normalized.noticeId;
       }
     }
-    if (normalized.payload === 'heartbeat' && normalized.heartbeat?.daemonEpoch) {
-      noticeState.lastNoticeDaemonEpoch = normalized.heartbeat.daemonEpoch;
+
+    let epochChanged = false;
+    let observedHeartbeatIntervalMs: number | undefined;
+    if (normalized.payload === 'heartbeat') {
+      // 物理分离：仅收到真实 NoticeHeartbeat 帧时测算相邻心跳间隔，支持旧版 25s Daemon 自适应至 32s/45s
+      if (noticeState.lastHeartbeatFrameAtMs !== null) {
+        const interval = nowMs - noticeState.lastHeartbeatFrameAtMs;
+        if (interval > 0) {
+          observedHeartbeatIntervalMs = interval;
+        }
+        if (
+          interval >= WEB_LEGACY_HEARTBEAT_INTERVAL_MIN_MS &&
+          interval <= WEB_LEGACY_HEARTBEAT_INTERVAL_MAX_MS
+        ) {
+          noticeState.adaptiveSoftMs = WEB_NOTICE_WATCHDOG_LEGACY_SOFT_MS;
+          noticeState.adaptiveHardMs = WEB_NOTICE_WATCHDOG_LEGACY_HARD_MS;
+        }
+      }
+      noticeState.lastHeartbeatFrameAtMs = nowMs;
+      if (normalized.heartbeat?.daemonEpoch) {
+        const incomingEpoch = normalized.heartbeat.daemonEpoch;
+        if (noticeState.lastNoticeDaemonEpoch && noticeState.lastNoticeDaemonEpoch !== incomingEpoch) {
+          epochChanged = true;
+        }
+        noticeState.lastNoticeDaemonEpoch = incomingEpoch;
+      }
     }
+
+    noticeState.lastLivenessConfirmedAtMs = nowMs;
+    if (noticeState.active && noticeState.controller) {
+      noticeState.rearmWatchdog?.();
+    }
+
+    const effectiveNodeKey = explicitNodeId || 'default';
+    this.nodeLivenessObserver?.({
+      nodeId: effectiveNodeKey,
+      kind: 'alive',
+      receivedAtUnixMs: nowMs,
+      daemonEpoch: noticeState.lastNoticeDaemonEpoch,
+      epochChanged,
+      ...(observedHeartbeatIntervalMs !== undefined ? { observedHeartbeatIntervalMs } : {}),
+    });
+
     const tagged: WithNodeId<NoticeFrame__Output> = {
       ...normalized,
-      nodeId: explicitNodeId || 'default',
+      nodeId: effectiveNodeKey,
     };
     this.internalNoticeObserver?.(tagged);
     for (const listener of this.noticeListeners) {
@@ -333,7 +520,7 @@ export class WebStreamHub {
     }
   }
 
-  /** 启动或重启指定节点的全局通知流订阅（`NoticeService/WatchNotices`）。 */
+  /** 启动或重启指定节点的全局通知保活流订阅（`NoticeService/WatchNotices`，由节点槽位驱动，不再受 `noticeListeners.size` 门控，`design/0094`）。 */
   startWatchNotices(
     endpoint: ConnectEndpointConfig,
     afterNoticeId: string | number = 0,
@@ -345,34 +532,132 @@ export class WebStreamHub {
     if (!endpoint.baseUrl) return;
     const state = this.getOrCreateNoticeState(effectiveNodeId);
     const gen = ++state.reconnectGen;
+    state.active = true;
     const controller = new AbortController();
     state.controller = controller;
+    const streamStartedAtMs = this.nowFn();
+    state.lastLivenessConfirmedAtMs = streamStartedAtMs;
     const effectiveAfter =
       String(afterNoticeId || '0') !== '0' ? String(afterNoticeId) : state.lastNoticeId || '0';
+    const nodeKey = effectiveNodeId || 'default';
+
+    const canContinueKeepalive = (): boolean => {
+      if (!state.active || state.reconnectGen !== gen || !endpoint.baseUrl) {
+        return false;
+      }
+      if (this.nodeAlivePredicate && effectiveNodeId) {
+        return this.nodeAlivePredicate(effectiveNodeId);
+      }
+      return true;
+    };
+
+    const scheduleReconnect = (retryStep: number) => {
+      if (!canContinueKeepalive() || state.reconnectTimer !== null) return;
+      const delays = [500, 1_000, 2_000, 4_000, 8_000];
+      const delayMs = delays[Math.min(retryStep, delays.length - 1)]!;
+      state.reconnectTimer = setTimeout(() => {
+        state.reconnectTimer = null;
+        if (!canContinueKeepalive()) return;
+        this.startWatchNotices(endpoint, state.lastNoticeId || '0', retryStep + 1, effectiveNodeId);
+      }, delayMs);
+    };
+
+    const armWatchdog = () => {
+      this.clearNoticeWatchdog(state);
+      if (
+        this.visibilityWatchdogPaused ||
+        !state.active ||
+        state.reconnectGen !== gen ||
+        state.controller !== controller ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      state.watchdogStage = 'soft';
+      const softDelayMs = state.adaptiveSoftMs;
+      state.watchdogTimer = setTimeout(() => {
+        state.watchdogTimer = null;
+        if (
+          this.visibilityWatchdogPaused ||
+          !state.active ||
+          state.reconnectGen !== gen ||
+          state.controller !== controller ||
+          controller.signal.aborted
+        ) {
+          state.watchdogStage = null;
+          return;
+        }
+        const silenceMs = Math.max(
+          0,
+          this.nowFn() - (state.lastLivenessConfirmedAtMs ?? streamStartedAtMs),
+        );
+        const hardRemainMs = Math.max(1, state.adaptiveHardMs - state.adaptiveSoftMs);
+        state.watchdogStage = 'hard';
+        state.watchdogTimer = setTimeout(() => {
+          state.watchdogTimer = null;
+          state.watchdogStage = null;
+          if (
+            this.visibilityWatchdogPaused ||
+            !state.active ||
+            state.reconnectGen !== gen ||
+            state.controller !== controller ||
+            controller.signal.aborted
+          ) {
+            return;
+          }
+          state.controller = null;
+          state.rearmWatchdog = null;
+          controller.abort();
+          this.nodeLivenessObserver?.({
+            nodeId: nodeKey,
+            kind: 'stream_dropped',
+            attempt: attempt + 1,
+            error: 'Notice stream keepalive hard timeout',
+            fatal: false,
+          });
+          scheduleReconnect(attempt);
+        }, hardRemainMs);
+
+        this.nodeLivenessObserver?.({
+          nodeId: nodeKey,
+          kind: 'soft_timeout',
+          silenceMs,
+          gen,
+        });
+      }, softDelayMs);
+    };
+
+    state.rearmWatchdog = armWatchdog;
+    armWatchdog();
+
     void this.consumeNoticeStream(
       effectiveAfter,
       state.lastNoticeDaemonEpoch,
       endpoint,
       controller.signal,
       effectiveNodeId,
-    ).then((shouldReconnect) => {
+    ).then((outcome) => {
       if (state.controller === controller) {
         state.controller = null;
+        state.rearmWatchdog = null;
       }
-      if (
-        shouldReconnect &&
-        !controller.signal.aborted &&
-        state.reconnectGen === gen &&
-        this.noticeListeners.size > 0 &&
-        endpoint.baseUrl
-      ) {
-        const delays = [500, 1_000, 2_000, 4_000, 8_000];
-        const delayMs = delays[Math.min(attempt, delays.length - 1)];
-        state.reconnectTimer = setTimeout(() => {
-          state.reconnectTimer = null;
-          if (state.reconnectGen !== gen || this.noticeListeners.size === 0) return;
-          this.startWatchNotices(endpoint, state.lastNoticeId || '0', attempt + 1, effectiveNodeId);
-        }, delayMs);
+      this.clearNoticeWatchdog(state);
+      if (controller.signal.aborted || state.reconnectGen !== gen || !state.active) {
+        return;
+      }
+      const effectiveAttempt = outcome.receivedAnyFrame ? 0 : attempt;
+      if (outcome.shouldReconnect || outcome.fatal) {
+        this.nodeLivenessObserver?.({
+          nodeId: nodeKey,
+          kind: 'stream_dropped',
+          attempt: effectiveAttempt + 1,
+          ...(outcome.httpStatus !== undefined ? { httpStatus: outcome.httpStatus } : {}),
+          error: outcome.error || 'WatchNotices stream ended unexpectedly',
+          fatal: outcome.fatal,
+        });
+      }
+      if (!outcome.fatal && outcome.shouldReconnect && canContinueKeepalive()) {
+        scheduleReconnect(effectiveAttempt);
       }
     });
   }
@@ -384,6 +669,9 @@ export class WebStreamHub {
       const state = this.noticeStreamsByNode.get(bucket);
       if (!state) return;
       state.reconnectGen += 1;
+      state.active = false;
+      state.rearmWatchdog = null;
+      this.clearNoticeWatchdog(state);
       if (state.reconnectTimer !== null) {
         clearTimeout(state.reconnectTimer);
         state.reconnectTimer = null;
@@ -396,6 +684,9 @@ export class WebStreamHub {
     }
     for (const state of this.noticeStreamsByNode.values()) {
       state.reconnectGen += 1;
+      state.active = false;
+      state.rearmWatchdog = null;
+      this.clearNoticeWatchdog(state);
       if (state.reconnectTimer !== null) {
         clearTimeout(state.reconnectTimer);
         state.reconnectTimer = null;
@@ -856,14 +1147,11 @@ export class WebStreamHub {
     return this.noticeListeners.size > 0;
   }
 
-  /** 注册守护进程通知帧监听器并返回幂等注销函数。 */
+  /** 注册守护进程通知帧监听器并返回幂等注销函数（取消外部订阅不停止节点级保活流）。 */
   onNotice(cb: (frame: WithNodeId<NoticeFrame__Output>) => void): () => void {
     this.noticeListeners.add(cb);
     return () => {
       this.noticeListeners.delete(cb);
-      if (this.noticeListeners.size === 0) {
-        this.stopWatchNotices();
-      }
     };
   }
 
@@ -1873,9 +2161,18 @@ export class WebStreamHub {
     endpoint: ConnectEndpointConfig,
     signal: AbortSignal,
     nodeId?: string,
-  ): Promise<boolean> {
-    if (!endpoint.baseUrl) return false;
+  ): Promise<{
+    readonly shouldReconnect: boolean;
+    readonly fatal: boolean;
+    readonly httpStatus?: number;
+    readonly error?: string;
+    readonly receivedAnyFrame: boolean;
+  }> {
+    if (!endpoint.baseUrl) {
+      return { shouldReconnect: false, fatal: false, receivedAnyFrame: false };
+    }
     const effectiveNodeId = resolveStreamNodeId(nodeId, endpoint);
+    let receivedAnyFrame = false;
 
     const url = `${endpoint.baseUrl}/verdor.core.v1.NoticeService/WatchNotices`;
     const bodyJson = JSON.stringify({
@@ -1907,14 +2204,22 @@ export class WebStreamHub {
 
       if (!response.ok || !response.body) {
         if (!signal.aborted) {
+          const fatal = response.status === 401 || response.status === 403;
+          const errMsg = `WatchNotices HTTP ${response.status}`;
           this.emitStreamError({
             nodeId: effectiveNodeId || 'default',
             stream: 'notices',
-            error: `WatchNotices HTTP ${response.status}`,
+            error: errMsg,
           });
-          return true;
+          return {
+            shouldReconnect: !fatal,
+            fatal,
+            httpStatus: response.status,
+            error: errMsg,
+            receivedAnyFrame,
+          };
         }
-        return false;
+        return { shouldReconnect: false, fatal: false, receivedAnyFrame };
       }
 
       const reader = response.body.getReader();
@@ -1961,6 +2266,7 @@ export class WebStreamHub {
               const jsonLine = decoder.decode(env.data).trim();
               if (!jsonLine) continue;
               const parsed = JSON.parse(jsonLine) as Record<string, unknown>;
+              receivedAnyFrame = true;
               this.ingestNoticeFrame(parsed, effectiveNodeId);
             }
           } else {
@@ -1972,6 +2278,7 @@ export class WebStreamHub {
                 const trimmed = rawLine.trim();
                 if (!trimmed) continue;
                 const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+                receivedAnyFrame = true;
                 this.ingestNoticeFrame(parsed, effectiveNodeId);
               }
             };
@@ -1985,6 +2292,7 @@ export class WebStreamHub {
             buffer += decoder.decode();
             if (buffer.trim() && !signal.aborted) {
               const parsed = JSON.parse(buffer.trim()) as Record<string, unknown>;
+              receivedAnyFrame = true;
               this.ingestNoticeFrame(parsed, effectiveNodeId);
             }
           }
@@ -1992,19 +2300,31 @@ export class WebStreamHub {
       } finally {
         signal.removeEventListener('abort', cancelReader);
       }
-      return !signal.aborted;
+      return {
+        shouldReconnect: !signal.aborted,
+        fatal: false,
+        error: 'WatchNotices stream ended unexpectedly',
+        receivedAnyFrame,
+      };
     } catch (err) {
       if (!signal.aborted) {
+        const message = serializeStructuredIpcError(err, {
+          includeRedactedDetail: getRuntimeProfile() === 'isolated',
+        }).message;
+        const fatal = isFatalWebNoticeError(err, message);
         this.emitStreamError({
           nodeId: effectiveNodeId || 'default',
           stream: 'notices',
-          error: serializeStructuredIpcError(err, {
-            includeRedactedDetail: getRuntimeProfile() === 'isolated',
-          }).message,
+          error: message,
         });
-        return true;
+        return {
+          shouldReconnect: !fatal,
+          fatal,
+          error: message,
+          receivedAnyFrame,
+        };
       }
-      return false;
+      return { shouldReconnect: false, fatal: false, receivedAnyFrame };
     }
   }
 
@@ -3321,4 +3641,22 @@ export function normalizeCallbackFrame(
     normalized.payload = 'heartbeat';
   }
   return normalized;
+}
+
+function isFatalWebNoticeError(err: unknown, message: string): boolean {
+  const code =
+    err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+      ? (err as { code: string }).code.toLowerCase()
+      : '';
+  if (
+    code === 'unauthenticated' ||
+    code === 'permission_denied' ||
+    code === 'pubkey_mismatch' ||
+    code === 'tofu_storage_error'
+  ) {
+    return true;
+  }
+  return /\b(?:unauthenticated|permission_denied|401|403)\b|cert(?:ificate)?[\s_-]*fingerprint|tofu[\s_-]*mismatch|pubkey[\s_-]*mismatch/i.test(
+    message,
+  );
 }

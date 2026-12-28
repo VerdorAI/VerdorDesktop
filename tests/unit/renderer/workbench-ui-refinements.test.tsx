@@ -733,6 +733,10 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
       createdUnixMs: String(Date.now()),
     } as unknown as PendingApproval__Output;
 
+    useConnectionStore.setState((prev) => ({
+      ...prev,
+      connection: { ...prev.connection, status: 'connected', reconnecting: false },
+    }));
     useSessionStore.setState((prev) => ({
       ...prev,
       activeSessionId: 'sess-1',

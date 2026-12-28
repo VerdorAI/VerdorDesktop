@@ -415,7 +415,9 @@
       "runningInBackground": "正在后台运行"
     },
     "statusBar": {
-      "disconnected": "未连接"
+      "disconnected": "未连接",
+      "reconnecting": "正在重连服务",
+      "serviceDisconnected": "服务连接已断开"
     },
     "titleBar": {
       "parentSessionFallback": "父会话",

@@ -2421,7 +2421,7 @@ export class DesktopUpdaterService extends EventEmitter {
         try {
           let nextState: ConnectionState;
           if (explicitNodeId && typeof this.manager.connectDevice === 'function') {
-            const dev = await this.manager.connectDevice(explicitNodeId);
+            const dev = await this.manager.connectDevice(explicitNodeId, { preserveFocus: true });
             nextState = {
               status: dev.status,
               mode: dev.mode,

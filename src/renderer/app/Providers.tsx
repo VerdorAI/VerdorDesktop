@@ -652,9 +652,50 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       }
     });
 
-    // 多设备并发池状态同步 + 分级水合（Tiered Hydration）+ 单节点精准断连清理。
+    // 多设备并发池状态同步 + 分级水合（Tiered Hydration）+ 单节点精准断连清理（区分被动保活终态保留当前阅读对话现场，`design/0094`）。
     const connectedDeviceIds = new Set<string>();
     const deferredHydrateTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const deferredPassiveCleanupNodes = new Map<string, { readonly wasLocal: boolean }>();
+
+    const resolveActiveSessionOwningNodeId = (): string | null => {
+      const sess = useSessionStore.getState();
+      if (!sess.activeSessionId) return null;
+      if (sess.activeSessionKey?.sessionId === sess.activeSessionId && sess.activeSessionKey.nodeId) {
+        return sess.activeSessionKey.nodeId;
+      }
+      return sess.nodeIdBySessionId[sess.activeSessionId] ?? null;
+    };
+
+    const flushDeferredPassiveCleanups = () => {
+      if (deferredPassiveCleanupNodes.size === 0) return;
+      const activeOwningNode = resolveActiveSessionOwningNodeId();
+      const conn = useConnectionStore.getState();
+      const remainingLiveCount = conn.devices.filter((d) => isDeviceLive(d)).length;
+      for (const [nodeId, meta] of Array.from(deferredPassiveCleanupNodes.entries())) {
+        const dev = conn.devicesById[nodeId];
+        if (dev && isDeviceLive(dev)) {
+          deferredPassiveCleanupNodes.delete(nodeId);
+          continue;
+        }
+        // 一旦用户离开该断连节点的对话页（或转为显式主动断开），立即补做该节点 Store 清理
+        const stillRetained =
+          Boolean(dev && dev.status === 'error' && dev.passiveDisconnect) &&
+          activeOwningNode === nodeId;
+        if (!stillRetained) {
+          deferredPassiveCleanupNodes.delete(nodeId);
+          cleanupDisconnectedNodeStores(nodeId, remainingLiveCount, meta.wasLocal);
+        }
+      }
+    };
+
+    const unsubPassiveCleanupOnSessionLeave = useSessionStore.subscribe((next, prev) => {
+      if (
+        next.activeSessionId !== prev.activeSessionId ||
+        next.activeSessionKey?.nodeId !== prev.activeSessionKey?.nodeId
+      ) {
+        flushDeferredPassiveCleanups();
+      }
+    });
 
     const hydrateConnectedNodeTiered = (device: DeviceRecord) => {
       const nodeId = device.deviceId;
@@ -700,11 +741,15 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       const remainingLiveCount = nextDevices.filter((d) => isDeviceLive(d)).length;
 
       for (const dev of nextDevices) {
-        if (dev.status === 'connected' && !connectedDeviceIds.has(dev.deviceId)) {
-          hydrateConnectedNodeTiered(dev);
+        if (dev.status === 'connected') {
+          deferredPassiveCleanupNodes.delete(dev.deviceId);
+          if (!connectedDeviceIds.has(dev.deviceId)) {
+            hydrateConnectedNodeTiered(dev);
+          }
         }
       }
 
+      const activeOwningNodeId = resolveActiveSessionOwningNodeId();
       for (const prevId of [...connectedDeviceIds]) {
         if (nextConnected.has(prevId)) continue;
         const latestDev = nextDevices.find((d) => d.deviceId === prevId);
@@ -718,9 +763,19 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           const wasLocal = Boolean(
             latestDev?.isLocalTransport ?? prevDevicesById[prevId]?.isLocalTransport,
           );
-          cleanupDisconnectedNodeStores(prevId, remainingLiveCount, wasLocal);
+          // 被动保活 60s 终态且用户正停留于该节点活跃对话页时，暂缓清空对话视图，原地冻结等待一键重连或切离（design/0094）。
+          const preserveCurrentSessionScene =
+            Boolean(latestDev && latestDev.status === 'error' && latestDev.passiveDisconnect) &&
+            activeOwningNodeId === prevId;
+          if (preserveCurrentSessionScene) {
+            deferredPassiveCleanupNodes.set(prevId, { wasLocal });
+          } else {
+            deferredPassiveCleanupNodes.delete(prevId);
+            cleanupDisconnectedNodeStores(prevId, remainingLiveCount, wasLocal);
+          }
         }
       }
+      flushDeferredPassiveCleanups();
 
       connectedDeviceIds.clear();
       for (const id of nextConnected) {
@@ -1533,6 +1588,8 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       cancelled = true;
       registerDraftNodePoolProbe(null);
       unsubFocusedProjection();
+      unsubPassiveCleanupOnSessionLeave();
+      deferredPassiveCleanupNodes.clear();
       unsubDevices();
       for (const timer of deferredHydrateTimers.values()) {
         clearTimeout(timer);

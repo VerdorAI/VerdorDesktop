@@ -130,6 +130,23 @@ export function isDeviceLive(device: Pick<DeviceRecord, 'status' | 'reconnecting
   return device.status === 'connected' || Boolean(device.reconnecting);
 }
 
+/**
+ * 判断设备是否处于被动保活终态且用户当前正停留在归属该设备的对话页（`design/0094`）。
+ *
+ * @remarks
+ * 区分用户主动断开（清空离场）与被动保活 60s 终态（正阅读该节点对话时暂缓清空与踢离路由，
+ * 保留只读现场与原地一键重连入口）。
+ */
+export function isDevicePassiveErrorRetained(
+  device: Pick<DeviceRecord, 'deviceId' | 'status' | 'passiveDisconnect'> | null | undefined,
+): boolean {
+  if (!device || device.status !== 'error' || !device.passiveDisconnect) {
+    return false;
+  }
+  const activeKey = getActiveSessionKey();
+  return Boolean(activeKey.sessionId && activeKey.nodeId === device.deviceId);
+}
+
 /** 判断设备记录是否处于明确已连接态。 */
 export function isDeviceConnected(device: Pick<DeviceRecord, 'status'> | null | undefined): boolean {
   return Boolean(device && device.status === 'connected');
@@ -148,7 +165,7 @@ export function hasAnyLiveDeviceInStore(
   return state.nodes.some((n) => n.status === 'connected');
 }
 
-/** 判断指定 `nodeId` 在当前连接池中是否处于存活（已连接或重连中）态。 */
+/** 判断指定 `nodeId` 在当前连接池中是否处于存活（已连接或重连中）态，或在当前对话页保留被动保活断连现场。 */
 export function isNodeLiveInStore(
   state: Pick<ConnectionStoreState, 'devices' | 'devicesById' | 'connection' | 'activeNodeId' | 'focusedNodeId' | 'nodes'>,
   nodeId: string,
@@ -157,7 +174,7 @@ export function isNodeLiveInStore(
   if (!clean) return false;
   if (state.devices.length > 0) {
     const dev = state.devicesById[clean];
-    if (isDeviceLive(dev)) {
+    if (isDeviceLive(dev) || isDevicePassiveErrorRetained(dev)) {
       return true;
     }
     if (
@@ -169,6 +186,18 @@ export function isNodeLiveInStore(
       return true;
     }
     return false;
+  }
+  const activeKey = getActiveSessionKey();
+  const retainedSinglePassiveError =
+    state.connection.status === 'error' &&
+    Boolean(state.connection.passiveDisconnect) &&
+    Boolean(activeKey.sessionId) &&
+    (state.activeNodeId === clean ||
+      state.focusedNodeId === clean ||
+      state.connection.handshake?.daemonId === clean ||
+      activeKey.nodeId === clean);
+  if (retainedSinglePassiveError) {
+    return true;
   }
   return (
     (state.connection.status === 'connected' || Boolean(state.connection.reconnecting)) &&
@@ -241,6 +270,9 @@ export function projectDeviceToConnectionState(
     latencyMs: device.latencyMs,
     reconnecting: device.reconnecting,
     reconnectAttempt: device.reconnectAttempt,
+    lastHeartbeatUnixMs: device.lastHeartbeatUnixMs ?? null,
+    reconnectSinceUnixMs: device.reconnectSinceUnixMs ?? null,
+    passiveDisconnect: device.passiveDisconnect,
   };
 }
 
@@ -449,7 +481,7 @@ function computeNextFocusedNodeForPool(params: {
   const activeKey = getActiveSessionKey();
   if (activeKey.sessionId && activeKey.nodeId) {
     const sessionDevice = devicesById[activeKey.nodeId];
-    if (sessionDevice && isDeviceLive(sessionDevice)) {
+    if (sessionDevice && (isDeviceLive(sessionDevice) || isDevicePassiveErrorRetained(sessionDevice))) {
       return sessionDevice.deviceId;
     }
   }

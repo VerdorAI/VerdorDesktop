@@ -329,7 +329,12 @@ import type { BrowserHubRelaySession, BrowserWebSocketFactory } from './hub-rela
 import { WebNotificationsBridge } from './notifications';
 import { WebDiagnosticsBridge, type WebDiagnosticsNodeHandle } from './diagnostics';
 import * as pluginRpc from './plugin-rpc';
-import { isVirtualRelayUrl, normalizeBaseUrl, type ConnectEndpointConfig } from './rpc';
+import {
+  invokeConnectUnary,
+  isVirtualRelayUrl,
+  normalizeBaseUrl,
+  type ConnectEndpointConfig,
+} from './rpc';
 import * as serviceRpc from './service-rpc';
 import {
   migrateDeviceMetadataInStorage,
@@ -341,11 +346,14 @@ import {
   removeProfileFromStorage,
   upsertProfileInStorage,
 } from './storage';
-import { WebStreamHub } from './streams';
+import { WebStreamHub, type WebNodeNoticeLivenessEvent } from './streams';
 import { WebUpdaterBridge } from './updater';
 
 const MAX_WEB_SOFT_CONCURRENT = 6;
 const MAX_WEB_HARD_CONCURRENT = 12;
+const WEB_LIVENESS_PROBE_TIMEOUT_MS = 5_000;
+const WEB_RECONNECT_MAX_WINDOW_MS = 60_000;
+const WEB_VISIBILITY_RESUME_PROBE_THRESHOLD_MS = 15_000;
 
 interface WebNodeSlot {
   nodeId: string;
@@ -361,6 +369,13 @@ interface WebNodeSlot {
   relayReconnectPromise: Promise<void> | null;
   cancelRelayReconnect: (() => void) | null;
   smoothedRelayLatencyMs: number | null;
+  lastHeartbeatUnixMs: number | null;
+  reconnectSinceUnixMs: number | null;
+  passiveDisconnect: boolean;
+  reconnectBudgetTimer: ReturnType<typeof setTimeout> | null;
+  livenessProbeInFlight: Promise<boolean> | null;
+  epochRefreshInFlight: boolean;
+  lastLivenessError: string | null;
   readonly dynamicRelayFetch: typeof globalThis.fetch;
   generation: number;
   hubRelayDialInFlight: boolean;
@@ -504,6 +519,7 @@ export class WebConnectAdapter implements VerdorClient {
   private memoryProfiles: RemoteNodeProfile[] = [];
   private memoryPreferences: DesktopPreferences;
   private readonly nowFn: () => number;
+  private readonly onDocumentVisibilityChangeBound: () => void;
 
   /**
    * 构造纯 Web Connect 适配器实例并恢复 `localStorage` 中的非敏感偏好、设备元数据与节点档案。
@@ -526,7 +542,20 @@ export class WebConnectAdapter implements VerdorClient {
     this.memoryPreferences = readPreferencesFromStorage();
     this.memoryProfiles = readProfilesFromStorage([]);
     this.deviceMetadata = readDevicesMetadataFromStorage({});
-    this.streamHub = new WebStreamHub(options.streamBatchWindowMs ?? 20);
+    this.streamHub = new WebStreamHub(options.streamBatchWindowMs ?? 20, this.nowFn);
+    this.streamHub.setNodeAlivePredicate((nodeId) => {
+      const slot = this.nodeSlots.get(nodeId);
+      return Boolean(slot && slot.connectionState.status === 'connected' && slot.connectBaseUrl);
+    });
+    this.streamHub.setNodeLivenessObserver((event) => {
+      this.handleWebNodeNoticeLiveness(event);
+    });
+    this.onDocumentVisibilityChangeBound = () => {
+      this.handleDocumentVisibilityChange();
+    };
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', this.onDocumentVisibilityChangeBound);
+    }
     this.streamHub.setSessionSnapshotFetcher((sid, nodeId) =>
       nodeId ? this.forNode(nodeId).getSessionSnapshot(sid, 200) : this.getSessionSnapshot(sid, 200),
     );
@@ -1970,20 +1999,22 @@ export class WebConnectAdapter implements VerdorClient {
     return this.root.streamHub.onConnectionState(cb);
   }
 
-  /** 订阅节点级轻量通知帧，返回幂等注销函数；已连接时自动为全部在线节点启动 `WatchNotices` 流。 */
+  /** 订阅节点级轻量通知帧，返回幂等注销函数；已连接且尚未开启保活流的节点将自动补齐 `WatchNotices` 订阅。 */
   onNotice(cb: (frame: WithNodeId<NoticeFrame__Output>) => void): () => void {
-    const hadListeners = this.root.streamHub.hasNoticeListeners();
     const unsub = this.root.streamHub.onNotice(cb);
-    if (!hadListeners) {
-      for (const slot of this.root.nodeSlots.values()) {
-        if (slot.connectionState.status === 'connected' && slot.connectBaseUrl) {
-          this.root.streamHub.startWatchNotices(
-            this.root.getEndpointConfigForNode(slot.nodeId),
-            0,
-            0,
-            slot.nodeId,
-          );
-        }
+    for (const slot of this.root.nodeSlots.values()) {
+      if (
+        slot.connectionState.status === 'connected' &&
+        slot.connectBaseUrl &&
+        !slot.relayReconnectPromise &&
+        !this.root.streamHub.isWatchingNotices(slot.nodeId)
+      ) {
+        this.root.streamHub.startWatchNotices(
+          this.root.getEndpointConfigForNode(slot.nodeId),
+          0,
+          0,
+          slot.nodeId,
+        );
       }
     }
     return unsub;
@@ -2081,6 +2112,9 @@ export class WebConnectAdapter implements VerdorClient {
   /** 释放微批定时器、关闭全部中继加密隧道、清理 Hub 监听器并中止全部活动会话与后台流订阅（幂等）。 */
   dispose(): void {
     const root = this.root;
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', root.onDocumentVisibilityChangeBound);
+    }
     const relaysToClose: BrowserHubRelaySession[] = [];
     for (const slot of root.nodeSlots.values()) {
       slot.generation += 1;
@@ -2421,6 +2455,9 @@ export class WebConnectAdapter implements VerdorClient {
       reconnecting: false,
       reconnectAttempt: 0,
       lastPingUnixMs: null,
+      lastHeartbeatUnixMs: null,
+      reconnectSinceUnixMs: null,
+      passiveDisconnect: false,
     };
   }
 
@@ -2607,6 +2644,13 @@ export class WebConnectAdapter implements VerdorClient {
       relayReconnectPromise: null,
       cancelRelayReconnect: null,
       smoothedRelayLatencyMs: null,
+      lastHeartbeatUnixMs: null,
+      reconnectSinceUnixMs: null,
+      passiveDisconnect: false,
+      reconnectBudgetTimer: null,
+      livenessProbeInFlight: null,
+      epochRefreshInFlight: false,
+      lastLivenessError: null,
       dynamicRelayFetch: this.createSlotDynamicRelayFetch(() => slotRef),
       generation: 0,
       hubRelayDialInFlight: false,
@@ -2711,8 +2755,22 @@ export class WebConnectAdapter implements VerdorClient {
           this.deviceMetadata = all;
         }
 
+        const connectedNow = this.nowFn();
+        slot.lastHeartbeatUnixMs = connectedNow;
+        slot.reconnectSinceUnixMs = null;
+        slot.passiveDisconnect = false;
+        slot.lastLivenessError = null;
+        this.clearSlotLivenessBudgetTimer(slot);
+        this.updateSlotConnectionState(slot, {
+          ...slot.connectionState,
+          lastHeartbeatUnixMs: connectedNow,
+          reconnectSinceUnixMs: null,
+          passiveDisconnect: false,
+        });
+
         const endpoint = this.getEndpointConfigForNode(slot.nodeId);
-        if (slot.connectBaseUrl && this.streamHub.hasNoticeListeners()) {
+        // 节点建连后无条件启动并维持 WatchNotices 保活流，不再受 hasNoticeListeners() 门控（design/0094）
+        if (slot.connectBaseUrl) {
           this.streamHub.startWatchNotices(endpoint, 0, 0, slot.nodeId);
         }
         if (slot.connectBaseUrl && this.streamHub.hasCallbackListeners()) {
@@ -2867,7 +2925,11 @@ export class WebConnectAdapter implements VerdorClient {
     }
 
     const existingSlot = this.nodeSlots.get(deviceId);
-    if (existingSlot && existingSlot.connectionState.status === 'connected') {
+    if (
+      existingSlot &&
+      existingSlot.connectionState.status === 'connected' &&
+      !existingSlot.connectionState.reconnecting
+    ) {
       const existingRecord = this.buildDevicesSnapshot().devices.find(
         (d) => d.deviceId === deviceId,
       );
@@ -3255,6 +3317,13 @@ export class WebConnectAdapter implements VerdorClient {
         latencyMs: slot?.connectionState.latencyMs ?? null,
         reconnecting: Boolean(slot?.connectionState.reconnecting),
         reconnectAttempt: slot?.connectionState.reconnectAttempt ?? 0,
+        ...(slot?.connectionState.lastHeartbeatUnixMs !== undefined
+          ? { lastHeartbeatUnixMs: slot.connectionState.lastHeartbeatUnixMs }
+          : {}),
+        ...(slot?.connectionState.reconnectSinceUnixMs !== undefined
+          ? { reconnectSinceUnixMs: slot.connectionState.reconnectSinceUnixMs }
+          : {}),
+        ...(slot?.connectionState.passiveDisconnect ? { passiveDisconnect: true } : {}),
         error: slot?.connectionState.error ?? null,
         connectedAtUnixMs: slot?.connectionState.connectedAtUnixMs ?? null,
         lastSeenUnixMs:
@@ -3358,6 +3427,7 @@ export class WebConnectAdapter implements VerdorClient {
   }
 
   private clearSlotEndpointState(slot: WebNodeSlot): BrowserHubRelaySession | null {
+    this.clearSlotLivenessBudgetTimer(slot);
     const previousRelay = slot.activeRelaySession;
     const cancelReconnect = slot.cancelRelayReconnect;
     slot.cancelRelayReconnect = null;
@@ -3371,6 +3441,313 @@ export class WebConnectAdapter implements VerdorClient {
     slot.bearerToken = null;
     this.hubClient.unregisterActiveTunnel(slot.nodeId);
     return previousRelay;
+  }
+
+  private clearSlotLivenessBudgetTimer(slot: WebNodeSlot): void {
+    if (slot.reconnectBudgetTimer !== null) {
+      clearTimeout(slot.reconnectBudgetTimer);
+      slot.reconnectBudgetTimer = null;
+    }
+  }
+
+  private handleWebNodeNoticeLiveness(event: WebNodeNoticeLivenessEvent): void {
+    const slot = this.nodeSlots.get(event.nodeId);
+    if (!slot || slot.connectionState.status !== 'connected') {
+      return;
+    }
+    const expectedGen = slot.generation;
+
+    if (event.kind === 'alive') {
+      slot.lastHeartbeatUnixMs = event.receivedAtUnixMs;
+      if (!slot.relayReconnectPromise && (slot.connectionState.reconnecting || slot.reconnectSinceUnixMs !== null)) {
+        this.clearSlotLivenessBudgetTimer(slot);
+        slot.reconnectSinceUnixMs = null;
+        slot.lastLivenessError = null;
+        slot.passiveDisconnect = false;
+        this.updateSlotConnectionState(slot, {
+          ...slot.connectionState,
+          reconnecting: false,
+          reconnectAttempt: 0,
+          reconnectSinceUnixMs: null,
+          lastHeartbeatUnixMs: event.receivedAtUnixMs,
+          passiveDisconnect: false,
+          error: null,
+        });
+      } else {
+        slot.connectionState = {
+          ...slot.connectionState,
+          lastHeartbeatUnixMs: event.receivedAtUnixMs,
+        };
+        if (this.focusedNodeId === slot.nodeId) {
+          this.connectionState = slot.connectionState;
+        }
+      }
+      const prevEpoch = slot.connectionState.handshake?.daemonEpoch ?? '';
+      const epochChanged =
+        event.epochChanged || Boolean(prevEpoch && event.daemonEpoch && prevEpoch !== event.daemonEpoch);
+      if (epochChanged) {
+        void this.refreshWebSlotAfterEpochChange(slot, expectedGen);
+      }
+      return;
+    }
+
+    // Web 端 hub_zk_relay 双源仲裁：隧道自动换票重连期间暂停 WatchNotices 独立探测与 60s 计时（design/0094）
+    if (slot.relayReconnectPromise !== null) {
+      return;
+    }
+
+    if (event.kind === 'soft_timeout') {
+      void this.probeWebSlotHandshake(slot, event.gen);
+      return;
+    }
+
+    if (event.fatal) {
+      this.streamHub.stopWatchNotices(slot.nodeId);
+      this.failWebSlotPassively(slot, event.error);
+      return;
+    }
+    this.enterWebSlotReconnecting(slot, event.error, event.attempt);
+  }
+
+  private enterWebSlotReconnecting(slot: WebNodeSlot, errorMsg: string, attemptHint?: number): void {
+    if (slot.connectionState.status !== 'connected' || slot.relayReconnectPromise !== null) {
+      return;
+    }
+    const nowMs = this.nowFn();
+    slot.lastLivenessError = errorMsg || slot.lastLivenessError;
+    if (slot.reconnectSinceUnixMs === null) {
+      slot.reconnectSinceUnixMs = nowMs;
+      const attempt = Math.max(1, attemptHint ?? 1);
+      this.armWebSlotReconnectBudgetTimer(slot);
+      this.updateSlotConnectionState(slot, {
+        ...slot.connectionState,
+        reconnecting: true,
+        reconnectAttempt: attempt,
+        reconnectSinceUnixMs: nowMs,
+      });
+      return;
+    }
+
+    if (nowMs - slot.reconnectSinceUnixMs >= WEB_RECONNECT_MAX_WINDOW_MS) {
+      this.streamHub.stopWatchNotices(slot.nodeId);
+      this.failWebSlotPassively(slot, slot.lastLivenessError || errorMsg);
+      return;
+    }
+    if (slot.reconnectBudgetTimer === null) {
+      this.armWebSlotReconnectBudgetTimer(slot);
+    }
+    const nextAttempt = Math.max((slot.connectionState.reconnectAttempt ?? 0) + 1, attemptHint ?? 1);
+    this.updateSlotConnectionState(slot, {
+      ...slot.connectionState,
+      reconnecting: true,
+      reconnectAttempt: nextAttempt,
+      reconnectSinceUnixMs: slot.reconnectSinceUnixMs,
+    });
+  }
+
+  private armWebSlotReconnectBudgetTimer(slot: WebNodeSlot): void {
+    this.clearSlotLivenessBudgetTimer(slot);
+    const expectedGen = slot.generation;
+    const since = slot.reconnectSinceUnixMs ?? this.nowFn();
+    const remainMs = Math.max(0, WEB_RECONNECT_MAX_WINDOW_MS - (this.nowFn() - since));
+    slot.reconnectBudgetTimer = setTimeout(() => {
+      slot.reconnectBudgetTimer = null;
+      if (
+        slot.generation !== expectedGen ||
+        slot.connectionState.status !== 'connected' ||
+        slot.relayReconnectPromise !== null
+      ) {
+        return;
+      }
+      this.streamHub.stopWatchNotices(slot.nodeId);
+      this.failWebSlotPassively(
+        slot,
+        slot.lastLivenessError || '服务连接已中断且重连超时，请点击重新连接',
+      );
+    }, remainMs);
+  }
+
+  private probeWebSlotHandshake(slot: WebNodeSlot, noticeGen?: number): Promise<boolean> {
+    if (slot.livenessProbeInFlight) {
+      return slot.livenessProbeInFlight;
+    }
+    const expectedGen = slot.generation;
+    const prevEpoch = slot.connectionState.handshake?.daemonEpoch ?? '';
+    const ep = this.getEndpointConfigForNode(slot.nodeId);
+    if (!ep.baseUrl) {
+      return Promise.resolve(false);
+    }
+    let task: Promise<boolean> | null = null;
+    task = (async (): Promise<boolean> => {
+      try {
+        const freshHs = await invokeConnectUnary<Record<string, unknown>, HandshakeResponse__Output>(
+          ep,
+          'verdor.core.v1.NodeService',
+          'Handshake',
+          {
+            clientKind: 'web',
+            clientId: this.memoryPreferences.clientId,
+            clientVersion: 'web',
+            protocolVersion: 1,
+          },
+          { timeoutMs: WEB_LIVENESS_PROBE_TIMEOUT_MS },
+        );
+        if (slot.generation !== expectedGen || slot.connectionState.status !== 'connected') {
+          return false;
+        }
+        const nowMs = this.nowFn();
+        slot.lastHeartbeatUnixMs = nowMs;
+        const confirmed = this.streamHub.confirmNodeLivenessProbe(slot.nodeId, noticeGen);
+        const wasReconnecting = Boolean(slot.connectionState.reconnecting || slot.reconnectSinceUnixMs !== null);
+        if (wasReconnecting && !slot.relayReconnectPromise) {
+          this.clearSlotLivenessBudgetTimer(slot);
+          slot.reconnectSinceUnixMs = null;
+          slot.lastLivenessError = null;
+          slot.passiveDisconnect = false;
+          this.updateSlotConnectionState(slot, {
+            ...slot.connectionState,
+            reconnecting: false,
+            reconnectAttempt: 0,
+            reconnectSinceUnixMs: null,
+            lastHeartbeatUnixMs: nowMs,
+            passiveDisconnect: false,
+            error: null,
+          });
+        } else {
+          slot.connectionState = {
+            ...slot.connectionState,
+            lastHeartbeatUnixMs: nowMs,
+          };
+          if (this.focusedNodeId === slot.nodeId) {
+            this.connectionState = slot.connectionState;
+          }
+        }
+        if ((!confirmed || wasReconnecting) && !slot.relayReconnectPromise && slot.connectBaseUrl) {
+          this.streamHub.startWatchNotices(this.getEndpointConfigForNode(slot.nodeId), 0, 0, slot.nodeId);
+        }
+        if (prevEpoch && freshHs?.daemonEpoch && prevEpoch !== freshHs.daemonEpoch) {
+          void this.refreshWebSlotAfterEpochChange(slot, expectedGen, freshHs);
+        }
+        return true;
+      } catch (err) {
+        if (
+          slot.generation !== expectedGen ||
+          slot.connectionState.status !== 'connected' ||
+          slot.relayReconnectPromise !== null
+        ) {
+          return false;
+        }
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (isFatalWebLivenessError(err, errMsg)) {
+          this.streamHub.stopWatchNotices(slot.nodeId);
+          this.failWebSlotPassively(slot, errMsg);
+          return false;
+        }
+        this.enterWebSlotReconnecting(slot, errMsg);
+        if (slot.connectBaseUrl && !this.streamHub.isWatchingNotices(slot.nodeId)) {
+          this.streamHub.startWatchNotices(this.getEndpointConfigForNode(slot.nodeId), 0, 0, slot.nodeId);
+        }
+        return false;
+      } finally {
+        if (slot.livenessProbeInFlight === task) {
+          slot.livenessProbeInFlight = null;
+        }
+      }
+    })();
+
+    slot.livenessProbeInFlight = task;
+    return task;
+  }
+
+  private async refreshWebSlotAfterEpochChange(
+    slot: WebNodeSlot,
+    expectedGen: number,
+    preFetchedHs?: HandshakeResponse__Output,
+  ): Promise<void> {
+    if (slot.epochRefreshInFlight) return;
+    const ep = this.getEndpointConfigForNode(slot.nodeId);
+    if (!ep.baseUrl) return;
+    slot.epochRefreshInFlight = true;
+    try {
+      const [freshHs, freshHarnesses] = await Promise.all([
+        preFetchedHs
+          ? Promise.resolve(preFetchedHs)
+          : invokeConnectUnary<Record<string, unknown>, HandshakeResponse__Output>(
+              ep,
+              'verdor.core.v1.NodeService',
+              'Handshake',
+              {
+                clientKind: 'web',
+                clientId: this.memoryPreferences.clientId,
+                clientVersion: 'web',
+                protocolVersion: 1,
+              },
+              { timeoutMs: WEB_LIVENESS_PROBE_TIMEOUT_MS },
+            ),
+        serviceRpc.listHarnessesViaConnect(ep, false).catch(() => slot.connectionState.harnesses),
+      ]);
+      if (slot.generation !== expectedGen || slot.connectionState.status !== 'connected') {
+        return;
+      }
+      this.updateSlotConnectionState(slot, {
+        ...slot.connectionState,
+        handshake: freshHs,
+        harnesses: [...freshHarnesses],
+      });
+      this.streamHub.refreshNodeSessionSnapshots(slot.nodeId, ep);
+    } catch {
+      // 静默容忍短暂抖动，交由后续看门狗闭环
+    } finally {
+      slot.epochRefreshInFlight = false;
+    }
+  }
+
+  private failWebSlotPassively(slot: WebNodeSlot, errorMessage: string): void {
+    this.clearSlotLivenessBudgetTimer(slot);
+    const prevRelay = this.clearSlotEndpointState(slot);
+    if (prevRelay) {
+      void prevRelay.close().catch(() => undefined);
+    }
+    this.streamHub.abortNodeStreamsAndFlush(slot.nodeId);
+    slot.reconnectSinceUnixMs = null;
+    slot.lastLivenessError = null;
+    slot.passiveDisconnect = true;
+
+    this.updateSlotConnectionState(slot, {
+      ...slot.connectionState,
+      status: 'error',
+      error: errorMessage,
+      connectedAtUnixMs: null,
+      latencyMs: null,
+      reconnecting: false,
+      reconnectAttempt: 0,
+      reconnectSinceUnixMs: null,
+      passiveDisconnect: true,
+      lastPingUnixMs: null,
+    });
+  }
+
+  private handleDocumentVisibilityChange(): void {
+    if (typeof document === 'undefined') return;
+    const hidden = document.visibilityState === 'hidden';
+    this.streamHub.setVisibilityWatchdogPaused(hidden);
+    if (hidden) {
+      return;
+    }
+    const nowMs = this.nowFn();
+    for (const slot of this.nodeSlots.values()) {
+      if (
+        slot.connectionState.status !== 'connected' ||
+        !slot.connectBaseUrl ||
+        slot.relayReconnectPromise !== null
+      ) {
+        continue;
+      }
+      const baseline = slot.lastHeartbeatUnixMs ?? slot.connectionState.connectedAtUnixMs ?? 0;
+      if (nowMs - baseline > WEB_VISIBILITY_RESUME_PROBE_THRESHOLD_MS) {
+        void this.probeWebSlotHandshake(slot);
+      }
+    }
   }
 
   private getEndpointConfig(): ConnectEndpointConfig {
@@ -3483,6 +3860,12 @@ export class WebConnectAdapter implements VerdorClient {
       });
       void gate.catch(() => undefined);
       slot.relayReconnectPromise = gate;
+      // 双源仲裁：Web 中继隧道接管重连后立即暂停 WatchNotices 独立 60s 计时与流重试（design/0094）
+      this.clearSlotLivenessBudgetTimer(slot);
+      this.streamHub.stopWatchNotices(slot.nodeId);
+      if (slot.reconnectSinceUnixMs === null) {
+        slot.reconnectSinceUnixMs = this.nowFn();
+      }
       slot.cancelRelayReconnect = () => {
         if (activeBackoffTimer !== null) {
           clearTimeout(activeBackoffTimer);
@@ -3558,6 +3941,7 @@ export class WebConnectAdapter implements VerdorClient {
         ...slot.connectionState,
         reconnecting: true,
         reconnectAttempt: attempt,
+        reconnectSinceUnixMs: slot.reconnectSinceUnixMs,
       });
 
       const baseDelay = Math.min(
@@ -3595,6 +3979,8 @@ export class WebConnectAdapter implements VerdorClient {
           return;
         }
 
+        const prevEpoch = slot.connectionState.handshake?.daemonEpoch ?? '';
+        const recoveredNow = this.nowFn();
         slot.connectBaseUrl = 'http://verdor-relay.internal';
         slot.bearerToken = null;
         slot.connectTransport = redialed.connectTransport;
@@ -3604,6 +3990,11 @@ export class WebConnectAdapter implements VerdorClient {
         this.hubClient.registerActiveTunnel(slot.nodeId, redialed.normalizedHubUrl);
         slot.cancelRelayReconnect = null;
         slot.relayReconnectPromise = null;
+        slot.lastHeartbeatUnixMs = recoveredNow;
+        slot.reconnectSinceUnixMs = null;
+        slot.passiveDisconnect = false;
+        slot.lastLivenessError = null;
+        this.clearSlotLivenessBudgetTimer(slot);
 
         this.updateSlotConnectionState(slot, {
           ...slot.connectionState,
@@ -3611,17 +4002,22 @@ export class WebConnectAdapter implements VerdorClient {
           handshake: redialed.handshake,
           reconnecting: false,
           reconnectAttempt: 0,
+          reconnectSinceUnixMs: null,
+          lastHeartbeatUnixMs: recoveredNow,
+          passiveDisconnect: false,
           error: null,
         });
 
         resolveGate();
 
         const ep = this.getEndpointConfigForNode(slot.nodeId);
-        if (this.streamHub.hasNoticeListeners()) {
-          this.streamHub.startWatchNotices(ep, 0, 0, slot.nodeId);
-        }
+        // 隧道恢复后无条件重启节点级 WatchNotices 保活流
+        this.streamHub.startWatchNotices(ep, 0, 0, slot.nodeId);
         if (this.streamHub.hasCallbackListeners()) {
           this.streamHub.startSubscribeCallbacks(ep, 0, slot.nodeId);
+        }
+        if (prevEpoch && redialed.handshake.daemonEpoch && prevEpoch !== redialed.handshake.daemonEpoch) {
+          void this.refreshWebSlotAfterEpochChange(slot, gen, redialed.handshake);
         }
         return;
       } catch (err) {
@@ -3663,8 +4059,11 @@ export class WebConnectAdapter implements VerdorClient {
   }
 
   private failRelayConnectionTerminally(slot: WebNodeSlot, err?: Error): void {
+    this.clearSlotLivenessBudgetTimer(slot);
     this.clearSlotEndpointState(slot);
     this.streamHub.abortNodeStreamsAndFlush(slot.nodeId);
+    slot.reconnectSinceUnixMs = null;
+    slot.passiveDisconnect = true;
 
     const message = err
       ? `中继加密隧道已断开：${err.message}`
@@ -3673,13 +4072,13 @@ export class WebConnectAdapter implements VerdorClient {
     this.updateSlotConnectionState(slot, {
       ...slot.connectionState,
       status: 'error',
-      handshake: null,
-      harnesses: [],
       error: message,
       connectedAtUnixMs: null,
       latencyMs: null,
       reconnecting: false,
       reconnectAttempt: 0,
+      reconnectSinceUnixMs: null,
+      passiveDisconnect: true,
       lastPingUnixMs: null,
     });
   }
@@ -3729,6 +4128,15 @@ export function createWebAdapter(options?: WebAdapterOptions): WebConnectAdapter
 // ==============================
 // 私有重连分类与取消信号等待辅助
 // ==============================
+
+function isFatalWebLivenessError(err: unknown, message: string): boolean {
+  if (isTerminalWebRelayReconnectError(err)) {
+    return true;
+  }
+  return /\b(?:unauthenticated|permission_denied)\b|HTTP\s*(?:401|403)\b|cert(?:ificate)?[\s_-]*fingerprint|tofu[\s_-]*mismatch|pubkey[\s_-]*mismatch/i.test(
+    message,
+  );
+}
 
 function isTerminalWebRelayReconnectError(err: unknown): boolean {
   if (!err || typeof err !== 'object') {

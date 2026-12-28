@@ -267,7 +267,7 @@ describe('BUG 0195 · 前景静默双轨态、主活动隔离与子代理状态�
     expect(deriveLiveActivitySnapshot({ ...toolOpts, nowMs: 1_005_000 + LIVE_ASYNC_WAIT_AFTER_TOOL_MS - 500 }).phase).toBe('thinking');
     expect(deriveLiveActivitySnapshot({ ...toolOpts, nowMs: 1_005_000 + LIVE_ASYNC_WAIT_AFTER_TOOL_MS + 100 }).phase).toBe('waiting_async');
 
-    // 4. 反例：IsDaemon=true 与 Durable=true Cron 超过 30s 照常报 stalled，绝不误判 waiting_async
+    // 4. 反例：IsDaemon=true 与 Durable=true Cron 超过 30s 保持正常 writing，既不误判 waiting_async 也不再误报 stalled
     const daemonCmd = makeScheduleTask({
       taskId: 'daemon-1',
       category: 'TASK_CATEGORY_EXTERNAL_ASYNC_COMMAND',
@@ -288,8 +288,9 @@ describe('BUG 0195 · 前景静默双轨态、主活动隔离与子代理状态�
       turnDispatchedAsyncWaiter: true,
       nowMs: 1_005_000 + LIVE_STALL_THRESHOLD_MS + 2_000,
     });
-    expect(counter.phase).toBe('stalled');
-    expect(counter.isStalled).toBe(true);
+    expect(counter.phase).toBe('writing');
+    expect(counter.isWaitingAsync).toBeUndefined();
+    expect(counter.isStalled).toBe(false);
   });
 
   it('reconcileSubagentAliases 保留别名终态 idle，SubagentConversationView 对 unknown 显式渲染中性状态未知', () => {

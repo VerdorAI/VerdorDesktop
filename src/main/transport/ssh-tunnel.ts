@@ -9,7 +9,11 @@ import {
   isSocketPathWithinLimit,
   MAX_SOCKET_PATH_BYTES,
 } from '../daemon/paths';
-import { createBaseChannelOptions, type DialedTransport } from './types';
+import {
+  createBaseChannelOptions,
+  type DialedTransport,
+  type TransportLifecycleHandlers,
+} from './types';
 
 // ==============================
 // 导出 SSH 隧道管理器与拨号函数
@@ -27,6 +31,30 @@ export class ManagedSshTunnel {
   private proc: ChildProcess | null = null;
   private tmpDir: string | null = null;
   private localSock: string | null = null;
+  private stopping = false;
+  private exitedUnexpectedlyError: Error | null = null;
+  private readonly lifecycleListeners = new Set<TransportLifecycleHandlers>();
+
+  /**
+   * 绑定 SSH 隧道运行期生命周期监听器（监听 `ssh` 子进程意外退出并通知上层触发传输级重拨号，`design/0094`）。
+   */
+  public bindLifecycle(handlers: TransportLifecycleHandlers): () => void {
+    this.lifecycleListeners.add(handlers);
+    if (this.exitedUnexpectedlyError && handlers.onTerminalDisconnect) {
+      const captured = this.exitedUnexpectedlyError;
+      queueMicrotask(() => {
+        if (!this.lifecycleListeners.has(handlers)) return;
+        try {
+          handlers.onTerminalDisconnect?.(captured);
+        } catch {
+          // 忽略监听器异常
+        }
+      });
+    }
+    return () => {
+      this.lifecycleListeners.delete(handlers);
+    };
+  }
 
   /**
    * 启动 SSH UDS 本地端口转发并等待本地套接字文件就绪。
@@ -42,6 +70,8 @@ export class ManagedSshTunnel {
    */
   public async start(config: SshTunnelRemoteConfig, timeoutMs = 10_000): Promise<string> {
     await this.stop();
+    this.stopping = false;
+    this.exitedUnexpectedlyError = null;
 
     const { tmpDir, localSock } = allocateShortTunnelDir();
     assertSocketPathWithinLimit(localSock);
@@ -118,6 +148,25 @@ export class ManagedSshTunnel {
         }, timeoutMs);
       });
 
+      // 启动就绪后挂载运行期意外退出监听，驱动 ConnectionManager 执行 SSH 传输级重拨号（design/0094）
+      child.once('exit', (code, signal) => {
+        if (this.stopping || this.proc !== child) {
+          return;
+        }
+        this.proc = null;
+        const exitErr = new Error(
+          `SSH tunnel exited unexpectedly (code=${code ?? 'null'}, signal=${signal ?? 'null'}): ${stderrBuf.trim()}`,
+        );
+        this.exitedUnexpectedlyError = exitErr;
+        for (const listener of Array.from(this.lifecycleListeners)) {
+          try {
+            listener.onTerminalDisconnect?.(exitErr);
+          } catch {
+            // 忽略单个监听器回调异常
+          }
+        }
+      });
+
       return localSock;
     } catch (err) {
       await this.stop();
@@ -133,6 +182,9 @@ export class ManagedSshTunnel {
    * 随后清理临时目录以防泄漏孤儿套接字文件。
    */
   public async stop(): Promise<void> {
+    this.stopping = true;
+    this.exitedUnexpectedlyError = null;
+    this.lifecycleListeners.clear();
     const proc = this.proc;
     this.proc = null;
 
@@ -196,6 +248,7 @@ export async function dialSshTunnelTransport(
     channelOptions: createBaseChannelOptions(),
     endpointAddress: `${config.sshTarget} -> ${config.remoteSocketPath}`,
     transportLabel: 'SSH UDS Tunnel',
+    bindLifecycle: (handlers) => tunnel.bindLifecycle(handlers),
     cleanup: () => tunnel.stop(),
   };
 }

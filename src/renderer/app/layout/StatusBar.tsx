@@ -26,8 +26,8 @@ export interface StatusBarProps {
  * `[Renderer]` 工作台底部 28px（`h-7`）低噪状态栏。
  *
  * @remarks
- * 采用语义化 `<footer>` 元素（`data-slot="status-bar"`），左侧显示节点连接状态、主机名或传输标签
- * 与守护进程 `daemonEpoch` 短标识；右侧显示当前会话绑定的执行引擎（Harness）品牌图标。
+ * 采用语义化 `<footer>` 元素（`data-slot="status-bar"`），左侧显示节点连接状态（含节点级保活重连中/已断开态）
+ * 与主机名或传输标签（底层运行参数收口至 L3 诊断弹窗，遵循 `spec/0007`）；右侧显示当前会话绑定的执行引擎品牌图标。
  * 仅依赖全局 Store 与内部 `React.useMemo`，无需额外注入专用 Context。
  */
 export const StatusBar: React.FC<StatusBarProps> = ({ className }) => {
@@ -41,11 +41,21 @@ export const StatusBar: React.FC<StatusBarProps> = ({ className }) => {
     [connection.harnesses, session?.harnessKind],
   );
 
-  const epochShort = hs?.daemonEpoch ? hs.daemonEpoch.slice(0, 8) : null;
+  const hostLabel = hs?.hostname || connection.transportLabel || '';
+  const statusLabel = connection.reconnecting
+    ? hostLabel
+      ? `${hostLabel} · ${t('app.statusBar.reconnecting')}`
+      : t('app.statusBar.reconnecting')
+    : connection.status === 'error'
+      ? hostLabel
+        ? `${hostLabel} · ${t('app.statusBar.serviceDisconnected')}`
+        : t('app.statusBar.serviceDisconnected')
+      : hostLabel || t('app.statusBar.disconnected');
 
   return (
     <footer
       data-slot="status-bar"
+      data-reconnecting={connection.reconnecting ? 'true' : undefined}
       className={cn(
         'contain-panel flex h-7 shrink-0 items-center justify-between gap-3 border-t border-border bg-sidebar/55 px-3 text-[11.5px] text-muted-foreground select-none',
         className,
@@ -53,15 +63,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({ className }) => {
     >
       <div className="flex min-w-0 items-center gap-2.5">
         <StatusIndicator
-          status={mapStatus(connection.status)}
-          label={hs?.hostname || connection.transportLabel || t('app.statusBar.disconnected')}
+          status={mapStatus(connection.status, Boolean(connection.reconnecting))}
+          label={statusLabel}
           className="text-[11.5px]"
         />
-        {epochShort ? (
-          <span className="hidden font-mono text-[11px] opacity-75 tabular sm:inline">
-            epoch {epochShort}
-          </span>
-        ) : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-2.5">
@@ -88,8 +93,12 @@ StatusBar.displayName = 'StatusBar';
 // 私有状态枚举映射辅助
 // ==============================
 
-// 将连接层状态机枚举映射为通用 StatusIndicator 视觉状态。
-function mapStatus(status: 'disconnected' | 'connecting' | 'connected' | 'error'): StatusKind {
+// 将连接层状态机枚举与节点保活重连标志映射为通用 StatusIndicator 视觉状态。
+function mapStatus(
+  status: 'disconnected' | 'connecting' | 'connected' | 'error',
+  reconnecting: boolean,
+): StatusKind {
+  if (reconnecting) return 'connecting';
   if (status === 'connected') return 'connected';
   if (status === 'connecting') return 'connecting';
   if (status === 'error') return 'error';

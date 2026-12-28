@@ -1,10 +1,11 @@
 /**
- * `[Renderer]` 活跃回合实况工作态、心跳活跃度与 30 秒停滞检测纯函数推导模块。
+ * `[Renderer]` 活跃回合实况工作态与节点保活状态解耦推导模块（`design/0094`）。
  *
  * @remarks
- * 严格遵循 `design/0019` 与 `design/0052`（ADR）实时运行反馈语义：
- * - 状态优先级固定为：`approval` > `stalled`（`>= 30s` 无新帧） > 运行中工具细化态（`reading` / `editing` / `running`） > 正文流式输出（`writing`） > 思考规划（`thinking`） > `idle`；
- * - **人工审批豁免误报**：当存在挂起审批（`pendingApprovals.length > 0`）时，恒返回 `'approval'`，绝不误判为停滞；
+ * 严格遵循 `design/0019`、`design/0052`（ADR）与 `design/0094` 实时运行反馈语义：
+ * - **节点保活与会话活跃态彻底正交解耦**：节点是否断连完全由所属 `nodeId` 的独立保活状态
+ *   （`nodeReconnecting` / `nodeConnectionStatus`）权威驱动，会话层彻底移除 30 秒静默误报 `stalled`；
+ * - 状态优先级固定为：节点连接异常（`reconnecting` / `disconnected`） > `approval` > 运行中工具细化态（`reading` / `editing` / `running`） > `waiting_async` / `isBackgroundRunning` > 正文流式输出（`writing`） > 思考规划（`thinking`） > `idle`；
  * - **本轮累计 Token 真实透传**：仅消费 `latestTurnUsage`（来自 `usageUpdated.turnUsage`）并做正值合计，缺失时省略不伪造估算值；
  * - 纯函数零副作用，由局部 1 秒时钟 Hook 驱动，不向全局 Store 写入高频心跳状态。
  */
@@ -12,6 +13,7 @@
 import {
   inferTaskCategory,
   type BackgroundTaskSummary__Output,
+  type ConnectionStatus,
   type HarnessRuntimeState,
   type PendingApproval__Output,
   type SessionAsyncWaitSummary__Output,
@@ -33,7 +35,7 @@ import {
 // ==============================
 
 /**
- * 连续未收到新事件帧触发「响应偏慢 / 停滞提醒」的阈值（30 秒）。
+ * 历史兼容保留常量（30 秒）；`design/0094` 起会话在线态不再据此触发 `stalled` 红警。
  */
 export const LIVE_STALL_THRESHOLD_MS = 30_000;
 
@@ -69,6 +71,8 @@ export type LiveActivityPhase =
   | 'waiting_async'
   | 'tool'
   | 'approval'
+  | 'reconnecting'
+  | 'disconnected'
   | 'stalled'
   | 'idle';
 
@@ -112,6 +116,12 @@ export interface DeriveLiveActivityInput {
   readonly harnessState?: HarnessRuntimeState | null;
   /** 可选当前会话合并后的后台任务列表（用于识别「正文已出且仅剩后台任务」保守态与直停入口，见 `design/0081`）。 */
   readonly activeBackgroundTasks?: readonly BackgroundTaskSummary__Output[];
+  /** 当前会话归属节点的实时连接状态（取自 `useConnectionStore.devicesById[owningNodeId]`，`design/0094`）。 */
+  readonly nodeConnectionStatus?: ConnectionStatus | null;
+  /** 当前会话归属节点是否正处于节点级保活后台自动重连中（`design/0094`）。 */
+  readonly nodeReconnecting?: boolean;
+  /** 当前会话归属节点的后台重连尝试次数（`design/0094`）。 */
+  readonly nodeReconnectAttempt?: number;
   /** 当前时钟时间戳（Unix 毫秒），默认取 `Date.now()`。 */
   readonly nowMs?: number;
 }
@@ -340,11 +350,65 @@ export function deriveLiveActivitySnapshot(
     latestTurnUsage,
     harnessState,
     activeBackgroundTasks,
+    nodeConnectionStatus,
+    nodeReconnecting,
   } = input;
   const turnTotalTokens = resolveTurnTotalTokens(latestTurnUsage);
   const runningBgCmds = filterActiveBackgroundCommands(activeBackgroundTasks);
   const activeSchedules = filterActiveNonDurableSchedules(activeBackgroundTasks);
   const runningSubagents = filterRunningExternalSubagents(externalSubagents);
+  const isTurnRunning = Boolean(activeTurn && activeTurn.status === 'running');
+  const usageField = turnTotalTokens !== undefined ? { turnTotalTokens } : {};
+
+  // 0. 节点级独立保活裁决置于最高优先级（design/0094）：
+  // 无论会话处于运行态、等待审批、WAITING_ASYNC 或空闲态，只要所属节点报告重连中或已断开，
+  // 立即诚实透传节点连接态并强制关闭静默隐藏门控（isWaitingAsync: false / isBackgroundRunning: false）。
+  if (
+    nodeReconnecting === true ||
+    nodeConnectionStatus === 'disconnected' ||
+    nodeConnectionStatus === 'error'
+  ) {
+    const startedAt =
+      isTurnRunning &&
+      activeTurn &&
+      Number.isFinite(activeTurn.startedUnixMs) &&
+      activeTurn.startedUnixMs > 0
+        ? activeTurn.startedUnixMs
+        : nowMs;
+    const elapsedSec = isTurnRunning ? Math.floor(Math.max(0, nowMs - startedAt) / 1000) : 0;
+    const baselineFrameMs =
+      typeof lastFrameReceivedUnixMs === 'number' &&
+      Number.isFinite(lastFrameReceivedUnixMs) &&
+      lastFrameReceivedUnixMs > 0
+        ? lastFrameReceivedUnixMs
+        : startedAt;
+    const lastFrameAgeSec = isTurnRunning
+      ? Math.floor(Math.max(0, nowMs - baselineFrameMs) / 1000)
+      : 0;
+    const toolItems = activeTurn
+      ? activeTurn.items.filter((item): item is ToolCallTimelineItem => item.kind === 'tool_call')
+      : [];
+    const completedSteps = toolItems.filter((item) => item.status === 'completed').length;
+    const isReconnecting = nodeReconnecting === true;
+    return {
+      phase: isReconnecting ? 'reconnecting' : 'disconnected',
+      stageLabel: isReconnecting
+        ? tChat('heartbeat.nodeReconnecting')
+        : tChat('heartbeat.nodeDisconnected'),
+      detail: isReconnecting
+        ? tChat('heartbeat.nodeReconnectingDetail')
+        : tChat('heartbeat.nodeDisconnectedDetail'),
+      elapsedSec,
+      lastFrameAgeSec,
+      completedSteps,
+      totalSteps: toolItems.length,
+      ...usageField,
+      isRunning: isTurnRunning,
+      isStalled: false,
+      isWaitingAsync: false,
+      isBackgroundRunning: false,
+    };
+  }
 
   if (!activeTurn || activeTurn.status !== 'running') {
     if (pendingApprovals.length > 0) {
@@ -401,7 +465,6 @@ export function deriveLiveActivitySnapshot(
       ? lastMainActivityUnixMs
       : baselineFrameMs;
   const mainSilenceMs = Math.max(0, nowMs - baselineMainMs);
-  const mainSilenceSec = Math.floor(mainSilenceMs / 1000);
 
   const toolItems: ToolCallTimelineItem[] = [];
   let runningTool: ToolCallTimelineItem | null = null;
@@ -423,7 +486,6 @@ export function deriveLiveActivitySnapshot(
 
   const totalSteps = toolItems.length;
   const completedSteps = toolItems.filter((item) => item.status === 'completed').length;
-  const usageField = turnTotalTokens !== undefined ? { turnTotalTokens } : {};
 
   // 1. 人工审批永远具有最高优先级，且绝不误报为停滞
   if (pendingApprovals.length > 0) {
@@ -470,23 +532,8 @@ export function deriveLiveActivitySnapshot(
   const isActivelyWriting =
     hasAssistantText && (!latestItem || latestItem.kind === 'assistant');
 
-  // 2. 正在执行具体父主线同步工具调用（按动词细化 reading / editing / running）
+  // 2. 正在执行具体父主线同步工具调用（按动词细化 reading / editing / running；节点在线时永不因 30s 静默误报 stalled）
   if (runningTool) {
-    const hasRunningToolBackedByBg = runningBgCmds.length > 0;
-    if (mainSilenceMs >= LIVE_STALL_THRESHOLD_MS && !hasRunningToolBackedByBg) {
-      return {
-        phase: 'stalled',
-        stageLabel: tChat('heartbeat.stalled'),
-        detail: tChat('heartbeat.stalledDetail', { seconds: mainSilenceSec }),
-        elapsedSec,
-        lastFrameAgeSec: mainSilenceSec,
-        completedSteps,
-        totalSteps,
-        ...usageField,
-        isRunning: true,
-        isStalled: true,
-      };
-    }
     const mapped = deriveToolPhaseAndStage(runningTool.activity.verb);
     const localizedVerb = resolveLocalizedVerbLabel(
       runningTool.activity.verb,
@@ -648,24 +695,7 @@ export function deriveLiveActivitySnapshot(
     };
   }
 
-  // 5. 超过 30 秒未收到父主线新进展 -> 诚实提醒响应偏慢
-  if (mainSilenceMs >= LIVE_STALL_THRESHOLD_MS) {
-    return {
-      phase: 'stalled',
-      stageLabel: tChat('heartbeat.stalled'),
-      detail: tChat('heartbeat.stalledDetail', { seconds: mainSilenceSec }),
-      elapsedSec,
-      lastFrameAgeSec: mainSilenceSec,
-      completedSteps,
-      totalSteps,
-      ...usageField,
-      isRunning: true,
-      isStalled: true,
-      ...(runningBgCmds.length > 0 ? { activeBackgroundTasks: runningBgCmds } : {}),
-    };
-  }
-
-  // 6. 正在流式输出正文或推理思考
+  // 5. 正在流式输出正文或推理思考（节点在线时永不因 30s 静默误报 stalled，由节点级保活权威裁决断连）
   if (isActivelyWriting) {
     return {
       phase: 'writing',

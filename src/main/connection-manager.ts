@@ -69,6 +69,7 @@ import {
   type NoticeFrame__Output,
   type RoutingPolicy,
   type SessionServerFrame__Output,
+  type SshTunnelRemoteConfig,
   type UpdateDaemonResponse__Output,
   type UpdateLocalNetworkProxyInput,
   type WithNodeId,
@@ -129,7 +130,18 @@ import {
   type ElectronNetModuleLike,
   type ElectronSessionModuleLike,
 } from './network/proxy-manager';
+import {
+  NODE_LIVENESS_PROBE_TIMEOUT_MS,
+  NodeLivenessController,
+} from './node-liveness-controller';
 import type { HubE2eeDialDeps, TransportTarget } from './transport';
+
+/** Electron `powerMonitor` 最小休眠唤醒监听子集（支持测试注入与无 Electron 环境安全判空）。 */
+export interface ElectronPowerMonitorLike {
+  on(event: 'resume', listener: () => void): unknown;
+  off?(event: 'resume', listener: () => void): unknown;
+  removeListener?(event: 'resume', listener: () => void): unknown;
+}
 
 // ==============================
 // 导出常量、配置接口与主进程连接管理器
@@ -167,6 +179,8 @@ export interface ConnectionManagerOptions {
   proxyElectronApp?: ElectronAppLike;
   proxyElectronNet?: ElectronNetModuleLike;
   proxyWakeThrottleMs?: number;
+  /** 可选注入 Electron `powerMonitor`（用于系统休眠唤醒主动探活及单元测试）。 */
+  powerMonitor?: ElectronPowerMonitorLike | null;
 }
 
 /** `[Main]` 本地连接拨号前的随包基线守护服务预同步门控输入。 */
@@ -230,8 +244,12 @@ interface ManagedDeviceSlot {
   reconnecting: boolean;
   reconnectAttempt: number;
   lastPingUnixMs: number | null;
+  lastHeartbeatUnixMs: number | null;
+  reconnectSinceUnixMs: number | null;
+  passiveDisconnect: boolean;
   hubUrl: string | null;
   profileId?: string;
+  sshConfig?: SshTunnelRemoteConfig;
   lastRouteSwitchAtUnixMs: number | null;
   lastRouteSwitchReason: string | null;
   directEndpointsOverride?: DirectEndpointHintDto[];
@@ -260,6 +278,9 @@ export class ConnectionManager extends EventEmitter {
   private readonly deviceRegistry: DeviceRegistry;
   private readonly cutoverFence: CutoverFenceController;
   private readonly routeOrchestrator: RouteOrchestrator;
+  private readonly livenessController: NodeLivenessController;
+  private readonly powerMonitorRef: ElectronPowerMonitorLike | null;
+  private readonly onPowerResumeBound: () => void;
   private localProxyConvergeChain: Promise<void> = Promise.resolve();
   private readonly proxyWakeThrottleMs: number;
   private readonly proxyWakeInFlight = new Set<string>();
@@ -488,6 +509,98 @@ export class ConnectionManager extends EventEmitter {
     this.rpc.on('artifactEvent', (frame) => this.emit('artifactEvent', frame));
     this.rpc.on('streamError', (info) => this.emit('streamError', info));
 
+    this.livenessController = new NodeLivenessController({
+      getSlotView: (deviceId) => {
+        const slot = this.slots.get(deviceId);
+        if (!slot) return null;
+        return {
+          transportGen: slot.transportGen,
+          status: slot.status,
+          mode: slot.mode,
+          activeLinkKind: slot.activeLinkKind,
+          daemonEpoch: slot.handshake?.daemonEpoch ?? '',
+          isEphemeralSidecarExited:
+            slot.mode === 'ephemeral' && this.sidecar.getPid() === null,
+        };
+      },
+      probeHandshake: (deviceId, timeoutMs) => {
+        const slot = this.slots.get(deviceId);
+        return this.rpc.probeNodeHandshake(slot?.poolNodeId ?? deviceId, timeoutMs);
+      },
+      confirmLivenessProbe: (deviceId, noticeGen) => {
+        const slot = this.slots.get(deviceId);
+        return this.rpc.confirmNodeLivenessProbe(slot?.poolNodeId ?? deviceId, noticeGen);
+      },
+      stopWatchNotices: (deviceId) => {
+        const slot = this.slots.get(deviceId);
+        this.rpc.stopWatchNotices(slot?.poolNodeId ?? deviceId);
+      },
+      restartWatchNotices: (deviceId) => {
+        const slot = this.slots.get(deviceId);
+        if (!slot || slot.status !== 'connected') return;
+        this.rpc.startWatchNotices(0, slot.poolNodeId);
+      },
+      redialSshTransport: (deviceId) => this.redialSshSlotTransport(deviceId),
+      refreshAfterEpochChange: (deviceId, freshHs) =>
+        this.refreshSlotAfterEpochChange(deviceId, freshHs),
+      onHeartbeatConfirmed: (deviceId, receivedAtUnixMs) => {
+        const slot = this.slots.get(deviceId);
+        if (!slot || slot.status !== 'connected') return;
+        slot.lastHeartbeatUnixMs = receivedAtUnixMs;
+        this.syncRegistryRuntime(slot);
+        if (this.focusedNodeId === slot.deviceId) {
+          this.state = {
+            ...this.state,
+            lastHeartbeatUnixMs: receivedAtUnixMs,
+          };
+        }
+      },
+      onReconnectingChanged: (deviceId, update) => {
+        const slot = this.slots.get(deviceId);
+        if (!slot || slot.status !== 'connected') return;
+        slot.reconnecting = update.reconnecting;
+        slot.reconnectAttempt = update.attempt;
+        slot.reconnectSinceUnixMs = update.reconnectSinceUnixMs;
+        if (update.lastHeartbeatUnixMs !== undefined) {
+          slot.lastHeartbeatUnixMs = update.lastHeartbeatUnixMs;
+        }
+        if (!update.reconnecting) {
+          slot.error = null;
+          slot.passiveDisconnect = false;
+        }
+        this.syncRegistryRuntime(slot);
+        if (this.focusedNodeId === slot.deviceId) {
+          this.updateState({
+            reconnecting: slot.reconnecting,
+            reconnectAttempt: slot.reconnectAttempt,
+            reconnectSinceUnixMs: slot.reconnectSinceUnixMs,
+            ...(update.lastHeartbeatUnixMs !== undefined
+              ? { lastHeartbeatUnixMs: update.lastHeartbeatUnixMs }
+              : {}),
+            ...(!update.reconnecting ? { error: null, passiveDisconnect: false } : {}),
+          });
+        }
+        this.emitDevicesStateChanged();
+      },
+      onTerminalFailure: (deviceId, errorMessage) =>
+        this.handleSlotTerminalFailure(deviceId, errorMessage, {
+          passiveLivenessFailure: true,
+        }),
+    });
+
+    this.rpc.on('nodeLiveness', (event) => {
+      this.livenessController.handleNoticeLivenessEvent(event);
+    });
+
+    this.onPowerResumeBound = () => {
+      this.livenessController.handlePowerResume();
+    };
+    this.powerMonitorRef =
+      options.powerMonitor !== undefined ? options.powerMonitor : resolveElectronPowerMonitorSafely();
+    if (this.powerMonitorRef && typeof this.powerMonitorRef.on === 'function') {
+      this.powerMonitorRef.on('resume', this.onPowerResumeBound);
+    }
+
     this.proxyWakeThrottleMs = Math.max(
       0,
       options.proxyWakeThrottleMs ?? DEFAULT_PROXY_WAKE_THROTTLE_MS,
@@ -679,6 +792,11 @@ export class ConnectionManager extends EventEmitter {
   /** 获取多路径智能选路编排器。 */
   public getRouteOrchestrator(): RouteOrchestrator {
     return this.routeOrchestrator;
+  }
+
+  /** 获取节点级独立保活控制器（`design/0094`）。 */
+  public getLivenessController(): NodeLivenessController {
+    return this.livenessController;
   }
 
   /** 获取单路代次围栏切流控制器。 */
@@ -966,7 +1084,7 @@ export class ConnectionManager extends EventEmitter {
    */
   public async connectDevice(
     deviceId: string,
-    opts?: HubConnectNodeOptions,
+    opts?: HubConnectNodeOptions & { readonly preserveFocus?: boolean },
   ): Promise<DeviceRecord> {
     const resolvedId = this.deviceRegistry.resolveDeviceId(deviceId);
     if (!resolvedId) {
@@ -974,9 +1092,40 @@ export class ConnectionManager extends EventEmitter {
     }
 
     const existingConnected = this.slots.get(resolvedId);
-    if (existingConnected && existingConnected.status === 'connected' && this.rpc.pool.has(existingConnected.poolNodeId)) {
-      this.setFocusedNodeId(resolvedId);
+    if (
+      existingConnected &&
+      existingConnected.status === 'connected' &&
+      !existingConnected.reconnecting &&
+      this.rpc.pool.has(existingConnected.poolNodeId)
+    ) {
+      if (!opts?.preserveFocus) {
+        this.setFocusedNodeId(resolvedId);
+      }
       return this.deviceRegistry.getDevice(resolvedId)!;
+    }
+
+    // 处于保活 reconnecting 期时禁止短路旧缓存：立即唤醒即时探活/重拨，成功则返回最新握手态，失败则继续全量重拨（design/0094）
+    if (
+      existingConnected &&
+      existingConnected.status === 'connected' &&
+      existingConnected.reconnecting
+    ) {
+      if (existingConnected.activeLinkKind === 'hub_zk_relay') {
+        this.rpc.wakeTransportReconnect(existingConnected.poolNodeId);
+      }
+      const wokeHealthy = await this.livenessController.wakeProbeForNode(resolvedId);
+      if (wokeHealthy) {
+        if (!opts?.preserveFocus) {
+          this.setFocusedNodeId(resolvedId);
+        }
+        return this.deviceRegistry.getDevice(resolvedId)!;
+      }
+      if (
+        existingConnected.activeLinkKind === 'hub_zk_relay' &&
+        this.livenessController.isTunnelReconnecting(resolvedId)
+      ) {
+        return this.deviceRegistry.getDevice(resolvedId)!;
+      }
     }
 
     // 校验多设备硬并发上限（12 台）
@@ -996,6 +1145,7 @@ export class ConnectionManager extends EventEmitter {
       Boolean(this.deviceRegistry.getLocalDaemonId() && resolvedId === this.deviceRegistry.getLocalDaemonId());
 
     if (isLocalTarget) {
+      const prevFocused = this.focusedNodeId;
       const prefs = this.store.loadPreferences();
       const localMode = prefs.localLaunchMode === 'persistent' ? 'persistent' : 'ephemeral';
       const st = await this.connect(
@@ -1007,6 +1157,9 @@ export class ConnectionManager extends EventEmitter {
         throw new Error(st.error || '本机连接失败');
       }
       const localId = this.localNodeId ?? st.handshake?.daemonId ?? resolvedId;
+      if (opts?.preserveFocus && prevFocused && prevFocused !== localId && this.slots.has(prevFocused)) {
+        this.setFocusedNodeId(prevFocused);
+      }
       return this.deviceRegistry.getDevice(localId)!;
     }
 
@@ -1244,6 +1397,19 @@ export class ConnectionManager extends EventEmitter {
     }
 
     const transportLabel = formatDeviceTransportLabel(winner.linkKind, 'remote');
+    const sshConfigForSlot: SshTunnelRemoteConfig | undefined =
+      winner.linkKind === 'ssh_tunnel' &&
+      matchedProfile?.transport === 'ssh_tunnel' &&
+      matchedProfile.sshTarget &&
+      matchedProfile.remoteSocketPath
+        ? {
+            transport: 'ssh_tunnel',
+            sshTarget: matchedProfile.sshTarget,
+            remoteSocketPath: matchedProfile.remoteSocketPath,
+            sshPort: matchedProfile.sshPort,
+            identityFile: matchedProfile.identityFile,
+          }
+        : undefined;
     const slot = this.commitConnectedSlot({
       deviceId: finalDeviceId,
       daemonId: normalizedHandshake.daemonId || null,
@@ -1259,6 +1425,8 @@ export class ConnectionManager extends EventEmitter {
       latencyMs: winner.latencyMs,
       hubUrl: winner.linkKind === 'hub_zk_relay' ? chosenHubUrl : null,
       profileId: matchedProfile?.id,
+      sshConfig: sshConfigForSlot,
+      preserveFocus: opts?.preserveFocus,
     });
 
     // 若经已过 TOFU 核验的 Hub E2EE 接入，异步自动签发/续期直连 vdir_ 凭据
@@ -1290,6 +1458,7 @@ export class ConnectionManager extends EventEmitter {
 
     this.routeOrchestrator.cancelBackgroundPromotion(resolvedId);
     this.cutoverFence.clearNode(resolvedId);
+    this.livenessController.detachNode(resolvedId);
     slot.transportGen += 1;
     slot.unbindTransportLifecycle?.();
     slot.unbindTransportLifecycle = null;
@@ -1337,6 +1506,9 @@ export class ConnectionManager extends EventEmitter {
           reconnecting: false,
           reconnectAttempt: 0,
           lastPingUnixMs: null,
+          lastHeartbeatUnixMs: null,
+          reconnectSinceUnixMs: null,
+          passiveDisconnect: false,
         });
       }
     }
@@ -1750,7 +1922,9 @@ export class ConnectionManager extends EventEmitter {
             code: String(info.code ?? 'null'),
             signal: String(info.signal ?? 'null'),
           });
-          void this.handleSlotTerminalFailure(localSlot.deviceId, sidecarErr);
+          void this.handleSlotTerminalFailure(localSlot.deviceId, sidecarErr, {
+            passiveLivenessFailure: true,
+          });
         });
         await previousSidecar.stop().catch(() => {});
       } else if (isLocalMode) {
@@ -1796,6 +1970,10 @@ export class ConnectionManager extends EventEmitter {
         latencyMs: null,
         hubUrl: nextHubRelayUrl,
         profileId: config.mode === 'remote' ? config.profileId : undefined,
+        sshConfig:
+          config.mode === 'remote' && config.remote.transport === 'ssh_tunnel'
+            ? config.remote
+            : undefined,
       });
 
       // 若经已过 TOFU 核验的 Hub E2EE 建连，异步自动签发/续期直连 vdir_ 凭据
@@ -2061,6 +2239,14 @@ export class ConnectionManager extends EventEmitter {
   }
 
   public async shutdown(): Promise<void> {
+    if (this.powerMonitorRef) {
+      if (typeof this.powerMonitorRef.off === 'function') {
+        this.powerMonitorRef.off('resume', this.onPowerResumeBound);
+      } else if (typeof this.powerMonitorRef.removeListener === 'function') {
+        this.powerMonitorRef.removeListener('resume', this.onPowerResumeBound);
+      }
+    }
+    this.livenessController.dispose();
     this.proxyManager.off('stateChanged', this.onProxyStateChangedBound);
     if (this.proxyWakeTimer !== null) {
       clearTimeout(this.proxyWakeTimer);
@@ -2072,6 +2258,11 @@ export class ConnectionManager extends EventEmitter {
     this.hubService.cancelPendingOAuthFlow();
     await this.disconnect();
     await this.cutoverFence.waitForAllDrains();
+  }
+
+  /** {@link shutdown} 的语义别名（清理 `powerMonitor`、保活定时器与全部连接资源）。 */
+  public dispose(): Promise<void> {
+    return this.shutdown();
   }
 
   public async refreshHarnesses(
@@ -2446,6 +2637,9 @@ export class ConnectionManager extends EventEmitter {
       latencyMs: slot.latencyMs,
       reconnecting: slot.reconnecting,
       reconnectAttempt: slot.reconnectAttempt,
+      lastHeartbeatUnixMs: slot.lastHeartbeatUnixMs,
+      reconnectSinceUnixMs: slot.reconnectSinceUnixMs,
+      passiveDisconnect: slot.passiveDisconnect,
       error: slot.error,
       connectedAtUnixMs: slot.connectedAtUnixMs,
       handshake: slot.handshake,
@@ -2474,6 +2668,9 @@ export class ConnectionManager extends EventEmitter {
       reconnecting: slot.reconnecting,
       reconnectAttempt: slot.reconnectAttempt,
       lastPingUnixMs: slot.lastPingUnixMs,
+      lastHeartbeatUnixMs: slot.lastHeartbeatUnixMs,
+      reconnectSinceUnixMs: slot.reconnectSinceUnixMs,
+      passiveDisconnect: slot.passiveDisconnect,
     });
   }
 
@@ -2507,14 +2704,18 @@ export class ConnectionManager extends EventEmitter {
     readonly latencyMs: number | null;
     readonly hubUrl: string | null;
     readonly profileId?: string;
+    readonly sshConfig?: SshTunnelRemoteConfig;
+    readonly preserveFocus?: boolean;
   }): ManagedDeviceSlot {
     const existing = this.slots.get(params.deviceId);
     if (existing) {
+      this.livenessController.detachNode(params.deviceId);
       existing.transportGen += 1;
       existing.unbindTransportLifecycle?.();
       existing.unbindTransportLifecycle = null;
     }
 
+    const connectedNow = Date.now();
     const slot: ManagedDeviceSlot = {
       deviceId: params.deviceId,
       daemonId: params.daemonId,
@@ -2529,13 +2730,17 @@ export class ConnectionManager extends EventEmitter {
       harnesses: [...params.harnesses],
       status: 'connected',
       error: null,
-      connectedAtUnixMs: Date.now(),
+      connectedAtUnixMs: connectedNow,
       latencyMs: params.latencyMs,
       reconnecting: false,
       reconnectAttempt: 0,
       lastPingUnixMs: null,
+      lastHeartbeatUnixMs: connectedNow,
+      reconnectSinceUnixMs: null,
+      passiveDisconnect: false,
       hubUrl: params.hubUrl,
       profileId: params.profileId,
+      sshConfig: params.sshConfig,
       lastRouteSwitchAtUnixMs: existing?.lastRouteSwitchAtUnixMs ?? null,
       lastRouteSwitchReason: existing?.lastRouteSwitchReason ?? null,
       transportGen: (existing?.transportGen ?? 0) + 1,
@@ -2543,6 +2748,7 @@ export class ConnectionManager extends EventEmitter {
     };
 
     this.slots.set(slot.deviceId, slot);
+    this.livenessController.attachNode(slot.deviceId, slot.transportGen);
 
     if (slot.isLocal) {
       this.localNodeId = slot.deviceId;
@@ -2595,6 +2801,34 @@ export class ConnectionManager extends EventEmitter {
     }
 
     // 绑定该槽位独立的传输遥测、热重连与终态断开回调（独立 transportGen，跨槽完全隔离）
+    this.bindSlotTransportLifecycle(slot);
+
+    const shouldFocus =
+      !params.preserveFocus || !this.focusedNodeId || !this.slots.has(this.focusedNodeId);
+    if (shouldFocus) {
+      this.focusedNodeId = slot.deviceId;
+      this.rpc.pool.setActiveNodeId(slot.poolNodeId);
+    }
+    this.syncRegistryRuntime(slot);
+    if (this.focusedNodeId === slot.deviceId) {
+      this.syncPrimaryStateFromSlot(slot);
+    }
+    this.emitDevicesStateChanged();
+
+    logMainInfo('connection', 'Device slot connected', {
+      deviceId: slot.deviceId,
+      mode: slot.mode,
+      activeLinkKind: slot.activeLinkKind,
+      endpointAddress: slot.endpointAddress,
+      daemonVersion: slot.handshake?.daemonVersion ?? '',
+    });
+
+    return slot;
+  }
+
+  private bindSlotTransportLifecycle(slot: ManagedDeviceSlot): void {
+    slot.unbindTransportLifecycle?.();
+    slot.unbindTransportLifecycle = null;
     const boundTransportGen = slot.transportGen;
     slot.unbindTransportLifecycle = this.rpc.bindActiveTransportLifecycle(
       {
@@ -2623,45 +2857,30 @@ export class ConnectionManager extends EventEmitter {
               attempt: info.attempt,
               lastError: info.lastError ?? null,
             });
-            slot.reconnecting = true;
-            slot.reconnectAttempt = info.attempt;
-            this.syncRegistryRuntime(slot);
-            if (this.focusedNodeId === slot.deviceId) {
-              this.updateState({
-                reconnecting: true,
-                reconnectAttempt: info.attempt,
-              });
-            }
-            this.emitDevicesStateChanged();
+            this.livenessController.handleTunnelReconnectStateChange(slot.deviceId, info);
             return;
           }
           logMainInfo('connection', 'Device relay tunnel seamlessly re-established', {
             deviceId: slot.deviceId,
           });
-          slot.reconnecting = false;
-          slot.reconnectAttempt = 0;
-          slot.error = null;
-          this.syncRegistryRuntime(slot);
-          if (this.focusedNodeId === slot.deviceId) {
-            this.updateState({
-              reconnecting: false,
-              reconnectAttempt: 0,
-              error: null,
-            });
-          }
-          this.emitDevicesStateChanged();
+          this.livenessController.handleTunnelReconnectStateChange(slot.deviceId, info);
+          const prevEpoch = slot.handshake?.daemonEpoch ?? '';
           void this.rpc
-            .handshake(slot.poolNodeId)
+            .probeNodeHandshake(slot.poolNodeId, NODE_LIVENESS_PROBE_TIMEOUT_MS)
             .then((freshHs) => {
               if (slot.transportGen !== boundTransportGen || slot.status !== 'connected') {
                 return;
               }
-              slot.handshake = normalizeMainHandshakeResponse(freshHs);
+              const normalized = normalizeMainHandshakeResponse(freshHs);
+              slot.handshake = normalized;
               this.syncRegistryRuntime(slot);
               if (this.focusedNodeId === slot.deviceId) {
                 this.updateState({ handshake: slot.handshake });
               }
               this.emitDevicesStateChanged();
+              if (prevEpoch && normalized.daemonEpoch && normalized.daemonEpoch !== prevEpoch) {
+                void this.refreshSlotAfterEpochChange(slot.deviceId, normalized);
+              }
             })
             .catch(() => {});
           this.rpc.startWatchNotices(0, slot.poolNodeId);
@@ -2675,42 +2894,136 @@ export class ConnectionManager extends EventEmitter {
           if (slot.transportGen !== boundTransportGen) {
             return;
           }
+          if (slot.activeLinkKind === 'ssh_tunnel') {
+            logMainWarn('connection', 'SSH tunnel exited at runtime; scheduling transport redial', {
+              deviceId: slot.deviceId,
+              error: termErr?.message ?? 'SSH tunnel exited',
+            });
+            this.livenessController.handleSshTunnelExited(slot.deviceId, termErr);
+            return;
+          }
           const detail =
             termErr?.message || tMain('notifications:connection.errors.relayConnectFailed');
           logMainError('connection', 'Device transport disconnected terminally', {
             deviceId: slot.deviceId,
             error: detail,
           });
-          void this.handleSlotTerminalFailure(slot.deviceId, detail);
+          void this.handleSlotTerminalFailure(slot.deviceId, detail, {
+            passiveLivenessFailure: true,
+          });
         },
       },
       slot.poolNodeId,
     );
-
-    this.focusedNodeId = slot.deviceId;
-    this.rpc.pool.setActiveNodeId(slot.poolNodeId);
-    this.syncRegistryRuntime(slot);
-    this.syncPrimaryStateFromSlot(slot);
-    this.emitDevicesStateChanged();
-
-    logMainInfo('connection', 'Device slot connected', {
-      deviceId: slot.deviceId,
-      mode: slot.mode,
-      activeLinkKind: slot.activeLinkKind,
-      endpointAddress: slot.endpointAddress,
-      daemonVersion: slot.handshake?.daemonVersion ?? '',
-    });
-
-    return slot;
   }
 
-  private async handleSlotTerminalFailure(deviceId: string, errorMessage: string): Promise<void> {
+  private async redialSshSlotTransport(deviceId: string): Promise<HandshakeResponse__Output> {
+    const slot = this.slots.get(deviceId);
+    if (!slot || slot.status !== 'connected' || slot.activeLinkKind !== 'ssh_tunnel') {
+      throw new Error(`SSH slot not available for redial: ${deviceId}`);
+    }
+    const sshConfig = this.resolveSlotSshConfig(slot);
+    if (!sshConfig) {
+      throw new Error(`Missing SSH tunnel configuration for device: ${deviceId}`);
+    }
+    const expectedGen = slot.transportGen;
+    const freshConn = await this.rpc.pool.dialUnregistered(
+      { kind: 'ssh_tunnel', config: sshConfig },
+      slot.poolNodeId,
+    );
+    try {
+      const handshake = await this.handshakeConnection(freshConn);
+      if (slot.transportGen !== expectedGen || slot.status !== 'connected') {
+        await freshConn.close().catch(() => {});
+        throw new Error('SSH redial superseded by slot state change');
+      }
+      const streamSnapshot = this.rpc.streams.detachNodeStreamsForCutover(slot.poolNodeId);
+      const oldConn = this.rpc.pool.swapConnection(slot.poolNodeId, freshConn);
+      if (oldConn) {
+        await oldConn.close().catch(() => {});
+      }
+      slot.transportGen += 1;
+      this.livenessController.updateNodeTransportGen(slot.deviceId, slot.transportGen);
+      slot.handshake = normalizeMainHandshakeResponse(handshake);
+      slot.endpointAddress = freshConn.dialed.endpointAddress;
+      this.bindSlotTransportLifecycle(slot);
+      this.rpc.streams.reattachNodeStreams(slot.poolNodeId, {
+        ...streamSnapshot,
+        hadNotices: true,
+      });
+      this.syncRegistryRuntime(slot);
+      if (this.focusedNodeId === slot.deviceId) {
+        this.syncPrimaryStateFromSlot(slot);
+      }
+      this.emitDevicesStateChanged();
+      return slot.handshake;
+    } catch (err) {
+      await freshConn.close().catch(() => {});
+      throw err;
+    }
+  }
+
+  private resolveSlotSshConfig(slot: ManagedDeviceSlot): SshTunnelRemoteConfig | null {
+    if (slot.sshConfig) {
+      return slot.sshConfig;
+    }
+    if (slot.profileId) {
+      const profile = this.store.listProfiles().find((p) => p.id === slot.profileId);
+      if (profile?.transport === 'ssh_tunnel' && profile.sshTarget && profile.remoteSocketPath) {
+        return {
+          transport: 'ssh_tunnel',
+          sshTarget: profile.sshTarget,
+          remoteSocketPath: profile.remoteSocketPath,
+          sshPort: profile.sshPort,
+          identityFile: profile.identityFile,
+        };
+      }
+    }
+    return null;
+  }
+
+  private async refreshSlotAfterEpochChange(
+    deviceId: string,
+    preFetchedHandshake?: HandshakeResponse__Output,
+  ): Promise<void> {
+    const slot = this.slots.get(deviceId);
+    if (!slot || slot.status !== 'connected') return;
+    const expectedGen = slot.transportGen;
+    const [freshHandshake, freshHarnesses] = await Promise.all([
+      preFetchedHandshake
+        ? Promise.resolve(preFetchedHandshake)
+        : this.rpc.probeNodeHandshake(slot.poolNodeId, NODE_LIVENESS_PROBE_TIMEOUT_MS),
+      this.rpc.listHarnesses(false, slot.poolNodeId).catch(() => slot.harnesses),
+    ]);
+    if (slot.transportGen !== expectedGen || slot.status !== 'connected') {
+      return;
+    }
+    slot.handshake = normalizeMainHandshakeResponse(freshHandshake);
+    slot.harnesses = [...freshHarnesses];
+    this.syncRegistryRuntime(slot);
+    if (this.focusedNodeId === slot.deviceId) {
+      this.updateState({
+        handshake: slot.handshake,
+        harnesses: [...slot.harnesses],
+      });
+    }
+    this.emitDevicesStateChanged();
+    this.rpc.refreshNodeSessionSnapshots(slot.poolNodeId);
+  }
+
+  private async handleSlotTerminalFailure(
+    deviceId: string,
+    errorMessage: string,
+    opts?: { readonly passiveLivenessFailure?: boolean },
+  ): Promise<void> {
     const slot = this.slots.get(deviceId);
     if (!slot) {
       return;
     }
+    const isPassive = Boolean(opts?.passiveLivenessFailure);
     this.routeOrchestrator.cancelBackgroundPromotion(deviceId);
     this.cutoverFence.clearNode(deviceId);
+    this.livenessController.detachNode(deviceId);
     slot.transportGen += 1;
     slot.unbindTransportLifecycle?.();
     slot.unbindTransportLifecycle = null;
@@ -2718,6 +3031,8 @@ export class ConnectionManager extends EventEmitter {
     slot.error = errorMessage;
     slot.reconnecting = false;
     slot.reconnectAttempt = 0;
+    slot.reconnectSinceUnixMs = null;
+    slot.passiveDisconnect = isPassive;
     slot.latencyMs = null;
     slot.lastPingUnixMs = null;
     slot.connectedAtUnixMs = null;
@@ -2739,6 +3054,28 @@ export class ConnectionManager extends EventEmitter {
     this.syncRegistryRuntime(slot);
     this.slots.delete(deviceId);
 
+    if (isPassive) {
+      // 被动保活终态：若当前聚焦在该节点，不强切 focusedNodeId 以允许对话页原地保留只读现场与一键重连（design/0094）
+      if (this.focusedNodeId === deviceId) {
+        this.updateState({
+          status: 'error',
+          isLocalTransport: false,
+          handshake: slot.handshake,
+          harnesses: [...slot.harnesses],
+          error: errorMessage,
+          connectedAtUnixMs: null,
+          latencyMs: null,
+          reconnecting: false,
+          reconnectAttempt: 0,
+          reconnectSinceUnixMs: null,
+          passiveDisconnect: true,
+          lastPingUnixMs: null,
+        });
+      }
+      this.emitDevicesStateChanged();
+      return;
+    }
+
     const remaining = this.pickNextHealthySlot();
     if (remaining) {
       if (this.focusedNodeId === deviceId) {
@@ -2759,6 +3096,8 @@ export class ConnectionManager extends EventEmitter {
         latencyMs: null,
         reconnecting: false,
         reconnectAttempt: 0,
+        reconnectSinceUnixMs: null,
+        passiveDisconnect: false,
         lastPingUnixMs: null,
       });
     }
@@ -2808,6 +3147,8 @@ export class ConnectionManager extends EventEmitter {
     slot.lastRouteSwitchReason = info.reason;
     slot.reconnecting = false;
     slot.reconnectAttempt = 0;
+    slot.reconnectSinceUnixMs = null;
+    slot.passiveDisconnect = false;
     slot.error = null;
     slot.hubUrl = info.targetLinkKind === 'hub_zk_relay' ? slot.hubUrl : null;
     this.syncRegistryRuntime(slot);
@@ -2969,6 +3310,7 @@ export class ConnectionManager extends EventEmitter {
     for (const slot of this.slots.values()) {
       this.routeOrchestrator.cancelBackgroundPromotion(slot.deviceId);
       this.cutoverFence.clearNode(slot.deviceId);
+      this.livenessController.detachNode(slot.deviceId);
       slot.transportGen += 1;
       slot.unbindTransportLifecycle?.();
       slot.unbindTransportLifecycle = null;
@@ -3174,6 +3516,19 @@ export class ConnectionManager extends EventEmitter {
 // ==============================
 // 私有响应归一化与辅助函数
 // ==============================
+
+function resolveElectronPowerMonitorSafely(): ElectronPowerMonitorLike | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const electronMod = require('electron') as { powerMonitor?: ElectronPowerMonitorLike };
+    if (electronMod?.powerMonitor && typeof electronMod.powerMonitor.on === 'function') {
+      return electronMod.powerMonitor;
+    }
+  } catch {
+    // 非 Electron 运行时（如 Vitest Node 单测）安全降级为 null
+  }
+  return null;
+}
 
 function hasDaemonProxyFieldChanges(req: UpdateLocalNetworkProxyInput): boolean {
   return (

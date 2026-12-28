@@ -157,6 +157,12 @@ describe('platform/web-adapter honest rejections & Connect HTTPS support', () =>
           headers: { 'Content-Type': 'application/json' },
         });
       }
+      if (url.endsWith('/verdor.core.v1.NoticeService/WatchNotices')) {
+        return new Response(new ReadableStream<Uint8Array>({ start() {} }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/connect+json' },
+        });
+      }
       return new Response('{}', { status: 404 });
     });
 
@@ -173,7 +179,8 @@ describe('platform/web-adapter honest rejections & Connect HTTPS support', () =>
     expect(state.status).toBe('connected');
     expect(state.handshake?.daemonId).toBe('daemon-web-1');
     expect(adapter.getConnectTransport()).not.toBeNull();
-    expect(mockFetch).toHaveBeenCalledTimes(2);
+    // design/0094：建连后同步发起 Handshake + ListHarnesses + 节点级独立保活 WatchNotices
+    expect(mockFetch).toHaveBeenCalledTimes(3);
 
     await adapter.disconnect();
     expect(adapter.getConnectTransport()).toBeNull();

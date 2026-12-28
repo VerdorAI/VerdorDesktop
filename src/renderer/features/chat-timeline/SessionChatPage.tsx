@@ -57,6 +57,7 @@ import {
   type ContinuationTargetSelection,
   type LocalQueueEnqueuePayload,
 } from '@/features/composer/index';
+import { DockedRimRow } from '@/components/ui/docked-rim';
 import {
   consumePendingGenieMessage,
   markPendingGenieMessage,
@@ -101,6 +102,7 @@ import {
   RemoteQueueRimContent,
   SubSessionApprovalRedirectRimContent,
 } from './ComposerRimContents';
+import { LiveActivitySvg } from './LiveActivitySvg';
 import { RepoRenameProposal } from './RepoRenameProposal';
 import { resolveEffectiveRimBottomOffsetPx } from './rimScrollPolicy';
 import { SubagentConversationView } from './SubagentConversationView';
@@ -114,6 +116,7 @@ import {
   type FloatingPlanEntry,
 } from './FloatingPlanPill';
 import { useSessionContinuation } from './useSessionContinuation';
+import { useSessionNodeLiveness } from './useSessionNodeLiveness';
 
 // ==============================
 // 导出属性契约与会话页面容器
@@ -477,6 +480,17 @@ export function SessionChatPage({
   const effectiveSessionId = sessionId ?? activeSessionId;
   const archived = useArchivedSession(effectiveSessionId, sessionSummary);
   const sessionKey = (effectiveSessionId || '').trim();
+  const {
+    owningNodeId,
+    nodeConnectionStatus,
+    nodeReconnecting,
+    isNodeAlert,
+  } = useSessionNodeLiveness(effectiveSessionId);
+  const owningNodeConnected =
+    nodeConnectionStatus === undefined
+      ? connectionStatus === 'connected'
+      : nodeConnectionStatus === 'connected' && !nodeReconnecting;
+  const [reconnectingOwningNode, setReconnectingOwningNode] = React.useState(false);
   const subSessionsForCurrent = useSessionStore((s) =>
     sessionKey ? s.subSessionsByParentId[sessionKey] : undefined,
   );
@@ -2215,9 +2229,111 @@ export function SessionChatPage({
     handleWithdrawLocalQueueItem,
   };
 
+  const handleReconnectOwningNode = React.useCallback(async () => {
+    if (reconnectingOwningNode) return;
+    setReconnectingOwningNode(true);
+    try {
+      const connStore = useConnectionStore.getState();
+      const targetDeviceId =
+        owningNodeId ??
+        connStore.focusedNodeId ??
+        connStore.activeNodeId ??
+        connStore.localDeviceId;
+      if (
+        targetDeviceId &&
+        (Boolean(connStore.devicesById[targetDeviceId]) || connStore.connection.mode === 'remote')
+      ) {
+        await connStore.connectDevice(targetDeviceId);
+      } else {
+        const launchMode =
+          connStore.connection.mode === 'ephemeral' ? 'ephemeral' : 'persistent';
+        await connStore.connectLocalByPreference(launchMode);
+      }
+      if (
+        effectiveSessionId &&
+        mountedRef.current &&
+        activeSessionIdRef.current === effectiveSessionId
+      ) {
+        void useSessionStore.getState().selectSession(effectiveSessionId);
+      }
+    } catch (err) {
+      pushToast(presentError(err, t('heartbeat.nodeDisconnected')).message, 'error');
+    } finally {
+      if (mountedRef.current) {
+        setReconnectingOwningNode(false);
+      }
+    }
+  }, [effectiveSessionId, owningNodeId, pushToast, reconnectingOwningNode, t]);
+
   const composerDockedRims = React.useMemo<ComposerDockedRimConfig[]>(() => {
     const rims: ComposerDockedRimConfig[] = [];
     if (archived) return rims;
+
+    // 48 · 归属节点保活异常态托盘（重连中 / 已断开：覆盖运行态与空闲会话，提供原地一键重连，design/0094）
+    if (isNodeAlert) {
+      const nodeAlertState = nodeReconnecting ? 'reconnecting' : 'disconnected';
+      rims.push({
+        key: `node-liveness:${owningNodeId ?? 'default'}:${nodeAlertState}`,
+        priority: DOCKED_RIM_PRIORITY.NODE_LIVENESS,
+        presentation: 'floating-glass',
+        floatingAnchor: 'stack-top',
+        compact: true,
+        tone: nodeReconnecting ? 'amber' : 'destructive',
+        role: 'status',
+        dataSlot: 'node-liveness-rim-dock',
+        dataAttributes: {
+          'data-node-liveness': nodeAlertState,
+          ...(owningNodeId ? { 'data-node-id': owningNodeId } : {}),
+        },
+        content: (
+          <DockedRimRow className="py-1.5 text-[11.5px]">
+            <div className="flex min-w-0 items-center gap-2">
+              <LiveActivitySvg phase={nodeAlertState} size={15} className="shrink-0" />
+              <div className="flex min-w-0 items-baseline gap-1.5 truncate">
+                <span
+                  className={cn(
+                    'shrink-0 font-medium',
+                    nodeReconnecting ? 'text-amber' : 'text-destructive',
+                  )}
+                >
+                  {nodeReconnecting
+                    ? t('heartbeat.nodeReconnecting')
+                    : t('heartbeat.nodeDisconnected')}
+                </span>
+                <span className="truncate text-[11px] text-muted-foreground">
+                  {nodeReconnecting
+                    ? t('heartbeat.nodeReconnectingDetail')
+                    : t('heartbeat.nodeDisconnectedDetail')}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              data-slot="node-liveness-reconnect-btn"
+              disabled={reconnectingOwningNode}
+              onClick={() => void handleReconnectOwningNode()}
+              className={cn(
+                'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium tx-fast disabled:pointer-events-none disabled:opacity-55',
+                nodeReconnecting
+                  ? 'bg-amber/12 text-amber hover:bg-amber/20'
+                  : 'bg-destructive/12 text-destructive hover:bg-destructive/20',
+              )}
+            >
+              <RotateCw
+                className={cn('size-3', reconnectingOwningNode && 'spin-slow')}
+                strokeWidth={1.9}
+                aria-hidden="true"
+              />
+              <span>
+                {reconnectingOwningNode
+                  ? t('heartbeat.reconnectingAction')
+                  : t('heartbeat.reconnectNow')}
+              </span>
+            </button>
+          </DockedRimRow>
+        ),
+      });
+    }
 
     // 20 · 待发暂存队列（远端 / 本机队列，支持一键向下暂收为单行摘要条以免遮挡主对话时间线）
     if (hasAnyQueue) {
@@ -2433,6 +2549,7 @@ export function SessionChatPage({
     clearingRemoteQueue,
     effectiveSessionId,
     handleOptimisticResolveAskApproval,
+    handleReconnectOwningNode,
     handleSubmitPendingTurnQuestion,
     hasAnyQueue,
     hasBlockingGate,
@@ -2443,14 +2560,18 @@ export function SessionChatPage({
     hasRimAskApproval,
     isAskCollapsed,
     isAskFloatingVisible,
+    isNodeAlert,
     isQueueCollapsed,
     isTurnRunning,
     localQueue.items,
     localQueuePaused,
+    nodeReconnecting,
+    owningNodeId,
     parentSessionId,
     pendingTurnQuestion,
     pluginPendingApprovals,
     queueCollapseScopeKey,
+    reconnectingOwningNode,
     recoverable,
     remoteAttachmentSummaryById,
     remoteFollowUp,
@@ -2551,7 +2672,7 @@ export function SessionChatPage({
           loadingSnapshot ||
             isViewingSubSession ||
             isAiManagedMode ||
-            connectionStatus !== 'connected' ||
+            !owningNodeConnected ||
             (effectiveSessionId && pendingInitialRevealSessionId === effectiveSessionId),
         ),
         lastCommittedTurnId,
@@ -2564,7 +2685,6 @@ export function SessionChatPage({
     [
       archived,
       composerProps?.pendingContinuationTarget,
-      connectionStatus,
       continuation.pendingContinuationTarget,
       dismissedPromptSuggestionKey,
       editingQueueItem,
@@ -2578,6 +2698,7 @@ export function SessionChatPage({
       isViewingSubSession,
       lastCommittedTurnId,
       loadingSnapshot,
+      owningNodeConnected,
       pendingInitialRevealSessionId,
       recapForSuggestion,
       runtimePromptSuggestion,
@@ -2594,7 +2715,7 @@ export function SessionChatPage({
       isTurnRunning ||
       hasBlockingGate ||
       hasPendingAskQuestion ||
-      connectionStatus !== 'connected' ||
+      !owningNodeConnected ||
       continuation.pendingContinuationTarget ||
       composerProps?.pendingContinuationTarget ||
       effectiveContinuationDockProps,

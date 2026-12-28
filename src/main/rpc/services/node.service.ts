@@ -60,11 +60,19 @@ export class NodeRpcService {
    * {@link HANDSHAKE_TIMEOUT_MS}（5000ms）截止时间，便于快速识别不可达守护进程。
    *
    * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @param timeoutMs - 可选单次握手超时毫秒数，默认 {@link HANDSHAKE_TIMEOUT_MS} (5000)
    * @returns 节点返回的握手响应（含协议版本、守护进程 ID 与 `ephemeral` 标记）
    * @throws Error 未连接节点同步抛错；握手超时、gRPC 失败或响应为空时异步拒绝
    */
-  public handshake(nodeId?: string): Promise<HandshakeResponse__Output> {
+  public handshake(
+    nodeId?: string,
+    timeoutMs: number = HANDSHAKE_TIMEOUT_MS,
+  ): Promise<HandshakeResponse__Output> {
     const conn = this.pool.require('NodeService', nodeId);
+    const effectiveTimeout =
+      typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? timeoutMs
+        : HANDSHAKE_TIMEOUT_MS;
     return new Promise((resolve, reject) => {
       conn.node.handshake(
         {
@@ -74,7 +82,7 @@ export class NodeRpcService {
           protocolVersion: VERDOR_PROTOCOL_VERSION,
         },
         conn.buildMetadata(),
-        conn.buildCallOptions(HANDSHAKE_TIMEOUT_MS),
+        conn.buildCallOptions(effectiveTimeout),
         (err, res) => {
           if (err) {
             reject(formatGrpcError(err));

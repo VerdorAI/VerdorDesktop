@@ -1,5 +1,4 @@
 import * as React from 'react';
-import { LIVE_STALL_THRESHOLD_MS } from '@/entities/timeline/index';
 
 // ==============================
 // 导出局部 1 秒运行态时钟与心跳条采样 Hook
@@ -20,15 +19,22 @@ const INITIAL_TICKS: readonly number[] = Object.freeze(
   Array.from({ length: HEARTBEAT_BUCKET_COUNT }, () => 0),
 );
 
-function computePulseIntensity(nowMs: number, lastFrameReceivedUnixMs?: number): number {
+function computePulseIntensity(
+  nowMs: number,
+  lastFrameReceivedUnixMs?: number,
+  isNodeOnline = true,
+): number {
+  if (!isNodeOnline) {
+    return 0;
+  }
   if (!lastFrameReceivedUnixMs || !Number.isFinite(lastFrameReceivedUnixMs)) {
     return 1;
   }
   const ageMs = Math.max(0, nowMs - lastFrameReceivedUnixMs);
   if (ageMs < 1500) return 3;
   if (ageMs < 5000) return 2;
-  if (ageMs < LIVE_STALL_THRESHOLD_MS) return 1;
-  return 0;
+  // 节点保活在线时保持柔和常亮脉搏，不再因 30s 静默归零染红（design/0094）
+  return 1;
 }
 
 /**
@@ -40,10 +46,12 @@ function computePulseIntensity(nowMs: number, lastFrameReceivedUnixMs?: number):
  *
  * @param isActive - 当前是否存在活跃运行中的回合
  * @param lastFrameReceivedUnixMs - 最近一次收到实时帧或心跳的本地时间戳
+ * @param isNodeOnline - 当前会话所属节点是否保活在线（默认 `true`）
  */
 export function useLiveTurnClock(
   isActive: boolean,
   lastFrameReceivedUnixMs?: number,
+  isNodeOnline = true,
 ): LiveTurnClockState {
   const [state, setState] = React.useState<LiveTurnClockState>(() => ({
     nowMs: Date.now(),
@@ -52,6 +60,8 @@ export function useLiveTurnClock(
 
   const lastFrameRef = React.useRef<number | undefined>(lastFrameReceivedUnixMs);
   lastFrameRef.current = lastFrameReceivedUnixMs;
+  const isNodeOnlineRef = React.useRef<boolean>(isNodeOnline);
+  isNodeOnlineRef.current = isNodeOnline;
 
   React.useEffect(() => {
     if (!isActive) {
@@ -63,7 +73,7 @@ export function useLiveTurnClock(
 
     const sampleNow = () => {
       const nowMs = Date.now();
-      const intensity = computePulseIntensity(nowMs, lastFrameRef.current);
+      const intensity = computePulseIntensity(nowMs, lastFrameRef.current, isNodeOnlineRef.current);
       setState((prev) => ({
         nowMs,
         recentTicks: [...prev.recentTicks.slice(1), intensity],

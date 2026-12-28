@@ -134,6 +134,18 @@ function createInMemoryRelayDaemon(serverPriv: Uint8Array, daemonEpoch: string) 
         const reqBytes = await readExact(hdr.length);
         if (!reqBytes) return;
         const reqText = DEC.decode(reqBytes);
+        if (reqText.includes('NoticeService/WatchNotices')) {
+          const streamHead = ENC.encode(
+            'HTTP/1.1 200 OK\r\nContent-Type: application/connect+json\r\nTransfer-Encoding: chunked\r\n\r\n',
+          );
+          sendPlain(
+            concatBytes(
+              encodeYamuxHeader(YamuxFrameType.Data, 0, hdr.streamId, streamHead.byteLength),
+              streamHead,
+            ),
+          );
+          continue;
+        }
         let jsonBody = '{}';
         if (reqText.includes('NodeService/Handshake')) {
           jsonBody = JSON.stringify({

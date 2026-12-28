@@ -502,7 +502,7 @@ describe('后台命令协议原生直停、保守态判定与 Timeline 原位收
     expect(afterStallWindow.isStalled).toBe(false);
     expect(afterStallWindow.activeBackgroundTasks).toHaveLength(1);
 
-    // 仍在纯思考（尚未输出正文）时绝不误判为后台运行中，超过 30s 照常触发 stalled
+    // 仍在纯思考（尚未输出正文）时绝不误判为后台运行中，节点在线时超过 30s 保持 thinking 不误报 stalled
     const thinkingTurn = makeTurn({
       startedUnixMs: 1_000_000,
       items: [
@@ -515,18 +515,18 @@ describe('后台命令协议原生直停、保守态判定与 Timeline 原位收
         },
       ],
     });
-    const stalledThinking = deriveLiveActivitySnapshot({
+    const longThinking = deriveLiveActivitySnapshot({
       activeTurn: thinkingTurn,
       pendingApprovals: [],
       lastFrameReceivedUnixMs: 1_002_000,
       activeBackgroundTasks: [bgTask],
       nowMs: 1_002_000 + LIVE_STALL_THRESHOLD_MS + 1_000,
     });
-    expect(stalledThinking.phase).toBe('stalled');
-    expect(stalledThinking.isStalled).toBe(true);
-    expect(stalledThinking.isBackgroundRunning).toBeUndefined();
+    expect(longThinking.phase).toBe('thinking');
+    expect(longThinking.isStalled).toBe(false);
+    expect(longThinking.isBackgroundRunning).toBeUndefined();
 
-    // 仅存在用户手动终端（USER_PTY）时绝不误算为智能体后台命令
+    // 仅存在用户手动终端（USER_PTY）时绝不误算为智能体后台命令，且节点在线时不误报 stalled
     const userPty = makeBgTask({
       taskId: 'user-pty-1',
       category: 'TASK_CATEGORY_USER_PTY',
@@ -540,8 +540,9 @@ describe('后台命令协议原生直停、保守态判定与 Timeline 原位收
       activeBackgroundTasks: [userPty],
       nowMs: 1_005_000 + LIVE_STALL_THRESHOLD_MS + 5_000,
     });
-    expect(onlyUserPty.phase).toBe('stalled');
-    expect(onlyUserPty.isStalled).toBe(true);
+    expect(onlyUserPty.phase).toBe('writing');
+    expect(onlyUserPty.isBackgroundRunning).toBeUndefined();
+    expect(onlyUserPty.isStalled).toBe(false);
   });
 
   it('WorkRimBar、ActiveTurnTail、TimelineStep 与看板组件正确渲染后台直停按钮与「已手动终止」中性标签', () => {

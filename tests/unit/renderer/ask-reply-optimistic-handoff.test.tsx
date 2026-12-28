@@ -58,6 +58,11 @@ vi.mock('@/stores/terminal.store', async (original) => {
   return { ...actual, useTerminalStore: mockZustandHook(actual.useTerminalStore) };
 });
 
+vi.mock('@/stores/connection.store', async (original) => {
+  const actual = await original<typeof import('@/stores/connection.store')>();
+  return { ...actual, useConnectionStore: mockZustandHook(actual.useConnectionStore) };
+});
+
 function makeSummary(): SessionSummary__Output {
   return {
     sessionId: 'sess-ask-handoff', title: 'Ask Rim 乐观交接测试',

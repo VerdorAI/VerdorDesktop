@@ -40,8 +40,8 @@ function resolveSvgStrokeColor(
   tone: 'brand' | 'currentColor',
 ): string {
   if (tone === 'currentColor') return 'currentColor';
-  if (normalized === 'approval') return 'var(--verdor-amber)';
-  if (normalized === 'stalled') return 'var(--destructive)';
+  if (normalized === 'approval' || normalized === 'reconnecting') return 'var(--verdor-amber)';
+  if (normalized === 'stalled' || normalized === 'disconnected') return 'var(--destructive)';
   if (normalized === 'waiting_async') return 'var(--muted-foreground)';
   return 'var(--primary)';
 }
@@ -233,6 +233,60 @@ export const LiveActivitySvg: React.FC<LiveActivitySvgProps> = React.memo(
               className={animate ? 'verdor-live-breathe' : undefined}
             />
             <circle cx="10" cy="10" r="2.1" fill={stroke} />
+          </>
+        ) : null}
+
+        {normalized === 'reconnecting' ? (
+          <>
+            <circle
+              cx="10"
+              cy="10"
+              r="7.25"
+              stroke={stroke}
+              strokeOpacity="0.24"
+              strokeWidth="1.5"
+              strokeDasharray="3 3"
+            />
+            <g className={animate ? 'verdor-live-orbit' : undefined}>
+              <path
+                d="M10 2.75A7.25 7.25 0 0 1 16.5 6.8"
+                stroke={stroke}
+                strokeWidth="1.75"
+                strokeLinecap="round"
+              />
+              <path
+                d="M10 17.25A7.25 7.25 0 0 1 3.5 13.2"
+                stroke={stroke}
+                strokeWidth="1.75"
+                strokeLinecap="round"
+              />
+            </g>
+            <circle
+              cx="10"
+              cy="10"
+              r="2.1"
+              fill={stroke}
+              className={animate ? 'verdor-live-breathe' : undefined}
+            />
+          </>
+        ) : null}
+
+        {normalized === 'disconnected' ? (
+          <>
+            <circle
+              cx="10"
+              cy="10"
+              r="7.25"
+              stroke={stroke}
+              strokeOpacity="0.32"
+              strokeWidth="1.5"
+            />
+            <path
+              d="M7.2 7.2L12.8 12.8M12.8 7.2L7.2 12.8"
+              stroke={stroke}
+              strokeWidth="1.75"
+              strokeLinecap="round"
+            />
           </>
         ) : null}
 

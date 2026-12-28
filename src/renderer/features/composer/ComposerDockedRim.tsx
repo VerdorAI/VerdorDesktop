@@ -70,6 +70,8 @@ export const DOCKED_RIM_PRIORITY = {
   ASK_COLLAPSED: 40,
   /** 跨渠道模型切换接续托盘（高权重独占复用单一顶沿托盘，仅次于阻塞型 Ask 浮层）。 */
   CONTINUATION: 45,
+  /** 所属节点保活重连中 / 已断开原地恢复托盘（`design/0094`，确保任何状态下第一时间可见）。 */
+  NODE_LIVENESS: 48,
   /** Ask 交互确认展开态悬浮磨砂毛玻璃（最高优先级，紧贴输入舱顶沿向上覆盖时间轴）。 */
   ASK_FLOATING: 50,
 } as const;

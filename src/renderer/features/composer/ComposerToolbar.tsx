@@ -61,6 +61,8 @@ export interface ComposerToolbarProps {
   onSelectTargetDevice?: (deviceId: string) => void;
   /** 是否处于断连状态。 */
   isDisconnected: boolean;
+  /** 归属节点不可用（重连中或断连）时禁止/隐藏必败的中止回合入口（`design/0094`）。 */
+  interruptDisabled?: boolean;
   /** 当前是否处于发送/建会提交中。 */
   isSubmitting?: boolean;
   /** 活跃对话轮次是否正在执行中。 */
@@ -205,6 +207,7 @@ export function ComposerToolbar({
   targetDevices = [],
   onSelectTargetDevice,
   isDisconnected,
+  interruptDisabled = false,
   isSubmitting = false,
   isTurnRunning,
   runningMode = 'steer',
@@ -326,14 +329,17 @@ export function ComposerToolbar({
         : t('toolbar.sendFollowUpTooltip')
       : t('toolbar.sendDefaultTooltip');
 
-  // 对话运行中且无法发送排队内容（如输入框为空）时，在原发送按钮槽位原地切换为停止按钮，避免并排出现两个按钮。
+  // 对话运行中且无法发送排队内容（如输入框为空）时，在原发送按钮槽位原地切换为停止按钮，避免并排出现两个按钮；
+  // 归属节点处于重连中或断连态时隐藏必败的「中止回合」按钮（design/0094）。
   // 注（design/0019 §5.6 / design/0054 / BUG 0045）：严禁在输入栏渲染「插入 / 排队」模式切换控件，统一由设置页控制。
   const showInterruptInPlace =
     !hasPendingContinuation &&
     mode === 'chat' &&
     isTurnRunning &&
     submitDisabled &&
-    !isSubmitting;
+    !isSubmitting &&
+    !isDisconnected &&
+    !interruptDisabled;
 
   return (
     <div
@@ -850,7 +856,7 @@ export function ComposerToolbar({
             <button
               type="button"
               onClick={onInterrupt}
-              disabled={interrupting || isDisconnected}
+              disabled={interrupting || isDisconnected || interruptDisabled}
               aria-label={t('toolbar.interruptAriaLabel')}
               data-slot="composer-interrupt-btn"
               className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-secondary text-foreground tx-fast cursor-pointer hover:bg-destructive/15 hover:text-destructive active:scale-95 disabled:pointer-events-none disabled:opacity-50"

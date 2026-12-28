@@ -599,7 +599,7 @@ export function createVerdorRouter(
     getParentRoute: () => rootRoute,
     path: '/nodes/$nodeId',
     validateSearch: validateNodeLayoutSearch,
-    beforeLoad: ({ params, search }) => {
+    beforeLoad: ({ params, search, location }) => {
       const conn = useConnectionStore.getState();
       const anyLive = hasAnyLiveDeviceInStore(conn);
 
@@ -612,7 +612,15 @@ export function createVerdorRouter(
         }
       } else {
         const nodeLive = isNodeLiveInStore(conn, params.nodeId);
-        if (!nodeLive) {
+        const retainedPassiveSessionRoute =
+          location.pathname.includes('/sessions/') &&
+          (conn.devices.length > 0
+            ? Boolean(
+                conn.devicesById[params.nodeId]?.status === 'error' &&
+                  conn.devicesById[params.nodeId]?.passiveDisconnect,
+              )
+            : conn.connection.status === 'error' && Boolean(conn.connection.passiveDisconnect));
+        if (!nodeLive && !retainedPassiveSessionRoute) {
           if (conn.devices.length > 0 && anyLive) {
             const fallbackNodeId =
               conn.viewScope === 'all' ? 'all' : (resolvePreferredTargetNodeId(conn) ?? 'all');

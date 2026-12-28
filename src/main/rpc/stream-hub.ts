@@ -108,6 +108,43 @@ export interface NodeStreamCutoverSnapshot {
 }
 
 /**
+ * `[Main]` 节点级 `WatchNotices` 保活看门狗软/硬超时与旧版 25s Daemon 自适应常量（`design/0094`）。
+ */
+export const NOTICE_WATCHDOG_SOFT_MS = 22_000;
+export const NOTICE_WATCHDOG_LEGACY_SOFT_MS = 32_000;
+export const NOTICE_WATCHDOG_HARD_MS = 35_000;
+export const NOTICE_WATCHDOG_LEGACY_HARD_MS = 45_000;
+export const LEGACY_HEARTBEAT_INTERVAL_MIN_MS = 22_000;
+export const LEGACY_HEARTBEAT_INTERVAL_MAX_MS = 35_000;
+
+/**
+ * `[Main]` 由 {@link RpcStreamHub} 按 `nodeId` 发射的结构化节点保活遥测事件（`design/0094`）。
+ */
+export type NodeNoticeLivenessEvent =
+  | {
+      readonly nodeId: string;
+      readonly kind: 'alive';
+      readonly receivedAtUnixMs: number;
+      readonly daemonEpoch: string;
+      readonly epochChanged: boolean;
+      readonly observedHeartbeatIntervalMs?: number;
+    }
+  | {
+      readonly nodeId: string;
+      readonly kind: 'soft_timeout';
+      readonly silenceMs: number;
+      readonly gen: number;
+    }
+  | {
+      readonly nodeId: string;
+      readonly kind: 'stream_dropped';
+      readonly attempt: number;
+      readonly grpcCode?: number;
+      readonly error: string;
+      readonly fatal: boolean;
+    };
+
+/**
  * `[Main]` {@link RpcStreamHub} 初始化配置参数。
  */
 export interface RpcStreamHubOptions {
@@ -160,8 +197,16 @@ interface PerNodeStreamController {
   readonly nodeId: string;
   noticesStream: grpc.ClientReadableStream<NoticeFrame__Output> | null;
   noticesRetryTimer: ReturnType<typeof setTimeout> | null;
+  noticeWatchdogTimer: ReturnType<typeof setTimeout> | null;
+  noticeWatchdogStage: 'soft' | 'hard' | null;
+  noticeRearmWatchdog: (() => void) | null;
   noticesGen: number;
   noticesActive: boolean;
+  cutoverSuspended: boolean;
+  lastHeartbeatFrameAtMs: number | null;
+  lastLivenessConfirmedAtMs: number | null;
+  adaptiveSoftMs: number;
+  adaptiveHardMs: number;
   lastNoticeId: string;
   lastNoticeDaemonEpoch: string;
   callbacksStream: grpc.ClientReadableStream<CallbackFrame__Output> | null;
@@ -191,8 +236,16 @@ function createNodeController(nodeId: string): PerNodeStreamController {
     nodeId,
     noticesStream: null,
     noticesRetryTimer: null,
+    noticeWatchdogTimer: null,
+    noticeWatchdogStage: null,
+    noticeRearmWatchdog: null,
     noticesGen: 0,
     noticesActive: false,
+    cutoverSuspended: false,
+    lastHeartbeatFrameAtMs: null,
+    lastLivenessConfirmedAtMs: null,
+    adaptiveSoftMs: NOTICE_WATCHDOG_SOFT_MS,
+    adaptiveHardMs: NOTICE_WATCHDOG_HARD_MS,
     lastNoticeId: '0',
     lastNoticeDaemonEpoch: '',
     callbacksStream: null,
@@ -253,7 +306,7 @@ export class RpcStreamHub extends EventEmitter {
   // ==============================
 
   /**
-   * 启动或重启指定节点的守护进程全局通知流订阅（`NoticeService.watchNotices`）。
+   * 启动或重启指定节点的守护进程全局通知流订阅（`NoticeService.watchNotices`），并挂载节点级保活看门狗（`design/0094`）。
    */
   public startWatchNotices(
     afterNoticeId: string | number = 0,
@@ -265,6 +318,7 @@ export class RpcStreamHub extends EventEmitter {
     this.stopWatchNotices(conn.nodeId);
     const gen = ++ctrl.noticesGen;
     ctrl.noticesActive = true;
+    ctrl.cutoverSuspended = false;
 
     const effectiveAfter =
       String(afterNoticeId || '0') !== '0' ? String(afterNoticeId) : ctrl.lastNoticeId || '0';
@@ -277,25 +331,120 @@ export class RpcStreamHub extends EventEmitter {
       conn.buildMetadata(),
     );
     ctrl.noticesStream = stream;
+    const streamStartedAtMs = Date.now();
+    ctrl.lastLivenessConfirmedAtMs = streamStartedAtMs;
+    let receivedAnyFrame = false;
 
-    const scheduleNoticeReconnect = () => {
-      if (ctrl.noticesGen !== gen || !this.pool.has(conn.nodeId)) return;
+    const currentAttempt = () => (receivedAnyFrame ? 0 : attempt);
+
+    const scheduleNoticeReconnect = (retryStep: number) => {
+      if (
+        ctrl.noticesGen !== gen ||
+        !ctrl.noticesActive ||
+        ctrl.cutoverSuspended ||
+        !this.pool.has(conn.nodeId)
+      ) {
+        return;
+      }
       if (ctrl.noticesRetryTimer !== null) return;
       const delayMs =
-        STREAM_GAP_RETRY_DELAYS_MS[Math.min(attempt, STREAM_GAP_RETRY_DELAYS_MS.length - 1)];
+        STREAM_GAP_RETRY_DELAYS_MS[Math.min(retryStep, STREAM_GAP_RETRY_DELAYS_MS.length - 1)];
       ctrl.noticesRetryTimer = setTimeout(() => {
         ctrl.noticesRetryTimer = null;
-        if (ctrl.noticesGen !== gen || !this.pool.has(conn.nodeId)) return;
+        if (
+          ctrl.noticesGen !== gen ||
+          !ctrl.noticesActive ||
+          ctrl.cutoverSuspended ||
+          !this.pool.has(conn.nodeId)
+        ) {
+          return;
+        }
         try {
-          this.startWatchNotices(ctrl.lastNoticeId || '0', conn.nodeId, attempt + 1);
+          this.startWatchNotices(ctrl.lastNoticeId || '0', conn.nodeId, retryStep + 1);
         } catch {
           // 节点已断开时停止自动重连
         }
       }, delayMs);
     };
 
+    const armWatchdog = () => {
+      this.clearNoticeWatchdog(ctrl);
+      if (
+        ctrl.noticesGen !== gen ||
+        ctrl.noticesStream !== stream ||
+        !ctrl.noticesActive ||
+        ctrl.cutoverSuspended ||
+        !this.pool.has(conn.nodeId)
+      ) {
+        return;
+      }
+      ctrl.noticeWatchdogStage = 'soft';
+      const softDelayMs = ctrl.adaptiveSoftMs;
+      ctrl.noticeWatchdogTimer = setTimeout(() => {
+        ctrl.noticeWatchdogTimer = null;
+        if (
+          ctrl.noticesGen !== gen ||
+          ctrl.noticesStream !== stream ||
+          !ctrl.noticesActive ||
+          ctrl.cutoverSuspended ||
+          !this.pool.has(conn.nodeId)
+        ) {
+          ctrl.noticeWatchdogStage = null;
+          return;
+        }
+        const now = Date.now();
+        const silenceMs = Math.max(0, now - (ctrl.lastLivenessConfirmedAtMs ?? streamStartedAtMs));
+        // 先武装剩余硬超时窗口，避免同步监听 soft_timeout 立即调 confirmNodeLivenessProbe 时被后写覆盖
+        const hardRemainMs = Math.max(1, ctrl.adaptiveHardMs - ctrl.adaptiveSoftMs);
+        ctrl.noticeWatchdogStage = 'hard';
+        ctrl.noticeWatchdogTimer = setTimeout(() => {
+          ctrl.noticeWatchdogTimer = null;
+          ctrl.noticeWatchdogStage = null;
+          if (
+            ctrl.noticesGen !== gen ||
+            ctrl.noticesStream !== stream ||
+            !ctrl.noticesActive ||
+            ctrl.cutoverSuspended ||
+            !this.pool.has(conn.nodeId)
+          ) {
+            return;
+          }
+          ctrl.noticesStream = null;
+          ctrl.noticeRearmWatchdog = null;
+          safeCancelStream(stream);
+          const step = currentAttempt();
+          logMainWarn('stream-hub', 'Notice stream keepalive hard timeout, tearing down hung stream', {
+            nodeId: conn.nodeId,
+            attempt: step,
+            hardMs: ctrl.adaptiveHardMs,
+          });
+          this.emit('nodeLiveness', {
+            nodeId: conn.nodeId,
+            kind: 'stream_dropped',
+            attempt: step + 1,
+            grpcCode: grpc.status.DEADLINE_EXCEEDED,
+            error: 'Notice stream keepalive hard timeout',
+            fatal: false,
+          } satisfies NodeNoticeLivenessEvent);
+          scheduleNoticeReconnect(step);
+        }, hardRemainMs);
+
+        this.emit('nodeLiveness', {
+          nodeId: conn.nodeId,
+          kind: 'soft_timeout',
+          silenceMs,
+          gen,
+        } satisfies NodeNoticeLivenessEvent);
+      }, softDelayMs);
+    };
+
+    ctrl.noticeRearmWatchdog = armWatchdog;
+    armWatchdog();
+
     stream.on('data', (frame: NoticeFrame__Output) => {
       if (ctrl.noticesGen !== gen || ctrl.noticesStream !== stream) return;
+      const now = Date.now();
+      receivedAnyFrame = true;
       if (frame.noticeId && frame.noticeId !== '0') {
         try {
           if (BigInt(frame.noticeId) > BigInt(ctrl.lastNoticeId || '0')) {
@@ -305,9 +454,47 @@ export class RpcStreamHub extends EventEmitter {
           ctrl.lastNoticeId = frame.noticeId;
         }
       }
-      if (frame.payload === 'heartbeat' && frame.heartbeat?.daemonEpoch) {
-        ctrl.lastNoticeDaemonEpoch = frame.heartbeat.daemonEpoch;
+
+      let epochChanged = false;
+      let observedHeartbeatIntervalMs: number | undefined;
+      if (frame.payload === 'heartbeat') {
+        // 物理隔离：仅收到真实 NoticeHeartbeat 帧时测算间隔并更新 lastHeartbeatFrameAtMs，
+        // 绝不被 Handshake 探活成功戳冲刷而阻断旧版 25s Daemon 的 32s 自适应升档。
+        if (ctrl.lastHeartbeatFrameAtMs !== null) {
+          const interval = now - ctrl.lastHeartbeatFrameAtMs;
+          if (interval > 0) {
+            observedHeartbeatIntervalMs = interval;
+          }
+          if (
+            interval >= LEGACY_HEARTBEAT_INTERVAL_MIN_MS &&
+            interval <= LEGACY_HEARTBEAT_INTERVAL_MAX_MS
+          ) {
+            ctrl.adaptiveSoftMs = NOTICE_WATCHDOG_LEGACY_SOFT_MS;
+            ctrl.adaptiveHardMs = NOTICE_WATCHDOG_LEGACY_HARD_MS;
+          }
+        }
+        ctrl.lastHeartbeatFrameAtMs = now;
+        if (frame.heartbeat?.daemonEpoch) {
+          const incomingEpoch = frame.heartbeat.daemonEpoch;
+          if (ctrl.lastNoticeDaemonEpoch && ctrl.lastNoticeDaemonEpoch !== incomingEpoch) {
+            epochChanged = true;
+          }
+          ctrl.lastNoticeDaemonEpoch = incomingEpoch;
+        }
       }
+
+      ctrl.lastLivenessConfirmedAtMs = now;
+      armWatchdog();
+
+      this.emit('nodeLiveness', {
+        nodeId: conn.nodeId,
+        kind: 'alive',
+        receivedAtUnixMs: now,
+        daemonEpoch: ctrl.lastNoticeDaemonEpoch,
+        epochChanged,
+        ...(observedHeartbeatIntervalMs !== undefined ? { observedHeartbeatIntervalMs } : {}),
+      } satisfies NodeNoticeLivenessEvent);
+
       const tagged: WithNodeId<NoticeFrame__Output> = {
         ...frame,
         nodeId: conn.nodeId,
@@ -320,30 +507,101 @@ export class RpcStreamHub extends EventEmitter {
       }
       if (ctrl.noticesStream === stream) {
         ctrl.noticesStream = null;
+        ctrl.noticeRearmWatchdog = null;
+      }
+      this.clearNoticeWatchdog(ctrl);
+      if (ctrl.cutoverSuspended) {
+        return;
       }
       const formattedErr = serializeStructuredIpcError(formatGrpcError(err), {
         includeRedactedDetail: getMainRuntimeProfile() === 'isolated',
       });
       const message = formattedErr.message;
+      const fatal = isFatalNoticeStreamError(err, message);
+      const step = currentAttempt();
       logMainWarn('stream-hub', 'Notice stream error, scheduling reconnect', {
         nodeId: conn.nodeId,
         code: err.code,
-        attempt,
+        attempt: step,
+        fatal,
         error: message,
       });
       this.emit('streamError', { nodeId: conn.nodeId, stream: 'notices', error: message });
-      scheduleNoticeReconnect();
+      this.emit('nodeLiveness', {
+        nodeId: conn.nodeId,
+        kind: 'stream_dropped',
+        attempt: step + 1,
+        grpcCode: err.code,
+        error: message,
+        fatal,
+      } satisfies NodeNoticeLivenessEvent);
+      if (!fatal) {
+        scheduleNoticeReconnect(step);
+      }
     });
     stream.on('end', () => {
       if (ctrl.noticesGen === gen && ctrl.noticesStream === stream) {
         ctrl.noticesStream = null;
+        ctrl.noticeRearmWatchdog = null;
+        this.clearNoticeWatchdog(ctrl);
+        if (ctrl.cutoverSuspended) {
+          return;
+        }
+        const step = currentAttempt();
         logMainWarn('stream-hub', 'Notice stream ended unexpectedly, scheduling reconnect', {
           nodeId: conn.nodeId,
-          attempt,
+          attempt: step,
         });
-        scheduleNoticeReconnect();
+        this.emit('nodeLiveness', {
+          nodeId: conn.nodeId,
+          kind: 'stream_dropped',
+          attempt: step + 1,
+          error: 'Notice stream ended unexpectedly',
+          fatal: false,
+        } satisfies NodeNoticeLivenessEvent);
+        scheduleNoticeReconnect(step);
       }
     });
+  }
+
+  /**
+   * 软超时或休眠唤醒单飞 `Handshake(5s)` 探活成功后调用，刷新 `lastLivenessConfirmedAtMs`
+   * 并重装看门狗定时器，**绝不覆写 `lastHeartbeatFrameAtMs`**（保护旧版 25s Daemon 自适应升档，`design/0094`）。
+   */
+  public confirmNodeLivenessProbe(nodeId: string, gen?: number): boolean {
+    const ctrl = this.controllers.get(this.resolveNodeId(nodeId));
+    if (!ctrl || !ctrl.noticesActive || ctrl.cutoverSuspended || !ctrl.noticesStream) {
+      return false;
+    }
+    if (gen !== undefined && ctrl.noticesGen !== gen) {
+      return false;
+    }
+    ctrl.lastLivenessConfirmedAtMs = Date.now();
+    ctrl.noticeRearmWatchdog?.();
+    return true;
+  }
+
+  /** 复位切流暂停标记（用于切流异常回滚或围栏清理时防止永久抑制故障事件）。 */
+  public clearCutoverSuspended(nodeId: string): void {
+    const ctrl = this.controllers.get(this.resolveNodeId(nodeId));
+    if (!ctrl) return;
+    ctrl.cutoverSuspended = false;
+  }
+
+  /**
+   * 当节点保活恢复且检测到 `daemon_epoch` 变更时，对该节点全部正在观察的会话触发快照自愈校准。
+   */
+  public refreshNodeSessionSnapshots(nodeId: string): void {
+    const key = this.resolveNodeId(nodeId);
+    const ctrl = this.controllers.get(key);
+    if (!ctrl || !this.pool.has(key)) return;
+    const sessionIds = new Set<string>([
+      ...ctrl.sessionStreams.keys(),
+      ...ctrl.gapRecoveryBySession.keys(),
+    ]);
+    for (const sessionId of sessionIds) {
+      this.beginStreamGapRecovery(ctrl, sessionId, 'reconnect', 0);
+    }
   }
 
   /** 幂等取消指定节点（省略时为当前活跃节点）的全局通知流订阅。 */
@@ -352,6 +610,8 @@ export class RpcStreamHub extends EventEmitter {
     if (!ctrl) return;
     ctrl.noticesGen += 1;
     ctrl.noticesActive = false;
+    ctrl.noticeRearmWatchdog = null;
+    this.clearNoticeWatchdog(ctrl);
     if (ctrl.noticesRetryTimer !== null) {
       clearTimeout(ctrl.noticesRetryTimer);
       ctrl.noticesRetryTimer = null;
@@ -837,9 +1097,12 @@ export class RpcStreamHub extends EventEmitter {
       return snapshot;
     }
 
-    // 1. 摘除旧通知流（保留 lastNoticeId 与 lastNoticeDaemonEpoch）
+    // 1. 置位切流暂停标记并摘除旧通知流（保留 lastNoticeId 与 lastNoticeDaemonEpoch，禁发故障事件）
+    ctrl.cutoverSuspended = true;
     ctrl.noticesGen += 1;
     ctrl.noticesActive = false;
+    ctrl.noticeRearmWatchdog = null;
+    this.clearNoticeWatchdog(ctrl);
     if (ctrl.noticesRetryTimer !== null) {
       clearTimeout(ctrl.noticesRetryTimer);
       ctrl.noticesRetryTimer = null;
@@ -905,6 +1168,7 @@ export class RpcStreamHub extends EventEmitter {
     const key = this.resolveNodeId(nodeId);
     const snap = snapshot ?? this.getNodeStreamSnapshot(key);
     const ctrl = this.getOrCreateController(key);
+    ctrl.cutoverSuspended = false;
     ctrl.lastNoticeId = snap.lastNoticeId || '0';
     ctrl.lastNoticeDaemonEpoch = snap.lastNoticeDaemonEpoch || '';
 
@@ -945,6 +1209,7 @@ export class RpcStreamHub extends EventEmitter {
       return;
     }
 
+    ctrl.cutoverSuspended = false;
     this.stopWatchNotices(key);
     this.stopSubscribeCallbacks(key);
     this.stopWatchArtifactEvents(key);
@@ -986,6 +1251,14 @@ export class RpcStreamHub extends EventEmitter {
   // ==============================
   // 私有会话流与断流恢复编排辅助
   // ==============================
+
+  private clearNoticeWatchdog(ctrl: PerNodeStreamController): void {
+    if (ctrl.noticeWatchdogTimer !== null) {
+      clearTimeout(ctrl.noticeWatchdogTimer);
+      ctrl.noticeWatchdogTimer = null;
+    }
+    ctrl.noticeWatchdogStage = null;
+  }
 
   private resolveNodeId(nodeId?: string): string {
     const trimmed = typeof nodeId === 'string' ? nodeId.trim() : '';
@@ -1275,6 +1548,18 @@ export class RpcStreamHub extends EventEmitter {
       });
     }
   }
+}
+
+function isFatalNoticeStreamError(err: grpc.ServiceError, message: string): boolean {
+  if (
+    err.code === grpc.status.UNAUTHENTICATED ||
+    err.code === grpc.status.PERMISSION_DENIED
+  ) {
+    return true;
+  }
+  return /cert(?:ificate)?[\s_-]*fingerprint|fingerprint[\s_-]*mismatch|tls[\s_-]*pin|tofu[\s_-]*mismatch|pubkey[\s_-]*mismatch|public[\s_-]*key[\s_-]*mismatch/i.test(
+    message,
+  );
 }
 
 function safeCancelStream(stream: {

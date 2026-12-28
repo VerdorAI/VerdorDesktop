@@ -204,26 +204,17 @@ describe('deriveLiveActivitySnapshot & applySessionFrame heartbeat tracking', ()
     expect(writeSnap.turnTotalTokens).toBeUndefined();
   });
 
-  it('detects stall when frame age reaches 30s, but never misclassifies pending approval as stalled', () => {
+  it('stays online without false stalled past 30s and never misclassifies pending approval as stalled', () => {
     const turn = makeTurn({ startedUnixMs: 1_000_000 });
-    const justBeforeStall = deriveLiveActivitySnapshot({
+    const longThinking = deriveLiveActivitySnapshot({
       activeTurn: turn,
       pendingApprovals: [],
       lastFrameReceivedUnixMs: 1_000_000,
-      nowMs: 1_000_000 + LIVE_STALL_THRESHOLD_MS - 1,
+      nowMs: 1_000_000 + LIVE_STALL_THRESHOLD_MS + 90_000,
     });
-    expect(justBeforeStall.phase).toBe('thinking');
-    expect(justBeforeStall.isStalled).toBe(false);
-
-    const stalled = deriveLiveActivitySnapshot({
-      activeTurn: turn,
-      pendingApprovals: [],
-      lastFrameReceivedUnixMs: 1_000_000,
-      nowMs: 1_000_000 + LIVE_STALL_THRESHOLD_MS,
-    });
-    expect(stalled.phase).toBe('stalled');
-    expect(stalled.isStalled).toBe(true);
-    expect(stalled.lastFrameAgeSec).toBe(30);
+    expect(longThinking.phase).toBe('thinking');
+    expect(longThinking.isStalled).toBe(false);
+    expect(longThinking.lastFrameAgeSec).toBe(120);
 
     const approvalExempt = deriveLiveActivitySnapshot({
       activeTurn: turn,
@@ -303,16 +294,17 @@ describe('deriveLiveActivitySnapshot & applySessionFrame heartbeat tracking', ()
     expect(writingSnap.phase).toBe('writing');
     expect(writingSnap.stageLabel).toBe('正在生成回复');
 
-    // 唤醒卡死超过 30 秒仍诚实触发停滞提醒
-    const stalledWake = deriveLiveActivitySnapshot({
+    // 节点在线时唤醒超过 30 秒不误判为停滞，继续保持唤醒提示
+    const longWake = deriveLiveActivitySnapshot({
       activeTurn: optimisticTurn,
       pendingApprovals: [],
       harnessState: 'HARNESS_RUNTIME_STATE_WAKING',
       lastFrameReceivedUnixMs: 1_000_000,
       nowMs: 1_000_000 + LIVE_STALL_THRESHOLD_MS,
     });
-    expect(stalledWake.phase).toBe('stalled');
-    expect(stalledWake.isStalled).toBe(true);
+    expect(longWake.phase).toBe('thinking');
+    expect(longWake.stageLabel).toBe('正在连接智能体');
+    expect(longWake.isStalled).toBe(false);
   });
 
   it('tracks and clears lastFrameReceivedUnixMs in applySessionFrame while keeping committedTurns immutable', () => {

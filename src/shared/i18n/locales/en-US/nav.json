@@ -415,7 +415,9 @@
       "runningInBackground": "Running in background"
     },
     "statusBar": {
-      "disconnected": "Disconnected"
+      "disconnected": "Disconnected",
+      "reconnecting": "Reconnecting",
+      "serviceDisconnected": "Service disconnected"
     },
     "titleBar": {
       "parentSessionFallback": "Parent Chat",

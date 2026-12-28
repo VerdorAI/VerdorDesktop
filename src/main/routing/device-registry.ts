@@ -57,6 +57,9 @@ export interface DeviceSlotRuntimeState {
   readonly latencyMs: number | null;
   readonly reconnecting: boolean;
   readonly reconnectAttempt: number;
+  readonly lastHeartbeatUnixMs?: number | null;
+  readonly reconnectSinceUnixMs?: number | null;
+  readonly passiveDisconnect?: boolean;
   readonly error: string | null;
   readonly connectedAtUnixMs: number | null;
   readonly handshake: HandshakeResponse__Output | null;
@@ -539,6 +542,13 @@ export class DeviceRegistry {
         latencyMs: runtime?.latencyMs ?? null,
         reconnecting: Boolean(runtime?.reconnecting),
         reconnectAttempt: runtime?.reconnectAttempt ?? 0,
+        ...(runtime?.lastHeartbeatUnixMs !== undefined
+          ? { lastHeartbeatUnixMs: runtime.lastHeartbeatUnixMs }
+          : {}),
+        ...(runtime?.reconnectSinceUnixMs !== undefined
+          ? { reconnectSinceUnixMs: runtime.reconnectSinceUnixMs }
+          : {}),
+        ...(runtime?.passiveDisconnect ? { passiveDisconnect: true } : {}),
         error: runtime?.error ?? null,
         connectedAtUnixMs: runtime?.connectedAtUnixMs ?? null,
         lastSeenUnixMs,

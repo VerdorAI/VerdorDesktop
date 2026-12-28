@@ -319,7 +319,7 @@ import {
 } from './services';
 import type { BrowserAutomationController } from '../browser';
 import type { BrowserControlStateEvent } from '../../shared/types/browser';
-import { RpcStreamHub } from './stream-hub';
+import { RpcStreamHub, type NodeNoticeLivenessEvent } from './stream-hub';
 
 // ==============================
 // 导出门面配置与事件契约
@@ -371,6 +371,9 @@ export interface VerdorRpcEvents {
 
   /** 底层非 `CANCELLED` 类流错误或 `STREAM_GAP` 快照恢复失败通知（附带归属 `nodeId`）。 */
   streamError: (info: { nodeId?: string; stream: string; key?: string; error: string }) => void;
+
+  /** 节点级 `WatchNotices` 保活遥测事件（`alive` / `soft_timeout` / `stream_dropped`，`design/0094`）。 */
+  nodeLiveness: (event: NodeNoticeLivenessEvent) => void;
 }
 
 // ==============================
@@ -503,6 +506,9 @@ export class VerdorRpcFacade extends EventEmitter {
       'streamError',
       (info: { nodeId?: string; stream: string; key?: string; error: string }) =>
         this.emit('streamError', info),
+    );
+    this.streams.on('nodeLiveness', (event: NodeNoticeLivenessEvent) =>
+      this.emit('nodeLiveness', event),
     );
   }
 
@@ -851,6 +857,24 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 在目标节点执行协议握手，详见 {@link NodeRpcService.handshake}。 */
   public handshake(nodeId?: string): Promise<HandshakeResponse__Output> {
     return this.nodeService.handshake(nodeId);
+  }
+
+  /** 对指定节点发起受控短超时 `Handshake` 主动探活（默认 `5000ms`，`design/0094`）。 */
+  public probeNodeHandshake(
+    nodeId?: string,
+    timeoutMs = 5_000,
+  ): Promise<HandshakeResponse__Output> {
+    return this.nodeService.handshake(nodeId, timeoutMs);
+  }
+
+  /** 主动探活成功后确认该节点保活并重装看门狗，不覆写心跳间隔基线（`design/0094`）。 */
+  public confirmNodeLivenessProbe(nodeId: string, gen?: number): boolean {
+    return this.streams.confirmNodeLivenessProbe(nodeId, gen);
+  }
+
+  /** 在 `daemon_epoch` 变更恢复后对该节点全部活跃观察会话触发快照自愈校准（`design/0094`）。 */
+  public refreshNodeSessionSnapshots(nodeId: string): void {
+    this.streams.refreshNodeSessionSnapshots(nodeId);
   }
 
   /** 查询或强制探测可用 AI Harness 列表（`forceProbe` 默认 `false`），详见 {@link NodeRpcService.listHarnesses}。 */

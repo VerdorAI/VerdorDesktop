@@ -42,7 +42,9 @@ export interface CutoverFenceDeps {
   readonly streams: Pick<
     RpcStreamHub,
     'detachNodeStreamsForCutover' | 'reattachNodeStreams'
-  >;
+  > & {
+    readonly clearCutoverSuspended?: (nodeId: string) => void;
+  };
   readonly hasInFlightBrowserCommand: (nodeId: string) => boolean;
   readonly waitForBrowserCommandIdle?: (nodeId: string, timeoutMs: number) => Promise<boolean>;
   readonly detachBrowserBridge?: (nodeId: string) => void;
@@ -171,6 +173,7 @@ export class CutoverFenceController {
   /** 清理指定节点的切流状态记录（节点彻底断开时调用）。 */
   public clearNode(nodeId: string): void {
     this.nodeState.delete(nodeId);
+    this.deps.streams.clearCutoverSuspended?.(nodeId);
   }
 
   /**
@@ -261,18 +264,25 @@ export class CutoverFenceController {
       // 3a. 递增 channelGen；先摘除并取消旧观测流（保留精确游标与去重水位）
       state.channelGen += 1;
       const channelGen = state.channelGen;
-      const streamSnapshot: NodeStreamCutoverSnapshot =
-        this.deps.streams.detachNodeStreamsForCutover(nodeId);
-      this.deps.detachBrowserBridge?.(nodeId);
+      let oldConn: NodeRpcConnection | null = null;
+      let committedConn!: NodeRpcConnection;
+      try {
+        const streamSnapshot: NodeStreamCutoverSnapshot =
+          this.deps.streams.detachNodeStreamsForCutover(nodeId);
+        this.deps.detachBrowserBridge?.(nodeId);
 
-      // 3b. 原子替换 GrpcClientPool 中该节点的出站连接句柄
-      const committedConn = candidateConn;
-      candidateConn = null;
-      const oldConn = this.deps.pool.swapConnection(nodeId, committedConn);
+        // 3b. 原子替换 GrpcClientPool 中该节点的出站连接句柄
+        committedConn = candidateConn;
+        candidateConn = null;
+        oldConn = this.deps.pool.swapConnection(nodeId, committedConn);
 
-      // 3c. 立即在新通道上凭精确游标单路重挂观测流与浏览器控制流（携带 initial_tabs）
-      this.deps.streams.reattachNodeStreams(nodeId, streamSnapshot);
-      this.deps.reattachBrowserBridge?.(nodeId);
+        // 3c. 立即在新通道上凭精确游标单路重挂观测流与浏览器控制流（携带 initial_tabs）
+        this.deps.streams.reattachNodeStreams(nodeId, streamSnapshot);
+        this.deps.reattachBrowserBridge?.(nodeId);
+      } catch (err) {
+        this.deps.streams.clearCutoverSuspended?.(nodeId);
+        throw err;
+      }
 
       state.lastCutoverAtMs = this.now();
 

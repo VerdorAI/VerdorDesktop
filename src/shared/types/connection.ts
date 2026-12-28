@@ -1043,6 +1043,12 @@ export interface DeviceRecord {
   readonly reconnecting: boolean;
   /** 当前重连尝试次数。 */
   readonly reconnectAttempt: number;
+  /** 最近一次收到节点级保活心跳（`NoticeHeartbeat` 或探活成功）的时间戳（Unix 毫秒，供 L3 诊断展示）。 */
+  readonly lastHeartbeatUnixMs?: number | null;
+  /** 本轮进入后台自动重连态的起始时间戳（Unix 毫秒，非重连态为 `null`）。 */
+  readonly reconnectSinceUnixMs?: number | null;
+  /** 是否因节点级保活超时或运行期意外故障被动断开（用于区分用户主动断开离场与被动断连保留当前对话只读现场）。 */
+  readonly passiveDisconnect?: boolean;
   /** 最近一次错误消息。 */
   readonly error: string | null;
   /** 最近连接成功时间戳（Unix 毫秒）。 */
@@ -1268,6 +1274,12 @@ export interface ConnectionState {
   reconnectAttempt?: number;
   /** 最近一次收到协议层保活 Pong 采样的 Unix 毫秒时间戳（供 L3 诊断视图与日志导出使用）。 */
   lastPingUnixMs?: number | null;
+  /** 最近一次收到节点级保活心跳（`NoticeHeartbeat` 或探活成功）的时间戳（Unix 毫秒，供 L3 诊断展示）。 */
+  readonly lastHeartbeatUnixMs?: number | null;
+  /** 本轮进入后台自动重连态的起始时间戳（Unix 毫秒，非重连态为 `null`）。 */
+  readonly reconnectSinceUnixMs?: number | null;
+  /** 是否因节点级保活超时或运行期意外故障被动断开（用于区分用户主动断开离场与被动断连保留当前对话只读现场）。 */
+  readonly passiveDisconnect?: boolean;
 }
 
 /**

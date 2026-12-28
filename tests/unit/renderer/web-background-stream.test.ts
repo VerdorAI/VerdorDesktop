@@ -185,6 +185,10 @@ describe('WebConnectAdapter 后台任务 RPC', () => {
         res.end(JSON.stringify(node));
         return;
       }
+      if ((req.url ?? '').endsWith('/WatchNotices')) {
+        res.writeHead(200, { 'Content-Type': 'application/connect+json' });
+        return;
+      }
 
       const type = req.headers['content-type'];
       watches.push({ type, body: Buffer.concat(chunks) });
@@ -292,6 +296,12 @@ describe('WebConnectAdapter 后台任务 RPC', () => {
         const path = new URL(request.url).pathname;
         const node = nodeResponse(path);
         if (node) return Response.json(node);
+        if (path.endsWith('/WatchNotices')) {
+          return new Response(new ReadableStream<Uint8Array>({ start() {} }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/connect+json' },
+          });
+        }
         watchCall += 1;
         if (watchCall === 1) {
           const body = new ReadableStream<Uint8Array>({

@@ -16,6 +16,7 @@ import {
 import { LiveActivitySvg } from './LiveActivitySvg';
 import { MessageTurn } from './MessageTurn';
 import { useLiveTurnClock } from './useLiveTurnClock';
+import { useSessionNodeLiveness } from './useSessionNodeLiveness';
 
 // ==============================
 // 导出属性契约与流式尾部订阅器
@@ -111,9 +112,16 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
     isRunning &&
     (foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
       String(foregroundPhase ?? '') === '4');
+  const {
+    nodeConnectionStatus,
+    nodeReconnecting,
+    nodeReconnectAttempt,
+    isNodeAlert,
+  } = useSessionNodeLiveness(activeSessionId);
   const { nowMs } = useLiveTurnClock(
     isRunning && !isAuthoritativeWaitingAsync,
     lastFrameReceivedUnixMs,
+    !isNodeAlert,
   );
 
   // 切入一个正在运行中的会话时，将首帧快照中已存在的活跃轮次条目 ID 锁存为「已水合」并同步预填至 animatedStepIds，
@@ -166,6 +174,9 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
         latestTurnUsage,
         harnessState,
         activeBackgroundTasks: sessionBackgroundTasks,
+        nodeConnectionStatus,
+        nodeReconnecting,
+        nodeReconnectAttempt,
         nowMs,
       }),
     [
@@ -179,6 +190,9 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
       lastMainActivityUnixMs,
       latestTurnUsage,
       locale,
+      nodeConnectionStatus,
+      nodeReconnectAttempt,
+      nodeReconnecting,
       nowMs,
       pendingApprovals,
       sessionBackgroundTasks,
@@ -218,12 +232,14 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
     return null;
   }
 
-  // 主对话已收束、仅剩后台 SubAgent / 定时任务 / 异步命令时：
-  // 主舞台按已结束对话静默收口（不渲染底部多余提示，全部由右侧看板展示），允许直接乐观发送新消息。
-  const isQuietAsyncBackground = Boolean(
-    liveSnapshot.isWaitingAsync || liveSnapshot.isBackgroundRunning,
-  );
-  const showLiveIndicator = isRunning && !isQuietAsyncBackground;
+  // 节点保活异常态（reconnecting / disconnected）最高优先无条件放行展示，绝不被 isQuietAsyncBackground 静默吞掉（design/0094）；
+  // 节点在线且主对话已收束、仅剩后台 SubAgent / 定时任务 / 异步命令时仍按原静默收口规则处理。
+  const isNodeConnectionPhase =
+    liveSnapshot.phase === 'reconnecting' || liveSnapshot.phase === 'disconnected';
+  const isQuietAsyncBackground =
+    !isNodeConnectionPhase &&
+    Boolean(liveSnapshot.isWaitingAsync || liveSnapshot.isBackgroundRunning);
+  const showLiveIndicator = (isRunning && !isQuietAsyncBackground) || isNodeConnectionPhase;
   const tokenText =
     liveSnapshot.turnTotalTokens !== undefined
       ? formatCompactTurnTokens(liveSnapshot.turnTotalTokens)
@@ -279,7 +295,9 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
                 </span>
               </>
             ) : null}
-            {liveSnapshot.phase === 'stalled' ? (
+            {liveSnapshot.phase === 'reconnecting' ? (
+              <span className="text-amber">{liveSnapshot.detail}</span>
+            ) : liveSnapshot.phase === 'disconnected' || liveSnapshot.phase === 'stalled' ? (
               <span className="text-destructive">{liveSnapshot.detail}</span>
             ) : null}
           </div>

@@ -577,7 +577,11 @@ export const SemanticTailOrb: React.FC<SemanticTailOrbProps> = React.memo(functi
   className,
 }) {
   const selfTone: SemanticRailTone =
-    phase === 'approval' ? 'amber' : phase === 'stalled' ? 'cinnabar' : 'neutral';
+    phase === 'approval' || phase === 'reconnecting'
+      ? 'amber'
+      : phase === 'stalled' || phase === 'disconnected'
+        ? 'cinnabar'
+        : 'neutral';
   const style: RailCssVars = {
     '--dot-top': '15px',
     '--prev-tone': toneToVar(prevTone ?? selfTone),

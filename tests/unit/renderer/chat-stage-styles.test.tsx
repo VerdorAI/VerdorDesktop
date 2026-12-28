@@ -193,7 +193,7 @@ describe('0019 Chat Stage Styles, LiveActivitySvg & Magnetic Rail Provider Popov
     expect(sanitized.chatStageStyle).toBeUndefined();
   });
 
-  it('renders LiveActivitySvg across all phases (including 0052 reading/editing/running/writing) and respects reduced motion', () => {
+  it('renders LiveActivitySvg across all phases (including 0052 reading/editing/running/writing & 0094 reconnecting/disconnected) and respects reduced motion', () => {
     const phases = [
       'tool',
       'thinking',
@@ -202,6 +202,8 @@ describe('0019 Chat Stage Styles, LiveActivitySvg & Magnetic Rail Provider Popov
       'running',
       'writing',
       'approval',
+      'reconnecting',
+      'disconnected',
       'stalled',
       'idle',
     ] as const;
@@ -210,6 +212,7 @@ describe('0019 Chat Stage Styles, LiveActivitySvg & Magnetic Rail Provider Popov
       expect(html).toContain('data-slot="live-activity-svg"');
       expect(html).toContain(`data-phase="${phase}"`);
       expect(html).toContain('data-animated="true"');
+      expect(html).toContain('<svg');
     }
 
     useUiStore.getState().setMotionMode('reduced');

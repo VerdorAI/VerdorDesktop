@@ -13,6 +13,7 @@ import {
 } from '@/stores/terminal.store';
 import { LiveActivitySvg } from './LiveActivitySvg';
 import { useLiveTurnClock } from './useLiveTurnClock';
+import { useSessionNodeLiveness } from './useSessionNodeLiveness';
 
 // ==============================
 // 导出静谧裱框输入舱顶沿脉搏条属性
@@ -78,11 +79,18 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
     isRunning &&
     (foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
       String(foregroundPhase ?? '') === '4');
+  const {
+    nodeConnectionStatus,
+    nodeReconnecting,
+    nodeReconnectAttempt,
+    isNodeAlert,
+  } = useSessionNodeLiveness(activeSessionId);
   // 待审批已由输入舱顶沿融合式 ApprovalDock(variant="rim") 接管，此处主动让位避免重复堆叠；
-  // 权威 WAITING_ASYNC 态下主对话已收束，无需底部/顶沿脉搏提示（统一交由右侧看板展示）。
+  // 权威 WAITING_ASYNC 态下主对话已收束，无需底部/顶沿脉搏提示（统一交由右侧看板展示）；
+  // 但若所属节点保活进入 reconnecting / disconnected，必须无条件显式呈现连接态提醒（design/0094）。
   const hasPendingApproval = pendingApprovals.length > 0;
-  const visible = isRunning && !hasPendingApproval && !isAuthoritativeWaitingAsync;
-  const { nowMs } = useLiveTurnClock(visible, lastFrameReceivedUnixMs);
+  const visible = isNodeAlert || (isRunning && !hasPendingApproval && !isAuthoritativeWaitingAsync);
+  const { nowMs } = useLiveTurnClock(visible && isRunning, lastFrameReceivedUnixMs, !isNodeAlert);
 
   const snapshot = React.useMemo(
     () =>
@@ -97,6 +105,9 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
         asyncWait,
         externalSubagents,
         activeBackgroundTasks: sessionBackgroundTasks,
+        nodeConnectionStatus,
+        nodeReconnecting,
+        nodeReconnectAttempt,
         nowMs,
       }),
     [
@@ -108,6 +119,9 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
       lastMainActivityKind,
       lastMainActivityUnixMs,
       locale,
+      nodeConnectionStatus,
+      nodeReconnectAttempt,
+      nodeReconnecting,
       nowMs,
       pendingApprovals,
       sessionBackgroundTasks,
@@ -145,7 +159,13 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
     }
   }, [aborting, activeSessionId, activeTurn?.turnId, sendCommand]);
 
-  if (!visible || snapshot.phase === 'approval' || snapshot.isWaitingAsync || snapshot.isBackgroundRunning) {
+  const isNodeConnectionPhase =
+    snapshot.phase === 'reconnecting' || snapshot.phase === 'disconnected';
+  if (
+    !visible ||
+    (!isNodeConnectionPhase &&
+      (snapshot.phase === 'approval' || snapshot.isWaitingAsync || snapshot.isBackgroundRunning))
+  ) {
     return null;
   }
 
@@ -155,7 +175,13 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
       aria-live="polite"
       data-slot="work-rim-bar"
       data-phase={snapshot.phase}
-      tone={snapshot.phase === 'stalled' ? 'destructive' : 'default'}
+      tone={
+        snapshot.phase === 'reconnecting'
+          ? 'amber'
+          : snapshot.phase === 'disconnected' || snapshot.phase === 'stalled'
+            ? 'destructive'
+            : 'default'
+      }
       className={className}
     >
       <DockedRimRow>
@@ -182,7 +208,7 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
               {formatElapsedClock(snapshot.elapsedSec)}
             </span>
           ) : null}
-          {snapshot.isRunning && activeSessionId ? (
+          {snapshot.isRunning && activeSessionId && !isNodeConnectionPhase ? (
             <button
               type="button"
               disabled={aborting}
