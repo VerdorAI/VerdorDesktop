@@ -35,6 +35,8 @@ import {
 import { createStreamPacer, type StreamPacer } from './streamPacer';
 import {
   HeadingIdAllocatorContext,
+  InsideMarkdownLinkContext,
+  InsideMarkdownPreContext,
   VERDOR_CONTROLS_MINIMAL,
   VERDOR_CONTROLS_WITH_TABLE,
   VERDOR_LITERAL_TAG_CONTENT,
@@ -333,16 +335,20 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
       depth: parentPreview.depth,
       maxDepth: parentPreview.maxDepth,
       renderPreview: (snippet: string) => (
-        <MarkdownPreviewContext.Provider value={nextContext}>
-          <VerdorMarkdown
-            content={snippet}
-            profile={previewProfileId}
-            isStreaming={false}
-            baseDir={previewBaseDir}
-            workspaceRoot={previewWorkspaceRoot}
-            scaleOverride={effectiveScale}
-          />
-        </MarkdownPreviewContext.Provider>
+        <InsideMarkdownPreContext.Provider value={false}>
+          <InsideMarkdownLinkContext.Provider value={false}>
+            <MarkdownPreviewContext.Provider value={nextContext}>
+              <VerdorMarkdown
+                content={snippet}
+                profile={previewProfileId}
+                isStreaming={false}
+                baseDir={previewBaseDir}
+                workspaceRoot={previewWorkspaceRoot}
+                scaleOverride={effectiveScale}
+              />
+            </MarkdownPreviewContext.Provider>
+          </InsideMarkdownLinkContext.Provider>
+        </InsideMarkdownPreContext.Provider>
       ),
     };
   }, [

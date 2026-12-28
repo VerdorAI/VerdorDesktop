@@ -33,13 +33,22 @@ import {
 } from '@shared/types/index';
 import { resolveInlineChipPresentation } from '@/features/composer/composerTriggers';
 import { useBrowserStore } from '@/stores/browser.store';
+import { usePluginStore } from '@/stores/plugin.store';
 import {
+  BareRepoRefChip,
   InlineLabel,
   LinkHoverCard,
+  PluginLinkRulesContext,
   SmartThreadLink,
   classifyLinkTarget,
   resolveLabelPresentation,
 } from '@/features/link-preview';
+import {
+  buildPluginLinkRulesFromPlugins,
+  findBareRefLookupPluginId,
+  parseBareIssueOrPrNumber,
+  resolveInlineCodePluginLink,
+} from '@/features/link-preview/linkPatterns';
 import { useResolvedWorkspaceLink } from '@/features/link-preview/useResolvedWorkspaceLink';
 import { getActiveRendererLocale, rendererI18n } from '@/i18n';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
@@ -313,7 +322,16 @@ export function InlineRefChipLink({
   const isExplicitFolderChip =
     trimmedKey.startsWith('folder:') || trimmedKey.startsWith('dir:');
   const href = React.useMemo(() => resolveChipHref(targetKey), [targetKey]);
-  const initialRoute = React.useMemo(() => classifyLinkTarget(href), [href]);
+  const storePlugins = usePluginStore((s) => s.plugins);
+  const storePluginsEnabled = usePluginStore((s) => s.pluginsEnabled);
+  const pluginLinkRules = React.useMemo(
+    () => buildPluginLinkRulesFromPlugins(storePlugins, storePluginsEnabled),
+    [storePlugins, storePluginsEnabled],
+  );
+  const initialRoute = React.useMemo(
+    () => classifyLinkTarget(href, { pluginLinkRules }),
+    [href, pluginLinkRules],
+  );
   const resolved = useResolvedWorkspaceLink({
     route: initialRoute,
     baseDir,
@@ -406,6 +424,21 @@ export function InlineRefChipLink({
     [presentation.displayName, presentation.targetKey],
   );
 
+  if (resolved.route.kind === 'plugin') {
+    return (
+      <SmartThreadLink
+        href={resolved.route.href}
+        pluginLinkRules={pluginLinkRules}
+        baseDir={baseDir}
+        workspaceRoot={workspaceRoot}
+        style={style}
+        data-sd-animate={sdAnimate}
+      >
+        {displayName?.trim() || resolved.route.href}
+      </SmartThreadLink>
+    );
+  }
+
   if (resolved.route.kind === 'incomplete') {
     return (
       <InlineLabel
@@ -443,6 +476,116 @@ export function InlineRefChipLink({
         compact
       />
     </LinkHoverCard>
+  );
+}
+
+/** 标记当前子树是否位于 Markdown `<a>` 链接内部，防止行内短代码二次嵌套 `<a>`。 */
+export const InsideMarkdownLinkContext = React.createContext(false);
+
+/** 标记当前子树是否位于 `<pre>` 围栏代码块内部，确保无语言围栏块中的代码不被当作行内短代码升级。 */
+export const InsideMarkdownPreContext = React.createContext(false);
+
+const EMPTY_PLUGIN_RULES: readonly import('@shared/types/index').PluginLinkPatternRule[] = Object.freeze([]);
+
+function MarkdownInlineCode({
+  className,
+  children,
+  enableShorthandLink,
+  baseDir,
+  workspaceRoot,
+  style,
+  'data-sd-animate': sdAnimate,
+  ...rest
+}: React.HTMLAttributes<HTMLElement> & {
+  readonly enableShorthandLink: boolean;
+  readonly baseDir?: string;
+  readonly workspaceRoot?: string;
+  readonly 'data-sd-animate'?: boolean | string;
+}) {
+  const insideLink = React.useContext(InsideMarkdownLinkContext);
+  const insidePre = React.useContext(InsideMarkdownPreContext);
+  const contextRules = React.useContext(PluginLinkRulesContext);
+  const storePlugins = usePluginStore((s) => s.plugins);
+  const storePluginsEnabled = usePluginStore((s) => s.pluginsEnabled);
+
+  const isBlockCode = typeof className === 'string' && /language-/.test(className);
+  const plainText =
+    enableShorthandLink && !isBlockCode && !insidePre && !insideLink && typeof children === 'string'
+      ? children
+      : '';
+
+  const effectiveRules = React.useMemo(() => {
+    if (!plainText) return EMPTY_PLUGIN_RULES;
+    if (contextRules.length > 0) return contextRules;
+    return buildPluginLinkRulesFromPlugins(storePlugins, storePluginsEnabled);
+  }, [contextRules, plainText, storePlugins, storePluginsEnabled]);
+
+  const shorthandMatch = React.useMemo(
+    () => (plainText ? resolveInlineCodePluginLink(plainText, effectiveRules) : null),
+    [effectiveRules, plainText],
+  );
+  const bareRefNumber = React.useMemo(
+    () => (plainText && !shorthandMatch ? parseBareIssueOrPrNumber(plainText) : null),
+    [plainText, shorthandMatch],
+  );
+  const bareRefPluginId = React.useMemo(
+    () =>
+      bareRefNumber !== null
+        ? findBareRefLookupPluginId(storePlugins, storePluginsEnabled, effectiveRules)
+        : null,
+    [bareRefNumber, effectiveRules, storePlugins, storePluginsEnabled],
+  );
+
+  if (isBlockCode) {
+    return (
+      <code className={className} style={style} {...rest}>
+        {children}
+      </code>
+    );
+  }
+
+  if (shorthandMatch) {
+    return (
+      <SmartThreadLink
+        href={shorthandMatch.href}
+        pluginLinkRules={effectiveRules}
+        baseDir={baseDir}
+        workspaceRoot={workspaceRoot}
+        style={style}
+        data-sd-animate={sdAnimate}
+      >
+        {shorthandMatch.displayText}
+      </SmartThreadLink>
+    );
+  }
+
+  if (bareRefNumber !== null && bareRefPluginId) {
+    return (
+      <BareRepoRefChip
+        number={bareRefNumber}
+        pluginId={bareRefPluginId}
+        pluginLinkRules={effectiveRules}
+        baseDir={baseDir}
+        workspaceRoot={workspaceRoot}
+        className={className}
+        style={style}
+        data-sd-animate={sdAnimate}
+      >
+        {children}
+      </BareRepoRefChip>
+    );
+  }
+
+  return (
+    <code
+      data-streamdown="inline-code"
+      className={cn('font-mono', className)}
+      style={style}
+      data-sd-animate={sdAnimate}
+      {...rest}
+    >
+      {children}
+    </code>
   );
 }
 
@@ -494,36 +637,30 @@ export function buildMarkdownComponents({
     ),
     pre: ({ children }) => (
       <MarkdownBlockReveal blockKind="code">
-        <FencedCodeRouter
-          codeBlockMode={profile.codeBlockMode}
-          profileId={profile.id}
-          routeDiffFences={profile.routeDiffFences}
-          enableMermaid={profile.enableMermaid}
-          onQuoteCodeLines={onQuoteCodeLines}
-        >
-          {children}
-        </FencedCodeRouter>
+        <InsideMarkdownPreContext.Provider value={true}>
+          <FencedCodeRouter
+            codeBlockMode={profile.codeBlockMode}
+            profileId={profile.id}
+            routeDiffFences={profile.routeDiffFences}
+            enableMermaid={profile.enableMermaid}
+            onQuoteCodeLines={onQuoteCodeLines}
+          >
+            {children}
+          </FencedCodeRouter>
+        </InsideMarkdownPreContext.Provider>
       </MarkdownBlockReveal>
     ),
-    code: ({ className, children, node: _node, ...rest }) => {
-      const isBlockCode = typeof className === 'string' && /language-/.test(className);
-      if (isBlockCode) {
-        return (
-          <code className={className} {...rest}>
-            {children}
-          </code>
-        );
-      }
-      return (
-        <code
-          data-streamdown="inline-code"
-          className={cn('font-mono', className)}
-          {...rest}
-        >
-          {children}
-        </code>
-      );
-    },
+    code: ({ className, children, node: _node, ...rest }) => (
+      <MarkdownInlineCode
+        className={className}
+        enableShorthandLink={profile.linkPolicy === 'smart-hover'}
+        baseDir={baseDir}
+        workspaceRoot={workspaceRoot}
+        {...rest}
+      >
+        {children}
+      </MarkdownInlineCode>
+    ),
     'verdor-ref': (rawProps: Record<string, unknown>) => {
       // 安全边界：仅允许显式开启 parseInlineRefs 的场景（如 chat-user）渲染可交互宿主芯片
       if (!profile.parseInlineRefs) return null;
@@ -678,27 +815,39 @@ function createProfileLinkRenderer(
   return function ProfileMarkdownLink(props: AnchorWithExtraProps) {
     // 完整保留 GFM 脚注（data-footnote-ref / data-footnote-backref / id）及页内 # 锚点属性，避免被 HoverCard 覆盖
     if (isDocumentInternalAnchor(props)) {
-      return <DocumentInternalAnchor {...props} />;
+      return (
+        <InsideMarkdownLinkContext.Provider value={true}>
+          <DocumentInternalAnchor {...props} />
+        </InsideMarkdownLinkContext.Provider>
+      );
     }
     if (linkPolicy === 'smart-hover') {
       return (
-        <SmartThreadLink
-          {...props}
-          baseDir={context?.baseDir}
-          workspaceRoot={context?.workspaceRoot}
-        />
+        <InsideMarkdownLinkContext.Provider value={true}>
+          <SmartThreadLink
+            {...props}
+            baseDir={context?.baseDir}
+            workspaceRoot={context?.workspaceRoot}
+          />
+        </InsideMarkdownLinkContext.Provider>
       );
     }
     if (linkPolicy === 'smart-no-prefetch') {
       return (
-        <NoPrefetchSmartLink
-          {...props}
-          baseDir={context?.baseDir}
-          workspaceRoot={context?.workspaceRoot}
-        />
+        <InsideMarkdownLinkContext.Provider value={true}>
+          <NoPrefetchSmartLink
+            {...props}
+            baseDir={context?.baseDir}
+            workspaceRoot={context?.workspaceRoot}
+          />
+        </InsideMarkdownLinkContext.Provider>
       );
     }
-    return <ExternalSafeOnlyLink {...props} />;
+    return (
+      <InsideMarkdownLinkContext.Provider value={true}>
+        <ExternalSafeOnlyLink {...props} />
+      </InsideMarkdownLinkContext.Provider>
+    );
   };
 }
 

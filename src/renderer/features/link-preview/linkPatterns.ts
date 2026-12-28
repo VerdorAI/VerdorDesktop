@@ -387,3 +387,176 @@ export function resolvePluginLinkOpenTarget(input: {
     ...(openSheet !== undefined ? { openSheet } : {}),
   };
 }
+
+// ==============================
+// 行内短代码仓库引用解析（如 `owner/repo#1111` / `owner/repo@8a96102`）
+// ==============================
+
+const INLINE_CODE_REPO_NUMBER_RE =
+  /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})?)\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\s*#([1-9][0-9]{0,7})$/;
+
+const INLINE_CODE_REPO_COMMIT_RE =
+  /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})?)\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\s*@([0-9a-f]{7,40})$/i;
+
+const NON_REPO_FILE_EXT_RE =
+  /\.(?:tsx?|jsx?|mjs|cjs|go|rs|py|java|kt|swift|c|cc|cpp|h|hpp|md|mdx|json|ya?ml|toml|css|scss|less|html|xml|svg|png|jpe?g|webp|sh|sql|proto|dart)$/i;
+
+const KNOWN_DOTTED_REPO_NAMES = new Set([
+  'next.js',
+  'nuxt.js',
+  'vue.js',
+  'node.js',
+  'three.js',
+  'chart.js',
+  'alpine.js',
+  'reveal.js',
+  'pdf.js',
+  'video.js',
+]);
+
+const PATTERN_HOST_RE = /^https?:\/\/([^/?#*]+)/i;
+
+/**
+ * 解析 Markdown 行内短代码中的仓库实体简写（如 `` `owner/repo#1111` ``、`` `owner/repo #1111` ``、
+ * `` `owner/repo@8a96102` ``），仅当当前已启用的 {@link PluginLinkPatternRule} 实际命中构造出的规范 URL 时返回结果。
+ *
+ * @remarks
+ * - 不硬编码固定域名，自动从已启用插件的 URL 模式提取受管主机（如 `github.com` 或自建 GHE 主机）；
+ * - 排除多段路径、换行与常见源码文件扩展名，避免误伤本地代码路径；
+ * - 未启用对应仓库插件时恒返回 `null`，保持原样行内 `<code>` 渲染。
+ */
+export function resolveInlineCodePluginLink(
+  rawCodeText: string,
+  rules: readonly PluginLinkPatternRule[] | undefined,
+): { readonly href: string; readonly displayText: string } | null {
+  if (!rules || rules.length === 0) return null;
+  const trimmed = rawCodeText.trim();
+  if (!trimmed || trimmed.length > 180 || /[\r\n\t]/.test(trimmed)) return null;
+
+  const numMatch = INLINE_CODE_REPO_NUMBER_RE.exec(trimmed);
+  if (numMatch) {
+    const owner = numMatch[1]!;
+    const repo = numMatch[2]!;
+    const num = numMatch[3]!;
+    if (NON_REPO_FILE_EXT_RE.test(repo) && !KNOWN_DOTTED_REPO_NAMES.has(repo.toLowerCase())) {
+      return null;
+    }
+    const candidateHosts = collectPatternHosts(rules, ['/issues/', '/pull/']);
+    for (const host of candidateHosts) {
+      // GitHub 等托管平台 `/issues/{n}` 兼容 Issue 与 PR，后端 `ResolveLinkCard` 在检测到 `pull_request` 时自动升格为 PR 卡片
+      const issuesHref = `https://${host}/${owner}/${repo}/issues/${num}`;
+      if (matchPluginLinkRules(issuesHref, rules)) {
+        return { href: issuesHref, displayText: `${owner}/${repo} #${num}` };
+      }
+      const pullHref = `https://${host}/${owner}/${repo}/pull/${num}`;
+      if (matchPluginLinkRules(pullHref, rules)) {
+        return { href: pullHref, displayText: `${owner}/${repo} #${num}` };
+      }
+    }
+    return null;
+  }
+
+  const commitMatch = INLINE_CODE_REPO_COMMIT_RE.exec(trimmed);
+  if (commitMatch) {
+    const owner = commitMatch[1]!;
+    const repo = commitMatch[2]!;
+    const sha = commitMatch[3]!;
+    if (NON_REPO_FILE_EXT_RE.test(repo) && !KNOWN_DOTTED_REPO_NAMES.has(repo.toLowerCase())) {
+      return null;
+    }
+    const candidateHosts = collectPatternHosts(rules, ['/commit/']);
+    for (const host of candidateHosts) {
+      const commitHref = `https://${host}/${owner}/${repo}/commit/${sha}`;
+      if (matchPluginLinkRules(commitHref, rules)) {
+        return { href: commitHref, displayText: `${owner}/${repo} @${sha.slice(0, 7)}` };
+      }
+    }
+  }
+
+  return null;
+}
+
+const INLINE_CODE_BARE_NUMBER_RE = /^#([1-9][0-9]{0,6})$/;
+
+/**
+ * 解析 Markdown 行内缺省编号短代码（如 `` `#1234` ``），严格排除 `#0`、颜色色值（如 `#fff` / `#1a2b3c`）及超长数字串。
+ */
+export function parseBareIssueOrPrNumber(rawCodeText: string): number | null {
+  const trimmed = rawCodeText.trim();
+  if (!trimmed || trimmed.length > 10) return null;
+  const match = INLINE_CODE_BARE_NUMBER_RE.exec(trimmed);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1]!, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+/**
+ * 查找当前已启用、受信任且支持 `ref:lookup` 数据切片查询与仓库 Issue/PR 链接规则的插件 ID（零硬编码插件名）。
+ */
+export function findBareRefLookupPluginId(
+  plugins: readonly PluginInfoDto[] | undefined,
+  pluginsEnabled = true,
+  rules?: readonly PluginLinkPatternRule[],
+): string | null {
+  if (!pluginsEnabled) return null;
+  if (plugins && plugins.length > 0) {
+    for (const plugin of plugins) {
+      if (
+        !plugin.enabled ||
+        plugin.trusted === false ||
+        plugin.state === 'disabled' ||
+        plugin.state === 'untrusted'
+      ) {
+        continue;
+      }
+      const hasDataQuery = plugin.abilitiesProvides?.includes('data.query@v1');
+      if (!hasDataQuery || !Array.isArray(plugin.links)) continue;
+      const hasIssueOrPrRule = plugin.links.some(
+        (linkRule) =>
+          Array.isArray(linkRule.patterns) &&
+          linkRule.patterns.some((p: string) => {
+            const lower = p.toLowerCase();
+            return lower.includes('/issues/') || lower.includes('/pull/');
+          }),
+      );
+      if (hasIssueOrPrRule) {
+        return plugin.pluginId;
+      }
+    }
+  }
+  if (rules && rules.length > 0) {
+    for (const rule of rules) {
+      if (
+        Array.isArray(rule.patterns) &&
+        rule.patterns.some((p) => {
+          const lower = p.toLowerCase();
+          return lower.includes('/issues/') || lower.includes('/pull/');
+        })
+      ) {
+        return rule.pluginId;
+      }
+    }
+  }
+  return null;
+}
+
+function collectPatternHosts(
+  rules: readonly PluginLinkPatternRule[],
+  requiredSegments: readonly string[],
+): string[] {
+  const hosts: string[] = [];
+  const seen = new Set<string>();
+  for (const rule of rules) {
+    if (!Array.isArray(rule.patterns)) continue;
+    for (const pattern of rule.patterns) {
+      const lower = pattern.toLowerCase();
+      if (!requiredSegments.some((seg) => lower.includes(seg))) continue;
+      const hostMatch = PATTERN_HOST_RE.exec(pattern);
+      const host = hostMatch?.[1]?.trim().toLowerCase();
+      if (!host || host.includes('{') || seen.has(host)) continue;
+      seen.add(host);
+      hosts.push(host);
+    }
+  }
+  return hosts;
+}

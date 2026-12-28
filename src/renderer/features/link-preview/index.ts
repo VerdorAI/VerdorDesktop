@@ -95,6 +95,14 @@ export {
 } from './UniversalLinkCard';
 
 export {
+  BareRepoRefChip,
+  parseBareRefLookupPayload,
+  sortBareRefCandidates,
+  type BareRepoRefCandidate,
+  type BareRepoRefChipProps,
+} from './BareRepoRefChip';
+
+export {
   buildFocusedDiffHunks,
   computeMarkdownDiffBlocks,
   extractEditChangeSetFromToolCall,

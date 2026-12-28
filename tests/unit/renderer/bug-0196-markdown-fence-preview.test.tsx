@@ -50,6 +50,10 @@ import {
   VerdorMarkdown,
   type MarkdownDocumentMeta,
 } from '@/components/markdown';
+import {
+  InsideMarkdownLinkContext,
+  InsideMarkdownPreContext,
+} from '@/components/markdown/streamdownConfig';
 import { useUiStore } from '@/stores/ui.store';
 
 afterEach(() => {
@@ -268,8 +272,27 @@ describe('BUG 0196 · 嵌套 Markdown 围栏端到端渲染与「源码 / 预览
     expect(readerPreviewVal.maxDepth).toBe(1);
     expect(readerPreviewVal.renderPreview).toBeTypeOf('function');
 
+    const nestedPreviewEl = readerPreviewVal.renderPreview!(
+      '# 二级预览标题\n\n```markdown\n# 三级代码\n```',
+    ) as React.ReactElement;
+    // 验证预览外层已显式复位 InsideMarkdownPreContext 与 InsideMarkdownLinkContext 为 false，防止外层 <pre> 上下文穿透
+    const resetPreProvider = findElement(
+      nestedPreviewEl,
+      (el) => el.type === InsideMarkdownPreContext.Provider && el.props.value === false,
+    );
+    const resetLinkProvider = findElement(
+      nestedPreviewEl,
+      (el) => el.type === InsideMarkdownLinkContext.Provider && el.props.value === false,
+    );
+    expect(resetPreProvider).not.toBeNull();
+    expect(resetLinkProvider).not.toBeNull();
+
     const nestedPreviewHtml = renderToStaticMarkup(
-      readerPreviewVal.renderPreview!('# 二级预览标题\n\n```markdown\n# 三级代码\n```') as React.ReactElement,
+      React.createElement(
+        InsideMarkdownPreContext.Provider,
+        { value: true },
+        React.createElement(InsideMarkdownLinkContext.Provider, { value: true }, nestedPreviewEl),
+      ),
     );
     expect(nestedPreviewHtml).toContain('二级预览标题');
     // file-reader 预览派生 chat-prose（extractToc: false），绝不向 DOM 注入 #二级预览标题 锚点亦不二次触发外层 onDocumentMetaChange
