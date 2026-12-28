@@ -268,9 +268,13 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
     );
     const effectiveReadSeq = Math.max(localReadSeq, remoteReadSeq);
 
+    const isWaitingAsync =
+      activeSession.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+      String(activeSession.foregroundPhase ?? '') === '4';
     const isStreaming =
-      activeSession.turnStatus === 'TURN_STATUS_RUNNING' ||
-      (activeSession.sessionId === activeSessionId && activeTurnStatus === 'running');
+      !isWaitingAsync &&
+      (activeSession.turnStatus === 'TURN_STATUS_RUNNING' ||
+        (activeSession.sessionId === activeSessionId && activeTurnStatus === 'running'));
     const isFailed = activeSession.turnStatus === 'TURN_STATUS_FAILED';
 
     const indicator = deriveSidebarSessionIndicator({

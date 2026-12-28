@@ -301,7 +301,7 @@ describe('BUG 0195 · Carbon 终审加固回归（别名交接 / 乐观重置 / 
     expect(decisionAuth.isStalled).toBe(false);
   });
 
-  it('P1-4 & P2-1: 侧栏 WAITING_ASYNC 关闭高频脉冲，实况看板 AgentsCard 对 unknown 渲染状态未知而非已完成', () => {
+  it('P1-4 & P2-1: 侧栏 WAITING_ASYNC 静默收口不挂运行书脊，实况看板 AgentsCard 对 unknown 渲染状态未知而非已完成', () => {
     const waitingSession = makeSessionSummary({
       sessionId: 'sess-row-1',
       title: 'Waiting Task',
@@ -337,7 +337,7 @@ describe('BUG 0195 · Carbon 终审加固回归（别名交接 / 乐观重置 / 
         onCancelInlineRename: () => {},
       }),
     );
-    expect(rowHtml).toContain('data-waiting-async="true"');
+    expect(rowHtml).not.toContain('data-slot="session-status-spine"');
     expect(rowHtml).not.toContain('verdor-spine-running');
 
     const liveOverview = selectLiveOverviewSnapshot({

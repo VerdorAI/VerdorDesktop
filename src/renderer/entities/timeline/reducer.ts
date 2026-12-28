@@ -17,6 +17,7 @@ import { isExternalSubagentFrame } from './reducer-subagents';
 import { applyNativeToolUpdated, applyToolEditProgressCallback } from './reducer-tools';
 import { dispatchSessionFrameEvent, mergePendingApprovals } from './reducer-turns';
 import {
+  hasOptimisticUserItem,
   isOptimisticTurnId,
   mergeContinuationMarkers,
   normalizeContinuationMarker,
@@ -159,16 +160,32 @@ export function applySessionFrame(
       const prevRev = BigInt(prev.runtimeState?.revision || '0');
       const nextRev = BigInt(incoming.revision || '0');
       const shouldApply = !prev.runtimeState || nextRev >= prevRev;
+      const isLocalOptimisticTurn = Boolean(
+        prev.activeTurn &&
+          (isOptimisticTurnId(prev.activeTurn.turnId) || hasOptimisticUserItem(prev.activeTurn)),
+      );
+      const incomingRefersToOlderCommittedTurn = Boolean(
+        incoming.activeTurnId &&
+          prev.activeTurn &&
+          incoming.activeTurnId !== prev.activeTurn.turnId &&
+          prev.committedTurns.some((turn) => turn.turnId === incoming.activeTurnId),
+      );
       const preserveLocalOptimisticTurn =
-        Boolean(prev.activeTurn && isOptimisticTurnId(prev.activeTurn.turnId)) &&
-        !incoming.activeTurnId &&
-        incoming.turnStatus !== 'TURN_STATUS_RUNNING';
+        isLocalOptimisticTurn &&
+        ((!incoming.activeTurnId &&
+          incoming.turnStatus !== 'TURN_STATUS_RUNNING' &&
+          isOptimisticTurnId(prev.activeTurn?.turnId)) ||
+          incomingRefersToOlderCommittedTurn);
       const effectiveIncoming =
-        shouldApply && preserveLocalOptimisticTurn && incoming.waitingForDecision
+        shouldApply && preserveLocalOptimisticTurn
           ? {
               ...incoming,
+              activeTurnId: prev.activeTurnId,
+              turnStatus: 'TURN_STATUS_RUNNING' as const,
               waitingForDecision: false,
               waitingDecisionTurnId: '',
+              foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE' as const,
+              asyncWait: null,
             }
           : incoming;
       const nextSession =

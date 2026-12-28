@@ -744,9 +744,12 @@ export function buildSidebarStatusSections(
       snapshotSubApprovalCount,
     );
 
+    const isWaitingAsync =
+      session.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+      String(session.foregroundPhase ?? '') === '4';
     const isStreaming =
-      session.turnStatus === 'TURN_STATUS_RUNNING' ||
-      (isActiveMatch && isActiveTurnRunning);
+      !isWaitingAsync &&
+      (session.turnStatus === 'TURN_STATUS_RUNNING' || (isActiveMatch && isActiveTurnRunning));
     const isFailed = session.turnStatus === 'TURN_STATUS_FAILED';
     const effectiveReadSeq = Math.max(
       getSessionReadSeq(sessionReadSeq, sessionNodeId, session.sessionId),

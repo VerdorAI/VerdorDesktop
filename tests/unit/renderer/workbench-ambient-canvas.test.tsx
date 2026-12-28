@@ -174,6 +174,8 @@ describe('WorkbenchAmbientCanvas — 全局统一环境画布与对话四态光�
       view: {
         ...useSessionStore.getState().view,
         turnStatus: 'TURN_STATUS_RUNNING',
+        runtimeState: null,
+        session: null,
       },
     });
 
@@ -261,6 +263,8 @@ describe('WorkbenchAmbientCanvas — 全局统一环境画布与对话四态光�
       view: {
         ...useSessionStore.getState().view,
         turnStatus: 'TURN_STATUS_RUNNING',
+        runtimeState: null,
+        session: null,
       },
     });
     useUiStore.setState({

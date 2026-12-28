@@ -431,14 +431,14 @@ export const SidebarSessionRow = React.memo(function SidebarSessionRow({
   t = defaultNavTranslate,
 }: SidebarSessionRowProps) {
   const isWaitingAsync =
-    indicator === 'running' &&
-    session.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC';
+    session.foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+    String(session.foregroundPhase ?? '') === '4';
   const spineTone =
     indicator === 'approval_needed'
       ? 'amber'
       : indicator === 'failed'
         ? 'destructive'
-        : indicator === 'running'
+        : indicator === 'running' && !isWaitingAsync
           ? 'primary'
           : indicator === 'unread'
             ? 'done'

@@ -1,5 +1,4 @@
 import * as React from 'react';
-import { Bot, CircleStop, Clock, Terminal } from 'lucide-react';
 import { BlurSwapText } from '@/components/ui/blur-swap-text';
 import type { SemanticRailTone } from '@/components/ui/semantic-timeline-rail';
 import {
@@ -11,11 +10,9 @@ import { isAskUserQuestionToolName } from '@/features/approval/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useSessionStore } from '@/stores/session.store';
 import {
-  resolveTaskCapabilities,
   selectMergedTasksForContext,
   useTerminalStore,
 } from '@/stores/terminal.store';
-import { useUiStore } from '@/stores/ui.store';
 import { LiveActivitySvg } from './LiveActivitySvg';
 import { MessageTurn } from './MessageTurn';
 import { useLiveTurnClock } from './useLiveTurnClock';
@@ -52,7 +49,8 @@ export interface ActiveTurnTailProps {
  *   及本会话后台任务分桶，将高频流式更新物理隔离在尾部，保证历史已提交块与外层 `ChatTimeline` 保持 **0 次重渲染**（守住 `BUG 0100`）；
  * - 底部实时状态行保持轻量无圆框独立展示，**不与上方语义时间线竖线强行相连**，上方时间线在最后一个活动节点处干净收口；
  * - 全部阻塞式权限审批严格收口至输入舱顶沿 `DockedRim` 托盘，绝不在时间线内联插入审批按钮卡；
- * - 当正文已输出且仅剩活跃后台命令时，诚实提示「后台运行中」并提供查看日志与不中断对话的协议原生直停入口。
+ * - 当主对话已收束并仅剩后台 SubAgent / 定时任务 / 异步命令运行时（`waiting_async` / `isBackgroundRunning`），
+ *   主对话底部彻底静默不渲染多余的后台/子代理提示（统一由右侧实况看板提示），且自然结束流式态并允许直接乐观发送新消息。
  */
 export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   animatedStepIds,
@@ -61,7 +59,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   onOpenCheckpoints,
   leadingChainTone = null,
 }: ActiveTurnTailProps) {
-  const { t, locale } = useAppTranslation('chat');
+  const { locale } = useAppTranslation('chat');
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
   const activeTurn = useSessionStore((s) => s.activeTurn);
@@ -82,7 +80,6 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   const sessionBucket = useTerminalStore((s) =>
     activeSessionId ? s.sessionTasksBySessionId[activeSessionId] : undefined,
   );
-  const [stoppingTaskId, setStoppingTaskId] = React.useState<string | null>(null);
 
   const sessionBackgroundTasks = React.useMemo(() => {
     if (!activeSessionId) return [];
@@ -110,7 +107,14 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   }, [pendingApprovals]);
 
   const isRunning = activeTurn?.status === 'running';
-  const { nowMs } = useLiveTurnClock(isRunning, lastFrameReceivedUnixMs);
+  const isAuthoritativeWaitingAsync =
+    isRunning &&
+    (foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+      String(foregroundPhase ?? '') === '4');
+  const { nowMs } = useLiveTurnClock(
+    isRunning && !isAuthoritativeWaitingAsync,
+    lastFrameReceivedUnixMs,
+  );
 
   // 切入一个正在运行中的会话时，将首帧快照中已存在的活跃轮次条目 ID 锁存为「已水合」并同步预填至 animatedStepIds，
   // 防止切会话入场时正文先出、前面工具/思考步骤却额外延迟 460ms 播因果动画或被预算 Hook 晚一帧拉黑；
@@ -182,50 +186,6 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
     ],
   );
 
-  React.useEffect(() => {
-    if (!isRunning) {
-      setStoppingTaskId(null);
-    }
-  }, [isRunning]);
-
-  const primaryBgTask = liveSnapshot.activeBackgroundTasks?.[0] ?? null;
-  const stoppableBgTask = React.useMemo(() => {
-    const list = liveSnapshot.activeBackgroundTasks;
-    if (!list || list.length === 0) return null;
-    return list.find((task) => resolveTaskCapabilities(task).canStopDirectly) ?? null;
-  }, [liveSnapshot.activeBackgroundTasks]);
-
-  const handleViewBackgroundLog = React.useCallback(() => {
-    if (!primaryBgTask) return;
-    useTerminalStore.getState().setActiveTask(primaryBgTask.taskId);
-    useUiStore.getState().openModuleInPane(0, 'terminal');
-  }, [primaryBgTask]);
-
-  const handleOpenWaitingTarget = React.useCallback(() => {
-    const info = liveSnapshot.asyncWaitInfo;
-    if (!info) return;
-    if (info.primarySubagentId) {
-      useSessionStore.getState().focusExternalSubagent(info.primarySubagentId);
-      return;
-    }
-    if (info.primaryTaskId) {
-      useTerminalStore.getState().setActiveTask(info.primaryTaskId);
-      useUiStore.getState().openModuleInPane(0, 'terminal');
-    }
-  }, [liveSnapshot.asyncWaitInfo]);
-
-  const handleStopBackgroundTask = React.useCallback(async () => {
-    if (!stoppableBgTask || stoppingTaskId) return;
-    setStoppingTaskId(stoppableBgTask.taskId);
-    try {
-      await useTerminalStore.getState().killTask(stoppableBgTask.taskId, false);
-    } catch {
-      // 交由后台状态与实时帧收敛
-    } finally {
-      setStoppingTaskId(null);
-    }
-  }, [stoppableBgTask, stoppingTaskId]);
-
   // 追踪最近一次观测到的活跃轮次稳定身份（乐观发送 → ACK 真实 turnId 升级沿用同一 clientCmdId，不重复触发强制置底）与轮次内用户消息数。
   const prevTurnIdentityRef = React.useRef<string | null>(null);
   const prevUserItemCountRef = React.useRef(0);
@@ -258,20 +218,22 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
     return null;
   }
 
+  // 主对话已收束、仅剩后台 SubAgent / 定时任务 / 异步命令时：
+  // 主舞台按已结束对话静默收口（不渲染底部多余提示，全部由右侧看板展示），允许直接乐观发送新消息。
+  const isQuietAsyncBackground = Boolean(
+    liveSnapshot.isWaitingAsync || liveSnapshot.isBackgroundRunning,
+  );
+  const showLiveIndicator = isRunning && !isQuietAsyncBackground;
   const tokenText =
     liveSnapshot.turnTotalTokens !== undefined
       ? formatCompactTurnTokens(liveSnapshot.turnTotalTokens)
       : undefined;
-  const primaryBgTitle =
-    primaryBgTask?.title?.trim() || primaryBgTask?.command?.trim() || t('heartbeat.running');
-  const stoppableBgTitle =
-    stoppableBgTask?.title?.trim() || stoppableBgTask?.command?.trim() || t('heartbeat.running');
 
   return (
     <div data-slot="active-turn-tail" className="flex flex-col">
       <MessageTurn
         turn={activeTurn}
-        isActiveTurn
+        isActiveTurn={!isQuietAsyncBackground}
         isLatestTurn
         isHydrated={false}
         hydratedItemIds={hydratedItemIds}
@@ -283,15 +245,13 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
         onOpenCheckpoints={onOpenCheckpoints}
       />
 
-      {isRunning ? (
+      {showLiveIndicator ? (
         <div
           role="status"
           aria-live="polite"
           data-slot="active-turn-live-indicator"
           data-detached="true"
           data-phase={liveSnapshot.phase}
-          data-waiting-async={liveSnapshot.isWaitingAsync ? 'true' : undefined}
-          data-background-running={liveSnapshot.isBackgroundRunning ? 'true' : undefined}
           className="pt-2.5"
         >
           <div className="inline-flex flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground">
@@ -317,76 +277,6 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
                 >
                   {tokenText}
                 </span>
-              </>
-            ) : null}
-            {liveSnapshot.isWaitingAsync ? (
-              <>
-                <span aria-hidden="true" className="text-[11px] text-muted-foreground/55">
-                  ·
-                </span>
-                <span className="text-[12px] text-muted-foreground">{liveSnapshot.detail}</span>
-                {liveSnapshot.asyncWaitInfo?.primarySubagentId ? (
-                  <button
-                    type="button"
-                    onClick={handleOpenWaitingTarget}
-                    aria-label={t('heartbeat.viewSubagentAria', {
-                      title: liveSnapshot.asyncWaitInfo.primaryTitle || t('subagent.defaultRole'),
-                    })}
-                    data-slot="active-turn-view-subagent-btn"
-                    className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                  >
-                    <Bot className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-                    <span>{t('heartbeat.viewSubagent')}</span>
-                  </button>
-                ) : liveSnapshot.asyncWaitInfo?.primaryTaskId ? (
-                  <button
-                    type="button"
-                    onClick={handleOpenWaitingTarget}
-                    aria-label={t('heartbeat.viewScheduleAria', {
-                      title:
-                        liveSnapshot.asyncWaitInfo.primaryTitle ||
-                        t('heartbeat.waitingScheduleFallbackTitle'),
-                    })}
-                    data-slot="active-turn-view-async-task-btn"
-                    className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                  >
-                    <Clock className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-                    <span>{t('heartbeat.viewAsyncTask')}</span>
-                  </button>
-                ) : null}
-              </>
-            ) : null}
-            {liveSnapshot.isBackgroundRunning ? (
-              <>
-                <span aria-hidden="true" className="text-[11px] text-muted-foreground/55">
-                  ·
-                </span>
-                <span className="text-[12px] text-muted-foreground">{liveSnapshot.detail}</span>
-                {primaryBgTask ? (
-                  <button
-                    type="button"
-                    onClick={handleViewBackgroundLog}
-                    aria-label={t('heartbeat.viewBackgroundLogAria', { title: primaryBgTitle })}
-                    data-slot="active-turn-view-bg-btn"
-                    className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                  >
-                    <Terminal className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-                    <span>{t('heartbeat.viewBackgroundLog')}</span>
-                  </button>
-                ) : null}
-                {stoppableBgTask ? (
-                  <button
-                    type="button"
-                    disabled={stoppingTaskId !== null}
-                    onClick={() => void handleStopBackgroundTask()}
-                    aria-label={t('heartbeat.stopBackgroundTaskAria', { title: stoppableBgTitle })}
-                    data-slot="active-turn-stop-bg-btn"
-                    className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-foreground tx-fast cursor-pointer hover:border-destructive/35 hover:text-destructive disabled:opacity-50"
-                  >
-                    <CircleStop className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-                    <span>{t('heartbeat.stopBackgroundTask')}</span>
-                  </button>
-                ) : null}
               </>
             ) : null}
             {liveSnapshot.phase === 'stalled' ? (

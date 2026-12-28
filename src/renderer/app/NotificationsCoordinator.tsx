@@ -132,25 +132,32 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
     }
   }
 
-  // 2. 采集全部已连接节点运行中的顶层对话
+  // 2. 采集全部已连接节点运行中的顶层对话，并记录处于 WAITING_ASYNC 的会话集合（Q-13）
+  const waitingAsyncSessionKeys = new Set<string>();
+  const waitingAsyncSessionIds = new Set<string>();
   for (const { nodeId, deviceAlias, session: s } of aggregatedSessions) {
     const dedupKey = `${nodeId ?? ''}::${s.sessionId}`;
-    if (s.spawnedBySessionId || includedSessionKeys.has(dedupKey)) continue;
+    if (s.spawnedBySessionId) continue;
     const status = String(s.turnStatus ?? '');
     if (status === 'TURN_STATUS_RUNNING' || status === '1') {
-      includedSessionKeys.add(dedupKey);
       const isWaitingAsync =
         String(s.foregroundPhase ?? '') === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
         String(s.foregroundPhase ?? '') === '4';
+      // 前景异步等待态下主对话已结束，仅由实况看板展示子代理与后台任务，不在灵动岛重复提示。
+      if (isWaitingAsync) {
+        waitingAsyncSessionKeys.add(dedupKey);
+        waitingAsyncSessionIds.add(s.sessionId);
+        continue;
+      }
+      if (includedSessionKeys.has(dedupKey)) continue;
+      includedSessionKeys.add(dedupKey);
       items.push({
         id: `session:${nodeId ?? 'local'}:${s.sessionId}`,
         kind: 'session_running',
         title: s.title || t('app.notifications.runningSessionTitle'),
-        subtitle: isWaitingAsync
-          ? t('app.notifications.waitingAsync')
-          : s.modelId
-            ? t('app.notifications.modelReplying', { model: s.modelId })
-            : t('app.notifications.replying'),
+        subtitle: s.modelId
+          ? t('app.notifications.modelReplying', { model: s.modelId })
+          : t('app.notifications.replying'),
         ...(nodeId ? { nodeId } : {}),
         ...(deviceAlias ? { deviceAlias } : {}),
         sessionId: s.sessionId,
@@ -158,7 +165,8 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
     }
   }
 
-  // 3. 采集运行中的后台任务（跨已连接节点分桶合并，按需补充至最多 5 条）
+  // 3. 采集运行中的工作区级或非静默后台任务（跨已连接节点分桶合并，按需补充至最多 5 条）
+  //    属于 WAITING_ASYNC 会话的会话级后台任务仅由右侧实况看板提示，不再在灵动岛重复刷屏（Q-13）。
   const taskEntries: Array<{ nodeId?: string; deviceAlias?: string; task: (typeof term.tasks)[number] }> = [];
   const seenTaskKeys = new Set<string>();
   const pushTasks = (nid: string | undefined, list: readonly (typeof term.tasks)[number][]) => {
@@ -179,6 +187,18 @@ function collectFocusContext(router: AnyRouter): NotificationFocusContext {
     if (items.length >= 5) break;
     const status = String(task.status ?? '');
     if (status === 'TASK_STATUS_RUNNING' || status === '1') {
+      const taskScope = String(task.scope ?? '');
+      const isSessionScoped =
+        Boolean(task.sessionId) &&
+        (taskScope === 'TASK_SCOPE_SESSION' || taskScope === '1');
+      if (
+        isSessionScoped &&
+        task.sessionId &&
+        (waitingAsyncSessionKeys.has(`${nodeId ?? ''}::${task.sessionId}`) ||
+          waitingAsyncSessionIds.has(task.sessionId))
+      ) {
+        continue;
+      }
       items.push({
         id: `task:${nodeId ?? 'local'}:${task.taskId}`,
         kind: 'background_task',

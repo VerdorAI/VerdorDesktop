@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Bot, CircleStop, Clock, Square, Terminal } from 'lucide-react';
+import { Square } from 'lucide-react';
 import { DockedRim, DockedRimRow } from '@/components/ui/docked-rim';
 import {
   deriveLiveActivitySnapshot,
@@ -8,11 +8,9 @@ import {
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { useSessionStore } from '@/stores/session.store';
 import {
-  resolveTaskCapabilities,
   selectMergedTasksForContext,
   useTerminalStore,
 } from '@/stores/terminal.store';
-import { useUiStore } from '@/stores/ui.store';
 import { LiveActivitySvg } from './LiveActivitySvg';
 import { useLiveTurnClock } from './useLiveTurnClock';
 
@@ -62,7 +60,6 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
     activeSessionId ? s.sessionTasksBySessionId[activeSessionId] : undefined,
   );
   const [aborting, setAborting] = React.useState(false);
-  const [stoppingTaskId, setStoppingTaskId] = React.useState<string | null>(null);
 
   const sessionBackgroundTasks = React.useMemo(() => {
     if (!activeSessionId) return [];
@@ -77,9 +74,14 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
   }, [activeSessionId, sessionBucket, workspaceTasks]);
 
   const isRunning = activeTurn?.status === 'running';
-  // 待审批已由输入舱顶沿融合式 ApprovalDock(variant="rim") 接管，此处主动让位避免重复堆叠。
+  const isAuthoritativeWaitingAsync =
+    isRunning &&
+    (foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+      String(foregroundPhase ?? '') === '4');
+  // 待审批已由输入舱顶沿融合式 ApprovalDock(variant="rim") 接管，此处主动让位避免重复堆叠；
+  // 权威 WAITING_ASYNC 态下主对话已收束，无需底部/顶沿脉搏提示（统一交由右侧看板展示）。
   const hasPendingApproval = pendingApprovals.length > 0;
-  const visible = isRunning && !hasPendingApproval;
+  const visible = isRunning && !hasPendingApproval && !isAuthoritativeWaitingAsync;
   const { nowMs } = useLiveTurnClock(visible, lastFrameReceivedUnixMs);
 
   const snapshot = React.useMemo(
@@ -116,16 +118,8 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
   React.useEffect(() => {
     if (!isRunning) {
       setAborting(false);
-      setStoppingTaskId(null);
     }
   }, [isRunning]);
-
-  const primaryBgTask = snapshot.activeBackgroundTasks?.[0] ?? null;
-  const stoppableBgTask = React.useMemo(() => {
-    const list = snapshot.activeBackgroundTasks;
-    if (!list || list.length === 0) return null;
-    return list.find((task) => resolveTaskCapabilities(task).canStopDirectly) ?? null;
-  }, [snapshot.activeBackgroundTasks]);
 
   const handleAbort = React.useCallback(async () => {
     if (!activeSessionId || aborting) return;
@@ -151,43 +145,9 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
     }
   }, [aborting, activeSessionId, activeTurn?.turnId, sendCommand]);
 
-  const handleStopBackgroundTask = React.useCallback(async () => {
-    if (!stoppableBgTask || stoppingTaskId) return;
-    setStoppingTaskId(stoppableBgTask.taskId);
-    try {
-      await useTerminalStore.getState().killTask(stoppableBgTask.taskId, false);
-    } catch {
-      // 交由终端状态与实时帧统一收敛
-    } finally {
-      setStoppingTaskId(null);
-    }
-  }, [stoppableBgTask, stoppingTaskId]);
-
-  const handleViewBackgroundLog = React.useCallback(() => {
-    if (!primaryBgTask) return;
-    useTerminalStore.getState().setActiveTask(primaryBgTask.taskId);
-    useUiStore.getState().openModuleInPane(0, 'terminal');
-  }, [primaryBgTask]);
-
-  const handleOpenWaitingTarget = React.useCallback(() => {
-    const info = snapshot.asyncWaitInfo;
-    if (!info) return;
-    if (info.primarySubagentId) {
-      useSessionStore.getState().focusExternalSubagent(info.primarySubagentId);
-      return;
-    }
-    if (info.primaryTaskId) {
-      useTerminalStore.getState().setActiveTask(info.primaryTaskId);
-      useUiStore.getState().openModuleInPane(0, 'terminal');
-    }
-  }, [snapshot.asyncWaitInfo]);
-
-  if (!visible || snapshot.phase === 'approval') return null;
-
-  const primaryBgTitle =
-    primaryBgTask?.title?.trim() || primaryBgTask?.command?.trim() || t('heartbeat.running');
-  const stoppableBgTitle =
-    stoppableBgTask?.title?.trim() || stoppableBgTask?.command?.trim() || t('heartbeat.running');
+  if (!visible || snapshot.phase === 'approval' || snapshot.isWaitingAsync || snapshot.isBackgroundRunning) {
+    return null;
+  }
 
   return (
     <DockedRim
@@ -195,8 +155,6 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
       aria-live="polite"
       data-slot="work-rim-bar"
       data-phase={snapshot.phase}
-      data-waiting-async={snapshot.isWaitingAsync ? 'true' : undefined}
-      data-background-running={snapshot.isBackgroundRunning ? 'true' : undefined}
       tone={snapshot.phase === 'stalled' ? 'destructive' : 'default'}
       className={className}
     >
@@ -223,60 +181,6 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
             <span className="font-mono text-[11px] text-muted-foreground tabular">
               {formatElapsedClock(snapshot.elapsedSec)}
             </span>
-          ) : null}
-          {snapshot.isWaitingAsync && snapshot.asyncWaitInfo?.primarySubagentId ? (
-            <button
-              type="button"
-              onClick={handleOpenWaitingTarget}
-              aria-label={t('heartbeat.viewSubagentAria', {
-                title: snapshot.asyncWaitInfo.primaryTitle || t('subagent.defaultRole'),
-              })}
-              data-slot="work-rim-view-subagent-btn"
-              className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              <Bot className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>{t('heartbeat.viewSubagent')}</span>
-            </button>
-          ) : snapshot.isWaitingAsync && snapshot.asyncWaitInfo?.primaryTaskId ? (
-            <button
-              type="button"
-              onClick={handleOpenWaitingTarget}
-              aria-label={t('heartbeat.viewScheduleAria', {
-                title:
-                  snapshot.asyncWaitInfo.primaryTitle ||
-                  t('heartbeat.waitingScheduleFallbackTitle'),
-              })}
-              data-slot="work-rim-view-async-task-btn"
-              className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              <Clock className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>{t('heartbeat.viewAsyncTask')}</span>
-            </button>
-          ) : null}
-          {snapshot.isBackgroundRunning && primaryBgTask ? (
-            <button
-              type="button"
-              onClick={handleViewBackgroundLog}
-              aria-label={t('heartbeat.viewBackgroundLogAria', { title: primaryBgTitle })}
-              data-slot="work-rim-view-bg-btn"
-              className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              <Terminal className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>{t('heartbeat.viewBackgroundLog')}</span>
-            </button>
-          ) : null}
-          {stoppableBgTask ? (
-            <button
-              type="button"
-              disabled={stoppingTaskId !== null}
-              onClick={() => void handleStopBackgroundTask()}
-              aria-label={t('heartbeat.stopBackgroundTaskAria', { title: stoppableBgTitle })}
-              data-slot="work-rim-stop-bg-btn"
-              className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-foreground tx-fast cursor-pointer hover:border-destructive/35 hover:text-destructive disabled:opacity-50"
-            >
-              <CircleStop className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>{t('heartbeat.stopBackgroundTask')}</span>
-            </button>
           ) : null}
           {snapshot.isRunning && activeSessionId ? (
             <button

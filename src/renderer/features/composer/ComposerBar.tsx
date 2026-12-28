@@ -37,6 +37,10 @@ import {
 } from '@/stores/project.store';
 import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { useSessionStore } from '@/stores/session.store';
+import {
+  selectMergedTasksForContext,
+  useTerminalStore,
+} from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import {
   filterComposerQuotesForSession,
@@ -482,6 +486,54 @@ const DraftComposer = React.memo(function DraftComposer({
   const isHarnessModeReopening = isRuntimeReopening || isRuntimeSwitchPending;
   const turnStatus = useSessionStore((s) => s.view.turnStatus);
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
+  const foregroundPhase = useSessionStore(
+    (s) => s.view.runtimeState?.foregroundPhase ?? s.view.session?.foregroundPhase ?? null,
+  );
+  // Q-12：仅在旧版 Daemon 未下发权威 foregroundPhase 时读取低频布尔状态，
+  // 保持零流式高频重渲染的同时与 ActiveTurnTail 的本地后台等待静默语义一致。
+  const hasLegacyQuietAsyncWait = useSessionStore((s) => {
+    const fg = s.view.runtimeState?.foregroundPhase ?? s.view.session?.foregroundPhase ?? null;
+    if (fg && fg !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED' && String(fg) !== '0') {
+      return false;
+    }
+    if (s.view.pendingApprovals.length > 0 || s.view.runtimeState?.waitingForDecision) {
+      return false;
+    }
+    if (!s.view.turnDispatchedAsyncWaiter) {
+      return false;
+    }
+    const activeTurn = s.activeTurn;
+    if (!activeTurn || activeTurn.status !== 'running') {
+      return false;
+    }
+    const hasRunningMainTool = activeTurn.items.some(
+      (item) => item.kind === 'tool_call' && item.status === 'running',
+    );
+    if (hasRunningMainTool) {
+      return false;
+    }
+    return Object.values(s.view.externalSubagents).some(
+      (sub) => sub.state === 'running' || sub.state === 'requires_action',
+    );
+  });
+  const hasLegacyRunningSessionBgTask = useTerminalStore((s) => {
+    const sid = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
+    if (!sid) return false;
+    const bucket = s.sessionTasksBySessionId[sid];
+    const merged = selectMergedTasksForContext(
+      { tasks: s.tasks, sessionTasksBySessionId: bucket ? { [sid]: bucket } : {} },
+      sid,
+      null,
+    );
+    return merged.some(
+      (task) =>
+        task.scope === 'TASK_SCOPE_SESSION' &&
+        task.sessionId === sid &&
+        task.status === 'TASK_STATUS_RUNNING' &&
+        !task.scheduleMeta?.durable &&
+        String(task.kind ?? '').toLowerCase() !== 'daemon',
+    );
+  });
   // BUG 0110：按当前会话 ID 读取在途命令态，其他会话发送不阻塞当前输入框。
   const targetSessionIdForSend = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
   const storeSendingCommand = useSessionStore((s) =>
@@ -753,8 +805,23 @@ const DraftComposer = React.memo(function DraftComposer({
   const isTurnRunning =
     Boolean(effectiveSessionId) &&
     (turnStatus === 'TURN_STATUS_RUNNING' || activeTurnStatus === 'running');
+  // 前景处于异步等待态（WAITING_ASYNC）或兼容旧版 Daemon 的本地静默后台等待态时，
+  // 主对话本段已收束、仅后台 SubAgent/定时任务仍在看板推进：
+  // 此时主对话视作已结束，输入舱恢复空闲光效、占位提示与发送按钮，并允许直接 0ms 乐观发送新消息。
+  const isAuthoritativeForegroundPhase = Boolean(
+    foregroundPhase &&
+      foregroundPhase !== 'SESSION_FOREGROUND_PHASE_UNSPECIFIED' &&
+      String(foregroundPhase) !== '0',
+  );
+  const isForegroundWaitingAsync =
+    isTurnRunning &&
+    (foregroundPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
+      String(foregroundPhase ?? '') === '4' ||
+      (!isAuthoritativeForegroundPhase &&
+        (hasLegacyQuietAsyncWait || hasLegacyRunningSessionBgTask)));
+  const isMainTurnRunning = isTurnRunning && !isForegroundWaitingAsync;
   const isComposerAmbientActive =
-    resolvedMode === 'chat' && (isTurnRunning || storeSendingCommand || isBootstrapping);
+    resolvedMode === 'chat' && (isMainTurnRunning || storeSendingCommand || isBootstrapping);
 
   // 受控 / 非受控兼容草稿状态（H06：合并外部与内部 syncVersion，失败回填必触发 DOM 重建且带会话守卫）
   const snapshot = useComposerDraft(draftKey);
@@ -2587,7 +2654,7 @@ const DraftComposer = React.memo(function DraftComposer({
     selectedHarnessOptions: selectedDraftMeta.harnessOptions,
     selectedSkillNames: draftSkillNames,
     availableSkillNames: workspaceSkills.map((item) => item.name).filter(Boolean),
-    isTurnRunning,
+    isTurnRunning: isMainTurnRunning,
     capabilitySummary,
     activeHarness: activeHarnessInfo,
     closePopovers,
@@ -3061,7 +3128,7 @@ const DraftComposer = React.memo(function DraftComposer({
     placeholder ??
     (resolvedMode === 'welcome'
       ? t('input.welcomePlaceholder')
-      : isTurnRunning
+      : isMainTurnRunning
         ? runningMode === 'steer'
           ? !isLocalQueueMode && hasDaemonFollowUp
             ? t('input.steerPlaceholder')
@@ -3580,7 +3647,7 @@ const DraftComposer = React.memo(function DraftComposer({
                     ambientBackgroundMode === 'dynamic' &&
                     resolvedMotionMode === 'full' &&
                     isComposerAmbientActive &&
-                    isTurnRunning &&
+                    isMainTurnRunning &&
                     !hasActiveFloatingGlassRim &&
                     'verdor-ambient-composer-aura-running',
                 )}
@@ -3750,7 +3817,7 @@ const DraftComposer = React.memo(function DraftComposer({
                   onTriggerKeyDown={handleTriggerKeyDown}
                   onAcceptSuggestion={showGhostSuggestion ? handleAcceptPromptSuggestion : undefined}
                   onEscapeEmpty={
-                    isTurnRunning
+                    isMainTurnRunning
                       ? () => {
                           void handleInterrupt();
                         }
@@ -3790,7 +3857,7 @@ const DraftComposer = React.memo(function DraftComposer({
               onSelectTargetDevice={handleSelectTargetDevice}
               isDisconnected={isDisconnected}
               isSubmitting={isBusySubmitting}
-              isTurnRunning={isTurnRunning}
+              isTurnRunning={isMainTurnRunning}
               runningMode={runningMode}
               steerSupported={steerSupported}
               isLocalQueueMode={isLocalQueueMode}

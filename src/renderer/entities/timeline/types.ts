@@ -40,6 +40,14 @@ export function isOptimisticTurnId(turnId?: string | null): boolean {
   return Boolean(turnId && turnId.startsWith(OPTIMISTIC_TURN_ID_PREFIX));
 }
 
+/** 判断指定回合是否仍包含尚未被服务端权威事件接管的本地乐观用户消息。 */
+export function hasOptimisticUserItem(turn?: TimelineTurn | null): boolean {
+  return Boolean(
+    turn &&
+      turn.items.some((item) => item.kind === 'user' && item.optimistic === true),
+  );
+}
+
 // ==============================
 // 活动动词标签与 Diff 统计模型
 // ==============================
@@ -816,6 +824,11 @@ export interface TimelineTurn {
   readonly errorReason?: string;
   /** 回合以 `failed` 终态结算时携带的白名单错误参数字典。 */
   readonly errorMetadata?: Readonly<Record<string, string>>;
+  /**
+   * 标记该历史回合是由前景异步等待态（`WAITING_ASYNC`）本地 0ms 乐观发送时临时冻结移入 `committedTurns`，
+   * 尚未收到服务端权威 `turnSettled` / `turnAborted` 确认（BUG 0195 Q-08 / Q-09）。
+   */
+  readonly optimisticallyFrozenFromWaitingAsync?: boolean;
 }
 
 // ==============================

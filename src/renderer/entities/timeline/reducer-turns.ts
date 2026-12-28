@@ -442,6 +442,87 @@ export function dispatchSessionFrameEvent(
         return { ...prev, latestSeq: nextLatestSeq };
       }
       const targetTurnId = frame.turnId || prev.activeTurnId || `turn-${seq}`;
+      const attachments = toTimelineAttachments(ev.attachments);
+      const committedUserItem: TimelineItem = {
+        id: messageId,
+        kind: 'user',
+        turnId: targetTurnId,
+        text: ev.text,
+        clientId: ev.clientId,
+        ...(ev.clientCmdId ? { clientCmdId: ev.clientCmdId } : {}),
+        mentions: ev.mentions,
+        ...(attachments.length > 0 ? { attachments } : {}),
+        timestampUnixMs: ts,
+      };
+      const nextSession = prev.session
+        ? {
+            ...prev.session,
+            latestSeq: nextLatestSeq,
+            updatedUnixMs: String(ts),
+          }
+        : prev.session;
+
+      // Q-08 / Q-10：当 WAITING_ASYNC 下 0ms 乐观发送由 Tier 2 原生 Steer 承接时，
+      // 旧轮被临时冻结在 committedTurns 中且 prev.activeTurn 仅持有对应 clientCmdId 的本地乐观气泡。
+      // 收到指向旧轮的 steerCommitted 时，无痕把旧轮恢复为 activeTurn 并把该乐观气泡原位升级，零闪跳零重复！
+      if (
+        ev.clientCmdId &&
+        prev.activeTurn &&
+        prev.activeTurn.turnId !== targetTurnId &&
+        prev.activeTurn.items.some(
+          (item) =>
+            item.kind === 'user' &&
+            item.optimistic === true &&
+            item.clientCmdId === ev.clientCmdId,
+        )
+      ) {
+        const frozenIdx = prev.committedTurns.findIndex((turn) => turn.turnId === targetTurnId);
+        if (frozenIdx >= 0) {
+          const targetTurn = prev.committedTurns[frozenIdx]!;
+          const remainingCommitted = prev.committedTurns.filter((_, idx) => idx !== frozenIdx);
+          const { optimisticallyFrozenFromWaitingAsync: _clearedFlag, ...restTurn } = targetTurn;
+          const alreadyInTarget = targetTurn.items.some(
+            (item) =>
+              item.kind === 'user' &&
+              (item.id === messageId ||
+                item.id === `${messageId}-text-0` ||
+                item.id === `${messageId}-attachment-0`),
+          );
+          const restoredActive: TimelineTurn = {
+            ...restTurn,
+            status: 'running',
+            items: alreadyInTarget ? targetTurn.items : [...targetTurn.items, committedUserItem],
+          };
+          const mergedSession = nextSession
+            ? {
+                ...nextSession,
+                activeTurnId: targetTurnId,
+                turnStatus: 'TURN_STATUS_RUNNING' as const,
+                foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE' as const,
+              }
+            : nextSession;
+          const mergedRuntimeState = prev.runtimeState
+            ? {
+                ...prev.runtimeState,
+                activeTurnId: targetTurnId,
+                turnStatus: 'TURN_STATUS_RUNNING' as const,
+                foregroundPhase: 'SESSION_FOREGROUND_PHASE_ACTIVE' as const,
+                asyncWait: null,
+              }
+            : prev.runtimeState;
+          return withUpdatedActiveTurn(prev, remainingCommitted, restoredActive, {
+            latestSeq: nextLatestSeq,
+            activeTurnId: targetTurnId,
+            turnStatus: 'TURN_STATUS_RUNNING',
+            ...(mergedSession !== prev.session ? { session: mergedSession } : {}),
+            ...(mergedRuntimeState !== prev.runtimeState
+              ? { runtimeState: mergedRuntimeState }
+              : {}),
+            ...commitDeliveries(prev, [ev.clientCmdId]),
+          });
+        }
+      }
+
       const { committedTurns, activeTurn } = ensureActiveTurn(prev, targetTurnId, ts);
       const alreadyPresent = activeTurn.items.some(
         (item) =>
@@ -453,31 +534,22 @@ export function dispatchSessionFrameEvent(
       if (alreadyPresent) {
         return { ...prev, latestSeq: nextLatestSeq };
       }
-      const attachments = toTimelineAttachments(ev.attachments);
+      const optimisticIdx = ev.clientCmdId
+        ? activeTurn.items.findIndex(
+            (item) =>
+              item.kind === 'user' &&
+              item.optimistic === true &&
+              item.clientCmdId === ev.clientCmdId,
+          )
+        : -1;
+      const nextItems =
+        optimisticIdx >= 0
+          ? activeTurn.items.map((item, idx) => (idx === optimisticIdx ? committedUserItem : item))
+          : [...activeTurn.items, committedUserItem];
       const nextActive: TimelineTurn = {
         ...activeTurn,
-        items: [
-          ...activeTurn.items,
-          {
-            id: messageId,
-            kind: 'user',
-            turnId: targetTurnId,
-            text: ev.text,
-            clientId: ev.clientId,
-            ...(ev.clientCmdId ? { clientCmdId: ev.clientCmdId } : {}),
-            mentions: ev.mentions,
-            ...(attachments.length > 0 ? { attachments } : {}),
-            timestampUnixMs: ts,
-          },
-        ],
+        items: nextItems,
       };
-      const nextSession = prev.session
-        ? {
-            ...prev.session,
-            latestSeq: nextLatestSeq,
-            updatedUnixMs: String(ts),
-          }
-        : prev.session;
       return withUpdatedActiveTurn(prev, committedTurns, nextActive, {
         latestSeq: nextLatestSeq,
         ...(nextSession !== prev.session ? { session: nextSession } : {}),
@@ -493,6 +565,42 @@ export function dispatchSessionFrameEvent(
     case 'turnAborted': {
       const ev = frame.turnAborted;
       if (!ev) return prev;
+      // Q-07：若当前已切入不同 turnId 的活跃新轮（含本地乐观轮或 ACK 已升级的真实新轮），
+      // 迟到的旧轮 turnAborted 只原位修补 committedTurns 中对应的旧轮，绝不误杀新轮。
+      if (
+        prev.activeTurn &&
+        frame.turnId &&
+        frame.turnId !== prev.activeTurn.turnId &&
+        prev.committedTurns.some((turn) => turn.turnId === frame.turnId)
+      ) {
+        const updatedCommitted = prev.committedTurns.map((turn) => {
+          if (turn.turnId !== frame.turnId) return turn;
+          const { optimisticallyFrozenFromWaitingAsync: _clearedFlag, ...restTurn } = turn;
+          return {
+            ...restTurn,
+            status: 'aborted' as const,
+            settledUnixMs: turn.settledUnixMs ?? ts,
+            items: [
+              ...settleRunningItemsForTerminalTurn(turn.items, 'aborted'),
+              {
+                id: `aborted-${seq}`,
+                kind: 'system' as const,
+                turnId: turn.turnId,
+                text: ev.reason
+                  ? tChat('errors.turnInterruptedWithReason', { reason: ev.reason })
+                  : tChat('errors.turnInterrupted'),
+                noticeCode: 'turn_aborted',
+                ...(ev.reason ? { noticeParams: { reason: ev.reason } } : {}),
+                clientId: ev.clientId,
+                timestampUnixMs: ts,
+              },
+            ],
+          };
+        });
+        return withUpdatedActiveTurn(prev, updatedCommitted, prev.activeTurn, {
+          latestSeq: nextLatestSeq,
+        });
+      }
       const clearedSession = prev.session
         ? {
             ...prev.session,
@@ -732,12 +840,13 @@ export function dispatchSessionFrameEvent(
         ev.errorMetadata && Object.keys(ev.errorMetadata).length > 0
           ? { ...ev.errorMetadata }
           : undefined;
-      // 若当前活跃回合仍是尚未绑定服务端 turnId 的纯本地乐观发送轮，而收到的 turnSettled 明确指向
-      // committedTurns 中已经结束的历史旧轮（乱序迟到帧），绝不误把新的乐观发送轮给提前终结。
+      // Q-07 / Q-09：只要当前存在活跃新轮（无论仍是 optimistic-turn-* 还是已被 RPC ACK 升级为真实 turn-2）
+      // 且收到的 turnSettled 明确指向 committedTurns 中不同 turnId 的历史旧轮（乱序迟到帧），
+      // 仅原位修补该旧轮并清除其临时冻结标记，绝不误把当前新活跃轮提前终结。
       if (
         prev.activeTurn &&
-        isOptimisticTurnId(prev.activeTurn.turnId) &&
         frame.turnId &&
+        frame.turnId !== prev.activeTurn.turnId &&
         prev.committedTurns.some((turn) => turn.turnId === frame.turnId)
       ) {
         const mappedHistoricalStatus = mapProtoTurnStatus(ev.status);
@@ -745,28 +854,28 @@ export function dispatchSessionFrameEvent(
           mappedHistoricalStatus === 'failed' && ev.errorMessage?.trim()
             ? ev.errorMessage.trim()
             : undefined;
-        const updatedCommitted = prev.committedTurns.map((turn) =>
-          turn.turnId === frame.turnId
-            ? {
-                ...turn,
-                status: mappedHistoricalStatus,
-                items: settleRunningItemsForTerminalTurn(
-                  turn.items,
-                  mappedHistoricalStatus === 'aborted' || mappedHistoricalStatus === 'failed'
-                    ? mappedHistoricalStatus
-                    : 'completed',
-                ),
-                settledUnixMs: turn.settledUnixMs ?? ts,
-                ...(failureMessage ? { errorMessage: failureMessage } : {}),
-                ...(mappedHistoricalStatus === 'failed' && settledErrorReason
-                  ? { errorReason: settledErrorReason }
-                  : {}),
-                ...(mappedHistoricalStatus === 'failed' && settledErrorMetadata
-                  ? { errorMetadata: settledErrorMetadata }
-                  : {}),
-              }
-            : turn,
-        );
+        const updatedCommitted = prev.committedTurns.map((turn) => {
+          if (turn.turnId !== frame.turnId) return turn;
+          const { optimisticallyFrozenFromWaitingAsync: _clearedFlag, ...restTurn } = turn;
+          return {
+            ...restTurn,
+            status: mappedHistoricalStatus,
+            items: settleRunningItemsForTerminalTurn(
+              turn.items,
+              mappedHistoricalStatus === 'aborted' || mappedHistoricalStatus === 'failed'
+                ? mappedHistoricalStatus
+                : 'completed',
+            ),
+            settledUnixMs: turn.settledUnixMs ?? ts,
+            ...(failureMessage ? { errorMessage: failureMessage } : {}),
+            ...(mappedHistoricalStatus === 'failed' && settledErrorReason
+              ? { errorReason: settledErrorReason }
+              : {}),
+            ...(mappedHistoricalStatus === 'failed' && settledErrorMetadata
+              ? { errorMetadata: settledErrorMetadata }
+              : {}),
+          };
+        });
         return withUpdatedActiveTurn(prev, updatedCommitted, prev.activeTurn, {
           latestSeq: nextLatestSeq,
           session: prev.session ? { ...prev.session, undoCount: ev.undoCount } : null,
@@ -1368,6 +1477,47 @@ function appendStreamDeltaItem(
   rawItemId: string,
   delta: string,
 ): SessionViewState {
+  // Q-08：若当前存在本地乐观发送新轮，且收到的流式增量属于因 WAITING_ASYNC 临时移入 committedTurns 的旧轮，
+  // 直接在旧轮原位追加，绝不调用 ensureActiveTurn 把新乐观气泡错误冻结进 committedTurns 或复制旧轮。
+  if (
+    prev.activeTurn &&
+    prev.activeTurn.items.some((item) => item.kind === 'user' && item.optimistic === true) &&
+    turnId &&
+    turnId !== prev.activeTurn.turnId
+  ) {
+    const frozenIdx = prev.committedTurns.findIndex(
+      (turn) => turn.turnId === turnId && turn.optimisticallyFrozenFromWaitingAsync === true,
+    );
+    if (frozenIdx >= 0) {
+      const targetTurn = prev.committedTurns[frozenIdx]!;
+      const nextItems = [...targetTurn.items];
+      const itemId = `${idPrefix}-${targetTurn.turnId}-${rawItemId}`;
+      const last = nextItems[nextItems.length - 1];
+      const inPlaceAppend = Boolean(
+        last && last.kind === kind && (last.streamItemId ?? last.id) === itemId,
+      );
+      if (inPlaceAppend && last && last.kind === kind) {
+        nextItems[nextItems.length - 1] = { ...last, text: last.text + delta };
+      } else {
+        const reused = nextItems.some((item) => item.id === itemId);
+        nextItems.push({
+          id: reused ? `${itemId}:${nextLatestSeq}` : itemId,
+          ...(reused ? { streamItemId: itemId } : {}),
+          kind,
+          turnId: targetTurn.turnId,
+          text: delta,
+          timestampUnixMs: ts,
+        });
+      }
+      const nextCommitted = prev.committedTurns.map((turn, idx) =>
+        idx === frozenIdx ? { ...turn, items: nextItems } : turn,
+      );
+      return withUpdatedActiveTurn(prev, nextCommitted, prev.activeTurn, {
+        latestSeq: nextLatestSeq,
+      });
+    }
+  }
+
   const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
   const nextItems = [...activeTurn.items];
   const itemId = `${idPrefix}-${activeTurn.turnId}-${rawItemId}`;

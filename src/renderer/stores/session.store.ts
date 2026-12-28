@@ -512,6 +512,18 @@ interface OptimisticDecisionSnapshot {
   readonly prevRuntimeStateRevision: string;
 }
 
+interface OptimisticWaitingAsyncSnapshot {
+  readonly prevActiveTurn: TimelineTurn;
+  readonly prevActiveTurnId: string;
+  readonly prevTurnStatus: SessionSummary__Output['turnStatus'];
+  readonly prevForegroundPhase: SessionSummary__Output['foregroundPhase'];
+  readonly prevRuntimeState: SessionViewState['runtimeState'];
+  readonly prevRuntimeStateRevision: string;
+  readonly prevLastMainActivityUnixMs?: number;
+  readonly prevLastMainActivityKind?: SessionViewState['lastMainActivityKind'];
+  readonly prevTurnDispatchedAsyncWaiter?: boolean;
+}
+
 interface PendingOptimisticUserTurn {
   readonly sessionId: string;
   readonly turnId: string;
@@ -521,6 +533,7 @@ interface PendingOptimisticUserTurn {
   readonly attachments?: readonly TimelineAttachment[];
   readonly startedUnixMs: number;
   readonly decisionSnapshot?: OptimisticDecisionSnapshot;
+  readonly waitingAsyncSnapshot?: OptimisticWaitingAsyncSnapshot;
 }
 
 /**
@@ -4312,6 +4325,40 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             : '0',
         };
 
+    const preFgPhase =
+      (isActiveBefore
+        ? (preState.view.runtimeState?.foregroundPhase ?? preState.view.session?.foregroundPhase)
+        : undefined) ?? preSummary?.foregroundPhase;
+    const isPriorWaitingAsync =
+      isActiveBefore &&
+      Boolean(preState.view.activeTurn && !isOptimisticTurnId(preState.view.activeTurn.turnId)) &&
+      (preFgPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' || String(preFgPhase ?? '') === '4');
+    const waitingAsyncSnapshot: OptimisticWaitingAsyncSnapshot | undefined = isSamePending
+      ? existingPending.waitingAsyncSnapshot
+      : isPriorWaitingAsync && preState.view.activeTurn
+        ? {
+            prevActiveTurn: preState.view.activeTurn,
+            prevActiveTurnId: preState.view.activeTurnId || preState.view.activeTurn.turnId,
+            prevTurnStatus:
+              (preState.view.session?.turnStatus ??
+                preSummary?.turnStatus ??
+                'TURN_STATUS_RUNNING') as SessionSummary__Output['turnStatus'],
+            prevForegroundPhase:
+              preFgPhase ?? ('SESSION_FOREGROUND_PHASE_WAITING_ASYNC' as const),
+            prevRuntimeState: preState.view.runtimeState,
+            prevRuntimeStateRevision: preState.view.runtimeState?.revision ?? '0',
+            ...(preState.view.lastMainActivityUnixMs !== undefined
+              ? { prevLastMainActivityUnixMs: preState.view.lastMainActivityUnixMs }
+              : {}),
+            ...(preState.view.lastMainActivityKind !== undefined
+              ? { prevLastMainActivityKind: preState.view.lastMainActivityKind }
+              : {}),
+            ...(preState.view.turnDispatchedAsyncWaiter !== undefined
+              ? { prevTurnDispatchedAsyncWaiter: preState.view.turnDispatchedAsyncWaiter }
+              : {}),
+          }
+        : undefined;
+
     const nextPending: PendingOptimisticUserTurn = {
       sessionId: cleanSessionId,
       turnId: resolvedTurnId,
@@ -4321,6 +4368,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       ...(resolvedAttachments ? { attachments: resolvedAttachments } : {}),
       startedUnixMs: now,
       ...(decisionSnapshot ? { decisionSnapshot } : {}),
+      ...(waitingAsyncSnapshot ? { waitingAsyncSnapshot } : {}),
     };
     pendingOptimisticTurnsBySession.set(cleanSessionId, nextPending);
 
@@ -4469,7 +4517,16 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       }
 
       const committedTurns = prev.view.activeTurn
-        ? [...prev.view.committedTurns, { ...prev.view.activeTurn, status: 'completed' as const }]
+        ? [
+            ...prev.view.committedTurns,
+            {
+              ...prev.view.activeTurn,
+              status: 'completed' as const,
+              ...(waitingAsyncSnapshot
+                ? { optimisticallyFrozenFromWaitingAsync: true as const }
+                : {}),
+            },
+          ]
         : prev.view.committedTurns;
       const optimisticTurn: TimelineTurn = {
         turnId: resolvedTurnId,
@@ -4733,6 +4790,103 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
       const remainingItems = active.items.filter((_, idx) => idx !== targetIdx);
       if (remainingItems.length === 0) {
+        const priorWait = matchedPending?.waitingAsyncSnapshot;
+        const lastCommitted = prev.view.committedTurns[prev.view.committedTurns.length - 1];
+        // Q-09：仅当旧轮仍带有未确认临时冻结标记时才允许恢复为 activeTurn；
+        // 若期间服务端已下发权威 turnSettled / turnAborted 清除了该标记，严禁把已终结旧轮复活！
+        const canRestorePriorWaitingTurn = Boolean(
+          priorWait &&
+            lastCommitted &&
+            lastCommitted.turnId === priorWait.prevActiveTurn.turnId &&
+            lastCommitted.optimisticallyFrozenFromWaitingAsync === true,
+        );
+        if (canRestorePriorWaitingTurn && priorWait && lastCommitted) {
+          const { optimisticallyFrozenFromWaitingAsync: _clearedFlag, ...restPrevTurn } =
+            priorWait.prevActiveTurn;
+          const restoredTurn: TimelineTurn = {
+            ...restPrevTurn,
+            items: lastCommitted.items,
+            status: 'running',
+          };
+          const restoredCommittedTurns = prev.view.committedTurns.slice(0, -1);
+          const restoredFg =
+            priorWait.prevForegroundPhase ?? ('SESSION_FOREGROUND_PHASE_WAITING_ASYNC' as const);
+          // Q-09：若期间 runtimeState.revision 已前进，绝不用旧快照整体覆盖导致新审批/队列或修订号倒退！
+          const hasNewerWaitRuntime = hasNewerRuntimeStateRevision(
+            prev.view.runtimeState?.revision,
+            priorWait.prevRuntimeStateRevision,
+          );
+          const restoredRt = hasNewerWaitRuntime
+            ? prev.view.runtimeState
+              ? {
+                  ...prev.view.runtimeState,
+                  activeTurnId: priorWait.prevActiveTurnId,
+                  turnStatus: 'TURN_STATUS_RUNNING' as const,
+                  foregroundPhase: restoredFg,
+                }
+              : prev.view.runtimeState
+            : (priorWait.prevRuntimeState ??
+              (prev.view.runtimeState
+                ? {
+                    ...prev.view.runtimeState,
+                    activeTurnId: priorWait.prevActiveTurnId,
+                    turnStatus: 'TURN_STATUS_RUNNING' as const,
+                    foregroundPhase: restoredFg,
+                  }
+                : null));
+          const patched = patchSessionSummaryInTopAndBuckets(
+            prev.sessions,
+            prev.sessionsByNode,
+            cleanSessionId,
+            prev.activeSessionKey?.nodeId ?? prev.nodeIdBySessionId[cleanSessionId],
+            (cur) => ({
+              ...cur,
+              activeTurnId: priorWait.prevActiveTurnId,
+              turnStatus: priorWait.prevTurnStatus || 'TURN_STATUS_RUNNING',
+              foregroundPhase: restoredFg,
+            }),
+          );
+          const nextViewSession = prev.view.session
+            ? {
+                ...prev.view.session,
+                activeTurnId: priorWait.prevActiveTurnId,
+                turnStatus: priorWait.prevTurnStatus || 'TURN_STATUS_RUNNING',
+                foregroundPhase: restoredFg,
+              }
+            : prev.view.session;
+          const nextView: SessionViewState = {
+            ...prev.view,
+            committedTurns: restoredCommittedTurns,
+            activeTurn: restoredTurn,
+            items: flattenTurns(restoredCommittedTurns, restoredTurn),
+            activeTurnId: priorWait.prevActiveTurnId,
+            turnStatus: priorWait.prevTurnStatus || 'TURN_STATUS_RUNNING',
+            runtimeState: restoredRt,
+            ...(priorWait.prevLastMainActivityUnixMs !== undefined
+              ? { lastMainActivityUnixMs: priorWait.prevLastMainActivityUnixMs }
+              : {}),
+            ...(priorWait.prevLastMainActivityKind !== undefined
+              ? { lastMainActivityKind: priorWait.prevLastMainActivityKind }
+              : {}),
+            ...(priorWait.prevTurnDispatchedAsyncWaiter !== undefined
+              ? { turnDispatchedAsyncWaiter: priorWait.prevTurnDispatchedAsyncWaiter }
+              : {}),
+            ...(nextViewSession !== prev.view.session ? { session: nextViewSession } : {}),
+          };
+          return {
+            ...(patched.nextSessions !== prev.sessions ? { sessions: patched.nextSessions } : {}),
+            ...(patched.nextSessionsByNode !== prev.sessionsByNode
+              ? { sessionsByNode: patched.nextSessionsByNode }
+              : {}),
+            ...(nextDecisionMap !== prev.pendingDecisionBySession
+              ? { pendingDecisionBySession: nextDecisionMap }
+              : {}),
+            view: nextView,
+            committedTurns: restoredCommittedTurns,
+            activeTurn: restoredTurn,
+          };
+        }
+
         syncSummaryToFallback(fallbackTurnStatus);
         const nextSession = prev.view.session
           ? {
@@ -5801,6 +5955,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         const isRunningOnlyPhase =
           nextFgPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC' ||
           nextFgPhase === 'SESSION_FOREGROUND_PHASE_ACTIVE';
+        const hasPendingOptimisticTurn = pendingOptimisticTurnsBySession.has(targetSid);
+        if (
+          hasPendingOptimisticTurn &&
+          nextFgPhase === 'SESSION_FOREGROUND_PHASE_WAITING_ASYNC'
+        ) {
+          // 刚在 WAITING_ASYNC 下 0ms 乐观直发新消息时，忽略旧回合迟到的 WAITING_ASYNC 广播，防止把新轮反手翻回等待态。
+          return;
+        }
         const canApplyPhaseToSummary = (item: SessionSummary__Output): boolean => {
           if (item.sessionId !== targetSid || item.foregroundPhase === nextFgPhase) {
             return false;

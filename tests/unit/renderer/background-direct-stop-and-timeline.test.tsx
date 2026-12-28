@@ -587,20 +587,17 @@ describe('后台命令协议原生直停、保守态判定与 Timeline 原位收
     });
     useTerminalStore.getState().hydrateSessionTasks('sess-1', [bgTask]);
 
+    // 主对话已收束、仅剩后台异步任务时，WorkRimBar 与 ActiveTurnTail 零底部提示，统一交由右侧看板展示与操作。
     const rimHtml = renderToStaticMarkup(<WorkRimBar />);
-    expect(rimHtml).toContain('data-background-running="true"');
-    expect(rimHtml).toContain('后台运行中');
-    expect(rimHtml).toContain('data-slot="work-rim-view-bg-btn"');
-    expect(rimHtml).toContain('data-slot="work-rim-stop-bg-btn"');
-    expect(rimHtml).toContain('停止任务');
+    expect(rimHtml).toBe('');
 
     const tailHtml = renderToStaticMarkup(
       <ActiveTurnTail animatedStepIds={new Set<string>()} />,
     );
-    expect(tailHtml).toContain('data-background-running="true"');
-    expect(tailHtml).toContain('后台运行中');
-    expect(tailHtml).toContain('data-slot="active-turn-view-bg-btn"');
-    expect(tailHtml).toContain('data-slot="active-turn-stop-bg-btn"');
+    expect(tailHtml).toContain('开发服务已就绪。');
+    expect(tailHtml).not.toContain('active-turn-live-indicator');
+    expect(tailHtml).not.toContain('active-turn-view-bg-btn');
+    expect(tailHtml).not.toContain('active-turn-stop-bg-btn');
 
     const stoppedStepHtml = renderToStaticMarkup(
       <TimelineStep

@@ -1228,10 +1228,14 @@ export function useComposerSubmit({
 
       const isQueuedDisposition = (disposition?: string | null): boolean =>
         disposition === 'DELIVERY_DISPOSITION_QUEUED' ||
-        disposition === 'DELIVERY_DISPOSITION_STEERING' ||
         disposition === 'DELIVERY_DISPOSITION_WAITING_BOUNDARY' ||
         disposition === 'DELIVERY_DISPOSITION_WAITING_APPROVAL' ||
         disposition === 'DELIVERY_DISPOSITION_INTERRUPTING';
+
+      // Q-10：Tier 2 原生 Steer（DELIVERY_DISPOSITION_STEERING）会立即发往底层引擎并很快产生 steerCommitted(clientCmdId)，
+      // 保留主时间线乐观用户气泡直至 steerCommitted 无痕原位升级，绝不先回滚闪入队列条再闪回时间线！
+      const isSteeringDisposition = (disposition?: string | null): boolean =>
+        disposition === 'DELIVERY_DISPOSITION_STEERING';
 
       // 4A. 空闲态直发（DELIVERY_INTENT_AUTO / 空闲态 DELIVERY_INTENT_REPLY）：
       //     绝对异步乐观体验——0ms 立刻上屏乐观气泡并清空输入栏，实际发往 Daemon 与最终收敛全部在后台异步完成；
@@ -1312,11 +1316,15 @@ export function useComposerSubmit({
             finalizeOptimisticDraft();
             void markSubmittedReviewCommentsSent(backupQuotes, effectiveSessionId);
             if (isQueuedDisposition(ack?.disposition)) {
-              // 后端权威裁定该消息进入了排队/插队：无痕撤回主时间线的临时乐观气泡，避免与远端队列双显。
+              // 后端权威裁定该消息进入了排队/边界等待：无痕撤回主时间线的临时乐观气泡，避免与远端队列双显。
               consumePendingGenieMessage(effectiveSessionId, finalPrompt);
               useSessionStore
                 .getState()
                 .rollbackOptimisticUserTurn(effectiveSessionId, clientCmdId);
+              return;
+            }
+            if (isSteeringDisposition(ack?.disposition)) {
+              // 原生 Steer：保留乐观气泡等待 steerCommitted(clientCmdId) 原位合并回目标回合，不覆盖其临时 turnId。
               return;
             }
             if (ack?.turnId) {
@@ -1362,6 +1370,10 @@ export function useComposerSubmit({
                 useSessionStore
                   .getState()
                   .rollbackOptimisticUserTurn(effectiveSessionId, clientCmdId);
+                return;
+              }
+              if (isSteeringDisposition(reconciled.disposition)) {
+                pushToast(tComposer('submit.serverAccepted'));
                 return;
               }
               if (reconciled.turnId) {
