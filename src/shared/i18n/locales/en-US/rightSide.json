@@ -1288,9 +1288,7 @@
       "pendingDockLabel": "pending review comments",
       "quoteToChatBtn": "Quote in chat",
       "submitReviewBtn": "Submit review"
-    }
-  },
-  "sdui": {
+    },
     "compactList": {
       "empty": "No items",
       "emptyFiltered": "No matching items",
