@@ -116,12 +116,34 @@ export function getActivityVerbLabel(verb: ActivityVerbKind): ActivityVerbLabel 
 }
 
 /**
- * 解析步骤活动动词展示标签：若为标准内置动词标签则随当前界面语言实时重译，自定义标签保持原样。
+ * 插件工具步骤的语义中性 Lucide 图标种类（`design/0052` ADR：仍保持中性 `text-muted-foreground` 着色）。
+ */
+export type PluginToolIconKind =
+  | 'git-pull-request'
+  | 'circle-dot'
+  | 'git-commit-horizontal'
+  | 'git-branch'
+  | 'message-square'
+  | 'shield-check'
+  | 'puzzle';
+
+/**
+ * 解析步骤活动动词展示标签：
+ * - 若携带 `verbI18nKey`（如插件工具专属动词），实时按当前生效语言动态翻译；
+ * - 若为标准内置动词标签则随当前界面语言实时重译，自定义标签保持原样。
  */
 export function resolveLocalizedVerbLabel(
   verb: ActivityVerbKind,
   stored?: ActivityVerbLabel | null,
+  verbI18nKey?: string | null,
 ): ActivityVerbLabel {
+  const cleanKey = (verbI18nKey ?? '').trim();
+  if (cleanKey) {
+    return {
+      active: tChat(`${cleanKey}.active`),
+      done: tChat(`${cleanKey}.done`),
+    };
+  }
   const current = getActivityVerbLabel(verb);
   if (!stored) return current;
   const zhActive = String(rendererI18n.t(`activity.verbs.${verb}.active`, { ns: 'chat', lng: 'zh-CN' }));
@@ -468,6 +490,10 @@ export interface ActivityStepMeta {
   readonly verb: ActivityVerbKind;
   /** 动词对应的进行态/完成态中文标签对。 */
   readonly verbLabel: ActivityVerbLabel;
+  /** 可选自定义动词 i18n 键前缀（含 `.active` / `.done`，支持语言热切实时重译）。 */
+  readonly verbI18nKey?: string;
+  /** 可选插件工具专属中性图标标识。 */
+  readonly pluginToolIcon?: PluginToolIconKind;
   /** 面向摘要行展示的目标对象文本（如文件路径、查询词、命令行或 Git 摘要）。 */
   readonly target: string;
   /** 工具显式提供的仓库或工作目录，仅用于归属展示，不作为编辑文件。 */

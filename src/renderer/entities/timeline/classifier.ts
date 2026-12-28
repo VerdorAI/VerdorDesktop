@@ -9,6 +9,7 @@
 
 import { type JsonRecord, parseDiffStats, readStringField, safeParseJson } from './diff-parser';
 import { detectGitEvent } from './git-event-parser';
+import { classifyPluginToolStep } from './pluginToolFormatter';
 import { isExplicitInheritModelValue, normalizeSubagentModelId } from './subagentModel';
 import {
   ACTIVITY_VERB_LABELS,
@@ -963,6 +964,11 @@ export function classifyActivityStep(
       target,
       subagent,
     };
+  }
+
+  const pluginStep = classifyPluginToolStep(toolName, input);
+  if (pluginStep) {
+    return pluginStep;
   }
 
   const verb = classifyBaseVerb(normalizedName);

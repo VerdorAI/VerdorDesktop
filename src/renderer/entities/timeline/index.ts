@@ -95,6 +95,7 @@ export {
   type GitPushTargetEntry,
   type GitSwitchRepoMetadata,
   type MessageTimelineItem,
+  type PluginToolIconKind,
   type RepoContext,
   type SessionUsageSummary,
   type SessionViewState,
@@ -116,6 +117,10 @@ export {
   parseDiffStats,
   type ClassifyActivityOptions,
 } from './classifier';
+export {
+  classifyPluginToolStep,
+  parsePluginToolInvocation,
+} from './pluginToolFormatter';
 export {
   isGitShellCommand,
   isGitToolCall,

@@ -98,6 +98,72 @@
         "done": "Called"
       }
     },
+    "pluginVerbs": {
+      "githubPrView": {
+        "active": "Viewing PR",
+        "done": "Viewed PR"
+      },
+      "githubPrList": {
+        "active": "Listing PRs",
+        "done": "Listed PRs"
+      },
+      "githubPrFiles": {
+        "active": "Listing PR files",
+        "done": "Listed PR files"
+      },
+      "githubPrDiff": {
+        "active": "Reading PR diff",
+        "done": "Read PR diff"
+      },
+      "githubCommitView": {
+        "active": "Viewing commit",
+        "done": "Viewed commit"
+      },
+      "githubCommitList": {
+        "active": "Listing commits",
+        "done": "Listed commits"
+      },
+      "githubIssueView": {
+        "active": "Viewing issue",
+        "done": "Viewed issue"
+      },
+      "githubIssueList": {
+        "active": "Listing issues",
+        "done": "Listed issues"
+      },
+      "githubChecks": {
+        "active": "Checking CI status",
+        "done": "Checked CI status"
+      },
+      "githubInspectRepo": {
+        "active": "Inspecting repo Git",
+        "done": "Inspected repo Git"
+      },
+      "githubComment": {
+        "active": "Posting comment",
+        "done": "Posted comment"
+      },
+      "githubReviewLine": {
+        "active": "Posting line review",
+        "done": "Posted line review"
+      },
+      "githubCreateIssue": {
+        "active": "Creating issue",
+        "done": "Created issue"
+      },
+      "githubCreatePr": {
+        "active": "Creating PR",
+        "done": "Created PR"
+      },
+      "githubCli": {
+        "active": "Running GitHub action",
+        "done": "Ran GitHub action"
+      },
+      "generic": {
+        "active": "Running plugin action",
+        "done": "Ran plugin action"
+      }
+    },
     "compact": {
       "active": "Compacting context",
       "done": "Context compacted"

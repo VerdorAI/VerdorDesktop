@@ -5,16 +5,22 @@ import {
   Bot,
   ChevronDown,
   ChevronsUpDown,
+  CircleDot,
   FileDiff,
   FileText,
   FolderOpen,
   GitBranch,
+  GitCommitHorizontal,
+  GitPullRequest,
   Lightbulb,
   ListChecks,
   Loader2,
   MessageCircleQuestion,
+  MessageSquare,
   Pencil,
+  Puzzle,
   Search,
+  ShieldCheck,
   Terminal,
   Wrench,
 } from 'lucide-react';
@@ -32,6 +38,7 @@ import {
   type ActivityVerbKind,
   type ExternalSubagentState,
   type MessageTimelineItem,
+  type PluginToolIconKind,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
@@ -906,7 +913,12 @@ export const TimelineStep = React.memo(function TimelineStep({
     );
   }
 
-  const localizedVerb = resolveLocalizedVerbLabel(verb, tool.activity.verbLabel);
+  const localizedVerb = resolveLocalizedVerbLabel(
+    verb,
+    tool.activity.verbLabel,
+    tool.activity.verbI18nKey,
+  );
+  const pluginToolIcon = tool.activity.pluginToolIcon;
   const verbText = isRunning ? localizedVerb.active : localizedVerb.done;
   const isReadOrEdit = verb === 'read' || verb === 'edit';
   const showsPath = isReadOrEdit || (verb !== 'exec' && tool.activity.target === tool.activity.filePath);
@@ -1164,7 +1176,7 @@ export const TimelineStep = React.memo(function TimelineStep({
       {!isSemanticRail ? (
         <div className="flex w-5 shrink-0 flex-col items-center">
           <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
-            {renderVerbIcon(verb, isRunning, tool.isError)}
+            {renderVerbIcon(verb, isRunning, tool.isError, pluginToolIcon)}
           </div>
           {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
         </div>
@@ -1193,7 +1205,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                 )}
                 aria-hidden="true"
               >
-                {renderVerbIcon(verb, false, tool.isError)}
+                {renderVerbIcon(verb, false, tool.isError, pluginToolIcon)}
               </span>
             ) : null}
             <BlurSwapText
@@ -1364,6 +1376,7 @@ export function renderVerbIcon(
   verb: ActivityVerbKind,
   isRunning: boolean,
   isError: boolean,
+  pluginToolIcon?: PluginToolIconKind,
 ): React.ReactNode {
   if (isError) {
     return <AlertCircle className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
@@ -1373,6 +1386,24 @@ export function renderVerbIcon(
   }
   if (isRunning) {
     return <Loader2 className="size-3.5 spin-slow text-emphasis" strokeWidth={1.75} />;
+  }
+  if (pluginToolIcon) {
+    switch (pluginToolIcon) {
+      case 'git-pull-request':
+        return <GitPullRequest className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+      case 'circle-dot':
+        return <CircleDot className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+      case 'git-commit-horizontal':
+        return <GitCommitHorizontal className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+      case 'git-branch':
+        return <GitBranch className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+      case 'message-square':
+        return <MessageSquare className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+      case 'shield-check':
+        return <ShieldCheck className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+      case 'puzzle':
+        return <Puzzle className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+    }
   }
   switch (verb) {
     case 'thinking':

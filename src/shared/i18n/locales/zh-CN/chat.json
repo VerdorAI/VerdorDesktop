@@ -98,6 +98,72 @@
         "done": "已调用"
       }
     },
+    "pluginVerbs": {
+      "githubPrView": {
+        "active": "查看拉取请求中",
+        "done": "已查看拉取请求"
+      },
+      "githubPrList": {
+        "active": "列出拉取请求中",
+        "done": "已列出拉取请求"
+      },
+      "githubPrFiles": {
+        "active": "获取变更文件中",
+        "done": "已获取变更文件"
+      },
+      "githubPrDiff": {
+        "active": "读取代码差异中",
+        "done": "已读取代码差异"
+      },
+      "githubCommitView": {
+        "active": "查看提交变更中",
+        "done": "已查看提交变更"
+      },
+      "githubCommitList": {
+        "active": "列出提交历史中",
+        "done": "已列出提交历史"
+      },
+      "githubIssueView": {
+        "active": "查看议题中",
+        "done": "已查看议题"
+      },
+      "githubIssueList": {
+        "active": "列出议题中",
+        "done": "已列出议题"
+      },
+      "githubChecks": {
+        "active": "检查构建状态中",
+        "done": "已检查构建状态"
+      },
+      "githubInspectRepo": {
+        "active": "检查仓库状态中",
+        "done": "已检查仓库状态"
+      },
+      "githubComment": {
+        "active": "发表评论中",
+        "done": "已发表评论"
+      },
+      "githubReviewLine": {
+        "active": "发表行级审阅中",
+        "done": "已发表行级审阅"
+      },
+      "githubCreateIssue": {
+        "active": "创建议题中",
+        "done": "已创建议题"
+      },
+      "githubCreatePr": {
+        "active": "创建拉取请求中",
+        "done": "已创建拉取请求"
+      },
+      "githubCli": {
+        "active": "执行 GitHub 操作中",
+        "done": "已执行 GitHub 操作"
+      },
+      "generic": {
+        "active": "运行插件操作中",
+        "done": "已运行插件操作"
+      }
+    },
     "compact": {
       "active": "压缩上下文中",
       "done": "已压缩上下文"
