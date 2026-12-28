@@ -439,6 +439,41 @@ function isPluginServiceUnimplemented(error: unknown): boolean {
   );
 }
 
+const boardInFlightByScope = new Map<string, Promise<PluginBoardStatusItemDto[]>>();
+const boardReqGenByScope = new Map<string, number>();
+const directRefreshNonceByViewKey = new Map<string, number>();
+
+/**
+ * 检查并消费由 `invokePluginAction('refresh')` 同步写回缓存的视图刷新序号，
+ * 避免同一槽位被自己刚递增的 `refreshNonce` 二次重复调用 `GetView`。
+ */
+export function consumeDirectPluginRefreshNonce(viewKey: string, nonce: number): boolean {
+  if (!viewKey || nonce <= 0) return false;
+  if (directRefreshNonceByViewKey.get(viewKey) === nonce) {
+    directRefreshNonceByViewKey.delete(viewKey);
+    return true;
+  }
+  return false;
+}
+
+function appendConditionalHintToRpcParams(canonicalParams: string, hintKey?: string): string {
+  const cleanKey = (hintKey ?? '').trim();
+  if (!cleanKey) return canonicalParams;
+  try {
+    const parsed = JSON.parse(canonicalParams) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const rec = parsed as Record<string, unknown>;
+      if (Object.prototype.hasOwnProperty.call(rec, cleanKey)) {
+        return canonicalParams;
+      }
+      return JSON.stringify({ ...rec, [cleanKey]: 'conditional' });
+    }
+  } catch {
+    // 非对象参数原样透传
+  }
+  return canonicalParams;
+}
+
 // ==============================
 // 导出 Store 实例
 // ==============================
@@ -716,22 +751,42 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     const parsed = normalizeListPluginBoardStatusInput(input);
     const targetNodeKey = resolvePluginNodeKey(parsed.nodeId || nodeId);
     const client = getScopedPluginClient(targetNodeKey);
-    if (typeof client.listPluginBoardStatus !== 'function') {
+    const listBoardFn = client.listPluginBoardStatus;
+    if (typeof listBoardFn !== 'function') {
       return [];
     }
-    try {
-      const requestArg = parsed.sessionId
-        ? { workspaceRoot: parsed.workspaceRoot, sessionId: parsed.sessionId }
-        : parsed.workspaceRoot;
-      const items = await client.listPluginBoardStatus(requestArg);
-      commitNodeBucket(targetNodeKey, (bucket) =>
-        writeSessionBoardStatus(bucket, targetNodeKey, parsed.sessionId, items),
-      );
-      return items;
-    } catch {
-      // 若当前连接的守护进程未启用看板状态接口则静默降级忽略。
-      return [];
+    const scopeKey = `${targetNodeKey}::${parsed.sessionId || '__workspace__'}::${parsed.workspaceRoot}`;
+    const existing = boardInFlightByScope.get(scopeKey);
+    if (existing) {
+      return existing;
     }
+    const gen = (boardReqGenByScope.get(scopeKey) ?? 0) + 1;
+    boardReqGenByScope.set(scopeKey, gen);
+    let task: Promise<PluginBoardStatusItemDto[]> | null = null;
+    task = (async (): Promise<PluginBoardStatusItemDto[]> => {
+      try {
+        const requestArg = parsed.sessionId
+          ? { workspaceRoot: parsed.workspaceRoot, sessionId: parsed.sessionId }
+          : parsed.workspaceRoot;
+        const items = await listBoardFn.call(client, requestArg);
+        if (boardReqGenByScope.get(scopeKey) !== gen) {
+          return items;
+        }
+        commitNodeBucket(targetNodeKey, (bucket) =>
+          writeSessionBoardStatus(bucket, targetNodeKey, parsed.sessionId, items),
+        );
+        return items;
+      } catch {
+        // 若当前连接的守护进程未启用看板状态接口则静默降级忽略。
+        return [];
+      } finally {
+        if (task && boardInFlightByScope.get(scopeKey) === task) {
+          boardInFlightByScope.delete(scopeKey);
+        }
+      }
+    })();
+    boardInFlightByScope.set(scopeKey, task);
+    return task;
   },
 
   refreshBoardStatus: async (workspaceRootOrInput = '', nodeId) => {
@@ -987,6 +1042,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     const cleanPluginId = input.pluginId.trim();
     const cleanDataKey = input.dataKey.trim();
     const wsScope = normalizePluginWorkspaceScope(input.workspaceRoot);
+    const mode = input.revalidateMode ?? (input.force ? 'force' : 'default');
     const canonicalParams = canonicalizeSliceParamsJson(input.paramsJson);
     const sliceKey = buildPluginDataSliceCacheKey({
       nodeKey: daemonId,
@@ -997,7 +1053,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
     });
 
     const cached = sharedPluginDataSliceCache.get(sliceKey);
-    if (!input.force && cached && sharedPluginDataSliceCache.isFresh(cached)) {
+    if (mode === 'default' && cached && sharedPluginDataSliceCache.isFresh(cached)) {
       return {
         notModified: true,
         etag: cached.etag,
@@ -1006,72 +1062,92 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
       };
     }
 
+    const reqEpoch = sharedPluginDataSliceCache.getInvalidationEpoch(
+      daemonId,
+      wsScope,
+      cleanPluginId,
+    );
+    const rpcParamsJson =
+      mode === 'conditional'
+        ? appendConditionalHintToRpcParams(canonicalParams, input.conditionalHintKey)
+        : canonicalParams;
+
     const runNetworkQuery = (): Promise<QueryPluginDataResult> =>
-      sharedPluginDataSliceCache.getOrRunInFlight(sliceKey, async () => {
-        const latestCached = sharedPluginDataSliceCache.get(sliceKey) ?? cached;
-        if (latestCached) {
-          commitNodeBucket(targetNodeKey, (b) => ({
-            revalidatingByViewKey: { ...b.revalidatingByViewKey, [sliceKey]: true },
-          }));
-        }
-        try {
-          const knownEtag = !input.force
-            ? (input.knownEtag?.trim() || latestCached?.etag || '')
-            : '';
-          const res = await queryDataFn.call(client, {
-            pluginId: cleanPluginId,
-            workspaceRoot: input.workspaceRoot?.trim() ?? '',
-            sessionId: input.sessionId?.trim() ?? '',
-            dataKey: cleanDataKey,
-            paramsJson: canonicalParams,
-            knownEtag,
-            locale: input.locale?.trim() || useUiStore.getState().resolvedLocale,
-          });
-
-          if (res.notModified && latestCached) {
-            const renewedStale =
-              res.staleAfterMs > 0 ? res.staleAfterMs : latestCached.staleAfterMs;
-            const renewed =
-              sharedPluginDataSliceCache.touchFreshness(sliceKey, Date.now(), renewedStale) ??
-              latestCached;
-            return {
-              notModified: true,
-              etag: res.etag || renewed.etag,
-              payloadJson: renewed.payloadJson,
-              staleAfterMs: renewed.staleAfterMs,
-            };
-          }
-
-          if (!res.errorReason && !res.unimplemented) {
-            sharedPluginDataSliceCache.set({
-              key: sliceKey,
-              nodeKey: daemonId,
-              workspaceScope: wsScope,
-              pluginId: cleanPluginId,
-              dataKey: cleanDataKey,
-              paramsJson: canonicalParams,
-              etag: res.etag,
-              payloadJson: res.payloadJson,
-              fetchedAtMs: Date.now(),
-              staleAfterMs: res.staleAfterMs,
-            });
-          }
-          return res;
-        } finally {
+      sharedPluginDataSliceCache.getOrRunInFlight(
+        sliceKey,
+        async () => {
+          const latestCached = sharedPluginDataSliceCache.get(sliceKey) ?? cached;
           if (latestCached) {
-            commitNodeBucket(targetNodeKey, (b) => {
-              if (!b.revalidatingByViewKey[sliceKey]) {
-                return {};
-              }
-              const nextMap = { ...b.revalidatingByViewKey };
-              delete nextMap[sliceKey];
-              return { revalidatingByViewKey: nextMap };
-            });
+            commitNodeBucket(targetNodeKey, (b) => ({
+              revalidatingByViewKey: { ...b.revalidatingByViewKey, [sliceKey]: true },
+            }));
           }
-        }
-      });
+          try {
+            const knownEtag =
+              mode === 'force' ? '' : input.knownEtag?.trim() || latestCached?.etag || '';
+            const res = await queryDataFn.call(client, {
+              pluginId: cleanPluginId,
+              workspaceRoot: input.workspaceRoot?.trim() ?? '',
+              sessionId: input.sessionId?.trim() ?? '',
+              dataKey: cleanDataKey,
+              paramsJson: rpcParamsJson,
+              knownEtag,
+              locale: input.locale?.trim() || useUiStore.getState().resolvedLocale,
+            });
 
-    if (input.staleWhileRevalidate && !input.force && cached) {
+            if (res.notModified && latestCached) {
+              const renewedStale =
+                res.staleAfterMs > 0 ? res.staleAfterMs : latestCached.staleAfterMs;
+              const renewed =
+                sharedPluginDataSliceCache.touchFreshness(
+                  sliceKey,
+                  Date.now(),
+                  renewedStale,
+                  reqEpoch,
+                ) ?? latestCached;
+              return {
+                notModified: true,
+                etag: res.etag || renewed.etag,
+                payloadJson: renewed.payloadJson,
+                staleAfterMs: renewed.staleAfterMs,
+              };
+            }
+
+            if (!res.errorReason && !res.unimplemented) {
+              sharedPluginDataSliceCache.set(
+                {
+                  key: sliceKey,
+                  nodeKey: daemonId,
+                  workspaceScope: wsScope,
+                  pluginId: cleanPluginId,
+                  dataKey: cleanDataKey,
+                  paramsJson: canonicalParams,
+                  etag: res.etag,
+                  payloadJson: res.payloadJson,
+                  fetchedAtMs: Date.now(),
+                  staleAfterMs: res.staleAfterMs,
+                },
+                reqEpoch,
+              );
+            }
+            return res;
+          } finally {
+            if (latestCached) {
+              commitNodeBucket(targetNodeKey, (b) => {
+                if (!b.revalidatingByViewKey[sliceKey]) {
+                  return {};
+                }
+                const nextMap = { ...b.revalidatingByViewKey };
+                delete nextMap[sliceKey];
+                return { revalidatingByViewKey: nextMap };
+              });
+            }
+          }
+        },
+        reqEpoch,
+      );
+
+    if (input.staleWhileRevalidate && mode === 'default' && cached) {
       void runNetworkQuery().catch(() => {});
       return {
         notModified: true,
@@ -1577,18 +1653,20 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
           return { views: nextViews };
         });
       } else {
+        const isRefresh = actionId === 'refresh';
         const isScopeMutation =
           actionId === 'select_repo' ||
           actionId === 'set_filter_state' ||
           actionId === 'bind_repo' ||
-          actionId === 'unbind_repo' ||
-          actionId === 'refresh';
-        if (isScopeMutation) {
+          actionId === 'unbind_repo';
+        const shouldInvalidateSlices = isScopeMutation || isRefresh;
+        if (shouldInvalidateSlices) {
           sharedPluginDataSliceCache.invalidateByPlugin(pluginId, {
             nodeKey: daemonId,
             workspaceScope: wsScope,
           });
         }
+        // refresh 严格保留原始 slot 与本地客户端状态（Tab/搜索/选中文件/草稿），绝不将 sheet 错写回 compact。
         const targetSlot = isScopeMutation ? 'compact' : slot;
         const targetViewId = res.updatedDocument.viewId || viewId;
         const targetKey = buildPluginViewCacheKey(
@@ -1598,50 +1676,66 @@ export const usePluginStore = create<PluginStoreState>((set, get) => {
           daemonId,
           wsScope,
         );
-        const existingTarget = get().views[targetKey] ?? existing;
-        const preservedForAction = !isScopeMutation
-          ? collectPreservedClientOnlyState({
-              cached: existingTarget,
-              incomingDoc: res.updatedDocument,
-              viewId: targetViewId,
-            })
-          : {};
-        const mergedActionState = {
-          ...nextState,
-          ...preservedForAction,
-        };
-        const nextEntry: CachedPluginViewEntry = {
-          key: targetKey,
-          daemonId,
-          nodeKey: daemonId,
-          workspaceScope: wsScope,
-          pluginId,
-          viewId: targetViewId,
-          slot: targetSlot,
-          layoutHash: res.updatedDocument.layoutHash,
-          dataRev: res.updatedDocument.dataRev,
-          document: res.updatedDocument,
-          state: mergedActionState,
-          updatedAt: Date.now(),
-        };
-        sharedPluginViewCache.set(nextEntry);
-        commitNodeBucket(targetNodeKey, (b) => ({
-          views: putViewWithCompatKeys(
-            b.views,
-            pluginId,
-            targetViewId,
-            targetSlot,
+        if (canRunForegroundUiEffect || isSameActiveNode) {
+          const existingTarget = get().views[targetKey] ?? existing;
+          const preservedForAction = !isScopeMutation
+            ? collectPreservedClientOnlyState({
+                cached: existingTarget,
+                incomingDoc: res.updatedDocument,
+                viewId: targetViewId,
+              })
+            : {};
+          const mergedActionState = {
+            ...nextState,
+            ...preservedForAction,
+          };
+          const nextEntry: CachedPluginViewEntry = {
+            key: targetKey,
             daemonId,
-            workspaceRoot,
-            nextEntry,
-          ),
-          refreshNonceByPlugin: isScopeMutation
-            ? {
-                ...b.refreshNonceByPlugin,
-                [pluginId]: (b.refreshNonceByPlugin[pluginId] ?? 0) + 1,
-              }
-            : b.refreshNonceByPlugin,
-        }));
+            nodeKey: daemonId,
+            workspaceScope: wsScope,
+            pluginId,
+            viewId: targetViewId,
+            slot: targetSlot,
+            layoutHash: res.updatedDocument.layoutHash,
+            dataRev: res.updatedDocument.dataRev,
+            document: res.updatedDocument,
+            state: mergedActionState,
+            updatedAt: Date.now(),
+          };
+          sharedPluginViewCache.set(nextEntry);
+          commitNodeBucket(targetNodeKey, (b) => {
+            const nextNonce = shouldInvalidateSlices
+              ? (b.refreshNonceByPlugin[pluginId] ?? 0) + 1
+              : (b.refreshNonceByPlugin[pluginId] ?? 0);
+            if (isRefresh && nextNonce > 0) {
+              directRefreshNonceByViewKey.set(targetKey, nextNonce);
+            }
+            return {
+              views: putViewWithCompatKeys(
+                b.views,
+                pluginId,
+                targetViewId,
+                targetSlot,
+                daemonId,
+                workspaceRoot,
+                nextEntry,
+              ),
+              refreshNonceByPlugin: shouldInvalidateSlices
+                ? {
+                    ...b.refreshNonceByPlugin,
+                    [pluginId]: nextNonce,
+                  }
+                : b.refreshNonceByPlugin,
+            };
+          });
+        }
+        if (isRefresh && canRunForegroundUiEffect) {
+          void get().loadBoardStatus(
+            { workspaceRoot, sessionId: originSessionId },
+            targetNodeKey,
+          );
+        }
         if (
           canRunForegroundUiEffect &&
           (actionId === 'select_repo' || actionId === 'bind_repo' || actionId === 'unbind_repo')

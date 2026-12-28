@@ -41,6 +41,8 @@ import {
   useSduiHostContext,
   type SduiActionHandler,
 } from './context';
+import { parseSduiPollingConfig } from './pollingScheduler';
+import { extractInlineAvatarMap } from './SduiUserAvatar';
 import {
   SduiDiffFileSection,
   type SduiDiffComposeState,
@@ -108,6 +110,9 @@ function normalizeDiffComments(
       ...(side ? { side } : {}),
       ...(startSide ? { startSide } : {}),
       author: String(rec.author ?? reviewerFallback),
+      ...(typeof rec.authorAvatar === 'string' && rec.authorAvatar
+        ? { authorAvatar: rec.authorAvatar }
+        : {}),
       ...(typeof rec.createdAt === 'string' && rec.createdAt ? { createdAt: rec.createdAt } : {}),
       body,
     });
@@ -191,10 +196,15 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
   const removeReviewDraft = usePluginStore((s) => s.removeReviewDraft);
   const clearReviewDrafts = usePluginStore((s) => s.clearReviewDrafts);
 
+  const pollingConfig = React.useMemo(() => parseSduiPollingConfig(props.polling), [props.polling]);
   const { data: sliceData, loading: sliceLoading } = useSduiDataSlice<unknown>(
     node.dataKey,
     props.dataParams as Record<string, unknown> | undefined,
+    { polling: pollingConfig },
   );
+  const inlineAvatarMap = React.useMemo(() => extractInlineAvatarMap(sliceData), [sliceData]);
+  const avatarResolveDataKey =
+    typeof props.avatarResolveDataKey === 'string' ? props.avatarResolveDataKey.trim() : undefined;
 
   // 对齐原生 GitDiffSheet：等待 Sheet 弹性展开动画落位并让出首帧再挂载重型 Diff 语法高亮。
   const { contentReady: expandContentReady } = useSheetExpandPhaseContext();
@@ -215,6 +225,7 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
     sliceData && typeof sliceData === 'object' && !Array.isArray(sliceData)
       ? (sliceData as Record<string, unknown>)
       : null;
+  const headSha = typeof sliceObj?.headSha === 'string' ? sliceObj.headSha.trim() : undefined;
   const rawPrState = String(sliceObj?.state ?? props.state ?? '').trim().toLowerCase();
   const allowReviewFlag =
     sliceObj?.allowReview !== undefined
@@ -678,6 +689,9 @@ export const SduiDiffViewerNode: React.FC<SduiDiffViewerNodeProps> = ({
                 workspaceRoot={workspaceRoot}
                 sessionId={sessionId}
                 mountId={mountId}
+                headSha={headSha}
+                avatarResolveDataKey={avatarResolveDataKey}
+                inlineAvatarMap={inlineAvatarMap}
                 allowInlineComment={allowInlineComment}
                 fileDrafts={draftsByPath.get(file.path) ?? EMPTY_DRAFTS}
                 composing={isComposingThis ? composingTarget : null}

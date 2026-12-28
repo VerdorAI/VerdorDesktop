@@ -12,7 +12,7 @@ import {
 import { presentError, presentStructuredError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
-import { usePluginStore } from '@/stores/plugin.store';
+import { consumeDirectPluginRefreshNonce, usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -58,6 +58,8 @@ export interface PluginPaneContentProps {
   onFallbackToMainChange?: (fellBack: boolean) => void;
   /** 可选打开插件详情/凭据配置的快捷跳转回调（用于 `PLUGIN_SECRET_REQUIRED` 等恢复动作）。 */
   onOpenPluginDetail?: (pluginId: string) => void;
+  /** 当前插件槽位是否处于真实可见态（用于 Keep-Alive 切回超期 SWR 与轮询暂停门控，缺省 `true`）。 */
+  isSlotVisible?: boolean;
 }
 
 // ==============================
@@ -139,6 +141,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   fallbackToMainOnMissing = false,
   onFallbackToMainChange,
   onOpenPluginDetail,
+  isSlotVisible = true,
 }) => {
   const { t, i18n } = useAppTranslation(['errors', 'market']);
   let router: ReturnType<typeof useRouter> | null = null;
@@ -212,8 +215,16 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
 
   const pendingSharedStateRef = React.useRef<Record<string, unknown>>({});
   const [loading, setLoading] = React.useState(false);
+  const [isManualRefreshing, setIsManualRefreshing] = React.useState(false);
+  const [inlineEditCount, setInlineEditCount] = React.useState(0);
   const [error, setError] = React.useState<PluginStructuredErrorState | null>(null);
   const [actionError, setActionError] = React.useState<PluginStructuredErrorState | null>(null);
+  const prevSlotVisibleRef = React.useRef<boolean>(isSlotVisible);
+  const lastValidatedAtRef = React.useRef<number>(cachedView?.updatedAt ?? 0);
+
+  const reportInlineEditing = React.useCallback((editing: boolean) => {
+    setInlineEditCount((prev) => Math.max(0, prev + (editing ? 1 : -1)));
+  }, []);
 
   const isHtmlMode =
     plugin?.rightSide?.uiMode === 'html' && plugin.abilitiesProvides.includes('ui.iframe@v1');
@@ -275,6 +286,9 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
           force,
         });
         if (loadGenRef.current !== gen) return;
+        if (entry) {
+          lastValidatedAtRef.current = entry.updatedAt || Date.now();
+        }
         if (
           probingContextualRail &&
           (!entry ||
@@ -314,8 +328,13 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
 
   React.useEffect(() => {
     // 仅当收到显式 refreshNonce 失效信号时才穿透 staleAfterMs 强制重拉；
-    // prevRefreshNonceRef 移入真正执行的 doLoad 内更新，防止延迟调度被卸载取消时吞掉刷新信号（P2-1）。
+    // 若该 nonce 正是由本槽位刚同步返回 UpdatedDocument 的 refresh 动作递增，跳过二次重复 GetView。
     const shouldForce = prevRefreshNonceRef.current !== refreshNonce;
+    if (shouldForce && consumeDirectPluginRefreshNonce(scopedCacheKey, refreshNonce)) {
+      prevRefreshNonceRef.current = refreshNonce;
+      lastValidatedAtRef.current = Date.now();
+      return;
+    }
 
     if (!isBrowserAsyncRenderRuntime() || !cachedView) {
       void doLoad(shouldForce, refreshNonce);
@@ -330,7 +349,22 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       cancelScheduled();
       loadGenRef.current += 1;
     };
-  }, [activeSessionId, daemonKey, doLoad, effectiveViewId, refreshNonce, workspaceRoot]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeSessionId, daemonKey, doLoad, effectiveViewId, refreshNonce, scopedCacheKey, workspaceRoot]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep-Alive 切回可见（false -> true）：仅当距上次成功校验已超期（staleAfterMs，缺省 30s）时静默 SWR，未超期零请求。
+  React.useEffect(() => {
+    const wasVisible = prevSlotVisibleRef.current;
+    prevSlotVisibleRef.current = isSlotVisible;
+    if (wasVisible || !isSlotVisible) return;
+    if (!plugin || !plugin.trusted || !plugin.enabled || !isSduiMode) return;
+    const staleMs =
+      cachedView?.document.staleAfterMs && cachedView.document.staleAfterMs > 0
+        ? cachedView.document.staleAfterMs
+        : 30_000;
+    const lastCheck = Math.max(lastValidatedAtRef.current, cachedView?.updatedAt ?? 0);
+    if (lastCheck > 0 && Date.now() - lastCheck < staleMs) return;
+    void doLoad(false);
+  }, [cachedView, doLoad, isSduiMode, isSlotVisible, plugin]);
 
   const handleStateChange = React.useCallback(
     (stateKey: string, value: unknown) => {
@@ -457,6 +491,8 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
         return true;
       }
 
+      const isRefreshAction = act.actionId === 'refresh';
+      if (isRefreshAction) setIsManualRefreshing(true);
       try {
         const res = await invokePluginAction({
           pluginId,
@@ -481,6 +517,8 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       } catch (err) {
         setActionError({ raw: err });
         return false;
+      } finally {
+        if (isRefreshAction) setIsManualRefreshing(false);
       }
     },
     [
@@ -514,8 +552,26 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
       slot,
       paneIdx,
       edgeChrome,
+      isSlotVisible,
+      isRefreshing: isRevalidating || isManualRefreshing,
+      isInlineEditing: inlineEditCount > 0,
+      reportInlineEditing,
     }),
-    [activeSessionId, activeSharedSheetId, edgeChrome, effectiveViewId, paneIdx, pluginId, slot, workspaceRoot],
+    [
+      activeSessionId,
+      activeSharedSheetId,
+      edgeChrome,
+      effectiveViewId,
+      inlineEditCount,
+      isManualRefreshing,
+      isRevalidating,
+      isSlotVisible,
+      paneIdx,
+      pluginId,
+      reportInlineEditing,
+      slot,
+      workspaceRoot,
+    ],
   );
 
   if (!plugin) {

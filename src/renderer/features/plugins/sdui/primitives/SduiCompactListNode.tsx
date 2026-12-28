@@ -40,6 +40,7 @@ import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 import { TONE_BADGE_CLASS, type SduiNodeProps } from '../sduiStyles';
 import { useSduiDataSlice, useSduiHostContext, type SduiActionHandler } from './context';
+import { extractInlineAvatarMap, SduiUserAvatar } from './SduiUserAvatar';
 
 // ==============================
 // 导出无框紧凑列表组件属性契约
@@ -203,6 +204,9 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
     node.dataKey,
     props.dataParams as Record<string, unknown> | undefined,
   );
+  const inlineAvatarMap = React.useMemo(() => extractInlineAvatarMap(sliceData), [sliceData]);
+  const avatarResolveDataKey =
+    typeof props.avatarResolveDataKey === 'string' ? props.avatarResolveDataKey.trim() : undefined;
 
   const allItems = React.useMemo<readonly Record<string, unknown>[]>(() => {
     if (Array.isArray(sliceData)) return sliceData as Record<string, unknown>[];
@@ -332,6 +336,9 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
           const deletions = typeof item.deletions === 'number' ? item.deletions : undefined;
           const badge = item.badge ? String(item.badge) : '';
           const badgeTone = String(item.badgeTone ?? 'muted') as PluginSemanticTone;
+          const authorName = typeof item.author === 'string' ? item.author.trim() : '';
+          const authorAvatar =
+            typeof item.authorAvatar === 'string' ? item.authorAvatar.trim() : '';
           const isPinnedBranch = Boolean(item.currentBranch || item.pinned);
           const optSheet = resolveRowOptimisticSheet(node, item);
           const entity = parseRowPluginEntity(item.pluginEntity, pluginId, optSheet?.viewId);
@@ -455,8 +462,17 @@ export const SduiCompactListNode: React.FC<SduiCompactListNodeProps> = ({
                 ) : null}
               </div>
               {subtitle ? (
-                <div className="truncate pl-5 font-mono text-[10.5px] text-muted-foreground">
-                  {subtitle}
+                <div className="flex items-center gap-1.5 pl-5 font-mono text-[10.5px] text-muted-foreground">
+                  {authorAvatar ? (
+                    <SduiUserAvatar
+                      name={authorName || title}
+                      avatarUrl={authorAvatar}
+                      resolveDataKey={avatarResolveDataKey}
+                      inlineAvatarMap={inlineAvatarMap}
+                      size="xs"
+                    />
+                  ) : null}
+                  <span className="min-w-0 truncate">{subtitle}</span>
                 </div>
               ) : null}
             </button>

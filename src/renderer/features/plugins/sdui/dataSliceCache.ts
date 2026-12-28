@@ -147,7 +147,10 @@ export interface CachedPluginDataSliceEntry {
  */
 export class PluginDataSliceCache {
   private readonly entries = new Map<string, CachedPluginDataSliceEntry>();
-  private readonly inFlight = new Map<string, Promise<unknown>>();
+  private readonly inFlight = new Map<string, { readonly epoch: number; readonly promise: Promise<unknown> }>();
+  private readonly listeners = new Map<string, Set<(entry: CachedPluginDataSliceEntry) => void>>();
+  private readonly scopeEpochs = new Map<string, number>();
+  private globalEpoch = 0;
   private readonly maxEntries: number;
 
   /**
@@ -162,6 +165,63 @@ export class PluginDataSliceCache {
   /** 当前已缓存的切片条目总数。 */
   public get size(): number {
     return this.entries.size;
+  }
+
+  /**
+   * 读取指定 `(nodeKey, workspaceScope, pluginId)` 的当前失效代次，用于阻断失效前的在途旧响应回写。
+   */
+  public getInvalidationEpoch(nodeKey: string, workspaceScope: string, pluginId: string): number {
+    const n = normalizePluginNodeScope(nodeKey);
+    const ws = normalizePluginWorkspaceScope(workspaceScope);
+    const p = pluginId.trim();
+    return (
+      this.globalEpoch +
+      (this.scopeEpochs.get(`node::${n}`) ?? 0) +
+      (this.scopeEpochs.get(`ws::${ws}`) ?? 0) +
+      (this.scopeEpochs.get(`ws::${n}::${ws}`) ?? 0) +
+      (this.scopeEpochs.get(`plugin::${p}`) ?? 0) +
+      (this.scopeEpochs.get(`plugin::${n}::${p}`) ?? 0) +
+      (this.scopeEpochs.get(`plugin::${n}::${ws}::${p}`) ?? 0)
+    );
+  }
+
+  /**
+   * 订阅指定缓存键的更新事件（支持双栏同切片共享轮询结果，零双倍请求）。
+   */
+  public subscribe(
+    key: string,
+    listener: (entry: CachedPluginDataSliceEntry) => void,
+  ): () => void {
+    let bucket = this.listeners.get(key);
+    if (!bucket) {
+      bucket = new Set();
+      this.listeners.set(key, bucket);
+    }
+    bucket.add(listener);
+    return () => {
+      const cur = this.listeners.get(key);
+      if (!cur) return;
+      cur.delete(listener);
+      if (cur.size === 0) {
+        this.listeners.delete(key);
+      }
+    };
+  }
+
+  private notifyListeners(entry: CachedPluginDataSliceEntry): void {
+    const bucket = this.listeners.get(entry.key);
+    if (!bucket || bucket.size === 0) return;
+    for (const listener of Array.from(bucket)) {
+      try {
+        listener(entry);
+      } catch {
+        // 隔离单个监听者异常，不影响其余共享订阅者
+      }
+    }
+  }
+
+  private bumpScopeEpoch(scopeKey: string): void {
+    this.scopeEpochs.set(scopeKey, (this.scopeEpochs.get(scopeKey) ?? 0) + 1);
   }
 
   /**
@@ -192,11 +252,23 @@ export class PluginDataSliceCache {
 
   /**
    * 写入或覆盖切片缓存条目，超出容量上限时按 LRU 淘汰最久未访问项。
+   * 若传入 `expectedEpoch` 且已落后于当前失效代次，则丢弃过期写回，防止旧在途请求覆盖新刷新状态。
    *
    * @param entry - 待写入的切片条目
-   * @returns 实际存入的只读条目
+   * @param expectedEpoch - 可选发起请求时的失效代次
+   * @returns 实际存入的只读条目；若因代次过期被拒绝则返回 `undefined`
    */
-  public set(entry: CachedPluginDataSliceEntry): CachedPluginDataSliceEntry {
+  public set(
+    entry: CachedPluginDataSliceEntry,
+    expectedEpoch?: number,
+  ): CachedPluginDataSliceEntry | undefined {
+    if (
+      expectedEpoch !== undefined &&
+      this.getInvalidationEpoch(entry.nodeKey, entry.workspaceScope, entry.pluginId) !==
+        expectedEpoch
+    ) {
+      return undefined;
+    }
     if (this.entries.has(entry.key)) {
       this.entries.delete(entry.key);
     }
@@ -206,6 +278,7 @@ export class PluginDataSliceCache {
       if (oldestKey === undefined) break;
       this.entries.delete(oldestKey);
     }
+    this.notifyListeners(entry);
     return entry;
   }
 
@@ -215,12 +288,14 @@ export class PluginDataSliceCache {
    * @param key - 目标切片缓存键
    * @param fetchedAtMs - 续期时间戳（默认 `Date.now()`）
    * @param staleAfterMs - 可选更新后的 `staleAfterMs`（正数时覆盖原值）
-   * @returns 续期后的缓存条目；若原条目不存在则返回 `undefined`
+   * @param expectedEpoch - 可选发起请求时的失效代次
+   * @returns 续期后的缓存条目；若原条目不存在或代次过期则返回 `undefined`
    */
   public touchFreshness(
     key: string,
     fetchedAtMs = Date.now(),
     staleAfterMs?: number,
+    expectedEpoch?: number,
   ): CachedPluginDataSliceEntry | undefined {
     const existing = this.entries.get(key);
     if (!existing) return undefined;
@@ -232,7 +307,7 @@ export class PluginDataSliceCache {
           ? Math.trunc(staleAfterMs)
           : existing.staleAfterMs,
     };
-    return this.set(updated);
+    return this.set(updated, expectedEpoch);
   }
 
   /**
@@ -243,30 +318,33 @@ export class PluginDataSliceCache {
   }
 
   /**
-   * 对同一隔离键的并发异步请求执行 `inFlight` Promise 合并去重。
+   * 对同一隔离键及同一有效代次的并发异步请求执行 `inFlight` Promise 合并去重；
+   * 失效后新代次请求绝不复用旧代次 Promise。
    *
    * @param key - 切片隔离缓存键
    * @param runner - 实际发起 RPC 的异步工厂函数
+   * @param epoch - 可选有效失效代次（缺省 `0`）
    * @returns 共享的在途 Promise，结算后自动释放 `inFlight` 槽位
    */
-  public getOrRunInFlight<T>(key: string, runner: () => Promise<T>): Promise<T> {
-    const existing = this.inFlight.get(key) as Promise<T> | undefined;
-    if (existing) {
-      return existing;
+  public getOrRunInFlight<T>(key: string, runner: () => Promise<T>, epoch = 0): Promise<T> {
+    const existing = this.inFlight.get(key);
+    if (existing && existing.epoch === epoch) {
+      return existing.promise as Promise<T>;
     }
     const task: Promise<T> = Promise.resolve()
       .then(runner)
       .finally(() => {
-        if (this.inFlight.get(key) === task) {
+        const cur = this.inFlight.get(key);
+        if (cur && cur.promise === task) {
           this.inFlight.delete(key);
         }
       });
-    this.inFlight.set(key, task);
+    this.inFlight.set(key, { epoch, promise: task });
     return task;
   }
 
   /**
-   * 按插件 ID（及可选节点/工作区过滤条件）失效清理匹配的切片缓存。
+   * 按插件 ID（及可选节点/工作区过滤条件）失效清理匹配的切片缓存并递增失效代次。
    *
    * @param pluginId - 目标插件 ID
    * @param filter - 可选限定节点与工作区作用域
@@ -283,6 +361,13 @@ export class PluginDataSliceCache {
       filter?.workspaceScope !== undefined
         ? normalizePluginWorkspaceScope(filter.workspaceScope)
         : null;
+    if (expectedNode && expectedWs !== null) {
+      this.bumpScopeEpoch(`plugin::${expectedNode}::${expectedWs}::${cleanPlugin}`);
+    } else if (expectedNode) {
+      this.bumpScopeEpoch(`plugin::${expectedNode}::${cleanPlugin}`);
+    } else {
+      this.bumpScopeEpoch(`plugin::${cleanPlugin}`);
+    }
     let removed = 0;
     for (const [key, entry] of Array.from(this.entries.entries())) {
       if (entry.pluginId !== cleanPlugin) continue;
@@ -291,15 +376,49 @@ export class PluginDataSliceCache {
       this.entries.delete(key);
       removed += 1;
     }
+    for (const key of Array.from(this.inFlight.keys())) {
+      const parts = key.split('::');
+      if (parts.length < 3 || parts[2] !== cleanPlugin) continue;
+      if (expectedNode && parts[0] !== expectedNode) continue;
+      if (expectedWs && parts[1] !== expectedWs) continue;
+      this.inFlight.delete(key);
+    }
     return removed;
   }
 
+  /** 返回指定插件（及可选节点/工作区）当前已缓存的全部切片条目快照。 */
+  public listByPlugin(
+    pluginId: string,
+    filter?: { readonly nodeKey?: string; readonly workspaceScope?: string },
+  ): CachedPluginDataSliceEntry[] {
+    const cleanPlugin = pluginId.trim();
+    if (!cleanPlugin) return [];
+    const expectedNode = filter?.nodeKey ? normalizePluginNodeScope(filter.nodeKey) : null;
+    const expectedWs =
+      filter?.workspaceScope !== undefined
+        ? normalizePluginWorkspaceScope(filter.workspaceScope)
+        : null;
+    const out: CachedPluginDataSliceEntry[] = [];
+    for (const entry of this.entries.values()) {
+      if (entry.pluginId !== cleanPlugin) continue;
+      if (expectedNode && entry.nodeKey !== expectedNode) continue;
+      if (expectedWs && entry.workspaceScope !== expectedWs) continue;
+      out.push(entry);
+    }
+    return out;
+  }
+
   /**
-   * 按工作区作用域（及可选节点标识）批量失效清理切片缓存。
+   * 按工作区作用域（及可选节点标识）批量失效清理切片缓存并递增失效代次。
    */
   public invalidateByWorkspace(workspaceScope: string, nodeKey?: string): number {
     const expectedWs = normalizePluginWorkspaceScope(workspaceScope);
     const expectedNode = nodeKey ? normalizePluginNodeScope(nodeKey) : null;
+    if (expectedNode) {
+      this.bumpScopeEpoch(`ws::${expectedNode}::${expectedWs}`);
+    } else {
+      this.bumpScopeEpoch(`ws::${expectedWs}`);
+    }
     let removed = 0;
     for (const [key, entry] of Array.from(this.entries.entries())) {
       if (entry.workspaceScope !== expectedWs) continue;
@@ -307,14 +426,21 @@ export class PluginDataSliceCache {
       this.entries.delete(key);
       removed += 1;
     }
+    for (const key of Array.from(this.inFlight.keys())) {
+      const parts = key.split('::');
+      if (parts.length < 2 || parts[1] !== expectedWs) continue;
+      if (expectedNode && parts[0] !== expectedNode) continue;
+      this.inFlight.delete(key);
+    }
     return removed;
   }
 
   /**
-   * 按设备节点标识失效清理该节点名下的全部切片缓存。
+   * 按设备节点标识失效清理该节点名下的全部切片缓存并递增失效代次。
    */
   public invalidateByNode(nodeKey: string): number {
     const expectedNode = normalizePluginNodeScope(nodeKey);
+    this.bumpScopeEpoch(`node::${expectedNode}`);
     let removed = 0;
     for (const [key, entry] of Array.from(this.entries.entries())) {
       if (entry.nodeKey === expectedNode) {
@@ -322,11 +448,17 @@ export class PluginDataSliceCache {
         removed += 1;
       }
     }
+    for (const key of Array.from(this.inFlight.keys())) {
+      if (key.startsWith(`${expectedNode}::`)) {
+        this.inFlight.delete(key);
+      }
+    }
     return removed;
   }
 
-  /** 清空全部已缓存的切片条目与在途跟踪表。 */
+  /** 清空全部已缓存的切片条目与在途跟踪表，并递增全局失效代次。 */
   public clear(): void {
+    this.globalEpoch += 1;
     this.entries.clear();
     this.inFlight.clear();
   }

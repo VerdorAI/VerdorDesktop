@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { m } from 'motion/react';
-import { ArrowLeft, ChevronsRight, ExternalLink } from 'lucide-react';
+import { ArrowLeft, ChevronsRight, ExternalLink, RefreshCw } from 'lucide-react';
 import { PluginPaneContent } from '@/features/plugins/PluginPaneContent';
 import { useActivePluginDaemonKey } from '@/features/plugins/sdui/primitives/context';
 import { buildPluginViewCacheKey } from '@/features/plugins/sdui/viewCache';
@@ -13,6 +13,7 @@ import {
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
+import { useSessionStore } from '@/stores/session.store';
 import {
   useUiStore,
   type RightPaneState,
@@ -47,6 +48,9 @@ export interface RightPluginSlotPaneProps {
 
   /** 是否处于大屏基础宽度内嵌直显双栏态。 */
   inlineDetail?: boolean;
+
+  /** 当前插件槽位是否处于真实可见态（综合右侧栏展开、Keep-Alive 活动态与退场动画，缺省 `true`）。 */
+  isSlotVisible?: boolean;
 }
 
 // ==============================
@@ -76,6 +80,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   slot,
   isMobileViewport,
   inlineDetail = false,
+  isSlotVisible = true,
 }) => {
   const { t } = useAppTranslation('rightSide');
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
@@ -85,7 +90,18 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+  const activeSessionId = useSessionStore((s) => s.activeSessionId ?? '');
   const daemonKey = useActivePluginDaemonKey();
+  const [narrowRefreshing, setNarrowRefreshing] = React.useState(false);
+  const narrowRefreshingRef = React.useRef(false);
+  const mountedRef = React.useRef(true);
+
+  React.useEffect(
+    () => () => {
+      mountedRef.current = false;
+    },
+    [],
+  );
 
   const livePlugin = usePluginStore(
     (s) => s.plugins.find((p) => p.pluginId === slot.pluginId) ?? null,
@@ -216,6 +232,31 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
     (!isEdgeChrome || railFellBackToMain);
   const showLegacyExpandTrigger =
     allowSheet && !showSheet && !isEdgeChrome && slot.sheet.policy !== 'sheet-on-select';
+  const showNarrowSheetBar = hideCompactList && showSheet && hasLivePlugin;
+
+  const handleNarrowSheetRefresh = React.useCallback(() => {
+    if (narrowRefreshingRef.current) return;
+    narrowRefreshingRef.current = true;
+    setNarrowRefreshing(true);
+    void usePluginStore
+      .getState()
+      .invokePluginAction({
+        pluginId: slot.pluginId,
+        workspaceRoot,
+        sessionId: activeSessionId,
+        viewId: sheetViewId,
+        slot: 'sheet',
+        paneIdx,
+        actionId: 'refresh',
+        payloadJson: '{}',
+      })
+      .finally(() => {
+        narrowRefreshingRef.current = false;
+        if (mountedRef.current) {
+          setNarrowRefreshing(false);
+        }
+      });
+  }, [activeSessionId, paneIdx, sheetViewId, slot.pluginId, workspaceRoot]);
 
   return (
     <div
@@ -287,6 +328,47 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                 ) : null}
               </div>
             </div>
+          ) : showNarrowSheetBar ? (
+            <div
+              data-slot="right-plugin-narrow-sheet-bar"
+              className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-2.5 text-[12px] select-none"
+            >
+              <button
+                type="button"
+                data-slot="right-plugin-narrow-back-btn"
+                onClick={() => collapsePaneSheet(paneIdx)}
+                className="inline-flex h-6.5 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                title={t('shell.backToList')}
+                aria-label={t('shell.backToList')}
+              >
+                <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>{t('shell.backToList')}</span>
+              </button>
+              {sheetDocTitle ? (
+                <span className="min-w-0 flex-1 truncate text-center text-[11.5px] text-muted-foreground">
+                  {sheetDocTitle}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                data-slot="right-plugin-narrow-refresh-btn"
+                disabled={narrowRefreshing}
+                aria-busy={narrowRefreshing || undefined}
+                onClick={handleNarrowSheetRefresh}
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                title={t('shell.refresh')}
+                aria-label={t('shell.refresh')}
+              >
+                <RefreshCw
+                  className={cn(
+                    'size-3.5',
+                    narrowRefreshing && resolvedMotionMode !== 'off' && 'motion-safe:animate-spin',
+                  )}
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
           ) : isEdgeChrome && showInlineCloseButton ? (
             <div
               data-slot="right-plugin-inline-back-bar"
@@ -340,6 +422,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                 viewId={sheetViewId}
                 paneIdx={paneIdx}
                 edgeChrome={isEdgeChrome}
+                isSlotVisible={isSlotVisible && showSheet}
               />
             ) : (
               <div className={cn('space-y-3 rounded-lg border border-border bg-card p-4', isEdgeChrome && 'm-3')}>
@@ -388,6 +471,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                   onFallbackToMainChange={setRailFellBackToMain}
                   paneIdx={paneIdx}
                   edgeChrome
+                  isSlotVisible={isSlotVisible && !hideCompactList}
                 />
               ) : (
                 <PluginPaneContent
@@ -397,6 +481,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                   viewId="main"
                   paneIdx={paneIdx}
                   edgeChrome={isEdgeChrome}
+                  isSlotVisible={isSlotVisible && !hideCompactList}
                 />
               )}
               {showLegacyExpandTrigger ? (

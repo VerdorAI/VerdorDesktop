@@ -18,6 +18,7 @@ import { VerdorMarkdown } from '@/components/markdown';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { cn } from '@/lib/utils';
+import { useUiStore } from '@/stores/ui.store';
 import { evaluateSafeBool, interpolateSafeText } from './safeExpr';
 import {
   SduiCompactListNode,
@@ -37,6 +38,7 @@ import { SduiFilePreviewNode } from './primitives/SduiFilePreviewNode';
 import { SduiFileTreeNode } from './primitives/SduiFileTreeNode';
 import { SduiGitGraphNode } from './primitives/SduiGitGraphNode';
 import { SduiSpriteSheetNode } from './primitives/SduiSpriteSheetNode';
+import { SduiUserAvatar } from './primitives/SduiUserAvatar';
 import { SduiTableNode } from './SduiTableNode';
 import {
   SURFACE_CLASS,
@@ -95,10 +97,21 @@ export type SduiNodeRenderProps = Omit<SduiNodeProps, 'onAction'> & {
 
 export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateChange, onAction }) => {
   const { t } = useAppTranslation('market');
-  const { edgeChrome } = useSduiHostContext();
+  const { edgeChrome, isRefreshing = false } = useSduiHostContext();
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const inToolbar = useSduiInToolbar();
   const [localCollapsed, setLocalCollapsed] = React.useState(false);
   const [selectOpen, setSelectOpen] = React.useState(false);
+  const [buttonBusy, setButtonBusy] = React.useState(false);
+  const buttonBusyRef = React.useRef(false);
+  const mountedRef = React.useRef(true);
+
+  React.useEffect(
+    () => () => {
+      mountedRef.current = false;
+    },
+    [],
+  );
 
   if (!evaluateSafeBool(node.visibleWhen, state, true)) {
     return null;
@@ -669,31 +682,80 @@ export const SduiNode: React.FC<SduiNodeRenderProps> = ({ node, state, onStateCh
       const isGhostButton = inToolbar || props.variant === 'ghost';
       const iconName = typeof props.icon === 'string' ? props.icon.trim().toLowerCase() : '';
       const iconOnly = Boolean(props.iconOnly && iconName);
+      const isRefreshButton = iconName === 'refresh-cw' || node.actionId === 'refresh';
+      const isRefreshBusy = isRefreshButton && (buttonBusy || isRefreshing);
+      const effectiveDisabled = disabled || isRefreshBusy;
+      const shouldSpinRefresh = isRefreshBusy && resolvedMotionMode !== 'off';
       const hasLeadingBackArrow = isGhostButton && rawBtnLabel.startsWith('←');
       const displayBtnLabel = hasLeadingBackArrow
         ? rawBtnLabel.replace(/^←\s*/, '').trim() || rawBtnLabel
         : rawBtnLabel;
+      const avatarDataUrl =
+        typeof props.avatarDataUrl === 'string' ? props.avatarDataUrl.trim() : '';
+      const avatarResolveDataKey =
+        typeof props.avatarResolveDataKey === 'string'
+          ? props.avatarResolveDataKey.trim()
+          : undefined;
+      const avatarResolveTarget =
+        typeof props.avatarResolveTarget === 'string'
+          ? props.avatarResolveTarget.trim()
+          : undefined;
+      const hasButtonAvatar = Boolean(avatarDataUrl || (avatarResolveDataKey && avatarResolveTarget));
       const btnIcon =
         iconName === 'refresh-cw' ? (
-          <RefreshCw className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+          <RefreshCw
+            className={cn(
+              'size-3.5 shrink-0',
+              shouldSpinRefresh && 'motion-safe:animate-spin',
+            )}
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
         ) : hasLeadingBackArrow ? (
           <ArrowLeft className="size-3.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+        ) : hasButtonAvatar ? (
+          <SduiUserAvatar
+            name={displayBtnLabel}
+            avatarUrl={avatarDataUrl || avatarResolveTarget}
+            resolveDataKey={avatarResolveDataKey}
+            size="xs"
+          />
         ) : null;
 
       return (
         <button
           type="button"
           data-sdui-node={node.id}
-          disabled={disabled}
+          data-sdui-refresh-busy={isRefreshBusy ? 'true' : undefined}
+          disabled={effectiveDisabled}
+          aria-busy={isRefreshBusy || undefined}
           title={iconOnly ? rawBtnLabel : undefined}
-          aria-label={iconOnly ? rawBtnLabel : undefined}
-          onClick={() =>
+          aria-label={iconOnly || isRefreshButton ? rawBtnLabel : undefined}
+          onClick={() => {
+            if (isRefreshButton) {
+              if (buttonBusyRef.current) return;
+              buttonBusyRef.current = true;
+              setButtonBusy(true);
+              void Promise.resolve(
+                onAction({
+                  actionId: node.actionId || node.id,
+                  actionKind: node.actionKind || 'call_plugin_action',
+                  payloadJson: node.actionPayloadJson || '{}',
+                }),
+              ).finally(() => {
+                buttonBusyRef.current = false;
+                if (mountedRef.current) {
+                  setButtonBusy(false);
+                }
+              });
+              return;
+            }
             onAction({
               actionId: node.actionId || node.id,
               actionKind: node.actionKind || 'call_plugin_action',
               payloadJson: node.actionPayloadJson || '{}',
-            })
-          }
+            });
+          }}
           className={cn(
             'inline-flex items-center justify-center gap-1.5 rounded-md text-[12px] font-medium tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
             isGhostButton

@@ -21,6 +21,7 @@ import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { cn } from '@/lib/utils';
 import type { SduiNodeProps } from '../sduiStyles';
 import { useSduiDataSlice } from './context';
+import { parseSduiPollingConfig } from './pollingScheduler';
 
 export { SduiCommentThreadNode, type SduiCommentThreadProps } from './SduiCommentThreadNode';
 export { SduiDeviceAuthCardNode, type SduiDeviceAuthCardProps } from './SduiDeviceAuthCardNode';
@@ -136,9 +137,11 @@ export const SduiCheckListNode: React.FC<SduiDomainPrimitiveProps> = ({
   onAction,
 }) => {
   const hoverPlate = useHoverPlate();
+  const pollingConfig = React.useMemo(() => parseSduiPollingConfig(props.polling), [props.polling]);
   const { data: sliceData, loading } = useSduiDataSlice<unknown>(
     node.dataKey,
     props.dataParams as Record<string, unknown> | undefined,
+    { polling: pollingConfig },
   );
   const checks = React.useMemo(() => {
     const fromSlice = normalizeCheckItems(sliceData);

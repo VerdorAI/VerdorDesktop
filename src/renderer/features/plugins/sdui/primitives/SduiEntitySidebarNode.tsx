@@ -42,6 +42,8 @@ import {
   useSduiHostContext,
   type SduiActionHandler,
 } from './context';
+import { parseSduiPollingConfig } from './pollingScheduler';
+import { extractInlineAvatarMap } from './SduiUserAvatar';
 import {
   EntityStatePill,
   EntityUserAvatar,
@@ -291,10 +293,15 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
   const clearReviewDrafts = usePluginStore((s) => s.clearReviewDrafts);
 
   const hoverPlate = useHoverPlate();
+  const pollingConfig = React.useMemo(() => parseSduiPollingConfig(props.polling), [props.polling]);
   const { data: sliceData, loading } = useSduiDataSlice<Record<string, unknown>>(
     node.dataKey,
     props.dataParams as Record<string, unknown> | undefined,
+    { polling: pollingConfig },
   );
+  const inlineAvatarMap = React.useMemo(() => extractInlineAvatarMap(sliceData), [sliceData]);
+  const avatarResolveDataKey =
+    typeof props.avatarResolveDataKey === 'string' ? props.avatarResolveDataKey.trim() : undefined;
   const [activeAnchor, setActiveAnchor] = React.useState('root');
   const [copiedUrl, setCopiedUrl] = React.useState(false);
   const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -442,7 +449,13 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
                 <div className="flex items-center justify-between gap-2 text-[11.5px]">
                   <span className="text-muted-foreground">{t('sdui.sidebar.author')}</span>
                   <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-                    <EntityUserAvatar name={author} avatarUrl={authorAvatar} size="sm" />
+                    <EntityUserAvatar
+                      name={author}
+                      avatarUrl={authorAvatar}
+                      resolveDataKey={avatarResolveDataKey}
+                      inlineAvatarMap={inlineAvatarMap}
+                      size="sm"
+                    />
                     <span className="truncate">@{author}</span>
                   </span>
                 </div>
@@ -555,7 +568,13 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
                   key={u.login}
                   className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/35 py-0.5 pr-2 pl-1 text-[11.5px] text-foreground"
                 >
-                  <EntityUserAvatar name={u.login} avatarUrl={u.avatarUrl} size="sm" />
+                  <EntityUserAvatar
+                    name={u.login}
+                    avatarUrl={u.avatarUrl}
+                    resolveDataKey={avatarResolveDataKey}
+                    inlineAvatarMap={inlineAvatarMap}
+                    size="sm"
+                  />
                   <span>@{u.login}</span>
                 </span>
               ))}
@@ -605,7 +624,13 @@ export const SduiEntitySidebarNode: React.FC<SduiEntitySidebarProps> = ({
             <div className="flex flex-wrap items-center gap-1.5">
               {participants.slice(0, 10).map((u) => (
                 <span key={u.login} title={`@${u.login}`}>
-                  <EntityUserAvatar name={u.login} avatarUrl={u.avatarUrl} size="sm" />
+                  <EntityUserAvatar
+                    name={u.login}
+                    avatarUrl={u.avatarUrl}
+                    resolveDataKey={avatarResolveDataKey}
+                    inlineAvatarMap={inlineAvatarMap}
+                    size="sm"
+                  />
                 </span>
               ))}
             </div>

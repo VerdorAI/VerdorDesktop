@@ -228,14 +228,18 @@ export function dispatchPluginNoticeFrame(
     const ui = useUiStore.getState();
 
     if (effect.refreshBoardStatus === true) {
-      const targetSessionId = effect.sessionId || deps.getActiveSessionId?.() || '';
-      void deps.loadBoardStatus(
-        {
-          workspaceRoot: effect.workspaceRoot,
-          sessionId: targetSessionId,
-        },
-        noticeNodeId,
-      );
+      const activeSessionId = (deps.getActiveSessionId?.() ?? '').trim();
+      const effectSessionId = (effect.sessionId ?? '').trim();
+      // 仅对当前活跃会话或空会话立即触发合并看板重拉；非当前会话避免后台无效请求（切入会话时由会话切换链路重验）。
+      if (!effectSessionId || !activeSessionId || effectSessionId === activeSessionId) {
+        void deps.loadBoardStatus(
+          {
+            workspaceRoot: effect.workspaceRoot,
+            sessionId: effectSessionId || activeSessionId,
+          },
+          noticeNodeId,
+        );
+      }
     }
 
     const targetPaneIdx: 0 | 1 = effect.pluginId

@@ -38,6 +38,8 @@ import {
   useSduiHostContext,
   type SduiActionHandler,
 } from './context';
+import { parseSduiPollingConfig } from './pollingScheduler';
+import { extractInlineAvatarMap, SduiUserAvatar } from './SduiUserAvatar';
 
 // ==============================
 // 导出楼层定位事件与属性契约
@@ -132,48 +134,31 @@ function resolveRoleLabelKey(rawRole: string | undefined): string | null {
   }
 }
 
-/** 轻量圆形作者头像：优先渲染安全 `https://` 头像图，缺失或加载失败时平滑回退首字母圆章。 */
+/** 轻量圆形作者头像：安全复用 {@link SduiUserAvatar}（仅渲染经校验 `data:image/(png|jpeg|webp)`，零 CSP 放宽）。 */
 export const EntityUserAvatar: React.FC<{
   readonly name: string;
   readonly avatarUrl?: string;
-  readonly size?: 'sm' | 'md';
+  readonly resolveDataKey?: string;
+  readonly inlineAvatarMap?: Readonly<Record<string, string>>;
+  readonly size?: 'xs' | 'sm' | 'md';
   readonly className?: string;
-}> = React.memo(function EntityUserAvatar({ name, avatarUrl, size = 'md', className }) {
-  const [imgFailed, setImgFailed] = React.useState(false);
-  const cleanName = name.replace(/^@/, '').trim() || '?';
-  const initial = cleanName.charAt(0).toUpperCase();
-  const safeUrl =
-    avatarUrl && /^https?:\/\//i.test(avatarUrl) && !imgFailed ? avatarUrl : undefined;
-  const dim = size === 'sm' ? 'size-5 text-[10px]' : 'size-6 text-[11px]';
-
-  if (safeUrl) {
-    return (
-      <img
-        src={safeUrl}
-        alt={cleanName}
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        onError={() => setImgFailed(true)}
-        className={cn(
-          'shrink-0 rounded-full border border-border/60 bg-muted object-cover',
-          dim,
-          className,
-        )}
-      />
-    );
-  }
-
+}> = React.memo(function EntityUserAvatar({
+  name,
+  avatarUrl,
+  resolveDataKey,
+  inlineAvatarMap,
+  size = 'md',
+  className,
+}) {
   return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-full border border-border/70 bg-accent/80 font-mono font-semibold text-foreground/85 select-none',
-        dim,
-        className,
-      )}
-    >
-      {initial}
-    </span>
+    <SduiUserAvatar
+      name={name}
+      avatarUrl={avatarUrl}
+      resolveDataKey={resolveDataKey}
+      inlineAvatarMap={inlineAvatarMap}
+      size={size}
+      className={className}
+    />
   );
 });
 
@@ -292,10 +277,15 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
   const setReplyDraft = usePluginStore((s) => s.setReplyDraft);
   const clearReplyDraft = usePluginStore((s) => s.clearReplyDraft);
 
+  const pollingConfig = React.useMemo(() => parseSduiPollingConfig(props.polling), [props.polling]);
   const { data: sliceData, loading: threadLoading } = useSduiDataSlice<Record<string, unknown>>(
     node.dataKey,
     props.dataParams as Record<string, unknown> | undefined,
+    { polling: pollingConfig },
   );
+  const inlineAvatarMap = React.useMemo(() => extractInlineAvatarMap(sliceData), [sliceData]);
+  const avatarResolveDataKey =
+    typeof props.avatarResolveDataKey === 'string' ? props.avatarResolveDataKey.trim() : undefined;
   const [submitting, setSubmitting] = React.useState(false);
   const submittingRef = React.useRef(false);
   const [highlightedAnchor, setHighlightedAnchor] = React.useState<string | null>(null);
@@ -502,6 +492,8 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                       <EntityUserAvatar
                         name={bodyAuthor || t('sdui.thread.authorFallback')}
                         avatarUrl={bodyAuthorAvatar}
+                        resolveDataKey={avatarResolveDataKey}
+                        inlineAvatarMap={inlineAvatarMap}
                         size="sm"
                       />
                       <span className="truncate font-medium text-foreground">
@@ -566,6 +558,8 @@ export const SduiCommentThreadNode: React.FC<SduiCommentThreadProps> = ({
                               <EntityUserAvatar
                                 name={cm.author}
                                 avatarUrl={cm.authorAvatar}
+                                resolveDataKey={avatarResolveDataKey}
+                                inlineAvatarMap={inlineAvatarMap}
                                 size="sm"
                               />
                               <span className="truncate font-medium text-foreground">

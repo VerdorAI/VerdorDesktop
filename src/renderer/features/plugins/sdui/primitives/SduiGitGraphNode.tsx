@@ -24,6 +24,8 @@ import { formatRelativeTimeIntl } from '@/lib/formatIntl';
 import { cn } from '@/lib/utils';
 import type { SduiNodeProps } from '../sduiStyles';
 import { useSduiDataSlice } from './context';
+import { parseSduiPollingConfig } from './pollingScheduler';
+import { extractInlineAvatarMap, SduiUserAvatar } from './SduiUserAvatar';
 
 // ==============================
 // 导出提交拓扑条目契约
@@ -43,6 +45,8 @@ export interface SduiGitCommitItem {
   readonly subject: string;
   /** 作者显示名称。 */
   readonly authorName: string;
+  /** 可选作者头像 URL 或安全 `data:image/*`。 */
+  readonly authorAvatar?: string;
   /** 提交 Unix 秒级时间戳。 */
   readonly authorTimeUnix?: number;
   /** 关联分支或标签名称列表。 */
@@ -122,6 +126,9 @@ function normalizeCommitItems(raw: unknown): SduiGitCommitItem[] {
       parentHashes,
       subject: String(rec.subject ?? ''),
       authorName: String(rec.authorName ?? ''),
+      ...(typeof rec.authorAvatar === 'string' && rec.authorAvatar
+        ? { authorAvatar: rec.authorAvatar }
+        : {}),
       ...(typeof rec.authorTimeUnix === 'number' ? { authorTimeUnix: rec.authorTimeUnix } : {}),
       ...(refs.length > 0 ? { refs } : {}),
       ...(typeof rec.isHead === 'boolean' ? { isHead: rec.isHead } : {}),
@@ -216,10 +223,15 @@ export const SduiGitGraphNode: React.FC<SduiGitGraphNodeProps> = ({
   onAction,
 }) => {
   const hoverPlate = useHoverPlate();
+  const pollingConfig = React.useMemo(() => parseSduiPollingConfig(props.polling), [props.polling]);
   const { data: sliceData, loading } = useSduiDataSlice<unknown>(
     node.dataKey,
     props.dataParams as Record<string, unknown> | undefined,
+    { polling: pollingConfig },
   );
+  const inlineAvatarMap = React.useMemo(() => extractInlineAvatarMap(sliceData), [sliceData]);
+  const avatarResolveDataKey =
+    typeof props.avatarResolveDataKey === 'string' ? props.avatarResolveDataKey.trim() : undefined;
 
   const commits = React.useMemo(() => {
     const fromSlice = normalizeCommitItems(sliceData);
@@ -352,8 +364,15 @@ export const SduiGitGraphNode: React.FC<SduiGitGraphNodeProps> = ({
                     {timeText}
                   </span>
                 ) : null}
-                <span className="w-20 shrink-0 truncate text-[11.5px] text-muted-foreground">
-                  {commit.authorName}
+                <span className="inline-flex w-24 shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                  <SduiUserAvatar
+                    name={commit.authorName || '?'}
+                    avatarUrl={commit.authorAvatar}
+                    resolveDataKey={avatarResolveDataKey}
+                    inlineAvatarMap={inlineAvatarMap}
+                    size="xs"
+                  />
+                  <span className="min-w-0 truncate">{commit.authorName}</span>
                 </span>
                 <span className="min-w-0 flex-1 truncate text-[12px] text-foreground">
                   {commit.subject}

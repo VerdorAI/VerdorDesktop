@@ -89,10 +89,22 @@ export interface OptimisticPluginSheetSnapshot {
   readonly skeletonKind?: string;
 }
 
-/** {@link PluginStoreState.queryPluginData} 的扩展查询选项（支持强制跳过缓存与 SWR 0ms 先行返回）。 */
+/** {@link PluginStoreState.queryPluginData} 的扩展查询选项（分离业务缓存键与传输重验策略）。 */
 export interface QueryPluginDataStoreInput extends QueryPluginDataInput {
-  /** 为 `true` 时忽略本地新鲜度与 ETag，强制全量重拉。 */
+  /** 为 `true` 时忽略本地新鲜度与 ETag，强制全量重拉（等价于 `revalidateMode: 'force'`）。 */
   readonly force?: boolean;
+  /**
+   * 显式重验模式：
+   * - `'default'`：软新鲜窗口内直接返回缓存，超期携带 `knownEtag` 请求；
+   * - `'conditional'`：绕过本地 `isFresh` 短路但完整保留 `knownEtag`，且不污染业务缓存键；
+   * - `'force'`：清空 `knownEtag` 强制全量重拉。
+   */
+  readonly revalidateMode?: 'default' | 'conditional' | 'force';
+  /**
+   * 仅在 `revalidateMode === 'conditional'` 且显式 opt-in 轮询时附带至发往 RPC 的临时参数副本的内部提示键名
+   *（绝不参与本地缓存键，亦不覆写插件同名业务字段）。
+   */
+  readonly conditionalHintKey?: string;
   /** 为 `true` 且存在已过期旧缓存时，立即返回旧快照并在后台并发去重重验。 */
   readonly staleWhileRevalidate?: boolean;
 }

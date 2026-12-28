@@ -34,6 +34,7 @@ import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import type { SduiNodeProps } from '../sduiStyles';
 import { useSduiDataSlice } from './context';
+import { parseSduiPollingConfig } from './pollingScheduler';
 import { SDUI_DIFF_JUMP_EVENT, type SduiDiffJumpEventDetail } from './SduiDiffViewerNode';
 
 // ==============================
@@ -268,9 +269,11 @@ export const SduiFileTreeNode: React.FC<SduiFileTreeNodeProps> = ({
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const hoverPlate = useHoverPlate();
 
+  const pollingConfig = React.useMemo(() => parseSduiPollingConfig(props.polling), [props.polling]);
   const { data: sliceData, loading } = useSduiDataSlice<unknown>(
     node.dataKey,
     props.dataParams as Record<string, unknown> | undefined,
+    { polling: pollingConfig },
   );
   const [query, setQuery] = React.useState('');
   const [collapsedDirs, setCollapsedDirs] = React.useState<Readonly<Record<string, boolean>>>({});

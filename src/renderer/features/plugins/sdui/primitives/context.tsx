@@ -18,6 +18,10 @@ import {
 import type { SduiActionContext } from '../sduiStyles';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
+import {
+  registerSlicePollingConsumer,
+  type SduiPollingConfig,
+} from './pollingScheduler';
 
 // ==============================
 // 导出宿主上下文契约与 Hook
@@ -52,6 +56,14 @@ export interface SduiHostContextValue {
   readonly paneIdx: 0 | 1;
   /** 是否处于全出血无框 `edge` 模式。 */
   readonly edgeChrome: boolean;
+  /** 当前插件槽位是否处于真实可见态（综合右侧栏展开、保活可见与布局状态，缺省 `true`）。 */
+  readonly isSlotVisible?: boolean;
+  /** 当前面板是否正处于手动刷新或后台重验忙碌态。 */
+  readonly isRefreshing?: boolean;
+  /** 当前视图是否存在未提交的行内局部编辑文本（保护编辑区不被后台轮询覆写）。 */
+  readonly isInlineEditing?: boolean;
+  /** 向宿主上下文上报局部行内编辑占用态（开始/结束未提交输入）。 */
+  readonly reportInlineEditing?: (editing: boolean) => void;
 }
 
 const DEFAULT_HOST_CONTEXT: SduiHostContextValue = {
@@ -62,6 +74,9 @@ const DEFAULT_HOST_CONTEXT: SduiHostContextValue = {
   slot: 'compact',
   paneIdx: 0,
   edgeChrome: false,
+  isSlotVisible: true,
+  isRefreshing: false,
+  isInlineEditing: false,
 };
 
 /**
@@ -129,18 +144,32 @@ function parseSliceJsonSafe<T>(payloadJson: string | undefined): T | null {
 // 导出切片数据水合 Hook
 // ==============================
 
+/** {@link useSduiDataSlice} 可选行为配置（显式 Opt-in 前台条件轮询）。 */
+export interface UseSduiDataSliceOptions {
+  /** 仅当节点显式声明 `polling.enabled === true` 时开启单作用域条件轮询。 */
+  readonly polling?: SduiPollingConfig;
+}
+
 /**
  * 按节点与工作区隔离拉取并订阅 `QueryPluginData` 切片载荷。
  *
  * @param dataKey - 节点绑定的切片数据键（为空或未定义时不发起请求）
  * @param rawParams - 可选查询参数对象或 JSON 字符串
+ * @param options - 可选显式 Opt-in 前台条件轮询配置
  * @returns 切片数据快照、加载态与强制重拉函数
  */
 export function useSduiDataSlice<T = unknown>(
   dataKey: string | undefined,
   rawParams?: Record<string, unknown> | string,
+  options?: UseSduiDataSliceOptions,
 ): SduiDataSliceState<T> {
-  const { pluginId, workspaceRoot, sessionId } = useSduiHostContext();
+  const {
+    pluginId,
+    workspaceRoot,
+    sessionId,
+    isSlotVisible = true,
+    isInlineEditing = false,
+  } = useSduiHostContext();
   const daemonKey = useActivePluginDaemonKey();
   const cleanDataKey = (dataKey ?? '').trim();
   const paramsJson = React.useMemo(() => {
@@ -168,6 +197,10 @@ export function useSduiDataSlice<T = unknown>(
     pluginId ? (s.refreshNonceByPlugin[pluginId] ?? 0) : 0,
   );
   const prevRefreshNonceRef = React.useRef(refreshNonce);
+  const prevSlotVisibleRef = React.useRef(isSlotVisible);
+  const isInlineEditingRef = React.useRef(isInlineEditing);
+  isInlineEditingRef.current = isInlineEditing;
+  const deferredPayloadRef = React.useRef<string | null>(null);
 
   const [payloadJson, setPayloadJson] = React.useState<string>(() =>
     sliceCacheKey ? (sharedPluginDataSliceCache.get(sliceCacheKey)?.payloadJson ?? '') : '',
@@ -176,6 +209,28 @@ export function useSduiDataSlice<T = unknown>(
   const [errorReason, setErrorReason] = React.useState<string | undefined>(undefined);
   const [errorDetail, setErrorDetail] = React.useState<string | undefined>(undefined);
   const [reloadTick, setReloadTick] = React.useState(0);
+
+  // 编辑态结束后立即追平期间暂缓的后台新载荷，既不丢失未提交输入也不丢弃远端更新。
+  React.useEffect(() => {
+    if (!isInlineEditing && deferredPayloadRef.current !== null) {
+      const pending = deferredPayloadRef.current;
+      deferredPayloadRef.current = null;
+      setPayloadJson((prev) => (prev === pending ? prev : pending));
+    }
+  }, [isInlineEditing]);
+
+  // 订阅共享切片缓存更新：同作用域双栏消费或后台条件轮询命中新正文时零冗余 RPC 同步更新，字节未变跳过 setState 保滚动。
+  React.useEffect(() => {
+    if (!sliceCacheKey) return;
+    return sharedPluginDataSliceCache.subscribe(sliceCacheKey, (entry) => {
+      if (!entry.payloadJson) return;
+      if (isInlineEditingRef.current) {
+        deferredPayloadRef.current = entry.payloadJson;
+        return;
+      }
+      setPayloadJson((prev) => (prev === entry.payloadJson ? prev : entry.payloadJson));
+    });
+  }, [sliceCacheKey]);
 
   React.useEffect(() => {
     const refreshBumped = prevRefreshNonceRef.current !== refreshNonce;
@@ -191,7 +246,7 @@ export function useSduiDataSlice<T = unknown>(
 
     const syncEntry = sharedPluginDataSliceCache.get(sliceCacheKey);
     if (syncEntry?.payloadJson) {
-      setPayloadJson(syncEntry.payloadJson);
+      setPayloadJson((prev) => (prev === syncEntry.payloadJson ? prev : syncEntry.payloadJson));
     }
 
     let cancelled = false;
@@ -207,7 +262,7 @@ export function useSduiDataSlice<T = unknown>(
         sessionId,
         dataKey: cleanDataKey,
         paramsJson,
-        force: reloadTick > 0 || refreshBumped,
+        revalidateMode: reloadTick > 0 || refreshBumped ? 'force' : 'default',
       })
       .then((res) => {
         if (cancelled) return;
@@ -219,7 +274,11 @@ export function useSduiDataSlice<T = unknown>(
         const latestPayload =
           res.payloadJson || sharedPluginDataSliceCache.get(sliceCacheKey)?.payloadJson || '';
         if (latestPayload) {
-          setPayloadJson(latestPayload);
+          if (isInlineEditingRef.current && !refreshBumped && reloadTick === 0) {
+            deferredPayloadRef.current = latestPayload;
+          } else {
+            setPayloadJson((prev) => (prev === latestPayload ? prev : latestPayload));
+          }
         }
       })
       .catch((err) => {
@@ -244,6 +303,115 @@ export function useSduiDataSlice<T = unknown>(
     pluginId,
     refreshNonce,
     reloadTick,
+    sessionId,
+    sliceCacheKey,
+    workspaceRoot,
+  ]);
+
+  // Keep-Alive 槽位从隐藏切回可见（false -> true）：仅当缓存已超期时静默条件重验，新鲜窗口内零请求。
+  React.useEffect(() => {
+    const wasVisible = prevSlotVisibleRef.current;
+    prevSlotVisibleRef.current = isSlotVisible;
+    if (wasVisible || !isSlotVisible || !sliceCacheKey || !pluginId || !cleanDataKey) return;
+    const entry = sharedPluginDataSliceCache.get(sliceCacheKey);
+    if (entry && sharedPluginDataSliceCache.isFresh(entry)) return;
+    void usePluginStore
+      .getState()
+      .queryPluginData({
+        pluginId,
+        workspaceRoot,
+        sessionId,
+        dataKey: cleanDataKey,
+        paramsJson,
+        revalidateMode: 'conditional',
+        ...(options?.polling?.enabled ? { conditionalHintKey: '__verdor_revalidate' } : {}),
+      })
+      .catch(() => {});
+  }, [
+    cleanDataKey,
+    isSlotVisible,
+    options?.polling?.enabled,
+    paramsJson,
+    pluginId,
+    sessionId,
+    sliceCacheKey,
+    workspaceRoot,
+  ]);
+
+  // 显式 Opt-in 前台自适应条件轮询（单作用域聚合 + 独立焦点六重门控）。
+  const pollingEnabled = options?.polling?.enabled === true;
+  const pollingIntervalMs = options?.polling?.intervalMs ?? 30_000;
+  const pollingMinIntervalMs = options?.polling?.minIntervalMs ?? 15_000;
+  const pollingHandleRef = React.useRef<ReturnType<typeof registerSlicePollingConsumer> | null>(
+    null,
+  );
+
+  React.useEffect(() => {
+    if (!pollingEnabled || !sliceCacheKey || !pluginId || !cleanDataKey) {
+      pollingHandleRef.current?.unregister();
+      pollingHandleRef.current = null;
+      return;
+    }
+    const handle = registerSlicePollingConsumer({
+      sliceCacheKey,
+      pluginId,
+      workspaceRoot,
+      sessionId,
+      dataKey: cleanDataKey,
+      paramsJson,
+      polling: {
+        enabled: true,
+        intervalMs: pollingIntervalMs,
+        minIntervalMs: pollingMinIntervalMs,
+      },
+      isSlotVisible,
+      refreshNonce,
+    });
+    pollingHandleRef.current = handle;
+    return () => {
+      handle.unregister();
+      if (pollingHandleRef.current === handle) {
+        pollingHandleRef.current = null;
+      }
+    };
+  }, [
+    cleanDataKey,
+    paramsJson,
+    pluginId,
+    pollingEnabled,
+    pollingIntervalMs,
+    pollingMinIntervalMs,
+    sessionId,
+    sliceCacheKey,
+    workspaceRoot,
+  ]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  React.useEffect(() => {
+    if (!pollingHandleRef.current || !pollingEnabled || !sliceCacheKey) return;
+    pollingHandleRef.current.update({
+      sliceCacheKey,
+      pluginId,
+      workspaceRoot,
+      sessionId,
+      dataKey: cleanDataKey,
+      paramsJson,
+      polling: {
+        enabled: true,
+        intervalMs: pollingIntervalMs,
+        minIntervalMs: pollingMinIntervalMs,
+      },
+      isSlotVisible,
+      refreshNonce,
+    });
+  }, [
+    cleanDataKey,
+    isSlotVisible,
+    paramsJson,
+    pluginId,
+    pollingEnabled,
+    pollingIntervalMs,
+    pollingMinIntervalMs,
+    refreshNonce,
     sessionId,
     sliceCacheKey,
     workspaceRoot,

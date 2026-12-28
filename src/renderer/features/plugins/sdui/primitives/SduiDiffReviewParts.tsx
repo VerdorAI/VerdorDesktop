@@ -25,7 +25,8 @@ import { useAppTranslation } from '@/i18n/useAppTranslation';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
-import type { SduiActionHandler } from './context';
+import { useSduiHostContext, type SduiActionHandler } from './context';
+import { SduiUserAvatar } from './SduiUserAvatar';
 
 // ==============================
 // 导出差异审阅数据结构契约
@@ -50,6 +51,8 @@ export interface SduiDiffCommentItem {
   readonly startSide?: SduiDiffLineSide;
   /** 评论作者显示名或登录名。 */
   readonly author: string;
+  /** 可选评论作者头像 URL 或安全 `data:image/*`。 */
+  readonly authorAvatar?: string;
   /** 可选展示时间戳文本。 */
   readonly createdAt?: string;
   /** Markdown 格式评论正文。 */
@@ -156,6 +159,10 @@ export interface SduiDiffLineThreadProps {
   ) => void;
   /** 移除单条本地草稿。 */
   readonly onRemoveDraft: (draftId: string) => void;
+  /** 可选批量头像解析切片键。 */
+  readonly avatarResolveDataKey?: string;
+  /** 可选切片去重 `avatarMap` 字典。 */
+  readonly inlineAvatarMap?: Readonly<Record<string, string>>;
   /** 关闭当前行新建输入框。 */
   readonly onCancelCompose: () => void;
 }
@@ -173,14 +180,26 @@ export const SduiDiffLineThread: React.FC<SduiDiffLineThreadProps> = ({
   pendingDrafts,
   isComposing,
   editableLine = false,
+  avatarResolveDataKey,
+  inlineAvatarMap,
   onAddDraft,
   onRemoveDraft,
   onCancelCompose,
 }) => {
   const { t } = useAppTranslation('rightSide');
+  const { reportInlineEditing } = useSduiHostContext();
   const [draftBody, setDraftBody] = React.useState('');
   const [targetLine, setTargetLine] = React.useState<number>(line > 0 ? line : 1);
   const submitShortcut = isMacPlatform() ? '⌘↵' : 'Ctrl+↵';
+
+  React.useEffect(() => {
+    const dirty = draftBody.trim().length > 0;
+    if (!dirty || !reportInlineEditing) return;
+    reportInlineEditing(true);
+    return () => {
+      reportInlineEditing(false);
+    };
+  }, [draftBody, reportInlineEditing]);
 
   React.useEffect(() => {
     if (line > 0) setTargetLine(line);
@@ -233,6 +252,13 @@ export const SduiDiffLineThread: React.FC<SduiDiffLineThreadProps> = ({
         <div key={c.id} data-sdui-review-comment={c.id} className="space-y-1">
           <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground select-none">
             <div className="flex items-center gap-1.5">
+              <SduiUserAvatar
+                name={c.author}
+                avatarUrl={c.authorAvatar}
+                resolveDataKey={avatarResolveDataKey}
+                inlineAvatarMap={inlineAvatarMap}
+                size="xs"
+              />
               <span className="font-medium text-foreground">{c.author}</span>
               {c.line > 0 ? (
                 <span className="font-mono">
@@ -458,6 +484,7 @@ export const SduiDiffFloatingReviewCard: React.FC<SduiDiffFloatingReviewCardProp
   onClose,
 }) => {
   const { t } = useAppTranslation('rightSide');
+  const { reportInlineEditing } = useSduiHostContext();
   const cardRef = React.useRef<HTMLFormElement>(null);
   const [position, setPosition] = React.useState({ left: 12, top: 48, width: 344 });
   const [draftBody, setDraftBody] = React.useState('');
@@ -471,10 +498,16 @@ export const SduiDiffFloatingReviewCard: React.FC<SduiDiffFloatingReviewCardProp
   }, [draftDirtyRef, endLine, filePath, side, startLine, startSide]);
 
   React.useEffect(() => {
+    const dirty = draftBody.trim().length > 0;
     if (draftDirtyRef) {
-      draftDirtyRef.current = draftBody.trim().length > 0;
+      draftDirtyRef.current = dirty;
     }
-  }, [draftBody, draftDirtyRef]);
+    if (!dirty || !reportInlineEditing) return;
+    reportInlineEditing(true);
+    return () => {
+      reportInlineEditing(false);
+    };
+  }, [draftBody, draftDirtyRef, reportInlineEditing]);
 
   React.useEffect(
     () => () => {

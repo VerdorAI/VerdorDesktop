@@ -152,6 +152,10 @@ export interface SduiDiffFileSectionProps {
   readonly workspaceRoot: string;
   readonly sessionId: string;
   readonly mountId: string;
+  /** 可选当前 PR Head SHA，变更时失效旧单文件懒加载补丁缓存（M-08）。 */
+  readonly headSha?: string;
+  readonly avatarResolveDataKey?: string;
+  readonly inlineAvatarMap?: Readonly<Record<string, string>>;
   readonly allowInlineComment: boolean;
   readonly fileDrafts: readonly SduiPendingReviewDraft[];
   readonly composing: SduiDiffComposeState | null;
@@ -183,6 +187,9 @@ interface SduiDiffFileBodyProps
     | 'daemonKey'
     | 'workspaceRoot'
     | 'sessionId'
+    | 'headSha'
+    | 'avatarResolveDataKey'
+    | 'inlineAvatarMap'
     | 'allowInlineComment'
     | 'fileDrafts'
     | 'composing'
@@ -213,6 +220,9 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
   daemonKey,
   workspaceRoot,
   sessionId,
+  headSha,
+  avatarResolveDataKey,
+  inlineAvatarMap,
   allowInlineComment,
   fileDrafts,
   composing,
@@ -243,6 +253,7 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
     pluginId ? (s.refreshNonceByPlugin[pluginId] ?? 0) : 0,
   );
   const prevRefreshNonceRef = React.useRef(refreshNonce);
+  const prevHeadShaRef = React.useRef(headSha ?? '');
 
   const [lazySnap, setLazySnap] = React.useState<LazyPatchSnapshot | null>(() => {
     if (file.unifiedDiff || !sliceCacheKey) return null;
@@ -251,11 +262,15 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
   });
   const [patchLoading, setPatchLoading] = React.useState(false);
 
-  // 仅在文件处于活跃视窗且未内联补丁时发起单文件切片按需拉取，refreshNonce 变化时清空旧补丁强制重拉（P2-1）。
+  // 仅在文件处于活跃视窗且未内联补丁时发起单文件切片按需拉取；refreshNonce 或 PR headSha 变化时清空旧补丁强制重拉。
   React.useEffect(() => {
     const refreshBumped = prevRefreshNonceRef.current !== refreshNonce;
     prevRefreshNonceRef.current = refreshNonce;
-    if (refreshBumped) {
+    const nextHeadSha = headSha ?? '';
+    const headChanged = Boolean(prevHeadShaRef.current && nextHeadSha && prevHeadShaRef.current !== nextHeadSha);
+    prevHeadShaRef.current = nextHeadSha;
+    const mustForce = refreshBumped || headChanged;
+    if (mustForce) {
       setLazySnap(null);
     }
 
@@ -263,7 +278,7 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
       setPatchLoading(false);
       return;
     }
-    if (!refreshBumped) {
+    if (!mustForce) {
       const syncCached = sliceCacheKey ? sharedPluginDataSliceCache.get(sliceCacheKey) : undefined;
       if (syncCached?.payloadJson) {
         const snap = parseLazyPatchPayload(syncCached.payloadJson);
@@ -285,7 +300,7 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
         sessionId,
         dataKey: patchKey,
         paramsJson: '{}',
-        force: refreshBumped,
+        force: mustForce,
       })
       .then((res) => {
         if (cancelled) return;
@@ -302,6 +317,7 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
   }, [
     file.isBinary,
     file.unifiedDiff,
+    headSha,
     patchKey,
     pluginId,
     refreshNonce,
@@ -491,13 +507,24 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
           comments={fileComments.filter((c) => c.line === ln && (c.side ?? 'additions') === side)}
           pendingDrafts={fileDrafts.filter((d) => d.line === ln && (d.side ?? 'additions') === side)}
           isComposing={false}
+          avatarResolveDataKey={avatarResolveDataKey}
+          inlineAvatarMap={inlineAvatarMap}
           onAddDraft={(targetLn, body, draftMeta) => onAddDraft(file.path, targetLn, body, draftMeta)}
           onRemoveDraft={onRemoveDraft}
           onCancelCompose={onCancelCompose}
         />
       );
     },
-    [file.path, fileComments, fileDrafts, onAddDraft, onCancelCompose, onRemoveDraft],
+    [
+      avatarResolveDataKey,
+      file.path,
+      fileComments,
+      fileDrafts,
+      inlineAvatarMap,
+      onAddDraft,
+      onCancelCompose,
+      onRemoveDraft,
+    ],
   );
 
   const composingRef = React.useRef(composing);
@@ -575,6 +602,8 @@ const SduiDiffFileBody = React.memo(function SduiDiffFileBody({
           comments={unanchoredComments}
           pendingDrafts={unanchoredDrafts}
           isComposing={false}
+          avatarResolveDataKey={avatarResolveDataKey}
+          inlineAvatarMap={inlineAvatarMap}
           onAddDraft={(ln, body, draftMeta) => onAddDraft(file.path, ln, body, draftMeta)}
           onRemoveDraft={onRemoveDraft}
           onCancelCompose={onCancelCompose}
@@ -644,6 +673,9 @@ export const SduiDiffFileSection = React.memo(function SduiDiffFileSection(
     workspaceRoot,
     sessionId,
     mountId,
+    headSha,
+    avatarResolveDataKey,
+    inlineAvatarMap,
     allowInlineComment,
     fileDrafts = EMPTY_DRAFTS,
     composing,
@@ -830,6 +862,9 @@ export const SduiDiffFileSection = React.memo(function SduiDiffFileSection(
               daemonKey={daemonKey}
               workspaceRoot={workspaceRoot}
               sessionId={sessionId}
+              headSha={headSha}
+              avatarResolveDataKey={avatarResolveDataKey}
+              inlineAvatarMap={inlineAvatarMap}
               allowInlineComment={allowInlineComment}
               fileDrafts={fileDrafts}
               composing={composing}

@@ -25,6 +25,7 @@ import {
 import { interpolateSafeText } from '../safeExpr';
 import type { SduiNodeProps } from '../sduiStyles';
 import type { SduiActionHandler } from './context';
+import { SduiUserAvatar } from './SduiUserAvatar';
 
 // ==============================
 // 导出设备码授权卡原语属性契约
@@ -91,6 +92,11 @@ export const SduiDeviceAuthCardNode: React.FC<SduiDeviceAuthCardProps> = ({
   );
 
   const accountLogin = String(props.accountLogin ?? '').trim();
+  const accountAvatar = String(props.accountAvatar ?? '').trim();
+  const avatarResolveDataKey =
+    typeof props.avatarResolveDataKey === 'string' ? props.avatarResolveDataKey.trim() : undefined;
+  const avatarResolveTarget =
+    typeof props.avatarResolveTarget === 'string' ? props.avatarResolveTarget.trim() : undefined;
   const authMethod = String(props.authMethod ?? '').trim();
   const authMethodLabel = String(props.authMethodLabel ?? '').trim();
   const status = String(props.status ?? '').trim().toLowerCase();
@@ -208,6 +214,14 @@ export const SduiDeviceAuthCardNode: React.FC<SduiDeviceAuthCardProps> = ({
       {isConnected ? (
         <div className="flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
+            {accountLogin ? (
+              <SduiUserAvatar
+                name={accountLogin}
+                avatarUrl={accountAvatar || avatarResolveTarget}
+                resolveDataKey={avatarResolveDataKey}
+                size="sm"
+              />
+            ) : null}
             <span className="truncate font-mono text-[12px] font-medium text-foreground">
               {accountLogin ? `@${accountLogin.replace(/^@/, '')}` : message}
             </span>

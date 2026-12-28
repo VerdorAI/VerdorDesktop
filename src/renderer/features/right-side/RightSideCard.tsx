@@ -241,6 +241,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   className,
 }) => {
   const { t } = useAppTranslation('rightSide');
+  const rightOpen = useUiStore((s) => s.rightOpen);
   const pane = useUiStore((s) => s.panes[paneIdx]);
   const siblingPaneSheetOpen = useUiStore((s) => Boolean(s.panes[paneIdx === 0 ? 1 : 0]?.sheetOpen));
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
@@ -1091,6 +1092,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
                     slot={pluginSlot}
                     isMobileViewport={isMobileViewport}
                     inlineDetail={isInlineDetail}
+                    isSlotVisible={isPluginVisible && rightOpen}
                   />
                 </div>
               </React.Activity>
@@ -1123,6 +1125,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
                   slot={renderedNonKeepAlive.pluginSlot}
                   isMobileViewport={isMobileViewport}
                   inlineDetail={isInlineDetail}
+                  isSlotVisible={!isPaneExiting && isPaneLiveVisible && rightOpen}
                 />
               ) : renderedNonKeepAlive.tab === 'git' ? (
                 <RightGitPane
