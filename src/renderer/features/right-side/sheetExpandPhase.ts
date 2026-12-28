@@ -12,8 +12,8 @@ import type { ResolvedMotionMode } from '@/stores/ui.store';
 // 导出常量与公共类型定义
 // ==============================
 
-/** 桌面完整动效档下 `.tx-sheet` 宽度/高度弹性过渡时长（毫秒，对齐 `globals.css`）。 */
-export const SHEET_EXPAND_TRANSITION_MS = 320;
+/** 桌面完整动效档下 `.tx-sheet` 宽度/高度弹性过渡时长（毫秒，对齐 `globals.css` `420ms`）。 */
+export const SHEET_EXPAND_TRANSITION_MS = 420;
 
 /** 桌面减弱动效档（`reduced`）下 `.tx-sheet` 过渡时长（毫秒，对齐 `globals.css`）。 */
 export const SHEET_EXPAND_REDUCED_MS = 120;

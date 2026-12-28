@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import type { GetConfigSummaryResponse__Output, GitCommitSummary__Output } from '@shared/types/index';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import type { TimelineItem } from '@/entities/timeline';
@@ -58,6 +59,14 @@ import { UnmountedWorkspaceEmptyState } from './MountRepoSwitcher';
 import { GitChangeRow, GitChangesEmptyState } from './git/GitChangeRow';
 import { GitDiffSheet } from './git/GitDiffSheet';
 import { gitFileId, gitGroup, gitGroups, isGitConflict, orderedGitFiles } from './git/gitChanges';
+import {
+  flattenMultiMountGitList,
+  flattenSingleRepoGitList,
+  GIT_LIST_VIRTUALIZE_THRESHOLD,
+  GIT_VIRTUAL_FALLBACK_RECT,
+  isRealDomVirtualRuntime,
+  observeGitVirtualElementRect,
+} from './git/gitListVirtual';
 import { shouldPrefetchGitListDiffs } from './git/gitDiffWindow';
 import { GitHistoryView, resolveDefaultHistoryMountId } from './git/GitHistoryView';
 import {
@@ -106,6 +115,8 @@ function GitStageDropSection({
   targetRoot,
   disabled,
   onDropPaths,
+  style,
+  className,
   children,
 }: {
   readonly dropId: string;
@@ -113,7 +124,9 @@ function GitStageDropSection({
   readonly targetRoot: string;
   readonly disabled: boolean;
   readonly onDropPaths: (paths: readonly string[]) => void;
-  readonly children: React.ReactNode;
+  readonly style?: React.CSSProperties;
+  readonly className?: string;
+  readonly children?: React.ReactNode;
 }) {
   const sectionRef = React.useRef<HTMLElement | null>(null);
   const { isHovered } = useLabelDropZone({
@@ -136,9 +149,11 @@ function GitStageDropSection({
       aria-label={label}
       data-slot="git-stage-drop-section"
       data-drop-hovered={isHovered ? 'true' : undefined}
+      style={style}
       className={cn(
         'rounded-md tx-fast',
         isHovered && 'bg-emphasis/6 ring-1 ring-inset ring-emphasis/45',
+        className,
       )}
     >
       {children}
@@ -260,6 +275,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const writable = useWorkspaceStore((state) => state.gitCapabilities.supportsStageCommitRpc !== false);
   const rightOpen = useUiStore((state) => state.rightOpen);
   const isWindowVisible = useUiStore((state) => state.isWindowVisible);
+  const rowHeight = useUiStore((state) => state.resolvedFonts.fileTreeRowHeightPx);
   const activeSessionId = useSessionStore((state) => state.activeSessionId);
   const session = useSessionStore((state) => state.view.session);
   const hasBuiltinCommitAssist = useConnectionStore((state) => {
@@ -541,6 +557,12 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     disabled: isMultiMount,
   });
 
+  // 仅在存在缺少服务端 numstat 统计的旧 Daemon 条目时才启用列表视口预拉；新版 Daemon 直接跳过 500 行 IntersectionObserver 拆建（BUG 0190）。
+  const needsLegacyDiffPrefetch = React.useMemo(
+    () => visible.some((file) => file.added === undefined && file.removed === undefined && !file.isBinary),
+    [visible],
+  );
+
   React.useEffect(() => {
     if (!root) return;
     if (isMultiMount) {
@@ -551,8 +573,16 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       ws().ensureWorkspaceWatch(root);
     }
     if (!rightOpen) return;
-    setSelected(new Set()); setMulti(false); setConfirmDiscard(null); setActive(null);
-    setMessage(''); setAmend(false); setFeedback(null);
+    setSelected((prev) => (prev.size > 0 ? new Set() : prev));
+    setMulti((prev) => (prev ? false : prev));
+    setConfirmDiscard((prev) => (prev !== null ? null : prev));
+    setActive((prev) => (prev !== null ? null : prev));
+    setMessage((prev) => (prev !== '' ? '' : prev));
+    setAmend((prev) => (prev ? false : prev));
+    setFeedback((prev) => (prev !== null ? null : prev));
+    const hasCachedStatus = isMultiMount
+      ? mountRepos.every((m) => Boolean(ws().gitStatusByRoot[m.root]))
+      : Boolean(ws().gitStatusByRoot[root]);
     const triggerGitLoad = () => {
       if (isMultiMount) {
         for (const m of mountRepos) {
@@ -566,16 +596,17 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       }
     };
     if (isBrowserAsyncRenderRuntime()) {
-      return scheduleAfterPaintTransition(triggerGitLoad, 1);
+      return scheduleAfterPaintTransition(triggerGitLoad, hasCachedStatus ? 2 : 1);
     }
     triggerGitLoad();
     return undefined;
   }, [root, rightOpen, isMultiMount, mountRootsKey, ws]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // BUG 0020：严格遵循 `sheet-on-select`（用户未点击文件时绝不自动打开 Sheet），
-  // 点开 Git 列表后仅对当前滚动视口内实际可见的文件行做 2 路并发步进预拉（行尾自动显示 `+N/-M` 且点开秒出），
-  // 滑出视口或展开 Sheet 时立即取消未发出的列表排队请求，避免大批量改动一次性加载并把通道让给目标 Diff。
+  // BUG 0020 / BUG 0190：仅对旧版 Daemon（无服务端 numstat 统计）按视口可见行 2 路并发降级补拉。
   React.useEffect(() => {
+    if (!needsLegacyDiffPrefetch) {
+      return;
+    }
     const canPrefetch = shouldPrefetchGitListDiffs({
       isWindowVisible,
       rightOpen,
@@ -600,8 +631,6 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           if (!file) continue;
           const id = gitFileId(file);
           if (entry.isIntersecting) {
-            // 新版 Daemon 已在 GetGitStatus 一次性并发算出全部文件的 numstat 行数统计，无需在列表拉取重型完整补丁；
-            // 仅对旧版 Daemon（无服务端统计）才按列表视口可见行 2 路并发降级补拉。
             if (file.added !== undefined || file.removed !== undefined || file.isBinary) continue;
             const key = fileDiffKey(root, file.path, file.staged);
             if (store.fileDiffCache[key]?.source === 'daemon_rpc') continue;
@@ -622,6 +651,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     );
 
     for (const file of visible) {
+      if (file.added !== undefined || file.removed !== undefined || file.isBinary) continue;
       const node = rows.current.get(gitFileId(file));
       if (node) {
         fileByNode.set(node, file);
@@ -635,13 +665,12 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
       const selectedPath = store.selectedFilePath;
       const selectedStaged = store.selectedDiffStaged;
       for (const item of queued.values()) {
-        // 若用户刚点击该文件展开 Sheet，保留其高优请求不被列表 cleanup 误取消。
         if (selectedPath === item.path && selectedStaged === item.staged) continue;
         store.cancelQueuedFileDiff(root, item.path, item.staged);
       }
       queued.clear();
     };
-  }, [gitStatus?.isGitRepo, isWindowVisible, rightOpen, root, sheetOpen, subView, visible, ws]);
+  }, [gitStatus?.isGitRepo, isWindowVisible, needsLegacyDiffPrefetch, rightOpen, root, sheetOpen, subView, visible, ws]);
 
   // 若从其他支持展开详情的标签页保持展开态切回 Git，而上次停留在「检查」，
   // 自动切回「变更」子视图以无缝承接详情区域（在 Git 内主动切离变更/历史时 changeTab 已先收起详情，互不冲突）。
@@ -717,10 +746,10 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     }));
   }, [externalGitJumpSeq, files, mountRepos, root, session?.sessionId, setActiveMountForSession]);
 
-  const activate = (id: string) => {
-    setActive(id);
-    rows.current.get(id)?.scrollIntoView?.({ block: 'nearest' });
-  };
+  const activateRef = React.useRef<(id: string) => void>(() => {});
+  const activate = React.useCallback((id: string) => {
+    activateRef.current(id);
+  }, []);
 
   const jumpInRoot = (targetRoot: string, mountId: string | undefined, file: EnrichedGitFile, comment?: PendingReviewComment) => {
     clearPendingGitCommentJump();
@@ -1035,6 +1064,81 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     return root ? [{ root, files: deferredVisible }] : [];
   }, [deferredMultiMountRepoEntries, deferredVisible, isMultiMount, root]);
 
+  // BUG 0190：大批量变更列表（> 40 项）在真实 DOM 运行时统一拍平并交由 @tanstack/react-virtual 虚拟化，
+  // 将数百至上千个 GitChangeRow 压减为恒定视口级活 DOM，彻底消除展开/收起/调宽全量重排。
+  const flattenedSingleList = React.useMemo(
+    () =>
+      !isMultiMount
+        ? flattenSingleRepoGitList({
+            files: deferredVisible,
+            rowHeight,
+            filter,
+            writable,
+          })
+        : null,
+    [deferredVisible, filter, isMultiMount, rowHeight, writable],
+  );
+  const flattenedMultiList = React.useMemo(
+    () =>
+      isMultiMount
+        ? flattenMultiMountGitList({
+            entries: deferredMultiMountRepoEntries,
+            collapsedMountIds,
+            rowHeight,
+          })
+        : null,
+    [collapsedMountIds, deferredMultiMountRepoEntries, isMultiMount, rowHeight],
+  );
+  const activeFlatListCount = isMultiMount
+    ? (flattenedMultiList?.items.length ?? 0)
+    : (flattenedSingleList?.items.length ?? 0);
+  const useVirtualGitList =
+    subView === 'changes' &&
+    isRealDomVirtualRuntime() &&
+    activeFlatListCount > GIT_LIST_VIRTUALIZE_THRESHOLD;
+
+  const gitListVirtualizer = useVirtualizer({
+    count: useVirtualGitList ? activeFlatListCount : 0,
+    getScrollElement: () => listScrollRef.current,
+    getItemKey: React.useCallback(
+      (index: number) =>
+        isMultiMount
+          ? (flattenedMultiList?.items[index]?.key ?? `multi:${index}`)
+          : (flattenedSingleList?.items[index]?.key ?? `single:${index}`),
+      [flattenedMultiList, flattenedSingleList, isMultiMount],
+    ),
+    estimateSize: React.useCallback(
+      (index: number) =>
+        isMultiMount
+          ? (flattenedMultiList?.items[index]?.height ?? rowHeight)
+          : (flattenedSingleList?.items[index]?.height ?? rowHeight),
+      [flattenedMultiList, flattenedSingleList, isMultiMount, rowHeight],
+    ),
+    overscan: 8,
+    initialRect: GIT_VIRTUAL_FALLBACK_RECT,
+    observeElementRect: observeGitVirtualElementRect,
+  });
+
+  // 单仓/多仓变更结构或行高变化时同步重算虚拟项偏移。
+  React.useEffect(() => {
+    if (!useVirtualGitList) return;
+    gitListVirtualizer.measure();
+  }, [gitListVirtualizer, rowHeight, useVirtualGitList, isMultiMount, flattenedSingleList, flattenedMultiList]);
+
+  activateRef.current = (id: string) => {
+    setActive(id);
+    if (useVirtualGitList) {
+      const idx = isMultiMount
+        ? flattenedMultiList?.indexByRootAndFileId.get(`${root}::${id}`)
+        : flattenedSingleList?.indexByFileId.get(id);
+      if (idx !== undefined) {
+        gitListVirtualizer.scrollToIndex(idx, { align: 'auto' });
+        return;
+      }
+    }
+    rows.current.get(id)?.scrollIntoView?.({ block: 'nearest' });
+  };
+
   const review = dockComments.length > 0 && (
     <PendingReview
       comments={dockComments}
@@ -1245,6 +1349,248 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                 className="pointer-events-none absolute top-0 left-0 rounded-md bg-accent/60 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
               />
               {isMultiMount ? (
+                useVirtualGitList && flattenedMultiList ? (
+                  <div
+                    data-slot="git-multi-mount-list"
+                    data-virtualized="true"
+                    style={{ height: gitListVirtualizer.getTotalSize(), position: 'relative' }}
+                  >
+                    {gitListVirtualizer.getVirtualItems().map((vItem) => {
+                      const flatItem = flattenedMultiList.items[vItem.index];
+                      if (!flatItem) return null;
+                      const slotStyle: React.CSSProperties = {
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        height: `${vItem.size}px`,
+                        transform: `translate3d(0, ${vItem.start}px, 0)`,
+                      };
+                      if (flatItem.kind === 'repo-header') {
+                        const { mount: m, status: mStatus, allFiles: mAllFiles, visible: mVisible } = flatItem.entry;
+                        const isFocusedRepo = m.root === root;
+                        const isCollapsed = flatItem.isCollapsed;
+                        const Chevron = isCollapsed ? ChevronRight : ChevronDown;
+                        return (
+                          <div
+                            key={flatItem.key}
+                            data-slot="git-mount-section"
+                            data-mount-id={m.mountId}
+                            style={slotStyle}
+                            className={cn('py-1', !flatItem.isFirst && 'border-t border-border/50')}
+                          >
+                            <div
+                              onMouseEnter={(event) => gitHoverPlate.moveTo(event.currentTarget)}
+                              className="group relative flex h-7 items-center gap-1.5 rounded-md px-2 text-xs select-none"
+                            >
+                              <button
+                                type="button"
+                                aria-expanded={!isCollapsed}
+                                onClick={() => {
+                                  setCollapsedMountIds((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(m.mountId)) next.delete(m.mountId);
+                                    else next.add(m.mountId);
+                                    return next;
+                                  });
+                                  if (session?.sessionId && m.mountId !== activeMount?.mountId) {
+                                    setActiveMountForSession(session.sessionId, m.mountId);
+                                  }
+                                }}
+                                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                              >
+                                <Chevron className="size-3 shrink-0 text-muted-foreground" />
+                                <FolderGit2 className="size-3.5 shrink-0 text-emphasis" strokeWidth={1.75} />
+                                <span
+                                  className={cn(
+                                    'truncate font-mono text-[12px]',
+                                    isFocusedRepo ? 'font-semibold text-foreground' : 'font-medium text-foreground/90',
+                                  )}
+                                  title={m.root}
+                                >
+                                  {m.label}
+                                </span>
+                                {mStatus?.branch ? (
+                                  <span className="truncate font-mono text-[10.5px] text-muted-foreground">
+                                    {mStatus.branch}
+                                  </span>
+                                ) : null}
+                              </button>
+                              {mStatus && (mStatus.ahead > 0 || mStatus.behind > 0) ? (
+                                <StatusMicroBadge tone={mStatus.ahead > 0 ? 'primary' : 'amber'} className="font-mono tabular">
+                                  {mStatus.ahead > 0 ? `↑${mStatus.ahead}` : ''}
+                                  {mStatus.ahead > 0 && mStatus.behind > 0 ? ' ' : ''}
+                                  {mStatus.behind > 0 ? `↓${mStatus.behind}` : ''}
+                                </StatusMicroBadge>
+                              ) : null}
+                              {mVisible.length > 0 ? (
+                                <GitAggregateDiffBadge
+                                  entries={[{ root: m.root, files: mVisible }]}
+                                  className="text-[10px]"
+                                />
+                              ) : null}
+                              {mAllFiles.length > 0 ? (
+                                <span className="shrink-0 rounded bg-muted/75 px-1.5 py-0.2 font-mono text-[10px] text-muted-foreground tabular">
+                                  {mAllFiles.length}
+                                </span>
+                              ) : null}
+                              <div className="grid shrink-0 grid-cols-[0fr] opacity-0 pointer-events-none transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)] group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
+                                <div className="flex min-w-0 items-center overflow-hidden translate-x-1.5 transition-transform duration-200 ease-[var(--ease-panel)] group-hover:translate-x-0 group-focus-within:translate-x-0">
+                                  <button
+                                    type="button"
+                                    className={action}
+                                    aria-label={t('git.pane.refreshRepoChanges', { label: m.label })}
+                                    title={t('git.pane.refreshRepoChanges', { label: m.label })}
+                                    onClick={() => ws().invalidateDirectories(m.root, [], true)}
+                                  >
+                                    <RefreshCw className="size-3" strokeWidth={1.75} />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+                      if (flatItem.kind === 'repo-notice') {
+                        return (
+                          <div key={flatItem.key} style={slotStyle} className="pl-2">
+                            <p className="px-3 py-1.5 text-[11px] text-muted-foreground">
+                              {flatItem.notice === 'non-repo'
+                                ? t('git.pane.nonGitRepo')
+                                : flatItem.notice === 'loading'
+                                  ? t('git.empty.loading')
+                                  : flatItem.notice === 'filtered'
+                                    ? t('git.pane.noChangesUnderFilter')
+                                    : t('git.pane.workingTreeClean')}
+                            </p>
+                          </div>
+                        );
+                      }
+                      if (flatItem.kind === 'group-header') {
+                        const conflict = flatItem.groupId === 'conflicts';
+                        const m = flatItem.mount;
+                        return (
+                          <div key={flatItem.key} style={slotStyle} className="pl-2">
+                            <div className={cn('group flex h-6 items-center gap-1 px-2 text-[11px] text-muted-foreground', conflict && 'bg-amber/8 text-amber')}>
+                              <span className="mr-auto">{flatItem.title} · {flatItem.files.length}</span>
+                              <GitAggregateDiffBadge
+                                entries={[{ root: m.root, files: flatItem.files }]}
+                                className="text-[10px]"
+                              />
+                              {!conflict && writable && (
+                                <div className="grid shrink-0 grid-cols-[0fr] opacity-0 pointer-events-none transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)] group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
+                                  <div className="flex min-w-0 items-center overflow-hidden translate-x-1.5 transition-transform duration-200 ease-[var(--ease-panel)] group-hover:translate-x-0 group-focus-within:translate-x-0">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      className={cn(action, 'whitespace-nowrap')}
+                                      onClick={() => stageInRoot(m.root, flatItem.files.map((file) => file.path), flatItem.groupId === 'staged')}
+                                    >
+                                      {flatItem.groupId === 'staged' ? t('git.pane.unstageAll') : t('git.pane.stageAll')}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      }
+                      const m = flatItem.mount;
+                      const file = flatItem.file;
+                      const fileId = flatItem.fileId;
+                      const isFocusedRepo = m.root === root;
+                      const conflict = flatItem.groupId === 'conflicts';
+                      const discardKey = `${m.root}::${fileId}`;
+                      const dragSourceId = `git-row:${paneIdx}:${m.root}:${fileId}`;
+                      const isDraggingRow =
+                        activeLabelDrag?.phase === 'dragging' &&
+                        activeLabelDrag.source.id === dragSourceId;
+                      return (
+                        <div key={flatItem.key} style={slotStyle} className="pl-2">
+                          <GitChangeRow
+                            file={file}
+                            rowHeight={rowHeight}
+                            active={isFocusedRepo && sheetOpen && activeId === fileId}
+                            className={isDraggingRow ? 'opacity-45' : undefined}
+                            onMouseEnter={(event) => gitHoverPlate.moveTo(event.currentTarget)}
+                            onPointerDown={(event) => {
+                              const target = event.target as { closest?: (s: string) => unknown } | null;
+                              if (typeof target?.closest === 'function' && target.closest('button:not([data-slot="git-file-select-btn"])')) {
+                                return;
+                              }
+                              const descriptor = buildFileLabelDragDescriptor({
+                                sourceId: dragSourceId,
+                                filePath: file.path,
+                                workspaceRoot: m.root,
+                                mountAlias: m.label,
+                                isDiff: true,
+                                gitBatch: { root: m.root, paths: [file.path] },
+                              });
+                              startPendingLabelDrag(event, descriptor);
+                            }}
+                            onSelect={(event) => {
+                              if (shouldSuppressLabelDragClick()) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                return;
+                              }
+                              jumpInRoot(m.root, m.mountId, file);
+                            }}
+                          >
+                            <GitRowDiffBadge
+                              root={m.root}
+                              file={file}
+                              onOpenDiff={() => jumpInRoot(m.root, m.mountId, file)}
+                            />
+                            {writable && !conflict && (
+                              <div
+                                data-slot="git-row-actions-reveal"
+                                className={cn(
+                                  'grid shrink-0 transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)]',
+                                  confirmDiscard === discardKey
+                                    ? 'grid-cols-[1fr] opacity-100 pointer-events-auto'
+                                    : 'grid-cols-[0fr] opacity-0 pointer-events-none group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto',
+                                )}
+                              >
+                                <div
+                                  className={cn(
+                                    'flex min-w-0 items-center gap-0.5 overflow-hidden transition-transform duration-200 ease-[var(--ease-panel)]',
+                                    confirmDiscard === discardKey
+                                      ? 'translate-x-0'
+                                      : 'translate-x-1.5 group-hover:translate-x-0 group-focus-within:translate-x-0',
+                                  )}
+                                >
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    className={action}
+                                    aria-label={file.staged ? t('git.pane.unstage') : t('git.pane.stage')}
+                                    title={file.staged ? t('git.pane.unstage') : t('git.pane.stage')}
+                                    onClick={() => stageInRoot(m.root, [file.path], file.staged)}
+                                  >
+                                    {file.staged ? <Minus className="size-3" /> : <Plus className="size-3" />}
+                                  </button>
+                                  {!file.staged && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
+                                      title={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
+                                      aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')}
+                                      onClick={() => discardInRoot(m.root, file)}
+                                    >
+                                      {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </GitChangeRow>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
                 <div data-slot="git-multi-mount-list" className="divide-y divide-border/50">
                   {(() => {
                     let remainingMultiBudget = multiMountRenderedBudget;
@@ -1381,6 +1727,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                                         <GitChangeRow
                                           key={discardKey}
                                           file={file}
+                                          rowHeight={rowHeight}
                                           active={isFocusedRepo && sheetOpen && activeId === fileId}
                                           className={isDraggingRow ? 'opacity-45' : undefined}
                                           onMouseEnter={(event) => gitHoverPlate.moveTo(event.currentTarget)}
@@ -1470,13 +1817,169 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                   });
                   })()}
                 </div>
+                )
               ) : (
                 <>
                   {!deferredVisible.length && <GitChangesEmptyState status={
                     !root ? 'no-root' : gitStatus?.isGitRepo === false ? 'non-repo' :
                       loading ? 'loading' : allFiles.length ? 'filtered' : gitError ? 'failed' : 'clean'
                   } />}
-                  {(() => {
+                  {useVirtualGitList && flattenedSingleList ? (
+                    <div
+                      data-slot="git-virtual-list"
+                      data-virtualized="true"
+                      style={{ height: gitListVirtualizer.getTotalSize(), position: 'relative' }}
+                    >
+                      {flattenedSingleList.dropZones.map((zone) => (
+                        <GitStageDropSection
+                          key={`drop:${zone.groupId}`}
+                          dropId={`git-stage-zone-${paneIdx}-${root}-${zone.groupId}`}
+                          label={zone.title}
+                          targetRoot={root}
+                          disabled={zone.disabled}
+                          style={{
+                            position: 'absolute',
+                            top: zone.top,
+                            left: 0,
+                            right: 0,
+                            height: zone.height,
+                          }}
+                          className="pointer-events-none"
+                          onDropPaths={(paths) => {
+                            stage(
+                              paths.filter((path) =>
+                                allFiles.some(
+                                  (item) =>
+                                    item.path === path &&
+                                    gitGroup(item) === (zone.groupId === 'staged' ? 'unstaged' : 'staged'),
+                                ),
+                              ),
+                              zone.groupId === 'unstaged',
+                            );
+                          }}
+                        />
+                      ))}
+                      {gitListVirtualizer.getVirtualItems().map((vItem) => {
+                        const flatItem = flattenedSingleList.items[vItem.index];
+                        if (!flatItem) return null;
+                        const slotStyle: React.CSSProperties = {
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          height: `${vItem.size}px`,
+                          transform: `translate3d(0, ${vItem.start}px, 0)`,
+                        };
+                        if (flatItem.kind === 'group-header') {
+                          const conflict = flatItem.groupId === 'conflicts';
+                          return (
+                            <div
+                              key={flatItem.key}
+                              style={slotStyle}
+                              className={cn('group relative z-[1] flex h-7 items-center gap-1 px-2 text-xs text-muted-foreground', conflict && 'bg-amber/8 text-amber')}
+                            >
+                              <span className="mr-auto">{flatItem.title} · {flatItem.files.length}</span>
+                              {flatItem.files.length > 0 ? (
+                                <GitAggregateDiffBadge
+                                  entries={[{ root, files: flatItem.files }]}
+                                  className="text-[10px]"
+                                />
+                              ) : null}
+                              {!conflict && flatItem.files.length > 0 && writable && (
+                                <div className="grid shrink-0 grid-cols-[0fr] opacity-0 pointer-events-none transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)] group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
+                                  <div className="flex min-w-0 items-center overflow-hidden translate-x-1.5 transition-transform duration-200 ease-[var(--ease-panel)] group-hover:translate-x-0 group-focus-within:translate-x-0">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      className={cn(action, 'whitespace-nowrap')}
+                                      onClick={() => stage(flatItem.files.map((file) => file.path), flatItem.groupId === 'staged')}
+                                    >
+                                      {flatItem.groupId === 'staged' ? t('git.pane.unstageAll') : t('git.pane.stageAll')}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }
+                        const file = flatItem.file;
+                        const fileId = flatItem.fileId;
+                        const conflict = flatItem.groupId === 'conflicts';
+                        const discardKey = `${root}::${fileId}`;
+                        const dragSourceId = `git-row:${paneIdx}:${root}:${fileId}`;
+                        const isDraggingRow =
+                          activeLabelDrag?.phase === 'dragging' &&
+                          activeLabelDrag.source.id === dragSourceId;
+                        const fileComments = diffCommentsByFileId.get(fileId) ?? [];
+                        return (
+                          <div key={flatItem.key} style={slotStyle} className="z-[1]">
+                            <GitChangeRow
+                              file={file}
+                              rowHeight={rowHeight}
+                              ref={(node) => { if (node) rows.current.set(fileId, node); else rows.current.delete(fileId); }}
+                              active={selected.has(fileId) || sheetOpen && activeId === fileId}
+                              className={isDraggingRow ? 'opacity-45' : undefined}
+                              onMouseEnter={(event) => gitHoverPlate.moveTo(event.currentTarget)}
+                              onSelect={(event) => clickFile(event, file)}
+                              onPointerDown={(event) => {
+                                const target = event.target as { closest?: (s: string) => unknown } | null;
+                                if (typeof target?.closest === 'function' && target.closest('button:not([data-slot="git-file-select-btn"])')) {
+                                  return;
+                                }
+                                const dragPaths = selected.has(fileId)
+                                  ? visible.filter((item) => selected.has(gitFileId(item))).map((item) => item.path)
+                                  : [file.path];
+                                const descriptor = buildFileLabelDragDescriptor({
+                                  sourceId: dragSourceId,
+                                  filePath: file.path,
+                                  workspaceRoot: root,
+                                  isDiff: true,
+                                  gitBatch: { root, paths: dragPaths },
+                                });
+                                startPendingLabelDrag(event, descriptor);
+                              }}
+                            >
+                              {fileComments.length > 0 && <button type="button" className="rounded bg-review/15 px-1 text-review"
+                                title={t('git.pane.jumpToFileComment')} onClick={() => jumpReview(fileComments[0])}>{fileComments.length}</button>}
+                              <GitRowDiffBadge root={root} file={file} onOpenDiff={() => jump(file)} />
+                              {writable && !conflict && (
+                                <div
+                                  data-slot="git-row-actions-reveal"
+                                  className={cn(
+                                    'grid shrink-0 transition-[grid-template-columns,opacity] duration-200 ease-[var(--ease-panel)]',
+                                    confirmDiscard === discardKey
+                                      ? 'grid-cols-[1fr] opacity-100 pointer-events-auto'
+                                      : 'grid-cols-[0fr] opacity-0 pointer-events-none group-hover:grid-cols-[1fr] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:grid-cols-[1fr] group-focus-within:opacity-100 group-focus-within:pointer-events-auto',
+                                  )}
+                                >
+                                  <div
+                                    className={cn(
+                                      'flex min-w-0 items-center gap-0.5 overflow-hidden transition-transform duration-200 ease-[var(--ease-panel)]',
+                                      confirmDiscard === discardKey
+                                        ? 'translate-x-0'
+                                        : 'translate-x-1.5 group-hover:translate-x-0 group-focus-within:translate-x-0',
+                                    )}
+                                  >
+                                    <button type="button" disabled={busy} className={action} aria-label={file.staged ? t('git.pane.unstage') : t('git.pane.stage')}
+                                      title={file.staged ? t('git.pane.unstage') : t('git.pane.stage')} onClick={() => stage([file.path], file.staged)}>
+                                      {file.staged ? <Minus className="size-3" /> : <Plus className="size-3" />}
+                                    </button>
+                                    {!file.staged && <button type="button" disabled={busy}
+                                      className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
+                                      title={confirmDiscard === discardKey ? t('git.pane.confirmDiscardTitle') : t('git.pane.discardTitle')}
+                                      aria-label={confirmDiscard === discardKey ? t('git.pane.confirmDiscardAria') : t('git.pane.discardTitle')} onClick={() => discard(file)}>
+                                      {confirmDiscard === discardKey ? t('common:actions.confirm') : <RotateCcw className="size-3" />}
+                                    </button>}
+                                  </div>
+                                </div>
+                              )}
+                            </GitChangeRow>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                  (() => {
                     let remainingSingleBudget = singleRepoRenderedLimit;
                     return gitGroups.map(({ id, title }) => {
                     const group = deferredVisible.filter((file) => gitGroup(file) === id);
@@ -1539,6 +2042,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                             <GitChangeRow
                               key={fileId}
                               file={file}
+                              rowHeight={rowHeight}
                               ref={(node) => { if (node) rows.current.set(fileId, node); else rows.current.delete(fileId); }}
                               active={selected.has(fileId) || sheetOpen && activeId === fileId}
                               className={isDraggingRow ? 'opacity-45' : undefined}
@@ -1602,7 +2106,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                       </GitStageDropSection>
                     );
                   });
-                  })()}
+                  })()
+                  )}
                 </>
               )}
             </div>

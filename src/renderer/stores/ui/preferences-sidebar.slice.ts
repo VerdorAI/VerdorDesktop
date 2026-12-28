@@ -78,6 +78,7 @@ import {
   syncDocumentThemeAndMotion,
 } from './geometry-helpers';
 import { createInitialRightPanes, hydratePaneFromPersisted } from './pane-helpers';
+import { flushRightDragPersistence } from './right-panes.slice';
 import type {
   ExtensionsSubTabId,
   MotionMode,
@@ -1323,7 +1324,12 @@ export const createPreferencesSidebarSlice: StateCreator<
   },
 
   setRightDragging: (rightDragging) => {
+    const wasDragging = get().rightDragging;
+    if (wasDragging === rightDragging) return;
     set({ rightDragging });
+    if (wasDragging && !rightDragging) {
+      flushRightDragPersistence(get());
+    }
   },
 
   setHoverCardOpen: (open) => {

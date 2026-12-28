@@ -61,6 +61,36 @@ export type FileTabLeaveGuard = (
 
 let fileTabLeaveGuard: FileTabLeaveGuard | null = null;
 let activeSessionProbe: (() => boolean) | null = null;
+let rightBaseWidthDirtyDuringDrag = false;
+let splitRatioDirtyDuringDrag = false;
+
+/**
+ * 清理拖拽期间累计的右侧栏几何脏标志（供 `ui.store.reset()` 复用）。
+ */
+export function resetRightDragDirtyFlags(): void {
+  rightBaseWidthDirtyDuringDrag = false;
+  splitRatioDirtyDuringDrag = false;
+}
+
+/**
+ * 在右侧栏边缘/分栏拖拽松手后，将拖拽期间延迟的宽度或分栏比例合并为单次持久化落盘（BUG 0190）。
+ */
+export function flushRightDragPersistence(
+  state: Pick<UiStoreState, 'rightBaseWidth' | 'splitRatio'>,
+): void {
+  if (!rightBaseWidthDirtyDuringDrag && !splitRatioDirtyDuringDrag) return;
+  const patch: Record<string, unknown> = {};
+  if (rightBaseWidthDirtyDuringDrag) {
+    rightBaseWidthDirtyDuringDrag = false;
+    patch.rightBaseWidth = state.rightBaseWidth;
+    patch.inspectorWidth = state.rightBaseWidth;
+  }
+  if (splitRatioDirtyDuringDrag) {
+    splitRatioDirtyDuringDrag = false;
+    patch.splitRatio = state.splitRatio;
+  }
+  persistRightSideFallbackPreferences(patch);
+}
 
 /**
  * `openPluginInPane` 0ms 乐观展开时向 `plugin.store` 同步写入乐观头信息的零循环依赖回调契约。
@@ -527,6 +557,10 @@ export const createRightPanesSlice: StateCreator<
 
   setRightBaseWidth: (width) => {
     const rightBaseWidth = clamp(width, RIGHT_MIN_WIDTH, RIGHT_BASE_WIDTH_MAX);
+    const current = get();
+    if (current.rightBaseWidth === rightBaseWidth && current.inspectorWidth === rightBaseWidth) {
+      return;
+    }
     set((prev) => {
       const inlineActive = isRightBaseInlineDetail({
         rightBaseWidth,
@@ -548,6 +582,11 @@ export const createRightPanesSlice: StateCreator<
           : {}),
       };
     });
+    if (get().rightDragging) {
+      rightBaseWidthDirtyDuringDrag = true;
+      return;
+    }
+    rightBaseWidthDirtyDuringDrag = false;
     persistRightSideFallbackPreferences({ rightBaseWidth, inspectorWidth: rightBaseWidth });
   },
 
@@ -729,7 +768,13 @@ export const createRightPanesSlice: StateCreator<
 
   setSplitRatio: (ratio) => {
     const splitRatio = clampRatio(ratio, SPLIT_RATIO_MIN, SPLIT_RATIO_MAX);
+    if (get().splitRatio === splitRatio) return;
     set({ splitRatio });
+    if (get().rightDragging) {
+      splitRatioDirtyDuringDrag = true;
+      return;
+    }
+    splitRatioDirtyDuringDrag = false;
     persistRightSideFallbackPreferences({ splitRatio });
   },
 
@@ -1753,10 +1798,11 @@ export const createRightPanesSlice: StateCreator<
   },
 
   setPaneSheetWidth: (paneIdx, width) => {
+    const customSheetWidth =
+      width === null ? null : Math.max(RIGHT_MIN_WIDTH, Math.round(width));
+    if (get().panes[paneIdx].customSheetWidth === customSheetWidth) return;
     set((prev) => {
       const target = prev.panes[paneIdx];
-      const customSheetWidth =
-        width === null ? null : Math.max(RIGHT_MIN_WIDTH, Math.round(width));
       const nextPane: RightPaneState = { ...target, customSheetWidth };
       const panes: [RightPaneState, RightPaneState] =
         paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];

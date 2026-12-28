@@ -43,7 +43,7 @@ import {
   createPreferencesSidebarSlice,
   loadPersistedCustomKeybindings,
 } from './preferences-sidebar.slice';
-import { createRightPanesSlice } from './right-panes.slice';
+import { createRightPanesSlice, resetRightDragDirtyFlags } from './right-panes.slice';
 import type { UiStoreState } from './types';
 
 // ==============================
@@ -164,6 +164,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   },
 
   reset: () => {
+    resetRightDragDirtyFlags();
     const resolvedTheme = resolveTheme(INITIAL_THEME_MODE);
     const resolvedMotionMode = resolveMotionMode(INITIAL_MOTION_MODE);
     const initialFonts = { ...INITIAL_FONT_PREFERENCES };

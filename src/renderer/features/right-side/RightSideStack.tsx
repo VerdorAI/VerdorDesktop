@@ -537,9 +537,20 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   const [panelX] = React.useState(() =>
     motionValue(visible && !rightOpen && effectiveMotionMode === 'full' ? closedOffsetX : 0),
   );
+  const stackRef = React.useRef<HTMLDivElement | null>(null);
   const prevMotionStateRef = React.useRef<{ visible: boolean; rightOpen: boolean } | null>(null);
   const closedOffsetRef = React.useRef(closedOffsetX);
   closedOffsetRef.current = closedOffsetX;
+
+  useIsomorphicLayoutEffect(() => {
+    const stackEl = stackRef.current;
+    if (!stackEl) return;
+    if (rightOpen) {
+      stackEl.style.contentVisibility = '';
+    } else if (effectiveMotionMode === 'off' || !prevMotionStateRef.current) {
+      stackEl.style.contentVisibility = 'hidden';
+    }
+  }, [visible, rightOpen, effectiveMotionMode]);
 
   useIsomorphicLayoutEffect(() => {
     const prev = prevMotionStateRef.current;
@@ -656,16 +667,47 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     useUiStore.getState().setRightDragging(true);
 
     let lastDraggedRatio: number | null = null;
-    const handleMouseMove = (moveEvent: MouseEvent) => {
+    let pendingClientY: number | null = null;
+    let splitRafId: number | null = null;
+
+    const applyRatioAtClientY = (clientY: number) => {
       const rect = mountEl.getBoundingClientRect();
       if (rect.height <= 0) return;
-      const rawRatio = (moveEvent.clientY - rect.top) / rect.height;
+      const rawRatio = (clientY - rect.top) / rect.height;
       const clamped = Math.max(SPLIT_RATIO_MIN, Math.min(SPLIT_RATIO_MAX, rawRatio));
       lastDraggedRatio = clamped;
       setSplitRatio(clamped);
     };
 
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      pendingClientY = moveEvent.clientY;
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        if (splitRafId !== null) return;
+        splitRafId = window.requestAnimationFrame(() => {
+          splitRafId = null;
+          if (pendingClientY !== null) {
+            const nextY = pendingClientY;
+            pendingClientY = null;
+            applyRatioAtClientY(nextY);
+          }
+        });
+      } else {
+        const nextY = pendingClientY;
+        pendingClientY = null;
+        applyRatioAtClientY(nextY);
+      }
+    };
+
     const cleanup = () => {
+      if (splitRafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(splitRafId);
+        splitRafId = null;
+      }
+      if (pendingClientY !== null) {
+        const finalY = pendingClientY;
+        pendingClientY = null;
+        applyRatioAtClientY(finalY);
+      }
       document.body.classList.remove('resizing-row');
       useUiStore.getState().setRightDragging(false);
       if (lastDraggedRatio !== null) {
@@ -754,6 +796,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
       </AnimatePresence>
 
       <m.div
+        ref={stackRef}
         data-slot="right-side-stack"
         data-right-open={rightOpen ? 'true' : 'false'}
         data-right-split={effectiveRightSplit ? 'true' : 'false'}
@@ -772,6 +815,11 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
               window.dispatchEvent(new Event('resize'));
             }
           } else {
+            // BUG 0190：收起退场动画落稳后命令式启用 content-visibility: hidden 彻底休眠离屏重型 DOM
+            // 布局与绘制，零额外 React re-render，同时 100% 保留终端/浏览器/看板保活实例与滚动位置。
+            if (stackRef.current) {
+              stackRef.current.style.contentVisibility = 'hidden';
+            }
             onCloseAnimationComplete?.();
           }
         }}

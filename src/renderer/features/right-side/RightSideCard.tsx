@@ -153,6 +153,7 @@ function startImperativeBlurSlot(
   const actualDurationMs =
     effectiveMode === 'reduced' ? Math.min(REDUCED_FADE_MAX_MS, clampedDurationMs) : clampedDurationMs;
 
+  const effectiveRadius = clampTransientBlurPx(config.radiusPx);
   const controls =
     effectiveMode === 'reduced'
       ? animate(
@@ -165,11 +166,16 @@ function startImperativeBlurSlot(
         )
       : animate(
           element,
-          {
-            opacity: [config.fromOpacity, 1],
-            y: [config.yPx, 0],
-            filter: [`blur(${clampTransientBlurPx(config.radiusPx)}px)`, 'blur(0px)'],
-          },
+          effectiveRadius > 0
+            ? {
+                opacity: [config.fromOpacity, 1],
+                y: [config.yPx, 0],
+                filter: [`blur(${effectiveRadius}px)`, 'blur(0px)'],
+              }
+            : {
+                opacity: [config.fromOpacity, 1],
+                y: [config.yPx, 0],
+              },
           {
             duration: actualDurationMs / 1000,
             ease: EASE_OUT_EXPO,
@@ -743,16 +749,19 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       stopImperativeBlurSlot(headerBlurSlotRef);
       stopImperativeBlurSlot(sheetBodyBlurSlotRef);
       setIsSheetBodyBlurAnimating(false);
+      // BUG 0190：Sheet 开关期间 .tx-sheet 同步执行 420ms width 过渡；跳过整卡 GPU filter: blur()
+      // 改为纯合成层淡入微移，彻底消除布局重排 × 全画布高斯模糊离屏光栅化双杀。
+      const isSheetWidthTransition = prevSnapshot !== null && prevSnapshot.sheetOpen !== currentSnapshot.sheetOpen;
 
       const started = startImperativeBlurSlot(
         wholeBlurSlotRef,
         bodyRef.current,
         effectiveMotionMode,
         {
-          radiusPx: 3.5,
-          yPx: 4,
-          fromOpacity: 0.72,
-          durationMs: 240,
+          radiusPx: isSheetWidthTransition ? 0 : 3.5,
+          yPx: isSheetWidthTransition ? 0 : 4,
+          fromOpacity: isSheetWidthTransition ? 0.88 : 0.72,
+          durationMs: isSheetWidthTransition ? 180 : 240,
         },
         () => setIsBlurAnimating(false),
       );
@@ -819,12 +828,15 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
 
     const isSheetDrag = isOverlaySheet;
     let lastDraggedWidth: number | null = null;
-    const handleMouseMove = (moveEvent: MouseEvent) => {
+    let pendingClientX: number | null = null;
+    let dragRafId: number | null = null;
+
+    const applyWidthAtClientX = (clientX: number) => {
       const vw =
         typeof window !== 'undefined' && window.innerWidth > 0
           ? window.innerWidth
           : effectiveViewportWidth;
-      const rawTarget = vw - moveEvent.clientX - FLOATING_EDGE_GAP;
+      const rawTarget = vw - clientX - FLOATING_EDGE_GAP;
       const uiState = useUiStore.getState();
       const sidebarActiveForBase = vw < 1024 ? false : uiState.sidebarOpen;
       const currentSheetMax = computeSheetMaxWidth(vw, sidebarActiveForBase, uiState.sidebarWidth);
@@ -843,7 +855,35 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       }
     };
 
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      pendingClientX = moveEvent.clientX;
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        if (dragRafId !== null) return;
+        dragRafId = window.requestAnimationFrame(() => {
+          dragRafId = null;
+          if (pendingClientX !== null) {
+            const nextX = pendingClientX;
+            pendingClientX = null;
+            applyWidthAtClientX(nextX);
+          }
+        });
+      } else {
+        const nextX = pendingClientX;
+        pendingClientX = null;
+        applyWidthAtClientX(nextX);
+      }
+    };
+
     const cleanup = () => {
+      if (dragRafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(dragRafId);
+        dragRafId = null;
+      }
+      if (pendingClientX !== null) {
+        const finalX = pendingClientX;
+        pendingClientX = null;
+        applyWidthAtClientX(finalX);
+      }
       document.body.classList.remove('resizing-col');
       useUiStore.getState().setRightDragging(false);
       if (lastDraggedWidth !== null) {

@@ -394,8 +394,32 @@ export function CorridorMotion({
   );
 }
 
-/** 连续慢帧阈值（毫秒）：超过该帧间隔且连续命中时自动降频写入 `maxWidth`，保障超长会话帧率。 */
-const SLOW_FRAME_BUDGET_MS = 42;
+/** 单帧慢帧预算（毫秒）：任一宽过渡帧超时即刻单跳落稳，杜绝连续重排拖垮 60/120fps（BUG 0190）。 */
+const SLOW_FRAME_BUDGET_MS = 24;
+
+/** 判定为重型对话列的内容阈值：命中时单次按目标宽度排版、全程交由纯 GPU translateX 平移（零逐帧重排）。 */
+const HEAVY_CORRIDOR_FLOW_BLOCK_THRESHOLD = 10;
+const HEAVY_CORRIDOR_COMPLEX_SUBTREE_THRESHOLD = 4;
+const HEAVY_CORRIDOR_SCROLL_HEIGHT_PX = 1400;
+
+/**
+ * 探测当前 `CorridorColumn` 是否承载重型对话内容（大量流式块、代码块/表格/Diff 或长文高度）。
+ * 重型对话在右侧面板挤压/舒展时直接单次排版，避免 400ms 逐帧改写 `maxWidth` 导致整页 Markdown 连续折行卡顿。
+ */
+export function isHeavyCorridorColumn(el: HTMLElement): boolean {
+  if (typeof el.querySelectorAll === 'function') {
+    if (el.querySelectorAll('[data-flow-block-key]').length >= HEAVY_CORRIDOR_FLOW_BLOCK_THRESHOLD) {
+      return true;
+    }
+    if (
+      el.querySelectorAll('pre, table, diffs-container, .verdor-code-editor').length >=
+      HEAVY_CORRIDOR_COMPLEX_SUBTREE_THRESHOLD
+    ) {
+      return true;
+    }
+  }
+  return (el.scrollHeight || 0) >= HEAVY_CORRIDOR_SCROLL_HEIGHT_PX;
+}
 
 /**
  * 嵌套列（如欢迎页内的输入舱）只由最外层承载位移与宽度丝绒过渡，避免重复平移。
@@ -447,7 +471,7 @@ export function CorridorColumn(props: Pick<React.ComponentProps<'div'>, 'classNa
     }
 
     const startWidth = liveWidthRef.current ?? prev.maxWidth;
-    if (Math.abs(startWidth - targetMaxWidth) < 1) {
+    if (Math.abs(startWidth - targetMaxWidth) < 1 || isHeavyCorridorColumn(el)) {
       liveWidthRef.current = targetMaxWidth;
       resetInlineWidth(targetMaxWidth);
       return undefined;
@@ -479,8 +503,8 @@ export function CorridorColumn(props: Pick<React.ComponentProps<'div'>, 'classNa
 
     let lastAppliedQuantized = -1;
     let lastFrameAt = typeof performance !== 'undefined' ? performance.now() : 0;
-    let slowStreak = 0;
-    let throttlePhase = 0;
+    let settledEarly = false;
+    let controls: ReturnType<typeof animate> | null = null;
 
     const writeWidth = (quantized: number) => {
       if (quantized === lastAppliedQuantized) return;
@@ -502,48 +526,48 @@ export function CorridorColumn(props: Pick<React.ComponentProps<'div'>, 'classNa
       }
     };
 
+    const finishWidthAnimation = () => {
+      if (settledEarly) return;
+      settledEarly = true;
+      liveWidthRef.current = targetMaxWidth;
+      resetInlineWidth(targetMaxWidth);
+      releaseBleed();
+      endWidthAnimation();
+      releaseWidthGate?.();
+    };
+
     const applyWidth = (latest: number) => {
+      if (settledEarly) return;
       liveWidthRef.current = latest;
       const now = typeof performance !== 'undefined' ? performance.now() : 0;
-      if (lastFrameAt > 0 && now > lastFrameAt) {
+      const nearTarget = Math.abs(latest - targetMaxWidth) <= 1.5;
+      if (lastFrameAt > 0 && now > lastFrameAt && !nearTarget) {
         const dt = now - lastFrameAt;
+        // 检测到明显掉帧（> 24ms）即刻单跳落稳至目标宽度，剩余由纯 GPU columnX/edgeX 丝绒滑完（BUG 0190）。
         if (dt > SLOW_FRAME_BUDGET_MS) {
-          slowStreak = Math.min(4, slowStreak + 1);
-        } else if (dt < 24 && slowStreak > 0) {
-          slowStreak -= 1;
+          controls?.stop();
+          finishWidthAnimation();
+          return;
         }
       }
       lastFrameAt = now;
 
-      // 极端重内容连续掉帧时隔帧更新宽度（末尾 1px 内始终放行精准落位），保证主线程响应不卡死。
-      const nearTarget = Math.abs(latest - targetMaxWidth) <= 1;
-      if (slowStreak >= 2 && !nearTarget) {
-        throttlePhase = (throttlePhase + 1) % 2;
-        if (throttlePhase === 1) return;
-      }
-
-      // 半像素（Retina 1 物理像素）量化：肉眼完全丝滑同时消灭末尾亚像素无效重排。
-      const quantized = nearTarget ? targetMaxWidth : Math.round(latest * 2) / 2;
+      // 2px 步进量化：视觉依然平顺且把中段重排频率直接削减 4 倍，末段精准落位至 targetMaxWidth。
+      const quantized = nearTarget ? targetMaxWidth : Math.round(latest / 2) * 2;
       writeWidth(quantized);
     };
 
-    writeWidth(Math.round(startWidth * 2) / 2);
+    writeWidth(Math.round(startWidth / 2) * 2);
     const unsubscribe = mv.on('change', applyWidth);
     const transition = motionCtx.getActiveTransition();
-    const controls = animate(mv, targetMaxWidth, {
+    controls = animate(mv, targetMaxWidth, {
       ...transition,
-      onComplete: () => {
-        liveWidthRef.current = targetMaxWidth;
-        resetInlineWidth(targetMaxWidth);
-        releaseBleed();
-        endWidthAnimation();
-        releaseWidthGate?.();
-      },
+      onComplete: finishWidthAnimation,
     });
 
     return () => {
       unsubscribe();
-      controls.stop();
+      controls?.stop();
       releaseBleed();
       endWidthAnimation();
       releaseWidthGate?.();

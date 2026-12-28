@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronsRight, MessageSquarePlus, MessageSquareQuote, Search } from 'lucide-react';
 import type { DiffLineAnnotation, SelectedLineRange } from '@/components/common/diffTypes';
 import { DiffViewer, extractValidDiffLineRanges } from '@/components/common/DiffViewer';
@@ -34,6 +35,11 @@ import { useWorkspaceFile } from '../files/filePreview';
 import { getFileBasename, type EnrichedGitFile } from '../rightPaneUtils';
 import { gitFileId, gitStatusLetter, isGitConflict } from './gitChanges';
 import {
+  GIT_VIRTUAL_FALLBACK_RECT,
+  isRealDomVirtualRuntime,
+  observeGitVirtualElementRect,
+} from './gitListVirtual';
+import {
   buildAnchorDiffWindow,
   clampDiffWindow,
   DIFF_SECTION_DEFAULT_PLACEHOLDER_HEIGHT,
@@ -41,6 +47,15 @@ import {
   isIndexInDiffWindow,
   type DiffRenderWindow,
 } from './gitDiffWindow';
+
+/** 超过该变更文件数时在真实浏览器 DOM 下启用 `@tanstack/react-virtual` 连续流切片虚拟化（BUG 0190）。 */
+const DIFF_SHEET_VIRTUAL_THRESHOLD = 16;
+const DIFF_SECTION_HEADER_ESTIMATE_PX = 34;
+
+interface DiffVirtualizerBridge {
+  readonly scrollToIndex: (index: number) => void;
+  readonly getTopVisibleIndex: (scrollTop: number) => number | null;
+}
 
 interface ReviewSelection {
   file: EnrichedGitFile;
@@ -191,6 +206,11 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
   const renderWindowRef = React.useRef(renderWindow);
   renderWindowRef.current = renderWindow;
 
+  const useVirtualizedSections =
+    isRealDomVirtualRuntime() && files.length > DIFF_SHEET_VIRTUAL_THRESHOLD;
+  const virtualBridgeRef = React.useRef<DiffVirtualizerBridge | null>(null);
+  const pendingVirtualScrollRef = React.useRef<number | null>(null);
+
   React.useEffect(() => {
     setRenderWindow((prev) => clampDiffWindow(prev, files.length, anchorIndex));
   }, [anchorIndex, files.length]);
@@ -258,18 +278,33 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     };
   }, [activeViewing, anchorIndex, contentReady, filesSignature, root]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 仅在展开动画落位后启动宽窄模式 ResizeObserver，杜绝 .tx-sheet 扩张中途触发 unified <-> split 闪切重排。
+  // 仅在展开动画落位后启动宽窄模式 ResizeObserver，杜绝 .tx-sheet 扩张中途触发 unified <-> split 闪切重排；
+  // 拖拽调宽（rightDragging）期间暂缓切换，松手后一次收敛（BUG 0190）。
   React.useEffect(() => {
     if (!contentReady || !sheet.current) return;
     const el = sheet.current;
-    const width = el.getBoundingClientRect?.().width ?? 0;
-    if (width > 0) {
-      setWide(width >= 760);
-    }
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= 760));
-    observer.observe(el);
-    return () => observer.disconnect();
+    const syncWide = (width: number) => {
+      if (width > 0 && !useUiStore.getState().rightDragging) {
+        setWide(width >= 760);
+      }
+    };
+    syncWide(el.getBoundingClientRect?.().width ?? 0);
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(([entry]) => {
+            if (entry) syncWide(entry.contentRect.width);
+          });
+    observer?.observe(el);
+    const unsubDrag = useUiStore.subscribe((state, prev) => {
+      if (prev.rightDragging && !state.rightDragging && sheet.current) {
+        syncWide(sheet.current.getBoundingClientRect?.().width ?? 0);
+      }
+    });
+    return () => {
+      observer?.disconnect();
+      unsubDrag();
+    };
   }, [contentReady]);
 
   const filesRef = React.useRef(files);
@@ -298,17 +333,26 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
       next.delete(moveTo.id);
       return next;
     });
-    const section = sections.current.get(moveTo.id);
-    if (!section) return;
     const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     ignoreScrollUntil.current = performance.now() + 450;
-    // 跨多文件直达跳转采用 instant 避免平滑滚动过程中经过几十个文件误触懒加载。
-    section.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+    if (useVirtualizedSections) {
+      if (virtualBridgeRef.current) {
+        virtualBridgeRef.current.scrollToIndex(targetIdx);
+      } else {
+        pendingVirtualScrollRef.current = targetIdx;
+      }
+    } else {
+      const section = sections.current.get(moveTo.id);
+      if (!section) return;
+      // 跨多文件直达跳转采用 instant 避免平滑滚动过程中经过几十个文件误触懒加载。
+      section.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+    }
     const comment = moveTo.comment;
     if (!comment) return;
     let frame = 0;
     const until = performance.now() + 4_000;
     const locate = () => {
+      const section = sections.current.get(moveTo.id);
       const target = matchingLine(section, comment.endLine, comment.side);
       if (!target) {
         if (performance.now() < until) frame = requestAnimationFrame(locate);
@@ -322,7 +366,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     };
     frame = requestAnimationFrame(locate);
     return () => cancelAnimationFrame(frame);
-  }, [contentReady, hasMoveToTarget, moveTo]);
+  }, [contentReady, hasMoveToTarget, moveTo, useVirtualizedSections]);
 
   const handleMeasureBodyHeight = React.useCallback((id: string, height: number) => {
     if (height > 24) {
@@ -345,10 +389,12 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     if (!activeViewing || !contentReady || !scroller || !files.length) return;
     let frame: number | null = null;
     const schedule = () => {
-      if (frame !== null) return;
+      if (frame !== null || useUiStore.getState().rightDragging) return;
       frame = requestAnimationFrame(() => {
         frame = null;
-        fitViewport(scroller.getBoundingClientRect());
+        if (!useUiStore.getState().rightDragging) {
+          fitViewport(scroller.getBoundingClientRect());
+        }
       });
     };
     schedule();
@@ -386,13 +432,26 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
       }
       // 若用户手动拉动滚动条大幅跳出当前活跃窗口，以当前视口顶部命中的文件为中心重新锚定窗口。
       if (!current && files.length > 0) {
-        for (let i = 0; i < files.length; i++) {
-          const id = gitFileId(files[i]!);
-          const rect = sections.current.get(id)?.getBoundingClientRect();
-          if (rect && rect.bottom > viewport.top + 30) {
-            if (id !== active) onActive(id);
-            setRenderWindow(buildAnchorDiffWindow(files.length, i));
-            return;
+        if (useVirtualizedSections) {
+          const hitIndex = virtualBridgeRef.current?.getTopVisibleIndex(scroller.scrollTop);
+          if (hitIndex !== null && hitIndex !== undefined) {
+            const hitFile = files[hitIndex];
+            if (hitFile) {
+              const id = gitFileId(hitFile);
+              if (id !== active) onActive(id);
+              setRenderWindow(buildAnchorDiffWindow(files.length, hitIndex));
+              return;
+            }
+          }
+        } else {
+          for (let i = 0; i < files.length; i++) {
+            const id = gitFileId(files[i]!);
+            const rect = sections.current.get(id)?.getBoundingClientRect();
+            if (rect && rect.bottom > viewport.top + 30) {
+              if (id !== active) onActive(id);
+              setRenderWindow(buildAnchorDiffWindow(files.length, i));
+              return;
+            }
           }
         }
       }
@@ -400,7 +459,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     }
 
     fitViewport(viewport);
-  }, [active, files, fitViewport, onActive]);
+  }, [active, files, fitViewport, onActive, useVirtualizedSections]);
 
   const handleScroll = React.useCallback(() => {
     if (scrollRaf.current !== null) return;
@@ -540,6 +599,29 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
           onWheel={() => { ignoreScrollUntil.current = 0; }} onTouchMove={() => { ignoreScrollUntil.current = 0; }} className={cn('min-h-0 flex-1 overflow-auto outline-none select-text', comments.length && 'pb-14')}>
         {!contentReady ? (
           <SheetContentLoading variant="diff" label={t('loading.diff')} />
+        ) : useVirtualizedSections && files.length > 0 ? (
+          <GitDiffVirtualizedSections
+            root={root}
+            files={files}
+            mode={mode}
+            collapsed={collapsed}
+            renderWindow={renderWindow}
+            anchorIndex={anchorIndex}
+            activeViewing={activeViewing}
+            scrollRef={scroll}
+            measuredHeightsRef={measuredHeights}
+            bridgeRef={virtualBridgeRef}
+            pendingScrollRef={pendingVirtualScrollRef}
+            onMeasureBodyHeight={handleMeasureBodyHeight}
+            onAttachSection={attachSection}
+            onToggleSection={toggle}
+            onStageFile={onStage}
+            writable={writable}
+            commentsByFileId={commentsByFileId}
+            onComment={onComment}
+            onSelect={setSelection}
+            selection={selection}
+          />
         ) : (
           <>
             {!files.length && <p className="p-4 text-sm text-muted-foreground">{t('git.diffSheet.noChangesToReview')}</p>}
@@ -547,7 +629,7 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
               const id = gitFileId(file);
               const mountedInWindow = isIndexInDiffWindow(fileIndex, renderWindow);
               const isAnchor = fileIndex === anchorIndex;
-              return <GitDiffSection key={id} id={id} root={root} file={file} mode={mode}
+              return <GitDiffSection key={id} id={id} index={fileIndex} root={root} file={file} mode={mode}
                 collapsed={collapsed.has(id)} mountedInWindow={mountedInWindow} isAnchor={isAnchor}
                 activeViewing={activeViewing}
                 cachedBodyHeight={measuredHeights.current.get(id) ?? DIFF_SECTION_DEFAULT_PLACEHOLDER_HEIGHT}
@@ -586,6 +668,182 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
     const id = gitFileId(file);
     if (collapsed.has(id)) toggle(id);
   }
+}
+
+/**
+ * 仅在真实浏览器 DOM 且文件数超过 {@link DIFF_SHEET_VIRTUAL_THRESHOLD} 时挂载的连续流虚拟化子列表（BUG 0190）。
+ * 隔离 `@tanstack/react-virtual` Hook，确保小规模 Diff 与无真实 DOM 的单测零额外 Hook 开销。
+ */
+function GitDiffVirtualizedSections({
+  root,
+  files,
+  mode,
+  collapsed,
+  renderWindow,
+  anchorIndex,
+  activeViewing,
+  scrollRef,
+  measuredHeightsRef,
+  bridgeRef,
+  pendingScrollRef,
+  onMeasureBodyHeight,
+  onAttachSection,
+  onToggleSection,
+  onStageFile,
+  writable,
+  commentsByFileId,
+  onComment,
+  onSelect,
+  selection,
+}: {
+  readonly root: string;
+  readonly files: readonly EnrichedGitFile[];
+  readonly mode: 'unified' | 'split';
+  readonly collapsed: ReadonlySet<string>;
+  readonly renderWindow: DiffRenderWindow;
+  readonly anchorIndex: number;
+  readonly activeViewing: boolean;
+  readonly scrollRef: React.RefObject<HTMLDivElement | null>;
+  readonly measuredHeightsRef: React.RefObject<Map<string, number>>;
+  readonly bridgeRef: React.MutableRefObject<DiffVirtualizerBridge | null>;
+  readonly pendingScrollRef: React.MutableRefObject<number | null>;
+  readonly onMeasureBodyHeight: (id: string, height: number) => void;
+  readonly onAttachSection: (id: string, node: HTMLElement | null) => void;
+  readonly onToggleSection: (id: string) => void;
+  readonly onStageFile: (file: EnrichedGitFile) => void;
+  readonly writable: boolean;
+  readonly commentsByFileId: ReadonlyMap<string, PendingReviewComment[]>;
+  readonly onComment: (comment: PendingReviewComment) => void;
+  readonly onSelect: (value: ReviewSelection | null) => void;
+  readonly selection: ReviewSelection | null;
+}) {
+  const diffVirtualizer = useVirtualizer({
+    count: files.length,
+    getScrollElement: () => scrollRef.current,
+    getItemKey: React.useCallback(
+      (idx: number) => {
+        const file = files[idx];
+        return file ? gitFileId(file) : `diff:${idx}`;
+      },
+      [files],
+    ),
+    estimateSize: React.useCallback(
+      (idx: number) => {
+        const file = files[idx];
+        if (!file) return DIFF_SECTION_DEFAULT_PLACEHOLDER_HEIGHT + DIFF_SECTION_HEADER_ESTIMATE_PX;
+        const id = gitFileId(file);
+        if (collapsed.has(id)) return DIFF_SECTION_HEADER_ESTIMATE_PX;
+        return (
+          (measuredHeightsRef.current.get(id) ?? DIFF_SECTION_DEFAULT_PLACEHOLDER_HEIGHT) +
+          DIFF_SECTION_HEADER_ESTIMATE_PX
+        );
+      },
+      [collapsed, files, measuredHeightsRef],
+    ),
+    overscan: 3,
+    initialRect: GIT_VIRTUAL_FALLBACK_RECT,
+    observeElementRect: observeGitVirtualElementRect,
+  });
+  const virtualizerRef = React.useRef(diffVirtualizer);
+  virtualizerRef.current = diffVirtualizer;
+
+  React.useEffect(() => {
+    bridgeRef.current = {
+      scrollToIndex: (index) => {
+        virtualizerRef.current.scrollToIndex(index, { align: 'start', behavior: 'auto' });
+      },
+      getTopVisibleIndex: (scrollTop) => {
+        const items = virtualizerRef.current.getVirtualItems();
+        const hit = items.find((item) => item.end > scrollTop + 30) ?? items[0];
+        return hit ? hit.index : null;
+      },
+    };
+    if (pendingScrollRef.current !== null) {
+      const targetIdx = pendingScrollRef.current;
+      pendingScrollRef.current = null;
+      virtualizerRef.current.scrollToIndex(targetIdx, { align: 'start', behavior: 'auto' });
+    }
+    return () => {
+      bridgeRef.current = null;
+    };
+  }, [bridgeRef, pendingScrollRef]);
+
+  React.useEffect(() => {
+    virtualizerRef.current.measure();
+  }, [collapsed]);
+
+  const virtualItems = diffVirtualizer.getVirtualItems();
+  const vStart = virtualItems.length > 0 ? virtualItems[0]!.index : anchorIndex;
+  const vEnd = virtualItems.length > 0 ? virtualItems[virtualItems.length - 1]!.index : anchorIndex;
+  const windowTouchesViewport =
+    renderWindow.start <= renderWindow.end &&
+    renderWindow.end >= vStart - 2 &&
+    renderWindow.start <= vEnd + 2;
+  const sliceStart = Math.max(
+    0,
+    windowTouchesViewport ? Math.min(vStart, renderWindow.start) : vStart,
+  );
+  const sliceEnd = Math.min(
+    files.length - 1,
+    windowTouchesViewport ? Math.max(vEnd, renderWindow.end) : vEnd,
+  );
+  const measurements = diffVirtualizer.measurementsCache;
+  const firstMeasure = measurements[sliceStart];
+  const lastMeasure = measurements[sliceEnd];
+  const topSpacerPx = firstMeasure ? firstMeasure.start : 0;
+  const bottomSpacerPx = lastMeasure
+    ? Math.max(0, diffVirtualizer.getTotalSize() - lastMeasure.end)
+    : 0;
+
+  return (
+    <div data-slot="git-diff-virtual-flow" data-virtualized="true">
+      {topSpacerPx > 0 ? (
+        <div
+          data-slot="git-diff-virtual-top-spacer"
+          style={{ height: topSpacerPx }}
+          aria-hidden="true"
+        />
+      ) : null}
+      {files.slice(sliceStart, sliceEnd + 1).map((file, offset) => {
+        const fileIndex = sliceStart + offset;
+        const id = gitFileId(file);
+        const mountedInWindow = isIndexInDiffWindow(fileIndex, renderWindow);
+        const isAnchor = fileIndex === anchorIndex;
+        return (
+          <GitDiffSection
+            key={id}
+            id={id}
+            index={fileIndex}
+            root={root}
+            file={file}
+            mode={mode}
+            collapsed={collapsed.has(id)}
+            mountedInWindow={mountedInWindow}
+            isAnchor={isAnchor}
+            activeViewing={activeViewing}
+            cachedBodyHeight={measuredHeightsRef.current.get(id) ?? DIFF_SECTION_DEFAULT_PLACEHOLDER_HEIGHT}
+            onMeasureBodyHeight={onMeasureBodyHeight}
+            onAttachSection={onAttachSection}
+            measureElement={diffVirtualizer.measureElement}
+            onToggleSection={onToggleSection}
+            onStageFile={onStageFile}
+            writable={writable}
+            comments={commentsByFileId.get(id) ?? EMPTY_DIFF_COMMENTS}
+            onComment={onComment}
+            onSelect={onSelect}
+            selectedLines={selection && gitFileId(selection.file) === id ? selection.range : null}
+          />
+        );
+      })}
+      {bottomSpacerPx > 0 ? (
+        <div
+          data-slot="git-diff-virtual-bottom-spacer"
+          style={{ height: bottomSpacerPx }}
+          aria-hidden="true"
+        />
+      ) : null}
+    </div>
+  );
 }
 
 /**
@@ -848,10 +1106,11 @@ const GitInlineCommentCard = React.memo(function GitInlineCommentCard({
   );
 });
 
-const GitDiffSection = React.memo(function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAnchor, activeViewing,
-  cachedBodyHeight, onMeasureBodyHeight, onAttachSection, onToggleSection, onStageFile, writable,
+const GitDiffSection = React.memo(function GitDiffSection({ id, index, root, file, mode, collapsed, mountedInWindow, isAnchor, activeViewing,
+  cachedBodyHeight, onMeasureBodyHeight, onAttachSection, measureElement, onToggleSection, onStageFile, writable,
   comments, onComment, onSelect, selectedLines }: {
   id: string;
+  index?: number;
   root: string;
   file: EnrichedGitFile;
   mode: 'unified' | 'split';
@@ -862,6 +1121,7 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, root, file, mode
   cachedBodyHeight: number;
   onMeasureBodyHeight: (id: string, height: number) => void;
   onAttachSection: (id: string, node: HTMLElement | null) => void;
+  measureElement?: (node: Element | null) => void;
   onToggleSection: (id: string) => void;
   onStageFile: (file: EnrichedGitFile) => void;
   writable: boolean;
@@ -883,13 +1143,17 @@ const GitDiffSection = React.memo(function GitDiffSection({ id, root, file, mode
     (node: HTMLElement | null) => {
       section.current = node;
       onAttachSection(id, node);
+      if (node && measureElement) {
+        measureElement(node);
+      }
     },
-    [id, onAttachSection],
+    [id, measureElement, onAttachSection],
   );
 
   return (
     <section
       data-slot="git-diff-section"
+      data-index={index}
       data-mounted={mountedInWindow ? 'true' : 'false'}
       ref={handleSectionRef}
       style={

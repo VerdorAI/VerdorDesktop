@@ -10,9 +10,10 @@ import {
 import { gitStatusLetter, isGitConflict } from "./gitChanges";
 import { getFileBasename, type EnrichedGitFile } from "../rightPaneUtils";
 
-export function GitChangeRow({
+export const GitChangeRow = React.memo(function GitChangeRow({
   file,
   active,
+  rowHeight: rowHeightProp,
   onSelect,
   children,
   className,
@@ -21,11 +22,14 @@ export function GitChangeRow({
 }: {
   file: EnrichedGitFile;
   active: boolean;
+  /** 由父级统一读取传入的行高（px），避免数百行各自订阅 `useUiStore`。 */
+  rowHeight?: number;
   onSelect: (event: React.MouseEvent<HTMLButtonElement>) => void;
 } & Omit<React.ComponentPropsWithRef<"div">, "onSelect">) {
-  const rowHeight = useUiStore(
-    (state) => state.resolvedFonts.fileTreeRowHeightPx,
+  const storeRowHeight = useUiStore((state) =>
+    rowHeightProp === undefined ? state.resolvedFonts.fileTreeRowHeightPx : rowHeightProp,
   );
+  const rowHeight = rowHeightProp ?? storeRowHeight;
   const conflict = isGitConflict(file.status);
   const statusCode = normalizeFileGitStatus(file.status);
   const statusTone = statusCode
@@ -80,7 +84,7 @@ export function GitChangeRow({
       </span>
     </div>
   );
-}
+});
 
 export function GitChangesEmptyState({
   status,
